@@ -1403,9 +1403,17 @@ def PopLastError():
 
 # ---------------------------------------------------------------- generated API
 
-# Bridged functions that return a value but change the session (results, files),
-# so their failures carry a write outcome rather than "nothing happened".
-_VALUE_WRITES = frozenset({'ComputeMassProps', 'ComputeCompGeom', 'ComputePlaneSlice'})
+# Bridged functions that return a value but change the session (a new id, a
+# result, a moved point). Natives name the verb first, so a prefix is enough;
+# their failures must carry a write outcome rather than "nothing happened".
+_WRITE_PREFIXES = ('Add', 'Apply', 'Clear', 'Compute', 'Copy', 'Cut', 'Delete', 'Export',
+                   'Import', 'Insert', 'Load', 'Move', 'Paste', 'Read', 'Remove', 'Reorder',
+                   'Reset', 'Rotate', 'Save', 'Scale', 'Set', 'Transform', 'Translate', 'Update',
+                   'Write')
+
+
+def _is_write(name, returns):
+    return returns == 'void' or name.startswith(_WRITE_PREFIXES)
 
 
 def _api_wrappers():
@@ -1420,8 +1428,8 @@ def _api_wrappers():
         types, returns = SHAPES[shape]
         defaults = DEFAULTS.get(name, ())
         file_args = FILE_ARGUMENTS.get(name, ())
-        # Some analyses return a result id but still mutate the session.
-        write = returns == 'void' or name in _VALUE_WRITES
+        # A returned id does not mean the call was a read: Add* and Compute* write.
+        write = _is_write(name, returns)
 
         def resolved(index, given):
             if index < len(given):

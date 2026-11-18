@@ -74,11 +74,15 @@
 
 // iEddddb: void (int, vec3d, double, double, double, double, bool)  -- 1 functions
 
+// iEv: vec3d (int)  -- 2 functions
+
 // ib: void (int, bool)  -- 3 functions
 
 // ibi: string (int, bool, int)  -- 1 functions
 
 // id: void (int, double)  -- 2 functions
+
+// idd: void (int, double, double)  -- 1 functions
 
 // iddd: void (int, double, double, double)  -- 1 functions
 
@@ -98,6 +102,8 @@
 
 // nn: void (int, int)  -- 6 functions
 
+// nnI: int (int, int)  -- 1 functions
+
 // ns: void (int, string)  -- 8 functions
 
 // s: void (string)  -- 91 functions
@@ -113,6 +119,12 @@
 // sdd: void (string, double, double)  -- 2 functions
 
 // siD: double (string, int)  -- 1 functions
+
+// siEdI: int (string, int, vec3d, double)  -- 2 functions
+
+// siEddI: int (string, int, vec3d, double, double)  -- 1 functions
+
+// siEiidd: int (string, int, vec3d, int, int, double, double)  -- 1 functions
 
 // sid: void (string, int, double)  -- 2 functions
 
@@ -143,6 +155,14 @@
 // sisiS: string (string, int, string, int)  -- 1 functions
 
 // siv: void (string, int, vector<vec3d>)  -- 1 functions
+
+// sivL: void (string, int, vector<vec3d>, vector<double>)  -- 2 functions
+
+// sivLL: void (string, int, vector<vec3d>, vector<double>, vector<double>)  -- 1 functions
+
+// sivd: void (string, int, vector<vec3d>, double)  -- 2 functions
+
+// sivdd: void (string, int, vector<vec3d>, double, double)  -- 1 functions
 
 // ss: void (string, string)  -- 76 functions
 
@@ -661,6 +681,11 @@ static const std::map< string, std::function< void(int a, const vec3d &b, double
     { "TransformSet", []( int a, const vec3d &b, double c, double d, double e, double f, bool g ) { vsp::TransformSet(a, b, c, d, e, f, g); } },
 };
 
+static const std::map< string, std::function< vec3d(int a) > > kApi_iEv = {
+    { "GetFitModelTargetPt", []( int a ) { return vsp::GetFitModelTargetPt(a); } },
+    { "GetFitModelTargetPtSurfPt", []( int a ) { return vsp::GetFitModelTargetPtSurfPt(a); } },
+};
+
 static const std::map< string, std::function< void(int a, bool b) > > kApi_ib = {
     { "SetGUIElementDisable", []( int a, bool b ) { vsp::SetGUIElementDisable(a, b); } },
     { "SetGUIScreenDisable", []( int a, bool b ) { vsp::SetGUIScreenDisable(a, b); } },
@@ -674,6 +699,10 @@ static const std::map< string, std::function< string(int a, bool b, int c) > > k
 static const std::map< string, std::function< void(int a, double b) > > kApi_id = {
     { "ScaleSet", []( int a, double b ) { vsp::ScaleSet(a, b); } },
     { "SetCFDMeshVal", []( int a, double b ) { vsp::SetCFDMeshVal(a, b); } },
+};
+
+static const std::map< string, std::function< void(int a, double b, double c) > > kApi_idd = {
+    { "SetFitModelTargetPtUW", []( int a, double b, double c ) { vsp::SetFitModelTargetPtUW(a, b, c); } },
 };
 
 static const std::map< string, std::function< void(int a, double b, double c, double d) > > kApi_iddd = {
@@ -745,6 +774,10 @@ static const std::map< string, std::function< void(int a, int b) > > kApi_nn = {
     { "SetFitModelTargetPtWType", []( int a, int b ) { vsp::SetFitModelTargetPtWType(a, b); } },
     { "SetView", []( int a, int b ) { vsp::SetView(a, b); } },
     { "SetWindowLayout", []( int a, int b ) { vsp::SetWindowLayout(a, b); } },
+};
+
+static const std::map< string, std::function< int(int a, int b) > > kApi_nnI = {
+    { "MoveFitModelTargetPt", []( int a, int b ) { return vsp::MoveFitModelTargetPt(a, b); } },
 };
 
 static const std::map< string, std::function< void(int a, const string &b) > > kApi_ns = {
@@ -888,6 +921,19 @@ static const std::map< string, std::function< double(const string &a, int b) > >
     { "GetFeaMeshValByID", []( const string &a, int b ) { return vsp::GetFeaMeshValByID(a, b); } },
 };
 
+static const std::map< string, std::function< int(const string &a, int b, const vec3d &c, double d) > > kApi_siEdI = {
+    { "AddFitModelTargetPtFixedU", []( const string &a, int b, const vec3d &c, double d ) { return vsp::AddFitModelTargetPtFixedU(a, b, c, d); } },
+    { "AddFitModelTargetPtFixedW", []( const string &a, int b, const vec3d &c, double d ) { return vsp::AddFitModelTargetPtFixedW(a, b, c, d); } },
+};
+
+static const std::map< string, std::function< int(const string &a, int b, const vec3d &c, double d, double e) > > kApi_siEddI = {
+    { "AddFitModelTargetPtFixedUW", []( const string &a, int b, const vec3d &c, double d, double e ) { return vsp::AddFitModelTargetPtFixedUW(a, b, c, d, e); } },
+};
+
+static const std::map< string, std::function< int(const string &a, int b, const vec3d &c, int d, int e, double f, double g) > > kApi_siEiidd = {
+    { "AddFitModelTargetPt", []( const string &a, int b, const vec3d &c, int d, int e, double f, double g ) { return vsp::AddFitModelTargetPt(a, b, c, d, e, f, g); } },
+};
+
 static const std::map< string, std::function< void(const string &a, int b, double c) > > kApi_sid = {
     { "AddExcrescence", []( const string &a, int b, double c ) { vsp::AddExcrescence(a, b, c); } },
     { "SetFeaMeshValByID", []( const string &a, int b, double c ) { vsp::SetFeaMeshValByID(a, b, c); } },
@@ -965,6 +1011,24 @@ static const std::map< string, std::function< string(const string &a, int b, con
 
 static const std::map< string, std::function< void(const string &a, int b, const vector<vec3d> &c) > > kApi_siv = {
     { "AddFitModelTargetPts", []( const string &a, int b, const vector<vec3d> &c ) { vsp::AddFitModelTargetPts(a, b, c); } },
+};
+
+static const std::map< string, std::function< void(const string &a, int b, const vector<vec3d> &c, const vector<double> &d) > > kApi_sivL = {
+    { "AddFitModelTargetPtsFixedUs", []( const string &a, int b, const vector<vec3d> &c, const vector<double> &d ) { vsp::AddFitModelTargetPtsFixedUs(a, b, c, d); } },
+    { "AddFitModelTargetPtsFixedWs", []( const string &a, int b, const vector<vec3d> &c, const vector<double> &d ) { vsp::AddFitModelTargetPtsFixedWs(a, b, c, d); } },
+};
+
+static const std::map< string, std::function< void(const string &a, int b, const vector<vec3d> &c, const vector<double> &d, const vector<double> &e) > > kApi_sivLL = {
+    { "AddFitModelTargetPtsFixedUWs", []( const string &a, int b, const vector<vec3d> &c, const vector<double> &d, const vector<double> &e ) { vsp::AddFitModelTargetPtsFixedUWs(a, b, c, d, e); } },
+};
+
+static const std::map< string, std::function< void(const string &a, int b, const vector<vec3d> &c, double d) > > kApi_sivd = {
+    { "AddFitModelTargetPtsFixedU", []( const string &a, int b, const vector<vec3d> &c, double d ) { vsp::AddFitModelTargetPtsFixedU(a, b, c, d); } },
+    { "AddFitModelTargetPtsFixedW", []( const string &a, int b, const vector<vec3d> &c, double d ) { vsp::AddFitModelTargetPtsFixedW(a, b, c, d); } },
+};
+
+static const std::map< string, std::function< void(const string &a, int b, const vector<vec3d> &c, double d, double e) > > kApi_sivdd = {
+    { "AddFitModelTargetPtsFixedUW", []( const string &a, int b, const vector<vec3d> &c, double d, double e ) { vsp::AddFitModelTargetPtsFixedUW(a, b, c, d, e); } },
 };
 
 static const std::map< string, std::function< void(const string &a, const string &b) > > kApi_ss = {
