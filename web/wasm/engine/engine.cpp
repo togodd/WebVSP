@@ -871,6 +871,15 @@ void Watch( const string &label = "", bool force = false )
     }
     if ( !changed.empty() || !removed.empty() || tree_changed || force )
     {
+        // A change made through the API -- the Python console included -- has to
+        // ask the screens to re-lay out the way a screen's own edit does, or the
+        // Geom Browser keeps its old rows until the next GUI interaction. The
+        // message only marks the screens for the next timer tick (1/30 s), which
+        // MirrorPump already runs.
+        if ( Vehicle *veh = VehicleMgr.GetVehicle() )
+        {
+            veh->UpdateGUI();
+        }
 #ifdef WEBVSP_SCRIPT_GUARD_TEST
         InjectGuardedWriteScript( "watch" );
 #endif
