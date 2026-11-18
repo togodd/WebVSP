@@ -45,6 +45,9 @@ interface VspModule {
     readdir(path: string): string[]
     isFile(mode: number): boolean
     unlink(path: string): void
+    rmdir(path: string): void
+    rename(from: string, to: string): void
+    mkdir(path: string): void
   }
 }
 
@@ -474,6 +477,49 @@ export async function engineListFiles(root: string): Promise<EngineFileInfo[]> {
   return out
 }
 
+export interface EngineEntryInfo extends EngineFileInfo { isDir: boolean }
+
+/** Files and folders below a directory of the engine file system. */
+export async function engineListEntries(root: string): Promise<EngineEntryInfo[]> {
+  const vsp = await load()
+  const out: EngineEntryInfo[] = []
+  const walk = (dir: string) => {
+    if (!vsp.FS.analyzePath(dir).exists) return
+    checkedWorkspacePath(vsp.FS, dir)
+    for (const name of vsp.FS.readdir(dir)) {
+      if (name === '.' || name === '..') continue
+      const path = `${dir === '/' ? '' : dir}/${name}`
+      const st = (vsp.FS.lstat ?? vsp.FS.stat).call(vsp.FS, path)
+      if (vsp.FS.isFile(st.mode)) out.push({ path, name, size: st.size, mtime: st.mtime.getTime(), isDir: false })
+      else if ((st.mode & 0o170000) === 0o040000) {
+        out.push({ path, name, size: 0, mtime: st.mtime.getTime(), isDir: true })
+        walk(path)
+      }
+    }
+  }
+  walk(root)
+  return out
+}
+
+/** Remove a file, or a folder and everything under it, from the workspace. */
+export async function engineDeletePath(path: string): Promise<void> {
+  const vsp = await load()
+  assertWorkspaceWritable()
+  const target = checkedWorkspacePath(vsp.FS, workspacePath(path), { allowRoot: false })
+  if (!vsp.FS.analyzePath(target).exists) throw new Error(`File not found: ${path}`)
+  const remove = (item: string) => {
+    const st = (vsp.FS.lstat ?? vsp.FS.stat).call(vsp.FS, item)
+    if (vsp.FS.isFile(st.mode)) { vsp.FS.unlink(item); return }
+    for (const name of vsp.FS.readdir(item)) {
+      if (name === '.' || name === '..') continue
+      remove(`${item}/${name}`)
+    }
+    vsp.FS.rmdir(item)
+  }
+  remove(target)
+  await persistWorkspaceNow()
+}
+
 /** Remove a file from the engine file system (the workspace's delete). */
 export async function engineDeleteFile(path: string): Promise<void> {
   const vsp = await load()
@@ -482,6 +528,39 @@ export async function engineDeleteFile(path: string): Promise<void> {
   if (!vsp.FS.isFile(vsp.FS.stat(target).mode)) throw new Error(`File not found: ${path}`)
   vsp.FS.unlink(target)
   await persistWorkspaceNow()
+}
+
+/** Rename a file or folder inside the workspace. */
+export async function engineRenamePath(from: string, to: string): Promise<string> {
+  const vsp = await load()
+  assertWorkspaceWritable()
+  const source = checkedWorkspacePath(vsp.FS, workspacePath(from), { allowRoot: false })
+  const target = checkedWorkspacePath(vsp.FS, workspacePath(to), { missingLeaf: true, allowRoot: false })
+  if (vsp.FS.analyzePath(source).exists === false) throw new Error(`File not found: ${from}`)
+  if (vsp.FS.analyzePath(target).exists) throw new Error(`Already exists: ${to}`)
+  if (!vsp.FS.analyzePath(dirname(target)).exists) throw new Error(`Folder not found: ${dirname(target)}`)
+  vsp.FS.rename(source, target)
+  await persistWorkspaceNow()
+  return target
+}
+
+/** Create one folder inside the workspace; its parent must already exist. */
+export async function engineMakeDir(path: string): Promise<string> {
+  const vsp = await load()
+  assertWorkspaceWritable()
+  const target = checkedWorkspacePath(vsp.FS, workspacePath(path), { missingLeaf: true, allowRoot: false })
+  if (vsp.FS.analyzePath(target).exists) throw new Error(`Already exists: ${path}`)
+  if (!vsp.FS.analyzePath(dirname(target)).exists) throw new Error(`Folder not found: ${dirname(target)}`)
+  vsp.FS.mkdir(target)
+  await persistWorkspaceNow()
+  return target
+}
+
+/** Point the live model at a new workspace path without writing anything. */
+export async function setEngineModelFileName(path: string): Promise<void> {
+  await load()
+  assertWorkspaceWritable()
+  await call('setVspFileName', workspacePath(path))
 }
 
 export async function engineStatFile(path: string): Promise<{ size: number; mtime: number } | null> {

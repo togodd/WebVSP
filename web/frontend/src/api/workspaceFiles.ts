@@ -2,21 +2,21 @@
 // four things the panel does with it (list, preview, download, delete).
 import {
   downloadEngineFile,
-  engineDeleteFile,
-  engineListFiles,
+  engineDeletePath,
+  engineListEntries,
   persistWorkspaceNow,
   readEngineFile,
 } from './wasmEngine'
-import type { EngineFileInfo } from './wasmEngine'
+import type { EngineEntryInfo } from './wasmEngine'
 import { useLocale } from '../i18n'
 
 export const WORKSPACE_ROOT = '/work'
 /** Preview reads at most this much; bigger files load on demand after a warning. */
 export const PREVIEW_LIMIT = 64 * 1024
 
-export type FileKind = 'model' | 'mesh' | 'aero' | 'result' | 'table' | 'text' | 'image' | 'script' | 'archive' | 'other'
+export type FileKind = 'folder' | 'model' | 'mesh' | 'aero' | 'result' | 'table' | 'text' | 'image' | 'script' | 'archive' | 'other'
 
-export interface WorkspaceFile extends EngineFileInfo {
+export interface WorkspaceFile extends EngineEntryInfo {
   /** Path relative to the workspace root, without the leading slash. */
   rel: string
   kind: FileKind
@@ -64,17 +64,17 @@ export function isPreviewable(kind: FileKind): boolean {
   return kind === 'text' || kind === 'table' || kind === 'script' || kind === 'image'
 }
 
-function toWorkspaceFile(file: EngineFileInfo): WorkspaceFile {
+function toWorkspaceFile(file: EngineEntryInfo): WorkspaceFile {
   const rel = file.path.startsWith(WORKSPACE_ROOT + '/') ? file.path.slice(WORKSPACE_ROOT.length + 1) : file.name
-  const spec = classify(file.name)
+  const spec = file.isDir ? { kind: 'folder' as const } : classify(file.name)
   const dot = file.name.lastIndexOf('.')
   return { ...file, rel, kind: spec.kind, ext: dot > 0 ? file.name.slice(dot + 1).toLowerCase() : '' }
 }
 
-/** Every file under the workspace root, sorted by relative path. */
+/** Every file and folder under a workspace directory, sorted by relative path. */
 export async function listWorkspace(root = WORKSPACE_ROOT): Promise<WorkspaceFile[]> {
-  const files = await engineListFiles(root)
-  return files
+  const entries = await engineListEntries(root)
+  return entries
     .map(toWorkspaceFile)
     .sort((a, b) => a.rel.localeCompare(b.rel, undefined, { numeric: true, sensitivity: 'base' }))
 }
@@ -106,7 +106,7 @@ export async function downloadWorkspaceFile(file: WorkspaceFile): Promise<void> 
 }
 
 export async function deleteWorkspaceFile(file: WorkspaceFile): Promise<void> {
-  await engineDeleteFile(file.path)
+  await engineDeletePath(file.path)
   // The deletion already succeeded in the live workspace. Keep the listing and
   // current-model marker accurate even if persistence fails; its store reports
   // that failure separately.

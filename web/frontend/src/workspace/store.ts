@@ -6,18 +6,21 @@
 // interrupt a download/delete operation.
 import { create } from 'zustand'
 import { workspaceMessage as wm, type WorkspaceMessage } from './i18n'
-import { markWorkspaceModelDeleted } from './modelAssociation'
+import { markWorkspaceModelDeleted, useModelAssociation } from './modelAssociation'
 import {
   deleteWorkspaceFile,
   downloadWorkspaceFile,
   listWorkspace,
   type WorkspaceFile,
+  WORKSPACE_ROOT,
 } from '../api/workspaceFiles'
 
 export type SortKey = 'name' | 'size' | 'time'
 
 interface WorkspaceState {
   open: boolean
+  /** The folder the list shows; always inside the workspace. */
+  root: string
   files: WorkspaceFile[]
   query: string
   sort: SortKey
@@ -31,9 +34,15 @@ interface WorkspaceState {
   refresh: (preserveMessage?: boolean) => Promise<void>
   setQuery: (query: string) => void
   setSort: (sort: SortKey) => void
+  /** Show another workspace folder (a folder row or the breadcrumb). */
+  enter: (path: string) => Promise<void>
+  /** Go up one folder; the workspace root is the ceiling. */
+  up: () => Promise<void>
   download: (file: WorkspaceFile) => Promise<void>
   remove: (file: WorkspaceFile) => Promise<void>
 }
+
+const useModelAssociationPath = () => useModelAssociation.getState().path
 
 let seq = 0
 let operation = 0
@@ -42,8 +51,8 @@ let timer: ReturnType<typeof setTimeout> | undefined
 let generation = 0
 
 // Serialize all listings, including manual and post-delete refreshes.
-function listSerial(): Promise<WorkspaceFile[]> {
-  const result = listTail.then(() => listWorkspace())
+function listSerial(root: string): Promise<WorkspaceFile[]> {
+  const result = listTail.then(() => listWorkspace(root))
   listTail = result.catch(() => {})
   return result
 }
@@ -71,7 +80,7 @@ async function poll(run: number) {
   if (!useWorkspaceFiles.getState().busy) {
     const token = seq
     try {
-      const files = await listSerial()
+      const files = await listSerial(useWorkspaceFiles.getState().root)
       if (run === generation && token === seq && useWorkspaceFiles.getState().open && visible()) {
         useWorkspaceFiles.setState({ files, loaded: true })
       }
@@ -92,6 +101,7 @@ function startPolling() {
 
 export const useWorkspaceFiles = create<WorkspaceState>((set, get) => ({
   open: false,
+  root: WORKSPACE_ROOT,
   files: [],
   query: '',
   sort: 'name',
@@ -115,7 +125,7 @@ export const useWorkspaceFiles = create<WorkspaceState>((set, get) => ({
     const priorMessage = get().message
     set({ busy: true, ...(preserveMessage ? {} : { message: '' }) })
     try {
-      const files = await listSerial()
+      const files = await listSerial(get().root)
       if (token !== seq || owner !== operation) return
       set({ files, loaded: true, busy: false, message: preserveMessage ? priorMessage : (files.length ? '' : wm('empty')) })
     } catch (error) {
@@ -125,6 +135,19 @@ export const useWorkspaceFiles = create<WorkspaceState>((set, get) => ({
   },
 
   setQuery: (query) => set({ query }),
+
+  enter: async (path) => {
+    if (!path.startsWith(WORKSPACE_ROOT)) return
+    set({ root: path, files: [], loaded: false })
+    await get().refresh(true)
+  },
+
+  up: async () => {
+    const root = get().root
+    if (root === WORKSPACE_ROOT) return
+    const parent = root.slice(0, root.lastIndexOf('/')) || WORKSPACE_ROOT
+    await get().enter(parent)
+  },
 
   setSort: (sort) => {
     const { sort: current, descending } = get()
@@ -150,9 +173,12 @@ export const useWorkspaceFiles = create<WorkspaceState>((set, get) => ({
     set({ busy: true })
     try {
       await deleteWorkspaceFile(file)
-      markWorkspaceModelDeleted(file.path)
+      const associated = useModelAssociationPath()
+      if (associated && (associated === file.path || (file.isDir && associated.startsWith(`${file.path}/`)))) {
+        markWorkspaceModelDeleted(associated)
+      }
       ++seq // Also invalidate listings started while deletion was pending.
-      const files = await listSerial()
+      const files = await listSerial(get().root)
       if (owner === operation) set({ files, loaded: true, busy: false, message: wm('deleted', { name: file.name }) })
     } catch (error) {
       if (owner === operation) set({ busy: false, message: wm('operationFailed', { error: error instanceof Error ? error.message : String(error) }) })
@@ -174,6 +200,7 @@ export function visibleFiles(state: FilterState): WorkspaceFile[] {
   }
   const sign = state.descending ? -1 : 1
   filtered.sort((a, b) => {
+    if (a.isDir !== b.isDir) return a.isDir ? -1 : 1
     let primary = 0
     if (state.sort === 'size') primary = a.size - b.size
     else if (state.sort === 'time') primary = a.mtime - b.mtime

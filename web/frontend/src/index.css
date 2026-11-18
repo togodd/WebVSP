@@ -780,6 +780,7 @@ button.danger:hover:not(:disabled),
 .ws-kind-table, .ws-kind-text { color: var(--success); }
 .ws-kind-image { color: #c59be3; }
 .ws-kind-script { color: #76d2c0; }
+.ws-kind-folder { color: #d8b26a; }
 .ws-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws-current { color: #6fb3ff; font-size: 10px; }
 .ws-size { width: 62px; flex: none; text-align: right; color: var(--fg-3); }
@@ -790,6 +791,22 @@ button.danger:hover:not(:disabled),
 .ws-sort { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; }
 .ws-sort.ws-size { width: 62px; text-align: right; }
 .ws-sort.ws-time { width: 70px; text-align: right; }
+.ws-toolbar { gap: 4px; }
+.ws-toolbar button { flex: 1; }
+.ws-path {
+  flex: none; display: flex; align-items: center; gap: 1px; min-width: 0;
+  padding: 2px 8px 3px; font-size: 11px; color: var(--fg-3);
+  border-bottom: 1px solid var(--line); overflow: hidden;
+}
+.ws-crumb {
+  background: none; border: 0; padding: 1px 3px; border-radius: 3px;
+  font: inherit; color: var(--fg-2); cursor: pointer; max-width: 140px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ws-crumb:hover { background: var(--bg-4); color: var(--fg-0); }
+.ws-crumb-seg { display: inline-flex; align-items: center; min-width: 0; }
+.ws-crumb-sep { color: var(--fg-3); padding: 0 1px; }
+.ws-rename { height: 18px; font-size: 11px; padding: 0 4px; }
 .ws-head, .ws-row { min-width: 360px; }
 .ws-head { overflow: hidden; }
 @media (max-width: 700px) {

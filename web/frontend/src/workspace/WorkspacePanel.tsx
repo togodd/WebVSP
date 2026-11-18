@@ -4,12 +4,12 @@
 // 选择规则与桌面文件管理器一致：单击选中并取焦点，Ctrl/⌘ 单击切换，Shift 单击扩展范围，
 // 方向键移动，Ctrl/⌘+A 全选，Ctrl/⌘+C 复制路径，Enter 打开/查看，Delete 删除。
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { formatSize, formatTime, type WorkspaceFile } from '../api/workspaceFiles'
+import { formatSize, formatTime, WORKSPACE_ROOT, type WorkspaceFile } from '../api/workspaceFiles'
 import { FilePreview } from './FilePreview'
 import { useWorkspaceFiles, visibleFiles } from './store'
 import { openWorkspaceModel } from '../api/openWorkspaceModel'
-import { useModelAssociation } from './modelAssociation'
-import { uploadWorkspaceFiles } from '../api/wasmEngine'
+import { renameWorkspaceModelAssociation, useModelAssociation } from './modelAssociation'
+import { engineMakeDir, engineRenamePath, setEngineModelFileName, uploadWorkspaceFiles } from '../api/wasmEngine'
 import { useWorkspacePersistence } from '../api/workspacePersistence'
 import { useWorkspaceText, renderWorkspaceMessage, workspaceError, workspaceMessage as wm } from './i18n'
 
@@ -37,6 +37,9 @@ export function WorkspacePanel() {
   const open = useWorkspaceFiles((s) => s.open)
   const close = useWorkspaceFiles((s) => s.close)
   const files = useWorkspaceFiles((s) => s.files)
+  const root = useWorkspaceFiles((s) => s.root)
+  const enter = useWorkspaceFiles((s) => s.enter)
+  const up = useWorkspaceFiles((s) => s.up)
   const query = useWorkspaceFiles((s) => s.query)
   const setQuery = useWorkspaceFiles((s) => s.setQuery)
   const sort = useWorkspaceFiles((s) => s.sort)
@@ -73,6 +76,7 @@ export function WorkspacePanel() {
   const [preview, setPreview] = useState<WorkspaceFile | null>(null)
   const [pendingDelete, setPendingDelete] = useState<WorkspaceFile[] | null>(null)
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set())
+  const [renaming, setRenaming] = useState<{ path: string; value: string } | null>(null)
   const [focused, setFocused] = useState<string | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; paths: string[] } | null>(null)
   const resize = useRef<{ x: number; width: number } | null>(null)
@@ -147,10 +151,59 @@ export function WorkspacePanel() {
       setUploading(false)
     }
   }
-  const viewLabel = (file: WorkspaceFile) => t(file.kind === 'model' ? 'openModel' : 'view')
+  const baseName = (path: string) => path.slice(path.lastIndexOf('/') + 1)
+  const dirOf = (path: string) => path.slice(0, path.lastIndexOf('/')) || WORKSPACE_ROOT
+  const viewLabel = (file: WorkspaceFile) => t(file.kind === 'model' ? 'openModel' : file.isDir ? 'openFolder' : 'view')
   const viewFile = (file: WorkspaceFile) => {
+    if (file.isDir) { void enter(file.path); return }
     if (file.kind === 'model') { setOpenError(''); setPendingOpen(file) }
     else setPreview(file)
+  }
+  const report = (error: unknown) => useWorkspaceFiles.setState({ message: wm('operationFailed', { error: error instanceof Error ? error.message : String(error) }) })
+  const startRename = (file: WorkspaceFile) => {
+    setSelected(new Set([file.path]))
+    setFocused(file.path)
+    anchor.current = file.path
+    setRenaming({ path: file.path, value: baseName(file.path) })
+  }
+  const commitRename = async () => {
+    const current = renaming
+    if (!current) return
+    setRenaming(null)
+    const name = current.value.trim()
+    if (!name || name === baseName(current.path)) return
+    if (/[\\/]/.test(name) || name === '.' || name === '..') {
+      useWorkspaceFiles.setState({ message: wm('nameInvalid') })
+      return
+    }
+    const next = `${dirOf(current.path)}/${name}`
+    try {
+      await engineRenamePath(current.path, next)
+      if (useModelAssociation.getState().path === current.path) {
+        await setEngineModelFileName(next)
+        renameWorkspaceModelAssociation(current.path, next)
+      }
+      await useWorkspaceFiles.getState().refresh(true)
+      setSelected(new Set([next]))
+      setFocused(next)
+      anchor.current = next
+      useWorkspaceFiles.setState({ message: wm('renamed', { name }) })
+    } catch (error) { report(error) }
+  }
+  const createFolder = async (base = root) => {
+    const taken = new Set(files.map((f) => f.path))
+    let name = t('newFolderName')
+    let path = `${base}/${name}`
+    for (let n = 2; taken.has(path); n++) { name = `${t('newFolderName')} ${n}`; path = `${base}/${name}` }
+    try {
+      await engineMakeDir(path)
+      await useWorkspaceFiles.getState().refresh(true)
+      setSelected(new Set([path]))
+      setFocused(path)
+      anchor.current = path
+      setRenaming({ path, value: name })
+      useWorkspaceFiles.setState({ message: wm('folderCreated', { name }) })
+    } catch (error) { report(error) }
   }
   const focusedRow = () => shown.find((f) => f.path === focused) ?? null
   const selectedFiles = () => shown.filter((f) => selected.has(f.path))
@@ -230,6 +283,17 @@ export function WorkspacePanel() {
       focusRow(target.path)
     }
     const mod = e.ctrlKey || e.metaKey
+    if (mod && e.shiftKey && e.key.toLowerCase() === 'n') {
+      e.preventDefault()
+      const only = selectedFiles()
+      void createFolder(only.length === 1 && only[0].isDir ? only[0].path : root)
+      return
+    }
+    if (e.key === 'F2') {
+      const target = focusedRow()
+      if (target) { e.preventDefault(); startRename(target) }
+      return
+    }
     if (mod && e.key.toLowerCase() === 'a') { e.preventDefault(); selectAll(); return }
     if (mod && e.key.toLowerCase() === 'c') { e.preventDefault(); void copyPaths(selectedFiles()); return }
     if (e.key === 'Escape') { setSelected(new Set()); setFocused(null); return }
@@ -262,11 +326,20 @@ export function WorkspacePanel() {
     const single = targets.length === 1 ? targets[0] : null
     const entries: (MenuItem | false)[] = [
       single ? {
-        id: 'open', label: single.kind === 'model' ? t('openModel') : t('view'), hint: 'Enter', icon: 'view',
+        id: 'open', label: viewLabel(single), hint: 'Enter', icon: 'view',
         run: () => viewFile(single),
       } : false,
+      single ? {
+        id: 'rename', label: t('rename'), hint: 'F2', icon: 'text',
+        run: () => startRename(single),
+      } : false,
       {
-        id: 'download', icon: 'download', disabled: actionBusy,
+        id: 'newFolder', icon: 'newFolder', label: t('newFolder'), hint: 'Ctrl+Shift+N',
+        disabled: writeDisabled,
+        run: () => void createFolder(single?.isDir ? single.path : root),
+      },
+      {
+        id: 'download', icon: 'download', disabled: actionBusy || targets.some((file) => file.isDir),
         label: targets.length > 1 ? t('downloadMany', { count: targets.length }) : t('download'),
         run: () => { for (const file of targets) void download(file) },
       },
@@ -336,13 +409,33 @@ export function WorkspacePanel() {
         openMenu(e.clientX, e.clientY, targets)
       }}
     >
-      <span className={`ws-icon ws-kind-${file.kind}`}>{glyph(file.kind)}</span>
-      <span className="ws-name" title={file.rel}>{file.rel}{file.path === associatedPath && <span className="ws-current"> {t('current')}</span>}</span>
+      <span className={`ws-icon ws-kind-${file.kind}`}>{file.isDir ? '▥' : glyph(file.kind)}</span>
+      {renaming?.path === file.path ? (
+        <input
+          className="ws-name ws-rename"
+          data-testid="ws-rename-input"
+          autoFocus
+          onFocus={(e) => e.currentTarget.select()}
+          value={renaming.value}
+          aria-label={t('rename')}
+          onChange={(e) => setRenaming({ path: file.path, value: e.target.value })}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          onBlur={() => setRenaming(null)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') { e.preventDefault(); void commitRename() }
+            else if (e.key === 'Escape') { e.preventDefault(); setRenaming(null) }
+            e.stopPropagation()
+          }}
+        />
+      ) : (
+        <span className="ws-name" title={file.rel}>{file.path.slice(root.length + 1)}{file.path === associatedPath && <span className="ws-current"> {t('current')}</span>}</span>
+      )}
       <span className="ws-size">{formatSize(file.size)}</span>
       <span className="ws-time">{formatTime(file.mtime)}</span>
       <span className="ws-ops" onMouseDown={(e) => e.stopPropagation()}>
         <button className="ghost ws-action" aria-label={`${viewLabel(file)} ${file.name}`} title={viewLabel(file)} onClick={() => viewFile(file)}><Icon name="view" /></button>
-        <button className="ghost ws-action" aria-label={`${t('download')} ${file.name}`} title={t('download')} disabled={actionBusy} onClick={() => void download(file)}><Icon name="download" /></button>
+        {!file.isDir && <button className="ghost ws-action" aria-label={`${t('download')} ${file.name}`} title={t('download')} disabled={actionBusy} onClick={() => void download(file)}><Icon name="download" /></button>}
         <button className="ghost ws-action" aria-label={`${t('delete')} ${file.name}`} title={t('delete')} disabled={writeDisabled} onClick={() => setPendingDelete([file])}><Icon name="delete" /></button>
       </span>
     </div>
@@ -354,13 +447,14 @@ export function WorkspacePanel() {
         <div className="ws-title">
           <span>{t('title')}</span>
           <span className="results-titlebuttons">
-            <span className="ws-count" data-testid="ws-count">{t('files', { count: files.length })}</span>
+            <span className="ws-count" data-testid="ws-count">{t('files', { count: files.filter((file) => !file.isDir).length })}</span>
             <button className="ghost" title={t('close')} aria-label={t('close')} onClick={close}>✕</button>
           </span>
         </div>
 
-        <div className="py-console-workspace">
+        <div className="py-console-workspace ws-toolbar">
           <button type="button" data-testid="ws-upload" disabled={writeDisabled} onClick={() => picker.current?.click()}>{t('uploadFiles')}</button>
+          <button type="button" data-testid="ws-new-folder" disabled={writeDisabled} onClick={() => void createFolder(root)}>{t('newFolder')}</button>
           <input
             ref={picker}
             type="file"
@@ -385,6 +479,17 @@ export function WorkspacePanel() {
             data-testid="ws-search"
             onChange={(e) => setQuery(e.target.value)}
           />
+        </div>
+
+        <div className="ws-path" data-testid="ws-path">
+          {root !== WORKSPACE_ROOT && (
+            <button className="ws-crumb" title={t('up')} aria-label={t('up')} onClick={() => void up()}>↑</button>
+          )}
+          <button className="ws-crumb" onClick={() => void enter(WORKSPACE_ROOT)}>{t('title')}</button>
+          {root.slice(WORKSPACE_ROOT.length + 1).split('/').filter(Boolean).map((segment, index, parts) => {
+            const path = `${WORKSPACE_ROOT}/${parts.slice(0, index + 1).join('/')}`
+            return <span key={path} className="ws-crumb-seg"><span className="ws-crumb-sep">/</span><button className="ws-crumb" onClick={() => void enter(path)}>{segment}</button></span>
+          })}
         </div>
 
         <div
@@ -528,11 +633,19 @@ export function WorkspacePanel() {
         <div className="ws-modal-backdrop" onPointerDown={() => setPendingDelete(null)}>
           <div className="ws-modal ws-confirm" onPointerDown={(e) => e.stopPropagation()} role="dialog" aria-label={t('deleteFile')}>
             <div className="ws-modal-title">
-              <span>{pendingDelete.length > 1 ? t('deleteManyTitle', { count: pendingDelete.length }) : t('deleteTitle', { name: pendingDelete[0].name })}</span>
+              <span>{pendingDelete.length > 1
+                ? t('deleteManyTitle', { count: pendingDelete.length })
+                : pendingDelete[0].isDir
+                  ? t('deleteFolderTitle', { name: pendingDelete[0].name })
+                  : t('deleteTitle', { name: pendingDelete[0].name })}</span>
             </div>
             <div className="ws-modal-body">
               <div className="ws-hint">
-                {pendingDelete.length > 1 ? t('deleteManyWarning') : t('deleteWarning')}
+                {pendingDelete.length > 1
+                  ? t('deleteManyWarning')
+                  : pendingDelete[0].isDir
+                    ? t('deleteFolderWarning', { count: files.filter((f) => f.path.startsWith(`${pendingDelete[0].path}/`)).length })
+                    : t('deleteWarning')}
                 {' '}{pendingDelete.some((file) => file.path === associatedPath) && t('associatedWarning')}
               </div>
             </div>
@@ -547,7 +660,7 @@ export function WorkspacePanel() {
   )
 }
 
-type MenuIconName = 'view' | 'download' | 'delete' | 'copy' | 'all' | 'clear' | 'text'
+type MenuIconName = 'view' | 'download' | 'delete' | 'copy' | 'all' | 'clear' | 'text' | 'newFolder' | 'rename'
 
 function Icon({ name }: { name: MenuIconName }) {
   return <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -556,6 +669,8 @@ function Icon({ name }: { name: MenuIconName }) {
     {name === 'delete' && <><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5" /></>}
     {name === 'copy' && <><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M15 5H6a2 2 0 0 0-2 2v9" /></>}
     {name === 'all' && <><path d="M4 6h16M4 12h16M4 18h10" /><path d="M3 4v4M3 16v4" /></>}
+    {name === 'newFolder' && <><path d="M3 6h6l2 2h10v11H3z" /><path d="M12 12v5m-2.5-2.5h5" /></>}
+    {name === 'rename' && <><path d="M4 20h4L19 9l-4-4L4 16z" /><path d="m13 7 4 4" /></>}
     {name === 'clear' && <><path d="m5 5 14 14M19 5 5 19" /></>}
     {name === 'text' && <><path d="M4 6h16M4 12h10M4 18h7" /></>}
   </svg>

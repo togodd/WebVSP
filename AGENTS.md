@@ -201,11 +201,15 @@ cannot overwrite what another has committed (it turns read-only and asks the use
 Python run. Model autosave still restores only the model, as an unsaved draft.
 
 The Workspace panel (`workspace/WorkspacePanel.tsx`) behaves like a file manager and never shows
-the `/work` prefix: rows are relative paths, and clicking one selects it and moves the keyboard
-there (Ctrl/Command-click toggles, Shift-click extends, arrows move, Ctrl/Command+A selects all,
-Ctrl/Command+C copies the relative paths, Enter opens or views, Delete deletes). The context
-menu carries icons, sections and the shortcut hints, and its actions apply to the whole
-selection. Selecting several files and choosing Download/Delete acts on all of them.
+the `/work` prefix: rows are names relative to the folder being shown (the breadcrumb walks up),
+and clicking one selects it and moves the keyboard there (Ctrl/Command-click toggles, Shift-click
+extends, arrows move, Ctrl/Command+A selects all, Ctrl/Command+C copies the relative paths, F2
+renames, Enter opens a file or enters a folder, Delete deletes). The context menu carries icons,
+sections and the shortcut hints, and its actions apply to the whole selection. Selecting several
+entries and choosing Download/Delete acts on all of them; a folder deletes recursively after its
+own confirmation. "New folder" (the toolbar button, the menu, or Ctrl/Command+Shift+N) creates a
+folder in the current one and starts renaming it. Renaming the open model's file also points the
+live model at the new name, so Save keeps writing there.
 
 Python sees the same `/work`: `dualWasmProbe/sharedFsMount.ts` mounts a bridge-backed file system
 into Pyodide, and `api/pythonSharedFs.ts` performs each operation against the engine's own FS, so

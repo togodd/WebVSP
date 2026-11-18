@@ -3,17 +3,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../api/wasmEngine', () => ({
-  engineListFiles: vi.fn(),
+  engineListEntries: vi.fn(),
   readEngineFile: vi.fn(),
   downloadEngineFile: vi.fn(),
   persistWorkspaceNow: vi.fn(async () => {}),
-  engineDeleteFile: vi.fn(),
+  engineDeletePath: vi.fn(),
 }))
 
 import { renderWorkspaceMessage, workspaceMessage } from './i18n'
 import { useLocale } from '../i18n'
 import { classify, formatSize, formatTime, listWorkspace } from '../api/workspaceFiles'
-import { downloadEngineFile, engineDeleteFile, engineListFiles, persistWorkspaceNow } from '../api/wasmEngine'
+import { downloadEngineFile, engineDeletePath, engineListEntries, persistWorkspaceNow } from '../api/wasmEngine'
 import { useWorkspaceFiles, visibleFiles, type FilterState } from './store'
 import type { WorkspaceFile } from '../api/workspaceFiles'
 import { useModelAssociation, associateWorkspaceModel, clearWorkspaceModelAssociation } from './modelAssociation'
@@ -24,6 +24,7 @@ const file = (rel: string, size = 10, mtime = 1000): WorkspaceFile => ({
   rel,
   size,
   mtime,
+  isDir: false,
   kind: classify(rel).kind,
   ext: rel.includes('.') ? rel.split('.').pop()! : '',
 })
@@ -111,9 +112,9 @@ describe('visibleFiles', () => {
 
 describe('listWorkspace', () => {
   it('turns engine entries into workspace files with a relative path', async () => {
-    vi.mocked(engineListFiles).mockResolvedValueOnce([
-      { path: '/work/x/b.vsp3', name: 'b.vsp3', size: 5, mtime: 1 },
-      { path: '/work/a/csv.csv', name: 'csv.csv', size: 6, mtime: 2 },
+    vi.mocked(engineListEntries).mockResolvedValueOnce([
+      { path: '/work/x/b.vsp3', name: 'b.vsp3', size: 5, mtime: 1, isDir: false },
+      { path: '/work/a/csv.csv', name: 'csv.csv', size: 6, mtime: 2, isDir: false },
     ])
     const files = await listWorkspace()
     expect(files.map((f) => f.rel)).toEqual(['a/csv.csv', 'x/b.vsp3'])
@@ -143,23 +144,23 @@ describe('workspace store', () => {
       addEventListener: (_: string, listener: () => void) => listeners.add(listener),
       removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
     } })
-    vi.mocked(engineListFiles).mockResolvedValue([])
+    vi.mocked(engineListEntries).mockResolvedValue([])
 
     useWorkspaceFiles.getState().toggle()
-    await vi.waitFor(() => expect(engineListFiles).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(engineListEntries).toHaveBeenCalledTimes(1))
     await vi.advanceTimersByTimeAsync(1000)
-    await vi.waitFor(() => expect(engineListFiles).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(engineListEntries).toHaveBeenCalledTimes(2))
 
     visibility = 'hidden'
     listeners.forEach((listener) => listener())
     await vi.advanceTimersByTimeAsync(2000)
-    expect(engineListFiles).toHaveBeenCalledTimes(2)
+    expect(engineListEntries).toHaveBeenCalledTimes(2)
   })
 
   it('does not let an automatic refresh clobber a delete operation', async () => {
     vi.useFakeTimers()
-    vi.mocked(engineListFiles).mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve([]), 100)))
-    vi.mocked(engineDeleteFile).mockResolvedValue()
+    vi.mocked(engineListEntries).mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve([]), 100)))
+    vi.mocked(engineDeletePath).mockResolvedValue()
     const target = file('gone.txt')
     useWorkspaceFiles.setState({ files: [target], loaded: true })
     useWorkspaceFiles.getState().toggle()
@@ -170,15 +171,15 @@ describe('workspace store', () => {
   })
 
   it('deletes then reloads the list', async () => {
-    vi.mocked(engineListFiles).mockResolvedValue([
-      { path: '/work/keep.txt', name: 'keep.txt', size: 1, mtime: 1 },
+    vi.mocked(engineListEntries).mockResolvedValue([
+      { path: '/work/keep.txt', name: 'keep.txt', size: 1, mtime: 1, isDir: false },
     ])
-    vi.mocked(engineDeleteFile).mockResolvedValue()
+    vi.mocked(engineDeletePath).mockResolvedValue()
     useWorkspaceFiles.setState({ files: [file('gone.txt')], loaded: true })
 
     await useWorkspaceFiles.getState().remove(file('gone.txt'))
 
-    expect(engineDeleteFile).toHaveBeenCalledWith('/work/gone.txt')
+    expect(engineDeletePath).toHaveBeenCalledWith('/work/gone.txt')
     expect(persistWorkspaceNow).toHaveBeenCalledTimes(1)
     expect(useWorkspaceFiles.getState().files.map((f) => f.rel)).toEqual(['keep.txt'])
     expect(useWorkspaceFiles.getState().message).toMatchObject({ key: 'deleted' })
@@ -192,14 +193,14 @@ describe('workspace store', () => {
     await useWorkspaceFiles.getState().download(target)
 
     expect(downloadEngineFile).toHaveBeenCalledWith('/work/dir/wing.vsp3', 'wing.vsp3')
-    expect(engineDeleteFile).not.toHaveBeenCalled()
+    expect(engineDeletePath).not.toHaveBeenCalled()
     expect(persistWorkspaceNow).not.toHaveBeenCalled()
     expect(useWorkspaceFiles.getState()).toMatchObject({ files: [target], message: { key: 'downloaded' }, busy: false })
   })
 
   it('reflects live deletion even when browser storage rejects the checkpoint', async () => {
-    vi.mocked(engineListFiles).mockResolvedValueOnce([])
-    vi.mocked(engineDeleteFile).mockResolvedValueOnce()
+    vi.mocked(engineListEntries).mockResolvedValueOnce([])
+    vi.mocked(engineDeletePath).mockResolvedValueOnce()
     vi.mocked(persistWorkspaceNow).mockRejectedValueOnce(new Error('Quota exceeded'))
 
     await useWorkspaceFiles.getState().remove(file('gone.txt'))
@@ -208,8 +209,8 @@ describe('workspace store', () => {
   })
 
   it('marks the associated model file as missing without touching the model', async () => {
-    vi.mocked(engineListFiles).mockResolvedValue([])
-    vi.mocked(engineDeleteFile).mockResolvedValue()
+    vi.mocked(engineListEntries).mockResolvedValue([])
+    vi.mocked(engineDeletePath).mockResolvedValue()
     const model = file('model.vsp3')
     useWorkspaceFiles.setState({ files: [model], loaded: true })
     associateWorkspaceModel(model.path, {
@@ -224,7 +225,7 @@ describe('workspace store', () => {
   })
 
   it('reports a delete failure without dropping the list', async () => {
-    vi.mocked(engineDeleteFile).mockRejectedValueOnce(new Error('File not found: /work/gone.txt'))
+    vi.mocked(engineDeletePath).mockRejectedValueOnce(new Error('File not found: /work/gone.txt'))
     useWorkspaceFiles.setState({ files: [file('gone.txt')], loaded: true, message: '' })
 
     await useWorkspaceFiles.getState().remove(file('gone.txt'))
