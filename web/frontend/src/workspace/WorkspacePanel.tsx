@@ -1,7 +1,9 @@
-// 工作区：/work 里的文件，像 MATLAB 的 Current Folder 一样列出来。
+// 工作区：列在 /work 里的文件，像 MATLAB 的 Current Folder 一样工作。
 //
 // 右侧停靠面板；列表、筛选、排序、预览、下载、删除的数据来自 workspace/store.ts。
-import { useEffect, useMemo, useRef, useState } from 'react'
+// 选择规则与桌面文件管理器一致：单击选中并取焦点，Ctrl/⌘ 单击切换，Shift 单击扩展范围，
+// 方向键移动，Ctrl/⌘+A 全选，Ctrl/⌘+C 复制路径，Enter 打开/查看，Delete 删除。
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { formatSize, formatTime, type WorkspaceFile } from '../api/workspaceFiles'
 import { FilePreview } from './FilePreview'
 import { useWorkspaceFiles, visibleFiles } from './store'
@@ -16,6 +18,17 @@ const MAX_W = 720
 const WIDTH_KEY = 'webvsp.workspace.width'
 const blocksWrites = (state: ReturnType<typeof useWorkspacePersistence.getState>['state']) =>
   state === 'readonly' || state === 'loading'
+
+/** One entry in the context menu; `null` is a separator. */
+type MenuItem = {
+  id: string
+  label: string
+  hint?: string
+  icon?: MenuIconName
+  disabled?: boolean
+  danger?: boolean
+  run: () => void
+} | null
 
 export function WorkspacePanel() {
   const t = useWorkspaceText()
@@ -58,9 +71,15 @@ export function WorkspacePanel() {
   const widthRef = useRef(actualWidth)
   widthRef.current = actualWidth
   const [preview, setPreview] = useState<WorkspaceFile | null>(null)
-  const [pending, setPending] = useState<WorkspaceFile | null>(null)
-  const [menu, setMenu] = useState<{ file: WorkspaceFile; x: number; y: number } | null>(null)
+  const [pendingDelete, setPendingDelete] = useState<WorkspaceFile[] | null>(null)
+  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set())
+  const [focused, setFocused] = useState<string | null>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number; paths: string[] } | null>(null)
   const resize = useRef<{ x: number; width: number } | null>(null)
+  const anchor = useRef<string | null>(null)
+  const rowEls = useRef(new Map<string, HTMLDivElement>())
+  const listRef = useRef<HTMLDivElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const onResize = () => setViewportWidth(window.innerWidth)
@@ -76,6 +95,15 @@ export function WorkspacePanel() {
   const sortLabel = (key: 'name' | 'size' | 'time', label: string) =>
     `${label}, ${t(sort === key ? (descending ? 'descending' : 'ascending') : 'unsorted')}`
   const shown = useMemo(() => visibleFiles({ files, query, sort, descending }), [files, query, sort, descending])
+  // Drop selections of files that are gone (deleted here or by a script).
+  useEffect(() => {
+    const present = new Set(shown.map((f) => f.path))
+    setSelected((old) => {
+      const next = new Set([...old].filter((path) => present.has(path)))
+      return next.size === old.size ? old : next
+    })
+    setFocused((path) => (path && present.has(path) ? path : null))
+  }, [shown])
 
   useEffect(() => {
     if (!menu) return
@@ -88,17 +116,30 @@ export function WorkspacePanel() {
     }
   }, [menu])
 
+  // Keep the menu inside the window, and give it the keyboard when it opens.
+  useLayoutEffect(() => {
+    const el = menuRef.current
+    if (!el || !menu) return
+    const box = el.getBoundingClientRect()
+    const x = Math.min(menu.x, window.innerWidth - box.width - 6)
+    const y = Math.min(menu.y, window.innerHeight - box.height - 6)
+    if (x !== menu.x || y !== menu.y) setMenu({ ...menu, x: Math.max(6, x), y: Math.max(6, y) })
+  }, [menu])
+  useEffect(() => {
+    if (!menu) return
+    const first = menuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')
+    first?.focus()
+  }, [menu])
+
   if (!open) return null
 
-  const upload = async (selected: File[]) => {
-    if (!selected.length || uploading || useWorkspaceFiles.getState().busy || blocksWrites(useWorkspacePersistence.getState().state)) return
+  const upload = async (picked: File[]) => {
+    if (!picked.length || uploading || useWorkspaceFiles.getState().busy || blocksWrites(useWorkspacePersistence.getState().state)) return
     setUploading(true)
     useWorkspaceFiles.setState({ message: wm('uploading') })
     try {
-      const paths = await uploadWorkspaceFiles(selected)
-      const first = paths[0]
-      const path = first ? first.slice(0, first.lastIndexOf('/')) : '/work'
-      useWorkspaceFiles.setState({ message: wm('uploaded', { count: paths.length, path }) })
+      const paths = await uploadWorkspaceFiles(picked)
+      useWorkspaceFiles.setState({ message: wm('uploaded', { count: paths.length }) })
       await useWorkspaceFiles.getState().refresh(true)
     } catch (error) {
       useWorkspaceFiles.setState({ message: wm('uploadFailed', { error: error instanceof Error ? error.message : String(error) }) })
@@ -111,25 +152,198 @@ export function WorkspacePanel() {
     if (file.kind === 'model') { setOpenError(''); setPendingOpen(file) }
     else setPreview(file)
   }
-  const rows = (list: WorkspaceFile[]) => list.map((file) => (
+  const focusedRow = () => shown.find((f) => f.path === focused) ?? null
+  const selectedFiles = () => shown.filter((f) => selected.has(f.path))
+  const requestDelete = (targets: WorkspaceFile[]) => {
+    if (!targets.length || blocksWrites(useWorkspacePersistence.getState().state)) return
+    setPendingDelete(targets)
+  }
+  const confirmDelete = async () => {
+    const targets = pendingDelete
+    if (!targets || blocksWrites(useWorkspacePersistence.getState().state)) return
+    setPendingDelete(null)
+    for (const file of targets) await remove(file)
+  }
+  const copyPaths = async (targets: WorkspaceFile[]) => {
+    if (!targets.length) return
+    const text = targets.map((file) => file.rel).join('\n')
+    try {
+      await navigator.clipboard.writeText(text)
+      useWorkspaceFiles.setState({ message: wm('copies', { count: targets.length }) })
+    } catch {
+      useWorkspaceFiles.setState({ message: wm('copyFailed') })
+    }
+  }
+  const focusRow = (path: string) => {
+    rowEls.current.get(path)?.focus()
+    rowEls.current.get(path)?.scrollIntoView({ block: 'nearest' })
+  }
+  /** Apply one click's selection rule and remember where a Shift range starts. */
+  const pick = (file: WorkspaceFile, change: { shift?: boolean; toggle?: boolean }) => {
+    const index = shown.findIndex((f) => f.path === file.path)
+    if (change.shift && anchor.current) {
+      const from = shown.findIndex((f) => f.path === anchor.current)
+      if (from >= 0) {
+        const [lo, hi] = from <= index ? [from, index] : [index, from]
+        setSelected(new Set(shown.slice(lo, hi + 1).map((f) => f.path)))
+        setFocused(file.path)
+        return
+      }
+    }
+    if (change.toggle) {
+      const next = new Set(selected)
+      if (next.has(file.path)) next.delete(file.path)
+      else next.add(file.path)
+      setSelected(next)
+      anchor.current = file.path
+    } else {
+      setSelected(new Set([file.path]))
+      anchor.current = file.path
+    }
+    setFocused(file.path)
+  }
+  const selectAll = () => {
+    setSelected(new Set(shown.map((f) => f.path)))
+    setFocused((path) => path ?? shown[0]?.path ?? null)
+    anchor.current = shown[0]?.path ?? null
+  }
+  const openMenu = (x: number, y: number, paths: string[]) => {
+    if (paths.length) setMenu({ x, y, paths })
+  }
+  const onListKeyDown = (e: ReactKeyboardEvent) => {
+    if (!shown.length) return
+    const current = focused ? shown.findIndex((f) => f.path === focused) : -1
+    const move = (to: number, extend: boolean) => {
+      const target = shown[Math.max(0, Math.min(shown.length - 1, to))]
+      if (!target) return
+      if (extend && anchor.current) {
+        const from = shown.findIndex((f) => f.path === anchor.current)
+        if (from >= 0) {
+          const [lo, hi] = from <= to ? [from, to] : [to, from]
+          setSelected(new Set(shown.slice(lo, hi + 1).map((f) => f.path)))
+        }
+      } else {
+        setSelected(new Set([target.path]))
+        anchor.current = target.path
+      }
+      setFocused(target.path)
+      focusRow(target.path)
+    }
+    const mod = e.ctrlKey || e.metaKey
+    if (mod && e.key.toLowerCase() === 'a') { e.preventDefault(); selectAll(); return }
+    if (mod && e.key.toLowerCase() === 'c') { e.preventDefault(); void copyPaths(selectedFiles()); return }
+    if (e.key === 'Escape') { setSelected(new Set()); setFocused(null); return }
+    if (e.key === 'ArrowDown') { e.preventDefault(); move(current + 1, e.shiftKey); return }
+    if (e.key === 'ArrowUp') { e.preventDefault(); move(current <= 0 ? 0 : current - 1, e.shiftKey); return }
+    if (e.key === 'Home') { e.preventDefault(); move(0, e.shiftKey); return }
+    if (e.key === 'End') { e.preventDefault(); move(shown.length - 1, e.shiftKey); return }
+    if (e.key === 'Enter') {
+      const target = focusedRow()
+      if (target) { e.preventDefault(); viewFile(target) }
+      return
+    }
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      const targets = selectedFiles()
+      if (targets.length) { e.preventDefault(); requestDelete(targets) }
+      return
+    }
+    if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+      const target = focusedRow()
+      if (!target) return
+      e.preventDefault()
+      const box = rowEls.current.get(target.path)?.getBoundingClientRect()
+      const paths = selected.has(target.path) ? [...selected] : [target.path]
+      openMenu(box ? box.left + 24 : 40, box ? box.bottom : 80, paths)
+    }
+  }
+  const menuFiles = menu ? shown.filter((f) => menu.paths.includes(f.path)) : []
+  const menuItems = (): MenuItem[] => {
+    const targets = menuFiles
+    const single = targets.length === 1 ? targets[0] : null
+    const entries: (MenuItem | false)[] = [
+      single ? {
+        id: 'open', label: single.kind === 'model' ? t('openModel') : t('view'), hint: 'Enter', icon: 'view',
+        run: () => viewFile(single),
+      } : false,
+      {
+        id: 'download', icon: 'download', disabled: actionBusy,
+        label: targets.length > 1 ? t('downloadMany', { count: targets.length }) : t('download'),
+        run: () => { for (const file of targets) void download(file) },
+      },
+      {
+        id: 'copy', icon: 'copy',
+        label: targets.length > 1 ? t('copyPaths', { count: targets.length }) : t('copyPath'),
+        hint: 'Ctrl+C', run: () => void copyPaths(targets),
+      },
+      null,
+      { id: 'all', icon: 'all', label: t('selectAll'), hint: 'Ctrl+A', run: selectAll },
+      { id: 'clear', icon: 'clear', label: t('clearSelection'), disabled: selected.size === 0, run: () => { setSelected(new Set()); setFocused(null) } },
+      null,
+      {
+        id: 'delete', icon: 'delete', danger: true, disabled: writeDisabled, hint: 'Del',
+        label: targets.length > 1 ? t('deleteMany', { count: targets.length }) : t('delete'),
+        run: () => requestDelete(targets),
+      },
+    ]
+    return entries.filter((entry): entry is MenuItem => entry !== false)
+  }
+  const runMenuItem = (item: Exclude<MenuItem, null>) => {
+    setMenu(null)
+    item.run()
+  }
+  const onMenuKeyDown = (e: ReactKeyboardEvent) => {
+    const items = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])]
+    const index = items.indexOf(document.activeElement as HTMLButtonElement)
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      setMenu(null)
+      const target = focusedRow()
+      if (target) focusRow(target.path)
+      else listRef.current?.focus()
+      return
+    }
+    if (e.key === 'ArrowDown') { e.preventDefault(); items[(index + 1) % items.length]?.focus(); return }
+    if (e.key === 'ArrowUp') { e.preventDefault(); items[(index - 1 + items.length) % items.length]?.focus(); return }
+    if (e.key === 'Home') { e.preventDefault(); items[0]?.focus(); return }
+    if (e.key === 'End') { e.preventDefault(); items[items.length - 1]?.focus(); return }
+  }
+
+  const rows = shown.map((file) => (
     <div
       key={file.path}
-      className="ws-row"
+      ref={(el) => { if (el) rowEls.current.set(file.path, el); else rowEls.current.delete(file.path) }}
+      className={'ws-row' + (selected.has(file.path) ? ' selected' : '') + (focused === file.path ? ' focused' : '')}
       data-testid={`ws-row-${file.name}`}
+      data-path={file.path}
+      role="row"
+      aria-selected={selected.has(file.path)}
+      tabIndex={focused === file.path || (!focused && file === shown[0]) ? 0 : -1}
+      onFocus={() => setFocused(file.path)}
+      onMouseDown={(e) => {
+        // Right-click keeps the selection; the context menu decides what to act on.
+        if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return
+        e.preventDefault()
+        rowEls.current.get(file.path)?.focus()
+        pick(file, { shift: e.shiftKey, toggle: e.ctrlKey || e.metaKey })
+      }}
       onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest('button')) viewFile(file) }}
       onContextMenu={(e) => {
         e.preventDefault()
-        setMenu({ file, x: e.clientX, y: e.clientY })
+        const targets = selected.has(file.path) ? [...selected] : [file.path]
+        if (!selected.has(file.path)) setSelected(new Set([file.path]))
+        setFocused(file.path)
+        anchor.current = file.path
+        openMenu(e.clientX, e.clientY, targets)
       }}
     >
       <span className={`ws-icon ws-kind-${file.kind}`}>{glyph(file.kind)}</span>
-      <span className="ws-name" title={file.path}>{file.rel}{file.path === associatedPath && <span className="ws-current"> {t('current')}</span>}</span>
+      <span className="ws-name" title={file.rel}>{file.rel}{file.path === associatedPath && <span className="ws-current"> {t('current')}</span>}</span>
       <span className="ws-size">{formatSize(file.size)}</span>
       <span className="ws-time">{formatTime(file.mtime)}</span>
-      <span className="ws-ops">
+      <span className="ws-ops" onMouseDown={(e) => e.stopPropagation()}>
         <button className="ghost ws-action" aria-label={`${viewLabel(file)} ${file.name}`} title={viewLabel(file)} onClick={() => viewFile(file)}><Icon name="view" /></button>
         <button className="ghost ws-action" aria-label={`${t('download')} ${file.name}`} title={t('download')} disabled={actionBusy} onClick={() => void download(file)}><Icon name="download" /></button>
-        <button className="ghost ws-action" aria-label={`${t('delete')} ${file.name}`} title={t('delete')} disabled={writeDisabled} onClick={() => setPending(file)}><Icon name="delete" /></button>
+        <button className="ghost ws-action" aria-label={`${t('delete')} ${file.name}`} title={t('delete')} disabled={writeDisabled} onClick={() => setPendingDelete([file])}><Icon name="delete" /></button>
       </span>
     </div>
   ))
@@ -138,7 +352,7 @@ export function WorkspacePanel() {
     <>
       <aside className="ws-panel" style={{ width: actualWidth }} data-testid="workspace-panel">
         <div className="ws-title">
-          <span>{t('title')} · /work</span>
+          <span>{t('title')}</span>
           <span className="results-titlebuttons">
             <span className="ws-count" data-testid="ws-count">{t('files', { count: files.length })}</span>
             <button className="ghost" title={t('close')} aria-label={t('close')} onClick={close}>✕</button>
@@ -156,9 +370,9 @@ export function WorkspacePanel() {
             data-testid="ws-upload-input"
             onChange={(e) => {
               const input = e.currentTarget
-              const selected = Array.from(input.files ?? [])
+              const picked = Array.from(input.files ?? [])
               input.value = ''
-              void upload(selected)
+              void upload(picked)
             }}
           />
         </div>
@@ -173,7 +387,17 @@ export function WorkspacePanel() {
           />
         </div>
 
-        <div className="ws-list" data-testid="ws-list">
+        <div
+          className="ws-list"
+          ref={listRef}
+          data-testid="ws-list"
+          role="grid"
+          aria-multiselectable="true"
+          aria-label={t('title')}
+          tabIndex={-1}
+          onKeyDown={onListKeyDown}
+          onMouseDown={(e) => { if (e.target === e.currentTarget) { setSelected(new Set()); setFocused(null) } }}
+        >
           <div className="ws-head">
             <span className="ws-icon" />
             <button className="ws-sort ws-name" aria-label={sortLabel('name', t('name'))} onClick={() => setSort('name')}>{t('name')}{sort === 'name' ? (descending ? ' ↓' : ' ↑') : ''}</button>
@@ -181,7 +405,7 @@ export function WorkspacePanel() {
             <button className="ws-sort ws-time" aria-label={sortLabel('time', t('time'))} onClick={() => setSort('time')}>{t('time')}{sort === 'time' ? (descending ? ' ↓' : ' ↑') : ''}</button>
             <span className="ws-ops">{t('actions')}</span>
           </div>
-          {rows(shown)}
+          {rows}
           {shown.length === 0 && (
             <div className="ws-empty">
               {files.length === 0
@@ -199,7 +423,7 @@ export function WorkspacePanel() {
           >
             {t(`persistence-${persistence}`)}{persistenceError && ` ${workspaceError(persistenceError)}`}
           </div>
-          <div className="ws-hint" role="status">{renderWorkspaceMessage(message) || t('hint')}</div>
+          <div className="ws-hint" role="status">{selected.size > 1 ? t('filesSelected', { count: selected.size }) : renderWorkspaceMessage(message) || t('hint')}</div>
         </div>
 
         <div
@@ -242,10 +466,32 @@ export function WorkspacePanel() {
       </aside>
 
       {menu && (
-        <div className="ws-menu" style={{ left: menu.x, top: menu.y }} onPointerDown={(e) => e.stopPropagation()}>
-          <button onClick={() => { viewFile(menu.file); setMenu(null) }}>{viewLabel(menu.file)}</button>
-          <button disabled={actionBusy} onClick={() => { void download(menu.file); setMenu(null) }}>{t('download')}</button>
-          <button className="danger" disabled={writeDisabled} onClick={() => { setPending(menu.file); setMenu(null) }}>{t('delete')}</button>
+        <div
+          className="ws-menu"
+          ref={menuRef}
+          style={{ left: menu.x, top: menu.y }}
+          role="menu"
+          aria-label={menuFiles.length > 1 ? t('filesSelected', { count: menuFiles.length }) : menuFiles[0]?.rel ?? t('title')}
+          onPointerDown={(e) => e.stopPropagation()}
+          onKeyDown={onMenuKeyDown}
+        >
+          {menuFiles.length > 0 && <div className="ws-menu-title">{menuFiles.length > 1 ? t('filesSelected', { count: menuFiles.length }) : menuFiles[0].rel}</div>}
+          {menuItems().map((item, index) => item === null
+            ? <div key={`sep-${index}`} className="ws-menu-sep" role="separator" />
+            : (
+              <button
+                key={item.id}
+                data-testid={`ws-menu-${item.id}`}
+                role="menuitem"
+                className={item.danger ? 'danger' : undefined}
+                disabled={item.disabled}
+                onClick={() => runMenuItem(item)}
+              >
+                <span className="ws-menu-icon">{item.icon ? <Icon name={item.icon} /> : null}</span>
+                <span className="ws-menu-label">{item.label}</span>
+                {item.hint && <span className="ws-menu-hint">{item.hint}</span>}
+              </button>
+            ))}
         </div>
       )}
 
@@ -278,20 +524,21 @@ export function WorkspacePanel() {
           </div>
         </div>
       )}
-      {pending && (
-        <div className="ws-modal-backdrop" onPointerDown={() => setPending(null)}>
+      {pendingDelete && (
+        <div className="ws-modal-backdrop" onPointerDown={() => setPendingDelete(null)}>
           <div className="ws-modal ws-confirm" onPointerDown={(e) => e.stopPropagation()} role="dialog" aria-label={t('deleteFile')}>
-            <div className="ws-modal-title"><span>{t('deleteTitle', { name: pending.name })}</span></div>
+            <div className="ws-modal-title">
+              <span>{pendingDelete.length > 1 ? t('deleteManyTitle', { count: pendingDelete.length }) : t('deleteTitle', { name: pendingDelete[0].name })}</span>
+            </div>
             <div className="ws-modal-body">
-              <div className="ws-hint">{t('deleteWarning')} {pending.path === associatedPath && t('associatedWarning')}</div>
+              <div className="ws-hint">
+                {pendingDelete.length > 1 ? t('deleteManyWarning') : t('deleteWarning')}
+                {' '}{pendingDelete.some((file) => file.path === associatedPath) && t('associatedWarning')}
+              </div>
             </div>
             <div className="ws-modal-foot">
-              <button className="ghost" onClick={() => setPending(null)}>{t('cancel')}</button>
-              <button className="danger" disabled={writeDisabled} onClick={() => {
-                if (blocksWrites(useWorkspacePersistence.getState().state)) return
-                setPending(null)
-                void remove(pending)
-              }}>{t('delete')}</button>
+              <button className="ghost" onClick={() => setPendingDelete(null)}>{t('cancel')}</button>
+              <button className="danger" disabled={writeDisabled} onClick={() => void confirmDelete()}>{t('delete')}</button>
             </div>
           </div>
         </div>
@@ -300,11 +547,17 @@ export function WorkspacePanel() {
   )
 }
 
-function Icon({ name }: { name: 'view' | 'download' | 'delete' }) {
-  return <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+type MenuIconName = 'view' | 'download' | 'delete' | 'copy' | 'all' | 'clear' | 'text'
+
+function Icon({ name }: { name: MenuIconName }) {
+  return <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     {name === 'view' && <><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z" /><circle cx="12" cy="12" r="2.5" /></>}
     {name === 'download' && <><path d="M12 3v12m-4-4 4 4 4-4" /><path d="M4 17v3h16v-3" /></>}
     {name === 'delete' && <><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5" /></>}
+    {name === 'copy' && <><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M15 5H6a2 2 0 0 0-2 2v9" /></>}
+    {name === 'all' && <><path d="M4 6h16M4 12h16M4 18h10" /><path d="M3 4v4M3 16v4" /></>}
+    {name === 'clear' && <><path d="m5 5 14 14M19 5 5 19" /></>}
+    {name === 'text' && <><path d="M4 6h16M4 12h10M4 18h7" /></>}
   </svg>
 }
 

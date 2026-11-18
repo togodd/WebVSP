@@ -153,13 +153,45 @@ try {
   assert.match((await page.textContent('.ws-status')) ?? '', /已删除/)
   console.log('PASS deletes after confirmation')
 
-  // The context menu opens on right click.
-  await page.click('.ws-row:has-text("model.vsp3")', { button: 'right' })
-  await page.waitForSelector('.ws-menu', { timeout: 5000 })
-  assert.equal(await page.locator('.ws-menu button').count(), 3)
+  // Clicking a row selects it and leaves the keyboard on it; Ctrl and Shift add to
+  // the selection; Ctrl+A, Escape and the arrow keys work without the mouse.
+  const rowNames = () => page.locator('.ws-row.selected .ws-name').allTextContents()
+  await page.click('.ws-row:has-text("sweep.csv") .ws-name')
+  assert.equal(await page.locator('.ws-row.selected').count(), 1)
+  assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('ws-row')), true)
+  await page.click('.ws-row:has-text("run.adb") .ws-name', { modifiers: ['Control'] })
+  assert.equal((await rowNames()).length, 2)
+  // Shift extends from the last click to this row, inclusive.
+  const order = await page.locator('.ws-row .ws-name').allTextContents()
+  const from = order.findIndex((name) => name.includes('run.adb'))
+  const to = order.findIndex((name) => name.includes('model.vsp3'))
+  await page.click('.ws-row:has-text("model.vsp3") .ws-name', { modifiers: ['Shift'] })
+  assert.equal((await rowNames()).length, Math.abs(to - from) + 1)
+  await page.keyboard.press('Control+a')
+  assert.equal(await page.locator('.ws-row.selected').count(), await page.locator('.ws-row').count())
   await page.keyboard.press('Escape')
+  assert.equal(await page.locator('.ws-row.selected').count(), 0)
+  await page.click('.ws-row:has-text("run.adb") .ws-name')
+  await page.keyboard.press('ArrowDown')
+  assert.equal((await rowNames()).length, 1)
+  assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('ws-row')), true)
+  await page.keyboard.press('Escape')
+  console.log('PASS selects with the mouse, Ctrl and Shift, and with the keyboard')
+
+  // The context menu opens on right click, with its shortcut hints and sections.
+  await page.click('.ws-row:has-text("model.vsp3") .ws-name', { button: 'right' })
+  const menu = page.locator('.ws-menu')
+  await menu.waitFor({ timeout: 5000 })
+  for (const id of ['open', 'download', 'copy', 'all', 'clear', 'delete']) {
+    assert.equal(await menu.locator(`[data-testid="ws-menu-${id}"]`).count(), 1, `menu is missing ${id}`)
+  }
+  assert.ok(await menu.locator('.ws-menu-sep').count() >= 2, 'menu sections are not separated')
+  assert.equal(await menu.locator('.ws-menu-hint').count() >= 2, true)
+  await page.keyboard.press('Escape')
+  assert.equal(await page.locator('.ws-menu').count(), 0)
+  assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('ws-row')), true)
   await page.click('[data-testid="ws-search"]')
-  console.log('PASS opens a context menu')
+  console.log('PASS opens a context menu with sections and shortcut hints')
 
   // Opening a real VSP3 must be confirmed and replace the live model; the 3D view
   // shows the model in memory, so the panel marks which file it came from.
@@ -242,15 +274,15 @@ try {
     assert.equal(picker.isMultiple(), true)
     await picker.setFiles(files)
   }
-  const original = page.getByTestId('ws-row-upload.txt').filter({ has: page.locator('[title="/work/upload.txt"]') })
+  const original = page.locator('.ws-row[data-path="/work/upload.txt"]')
   await choose([payload('upload.txt', 'original')])
   await original.waitFor()
   await choose([payload('upload.txt', 'copy'), payload('related.txt', 'related')])
   const associated = page.getByTestId('ws-row-related.txt')
   await associated.waitFor()
   const subdir = (await associated.locator('.ws-name').getAttribute('title')).split('/').slice(0, -1).join('/')
-  assert.notEqual(subdir, '/work')
-  await page.getByTestId('ws-row-upload.txt').filter({ has: page.locator('.ws-name').filter({ hasText: `${subdir.slice('/work/'.length)}/upload.txt` }) }).waitFor()
+  assert.notEqual(subdir, '')
+  await page.getByTestId('ws-row-upload.txt').filter({ has: page.locator('.ws-name').filter({ hasText: `${subdir}/upload.txt` }) }).waitFor()
   assert.equal(await page.getByTestId('ws-row-upload.txt').count(), 2)
 
   const pendingDownload = page.waitForEvent('download')
@@ -280,7 +312,7 @@ try {
   assert.equal(await original.getByRole('button', { name: '删除 upload.txt' }).isDisabled(), true)
   assert.equal(await original.getByRole('button', { name: '下载 upload.txt' }).isEnabled(), true)
   await original.click({ button: 'right' })
-  assert.equal(await page.locator('.ws-menu').getByRole('button', { name: '删除' }).isDisabled(), true)
+  assert.equal(await page.locator('[data-testid="ws-menu-delete"]').isDisabled(), true)
   console.log('PASS shows browser persistence failures and disables writes in a read-only workspace')
 
   if (errors.length) throw Error(`page errors: ${JSON.stringify(errors)}`)

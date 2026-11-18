@@ -766,9 +766,12 @@ button.danger:hover:not(:disabled),
   padding: 2px 8px; font-size: 11px; border-bottom: 1px solid var(--line);
 }
 .ws-head { position: sticky; top: 0; z-index: 1; flex: none; color: var(--fg-3); background: var(--bg-2); }
-.ws-row { cursor: default; }
+.ws-row { cursor: default; outline: none; }
 .ws-row:hover { background: var(--bg-2); }
-.ws-row:focus-within { background: var(--accent-soft); }
+.ws-row.selected { background: var(--accent-soft); }
+.ws-row.selected:hover { background: var(--accent-soft); }
+.ws-row:focus-visible { box-shadow: inset 0 0 0 1px var(--accent, #6fb3ff); }
+.ws-row.focused { box-shadow: inset 2px 0 0 var(--accent, #6fb3ff); }
 .ws-row:active { background: var(--bg-5); }
 .ws-list { flex: 1; overflow: auto; min-height: 0; }
 .ws-icon { width: 14px; flex: none; text-align: center; color: var(--fg-3); }
@@ -804,11 +807,26 @@ button.danger:hover:not(:disabled),
 .ws-hint { color: var(--fg-3); font-size: 11px; }
 .ws-error { color: var(--danger, #e06c6c); font-size: 11px; }
 .ws-menu {
-  position: fixed; z-index: 60; display: flex; flex-direction: column; min-width: 96px;
-  background: var(--bg-1); border: 1px solid var(--line-strong); border-radius: 4px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); padding: 2px;
+  position: fixed; z-index: 60; display: flex; flex-direction: column; min-width: 212px; max-width: 280px;
+  background: var(--bg-1); border: 1px solid var(--line-strong); border-radius: 5px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55); padding: 4px;
 }
-.ws-menu button { text-align: left; padding: 4px 8px; font-size: 11px; }
+.ws-menu-title {
+  padding: 4px 8px 6px; margin-bottom: 3px; border-bottom: 1px solid var(--line);
+  font-size: 11px; color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ws-menu button {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 8px;
+  border: 0; border-radius: 3px; background: transparent; text-align: left;
+  font-size: 11.5px; color: var(--fg-1);
+}
+.ws-menu button:hover:not(:disabled), .ws-menu button:focus-visible { background: var(--bg-4); color: var(--fg-0); outline: none; }
+.ws-menu button:disabled { opacity: 0.45; }
+.ws-menu-icon { display: inline-flex; justify-content: center; width: 16px; flex: none; color: var(--fg-3); }
+.ws-menu button:hover:not(:disabled) .ws-menu-icon, .ws-menu button:focus-visible .ws-menu-icon { color: var(--accent-hover); }
+.ws-menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-menu-hint { flex: none; font-size: 10px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.ws-menu-sep { height: 1px; margin: 4px 6px; background: var(--line-strong); }
 .ws-menu button.danger { color: var(--danger, #e06c6c); }
 .ws-modal-backdrop {
   position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center;

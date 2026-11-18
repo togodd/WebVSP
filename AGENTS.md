@@ -200,6 +200,13 @@ cannot overwrite what another has committed (it turns read-only and asks the use
 `wasmEngine.ts` checkpoints changes every 500 ms and after every save, solver write-back and
 Python run. Model autosave still restores only the model, as an unsaved draft.
 
+The Workspace panel (`workspace/WorkspacePanel.tsx`) behaves like a file manager and never shows
+the `/work` prefix: rows are relative paths, and clicking one selects it and moves the keyboard
+there (Ctrl/Command-click toggles, Shift-click extends, arrows move, Ctrl/Command+A selects all,
+Ctrl/Command+C copies the relative paths, Enter opens or views, Delete deletes). The context
+menu carries icons, sections and the shortcut hints, and its actions apply to the whole
+selection. Selecting several files and choosing Download/Delete acts on all of them.
+
 Python sees the same `/work`: `dualWasmProbe/sharedFsMount.ts` mounts a bridge-backed file system
 into Pyodide, and `api/pythonSharedFs.ts` performs each operation against the engine's own FS, so
 ordinary `open()` / `pathlib` and `vsp.ReadVSPFile()` share files during one run. All paths are
