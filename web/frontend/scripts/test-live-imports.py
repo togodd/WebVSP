@@ -20,7 +20,8 @@ with tempfile.TemporaryDirectory() as tmp:
         shutil.copyfile(root / 'packages/openvsp/openvsp' / name, root / 'openvsp' / name)
     shutil.copytree(root / 'packages/degen_geom/degen_geom', root / 'degen_geom')
     shutil.copytree(root / 'packages/utilities/utilities', root / 'utilities')
-    shutil.copyfile(probe / 'live_imports.py', root / 'live_imports.py')
+    for name in ('live_imports.py', 'live_api_table.py', 'enum_table.py'):
+        shutil.copyfile(probe / name, root / name)
     (root / 'sync_bridge.py').write_text('def request(*args):\n    raise AssertionError("unexpected bridge call")\n')
     code = '''
 import importlib, sys

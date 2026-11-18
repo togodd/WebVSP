@@ -4,20 +4,27 @@ import sys
 import types
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src/dualWasmProbe/python'))
 sys.modules['sync_bridge'] = types.SimpleNamespace(request=lambda *args: None)
 import openvsp_live as vsp  # noqa: E402
+import webvsp_files  # noqa: E402
 
 
 class FileApiTest(unittest.TestCase):
     def setUp(self):
+        cwd = patch('os.getcwd', return_value='/work')
+        self.cwd = cwd.start()
+        self.addCleanup(cwd.stop)
         self.calls = []
         self.values = {}
         def request(op, raw):
             self.calls.append((op, json.loads(raw)))
             return json.dumps({'ok': True, 'value': self.values.get(op)})
-        vsp.request = request
+        request_patch = patch.object(vsp, 'request', request)
+        request_patch.start()
+        self.addCleanup(request_patch.stop)
 
     def test_relative_paths_resolve_in_workspace(self):
         vsp.ReadVSPFile('models/a.vsp3')
@@ -27,13 +34,22 @@ class FileApiTest(unittest.TestCase):
         vsp.SetVSP3FileName('renamed.vsp3')
         self.assertEqual(self.calls[-1], ('set_vsp_file_name', {'path': '/work/renamed.vsp3'}))
 
-    def test_absolute_paths_pass_through(self):
-        vsp.ReadVSPFile('/tmp/m.vsp3')
-        self.assertEqual(self.calls[-1][1]['path'], '/tmp/m.vsp3')
+    def test_paths_use_the_python_current_directory(self):
+        self.cwd.return_value = '/work/projects/demo'
+        vsp.ReadVSPFile(Path('models/a.vsp3'))
+        self.assertEqual(self.calls[-1][1]['path'], '/work/projects/demo/models/a.vsp3')
+        vsp.WriteVSPFile('/work/out.vsp3')
+        self.assertEqual(self.calls[-1][1]['path'], '/work/out.vsp3')
+
+    def test_relative_paths_outside_the_workspace_are_rejected(self):
+        self.cwd.return_value = '/tmp'
+        with self.assertRaisesRegex(ValueError, 'inside /work'):
+            vsp.ReadVSPFile('a.vsp3')
+        self.assertEqual(self.calls, [])
 
     def test_workspace_escape_is_rejected(self):
-        for bad in ('../x.vsp3', 'a/../../x.vsp3'):
-            with self.assertRaisesRegex(ValueError, 'escapes'):
+        for bad in ('../x.vsp3', 'a/../../x.vsp3', '/work/../x.vsp3', '/tmp/x.vsp3', '/work-other/x.vsp3', '/work'):
+            with self.subTest(path=bad), self.assertRaisesRegex(ValueError, 'inside /work'):
                 vsp.ReadVSPFile(bad)
         self.assertEqual(self.calls, [])
 
@@ -57,6 +73,16 @@ class FileApiTest(unittest.TestCase):
         self.assertEqual((vsp.EXPORT_STL, vsp.EXPORT_STEP, vsp.EXPORT_OBJ), (2, 12, 20))
         self.assertEqual((vsp.IMPORT_STL, vsp.IMPORT_PTS, vsp.IMPORT_P3D_WIRE), (0, 4, 8))
         self.assertEqual(vsp.SET_NONE, -1)
+
+
+class RetiredPickerTest(unittest.IsolatedAsyncioTestCase):
+    async def test_open_directs_users_to_workspace_import(self):
+        with self.assertRaisesRegex(RuntimeError, 'Use Import in the Workspace panel'):
+            await webvsp_files.open_into_engine()
+
+    async def test_save_directs_users_to_workspace_download(self):
+        with self.assertRaisesRegex(RuntimeError, 'use Download in the Workspace panel'):
+            await webvsp_files.save_from_engine('/work/model.vsp3')
 
 
 if __name__ == '__main__':

@@ -404,25 +404,16 @@ IMPORT_PTS, IMPORT_V2, IMPORT_BEM, IMPORT_XSEC_WIRE, IMPORT_P3D_WIRE = 4, 5, 6, 
 
 
 def _resolve_path(file_name):
-    """Absolute engine paths pass through; relative names resolve in /work.
-
-    ``..`` is rejected so a relative name cannot climb out of the workspace.
-    """
-    if not isinstance(file_name, str) or not file_name.strip():
-        raise ValueError('A file path is required')
-    text = file_name.strip()
-    if text.startswith('/'):
-        return text
-    parts = []
-    for segment in text.replace('\\', '/').split('/'):
-        if segment in ('', '.'):
-            continue
-        if segment == '..':
-            raise ValueError('Path escapes the Python workspace')
-        parts.append(segment)
-    if not parts:
-        raise ValueError('A file name is required')
-    return WORKSPACE_ROOT + '/' + '/'.join(parts)
+    """Resolve VSP file paths within /work, relative to Python's current directory."""
+    import os
+    file_name = os.fspath(file_name)
+    if not isinstance(file_name, str) or not file_name or '\0' in file_name or '\\' in file_name:
+        raise ValueError('A valid /work file path is required')
+    path = file_name if file_name.startswith('/') else os.getcwd() + '/' + file_name
+    parts = [segment for segment in path.split('/') if segment not in ('', '.')]
+    if len(parts) < 2 or parts[0] != 'work' or '..' in parts:
+        raise ValueError('File path must be inside /work')
+    return '/' + '/'.join(parts)
 
 
 def ReadVSPFile(file_name):

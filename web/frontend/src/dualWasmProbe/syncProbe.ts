@@ -1,4 +1,6 @@
-import { openEngineFile, saveEngineFile, syncProbeEngineCall, WasmEngineError } from '../api/wasmEngine'
+import { persistWorkspaceNow, syncProbeEngineCall, WasmEngineError, workspaceEngineFs } from '../api/wasmEngine'
+import { checkedWorkspacePath, createPythonSharedFs } from '../api/pythonSharedFs'
+import { FS_CHUNK, FS_HEADER, type FsRequest } from './sharedFsProtocol'
 
 const MAX_BYTES = 64 * 1024
 const RESPONSE_HEADER_BYTES = 8
@@ -95,14 +97,32 @@ async function run(mode: 'script' | 'console', script?: string): Promise<unknown
     let dispatchedWrite = false
     let currentWriteIssued = false
     let consoleRunId = 0
+    let workspaceDirty = false
+    let sharedFs: ReturnType<typeof createPythonSharedFs> | undefined
+    let workspace: ReturnType<typeof workspaceEngineFs> | undefined
+    const getWorkspace = () => workspace ??= workspaceEngineFs()
     const consoleRuns = new Map<number, { resolve: (r: ConsoleResult) => void; reject: (e: Error) => void }>()
+    const flushWorkspace = async () => {
+      if (!workspaceDirty) return
+      workspaceDirty = false
+      try { await persistWorkspaceNow() }
+      catch (error) { workspaceDirty = true; throw error }
+    }
     const finish = (error?: Error, value?: unknown) => {
       if (finished) return
       finished = true
       clearTimeout(timer)
       worker.terminate()
-      if (error) reject(error)
-      else resolve(value)
+      sharedFs?.close()
+      for (const entry of consoleRuns.values()) entry.reject(error ?? new Error('Python session closed'))
+      consoleRuns.clear()
+      void flushWorkspace().then(
+        () => error ? reject(error) : resolve(value),
+        (persistError: unknown) => {
+          if (mode === 'console') console.error('Python workspace persistence failed', persistError)
+          reject(error ?? persistError)
+        },
+      )
     }
     const timer = setTimeout(() => finish(new Error(dispatchedWrite ? 'Synchronous probe timed out after a write was dispatched; its outcome may be unknown. Do not retry automatically.' : 'Synchronous probe timed out before a model write was dispatched.')), 120_000)
     async function dispatch(op: string, args: Record<string, unknown>): Promise<unknown> {
@@ -122,21 +142,35 @@ async function run(mode: 'script' | 'console', script?: string): Promise<unknown
       if (op === 'geom_parent') return syncProbeEngineCall('liveGeomParent', textArg('geom_id'))
       if (op === 'geom_children') return syncProbeEngineCall('liveGeomChildren', textArg('geom_id'))
       if (op === 'geom_parm_ids') return syncProbeEngineCall('geomParmIDs', textArg('geom_id'))
-      if (FILE_OPS.has(op)) {
+      const issueFileOp = (engineOp: string, a = '', b = '', value = 0) => {
         if (finished || poisoned) throw new WasmEngineError(400, 'Probe stopped', 'not_written')
-        dispatchedWrite = true
-        currentWriteIssued = true
-        if (op === 'clear_model') return syncProbeEngineCall('newModel')
-        const path = textArg('path')
-        if (op === 'read_file') return syncProbeEngineCall('readFile', path)
-        if (op === 'write_file') return syncProbeEngineCall('writeFile', path)
-        if (op === 'set_vsp_file_name') return syncProbeEngineCall('setVspFileName', path)
+        dispatchedWrite = currentWriteIssued = true
+        if (engineOp !== 'newModel') workspaceDirty = true
+        return syncProbeEngineCall(engineOp, a, b, value).finally(() => {
+          // Reset/timeout cannot cancel a native request already dispatched.
+          if (finished && engineOp !== 'newModel') {
+            workspaceDirty = true
+            void flushWorkspace().catch(error => console.error('Python workspace persistence failed', error))
+          }
+        })
+      }
+      const workspacePath = async (path: string) => {
+        const fs = await getWorkspace()
+        try { return checkedWorkspacePath(fs, path.startsWith('/') ? path : `/work/${path}`, { missingLeaf: true, allowRoot: false }) }
+        catch { throw new WasmEngineError(400, 'File path must be inside /work, with existing directories and no symlinks', 'not_written') }
+      }
+      if (FILE_OPS.has(op)) {
+        if (op === 'clear_model') return issueFileOp('newModel')
+        const path = await workspacePath(textArg('path'))
+        if (op === 'read_file') return issueFileOp('readFile', path)
+        if (op === 'write_file') return issueFileOp('writeFile', path)
+        if (op === 'set_vsp_file_name') return issueFileOp('setVspFileName', path)
         if (op === 'import_file') {
           const fileType = args.file_type
           if (typeof fileType !== 'number' || !Number.isSafeInteger(fileType) || fileType < 0 || fileType > 8) {
             throw new WasmEngineError(400, 'Invalid import type', 'not_written')
           }
-          return syncProbeEngineCall('importFile', path, String(fileType))
+          return issueFileOp('importFile', path, String(fileType))
         }
         if (op === 'export_file') {
           const fileType = args.file_type
@@ -147,7 +181,7 @@ async function run(mode: 'script' | 'console', script?: string): Promise<unknown
           if (typeof set !== 'number' || !Number.isSafeInteger(set)) {
             throw new WasmEngineError(400, 'Invalid export set', 'not_written')
           }
-          return syncProbeEngineCall('exportFile', path, String(fileType), set)
+          return issueFileOp('exportFile', path, String(fileType), set)
         }
       }
       if (op === 'get_vsp_file_name') return syncProbeEngineCall('getVspFileName')
@@ -732,38 +766,41 @@ async function run(mode: 'script' | 'console', script?: string): Promise<unknown
     worker.onerror = (event) => finish(new Error(`Sync worker failed: ${event.message}`))
     worker.onmessageerror = () => finish(new Error('Invalid sync worker message'))
     worker.onmessage = (event: MessageEvent) => {
-      const msg = event.data as { type?: string; op?: string; args?: string; value?: string; stdout?: string; ok?: boolean; id?: number; error?: string; buffer?: SharedArrayBuffer; capacity?: number; profile?: ConsoleProfile; path?: string; name?: string }
+      if (finished) return
+      const msg = event.data as { type?: string; op?: string; args?: string; value?: string; stdout?: string; ok?: boolean; id?: number; error?: string; buffer?: SharedArrayBuffer; capacity?: number; profile?: ConsoleProfile }
+      if (msg.type === 'workspace_fs') {
+        if (!(msg.buffer instanceof SharedArrayBuffer) || msg.buffer.byteLength !== FS_HEADER + FS_CHUNK) return finish(new Error('Invalid Python workspace request'))
+        const answer = () => sharedFs?.respond(event.data as FsRequest)
+        if (sharedFs) answer()
+        else void getWorkspace().then(fs => {
+          if (finished) return
+          sharedFs = createPythonSharedFs(fs, () => { workspaceDirty = true })
+          answer()
+        }, error => finish(new Error(`Python workspace could not be opened: ${String(error)}`)))
+        return
+      }
+      if (msg.type === 'workspace_timeout') return finish(new Error('Python workspace request timed out. Reset the Python session before continuing.'))
       if (mode === 'console' && msg.type === 'ready') {
         clearTimeout(timer) // The session stays open until it is closed.
         resolve({
           run: (code: string, profile = false) => new Promise((res, rej) => {
+            if (finished) return rej(new Error('Python session closed. Reset the Python session before continuing.'))
+            if (consoleRuns.size) return rej(new Error('A Python run is already in progress'))
             const runId = ++consoleRunId
             consoleRuns.set(runId, { resolve: res, reject: rej })
             worker.postMessage({ type: 'run', id: runId, code, profile })
           }),
-          close: () => { finished = true; worker.terminate() },
+          close: () => finish(),
         })
         return
       }
       if (mode === 'console' && msg.type === 'result') {
         const entry = consoleRuns.get(msg.id ?? -1)
         if (!entry) return
-        consoleRuns.delete(msg.id ?? -1)
-        entry.resolve({ ok: !!msg.ok, value: msg.value ?? '', stdout: msg.stdout ?? '', error: msg.error, profile: msg.profile })
-        return
-      }
-      if (msg.type === 'file_open') {
-        void openEngineFile().then(
-          (path) => worker.postMessage({ type: 'file_open_result', id: msg.id, value: path }),
-          (error: unknown) => worker.postMessage({ type: 'file_open_result', id: msg.id, error: error instanceof Error ? error.message : String(error) }),
-        )
-        return
-      }
-      if (msg.type === 'file_save') {
-        void saveEngineFile(String(msg.path ?? ''), msg.name ? String(msg.name) : undefined).then(
-          () => worker.postMessage({ type: 'file_save_result', id: msg.id, value: null }),
-          (error: unknown) => worker.postMessage({ type: 'file_save_result', id: msg.id, error: error instanceof Error ? error.message : String(error) }),
-        )
+        void flushWorkspace().then(
+          () => entry.resolve({ ok: !!msg.ok, value: msg.value ?? '', stdout: msg.stdout ?? '', error: msg.error, profile: msg.profile }),
+          error => entry.resolve({ ok: false, value: msg.value ?? '', stdout: msg.stdout ?? '', error: [msg.error, `Workspace persistence failed: ${String(error)}`].filter(Boolean).join('\n'), profile: msg.profile }),
+        ).finally(() => consoleRuns.delete(msg.id ?? -1))
         return
       }
       if (msg.type === 'done') {
