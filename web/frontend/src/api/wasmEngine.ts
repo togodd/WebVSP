@@ -103,7 +103,7 @@ export async function downloadEngineFile(path: string, suggestedName?: string): 
   setTimeout(() => URL.revokeObjectURL(a.href), 10000)
 }
 
-export async function uploadWorkspaceFiles(files: readonly File[], _intent: 'upload' | 'open' = 'upload'): Promise<string[]> {
+export async function uploadWorkspaceFiles(files: readonly File[]): Promise<string[]> {
   const staged = await stageImportWithMetadata(files, async file => new Uint8Array(await file.arrayBuffer()), {
     maxCount: 200, maxBytes: 256 * 1024 * 1024, maxNameLength: 255, maxTotalNameLength: 24_000,
   })

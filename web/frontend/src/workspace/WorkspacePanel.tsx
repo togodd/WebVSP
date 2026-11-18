@@ -95,7 +95,7 @@ export function WorkspacePanel() {
     setUploading(true)
     useWorkspaceFiles.setState({ message: wm('uploading') })
     try {
-      const paths = await uploadWorkspaceFiles(selected, 'upload')
+      const paths = await uploadWorkspaceFiles(selected)
       const first = paths[0]
       const path = first ? first.slice(0, first.lastIndexOf('/')) : '/work'
       useWorkspaceFiles.setState({ message: wm('uploaded', { count: paths.length, path }) })
