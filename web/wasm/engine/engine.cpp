@@ -45,6 +45,8 @@
 //     Page-side routes are defined in wasmEngine.ts; this is not a remote API.
 //   guardedUpdate                        explicit Update(true), epoch-guarded and write-preflighted
 //   syncProbeFile(a=random scratch path) fixed diagnostic: read and replace a bounded sentinel
+//   liveXSecSurfXForm(a=surf id)   four rows of four numbers; liveSetXSecSurfXForm(a=surf id,
+//     b=packet of the four rows) sets it
 //   liveVecProjPnt01, liveVecAxisProjPnt01, liveVecFindRST, liveVecConvertRSTtoLMN,
 //   liveVecConvertLMNtoRST, liveVecCurvature01
 //     (a=geom, b=packet: surface, [axis], lists[, starting lists]) -> named arrays
@@ -4101,6 +4103,59 @@ void RunImpl( const Job &j )
             const vec3d v = it->second( a );
             return Result( j.id, TakeErrors(), "[" + Num( v.x() ) + "," + Num( v.y() ) + "," + Num( v.z() ) + "]" );
         }
+        if ( shape == "EEii" )
+        {
+            if ( !need( 4 ) ) return missing();
+            vec3d a, b;
+            int c = 0, d = 0;
+            if ( !as_vec3d( 0, a ) || !as_vec3d( 1, b ) || !as_int( 2, c ) || !as_int( 3, d ) )
+                return Result( j.id, "Invalid argument", "" );
+            const auto it = kApi_EEii.find( j.a );
+            if ( it == kApi_EEii.end() ) return missing();
+            const vector< vec3d > points = it->second( a, b, c, d );
+            const string out = LiveVec3dArray( points );
+            if ( out.empty() && !points.empty() ) return Result( j.id, "Non-finite vector result", "" );
+            return Result( j.id, TakeErrors(), out );
+        }
+        if ( shape == "vEE" )
+        {
+            if ( !need( 3 ) ) return missing();
+            vector< vec3d > points;
+            vec3d b, c;
+            if ( !as_vec3d_list( items[0], points ) || !as_vec3d( 1, b ) || !as_vec3d( 2, c ) )
+                return Result( j.id, "Invalid argument", "" );
+            const auto it = kApi_vEE.find( j.a );
+            if ( it == kApi_vEE.end() ) return missing();
+            const vector< double > values = it->second( points, b, c );
+            const string out = LiveDoubleArray( values );
+            if ( out.empty() && !values.empty() ) return Result( j.id, "Non-finite vector result", "" );
+            return Result( j.id, TakeErrors(), out );
+        }
+        if ( shape == "EiD" )
+        {
+            if ( !need( 2 ) ) return missing();
+            vec3d a;
+            int b = 0;
+            if ( !as_vec3d( 0, a ) || !as_int( 1, b ) ) return Result( j.id, "Invalid argument", "" );
+            const auto it = kApi_EiD.find( j.a );
+            if ( it == kApi_EiD.end() ) return missing();
+            return Result( j.id, TakeErrors(), Num( it->second( a, b ) ) );
+        }
+        if ( shape == "ddddv" )
+        {
+            if ( !need( 5 ) ) return missing();
+            double a = 0, b = 0, c = 0, d = 0;
+            vector< vec3d > points;
+            if ( !as_double( 0, a ) || !as_double( 1, b ) || !as_double( 2, c ) || !as_double( 3, d ) ||
+                 !as_vec3d_list( items[4], points ) )
+                return Result( j.id, "Invalid argument", "" );
+            const auto it = kApi_ddddv.find( j.a );
+            if ( it == kApi_ddddv.end() ) return missing();
+            const vector< double > values = it->second( a, b, c, d, points );
+            const string out = LiveDoubleArray( values );
+            if ( out.empty() && !values.empty() ) return Result( j.id, "Non-finite vector result", "" );
+            return Result( j.id, TakeErrors(), out );
+        }
         if ( shape == "siLLL" || shape == "siiLL" )
         {
             if ( !need( 5 ) ) return missing();
@@ -6374,6 +6429,59 @@ void RunImpl( const Job &j )
         string err = TakeErrors();
         Watch( "Rename model file", false );
         return Result( j.id, err, "null" );
+    }
+    if ( j.op == "liveXSecSurfXForm" || j.op == "liveSetXSecSurfXForm" )
+    {
+        // Matrix4d has no bridgeable value: the page sends and receives 16
+        // numbers as four rows.
+        if ( j.op == "liveXSecSurfXForm" )
+        {
+            const Matrix4d mat = vsp::GetXSecSurfGlobalXForm( j.a );
+            const string err = TakeParmErrors( true );
+            if ( !err.empty() ) return Result( j.id, err, "" );
+            double m[16];
+            mat.getMat( m );
+            string out = "[";
+            for ( int r = 0; r < 4; ++r )
+            {
+                out += r ? ",[" : "[";
+                for ( int c = 0; c < 4; ++c )
+                {
+                    if ( !std::isfinite( m[r * 4 + c] ) ) return Result( j.id, "Non-finite matrix result", "" );
+                    out += ( c ? "," : "" ) + Num( m[r * 4 + c] );
+                }
+                out += "]";
+            }
+            return Result( j.id, "", out + "]" );
+        }
+        vector< string > items;
+        if ( !live_packet( j.b, items ) || items.size() != 4 )
+            return Result( j.id, "Invalid matrix argument", "" );
+        double m[16];
+        for ( size_t r = 0; r < 4; ++r )
+        {
+            size_t pos = 0;
+            for ( size_t c = 0; c < 4; ++c )
+            {
+                const size_t comma = items[r].find( ',', pos );
+                const string entry = items[r].substr( pos, comma == string::npos ? string::npos : comma - pos );
+                char *end = nullptr;
+                const double value = std::strtod( entry.c_str(), &end );
+                if ( entry.empty() || end != entry.c_str() + entry.size() || !std::isfinite( value ) )
+                    return Result( j.id, "Invalid matrix argument", "" );
+                m[r * 4 + c] = value;
+                if ( c < 3 )
+                {
+                    if ( comma == string::npos ) return Result( j.id, "Invalid matrix argument", "" );
+                    pos = comma + 1;
+                }
+                else if ( comma != string::npos ) return Result( j.id, "Invalid matrix argument", "" );
+            }
+        }
+        Matrix4d mat;
+        mat.initMat( m );
+        vsp::SetXSecSurfGlobalXForm( j.a, mat );
+        return Result( j.id, TakeParmErrors( true ), "null" );
     }
     // ---- Vector surface queries: C++ out-parameters as JSON arrays --------
     // Each op takes a length-prefixed packet in b: the surface index first, then

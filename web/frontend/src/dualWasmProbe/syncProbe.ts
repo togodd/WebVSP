@@ -709,6 +709,18 @@ async function run(mode: 'script' | 'console', script?: string): Promise<unknown
           return live('liveVecCurvature01', text('geom_id'),
             packet([String(int32('surf_index')), packedList('us'), packedList('ws')]))
         }
+        if (op === 'live_xsec_surf_xform') {
+          return live('liveXSecSurfXForm', text('xsec_surf_id'))
+        }
+        if (op === 'live_set_xsec_surf_xform') {
+          const rows = args.rows
+          if (!Array.isArray(rows) || rows.length !== 4 || rows.some(row =>
+            !Array.isArray(row) || row.length !== 4 ||
+            row.some((v: unknown) => typeof v !== 'number' || !Number.isFinite(v))))
+            throw new WasmEngineError(400, 'Invalid matrix rows', 'not_written')
+          return live('liveSetXSecSurfXForm', text('xsec_surf_id'),
+            packet(rows.map(row => row.join(','))), 0)
+        }
         if (op === 'live_bbox_set' || op === 'live_scale_independent_bbox_set') {
           return live(op === 'live_bbox_set' ? 'liveBBoxSet' : 'liveScaleIndependentBBoxSet',
             String(int32('set_index')))

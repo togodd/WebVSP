@@ -20,7 +20,11 @@
 
 // E: vec3d (string)  -- 2 functions
 
+// EEii: vector<vec3d> (vec3d, vec3d, int, int)  -- 1 functions
+
 // Ed: vec3d (string, double)  -- 4 functions
+
+// EiD: double (vec3d, int)  -- 1 functions
 
 // Ev: vector<vec3d> (string)  -- 10 functions
 
@@ -67,6 +71,8 @@
 // d: void (double)  -- 3 functions
 
 // ddd: void (double, double, double)  -- 1 functions
+
+// ddddv: vector<double> (double, double, double, double, vector<vec3d>)  -- 1 functions
 
 // i: void (int)  -- 19 functions
 
@@ -234,6 +240,8 @@
 
 // v: void ()  -- 50 functions
 
+// vEE: vector<double> (vector<vec3d>, vec3d, vec3d)  -- 1 functions
+
 static const std::map< string, std::function< bool(const string &a) > > kApi_B = {
     { "CheckForVSPAERO", []( const string &a ) { return vsp::CheckForVSPAERO(a); } },
     { "CheckForVSPHelp", []( const string &a ) { return vsp::CheckForVSPHelp(a); } },
@@ -285,6 +293,10 @@ static const std::map< string, std::function< vec3d(const string &a) > > kApi_E 
     { "MirrorGeomOrigin", []( const string &a ) { return vsp::MirrorGeomOrigin(a); } },
 };
 
+static const std::map< string, std::function< vector<vec3d>(const vec3d &a, const vec3d &b, int c, int d) > > kApi_EEii = {
+    { "GetEllipsoidSurfPnts", []( const vec3d &a, const vec3d &b, int c, int d ) { return vsp::GetEllipsoidSurfPnts(a, b, c, d); } },
+};
+
 static const std::map< string, std::function< vec3d(const string &a, double b) > > kApi_Ed = {
     { "ComputeBORXSecPnt", []( const string &a, double b ) { return vsp::ComputeBORXSecPnt(a, b); } },
     { "ComputeBORXSecTan", []( const string &a, double b ) { return vsp::ComputeBORXSecTan(a, b); } },
@@ -293,6 +305,10 @@ static const std::map< string, std::function< vec3d(const string &a, double b) >
 };
 
 static const std::map< string, std::function< vec3d(const string &a, int b) > > kApi_Ei = {
+};
+
+static const std::map< string, std::function< double(const vec3d &a, int b) > > kApi_EiD = {
+    { "IntegrateEllipsoidFlow", []( const vec3d &a, int b ) { return vsp::IntegrateEllipsoidFlow(a, b); } },
 };
 
 static const std::map< string, std::function< vector<vec3d>(const string &a) > > kApi_Ev = {
@@ -694,6 +710,10 @@ static const std::map< string, std::function< void(double a) > > kApi_d = {
 
 static const std::map< string, std::function< void(double a, double b, double c) > > kApi_ddd = {
     { "SetBackground", []( double a, double b, double c ) { vsp::SetBackground(a, b, c); } },
+};
+
+static const std::map< string, std::function< vector<double>(double a, double b, double c, double d, const vector<vec3d> &e) > > kApi_ddddv = {
+    { "GetVKTAirfoilCpDist", []( double a, double b, double c, double d, const vector<vec3d> &e ) { return vsp::GetVKTAirfoilCpDist(a, b, c, d, e); } },
 };
 
 static const std::map< string, std::function< void(int a) > > kApi_i = {
@@ -1357,4 +1377,8 @@ static const std::map< string, std::function< void() > > kApi_v = {
     { "VSPCheckSetup", [](  ) { vsp::VSPCheckSetup(); } },
     { "VSPRenew", [](  ) { vsp::VSPRenew(); } },
     { "WriteTestResults", [](  ) { vsp::WriteTestResults(); } },
+};
+
+static const std::map< string, std::function< vector<double>(const vector<vec3d> &a, const vec3d &b, const vec3d &c) > > kApi_vEE = {
+    { "GetEllipsoidCpDist", []( const vector<vec3d> &a, const vec3d &b, const vec3d &c ) { return vsp::GetEllipsoidCpDist(a, b, c); } },
 };

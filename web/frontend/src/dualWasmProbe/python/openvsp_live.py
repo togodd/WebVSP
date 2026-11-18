@@ -168,7 +168,7 @@ _LIVE_WRITES = frozenset({
     'live_point_cloud',
     'live_edit_xsec_set_pnts', 'live_edit_xsec_split', 'live_edit_xsec_move_pnt',
     'live_edit_xsec_set_fixed_u',
-    'live_api_write', 'live_fea_mesh', 'live_fea_mesh_by_id',
+    'live_api_write', 'live_fea_mesh', 'live_fea_mesh_by_id', 'live_set_xsec_surf_xform',
     'live_attribute_set_matrix', 'live_attribute_add',
 })
 
@@ -518,6 +518,30 @@ def ComputeFeaMesh(geom_id, fea_struct_ind=None, file_type=None):
     if not isinstance(geom_id, str) or type(fea_struct_ind) is not int or type(file_type) is not int:
         raise TypeError('ComputeFeaMesh expects (struct_id, file_type) or (geom_id, index, file_type)')
     return _call('live_fea_mesh', id=geom_id, index=fea_struct_ind, file_type=int(file_type))
+
+
+def _matrix_rows(matrix):
+    """Accept four rows of four numbers, or one flat list of sixteen."""
+    if not isinstance(matrix, (list, tuple)):
+        raise ValueError('A matrix must be four rows of four numbers')
+    values = list(matrix)
+    if len(values) == 4 and all(isinstance(row, (list, tuple)) and len(row) == 4 for row in values):
+        rows = [[float(v) for v in row] for row in values]
+    elif len(values) == 16 and all(not isinstance(v, (list, tuple)) for v in values):
+        rows = [[float(v) for v in values[r * 4:r * 4 + 4]] for r in range(4)]
+    else:
+        raise ValueError('A matrix must be four rows of four numbers')
+    return rows
+
+
+def GetXSecSurfGlobalXForm(xsec_surf_id):
+    """The section surface's global transform, as four rows of four numbers."""
+    return _call('live_xsec_surf_xform', xsec_surf_id=xsec_surf_id)
+
+
+def SetXSecSurfGlobalXForm(xsec_surf_id, matrix):
+    """Set the section surface's global transform from four rows of four numbers."""
+    return _call('live_set_xsec_surf_xform', xsec_surf_id=xsec_surf_id, rows=_matrix_rows(matrix))
 
 
 def _surface_query(operation, **arguments):
@@ -2232,6 +2256,12 @@ class _Vec3d:
     def x(self): return self._xyz[0]
     def y(self): return self._xyz[1]
     def z(self): return self._xyz[2]
+
+    # A vec3d is also a 3-element sequence, so a point read from the model can be
+    # handed straight back to an API that takes one.
+    def __len__(self): return 3
+    def __getitem__(self, index): return self._xyz[index]
+    def __iter__(self): return iter(self._xyz)
 
     def __repr__(self):
         return 'vec3d(%r, %r, %r)' % (self._xyz[0], self._xyz[1], self._xyz[2])

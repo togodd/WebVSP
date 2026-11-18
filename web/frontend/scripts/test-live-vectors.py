@@ -81,6 +81,86 @@ class VectorQueryTest(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
 
+class EllipsoidVktTest(unittest.TestCase):
+    def setUp(self):
+        self.calls = []
+        self.reply = {'ok': True, 'value': []}
+
+        def request(op, raw):
+            self.calls.append((op, json.loads(raw)))
+            return json.dumps(self.reply)
+
+        vsp.request = request
+
+    def test_surface_points_pack_two_vectors_and_counts(self):
+        vsp.GetEllipsoidSurfPnts((0.0, 0.0, 0.0), (2.0, 1.0, 0.5))
+        payload = self.calls[-1][1]
+        self.assertEqual(payload['shape'], 'EEii')
+        # The native defaults fill the two point counts in.
+        self.assertEqual(payload['args'], ['0.0,0.0,0.0', '2.0,1.0,0.5', 20, 20])
+
+    def test_cp_distribution_packs_a_point_list(self):
+        self.reply = {'ok': True, 'value': [-0.25]}
+        self.assertEqual(vsp.GetEllipsoidCpDist([(1.0, 0.0, 0.0)], (2.0, 1.0, 0.5), (10.0, 0.0, 0.0)),
+                         [-0.25])
+        self.assertEqual(self.calls[-1][1]['args'],
+                         ['1.0,0.0,0.0', '2.0,1.0,0.5', '10.0,0.0,0.0'])
+        self.assertEqual(self.calls[-1][1]['shape'], 'vEE')
+
+    def test_flow_integral_packs_a_vector_and_axis(self):
+        self.reply = {'ok': True, 'value': 0.5}
+        self.assertEqual(vsp.IntegrateEllipsoidFlow((2.0, 1.0, 0.5), 1), 0.5)
+        self.assertEqual(self.calls[-1][1], {'fn': 'IntegrateEllipsoidFlow', 'shape': 'EiD',
+                                             'args': ['2.0,1.0,0.5', 1]})
+
+    def test_vkt_packs_four_scalars_and_points(self):
+        self.reply = {'ok': True, 'value': [1.0]}
+        vsp.GetVKTAirfoilCpDist(4.0, 0.1, 0.05, 0.1, [(0.0, 0.0, 0.0)])
+        self.assertEqual(self.calls[-1][1]['shape'], 'ddddv')
+        self.assertEqual(self.calls[-1][1]['args'], [4.0, 0.1, 0.05, 0.1, '0.0,0.0,0.0'])
+
+
+class MatrixTest(unittest.TestCase):
+    def setUp(self):
+        self.calls = []
+        self.reply = {'ok': True, 'value': [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0],
+                                            [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]}
+
+        def request(op, raw):
+            self.calls.append((op, json.loads(raw)))
+            return json.dumps(self.reply)
+
+        vsp.request = request
+
+    def test_get_returns_four_rows(self):
+        self.assertEqual(vsp.GetXSecSurfGlobalXForm('surf')[0], [1.0, 0.0, 0.0, 0.0])
+        self.assertEqual(self.calls[-1], ('live_xsec_surf_xform', {'xsec_surf_id': 'surf'}))
+
+    def test_set_accepts_rows_or_a_flat_list(self):
+        vsp.SetXSecSurfGlobalXForm('surf', [[1, 0, 0, 2], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]])
+        self.assertEqual(self.calls[-1], ('live_set_xsec_surf_xform',
+                                          {'xsec_surf_id': 'surf',
+                                           'rows': [[1.0, 0.0, 0.0, 2.0], [0.0, 1.0, 0.0, 0.0],
+                                                    [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]}))
+        vsp.SetXSecSurfGlobalXForm('surf', [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
+        self.assertEqual(self.calls[-1][1]['rows'][0], [1.0, 0.0, 0.0, 0.0])
+
+    def test_set_rejects_a_bad_shape(self):
+        for bad in ([[1, 0], [0, 1]], [1, 2, 3], 'matrix', [[1, 0, 0, 0]] * 3):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                vsp.SetXSecSurfGlobalXForm('surf', bad)
+        self.assertEqual(self.calls, [])
+
+
+class Vec3dSequenceTest(unittest.TestCase):
+    def test_points_are_sequences(self):
+        point = vsp._Vec3d((1.0, 2.0, 3.0))
+        self.assertEqual(len(point), 3)
+        self.assertEqual(point[2], 3.0)
+        self.assertEqual(list(point), [1.0, 2.0, 3.0])
+        self.assertEqual('%r,%r,%r' % (point[0], point[1], point[2]), '1.0,2.0,3.0')
+
+
 class VectorTableTest(unittest.TestCase):
     """CompVecPntRST, CompVecDegenPnt01 and SetPCurve ride the generic table."""
 
