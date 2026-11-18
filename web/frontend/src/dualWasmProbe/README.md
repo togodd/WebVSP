@@ -134,13 +134,14 @@ python3 web/wasm/engine/gen_live_api.py
 当前覆盖 894 个原生函数名（占 `VSP_Geom_API.h` 1017 个不同函数名的 88%）；其中 678 个由签名表自动桥接，其余按功能手写。
 
 通道路径：门面包装函数 → `live_api` / `live_api_write` → `liveApi` 引擎分发（按形状解析
-长度前缀参数包）→ 直接调用 `vsp::`。写操作按返回值是否为 `void` 自动分类。
+长度前缀参数包）→ 直接调用 `vsp::`。写操作按动词判定：返回 `void`，或名字以 `Add`、`Set`、
+`Compute` 等开头（`AddRoutingPt` 这类返回 id 但会改模型的调用也要按写处理）。
 
 覆盖的形状包括：`void(string)`、`void(string,string)`、`string(string)`、`void()`、
 `int()`、`string()`、`vector<string>()`、`vector<string>(string)`、`vector<int>(string)`、
 `vector<double>(string)`、`vector<vec3d>(string)`、`vec3d(string)`、`double(double,double)`、
-`void(string,vector<vec3d>)`、`void(string,int,vector<double>)` 等 40 余种。
-`vec3d` 列表按 `x,y,z` 每行一项传递。
+`void(string,vector<vec3d>)`、`void(string,int,vector<double>)`、`void(int,vec3d,double,…)` 等
+122 种形状（见 `live_api_table.py` 的 `SHAPES`）。`vec3d` 按 `x,y,z` 传、点集每行一项。
 
 `VSP_Geom_API.h` 的 1017 个函数里，签名驱动桥接覆盖 780 个，手写门面覆盖其余的重载、引用出参与
 `Matrix4d`；只有 4 个 `Mirror*` 内部入口不提供 Python 绑定。完整度与一致性由
