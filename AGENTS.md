@@ -74,7 +74,7 @@ the work lives in a handful of files.
 | `src/App.tsx` | Layout: top bar (mirrored menu, loading hint, errors, OpenVSP version, GitHub link), left panel (Geom Browser), 3D view (with the file name), right panel (geom editor), floating windows, results viewer. `isDocked()` decides docked vs floating. |
 | `src/store.ts` | Model store (zustand): tree, `geomsById`, `meshRev` (bumped per geom on change → mesh refetch), `valuesRev`, view requests, ortho. |
 | `src/api/client.ts` | `api.*` (model, geomTypes, bbox, mesh, pick, geomOrigin, moveGeoms, rotateGeoms, duplicateGeoms, setDrawType) and `connectEvents`. |
-| `src/api/wasmEngine.ts` | The engine's page side: loads the module, `wasmRequest(method, path)` → `call`, a polling loop over `take()` delivering results/events/mirror output, file choosers via the browser's pickers, `runProgram` for VSPAERO, `openViewer` for the results viewer. `window.__webvspEngine.request(...)` is exposed for the console. |
+| `src/api/wasmEngine.ts` | The engine's page side: loads the module, `wasmRequest(method, path)` → `call`, a polling loop over `take()` delivering results/events/mirror output, workspace file dialogs (`mirror/Dialogs.tsx`), `runProgram` for VSPAERO, `openViewer` for the results viewer. `window.__webvspEngine.request(...)` is exposed for the console. |
 | `src/api/mesh.ts` | Decoder for the `VSPM` mesh payload; the format is documented at its top. |
 | `src/api/types.ts` | Model tree, events, bbox. |
 | `src/mirror/` | The GUI mirror client: `types.ts` (message shapes), `store.ts` (windows, widgets, overlay, dialogs), `Window.tsx` (floating windows, menus, keyboard shortcuts, z-order), `Dock.tsx` (side panels), `Widgets.tsx` (one component per FLTK widget kind), `Custom.tsx` (GL sub-views and images), `Dialogs.tsx` (choice/alert/message prompts), `DeleteConfirm.tsx` (X / Delete's "are you sure"), `blenderKeys.ts` (Blender's keys), `fltk.ts` (FLTK constants, symbol labels, shortcuts). |
@@ -82,7 +82,7 @@ the work lives in a handful of files.
 | `src/viewport/camera.tsx` | Camera shared with the results viewer: perspective/ortho with pose carry-over, orbit/pan/zoom-to-cursor, fit, view keys (Blender numpad), view toolbar. |
 | `src/viewport/transform.tsx` | Blender's G / R: the run's state, mouse driver, axis line, status bar, and the preview (`usePreview`) shared with the move gizmo. |
 | `src/viewport/KeysHelp.tsx` | The keyboard button beside the view toolbar and its list of the 3D view's keys. |
-| `src/viewer/` | VSPAERO results viewer: `adb.ts` (binary `.adb` reader, `.adb.cases`, `.polar`), `store.ts`, `ResultsViewer.tsx` (floating window, colour legend, case/coefficients panel), `ResultsSaveToast.tsx` (saving a run's results next to the model). |
+| `src/viewer/` | VSPAERO results viewer: `adb.ts` (binary `.adb` reader, `.adb.cases`, `.polar`), `store.ts`, `ResultsViewer.tsx` (floating window, colour legend, case/coefficients panel), VSPAERO runs keep their results in `/work`. |
 | `src/WasmToolbar.tsx` | "Loading OpenVSP in your browser…" until the engine is ready. |
 
 ### OpenVSP (C++) pieces WebVSP added or changed
@@ -134,8 +134,8 @@ messages, which the page collects with `take()`:
   filter turns into the window background (keep the two in step).
 - `{"t":"dialog", seq, kind, ...}`: a prompt (`choice`, `alert`, `message`, `file`). Choices and
   file choosers block OpenVSP's thread (still pumping) until the page answers. File choosers
-  are answered by `wasmEngine.ts` with the browser's pickers (marked `native`); the others are
-  drawn by `Dialogs.tsx`.
+  are drawn by the page (`Dialogs.tsx`) and answered with a `/work` path; the engine receives
+  that answer through the normal `dialog` event.
 - `{"t":"overlay", objs}`: what the main 3D view shows besides the model (§5). At most every
   200 ms, only when changed.
 
@@ -187,12 +187,23 @@ Geom Browser and editors follow.
 
 ### Files
 
-The module has an in-memory file system; the user's files live in `/home/web_user`. GUI file
-choosers are answered by `answerFileDialog` (`wasmEngine.ts`) with the browser's pickers: opened
-files are copied in, and every opened or Save-As'd file is **linked** to the file on disk (its
-`FileSystemFileHandle` in Chrome/Edge). `watchLinked` notices whenever OpenVSP writes a linked
-file (Save, Save As, Ctrl+S) and, once it stops changing, writes it back through the handle
-(asking for readwrite permission, which Chrome grants per file) or downloads it.
+The module's in-memory file system is the whole workspace: the user's files live under `/work`
+and nothing is linked back to the user's disk. GUI file choosers are drawn by the page
+(`mirror/Dialogs.tsx`): opening lists or uploads files into `/work`, saving names a path inside
+it, and the answer goes back as a workspace path. Uploads are one-shot copies (`stageImport`);
+OpenVSP's writes stay in `/work`. Downloading a copy is an explicit Workspace-panel action.
+
+`/work` is restored from IndexedDB on every load (`api/workspacePersistence.ts`): files, folders
+and mtimes are committed atomically with a monotonically increasing revision, so a second tab
+cannot overwrite what another has committed (it turns read-only and asks the user to download).
+`wasmEngine.ts` checkpoints changes every 500 ms and after every save, solver write-back and
+Python run. Model autosave still restores only the model, as an unsaved draft.
+
+Python sees the same `/work`: `dualWasmProbe/sharedFsMount.ts` mounts a bridge-backed file system
+into Pyodide, and `api/pythonSharedFs.ts` performs each operation against the engine's own FS, so
+ordinary `open()` / `pathlib` and `vsp.ReadVSPFile()` share files during one run. All paths are
+resolved with `checkedWorkspacePath` (canonical, no `..`, no symlinks); program working folders
+and write-backs are confined to `/work` too.
 
 ### Mesh payload (`VSPM`)
 
@@ -287,8 +298,9 @@ its original, so a move or rotation preview is drawn mirrored on the copies (S·
   round spacing at least `GRID_MIN_PIXELS` apart plus the next (10x) brighter, the finer fading
   out; red X / green Y axes; fades out from the model's footprint to `GRID_FADE_END` times it.
   The footprint is every geom's, hidden ones too (`api.bboxAll`, engine `bbox` with a="all").
-- **Menus**: `buildMenu` (`mirror/Window.tsx`) leaves out `HIDDEN_ITEMS` (File > Preferences:
-  the page always uses the browser's file pickers).
+- **Menus**: `buildMenu` (`mirror/Window.tsx`) leaves out `HIDDEN_ITEMS` (File > Preferences).
+  File > Open, Save and Save As go through the workspace dialogs; a model already in `/work`
+  saves in place without a dialog.
 
 ---
 
@@ -304,16 +316,11 @@ its original, so a move or rotation preview is drawn mirrored on the copies (S·
   is active (watched in `mirror/Window.tsx`, `setSolverRunning`) and counts only if `vspaero` was
   launched during it (the button flickers on as the window appears); `vspaero`'s exit code says
   how it ended. `SolverTimer` shows it in that window's title bar.
-- **Saving results**: when a run ends well (`onSolverEnded` in `solverRun.ts`), `wasmEngine.ts`
-  gathers the files named after the model (`<base>.*`, `<base>_*`; the base is `vspaero`'s last
-  argument) beside it in the module's file system, if the model is a linked file, and hands them
-  to `api/solverResults.ts`. A file handle gives no access to its folder, so the first save asks
-  for it (`ResultsSaveToast` → `showDirectoryPicker`, starting in the model's folder; it needs a
-  click); the folder is kept per model and later runs write there directly. It's also stored in
-  IndexedDB (`webvsp` / `resultFolders`: the model's file handle with the folder's, matched by
-  `isSameEntry`), so it's found again after a reload; the browser then usually wants a click
-  (`requestPermission`) before writing, so the toast asks again, without the picker.
-  Without folder access (Firefox, Safari) the files are downloaded.
+- **Results**: a run's files stay in `/work`, beside the model (`vspaero`'s last argument names
+  the model; the worker copies everything it wrote back before the engine sees the exit). The
+  periodic workspace checkpoint and an explicit save after write-back keep them across reloads;
+  the user downloads copies from the Workspace panel.
+
 - **Results viewer**: `vspviewer` launches are intercepted by `openViewer` in `wasmEngine.ts`,
   which reads `<base>.adb`, `.adb.cases` and `.polar` and opens `viewer/ResultsViewer.tsx`. Its
   wakes are drawn past their end and faded out (`WAKE_FADE_LENGTH`, `WAKE_FADE_STEPS` in
