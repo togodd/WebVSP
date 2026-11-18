@@ -2970,7 +2970,7 @@
  ],
  "SetEditXSecFixedUVec": [
   "string",
-  "vector < bool >"
+  "vector<bool>"
  ],
  "SetEditXSecPnts": [
   "string",
