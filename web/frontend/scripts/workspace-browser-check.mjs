@@ -302,7 +302,8 @@ try {
   const status = page.getByTestId('ws-persistence')
   const waitForPersistence = (text) => page.waitForFunction((value) =>
     document.querySelector('[data-testid="ws-persistence"]')?.textContent?.includes(value), text)
-  await waitForPersistence('保存在此浏览器中')
+  // A healthy workspace shows no banner at all.
+  assert.equal(await page.locator('[data-testid="ws-persistence"]').count(), 0)
   const payload = (name, content) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(content) })
   const choose = async (files) => {
     const chooser = page.waitForEvent('filechooser')
@@ -335,7 +336,7 @@ try {
   if (!await panel.isVisible()) await page.getByTestId('workspace-open').click()
   await original.waitFor()
   await associated.waitFor()
-  await waitForPersistence('保存在此浏览器中')
+  assert.equal(await page.locator('[data-testid="ws-persistence"]').count(), 0)
   console.log('PASS restores uploaded workspace files after reload')
 
   // Simulate a stale tab as seen by the panel. Downloads are still available.

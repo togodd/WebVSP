@@ -155,7 +155,7 @@ export function WorkspacePanel() {
   const dirOf = (path: string) => path.slice(0, path.lastIndexOf('/')) || WORKSPACE_ROOT
   const viewLabel = (file: WorkspaceFile) => t(file.kind === 'model' ? 'openModel' : file.isDir ? 'openFolder' : 'view')
   const viewFile = (file: WorkspaceFile) => {
-    if (file.isDir) { void enter(file.path); return }
+    if (file.isDir) { void enter(file.path).then(() => listRef.current?.focus()); return }
     if (file.kind === 'model') { setOpenError(''); setPendingOpen(file) }
     else setPreview(file)
   }
@@ -202,7 +202,6 @@ export function WorkspacePanel() {
       setFocused(path)
       anchor.current = path
       setRenaming({ path, value: name })
-      useWorkspaceFiles.setState({ message: wm('folderCreated', { name }) })
     } catch (error) { report(error) }
   }
   const focusedRow = () => shown.find((f) => f.path === focused) ?? null
@@ -264,7 +263,6 @@ export function WorkspacePanel() {
     if (paths.length) setMenu({ x, y, paths })
   }
   const onListKeyDown = (e: ReactKeyboardEvent) => {
-    if (!shown.length) return
     const current = focused ? shown.findIndex((f) => f.path === focused) : -1
     const move = (to: number, extend: boolean) => {
       const target = shown[Math.max(0, Math.min(shown.length - 1, to))]
@@ -297,6 +295,13 @@ export function WorkspacePanel() {
     if (mod && e.key.toLowerCase() === 'a') { e.preventDefault(); selectAll(); return }
     if (mod && e.key.toLowerCase() === 'c') { e.preventDefault(); void copyPaths(selectedFiles()); return }
     if (e.key === 'Escape') { setSelected(new Set()); setFocused(null); return }
+    if ((e.key === 'Backspace' && !mod) || (e.altKey && e.key === 'ArrowUp')) {
+      e.preventDefault()
+      void up()
+      return
+    }
+    // Leaving an empty folder must work before the row-based keys below.
+    if (!shown.length) return
     if (e.key === 'ArrowDown') { e.preventDefault(); move(current + 1, e.shiftKey); return }
     if (e.key === 'ArrowUp') { e.preventDefault(); move(current <= 0 ? 0 : current - 1, e.shiftKey); return }
     if (e.key === 'Home') { e.preventDefault(); move(0, e.shiftKey); return }
@@ -306,7 +311,7 @@ export function WorkspacePanel() {
       if (target) { e.preventDefault(); viewFile(target) }
       return
     }
-    if (e.key === 'Delete' || e.key === 'Backspace') {
+    if (e.key === 'Delete') {
       const targets = selectedFiles()
       if (targets.length) { e.preventDefault(); requestDelete(targets) }
       return
@@ -483,12 +488,17 @@ export function WorkspacePanel() {
 
         <div className="ws-path" data-testid="ws-path">
           {root !== WORKSPACE_ROOT && (
-            <button className="ws-crumb" title={t('up')} aria-label={t('up')} onClick={() => void up()}>↑</button>
+            <button className="ws-up" title={`${t('up')} (Backspace)`} aria-label={t('up')} onClick={() => void up()}>↑ {t('up')}</button>
           )}
           <button className="ws-crumb" onClick={() => void enter(WORKSPACE_ROOT)}>{t('title')}</button>
           {root.slice(WORKSPACE_ROOT.length + 1).split('/').filter(Boolean).map((segment, index, parts) => {
             const path = `${WORKSPACE_ROOT}/${parts.slice(0, index + 1).join('/')}`
-            return <span key={path} className="ws-crumb-seg"><span className="ws-crumb-sep">/</span><button className="ws-crumb" onClick={() => void enter(path)}>{segment}</button></span>
+            const current = index === parts.length - 1
+            return <span key={path} className="ws-crumb-seg"><span className="ws-crumb-sep">/</span>
+              {current
+                ? <span className="ws-crumb ws-crumb-here" aria-current="page">{segment}</span>
+                : <button className="ws-crumb" onClick={() => void enter(path)}>{segment}</button>}
+            </span>
           })}
         </div>
 
@@ -514,20 +524,19 @@ export function WorkspacePanel() {
           {shown.length === 0 && (
             <div className="ws-empty">
               {files.length === 0
-                ? t('empty')
+                ? (root === WORKSPACE_ROOT ? t('empty') : t('emptyFolder'))
                 : t('noMatches')}
             </div>
           )}
         </div>
 
         <div className="ws-status">
-          <div
-            className={persistence === 'error' || persistence === 'readonly' ? 'ws-error' : 'ws-hint'}
-            data-testid="ws-persistence"
-            role="status"
-          >
-            {t(`persistence-${persistence}`)}{persistenceError && ` ${workspaceError(persistenceError)}`}
-          </div>
+          {/* Ready needs no banner; a failed or read-only workspace must say so. */}
+          {(persistence === 'error' || persistence === 'readonly') && (
+            <div className="ws-error" data-testid="ws-persistence" role="status">
+              {t(`persistence-${persistence}`)}{persistenceError && ` ${workspaceError(persistenceError)}`}
+            </div>
+          )}
           <div className="ws-hint" role="status">{selected.size > 1 ? t('filesSelected', { count: selected.size }) : renderWorkspaceMessage(message) || t('hint')}</div>
         </div>
 

@@ -204,12 +204,15 @@ The Workspace panel (`workspace/WorkspacePanel.tsx`) behaves like a file manager
 the `/work` prefix: rows are names relative to the folder being shown (the breadcrumb walks up),
 and clicking one selects it and moves the keyboard there (Ctrl/Command-click toggles, Shift-click
 extends, arrows move, Ctrl/Command+A selects all, Ctrl/Command+C copies the relative paths, F2
-renames, Enter opens a file or enters a folder, Delete deletes). The context menu carries icons,
+renames, Enter opens a file or enters a folder, Backspace or Alt+Up goes up, Delete deletes).
+The breadcrumb's current folder is plain text; only what can be clicked is a button. The context
+menu carries icons,
 sections and the shortcut hints, and its actions apply to the whole selection. Selecting several
 entries and choosing Download/Delete acts on all of them; a folder deletes recursively after its
 own confirmation. "New folder" (the toolbar button, the menu, or Ctrl/Command+Shift+N) creates a
 folder in the current one and starts renaming it. Renaming the open model's file also points the
-live model at the new name, so Save keeps writing there.
+live model at the new name, so Save keeps writing there. A healthy workspace shows no status
+banner; the panel only reports a failed or read-only workspace.
 
 Python sees the same `/work`: `dualWasmProbe/sharedFsMount.ts` mounts a bridge-backed file system
 into Pyodide, and `api/pythonSharedFs.ts` performs each operation against the engine's own FS, so

@@ -804,6 +804,14 @@ button.danger:hover:not(:disabled),
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .ws-crumb:hover { background: var(--bg-4); color: var(--fg-0); }
+.ws-crumb-here { color: var(--fg-1); cursor: default; }
+.ws-crumb-here:hover { background: none; color: var(--fg-1); }
+.ws-up {
+  flex: none; margin-right: 4px; padding: 1px 6px 1px 4px; border-radius: 3px;
+  background: var(--bg-3); border: 1px solid var(--line-strong); font: inherit;
+  color: var(--fg-2); cursor: pointer;
+}
+.ws-up:hover { background: var(--bg-4); color: var(--fg-0); }
 .ws-crumb-seg { display: inline-flex; align-items: center; min-width: 0; }
 .ws-crumb-sep { color: var(--fg-3); padding: 0 1px; }
 .ws-rename { height: 18px; font-size: 11px; padding: 0 4px; }
