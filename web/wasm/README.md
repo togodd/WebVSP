@@ -123,6 +123,9 @@ Omit that variable only when testing the original two-macro observation build.
   the page's own results viewer instead (`web/frontend/src/viewer/`).
 - **Multithreaded VSPAERO** (no OpenMP) and **CalculiX** (structural analysis, not part of
   OpenVSP).
+- **Parallel mesh threading** works (each thread is a Web Worker) but is off by default:
+  starting the workers costs more than a typical model repays. The FEA Structure and CFD
+  Mesh screens still have the toggle, and a model saved with it on keeps it.
 - Files are opened and saved through the browser. In Chrome and Edge, File > Save writes back to
   the file you opened or saved (after asking once for permission to edit it) and the pickers
   remember the folder; other browsers download the saved file.

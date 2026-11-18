@@ -103,6 +103,7 @@ the work lives in a handful of files.
 | `src/util/WebProcess.{h,cpp}`, `ProcessUtil.cpp` | Under Emscripten, external programs (vspaero, vsploads) are run by the page in workers. |
 | `src/external/sixseries/NACA_6_series.c`, `Airfoil.h` | Signature fixes that trap in WebAssembly. |
 | `src/vsp_aero/Solver/VSP_Solver.C`, `src/vsp_aero/CMakeLists.txt` | OpenMP guard; the desktop viewer is skipped in WebAssembly builds. |
+| `src/geom_core/MeshCommonSettings.cpp`, `src/cfd_mesh/SimpleMeshSettings.cpp` | `ParallelMeshFlag` defaults to off in WebAssembly builds: each mesher thread is a Web Worker, and starting them costs more than a typical model repays (a two-section wing: 9.5 s with one thread, 12.3 s with ten workers). The screens still show the flag, and a saved file keeps its own value. |
 | `VSP_NO_STEP` (CMake) | Builds without STEPcode. |
 
 ---

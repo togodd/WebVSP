@@ -14,6 +14,18 @@
 
 #include "SimpleMeshSettings.h"
 
+// WebVSP: in the browser every mesher thread is a Web Worker, and starting them
+// costs more than the work a typical model hands them -- a two-section wing
+// meshes faster on one thread (measured 9.5 s against 12.3 s with ten workers).
+// Desktop keeps parallel meshing on by default; here structures and assemblies
+// start single-threaded. The screens still expose the flag, and a saved file's
+// own setting is restored on load, so a user can turn it back on per structure.
+#ifdef __EMSCRIPTEN__
+static const bool DEFAULT_PARALLEL_MESH_FLAG = false;
+#else
+static const bool DEFAULT_PARALLEL_MESH_FLAG = true;
+#endif
+
 //////////////////////////////////////////////////////
 //=========== SimpleMeshCommonSettings =============//
 //////////////////////////////////////////////////////
@@ -24,7 +36,7 @@ SimpleMeshCommonSettings::SimpleMeshCommonSettings()
 
     m_DrawMeshFlag = false;
     m_ColorFacesFlag = false;
-    m_ParallelMeshFlag = true;
+    m_ParallelMeshFlag = DEFAULT_PARALLEL_MESH_FLAG;
     m_SplitJoinSurfsFlag = true;
     m_ColorTagReason = vsp::TAG;
 
@@ -526,7 +538,7 @@ SimpleAssemblySettings::SimpleAssemblySettings()
 
     m_DrawMeshFlag = false;
     m_ColorFacesFlag = false;
-    m_ParallelMeshFlag = true;
+    m_ParallelMeshFlag = DEFAULT_PARALLEL_MESH_FLAG;
     m_SplitJoinSurfsFlag = true;
     m_ColorTagReason = vsp::TAG;
 

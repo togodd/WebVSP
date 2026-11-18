@@ -15,6 +15,19 @@
 /////////////////////////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////////////////////////
 
+// WebVSP: in the browser each mesher thread is a Web Worker, and starting them
+// costs more than the work a typical model hands them -- a two-section wing
+// meshes faster on one thread (measured 9.5 s against 12.3 s with ten workers).
+// New structures and CFD settings therefore start single-threaded; the screens
+// still show the flag, and a model saved with it on keeps its own value. The
+// same default is repeated in cfd_mesh/SimpleMeshSettings.cpp for the settings
+// objects that are built without a parm to copy from.
+#ifdef __EMSCRIPTEN__
+static const bool DEFAULT_PARALLEL_MESH_FLAG = false;
+#else
+static const bool DEFAULT_PARALLEL_MESH_FLAG = true;
+#endif
+
 MeshCommonSettings::MeshCommonSettings() : ParmContainer()
 {
     m_Name = "";
@@ -31,7 +44,7 @@ void MeshCommonSettings::InitCommonParms( bool curveFlagDefault )
     // The saved name is left alone so old files still find it.
     m_ColorTagReason.Init( "ColorReasonFlag", "DrawMesh", this, vsp::TAG, vsp::TAG, vsp::QUALITY_LENGTH );
 
-    m_ParallelMeshFlag.Init( "ParallelMeshFlag", "Global", this, true, 0, 1 );
+    m_ParallelMeshFlag.Init( "ParallelMeshFlag", "Global", this, DEFAULT_PARALLEL_MESH_FLAG, 0, 1 );
     m_ParallelMeshFlag.SetDescript( "Mesh the surfaces on several threads" );
 
     m_SplitJoinSurfsFlag.Init( "SplitJoinSurfsFlag", "Global", this, false, 0, 1 );
