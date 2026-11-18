@@ -189,6 +189,10 @@ FILE_PARAMS = frozenset({'file_name', 'filename', 'fname'})
 # opened now: rewriting it would change its meaning.
 FILE_ARGUMENT_EXCEPTIONS = frozenset({'SetBackground3DRelativePath'})
 
+# A non-const reference that the native only reads: the section setters copy the
+# points they are given, so they fit the ordinary input shapes.
+INPUT_ONLY_REFERENCES = frozenset({'SetXSecPnts', 'SetBORXSecPnts'})
+
 # Coordinates out-parameters (`double &u_out`) are not representable here; those
 # APIs keep their hand-written bridges.
 def is_output_param(raw):
@@ -230,7 +234,7 @@ def parse():
         defaults = []
         if args.strip() and args.strip() != 'void':
             for raw in args.split(','):
-                if is_output_param(raw):
+                if is_output_param(raw) and name not in INPUT_ONLY_REFERENCES:
                     params = None
                     break
                 text = raw.split('=')[0].strip()
@@ -441,6 +445,11 @@ def write_cpp(rows):
                    f'{params[argshape]}) > > kApi_{shape} = {{')
         for name in names:
             ret = RETURNS[shape]
+            if name in INPUT_ONLY_REFERENCES:
+                # The native takes the points by non-const reference; hand it a copy.
+                out.append(f'    {{ "{name}", []( {params[argshape]} ) '
+                           f'{{ vector<vec3d> points( b ); vsp::{name}(a, points); }} }},')
+                continue
             body = f'vsp::{name}({call[argshape]})'
             if ret == 'void':
                 out.append(f'    {{ "{name}", []( {params[argshape]} ) {{ {body}; }} }},')

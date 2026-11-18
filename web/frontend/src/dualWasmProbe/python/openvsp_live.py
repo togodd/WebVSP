@@ -392,6 +392,36 @@ WORKSPACE_ROOT = '/work'
 
 SET_NONE, SET_ALL, SET_SHOWN, SET_NOT_SHOWN = -1, 0, 1, 2
 
+
+def GetBBoxSet(set_index=SET_ALL):
+    """Bounding box of a set: ``(has_members, xmin, ymin, zmin, xlen, ylen, zlen)``.
+
+    The native fills six doubles by reference; the engine returns them together.
+    """
+    result = _call('live_bbox_set', set_index=_set_index(set_index))
+    box = result['box']
+    return (bool(result['ok']), box[0], box[1], box[2], box[3], box[4], box[5])
+
+
+def GetScaleIndependentBBoxSet(set_index=SET_ALL):
+    """Like GetBBoxSet, but with each chord scaled to one before measuring."""
+    result = _call('live_scale_independent_bbox_set', set_index=_set_index(set_index))
+    box = result['box']
+    return (bool(result['ok']), box[0], box[1], box[2], box[3], box[4], box[5])
+
+
+def CalcAtmosphere(alt, delta_temp=0.0, atmos_type=None):
+    """``(temp, pres, pres_ratio, rho_ratio)`` at an altitude, from the model's atmosphere.
+
+    The native writes four doubles through references; the engine returns them
+    as a list. ``atmos_type`` defaults to the enum's own default.
+    """
+    if atmos_type is None:
+        atmos_type = globals().get('ATMOS_TYPE_HERRINGTON_1966', 0)
+    values = _call('live_atmosphere', alt=float(alt), delta_temp=float(delta_temp),
+                   atmos_type=int(atmos_type))
+    return (values[0], values[1], values[2], values[3])
+
 # Keep in step with APIDefines.h. EXPORT_STEP is unavailable in this build.
 EXPORT_FELISA, EXPORT_XSEC, EXPORT_STL, EXPORT_AWAVE, EXPORT_NASCART = 0, 1, 2, 3, 4
 EXPORT_POVRAY, EXPORT_CART3D, EXPORT_VSPGEOM, EXPORT_VORXSEC, EXPORT_XSECGEOM = 5, 6, 7, 8, 9
@@ -402,6 +432,12 @@ EXPORT_IGES_STRUCTURE, EXPORT_STEP_STRUCTURE, EXPORT_STEP_STITCH, EXPORT_IGES_ST
 
 IMPORT_STL, IMPORT_NASCART, IMPORT_CART3D_TRI, IMPORT_XSEC_MESH = 0, 1, 2, 3
 IMPORT_PTS, IMPORT_V2, IMPORT_BEM, IMPORT_XSEC_WIRE, IMPORT_P3D_WIRE = 4, 5, 6, 7, 8
+
+
+def _set_index(value):
+    if type(value) is not int or value < -1 or value > 2:
+        raise ValueError('A set index must be one of SET_NONE, SET_ALL, SET_SHOWN, SET_NOT_SHOWN')
+    return value
 
 
 def _resolve_path(file_name):
@@ -1482,7 +1518,13 @@ def _api_wrappers():
                     values.append(float(value))
             result = _call('live_api_write' if write else 'live_api',
                            fn=name, shape=shape, args=values)
-            return _Vec3d(result) if returns == 'vec3d' else result
+            if returns == 'vec3d':
+                return _Vec3d(result)
+            if returns == 'vector<vec3d>':
+                # Native returns vec3d objects; keep that shape for scripts that
+                # call .x()/.y()/.z() on the points.
+                return [_Vec3d(point) for point in result]
+            return result
 
         wrapper.__name__ = name
         wrapper.__qualname__ = name

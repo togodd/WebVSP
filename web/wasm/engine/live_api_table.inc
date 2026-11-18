@@ -220,7 +220,7 @@
 
 // ssvi: void (string, string, vector<vec3d>, int)  -- 1 functions
 
-// sv: void (string, vector<vec3d>)  -- 5 functions
+// sv: void (string, vector<vec3d>)  -- 7 functions
 
 // svL: void (string, vector<double>)  -- 1 functions
 
@@ -1275,6 +1275,8 @@ static const std::map< string, std::function< void(const string &a, const vector
     { "SetAttributeVec3d", []( const string &a, const vector<vec3d> &b ) { vsp::SetAttributeVec3d(a, b); } },
     { "SetBORAirfoilLowerPnts", []( const string &a, const vector<vec3d> &b ) { vsp::SetBORAirfoilLowerPnts(a, b); } },
     { "SetBORAirfoilUpperPnts", []( const string &a, const vector<vec3d> &b ) { vsp::SetBORAirfoilUpperPnts(a, b); } },
+    { "SetBORXSecPnts", []( const string &a, const vector<vec3d> &b ) { vector<vec3d> points( b ); vsp::SetBORXSecPnts(a, points); } },
+    { "SetXSecPnts", []( const string &a, const vector<vec3d> &b ) { vector<vec3d> points( b ); vsp::SetXSecPnts(a, points); } },
 };
 
 static const std::map< string, std::function< void(const string &a, const vector<double> &b) > > kApi_svL = {

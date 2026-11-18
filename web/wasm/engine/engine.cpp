@@ -45,6 +45,8 @@
 //     Page-side routes are defined in wasmEngine.ts; this is not a remote API.
 //   guardedUpdate                        explicit Update(true), epoch-guarded and write-preflighted
 //   syncProbeFile(a=random scratch path) fixed diagnostic: read and replace a bounded sentinel
+//   liveBBoxSet, liveScaleIndependentBBoxSet(a=set)   {"ok":bool,"box":[xmin,ymin,zmin,xlen,ylen,zlen]}
+//   liveAtmosphere(a=alt,b=delta_temp,value=type)     [temp,pres,pres_ratio,rho_ratio]
 //   newModel, readFile(a=path), writeFile(a=path)   (paths in the in-memory file system)
 //   snapshot(a=path): copy of the model for autosave, keeping its name and unsaved state
 //   restoreSnapshot(a=path, b=name): load an autosave copy as unnamed and mark it unsaved
@@ -6318,6 +6320,41 @@ void RunImpl( const Job &j )
         string err = TakeErrors();
         Watch( "Rename model file", false );
         return Result( j.id, err, "null" );
+    }
+    if ( j.op == "liveBBoxSet" || j.op == "liveScaleIndependentBBoxSet" )
+    {
+        // GetBBoxSet / GetScaleIndependentBBoxSet return six doubles by
+        // reference; the page gets them as one JSON object.
+        char *end = nullptr;
+        const long setIndex = std::strtol( j.a.c_str(), &end, 10 );
+        if ( j.a.empty() || end != j.a.c_str() + j.a.size() ||
+             setIndex < -2147483648L || setIndex > 2147483647L )
+            return Result( j.id, "Invalid set index", "" );
+        double xmin = 0, ymin = 0, zmin = 0, xlen = 0, ylen = 0, zlen = 0;
+        const bool ok = j.op == "liveBBoxSet"
+            ? vsp::GetBBoxSet( static_cast< int >( setIndex ), xmin, ymin, zmin, xlen, ylen, zlen )
+            : vsp::GetScaleIndependentBBoxSet( static_cast< int >( setIndex ), xmin, ymin, zmin, xlen, ylen, zlen );
+        const string err = TakeParmErrors( true );
+        if ( !err.empty() ) return Result( j.id, err, "" );
+        return Result( j.id, "", string( "{\"ok\":" ) + ( ok ? "true" : "false" ) + ",\"box\":[" +
+            Num( xmin ) + "," + Num( ymin ) + "," + Num( zmin ) + "," +
+            Num( xlen ) + "," + Num( ylen ) + "," + Num( zlen ) + "]}" );
+    }
+    if ( j.op == "liveAtmosphere" )
+    {
+        // CalcAtmosphere fills four doubles by reference.
+        char *e1 = nullptr, *e2 = nullptr;
+        const double alt = std::strtod( j.a.c_str(), &e1 );
+        const double delta = std::strtod( j.b.c_str(), &e2 );
+        if ( j.a.empty() || e1 != j.a.c_str() + j.a.size() || !std::isfinite( alt ) ||
+             j.b.empty() || e2 != j.b.c_str() + j.b.size() || !std::isfinite( delta ) )
+            return Result( j.id, "Invalid atmosphere argument", "" );
+        double temp = 0, pres = 0, presRatio = 0, rhoRatio = 0;
+        vsp::CalcAtmosphere( alt, delta, static_cast< int >( j.value ), temp, pres, presRatio, rhoRatio );
+        const string err = TakeParmErrors( true );
+        if ( !err.empty() ) return Result( j.id, err, "" );
+        return Result( j.id, "", "[" + Num( temp ) + "," + Num( pres ) + "," +
+            Num( presRatio ) + "," + Num( rhoRatio ) + "]" );
     }
     if ( j.op == "liveFeaMesh" || j.op == "liveFeaMeshByID" )
     {

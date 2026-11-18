@@ -669,6 +669,17 @@ async function run(mode: 'script' | 'console', script?: string): Promise<unknown
           }
           return value
         }
+        if (op === 'live_bbox_set' || op === 'live_scale_independent_bbox_set') {
+          return live(op === 'live_bbox_set' ? 'liveBBoxSet' : 'liveScaleIndependentBBoxSet',
+            String(int32('set_index')))
+        }
+        if (op === 'live_atmosphere') {
+          const alt = args.alt, delta = args.delta_temp ?? 0
+          if (typeof alt !== 'number' || !Number.isFinite(alt) ||
+              typeof delta !== 'number' || !Number.isFinite(delta))
+            throw new WasmEngineError(400, 'Invalid atmosphere argument', 'not_written')
+          return live('liveAtmosphere', String(alt), String(delta), int32('atmos_type'))
+        }
         if (op === 'live_fea_mesh' || op === 'live_fea_mesh_by_id') {
           // ComputeFeaMesh is natively overloaded; keep the two forms apart.
           const index = int32('index', 0)
