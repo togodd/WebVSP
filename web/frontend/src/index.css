@@ -183,6 +183,25 @@ button.danger:hover:not(:disabled),
 .side-panel-inner { position: absolute; top: 0; bottom: 0; }
 .side-panel.left .side-panel-inner { right: 0; }
 .side-panel.right .side-panel-inner { left: 0; }
+.geom-browser-footer {
+  position: absolute; inset: auto 6px 0; height: 34px; z-index: 5;
+  display: flex; align-items: center; gap: 2px; border-top: 1px solid var(--line);
+  background: var(--bg-2); font-size: 12px;
+}
+.geom-footer-count { flex: 1; min-width: 0; padding-left: 4px; color: var(--fg-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.geom-footer-trigger { display: inline-flex; align-items: center; gap: 5px; flex: none; padding: 4px 6px; }
+.geom-footer-trigger[aria-expanded='true'] { background: var(--accent-soft); }
+.geom-footer-popup {
+  position: absolute; inset: auto 0 calc(100% + 4px) auto; width: min(248px, 100%); max-height: calc(100dvh - 110px); overflow: auto;
+  display: grid; gap: 5px; padding: 8px; border: 1px solid var(--line-strong);
+  border-radius: 5px; background: var(--bg-2); box-shadow: 0 8px 24px #0008;
+}
+.geom-footer-popup fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.geom-footer-popup legend { padding: 0; color: var(--fg-2); }
+.geom-footer-choice { display: grid; gap: 3px; margin-bottom: 5px; color: var(--fg-1); }
+.geom-footer-choice select { width: 100%; min-width: 0; }
+.geom-footer-check { display: flex; align-items: center; gap: 4px; }
+.geom-footer-popup > button { text-align: left; }
 .dock-fade { animation: fade-in 180ms ease-out; }
 /* Drag the inner edge to resize; no slide animation while dragging. */
 .side-panel.resizing { transition: none; }

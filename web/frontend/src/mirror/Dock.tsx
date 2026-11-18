@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { t } from '../i18n'
-import { sendMirror } from './store'
+import { GeomBrowserFooter } from './GeomBrowserFooter'
+import { geomBrowserLayout } from './geomBrowserActions'
+import { sendMirror, useMirror } from './store'
 import type { MWindow } from './types'
 import { MirrorWindow } from './Window'
 
@@ -102,6 +104,9 @@ export function SidePanel({
   const maxWidth = Math.max(minWidth, Math.round(window.innerWidth * 0.45))
   const width = shown ? Math.min(maxWidth, Math.max(minWidth, custom ?? auto)) : 0
   const visible = open && !!win
+  const browserTree = useMirror(s => shown?.role === 'browser' ? s.widgets : null)
+  const hasFooter = !!browserTree && !!geomBrowserLayout(shown?.id)
+  const bodyHeight = Math.max(1, height - (hasFooter ? 34 : 0))
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return
@@ -151,9 +156,10 @@ export function SidePanel({
       <div className="side-panel-inner" style={{ width }}>
         {shown && height > 0 && (
           <div key={shown.id} className="dock-fade">
-            <DockedWindow win={shown} width={width} height={height} />
+            <DockedWindow win={shown} width={width} height={bodyHeight} />
           </div>
         )}
+        {hasFooter && visible && shown && <GeomBrowserFooter win={shown.id} />}
       </div>
       {showToggle && onToggle && (
         <button

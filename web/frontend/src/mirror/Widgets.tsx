@@ -12,6 +12,7 @@ import type { MenuItem, MWidget, TreeItem } from './types'
 /** Window being rendered: its id, and a function mapping client coords to FLTK window coords. */
 export interface WinCtx {
   win: number
+  geomBrowser?: { tree: number; middle: number; left: number; right: number; width: number; offsetX: number }
   toWin: (clientX: number, clientY: number) => [number, number]
 }
 export const WindowContext = createContext<WinCtx>({ win: 0, toWin: () => [0, 0] })
@@ -124,8 +125,12 @@ function InnerLabel({ w, children }: { w: MWidget; children?: ReactNode }) {
 export function WidgetView({ id, px, py }: { id: number; px: number; py: number }) {
   useLocale((s) => s.locale)
   const w = useMirror((s) => s.widgets[id])
-  if (!w || !w.vis) return null
+  const { geomBrowser } = useContext(WindowContext)
+  if (!w || !w.vis || id === geomBrowser?.left || id === geomBrowser?.right) return null
   const style: CSSProperties = { left: w.x - px, top: w.y - py, width: w.w, height: w.h }
+  if (geomBrowser && id === geomBrowser.middle) { style.left = 6; style.width = geomBrowser.width }
+  if (geomBrowser && id === geomBrowser.tree) style.width = geomBrowser.width
+  if (geomBrowser && w.tree_edit && w.p === geomBrowser.middle) style.maxWidth = Math.max(0, geomBrowser.width - (w.x - px) - 42)
   const cls = 'm-w m-' + w.k + (w.tree_edit ? ' m-tree-edit-wrapper' : '') + (w.act ? '' : ' m-inactive')
   return (
     <div className={cls} style={style} title={tipOf(w)} data-id={w.id}>
@@ -656,7 +661,14 @@ function TreeDisplayIcon({ mode }: { mode: number }) {
 }
 
 function TreeBody({ w }: { w: MWidget }) {
-  const { win, toWin } = useContext(WindowContext)
+  const { win, toWin, geomBrowser } = useContext(WindowContext)
+  const projected = geomBrowser?.tree === w.id ? geomBrowser : undefined
+  const treeWidth = projected?.width ?? w.w
+  // The browser tree is displayed wider and farther left than its native hit area.
+  const treePoint = (cx: number, cy: number): [number, number] => {
+    const [x, y] = toWin(cx, cy)
+    return [projected ? Math.max(w.x + 1, Math.min(w.x + w.w - 17, x + projected.offsetX)) : x, y]
+  }
   const items = (w.items ?? []) as TreeItem[]
   const down = useRef(0)
   const browser = useMirror(s => s.windows[win]?.role === 'browser')
@@ -701,8 +713,9 @@ function TreeBody({ w }: { w: MWidget }) {
     // put a real click just outside FLTK's integer hit rectangle.
     const twist = (e.target as HTMLElement).closest('.m-twist')
     const rect = twist?.getBoundingClientRect()
-    const [x, y] = toWin(rect ? (rect.left + rect.right) / 2 : e.clientX, rect ? (rect.top + rect.bottom) / 2 : e.clientY)
-    sendMirror({ op: 'mouse', win, kind, x, y, b: 1, mods: modsOf(e), clicks })
+    const [x, y] = treePoint(rect ? (rect.left + rect.right) / 2 : e.clientX, rect ? (rect.top + rect.bottom) / 2 : e.clientY)
+    const row = projected && !twist ? items.find(it => String(it.n) === (e.target as Element).closest<HTMLElement>('[data-tree-row]')?.dataset.treeRow) : undefined
+    sendMirror({ op: 'mouse', win, kind, x: row ? row.lx + 2 : x, y, b: 1, mods: modsOf(e), clicks })
   }
   return (
     <div
@@ -742,7 +755,8 @@ function TreeBody({ w }: { w: MWidget }) {
         mouse('release', e, clicks)
       }}
       onWheel={(e) => {
-        const [x, y] = toWin(e.clientX, e.clientY)
+        if ((e.target as Element).closest('[data-geom-menu]')) return
+        const [x, y] = treePoint(e.clientX, e.clientY)
         sendMirror({ op: 'mouse', win, kind: 'wheel', x, y, dy: Math.sign(e.deltaY) * 3 })
       }}
     >
@@ -752,7 +766,7 @@ function TreeBody({ w }: { w: MWidget }) {
           data-tree-row={browser ? it.n : undefined}
           tabIndex={browser ? -1 : undefined}
           className={'m-titem' + (it.sel ? ' sel' : '')}
-          style={{ left: it.x - w.x, top: it.y - w.y, width: Math.max(0, w.w - (it.x - w.x) - 16), height: it.h, opacity: it.act ? 1 : 0.5, zIndex: it.collapsexy ? 1 : undefined }}
+          style={{ left: it.x - w.x, top: it.y - w.y, width: Math.max(0, treeWidth - (it.x - w.x) - (projected ? 3 : 16)), height: it.h, opacity: it.act ? 1 : 0.5, zIndex: it.collapsexy ? 1 : undefined }}
         >
           {it.kids > 0 && it.collapsexy && (
             <span className="m-twist" style={{ left: it.collapsexy[0] - it.x, top: it.collapsexy[1] - it.y, width: it.collapsexy[2], height: it.collapsexy[3] }}>
@@ -792,7 +806,7 @@ function TreeBody({ w }: { w: MWidget }) {
           )}
           <span
             className="m-tlabel"
-            style={{ left: it.lx - it.x, maxWidth: it.showxy ? Math.max(0, it.showxy[0] - it.lx - 2) : undefined }}
+            style={{ left: it.lx - it.x, maxWidth: !projected && it.showxy ? Math.max(0, it.showxy[0] - it.lx - 2) : undefined }}
           >
             {it.label}
           </span>

@@ -3,7 +3,7 @@ import { setSolverRunning, useSolverRun } from '../api/solverRun'
 import { displayLabel, t, useLocale } from '../i18n'
 import { useStore, type ViewName } from '../store'
 import { MENU, labelText, shortcutOf, shortcutText } from './fltk'
-import { geomCommandsAvailable, isTextOrUtility } from './geomBrowserActions'
+import { geomBrowserLayout, geomCommandsAvailable, isTextOrUtility } from './geomBrowserActions'
 import { sendMirror, useMirror } from './store'
 import type { MenuItem, MWidget, MWindow } from './types'
 import { Children, WindowContext } from './Widgets'
@@ -11,15 +11,18 @@ import { Children, WindowContext } from './Widgets'
 /** One mirrored FLTK window drawn at its native layout, scaled by `scale`. */
 export function MirrorWindow({ win, scale = 1 }: { win: MWindow; scale?: number }) {
   const ref = useRef<HTMLDivElement>(null)
+  const widgets = useMirror(s => win.role === 'browser' ? s.widgets : null)
+  const browser = useMemo(() => widgets ? geomBrowserLayout(win.id) : undefined, [widgets, win.id])
   const ctx = useMemo(
     () => ({
       win: win.id,
+      geomBrowser: browser ? { tree: browser.tree.id, middle: browser.middle.id, left: browser.left.id, right: browser.right.id, width: Math.max(browser.tree.w, win.w - 12 - (browser.tree.x - browser.middle.x)), offsetX: browser.middle.x - browser.left.x - 6 } : undefined,
       toWin: (cx: number, cy: number): [number, number] => {
         const r = ref.current!.getBoundingClientRect()
         return [Math.round((cx - r.left) / scale), Math.round((cy - r.top) / scale)]
       },
     }),
-    [win.id, scale],
+    [win.id, win.w, scale, browser],
   )
   return (
     <div className="m-window-outer" style={{ width: win.w * scale, height: win.h * scale }}>

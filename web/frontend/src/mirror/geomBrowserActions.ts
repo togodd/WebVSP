@@ -29,7 +29,7 @@ export function geomBrowserLayout(win?: number) {
       sections.get(section)!.push(w)
     }
   }
-  return { tree, left, right, sections, order: members(left.id) }
+  return { tree, left, right, middle, sections, order: members(left.id) }
 }
 
 const actions = {
@@ -45,8 +45,11 @@ const actions = {
 export type NativeGeomAction = keyof typeof actions
 export type GeomAction = NativeGeomAction | 'duplicate' | 'rename' | 'pasteRoot' | 'showAll'
 
-export function geomActionWidget(action: NativeGeomAction) {
-  const layout = geomBrowserLayout()
+export function geomChoice(section: 'Surface' | 'Sets', layout = geomBrowserLayout()) {
+  return layout?.sections.get(section)?.find(w => w.k === 'choice' && w.vis)
+}
+
+export function geomActionWidget(action: NativeGeomAction, layout = geomBrowserLayout()) {
   const [section, name] = actions[action]
   const widgets = section === 'order' ? layout?.order : layout?.sections.get(section)
   return widgets?.find(w => ['button', 'light'].includes(w.k) && w.vis && (section === 'order' ? w.label : labelText(w.label)) === name)
