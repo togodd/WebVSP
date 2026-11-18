@@ -22,7 +22,7 @@ const fixture = resolve(dir, '../../../src/test/py/tests/wing.vsp3')
 
 const browser = await chromium.launch({ executablePath, headless: true, args: ['--no-sandbox', '--enable-unsafe-swiftshader'] })
 try {
-  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } })
+  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1400, height: 900 } })
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
   await page.route('**/*', async route => {
@@ -61,7 +61,8 @@ try {
   assert.equal((await page.textContent('[data-testid="ws-count"]') ?? '').trim(), '3 个文件')
   assert.equal(await page.locator('.ws-kind-model').count(), 1)
   assert.equal(await page.locator('.ws-kind-table').count(), 1)
-  assert.equal(await page.locator('.ws-row button[title="查看"] svg').count(), 3)
+  assert.equal(await page.locator('.ws-row button[title="查看"] svg').count(), 2)
+  assert.equal(await page.locator('.ws-row button[title="打开模型"] svg').count(), 1)
   assert.equal(await page.locator('.ws-row button[title="下载"] svg').count(), 3)
   assert.equal(await page.locator('.ws-row button[title="删除"] svg').count(), 3)
   console.log('PASS lists files with typed icons')
@@ -168,16 +169,16 @@ try {
     await confirmOpen.getByRole('button', { name: '继续打开' }).click()
     await confirmOpen.waitFor({ state: 'detached', timeout: 60000 })
   }
-  await modelRow.locator('button[title="查看"]').click()
+  await modelRow.locator('button[title="打开模型"]').click()
   await confirmOpen.waitFor()
   await confirmOpen.getByRole('button', { name: '取消' }).click()
   assert.equal(await page.locator('.ws-current').count(), 0)
-  await modelRow.locator('button[title="查看"]').click()
+  await modelRow.locator('button[title="打开模型"]').click()
   await opened()
   await page.waitForFunction(() => document.querySelector('.ws-current'))
   const loaded = await page.evaluate(() => ({
     model: null,
-    label: document.querySelector('.viewer-file')?.textContent ?? '',
+    label: document.querySelector('.model-context')?.textContent ?? '',
   }))
   assert.match(loaded.label, /来自工作区/)
   assert.ok(await page.locator('canvas').count(), '3D viewport canvas missing')
@@ -187,10 +188,10 @@ try {
   await modelRow.dblclick()
   await confirmOpen.waitFor()
   await confirmOpen.getByRole('button', { name: '取消' }).click()
-  assert.match((await page.textContent('.viewer-file')) ?? '', /来自工作区/)
+  assert.match((await page.textContent('.model-context')) ?? '', /来自工作区/)
   await modelRow.dblclick()
   await opened()
-  assert.match((await page.textContent('.viewer-file')) ?? '', /来自工作区/)
+  assert.match((await page.textContent('.model-context')) ?? '', /来自工作区/)
   console.log('PASS double click confirms or cancels the same way')
 
   // Deleting the associated file warns, and the live model survives without it.
@@ -199,7 +200,7 @@ try {
   assert.match(await deleteModel.innerText(), /当前模型关联/)
   await deleteModel.locator('.danger').click()
   await modelRow.waitFor({ state: 'detached' })
-  await page.waitForFunction(() => /工作区文件已删除/.test(document.querySelector('.viewer-file')?.textContent ?? ''))
+  await page.waitForFunction(() => /工作区文件已删除/.test(document.querySelector('.model-context')?.textContent ?? ''))
   console.log('PASS deleting the associated file keeps the model and marks it missing')
 
   // A file that is not a VSP3 reports the failure and keeps no association.
@@ -209,7 +210,7 @@ try {
   })
   const badRow = page.locator('.ws-row:has-text("bad.vsp3")')
   await badRow.waitFor()
-  await badRow.locator('button[title="查看"]').click()
+  await badRow.locator('button[title="打开模型"]').click()
   await confirmOpen.getByRole('button', { name: '继续打开' }).click()
   const failure = page.getByRole('alertdialog', { name: '打开模型失败' })
   await failure.waitFor({ timeout: 60000 })
@@ -227,6 +228,60 @@ try {
   await page.click('[data-testid="workspace-open"]')
   await page.locator('.ws-row:has-text("reopened.txt")').waitFor({ timeout: 6000 })
   console.log('PASS reloads the current filesystem on reopen')
+
+  const upload = page.getByTestId('ws-upload')
+  const status = page.getByTestId('ws-persistence')
+  const waitForPersistence = (text) => page.waitForFunction((value) =>
+    document.querySelector('[data-testid="ws-persistence"]')?.textContent?.includes(value), text)
+  await waitForPersistence('保存在此浏览器中')
+  const payload = (name, content) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(content) })
+  const choose = async (files) => {
+    const chooser = page.waitForEvent('filechooser')
+    await upload.click()
+    const picker = await chooser
+    assert.equal(picker.isMultiple(), true)
+    await picker.setFiles(files)
+  }
+  const original = page.getByTestId('ws-row-upload.txt').filter({ has: page.locator('[title="/work/upload.txt"]') })
+  await choose([payload('upload.txt', 'original')])
+  await original.waitFor()
+  await choose([payload('upload.txt', 'copy'), payload('related.txt', 'related')])
+  const associated = page.getByTestId('ws-row-related.txt')
+  await associated.waitFor()
+  const subdir = (await associated.locator('.ws-name').getAttribute('title')).split('/').slice(0, -1).join('/')
+  assert.notEqual(subdir, '/work')
+  await page.getByTestId('ws-row-upload.txt').filter({ has: page.locator('.ws-name').filter({ hasText: `${subdir.slice('/work/'.length)}/upload.txt` }) }).waitFor()
+  assert.equal(await page.getByTestId('ws-row-upload.txt').count(), 2)
+
+  const pendingDownload = page.waitForEvent('download')
+  await original.getByRole('button', { name: '下载 upload.txt' }).click()
+  const download = await pendingDownload
+  assert.equal(download.suggestedFilename(), 'upload.txt')
+  assert.equal(await readFile(await download.path(), 'utf8'), 'original')
+  assert.equal(await original.count(), 1)
+  console.log('PASS uploads a colliding batch without replacing originals, then downloads a copy')
+
+  await page.reload()
+  await page.waitForSelector('[data-ready="1"]', { timeout: 120000 })
+  if (!await panel.isVisible()) await page.getByTestId('workspace-open').click()
+  await original.waitFor()
+  await associated.waitFor()
+  await waitForPersistence('保存在此浏览器中')
+  console.log('PASS restores uploaded workspace files after reload')
+
+  // Simulate a stale tab as seen by the panel. Downloads are still available.
+  await page.evaluate(async () => {
+    const { useWorkspacePersistence } = await import('/src/api/workspacePersistence.ts')
+    useWorkspacePersistence.setState({ state: 'readonly', error: 'Workspace changed in another tab' })
+  })
+  await waitForPersistence('工作区只读')
+  assert.match(await status.innerText(), /Workspace changed in another tab/)
+  assert.equal(await upload.isDisabled(), true)
+  assert.equal(await original.getByRole('button', { name: '删除 upload.txt' }).isDisabled(), true)
+  assert.equal(await original.getByRole('button', { name: '下载 upload.txt' }).isEnabled(), true)
+  await original.click({ button: 'right' })
+  assert.equal(await page.locator('.ws-menu').getByRole('button', { name: '删除' }).isDisabled(), true)
+  console.log('PASS shows browser persistence failures and disables writes in a read-only workspace')
 
   if (errors.length) throw Error(`page errors: ${JSON.stringify(errors)}`)
 } finally { await browser.close() }

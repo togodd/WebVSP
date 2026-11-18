@@ -13,19 +13,17 @@
  * main.tsx arranges that before the app starts.
  */
 import type { SocketMessage } from './client'
-import type { MDialog } from '../mirror/types'
 import { useViewer } from '../viewer/store'
-import { offerResults } from './solverResults'
-import { onSolverEnded, solverExited, solverSpawned } from './solverRun'
+import { solverExited, solverSpawned } from './solverRun'
 import { submitPending } from './pendingCall'
 import { settleBridgeResult } from './settleBridgeResult'
 import { emitListeners } from './emitListeners'
 import { drainBatch } from './drainBatch'
 import { facadeSubmit } from './facadeSubmit'
-import { stageImport, unsafeLinkedPath } from './importStaging'
-import { safelyNotifyFileError } from './fileNotice'
+import { stageImportWithMetadata } from './importStaging'
 import { safelyNotifyPartialImport } from './partialImportNotice'
-import { QuarantineCapacity } from './quarantineCapacity'
+import { createWorkspacePersistence, WORKSPACE_ROOT, workspacePath, type WorkspaceFs } from './workspacePersistence'
+import { checkedWorkspacePath } from './pythonSharedFs'
 
 interface VspModule {
   call(id: number, op: string, a: string, b: string, value: number): void
@@ -41,6 +39,8 @@ interface VspModule {
     readFile(path: string): Uint8Array
     stat(path: string): { mtime: Date; size: number; mode: number }
     mkdirTree(path: string): void
+    chdir?(path: string): void
+    lstat?(path: string): ReturnType<WorkspaceFs['stat']>
     analyzePath(path: string): { exists: boolean }
     readdir(path: string): string[]
     isFile(mode: number): boolean
@@ -89,6 +89,43 @@ let fastDrainVsp: VspModule | null = null
 const listeners = new Set<(e: SocketMessage) => void>()
 let ready: (() => void) | null = null
 const readyPromise = new Promise<void>((r) => (ready = r))
+let workspacePersistence: Awaited<ReturnType<typeof createWorkspacePersistence>> | undefined
+
+export async function workspaceEngineFs() { return (await load()).FS }
+export async function persistWorkspaceNow() { await workspacePersistence?.save() }
+
+export async function downloadEngineFile(path: string, suggestedName?: string): Promise<void> {
+  const bytes = await readEngineFile(path)
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(new Blob([bytes]))
+  a.download = suggestedName ?? path.split('/').pop() ?? 'download.dat'
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000)
+}
+
+export async function uploadWorkspaceFiles(files: readonly File[], _intent: 'upload' | 'open' = 'upload'): Promise<string[]> {
+  const staged = await stageImportWithMetadata(files, async file => new Uint8Array(await file.arrayBuffer()), {
+    maxCount: 200, maxBytes: 256 * 1024 * 1024, maxNameLength: 255, maxTotalNameLength: 24_000,
+  })
+  const fs = await workspaceEngineFs()
+  assertWorkspaceWritable()
+  let dir = WORKSPACE_ROOT
+  const exists = (path: string) => fs.analyzePath(path).exists || fs.readdir(dirname(path)).includes(path.slice(path.lastIndexOf('/') + 1))
+  if (staged.some(file => exists(WORKSPACE_ROOT + '/' + file.name))) {
+    let n = 2
+    while (exists(dir = WORKSPACE_ROOT + '/upload ' + n++)) { /* find a free batch directory */ }
+  }
+  fs.mkdirTree(dir)
+  const paths = staged.map(file => dir + '/' + file.name)
+  try {
+    for (const [i, file] of staged.entries()) fs.writeFile(paths[i], file.data)
+  } catch (error) {
+    for (const path of paths) try { if (fs.analyzePath(path).exists) fs.unlink(path) } catch { safelyNotifyPartialImport() }
+    throw error
+  }
+  await persistWorkspaceNow()
+  return paths
+}
 
 function emit(e: SocketMessage) {
   emitListeners(listeners, e)
@@ -105,9 +142,15 @@ function load(): Promise<VspModule> {
     const url = new URL(`${import.meta.env.BASE_URL}wasm/vsp.js`, window.location.href).href
     const { default: createVspModule } = await import(/* @vite-ignore */ url)
     const vsp = (await createVspModule()) as VspModule
-    // Python-relative file paths live here; create it once so scripts can write
-    // before a workspace folder is mounted.
-    vsp.FS.mkdirTree('/work')
+    vsp.FS.mkdirTree(WORKSPACE_ROOT)
+    vsp.FS.chdir?.(WORKSPACE_ROOT)
+    workspacePersistence = await createWorkspacePersistence(vsp.FS)
+    let saving = false
+    setInterval(() => {
+      if (saving || workspacePersistence?.blocked) return
+      saving = true
+      void persistWorkspaceNow().catch(() => {}).finally(() => { saving = false })
+    }, 500)
     const tick = () => {
       try {
         drain(vsp)
@@ -153,16 +196,8 @@ function drain(vsp: VspModule) {
       emit(m as unknown as SocketMessage)
     }
   }, (mirror) => {
-    const files = mirror.filter((m) => m.t === 'dialog' && m.kind === 'file')
-    // Answered here with the browser's pickers, not the UI's file browser.
-    for (const m of files) m.native = true
-    // The UI must know a prompt before it hears it was answered.
     emit({ type: 'mirror', msgs: mirror })
-    for (const m of files) void answerFileDialog(vsp, m as unknown as MDialog).catch(() => {
-      try { console.error('WebVSP: file dialog failed unexpectedly') } catch { /* best effort */ }
-    })
   })
-  watchLinked(vsp)
 }
 
 async function call(op: string, a = '', b = '', value = 0): Promise<unknown> {
@@ -309,13 +344,6 @@ export async function wasmRequest(method: string, path: string, body?: unknown):
   request: wasmRequest,
   ...(import.meta.env.DEV ? {
     testCall: call, testCallGuarded: submitGuarded,
-    testFiles: {
-      answer: answerFileDialog,
-      watch: watchLinked,
-      clear: () => linked.clear(),
-      state: (path: string) => linked.get(path),
-      subscribe: (listener: (event: SocketMessage) => void) => { listeners.add(listener); return () => listeners.delete(listener) },
-    },
   } : {}),
 }
 
@@ -394,14 +422,14 @@ export async function restoreModel(bytes: Uint8Array<ArrayBuffer>, name: string)
 // ------------------------------------------------------------------ files
 
 /** Folder in the module's file system for files the user opens or saves. */
-const HOME = '/home/web_user'
+const HOME = '/work'
 
 function displayName(path: string) {
   return path.startsWith(HOME + '/') ? path.slice(HOME.length + 1) : path.replace(/^\//, '')
 }
 
 /** Extensions in an FLTK filter like "*.vsp3", "*.{af,dat}" or "Images (*.{jpg,png})". */
-function filterExts(filter?: string): string[] {
+export function filterExts(filter?: string): string[] {
   const exts: string[] = []
   for (const m of (filter ?? '').matchAll(/\*\.(\{[^}]*\}|[\w]+)/g)) {
     exts.push(...m[1].replace(/[{}]/g, '').split(',').map((e) => e.trim()))
@@ -409,295 +437,20 @@ function filterExts(filter?: string): string[] {
   return exts.filter((e) => e && e !== '*')
 }
 
-/**
- * A file in the module's file system that stands for one on the user's disk: a model the user
- * opened, or saved through a save dialog. Whenever OpenVSP writes it (Save, Save As, or any
- * other write), the new contents go back to the user's file: through its handle (Chrome/Edge,
- * overwriting it in place) or as a download (other browsers).
- */
-interface LinkedFile {
-  path: string
-  handle: FileSystemFileHandle | null
-  name: string
-  /** Modification time and size last seen; a change starts a write-back once they settle. */
-  mtime: number
-  size: number
-  /** Written since the last write-back, waiting for the file to stop changing */
-  pending: boolean
-  /** Being written back */
-  writing: boolean
-}
-const linked = new Map<string, LinkedFile>()
-// Exact virtual paths only, for this page lifetime. No recovery or alias guarantees.
-const importQuarantine = new QuarantineCapacity(4096, 1024 * 1024)
-// Save does not consume isolation capacity, but must block synchronous save reentry.
-const savingPaths = new Set<string>()
-
-function link(vsp: VspModule, path: string, handle: FileSystemFileHandle | null, name: string) {
-  const exists = vsp.FS.analyzePath(path).exists
-  const st = exists ? vsp.FS.stat(path) : null
-  const binding = { path, handle, name, mtime: st ? st.mtime.getTime() : 0, size: st ? st.size : -1, pending: false, writing: false }
-  linked.set(path, binding)
-  return binding
-}
-
-/**
- * A GUI file chooser: pick with the browser, then answer with a path in the module's file
- * system. Opened files are copied in first; files OpenVSP writes are copied back out
- * (watchLinked). Chrome/Edge's file pickers remember the last folder.
- */
-async function answerFileDialog(vsp: VspModule, d: MDialog) {
-  let answered = false
-  let importCommitStarted = false
-  let newBinding: LinkedFile | undefined
-  const deliveryUnknown = Symbol('dialog delivery unknown')
-  const diagnostic = (message: string) => { try { console.error(message) } catch { /* best effort */ } }
-  const answer = (path: string) => {
-    if (answered) return
-    answered = true // Even a reentrant getter or serialization failure must not trigger another attempt.
-    const message = JSON.stringify({ op: 'dialog', seq: d.seq, result: path ? 1 : 0, path })
-    try {
-      vsp.mirrorEvent(message)
-    } catch {
-      diagnostic('WebVSP: file dialog answer delivery unknown')
-      throw deliveryUnknown // Preserve the import commit's isolation on uncertain delivery.
-    }
-    let completionFailureReported = false
-    const reportCompletionFailure = () => {
-      if (completionFailureReported) return
-      completionFailureReported = true
-      diagnostic('WebVSP: file dialog completion notification failed')
-    }
-    try {
-      if (!emitListeners(listeners, { type: 'dialog_done', seq: d.seq }, true, reportCompletionFailure)) {
-        reportCompletionFailure()
-      }
-    } catch {
-      reportCompletionFailure()
-    }
-  }
-  try {
-    const exts = filterExts(d.filter)
-    const types = exts.length
-      ? [{ description: exts.map((e) => e.toUpperCase()).join(', ') + ' files', accept: { 'application/octet-stream': exts.map((e) => '.' + e) } }]
-      : undefined
-    if (!d.mode) {
-      // Several files can be picked: all are copied in (e.g. a model with its VSPAERO results,
-      // for Load Previous Results), and OpenVSP gets the one its filter asks for.
-      const picked = await pickFiles(exts, types)
-      if (!picked.length) return answer('')
-      // Staging itself has no practical file-size or count cap: it is bounded only
-      // by safe-integer accounting and available memory. The separate quarantine
-      // reservation below can reject a batch after staging. Duplicate basenames are
-      // rejected before reading; staging failure does not change FS or linked state.
-      const staged = await stageImport(picked, async (f) => new Uint8Array(await f.arrayBuffer()), Number.MAX_SAFE_INTEGER)
-      const mainIndex = Math.max(0, staged.findIndex((f) => exts.some((e) => f.name.toLowerCase().endsWith('.' + e.toLowerCase()))))
-      const main = staged[mainIndex]
-      const handle = picked[mainIndex].handle
-      const path = `${HOME}/${main.name}`
-      // Check all targets after staging, immediately before the synchronous commit.
-      // Metadata is only an observation: aliases, ABA and concurrent writes can
-      // still escape this check. Never update the watcher baseline here.
-      const paths = staged.map(f => `${HOME}/${f.name}`)
-      const unavailable = paths.find(target => importQuarantine.has(target) || savingPaths.has(target))
-      if (unavailable) {
-        const kind = importQuarantine.status(unavailable) === 'quarantined' ? 'quarantine' : 'busy'
-        try { return answer('') } finally { safelyNotifyFileError({ kind, operation: 'open', name: displayName(unavailable) }) }
-      }
-      const result = importQuarantine.reserve(paths)
-      if (!result.ok) {
-        const blocked = paths.find(target => importQuarantine.has(target))
-        const kind = result.reason === 'capacity' ? 'capacity' : blocked
-          ? (importQuarantine.status(blocked) === 'quarantined' ? 'quarantine' : 'busy') : 'error'
-        try { return answer('') } finally { safelyNotifyFileError({ kind, operation: 'open', name: blocked && displayName(blocked) }) }
-      }
-      const reservation = result.reservation
-      let busy: string | undefined
-      try { busy = unsafeLinkedPath(paths, linked, vsp.FS) } catch (error) { reservation.cancel(); throw error }
-      if (busy) {
-        reservation.cancel()
-        try { return answer('') } finally { safelyNotifyFileError({ kind: 'busy', operation: 'open', name: displayName(busy) }) }
-      }
-      // The entire mutation and answer are synchronous and held under the reservation.
-      importCommitStarted = true
-      reservation.commitSync(() => {
-        for (const target of paths) linked.delete(target)
-        vsp.FS.mkdirTree(HOME)
-        for (const f of staged) vsp.FS.writeFile(`${HOME}/${f.name}`, f.data)
-        newBinding = link(vsp, path, handle, main.name)
-        if (handle) void askToWrite(handle)
-        answer(path)
-      })
-      importCommitStarted = false
-      return
-    }
-    const suggested = (d.preset || '').split(/[\\/]/).pop() || (exts[0] ? `Unnamed.${exts[0]}` : 'Unnamed')
-    const w = window as unknown as { showSaveFilePicker?: (o: unknown) => Promise<FileSystemFileHandle> }
-    let handle: FileSystemFileHandle | null = null
-    let name = suggested
-    if (w.showSaveFilePicker) {
-      try {
-        handle = await w.showSaveFilePicker({ id: 'webvsp', suggestedName: suggested, types })
-      } catch (err) {
-        if (isPickerAbort(err)) return answer('')
-        throw err
-      }
-      name = handle.name
-    }
-    const path = `${HOME}/${name}`
-    if (importQuarantine.has(path) || savingPaths.has(path)) {
-      const kind = importQuarantine.status(path) === 'quarantined' ? 'quarantine' : 'busy'
-      try { return answer('') } finally { safelyNotifyFileError({ kind, operation: 'save', name: displayName(path) }) }
-    }
-    // Lock before the metadata preflight: FS hooks and answer can reenter synchronously.
-    // A failed save is not an import and does not permanently quarantine the path.
-    savingPaths.add(path)
-    try {
-      if (unsafeLinkedPath([path], linked, vsp.FS)) {
-        try { return answer('') } finally { safelyNotifyFileError({ kind: 'busy', operation: 'save', name: displayName(path) }) }
-      }
-      vsp.FS.mkdirTree(HOME)
-      link(vsp, path, handle, name)
-      answer(path)
-    } finally { savingPaths.delete(path) }
-  } catch (err) {
-    if (importCommitStarted) {
-      // commitSync isolated the whole batch before control returned here.
-      if (newBinding && linked.get(newBinding.path) === newBinding) linked.delete(newBinding.path)
-    }
-    if (err !== deliveryUnknown) {
-      try { console.error('WebVSP: file dialog failed', err) } catch { /* logging is best effort */ }
-    }
-    if (importCommitStarted) {
-      // Answer first even if UI subscribers fail; a delivered answer is never repeated.
-      try { if (!answered) answer('') } catch { /* already diagnosed */ } finally { safelyNotifyPartialImport() }
-    } else if (!answered) {
-      try { answer('') } catch { /* already diagnosed */ } finally { safelyNotifyFileError({ kind: 'error', operation: d.mode ? 'save' : 'open' }) }
-    }
-  }
-}
-
-interface Picked {
-  file: File
-  name: string
-  handle: FileSystemFileHandle | null
-  arrayBuffer: () => Promise<ArrayBuffer>
-}
-
-function isPickerAbort(err: unknown): boolean {
-  return err instanceof DOMException && err.name === 'AbortError'
-}
-
-async function pickFiles(exts: string[], types: unknown): Promise<Picked[]> {
-  const picked = (file: File, handle: FileSystemFileHandle | null): Picked => ({
-    file,
-    name: file.name,
-    handle,
-    arrayBuffer: () => file.arrayBuffer(),
-  })
-  const w = window as unknown as { showOpenFilePicker?: (o: unknown) => Promise<FileSystemFileHandle[]> }
-  if (w.showOpenFilePicker) {
-    let handles: FileSystemFileHandle[]
-    try {
-      handles = await w.showOpenFilePicker({ id: 'webvsp', types, excludeAcceptAllOption: false, multiple: true })
-    } catch (err) {
-      if (isPickerAbort(err)) return []
-      throw err
-    }
-    // getFile errors are failures even if they happen to be named AbortError.
-    return Promise.all(handles.map(async (h) => picked(await h.getFile(), h)))
-  }
-  return new Promise((resolve) => {
-    const input = document.createElement('input')
-    input.type = 'file'
-    input.multiple = true
-    if (exts.length) input.accept = exts.map((e) => '.' + e).join(',')
-    input.onchange = () => resolve([...(input.files ?? [])].map((f) => picked(f, null)))
-    input.oncancel = () => resolve([])
-    input.click()
-  })
-}
-
-type PermissionHandle = FileSystemFileHandle & {
-  queryPermission?: (o: { mode: 'readwrite' }) => Promise<PermissionState>
-  requestPermission?: (o: { mode: 'readwrite' }) => Promise<PermissionState>
-}
-
-/** Ask now, while the user is choosing the file, to be allowed to save back to it later. */
-async function askToWrite(handle: FileSystemFileHandle) {
-  const h = handle as PermissionHandle
-  try {
-    if ((await h.queryPermission?.({ mode: 'readwrite' })) !== 'granted') await h.requestPermission?.({ mode: 'readwrite' })
-  } catch {
-    /* asked again when saving */
-  }
-}
-
-// Logging must not turn one failed file into an interrupted scan or unhandled rejection.
-function reportLinkedError(message: string, err: unknown) {
-  try { console.error(message, err) } catch { /* logging is best effort */ }
-}
-
-/** Copy out linked files OpenVSP has finished writing (changed, then unchanged for a moment). */
-function watchLinked(vsp: VspModule) {
-  for (const f of linked.values()) {
-    try {
-      // A reentrant chooser can replace the binding before a commit throws. Keep
-      // that unrelated object intact, but never initiate delivery from this path.
-      if (importQuarantine.has(f.path) || savingPaths.has(f.path) || f.writing || !vsp.FS.analyzePath(f.path).exists) continue
-      const st = vsp.FS.stat(f.path)
-      const mtime = st.mtime.getTime()
-      const changed = mtime !== f.mtime || st.size !== f.size
-      if (changed) {
-        Object.assign(f, { mtime, size: st.size, pending: true })
-        continue
-      }
-      if (!f.pending) continue
-      // A copy in an ordinary buffer: the module's memory is shared (threads).
-      const bytes = new Uint8Array(vsp.FS.readFile(f.path))
-      // Synchronous FS hooks can reenter and invalidate this binding or quarantine
-      // its path. Do not consume the pending snapshot in that case.
-      if (importQuarantine.has(f.path) || savingPaths.has(f.path) || linked.get(f.path) !== f || f.writing || !f.pending) continue
-      f.writing = true
-      f.pending = false
-      // A failed delivery is reported, but the consumed snapshot is not retried.
-      void deliver(f, bytes).catch((err) => {
-        reportLinkedError(`WebVSP: couldn't deliver ${f.name}; snapshot may be lost`, err)
-      }).finally(() => (f.writing = false))
-    } catch (err) {
-      // A transient filesystem failure must not consume pending or block other files.
-      reportLinkedError(`WebVSP: couldn't watch ${f.path}`, err)
-    }
-  }
-}
-
-async function deliver(f: LinkedFile, bytes: Uint8Array<ArrayBuffer>) {
-  if (f.handle) {
-    try {
-      const h = f.handle as PermissionHandle
-      if ((await h.queryPermission?.({ mode: 'readwrite' })) !== 'granted') await h.requestPermission?.({ mode: 'readwrite' })
-      const out = await f.handle.createWritable()
-      await out.write(bytes)
-      await out.close()
-      return
-    } catch (err) {
-      // Not allowed to write to it (the user declined): hand it over as a download instead.
-      try { console.warn(`WebVSP: couldn't save to ${f.name}; downloading it instead`, err) } catch { /* logging is best effort */ }
-    }
-  }
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(new Blob([bytes]))
-  a.download = f.name
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(a.href), 10000)
-}
-
 /** Engine file-system helpers used by the Python workspace (see pythonWorkspace.ts). */
 export async function engineWriteFile(path: string, bytes: Uint8Array): Promise<void> {
   const vsp = await load()
-  const dir = path.slice(0, path.lastIndexOf('/')) || '/'
-  vsp.FS.mkdirTree(dir)
-  vsp.FS.writeFile(path, new Uint8Array(bytes))
+  assertWorkspaceWritable()
+  path = workspacePath(path)
+  const dir = dirname(path)
+  const segments = dir.slice(WORKSPACE_ROOT.length + 1).split('/').filter(Boolean)
+  let parent = WORKSPACE_ROOT
+  for (const part of segments) {
+    parent = checkedWorkspacePath(vsp.FS, `${parent}/${part}`, { missingLeaf: true })
+    vsp.FS.mkdirTree(parent)
+  }
+  vsp.FS.writeFile(checkedWorkspacePath(vsp.FS, path, { missingLeaf: true }), new Uint8Array(bytes))
+  await persistWorkspaceNow()
 }
 
 export interface EngineFileInfo { path: string; name: string; size: number; mtime: number }
@@ -708,12 +461,13 @@ export async function engineListFiles(root: string): Promise<EngineFileInfo[]> {
   const out: EngineFileInfo[] = []
   const walk = (dir: string) => {
     if (!vsp.FS.analyzePath(dir).exists) return
+    checkedWorkspacePath(vsp.FS, dir)
     for (const name of vsp.FS.readdir(dir)) {
       if (name === '.' || name === '..') continue
       const path = `${dir === '/' ? '' : dir}/${name}`
-      const st = vsp.FS.stat(path)
+      const st = (vsp.FS.lstat ?? vsp.FS.stat).call(vsp.FS, path)
       if (vsp.FS.isFile(st.mode)) out.push({ path, name, size: st.size, mtime: st.mtime.getTime() })
-      else walk(path)
+      else if ((st.mode & 0o170000) === 0o040000) walk(path)
     }
   }
   walk(root)
@@ -723,143 +477,54 @@ export async function engineListFiles(root: string): Promise<EngineFileInfo[]> {
 /** Remove a file from the engine file system (the workspace's delete). */
 export async function engineDeleteFile(path: string): Promise<void> {
   const vsp = await load()
-  if (!vsp.FS.analyzePath(path).exists) throw new Error(`File not found: ${path}`)
-  vsp.FS.unlink(path)
+  assertWorkspaceWritable()
+  const target = checkedWorkspacePath(vsp.FS, workspacePath(path), { allowRoot: false })
+  if (!vsp.FS.isFile(vsp.FS.stat(target).mode)) throw new Error(`File not found: ${path}`)
+  vsp.FS.unlink(target)
+  await persistWorkspaceNow()
 }
 
 export async function engineStatFile(path: string): Promise<{ size: number; mtime: number } | null> {
   const vsp = await load()
-  if (!vsp.FS.analyzePath(path).exists) return null
-  const st = vsp.FS.stat(path)
+  const target = checkedWorkspacePath(vsp.FS, workspacePath(path), { missingLeaf: true, allowRoot: false })
+  if (!vsp.FS.analyzePath(target).exists) return null
+  const st = vsp.FS.stat(target)
   return { size: st.size, mtime: st.mtime.getTime() }
 }
 
-/** Make an engine file stand for a browser file (auto write-back through watchLinked). */
-export async function linkEngineFile(path: string, handle: FileSystemFileHandle | null, name: string): Promise<void> {
-  const vsp = await load()
-  link(vsp, path, handle, name)
-}
-
-export function isEnginePathLinked(path: string): boolean {
-  return linked.has(path)
-}
-
-// ------------------------------------------------------- Python file I/O bridge
-
-// Minimal bridge used by the in-process Python console: the page owns the browser
-// file pickers and the engine's MEMFS is the hand-off point. These are deliberately
-// small helpers, not a general filesystem API.
-let nextEngineFile: { name: string; bytes: Uint8Array } | null = null
-let captureEngineSave = false
-let savedEngineFile: { name: string; bytes: Uint8Array } | null = null
-
-/** Test seam: make the next openEngineFile() use these bytes instead of a picker. */
-export function setNextEngineFile(name: string, bytes: Uint8Array): void {
-  nextEngineFile = { name, bytes: new Uint8Array(bytes) }
-}
-
-/** Test seam: capture the next saveEngineFile() instead of writing to disk/downloading. */
-export function setCaptureEngineSave(on: boolean): void {
-  captureEngineSave = on
-}
-
-/** Test seam: take (and clear) the last captured save. */
-export function takeSavedEngineFile(): { name: string; bytes: Uint8Array } | null {
-  const saved = savedEngineFile
-  savedEngineFile = null
-  return saved
-}
-
-/** Copy bytes into the engine's MEMFS without linking them to a user file. */
+/** Browser-test fixture helper. */
 export async function putEngineFile(name: string, bytes: Uint8Array): Promise<string> {
-  const vsp = await load()
-  if (!name || name.includes('/') || name.includes('\\')) throw new Error('Invalid file name')
-  vsp.FS.mkdirTree(HOME)
-  const path = `${HOME}/${name}`
-  vsp.FS.writeFile(path, new Uint8Array(bytes))
+  const path = workspacePath(name)
+  await engineWriteFile(path, bytes)
   return path
 }
 
-/** Open an existing regular engine file as a model. The engine clears the current model
- * before reading; a failed read may leave it empty or partially loaded. */
 export async function openEngineModel(path: string): Promise<void> {
-  const vsp = await load()
-  if (!vsp.FS.analyzePath(path).exists || !vsp.FS.isFile(vsp.FS.stat(path).mode)) {
-    throw new Error('Model file not found in the engine file system')
-  }
-  await call('readFile', path)
+  await call('readFile', await resolveWorkspaceDialogPath(path, false))
 }
 
-/** Read a file the engine wrote, as an ordinary copy. */
-export async function readEngineFile(path: string): Promise<Uint8Array> {
-  const vsp = await load()
-  if (!vsp.FS.analyzePath(path).exists) throw new Error('File not found in the engine file system')
-  return new Uint8Array(vsp.FS.readFile(path))
+export async function readEngineFile(path: string): Promise<Uint8Array<ArrayBuffer>> {
+  const fs = await workspaceEngineFs()
+  path = await resolveWorkspaceDialogPath(path, false)
+  return new Uint8Array(fs.readFile(path))
 }
 
-/**
- * Pick a file in the browser, copy it into the engine's MEMFS, and return its path.
- * The caller (Python) can then pass that path to ReadVSPFile.
- */
-export async function openEngineFile(): Promise<string> {
-  const vsp = await load()
-  let name: string
-  let bytes: Uint8Array
-  let handle: FileSystemFileHandle | null = null
-  if (nextEngineFile) {
-    ({ name, bytes } = nextEngineFile)
-    nextEngineFile = null
-  } else {
-    const picked = await pickFiles(['vsp3'], [{ description: 'OpenVSP models', accept: { 'application/octet-stream': ['.vsp3'] } }])
-    if (!picked.length) throw new Error('Open cancelled')
-    name = picked[0].name
-    bytes = new Uint8Array(await picked[0].file.arrayBuffer())
-    handle = picked[0].handle
-  }
-  const path = await putEngineFile(name, bytes)
-  if (handle) {
-    link(vsp, path, handle, name)
-    void askToWrite(handle)
-  }
-  return path
+export async function saveWorkspaceModel(path: string): Promise<void> {
+  path = await resolveWorkspaceDialogPath(path, true)
+  await call('writeFile', path)
+  await workspacePersistence?.save(true)
 }
 
-/**
- * Read a file the engine wrote and hand it to the user: write it back through the
- * saved file handle, open a save picker, or fall back to a download.
- */
-export async function saveEngineFile(path: string, suggestedName?: string): Promise<void> {
-  const vsp = await load()
-  if (!vsp.FS.analyzePath(path).exists) throw new Error('File not found in the engine file system')
-  const bytes = new Uint8Array(vsp.FS.readFile(path))
-  const name = suggestedName || path.split('/').pop() || 'export.dat'
-  if (captureEngineSave) {
-    savedEngineFile = { name, bytes }
-    return
-  }
-  const existing = linked.get(path)
-  if (existing?.handle) {
-    await deliver({ ...existing, name }, bytes)
-    return
-  }
-  const w = window as unknown as { showSaveFilePicker?: (o: unknown) => Promise<FileSystemFileHandle> }
-  if (w.showSaveFilePicker) {
-    try {
-      const handle = await w.showSaveFilePicker({ id: 'webvsp', suggestedName: name })
-      const out = await handle.createWritable()
-      await out.write(bytes)
-      await out.close()
-      return
-    } catch (err) {
-      if (isPickerAbort(err)) throw new Error('Save cancelled')
-      // Fall through to a download when the picker is unavailable or refused.
-    }
-  }
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(new Blob([bytes]))
-  a.download = name
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(a.href), 10000)
+export function assertWorkspaceWritable() {
+  if (workspacePersistence?.blocked) throw new Error('Workspace storage is unavailable or another tab has changed it.')
+}
+
+export async function resolveWorkspaceDialogPath(path: string, writing: boolean) {
+  const fs = await workspaceEngineFs()
+  if (writing) assertWorkspaceWritable()
+  const target = checkedWorkspacePath(fs, workspacePath(path), { missingLeaf: writing, allowRoot: false })
+  if ((!writing || fs.analyzePath(target).exists) && !fs.isFile(fs.stat(target).mode)) throw new Error('Expected a regular file')
+  return target
 }
 
 // ------------------------------------------------------------------ programs
@@ -881,26 +546,6 @@ interface ProcRequest {
 const programs = new Map<number, Worker>()
 // Kill and worker events share the same once-only completion for each worker.
 const programFinishes = new WeakMap<Worker, (code: number, output?: string) => void>()
-/** The model VSPAERO last ran on: its path in the module's file system, without extension. */
-let solverBase = ''
-
-// A run that finished: its result files go next to the model on disk (solverResults.ts), for a
-// model opened or saved from disk; a model never saved has nowhere to put them.
-onSolverEnded((code) => {
-  if (code !== 0 || !solverBase || !modulePromise) return
-  void modulePromise.then((vsp) => {
-    const model = linked.get(`${solverBase}.vsp3`)
-    if (!model) return
-    const dir = dirname(solverBase)
-    const base = solverBase.slice(dir.length + 1)
-    const files = vsp.FS.readdir(dir)
-      .filter((n) => (n.startsWith(base + '.') || n.startsWith(base + '_')) && n !== model.name)
-      .filter((n) => vsp.FS.isFile(vsp.FS.stat(`${dir}/${n}`).mode))
-      .map((name) => ({ name, data: new Uint8Array(vsp.FS.readFile(`${dir}/${name}`)) }))
-    void offerResults({ modelPath: model.path, modelName: model.name, modelHandle: model.handle, files })
-  })
-})
-
 function dirname(path: string) {
   const i = path.lastIndexOf('/')
   return i <= 0 ? '/' : path.slice(0, i)
@@ -950,10 +595,11 @@ export function runProgram(vsp: VspModule, r: ProcRequest, deps: ProgramSpawnDep
     cmd = (r.cmd ?? '').split('/').pop()!.replace(/\.exe$/i, '')
     const args = r.args ?? []
     if (cmd === 'vspviewer') return deps.openViewer(vsp, r.id, args, exit)
-    const cwd = r.cwd || '/'
-    // The folders the program reads and writes: the user's files, the working folder, and the
-    // folders of any paths among its arguments (VSPAERO gets the model's path).
-    const dirs = [...new Set([HOME, cwd, ...args.filter((a) => a.startsWith('/')).map(dirname)])]
+    assertWorkspaceWritable()
+    const cwd = r.cwd && (r.cwd === WORKSPACE_ROOT || r.cwd.startsWith(`${WORKSPACE_ROOT}/`))
+      ? checkedWorkspacePath(vsp.FS, r.cwd) : WORKSPACE_ROOT
+    const argumentDirs = args.filter(a => a.startsWith('/')).map(a => dirname(workspacePath(a)))
+    const dirs = [...new Set([cwd, ...argumentDirs])]
     const files: { path: string; data: Uint8Array }[] = []
     for (const dir of dirs) {
       if (!vsp.FS.analyzePath(dir).exists) continue
@@ -971,9 +617,7 @@ export function runProgram(vsp: VspModule, r: ProcRequest, deps: ProgramSpawnDep
     if (cmd === 'vspaero') {
       solverStarted = true
       deps.solverSpawned(r.id)
-      // Its last argument is the model's path without extension (relative to its folder).
-      const last = args[args.length - 1] ?? ''
-      solverBase = last.startsWith('/') ? last : `${cwd === '/' ? '' : cwd}/${last}`
+
     }
     spawnedWorker.onmessage = ({ data }) => {
       if (finished || deps.programs.get(r.id) !== spawnedWorker) return
@@ -983,9 +627,12 @@ export function runProgram(vsp: VspModule, r: ProcRequest, deps: ProgramSpawnDep
         else if (data.type === 'exit') {
           // A failure can leave earlier files written; this is not an atomic transaction.
           for (const f of data.files as { path: string; data: Uint8Array }[]) {
-            vsp.FS.mkdirTree(dirname(f.path))
-            vsp.FS.writeFile(f.path, f.data)
+            assertWorkspaceWritable()
+            const path = checkedWorkspacePath(vsp.FS, workspacePath(f.path), { missingLeaf: true })
+            vsp.FS.writeFile(path, f.data)
           }
+          // Keep solver output even if the page is closed before the periodic checkpoint.
+          void persistWorkspaceNow().catch(() => {})
           code = data.code
         }
       } catch {

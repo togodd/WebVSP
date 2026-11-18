@@ -17,19 +17,6 @@ export const EN: Record<string, string> = {
   'dialog.title': 'WebVSP',
   'dialog.ok': 'OK',
 
-  'toast.resultsTitle': 'Save VSPAERO results',
-  'toast.ask': 'Save the VSPAERO results next to {model}?',
-  'toast.hintFolder': 'To {folder}, as before: the browser asks to allow it once per visit.',
-  'toast.hintChoose': 'Choose its folder once; later runs save there by themselves. File > Open the model with them for Load Previous Results.',
-  'toast.hintDownload': '{count} files will be downloaded.',
-  'toast.notNow': 'Not now',
-  'toast.save': 'Save',
-  'toast.saveEllipsis': 'Save…',
-  'toast.download': 'Download',
-  'toast.downloaded': 'Downloaded {count} VSPAERO result files',
-  'toast.savedNextTo': 'Saved {count} VSPAERO result files next to {model}',
-  'toast.savedIn': 'Saved {count} VSPAERO result files in {folder}',
-  'toast.saveFailed': "Couldn't save the VSPAERO results in {folder}",
 
   'viewer.title': 'VSPAERO Viewer · {name}',
   'viewer.colours': 'What the surface colours show',
@@ -192,6 +179,7 @@ export const EN: Record<string, string> = {
 
   'workspace.open': 'Workspace',
   'workspace.title': 'Workspace: browse the files in /work',
+  'workspace.saveModel': 'Save model to the workspace',
   'console.title': 'Python console',
   'console.open': 'Python',
   'console.close': 'Close',

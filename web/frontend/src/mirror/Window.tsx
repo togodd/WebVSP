@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { setSolverRunning, useSolverRun } from '../api/solverRun'
+import { saveWorkspaceModel } from '../api/wasmEngine'
+import { WORKSPACE_ROOT } from '../api/workspacePersistence'
+import { useModelAssociation } from '../workspace/modelAssociation'
 import { displayLabel, t, useLocale } from '../i18n'
 import { useStore, type ViewName } from '../store'
 import { MENU, labelText, shortcutOf, shortcutText } from './fltk'
@@ -244,8 +247,22 @@ const VIEW_ITEMS: Record<string, ViewName> = {
   'Reset All': 'leftiso',
 }
 
+let localDialogSeq = 0
+
 function activate(bar: MWidget, node: MenuNode, path: string[]) {
   const label = labelText(node.item.label)
+  if (path[0] === 'File' && (label === 'Save...' || label === 'Save As...')) {
+    const model = useStore.getState().tree
+    const raw = model?.rawFileName
+    if (label === 'Save...' && raw?.startsWith('/work/') && useModelAssociation.getState().status !== 'missing') {
+      void useStore.getState().run(() => saveWorkspaceModel(raw))
+    } else if (!useMirror.getState().dialogs.length) {
+      useMirror.getState().apply([{ t: 'dialog', seq: --localDialogSeq, kind: 'file', mode: 1,
+        title: t('workspace.saveModel'), filter: '*.vsp3', preset: raw?.startsWith('/work/') ? raw : 'Untitled.vsp3',
+        dir: raw?.startsWith('/work/') ? raw.slice(0, raw.lastIndexOf('/')) : WORKSPACE_ROOT }])
+    }
+    return
+  }
   if (path[0] === 'View' && VIEW_ITEMS[label]) {
     useStore.getState().requestView(VIEW_ITEMS[label])
     return

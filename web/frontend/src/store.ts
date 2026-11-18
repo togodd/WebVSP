@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { api } from './api/client'
 import type { GeomNode, ModelTree, ServerEvent, UndoState } from './api/types'
-import { clearWorkspaceModelAssociation, reconcileModelAssociation, useModelAssociation } from './workspace/modelAssociation'
+import { associateWorkspaceModel, clearWorkspaceModelAssociation, reconcileModelAssociation } from './workspace/modelAssociation'
 
 /** Stable empty list: a selector returning a fresh [] each call re-renders forever. */
 export const NO_GEOMS: GeomNode[] = []
@@ -107,10 +107,14 @@ export const useStore = create<State>((set, get) => ({
 
   handleEvent: (e) => {
     if (e.type === 'saved') {
-      if (useModelAssociation.getState().path !== e.fileName) clearWorkspaceModelAssociation()
-      else useModelAssociation.setState({ status: 'present' })
       const tree = get().tree
-      if (tree) set({ tree: { ...tree, fileName: e.fileName, rawFileName: e.fileName, dirty: false } })
+      if (!tree) return
+      // The engine reports the absolute workspace path; the page shows the name relative to /work.
+      const display = e.fileName.startsWith('/work/') ? e.fileName.slice('/work/'.length) : e.fileName
+      const next = { ...tree, fileName: display, rawFileName: e.fileName, dirty: false }
+      set({ tree: next })
+      if (e.fileName.startsWith('/work/')) associateWorkspaceModel(e.fileName, next)
+      else clearWorkspaceModelAssociation()
       return
     }
     const meshRev = { ...get().meshRev }

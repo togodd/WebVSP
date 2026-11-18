@@ -11,7 +11,10 @@ beforeAll(async () => {
 function setup(cmd = 'vspaero') {
   const worker = { terminate: vi.fn(), postMessage: vi.fn(), onmessage: null, onerror: null } as unknown as Worker
   const vsp = {
-    FS: { analyzePath: () => ({ exists: false }), mkdirTree: vi.fn(), writeFile: vi.fn() },
+    FS: { analyzePath: () => ({ exists: false }), lstat: vi.fn((path: string) => {
+      if (path === '/work' || path === '/work/one' || path === '/work/two') return { mode: 0o040755 }
+      throw Object.assign(new Error('missing'), { errno: 44 })
+    }), mkdirTree: vi.fn(), writeFile: vi.fn() },
     processOutput: vi.fn(), processExit: vi.fn(),
   } as unknown as Parameters<typeof runProgram>[0]
   const deps: ProgramSpawnDeps = {
@@ -30,13 +33,12 @@ describe('asynchronous worker completion', () => {
     const order: unknown[] = []
     const first = new Uint8Array([1, 0, 255])
     const second = new Uint8Array([4, 5])
-    vi.mocked(s.vsp.FS.mkdirTree).mockImplementation((path) => { order.push(['mkdir', path]) })
     vi.mocked(s.vsp.FS.writeFile).mockImplementation((path, data) => { order.push(['write', path, Array.from(data)]) })
     vi.mocked(s.vsp.processExit).mockImplementation((id, code) => { order.push(['exit', id, code]) })
-    s.message({ type: 'exit', code: 0, files: [{ path: '/one/a', data: first }, { path: '/two/b', data: second }] })
+    s.message({ type: 'exit', code: 0, files: [{ path: '/work/one/a', data: first }, { path: '/work/two/b', data: second }] })
     expect(order).toEqual([
-      ['mkdir', '/one'], ['write', '/one/a', [1, 0, 255]],
-      ['mkdir', '/two'], ['write', '/two/b', [4, 5]], ['exit', 42, 0],
+      ['write', '/work/one/a', [1, 0, 255]],
+      ['write', '/work/two/b', [4, 5]], ['exit', 42, 0],
     ])
     expect(s.deps.solverSpawned).toHaveBeenCalledExactlyOnceWith(42)
     expect(s.deps.solverExited).toHaveBeenCalledExactlyOnceWith(42, 0)
@@ -47,15 +49,15 @@ describe('asynchronous worker completion', () => {
     const s = setup()
     const written = new Map<string, number[]>()
     vi.mocked(s.vsp.FS.writeFile).mockImplementation((path, data) => {
-      if (path === '/b') throw Error('write')
+      if (path === '/work/b') throw Error('write')
       written.set(path, Array.from(data))
     })
     s.message({ type: 'exit', code: 0, files: [
-      { path: '/a', data: new Uint8Array([1, 2]) },
-      { path: '/b', data: new Uint8Array([3]) },
+      { path: '/work/a', data: new Uint8Array([1, 2]) },
+      { path: '/work/b', data: new Uint8Array([3]) },
       { path: '/c', data: new Uint8Array([4]) },
     ] })
-    expect([...written]).toEqual([['/a', [1, 2]]])
+    expect([...written]).toEqual([['/work/a', [1, 2]]])
     expect(s.vsp.FS.writeFile).toHaveBeenCalledTimes(2)
     expect(s.deps.solverExited).toHaveBeenCalledExactlyOnceWith(42, 127)
     expect(s.vsp.processExit).toHaveBeenCalledExactlyOnceWith(42, 127)
@@ -68,12 +70,12 @@ describe('asynchronous worker completion', () => {
     expect(s.worker.terminate).toHaveBeenCalledTimes(1)
     expect(s.vsp.processExit).toHaveBeenCalledTimes(1)
   })
-  it('fails on mkdir or output exceptions', () => {
-    for (const kind of ['mkdir', 'output'] as const) {
+  it('rejects output outside the workspace and handles output exceptions', () => {
+    for (const kind of ['path', 'output'] as const) {
       const s = setup()
-      if (kind === 'mkdir') {
-        vi.mocked(s.vsp.FS.mkdirTree).mockImplementation(() => { throw Error() })
-        s.message({ type: 'exit', code: 0, files: [{ path: '/a', data: new Uint8Array() }] })
+      if (kind === 'path') {
+        s.message({ type: 'exit', code: 0, files: [{ path: '/outside/a', data: new Uint8Array() }] })
+        expect(s.vsp.FS.writeFile).not.toHaveBeenCalled()
       } else {
         vi.mocked(s.vsp.processOutput).mockImplementation(() => { throw Error() })
         s.message({ type: 'out', text: 'hello' })

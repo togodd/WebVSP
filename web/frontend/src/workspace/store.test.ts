@@ -5,14 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('../api/wasmEngine', () => ({
   engineListFiles: vi.fn(),
   readEngineFile: vi.fn(),
-  saveEngineFile: vi.fn(),
+  downloadEngineFile: vi.fn(),
+  persistWorkspaceNow: vi.fn(async () => {}),
   engineDeleteFile: vi.fn(),
 }))
 
 import { renderWorkspaceMessage, workspaceMessage } from './i18n'
 import { useLocale } from '../i18n'
 import { classify, formatSize, formatTime, listWorkspace } from '../api/workspaceFiles'
-import { engineDeleteFile, engineListFiles } from '../api/wasmEngine'
+import { downloadEngineFile, engineDeleteFile, engineListFiles, persistWorkspaceNow } from '../api/wasmEngine'
 import { useWorkspaceFiles, visibleFiles, type FilterState } from './store'
 import type { WorkspaceFile } from '../api/workspaceFiles'
 import { useModelAssociation, associateWorkspaceModel, clearWorkspaceModelAssociation } from './modelAssociation'
@@ -178,8 +179,32 @@ describe('workspace store', () => {
     await useWorkspaceFiles.getState().remove(file('gone.txt'))
 
     expect(engineDeleteFile).toHaveBeenCalledWith('/work/gone.txt')
+    expect(persistWorkspaceNow).toHaveBeenCalledTimes(1)
     expect(useWorkspaceFiles.getState().files.map((f) => f.rel)).toEqual(['keep.txt'])
     expect(useWorkspaceFiles.getState().message).toMatchObject({ key: 'deleted' })
+  })
+
+  it('downloads a copy by the base filename without initiating a write', async () => {
+    vi.mocked(downloadEngineFile).mockResolvedValueOnce()
+    const target = file('dir/wing.vsp3')
+    useWorkspaceFiles.setState({ files: [target] })
+
+    await useWorkspaceFiles.getState().download(target)
+
+    expect(downloadEngineFile).toHaveBeenCalledWith('/work/dir/wing.vsp3', 'wing.vsp3')
+    expect(engineDeleteFile).not.toHaveBeenCalled()
+    expect(persistWorkspaceNow).not.toHaveBeenCalled()
+    expect(useWorkspaceFiles.getState()).toMatchObject({ files: [target], message: { key: 'downloaded' }, busy: false })
+  })
+
+  it('reflects live deletion even when browser storage rejects the checkpoint', async () => {
+    vi.mocked(engineListFiles).mockResolvedValueOnce([])
+    vi.mocked(engineDeleteFile).mockResolvedValueOnce()
+    vi.mocked(persistWorkspaceNow).mockRejectedValueOnce(new Error('Quota exceeded'))
+
+    await useWorkspaceFiles.getState().remove(file('gone.txt'))
+
+    expect(useWorkspaceFiles.getState()).toMatchObject({ files: [], message: { key: 'deleted' }, busy: false })
   })
 
   it('marks the associated model file as missing without touching the model', async () => {
@@ -217,10 +242,10 @@ describe('workspace message localization', () => {
     const failure = workspaceMessage('operationFailed', { error: 'File not found in the engine file system' })
     try {
       useLocale.getState().setLocale('zh')
-      expect(renderWorkspaceMessage(status)).toBe('已下载 翼.vsp3')
+      expect(renderWorkspaceMessage(status)).toBe('已发起下载：翼.vsp3')
       expect(renderWorkspaceMessage(failure)).toContain('引擎文件系统中找不到文件')
       useLocale.getState().setLocale('en')
-      expect(renderWorkspaceMessage(status)).toBe('Downloaded 翼.vsp3')
+      expect(renderWorkspaceMessage(status)).toBe('Download started: 翼.vsp3')
       expect(renderWorkspaceMessage(failure)).toBe('Operation failed: File not found in the engine file system')
     } finally { useLocale.getState().setLocale(initial) }
   })

@@ -7,16 +7,20 @@ import { FilePreview } from './FilePreview'
 import { useWorkspaceFiles, visibleFiles } from './store'
 import { openWorkspaceModel } from '../api/openWorkspaceModel'
 import { useModelAssociation } from './modelAssociation'
-import { useWorkspaceText, renderWorkspaceMessage, workspaceError } from './i18n'
-import { addWorkspaceFiles, chooseWorkspaceFolder, syncWorkspace, useWorkspace } from '../api/pythonWorkspace'
+import { uploadWorkspaceFiles } from '../api/wasmEngine'
+import { useWorkspacePersistence } from '../api/workspacePersistence'
+import { useWorkspaceText, renderWorkspaceMessage, workspaceError, workspaceMessage as wm } from './i18n'
 
 const MIN_W = 300
 const MAX_W = 720
 const WIDTH_KEY = 'webvsp.workspace.width'
+const blocksWrites = (state: ReturnType<typeof useWorkspacePersistence.getState>['state']) =>
+  state === 'readonly' || state === 'loading'
 
 export function WorkspacePanel() {
   const t = useWorkspaceText()
-  const workspace = useWorkspace()
+  const persistence = useWorkspacePersistence((s) => s.state)
+  const persistenceError = useWorkspacePersistence((s) => s.error)
   const open = useWorkspaceFiles((s) => s.open)
   const close = useWorkspaceFiles((s) => s.close)
   const files = useWorkspaceFiles((s) => s.files)
@@ -32,6 +36,10 @@ export function WorkspacePanel() {
   const [opening, setOpening] = useState(false)
   const [openError, setOpenError] = useState('')
   const [pendingOpen, setPendingOpen] = useState<WorkspaceFile | null>(null)
+  const picker = useRef<HTMLInputElement>(null)
+  const [uploading, setUploading] = useState(false)
+  const actionBusy = busy || uploading
+  const writeDisabled = actionBusy || blocksWrites(persistence)
 
   const [width, setWidth] = useState(() => {
     try {
@@ -82,12 +90,23 @@ export function WorkspacePanel() {
 
   if (!open) return null
 
-  const manage = async (action: () => Promise<void>) => {
-    useWorkspaceFiles.setState({ message: '' })
-    await action()
-    // The Python workspace action owns its status message; refresh only the file list.
-    await useWorkspaceFiles.getState().refresh(true)
+  const upload = async (selected: File[]) => {
+    if (!selected.length || uploading || useWorkspaceFiles.getState().busy || blocksWrites(useWorkspacePersistence.getState().state)) return
+    setUploading(true)
+    useWorkspaceFiles.setState({ message: wm('uploading') })
+    try {
+      const paths = await uploadWorkspaceFiles(selected, 'upload')
+      const first = paths[0]
+      const path = first ? first.slice(0, first.lastIndexOf('/')) : '/work'
+      useWorkspaceFiles.setState({ message: wm('uploaded', { count: paths.length, path }) })
+      await useWorkspaceFiles.getState().refresh(true)
+    } catch (error) {
+      useWorkspaceFiles.setState({ message: wm('uploadFailed', { error: error instanceof Error ? error.message : String(error) }) })
+    } finally {
+      setUploading(false)
+    }
   }
+  const viewLabel = (file: WorkspaceFile) => t(file.kind === 'model' ? 'openModel' : 'view')
   const viewFile = (file: WorkspaceFile) => {
     if (file.kind === 'model') { setOpenError(''); setPendingOpen(file) }
     else setPreview(file)
@@ -108,9 +127,9 @@ export function WorkspacePanel() {
       <span className="ws-size">{formatSize(file.size)}</span>
       <span className="ws-time">{formatTime(file.mtime)}</span>
       <span className="ws-ops">
-        <button className="ghost ws-action" aria-label={`${t('view')} ${file.name}`} title={t('view')} onClick={() => viewFile(file)}><Icon name="view" /></button>
-        <button className="ghost ws-action" aria-label={`${t('download')} ${file.name}`} title={t('download')} disabled={busy} onClick={() => void download(file)}><Icon name="download" /></button>
-        <button className="ghost ws-action" aria-label={`${t('delete')} ${file.name}`} title={t('delete')} disabled={busy} onClick={() => setPending(file)}><Icon name="delete" /></button>
+        <button className="ghost ws-action" aria-label={`${viewLabel(file)} ${file.name}`} title={viewLabel(file)} onClick={() => viewFile(file)}><Icon name="view" /></button>
+        <button className="ghost ws-action" aria-label={`${t('download')} ${file.name}`} title={t('download')} disabled={actionBusy} onClick={() => void download(file)}><Icon name="download" /></button>
+        <button className="ghost ws-action" aria-label={`${t('delete')} ${file.name}`} title={t('delete')} disabled={writeDisabled} onClick={() => setPending(file)}><Icon name="delete" /></button>
       </span>
     </div>
   ))
@@ -126,11 +145,22 @@ export function WorkspacePanel() {
           </span>
         </div>
 
-        <div className="py-console-workspace" style={{ flexWrap: 'wrap' }}>
-          <button className="ghost" disabled={busy || workspace.busy} onClick={() => void manage(chooseWorkspaceFolder)}>{t('chooseFolder')}</button>
-          <button className="ghost" disabled={busy || workspace.busy} onClick={() => void manage(addWorkspaceFiles)}>{t('addFiles')}</button>
-          <button className="ghost" disabled={busy || workspace.busy} onClick={() => void manage(syncWorkspace)}>{t('sync')}</button>
-          <span className="ws-hint">{workspace.name ? t('mounted', { name: workspace.name, count: workspace.files, access: t(workspace.writable ? 'writable' : 'readOnly') }) : t('unmounted')}</span>
+        <div className="py-console-workspace">
+          <button type="button" data-testid="ws-upload" disabled={writeDisabled} onClick={() => picker.current?.click()}>{t('uploadFiles')}</button>
+          <input
+            ref={picker}
+            type="file"
+            multiple
+            hidden
+            disabled={writeDisabled}
+            data-testid="ws-upload-input"
+            onChange={(e) => {
+              const input = e.currentTarget
+              const selected = Array.from(input.files ?? [])
+              input.value = ''
+              void upload(selected)
+            }}
+          />
         </div>
 
         <div className="py-console-workspace">
@@ -161,8 +191,15 @@ export function WorkspacePanel() {
           )}
         </div>
 
-        <div className="ws-status" role="status">
-          <span className="ws-hint">{[renderWorkspaceMessage(message), renderWorkspaceMessage(workspace.message)].filter(Boolean).join(' · ') || t('hint')}</span>
+        <div className="ws-status">
+          <div
+            className={persistence === 'error' || persistence === 'readonly' ? 'ws-error' : 'ws-hint'}
+            data-testid="ws-persistence"
+            role="status"
+          >
+            {t(`persistence-${persistence}`)}{persistenceError && ` ${workspaceError(persistenceError)}`}
+          </div>
+          <div className="ws-hint" role="status">{renderWorkspaceMessage(message) || t('hint')}</div>
         </div>
 
         <div
@@ -206,9 +243,9 @@ export function WorkspacePanel() {
 
       {menu && (
         <div className="ws-menu" style={{ left: menu.x, top: menu.y }} onPointerDown={(e) => e.stopPropagation()}>
-          <button onClick={() => { viewFile(menu.file); setMenu(null) }}>{t('view')}</button>
-          <button onClick={() => { void download(menu.file); setMenu(null) }}>{t('download')}</button>
-          <button className="danger" onClick={() => { setPending(menu.file); setMenu(null) }}>{t('delete')}</button>
+          <button onClick={() => { viewFile(menu.file); setMenu(null) }}>{viewLabel(menu.file)}</button>
+          <button disabled={actionBusy} onClick={() => { void download(menu.file); setMenu(null) }}>{t('download')}</button>
+          <button className="danger" disabled={writeDisabled} onClick={() => { setPending(menu.file); setMenu(null) }}>{t('delete')}</button>
         </div>
       )}
 
@@ -250,7 +287,11 @@ export function WorkspacePanel() {
             </div>
             <div className="ws-modal-foot">
               <button className="ghost" onClick={() => setPending(null)}>{t('cancel')}</button>
-              <button className="danger" onClick={() => { const f = pending; setPending(null); void remove(f) }}>{t('delete')}</button>
+              <button className="danger" disabled={writeDisabled} onClick={() => {
+                if (blocksWrites(useWorkspacePersistence.getState().state)) return
+                setPending(null)
+                void remove(pending)
+              }}>{t('delete')}</button>
             </div>
           </div>
         </div>

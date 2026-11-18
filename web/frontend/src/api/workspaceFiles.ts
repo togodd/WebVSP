@@ -1,15 +1,11 @@
 // The workspace's file listing: what /work holds, what each file is, and the
 // four things the panel does with it (list, preview, download, delete).
-//
-// Only the engine's file system is listed. Python's own files (matplotlib
-// figures, pickles) live in Pyodide's file system and are out of scope for now;
-// pythonWorkspace.ts mirrors a chosen folder into /work, so anything mounted
-// there shows up here too.
 import {
+  downloadEngineFile,
   engineDeleteFile,
   engineListFiles,
+  persistWorkspaceNow,
   readEngineFile,
-  saveEngineFile,
 } from './wasmEngine'
 import type { EngineFileInfo } from './wasmEngine'
 import { useLocale } from '../i18n'
@@ -104,13 +100,17 @@ export async function readImagePreview(path: string): Promise<string> {
   return URL.createObjectURL(new Blob([copy], { type: 'application/octet-stream' }))
 }
 
-/** Save the file through the browser's download/directory handling. */
+/** Download a copy without changing the workspace file. */
 export async function downloadWorkspaceFile(file: WorkspaceFile): Promise<void> {
-  await saveEngineFile(file.path, file.name)
+  await downloadEngineFile(file.path, file.name)
 }
 
 export async function deleteWorkspaceFile(file: WorkspaceFile): Promise<void> {
   await engineDeleteFile(file.path)
+  // The deletion already succeeded in the live workspace. Keep the listing and
+  // current-model marker accurate even if persistence fails; its store reports
+  // that failure separately.
+  void persistWorkspaceNow().catch(() => {})
 }
 
 export function formatSize(bytes: number): string {

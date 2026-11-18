@@ -17,19 +17,6 @@ export const ZH: Record<string, string> = {
   'dialog.title': 'WebVSP',
   'dialog.ok': '确定',
 
-  'toast.resultsTitle': '保存 VSPAERO 结果',
-  'toast.ask': '将 VSPAERO 结果保存到 {model} 旁边？',
-  'toast.hintFolder': '保存到{folder}（与上次相同）：每次访问浏览器会请求一次授权。',
-  'toast.hintChoose': '选择一次文件夹，之后的计算会自动保存到那里。用“文件 > 打开”同时打开模型和结果，可用于“载入上次结果”。',
-  'toast.hintDownload': '将下载 {count} 个文件。',
-  'toast.notNow': '暂不',
-  'toast.save': '保存',
-  'toast.saveEllipsis': '保存…',
-  'toast.download': '下载',
-  'toast.downloaded': '已下载 {count} 个 VSPAERO 结果文件',
-  'toast.savedNextTo': '已将 {count} 个 VSPAERO 结果文件保存到 {model} 旁边',
-  'toast.savedIn': '已将 {count} 个 VSPAERO 结果文件保存到 {folder}',
-  'toast.saveFailed': '无法将 VSPAERO 结果保存到 {folder}',
 
   'viewer.title': 'VSPAERO 查看器 · {name}',
   'viewer.colours': '表面颜色表示的量',
@@ -192,6 +179,7 @@ export const ZH: Record<string, string> = {
 
   'workspace.open': '工作区',
   'workspace.title': '工作区 · 浏览 /work 里的文件',
+  'workspace.saveModel': '将模型保存到工作区',
   'console.title': 'Python 控制台',
   'console.open': 'Python',
   'console.close': '关闭',

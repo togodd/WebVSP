@@ -13,7 +13,6 @@ import { t, useLocale, useLocaleLang } from './i18n'
 import { LanguageSwitch } from './i18n/LanguageSwitch'
 import { useStore } from './store'
 import { Viewport } from './viewport/Viewport'
-import { ResultsSaveToast } from './viewer/ResultsSaveToast'
 import { ResultsViewer } from './viewer/ResultsViewer'
 import { PythonConsole } from './console/PythonConsole'
 import { WorkspacePanel } from './workspace/WorkspacePanel'
@@ -162,7 +161,6 @@ export default function App() {
       </footer>
       <DialogHost />
       <DeleteConfirm />
-      <ResultsSaveToast />
     </div>
   )
 }
