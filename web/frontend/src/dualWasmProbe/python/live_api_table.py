@@ -763,3 +763,31 @@ DEFAULTS = {
     'SetDriverGroup': (None, None, None, ('lit', -1), ('lit', -1),),
     'SetDriverGroupByID': (None, None, ('lit', -1), ('lit', -1),),
 }
+
+# name -> positions of file arguments, resolved inside /work before dispatch
+FILE_ARGUMENTS = {
+    'AttachGeomTexture': (1,),
+    'ExportParasiteDragToCSV': (0,),
+    'InsertVSPFile': (0,),
+    'LoadFitModelFile': (0,),
+    'ReadAdvLinkCodeFile': (1,),
+    'ReadApplyDESFile': (0,),
+    'ReadApplyXDDMFile': (0,),
+    'ReadAuxiliaryGeomCCEFile': (1,),
+    'ReadBORFileAirfoil': (1,),
+    'ReadFileAirfoil': (1,),
+    'SaveFitModelFile': (0,),
+    'SetBackground3DAbsolutePath': (1,),
+    'SetComputationFileName': (1,),
+    'SetFeaAssemblyFileName': (2,),
+    'SetFeaMeshFileNameByID': (2,),
+    'WriteAdvLinkCodeFile': (1,),
+    'WriteAtmosphereCSVFile': (0,),
+    'WriteBodyFFCSVFile': (0,),
+    'WriteCfEqnCSVFile': (0,),
+    'WriteDESFile': (0,),
+    'WritePartialCfMethodCSVFile': (0,),
+    'WriteResultsCSVFile': (1,),
+    'WriteWingFFCSVFile': (0,),
+    'WriteXDDMFile': (0,),
+}

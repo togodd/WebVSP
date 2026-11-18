@@ -99,6 +99,14 @@ RETURNS = {'v': 'void', 's': 'void', 'i': 'void', 'n': 'void', 'ss': 'void', 'sb
            'V': 'vector<string>', 'Vs': 'vector<string>', 'Vi': 'vector<string>',
            'V0': 'vector<string>'}
 
+# Parameters that name a file. The Python facade resolves these inside /work
+# before dispatch, so a bridged call cannot read or write outside the workspace.
+FILE_PARAMS = frozenset({'file_name', 'filename', 'fname'})
+
+# A path stored as text and resolved later against the model file rather than
+# opened now: rewriting it would change its meaning.
+FILE_ARGUMENT_EXCEPTIONS = frozenset({'SetBackground3DRelativePath'})
+
 # Coordinates out-parameters (`double &u_out`) are not representable here; those
 # APIs keep their hand-written bridges.
 def is_output_param(raw):
@@ -136,6 +144,7 @@ def parse():
     seen = {}
     for ret, name, args in decls:
         params = []
+        names = []
         defaults = []
         if args.strip() and args.strip() != 'void':
             for raw in args.split(','):
@@ -148,16 +157,17 @@ def parse():
                     params = None
                     break
                 params.append(simple_type(parts[0]))
+                names.append(parts[1].strip())
                 piece = raw.split('=', 1)
                 defaults.append(piece[1].strip() if len(piece) == 2 else None)
         if params is None:
             continue
-        seen.setdefault(name, set()).add((simple_type(ret), tuple(params), tuple(defaults)))
+        seen.setdefault(name, set()).add((simple_type(ret), tuple(params), tuple(defaults), tuple(names)))
     rows = []
     for name, variants in seen.items():
         if name in have or len(variants) != 1:
             continue
-        ret, params, defaults = next(iter(variants))
+        ret, params, defaults, names = next(iter(variants))
         # Trailing parameters with defaults can be dropped: the C++ declaration
         # supplies them, which is how SetDriverGroup(geom, section, driver0)
         # reaches the (string,int,int) shape.
@@ -166,7 +176,10 @@ def parse():
                 continue
             for shape, want in SHAPES.items():
                 if tuple(want) == params[:length] and RETURNS[shape] == ret:
-                    rows.append((name, shape, defaults))
+                    file_args = () if name in FILE_ARGUMENT_EXCEPTIONS else tuple(
+                        i for i in range(length)
+                        if names[i].lstrip('&').split('::')[-1].lower() in FILE_PARAMS)
+                    rows.append((name, shape, defaults, file_args))
                     break
             else:
                 continue
@@ -217,7 +230,7 @@ SHAPES = {
 
 def cpp_tables(rows):
     groups = {}
-    for name, shape, _ in rows:
+    for name, shape, _, _ in rows:
         groups.setdefault(shape, []).append(name)
     out = [CPP_HEAD]
     for shape in sorted(groups):
@@ -285,17 +298,25 @@ def write_py(rows):
     out.append('}\n')
     out.append('# name -> shape, sorted for a stable diff')
     out.append('FUNCTIONS = {')
-    for name, shape, _ in rows:
+    for name, shape, _, _ in rows:
         out.append(f"    '{name}': '{shape}',")
     out.append('}')
     out.append('')
     out.append('# name -> per-parameter default: None (required), ("lit", value) or ("name", CONSTANT)')
     out.append('DEFAULTS = {')
-    for name, shape, defaults in rows:
+    for name, shape, defaults, _ in rows:
         if not any(default_value(d) for d in defaults):
             continue
         rendered = ', '.join(repr(default_value(d)) for d in defaults)
         out.append(f"    '{name}': ({rendered},),")
+    out.append('}')
+    out.append('')
+    out.append('# name -> positions of file arguments, resolved inside /work before dispatch')
+    out.append('FILE_ARGUMENTS = {')
+    for name, _, _, file_args in rows:
+        if file_args:
+            rendered = ', '.join(str(i) for i in file_args)
+            out.append(f"    '{name}': ({rendered},),")
     out.append('}')
     PY_OUT.write_text('\n'.join(out) + '\n')
 
@@ -328,7 +349,7 @@ def main():
     write_cpp(rows)
     write_py(rows)
     counts = {}
-    for _, shape, _ in rows:
+    for _, shape, _, _ in rows:
         counts[shape] = counts.get(shape, 0) + 1
     print(f'{len(rows)} functions bridged generically')
     for shape in sorted(counts, key=lambda s: -counts[s]):

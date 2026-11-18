@@ -1392,11 +1392,12 @@ def _api_wrappers():
     Those functions only take plain inputs and return a scalar or a string list,
     so the shape table is enough to marshal them through the generic bridge.
     """
-    from live_api_table import DEFAULTS, FUNCTIONS, SHAPES
+    from live_api_table import DEFAULTS, FILE_ARGUMENTS, FUNCTIONS, SHAPES
 
     def make(name, shape):
         types, returns = SHAPES[shape]
         defaults = DEFAULTS.get(name, ())
+        file_args = FILE_ARGUMENTS.get(name, ())
         write = returns == 'void'
 
         def resolved(index, given):
@@ -1420,6 +1421,11 @@ def _api_wrappers():
                 if problem:
                     raise TypeError('%s is missing argument %d' % (name, index + 1))
                 filled.append(value)
+            filled = list(filled)
+            for index in file_args:
+                # Files live in the workspace: resolve here so no bridged call
+                # can read or write outside /work.
+                filled[index] = _resolve_path(filled[index])
             args = tuple(filled)
             values = []
             for kind, value in zip(types, args):

@@ -205,6 +205,14 @@ ordinary `open()` / `pathlib` and `vsp.ReadVSPFile()` share files during one run
 resolved with `checkedWorkspacePath` (canonical, no `..`, no symlinks); program working folders
 and write-backs are confined to `/work` too.
 
+The generic `liveApi` bridge (the signature-driven table in `gen_live_api.py`) guards its file
+arguments the same way: the generator emits `FILE_ARGUMENTS` (function -> parameter positions,
+detected from parameters named `file_name`/`filename`/`fname`) into
+`python/live_api_table.py`, and `openvsp_live.py` resolves those arguments inside `/work` before
+dispatch. `SetBackground3DRelativePath` is exempt: it stores a path resolved later against the
+model file, not one opened now. `scripts/test-live-files.py` fails if a hand-written facade
+function takes a file name without calling `_resolve_path`.
+
 ### Mesh payload (`VSPM`)
 
 Written by `MeshBytes` (`engine.cpp`), read by `decodeMesh` (`api/mesh.ts`, which documents the

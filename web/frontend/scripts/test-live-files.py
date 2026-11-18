@@ -75,6 +75,97 @@ class FileApiTest(unittest.TestCase):
         self.assertEqual(vsp.SET_NONE, -1)
 
 
+class BridgedFileApiTest(unittest.TestCase):
+    """The signature-driven bridge resolves every file argument inside /work."""
+
+    def setUp(self):
+        cwd = patch('os.getcwd', return_value='/work')
+        self.cwd = cwd.start()
+        self.addCleanup(cwd.stop)
+        self.calls = []
+
+        def request(op, raw):
+            self.calls.append((op, json.loads(raw)))
+            return json.dumps({'ok': True, 'value': None})
+
+        request_patch = patch.object(vsp, 'request', request)
+        request_patch.start()
+        self.addCleanup(request_patch.stop)
+
+    def test_bridged_writer_resolves_a_relative_path(self):
+        vsp.WriteResultsCSVFile('rid', 'reports/out.csv')
+        op, payload = self.calls[-1]
+        self.assertEqual(op, 'live_api_write')
+        self.assertEqual(payload['fn'], 'WriteResultsCSVFile')
+        self.assertEqual(payload['args'], ['rid', '/work/reports/out.csv'])
+
+    def test_bridged_reader_accepts_an_absolute_workspace_path(self):
+        vsp.LoadFitModelFile('/work/fit/targets.fit')
+        self.assertEqual(self.calls[-1][1]['args'], ['/work/fit/targets.fit'])
+
+    def test_bridged_file_arguments_use_the_python_current_directory(self):
+        self.cwd.return_value = '/work/project'
+        vsp.WriteDESFile('out.xddm')
+        self.assertEqual(self.calls[-1][1]['args'], ['/work/project/out.xddm'])
+
+    def test_bridged_calls_reject_paths_outside_the_workspace(self):
+        cases = [
+            ('WriteDESFile', ('../x.xddm',)),
+            ('WriteXDDMFile', ('/tmp/x.xddm',)),
+            ('ReadApplyDESFile', ('/home/web_user/x.des',)),
+            ('InsertVSPFile', ('../../etc/x.vsp3', 'parent')),
+            ('SetFeaAssemblyFileName', ('assembly', 0, '/work-other/x.dat')),
+            ('WriteAtmosphereCSVFile', ('/tmp/x.csv', 0)),
+        ]
+        for name, args in cases:
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'inside /work'):
+                getattr(vsp, name)(*args)
+        self.assertEqual(self.calls, [])
+
+    def test_model_relative_paths_are_stored_as_given(self):
+        # Stored on the model and resolved against the .vsp3 later, not opened now.
+        vsp.SetBackground3DRelativePath('bg', 'images/sky.png')
+        self.assertEqual(self.calls[-1][1]['args'], ['bg', 'images/sky.png'])
+
+    def test_every_bridged_file_argument_is_declared(self):
+        from live_api_table import FILE_ARGUMENTS, FUNCTIONS, SHAPES
+        for name, positions in FILE_ARGUMENTS.items():
+            self.assertIn(name, FUNCTIONS)
+            types, _ = SHAPES[FUNCTIONS[name]]
+            for index in positions:
+                self.assertLess(index, len(types))
+                self.assertEqual(types[index], 'string', f'{name} argument {index}')
+        # Writers and readers audited when the guard landed stay guarded.
+        for name in ('WriteDESFile', 'WriteXDDMFile', 'ReadApplyDESFile', 'WriteResultsCSVFile',
+                     'WriteWingFFCSVFile', 'WriteBodyFFCSVFile', 'ReadFileAirfoil', 'ReadBORFileAirfoil',
+                     'LoadFitModelFile', 'SaveFitModelFile', 'InsertVSPFile'):
+            self.assertIn(name, FILE_ARGUMENTS)
+
+
+class FacadeAuditTest(unittest.TestCase):
+    """Hand-written file APIs must resolve their paths too, not just the bridged ones."""
+
+    def test_hand_written_file_apis_resolve_their_paths(self):
+        import ast
+        from live_api_table import FILE_ARGUMENTS
+        source = Path(__file__).resolve().parents[1] / 'src/dualWasmProbe/python/openvsp_live.py'
+        src = source.read_text()
+        unguarded = []
+        for node in ast.parse(src).body:
+            if not isinstance(node, ast.FunctionDef):
+                continue
+            names = [a.arg for a in node.args.args]
+            if not [n for n in names if n in ('file_name', 'fname', 'filename')]:
+                continue
+            if node.name == '_resolve_path':
+                continue
+            body = ast.get_source_segment(src, node) or ''
+            if '_resolve_path(' not in body:
+                unguarded.append(node.name)
+        self.assertEqual(unguarded, [], 'file APIs without a /work path guard')
+        self.assertTrue(FILE_ARGUMENTS, 'the generated bridge declares no file arguments')
+
+
 class RetiredPickerTest(unittest.IsolatedAsyncioTestCase):
     async def test_open_directs_users_to_workspace_import(self):
         with self.assertRaisesRegex(RuntimeError, 'Use Import in the Workspace panel'):
