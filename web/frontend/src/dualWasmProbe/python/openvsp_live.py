@@ -1634,6 +1634,10 @@ def _api_wrappers():
                     values.append('\n'.join('%r,%r,%r' % (p[0], p[1], p[2]) for p in value))
                 elif kind == 'vector<double>':
                     values.append('\n'.join(repr(float(v)) for v in value))
+                elif kind == 'vector<int>':
+                    if any(type(v) is not int for v in value):
+                        raise TypeError('%s expects integer values' % name)
+                    values.append('\n'.join(str(v) for v in value))
                 else:
                     values.append(float(value))
             result = _call('live_api_write' if write else 'live_api',

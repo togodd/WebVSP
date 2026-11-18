@@ -195,5 +195,47 @@ class VectorTableTest(unittest.TestCase):
         self.assertEqual(payload['args'], ['g', 3, '0.0\n0.5\n1.0', '0.0\n0.1\n0.0', 1])
 
 
+class SelectionSetTest(unittest.TestCase):
+    def setUp(self):
+        self.calls = []
+        self.reply = {'ok': True, 'value': None}
+
+        def request(op, raw):
+            self.calls.append((op, json.loads(raw)))
+            return json.dumps(self.reply)
+
+        vsp.request = request
+
+    def test_reflect_vector_is_an_index_list(self):
+        self.reply = {'ok': True, 'value': [0, 2]}
+        self.assertEqual(vsp.GetCompleteCSReflectVec(), [0, 2])
+        self.assertEqual(self.calls[-1], ('live_api', {'fn': 'GetCompleteCSReflectVec',
+                                                      'shape': 'Vint0', 'args': []}))
+
+    def test_group_membership_packs_an_index_list(self):
+        vsp.AddSelectedToCSGroup([0, 1], 2)
+        self.assertEqual(self.calls[-1][1], {'fn': 'AddSelectedToCSGroup', 'shape': 'Vii',
+                                             'args': ['0\n1', 2]})
+        vsp.RemoveSelectedFromCSGroup([3], 2)
+        self.assertEqual(self.calls[-1][1]['args'], ['3', 2])
+        with self.assertRaises(TypeError):
+            vsp.AddSelectedToCSGroup([0.5], 0)
+
+    def test_inside_surface_returns_flags(self):
+        self.reply = {'ok': True, 'value': [True, False]}
+        self.assertEqual(vsp.VecInsideSurf('g', 0, [(0.0, 0.0, 0.0), (9.0, 9.0, 9.0)]), [True, False])
+        payload = self.calls[-1][1]
+        self.assertEqual(payload['shape'], 'sivB')
+        self.assertEqual(payload['args'], ['g', 0, '0.0,0.0,0.0\n9.0,9.0,9.0'])
+
+    def test_cfd_source_packs_type_geom_index_and_lengths(self):
+        self.reply = {'ok': True, 'value': 'source'}
+        self.assertEqual(vsp.AddCFDSource(0, 'g', 1, 1.0, 2.0, 0.5, 0.5), 'source')
+        payload = self.calls[-1][1]
+        self.assertEqual(payload['shape'], 'isidddd')
+        # The four trailing point lengths keep their native defaults.
+        self.assertEqual(payload['args'], [0, 'g', 1, 1.0, 2.0, 0.5, 0.5])
+
+
 if __name__ == '__main__':
     unittest.main()

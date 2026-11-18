@@ -103,6 +103,10 @@ SHAPES = {
     'vEE': ['vector<vec3d>', 'vec3d', 'vec3d'],
     'EiD': ['vec3d', 'int'],
     'ddddv': ['double', 'double', 'double', 'double', 'vector<vec3d>'],
+    'isidddd': ['int', 'string', 'int', 'double', 'double', 'double', 'double'],
+    'Vii': ['vector<int>', 'int'],
+    'Vint0': [],
+    'sivB': ['string', 'int', 'vector<vec3d>'],
     's': ['string'],
     'i': ['int'],
     'n': ['string', 'int'],
@@ -175,6 +179,7 @@ RETURNS = {'v': 'void', 'b': 'void', 'iii': 'void', 'iiiS': 'string', 'ibi': 'st
            'siLLL': 'vector<vec3d>', 'siiLL': 'vector<vec3d>', 'siLLi': 'void',
            'EEii': 'vector<vec3d>', 'vEE': 'vector<double>', 'EiD': 'double',
            'ddddv': 'vector<double>',
+           'isidddd': 'string', 'Vii': 'void', 'Vint0': 'vector<int>', 'sivB': 'vector<bool>',
            'ddd': 'void', 'iiEb': 'string',
            's': 'void', 'i': 'void', 'n': 'void', 'ss': 'void', 'sb': 'void',
            'ns': 'void', 'nn': 'void', 'ib': 'void', 'sii': 'void',
@@ -215,7 +220,7 @@ def is_output_param(raw):
     return '&' in type_text and not re.search(r'\bconst\b', type_text)
 
 
-TEMPLATES = ('vector<string>', 'vector<double>', 'vector<int>', 'vector<vec3d>', 'vector<vec2d>',
+TEMPLATES = ('vector<string>', 'vector<double>', 'vector<int>', 'vector<bool>', 'vector<vec3d>', 'vector<vec2d>',
              'vector<vector<double>>', 'vector<vector<string>>')
 
 
@@ -399,6 +404,9 @@ def write_cpp(rows):
               'vEE': 'const vector<vec3d> &a, const vec3d &b, const vec3d &c',
               'EiD': 'const vec3d &a, int b',
               'ddddv': 'double a, double b, double c, double d, const vector<vec3d> &e',
+              'isidddd': 'int a, const string &b, int c, double d, double e, double f, double g',
+              'Vii': 'const vector<int> &a, int b', 'Vint0': '',
+              'sivB': 'const string &a, int b, const vector<vec3d> &c',
               'ibi': 'int a, bool b, int c', 'ddd': 'double a, double b, double c',
               'iiEb': 'int a, int b, const vec3d &c, bool d',
               's': 'const string &a', 'i': 'int a', 'n': 'const string &a, int b',
@@ -442,6 +450,8 @@ def write_cpp(rows):
             'sEEEEdd': 'a, b, c, d, e, f, g', 'siibb': 'a, b, c, d, e', 'ssii': 'a, b, c, d',
             'ssd': 'a, b, c', 'siLLL': 'a, b, c, d, e', 'siiLL': 'a, b, c, d, e',
             'EEii': 'a, b, c, d', 'vEE': 'a, b, c', 'EiD': 'a, b', 'ddddv': 'a, b, c, d, e',
+            'isidddd': 'a, b, c, d, e, f, g', 'Vii': 'a, b', 'Vint0': '',
+            'sivB': 'a, b, c',
             'siLLi': 'a, b, c, d, e',
             'iiEb': 'a, b, c, d', 's': 'a', 'i': 'a', 'n': 'a, b', 'ss': 'a, b', 'sb': 'a, b',
             'ns': 'a, b', 'nn': 'a, b', 'ib': 'a, b', 'sii': 'a, b, c',

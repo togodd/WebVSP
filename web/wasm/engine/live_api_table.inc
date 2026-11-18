@@ -62,7 +62,11 @@
 
 // Vi: vector<string> (int)  -- 7 functions
 
+// Vii: void (vector<int>, int)  -- 2 functions
+
 // Vint: vector<int> (string)  -- 6 functions
+
+// Vint0: vector<int> ()  -- 1 functions
 
 // Vs: vector<string> (string)  -- 38 functions
 
@@ -109,6 +113,8 @@
 // iiiS: string (int, int, int)  -- 1 functions
 
 // isi: void (int, string, int)  -- 2 functions
+
+// isidddd: string (int, string, int, double, double, double, double)  -- 1 functions
 
 // iss: void (int, string, string)  -- 3 functions
 
@@ -193,6 +199,8 @@
 // sisiS: string (string, int, string, int)  -- 1 functions
 
 // siv: void (string, int, vector<vec3d>)  -- 1 functions
+
+// sivB: vector<bool> (string, int, vector<vec3d>)  -- 1 functions
 
 // sivL: void (string, int, vector<vec3d>, vector<double>)  -- 2 functions
 
@@ -647,6 +655,11 @@ static const std::map< string, std::function< vector<string>(int a) > > kApi_Vi 
     { "GetUnsteadyGroupCompIDs", []( int a ) { return vsp::GetUnsteadyGroupCompIDs(a); } },
 };
 
+static const std::map< string, std::function< void(const vector<int> &a, int b) > > kApi_Vii = {
+    { "AddSelectedToCSGroup", []( const vector<int> &a, int b ) { vsp::AddSelectedToCSGroup(a, b); } },
+    { "RemoveSelectedFromCSGroup", []( const vector<int> &a, int b ) { vsp::RemoveSelectedFromCSGroup(a, b); } },
+};
+
 static const std::map< string, std::function< vector<int>(const string &a) > > kApi_Vint = {
     { "GetActiveCSReflectVec", []( const string &a ) { return vsp::GetActiveCSReflectVec(a); } },
     { "GetAttributeBoolVal", []( const string &a ) { return vsp::GetAttributeBoolVal(a); } },
@@ -654,6 +667,10 @@ static const std::map< string, std::function< vector<int>(const string &a) > > k
     { "GetAvailableCSReflectVec", []( const string &a ) { return vsp::GetAvailableCSReflectVec(a); } },
     { "GetDriverGroupByID", []( const string &a ) { return vsp::GetDriverGroupByID(a); } },
     { "GetUnsteadyGroupSurfIndexesByID", []( const string &a ) { return vsp::GetUnsteadyGroupSurfIndexesByID(a); } },
+};
+
+static const std::map< string, std::function< vector<int>() > > kApi_Vint0 = {
+    { "GetCompleteCSReflectVec", [](  ) { return vsp::GetCompleteCSReflectVec(); } },
 };
 
 static const std::map< string, std::function< vector<string>(const string &a) > > kApi_Vs = {
@@ -812,6 +829,10 @@ static const std::map< string, std::function< string(int a, int b, int c) > > kA
 static const std::map< string, std::function< void(int a, const string &b, int c) > > kApi_isi = {
     { "ReorderAdvLinkInput", []( int a, const string &b, int c ) { vsp::ReorderAdvLinkInput(a, b, c); } },
     { "ReorderAdvLinkOutput", []( int a, const string &b, int c ) { vsp::ReorderAdvLinkOutput(a, b, c); } },
+};
+
+static const std::map< string, std::function< string(int a, const string &b, int c, double d, double e, double f, double g) > > kApi_isidddd = {
+    { "AddCFDSource", []( int a, const string &b, int c, double d, double e, double f, double g ) { return vsp::AddCFDSource(a, b, c, d, e, f, g); } },
 };
 
 static const std::map< string, std::function< void(int a, const string &b, const string &c) > > kApi_iss = {
@@ -1143,6 +1164,10 @@ static const std::map< string, std::function< string(const string &a, int b, con
 
 static const std::map< string, std::function< void(const string &a, int b, const vector<vec3d> &c) > > kApi_siv = {
     { "AddFitModelTargetPts", []( const string &a, int b, const vector<vec3d> &c ) { vsp::AddFitModelTargetPts(a, b, c); } },
+};
+
+static const std::map< string, std::function< vector<bool>(const string &a, int b, const vector<vec3d> &c) > > kApi_sivB = {
+    { "VecInsideSurf", []( const string &a, int b, const vector<vec3d> &c ) { return vsp::VecInsideSurf(a, b, c); } },
 };
 
 static const std::map< string, std::function< void(const string &a, int b, const vector<vec3d> &c, const vector<double> &d) > > kApi_sivL = {

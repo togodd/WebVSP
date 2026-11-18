@@ -4103,6 +4103,70 @@ void RunImpl( const Job &j )
             const vec3d v = it->second( a );
             return Result( j.id, TakeErrors(), "[" + Num( v.x() ) + "," + Num( v.y() ) + "," + Num( v.z() ) + "]" );
         }
+        if ( shape == "isidddd" )
+        {
+            if ( !need( 7 ) ) return missing();
+            int a = 0, c = 0;
+            double d = 0, e = 0, f = 0, g = 0;
+            if ( !as_int( 0, a ) || !as_int( 2, c ) || !as_double( 3, d ) || !as_double( 4, e ) ||
+                 !as_double( 5, f ) || !as_double( 6, g ) )
+                return Result( j.id, "Invalid argument", "" );
+            const auto it = kApi_isidddd.find( j.a );
+            if ( it == kApi_isidddd.end() ) return missing();
+            return Result( j.id, TakeErrors(), Quote( it->second( a, items[1], c, d, e, f, g ) ) );
+        }
+        if ( shape == "Vii" )
+        {
+            if ( !need( 2 ) ) return missing();
+            vector< int > ids;
+            size_t pos = 0;
+            const string &text = items[0];
+            while ( pos <= text.size() )
+            {
+                const size_t nl = text.find( '\n', pos );
+                const string entry = text.substr( pos, nl == string::npos ? string::npos : nl - pos );
+                if ( !entry.empty() )
+                {
+                    char *end = nullptr;
+                    const long value = std::strtol( entry.c_str(), &end, 10 );
+                    if ( end != entry.c_str() + entry.size() || value < -2147483648L || value > 2147483647L )
+                        return Result( j.id, "Invalid index list", "" );
+                    ids.push_back( static_cast< int >( value ) );
+                }
+                if ( nl == string::npos ) break;
+                pos = nl + 1;
+            }
+            int group = 0;
+            if ( !as_int( 1, group ) ) return Result( j.id, "Invalid integer argument", "" );
+            const auto it = kApi_Vii.find( j.a );
+            if ( it == kApi_Vii.end() ) return missing();
+            it->second( ids, group );
+            return Result( j.id, TakeErrors(), "null" );
+        }
+        if ( shape == "Vint0" )
+        {
+            if ( !need( 0 ) ) return missing();
+            const auto it = kApi_Vint0.find( j.a );
+            if ( it == kApi_Vint0.end() ) return missing();
+            const vector< int > values = it->second();
+            string out = "[";
+            for ( size_t i = 0; i < values.size(); ++i ) out += ( i ? "," : "" ) + std::to_string( values[i] );
+            return Result( j.id, TakeErrors(), out + "]" );
+        }
+        if ( shape == "sivB" )
+        {
+            if ( !need( 3 ) ) return missing();
+            int b = 0;
+            vector< vec3d > points;
+            if ( !as_int( 1, b ) || !as_vec3d_list( items[2], points ) )
+                return Result( j.id, "Invalid argument", "" );
+            const auto it = kApi_sivB.find( j.a );
+            if ( it == kApi_sivB.end() ) return missing();
+            const vector< bool > flags = it->second( items[0], b, points );
+            string out = "[";
+            for ( size_t i = 0; i < flags.size(); ++i ) out += ( i ? "," : "" ) + string( flags[i] ? "true" : "false" );
+            return Result( j.id, TakeErrors(), out + "]" );
+        }
         if ( shape == "EEii" )
         {
             if ( !need( 4 ) ) return missing();
