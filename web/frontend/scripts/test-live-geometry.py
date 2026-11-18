@@ -368,5 +368,48 @@ class PointSetBridgeTest(unittest.TestCase):
         self.assertEqual(len(self.calls), 1)
 
 
+class SetTransformBridgeTest(unittest.TestCase):
+    """Whole-set transforms and routing points ride the generic bridge."""
+
+    def setUp(self):
+        self.calls = []
+        self.reply = {'ok': True, 'value': 1}
+        def request(op, raw):
+            self.calls.append((op, json.loads(raw)))
+            return json.dumps(self.reply)
+        vsp.request = request
+
+    def test_translate_set_packs_a_vec3d(self):
+        vsp.TranslateSet(0, (1.0, 2.0, 3.0))
+        self.assertEqual(self.calls[-1][1], {'fn': 'TranslateSet', 'shape': 'iE',
+                                             'args': [0, '1.0,2.0,3.0']})
+        self.assertEqual(self.calls[-1][0], 'live_api_write')
+
+    def test_rotate_and_scale_set_pack_scalars(self):
+        vsp.RotateSet(0, 1.0, 2.0, 3.0)
+        self.assertEqual(self.calls[-1][1]['shape'], 'iddd')
+        self.assertEqual(self.calls[-1][1]['args'], [0, 1.0, 2.0, 3.0])
+        vsp.ScaleSet(0, 2.0)
+        self.assertEqual(self.calls[-1][1], {'fn': 'ScaleSet', 'shape': 'id', 'args': [0, 2.0]})
+
+    def test_transform_set_packs_vec3d_four_scalars_and_a_flag(self):
+        vsp.TransformSet(0, (0.0, 0.0, 0.5), 0.0, 0.0, 90.0, 1.5, True)
+        payload = self.calls[-1][1]
+        self.assertEqual(payload['shape'], 'iEddddb')
+        self.assertEqual(payload['args'], [0, '0.0,0.0,0.5', 0.0, 0.0, 90.0, 1.5, True])
+
+    def test_routing_points_round_trip_ids_and_coordinates(self):
+        self.reply = {'ok': True, 'value': 'pt1'}
+        self.assertEqual(vsp.AddRoutingPt('r', 'g', 0), 'pt1')
+        self.assertEqual(self.calls[-1][1]['shape'], 'ssiS')
+        self.reply = {'ok': True, 'value': [1.0, 2.0, 3.0]}
+        coord = vsp.GetRoutingPtCoord('r', 1, 0)
+        self.assertEqual(self.calls[-1][1]['shape'], 'siiE')
+        self.assertEqual((coord.x(), coord.y(), coord.z()), (1.0, 2.0, 3.0))
+        self.reply = {'ok': True, 'value': -1}
+        self.assertEqual(vsp.MoveRoutingPtByID('r', 'nope', 0), -1)
+        self.assertEqual(self.calls[-1][1]['shape'], 'ssiI')
+
+
 if __name__ == '__main__':
     unittest.main()
