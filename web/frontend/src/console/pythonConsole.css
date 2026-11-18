@@ -1,4 +1,4 @@
-.python-console { position: fixed; z-index: 450; display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box; color: #d8deeb; background: #1c2330; border: 1px solid #46516a; border-radius: 9px; box-shadow: 0 16px 60px #0008; font: 12px/1.45 system-ui, sans-serif; isolation: isolate; }
+.python-console { position: fixed; z-index: 450; display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box; color: var(--fg-0); background: var(--bg-1); border: 1px solid var(--line-strong); border-radius: 6px; box-shadow: 0 16px 60px #0008; font: 12px/1.45 var(--font); isolation: isolate; }
 .python-console *, .python-console *::before, .python-console *::after { box-sizing: border-box; }
 .python-console button { font: inherit; border: 1px solid transparent; border-radius: 4px; padding: 5px 9px; min-height: 27px; background: transparent; color: inherit; cursor: pointer; white-space: nowrap; }
 .python-console button:hover:not(:disabled) { background: #ffffff10; }
@@ -6,13 +6,13 @@
 .python-console button:disabled { opacity: .42; cursor: default; }
 .python-console button.python-run { background: #426fa8; border-color: #6288ba; color: #fff; }
 .python-console button.python-run:hover:not(:disabled) { background: #5080bc; }
-.python-title { display: flex; align-items: center; justify-content: space-between; min-height: 38px; padding: 0 7px 0 13px; background: #252e3e; border-bottom: 1px solid #ffffff0c; user-select: none; cursor: move; touch-action: none; }
+.python-title { display: flex; align-items: center; justify-content: space-between; min-height: 38px; padding: 0 7px 0 13px; background: var(--bg-3); border-bottom: 1px solid var(--line-strong); user-select: none; cursor: move; touch-action: none; }
 .python-title-name { display: flex; align-items: center; gap: 9px; font-weight: 600; }
 .python-file-icon { color: #f0cc77; font: 600 12px ui-monospace, monospace; }
 .python-window-actions { display: flex; gap: 2px; }
 .python-window-actions button { font-size: 18px; width: 29px; padding: 0; }
 .python-window-actions button:last-child:hover { background: #b94343; }
-.python-toolbar { display: flex; align-items: center; gap: 7px; padding: 8px 12px; border-bottom: 1px solid #ffffff0e; flex-shrink: 0; }
+.python-toolbar { display: flex; align-items: center; gap: 7px; padding: 8px 12px; background: var(--bg-2); border-bottom: 1px solid var(--line); flex-shrink: 0; }
 .python-draft { margin-right: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .python-draft > span { color: #95a1b6; }
 .python-menu-anchor { position: relative; }
