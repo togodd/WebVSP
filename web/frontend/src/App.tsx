@@ -143,7 +143,7 @@ export default function App() {
           win={browserWin}
           open={!fullscreen && leftPanelOpen}
           height={panelHeight}
-          showToggle
+          showToggle={!fullscreen}
           onToggle={() => setLeftPanelOpen((open) => !open)}
         />
         <div className="viewer">

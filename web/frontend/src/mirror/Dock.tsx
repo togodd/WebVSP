@@ -107,6 +107,7 @@ export function SidePanel({
   const browserTree = useMirror(s => shown?.role === 'browser' ? s.widgets : null)
   const hasFooter = !!browserTree && !!geomBrowserLayout(shown?.id)
   const bodyHeight = Math.max(1, height - (hasFooter ? 34 : 0))
+  const titleHeight = native ? Math.round(24 * fit(native, width, bodyHeight).scale) : 24
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return
@@ -151,9 +152,9 @@ export function SidePanel({
     <div
       className={`side-panel ${side}${dragging ? ' resizing' : ''}`}
       style={{ width: visible ? width : 0 }}
-      aria-hidden={!visible}
+      data-collapsed={!visible}
     >
-      <div className="side-panel-inner" style={{ width }}>
+      <div id={`dock-${side}`} className="side-panel-inner" style={{ width }} inert={!visible}>
         {shown && height > 0 && (
           <div key={shown.id} className="dock-fade">
             <DockedWindow win={shown} width={width} height={bodyHeight} />
@@ -161,17 +162,22 @@ export function SidePanel({
         )}
         {hasFooter && visible && shown && <GeomBrowserFooter win={shown.id} />}
       </div>
-      {showToggle && onToggle && (
+      {showToggle && onToggle && win && (
         <button
           className={`side-panel-toggle${visible ? '' : ' collapsed'}`}
           type="button"
+          style={{ height: Math.max(18, titleHeight - 2) }}
           title={visible ? t('view.collapseGeomBrowser') : t('view.showGeomBrowser')}
           aria-label={visible ? t('view.collapseGeomBrowser') : t('view.showGeomBrowser')}
+          aria-controls={`dock-${side}`}
           aria-expanded={visible}
           onClick={onToggle}
         >
-          <span className="side-panel-toggle-icon" aria-hidden="true">{visible ? '‹' : '›'}</span>
-          <span className="side-panel-toggle-label">{t('view.modelPanel')}</span>
+          <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="2.5" y="3.5" width="15" height="13" rx="2" />
+            <path d="M7.5 4v12" />
+            <path d={visible ? 'm13.5 7.5-2.5 2.5 2.5 2.5' : 'm11 7.5 2.5 2.5-2.5 2.5'} />
+          </svg>
         </button>
       )}
       {visible && (

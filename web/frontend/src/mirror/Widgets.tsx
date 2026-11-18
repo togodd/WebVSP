@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { api } from '../api/client'
 import { useStore } from '../store'
 import { GeomContextMenu, type GeomMenuAnchor } from './GeomContextMenu'
-import { dispatchGeomAction, geomCommandsAvailable, geomTarget, sameSelection, targetMatches } from './geomBrowserActions'
+import { dispatchGeomAction, geomCommandsAvailable, geomTarget, nativeTreeItemClick, sameSelection, targetMatches } from './geomBrowserActions'
 import { displayLabel, displayMessage, t, useLocale } from '../i18n'
 import { ALIGN, BUTTON_TYPE, boxStyle, browserCell, isGray, labelText, modsOf, parseSymbol } from './fltk'
 import { GlBody, ImageBody } from './Custom'
@@ -670,7 +670,7 @@ function TreeBody({ w }: { w: MWidget }) {
     return [projected ? Math.max(w.x + 1, Math.min(w.x + w.w - 17, x + projected.offsetX)) : x, y]
   }
   const items = (w.items ?? []) as TreeItem[]
-  const down = useRef(0)
+  const down = useRef<{ time: number; row?: string }>({ time: -Infinity })
   const browser = useMirror(s => s.windows[win]?.role === 'browser')
   const [menu, setMenu] = useState<GeomMenuAnchor | null>(null)
   const menuOrigin = useRef<HTMLElement | null>(null)
@@ -743,16 +743,22 @@ function TreeBody({ w }: { w: MWidget }) {
       } : undefined}
       onPointerDown={(e) => {
         if (e.button !== 0 || (e.target as Element).closest('[data-icon], [data-geom-menu]')) return
+        const element = (e.target as Element).closest<HTMLElement>('[data-tree-row]')
+        const row = browser ? items.find(it => String(it.n) === element?.dataset.treeRow) : undefined
         if (browser) {
-          closeMenu()
-          const row = (e.target as Element).closest<HTMLElement>('[data-tree-row]')
-          ;(row ?? e.currentTarget).focus({ preventScroll: true })
+          closeMenu(false)
+          ;(element ?? e.currentTarget).focus({ preventScroll: true })
         }
         const now = performance.now()
-        const clicks = now - down.current < 350 ? 1 : 0
-        down.current = now
+        const clicks = now - down.current.time < 350 && down.current.row === row?.ref ? 1 : 0
+        down.current = { time: now, row: row?.ref }
         mouse('push', e, clicks)
         mouse('release', e, clicks)
+        // Sel All updates the vehicle and FLTK rows but not the native screen's cached selection.
+        // Reassert a plain single pick when clicking an already-selected row in that batch.
+        if (!clicks && !modsOf(e) && row?.ref && row.d > 0 && row.sel && items.filter(it => it.sel).length > 1) {
+          void useStore.getState().run(() => api.pick(row.ref!))
+        }
       }}
       onWheel={(e) => {
         if ((e.target as Element).closest('[data-geom-menu]')) return
@@ -768,12 +774,28 @@ function TreeBody({ w }: { w: MWidget }) {
           className={'m-titem' + (it.sel ? ' sel' : '')}
           style={{ left: it.x - w.x, top: it.y - w.y, width: Math.max(0, treeWidth - (it.x - w.x) - (projected ? 3 : 16)), height: it.h, opacity: it.act ? 1 : 0.5, zIndex: it.collapsexy ? 1 : undefined }}
         >
-          {it.kids > 0 && it.collapsexy && (
-            <span className="m-twist" style={{ left: it.collapsexy[0] - it.x, top: it.collapsexy[1] - it.y, width: it.collapsexy[2], height: it.collapsexy[3] }}>
-              <span className="m-tree-chevron" aria-hidden="true" />
-            </span>
-          )}
-          {it.showxy && (
+          {it.kids > 0 && it.collapsexy && (projected ? (
+            <button type="button" className="geom-branch" data-icon="branch" disabled={!it.act}
+              style={{ left: 0, width: Math.min(16, it.lx - it.x) }} aria-expanded={it.open}
+              aria-label={t(it.open ? 'geomBrowser.collapseBranch' : 'geomBrowser.expandBranch', { name: it.label })}
+              title={t(it.open ? 'geomBrowser.collapseBranch' : 'geomBrowser.expandBranch', { name: it.label })}
+              onClick={() => nativeTreeItemClick(w, it, 'branch')}>
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d={it.open ? 'm3 4.5 3 3 3-3' : 'm4.5 3 3 3-3 3'} />
+              </svg>
+            </button>
+          ) : (
+            <span className="m-twist" style={{ left: it.collapsexy[0] - it.x, top: it.collapsexy[1] - it.y, width: it.collapsexy[2], height: it.collapsexy[3] }} />
+          ))}
+          {it.showxy && (projected ? (
+            <button type="button" data-icon="visibility" className={'m-ticon' + (it.show ? '' : ' off')}
+              disabled={!it.act} style={{ width: 16 }}
+              aria-label={t(it.show ? 'geomBrowser.hideRow' : 'geomBrowser.showRow', { name: it.label })}
+              title={t(it.show ? 'geomBrowser.hideRow' : 'geomBrowser.showRow', { name: it.label })}
+              onClick={() => sendMirror({ op: 'tree_icon', id: w.id, item: it.n, icon: 1 })}>
+              <TreeEyeIcon hidden={!it.show} />
+            </button>
+          ) : (
             <span
               data-icon="1"
               className={'m-ticon' + (it.show ? '' : ' off')}
@@ -785,7 +807,7 @@ function TreeBody({ w }: { w: MWidget }) {
             >
               <TreeEyeIcon hidden={!it.show} />
             </span>
-          )}
+          ))}
           {browser && it.ref && (
             <button type="button" data-icon="more" className="geom-row-more" aria-haspopup="menu"
               aria-label={t('geomBrowser.more', { name: it.label })} title={t('geomBrowser.more', { name: it.label })}
