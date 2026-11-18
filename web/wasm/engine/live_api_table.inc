@@ -56,11 +56,23 @@
 
 // Vs: vector<string> (string)  -- 38 functions
 
+// b: void (bool)  -- 2 functions
+
 // d: void (double)  -- 3 functions
+
+// ddd: void (double, double, double)  -- 1 functions
 
 // i: void (int)  -- 19 functions
 
 // ib: void (int, bool)  -- 3 functions
+
+// ibi: string (int, bool, int)  -- 1 functions
+
+// iiEb: string (int, int, vec3d, bool)  -- 1 functions
+
+// iii: void (int, int, int)  -- 1 functions
+
+// iiiS: string (int, int, int)  -- 1 functions
 
 // iss: void (int, string, string)  -- 3 functions
 
@@ -536,10 +548,19 @@ static const std::map< string, std::function< vector<string>(const string &a) > 
     { "PasteAttribute", []( const string &a ) { return vsp::PasteAttribute(a); } },
 };
 
+static const std::map< string, std::function< void(bool a) > > kApi_b = {
+    { "SetShowBorders", []( bool a ) { vsp::SetShowBorders(a); } },
+    { "SetViewAxis", []( bool a ) { vsp::SetViewAxis(a); } },
+};
+
 static const std::map< string, std::function< void(double a) > > kApi_d = {
     { "AdjustAllCFDSourceLen", []( double a ) { vsp::AdjustAllCFDSourceLen(a); } },
     { "AdjustAllCFDSourceRad", []( double a ) { vsp::AdjustAllCFDSourceRad(a); } },
     { "MirrorPump", []( double a ) { vsp::MirrorPump(a); } },
+};
+
+static const std::map< string, std::function< void(double a, double b, double c) > > kApi_ddd = {
+    { "SetBackground", []( double a, double b, double c ) { vsp::SetBackground(a, b, c); } },
 };
 
 static const std::map< string, std::function< void(int a) > > kApi_i = {
@@ -568,6 +589,22 @@ static const std::map< string, std::function< void(int a, bool b) > > kApi_ib = 
     { "SetGUIElementDisable", []( int a, bool b ) { vsp::SetGUIElementDisable(a, b); } },
     { "SetGUIScreenDisable", []( int a, bool b ) { vsp::SetGUIScreenDisable(a, b); } },
     { "SetGeomScreenDisable", []( int a, bool b ) { vsp::SetGeomScreenDisable(a, b); } },
+};
+
+static const std::map< string, std::function< string(int a, bool b, int c) > > kApi_ibi = {
+    { "ComputeCompGeom", []( int a, bool b, int c ) { return vsp::ComputeCompGeom(a, b, c); } },
+};
+
+static const std::map< string, std::function< string(int a, int b, const vec3d &c, bool d) > > kApi_iiEb = {
+    { "ComputePlaneSlice", []( int a, int b, const vec3d &c, bool d ) { return vsp::ComputePlaneSlice(a, b, c, d); } },
+};
+
+static const std::map< string, std::function< void(int a, int b, int c) > > kApi_iii = {
+    { "ComputeCFDMesh", []( int a, int b, int c ) { vsp::ComputeCFDMesh(a, b, c); } },
+};
+
+static const std::map< string, std::function< string(int a, int b, int c) > > kApi_iiiS = {
+    { "ComputeMassProps", []( int a, int b, int c ) { return vsp::ComputeMassProps(a, b, c); } },
 };
 
 static const std::map< string, std::function< void(int a, const string &b, const string &c) > > kApi_iss = {

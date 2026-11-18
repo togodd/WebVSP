@@ -1386,6 +1386,11 @@ def PopLastError():
 
 # ---------------------------------------------------------------- generated API
 
+# Bridged functions that return a value but change the session (results, files),
+# so their failures carry a write outcome rather than "nothing happened".
+_VALUE_WRITES = frozenset({'ComputeMassProps', 'ComputeCompGeom', 'ComputePlaneSlice'})
+
+
 def _api_wrappers():
     """Build one wrapper per native function listed in live_api_table.
 
@@ -1398,7 +1403,8 @@ def _api_wrappers():
         types, returns = SHAPES[shape]
         defaults = DEFAULTS.get(name, ())
         file_args = FILE_ARGUMENTS.get(name, ())
-        write = returns == 'void'
+        # Some analyses return a result id but still mutate the session.
+        write = returns == 'void' or name in _VALUE_WRITES
 
         def resolved(index, given):
             if index < len(given):
@@ -1439,6 +1445,10 @@ def _api_wrappers():
                     values.append(value)
                 elif kind == 'bool':
                     values.append(bool(value))
+                elif kind == 'vec3d':
+                    if not hasattr(value, '__len__') or len(value) != 3:
+                        raise TypeError('%s expects a vec3d argument' % name)
+                    values.append('%r,%r,%r' % (float(value[0]), float(value[1]), float(value[2])))
                 elif kind == 'vector<vec3d>':
                     values.append('\n'.join('%r,%r,%r' % (p[0], p[1], p[2]) for p in value))
                 elif kind == 'vector<double>':

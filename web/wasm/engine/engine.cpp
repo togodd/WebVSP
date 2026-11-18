@@ -3322,6 +3322,20 @@ void RunImpl( const Job &j )
             out = std::strtod( items[i].c_str(), &end );
             return !items[i].empty() && end == items[i].c_str() + items[i].size() && std::isfinite( out );
         };
+        auto as_vec3d = [ & ]( size_t i, vec3d &out )
+        {
+            const size_t c1 = items[i].find( ',' );
+            if ( c1 == string::npos ) return false;
+            const size_t c2 = items[i].find( ',', c1 + 1 );
+            if ( c2 == string::npos || items[i].find( ',', c2 + 1 ) != string::npos ) return false;
+            const string xs = items[i].substr( 0, c1 ), ys = items[i].substr( c1 + 1, c2 - c1 - 1 ), zs = items[i].substr( c2 + 1 );
+            char *e1 = nullptr, *e2 = nullptr, *e3 = nullptr;
+            const double x = std::strtod( xs.c_str(), &e1 ), y = std::strtod( ys.c_str(), &e2 ), z = std::strtod( zs.c_str(), &e3 );
+            if ( xs.empty() || ys.empty() || zs.empty() || *e1 || *e2 || *e3 ||
+                 !std::isfinite( x ) || !std::isfinite( y ) || !std::isfinite( z ) ) return false;
+            out = vec3d( x, y, z );
+            return true;
+        };
         auto missing = [ & ]() { return Result( j.id, "Unknown API function or wrong arguments: " + j.a, "" ); };
         // Vector arguments ride in one item: entries separated by '\n', each
         // entry holding its components separated by ','.
@@ -3810,6 +3824,67 @@ void RunImpl( const Job &j )
             if ( it == kApi_sii.end() ) return missing();
             it->second( items[0], b, c );
             return Result( j.id, TakeErrors(), "null" );
+        }
+        if ( shape == "b" )
+        {
+            if ( !need( 1 ) ) return missing();
+            bool a;
+            if ( !as_bool( 0, a ) ) return Result( j.id, "Invalid boolean argument", "" );
+            const auto it = kApi_b.find( j.a );
+            if ( it == kApi_b.end() ) return missing();
+            it->second( a );
+            return Result( j.id, TakeErrors(), "null" );
+        }
+        if ( shape == "ddd" )
+        {
+            if ( !need( 3 ) ) return missing();
+            double a = 0, b = 0, c = 0;
+            if ( !as_double( 0, a ) || !as_double( 1, b ) || !as_double( 2, c ) )
+                return Result( j.id, "Invalid numeric argument", "" );
+            const auto it = kApi_ddd.find( j.a );
+            if ( it == kApi_ddd.end() ) return missing();
+            it->second( a, b, c );
+            return Result( j.id, TakeErrors(), "null" );
+        }
+        if ( shape == "iii" || shape == "iiiS" )
+        {
+            if ( !need( 3 ) ) return missing();
+            int a = 0, b = 0, c = 0;
+            if ( !as_int( 0, a ) || !as_int( 1, b ) || !as_int( 2, c ) )
+                return Result( j.id, "Invalid integer argument", "" );
+            if ( shape == "iii" )
+            {
+                const auto it = kApi_iii.find( j.a );
+                if ( it == kApi_iii.end() ) return missing();
+                it->second( a, b, c );
+                return Result( j.id, TakeErrors(), "null" );
+            }
+            const auto it = kApi_iiiS.find( j.a );
+            if ( it == kApi_iiiS.end() ) return missing();
+            return Result( j.id, TakeErrors(), Quote( it->second( a, b, c ) ) );
+        }
+        if ( shape == "ibi" )
+        {
+            if ( !need( 3 ) ) return missing();
+            int a = 0, c = 0;
+            bool b = false;
+            if ( !as_int( 0, a ) || !as_bool( 1, b ) || !as_int( 2, c ) )
+                return Result( j.id, "Invalid argument", "" );
+            const auto it = kApi_ibi.find( j.a );
+            if ( it == kApi_ibi.end() ) return missing();
+            return Result( j.id, TakeErrors(), Quote( it->second( a, b, c ) ) );
+        }
+        if ( shape == "iiEb" )
+        {
+            if ( !need( 4 ) ) return missing();
+            int a = 0, b = 0;
+            bool e = false;
+            vec3d d;
+            if ( !as_int( 0, a ) || !as_int( 1, b ) || !as_vec3d( 2, d ) || !as_bool( 3, e ) )
+                return Result( j.id, "Invalid argument", "" );
+            const auto it = kApi_iiEb.find( j.a );
+            if ( it == kApi_iiEb.end() ) return missing();
+            return Result( j.id, TakeErrors(), Quote( it->second( a, b, d, e ) ) );
         }
         return missing();
     }

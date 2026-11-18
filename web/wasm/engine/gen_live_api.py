@@ -32,6 +32,12 @@ SMOKE_OUT = ROOT / 'web/wasm/engine/api_smoke_spec.json'
 # the facade exposes; the value lists the C++ parameter types.
 SHAPES = {
     'v': [],
+    'b': ['bool'],
+    'iii': ['int', 'int', 'int'],
+    'iiiS': ['int', 'int', 'int'],
+    'ibi': ['int', 'bool', 'int'],
+    'ddd': ['double', 'double', 'double'],
+    'iiEb': ['int', 'int', 'vec3d', 'bool'],
     's': ['string'],
     'i': ['int'],
     'n': ['string', 'int'],
@@ -84,7 +90,9 @@ SHAPES = {
     'Vs': ['string'],
 }
 
-RETURNS = {'v': 'void', 's': 'void', 'i': 'void', 'n': 'void', 'ss': 'void', 'sb': 'void',
+RETURNS = {'v': 'void', 'b': 'void', 'iii': 'void', 'iiiS': 'string', 'ibi': 'string',
+           'ddd': 'void', 'iiEb': 'string',
+           's': 'void', 'i': 'void', 'n': 'void', 'ss': 'void', 'sb': 'void',
            'ns': 'void', 'nn': 'void', 'ib': 'void', 'sii': 'void',
            'sis': 'void', 'sd': 'void', 'sdd': 'void', 'ssi': 'void', 'iss': 'void',
            'sidd': 'void', 'sv': 'void', 'sL': 'void', 'd': 'void',
@@ -241,7 +249,10 @@ def cpp_tables(rows):
 
 def write_cpp(rows):
     out, groups = cpp_tables(rows)
-    params = {'v': '', 's': 'const string &a', 'i': 'int a', 'n': 'const string &a, int b',
+    params = {'v': '', 'b': 'bool a', 'iii': 'int a, int b, int c',
+              'ibi': 'int a, bool b, int c', 'ddd': 'double a, double b, double c',
+              'iiEb': 'int a, int b, const vec3d &c, bool d',
+              's': 'const string &a', 'i': 'int a', 'n': 'const string &a, int b',
               'ss': 'const string &a, const string &b', 'sb': 'const string &a, bool b',
               'ns': 'int a, const string &b', 'nn': 'int a, int b', 'ib': 'int a, bool b',
               'sii': 'const string &a, int b, int c',
@@ -260,14 +271,15 @@ def write_cpp(rows):
               'sv': 'const string &a, const vector<vec3d> &b',
               'sL': 'const string &a, int b, const vector<double> &c',
               'sis': 'const string &a, int b, const string &c', 'sd': 'const string &a, double b'}
-    call = {'v': '', 's': 'a', 'i': 'a', 'n': 'a, b', 'ss': 'a, b', 'sb': 'a, b',
+    call = {'v': '', 'b': 'a', 'iii': 'a, b, c', 'ibi': 'a, b, c', 'ddd': 'a, b, c',
+            'iiEb': 'a, b, c, d', 's': 'a', 'i': 'a', 'n': 'a, b', 'ss': 'a, b', 'sb': 'a, b',
             'ns': 'a, b', 'nn': 'a, b', 'ib': 'a, b', 'sii': 'a, b, c',
             'sis': 'a, b, c', 'sd': 'a, b', 'sdd': 'a, b, c', 'ssi': 'a, b, c',
             'dd': 'a, b', 'si': 'a, b', 'sbi': 'a, b, c', 'siiS': 'a, b, c',
             'iss': 'a, b, c', 'sidd': 'a, b, c, d', 'd': 'a', 'sv': 'a, b', 'sL': 'a, b, c',
             'siii': 'a, b, c, d', 'siiii': 'a, b, c, d, e'}
     # Shapes with the same parameters share one argument signature.
-    alias = {'S': 's', 'I': 's', 'D': 's', 'B': 's', 'SS': 'ss', 'Si': 'n', 'Ii': 'n',
+    alias = {'iiiS': 'iii', 'S': 's', 'I': 's', 'D': 's', 'B': 's', 'SS': 'ss', 'Si': 'n', 'Ii': 'n',
              'N': 'i', 'Vi': 'i', 'V': 'v', 'Vs': 's', 'S0': 'v', 'I0': 'v', 'B0': 'v',
              'V0': 'v', 'L': 's', 'Li': 'n', 'E': 's', 'D0': 'v', 'I1': 'i',
              'D1': 'i', 'Dd': 'd', 'Ddd': 'dd', 'Ei': 'si', 'Ed': 'sd', 'Vint': 's',

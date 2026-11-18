@@ -119,5 +119,44 @@ class AnalysisApiTest(unittest.TestCase):
             vsp.SetDoubleAnalysisInput('A', 'B', [1.0], -1)
 
 
+class ComputeBridgeTest(unittest.TestCase):
+    """The analysis entry points that only needed new bridge shapes."""
+
+    def setUp(self):
+        self.calls = []
+        self.reply = {'ok': True, 'value': 'MassProp_1'}
+        def request(op, raw):
+            self.calls.append((op, json.loads(raw)))
+            return json.dumps(self.reply)
+        vsp.request = request
+
+    def test_mass_props_is_a_write_with_three_integers(self):
+        self.assertEqual(vsp.ComputeMassProps(0, 20, 0), 'MassProp_1')
+        self.assertEqual(self.calls[-1], ('live_api_write', {'fn': 'ComputeMassProps', 'shape': 'iiiS', 'args': [0, 20, 0]}))
+
+    def test_comp_geom_packs_a_boolean(self):
+        vsp.ComputeCompGeom(0, True, 0)
+        self.assertEqual(self.calls[-1][1]['args'], [0, True, 0])
+        self.assertEqual(self.calls[-1][0], 'live_api_write')
+
+    def test_plane_slice_packs_a_vec3d(self):
+        vsp.ComputePlaneSlice(0, 10, (0.0, 0.0, 1.0), True)
+        self.assertEqual(self.calls[-1][1]['shape'], 'iiEb')
+        self.assertEqual(self.calls[-1][1]['args'], [0, 10, '0.0,0.0,1.0', True])
+        with self.assertRaisesRegex(TypeError, 'vec3d'):
+            vsp.ComputePlaneSlice(0, 10, (1.0, 2.0), True)
+
+    def test_cfd_mesh_is_a_write(self):
+        vsp.ComputeCFDMesh(0, 0, 0)
+        self.assertEqual(self.calls[-1][0], 'live_api_write')
+        self.assertEqual(self.calls[-1][1]['shape'], 'iii')
+
+    def test_view_options_are_bridged(self):
+        vsp.SetShowBorders(True)
+        self.assertEqual(self.calls[-1][1], {'fn': 'SetShowBorders', 'shape': 'b', 'args': [True]})
+        vsp.SetBackground(0.1, 0.2, 0.3)
+        self.assertEqual(self.calls[-1][1]['args'], [0.1, 0.2, 0.3])
+
+
 if __name__ == '__main__':
     unittest.main()
