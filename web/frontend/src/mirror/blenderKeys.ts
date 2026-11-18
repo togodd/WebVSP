@@ -3,9 +3,8 @@ import { api } from '../api/client'
 import { useStore } from '../store'
 import { useViewer } from '../viewer/store'
 import { applyTransform, cancelTransform, setTransformAxis, startTransform, typeTransform, useTransform } from '../viewport/transform'
-import { askDelete } from './DeleteConfirm'
-import { labelText } from './fltk'
-import { sendMirror, useMirror } from './store'
+import { dispatchGeomAction, geomCommandsAvailable, isTextOrUtility } from './geomBrowserActions'
+import { useMirror } from './store'
 
 /**
  * Blender's keys for the selection, done with the Geom Browser's own buttons where it has them,
@@ -35,23 +34,31 @@ export function useBlenderKeys() {
         return
       }
       if (useTransform.getState().mode) return transformKey(e)
-      const t = e.target as HTMLElement | null
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
-      if (e.ctrlKey || e.metaKey || e.repeat || !viewKeysFree()) return
+      if (isTextOrUtility(e.target) || (e.target instanceof Element && e.target.closest('[data-geom-menu]'))) return
+      if (e.repeat || !geomCommandsAvailable()) return
+      if (e.ctrlKey || e.metaKey) {
+        if (e.altKey || e.shiftKey || !(e.target instanceof Element && e.target.closest('.geom-tree'))) return
+        const action = ({ c: 'copy', x: 'cut', v: 'paste', a: 'all' } as const)[e.key.toLowerCase() as 'c' | 'x' | 'v' | 'a']
+        if (!action) return
+        e.preventDefault()
+        e.stopPropagation()
+        dispatchGeomAction(action)
+        return
+      }
       if (e.key === 'Delete' && !e.altKey && !e.shiftKey) {
         e.preventDefault()
         e.stopPropagation()
-        return askDelete(() => clickBrowser('Delete'))
+        return dispatchGeomAction('delete')
       }
       // e.code: with Alt (Option on a Mac) e.key is another character.
       const key = { KeyA: 'a', KeyH: 'h', KeyZ: 'z', KeyG: 'g', KeyR: 'r', KeyD: 'd', KeyX: 'x' }[e.code]
       if (!key) return
       let action: (() => unknown) | null = null
-      if (key === 'a') action = e.shiftKey ? null : e.altKey ? () => api.pick('') : () => clickBrowser('Sel All')
-      else if (key === 'h') action = e.altKey ? (e.shiftKey ? null : showAll) : () => clickBrowser(e.shiftKey ? 'Show Only' : 'NoShow')
+      if (key === 'a') action = e.shiftKey ? null : e.altKey ? () => api.pick('') : () => dispatchGeomAction('all')
+      else if (key === 'h') action = e.altKey && e.shiftKey ? null : () => dispatchGeomAction(e.altKey ? 'showAll' : e.shiftKey ? 'only' : 'hide')
       else if (key === 'z') action = e.altKey ? null : () => toggleWire(!e.shiftKey)
-      else if (key === 'd') action = e.shiftKey && !e.altKey ? duplicate : null
-      else if (key === 'x') action = e.shiftKey || e.altKey ? null : () => askDelete(() => clickBrowser('Delete'))
+      else if (key === 'd') action = e.shiftKey && !e.altKey ? () => dispatchGeomAction('duplicate') : null
+      else if (key === 'x') action = e.shiftKey || e.altKey ? null : () => dispatchGeomAction('delete')
       else if (!e.altKey && !e.shiftKey) action = () => startTransform(key === 'g' ? 'move' : 'rotate')
       if (!action) return
       e.preventDefault()
@@ -136,41 +143,6 @@ function transformKey(e: KeyboardEvent) {
       void startTransform(mode)
     }
   }
-}
-
-/** The Geom Browser's button with this label (visible and active). "Show Only" and "Show" are
- *  there twice (the second pair, lower down, acts on a set): the top one is the selected geoms'. */
-function browserButton(label: string) {
-  const s = useMirror.getState()
-  const browser = Object.values(s.windows).find((w) => w.role === 'browser')
-  if (!browser) return undefined
-  return Object.values(s.widgets)
-    .filter((w) => w.win === browser.id && w.k === 'button' && w.vis && w.act && labelText(w.label ?? '') === label)
-    .sort((a, b) => a.y - b.y)[0]
-}
-
-function clickBrowser(label: string) {
-  const button = browserButton(label)
-  if (button) sendMirror({ op: 'click', id: button.id })
-}
-
-/** Shift+D: copies of the selection in place, selected and following the mouse (G). */
-async function duplicate() {
-  const sel = useStore.getState().tree?.active ?? []
-  if (!sel.length) return
-  const { ids } = await api.duplicateGeoms(sel)
-  if (ids.length) await startTransform('move', ids)
-}
-
-async function showAll() {
-  const tree = useStore.getState().tree
-  if (!tree) return
-  const active = new Set(tree.active)
-  const hidden = tree.geoms.filter((g) => !g.shown && !active.has(g.id))
-  // Add the hidden geoms to the selection (each pick waits, so Show sees them all), then show the
-  // selection.
-  for (const g of hidden) await api.pick(g.id, true)
-  clickBrowser('Show')
 }
 
 const WIRE = 0

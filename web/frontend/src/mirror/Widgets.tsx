@@ -1,5 +1,9 @@
-import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { displayLabel, displayMessage, useLocale } from '../i18n'
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { api } from '../api/client'
+import { useStore } from '../store'
+import { GeomContextMenu, type GeomMenuAnchor } from './GeomContextMenu'
+import { dispatchGeomAction, geomCommandsAvailable, geomTarget, sameSelection, targetMatches } from './geomBrowserActions'
+import { displayLabel, displayMessage, t, useLocale } from '../i18n'
 import { ALIGN, BUTTON_TYPE, boxStyle, browserCell, isGray, labelText, modsOf, parseSymbol } from './fltk'
 import { GlBody, ImageBody } from './Custom'
 import { childKey, sendMirror, useMirror } from './store'
@@ -655,6 +659,42 @@ function TreeBody({ w }: { w: MWidget }) {
   const { win, toWin } = useContext(WindowContext)
   const items = (w.items ?? []) as TreeItem[]
   const down = useRef(0)
+  const browser = useMirror(s => s.windows[win]?.role === 'browser')
+  const [menu, setMenu] = useState<GeomMenuAnchor | null>(null)
+  const menuOrigin = useRef<HTMLElement | null>(null)
+  const menuRequest = useRef(0)
+  const closeMenu = useCallback((restoreFocus = true) => {
+    menuRequest.current++
+    if (restoreFocus) menuOrigin.current?.focus({ preventScroll: true })
+    menuOrigin.current = null
+    setMenu(null)
+  }, [])
+  const openMenu = (origin: HTMLElement, x: number, y: number, row?: TreeItem) => {
+    if (!geomCommandsAvailable()) return
+    const serial = ++menuRequest.current
+    menuOrigin.current = origin
+    if (!row?.ref || row.d === 0) {
+      setMenu({ origin, x, y, title: t('geomBrowser.tree') })
+      return
+    }
+    const ref = row.ref
+    void useStore.getState().run(async () => {
+      const model = await api.model()
+      if (serial !== menuRequest.current || !origin.isConnected || !geomCommandsAvailable()) return
+      if (!model.geoms.some(g => g.id === ref)) return
+      const ids = model.active.includes(ref) ? model.active : [ref]
+      const target = geomTarget(model, ids)
+      if (!sameSelection(ids, model.active)) await api.pick(ref)
+      const current = await api.model()
+      if (serial !== menuRequest.current || !origin.isConnected || !geomCommandsAvailable()) return
+      if (!targetMatches(current, target)) throw Error(t('geomBrowser.targetChanged'))
+      setMenu({ origin, x, y, title: ids.length === 1 ? row.label : t('geomBrowser.selected', { count: ids.length }), target })
+    })
+  }
+  const showAt = (origin: HTMLElement, row?: TreeItem) => {
+    const rect = origin.getBoundingClientRect()
+    openMenu(origin, rect.right, rect.bottom, row)
+  }
   const mouse = (kind: string, e: React.PointerEvent | React.MouseEvent, clicks = 0) => {
     // Use the FLTK hit rectangle's center for the whole visible twist control.
     // Rounding scaled window coordinates at its right/bottom edge can otherwise
@@ -666,9 +706,35 @@ function TreeBody({ w }: { w: MWidget }) {
   }
   return (
     <div
-      className="m-tree"
+      className={'m-tree' + (browser ? ' geom-tree' : '')}
+      tabIndex={browser ? 0 : undefined}
+      aria-label={browser ? t('geomBrowser.tree') : undefined}
+      onContextMenu={browser ? e => {
+        if ((e.target as Element).closest('[data-geom-menu]')) return
+        e.preventDefault()
+        const el = (e.target as Element).closest<HTMLElement>('[data-tree-row]')
+        openMenu(el ?? e.currentTarget, e.clientX, e.clientY, items.find(it => String(it.n) === el?.dataset.treeRow))
+      } : undefined}
+      onKeyDown={browser ? e => {
+        if ((e.target as Element).closest('[data-geom-menu]')) return
+        if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+          e.preventDefault()
+          e.stopPropagation()
+          const el = (e.target as Element).closest<HTMLElement>('[data-tree-row]') ?? e.currentTarget.querySelector<HTMLElement>('.m-titem.sel')
+          showAt(el ?? e.currentTarget, items.find(it => String(it.n) === el?.dataset.treeRow))
+        } else if (e.key === 'F2' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+          e.preventDefault()
+          e.stopPropagation()
+          if (!e.repeat) dispatchGeomAction('rename')
+        }
+      } : undefined}
       onPointerDown={(e) => {
-        if ((e.target as HTMLElement).dataset.icon) return
+        if (e.button !== 0 || (e.target as Element).closest('[data-icon], [data-geom-menu]')) return
+        if (browser) {
+          closeMenu()
+          const row = (e.target as Element).closest<HTMLElement>('[data-tree-row]')
+          ;(row ?? e.currentTarget).focus({ preventScroll: true })
+        }
         const now = performance.now()
         const clicks = now - down.current < 350 ? 1 : 0
         down.current = now
@@ -682,7 +748,9 @@ function TreeBody({ w }: { w: MWidget }) {
     >
       {items.map((it) => (
         <div
-          key={it.n}
+          key={it.ref || it.n}
+          data-tree-row={browser ? it.n : undefined}
+          tabIndex={browser ? -1 : undefined}
           className={'m-titem' + (it.sel ? ' sel' : '')}
           style={{ left: it.x - w.x, top: it.y - w.y, width: Math.max(0, w.w - (it.x - w.x) - 16), height: it.h, opacity: it.act ? 1 : 0.5, zIndex: it.collapsexy ? 1 : undefined }}
         >
@@ -704,7 +772,12 @@ function TreeBody({ w }: { w: MWidget }) {
               <TreeEyeIcon hidden={!it.show} />
             </span>
           )}
-          {it.surfxy && (
+          {browser && it.ref && (
+            <button type="button" data-icon="more" className="geom-row-more" aria-haspopup="menu"
+              aria-label={t('geomBrowser.more', { name: it.label })} title={t('geomBrowser.more', { name: it.label })}
+              onClick={e => showAt(e.currentTarget, it)}>⋯</button>
+          )}
+          {it.surfxy && !browser && (
             <span
               data-icon="1"
               className="m-ticon"
@@ -725,6 +798,7 @@ function TreeBody({ w }: { w: MWidget }) {
           </span>
         </div>
       ))}
+      {menu && <GeomContextMenu anchor={menu} close={closeMenu} />}
     </div>
   )
 }

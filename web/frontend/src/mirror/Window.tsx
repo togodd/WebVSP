@@ -3,6 +3,7 @@ import { setSolverRunning, useSolverRun } from '../api/solverRun'
 import { displayLabel, t, useLocale } from '../i18n'
 import { useStore, type ViewName } from '../store'
 import { MENU, labelText, shortcutOf, shortcutText } from './fltk'
+import { geomCommandsAvailable, isTextOrUtility } from './geomBrowserActions'
 import { sendMirror, useMirror } from './store'
 import type { MenuItem, MWidget, MWindow } from './types'
 import { Children, WindowContext } from './Widgets'
@@ -334,9 +335,7 @@ export function MirrorMenuBar() {
       activate(bar, hit.node, hit.path)
     }
     const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
-      if (useMirror.getState().dialogs.length) return
+      if (e.defaultPrevented || isTextOrUtility(e.target) || !geomCommandsAvailable()) return
       const sc = shortcutOf(e)
       if (!sc) return
       const hit = flat.find((f) => f.node.item.sc === sc && !(f.node.item.flags & (MENU.INACTIVE | MENU.SUBMENU)))

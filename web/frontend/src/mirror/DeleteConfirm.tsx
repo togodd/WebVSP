@@ -7,11 +7,10 @@ import { useStore } from '../store'
 const useDeleteAsk = create<{ names: string[]; onDelete: (() => void) | null }>(() => ({ names: [], onDelete: null }))
 
 /** Asks before deleting the selection; onDelete runs if the answer is yes. */
-export function askDelete(onDelete: () => void) {
+export function askDelete(onDelete: () => void, names?: string[]) {
   const { tree, geomsById } = useStore.getState()
-  const sel = tree?.active ?? []
-  if (!sel.length) return
-  useDeleteAsk.setState({ names: sel.map((id) => geomsById[id]?.name ?? id), onDelete })
+  const targets = names ?? tree?.active.map((id) => geomsById[id]?.name ?? id) ?? []
+  if (targets.length) useDeleteAsk.setState({ names: targets, onDelete })
 }
 
 const close = () => useDeleteAsk.setState({ names: [], onDelete: null })
