@@ -434,11 +434,29 @@ button.danger:hover:not(:disabled),
 .m-tlabel { position: absolute; top: 0; bottom: 0; display: block; line-height: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .m-twist {
   position: absolute; z-index: 1; box-sizing: border-box;
-  display: grid; place-items: center; font-size: 10px; line-height: 1;
-  border: 1px solid #6a6a6a; color: var(--fg-1); background: var(--bg-2);
+  display: grid; place-items: center; width: 24px !important; min-width: 24px;
+  border: 0; border-radius: 4px; color: var(--fg-2); background: transparent;
+  cursor: pointer; transition: background 120ms, color 120ms;
 }
-.m-ticon { position: absolute; top: 0; bottom: 0; display: grid; place-items: center; color: var(--fg-1); font-size: 11px; }
+.m-twist:hover { background: var(--accent-soft); color: var(--accent-hover); }
+.m-tree-chevron {
+  width: 8px; height: 8px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg) translate(-1px, -1px); transition: transform 120ms ease;
+}
+.m-tree-chevron.open { transform: rotate(45deg) translate(-1px, -1px); }
+.m-ticon { position: absolute; top: 0; bottom: 0; display: grid; place-items: center; color: var(--fg-1); font-size: 11px; cursor: pointer; }
+.m-ticon:hover { color: var(--accent-hover); }
 .m-ticon.off { color: var(--fg-3); }
+.m-tree-eye-icon { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.45; stroke-linecap: round; stroke-linejoin: round; }
+.m-tree-display-icon { position: relative; display: block; width: 13px; height: 13px; color: currentColor; }
+.m-tree-display-icon::before, .m-tree-display-icon::after { content: ''; position: absolute; box-sizing: border-box; }
+.m-tree-display-mesh::before { inset: 2px; border: 1px solid currentColor; transform: skewY(-28deg); }
+.m-tree-display-mesh::after { left: 3px; right: 3px; top: 6px; border-top: 1px solid currentColor; transform: rotate(-28deg); }
+.m-tree-display-wire::before { inset: 2px; border: 1px solid currentColor; transform: skewY(-28deg); }
+.m-tree-display-wire::after { left: 1px; right: 1px; top: 6px; border-top: 1px solid currentColor; transform: rotate(-28deg); box-shadow: 0 -3px currentColor, 0 3px currentColor; }
+.m-tree-display-shade::before { inset: 2px; border: 1px solid currentColor; background: currentColor; transform: skewY(-28deg); opacity: .7; }
+.m-tree-display-hidden::before { inset: 2px; border: 1px dashed currentColor; transform: skewY(-28deg); }
+.m-tree-display-none::before { width: 13px; left: 0; top: 6px; border-top: 1px solid currentColor; transform: rotate(-45deg); }
 
 .m-text {
   position: absolute; inset: 0; width: 100%; height: 100%; resize: none;

@@ -638,6 +638,19 @@ function BrowserBody({ w }: { w: MWidget }) {
   )
 }
 
+function TreeEyeIcon({ hidden }: { hidden: boolean }) {
+  return (
+    <svg className="m-tree-eye-icon" viewBox="0 0 20 20" aria-hidden="true">
+      {hidden ? <><path d="M3.2 3.2 16.8 16.8" /><path d="M7.7 5.1A8.8 8.8 0 0 1 10 4.8c4.8 0 7.7 5.2 7.7 5.2a13.6 13.6 0 0 1-2.5 3.2M5.1 7.7C3.8 8.8 2.3 10 2.3 10s2.9 5.2 7.7 5.2c.9 0 1.7-.2 2.5-.5" /></> : <><path d="M2.3 10S5.2 4.8 10 4.8 17.7 10 17.7 10 14.8 15.2 10 15.2 2.3 10 2.3 10Z" /><circle cx="10" cy="10" r="2.2" /></>}
+    </svg>
+  )
+}
+
+function TreeDisplayIcon({ mode }: { mode: number }) {
+  const icon = mode === 1 ? 'wire' : mode === 2 ? 'shade' : mode === 3 ? 'hidden' : mode === 4 ? 'none' : 'mesh'
+  return <span className={`m-tree-display-icon m-tree-display-${icon}`} aria-hidden="true" />
+}
+
 function TreeBody({ w }: { w: MWidget }) {
   const { win, toWin } = useContext(WindowContext)
   const items = (w.items ?? []) as TreeItem[]
@@ -675,7 +688,7 @@ function TreeBody({ w }: { w: MWidget }) {
         >
           {it.kids > 0 && it.collapsexy && (
             <span className="m-twist" style={{ left: it.collapsexy[0] - it.x, top: it.collapsexy[1] - it.y, width: it.collapsexy[2], height: it.collapsexy[3] }}>
-              {it.open ? '−' : '+'}
+              <span className={`m-tree-chevron${it.open ? ' open' : ''}`} aria-hidden="true" />
             </span>
           )}
           {it.showxy && (
@@ -688,7 +701,7 @@ function TreeBody({ w }: { w: MWidget }) {
                 sendMirror({ op: 'tree_icon', id: w.id, item: it.n, icon: 1 })
               }}
             >
-              ◉
+              <TreeEyeIcon hidden={!it.show} />
             </span>
           )}
           {it.surfxy && (
@@ -701,7 +714,7 @@ function TreeBody({ w }: { w: MWidget }) {
                 sendMirror({ op: 'tree_icon', id: w.id, item: it.n, icon: 2 })
               }}
             >
-              {['▦', '▢', '◧', '■', '·'][it.surf ?? 0] ?? '▦'}
+              <TreeDisplayIcon mode={it.surf ?? 0} />
             </span>
           )}
           <span
