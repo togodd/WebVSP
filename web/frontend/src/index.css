@@ -1,18 +1,24 @@
-/* Dark theme in neutral grays only. */
+/* Professional dark engineering theme: neutral layers carry hierarchy; semantic colors carry state. */
 :root {
-  --bg-0: #161616;     /* viewport, deepest */
-  --bg-1: #1e1e1e;     /* app background, input fields */
-  --bg-2: #262626;     /* panels, windows */
-  --bg-3: #2e2e2e;     /* raised: buttons, headers */
-  --bg-4: #383838;     /* hover */
-  --bg-5: #444444;     /* active / selected */
-  --line: #333333;
-  --line-strong: #4a4a4a;
-  --fg-0: #e6e6e6;
-  --fg-1: #bdbdbd;
-  --fg-2: #8c8c8c;
-  --fg-3: #666666;
-  --danger: #c76a6a;
+  --bg-0: #11161d;     /* viewport, deepest */
+  --bg-1: #171d25;     /* app background, input fields */
+  --bg-2: #202833;     /* panels, windows */
+  --bg-3: #293441;     /* raised: buttons, headers */
+  --bg-4: #334154;     /* hover */
+  --bg-5: #3d526a;     /* active / selected */
+  --line: #2d3947;
+  --line-strong: #465568;
+  --focus: #78b7ff;
+  --accent: #4e94dc;
+  --accent-hover: #67a6eb;
+  --accent-soft: rgba(78, 148, 220, 0.18);
+  --success: #75c69a;
+  --warning: #e1b365;
+  --danger: #e07b7b;
+  --fg-0: #edf2f7;
+  --fg-1: #c3ceda;
+  --fg-2: #93a2b3;
+  --fg-3: #6d7d8f;
 
   --font: 'Segoe UI', system-ui, -apple-system, 'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
   --mono: 'Cascadia Mono', Consolas, ui-monospace, monospace;
@@ -29,7 +35,7 @@ html, body, #root {
 body {
   background: var(--bg-1);
   color: var(--fg-0);
-  font: 13px/1.4 var(--font);
+  font: 13px/1.45 var(--font);
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
 }
@@ -59,9 +65,23 @@ input, select, textarea {
   min-width: 0;
 }
 input:focus, select:focus, textarea:focus, button:focus-visible {
-  outline: 1px solid #8a8a8a;
-  outline-offset: 0;
+  outline: 2px solid var(--focus);
+  outline-offset: -1px;
 }
+
+/* Shared semantic states used by native, mirrored and utility controls. */
+button.primary,
+.m-btn.primary { background: var(--accent); border-color: var(--accent-hover); color: #fff; }
+button.primary:hover:not(:disabled),
+.m-btn.primary:hover:not(:disabled) { background: var(--accent-hover); }
+button.danger,
+.m-btn.danger { background: #713d46; border-color: #a85c66; color: #fff; }
+button.danger:hover:not(:disabled),
+.m-btn.danger:hover:not(:disabled) { background: #8b4b56; }
+.status-success { color: var(--success); }
+.status-warning { color: var(--warning); }
+.status-error { color: var(--danger); }
+
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-track { background: transparent; }
@@ -79,10 +99,10 @@ input:focus, select:focus, textarea:focus, button:focus-visible {
 .topbar {
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 0 6px;
+  gap: 3px;
+  padding: 0 10px;
   background: var(--bg-2);
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--line-strong);
   position: relative;
   z-index: 30;
 }
@@ -99,8 +119,9 @@ input:focus, select:focus, textarea:focus, button:focus-visible {
 }
 .topbar .repo-link:hover { color: #fff; background: var(--bg-4); filter: drop-shadow(0 0 4px rgba(255, 255, 255, 0.35)); }
 /* Compact top-bar controls: text remains visible, icons improve recognition and tooltips carry full labels. */
-.chrome-button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; flex: none; height: 26px; padding: 2px 8px; background: transparent; border-color: transparent; color: var(--fg-1); }
-.chrome-button:hover:not(:disabled), .chrome-button[aria-pressed='true'] { background: var(--bg-4); color: var(--fg-0); }
+.chrome-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; height: 28px; padding: 2px 9px; background: transparent; border-color: transparent; color: var(--fg-1); border-radius: 4px; }
+.chrome-button:hover:not(:disabled), .chrome-button[aria-pressed='true'], .chrome-button[aria-expanded='true'] { background: var(--accent-soft); color: var(--fg-0); }
+.chrome-button[aria-pressed='true'] svg, .chrome-button[aria-expanded='true'] svg { color: var(--accent-hover); }
 .chrome-button svg { flex: none; }
 .chrome-label { font-size: 11px; }
 .language-menu { position: relative; flex: none; margin: 0 4px 0 2px; }
@@ -139,6 +160,7 @@ input:focus, select:focus, textarea:focus, button:focus-visible {
 .side-panel {
   position: relative; flex: none; height: 100%; overflow: hidden;
   background: var(--bg-2);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,0.015);
   transition: width 240ms cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 .side-panel.left { border-right: 1px solid var(--line); }
