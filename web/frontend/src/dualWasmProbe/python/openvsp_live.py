@@ -168,7 +168,8 @@ _LIVE_WRITES = frozenset({
     'live_point_cloud',
     'live_edit_xsec_set_pnts', 'live_edit_xsec_split', 'live_edit_xsec_move_pnt',
     'live_edit_xsec_set_fixed_u',
-    'live_api_write', 'live_attribute_set_matrix', 'live_attribute_add',
+    'live_api_write', 'live_fea_mesh', 'live_fea_mesh_by_id',
+    'live_attribute_set_matrix', 'live_attribute_add',
 })
 
 
@@ -465,6 +466,22 @@ def GetVSPFileName():
 def ClearVSPModel():
     """Remove every geometry and result from the model."""
     return _call('clear_model')
+
+
+def ComputeFeaMesh(geom_id, fea_struct_ind=None, file_type=None):
+    """Compute a structure's FEA mesh, as the two native overloads do.
+
+    ``ComputeFeaMesh(geom_id, fea_struct_ind, file_type)`` for a structure on a
+    geometry, ``ComputeFeaMesh(struct_id, file_type)`` for one addressed by ID.
+    The mesher runs in the page; the exported files stay under /work.
+    """
+    if file_type is None:
+        if fea_struct_ind is None or not isinstance(geom_id, str) or type(fea_struct_ind) is not int:
+            raise TypeError('ComputeFeaMesh expects (struct_id, file_type) or (geom_id, index, file_type)')
+        return _call('live_fea_mesh_by_id', id=geom_id, file_type=int(fea_struct_ind))
+    if not isinstance(geom_id, str) or type(fea_struct_ind) is not int or type(file_type) is not int:
+        raise TypeError('ComputeFeaMesh expects (struct_id, file_type) or (geom_id, index, file_type)')
+    return _call('live_fea_mesh', id=geom_id, index=fea_struct_ind, file_type=int(file_type))
 
 
 def FindGeoms():

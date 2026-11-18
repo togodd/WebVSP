@@ -25,6 +25,7 @@ const LIVE_WRITES = new Set([
   'live_copy_paste_set',
   'live_vspaero_kill',
   'live_api_write',
+  'live_fea_mesh', 'live_fea_mesh_by_id',
   'live_attribute_set_matrix', 'live_attribute_add',
   'live_add_probe', 'live_add_rst_probe', 'live_add_ruler', 'live_add_protractor',
   'live_point_cloud',
@@ -667,6 +668,13 @@ async function run(mode: 'script' | 'console', script?: string): Promise<unknown
             throw new WasmEngineError(400, `Invalid ${key}`, 'not_written')
           }
           return value
+        }
+        if (op === 'live_fea_mesh' || op === 'live_fea_mesh_by_id') {
+          // ComputeFeaMesh is natively overloaded; keep the two forms apart.
+          const index = int32('index', 0)
+          const fileType = int32('file_type')
+          return live(op === 'live_fea_mesh' ? 'liveFeaMesh' : 'liveFeaMeshByID',
+            text('id'), String(index), fileType)
         }
         if (op === 'live_insert_xsec') {
           return live('liveInsertXSec', text('geom_id'), String(int32('shape')), int32('index'))

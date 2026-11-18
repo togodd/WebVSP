@@ -112,9 +112,15 @@
 
 // sdd: void (string, double, double)  -- 2 functions
 
+// siD: double (string, int)  -- 1 functions
+
+// sid: void (string, int, double)  -- 2 functions
+
 // sidd: void (string, int, double, double)  -- 3 functions
 
 // sii: void (string, int, int)  -- 4 functions
+
+// siiD: double (string, int, int)  -- 1 functions
 
 // siiE: vec3d (string, int, int)  -- 1 functions
 
@@ -122,11 +128,17 @@
 
 // siiS: string (string, int, int)  -- 4 functions
 
+// siid: void (string, int, int, double)  -- 1 functions
+
 // siii: void (string, int, int, int)  -- 1 functions
 
 // siiii: void (string, int, int, int, int)  -- 1 functions
 
+// siis: void (string, int, int, string)  -- 1 functions
+
 // sis: void (string, int, string)  -- 10 functions
+
+// sisi: void (string, int, string, int)  -- 1 functions
 
 // sisiS: string (string, int, string, int)  -- 1 functions
 
@@ -142,7 +154,11 @@
 
 // ssiS: string (string, string, int)  -- 1 functions
 
+// sss: void (string, string, string)  -- 2 functions
+
 // sssiS: string (string, string, string, int)  -- 1 functions
+
+// sssissiS: string (string, string, string, int, string, string, int)  -- 1 functions
 
 // ssvi: void (string, string, vector<vec3d>, int)  -- 1 functions
 
@@ -868,6 +884,15 @@ static const std::map< string, std::function< void(const string &a, double b, do
     { "ConvertUtoEta", []( const string &a, double b, double c ) { vsp::ConvertUtoEta(a, b, c); } },
 };
 
+static const std::map< string, std::function< double(const string &a, int b) > > kApi_siD = {
+    { "GetFeaMeshValByID", []( const string &a, int b ) { return vsp::GetFeaMeshValByID(a, b); } },
+};
+
+static const std::map< string, std::function< void(const string &a, int b, double c) > > kApi_sid = {
+    { "AddExcrescence", []( const string &a, int b, double c ) { vsp::AddExcrescence(a, b, c); } },
+    { "SetFeaMeshValByID", []( const string &a, int b, double c ) { vsp::SetFeaMeshValByID(a, b, c); } },
+};
+
 static const std::map< string, std::function< void(const string &a, int b, double c, double d) > > kApi_sidd = {
     { "AddDesignVarLimits", []( const string &a, int b, double c, double d ) { vsp::AddDesignVarLimits(a, b, c, d); } },
     { "ConvertLtoR", []( const string &a, int b, double c, double d ) { vsp::ConvertLtoR(a, b, c, d); } },
@@ -879,6 +904,10 @@ static const std::map< string, std::function< void(const string &a, int b, int c
     { "FitCSTAirfoil", []( const string &a, int b, int c ) { vsp::FitCSTAirfoil(a, b, c); } },
     { "PCurveConvertTo", []( const string &a, int b, int c ) { vsp::PCurveConvertTo(a, b, c); } },
     { "PCurveDeletePt", []( const string &a, int b, int c ) { vsp::PCurveDeletePt(a, b, c); } },
+};
+
+static const std::map< string, std::function< double(const string &a, int b, int c) > > kApi_siiD = {
+    { "GetFeaMeshVal", []( const string &a, int b, int c ) { return vsp::GetFeaMeshVal(a, b, c); } },
 };
 
 static const std::map< string, std::function< vec3d(const string &a, int b, int c) > > kApi_siiE = {
@@ -897,12 +926,20 @@ static const std::map< string, std::function< string(const string &a, int b, int
     { "GetFeaMeshFileName", []( const string &a, int b, int c ) { return vsp::GetFeaMeshFileName(a, b, c); } },
 };
 
+static const std::map< string, std::function< void(const string &a, int b, int c, double d) > > kApi_siid = {
+    { "SetFeaMeshVal", []( const string &a, int b, int c, double d ) { vsp::SetFeaMeshVal(a, b, c, d); } },
+};
+
 static const std::map< string, std::function< void(const string &a, int b, int c, int d) > > kApi_siii = {
     { "SetDriverGroupByID", []( const string &a, int b, int c, int d ) { vsp::SetDriverGroupByID(a, b, c, d); } },
 };
 
 static const std::map< string, std::function< void(const string &a, int b, int c, int d, int e) > > kApi_siiii = {
     { "SetDriverGroup", []( const string &a, int b, int c, int d, int e ) { vsp::SetDriverGroup(a, b, c, d, e); } },
+};
+
+static const std::map< string, std::function< void(const string &a, int b, int c, const string &d) > > kApi_siis = {
+    { "SetFeaMeshFileName", []( const string &a, int b, int c, const string &d ) { vsp::SetFeaMeshFileName(a, b, c, d); } },
 };
 
 static const std::map< string, std::function< void(const string &a, int b, const string &c) > > kApi_sis = {
@@ -916,6 +953,10 @@ static const std::map< string, std::function< void(const string &a, int b, const
     { "SetFeaPolySparPtName", []( const string &a, int b, const string &c ) { vsp::SetFeaPolySparPtName(a, b, c); } },
     { "SetFeaStructName", []( const string &a, int b, const string &c ) { vsp::SetFeaStructName(a, b, c); } },
     { "SetSkinSpineName", []( const string &a, int b, const string &c ) { vsp::SetSkinSpineName(a, b, c); } },
+};
+
+static const std::map< string, std::function< void(const string &a, int b, const string &c, int d) > > kApi_sisi = {
+    { "ReorderFeaPart", []( const string &a, int b, const string &c, int d ) { vsp::ReorderFeaPart(a, b, c, d); } },
 };
 
 static const std::map< string, std::function< string(const string &a, int b, const string &c, int d) > > kApi_sisiS = {
@@ -1024,8 +1065,20 @@ static const std::map< string, std::function< string(const string &a, const stri
     { "AddRoutingPt", []( const string &a, const string &b, int c ) { return vsp::AddRoutingPt(a, b, c); } },
 };
 
+static const std::map< string, std::function< void(const string &a, const string &b, const string &c) > > kApi_sss = {
+    { "ModeAddGroupSetting", []( const string &a, const string &b, const string &c ) { vsp::ModeAddGroupSetting(a, b, c); } },
+    { "SetFeaPolySparPtNameByID", []( const string &a, const string &b, const string &c ) { vsp::SetFeaPolySparPtNameByID(a, b, c); } },
+};
+
 static const std::map< string, std::function< string(const string &a, const string &b, const string &c, int d) > > kApi_sssiS = {
     { "InsertRoutingPtByID", []( const string &a, const string &b, const string &c, int d ) { return vsp::InsertRoutingPtByID(a, b, c, d); } },
+};
+
+static const std::map< string, std::function< void(const string &a, const string &b, const string &c, int d, const string &e, const string &f, int g) > > kApi_sssissi = {
+};
+
+static const std::map< string, std::function< string(const string &a, const string &b, const string &c, int d, const string &e, const string &f, int g) > > kApi_sssissiS = {
+    { "AddFeaAssemblyConnection", []( const string &a, const string &b, const string &c, int d, const string &e, const string &f, int g ) { return vsp::AddFeaAssemblyConnection(a, b, c, d, e, f, g); } },
 };
 
 static const std::map< string, std::function< void(const string &a, const string &b, const vector<vec3d> &c, int d) > > kApi_ssvi = {

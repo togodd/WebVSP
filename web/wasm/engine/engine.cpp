@@ -3976,6 +3976,87 @@ void RunImpl( const Job &j )
             (void)two_strings;
             return Result( j.id, TakeErrors(), "[" + Num( v.x() ) + "," + Num( v.y() ) + "," + Num( v.z() ) + "]" );
         }
+        if ( shape == "sss" )
+        {
+            if ( !need( 3 ) ) return missing();
+            const auto it = kApi_sss.find( j.a );
+            if ( it == kApi_sss.end() ) return missing();
+            it->second( items[0], items[1], items[2] );
+            return Result( j.id, TakeErrors(), "null" );
+        }
+        if ( shape == "siis" || shape == "siid" )
+        {
+            if ( !need( 4 ) ) return missing();
+            int b = 0, c = 0;
+            if ( !as_int( 1, b ) || !as_int( 2, c ) ) return Result( j.id, "Invalid integer argument", "" );
+            if ( shape == "siis" )
+            {
+                const auto it = kApi_siis.find( j.a );
+                if ( it == kApi_siis.end() ) return missing();
+                it->second( items[0], b, c, items[3] );
+                return Result( j.id, TakeErrors(), "null" );
+            }
+            double d = 0;
+            if ( !as_double( 3, d ) ) return Result( j.id, "Invalid numeric argument", "" );
+            const auto it = kApi_siid.find( j.a );
+            if ( it == kApi_siid.end() ) return missing();
+            it->second( items[0], b, c, d );
+            return Result( j.id, TakeErrors(), "null" );
+        }
+        if ( shape == "siiD" || shape == "siD" )
+        {
+            if ( shape == "siiD" ? !need( 3 ) : !need( 2 ) ) return missing();
+            int b = 0;
+            if ( !as_int( 1, b ) ) return Result( j.id, "Invalid integer argument", "" );
+            if ( shape == "siiD" )
+            {
+                int c = 0;
+                if ( !as_int( 2, c ) ) return Result( j.id, "Invalid integer argument", "" );
+                const auto it = kApi_siiD.find( j.a );
+                if ( it == kApi_siiD.end() ) return missing();
+                return Result( j.id, TakeErrors(), Num( it->second( items[0], b, c ) ) );
+            }
+            const auto it = kApi_siD.find( j.a );
+            if ( it == kApi_siD.end() ) return missing();
+            return Result( j.id, TakeErrors(), Num( it->second( items[0], b ) ) );
+        }
+        if ( shape == "sid" )
+        {
+            if ( !need( 3 ) ) return missing();
+            int b = 0;
+            double c = 0;
+            if ( !as_int( 1, b ) || !as_double( 2, c ) ) return Result( j.id, "Invalid argument", "" );
+            const auto it = kApi_sid.find( j.a );
+            if ( it == kApi_sid.end() ) return missing();
+            it->second( items[0], b, c );
+            return Result( j.id, TakeErrors(), "null" );
+        }
+        if ( shape == "sisi" )
+        {
+            if ( !need( 4 ) ) return missing();
+            int b = 0, d = 0;
+            if ( !as_int( 1, b ) || !as_int( 3, d ) ) return Result( j.id, "Invalid integer argument", "" );
+            const auto it = kApi_sisi.find( j.a );
+            if ( it == kApi_sisi.end() ) return missing();
+            it->second( items[0], b, items[2], d );
+            return Result( j.id, TakeErrors(), "null" );
+        }
+        if ( shape == "sssissi" || shape == "sssissiS" )
+        {
+            if ( !need( 7 ) ) return missing();
+            int d = 0, g = 0;
+            if ( !as_int( 3, d ) || !as_int( 6, g ) ) return Result( j.id, "Invalid integer argument", "" );
+            if ( shape == "sssissi" )
+            {
+                const auto it = kApi_sssissi.find( j.a );
+                if ( it == kApi_sssissi.end() ) return missing();
+                it->second( items[0], items[1], items[2], d, items[4], items[5], g );
+                return Result( j.id, TakeErrors(), "null" );
+            }
+            const auto it = kApi_sssissiS.find( j.a );
+            if ( it == kApi_sssissiS.end() ) return missing();
+            return Result( j.id, TakeErrors(), Quote( it->second( items[0], items[1], items[2], d, items[4], items[5], g ) ) );
+        }
         if ( shape == "svv" || shape == "siv" || shape == "ssvi" )
         {
             if ( !need( shape == "ssvi" ? 4 : 3 ) ) return missing();
@@ -5932,6 +6013,21 @@ void RunImpl( const Job &j )
         string err = TakeErrors();
         Watch( "Rename model file", false );
         return Result( j.id, err, "null" );
+    }
+    if ( j.op == "liveFeaMesh" || j.op == "liveFeaMeshByID" )
+    {
+        // ComputeFeaMesh is natively overloaded, so the generic signature table
+        // cannot name it; these two ops keep the overloads apart.
+        char *end = nullptr;
+        const long number = std::strtol( j.b.c_str(), &end, 10 );
+        if ( j.b.empty() || end != j.b.c_str() + j.b.size() ||
+             number < -2147483648L || number > 2147483647L )
+            return Result( j.id, "Invalid FEA mesh argument", "" );
+        if ( j.op == "liveFeaMesh" )
+            vsp::ComputeFeaMesh( j.a, static_cast< int >( number ), static_cast< int >( j.value ) );
+        else
+            vsp::ComputeFeaMesh( j.a, static_cast< int >( j.value ) );
+        return Result( j.id, TakeErrors(), "null" );
     }
     if ( j.op == "getVspFileName" )
     {
