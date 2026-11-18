@@ -126,10 +126,10 @@ export default function App() {
         <ModelContext />
         <span className="topbar-spacer" aria-hidden="true" />
         <button className="chrome-button" onClick={() => useConsole.getState().openConsole()} data-testid="console-open" title={t('console.open')} aria-label={t('console.open')}>
-          <PythonIcon /><span className="chrome-label">Python</span>
+          <PythonIcon />
         </button>
         <button className="chrome-button" onClick={() => useWorkspaceFiles.getState().toggle()} title={t('workspace.title')} aria-label={t('workspace.open')} aria-pressed={workspaceOpen} data-testid="workspace-open">
-          <WorkspaceIcon /><span className="chrome-label">{t('workspace.open')}</span>
+          <WorkspaceIcon />
         </button>
         <LanguageSwitch />
         <WasmToolbar />

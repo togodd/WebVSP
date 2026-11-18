@@ -581,14 +581,12 @@ export function ViewTools({
     return () => media.removeEventListener('change', update)
   }, [])
   const displayTools = <>
-    <span className="tool-group-label">{zh ? '显示' : 'Display'}</span>
     <button className="proj" onClick={onToggleOrtho} title={ortho ? t('view.toPersp') : t('view.toOrtho')} aria-label={ortho ? t('view.ortho') : t('view.persp')}>{ortho ? <OrthoIcon /> : <PerspIcon />}</button>
     {onToggleGrid && <button className={'proj' + (grid ? ' on' : ' off')} onClick={onToggleGrid} title={grid ? t('view.gridHide') : t('view.gridShow')} aria-label={grid ? t('view.gridHideAria') : t('view.gridShowAria')} aria-pressed={!!grid}><GridIcon /></button>}
-    {onLayout && <><span className="sep" /><span className="tool-group-label">{zh ? '布局' : 'Layout'}</span>{LAYOUTS.map((l) => <button key={l.layout} className={'proj' + (layout === l.layout ? ' on' : ' off')} onClick={() => onLayout(layout === l.layout ? 'one' : l.layout)} title={layout === l.layout ? t('view.toOne', { label: t(l.labelKey) }) : t(l.labelKey)} aria-label={t(l.labelKey)} aria-pressed={layout === l.layout}><LayoutIcon layout={l.layout} /></button>)}</>}
+    {onLayout && <><span className="sep" />{LAYOUTS.map((l) => <button key={l.layout} className={'proj' + (layout === l.layout ? ' on' : ' off')} onClick={() => onLayout(layout === l.layout ? 'one' : l.layout)} title={layout === l.layout ? t('view.toOne', { label: t(l.labelKey) }) : t(l.labelKey)} aria-label={t(l.labelKey)} aria-pressed={layout === l.layout}><LayoutIcon layout={l.layout} /></button>)}</>}
   </>
   return (
     <div className={compact ? "view-tools compact-tools" : "view-tools"}>
-      {compact && <span className="tool-group-label">{t('keys.view')}</span>}
       {VIEW_BUTTONS.map((b) => {
         const label = t(b.labelKey)
         return (

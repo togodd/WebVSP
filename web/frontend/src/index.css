@@ -130,7 +130,7 @@ button.danger:hover:not(:disabled),
 }
 .topbar .repo-link:hover { color: #fff; background: var(--bg-4); filter: drop-shadow(0 0 4px rgba(255, 255, 255, 0.35)); }
 /* Compact top-bar controls: text remains visible, icons improve recognition and tooltips carry full labels. */
-.chrome-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; height: 28px; padding: 2px 9px; background: transparent; border-color: transparent; color: var(--fg-1); border-radius: 4px; }
+.chrome-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; height: 28px; padding: 2px 7px; background: transparent; border-color: transparent; color: var(--fg-1); border-radius: 4px; }
 .chrome-button:hover:not(:disabled), .chrome-button[aria-pressed='true'], .chrome-button[aria-expanded='true'] { background: var(--accent-soft); color: var(--fg-0); }
 .chrome-button[aria-pressed='true'] svg, .chrome-button[aria-expanded='true'] svg { color: var(--accent-hover); }
 .chrome-button svg { flex: none; }
@@ -534,7 +534,7 @@ button.danger:hover:not(:disabled),
 }
 
 /* ------------------------------------------------------- viewer view tools */
-.statusbar { display: flex; align-items: center; gap: 4px; min-height: 30px; padding: 0 7px; background: var(--bg-2); border-top: 1px solid var(--line); position: relative; z-index: 30; }
+.statusbar { display: flex; align-items: center; gap: 4px; min-height: 30px; padding: 0 40px 0 7px; background: var(--bg-2); border-top: 1px solid var(--line); position: relative; z-index: 30; }
 #status-view-tools { display: flex; align-items: center; min-width: 0; }
 .status-view-tools { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .status-pane, .tool-group-label, .status-ready { color: var(--fg-2); font-size: 11px; white-space: nowrap; }
@@ -542,7 +542,6 @@ button.danger:hover:not(:disabled),
 .status-view-tools .view-tools { position: static; animation: none; background: transparent; border: 0; padding: 0; }
 .status-view-tools .view-tools button { padding: 2px 6px; font-size: 11px; }
 .status-view-tools .view-tools .proj { width: 26px; height: 24px; }
-.status-view-tools .tool-group-label { padding: 0 2px; }
 .status-view-tools .keys-help > button { width: 26px; height: 24px; background: transparent; border-color: transparent; }
 .statusbar > .status-ready { margin-left: auto; padding-left: 8px; }
 
@@ -554,7 +553,7 @@ button.danger:hover:not(:disabled),
 }
 .view-tools button { padding: 3px 9px; font-size: 12px; background: transparent; border-color: transparent; color: var(--fg-1); }
 .view-tools button:hover:not(:disabled) { background: var(--bg-4); color: var(--fg-0); }
-.view-tools .sep { width: 1px; background: var(--line-strong); margin: 3px 3px; }
+.view-tools .sep { width: 1px; height: 16px; background: var(--line-strong); margin: 0 4px; align-self: center; }
 .view-tools .proj { width: 30px; padding: 0; display: grid; place-items: center; color: var(--fg-0); }
 .view-tools .proj.off { color: var(--fg-3); }
 .compact-tools { display: flex; align-items: center; }
