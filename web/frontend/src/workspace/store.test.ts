@@ -9,6 +9,8 @@ vi.mock('../api/wasmEngine', () => ({
   engineDeleteFile: vi.fn(),
 }))
 
+import { renderWorkspaceMessage, workspaceMessage } from './i18n'
+import { useLocale } from '../i18n'
 import { classify, formatSize, formatTime, listWorkspace } from '../api/workspaceFiles'
 import { engineDeleteFile, engineListFiles } from '../api/wasmEngine'
 import { useWorkspaceFiles, visibleFiles, type FilterState } from './store'
@@ -163,7 +165,7 @@ describe('workspace store', () => {
     const deletion = useWorkspaceFiles.getState().remove(target)
     await vi.advanceTimersByTimeAsync(250)
     await deletion
-    expect(useWorkspaceFiles.getState().message).toContain('已删除')
+    expect(useWorkspaceFiles.getState().message).toMatchObject({ key: 'deleted' })
   })
 
   it('deletes then reloads the list', async () => {
@@ -177,7 +179,7 @@ describe('workspace store', () => {
 
     expect(engineDeleteFile).toHaveBeenCalledWith('/work/gone.txt')
     expect(useWorkspaceFiles.getState().files.map((f) => f.rel)).toEqual(['keep.txt'])
-    expect(useWorkspaceFiles.getState().message).toContain('已删除')
+    expect(useWorkspaceFiles.getState().message).toMatchObject({ key: 'deleted' })
   })
 
   it('marks the associated model file as missing without touching the model', async () => {
@@ -203,7 +205,23 @@ describe('workspace store', () => {
     await useWorkspaceFiles.getState().remove(file('gone.txt'))
 
     expect(useWorkspaceFiles.getState().files.map((f) => f.rel)).toEqual(['gone.txt'])
-    expect(useWorkspaceFiles.getState().message).toContain('File not found')
+    expect(useWorkspaceFiles.getState().message).toMatchObject({ key: 'operationFailed', params: { error: 'File not found: /work/gone.txt' } })
     expect(useWorkspaceFiles.getState().busy).toBe(false)
+  })
+})
+
+describe('workspace message localization', () => {
+  it('re-renders existing status and known API errors after switching language', () => {
+    const initial = useLocale.getState().locale
+    const status = workspaceMessage('downloaded', { name: '翼.vsp3' })
+    const failure = workspaceMessage('operationFailed', { error: 'File not found in the engine file system' })
+    try {
+      useLocale.getState().setLocale('zh')
+      expect(renderWorkspaceMessage(status)).toBe('已下载 翼.vsp3')
+      expect(renderWorkspaceMessage(failure)).toContain('引擎文件系统中找不到文件')
+      useLocale.getState().setLocale('en')
+      expect(renderWorkspaceMessage(status)).toBe('Downloaded 翼.vsp3')
+      expect(renderWorkspaceMessage(failure)).toBe('Operation failed: File not found in the engine file system')
+    } finally { useLocale.getState().setLocale(initial) }
   })
 })

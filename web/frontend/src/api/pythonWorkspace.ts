@@ -6,6 +6,7 @@
 // folder is mounted). External changes to the folder after mounting are not
 // watched; use "同步" to write back and re-mount to pick up new files.
 import { create } from 'zustand'
+import { workspaceMessage as wm, type WorkspaceMessage } from '../workspace/i18n'
 import {
   engineListFiles,
   engineStatFile,
@@ -26,7 +27,7 @@ type WorkspaceState = {
   writable: boolean
   files: number
   busy: boolean
-  message: string
+  message: WorkspaceMessage
 }
 
 export const useWorkspace = create<WorkspaceState>(() => ({ name: null, writable: false, files: 0, busy: false, message: '' }))
@@ -105,8 +106,8 @@ export async function mountWorkspaceHandle(handle: FileSystemDirectoryHandle): P
     await linkEngineFile(`${WORKSPACE_ROOT}/${item.path}`, item.handle, item.name)
     written += 1
   }
-  const limits = [walked.countLimited && '数量', walked.depthLimited && '深度', sizeLimited && '大小'].filter(Boolean)
-  set({ name: handle.name, writable, files: written, busy: false, message: limits.length ? `超出${limits.join('、')}上限，部分文件未载入` : '' })
+  const limited = walked.countLimited || walked.depthLimited || sizeLimited
+  set({ name: handle.name, writable, files: written, busy: false, message: limited ? wm('limits') : '' })
   return written
 }
 
@@ -114,7 +115,7 @@ export async function mountWorkspaceHandle(handle: FileSystemDirectoryHandle): P
 export async function chooseWorkspaceFolder(): Promise<void> {
   const w = window as unknown as { showDirectoryPicker?: (o: unknown) => Promise<FileSystemDirectoryHandle> }
   if (!w.showDirectoryPicker) {
-    set({ message: '此浏览器不支持选择文件夹，请用“添加文件”' })
+    set({ message: wm('folderUnsupported') })
     return
   }
   set({ busy: true, message: '' })
@@ -123,7 +124,7 @@ export async function chooseWorkspaceFolder(): Promise<void> {
     await mountWorkspaceHandle(handle)
   } catch (error) {
     folder = null
-    set({ busy: false, message: error instanceof DOMException && error.name === 'AbortError' ? '已取消' : `选择文件夹失败：${message(error)}` })
+    set({ name: null, writable: false, files: 0, busy: false, message: error instanceof DOMException && error.name === 'AbortError' ? wm('cancelled') : wm('folderFailed', { error: message(error) }) })
   }
 }
 
@@ -132,7 +133,7 @@ export async function addWorkspaceFiles(): Promise<void> {
   set({ busy: true, message: '' })
   try {
     const picked = await pickAnyFiles()
-    if (!picked.length) { set({ busy: false, message: '已取消' }); return }
+    if (!picked.length) { set({ busy: false, message: wm('cancelled') }); return }
     let bytes = 0
     let written = 0
     for (const item of picked) {
@@ -143,9 +144,9 @@ export async function addWorkspaceFiles(): Promise<void> {
       await linkEngineFile(path, item.handle, item.name)
       written += 1
     }
-    set({ files: useWorkspace.getState().files + written, busy: false, message: `已暂存 ${written} 个文件${written < picked.length ? '；超出大小上限，部分文件未载入' : ''}；用 vsp.ReadVSPFile('文件名') 载入模型` })
+    set({ files: useWorkspace.getState().files + written, busy: false, message: wm(written < picked.length ? 'addedLimited' : 'added', { count: written }) })
   } catch (error) {
-    set({ busy: false, message: `添加文件失败：${message(error)}` })
+    set({ busy: false, message: wm('addFailed', { error: message(error) }) })
   }
 }
 
@@ -184,6 +185,8 @@ async function pickAnyFiles(): Promise<Picked[]> {
  * files that were not linked when they appeared.
  */
 export async function syncWorkspace(): Promise<void> {
+  set({ busy: true, message: '' })
+  try {
   const files = await engineListFiles(WORKSPACE_ROOT)
   let written = 0
   let failed = 0
@@ -205,11 +208,16 @@ export async function syncWorkspace(): Promise<void> {
       written += 1
     } catch (error) {
       failed += 1
-      set({ message: `同步失败：${message(error)}` })
+      set({ message: wm('syncFailed', { error: message(error) }) })
     }
   }
   set({ files: files.length })
-  if (written || failed) set({ message: `已同步 ${written} 个文件${failed ? `，${failed} 个失败` : ''}` })
+  set({ message: wm(failed ? 'syncPartial' : 'synced', { count: written, failed }) })
+  } catch (error) {
+    set({ message: wm('syncFailed', { error: message(error) }) })
+  } finally {
+    set({ busy: false })
+  }
 }
 
 function message(error: unknown): string {
@@ -219,7 +227,7 @@ function message(error: unknown): string {
 /** Refresh the workspace after a run; only an explicit folder is auto-synced. */
 export async function autoSyncWorkspace(): Promise<void> {
   if (!folder) return
-  try { await syncWorkspace() } catch (error) { set({ message: `自动同步失败：${message(error)}` }) }
+  try { await syncWorkspace() } catch (error) { set({ message: wm('autoSyncFailed', { error: message(error) }) }) }
 }
 
 /** Test seam: mount bytes as the workspace without a browser picker. */

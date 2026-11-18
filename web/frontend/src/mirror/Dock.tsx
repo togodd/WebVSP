@@ -169,8 +169,10 @@ export function ViewerOverlay({ fullscreen, onToggle }: { fullscreen: boolean; o
   return (
     <>
       <button
-        className="viewer-fullscreen"
+        className="status-panel-toggle"
         title={fullscreen ? t('view.showPanels') : t('view.hidePanels')}
+        aria-label={fullscreen ? t('view.showPanels') : t('view.hidePanels')}
+        aria-pressed={fullscreen}
         onClick={onToggle}
       >
         {fullscreen ? (

@@ -10,6 +10,7 @@ import {
   type WorkspaceFile,
 } from '../api/workspaceFiles'
 import { useWorkspaceFiles } from './store'
+import { useWorkspaceText, workspaceError } from './i18n'
 
 type Loaded =
   | { state: 'text'; text: string; truncated: boolean; size: number }
@@ -19,6 +20,7 @@ type Loaded =
   | { state: 'error'; message: string }
 
 export function FilePreview({ file, onClose }: { file: WorkspaceFile; onClose: () => void }) {
+  const t = useWorkspaceText()
   const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' })
   const download = useWorkspaceFiles((s) => s.download)
 
@@ -51,34 +53,34 @@ export function FilePreview({ file, onClose }: { file: WorkspaceFile; onClose: (
 
   return (
     <div className="ws-modal-backdrop" onPointerDown={onClose}>
-      <div className="ws-modal" onPointerDown={(e) => e.stopPropagation()} role="dialog" aria-label={`预览 ${file.name}`}>
+      <div className="ws-modal" onPointerDown={(e) => e.stopPropagation()} role="dialog" aria-label={t('preview', { name: file.name })}>
         <div className="ws-modal-title">
           <span className="ws-icon">{file.rel.endsWith(file.name) ? glyphFor(file.kind) : '▪'}</span>
           <span className="ws-modal-name" title={file.path}>{file.rel}</span>
           <span className="ws-hint">{formatSize(file.size)}</span>
-          <button className="ghost" onClick={onClose} title="关闭">✕</button>
+          <button className="ghost" onClick={onClose} title={t('close')} aria-label={t('close')}>✕</button>
         </div>
 
         <div className="ws-modal-body">
-          {loaded.state === 'loading' && <div className="ws-hint">读取中…</div>}
-          {loaded.state === 'error' && <div className="ws-error">{loaded.message}</div>}
+          {loaded.state === 'loading' && <div className="ws-hint">{t('loading')}</div>}
+          {loaded.state === 'error' && <div className="ws-error">{t('previewFailed', { error: workspaceError(loaded.message) })}</div>}
           {loaded.state === 'binary' && (
-            <div className="ws-hint">二进制文件，无法在页面内预览（{formatSize(loaded.size)}）。下载后用桌面工具打开。</div>
+            <div className="ws-hint">{t('binary', { size: formatSize(loaded.size) })}</div>
           )}
           {loaded.state === 'image' && <img className="ws-preview-image" src={loaded.url} alt={file.name} />}
           {loaded.state === 'text' && (
             <>
               <pre className="ws-preview-text">{loaded.text}</pre>
               {loaded.truncated && (
-                <div className="ws-hint">只显示前 {formatSize(PREVIEW_LIMIT)}，原文件 {formatSize(loaded.size)}。</div>
+                <div className="ws-hint">{t('truncated', { limit: formatSize(PREVIEW_LIMIT), size: formatSize(loaded.size) })}</div>
               )}
             </>
           )}
         </div>
 
         <div className="ws-modal-foot">
-          <button className="primary" onClick={() => void download(file)}>下载</button>
-          <button className="ghost" onClick={onClose}>关闭</button>
+          <button className="primary" onClick={() => void download(file)}>{t('download')}</button>
+          <button className="ghost" onClick={onClose}>{t('close')}</button>
         </div>
       </div>
     </div>

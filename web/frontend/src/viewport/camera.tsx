@@ -1,9 +1,9 @@
 import { GizmoHelper, GizmoViewport, OrthographicCamera, PerspectiveCamera } from '@react-three/drei'
 import { useFrame, useThree } from '@react-three/fiber'
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
-import { t } from '../i18n'
+import { t, useLocale } from '../i18n'
 import type { Layout, ViewName } from '../store'
 import { configureOpenVspMouse } from './openVspMouse'
 
@@ -558,6 +558,8 @@ export function ViewTools({
   onToggleGrid,
   layout,
   onLayout,
+  compact = false,
+  currentView,
 }: {
   onView: (v: ViewName) => void
   ortho: boolean
@@ -566,61 +568,41 @@ export function ViewTools({
   onToggleGrid?: () => void
   layout?: Layout
   onLayout?: (l: Layout) => void
+  compact?: boolean
+  currentView?: ViewName
 }) {
+  const zh = useLocale((s) => s.locale) === 'zh'
+  const [narrow, setNarrow] = useState(false)
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 1100px)')
+    const update = () => setNarrow(media.matches)
+    update()
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [])
+  const displayTools = <>
+    <span className="tool-group-label">{zh ? '显示' : 'Display'}</span>
+    <button className="proj" onClick={onToggleOrtho} title={ortho ? t('view.toPersp') : t('view.toOrtho')} aria-label={ortho ? t('view.ortho') : t('view.persp')}>{ortho ? <OrthoIcon /> : <PerspIcon />}</button>
+    {onToggleGrid && <button className={'proj' + (grid ? ' on' : ' off')} onClick={onToggleGrid} title={grid ? t('view.gridHide') : t('view.gridShow')} aria-label={grid ? t('view.gridHideAria') : t('view.gridShowAria')} aria-pressed={!!grid}><GridIcon /></button>}
+    {onLayout && <><span className="sep" /><span className="tool-group-label">{zh ? '布局' : 'Layout'}</span>{LAYOUTS.map((l) => <button key={l.layout} className={'proj' + (layout === l.layout ? ' on' : ' off')} onClick={() => onLayout(layout === l.layout ? 'one' : l.layout)} title={layout === l.layout ? t('view.toOne', { label: t(l.labelKey) }) : t(l.labelKey)} aria-label={t(l.labelKey)} aria-pressed={layout === l.layout}><LayoutIcon layout={l.layout} /></button>)}</>}
+  </>
   return (
-    <div className="view-tools">
+    <div className={compact ? "view-tools compact-tools" : "view-tools"}>
+      {compact && <span className="tool-group-label">{t('keys.view')}</span>}
       {VIEW_BUTTONS.map((b) => {
         const label = t(b.labelKey)
         return (
-          <button key={b.view} onClick={() => onView(b.view)} title={b.key ? `${label} ${t('view.suffix')} (${b.key})` : `${label} ${t('view.suffix')}`}>
-            {label}
+          <button key={b.view} aria-label={label} aria-pressed={currentView === b.view} className={currentView === b.view ? 'on' : undefined} onClick={() => onView(b.view)} title={b.key ? `${label} ${t('view.suffix')} (${b.key})` : `${label} ${t('view.suffix')}`}>
+            {compact ? ({ front: 'F', left: 'S', top: 'T', bottom: 'B', leftiso: 'I' } as Partial<Record<ViewName, string>>)[b.view] : label}
           </button>
         )
       })}
-      <button onClick={() => onView('fit')} title={t('view.fitAll')}>
-        {t('view.fit')}
+      <button aria-label={t('view.fitAll')} onClick={() => onView('fit')} title={t('view.fitAll')}>
+        {compact ? <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true"><path d="M6 2H2v4m10-4h4v4M2 12v4h4m6 0h4v-4"/><rect x="5" y="5" width="8" height="8" rx="1"/></svg> : t('view.fit')}
       </button>
       <span className="sep" />
-      <button
-        className="proj"
-        onClick={onToggleOrtho}
-        title={ortho ? t('view.toPersp') : t('view.toOrtho')}
-        aria-label={ortho ? t('view.ortho') : t('view.persp')}
-      >
-        {ortho ? <OrthoIcon /> : <PerspIcon />}
-      </button>
-      {onToggleGrid && (
-        <button
-          className={'proj' + (grid ? '' : ' off')}
-          onClick={onToggleGrid}
-          title={grid ? t('view.gridHide') : t('view.gridShow')}
-          aria-label={grid ? t('view.gridHideAria') : t('view.gridShowAria')}
-          aria-pressed={!!grid}
-        >
-          <GridIcon />
-        </button>
-      )}
-      {onLayout && (
-        <>
-          <span className="sep" />
-          {LAYOUTS.map((l) => {
-            const label = t(l.labelKey)
-            return (
-              <button
-                key={l.layout}
-                className={'proj' + (layout === l.layout ? ' on' : ' off')}
-                // Clicking the layout in use goes back to one view.
-                onClick={() => onLayout(layout === l.layout ? 'one' : l.layout)}
-                title={layout === l.layout ? t('view.toOne', { label }) : label}
-                aria-label={label}
-                aria-pressed={layout === l.layout}
-              >
-                <LayoutIcon layout={l.layout} />
-              </button>
-            )
-          })}
-        </>
-      )}
+      {compact && narrow ? <details className="status-overflow"><summary aria-label={zh ? '显示与布局' : 'Display and layout'}>⋯</summary><div className="status-overflow-menu">{displayTools}</div></details> : displayTools}
+
     </div>
   )
 }

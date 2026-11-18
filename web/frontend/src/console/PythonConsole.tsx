@@ -1,143 +1,166 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { t } from '../i18n'
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useLocale } from '../i18n'
 import { useConsole } from './consoleStore'
-import { addWorkspaceFiles, chooseWorkspaceFolder, syncWorkspace, useWorkspace } from '../api/pythonWorkspace'
+import { PythonEditor, type PythonEditorHandle } from './PythonEditor'
+import './pythonConsole.css'
 
-const SNIPPETS: { label: string; code: string }[] = [
-  { label: 'geoms', code: 'import openvsp as vsp\n[(g, vsp.GetGeomName(g), vsp.GetGeomTypeName(g)) for g in vsp.FindGeoms()]' },
-  { label: 'params', code: 'import openvsp as vsp\nw = vsp.FindGeoms()[0]\n[(p["name"], p["group"], p["value"]) for p in map(vsp.GetParmInfo, vsp.GetGeomParmIDs(w))][:20]' },
-  { label: 'xsecs', code: 'import openvsp as vsp\nw = vsp.FindGeoms()[0]\nids = vsp.GetXSecIDs(vsp.GetXSecSurfIDs(w)[0])\n[(i, vsp.GetXSecShape(i)) for i in ids]' },
-  { label: 'degen', code: 'import openvsp as vsp, degen_geom_parse\nvsp.SetAnalysisInputDefaults("DegenGeom")\nvsp.SetIntAnalysisInput("DegenGeom", "Set", [vsp.SET_ALL])\nroot = vsp.ExecAnalysis("DegenGeom")\n[(o.name, o.type.name) for o in degen_geom_parse.parse_degen_geom(root)]' },
-  { label: 'patches', code: 'import openvsp as vsp, surface_patches\ncomps = surface_patches.export_surface_patches(vsp.SET_ALL)\n[(c.name, len(c.surfaces), sum(len(s.patches) for s in c.surfaces)) for c in comps]' },
-  { label: 'sets', code: 'import openvsp as vsp\n[(i, vsp.GetSetName(i)) for i in range(vsp.GetNumSets())]' },
-]
+type Bounds = { x: number; y: number; w: number; h: number }
+const WINDOW_KEY = 'webvsp.python.window'
+function initialBounds(): Bounds {
+  try {
+    const b = JSON.parse(localStorage.getItem(WINDOW_KEY) ?? 'null')
+    if (b && ['x', 'y', 'w', 'h'].every(k => Number.isFinite(b[k]))) return b
+  } catch { /* unavailable storage */ }
+  return { x: 60, y: 70, w: 960, h: 680 }
+}
+function viewportBounds() {
+  const top = Math.max(0, Math.min(window.innerHeight - 40, document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 8))
+  const bottom = Math.min(window.innerHeight - 8, document.querySelector('.app-statusbar, .status-bar, .statusbar')?.getBoundingClientRect().top ?? window.innerHeight - 32)
+  return { x: 8, y: top + 8, w: Math.max(1, window.innerWidth - 16), h: Math.max(1, bottom - top - 16) }
+}
+function clamp(b: Bounds, available: Bounds): Bounds {
+  const w = Math.min(available.w, Math.max(440, b.w))
+  const h = Math.min(available.h, Math.max(340, b.h))
+  return { w, h, x: Math.max(available.x, Math.min(b.x, available.x + available.w - w)), y: Math.max(available.y, Math.min(b.y, available.y + available.h - h)) }
+}
 
-/** A Python console over the live page model, as a floating window. */
+/** Nonmodal editor over the live model. Draft and Python session survive closing this window. */
 export function PythonConsole() {
-  const { open, busy, entries, code, setCode, run, clear, restart, close } = useConsole()
-  const [pos, setPos] = useState({ x: 40, y: 60 })
-  const [size, setSize] = useState({ w: 720, h: 480 })
-  const [historyAt, setHistoryAt] = useState<number | null>(null)
-  const drag = useRef<{ x: number; y: number; pos: { x: number; y: number } } | null>(null)
-  const grow = useRef<{ x: number; y: number; size: { w: number; h: number } } | null>(null)
-  const area = useRef<HTMLTextAreaElement>(null)
-  const out = useRef<HTMLDivElement>(null)
+  const { open, busy, entries, history, code, setCode, run, clear, restart, close } = useConsole()
+  const locale = useLocale(s => s.locale)
+  const l = (zh: string, en: string) => locale === 'zh' ? zh : en
+  const seconds = (ms: number) => (ms / 1000).toLocaleString(locale === 'zh' ? 'zh-CN' : 'en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  const [bounds, setBounds] = useState(initialBounds)
+  const [available, setAvailable] = useState(viewportBounds)
+  const [maximized, setMaximized] = useState(false)
+  const [split, setSplit] = useState(72)
+  const [cursor, setCursor] = useState({ line: 1, column: 1 })
+  const [menu, setMenu] = useState<'history' | 'more' | null>(null)
+  const [confirm, setConfirm] = useState<{ kind: 'restart' } | { kind: 'history'; code: string; line?: number } | null>(null)
+  const pendingLine = useRef<number | null>(null)
+  const editor = useRef<PythonEditorHandle>(null)
+  const output = useRef<HTMLDivElement>(null)
+  const panes = useRef<HTMLDivElement>(null)
+  const windowRef = useRef<HTMLDivElement>(null)
+  const cancelButton = useRef<HTMLButtonElement>(null)
+  const gesture = useRef<{ type: 'move' | 'resize' | 'split'; x: number; y: number; bounds: Bounds } | null>(null)
+  const shown = maximized ? available : clamp(bounds, available)
 
   useEffect(() => {
-    if (out.current) out.current.scrollTop = out.current.scrollHeight
-  }, [entries.length, busy])
-
-  const history = useConsole((s) => s.history)
-  const workspace = useWorkspace()
-  const lines = useMemo(() => entries.flatMap((e) => {
-    const parts = [`>>> ${e.code.split('\n').join('\n... ')}`]
-    if (e.stdout) parts.push(e.stdout)
-    if (e.value) parts.push(e.value)
-    if (e.error) parts.push(e.error)
-    return parts
-  }), [entries])
-
+    const update = () => setAvailable(viewportBounds())
+    window.addEventListener('resize', update)
+    update()
+    return () => window.removeEventListener('resize', update)
+  }, [open])
+  useEffect(() => { try { localStorage.setItem(WINDOW_KEY, JSON.stringify(bounds)) } catch { /* unavailable storage */ } }, [bounds])
+  useEffect(() => { if (output.current) output.current.scrollTop = output.current.scrollHeight }, [entries.length, busy, open])
+  useEffect(() => { if (confirm) cancelButton.current?.focus() }, [confirm])
+  useEffect(() => {
+    if (!open || !menu) return
+    const outside = (e: PointerEvent) => { if (!(e.target as Element).closest('.python-menu-anchor')) setMenu(null) }
+    document.addEventListener('pointerdown', outside)
+    return () => document.removeEventListener('pointerdown', outside)
+  }, [open, menu])
+  const begin = (type: 'move' | 'resize' | 'split', e: ReactPointerEvent<HTMLElement>) => {
+    if (e.button !== 0 || (type === 'move' && ((e.target as Element).closest('button') || maximized))) return
+    e.preventDefault()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    gesture.current = { type, x: e.clientX, y: e.clientY, bounds: shown }
+  }
+  const move = (e: ReactPointerEvent<HTMLElement>) => {
+    const g = gesture.current
+    if (!g) return
+    if (g.type === 'split') {
+      const area = panes.current?.getBoundingClientRect()
+      if (area) setSplit(Math.max(30, Math.min(85, (e.clientY - area.top) / area.height * 100)))
+    } else {
+      setBounds(clamp(g.type === 'move'
+        ? { ...g.bounds, x: g.bounds.x + e.clientX - g.x, y: g.bounds.y + e.clientY - g.y }
+        : { ...g.bounds, w: g.bounds.w + e.clientX - g.x, h: g.bounds.h + e.clientY - g.y }, available))
+    }
+  }
+  useEffect(() => {
+    if (pendingLine.current !== null && open) {
+      editor.current?.goToLine(pendingLine.current)
+      pendingLine.current = null
+    }
+  }, [code, open])
+  const loadHistory = (script: string, line?: number) => {
+    setMenu(null)
+    if (code && script !== code) setConfirm({ kind: 'history', code: script, line })
+    else { pendingLine.current = line ?? null; setCode(script); if (script === code && line) editor.current?.goToLine(line); else editor.current?.focus() }
+  }
+  const last = entries.at(-1)
   if (!open) return null
-
   return (
-    <div
-      className="py-console"
-      style={{ transform: `translate(${pos.x}px, ${pos.y}px)`, width: size.w, height: size.h }}
-      role="dialog"
-      aria-label={t('console.title')}
-      data-testid="console-window"
-    >
-      <div
-        className="m-float-title py-console-title"
-        onPointerDown={(e) => {
-          if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return
-          e.currentTarget.setPointerCapture(e.pointerId)
-          drag.current = { x: e.clientX, y: e.clientY, pos }
-        }}
-        onPointerMove={(e) => {
-          const d = drag.current
-          if (!d) return
-          setPos({ x: Math.max(0, d.pos.x + e.clientX - d.x), y: Math.max(0, d.pos.y + e.clientY - d.y) })
-        }}
-        onPointerUp={() => { drag.current = null }}
-      >
-        <span>{t('console.title')}</span>
-        <span className="results-titlebuttons">
-          <button className="ghost" title={t('console.clear')} onClick={clear}>⌫</button>
-          <button className="ghost" title={t('console.restart')} onClick={restart} disabled={busy}>⟲</button>
-          <button className="ghost" title={t('console.close')} onClick={close}>✕</button>
-        </span>
+    <div ref={windowRef} className="python-console" style={{ left: shown.x, top: shown.y, width: shown.w, height: shown.h }} role="dialog" aria-modal="false" aria-label={l('Python 脚本编辑器', 'Python Script Editor')} data-testid="console-window"
+      onKeyDown={e => {
+        e.stopPropagation()
+        if (e.key === 'Escape') { setMenu(null); if (confirm) { setConfirm(null); editor.current?.focus() } }
+      }} onKeyUp={e => e.stopPropagation()}>
+      <header className="python-title" onPointerDown={e => begin('move', e)} onPointerMove={move} onPointerUp={() => { gesture.current = null }} onPointerCancel={() => { gesture.current = null }} onDoubleClick={e => { if (!(e.target as Element).closest('button')) setMaximized(v => !v) }}>
+        <span className="python-title-name"><span className="python-file-icon">Py</span>{l('Python 脚本编辑器', 'Python Script Editor')}</span>
+        <div className="python-window-actions">
+          <button title={l(maximized ? '还原窗口' : '最大化', maximized ? 'Restore' : 'Maximize')} aria-label={l(maximized ? '还原窗口' : '最大化', maximized ? 'Restore' : 'Maximize')} onClick={() => setMaximized(v => !v)}>{maximized ? '❐' : '□'}</button>
+          <button title={l('关闭', 'Close')} aria-label={l('关闭', 'Close')} onClick={() => { setMenu(null); setConfirm(null); close() }}>×</button>
+        </div>
+      </header>
+      <div className="python-toolbar">
+        <span className="python-draft" title={l('草稿自动保存在此浏览器，不是工作区文件', 'Draft saved in this browser, not a workspace file')}>script.py <span>· {l('本地草稿', 'Local draft')}</span></span>
+        <button className="python-run" data-testid="console-run" disabled={busy || !code.trim()} onClick={() => void run()} title={l('运行完整脚本（Ctrl/⌘+Enter）', 'Run entire script (Ctrl/⌘+Enter)')}>▶ {busy ? l('运行中…', 'Running…') : l('运行', 'Run')}</button>
+        <div className="python-menu-anchor">
+          <button aria-expanded={menu === 'history'} aria-haspopup="menu" onClick={() => setMenu(menu === 'history' ? null : 'history')}>{l('历史', 'History')} ▾</button>
+          {menu === 'history' && <div className="python-dropdown python-history" role="menu" aria-label={l('运行历史', 'Run history')}>
+            {!history.length && <p>{l('尚无运行历史', 'No run history yet')}</p>}
+            {history.map((script, i) => <button role="menuitem" key={i} title={script} onClick={() => loadHistory(script)}><span>#{history.length - i}</span> {script.split('\n').find(line => line.trim())}</button>)}
+          </div>}
+        </div>
+        <div className="python-menu-anchor">
+          <button aria-label={l('编辑器操作', 'Editor actions')} aria-expanded={menu === 'more'} aria-haspopup="menu" onClick={() => setMenu(menu === 'more' ? null : 'more')}>⋯</button>
+          {menu === 'more' && <div className="python-dropdown" role="menu">
+            <button role="menuitem" onClick={() => { setMenu(null); editor.current?.search() }}>{l('查找 / 替换', 'Find / Replace')} <kbd>⌘/Ctrl F</kbd></button>
+            <button role="menuitem" disabled={busy} onClick={() => { setMenu(null); setConfirm({ kind: 'restart' }) }}>{l('重启 Python 会话', 'Restart Python session')}</button>
+          </div>}
+        </div>
       </div>
-
-      <div className="py-console-workspace">
-        <span className="py-console-hint">
-          工作区：{workspace.name ? `${workspace.name}（${workspace.files} 个文件${workspace.writable ? '' : '，只读'}）` : '未挂载，相对路径指向 /work'}
-        </span>
-        <button className="ghost" disabled={workspace.busy} onClick={() => void chooseWorkspaceFolder()}>选择文件夹</button>
-        <button className="ghost" disabled={workspace.busy} onClick={() => void addWorkspaceFiles()}>添加文件</button>
-        <button className="ghost" disabled={workspace.busy} onClick={() => void syncWorkspace()}>同步</button>
-        {workspace.message && <span className="py-console-hint">{workspace.message}</span>}
-      </div>
-
-      <div className="py-console-snippets">
-        <span className="py-console-hint">{t('console.snippets')}</span>
-        {SNIPPETS.map((s) => (
-          <button key={s.label} className="ghost" onClick={() => { setCode(s.code); area.current?.focus() }}>{s.label}</button>
-        ))}
-      </div>
-
-      <div className="py-console-output" ref={out} data-testid="console-output">
-        {lines.length === 0 && <div className="py-console-empty">{t('console.help')}</div>}
-        {entries.map((e) => (
-          <div key={e.id} className="py-console-entry">
-            <pre className="py-console-code">{'>>> ' + e.code.replace(/\n/g, '\n... ')}</pre>
-            {e.stdout && <pre className="py-console-stdout">{e.stdout}</pre>}
-            {e.value && <pre className="py-console-value">{e.value}</pre>}
-            {e.error && <pre className="py-console-error">{e.error}</pre>}
-            <div className="py-console-meta">{e.ms} ms{e.profile ? ` · ${e.profile.calls} bridge calls · ${Math.round(e.profile.waitMs)} ms bridge wait · ${Math.round(e.profile.responseBytes / 1024)} KiB` : ''}</div>
+      <div className="python-panes" ref={panes}>
+        <div className="python-edit-pane" style={{ flexBasis: `${split}%` }}>
+          <PythonEditor ref={editor} code={code} locale={locale} onChange={setCode} onRun={() => void run()} onCursor={(line, column) => setCursor({ line, column })} />
+          <div className="python-editor-status"><span>{l(`第 ${cursor.line} 行，第 ${cursor.column} 列`, `Ln ${cursor.line}, Col ${cursor.column}`)}</span><span>{l('空格：4', 'Spaces: 4')} · Python · UTF-8</span></div>
+        </div>
+        <div className="python-splitter" role="separator" tabIndex={0} aria-label={l('调整输出高度', 'Resize output')} aria-orientation="horizontal" aria-valuemin={30} aria-valuemax={85} aria-valuenow={Math.round(split)}
+          onPointerDown={e => begin('split', e)} onPointerMove={move} onPointerUp={() => { gesture.current = null }} onPointerCancel={() => { gesture.current = null }} onKeyDown={e => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); setSplit(v => Math.max(30, Math.min(85, v + (e.key === 'ArrowUp' ? -5 : 5)))) } }} />
+        <section className="python-output-pane" aria-label={l('输出', 'Output')}>
+          <div className="python-output-heading"><span>{l('输出', 'Output')}</span><button onClick={clear} disabled={!entries.length}>{l('清空输出', 'Clear output')}</button></div>
+          <div ref={output} className="python-output" data-testid="console-output" role="log" aria-live="polite">
+            {!entries.length && !busy && <p className="python-empty">{l('就绪。运行脚本后在此查看输出。', 'Ready. Run a script to see its output here.')}</p>}
+            {entries.map(e => {
+              const line = e.error?.match(/File ["'](?:<exec>|<console>|<string>)["'], line (\d+)/g)?.at(-1)?.match(/line (\d+)/)?.[1]
+              return <article className="python-output-entry" key={e.id}>
+                <div className={'python-result ' + (e.ok ? 'success' : 'error')}>{e.ok ? l('运行成功', 'Completed') : l('运行失败', 'Failed')} · {seconds(e.ms)} s
+                  {line && <button onClick={() => { if (code === e.code) editor.current?.goToLine(Number(line)); else loadHistory(e.code, Number(line)) }}>{l(`第 ${line} 行`, `Line ${line}`)}</button>}
+                </div>
+                {e.stdout && <pre>{e.stdout}</pre>}
+                {e.value && <pre className="python-value">{e.value}</pre>}
+                {e.error && <pre className="python-error">{e.error}</pre>}
+              </article>
+            })}
+            {busy && <p className="python-empty">{l('正在运行完整脚本…', 'Running entire script…')}</p>}
           </div>
-        ))}
-        {busy && <div className="py-console-busy">{t('console.running')}</div>}
+        </section>
       </div>
-
-      <textarea
-        ref={area}
-        className="py-console-input"
-        value={code}
-        spellCheck={false}
-        placeholder={t('console.placeholder')}
-        data-testid="console-input"
-        onChange={(e) => setCode(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void run(); return }
-          if (e.key === 'ArrowUp' && !code.includes('\n') && history.length) {
-            e.preventDefault()
-            const next = historyAt === null ? 0 : Math.min(history.length - 1, historyAt + 1)
-            setHistoryAt(next)
-            setCode(history[next])
-          } else if (e.key === 'ArrowDown' && historyAt !== null) {
-            e.preventDefault()
-            const next = historyAt - 1
-            if (next < 0) { setHistoryAt(null); setCode('') } else { setHistoryAt(next); setCode(history[next]) }
-          }
-        }}
-      />
-      <div className="py-console-bar">
-        <button className="primary" disabled={busy || !code.trim()} onClick={() => void run()} data-testid="console-run">
-          {busy ? t('console.running') : t('console.run')}
-        </button>
-        <span className="py-console-hint">{t('console.hint')}</span>
-      </div>
-      <div
-        className="py-console-resize"
-        onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); grow.current = { x: e.clientX, y: e.clientY, size } }}
-        onPointerMove={(e) => {
-          const g = grow.current
-          if (!g) return
-          setSize({ w: Math.max(420, g.size.w + e.clientX - g.x), h: Math.max(260, g.size.h + e.clientY - g.y) })
-        }}
-        onPointerUp={() => { grow.current = null }}
-      />
+      <footer className="python-bottom"><span className={last && !last.ok ? 'python-error' : ''}>● {busy ? l('运行中', 'Running') : last ? (last.ok ? l('运行成功', 'Completed') : l('运行失败', 'Failed')) : l('Python 就绪', 'Python ready')}</span><span>Ctrl/⌘+Enter · {l('运行完整脚本', 'Run entire script')}</span></footer>
+      {!maximized && <div className="python-resize" aria-hidden="true" onPointerDown={e => begin('resize', e)} onPointerMove={move} onPointerUp={() => { gesture.current = null }} onPointerCancel={() => { gesture.current = null }} />}
+      {confirm && <div className="python-confirm-shade"><section className="python-confirm" role="alertdialog" aria-modal="true" aria-labelledby="python-confirm-title" aria-describedby="python-confirm-copy" onKeyDown={e => {
+        if (e.key !== 'Tab') return
+        const buttons = e.currentTarget.querySelectorAll<HTMLButtonElement>('button')
+        if (e.shiftKey && document.activeElement === buttons[0]) { e.preventDefault(); buttons[buttons.length - 1].focus() }
+        else if (!e.shiftKey && document.activeElement === buttons[buttons.length - 1]) { e.preventDefault(); buttons[0].focus() }
+      }}>
+        <h3 id="python-confirm-title">{confirm.kind === 'restart' ? l('重启 Python 会话？', 'Restart Python session?') : l('替换当前草稿？', 'Replace current draft?')}</h3>
+        <p id="python-confirm-copy">{confirm.kind === 'restart' ? l('将清除 Python 变量与导入状态。编辑草稿、运行记录和当前 OpenVSP 模型保留。', 'Python variables and imports will reset. The draft, run records and current OpenVSP model are kept.') : l('载入历史脚本会替换当前编辑内容。', 'Loading this script will replace the current editor content.')}</p>
+        <div><button ref={cancelButton} onClick={() => { setConfirm(null); editor.current?.focus() }}>{l('取消', 'Cancel')}</button><button className="python-run" disabled={confirm.kind === 'restart' && busy} onClick={() => { if (confirm.kind === 'restart') restart(); else { pendingLine.current = confirm.line ?? null; setCode(confirm.code) } setConfirm(null); editor.current?.focus() }}>{confirm.kind === 'restart' ? l('重启', 'Restart') : l('替换草稿', 'Replace draft')}</button></div>
+      </section></div>}
     </div>
   )
 }

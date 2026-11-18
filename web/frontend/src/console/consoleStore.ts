@@ -56,15 +56,15 @@ export const useConsole = create<ConsoleState>((set, get) => ({
     try { localStorage.setItem(DRAFT_KEY, code) } catch { /* ignore */ }
   },
   run: async () => {
-    const code = get().code.trim()
-    if (!code || get().busy) return
+    const code = get().code
+    if (!code.trim() || get().busy) return
     const history = [code, ...get().history.filter((h) => h !== code)].slice(0, 50)
     save(history)
     set({ busy: true, history })
     const started = performance.now()
     let result: ConsoleRun
     try {
-      result = await runInConsole(code, true)
+      result = await runInConsole(code)
     } catch (error) {
       result = { ok: false, value: '', stdout: '', error: error instanceof Error ? error.message : String(error) }
     }
@@ -75,5 +75,5 @@ export const useConsole = create<ConsoleState>((set, get) => ({
     void autoSyncWorkspace()
   },
   clear: () => set({ entries: [] }),
-  restart: () => { resetSession(); set({ entries: [], busy: false }) },
+  restart: () => { if (!get().busy) resetSession() },
 }))

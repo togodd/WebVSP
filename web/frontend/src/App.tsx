@@ -22,58 +22,40 @@ import { useModelAssociation } from './workspace/modelAssociation'
 import { useConsole } from './console/consoleStore'
 import { WasmToolbar } from './WasmToolbar'
 
-/** WebVSP's source, linked from the top bar. */
-const REPO_URL = 'https://github.com/MohammadAdib/WebVSP'
-
-/** The right end of the top bar: the last error (click to dismiss), the OpenVSP version and a
- *  link to WebVSP's repository. */
+/** The right end of the top bar: the last error, dismissible by clicking it. */
 function TopBarStatus() {
-  const tree = useStore((s) => s.tree)
   const error = useStore((s) => s.error)
   const clearError = useStore((s) => s.clearError)
-  useLocale((s) => s.locale)
-  return (
-    <>
-      <span className="spacer" />
-      {error && (
-        <span className="err" title={`${error} (click to dismiss)`} onClick={clearError}>
-          {error}
-        </span>
-      )}
-      {tree?.version && <span className="version">{tree.version.replace(/^OpenVSP\s*/, 'VSP ')}</span>}
-      <a className="repo-link" href={REPO_URL} target="_blank" rel="noopener noreferrer" title={t('app.github')} aria-label={t('app.github')}>
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-          <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" />
-        </svg>
-      </a>
-    </>
-  )
+  return error ? <span className="err" title={`${error} (click to dismiss)`} onClick={clearError}>{error}</span> : null
 }
 
-/** The model's file name, in the bottom-left corner of the 3D view.
- *
- *  The view shows the model in memory, which is not the same thing as a file in the
- *  workspace: geoms made with Python exist before anything is written, closing or deleting
- *  a .vsp3 leaves the live model alone, and a file read replaces what is in memory. So the
- *  label says which of those the shown model is, instead of only echoing a file name. */
+function PythonIcon() {
+  return <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2c-5 0-5 2-5 5v2h6v1H5c-4 0-4 8 0 8h1v-3c0-3 2-4 5-4h4c2 0 3-1 3-3V5c0-2-3-3-6-3Zm-3 2a1 1 0 1 1 0 2 1 1 0 0 1 0-2Z"/><path opacity=".65" d="M12 22c5 0 5-2 5-5v-2h-6v-1h8c4 0 4-8 0-8h-1v3c0 3-2 4-5 4H9c-2 0-3 1-3 3v3c0 2 3 3 6 3Zm3-2a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"/></svg>
+}
+
+function WorkspaceIcon() {
+  return <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16m3-10-2 2 2 2"/></svg>
+}
+
+/** The model's file name, in the bottom-left corner of the 3D view/status bar. */
 function FileName() {
   const tree = useStore((s) => s.tree)
   const association = useModelAssociation((s) => s.path)
   const status = useModelAssociation((s) => s.status)
+  const zh = useLocale((s) => s.locale) === 'zh'
   if (!tree) return null
-  const name = tree.fileName || '未命名模型'
+  const name = tree.fileName || (zh ? '未命名模型' : 'Untitled model')
   const origin = status === 'missing'
-    ? '工作区文件已删除'
+    ? (zh ? '工作区文件已删除' : 'Workspace file deleted')
     : association
-      ? '来自工作区'
-      : tree.fileName ? '未关联工作区' : '尚未保存为文件'
-  const dirty = tree.dirty ? ' · 有未保存更改' : ''
+      ? (zh ? '来自工作区' : 'From workspace')
+      : tree.fileName ? (zh ? '未关联工作区' : 'Not linked to workspace') : (zh ? '尚未保存为文件' : 'Not saved to a file')
+  const dirty = tree.dirty ? (zh ? ' · 有未保存更改' : ' · Unsaved changes') : ''
   const label = `${name} · ${origin}${dirty}`
-  return <div className="viewer-file" title={label}>{label}</div>
+  return <div className="viewer-file status-file" title={label}>{label}</div>
 }
 
-// The Geom Browser docks left and the geom editors right. Group Modifications (several geoms
-// selected) floats like the desktop's, rather than taking the editor's place.
+// The Geom Browser docks left and the geom editors right. Group Modifications floats like the desktop's.
 const isDocked = (w: MWindow) =>
   w.role === 'browser' ||
   (w.role === 'geom' && w.screen !== 'Group Modifications') ||
@@ -88,32 +70,29 @@ export default function App() {
   const tree = useStore((s) => s.tree)
   const windows = useMirror((s) => s.windows)
   const connected = useStore((s) => s.connected)
+  const mirrorEnabled = useMirror((s) => s.enabled)
+  const pythonBusy = useConsole((s) => s.busy)
+  const workspaceOpen = useWorkspaceFiles((s) => s.open)
+  const zh = useLocale((s) => s.locale) === 'zh'
   const mainRef = useRef<HTMLDivElement>(null)
   const panelHeight = usePanelHeight(mainRef)
   const [fullscreen, setFullscreen] = useState(false)
-  const mirrorEnabled = useMirror((s) => s.enabled)
   useBlenderKeys()
   useLocaleLang()
 
   useEffect(() => {
     void run(async () => {
       await loadTree()
-      // Every pane frames the model it starts with, from its own direction.
       useStore.getState().refitAll()
     })
     startAutosave()
     const conn = connectEvents(
       (msg) => {
         const m = useMirror.getState()
-        if (msg.type === 'mirror_snapshot') {
-          m.snapshot(msg as unknown as { enabled: boolean; windows: MWindow[]; widgets: MWidget[]; dialogs: MDialog[] })
-        } else if (msg.type === 'mirror') {
-          m.apply((msg as unknown as { msgs: MirrorMsg[] }).msgs)
-        } else if (msg.type === 'dialog_done') {
-          m.dialogDone((msg as unknown as { seq: number }).seq)
-        } else {
-          handleEvent(msg as ServerEvent)
-        }
+        if (msg.type === 'mirror_snapshot') m.snapshot(msg as unknown as { enabled: boolean; windows: MWindow[]; widgets: MWidget[]; dialogs: MDialog[] })
+        else if (msg.type === 'mirror') m.apply((msg as unknown as { msgs: MirrorMsg[] }).msgs)
+        else if (msg.type === 'dialog_done') m.dialogDone((msg as unknown as { seq: number }).seq)
+        else handleEvent(msg as ServerEvent)
       },
       (c) => {
         setConnected(c)
@@ -126,7 +105,6 @@ export default function App() {
 
   useEffect(() => {
     const file = tree?.fileName?.split(/[\\/]/).pop()
-    // No file yet (a model never saved): just the app's name.
     document.title = file ? `${file} — WebVSP` : 'WebVSP'
   }, [tree?.fileName])
 
@@ -138,19 +116,13 @@ export default function App() {
 
   return (
     <div className="app">
-      {/* data-ready: OpenVSP has started (tests wait for it) */}
       <div className="topbar" data-ready={connected ? '1' : '0'}>
         <MirrorMenuBar />
-        <button className="console-open" onClick={() => useConsole.getState().openConsole()} data-testid="console-open">
-          {t('console.open')}
+        <button className="chrome-button" onClick={() => useConsole.getState().openConsole()} data-testid="console-open" title={t('console.open')} aria-label={t('console.open')}>
+          <PythonIcon /><span className="chrome-label">Python</span>
         </button>
-        <button
-          className="console-open"
-          onClick={() => useWorkspaceFiles.getState().toggle()}
-          title={t('workspace.title')}
-          data-testid="workspace-open"
-        >
-          {t('workspace.open')}
+        <button className="chrome-button" onClick={() => useWorkspaceFiles.getState().toggle()} title={t('workspace.title')} aria-label={t('workspace.open')} aria-pressed={workspaceOpen} data-testid="workspace-open">
+          <WorkspaceIcon /><span className="chrome-label">{t('workspace.open')}</span>
         </button>
         <LanguageSwitch />
         <WasmToolbar />
@@ -161,17 +133,19 @@ export default function App() {
         <SidePanel side="left" win={browserWin} open={!fullscreen} height={panelHeight} />
         <div className="viewer">
           <Viewport />
-          <FileName />
-          <ViewerOverlay fullscreen={fullscreen} onToggle={() => setFullscreen(!fullscreen)} />
         </div>
         <SidePanel side="right" win={editorWin} open={!fullscreen} height={panelHeight} />
         <WorkspacePanel />
-        {floating.map((w, i) => (
-          <FloatingWindow key={w.id} win={w} index={i} origin={mainWin} />
-        ))}
+        {floating.map((w, i) => <FloatingWindow key={w.id} win={w} index={i} origin={mainWin} />)}
         <ResultsViewer />
         <PythonConsole />
       </div>
+      <footer className="statusbar" aria-label={zh ? '状态栏' : 'Status bar'}>
+        <FileName />
+        <div id="status-view-tools" />
+        <ViewerOverlay fullscreen={fullscreen} onToggle={() => setFullscreen(!fullscreen)} />
+        <span className="status-ready" role="status">{pythonBusy ? (zh ? '● Python 运行中' : '● Python running') : connected ? (zh ? '● 就绪' : '● Ready') : (zh ? '○ 加载中' : '○ Loading')}</span>
+      </footer>
       <DialogHost />
       <DeleteConfirm />
       <ResultsSaveToast />

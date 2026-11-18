@@ -1,3 +1,5 @@
+import { createPortal } from 'react-dom'
+import { useLocale } from '../i18n'
 import { Html, Line } from '@react-three/drei'
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -546,6 +548,9 @@ const LAYOUT_VIEWS: Record<Layout, ViewName[]> = {
  * the active pane (outlined; click a pane to make it active).
  */
 export function Viewport() {
+  const zh = useLocale((s) => s.locale) === 'zh'
+  const [toolsHost, setToolsHost] = useState<HTMLElement | null>(null)
+  useEffect(() => { setToolsHost(document.getElementById('status-view-tools')) }, [])
   const layout = useStore((s) => s.layout)
   const setLayout = useStore((s) => s.setLayout)
   const storeOrtho = useStore((s) => s.ortho)
@@ -644,7 +649,8 @@ export function Viewport() {
   return (
     <div className="viewport">
       {/* The view toolbar, and the keyboard shortcuts button floating beside it. */}
-      <div className="view-tools-row">
+      {toolsHost && createPortal(<div className="status-view-tools">
+        <span className="status-pane">{zh ? '视口' : 'View'} {active + 1}</span>
         <ViewTools
           onView={requestView}
           ortho={current?.ortho ?? storeOrtho}
@@ -653,9 +659,11 @@ export function Viewport() {
           onToggleGrid={toggleGrid}
           layout={layout}
           onLayout={changeLayout}
+          compact
+          currentView={current?.view}
         />
         <KeysHelp />
-      </div>
+      </div>, toolsHost)}
       <TransformHud />
       <div className={`viewport-panes ${layout}` + (swapping ? ' swapping' : '')} aria-busy={swapping}>
         {panes.slice(0, count).map((pane, i) => (

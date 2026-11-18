@@ -5,6 +5,7 @@
 // while the user is working, but a refresh must not erase a status message or
 // interrupt a download/delete operation.
 import { create } from 'zustand'
+import { workspaceMessage as wm, type WorkspaceMessage } from './i18n'
 import { markWorkspaceModelDeleted } from './modelAssociation'
 import {
   deleteWorkspaceFile,
@@ -23,11 +24,11 @@ interface WorkspaceState {
   /** Sort direction; descending reverses the selected primary key. */
   descending: boolean
   busy: boolean
-  message: string
+  message: WorkspaceMessage
   loaded: boolean
   toggle: () => void
   close: () => void
-  refresh: () => Promise<void>
+  refresh: (preserveMessage?: boolean) => Promise<void>
   setQuery: (query: string) => void
   setSort: (sort: SortKey) => void
   download: (file: WorkspaceFile) => Promise<void>
@@ -108,17 +109,18 @@ export const useWorkspaceFiles = create<WorkspaceState>((set, get) => ({
 
   close: () => { set({ open: false }); stopPolling() },
 
-  refresh: async () => {
+  refresh: async (preserveMessage = false) => {
     const token = ++seq
     const owner = ++operation
-    set({ busy: true, message: '' })
+    const priorMessage = get().message
+    set({ busy: true, ...(preserveMessage ? {} : { message: '' }) })
     try {
       const files = await listSerial()
       if (token !== seq || owner !== operation) return
-      set({ files, loaded: true, busy: false, message: files.length ? '' : '/work 里还没有文件' })
+      set({ files, loaded: true, busy: false, message: preserveMessage ? priorMessage : (files.length ? '' : wm('empty')) })
     } catch (error) {
       if (token !== seq || owner !== operation) return
-      set({ busy: false, message: error instanceof Error ? error.message : String(error) })
+      set({ busy: false, message: wm('operationFailed', { error: error instanceof Error ? error.message : String(error) }) })
     }
   },
 
@@ -133,12 +135,12 @@ export const useWorkspaceFiles = create<WorkspaceState>((set, get) => ({
   download: async (file) => {
     const owner = ++operation
     ++seq
-    set({ busy: true, message: `下载 ${file.name}…` })
+    set({ busy: true, message: wm('downloading', { name: file.name }) })
     try {
       await downloadWorkspaceFile(file)
-      if (owner === operation) set({ busy: false, message: `已下载 ${file.name}` })
+      if (owner === operation) set({ busy: false, message: wm('downloaded', { name: file.name }) })
     } catch (error) {
-      if (owner === operation) set({ busy: false, message: error instanceof Error ? error.message : String(error) })
+      if (owner === operation) set({ busy: false, message: wm('operationFailed', { error: error instanceof Error ? error.message : String(error) }) })
     }
   },
 
@@ -151,9 +153,9 @@ export const useWorkspaceFiles = create<WorkspaceState>((set, get) => ({
       markWorkspaceModelDeleted(file.path)
       ++seq // Also invalidate listings started while deletion was pending.
       const files = await listSerial()
-      if (owner === operation) set({ files, loaded: true, busy: false, message: `已删除 ${file.name}` })
+      if (owner === operation) set({ files, loaded: true, busy: false, message: wm('deleted', { name: file.name }) })
     } catch (error) {
-      if (owner === operation) set({ busy: false, message: error instanceof Error ? error.message : String(error) })
+      if (owner === operation) set({ busy: false, message: wm('operationFailed', { error: error instanceof Error ? error.message : String(error) }) })
     }
   },
 }))

@@ -5,6 +5,8 @@ vi.mock('./wasmEngine', () => ({
   engineStatFile: engine.stat, engineWriteFile: engine.write, linkEngineFile: engine.link,
   engineListFiles: engine.list, readEngineFile: engine.read, saveEngineFile: engine.save, isEnginePathLinked: engine.linked,
 }))
+import { renderWorkspaceMessage } from '../workspace/i18n'
+import { useLocale } from '../i18n'
 import { addWorkspaceFiles, mountTestWorkspace, mountWorkspaceHandle, syncWorkspace, useWorkspace } from './pythonWorkspace'
 
 function file(name: string, size = 1): FileSystemFileHandle {
@@ -13,7 +15,7 @@ function file(name: string, size = 1): FileSystemFileHandle {
 function dir(name: string, children: FileSystemHandle[]): FileSystemDirectoryHandle {
   return { kind: 'directory', name, entries: async function* () { for (const child of children) yield [child.name, child] } } as unknown as FileSystemDirectoryHandle
 }
-beforeEach(() => { vi.clearAllMocks(); useWorkspace.setState({ name: null, writable: false, files: 0, busy: false, message: '' }) })
+beforeEach(() => { useLocale.getState().setLocale('zh'); vi.clearAllMocks(); useWorkspace.setState({ name: null, writable: false, files: 0, busy: false, message: '' }) })
 
 describe('single-folder workspace', () => {
   it('mounts and links files, then synchronizes new files', async () => {
@@ -31,7 +33,7 @@ describe('single-folder workspace', () => {
     await mountWorkspaceHandle(dir('folder', files))
     expect(useWorkspace.getState().message).toBe('')
     await mountWorkspaceHandle(dir('folder', [...files, file('extra')]))
-    expect(useWorkspace.getState().message).toContain('数量')
+    expect(renderWorkspaceMessage(useWorkspace.getState().message)).toContain('数量')
     expect(useWorkspace.getState().files).toBe(200)
   })
   it('reports depth truncation only for nonempty omitted directories', async () => {
@@ -43,11 +45,11 @@ describe('single-folder workspace', () => {
     await mountWorkspaceHandle(nested(dir('leaf', [])))
     expect(useWorkspace.getState().message).toBe('')
     await mountWorkspaceHandle(nested(dir('leaf', [file('hidden')])))
-    expect(useWorkspace.getState().message).toContain('深度')
+    expect(renderWorkspaceMessage(useWorkspace.getState().message)).toContain('深度')
   })
   it('reports size truncation and restores the test mount', async () => {
     await mountWorkspaceHandle(dir('folder', [file('large', 64 * 1024 * 1024 + 1)]))
-    expect(useWorkspace.getState().message).toContain('大小')
+    expect(renderWorkspaceMessage(useWorkspace.getState().message)).toContain('大小')
     await mountTestWorkspace([{ name: 'test.py', bytes: new Uint8Array([3]) }])
     expect(engine.write).toHaveBeenCalledWith('/work/test.py', new Uint8Array([3]))
   })
@@ -56,7 +58,7 @@ describe('single-folder workspace', () => {
     handles[0] = { ...handles[0], getFile: async () => ({ name: 'large', arrayBuffer: async () => new ArrayBuffer(64 * 1024 * 1024 + 1) }) } as unknown as FileSystemFileHandle
     vi.stubGlobal('window', { showOpenFilePicker: async () => handles })
     await addWorkspaceFiles()
-    expect(useWorkspace.getState().message).toContain('大小')
+    expect(renderWorkspaceMessage(useWorkspace.getState().message)).toContain('大小')
     vi.unstubAllGlobals()
   })
 })

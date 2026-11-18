@@ -322,6 +322,7 @@ export function MirrorMenuBar() {
     // default Ctrl+S would otherwise save the web page instead of the model.
     const onSave = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 's') return
+      if ((e.target as HTMLElement)?.closest('.python-console')) return
       e.preventDefault()
       e.stopPropagation()
       if (e.repeat || useMirror.getState().dialogs.length) return
@@ -334,7 +335,7 @@ export function MirrorMenuBar() {
     }
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
       if (useMirror.getState().dialogs.length) return
       const sc = shortcutOf(e)
       if (!sc) return

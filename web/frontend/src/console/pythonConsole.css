@@ -1,0 +1,56 @@
+.python-console { position: fixed; z-index: 450; display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box; color: #d8deeb; background: #1c2330; border: 1px solid #46516a; border-radius: 9px; box-shadow: 0 16px 60px #0008; font: 12px/1.45 system-ui, sans-serif; isolation: isolate; }
+.python-console *, .python-console *::before, .python-console *::after { box-sizing: border-box; }
+.python-console button { font: inherit; border: 1px solid transparent; border-radius: 4px; padding: 5px 9px; min-height: 27px; background: transparent; color: inherit; cursor: pointer; white-space: nowrap; }
+.python-console button:hover:not(:disabled) { background: #ffffff10; }
+.python-console button:focus-visible, .python-splitter:focus-visible { outline: 2px solid #84b4ff; outline-offset: -2px; }
+.python-console button:disabled { opacity: .42; cursor: default; }
+.python-console button.python-run { background: #426fa8; border-color: #6288ba; color: #fff; }
+.python-console button.python-run:hover:not(:disabled) { background: #5080bc; }
+.python-title { display: flex; align-items: center; justify-content: space-between; min-height: 38px; padding: 0 7px 0 13px; background: #252e3e; border-bottom: 1px solid #ffffff0c; user-select: none; cursor: move; touch-action: none; }
+.python-title-name { display: flex; align-items: center; gap: 9px; font-weight: 600; }
+.python-file-icon { color: #f0cc77; font: 600 12px ui-monospace, monospace; }
+.python-window-actions { display: flex; gap: 2px; }
+.python-window-actions button { font-size: 18px; width: 29px; padding: 0; }
+.python-window-actions button:last-child:hover { background: #b94343; }
+.python-toolbar { display: flex; align-items: center; gap: 7px; padding: 8px 12px; border-bottom: 1px solid #ffffff0e; flex-shrink: 0; }
+.python-draft { margin-right: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.python-draft > span { color: #95a1b6; }
+.python-menu-anchor { position: relative; }
+.python-dropdown { position: absolute; top: calc(100% + 6px); right: 0; min-width: 230px; max-width: min(420px, 80vw); max-height: 300px; overflow: auto; z-index: 5; padding: 5px; border: 1px solid #4c5871; border-radius: 6px; background: #283244; box-shadow: 0 8px 24px #0007; }
+.python-dropdown button { display: block; width: 100%; text-align: left; overflow: hidden; text-overflow: ellipsis; }
+.python-dropdown p { padding: 6px 10px; color: #a7b0c0; }
+.python-history { width: 360px; }
+.python-history button span { color: #8f9bb0; margin-right: 8px; }
+.python-dropdown kbd { color: #a7b0c0; margin-left: 12px; font-size: 10px; }
+.python-panes { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.python-edit-pane { display: flex; flex-direction: column; min-height: 80px; flex-grow: 0; flex-shrink: 1; overflow: hidden; }
+.python-editor { flex: 1; min-height: 0; overflow: hidden; background: #171c26; }
+.python-editor .cm-editor { height: 100%; outline: none; }
+.python-editor .cm-search { display: flex; flex-wrap: wrap; gap: 4px; padding: 7px 24px 7px 7px; font-size: 11px; }
+.python-editor .cm-search label { display: inline-flex; align-items: center; gap: 3px; }
+.python-editor .cm-textfield { width: 130px; min-width: 80px; color: #d8deeb; background: #171c26; border: 1px solid #4c5871; padding: 3px 5px; }
+.python-editor .cm-button { background: #344158; color: #d8deeb; border: 1px solid #4c5871; border-radius: 3px; padding: 2px 6px; font-size: 11px; }
+.python-editor-status { flex-shrink: 0; display: flex; justify-content: space-between; gap: 12px; padding: 3px 12px; font-size: 10px; color: #8f9bb0; background: #1a202b; }
+.python-splitter { height: 7px; flex-shrink: 0; cursor: row-resize; background: #252e3e; border-top: 1px solid #ffffff08; border-bottom: 1px solid #ffffff08; touch-action: none; }
+.python-splitter:hover { background: #41648c; }
+.python-output-pane { flex: 1; min-height: 65px; display: flex; flex-direction: column; background: #1a202b; }
+.python-output-heading { display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; padding: 3px 9px 3px 13px; color: #a8b6cb; font-size: 11px; border-bottom: 1px solid #ffffff08; }
+.python-output-heading button { font-size: 10px; min-height: 23px; padding: 2px 6px; }
+.python-output { flex: 1; min-height: 0; padding: 8px 13px; overflow: auto; font: 12px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace; }
+.python-empty { margin: 5px 0; color: #8997ad; }
+.python-output-entry { padding: 4px 0 10px; }
+.python-output-entry + .python-output-entry { border-top: 1px solid #ffffff0d; padding-top: 10px; }
+.python-output pre { margin: 4px 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.python-result { font: 10px/1.5 system-ui, sans-serif; color: #8e9fb8; }
+.python-result.success { color: #91bfa8; }
+.python-console .python-error, .python-result.error { color: #f09a9a; }
+.python-result button { padding: 0 5px; min-height: 18px; margin-left: 8px; text-decoration: underline; font-size: 10px; }
+.python-value { color: #a8cbf0; }
+.python-bottom { flex-shrink: 0; display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 27px; padding: 4px 19px 4px 12px; border-top: 1px solid #ffffff0d; color: #8f9bb0; font-size: 10px; }
+.python-resize { position: absolute; bottom: 0; right: 0; width: 17px; height: 17px; cursor: nwse-resize; touch-action: none; background: linear-gradient(135deg, transparent 55%, #8b9ab066 56%, transparent 61%, transparent 70%, #8b9ab066 71%, transparent 76%); }
+.python-confirm-shade { position: absolute; inset: 38px 0 0; z-index: 10; display: flex; align-items: center; justify-content: center; padding: 20px; background: #0c1019b8; }
+.python-confirm { max-width: 440px; background: #252e3e; border: 1px solid #4c5871; border-radius: 8px; padding: 22px; box-shadow: 0 15px 40px #0007; }
+.python-confirm h3 { margin: 0 0 12px; font-size: 15px; }
+.python-confirm p { margin: 0 0 22px; color: #b2bdd0; line-height: 1.7; }
+.python-confirm > div { display: flex; justify-content: flex-end; gap: 8px; }
+@media (max-width: 600px) { .python-draft > span { display: none; } .python-toolbar { gap: 3px; padding: 6px; } .python-bottom > span:last-child { display: none; } .python-editor-status { font-size: 9px; } }
