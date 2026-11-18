@@ -3414,7 +3414,7 @@ void RunImpl( const Job &j )
             return true;
         };
 
-        if ( shape == "s" || shape == "S" || shape == "I" || shape == "D" || shape == "B" )
+        if ( shape == "s" || shape == "S" || shape == "I" || shape == "B" )
         {
             if ( !need( 1 ) ) return missing();
             if ( shape == "s" )
@@ -3433,12 +3433,6 @@ void RunImpl( const Job &j )
                 const auto it = kApi_I.find( j.a );
                 if ( it == kApi_I.end() ) return missing();
                 return Result( j.id, TakeErrors(), std::to_string( it->second( items[0] ) ) );
-            }
-            if ( shape == "D" )
-            {
-                const auto it = kApi_D.find( j.a );
-                if ( it == kApi_D.end() ) return missing();
-                return Result( j.id, TakeErrors(), Num( it->second( items[0] ) ) );
             }
             const auto it = kApi_B.find( j.a );
             if ( it == kApi_B.end() ) return missing();
@@ -3646,31 +3640,15 @@ void RunImpl( const Job &j )
             it->second( a, items[1], items[2] );
             return Result( j.id, TakeErrors(), "null" );
         }
-        if ( shape == "Ei" || shape == "Ed" )
+        if ( shape == "Ed" )
         {
             if ( !need( 2 ) ) return missing();
-            if ( shape == "Ei" )
-            {
-                int b;
-                if ( !as_int( 1, b ) ) return Result( j.id, "Invalid integer argument", "" );
-                const auto it = kApi_Ei.find( j.a );
-                if ( it == kApi_Ei.end() ) return missing();
-                const vec3d v = it->second( items[0], b );
-                return Result( j.id, TakeErrors(), "[" + Num( v.x() ) + "," + Num( v.y() ) + "," + Num( v.z() ) + "]" );
-            }
             double b;
             if ( !as_double( 1, b ) ) return Result( j.id, "Invalid numeric argument", "" );
             const auto it = kApi_Ed.find( j.a );
             if ( it == kApi_Ed.end() ) return missing();
             const vec3d v = it->second( items[0], b );
             return Result( j.id, TakeErrors(), "[" + Num( v.x() ) + "," + Num( v.y() ) + "," + Num( v.z() ) + "]" );
-        }
-        if ( shape == "V" )
-        {
-            if ( !need( 0 ) ) return missing();
-            const auto it = kApi_V.find( j.a );
-            if ( it == kApi_V.end() ) return missing();
-            return Result( j.id, TakeErrors(), LiveStringArray( it->second() ) );
         }
         if ( shape == "L" || shape == "Li" )
         {
@@ -3894,7 +3872,7 @@ void RunImpl( const Job &j )
         {
             const size_t count = shape == "id" ? 2 : ( shape == "iddd" ? 4 : ( shape == "iE" ? 2 : 7 ) );
             if ( !need( count ) ) return missing();
-            int a = 0, number = 0;
+            int a = 0;
             double d1 = 0, d2 = 0, d3 = 0, d4 = 0;
             vec3d v;
             if ( !as_int( 0, a ) ) return Result( j.id, "Invalid integer argument", "" );
@@ -3930,12 +3908,11 @@ void RunImpl( const Job &j )
             const auto it = kApi_iEddddb.find( j.a );
             if ( it == kApi_iEddddb.end() ) return missing();
             it->second( a, v, d1, d2, d3, d4, scale_translations );
-            (void)number;
             return Result( j.id, TakeErrors(), "null" );
         }
         if ( shape == "ssiS" || shape == "sisiS" || shape == "sssiS" )
         {
-            const size_t count = shape == "ssiS" ? 3 : ( shape == "sisiS" ? 4 : 4 );
+            const size_t count = shape == "ssiS" ? 3 : 4;
             if ( !need( count ) ) return missing();
             int number = 0;
             if ( shape == "ssiS" )
@@ -3961,7 +3938,6 @@ void RunImpl( const Job &j )
         }
         if ( shape == "siiI" || shape == "ssiI" || shape == "siiE" || shape == "ssiE" )
         {
-            const bool two_strings = shape == "ssiI" || shape == "ssiE";
             if ( !need( 3 ) ) return missing();
             int c = 0;
             if ( !as_int( 2, c ) ) return Result( j.id, "Invalid integer argument", "" );
@@ -3989,7 +3965,6 @@ void RunImpl( const Job &j )
             const auto it = kApi_ssiE.find( j.a );
             if ( it == kApi_ssiE.end() ) return missing();
             const vec3d v = it->second( items[0], items[1], c );
-            (void)two_strings;
             return Result( j.id, TakeErrors(), "[" + Num( v.x() ) + "," + Num( v.y() ) + "," + Num( v.z() ) + "]" );
         }
         if ( shape == "siEiidd" )
@@ -4521,18 +4496,11 @@ void RunImpl( const Job &j )
             it->second( items[0], b, items[2], d );
             return Result( j.id, TakeErrors(), "null" );
         }
-        if ( shape == "sssissi" || shape == "sssissiS" )
+        if ( shape == "sssissiS" )
         {
             if ( !need( 7 ) ) return missing();
             int d = 0, g = 0;
             if ( !as_int( 3, d ) || !as_int( 6, g ) ) return Result( j.id, "Invalid integer argument", "" );
-            if ( shape == "sssissi" )
-            {
-                const auto it = kApi_sssissi.find( j.a );
-                if ( it == kApi_sssissi.end() ) return missing();
-                it->second( items[0], items[1], items[2], d, items[4], items[5], g );
-                return Result( j.id, TakeErrors(), "null" );
-            }
             const auto it = kApi_sssissiS.find( j.a );
             if ( it == kApi_sssissiS.end() ) return missing();
             return Result( j.id, TakeErrors(), Quote( it->second( items[0], items[1], items[2], d, items[4], items[5], g ) ) );

@@ -4,8 +4,10 @@
 按钮、`window.__runPython` 和脚本模式。Python 运行在持久 Pyodide worker 中，`openvsp` 调用经同步桥交给
 页面的 OpenVSP 引擎线程，直接读写**当前页面模型**。
 
-文件 API 通过“Python 工作区”工作：控制台里挂载一个文件夹（或添加文件），页面把内容镜像到引擎文件系统
-的 `/work`；Python 的同步文件调用操作引擎路径，磁盘读写、文件选择器和下载仍由页面负责。
+文件都在引擎文件系统的 `/work` 里，没有挂载、同步或设备目录关联：上传是往 `/work` 的一次性复制，
+需要带出时用 Workspace 面板显式下载。Python 的 `open()`、`pathlib` 和 `vsp.ReadVSPFile()` 读写的是同一个
+`/work`（`sharedFsMount.ts` 挂载到 Pyodide，`api/pythonSharedFs.ts` 逐操作转给引擎）；所有路径都会被
+解析到 `/work` 之内，`..` 与符号链接被拒绝。
 
 原先的隔离分析窗口（顶栏 **Geometry analysis**）及其一次性 WASM/Pyodide 分析链、早期用于验证桥接的固定
 诊断均已删除；它们的结论压缩在文末“历史结论”中。
@@ -83,7 +85,7 @@ helper（[上游入口](../../../../src/python_api/packages/openvsp/openvsp/__in
 | --- | --- |
 | 原生函数形状 | `AddGeom`、`SetParmVal`、`GetNumXSec`、`ExecAnalysis`、`GetNumData` 可与[原生声明](../../../../src/geom_api/VSP_Geom_API.h)对照；门面只桥接其中一部分，例如 `SetParmVal` 支持按 ID 和按名称两种原生重载。测试范围逐项见下表，不等于桌面语义全面一致。 |
 | 浏览器扩展 | `GetParmInfo`/`GetParmInfoByName`、`GetParmValByID`/`SetParmValByID`、`GetXSecSurfIDs`/`GetXSecIDs`、`GetResultShape`/`GetBinaryResults`、`GetResultSnapshotCapabilities`/`GetResultSnapshots` 是门面提供的便利或诊断接口，不能当作桌面原生同名 API；例如原生截面列表使用 `GetXSecSurfIDVec`。批量快照有明确大小和一致性边界，见上文。 |
-| 明确不支持或受限 | `SetDoubleAnalysisInput`、`SetStringAnalysisInput` 未桥接；`ExecAnalysis` 仅开放四种分析，`ListAnalysis` 并非可执行清单。文件 API 使用引擎虚拟文件系统，`WriteVSPFile` 只接受 `SET_ALL`，导入父几何及 STEP 导出不支持；超时不取消任务。递归结果树接口主动拒绝。细节见下方清单和文件 API。 |
+| 明确不支持或受限 | `ExecAnalysis` 仅开放四种分析，`ListAnalysis` 并非可执行清单。文件 API 使用引擎虚拟文件系统，`WriteVSPFile` 只接受 `SET_ALL`，导入父几何及 STEP 导出不支持；超时不取消任务。递归结果树接口主动拒绝。细节见下方清单和文件 API。 |
 | 未验证 | 已桥接但未单独测试的截面、子表面及集合接口，以及 `get_wing_reference_quantities`、`get_propeller_thrust_vectors` 等 helper，不能由源码存在或依赖已测推断为可用。主机测试可能使用模拟桥；真实浏览器脚本的证据仅覆盖各自场景，见[几何测试](../../scripts/test-live-geometry.py)及文末测试表。 |
 
 **路线（按风险递进）**：先为已有但未单测接口补主机参数/错误测试与真实浏览器模型测试，对照桌面返回值、
@@ -140,9 +142,9 @@ python3 web/wasm/engine/gen_live_api.py
 `void(string,vector<vec3d>)`、`void(string,int,vector<double>)` 等 40 余种。
 `vec3d` 列表按 `x,y,z` 每行一项传递。
 
-未覆盖的约 170 个是长尾：带非 const 输出参数的测量接口、同名重载、以及矩阵/多维
-向量入参——这些仍需逐个手写。下面未列出的上游功能（FEA/CFD 网格、属性与参数链接、设计变量、
-VSPAERO 控制面、测量、可视化等）尚未桥接。
+`VSP_Geom_API.h` 的 1017 个函数里，签名驱动桥接覆盖 780 个，手写门面覆盖其余的重载、引用出参与
+`Matrix4d`；只有 4 个 `Mirror*` 内部入口不提供 Python 绑定。完整度与一致性由
+`web/wasm/engine/audit_live_api.py` 校验，不要靠本表的勾选推断。
 
 | 接口 | 状态 | 说明 |
 | --- | --- | --- |
@@ -220,7 +222,7 @@ VSPAERO 控制面、测量、可视化等）尚未桥接。
 | `BladeElement` | ⚠️ | 已放开，但没有螺旋桨时会返回原生错误 |
 | `VSPAEROComputeGeometry`、`VSPAEROSweep` | ✅ | 见下文 |
 | `EmintonLord` | ❌ | 用默认（空）面积曲线会挂死引擎线程，暂不放行 |
-| `CpSlicer`、`FeaMesh*`、`CfdMesh*`、`GeometryAnalysis`、`SurfaceIntersection`、`VSPAERODegenGeom` 等 | ❌ | 依赖外部进程、切片文件或未桥接的子分析 |
+| `CpSlicer`、`CfdMesh*`、`GeometryAnalysis`、`SurfaceIntersection`、`VSPAERODegenGeom` 等 | ❌ | 依赖外部进程、切片文件或未桥接的子分析（`ExecAnalysis('FeaMesh…')` 同样不在白名单，FEA 网格请用 `ComputeFeaMesh` / `SetFeaMeshVal`） |
 
 ### VSPAERO 使用说明
 
@@ -469,6 +471,21 @@ vsp.DeleteAllResults()                      # 清空
   取消、结果清理，以及桌面对照测试。下一步成本分级：`ParasiteDrag` 较高（需要 double/string 输入、CSV/导出路径处理，且会改导出文件名），
   VSPAERO/CFD/FEA 与同步桥语义冲突、不建议在控制台做。
 
+### 签名驱动桥接
+
+`openvsp_live.py` 里绝大多数函数不是手写的：`web/wasm/engine/gen_live_api.py` 读取
+`VSP_Geom_API.h`，把所有“参数都是普通输入、返回标量或简单向量”的函数生成到
+`python/live_api_table.py` 与 `engine/live_api_table.inc`。改完头文件后重跑生成器，再用
+`python3 web/wasm/engine/audit_live_api.py` 校验：参数类型、返回类型、默认参数截断、出参是否被误当输入、
+每个函数在 C++ 表里是否真有分派、形状/别名/文件参数是否都能解析。审计 0 problem 才算一致。
+
+仍需手写的是表里表达不了的部分：重载（`ComputeFeaMesh`）、C++ 引用出参（`GetBBoxSet`、
+`CalcAtmosphere`、`*Vec*` 系列）、`Matrix4d`，以及分析/VSPAERO/结果树。文件名参数在派发前由
+`_resolve_path` 解析到 `/work` 内。
+
+`MirrorMoveGeoms`、`MirrorRotateGeoms`、`MirrorDuplicateGeoms`、`FindGeomClones` 是页面自己的引擎入口
+（`api.moveGeoms` 等），不提供 Python 绑定。
+
 ### 未实现原因分类
 
 1. 原生扩展不可用：桌面 `openvsp` 是 CPython 扩展，必须逐函数桥接；没写进门面的函数即不存在。
@@ -493,6 +510,12 @@ vsp.DeleteAllResults()                      # 清空
 | 几何层级/改名、原生 XS/SS 枚举对照 | `python3 scripts/test-live-geometry.py` |
 | 分析发现 | `python3 scripts/test-live-analysis.py` |
 | 文件 API 路径/参数 | `python3 scripts/test-live-files.py` |
+| FEStruct 网格与重载 | `python3 scripts/test-live-fea.py` |
+| Fit Model 目标点 | `python3 scripts/test-live-fitmodel.py` |
+| 标量/索引/表类 API | `python3 scripts/test-live-misc.py` |
+| 引用出参返回值 | `python3 scripts/test-live-outparams.py` |
+| 向量曲面查询、椭球/VKT、矩阵 | `python3 scripts/test-live-vectors.py` |
+| 桥接表与头文件一致 | `python3 ../../web/wasm/engine/audit_live_api.py`（仓库根运行） |
 | 上游模块数值 | `python3 scripts/test-native-atmosphere.py`、`test-native-uberlogging.py`、`test-native-wt-util.py` |
 | 源码一致性 | `node scripts/check-native-modules.mjs` |
 `?dualWasmProbe=1` 只注册测试入口 `__runPython`；产品入口是顶栏 **Python Console** 按钮。

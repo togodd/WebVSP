@@ -16,7 +16,6 @@ from the repository root:
     python3 web/wasm/engine/gen_live_api.py
 """
 import ast
-import json
 import re
 import sys
 from pathlib import Path
@@ -26,7 +25,6 @@ HEADER = ROOT / 'src/geom_api/VSP_Geom_API.h'
 FACADE = ROOT / 'web/frontend/src/dualWasmProbe/python/openvsp_live.py'
 CPP_OUT = ROOT / 'web/wasm/engine/live_api_table.inc'
 PY_OUT = ROOT / 'web/frontend/src/dualWasmProbe/python/live_api_table.py'
-SMOKE_OUT = ROOT / 'web/wasm/engine/api_smoke_spec.json'
 
 # Input shapes the generic bridge understands. The key is the Python signature
 # the facade exposes; the value lists the C++ parameter types.
@@ -64,7 +62,6 @@ SHAPES = {
     'siD': ['string', 'int'],
     'sisi': ['string', 'int', 'string', 'int'],
     'sss': ['string', 'string', 'string'],
-    'sssissi': ['string', 'string', 'string', 'int', 'string', 'string', 'int'],
     'sssissiS': ['string', 'string', 'string', 'int', 'string', 'string', 'int'],
     'siEiidd': ['string', 'int', 'vec3d', 'int', 'int', 'double', 'double'],
     'siEdI': ['string', 'int', 'vec3d', 'double'],
@@ -134,7 +131,6 @@ SHAPES = {
     'D1': ['int'],
     'Dd': ['double'],
     'Ddd': ['double', 'double'],
-    'Ei': ['string', 'int'],
     'Ed': ['string', 'double'],
     'Vint': ['string'],
     'ssi': ['string', 'string', 'int'],
@@ -148,14 +144,12 @@ SHAPES = {
     'sL': ['string', 'int', 'vector<double>'],
     'S': ['string'],
     'I': ['string'],
-    'D': ['string'],
     'B': ['string'],
     'SS': ['string', 'string'],
     'Si': ['string', 'int'],
     'Ii': ['string', 'int'],
     'N': ['int'],
     'Vi': ['int'],
-    'V': [],
     'Vs': ['string'],
 }
 
@@ -167,7 +161,7 @@ RETURNS = {'v': 'void', 'b': 'void', 'iii': 'void', 'iiiS': 'string', 'ibi': 'st
            'ssiS': 'string', 'sisiS': 'string', 'sssiS': 'string',
            'siiI': 'int', 'ssiI': 'int', 'siiE': 'vec3d', 'ssiE': 'vec3d',
            'siis': 'void', 'siid': 'void', 'sid': 'void', 'sisi': 'void', 'sss': 'void',
-           'sssissi': 'void', 'sssissiS': 'string', 'siiD': 'double', 'siD': 'double',
+           'sssissiS': 'string', 'siiD': 'double', 'siD': 'double',
            'siEiidd': 'int', 'siEdI': 'int', 'siEddI': 'int', 'nnI': 'int',
            'sivd': 'void', 'sivL': 'void', 'sivdd': 'void', 'sivLL': 'void',
            'idd': 'void', 'iEv': 'vec3d',
@@ -193,7 +187,7 @@ RETURNS = {'v': 'void', 'b': 'void', 'iii': 'void', 'iiiS': 'string', 'ibi': 'st
            'Ei': 'vec3d', 'Ed': 'vec3d', 'Vint': 'vector<int>', 'Ev': 'vector<vec3d>',
            'EvI': 'vector<vec3d>', 'D0': 'double', 'D1': 'double', 'Dd': 'double',
            'Ddd': 'double', 'I1': 'int',
-           'V': 'vector<string>', 'Vs': 'vector<string>', 'Vi': 'vector<string>',
+           'Vs': 'vector<string>', 'Vi': 'vector<string>',
            'V0': 'vector<string>'}
 
 # Parameters that name a file. The Python facade resolves these inside /work
@@ -329,6 +323,137 @@ SHAPES = {
 '''
 
 
+ALIASES = {'iiiS': 'iii', 'nnI': 'nn', 'iEv': 'i',
+             'ssI': 'ss', 'ssB': 'ss', 'sssD': 'sss', 'sisI': 'sis',
+             'sddS': 'sdd', 'sibsD': 'sibs', 'sdbibsD': 'sdbibs', 'ssiS': 'ssi', 'siiI': 'sii', 'siiE': 'sii', 'siiD': 'sii',
+             'ssiI': 'ssi', 'ssiE': 'ssi',
+             'S': 's', 'I': 's', 'D': 's', 'B': 's', 'SS': 'ss', 'Si': 'n', 'Ii': 'n',
+             'N': 'i', 'Vi': 'i', 'V': 'v', 'Vs': 's', 'S0': 'v', 'I0': 'v', 'B0': 'v',
+             'V0': 'v', 'L': 's', 'Li': 'n', 'E': 's', 'D0': 'v', 'I1': 'i',
+             'D1': 'i', 'Dd': 'd', 'Ddd': 'dd', 'Ei': 'si', 'Ed': 'sd', 'Vint': 's',
+             'Ev': 's', 'EvI': 'si'}
+USED_ALIASES = {}
+
+
+ARGUMENT_LISTS = {'v': '', 'b': 'bool a', 'iii': 'int a, int b, int c',
+          'svv': 'const string &a, const vector<vec3d> &b, const vector<vec3d> &c',
+          'siv': 'const string &a, int b, const vector<vec3d> &c',
+          'ssvi': 'const string &a, const string &b, const vector<vec3d> &c, int d',
+          'Evd': 'const string &a, double b', 'Evs': 'const string &a, const string &b',
+          'EvsI': 'const string &a, const string &b, int c',
+          'idddb': 'int a, double b, double c, double d, bool e',
+          'idddd': 'int a, double b, double c, double d, double e',
+          'id': 'int a, double b', 'iddd': 'int a, double b, double c, double d',
+          'iE': 'int a, const vec3d &b',
+          'iEddddb': 'int a, const vec3d &b, double c, double d, double e, double f, bool g',
+          'ssiS': 'const string &a, const string &b, int c',
+          'sisiS': 'const string &a, int b, const string &c, int d',
+          'sssiS': 'const string &a, const string &b, const string &c, int d',
+          'siiI': 'const string &a, int b, int c', 'siiE': 'const string &a, int b, int c',
+          'ssiI': 'const string &a, const string &b, int c',
+          'ssiE': 'const string &a, const string &b, int c',
+          'siis': 'const string &a, int b, int c, const string &d',
+          'siid': 'const string &a, int b, int c, double d',
+          'siiD': 'const string &a, int b, int c',
+          'sid': 'const string &a, int b, double c',
+          'siD': 'const string &a, int b',
+          'sisi': 'const string &a, int b, const string &c, int d',
+          'sss': 'const string &a, const string &b, const string &c',
+          'sssissiS': 'const string &a, const string &b, const string &c, int d, '
+                      'const string &e, const string &f, int g',
+          'siEiidd': 'const string &a, int b, const vec3d &c, int d, int e, double f, double g',
+          'siEdI': 'const string &a, int b, const vec3d &c, double d',
+          'siEddI': 'const string &a, int b, const vec3d &c, double d, double e',
+          'sivd': 'const string &a, int b, const vector<vec3d> &c, double d',
+          'sivL': 'const string &a, int b, const vector<vec3d> &c, const vector<double> &d',
+          'sivdd': 'const string &a, int b, const vector<vec3d> &c, double d, double e',
+          'sivLL': 'const string &a, int b, const vector<vec3d> &c, const vector<double> &d, '
+                   'const vector<double> &e',
+          'nnI': 'int a, int b', 'idd': 'int a, double b, double c', 'iEv': 'int a',
+          'ssI': 'const string &a, const string &b', 'sddS': 'const string &a, double b, double c',
+          'idS': 'int a, double b', 'sdI': 'const string &a, double b',
+          'sidI': 'const string &a, int b, double c',
+          'issS': 'int a, const string &b, const string &c', 'iVint': 'int a',
+          'siVint': 'const string &a, int b', 'ssB': 'const string &a, const string &b',
+          'iB': 'int a', 'isi': 'int a, const string &b, int c',
+          'sibs': 'const string &a, int b, bool c, const string &d',
+          'sdbibs': 'const string &a, double b, bool c, int d, bool e, const string &f',
+          'sibsD': 'const string &a, int b, bool c, const string &d',
+          'sdbibsD': 'const string &a, double b, bool c, int d, bool e, const string &f',
+          'sssd': 'const string &a, const string &b, const string &c, double d',
+          'sssD': 'const string &a, const string &b, const string &c',
+          'svL': 'const string &a, const vector<double> &b',
+          'sEEEEdd': 'const string &a, const vec3d &b, const vec3d &c, const vec3d &d, '
+                     'const vec3d &e, double f, double g',
+          'siibb': 'const string &a, int b, int c, bool d, bool e',
+          'ssii': 'const string &a, const string &b, int c, int d',
+          'ssd': 'const string &a, const string &b, double c',
+          'siLLL': 'const string &a, int b, const vector<double> &c, const vector<double> &d, '
+                   'const vector<double> &e',
+          'siiLL': 'const string &a, int b, int c, const vector<double> &d, '
+                   'const vector<double> &e',
+          'siLLi': 'const string &a, int b, const vector<double> &c, const vector<double> &d, int e',
+          'EEii': 'const vec3d &a, const vec3d &b, int c, int d',
+          'vEE': 'const vector<vec3d> &a, const vec3d &b, const vec3d &c',
+          'EiD': 'const vec3d &a, int b',
+          'ddddv': 'double a, double b, double c, double d, const vector<vec3d> &e',
+          'isidddd': 'int a, const string &b, int c, double d, double e, double f, double g',
+          'Vii': 'const vector<int> &a, int b', 'Vint0': '',
+          'sivB': 'const string &a, int b, const vector<vec3d> &c',
+          'ibi': 'int a, bool b, int c', 'ddd': 'double a, double b, double c',
+          'iiEb': 'int a, int b, const vec3d &c, bool d',
+          's': 'const string &a', 'i': 'int a', 'n': 'const string &a, int b',
+          'ss': 'const string &a, const string &b', 'sb': 'const string &a, bool b',
+          'ns': 'int a, const string &b', 'nn': 'int a, int b', 'ib': 'int a, bool b',
+          'sii': 'const string &a, int b, int c',
+          'sdd': 'const string &a, double b, double c',
+          'dd': 'double a, double b',
+          'sbi': 'const string &a, bool b, int c',
+          'siiS': 'const string &a, int b, int c',
+          'si': 'const string &a, int b',
+          'sd': 'const string &a, double b',
+          'ssi': 'const string &a, const string &b, int c',
+          'iss': 'int a, const string &b, const string &c',
+          'sidd': 'const string &a, int b, double c, double d',
+          'siii': 'const string &a, int b, int c, int d',
+          'siiii': 'const string &a, int b, int c, int d, int e',
+          'd': 'double a',
+          'sv': 'const string &a, const vector<vec3d> &b',
+          'sL': 'const string &a, int b, const vector<double> &c',
+          'sis': 'const string &a, int b, const string &c', 'sd': 'const string &a, double b'}
+call = {'v': '', 'b': 'a', 'iii': 'a, b, c', 'ibi': 'a, b, c', 'ddd': 'a, b, c',
+        'svv': 'a, b, c', 'siv': 'a, b, c', 'ssvi': 'a, b, c, d',
+        'Evd': 'a, b', 'Evs': 'a, b', 'EvsI': 'a, b, c',
+        'idddb': 'a, b, c, d, e', 'idddd': 'a, b, c, d, e',
+        'id': 'a, b', 'iddd': 'a, b, c, d', 'iE': 'a, b',
+        'iEddddb': 'a, b, c, d, e, f, g',
+        'ssiS': 'a, b, c', 'sisiS': 'a, b, c, d', 'sssiS': 'a, b, c, d',
+        'siiI': 'a, b, c', 'siiE': 'a, b, c', 'ssiI': 'a, b, c', 'ssiE': 'a, b, c',
+        'siis': 'a, b, c, d', 'siid': 'a, b, c, d', 'siiD': 'a, b, c',
+        'sid': 'a, b, c', 'siD': 'a, b', 'sisi': 'a, b, c, d', 'sss': 'a, b, c',
+        'sssissiS': 'a, b, c, d, e, f, g',
+        'siEiidd': 'a, b, c, d, e, f, g', 'siEdI': 'a, b, c, d', 'siEddI': 'a, b, c, d, e',
+        'sivd': 'a, b, c, d', 'sivL': 'a, b, c, d', 'sivdd': 'a, b, c, d, e',
+        'sivLL': 'a, b, c, d, e', 'nnI': 'a, b', 'idd': 'a, b, c', 'iEv': 'a',
+        'ssI': 'a, b', 'sddS': 'a, b, c', 'idS': 'a, b', 'sdI': 'a, b', 'sidI': 'a, b, c',
+        'issS': 'a, b, c', 'iVint': 'a', 'siVint': 'a, b', 'ssB': 'a, b', 'iB': 'a',
+        'isi': 'a, b, c', 'sibs': 'a, b, c, d', 'sdbibs': 'a, b, c, d, e, f',
+        'sibsD': 'a, b, c, d', 'sdbibsD': 'a, b, c, d, e, f',
+        'sssd': 'a, b, c, d', 'sssD': 'a, b, c', 'svL': 'a, b',
+        'sEEEEdd': 'a, b, c, d, e, f, g', 'siibb': 'a, b, c, d, e', 'ssii': 'a, b, c, d',
+        'ssd': 'a, b, c', 'siLLL': 'a, b, c, d, e', 'siiLL': 'a, b, c, d, e',
+        'EEii': 'a, b, c, d', 'vEE': 'a, b, c', 'EiD': 'a, b', 'ddddv': 'a, b, c, d, e',
+        'isidddd': 'a, b, c, d, e, f, g', 'Vii': 'a, b', 'Vint0': '',
+        'sivB': 'a, b, c',
+        'siLLi': 'a, b, c, d, e',
+        'iiEb': 'a, b, c, d', 's': 'a', 'i': 'a', 'n': 'a, b', 'ss': 'a, b', 'sb': 'a, b',
+        'ns': 'a, b', 'nn': 'a, b', 'ib': 'a, b', 'sii': 'a, b, c',
+        'sis': 'a, b, c', 'sd': 'a, b', 'sdd': 'a, b, c', 'ssi': 'a, b, c',
+        'dd': 'a, b', 'si': 'a, b', 'sbi': 'a, b, c', 'siiS': 'a, b, c',
+        'iss': 'a, b, c', 'sidd': 'a, b, c, d', 'd': 'a', 'sv': 'a, b', 'sL': 'a, b, c',
+        'siii': 'a, b, c, d', 'siiii': 'a, b, c, d, e'}
+
+
 def cpp_tables(rows):
     groups = {}
     for name, shape, _, _ in rows:
@@ -342,133 +467,12 @@ def cpp_tables(rows):
 
 def write_cpp(rows):
     out, groups = cpp_tables(rows)
-    params = {'v': '', 'b': 'bool a', 'iii': 'int a, int b, int c',
-              'svv': 'const string &a, const vector<vec3d> &b, const vector<vec3d> &c',
-              'siv': 'const string &a, int b, const vector<vec3d> &c',
-              'ssvi': 'const string &a, const string &b, const vector<vec3d> &c, int d',
-              'Evd': 'const string &a, double b', 'Evs': 'const string &a, const string &b',
-              'EvsI': 'const string &a, const string &b, int c',
-              'idddb': 'int a, double b, double c, double d, bool e',
-              'idddd': 'int a, double b, double c, double d, double e',
-              'id': 'int a, double b', 'iddd': 'int a, double b, double c, double d',
-              'iE': 'int a, const vec3d &b',
-              'iEddddb': 'int a, const vec3d &b, double c, double d, double e, double f, bool g',
-              'ssiS': 'const string &a, const string &b, int c',
-              'sisiS': 'const string &a, int b, const string &c, int d',
-              'sssiS': 'const string &a, const string &b, const string &c, int d',
-              'siiI': 'const string &a, int b, int c', 'siiE': 'const string &a, int b, int c',
-              'ssiI': 'const string &a, const string &b, int c',
-              'ssiE': 'const string &a, const string &b, int c',
-              'siis': 'const string &a, int b, int c, const string &d',
-              'siid': 'const string &a, int b, int c, double d',
-              'siiD': 'const string &a, int b, int c',
-              'sid': 'const string &a, int b, double c',
-              'siD': 'const string &a, int b',
-              'sisi': 'const string &a, int b, const string &c, int d',
-              'sss': 'const string &a, const string &b, const string &c',
-              'sssissi': 'const string &a, const string &b, const string &c, int d, '
-                         'const string &e, const string &f, int g',
-              'siEiidd': 'const string &a, int b, const vec3d &c, int d, int e, double f, double g',
-              'siEdI': 'const string &a, int b, const vec3d &c, double d',
-              'siEddI': 'const string &a, int b, const vec3d &c, double d, double e',
-              'sivd': 'const string &a, int b, const vector<vec3d> &c, double d',
-              'sivL': 'const string &a, int b, const vector<vec3d> &c, const vector<double> &d',
-              'sivdd': 'const string &a, int b, const vector<vec3d> &c, double d, double e',
-              'sivLL': 'const string &a, int b, const vector<vec3d> &c, const vector<double> &d, '
-                       'const vector<double> &e',
-              'nnI': 'int a, int b', 'idd': 'int a, double b, double c', 'iEv': 'int a',
-              'ssI': 'const string &a, const string &b', 'sddS': 'const string &a, double b, double c',
-              'idS': 'int a, double b', 'sdI': 'const string &a, double b',
-              'sidI': 'const string &a, int b, double c',
-              'issS': 'int a, const string &b, const string &c', 'iVint': 'int a',
-              'siVint': 'const string &a, int b', 'ssB': 'const string &a, const string &b',
-              'iB': 'int a', 'isi': 'int a, const string &b, int c',
-              'sibs': 'const string &a, int b, bool c, const string &d',
-              'sdbibs': 'const string &a, double b, bool c, int d, bool e, const string &f',
-              'sibsD': 'const string &a, int b, bool c, const string &d',
-              'sdbibsD': 'const string &a, double b, bool c, int d, bool e, const string &f',
-              'sssd': 'const string &a, const string &b, const string &c, double d',
-              'sssD': 'const string &a, const string &b, const string &c',
-              'svL': 'const string &a, const vector<double> &b',
-              'sEEEEdd': 'const string &a, const vec3d &b, const vec3d &c, const vec3d &d, '
-                         'const vec3d &e, double f, double g',
-              'siibb': 'const string &a, int b, int c, bool d, bool e',
-              'ssii': 'const string &a, const string &b, int c, int d',
-              'ssd': 'const string &a, const string &b, double c',
-              'siLLL': 'const string &a, int b, const vector<double> &c, const vector<double> &d, '
-                       'const vector<double> &e',
-              'siiLL': 'const string &a, int b, int c, const vector<double> &d, '
-                       'const vector<double> &e',
-              'siLLi': 'const string &a, int b, const vector<double> &c, const vector<double> &d, int e',
-              'EEii': 'const vec3d &a, const vec3d &b, int c, int d',
-              'vEE': 'const vector<vec3d> &a, const vec3d &b, const vec3d &c',
-              'EiD': 'const vec3d &a, int b',
-              'ddddv': 'double a, double b, double c, double d, const vector<vec3d> &e',
-              'isidddd': 'int a, const string &b, int c, double d, double e, double f, double g',
-              'Vii': 'const vector<int> &a, int b', 'Vint0': '',
-              'sivB': 'const string &a, int b, const vector<vec3d> &c',
-              'ibi': 'int a, bool b, int c', 'ddd': 'double a, double b, double c',
-              'iiEb': 'int a, int b, const vec3d &c, bool d',
-              's': 'const string &a', 'i': 'int a', 'n': 'const string &a, int b',
-              'ss': 'const string &a, const string &b', 'sb': 'const string &a, bool b',
-              'ns': 'int a, const string &b', 'nn': 'int a, int b', 'ib': 'int a, bool b',
-              'sii': 'const string &a, int b, int c',
-              'sdd': 'const string &a, double b, double c',
-              'dd': 'double a, double b',
-              'sbi': 'const string &a, bool b, int c',
-              'siiS': 'const string &a, int b, int c',
-              'si': 'const string &a, int b',
-              'sd': 'const string &a, double b',
-              'ssi': 'const string &a, const string &b, int c',
-              'iss': 'int a, const string &b, const string &c',
-              'sidd': 'const string &a, int b, double c, double d',
-              'siii': 'const string &a, int b, int c, int d',
-              'siiii': 'const string &a, int b, int c, int d, int e',
-              'd': 'double a',
-              'sv': 'const string &a, const vector<vec3d> &b',
-              'sL': 'const string &a, int b, const vector<double> &c',
-              'sis': 'const string &a, int b, const string &c', 'sd': 'const string &a, double b'}
-    call = {'v': '', 'b': 'a', 'iii': 'a, b, c', 'ibi': 'a, b, c', 'ddd': 'a, b, c',
-            'svv': 'a, b, c', 'siv': 'a, b, c', 'ssvi': 'a, b, c, d',
-            'Evd': 'a, b', 'Evs': 'a, b', 'EvsI': 'a, b, c',
-            'idddb': 'a, b, c, d, e', 'idddd': 'a, b, c, d, e',
-            'id': 'a, b', 'iddd': 'a, b, c, d', 'iE': 'a, b',
-            'iEddddb': 'a, b, c, d, e, f, g',
-            'ssiS': 'a, b, c', 'sisiS': 'a, b, c, d', 'sssiS': 'a, b, c, d',
-            'siiI': 'a, b, c', 'siiE': 'a, b, c', 'ssiI': 'a, b, c', 'ssiE': 'a, b, c',
-            'siis': 'a, b, c, d', 'siid': 'a, b, c, d', 'siiD': 'a, b, c',
-            'sid': 'a, b, c', 'siD': 'a, b', 'sisi': 'a, b, c, d', 'sss': 'a, b, c',
-            'sssissi': 'a, b, c, d, e, f, g',
-            'siEiidd': 'a, b, c, d, e, f, g', 'siEdI': 'a, b, c, d', 'siEddI': 'a, b, c, d, e',
-            'sivd': 'a, b, c, d', 'sivL': 'a, b, c, d', 'sivdd': 'a, b, c, d, e',
-            'sivLL': 'a, b, c, d, e', 'nnI': 'a, b', 'idd': 'a, b, c', 'iEv': 'a',
-            'ssI': 'a, b', 'sddS': 'a, b, c', 'idS': 'a, b', 'sdI': 'a, b', 'sidI': 'a, b, c',
-            'issS': 'a, b, c', 'iVint': 'a', 'siVint': 'a, b', 'ssB': 'a, b', 'iB': 'a',
-            'isi': 'a, b, c', 'sibs': 'a, b, c, d', 'sdbibs': 'a, b, c, d, e, f',
-            'sibsD': 'a, b, c, d', 'sdbibsD': 'a, b, c, d, e, f',
-            'sssd': 'a, b, c, d', 'sssD': 'a, b, c', 'svL': 'a, b',
-            'sEEEEdd': 'a, b, c, d, e, f, g', 'siibb': 'a, b, c, d, e', 'ssii': 'a, b, c, d',
-            'ssd': 'a, b, c', 'siLLL': 'a, b, c, d, e', 'siiLL': 'a, b, c, d, e',
-            'EEii': 'a, b, c, d', 'vEE': 'a, b, c', 'EiD': 'a, b', 'ddddv': 'a, b, c, d, e',
-            'isidddd': 'a, b, c, d, e, f, g', 'Vii': 'a, b', 'Vint0': '',
-            'sivB': 'a, b, c',
-            'siLLi': 'a, b, c, d, e',
-            'iiEb': 'a, b, c, d', 's': 'a', 'i': 'a', 'n': 'a, b', 'ss': 'a, b', 'sb': 'a, b',
-            'ns': 'a, b', 'nn': 'a, b', 'ib': 'a, b', 'sii': 'a, b, c',
-            'sis': 'a, b, c', 'sd': 'a, b', 'sdd': 'a, b, c', 'ssi': 'a, b, c',
-            'dd': 'a, b', 'si': 'a, b', 'sbi': 'a, b, c', 'siiS': 'a, b, c',
-            'iss': 'a, b, c', 'sidd': 'a, b, c, d', 'd': 'a', 'sv': 'a, b', 'sL': 'a, b, c',
-            'siii': 'a, b, c, d', 'siiii': 'a, b, c, d, e'}
+    params = ARGUMENT_LISTS
     # Shapes with the same parameters share one argument signature.
-    alias = {'iiiS': 'iii', 'sssissiS': 'sssissi', 'nnI': 'nn', 'iEv': 'i',
-             'ssI': 'ss', 'ssB': 'ss', 'sssD': 'sss', 'sisI': 'sis',
-             'sddS': 'sdd', 'sibsD': 'sibs', 'sdbibsD': 'sdbibs', 'ssiS': 'ssi', 'siiI': 'sii', 'siiE': 'sii', 'siiD': 'sii',
-             'ssiI': 'ssi', 'ssiE': 'ssi',
-             'S': 's', 'I': 's', 'D': 's', 'B': 's', 'SS': 'ss', 'Si': 'n', 'Ii': 'n',
-             'N': 'i', 'Vi': 'i', 'V': 'v', 'Vs': 's', 'S0': 'v', 'I0': 'v', 'B0': 'v',
-             'V0': 'v', 'L': 's', 'Li': 'n', 'E': 's', 'D0': 'v', 'I1': 'i',
-             'D1': 'i', 'Dd': 'd', 'Ddd': 'dd', 'Ei': 'si', 'Ed': 'sd', 'Vint': 's',
-             'Ev': 's', 'EvI': 'si'}
+    alias = {shape: target for shape, target in ALIASES.items()
+             if shape in SHAPES and shape not in params and target in params}
+    global USED_ALIASES
+    USED_ALIASES = alias
     for shape in sorted(SHAPES):
         names = groups.get(shape, [])
         argshape = alias.get(shape, shape)
@@ -513,6 +517,12 @@ def write_py(rows):
         out.append(f"    '{name}': ({rendered},),")
     out.append('}')
     out.append('')
+    out.append('# shape -> the shape whose C++ parameter list this one reuses')
+    out.append('ALIASES = {')
+    for shape, target in sorted(USED_ALIASES.items()):
+        out.append(f"    '{shape}': '{target}',")
+    out.append('}')
+    out.append('')
     out.append('# name -> positions of file arguments, resolved inside /work before dispatch')
     out.append('FILE_ARGUMENTS = {')
     for name, _, _, file_args in rows:
@@ -523,31 +533,8 @@ def write_py(rows):
     PY_OUT.write_text('\n'.join(out) + '\n')
 
 
-def smoke_spec():
-    """Every extern function with simple parameter types, for the smoke test.
-
-    Unlike the bridge table this keeps output parameters, overloads and complex
-    types, so the smoke run can build correctly typed arguments for every name.
-    """
-    header = HEADER.read_text()
-    header = re.sub(r'/\*.*?\*/', '', header, flags=re.S)
-    header = re.sub(r'//[^\n]*', '', header)
-    decls = re.findall(r'\bextern\s+([^;]*?)\b([A-Za-z_]\w*)\s*\(([^;]*)\)\s*;', header, re.S)
-    spec = {}
-    for ret, name, args in decls:
-        params = []
-        for raw in ([] if args.strip() in ('', 'void') else args.split(',')):
-            parts = [p for p in raw.split('=')[0].split() if p]
-            if len(parts) < 2:
-                continue
-            params.append(simple_type(' '.join(parts[:-1])))
-        spec.setdefault(name, params)
-    return spec
-
-
 def main():
     rows = parse()
-    SMOKE_OUT.write_text(json.dumps(smoke_spec(), indent=1, sort_keys=True) + '\n')
     write_cpp(rows)
     write_py(rows)
     counts = {}

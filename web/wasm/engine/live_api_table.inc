@@ -271,9 +271,6 @@ static const std::map< string, std::function< bool() > > kApi_B0 = {
     { "UndoFitModel", [](  ) { return vsp::UndoFitModel(); } },
 };
 
-static const std::map< string, std::function< double(const string &a) > > kApi_D = {
-};
-
 static const std::map< string, std::function< double() > > kApi_D0 = {
     { "GetFitModelDist", [](  ) { return vsp::GetFitModelDist(); } },
     { "UpdateFitModelDist", [](  ) { return vsp::UpdateFitModelDist(); } },
@@ -310,9 +307,6 @@ static const std::map< string, std::function< vec3d(const string &a, double b) >
     { "ComputeBORXSecTan", []( const string &a, double b ) { return vsp::ComputeBORXSecTan(a, b); } },
     { "ComputeXSecPnt", []( const string &a, double b ) { return vsp::ComputeXSecPnt(a, b); } },
     { "ComputeXSecTan", []( const string &a, double b ) { return vsp::ComputeXSecTan(a, b); } },
-};
-
-static const std::map< string, std::function< vec3d(const string &a, int b) > > kApi_Ei = {
 };
 
 static const std::map< string, std::function< double(const vec3d &a, int b) > > kApi_EiD = {
@@ -605,9 +599,6 @@ static const std::map< string, std::function< string(const string &a, int b) > >
     { "InsertFeaPolySparPt", []( const string &a, int b ) { return vsp::InsertFeaPolySparPt(a, b); } },
     { "ModeGetGroup", []( const string &a, int b ) { return vsp::ModeGetGroup(a, b); } },
     { "ModeGetSetting", []( const string &a, int b ) { return vsp::ModeGetSetting(a, b); } },
-};
-
-static const std::map< string, std::function< vector<string>() > > kApi_V = {
 };
 
 static const std::map< string, std::function< vector<string>() > > kApi_V0 = {
@@ -1319,9 +1310,6 @@ static const std::map< string, std::function< void(const string &a, const string
 
 static const std::map< string, std::function< string(const string &a, const string &b, const string &c, int d) > > kApi_sssiS = {
     { "InsertRoutingPtByID", []( const string &a, const string &b, const string &c, int d ) { return vsp::InsertRoutingPtByID(a, b, c, d); } },
-};
-
-static const std::map< string, std::function< void(const string &a, const string &b, const string &c, int d, const string &e, const string &f, int g) > > kApi_sssissi = {
 };
 
 static const std::map< string, std::function< string(const string &a, const string &b, const string &c, int d, const string &e, const string &f, int g) > > kApi_sssissiS = {

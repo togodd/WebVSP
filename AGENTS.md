@@ -214,6 +214,34 @@ dispatch. `SetBackground3DRelativePath` is exempt: it stores a path resolved lat
 model file, not one opened now. `scripts/test-live-files.py` fails if a hand-written facade
 function takes a file name without calling `_resolve_path`.
 
+### Python API (`dualWasmProbe/python/`)
+
+OpenVSP's Python API runs in Pyodide and reaches the same engine. Two halves:
+
+- **Generated**: `gen_live_api.py` reads `VSP_Geom_API.h`, keeps every function whose
+  parameters are plain inputs and whose return is a scalar, `vec3d` or a simple vector, and
+  writes `engine/live_api_table.inc` (C++ dispatch) and `python/live_api_table.py`
+  (`SHAPES`, `FUNCTIONS`, `DEFAULTS`, `ALIASES`, `FILE_ARGUMENTS`). **Run it after touching the
+  header**, from the repository root: `python3 web/wasm/engine/gen_live_api.py`. Never edit
+  either generated file by hand.
+- **Hand-written** (`openvsp_live.py`): everything the table cannot express -- overloads
+  (`ComputeFeaMesh`), C++ out-parameters returned as tuples (`GetBBoxSet`, `CalcAtmosphere`,
+  the `*Vec*` surface queries), `Matrix4d`, and the analysis/VSPAERO/result-tree calls.
+
+`python3 web/wasm/engine/audit_live_api.py` re-checks the bridge against the header: every
+bridged name exists with matching parameter and return types, drops only defaulted parameters,
+passes no out-parameter as an input, has a C++ table entry, and that shapes, aliases and file
+arguments all resolve. Run it with the generator; it prints one line per problem and exits 1.
+
+File-name arguments are resolved inside `/work` before dispatch (see §4). Four `Mirror*`
+functions (`MirrorMoveGeoms`, `MirrorRotateGeoms`, `MirrorDuplicateGeoms`, `FindGeomClones`)
+stay unbound: they are the engine's own entry points behind `api.moveGeoms` and friends, and a
+second Python spelling would only confuse.
+
+Host tests for this layer are `web/frontend/scripts/test-live-*.py` (plain `unittest`, no browser);
+they check argument packing and the `/work` rules. The live behaviour is checked in the browser
+through `?dualWasmProbe=1` and `window.__runPython(code)`.
+
 ### Mesh payload (`VSPM`)
 
 Written by `MeshBytes` (`engine.cpp`), read by `decodeMesh` (`api/mesh.ts`, which documents the
@@ -350,6 +378,9 @@ Windows, PowerShell. Paths relative to the repo root.
 | Dev server | `cd web\frontend; npm run dev` → http://localhost:5173/ |
 | Type-check the page | `cd web\frontend; npx tsc -b` |
 | Production build + preview | `web\wasm\serve.ps1 -Open` → http://localhost:4173/ |
+| Regenerate the Python bridge | `python3 web/wasm/engine/gen_live_api.py` (after a header change) |
+| Audit the Python bridge | `python3 web/wasm/engine/audit_live_api.py` |
+| Python bridge host tests | `cd web/frontend; for f in scripts/test-live-*.py; do python3 "$f"; done` |
 
 Toolchain on the maintainer's machine: emsdk at `..\emsdk`, ninja at `..\tools\ninja\bin`,
 Node at `C:\Program Files\nodejs`. Hard-refresh the page after rebuilding the engine (the
@@ -388,7 +419,8 @@ then deploys to GitHub Pages. Nothing is built or uploaded by hand, so any clone
   `TakeOutput` are its thread-safe entry points.
 - **Adding an operation**: the API function (C++, `VSP_Geom_API.{h,cpp}` with a doc comment), an
   `op` in `engine.cpp` `Run()` and its header comment, a route in `wasmRequest`
-  (`wasmEngine.ts`), and `api.*` in `client.ts`. Rebuild the engine.
+  (`wasmEngine.ts`), and `api.*` in `client.ts`. Rebuild the engine. A new native function that
+  fits the bridge needs only a rerun of `gen_live_api.py` and the audit.
 - **Undo.** The page's undo is OpenVSP's parm undo (Edit > Undo, through the mirrored menu).
   Parms set with `Set()` are not recorded; use `SetFromDevice()` like the GUI does, inside
   `BeginUndoGroup`/`EndUndoGroup` when one user action changes several parms.

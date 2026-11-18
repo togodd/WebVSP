@@ -9,7 +9,6 @@ SHAPES = {
 
     'B': (('string',), 'bool'),
     'B0': ((), 'bool'),
-    'D': (('string',), 'double'),
     'D0': ((), 'double'),
     'D1': (('int',), 'double'),
     'Dd': (('double',), 'double'),
@@ -17,7 +16,6 @@ SHAPES = {
     'E': (('string',), 'vec3d'),
     'EEii': (('vec3d', 'vec3d', 'int', 'int'), 'vector<vec3d>'),
     'Ed': (('string', 'double'), 'vec3d'),
-    'Ei': (('string', 'int'), 'vec3d'),
     'EiD': (('vec3d', 'int'), 'double'),
     'Ev': (('string',), 'vector<vec3d>'),
     'EvI': (('string', 'int'), 'vector<vec3d>'),
@@ -35,7 +33,6 @@ SHAPES = {
     'S0': ((), 'string'),
     'SS': (('string', 'string'), 'string'),
     'Si': (('string', 'int'), 'string'),
-    'V': ((), 'vector<string>'),
     'V0': ((), 'vector<string>'),
     'Vi': (('int',), 'vector<string>'),
     'Vii': (('vector<int>', 'int'), 'void'),
@@ -125,7 +122,6 @@ SHAPES = {
     'sssD': (('string', 'string', 'string'), 'double'),
     'sssd': (('string', 'string', 'string', 'double'), 'void'),
     'sssiS': (('string', 'string', 'string', 'int'), 'string'),
-    'sssissi': (('string', 'string', 'string', 'int', 'string', 'string', 'int'), 'void'),
     'sssissiS': (('string', 'string', 'string', 'int', 'string', 'string', 'int'), 'string'),
     'ssvi': (('string', 'string', 'vector<vec3d>', 'int'), 'void'),
     'sv': (('string', 'vector<vec3d>'), 'void'),
@@ -943,6 +939,36 @@ DEFAULTS = {
     'SetDriverGroupByID': (None, None, ('lit', -1), ('lit', -1),),
     'SetVec3dAnalysisInput': (None, None, None, ('lit', 0),),
     'SnapParm': (None, None, None, ('name', 'SET_ALL'), ('lit', False), None,),
+}
+
+# shape -> the shape whose C++ parameter list this one reuses
+ALIASES = {
+    'B': 's',
+    'B0': 'v',
+    'D0': 'v',
+    'D1': 'i',
+    'Dd': 'd',
+    'Ddd': 'dd',
+    'E': 's',
+    'Ed': 'sd',
+    'Ev': 's',
+    'EvI': 'si',
+    'I': 's',
+    'I0': 'v',
+    'I1': 'i',
+    'Ii': 'n',
+    'L': 's',
+    'Li': 'n',
+    'N': 'i',
+    'S': 's',
+    'S0': 'v',
+    'SS': 'ss',
+    'Si': 'n',
+    'V0': 'v',
+    'Vi': 'i',
+    'Vint': 's',
+    'Vs': 's',
+    'iiiS': 'iii',
 }
 
 # name -> positions of file arguments, resolved inside /work before dispatch
