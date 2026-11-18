@@ -669,6 +669,46 @@ async function run(mode: 'script' | 'console', script?: string): Promise<unknown
           }
           return value
         }
+        // Vector surface queries: pack the lists the engine expects and unpack
+        // the named arrays it returns.
+        const packedList = (key: string): string => {
+          const list = args[key]
+          if (!Array.isArray(list) || list.some(v => typeof v !== 'number' || !Number.isFinite(v)))
+            throw new WasmEngineError(400, `Invalid ${key}`, 'not_written')
+          return list.map(v => String(v)).join('\n')
+        }
+        const packedPoints = (key: string): string => {
+          const list = args[key]
+          if (!Array.isArray(list) || list.some(point => !Array.isArray(point) || point.length !== 3 ||
+            point.some((v: unknown) => typeof v !== 'number' || !Number.isFinite(v))))
+            throw new WasmEngineError(400, `Invalid ${key}`, 'not_written')
+          return list.map(point => point.join(',')).join('\n')
+        }
+        if (op === 'live_vec_proj_pnt01' || op === 'live_vec_axis_proj_pnt01') {
+          const engineOp = op === 'live_vec_proj_pnt01' ? 'liveVecProjPnt01' : 'liveVecAxisProjPnt01'
+          const items = [String(int32('surf_index'))]
+          if (op === 'live_vec_axis_proj_pnt01') items.push(String(int32('iaxis')))
+          items.push(packedPoints('points'))
+          if (args.u0s !== undefined) items.push(packedList('u0s'), packedList('w0s'))
+          return live(engineOp, text('geom_id'), packet(items))
+        }
+        if (op === 'live_vec_find_rst') {
+          const items = [String(int32('surf_index')), packedPoints('points')]
+          if (args.r0s !== undefined) items.push(packedList('r0s'), packedList('s0s'), packedList('t0s'))
+          return live('liveVecFindRST', text('geom_id'), packet(items))
+        }
+        if (op === 'live_vec_convert') {
+          const engineOp = args.to === 'lmn' ? 'liveVecConvertRSTtoLMN' : 'liveVecConvertLMNtoRST'
+          const first = args.to === 'lmn' ? 'r' : 'l'
+          const second = args.to === 'lmn' ? 's' : 'm'
+          const third = args.to === 'lmn' ? 't' : 'n'
+          return live(engineOp, text('geom_id'),
+            packet([String(int32('surf_index')), packedList(first), packedList(second), packedList(third)]))
+        }
+        if (op === 'live_vec_curvature') {
+          return live('liveVecCurvature01', text('geom_id'),
+            packet([String(int32('surf_index')), packedList('us'), packedList('ws')]))
+        }
         if (op === 'live_bbox_set' || op === 'live_scale_independent_bbox_set') {
           return live(op === 'live_bbox_set' ? 'liveBBoxSet' : 'liveScaleIndependentBBoxSet',
             String(int32('set_index')))

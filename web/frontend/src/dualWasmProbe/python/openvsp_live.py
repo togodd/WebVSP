@@ -520,6 +520,102 @@ def ComputeFeaMesh(geom_id, fea_struct_ind=None, file_type=None):
     return _call('live_fea_mesh', id=geom_id, index=fea_struct_ind, file_type=int(file_type))
 
 
+def _surface_query(operation, **arguments):
+    """Send one vector surface query; return the arrays the engine named."""
+    result = _call(operation, **arguments)
+    if not isinstance(result, dict):
+        raise OpenVSPError('Invalid vector query result', code='INVALID_RESPONSE')
+    return result
+
+
+def _point_list(points, name='points'):
+    if not isinstance(points, (list, tuple)) or not points:
+        raise ValueError('%s must be a non-empty list of 3-element points' % name)
+    packed = []
+    for point in points:
+        if not hasattr(point, '__len__') or len(point) != 3:
+            raise ValueError('%s must hold 3-element points' % name)
+        packed.append([float(point[0]), float(point[1]), float(point[2])])
+    return packed
+
+
+def _number_list(values, name):
+    if not isinstance(values, (list, tuple)):
+        raise ValueError('%s must be a list of numbers' % name)
+    return [float(v) for v in values]
+
+
+def ProjVecPnt01(geom_id, surf_indx, points):
+    """Project points onto a surface: ``(u, w, d)`` lists, one entry per point."""
+    result = _surface_query('live_vec_proj_pnt01', geom_id=geom_id, surf_index=int(surf_indx),
+                            points=_point_list(points))
+    return (result['u'], result['w'], result['d'])
+
+
+def ProjVecPnt01Guess(geom_id, surf_indx, points, u0s, w0s):
+    """As ProjVecPnt01, starting each point's search from a u/w guess."""
+    result = _surface_query('live_vec_proj_pnt01', geom_id=geom_id, surf_index=int(surf_indx),
+                            points=_point_list(points),
+                            u0s=_number_list(u0s, 'u0s'), w0s=_number_list(w0s, 'w0s'))
+    return (result['u'], result['w'], result['d'])
+
+
+def AxisProjVecPnt01(geom_id, surf_indx, iaxis, points):
+    """Project points along one axis: ``(u, w, d)`` lists."""
+    result = _surface_query('live_vec_axis_proj_pnt01', geom_id=geom_id, surf_index=int(surf_indx),
+                            iaxis=int(iaxis), points=_point_list(points))
+    return (result['u'], result['w'], result['d'])
+
+
+def AxisProjVecPnt01Guess(geom_id, surf_indx, iaxis, points, u0s, w0s):
+    """As AxisProjVecPnt01, starting each point's search from a u/w guess."""
+    result = _surface_query('live_vec_axis_proj_pnt01', geom_id=geom_id, surf_index=int(surf_indx),
+                            iaxis=int(iaxis), points=_point_list(points),
+                            u0s=_number_list(u0s, 'u0s'), w0s=_number_list(w0s, 'w0s'))
+    return (result['u'], result['w'], result['d'])
+
+
+def FindRSTVec(geom_id, surf_indx, points):
+    """Invert points to surface coordinates: ``(r, s, t, d)`` lists."""
+    result = _surface_query('live_vec_find_rst', geom_id=geom_id, surf_index=int(surf_indx),
+                            points=_point_list(points))
+    return (result['r'], result['s'], result['t'], result['d'])
+
+
+def FindRSTVecGuess(geom_id, surf_indx, points, r0s, s0s, t0s):
+    """As FindRSTVec, starting each point's search from an r/s/t guess."""
+    result = _surface_query('live_vec_find_rst', geom_id=geom_id, surf_index=int(surf_indx),
+                            points=_point_list(points),
+                            r0s=_number_list(r0s, 'r0s'), s0s=_number_list(s0s, 's0s'),
+                            t0s=_number_list(t0s, 't0s'))
+    return (result['r'], result['s'], result['t'], result['d'])
+
+
+def ConvertRSTtoLMNVec(geom_id, surf_indx, r_vec, s_vec, t_vec):
+    """Turn surface coordinates into local (LMN) ones: ``(l, m, n)`` lists."""
+    result = _surface_query('live_vec_convert', to='lmn', geom_id=geom_id,
+                            surf_index=int(surf_indx),
+                            r=_number_list(r_vec, 'r_vec'), s=_number_list(s_vec, 's_vec'),
+                            t=_number_list(t_vec, 't_vec'))
+    return (result['l'], result['m'], result['n'])
+
+
+def ConvertLMNtoRSTVec(geom_id, surf_indx, l_vec, m_vec, n_vec):
+    """Turn local (LMN) coordinates into surface ones: ``(r, s, t)`` lists."""
+    result = _surface_query('live_vec_convert', to='rst', geom_id=geom_id,
+                            surf_index=int(surf_indx),
+                            l=_number_list(l_vec, 'l_vec'), m=_number_list(m_vec, 'm_vec'),
+                            n=_number_list(n_vec, 'n_vec'))
+    return (result['r'], result['s'], result['t'])
+
+
+def CompVecCurvature01(geom_id, surf_indx, us, ws):
+    """Principal, Gaussian and mean curvature: ``(k1, k2, ka, kg)`` lists."""
+    result = _surface_query('live_vec_curvature', geom_id=geom_id, surf_index=int(surf_indx),
+                            us=_number_list(us, 'us'), ws=_number_list(ws, 'ws'))
+    return (result['k1'], result['k2'], result['ka'], result['kg'])
+
+
 def FindGeoms():
     return _call('find_geoms')
 

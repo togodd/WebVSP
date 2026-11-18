@@ -144,6 +144,10 @@
 
 // siEiidd: int (string, int, vec3d, int, int, double, double)  -- 1 functions
 
+// siLLL: vector<vec3d> (string, int, vector<double>, vector<double>, vector<double>)  -- 1 functions
+
+// siLLi: void (string, int, vector<double>, vector<double>, int)  -- 1 functions
+
 // siVint: vector<int> (string, int)  -- 1 functions
 
 // sibsD: double (string, int, bool, string)  -- 1 functions
@@ -161,6 +165,8 @@
 // siiE: vec3d (string, int, int)  -- 1 functions
 
 // siiI: int (string, int, int)  -- 2 functions
+
+// siiLL: vector<vec3d> (string, int, int, vector<double>, vector<double>)  -- 1 functions
 
 // siiS: string (string, int, int)  -- 4 functions
 
@@ -1012,6 +1018,14 @@ static const std::map< string, std::function< int(const string &a, int b, const 
     { "AddFitModelTargetPt", []( const string &a, int b, const vec3d &c, int d, int e, double f, double g ) { return vsp::AddFitModelTargetPt(a, b, c, d, e, f, g); } },
 };
 
+static const std::map< string, std::function< vector<vec3d>(const string &a, int b, const vector<double> &c, const vector<double> &d, const vector<double> &e) > > kApi_siLLL = {
+    { "CompVecPntRST", []( const string &a, int b, const vector<double> &c, const vector<double> &d, const vector<double> &e ) { return vsp::CompVecPntRST(a, b, c, d, e); } },
+};
+
+static const std::map< string, std::function< void(const string &a, int b, const vector<double> &c, const vector<double> &d, int e) > > kApi_siLLi = {
+    { "SetPCurve", []( const string &a, int b, const vector<double> &c, const vector<double> &d, int e ) { vsp::SetPCurve(a, b, c, d, e); } },
+};
+
 static const std::map< string, std::function< vector<int>(const string &a, int b) > > kApi_siVint = {
     { "GetDriverGroup", []( const string &a, int b ) { return vsp::GetDriverGroup(a, b); } },
 };
@@ -1053,6 +1067,10 @@ static const std::map< string, std::function< vec3d(const string &a, int b, int 
 static const std::map< string, std::function< int(const string &a, int b, int c) > > kApi_siiI = {
     { "MoveFeaPolySparPt", []( const string &a, int b, int c ) { return vsp::MoveFeaPolySparPt(a, b, c); } },
     { "MoveRoutingPt", []( const string &a, int b, int c ) { return vsp::MoveRoutingPt(a, b, c); } },
+};
+
+static const std::map< string, std::function< vector<vec3d>(const string &a, int b, int c, const vector<double> &d, const vector<double> &e) > > kApi_siiLL = {
+    { "CompVecDegenPnt01", []( const string &a, int b, int c, const vector<double> &d, const vector<double> &e ) { return vsp::CompVecDegenPnt01(a, b, c, d, e); } },
 };
 
 static const std::map< string, std::function< string(const string &a, int b, int c) > > kApi_siiS = {

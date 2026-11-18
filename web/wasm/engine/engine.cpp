@@ -45,6 +45,9 @@
 //     Page-side routes are defined in wasmEngine.ts; this is not a remote API.
 //   guardedUpdate                        explicit Update(true), epoch-guarded and write-preflighted
 //   syncProbeFile(a=random scratch path) fixed diagnostic: read and replace a bounded sentinel
+//   liveVecProjPnt01, liveVecAxisProjPnt01, liveVecFindRST, liveVecConvertRSTtoLMN,
+//   liveVecConvertLMNtoRST, liveVecCurvature01
+//     (a=geom, b=packet: surface, [axis], lists[, starting lists]) -> named arrays
 //   liveBBoxSet, liveScaleIndependentBBoxSet(a=set)   {"ok":bool,"box":[xmin,ymin,zmin,xlen,ylen,zlen]}
 //   liveAtmosphere(a=alt,b=delta_temp,value=type)     [temp,pres,pres_ratio,rho_ratio]
 //   newModel, readFile(a=path), writeFile(a=path)   (paths in the in-memory file system)
@@ -4089,6 +4092,48 @@ void RunImpl( const Job &j )
             const vec3d v = it->second( a );
             return Result( j.id, TakeErrors(), "[" + Num( v.x() ) + "," + Num( v.y() ) + "," + Num( v.z() ) + "]" );
         }
+        if ( shape == "siLLL" || shape == "siiLL" )
+        {
+            if ( !need( 5 ) ) return missing();
+            int b = 0, c = 0;
+            if ( !as_int( 1, b ) ) return Result( j.id, "Invalid integer argument", "" );
+            vector< double > first, second;
+            if ( shape == "siLLL" )
+            {
+                vector< double > third;
+                if ( !as_double_list( items[2], first ) || !as_double_list( items[3], second ) ||
+                     !as_double_list( items[4], third ) )
+                    return Result( j.id, "Invalid numeric list", "" );
+                const auto it = kApi_siLLL.find( j.a );
+                if ( it == kApi_siLLL.end() ) return missing();
+                const vector< vec3d > points = it->second( items[0], b, first, second, third );
+                const string out = LiveVec3dArray( points );
+                if ( out.empty() && !points.empty() ) return Result( j.id, "Non-finite vector result", "" );
+                return Result( j.id, TakeErrors(), out );
+            }
+            if ( !as_int( 2, c ) || c < 0 ) return Result( j.id, "Invalid integer argument", "" );
+            if ( !as_double_list( items[3], first ) || !as_double_list( items[4], second ) )
+                return Result( j.id, "Invalid numeric list", "" );
+            const auto it = kApi_siiLL.find( j.a );
+            if ( it == kApi_siiLL.end() ) return missing();
+            const vector< vec3d > points = it->second( items[0], b, c, first, second );
+            const string out = LiveVec3dArray( points );
+            if ( out.empty() && !points.empty() ) return Result( j.id, "Non-finite vector result", "" );
+            return Result( j.id, TakeErrors(), out );
+        }
+        if ( shape == "siLLi" )
+        {
+            if ( !need( 5 ) ) return missing();
+            int b = 0, e = 0;
+            vector< double > first, second;
+            if ( !as_int( 1, b ) || !as_double_list( items[2], first ) ||
+                 !as_double_list( items[3], second ) || !as_int( 4, e ) )
+                return Result( j.id, "Invalid argument", "" );
+            const auto it = kApi_siLLi.find( j.a );
+            if ( it == kApi_siLLi.end() ) return missing();
+            it->second( items[0], b, first, second, e );
+            return Result( j.id, TakeErrors(), "null" );
+        }
         if ( shape == "ssd" )
         {
             if ( !need( 3 ) ) return missing();
@@ -6320,6 +6365,172 @@ void RunImpl( const Job &j )
         string err = TakeErrors();
         Watch( "Rename model file", false );
         return Result( j.id, err, "null" );
+    }
+    // ---- Vector surface queries: C++ out-parameters as JSON arrays --------
+    // Each op takes a length-prefixed packet in b: the surface index first, then
+    // the call's own items (point lists, coordinate lists, an axis index). The
+    // out-parameters come back under fixed keys.
+    if ( j.op == "liveVecProjPnt01" || j.op == "liveVecAxisProjPnt01" || j.op == "liveVecFindRST" ||
+         j.op == "liveVecConvertRSTtoLMN" || j.op == "liveVecConvertLMNtoRST" || j.op == "liveVecCurvature01" )
+    {
+        vector< string > items;
+        if ( !live_packet( j.b, items ) || items.size() < 2 )
+            return Result( j.id, "Invalid vector query arguments", "" );
+        auto as_index = [ & ]( size_t i, int &out )
+        {
+            char *end = nullptr;
+            const long value = std::strtol( items[i].c_str(), &end, 10 );
+            if ( items[i].empty() || end != items[i].c_str() + items[i].size() ||
+                 value < -2147483648L || value > 2147483647L ) return false;
+            out = static_cast< int >( value );
+            return true;
+        };
+        auto as_doubles = [ & ]( size_t i, vector< double > &out )
+        {
+            out.clear();
+            size_t pos = 0;
+            while ( pos <= items[i].size() )
+            {
+                const size_t nl = items[i].find( '\n', pos );
+                const string entry = items[i].substr( pos, nl == string::npos ? string::npos : nl - pos );
+                if ( !entry.empty() )
+                {
+                    char *end = nullptr;
+                    const double value = std::strtod( entry.c_str(), &end );
+                    if ( end != entry.c_str() + entry.size() || !std::isfinite( value ) ) return false;
+                    out.push_back( value );
+                }
+                if ( nl == string::npos ) break;
+                pos = nl + 1;
+            }
+            return true;
+        };
+        auto as_points = [ & ]( size_t i, vector< vec3d > &out )
+        {
+            out.clear();
+            size_t pos = 0;
+            while ( pos <= items[i].size() )
+            {
+                const size_t nl = items[i].find( '\n', pos );
+                const string entry = items[i].substr( pos, nl == string::npos ? string::npos : nl - pos );
+                if ( !entry.empty() )
+                {
+                    const size_t c1 = entry.find( ',' ), c2 = entry.find( ',', c1 + 1 );
+                    if ( c1 == string::npos || c2 == string::npos ) return false;
+                    char *e1 = nullptr, *e2 = nullptr, *e3 = nullptr;
+                    const string xs = entry.substr( 0, c1 ), ys = entry.substr( c1 + 1, c2 - c1 - 1 ), zs = entry.substr( c2 + 1 );
+                    const double x = std::strtod( xs.c_str(), &e1 ), y = std::strtod( ys.c_str(), &e2 ), z = std::strtod( zs.c_str(), &e3 );
+                    if ( xs.empty() || ys.empty() || zs.empty() || *e1 || *e2 || *e3 ||
+                         !std::isfinite( x ) || !std::isfinite( y ) || !std::isfinite( z ) ) return false;
+                    out.push_back( vec3d( x, y, z ) );
+                }
+                if ( nl == string::npos ) break;
+                pos = nl + 1;
+            }
+            return true;
+        };
+        // Non-finite entries become null rather than failing the whole query: a
+        // sharp edge makes the curvature NaN at that point, and the caller still
+        // needs the other points' values.
+        auto arrays_json = [ & ]( const vector< string > &keys, const vector< vector< double > > &values )
+        {
+            string out = "{";
+            for ( size_t i = 0; i < keys.size(); ++i )
+            {
+                string encoded = "[";
+                for ( size_t k = 0; k < values[i].size(); ++k )
+                {
+                    if ( k ) encoded += ",";
+                    encoded += std::isfinite( values[i][k] ) ? Num( values[i][k] ) : string( "null" );
+                }
+                encoded += "]";
+                out += ( i ? "," : "" ) + Quote( keys[i] ) + ":" + encoded;
+            }
+            return out + "}";
+        };
+
+        int surf = 0;
+        if ( !as_index( 0, surf ) ) return Result( j.id, "Invalid surface index", "" );
+        if ( j.op == "liveVecConvertRSTtoLMN" || j.op == "liveVecConvertLMNtoRST" )
+        {
+            vector< double > first, second, third;
+            if ( !as_doubles( 1, first ) || !as_doubles( 2, second ) || !as_doubles( 3, third ) )
+                return Result( j.id, "Invalid numeric list", "" );
+            vector< double > outFirst, outSecond, outThird;
+            if ( j.op == "liveVecConvertRSTtoLMN" )
+                vsp::ConvertRSTtoLMNVec( j.a, surf, first, second, third, outFirst, outSecond, outThird );
+            else
+                vsp::ConvertLMNtoRSTVec( j.a, surf, first, second, third, outFirst, outSecond, outThird );
+            string err = TakeParmErrors( true );
+            if ( !err.empty() ) return Result( j.id, err, "" );
+            const vector< string > keys = j.op == "liveVecConvertRSTtoLMN"
+                ? vector< string >{ "l", "m", "n" } : vector< string >{ "r", "s", "t" };
+            return Result( j.id, "", arrays_json( keys, { outFirst, outSecond, outThird } ) );
+        }
+        if ( j.op == "liveVecCurvature01" )
+        {
+            vector< double > us, ws;
+            if ( !as_doubles( 1, us ) || !as_doubles( 2, ws ) )
+                return Result( j.id, "Invalid numeric list", "" );
+            vector< double > k1, k2, ka, kg;
+            vsp::CompVecCurvature01( j.a, surf, us, ws, k1, k2, ka, kg );
+            const string err = TakeParmErrors( true );
+            if ( !err.empty() ) return Result( j.id, err, "" );
+            return Result( j.id, "", arrays_json( { "k1", "k2", "ka", "kg" }, { k1, k2, ka, kg } ) );
+        }
+
+        vector< vec3d > points;
+        size_t next = 1;
+        int iaxis = 0;
+        if ( j.op == "liveVecAxisProjPnt01" )
+        {
+            if ( !as_index( 1, iaxis ) ) return Result( j.id, "Invalid axis index", "" );
+            next = 2;
+        }
+        if ( !as_points( next, points ) ) return Result( j.id, "Invalid point list", "" );
+        next += 1;
+        vector< double > a0, b0;
+        const bool guess = items.size() > next;
+        if ( guess )
+        {
+            if ( !as_doubles( next, a0 ) ) return Result( j.id, "Invalid numeric list", "" );
+            next += 1;
+            if ( j.op == "liveVecProjPnt01" || j.op == "liveVecAxisProjPnt01" || j.op == "liveVecFindRST" )
+            {
+                if ( next >= items.size() || !as_doubles( next, b0 ) )
+                    return Result( j.id, "Invalid numeric list", "" );
+                next += 1;
+            }
+        }
+        // FindRSTVecGuess takes three starting lists; reuse a0/b0 and the rest.
+        vector< double > c0;
+        if ( guess && j.op == "liveVecFindRST" && items.size() > next )
+        {
+            if ( !as_doubles( next, c0 ) ) return Result( j.id, "Invalid numeric list", "" );
+            next += 1;
+        }
+        if ( next != items.size() ) return Result( j.id, "Invalid vector query arguments", "" );
+
+        vector< double > first, second, third, fourth;
+        if ( j.op == "liveVecProjPnt01" )
+        {
+            if ( guess ) vsp::ProjVecPnt01Guess( j.a, surf, points, a0, b0, first, second, third );
+            else vsp::ProjVecPnt01( j.a, surf, points, first, second, third );
+        }
+        else if ( j.op == "liveVecAxisProjPnt01" )
+        {
+            if ( guess ) vsp::AxisProjVecPnt01Guess( j.a, surf, iaxis, points, a0, b0, first, second, third );
+            else vsp::AxisProjVecPnt01( j.a, surf, iaxis, points, first, second, third );
+        }
+        else if ( guess )
+            vsp::FindRSTVecGuess( j.a, surf, points, a0, b0, c0, first, second, third, fourth );
+        else
+            vsp::FindRSTVec( j.a, surf, points, first, second, third, fourth );
+        const string err = TakeParmErrors( true );
+        if ( !err.empty() ) return Result( j.id, err, "" );
+        return Result( j.id, "", j.op == "liveVecFindRST"
+            ? arrays_json( { "r", "s", "t", "d" }, { first, second, third, fourth } )
+            : arrays_json( { "u", "w", "d" }, { first, second, third } ) );
     }
     if ( j.op == "liveBBoxSet" || j.op == "liveScaleIndependentBBoxSet" )
     {
