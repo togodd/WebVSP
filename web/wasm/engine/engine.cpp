@@ -4087,6 +4087,190 @@ void RunImpl( const Job &j )
             const vec3d v = it->second( a );
             return Result( j.id, TakeErrors(), "[" + Num( v.x() ) + "," + Num( v.y() ) + "," + Num( v.z() ) + "]" );
         }
+        if ( shape == "ssI" || shape == "ssB" )
+        {
+            if ( !need( 2 ) ) return missing();
+            if ( shape == "ssI" )
+            {
+                const auto it = kApi_ssI.find( j.a );
+                if ( it == kApi_ssI.end() ) return missing();
+                return Result( j.id, TakeErrors(), std::to_string( it->second( items[0], items[1] ) ) );
+            }
+            const auto it = kApi_ssB.find( j.a );
+            if ( it == kApi_ssB.end() ) return missing();
+            return Result( j.id, TakeErrors(), it->second( items[0], items[1] ) ? "true" : "false" );
+        }
+        if ( shape == "iB" )
+        {
+            if ( !need( 1 ) ) return missing();
+            int a = 0;
+            if ( !as_int( 0, a ) ) return Result( j.id, "Invalid integer argument", "" );
+            const auto it = kApi_iB.find( j.a );
+            if ( it == kApi_iB.end() ) return missing();
+            return Result( j.id, TakeErrors(), it->second( a ) ? "true" : "false" );
+        }
+        if ( shape == "iVint" || shape == "siVint" )
+        {
+            if ( shape == "iVint" ? !need( 1 ) : !need( 2 ) ) return missing();
+            vector< int > values;
+            if ( shape == "iVint" )
+            {
+                int a = 0;
+                if ( !as_int( 0, a ) ) return Result( j.id, "Invalid integer argument", "" );
+                const auto it = kApi_iVint.find( j.a );
+                if ( it == kApi_iVint.end() ) return missing();
+                values = it->second( a );
+            }
+            else
+            {
+                int b = 0;
+                if ( !as_int( 1, b ) ) return Result( j.id, "Invalid integer argument", "" );
+                const auto it = kApi_siVint.find( j.a );
+                if ( it == kApi_siVint.end() ) return missing();
+                values = it->second( items[0], b );
+            }
+            string out = "[";
+            for ( size_t i = 0; i < values.size(); ++i ) out += ( i ? "," : "" ) + std::to_string( values[i] );
+            return Result( j.id, TakeErrors(), out + "]" );
+        }
+        if ( shape == "sddS" || shape == "idS" || shape == "sdI" || shape == "sidI" )
+        {
+            double number = 0;
+            if ( shape == "sddS" )
+            {
+                if ( !need( 3 ) ) return missing();
+                double b = 0, c = 0;
+                if ( !as_double( 1, b ) || !as_double( 2, c ) ) return Result( j.id, "Invalid numeric argument", "" );
+                const auto it = kApi_sddS.find( j.a );
+                if ( it == kApi_sddS.end() ) return missing();
+                return Result( j.id, TakeErrors(), Quote( it->second( items[0], b, c ) ) );
+            }
+            if ( shape == "idS" )
+            {
+                if ( !need( 2 ) ) return missing();
+                int a = 0;
+                if ( !as_int( 0, a ) || !as_double( 1, number ) ) return Result( j.id, "Invalid argument", "" );
+                const auto it = kApi_idS.find( j.a );
+                if ( it == kApi_idS.end() ) return missing();
+                return Result( j.id, TakeErrors(), Quote( it->second( a, number ) ) );
+            }
+            if ( shape == "sdI" )
+            {
+                if ( !need( 2 ) ) return missing();
+                if ( !as_double( 1, number ) ) return Result( j.id, "Invalid numeric argument", "" );
+                const auto it = kApi_sdI.find( j.a );
+                if ( it == kApi_sdI.end() ) return missing();
+                return Result( j.id, TakeErrors(), std::to_string( it->second( items[0], number ) ) );
+            }
+            if ( !need( 3 ) ) return missing();
+            int b = 0;
+            if ( !as_int( 1, b ) || !as_double( 2, number ) ) return Result( j.id, "Invalid argument", "" );
+            const auto it = kApi_sidI.find( j.a );
+            if ( it == kApi_sidI.end() ) return missing();
+            return Result( j.id, TakeErrors(), std::to_string( it->second( items[0], b, number ) ) );
+        }
+        if ( shape == "issS" )
+        {
+            if ( !need( 3 ) ) return missing();
+            int a = 0;
+            if ( !as_int( 0, a ) ) return Result( j.id, "Invalid integer argument", "" );
+            const auto it = kApi_issS.find( j.a );
+            if ( it == kApi_issS.end() ) return missing();
+            return Result( j.id, TakeErrors(), Quote( it->second( a, items[1], items[2] ) ) );
+        }
+        if ( shape == "isi" || shape == "ssii" )
+        {
+            if ( !need( shape == "isi" ? 3 : 4 ) ) return missing();
+            if ( shape == "isi" )
+            {
+                int a = 0, c = 0;
+                if ( !as_int( 0, a ) || !as_int( 2, c ) ) return Result( j.id, "Invalid integer argument", "" );
+                const auto it = kApi_isi.find( j.a );
+                if ( it == kApi_isi.end() ) return missing();
+                it->second( a, items[1], c );
+                return Result( j.id, TakeErrors(), "null" );
+            }
+            int c = 0, d = 0;
+            if ( !as_int( 2, c ) || !as_int( 3, d ) ) return Result( j.id, "Invalid integer argument", "" );
+            const auto it = kApi_ssii.find( j.a );
+            if ( it == kApi_ssii.end() ) return missing();
+            it->second( items[0], items[1], c, d );
+            return Result( j.id, TakeErrors(), "null" );
+        }
+        if ( shape == "sibsD" || shape == "sdbibsD" )
+        {
+            if ( shape == "sibsD" )
+            {
+                if ( !need( 4 ) ) return missing();
+                int b = 0;
+                bool c = false;
+                if ( !as_int( 1, b ) || !as_bool( 2, c ) ) return Result( j.id, "Invalid argument", "" );
+                const auto it = kApi_sibsD.find( j.a );
+                if ( it == kApi_sibsD.end() ) return missing();
+                return Result( j.id, TakeErrors(), Num( it->second( items[0], b, c, items[3] ) ) );
+            }
+            if ( !need( 6 ) ) return missing();
+            double b = 0;
+            bool c = false, e = false;
+            int d = 0;
+            if ( !as_double( 1, b ) || !as_bool( 2, c ) || !as_int( 3, d ) || !as_bool( 4, e ) )
+                return Result( j.id, "Invalid argument", "" );
+            const auto it = kApi_sdbibsD.find( j.a );
+            if ( it == kApi_sdbibsD.end() ) return missing();
+            return Result( j.id, TakeErrors(), Num( it->second( items[0], b, c, d, e, items[5] ) ) );
+        }
+        if ( shape == "sssd" || shape == "sssD" )
+        {
+            if ( shape == "sssd" )
+            {
+                if ( !need( 4 ) ) return missing();
+                double d = 0;
+                if ( !as_double( 3, d ) ) return Result( j.id, "Invalid numeric argument", "" );
+                const auto it = kApi_sssd.find( j.a );
+                if ( it == kApi_sssd.end() ) return missing();
+                it->second( items[0], items[1], items[2], d );
+                return Result( j.id, TakeErrors(), "null" );
+            }
+            if ( !need( 3 ) ) return missing();
+            const auto it = kApi_sssD.find( j.a );
+            if ( it == kApi_sssD.end() ) return missing();
+            return Result( j.id, TakeErrors(), Num( it->second( items[0], items[1], items[2] ) ) );
+        }
+        if ( shape == "svL" )
+        {
+            if ( !need( 2 ) ) return missing();
+            vector< double > values;
+            if ( !as_double_list( items[1], values ) ) return Result( j.id, "Invalid numeric list", "" );
+            const auto it = kApi_svL.find( j.a );
+            if ( it == kApi_svL.end() ) return missing();
+            it->second( items[0], values );
+            return Result( j.id, TakeErrors(), "null" );
+        }
+        if ( shape == "sEEEEdd" )
+        {
+            if ( !need( 7 ) ) return missing();
+            vec3d b, c, d, e;
+            double f = 0, g = 0;
+            if ( !as_vec3d( 1, b ) || !as_vec3d( 2, c ) || !as_vec3d( 3, d ) || !as_vec3d( 4, e ) ||
+                 !as_double( 5, f ) || !as_double( 6, g ) )
+                return Result( j.id, "Invalid argument", "" );
+            const auto it = kApi_sEEEEdd.find( j.a );
+            if ( it == kApi_sEEEEdd.end() ) return missing();
+            it->second( items[0], b, c, d, e, f, g );
+            return Result( j.id, TakeErrors(), "null" );
+        }
+        if ( shape == "siibb" )
+        {
+            if ( !need( 5 ) ) return missing();
+            int b = 0, c = 0;
+            bool d = false, e = false;
+            if ( !as_int( 1, b ) || !as_int( 2, c ) || !as_bool( 3, d ) || !as_bool( 4, e ) )
+                return Result( j.id, "Invalid argument", "" );
+            const auto it = kApi_siibb.find( j.a );
+            if ( it == kApi_siibb.end() ) return missing();
+            it->second( items[0], b, c, d, e );
+            return Result( j.id, TakeErrors(), "null" );
+        }
         if ( shape == "sss" )
         {
             if ( !need( 3 ) ) return missing();
