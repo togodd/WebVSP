@@ -38,6 +38,14 @@ SHAPES = {
     'ibi': ['int', 'bool', 'int'],
     'ddd': ['double', 'double', 'double'],
     'iiEb': ['int', 'int', 'vec3d', 'bool'],
+    'svv': ['string', 'vector<vec3d>', 'vector<vec3d>'],
+    'siv': ['string', 'int', 'vector<vec3d>'],
+    'ssvi': ['string', 'string', 'vector<vec3d>', 'int'],
+    'Evd': ['string', 'double'],
+    'Evs': ['string', 'string'],
+    'EvsI': ['string', 'string', 'int'],
+    'idddb': ['int', 'double', 'double', 'double', 'bool'],
+    'idddd': ['int', 'double', 'double', 'double', 'double'],
     's': ['string'],
     'i': ['int'],
     'n': ['string', 'int'],
@@ -91,6 +99,9 @@ SHAPES = {
 }
 
 RETURNS = {'v': 'void', 'b': 'void', 'iii': 'void', 'iiiS': 'string', 'ibi': 'string',
+           'svv': 'void', 'siv': 'void', 'ssvi': 'void',
+           'Evd': 'vector<vec3d>', 'Evs': 'vector<vec3d>', 'EvsI': 'vector<vec3d>',
+           'idddb': 'vector<vec3d>', 'idddd': 'vector<vec3d>',
            'ddd': 'void', 'iiEb': 'string',
            's': 'void', 'i': 'void', 'n': 'void', 'ss': 'void', 'sb': 'void',
            'ns': 'void', 'nn': 'void', 'ib': 'void', 'sii': 'void',
@@ -250,6 +261,13 @@ def cpp_tables(rows):
 def write_cpp(rows):
     out, groups = cpp_tables(rows)
     params = {'v': '', 'b': 'bool a', 'iii': 'int a, int b, int c',
+              'svv': 'const string &a, const vector<vec3d> &b, const vector<vec3d> &c',
+              'siv': 'const string &a, int b, const vector<vec3d> &c',
+              'ssvi': 'const string &a, const string &b, const vector<vec3d> &c, int d',
+              'Evd': 'const string &a, double b', 'Evs': 'const string &a, const string &b',
+              'EvsI': 'const string &a, const string &b, int c',
+              'idddb': 'int a, double b, double c, double d, bool e',
+              'idddd': 'int a, double b, double c, double d, double e',
               'ibi': 'int a, bool b, int c', 'ddd': 'double a, double b, double c',
               'iiEb': 'int a, int b, const vec3d &c, bool d',
               's': 'const string &a', 'i': 'int a', 'n': 'const string &a, int b',
@@ -272,6 +290,9 @@ def write_cpp(rows):
               'sL': 'const string &a, int b, const vector<double> &c',
               'sis': 'const string &a, int b, const string &c', 'sd': 'const string &a, double b'}
     call = {'v': '', 'b': 'a', 'iii': 'a, b, c', 'ibi': 'a, b, c', 'ddd': 'a, b, c',
+            'svv': 'a, b, c', 'siv': 'a, b, c', 'ssvi': 'a, b, c, d',
+            'Evd': 'a, b', 'Evs': 'a, b', 'EvsI': 'a, b, c',
+            'idddb': 'a, b, c, d, e', 'idddd': 'a, b, c, d, e',
             'iiEb': 'a, b, c, d', 's': 'a', 'i': 'a', 'n': 'a, b', 'ss': 'a, b', 'sb': 'a, b',
             'ns': 'a, b', 'nn': 'a, b', 'ib': 'a, b', 'sii': 'a, b, c',
             'sis': 'a, b, c', 'sd': 'a, b', 'sdd': 'a, b, c', 'ssi': 'a, b, c',

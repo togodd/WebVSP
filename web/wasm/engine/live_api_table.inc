@@ -26,6 +26,12 @@
 
 // EvI: vector<vec3d> (string, int)  -- 3 functions
 
+// Evd: vector<vec3d> (string, double)  -- 1 functions
+
+// Evs: vector<vec3d> (string, string)  -- 2 functions
+
+// EvsI: vector<vec3d> (string, string, int)  -- 1 functions
+
 // I: int (string)  -- 28 functions
 
 // I0: int ()  -- 26 functions
@@ -68,6 +74,10 @@
 
 // ibi: string (int, bool, int)  -- 1 functions
 
+// idddb: vector<vec3d> (int, double, double, double, bool)  -- 2 functions
+
+// idddd: vector<vec3d> (int, double, double, double, double)  -- 1 functions
+
 // iiEb: string (int, int, vec3d, bool)  -- 1 functions
 
 // iii: void (int, int, int)  -- 1 functions
@@ -106,11 +116,17 @@
 
 // sis: void (string, int, string)  -- 10 functions
 
+// siv: void (string, int, vector<vec3d>)  -- 1 functions
+
 // ss: void (string, string)  -- 76 functions
 
 // ssi: void (string, string, int)  -- 3 functions
 
+// ssvi: void (string, string, vector<vec3d>, int)  -- 1 functions
+
 // sv: void (string, vector<vec3d>)  -- 5 functions
+
+// svv: void (string, vector<vec3d>, vector<vec3d>)  -- 2 functions
 
 // v: void ()  -- 50 functions
 
@@ -192,6 +208,19 @@ static const std::map< string, std::function< vector<vec3d>(const string &a, int
     { "ControlSurfaceHingeLine", []( const string &a, int b ) { return vsp::ControlSurfaceHingeLine(a, b); } },
     { "GetAllRoutingPtCoords", []( const string &a, int b ) { return vsp::GetAllRoutingPtCoords(a, b); } },
     { "GetRoutingCurve", []( const string &a, int b ) { return vsp::GetRoutingCurve(a, b); } },
+};
+
+static const std::map< string, std::function< vector<vec3d>(const string &a, double b) > > kApi_Evd = {
+    { "GetAirfoilCoordinates", []( const string &a, double b ) { return vsp::GetAirfoilCoordinates(a, b); } },
+};
+
+static const std::map< string, std::function< vector<vec3d>(const string &a, const string &b) > > kApi_Evs = {
+    { "ReadBORFileXSec", []( const string &a, const string &b ) { return vsp::ReadBORFileXSec(a, b); } },
+    { "ReadFileXSec", []( const string &a, const string &b ) { return vsp::ReadFileXSec(a, b); } },
+};
+
+static const std::map< string, std::function< vector<vec3d>(const string &a, const string &b, int c) > > kApi_EvsI = {
+    { "GetVec3dAnalysisInput", []( const string &a, const string &b, int c ) { return vsp::GetVec3dAnalysisInput(a, b, c); } },
 };
 
 static const std::map< string, std::function< int(const string &a) > > kApi_I = {
@@ -595,6 +624,15 @@ static const std::map< string, std::function< string(int a, bool b, int c) > > k
     { "ComputeCompGeom", []( int a, bool b, int c ) { return vsp::ComputeCompGeom(a, b, c); } },
 };
 
+static const std::map< string, std::function< vector<vec3d>(int a, double b, double c, double d, bool e) > > kApi_idddb = {
+    { "GetHersheyBarDragDist", []( int a, double b, double c, double d, bool e ) { return vsp::GetHersheyBarDragDist(a, b, c, d, e); } },
+    { "GetHersheyBarLiftDist", []( int a, double b, double c, double d, bool e ) { return vsp::GetHersheyBarLiftDist(a, b, c, d, e); } },
+};
+
+static const std::map< string, std::function< vector<vec3d>(int a, double b, double c, double d, double e) > > kApi_idddd = {
+    { "GetVKTAirfoilPnts", []( int a, double b, double c, double d, double e ) { return vsp::GetVKTAirfoilPnts(a, b, c, d, e); } },
+};
+
 static const std::map< string, std::function< string(int a, int b, const vec3d &c, bool d) > > kApi_iiEb = {
     { "ComputePlaneSlice", []( int a, int b, const vec3d &c, bool d ) { return vsp::ComputePlaneSlice(a, b, c, d); } },
 };
@@ -831,6 +869,10 @@ static const std::map< string, std::function< void(const string &a, int b, const
     { "SetSkinSpineName", []( const string &a, int b, const string &c ) { vsp::SetSkinSpineName(a, b, c); } },
 };
 
+static const std::map< string, std::function< void(const string &a, int b, const vector<vec3d> &c) > > kApi_siv = {
+    { "AddFitModelTargetPts", []( const string &a, int b, const vector<vec3d> &c ) { vsp::AddFitModelTargetPts(a, b, c); } },
+};
+
 static const std::map< string, std::function< void(const string &a, const string &b) > > kApi_ss = {
     { "AddFeaAssemblyStructure", []( const string &a, const string &b ) { vsp::AddFeaAssemblyStructure(a, b); } },
     { "AddFeaStructureToAssembly", []( const string &a, const string &b ) { vsp::AddFeaStructureToAssembly(a, b); } },
@@ -916,12 +958,21 @@ static const std::map< string, std::function< void(const string &a, const string
     { "ReorderFeaLayer", []( const string &a, const string &b, int c ) { vsp::ReorderFeaLayer(a, b, c); } },
 };
 
+static const std::map< string, std::function< void(const string &a, const string &b, const vector<vec3d> &c, int d) > > kApi_ssvi = {
+    { "SetVec3dAnalysisInput", []( const string &a, const string &b, const vector<vec3d> &c, int d ) { vsp::SetVec3dAnalysisInput(a, b, c, d); } },
+};
+
 static const std::map< string, std::function< void(const string &a, const vector<vec3d> &b) > > kApi_sv = {
     { "SetAirfoilLowerPnts", []( const string &a, const vector<vec3d> &b ) { vsp::SetAirfoilLowerPnts(a, b); } },
     { "SetAirfoilUpperPnts", []( const string &a, const vector<vec3d> &b ) { vsp::SetAirfoilUpperPnts(a, b); } },
     { "SetAttributeVec3d", []( const string &a, const vector<vec3d> &b ) { vsp::SetAttributeVec3d(a, b); } },
     { "SetBORAirfoilLowerPnts", []( const string &a, const vector<vec3d> &b ) { vsp::SetBORAirfoilLowerPnts(a, b); } },
     { "SetBORAirfoilUpperPnts", []( const string &a, const vector<vec3d> &b ) { vsp::SetBORAirfoilUpperPnts(a, b); } },
+};
+
+static const std::map< string, std::function< void(const string &a, const vector<vec3d> &b, const vector<vec3d> &c) > > kApi_svv = {
+    { "SetAirfoilPnts", []( const string &a, const vector<vec3d> &b, const vector<vec3d> &c ) { vsp::SetAirfoilPnts(a, b, c); } },
+    { "SetBORAirfoilPnts", []( const string &a, const vector<vec3d> &b, const vector<vec3d> &c ) { vsp::SetBORAirfoilPnts(a, b, c); } },
 };
 
 static const std::map< string, std::function< void() > > kApi_v = {

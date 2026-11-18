@@ -3874,6 +3874,89 @@ void RunImpl( const Job &j )
             if ( it == kApi_ibi.end() ) return missing();
             return Result( j.id, TakeErrors(), Quote( it->second( a, b, c ) ) );
         }
+        if ( shape == "svv" || shape == "siv" || shape == "ssvi" )
+        {
+            if ( !need( shape == "ssvi" ? 4 : 3 ) ) return missing();
+            int number = 0;
+            if ( shape == "siv" && !as_int( 1, number ) ) return Result( j.id, "Invalid integer argument", "" );
+            if ( shape == "ssvi" && !as_int( 3, number ) ) return Result( j.id, "Invalid integer argument", "" );
+            vector< vec3d > first;
+            if ( !as_vec3d_list( items[2], first ) ) return Result( j.id, "Invalid point list", "" );
+            if ( shape == "svv" )
+            {
+                vector< vec3d > second;
+                if ( !as_vec3d_list( items[2], second ) ) return Result( j.id, "Invalid point list", "" );
+                const auto it = kApi_svv.find( j.a );
+                if ( it == kApi_svv.end() ) return missing();
+                it->second( items[0], first, second );
+                return Result( j.id, TakeErrors(), "null" );
+            }
+            if ( shape == "siv" )
+            {
+                const auto it = kApi_siv.find( j.a );
+                if ( it == kApi_siv.end() ) return missing();
+                it->second( items[0], number, first );
+                return Result( j.id, TakeErrors(), "null" );
+            }
+            const auto it = kApi_ssvi.find( j.a );
+            if ( it == kApi_ssvi.end() ) return missing();
+            it->second( items[0], items[1], first, number );
+            return Result( j.id, TakeErrors(), "null" );
+        }
+        if ( shape == "Evd" || shape == "Evs" || shape == "EvsI" || shape == "idddb" || shape == "idddd" )
+        {
+            const size_t count = ( shape == "Evd" || shape == "Evs" ) ? 2 : ( shape == "EvsI" ? 3 : 5 );
+            if ( !need( count ) ) return missing();
+            vector< vec3d > values;
+            if ( shape == "Evd" )
+            {
+                double b = 0;
+                if ( !as_double( 1, b ) ) return Result( j.id, "Invalid numeric argument", "" );
+                const auto it = kApi_Evd.find( j.a );
+                if ( it == kApi_Evd.end() ) return missing();
+                values = it->second( items[0], b );
+            }
+            else if ( shape == "Evs" )
+            {
+                const auto it = kApi_Evs.find( j.a );
+                if ( it == kApi_Evs.end() ) return missing();
+                values = it->second( items[0], items[1] );
+            }
+            else if ( shape == "EvsI" )
+            {
+                int c = 0;
+                if ( !as_int( 2, c ) ) return Result( j.id, "Invalid integer argument", "" );
+                const auto it = kApi_EvsI.find( j.a );
+                if ( it == kApi_EvsI.end() ) return missing();
+                values = it->second( items[0], items[1], c );
+            }
+            else
+            {
+                int a = 0;
+                double b = 0, c = 0, d = 0;
+                if ( !as_int( 0, a ) || !as_double( 1, b ) || !as_double( 2, c ) || !as_double( 3, d ) )
+                    return Result( j.id, "Invalid argument", "" );
+                if ( shape == "idddb" )
+                {
+                    bool e = false;
+                    if ( !as_bool( 4, e ) ) return Result( j.id, "Invalid boolean argument", "" );
+                    const auto it = kApi_idddb.find( j.a );
+                    if ( it == kApi_idddb.end() ) return missing();
+                    values = it->second( a, b, c, d, e );
+                }
+                else
+                {
+                    double e = 0;
+                    if ( !as_double( 4, e ) ) return Result( j.id, "Invalid numeric argument", "" );
+                    const auto it = kApi_idddd.find( j.a );
+                    if ( it == kApi_idddd.end() ) return missing();
+                    values = it->second( a, b, c, d, e );
+                }
+            }
+            const string out = LiveVec3dArray( values );
+            if ( out.empty() && !values.empty() ) return Result( j.id, "Non-finite vector result", "" );
+            return Result( j.id, TakeErrors(), out );
+        }
         if ( shape == "iiEb" )
         {
             if ( !need( 4 ) ) return missing();

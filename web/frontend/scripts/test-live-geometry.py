@@ -321,5 +321,52 @@ class GeometryApiTest(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
 
+class PointSetBridgeTest(unittest.TestCase):
+    """Airfoil point-set APIs: two vec3d lists in, a vec3d list out."""
+
+    def setUp(self):
+        self.calls = []
+        self.reply = {'ok': True, 'value': [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]}
+        def request(op, raw):
+            self.calls.append((op, json.loads(raw)))
+            return json.dumps(self.reply)
+        vsp.request = request
+
+    def test_set_airfoil_pnts_packs_both_lists(self):
+        vsp.SetAirfoilPnts('x', [(0.0, 0.0, 0.0), (0.5, 0.05, 0.0)], [(0.0, -0.1, 0.0), (0.5, -0.05, 0.0)])
+        payload = self.calls[-1][1]
+        self.assertEqual(self.calls[-1][0], 'live_api_write')
+        self.assertEqual(payload['fn'], 'SetAirfoilPnts')
+        self.assertEqual(payload['shape'], 'svv')
+        self.assertEqual(payload['args'][0], 'x')
+        self.assertEqual(payload['args'][1], '0.0,0.0,0.0\n0.5,0.05,0.0')
+        self.assertEqual(payload['args'][2], '0.0,-0.1,0.0\n0.5,-0.05,0.0')
+
+    def test_airfoil_coordinates_pack_a_double_and_return_points(self):
+        points = vsp.GetAirfoilCoordinates('g', 0.5)
+        self.assertEqual(self.calls[-1][1]['shape'], 'Evd')
+        self.assertEqual(self.calls[-1][1]['args'], ['g', 0.5])
+        self.assertEqual(len(points), 2)
+
+    def test_hershey_bar_series_pack_scalars(self):
+        vsp.GetHersheyBarLiftDist(11, 4.0, 100.0, 30.0, True)
+        self.assertEqual(self.calls[-1][1]['shape'], 'idddb')
+        self.assertEqual(self.calls[-1][1]['args'], [11, 4.0, 100.0, 30.0, True])
+
+    def test_vkt_airfoil_points_pack_four_doubles(self):
+        vsp.GetVKTAirfoilPnts(21, 4.0, 0.1, 0.05, 0.1)
+        self.assertEqual(self.calls[-1][1]['shape'], 'idddd')
+        self.assertEqual(self.calls[-1][1]['args'], [21, 4.0, 0.1, 0.05, 0.1])
+
+    def test_xsec_readers_guard_the_file_argument(self):
+        from unittest.mock import patch
+        with patch('os.getcwd', return_value='/work'):
+            vsp.ReadFileXSec('x', 'foil.dat')
+            self.assertEqual(self.calls[-1][1]['args'], ['x', '/work/foil.dat'])
+            with self.assertRaisesRegex(ValueError, 'inside /work'):
+                vsp.ReadBORFileXSec('b', '../../etc/foil.dat')
+        self.assertEqual(len(self.calls), 1)
+
+
 if __name__ == '__main__':
     unittest.main()
