@@ -144,7 +144,7 @@ export default function App() {
           open={!fullscreen && leftPanelOpen}
           height={panelHeight}
           showToggle
-          onToggle={() => setLeftPanelOpen(false)}
+          onToggle={() => setLeftPanelOpen((open) => !open)}
         />
         <div className="viewer">
           <Viewport />
@@ -156,18 +156,6 @@ export default function App() {
         <PythonConsole />
       </div>
       <footer className="statusbar" aria-label={zh ? '状态栏' : 'Status bar'}>
-        {!leftPanelOpen && !fullscreen && (
-          <button
-            className="status-panel-button"
-            type="button"
-            title={t('view.showGeomBrowser')}
-            aria-label={t('view.showGeomBrowser')}
-            onClick={() => setLeftPanelOpen(true)}
-          >
-            <span aria-hidden="true">›</span>
-            <span className="status-panel-button-label">{zh ? '模型' : 'Model'}</span>
-          </button>
-        )}
         <div id="status-view-tools" />
         <ViewerOverlay fullscreen={fullscreen} onToggle={() => setFullscreen(!fullscreen)} />
         <span className="status-ready" role="status">{pythonBusy ? (zh ? '● Python 运行中' : '● Python running') : connected ? (zh ? '● 就绪' : '● Ready') : (zh ? '○ 加载中' : '○ Loading')}</span>

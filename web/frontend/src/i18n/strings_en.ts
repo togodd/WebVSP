@@ -91,6 +91,7 @@ export const EN: Record<string, string> = {
   'view.hidePanels': 'Hide panels (fullscreen view)',
   'view.collapseGeomBrowser': 'Collapse model tree',
   'view.showGeomBrowser': 'Show model tree',
+  'view.modelPanel': 'Model',
   'view.resizeHint': 'Drag to resize · double-click to reset',
   'view.plotHint': 'Scroll to zoom, drag to pan, double-click to reset',
 

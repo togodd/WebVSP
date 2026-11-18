@@ -155,15 +155,17 @@ export function SidePanel({
           </div>
         )}
       </div>
-      {visible && showToggle && onToggle && (
+      {showToggle && onToggle && (
         <button
-          className="side-panel-toggle"
+          className={`side-panel-toggle${visible ? '' : ' collapsed'}`}
           type="button"
-          title={t('view.collapseGeomBrowser')}
-          aria-label={t('view.collapseGeomBrowser')}
+          title={visible ? t('view.collapseGeomBrowser') : t('view.showGeomBrowser')}
+          aria-label={visible ? t('view.collapseGeomBrowser') : t('view.showGeomBrowser')}
+          aria-expanded={visible}
           onClick={onToggle}
         >
-          <span aria-hidden="true">‹</span>
+          <span className="side-panel-toggle-icon" aria-hidden="true">{visible ? '‹' : '›'}</span>
+          <span className="side-panel-toggle-label">{t('view.modelPanel')}</span>
         </button>
       )}
       {visible && (
