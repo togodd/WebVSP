@@ -688,7 +688,7 @@ function TreeBody({ w }: { w: MWidget }) {
         >
           {it.kids > 0 && it.collapsexy && (
             <span className="m-twist" style={{ left: it.collapsexy[0] - it.x, top: it.collapsexy[1] - it.y, width: it.collapsexy[2], height: it.collapsexy[3] }}>
-              <span className={`m-tree-chevron${it.open ? ' open' : ''}`} aria-hidden="true" />
+              <span className="m-tree-chevron" aria-hidden="true" />
             </span>
           )}
           {it.showxy && (

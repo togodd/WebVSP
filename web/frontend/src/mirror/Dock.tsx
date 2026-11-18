@@ -76,11 +76,15 @@ export function SidePanel({
   win,
   open,
   height,
+  showToggle = false,
+  onToggle,
 }: {
   side: 'left' | 'right'
   win: MWindow | undefined
   open: boolean
   height: number
+  showToggle?: boolean
+  onToggle?: () => void
 }) {
   // Remember the last window so the panel keeps its content while sliding closed.
   const last = useRef<MWindow | undefined>(win)
@@ -151,6 +155,17 @@ export function SidePanel({
           </div>
         )}
       </div>
+      {visible && showToggle && onToggle && (
+        <button
+          className="side-panel-toggle"
+          type="button"
+          title={t('view.collapseGeomBrowser')}
+          aria-label={t('view.collapseGeomBrowser')}
+          onClick={onToggle}
+        >
+          <span aria-hidden="true">‹</span>
+        </button>
+      )}
       {visible && (
         <div
           className="side-panel-handle"

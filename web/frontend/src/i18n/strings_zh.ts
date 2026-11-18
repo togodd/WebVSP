@@ -89,6 +89,8 @@ export const ZH: Record<string, string> = {
   'view.toOne': '{label} — 点击回到单视图',
   'view.showPanels': '显示面板',
   'view.hidePanels': '隐藏面板（全屏视图）',
+  'view.collapseGeomBrowser': '收起模型树',
+  'view.showGeomBrowser': '显示模型树',
   'view.resizeHint': '拖动调整大小 · 双击重置',
   'view.plotHint': '滚轮缩放，拖动平移，双击重置',
 
