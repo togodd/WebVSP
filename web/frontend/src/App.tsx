@@ -37,22 +37,27 @@ function WorkspaceIcon() {
   return <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16m3-10-2 2 2 2"/></svg>
 }
 
-/** The model's file name, in the bottom-left corner of the 3D view/status bar. */
-function FileName() {
+/** Shared model identity: the document name stays visible while the viewport changes. */
+function ModelContext() {
   const tree = useStore((s) => s.tree)
   const association = useModelAssociation((s) => s.path)
   const status = useModelAssociation((s) => s.status)
   const zh = useLocale((s) => s.locale) === 'zh'
   if (!tree) return null
   const name = tree.fileName || (zh ? '未命名模型' : 'Untitled model')
-  const origin = status === 'missing'
-    ? (zh ? '工作区文件已删除' : 'Workspace file deleted')
-    : association
-      ? (zh ? '来自工作区' : 'From workspace')
-      : tree.fileName ? (zh ? '未关联工作区' : 'Not linked to workspace') : (zh ? '尚未保存为文件' : 'Not saved to a file')
-  const dirty = tree.dirty ? (zh ? ' · 有未保存更改' : ' · Unsaved changes') : ''
-  const label = `${name} · ${origin}${dirty}`
-  return <div className="viewer-file status-file" title={label}>{label}</div>
+  const state = status === 'missing'
+    ? { label: zh ? '工作区文件已删除' : 'Workspace file deleted', cls: 'status-error' }
+    : tree.dirty
+      ? { label: zh ? '有未保存更改' : 'Unsaved changes', cls: 'status-warning' }
+      : association
+        ? { label: zh ? '来自工作区' : 'From workspace', cls: 'status-success' }
+        : { label: zh ? '未关联工作区' : 'Not linked to workspace', cls: '' }
+  return (
+    <div className="model-context" title={`${name} · ${state.label}`}>
+      <span className="model-context-name">{name}</span>
+      <span className={`model-context-state ${state.cls}`}><span aria-hidden="true">●</span> {state.label}</span>
+    </div>
+  )
 }
 
 // The Geom Browser docks left and the geom editors right. Group Modifications floats like the desktop's.
@@ -118,6 +123,8 @@ export default function App() {
     <div className="app">
       <div className="topbar" data-ready={connected ? '1' : '0'}>
         <MirrorMenuBar />
+        <ModelContext />
+        <span className="topbar-spacer" aria-hidden="true" />
         <button className="chrome-button" onClick={() => useConsole.getState().openConsole()} data-testid="console-open" title={t('console.open')} aria-label={t('console.open')}>
           <PythonIcon /><span className="chrome-label">Python</span>
         </button>
@@ -141,7 +148,6 @@ export default function App() {
         <PythonConsole />
       </div>
       <footer className="statusbar" aria-label={zh ? '状态栏' : 'Status bar'}>
-        <FileName />
         <div id="status-view-tools" />
         <ViewerOverlay fullscreen={fullscreen} onToggle={() => setFullscreen(!fullscreen)} />
         <span className="status-ready" role="status">{pythonBusy ? (zh ? '● Python 运行中' : '● Python running') : connected ? (zh ? '● 就绪' : '● Ready') : (zh ? '○ 加载中' : '○ Loading')}</span>

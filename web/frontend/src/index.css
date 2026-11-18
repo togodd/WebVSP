@@ -107,6 +107,17 @@ button.danger:hover:not(:disabled),
   z-index: 30;
 }
 .topbar .hint { color: var(--fg-3); margin-left: 12px; }
+.topbar-spacer { flex: 1; }
+.model-context {
+  display: flex; align-items: center; gap: 8px; min-width: 0; max-width: min(420px, 34vw);
+  margin-left: 14px; padding-left: 14px; border-left: 1px solid var(--line);
+  overflow: hidden; white-space: nowrap;
+}
+.model-context-name { overflow: hidden; text-overflow: ellipsis; font-weight: 600; color: var(--fg-0); }
+.model-context-state { flex: none; color: var(--fg-2); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+.model-context-state.status-success { color: var(--success); }
+.model-context-state.status-warning { color: var(--warning); }
+.model-context-state.status-error { color: var(--danger); }
 .topbar .spacer { flex: 1; }
 .topbar .err {
   color: var(--danger); font-size: 11px; max-width: 40%; padding: 0 8px;
@@ -455,7 +466,6 @@ button.danger:hover:not(:disabled),
 
 /* ------------------------------------------------------- viewer view tools */
 .statusbar { display: flex; align-items: center; gap: 4px; min-height: 30px; padding: 0 7px; background: var(--bg-2); border-top: 1px solid var(--line); position: relative; z-index: 30; }
-.statusbar > .viewer-file { position: static; flex: 1; min-width: 0; max-width: 34%; text-shadow: none; }
 #status-view-tools { display: flex; align-items: center; min-width: 0; }
 .status-view-tools { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .status-pane, .tool-group-label, .status-ready { color: var(--fg-2); font-size: 11px; white-space: nowrap; }
