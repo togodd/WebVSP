@@ -11,6 +11,26 @@ sys.modules['sync_bridge'] = types.SimpleNamespace(request=lambda *args: None)
 import openvsp_live as vsp  # noqa: E402
 
 
+class AirfoilWriterTest(unittest.TestCase):
+    def setUp(self):
+        self.calls = []
+        def request(op, raw):
+            self.calls.append((op, json.loads(raw)))
+            return json.dumps({'ok': True, 'value': None})
+        vsp.request = request
+
+    def test_writers_pack_three_arguments_and_guard_the_file(self):
+        with patch('os.getcwd', return_value='/work'):
+            vsp.WriteSeligAirfoil('foil/wing.dat', 'g', 0.5)
+            self.assertEqual(self.calls[-1][1], {'fn': 'WriteSeligAirfoil', 'shape': 'ssd',
+                                                 'args': ['/work/foil/wing.dat', 'g', 0.5]})
+            vsp.WriteBezierAirfoil('/work/foil/wing.bz', 'g', 0.25)
+            self.assertEqual(self.calls[-1][1]['args'], ['/work/foil/wing.bz', 'g', 0.25])
+            with self.assertRaisesRegex(ValueError, 'inside /work'):
+                vsp.WriteSeligAirfoil('../wing.dat', 'g', 0.5)
+        self.assertEqual(len(self.calls), 2)
+
+
 class ScalarShapeTest(unittest.TestCase):
     def setUp(self):
         self.calls = []

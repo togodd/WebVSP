@@ -4087,6 +4087,16 @@ void RunImpl( const Job &j )
             const vec3d v = it->second( a );
             return Result( j.id, TakeErrors(), "[" + Num( v.x() ) + "," + Num( v.y() ) + "," + Num( v.z() ) + "]" );
         }
+        if ( shape == "ssd" )
+        {
+            if ( !need( 3 ) ) return missing();
+            double c = 0;
+            if ( !as_double( 2, c ) ) return Result( j.id, "Invalid numeric argument", "" );
+            const auto it = kApi_ssd.find( j.a );
+            if ( it == kApi_ssd.end() ) return missing();
+            it->second( items[0], items[1], c );
+            return Result( j.id, TakeErrors(), "null" );
+        }
         if ( shape == "ssI" || shape == "ssB" )
         {
             if ( !need( 2 ) ) return missing();

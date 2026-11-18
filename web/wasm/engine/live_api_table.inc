@@ -196,6 +196,8 @@
 
 // ssI: int (string, string)  -- 1 functions
 
+// ssd: void (string, string, double)  -- 2 functions
+
 // ssi: void (string, string, int)  -- 3 functions
 
 // ssiE: vec3d (string, string, int)  -- 1 functions
@@ -1209,6 +1211,11 @@ static const std::map< string, std::function< bool(const string &a, const string
 
 static const std::map< string, std::function< int(const string &a, const string &b) > > kApi_ssI = {
     { "GetNumAnalysisInputData", []( const string &a, const string &b ) { return vsp::GetNumAnalysisInputData(a, b); } },
+};
+
+static const std::map< string, std::function< void(const string &a, const string &b, double c) > > kApi_ssd = {
+    { "WriteBezierAirfoil", []( const string &a, const string &b, double c ) { vsp::WriteBezierAirfoil(a, b, c); } },
+    { "WriteSeligAirfoil", []( const string &a, const string &b, double c ) { vsp::WriteSeligAirfoil(a, b, c); } },
 };
 
 static const std::map< string, std::function< void(const string &a, const string &b, int c) > > kApi_ssi = {
