@@ -40,7 +40,11 @@ def _call(host: ComputeHost, result: BuildResult, api: str, args: dict[str, Any]
     return host.call(api, args)
 
 
-def _tool(host: ComputeHost, result: BuildResult, name: str, args: dict[str, Any], context: ToolContext | None = None) -> Any:
+def _tool(host: ComputeHost, result: BuildResult, name: str, args: dict[str, Any],
+          context: ToolContext | None = None) -> Any:
+    on_step = getattr(result, "on_step", None)
+    if on_step is not None:
+        on_step(name, args)
     try:
         execution = call_tool(name, host, args, context)
     except ToolError as error:
@@ -101,8 +105,10 @@ def _apply_parameters(host: ComputeHost, result: BuildResult, plan: GeometryPlan
                 }, context)
 
 
-def build_geometry(host: ComputeHost, plan: GeometryPlan, *, export_to: str | None = None, context: ToolContext | None = None) -> BuildResult:
+def build_geometry(host: ComputeHost, plan: GeometryPlan, *, export_to: str | None = None, context: ToolContext | None = None,
+                   on_step=None) -> BuildResult:
     result = BuildResult()
+    result.on_step = on_step  # type: ignore[attr-defined]
 
     for component in plan.components:
         geom_id = _tool(host, result, "create_geom", {"type": component.geom_type, "parent": component.parent}, context)

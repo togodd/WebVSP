@@ -106,11 +106,10 @@ def plan_geometry(requirements: Requirements, sizing: SizingResult, *, layout: L
         length = max(0.6 * span, 2.0 * chord)
         if layout in (Layout.flying_wing, Layout.tailless):
             plan.components.append(Component(key="pod", geom_type="POD", name="Pod"))
-            plan.parameters += [
-                ParameterSet(geom="pod", name="Length", group="Design", value=round(length, 4), unit="m"),
-                ParameterSet(geom="pod", name="Diameter", group="XSec",
-                             value=round(max(0.15, length / 8.0), 4), unit="m"),
-            ]
+            # A POD has no editable XSec surface through the API; only set length.
+            plan.parameters.append(
+                ParameterSet(geom="pod", name="Length", group="Design", value=round(length, 4), unit="m")
+            )
             plan.expected["pod.length"] = round(length, 4)
         else:
             plan.components.append(Component(key="fuselage", geom_type="FUSELAGE", name="Fuselage"))

@@ -204,7 +204,8 @@ class AppState:
             task_id=task.id,
             record=self.database.save_tool_execution,
         )
-        result = build_geometry(host, plan, export_to=path, context=tool_context)
+        result = build_geometry(host, plan, export_to=path, context=tool_context,
+                                on_step=lambda name, args: context.log(f"geometry step: {name}"))
         context.progress(0.7, "export_model")
         artifact = self.artifacts.create(
             artifact_id=new_id(),
