@@ -32,7 +32,10 @@ from app.domain.schemas import (
     utcnow,
 )
 from app.graph.workflow import build_design_graph, pending_interrupt
+from app.skills.geometry.build import GeometryBuildError, build_geometry
+from app.skills.geometry.plan import plan_geometry
 from app.skills.requirements.analyze import analyze as analyze_requirements
+from app.skills.sizing.sizing import SizingResult
 from app.store.sqlite_store import Database
 from app.tasks.runner import TaskContext, TaskRunner, new_id
 
@@ -72,6 +75,7 @@ class AppState:
         self.runner = TaskRunner(self.database, hosts=self.hosts)
         self.graph = build_design_graph()
         self.runner.register(TaskType.requirement_analysis, self.run_design)
+        self.runner.register(TaskType.geometry_build, self.run_geometry_build)
         self.runner.recover()
 
     # ------------------------------------------------------------- workflow
@@ -111,6 +115,49 @@ class AppState:
         context.checkpoint(approval.id)
         context.progress(0.9, "await_concept_approval")
         return {"approval_id": approval.id, "concepts": len(concepts)}
+
+    def run_geometry_build(self, context: TaskContext) -> dict[str, Any]:
+        task = context.task
+        project = self.database.get_project(task.project_id)
+        if project is None:
+            raise ValueError("project not found")
+        sizing_payload = self.database.get_sizing(project.id)
+        requirements_payload = self.database.get_requirements(project.id)
+        if sizing_payload is None or requirements_payload is None:
+            raise ValueError("geometry needs sizing and requirements")
+        sizing = SizingResult.model_validate(sizing_payload)
+        concept_id = sizing.concept_id
+        plan = plan_geometry(Requirements.model_validate(requirements_payload), sizing)
+        host = self.hosts.host
+        if host is None:
+            raise ValueError("no WebVSP host connected")
+        path = f"/work/{project.id}-{task.id}.vsp3"
+        context.progress(0.2, "build_geometry")
+        result = build_geometry(host, plan, export_to=path)
+        context.progress(0.7, "export_model")
+        artifact = self.artifacts.create(
+            artifact_id=new_id(),
+            project_id=project.id,
+            revision_id=project.current_revision_id,
+            artifact_type="geometry_vsp3",
+            data=result.model_bytes or b"",
+            metadata={
+                "concept_id": concept_id,
+                "geoms": result.geoms,
+                "checks": result.checks,
+                "warnings": result.warnings,
+                "work_path": path,
+                "api_calls": result.api_calls,
+            },
+        )
+        self.database.save_artifact(artifact)
+        revision = self.database.get_revision(project.current_revision_id) if project.current_revision_id else None
+        if revision is not None:
+            revision.geometry_artifact_id = artifact.id
+            self.database.save_revision(revision)
+        self.database.add_event(project.id, "geometry", "geometry", "已生成参数化几何并导出 .vsp3")
+        context.progress(0.95, "geometry_done")
+        return {"artifact_id": artifact.id, "checks": result.checks, "warnings": result.warnings}
 
     def resume_design(self, project: Project, concept_id: str) -> DesignRevision:
         config = {"configurable": {"thread_id": project.id}}
@@ -251,6 +298,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "requirements": current.database.get_requirements(project_id),
             "concepts": [concept.model_dump(mode="json") for concept in current.database.list_concepts(project_id)],
             "sizing": current.database.get_sizing(project_id),
+            "geometry": next(
+                (artifact.model_dump(mode="json")
+                 for artifact in reversed(current.database.list_artifacts(project_id))
+                 if artifact.type == "geometry_vsp3"),
+                None,
+            ),
             "assumptions": current.database.list_assumptions(project_id),
             "constraints": current.database.list_constraints(project_id),
             "tasks": [task.model_dump(mode="json") for task in current.database.list_tasks(project_id)],
@@ -316,6 +369,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             project_id=project_id,
             task_type=TaskType.requirement_analysis,
             revision_id=project.current_revision_id,
+        )
+
+    @app.post("/api/projects/{project_id}/geometry/build", response_model=Task)
+    def build_geometry_endpoint(project_id: str, request: Request) -> Task:
+        current = agent(request)
+        project = current.database.get_project(project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        if current.database.get_sizing(project_id) is None:
+            raise HTTPException(status_code=409, detail="approve a concept first")
+        return current.runner.submit(
+            project_id=project_id,
+            task_type=TaskType.geometry_build,
+            revision_id=project.current_revision_id,
+            requires_host=True,
         )
 
     @app.post("/api/approvals/{approval_id}/decide")
