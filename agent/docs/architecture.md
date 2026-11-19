@@ -113,6 +113,15 @@ build now uses `FindParm(container, name, group)` directly: one batched
 `set_named_parm` for everything else. A full conventional build dropped from
 >600 s to ~30 s, with wing, tail and fuselage checks passing.
 
+## Performance from the sweep
+
+`POST /api/projects/{id}/performance/run` (pure Python, no host) takes the latest
+sweep, computes the lift coefficient the aircraft needs at cruise
+(`W / (0.5 rho V^2 S)`), picks the swept case closest to it, and derives L/D,
+thrust, power, endurance, range and stall speed from that polar. It reports when the
+sweep does not cover the needed CL instead of extrapolating silently, and compares
+endurance against the requirement.
+
 ## Consequences for earlier plans
 
 - "Backend Compute Runtime with native OpenVSP/VSPAERO" is withdrawn; there is no

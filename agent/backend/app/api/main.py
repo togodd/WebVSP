@@ -36,6 +36,7 @@ from app.skills.geometry.build import build_geometry
 from app.skills.geometry.plan import plan_geometry
 from app.skills.concepts.comparison import compare_concepts
 from app.skills.requirements.analyze import analyze as analyze_requirements
+from app.skills.performance.performance import compute_performance
 from app.skills.sizing.sizing import SizingResult
 from app.tools.analysis import call_analysis_tool
 from app.tools.registry import call_tool
@@ -89,6 +90,7 @@ class AppState:
         self.runner.register(TaskType.requirement_analysis, self.run_design)
         self.runner.register(TaskType.geometry_build, self.run_geometry_build)
         self.runner.register(TaskType.vspaero, self.run_vspaero)
+        self.runner.register(TaskType.performance, self.run_performance)
         self.runner.recover()
 
     # ------------------------------------------------------------- workflow
@@ -228,16 +230,15 @@ class AppState:
             self.database.add_event(project.id, "aerodynamics", "analysis", "VSPAERO 几何计算完成")
             return {"artifact_id": artifact.id, "analysis": "VSPAEROComputeGeometry"}
 
-        if reference is not None:
-            component = call_analysis_tool("find_results", host, {"name": "Comp_Geom"}, tool_context).outputs
-            if component:
-                area = call_analysis_tool("get_double_results", host, {
-                    "result_id": str(component), "data_name": "Total_Theo_Area",
-                }, tool_context).outputs
-                if isinstance(area, list) and area:
-                    reference["solver_area"] = float(area[0])
         context.progress(0.35, "sweep_setup")
         reference = self._reference_quantities(project.id)
+        component = call_analysis_tool("find_results", host, {"name": "Comp_Geom"}, tool_context).outputs
+        if component:
+            area = call_analysis_tool("get_double_results", host, {
+                "result_id": str(component), "data_name": "Total_Theo_Area",
+            }, tool_context).outputs
+            if isinstance(area, list) and area:
+                reference["solver_area"] = float(area[0])
         cases, warnings = self._run_sweep(host, tool_context, task.payload, reference=reference)
         context.progress(0.9, "sweep_results")
         artifact = self._save_aero_artifact(project, "sweep", {
@@ -421,6 +422,51 @@ class AppState:
         self.database.save_artifact(artifact)
         return artifact
 
+    def run_performance(self, context: TaskContext) -> dict[str, Any]:
+        """Turn the latest sweep into cruise power, endurance, range and constraints."""
+        task = context.task
+        project = self.database.get_project(task.project_id)
+        if project is None:
+            raise ValueError("project not found")
+        sizing_payload = self.database.get_sizing(project.id)
+        requirements_payload = self.database.get_requirements(project.id)
+        if sizing_payload is None or requirements_payload is None:
+            raise ValueError("performance needs sizing and requirements")
+        sweep = self._latest_sweep(project.id)
+        if sweep is None:
+            raise ValueError("performance needs a sweep result")
+        context.progress(0.3, "performance")
+        result = compute_performance(
+            Requirements.model_validate(requirements_payload),
+            SizingResult.model_validate(sizing_payload),
+            sweep.get("cases") or [],
+        )
+        artifact = self.artifacts.create(
+            artifact_id=new_id(),
+            project_id=project.id,
+            revision_id=project.current_revision_id,
+            artifact_type="performance",
+            json_payload=result.model_dump(mode="json"),
+            metadata={"aero_cases": len(sweep.get("cases") or [])},
+        )
+        self.database.save_artifact(artifact)
+        project.stage = DesignStage.performance
+        project.updated_at = utcnow()
+        self.database.save_project(project)
+        self.database.add_event(project.id, "performance", "performance",
+                                f"性能估算：续航 {result.endurance_h:.2f} h，航程 {result.range_km:.0f} km")
+        context.progress(0.9, "performance_done")
+        return {"artifact_id": artifact.id, "endurance_h": result.endurance_h}
+
+    def _latest_sweep(self, project_id: str) -> dict[str, Any] | None:
+        for artifact in reversed(self.database.list_artifacts(project_id)):
+            if artifact.type != "aero_result":
+                continue
+            data = json.loads(self.artifacts.read_bytes(artifact.content_hash))
+            if data.get("mode") == "sweep":
+                return data
+        return None
+
     def resume_design(self, project: Project, concept_id: str) -> DesignRevision:
         config = {"configurable": {"thread_id": project.id}}
         result = self.graph.invoke(_resume(concept_id), config)
@@ -560,6 +606,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "requirements": current.database.get_requirements(project_id),
             "concepts": [concept.model_dump(mode="json") for concept in current.database.list_concepts(project_id)],
             "sizing": current.database.get_sizing(project_id),
+            "performance": next(
+                (json.loads(current.artifacts.read_bytes(artifact.content_hash).decode("utf-8"))
+                 for artifact in reversed(current.database.list_artifacts(project_id))
+                 if artifact.type == "performance"),
+                None,
+            ),
             "comparison": next(
                 (json.loads(current.artifacts.read_bytes(artifact.content_hash).decode("utf-8"))
                  for artifact in reversed(current.database.list_artifacts(project_id))
@@ -666,6 +718,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             revision_id=project.current_revision_id,
             requires_host=True,
         )
+
+    @app.post("/api/projects/{project_id}/performance/run", response_model=Task)
+    def run_performance_endpoint(project_id: str, request: Request) -> Task:
+        current = agent(request)
+        project = current.database.get_project(project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        if current._latest_sweep(project_id) is None:
+            raise HTTPException(status_code=409, detail="run a sweep first")
+        return current.runner.submit(project_id=project_id, task_type=TaskType.performance,
+                                     revision_id=project.current_revision_id)
 
     @app.post("/api/projects/{project_id}/analysis/run", response_model=Task)
     def run_analysis(project_id: str, request: Request, body: AnalysisRun | None = None) -> Task:
