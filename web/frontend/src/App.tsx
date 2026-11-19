@@ -21,6 +21,7 @@ import { useModelAssociation } from './workspace/modelAssociation'
 import { useConsole } from './console/consoleStore'
 import { WasmToolbar } from './WasmToolbar'
 import { AgentDrawer } from './agent/AgentDrawer'
+import { EngineeringInspector } from './agent/EngineeringInspector'
 import { useAgent } from './agent/store'
 import { startAgentBridge } from './agent/bridge'
 
@@ -176,7 +177,13 @@ export default function App() {
         <div className="viewer">
           <Viewport />
         </div>
-        <SidePanel side="right" win={editorWin} open={!fullscreen} height={panelHeight} />
+        <SidePanel
+          side="right"
+          win={editorWin}
+          open={!fullscreen}
+          height={panelHeight}
+          tabs={[{ id: 'inspector', label: zh ? '工程检查器' : 'Inspector', render: () => <EngineeringInspector /> }]}
+        />
         <WorkspacePanel />
         {floating.map((w, i) => <FloatingWindow key={w.id} win={w} index={i} origin={mainWin} />)}
         <ResultsViewer />

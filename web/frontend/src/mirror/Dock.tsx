@@ -73,6 +73,12 @@ function saveWidth(side: string, w: number | null) {
  * A side panel that slides open/closed, always spans the full height, and can be resized
  * by dragging its inner edge, down to the designed width (double-click the edge to reset).
  */
+export interface SideTab {
+  id: string
+  label: string
+  render: () => ReactNode
+}
+
 export function SidePanel({
   side,
   win,
@@ -80,6 +86,8 @@ export function SidePanel({
   height,
   showToggle = false,
   onToggle,
+  tabs = [],
+  windowLabel,
 }: {
   side: 'left' | 'right'
   win: MWindow | undefined
@@ -87,6 +95,9 @@ export function SidePanel({
   height: number
   showToggle?: boolean
   onToggle?: () => void
+  /** Extra panel tabs beside the docked FLTK window. */
+  tabs?: SideTab[]
+  windowLabel?: string
 }) {
   // Remember the last window so the panel keeps its content while sliding closed.
   const last = useRef<MWindow | undefined>(win)
@@ -94,6 +105,9 @@ export function SidePanel({
   const shown = win ?? last.current
   const [custom, setCustom] = useState<number | null>(() => loadWidth(side))
   const [dragging, setDragging] = useState(false)
+  const [activeTab, setActiveTab] = useState('window')
+  const tabStrip = tabs.length > 0 ? 27 : 0
+  const active = tabs.find((tab) => tab.id === activeTab) ?? null
   const lastDown = useRef(0)
 
   const native = shown ? nativeSize(shown) : null
@@ -102,11 +116,12 @@ export function SidePanel({
   // Narrower than designed would only shrink the text, so the designed width is the minimum.
   const minWidth = auto
   const maxWidth = Math.max(minWidth, Math.round(window.innerWidth * 0.45))
-  const width = shown ? Math.min(maxWidth, Math.max(minWidth, custom ?? auto)) : 0
-  const visible = open && !!win
+  const tabWidth = tabs.length > 0 ? Math.min(maxWidth, Math.max(260, custom ?? 340)) : 0
+  const width = shown ? Math.min(maxWidth, Math.max(minWidth, custom ?? auto)) : tabWidth
+  const visible = open && (!!win || tabs.length > 0)
   const browserTree = useMirror(s => shown?.role === 'browser' ? s.widgets : null)
   const hasFooter = !!browserTree && !!geomBrowserLayout(shown?.id)
-  const bodyHeight = Math.max(1, height - (hasFooter ? 34 : 0))
+  const bodyHeight = Math.max(1, height - (hasFooter && !active ? 34 : 0) - tabStrip)
   const titleHeight = native ? Math.round(24 * fit(native, width, bodyHeight).scale) : 24
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -155,12 +170,46 @@ export function SidePanel({
       data-collapsed={!visible}
     >
       <div id={`dock-${side}`} className="side-panel-inner" style={{ width }} inert={!visible}>
-        {shown && height > 0 && (
-          <div key={shown.id} className="dock-fade">
-            <DockedWindow win={shown} width={width} height={bodyHeight} />
+        {tabs.length > 0 && (
+          <div className="side-tabs" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'window'}
+              className={`side-tab${activeTab === 'window' ? ' active' : ''}`}
+              onClick={() => setActiveTab('window')}
+            >
+              {windowLabel ?? t('geomBrowser.tree')}
+            </button>
+            {tabs.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={activeTab === tab.id}
+                className={`side-tab${activeTab === tab.id ? ' active' : ''}`}
+                data-testid={`side-tab-${tab.id}`}
+                onClick={() => setActiveTab(tab.id)}
+              >
+                {tab.label}
+              </button>
+            ))}
           </div>
         )}
-        {hasFooter && visible && shown && <GeomBrowserFooter win={shown.id} />}
+        {active ? (
+          <div className="side-tab-body" style={{ height: bodyHeight }}>
+            {active.render()}
+          </div>
+        ) : (
+          <>
+            {shown && height > 0 && (
+              <div key={shown.id} className="dock-fade">
+                <DockedWindow win={shown} width={width} height={bodyHeight} />
+              </div>
+            )}
+            {hasFooter && visible && shown && <GeomBrowserFooter win={shown.id} />}
+          </>
+        )}
       </div>
       {showToggle && onToggle && win && (
         <button

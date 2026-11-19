@@ -119,14 +119,64 @@ export interface Approval {
   payload: { concepts?: Concept[] }
 }
 
+export interface ConstraintStatus {
+  name: string
+  expression: string
+  status: 'satisfied' | 'violated' | 'inconclusive'
+  measured: number | null
+  limit: number | null
+  unit: string | null
+}
+
+export interface SizingResult {
+  concept_id: string
+  layout: string
+  propulsion: string
+  wing_area_m2: number
+  span_m: number
+  aspect_ratio: number
+  mean_chord_m: number
+  wing_loading_n_m2: number
+  stall_speed_mps: number
+  cruise_speed_mps: number
+  cruise_power_w: number
+  lift_to_drag: number
+  energy_wh: number
+  endurance_h: number
+  range_km: number
+  mass: {
+    structure_kg: number
+    propulsion_kg: number
+    energy_storage_kg: number
+    avionics_kg: number
+    payload_kg: number
+    total_kg: number
+    closure_error_kg: number
+    closure_error_fraction: number
+  }
+  constraints: ConstraintStatus[]
+  warnings: string[]
+}
+
+export interface ConceptComparison {
+  candidates: { id: string; name: string; layout: string; propulsion: string; rationale: string }[]
+  results: SizingResult[]
+  recommended_id: string | null
+  recommendation_reason: string
+  warnings: string[]
+}
+
 export interface ProjectState {
   project: Project
   requirements: Requirements | null
   concepts: Concept[]
+  comparison: ConceptComparison | null
+  sizing: SizingResult | null
   tasks: Task[]
   revisions: { id: string; status: string; reason: string }[]
   pending_approval: Approval | null
   events: { at: string; stage: string; message: string }[]
+  tool_executions: { execution_id: string; tool_name: string; api_calls: string[] }[]
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {

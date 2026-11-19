@@ -1,0 +1,163 @@
+/**
+ * The engineering inspector: what the agent knows about the design right now.
+ *
+ * It reads the project state the backend already exposes — requirements, sizing,
+ * the concept comparison and tool evidence — so the numbers on screen are the
+ * numbers the workflow used, not a copy.
+ */
+import { useEffect } from 'react'
+import { useAgent } from './store'
+import type { SizingResult } from './api'
+import { useLocale } from '../i18n'
+import './agent.css'
+
+const num = (value: number | null | undefined, digits = 2) =>
+  value === null || value === undefined ? '—' : Number(value.toFixed(digits))
+
+export function EngineeringInspector() {
+  const project = useAgent((s) => s.project)
+  const connected = useAgent((s) => s.connected)
+  const refresh = useAgent((s) => s.refresh)
+  const connect = useAgent((s) => s.connect)
+  const zh = useLocale((s) => s.locale) === 'zh'
+  const l = (cn: string, en: string) => (zh ? cn : en)
+
+  useEffect(() => {
+    if (!connected) {
+      void connect()
+      return
+    }
+    void refresh()
+    const timer = setInterval(() => void refresh(), 4000)
+    return () => clearInterval(timer)
+  }, [connected, connect, refresh])
+
+  if (!project) {
+    return (
+      <div className="inspector" data-testid="engineering-inspector">
+        <p className="inspector-empty">{l('尚未连接 Agent 后端。', 'The agent backend is not connected.')}</p>
+      </div>
+    )
+  }
+
+  const requirements = project.requirements
+  const comparison = project.comparison
+  const sizing = project.sizing
+  const approved = sizing?.concept_id
+
+  return (
+    <div className="inspector" data-testid="engineering-inspector">
+      <header className="inspector-head">
+        <span className="inspector-title">{l('工程检查器', 'Engineering inspector')}</span>
+        <span className="inspector-stage">{project.project.stage}</span>
+      </header>
+
+      <section className="inspector-section">
+        <h4>{l('需求', 'Requirements')}</h4>
+        {requirements ? (
+          <dl className="inspector-grid">
+            <div><dt>MTOW</dt><dd>{requirements.aircraft.mtow ? `${num(requirements.aircraft.mtow.normalized_value, 1)} kg` : '—'}</dd></div>
+            <div><dt>{l('巡航', 'Cruise')}</dt><dd>{requirements.mission.cruise_speed ? `${num(requirements.mission.cruise_speed.normalized_value, 1)} m/s` : '—'}</dd></div>
+            <div><dt>{l('续航', 'Endurance')}</dt><dd>{requirements.mission.endurance ? `${num(requirements.mission.endurance.normalized_value / 3600, 2)} h` : '—'}</dd></div>
+            <div><dt>{l('布局', 'Layout')}</dt><dd>{requirements.aircraft.layout ?? '—'}</dd></div>
+            <div><dt>{l('推进', 'Propulsion')}</dt><dd>{requirements.propulsion.type}</dd></div>
+            <div><dt>{l('翼展限制', 'Span limit')}</dt><dd>{requirements.aircraft.wingspan_limit ? `${num(requirements.aircraft.wingspan_limit.normalized_value, 1)} m` : '—'}</dd></div>
+          </dl>
+        ) : (
+          <p className="inspector-empty">{l('还没有确认需求。', 'No confirmed requirements yet.')}</p>
+        )}
+      </section>
+
+      {comparison && (
+        <section className="inspector-section" data-testid="inspector-comparison">
+          <h4>
+            {l('概念比较', 'Concept comparison')}
+            {comparison.recommended_id && (
+              <span className="inspector-hint">
+                {l('推荐：', 'recommended: ')}{comparison.recommended_id.replace('concept-', '')}
+              </span>
+            )}
+          </h4>
+          <table className="inspector-table">
+            <thead>
+              <tr>
+                <th>{l('方案', 'Concept')}</th>
+                <th>{l('面积', 'Area')}</th>
+                <th>{l('失速', 'Stall')}</th>
+                <th>{l('功率', 'Power')}</th>
+                <th>L/D</th>
+                <th>{l('状态', 'Status')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {comparison.results.map((result) => {
+                const candidate = comparison.candidates.find((item) => item.id === result.concept_id)
+                const violated = result.constraints.filter((item) => item.status === 'violated').length
+                return (
+                  <tr
+                    key={result.concept_id}
+                    className={`${result.concept_id === comparison.recommended_id ? 'recommended' : ''}${result.concept_id === approved ? ' approved' : ''}`}
+                  >
+                    <td title={candidate?.name}>{result.concept_id.replace('concept-', '')}</td>
+                    <td>{num(result.wing_area_m2)} m²</td>
+                    <td>{num(result.stall_speed_mps, 1)} m/s</td>
+                    <td>{num(result.cruise_power_w, 0)} W</td>
+                    <td>{num(result.lift_to_drag, 1)}</td>
+                    <td className={violated ? 'bad' : 'good'}>{violated ? l(`${violated} 项越界`, `${violated} violated`) : l('通过', 'ok')}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+          {comparison.warnings.length > 0 && (
+            <ul className="inspector-warnings">
+              {comparison.warnings.map((warning) => <li key={warning}>{warning}</li>)}
+            </ul>
+          )}
+        </section>
+      )}
+
+      {sizing && <SizingDetails sizing={sizing} zh={zh} />}
+
+      <section className="inspector-section">
+        <h4>{l('证据', 'Evidence')}</h4>
+        <p className="inspector-note">
+          {l('工具调用 ', 'Tool calls ')}{project.tool_executions?.length ?? 0}
+          {l(' 次；revision ', '; revisions ')}{project.revisions.length}
+        </p>
+        {project.events.length > 0 && (
+          <ul className="inspector-events">
+            {project.events.slice(0, 4).map((event) => <li key={`${event.at}-${event.message}`}>{event.message}</li>)}
+          </ul>
+        )}
+      </section>
+    </div>
+  )
+}
+
+function SizingDetails({ sizing, zh }: { sizing: SizingResult; zh: boolean }) {
+  const l = (cn: string, en: string) => (zh ? cn : en)
+  return (
+    <section className="inspector-section" data-testid="inspector-sizing">
+      <h4>{l('已批准方案尺寸', 'Approved sizing')} <span className="inspector-hint">{sizing.concept_id.replace('concept-', '')}</span></h4>
+      <dl className="inspector-grid">
+        <div><dt>{l('翼面积', 'Wing area')}</dt><dd>{num(sizing.wing_area_m2)} m²</dd></div>
+        <div><dt>{l('翼展', 'Span')}</dt><dd>{num(sizing.span_m)} m</dd></div>
+        <div><dt>{l('展弦比', 'AR')}</dt><dd>{num(sizing.aspect_ratio, 1)}</dd></div>
+        <div><dt>{l('失速速度', 'Stall')}</dt><dd>{num(sizing.stall_speed_mps, 1)} m/s</dd></div>
+        <div><dt>{l('巡航功率', 'Cruise power')}</dt><dd>{num(sizing.cruise_power_w, 0)} W</dd></div>
+        <div><dt>{l('电池/燃油', 'Energy mass')}</dt><dd>{num(sizing.mass.energy_storage_kg)} kg</dd></div>
+        <div><dt>{l('结构', 'Structure')}</dt><dd>{num(sizing.mass.structure_kg)} kg</dd></div>
+        <div><dt>{l('质量预算余量', 'Mass spare')}</dt><dd>{num(sizing.constraints.find((item) => item.name === 'mass_budget')?.measured)} kg</dd></div>
+      </dl>
+      <ul className="inspector-constraints">
+        {sizing.constraints.map((item) => (
+          <li key={item.name} className={item.status}>
+            <span className={`dot ${item.status}`} aria-hidden="true" />
+            {item.expression}
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
