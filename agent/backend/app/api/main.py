@@ -42,6 +42,7 @@ from app.skills.sizing.sizing import SizingResult
 from app.tools.analysis import call_analysis_tool
 from app.agent.diagnosis import diagnose as diagnose_constraints
 from app.agent.ledger import build_design_ledger, build_progress
+from app.agent.report import collect as collect_report, llm_summary, render_html
 from app.agent.memory import build_memory
 from app.agent.queries import answer as answer_question
 from app.agent.router import RouteDecision, classify_script, route, route_with_llm
@@ -88,6 +89,10 @@ class PlanApprove(BaseModel):
 
 
 class DiagnoseRequest(BaseModel):
+    use_llm: bool = False
+
+
+class ReportRequest(BaseModel):
     use_llm: bool = False
 
 
@@ -1164,6 +1169,41 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="project not found")
         return current.constraint_summary(project_id)
 
+    @app.post("/api/projects/{project_id}/agent/report")
+    def generate_report(project_id: str, body: ReportRequest, request: Request) -> dict[str, Any]:
+        """Build the HTML report from artifacts; the model may write only the summary."""
+        current = agent(request)
+        project = current.database.get_project(project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        data = collect_report(
+            project.model_dump(mode="json"),
+            current.database.get_requirements(project_id),
+            current._latest_artifact(project_id, "concept_comparison"),
+            current.database.get_sizing(project_id),
+            current._latest_geometry(project_id),
+            current._latest_sweep(project_id),
+            current._latest_artifact(project_id, "performance"),
+            current.constraint_summary(project_id),
+            [revision.model_dump(mode="json") for revision in current.database.list_revisions(project_id)],
+            current.database.list_tool_executions(project_id, limit=200),
+        )
+        if body.use_llm and current.llm.config.configured:
+            summary = llm_summary(current.llm, data)
+            if summary:
+                data.summary = summary
+                data.summary_source = "rules+llm"
+        html = render_html(data)
+        artifact = current.artifacts.create(
+            artifact_id=new_id(), project_id=project_id,
+            revision_id=project.current_revision_id, artifact_type="report_html",
+            data=html.encode("utf-8"), metadata={"summary_source": data.summary_source},
+        )
+        current.database.save_artifact(artifact)
+        current.database.add_event(project_id, project.stage.value, "report", "已生成 HTML 报告")
+        return {"artifact_id": artifact.id, "summary_source": data.summary_source,
+                "summary": data.summary, "size_bytes": artifact.size_bytes}
+
     @app.get("/api/projects/{project_id}/tool-executions")
     def list_tool_executions(project_id: str, request: Request) -> list[dict[str, Any]]:
         return agent(request).database.list_tool_executions(project_id)
@@ -1179,6 +1219,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return {"artifact": artifact.model_dump(mode="json"), "data": json.loads(data)}
         except json.JSONDecodeError:
             return {"artifact": artifact.model_dump(mode="json"), "data": None, "size": len(data)}
+
+    @app.get("/api/artifacts/{artifact_id}/raw")
+    def artifact_raw(artifact_id: str, request: Request):
+        current = agent(request)
+        artifact = current.database.get_artifact(artifact_id)
+        if artifact is None:
+            raise HTTPException(status_code=404, detail="artifact not found")
+        from fastapi.responses import Response
+
+        return Response(content=current.artifacts.read_bytes(artifact.content_hash),
+                        media_type="text/html; charset=utf-8",
+                        headers={"content-disposition": f'inline; filename="{artifact_id}.html"'})
 
     @app.get("/api/projects/{project_id}/artifacts")
     def list_artifacts(project_id: str, request: Request) -> list[dict[str, Any]]:

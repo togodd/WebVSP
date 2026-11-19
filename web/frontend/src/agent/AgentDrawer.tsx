@@ -2,6 +2,7 @@
 // It is part of the WebVSP page (bottom of the view area), not a separate app.
 import { useEffect, useState } from 'react'
 import { useAgent } from './store'
+import { agentApi } from './api'
 import type { Concept, Quantity } from './api'
 import { useLocale } from '../i18n'
 import './agent.css'
@@ -49,6 +50,8 @@ export function AgentDrawer() {
   const loadPlan = useAgent((s) => s.loadPlan)
   const diagnosis = useAgent((s) => s.diagnosis)
   const diagnose = useAgent((s) => s.diagnose)
+  const report = useAgent((s) => s.report)
+  const generateReport = useAgent((s) => s.generateReport)
   const [showTrace, setShowTrace] = useState(false)
   const zh = useLocale((s) => s.locale) === 'zh'
   const l = (cn: string, en: string) => (zh ? cn : en)
@@ -337,8 +340,18 @@ export function AgentDrawer() {
           )}
           <div className="agent-actions">
             <button className="ghost" data-testid="agent-diagnose" onClick={() => void diagnose()}>{l('诊断约束', 'Diagnose')}</button>
+            <button className="ghost" data-testid="agent-report" onClick={() => void generateReport()}>{l('生成报告', 'Report')}</button>
             <button className="ghost" data-testid="agent-memory" onClick={() => void loadMemory()}>{l('项目记忆', 'Memory')}</button>
           </div>
+          {report && (
+            <div className="agent-block" data-testid="agent-report-result">
+              <h4>{l('设计报告', 'Report')} <span className="agent-source">{report.summary_source}</span></h4>
+              <p>{report.summary}</p>
+              <a className="agent-link" href={agentApi.artifactUrl(report.artifact_id)} target="_blank" rel="noreferrer">
+                {l('打开报告（HTML）', 'Open report (HTML)')}
+              </a>
+            </div>
+          )}
           {diagnosis && (
             <div className="agent-block" data-testid="agent-diagnosis">
               <h4>{l('约束诊断', 'Diagnosis')} <span className="agent-source">{diagnosis.source}</span></h4>

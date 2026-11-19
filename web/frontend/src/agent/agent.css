@@ -127,3 +127,5 @@
 .plan-running .plan-dot { background: var(--warning, #d6ad5a); }
 
 .agent-source { font-size: 10.5px; color: var(--accent); }
+
+.agent-link { font-size: 11px; color: var(--accent); text-decoration: underline; }

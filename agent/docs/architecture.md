@@ -201,6 +201,16 @@ and rank the repairs, but it cannot add an action, a parameter or a number; unkn
 ids in its answer are dropped. Every repair carries `requires_approval` because none
 of them is applied automatically.
 
+## Report: artifacts in, document out
+
+`POST /api/projects/{id}/agent/report` renders an HTML report from stored artifacts
+(`app/agent/report.py`): requirements, concept comparison, sizing, geometry checks,
+sweep cases, performance, constraints and the tool evidence. It never recomputes.
+The deterministic summary is always present; with `use_llm` the model may replace it,
+but the summary is rejected unless every number it contains already appears in the
+facts it was given (`llm_summary`). The report is stored as a `report_html` artifact
+and served by `GET /api/artifacts/{id}/raw`.
+
 ## Consequences for earlier plans
 
 - "Backend Compute Runtime with native OpenVSP/VSPAERO" is withdrawn; there is no

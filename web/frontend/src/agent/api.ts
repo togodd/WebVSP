@@ -339,6 +339,12 @@ export const agentApi = {
   progress: (id: string) => request<ProgressLedger>(`/api/projects/${id}/agent/progress`),
   plan: (id: string) => request<TaskLedger>(`/api/projects/${id}/agent/plan`),
   memory: (id: string) => request<Memory>(`/api/projects/${id}/agent/memory`),
+  report: (id: string, useLlm: boolean) =>
+    request<{ artifact_id: string; summary_source: string; summary: string; size_bytes: number }>(
+      `/api/projects/${id}/agent/report`,
+      { method: 'POST', body: JSON.stringify({ use_llm: useLlm }) },
+    ),
+  artifactUrl: (id: string) => `${agentBase()}/api/artifacts/${id}/raw`,
   diagnose: (id: string, useLlm: boolean) =>
     request<Diagnosis>(`/api/projects/${id}/agent/diagnose`, {
       method: 'POST', body: JSON.stringify({ use_llm: useLlm }),

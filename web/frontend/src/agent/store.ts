@@ -22,6 +22,7 @@ interface AgentState {
   progress: ProgressLedger | null
   planLedger: TaskLedger | null
   diagnosis: Diagnosis | null
+  report: { artifact_id: string; summary_source: string; summary: string } | null
   memory: Memory | null
   script: ScriptRun | null
   scriptDraft: string
@@ -43,6 +44,7 @@ interface AgentState {
   loadProgress: () => Promise<void>
   loadPlan: () => Promise<void>
   diagnose: () => Promise<void>
+  generateReport: () => Promise<void>
   loadMemory: () => Promise<void>
   runScript: (code: string, approved?: boolean) => Promise<void>
   setScriptDraft: (code: string) => void
@@ -64,6 +66,7 @@ export const useAgent = create<AgentState>((set, get) => ({
   progress: null,
   planLedger: null,
   diagnosis: null,
+  report: null,
   memory: null,
   script: null,
   scriptDraft: '',
@@ -147,6 +150,19 @@ export const useAgent = create<AgentState>((set, get) => ({
     set({ busy: true, error: '' })
     try {
       set({ diagnosis: await agentApi.diagnose(projectId, Boolean(get().model?.configured)) })
+    } catch (error) {
+      set({ error: error instanceof Error ? error.message : String(error) })
+    } finally {
+      set({ busy: false })
+    }
+  },
+
+  generateReport: async () => {
+    const { projectId } = get()
+    if (!projectId) return
+    set({ busy: true, error: '' })
+    try {
+      set({ report: await agentApi.report(projectId, Boolean(get().model?.configured)) })
     } catch (error) {
       set({ error: error instanceof Error ? error.message : String(error) })
     } finally {
