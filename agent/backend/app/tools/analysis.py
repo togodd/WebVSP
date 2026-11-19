@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from app.compute.host import HostError
 from app.domain.schemas import RuntimeVersion
-from app.tools.registry import ToolContext, ToolError, ToolExecutionResult
+from app.tools.registry import EmptyArgs, ToolContext, ToolError, ToolExecutionResult
 
 
 class AnalysisToolResult(ToolExecutionResult):
@@ -51,6 +51,10 @@ class AnalysisStringInputArgs(AnalysisNameArgs):
 class FindResultsArgs(BaseModel):
     name: str = Field(min_length=1)
     index: int = 0
+
+
+class ResultIdArgs(BaseModel):
+    result_id: str = Field(min_length=1)
 
 
 class ResultFieldArgs(BaseModel):
@@ -102,6 +106,18 @@ def _find_results(host, args: FindResultsArgs) -> tuple[Any, list[str], dict[str
     return value, ["FindResultsID"], {"result_id": str(value) if value else None, "result_name": args.name}
 
 
+def _data_names(host, args: ResultIdArgs) -> tuple[Any, list[str], dict[str, Any]]:
+    return host.call("GetAllDataNames", {"result_id": args.result_id}), ["GetAllDataNames"], {}
+
+
+def _results_names(host, _args: Any) -> tuple[Any, list[str], dict[str, Any]]:
+    return host.call("GetAllResultsNames", {}), ["GetAllResultsNames"], {}
+
+
+def _vspaero_output(host, _args: Any) -> tuple[Any, list[str], dict[str, Any]]:
+    return host.call("GetVSPAEROOutput", {}), ["GetVSPAEROOutput"], {}
+
+
 def _double_results(host, args: ResultFieldArgs) -> tuple[Any, list[str], dict[str, Any]]:
     value = host.call("GetDoubleResults", {
         "result_id": args.result_id, "data_name": args.data_name, "index": args.index,
@@ -127,6 +143,9 @@ ANALYSIS_TOOLS: dict[str, AnalysisTool] = {
         AnalysisTool("find_results", "Find a result id by name", FindResultsArgs, _find_results),
         AnalysisTool("get_double_results", "Read a numeric result field", ResultFieldArgs, _double_results),
         AnalysisTool("get_string_results", "Read a string result field", ResultFieldArgs, _string_results),
+        AnalysisTool("get_data_names", "List the fields of a result", ResultIdArgs, _data_names),
+        AnalysisTool("get_results_names", "List result names in the manager", EmptyArgs, _results_names),
+        AnalysisTool("get_vspaero_output", "Tail of the VSPAERO solver output", EmptyArgs, _vspaero_output),
     )
 }
 

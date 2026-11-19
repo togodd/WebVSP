@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -51,6 +52,16 @@ class CreateProject(BaseModel):
 class AnalyzeRequirements(BaseModel):
     text: str = Field(min_length=1)
     apply: bool = False
+
+
+class AnalysisRun(BaseModel):
+    mode: str = Field(default="compute", pattern="^(compute|sweep)$")
+    alpha_start: float = -2.0
+    alpha_end: float = 6.0
+    alpha_npts: int = Field(default=3, ge=1, le=41)
+    mach: float = Field(default=0.05, gt=0, lt=1)
+    mach_npts: int = Field(default=1, ge=1, le=11)
+    wake_iter: int = Field(default=2, ge=1, le=20)
 
 
 class HostCall(BaseModel):
@@ -177,7 +188,7 @@ class AppState:
         return {"artifact_id": artifact.id, "checks": result.checks, "warnings": result.warnings}
 
     def run_vspaero(self, context: TaskContext) -> dict[str, Any]:
-        """Run VSPAERO through the page's analysis API and keep the result ids."""
+        """Run VSPAERO through the page's analysis API and keep its results."""
         task = context.task
         project = self.database.get_project(task.project_id)
         if project is None:
@@ -191,46 +202,152 @@ class AppState:
             task_id=task.id,
             record=self.database.save_tool_execution,
         )
-        analysis = task.payload.get("analysis", "VSPAEROComputeGeometry")
-        # VSPAERO reads the model from disk and needs an absolute path, so write the
-        # current page model to /work first and point the analysis at it.
+        sweep = task.payload.get("mode") == "sweep"
         model_path = f"/work/{project.id}-{task.id}.vsp3"
         context.progress(0.05, "write_model")
         call_tool("export_model", host, {"path": model_path}, tool_context)
         call_tool("set_vsp_file_name", host, {"path": model_path}, tool_context)
-        context.progress(0.1, "analysis_defaults")
-        call_analysis_tool("analysis_defaults", host, {"analysis": analysis}, tool_context)
-        context.progress(0.3, "analysis_inputs")
-        # SET_NONE (-1) for thick geometry, SET_ALL (0) for the thin surface mesh.
+
+        context.progress(0.15, "compute_geometry")
+        self._run_compute_geometry(host, tool_context)
+
+        if not sweep:
+            components: dict[str, Any] = {}
+            component_id = call_analysis_tool("find_results", host, {"name": "Comp_Geom"}, tool_context).outputs
+            if component_id:
+                components = self._read_result_fields(host, tool_context, str(component_id))
+            project.stage = DesignStage.aerodynamics
+            project.updated_at = utcnow()
+            self.database.save_project(project)
+            artifact = self._save_aero_artifact(project, "compute", {
+                "analysis": "VSPAEROComputeGeometry",
+                "components": components,
+            })
+            self.database.add_event(project.id, "aerodynamics", "analysis", "VSPAERO 几何计算完成")
+            return {"artifact_id": artifact.id, "analysis": "VSPAEROComputeGeometry"}
+
+        context.progress(0.35, "sweep_setup")
+        cases, warnings = self._run_sweep(host, tool_context, task.payload)
+        context.progress(0.9, "sweep_results")
+        artifact = self._save_aero_artifact(project, "sweep", {
+            "analysis": "VSPAEROSweep",
+            "cases": cases,
+            "converged": all(case["converged"] for case in cases) if cases else False,
+            "warnings": warnings,
+        })
+        project.stage = DesignStage.aerodynamics
+        project.updated_at = utcnow()
+        self.database.save_project(project)
+        self.database.add_event(project.id, "aerodynamics", "analysis",
+                                f"VSPAERO 扫描完成：{len(cases)} 个工况")
+        return {"artifact_id": artifact.id, "cases": len(cases)}
+
+    def _run_compute_geometry(self, host: Any, tool_context: ToolContext) -> None:
+        call_analysis_tool("analysis_defaults", host, {"analysis": "VSPAEROComputeGeometry"}, tool_context)
         for name, values in (("GeomSet", [-1]), ("ThinGeomSet", [0])):
             call_analysis_tool("analysis_set_int", host,
-                               {"analysis": analysis, "name": name, "values": values}, tool_context)
-        context.progress(0.5, "execute_analysis")
-        executed = call_analysis_tool("execute_analysis", host, {"analysis": analysis}, tool_context)
-        context.progress(0.8, "collect_results")
-        found = call_analysis_tool("find_results", host, {"name": analysis, "index": 0}, tool_context)
-        result_ids = [str(executed.outputs)] if executed.outputs else []
-        if found.outputs:
-            result_ids.append(str(found.outputs))
+                               {"analysis": "VSPAEROComputeGeometry", "name": name, "values": values},
+                               tool_context)
+        call_analysis_tool("execute_analysis", host, {"analysis": "VSPAEROComputeGeometry"}, tool_context)
+
+    def _run_sweep(self, host: Any, tool_context: ToolContext, payload: dict[str, Any]) -> list[dict[str, Any]]:
+        analysis = "VSPAEROSweep"
+        call_analysis_tool("analysis_defaults", host, {"analysis": analysis}, tool_context)
+        ints = [
+            ("GeomSet", [-1]), ("ThinGeomSet", [0]),
+            ("AlphaNpts", [int(payload.get("alpha_npts", 3))]),
+            ("MachNpts", [int(payload.get("mach_npts", 1))]),
+            ("WakeNumIter", [int(payload.get("wake_iter", 2))]),
+        ]
+        doubles = [
+            ("AlphaStart", [float(payload.get("alpha_start", -2))]),
+            ("AlphaEnd", [float(payload.get("alpha_end", 6))]),
+            ("MachStart", [float(payload.get("mach", 0.05))]),
+            ("MachEnd", [float(payload.get("mach", 0.05))]),
+        ]
+        for name, values in ints:
+            call_analysis_tool("analysis_set_int", host, {"analysis": analysis, "name": name, "values": values}, tool_context)
+        for name, values in doubles:
+            call_analysis_tool("analysis_set_double", host, {"analysis": analysis, "name": name, "values": values}, tool_context)
+        call_analysis_tool("execute_analysis", host, {"analysis": analysis}, tool_context)
+
+        # The sweep runs the solver in a worker; poll the result manager until the
+        # history appears (or give up and report that the run did not finish).
+        history = ""
+        for _ in range(120):
+            names = call_analysis_tool("get_results_names", host, {}, tool_context).outputs
+            if isinstance(names, list) and "VSPAERO_History" in names:
+                history = str(call_analysis_tool("find_results", host, {"name": "VSPAERO_History"}, tool_context).outputs or "")
+                if history:
+                    break
+            context_ok = True
+            if not context_ok:
+                break
+            time.sleep(1.0)
+        if not history:
+            output = call_analysis_tool("get_vspaero_output", host, {}, tool_context).outputs
+            raise ValueError(f"VSPAERO sweep produced no history; solver output: {str(output)[-400:]}")
+
+        fields = {
+            "alpha": "Alpha",
+            "mach": "Mach",
+            "cl": "CLtot",
+            "cd": "CDtot",
+            "cmy": "CMytot",
+            "ld": "L/D",
+            "residual": "log10( MaxResidual )",
+        }
+        values: dict[str, list[float]] = {}
+        for key, name in fields.items():
+            try:
+                result = call_analysis_tool("get_double_results", host,
+                                            {"result_id": history, "data_name": name}, tool_context)
+                values[key] = [float(item) for item in (result.outputs or [])]
+            except Exception:
+                values[key] = []
+        count = max((len(item) for item in values.values()), default=0)
+        cases: list[dict[str, Any]] = []
+        for index in range(count):
+            case = {key: (item[index] if index < len(item) else None) for key, item in values.items()}
+            residual = case.get("residual")
+            case["converged"] = residual is not None and residual <= -3.0
+            cases.append(case)
+        warnings: list[str] = []
+        alphas = {round(case["alpha"], 4) for case in cases if case.get("alpha") is not None}
+        if len(cases) > 1 and len(alphas) == 1:
+            warnings.append("VSPAERO 对每个工况报告了相同的 Alpha，工况角度需要复核")
+        if cases and not any(case["converged"] for case in cases):
+            warnings.append("所有工况的残差都未达到收敛阈值（log10 MaxResidual <= -3）")
+        return cases, warnings
+
+    def _read_result_fields(self, host: Any, tool_context: ToolContext, result_id: str) -> dict[str, Any]:
+        """Every numeric field the engine exposes for one result, uninterpreted."""
+        names = call_analysis_tool("get_data_names", host, {"result_id": result_id}, tool_context).outputs
+        fields: dict[str, Any] = {}
+        if not isinstance(names, list):
+            return fields
+        for name in names:
+            try:
+                value = call_analysis_tool("get_double_results", host,
+                                           {"result_id": result_id, "data_name": str(name)},
+                                           tool_context).outputs
+            except Exception:
+                continue
+            if isinstance(value, list) and value and all(isinstance(item, (int, float)) for item in value):
+                fields[str(name)] = value
+        return fields
+
+    def _save_aero_artifact(self, project: Project, mode: str, payload: dict[str, Any]) -> Any:
         artifact = self.artifacts.create(
             artifact_id=new_id(),
             project_id=project.id,
             revision_id=project.current_revision_id,
             artifact_type="aero_result",
-            json_payload={
-                "analysis": analysis,
-                "result_ids": result_ids,
-                "api_calls": executed.api_calls + found.api_calls,
-            },
-            metadata={"analysis": analysis, "result_ids": result_ids},
+            json_payload={"mode": mode, **payload},
+            metadata={"mode": mode, "analysis": payload.get("analysis")},
         )
         self.database.save_artifact(artifact)
-        project.stage = DesignStage.aerodynamics
-        project.updated_at = utcnow()
-        self.database.save_project(project)
-        self.database.add_event(project.id, "aerodynamics", "analysis", f"{analysis} 已完成")
-        context.progress(0.98, "analysis_done")
-        return {"artifact_id": artifact.id, "analysis": analysis, "result_ids": result_ids}
+        return artifact
 
     def resume_design(self, project: Project, concept_id: str) -> DesignRevision:
         config = {"configurable": {"thread_id": project.id}}
@@ -479,7 +596,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     @app.post("/api/projects/{project_id}/analysis/run", response_model=Task)
-    def run_analysis(project_id: str, request: Request) -> Task:
+    def run_analysis(project_id: str, request: Request, body: AnalysisRun | None = None) -> Task:
         current = agent(request)
         project = current.database.get_project(project_id)
         if project is None:
@@ -488,7 +605,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             project_id=project_id,
             task_type=TaskType.vspaero,
             revision_id=project.current_revision_id,
-            payload={"analysis": "VSPAEROComputeGeometry"},
+            payload=(body.model_dump() if body else {"mode": "compute"}),
             requires_host=True,
         )
 
@@ -550,6 +667,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/projects/{project_id}/tool-executions")
     def list_tool_executions(project_id: str, request: Request) -> list[dict[str, Any]]:
         return agent(request).database.list_tool_executions(project_id)
+
+    @app.get("/api/artifacts/{artifact_id}")
+    def get_artifact(artifact_id: str, request: Request) -> dict[str, Any]:
+        current = agent(request)
+        artifact = current.database.get_artifact(artifact_id)
+        if artifact is None:
+            raise HTTPException(status_code=404, detail="artifact not found")
+        data = current.artifacts.read_bytes(artifact.content_hash)
+        try:
+            return {"artifact": artifact.model_dump(mode="json"), "data": json.loads(data)}
+        except json.JSONDecodeError:
+            return {"artifact": artifact.model_dump(mode="json"), "data": None, "size": len(data)}
 
     @app.get("/api/projects/{project_id}/artifacts")
     def list_artifacts(project_id: str, request: Request) -> list[dict[str, Any]]:
