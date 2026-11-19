@@ -104,6 +104,10 @@ class AddSubSurfArgs(BaseModel):
     surfindex: int = 0
 
 
+class ModelPathArgs(BaseModel):
+    path: str = Field(min_length=1)
+
+
 class SetGeomNameArgs(BaseModel):
     geom_id: str = Field(min_length=1)
     name: str = Field(min_length=1)
@@ -169,6 +173,10 @@ def _set_geom_name(host: ComputeHost, args: SetGeomNameArgs, calls: list[str]) -
     return _call(host, "SetGeomName", {"geom_id": args.geom_id, "name": args.name}, calls)
 
 
+def _set_vsp_file_name(host: ComputeHost, args: ModelPathArgs, calls: list[str]) -> Any:
+    return _call(host, "SetVSP3FileName", {"file_name": args.path}, calls)
+
+
 def _update(host: ComputeHost, _args: BaseModel, calls: list[str]) -> Any:
     return _call(host, "Update", {}, calls)
 
@@ -203,6 +211,7 @@ TOOLS: dict[str, Tool] = {
         Tool("add_subsurface", "Add a subsurface to a geometry", AddSubSurfArgs, _add_subsurf),
         Tool("set_geom_name", "Set a geometry name", SetGeomNameArgs, _set_geom_name),
         Tool("update_model", "Update OpenVSP after a batch of changes", EmptyArgs, _update),
+        Tool("set_vsp_file_name", "Point the live model at a /work path", ModelPathArgs, _set_vsp_file_name),
         Tool("get_geom_parm_ids", "List parameter ids for a geometry", GeomIdArgs, _get_geom_parm_ids),
         Tool("get_parm_name", "Read a parameter name", ParmIdArgs, _get_parm_name),
         Tool("get_parm_group_name", "Read a parameter group", ParmIdArgs, _get_parm_group_name),

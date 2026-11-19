@@ -36,6 +36,8 @@ from app.skills.geometry.plan import plan_geometry
 from app.skills.concepts.comparison import compare_concepts
 from app.skills.requirements.analyze import analyze as analyze_requirements
 from app.skills.sizing.sizing import SizingResult
+from app.tools.analysis import call_analysis_tool
+from app.tools.registry import call_tool
 from app.tools.registry import ToolContext
 from app.store.sqlite_store import Database
 from app.tasks.runner import TaskContext, TaskRunner, new_id
@@ -73,6 +75,7 @@ class AppState:
         self.graph = build_design_graph()
         self.runner.register(TaskType.requirement_analysis, self.run_design)
         self.runner.register(TaskType.geometry_build, self.run_geometry_build)
+        self.runner.register(TaskType.vspaero, self.run_vspaero)
         self.runner.recover()
 
     # ------------------------------------------------------------- workflow
@@ -172,6 +175,62 @@ class AppState:
         self.database.add_event(project.id, "geometry", "geometry", "已生成参数化几何并导出 .vsp3")
         context.progress(0.95, "geometry_done")
         return {"artifact_id": artifact.id, "checks": result.checks, "warnings": result.warnings}
+
+    def run_vspaero(self, context: TaskContext) -> dict[str, Any]:
+        """Run VSPAERO through the page's analysis API and keep the result ids."""
+        task = context.task
+        project = self.database.get_project(task.project_id)
+        if project is None:
+            raise ValueError("project not found")
+        host = self.hosts.host
+        if host is None:
+            raise ValueError("no WebVSP host connected")
+        tool_context = ToolContext(
+            project_id=project.id,
+            revision_id=project.current_revision_id,
+            task_id=task.id,
+            record=self.database.save_tool_execution,
+        )
+        analysis = task.payload.get("analysis", "VSPAEROComputeGeometry")
+        # VSPAERO reads the model from disk and needs an absolute path, so write the
+        # current page model to /work first and point the analysis at it.
+        model_path = f"/work/{project.id}-{task.id}.vsp3"
+        context.progress(0.05, "write_model")
+        call_tool("export_model", host, {"path": model_path}, tool_context)
+        call_tool("set_vsp_file_name", host, {"path": model_path}, tool_context)
+        context.progress(0.1, "analysis_defaults")
+        call_analysis_tool("analysis_defaults", host, {"analysis": analysis}, tool_context)
+        context.progress(0.3, "analysis_inputs")
+        # SET_NONE (-1) for thick geometry, SET_ALL (0) for the thin surface mesh.
+        for name, values in (("GeomSet", [-1]), ("ThinGeomSet", [0])):
+            call_analysis_tool("analysis_set_int", host,
+                               {"analysis": analysis, "name": name, "values": values}, tool_context)
+        context.progress(0.5, "execute_analysis")
+        executed = call_analysis_tool("execute_analysis", host, {"analysis": analysis}, tool_context)
+        context.progress(0.8, "collect_results")
+        found = call_analysis_tool("find_results", host, {"name": analysis, "index": 0}, tool_context)
+        result_ids = [str(executed.outputs)] if executed.outputs else []
+        if found.outputs:
+            result_ids.append(str(found.outputs))
+        artifact = self.artifacts.create(
+            artifact_id=new_id(),
+            project_id=project.id,
+            revision_id=project.current_revision_id,
+            artifact_type="aero_result",
+            json_payload={
+                "analysis": analysis,
+                "result_ids": result_ids,
+                "api_calls": executed.api_calls + found.api_calls,
+            },
+            metadata={"analysis": analysis, "result_ids": result_ids},
+        )
+        self.database.save_artifact(artifact)
+        project.stage = DesignStage.aerodynamics
+        project.updated_at = utcnow()
+        self.database.save_project(project)
+        self.database.add_event(project.id, "aerodynamics", "analysis", f"{analysis} 已完成")
+        context.progress(0.98, "analysis_done")
+        return {"artifact_id": artifact.id, "analysis": analysis, "result_ids": result_ids}
 
     def resume_design(self, project: Project, concept_id: str) -> DesignRevision:
         config = {"configurable": {"thread_id": project.id}}
@@ -416,6 +475,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             project_id=project_id,
             task_type=TaskType.geometry_build,
             revision_id=project.current_revision_id,
+            requires_host=True,
+        )
+
+    @app.post("/api/projects/{project_id}/analysis/run", response_model=Task)
+    def run_analysis(project_id: str, request: Request) -> Task:
+        current = agent(request)
+        project = current.database.get_project(project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        return current.runner.submit(
+            project_id=project_id,
+            task_type=TaskType.vspaero,
+            revision_id=project.current_revision_id,
+            payload={"analysis": "VSPAEROComputeGeometry"},
             requires_host=True,
         )
 

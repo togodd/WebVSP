@@ -86,6 +86,15 @@ then concept-level mass. The workflow stores the comparison, the approval card s
 the sized candidates, and `POST /api/projects/{id}/concepts/compare` returns the same
 table without starting a run.
 
+## Analysis tasks
+
+`POST /api/projects/{id}/analysis/run` submits a `vspaero` task (`requires_host`).
+The handler writes the live page model to `/work`, calls `SetVSP3FileName`, applies
+the thin-surface set (`GeomSet = SET_NONE`, `ThinGeomSet = SET_ALL`), runs
+`ExecAnalysis('VSPAEROComputeGeometry')`, records the result id and stores an
+`aero_result` artifact. A missing model path or a wrong set constant fails loudly;
+the task never reports success for an analysis that did not run.
+
 ## Consequences for earlier plans
 
 - "Backend Compute Runtime with native OpenVSP/VSPAERO" is withdrawn; there is no
