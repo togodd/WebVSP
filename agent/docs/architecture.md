@@ -211,6 +211,15 @@ but the summary is rejected unless every number it contains already appears in t
 facts it was given (`llm_summary`). The report is stored as a `report_html` artifact
 and served by `GET /api/artifacts/{id}/raw`.
 
+## PDF and design package
+
+`report_pdf.py`-style rendering lives in `app/agent/report_package.py`: the PDF uses the
+same `ReportData` as the HTML (reportlab tables), so the two cannot disagree. The
+package is a zip of `report.html`, `report.pdf`, `design_state.json`, `revisions.json`,
+`evidence.json`, every artifact (`.vsp3`, aero, performance, …) and a `manifest.json`
+with hashes and runtime. `GET /api/artifacts/{id}/raw` serves PDF and ZIP with the
+right content type; the drawer links to both.
+
 ## Consequences for earlier plans
 
 - "Backend Compute Runtime with native OpenVSP/VSPAERO" is withdrawn; there is no
