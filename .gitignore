@@ -13,3 +13,9 @@ examples/scripts/python_scripts/*_files/*
 web/frontend/node_modules/
 web/frontend/dist/
 .smyw/
+
+# Agent backend (Python)
+agent/.venv/
+agent/.data/
+.pytest_cache/
+*.pyc
