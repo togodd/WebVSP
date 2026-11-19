@@ -39,6 +39,19 @@ class Settings:
         return self
 
 
+def load_env_file(path: Path | None = None) -> None:
+    """Load agent/.env into the environment once (never overrides real env vars)."""
+    candidate = path or (Path(__file__).resolve().parents[2] / ".env")
+    if not candidate.exists():
+        return
+    for line in candidate.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip())
+
+
 def load_settings(home: str | Path | None = None) -> Settings:
     """Resolve the data directory: explicit argument, then env, then default."""
     if home is None:

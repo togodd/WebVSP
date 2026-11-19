@@ -284,7 +284,15 @@ export interface ScriptRun {
   execution_id?: string
 }
 
+export interface ModelInfo {
+  configured: boolean
+  base_url: string
+  model: string
+  session: string
+}
+
 export const agentApi = {
+  model: () => request<ModelInfo>('/api/agent/model'),
   health: () => request<{ status: string }>('/api/health'),
   createProject: (name: string) =>
     request<Project>('/api/projects', { method: 'POST', body: JSON.stringify({ name }) }),

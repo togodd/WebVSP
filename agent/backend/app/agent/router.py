@@ -6,6 +6,7 @@ LLM classifier can replace `route()` without changing the decision shape.
 """
 from __future__ import annotations
 
+import logging
 import re
 from typing import Literal
 
@@ -104,3 +105,47 @@ def classify_script(code: str) -> ScriptEffects:
         return ScriptEffects(kind="analysis", apis=apis,
                              reason="脚本会运行分析：" + ", ".join(analyses))
     return ScriptEffects(kind="read", apis=apis, reason="脚本只读取模型或结果")
+
+
+log = logging.getLogger("webvsp.agent.router")
+
+ROUTER_PROMPT = """You classify one user turn for an aircraft design agent.
+Return ONLY a JSON object:
+{"mode": "ask_inspect" | "design" | "analysis" | "script",
+ "confidence": 0.0-1.0,
+ "reason": "short Chinese explanation"}
+
+Rules:
+- ask_inspect: a question about the current model or stored results (mass, geometry, aero, constraints).
+- design: a goal that needs the design workflow (needs a configuration, numbers, or trade studies).
+- analysis: explicitly asks to run VSPAERO or another analysis.
+- script: contains code or asks to run Python.
+Never invent numbers. When unsure between ask_inspect and design, choose ask_inspect.
+"""
+
+
+def route_with_llm(client, text: str) -> tuple[RouteDecision, str]:
+    """Route with the model, falling back to the deterministic rules."""
+    from app.models.client import LLMError
+
+    fallback = route(text)
+    try:
+        payload = client.json_object([
+            {"role": "system", "content": ROUTER_PROMPT},
+            {"role": "user", "content": text},
+        ])
+        mode = str(payload.get("mode", "")).strip()
+        if mode not in ("ask_inspect", "design", "analysis", "script"):
+            raise LLMError(f"bad mode: {mode}")
+        confidence = float(payload.get("confidence", 0.6))
+        decision = RouteDecision(
+            mode=mode,  # type: ignore[arg-type]
+            confidence=max(0.0, min(1.0, confidence)),
+            reason=str(payload.get("reason") or "model route"),
+            requires_approval=mode in ("design", "script"),
+            suggested_tools=fallback.suggested_tools if mode == fallback.mode else [],
+        )
+        return decision, "llm"
+    except Exception as error:  # noqa: BLE001 - the rules are the fallback
+        log.warning("LLM routing failed, using rules: %s", error)
+        return fallback, "rules"

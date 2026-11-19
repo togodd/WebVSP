@@ -31,6 +31,7 @@ export function AgentDrawer() {
   const startDesign = useAgent((s) => s.startDesign)
   const decide = useAgent((s) => s.decide)
   const refresh = useAgent((s) => s.refresh)
+  const model = useAgent((s) => s.model)
   const mode = useAgent((s) => s.mode)
   const setMode = useAgent((s) => s.setMode)
   const turn = useAgent((s) => s.turn)
@@ -70,6 +71,7 @@ export function AgentDrawer() {
         <span className={`agent-badge ${connected ? 'ok' : 'off'}`}>
           {connected ? l('已连接后端', 'backend connected') : l('未连接后端', 'backend offline')}
         </span>
+        {model?.configured && <span className="agent-badge" data-testid="agent-model">{model.model}</span>}
         {task && <span className="agent-badge">{task.task_type} · {task.status} · {Math.round(task.progress * 100)}%</span>}
         <span className="agent-spacer" />
         <button className="ghost" onClick={() => void connect()} disabled={busy}>{l('重连', 'Reconnect')}</button>

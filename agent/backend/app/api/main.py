@@ -18,7 +18,8 @@ from pydantic import BaseModel, Field
 from app.artifacts.store import ArtifactStore
 from app.compute.registry import HostRegistry
 from app.compute.websocket_host import WebSocketHost
-from app.config import Settings, load_settings
+from app.config import Settings, load_env_file, load_settings
+from app.models.client import ChatClient, LLMError, load_llm_config
 from app.domain.schemas import (
     Approval,
     Concept,
@@ -42,7 +43,7 @@ from app.tools.analysis import call_analysis_tool
 from app.agent.ledger import build_design_ledger, build_progress
 from app.agent.memory import build_memory
 from app.agent.queries import answer as answer_question
-from app.agent.router import RouteDecision, classify_script, route
+from app.agent.router import RouteDecision, classify_script, route, route_with_llm
 from app.tools.registry import call_tool
 from app.tools.registry import ToolContext
 from app.store.sqlite_store import Database
@@ -102,6 +103,8 @@ class Decision(BaseModel):
 
 class AppState:
     def __init__(self, settings: Settings):
+        load_env_file()
+        self.llm = ChatClient(load_llm_config())
         self.settings = settings.ensure()
         self.database = Database(settings.database_path)
         self.database.init()
@@ -767,6 +770,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ),
         }
 
+    @app.get("/api/agent/model")
+    def agent_model(request: Request) -> dict[str, Any]:
+        return agent(request).llm.config.public()
+
     @app.post("/api/projects/{project_id}/agent/turn")
     def agent_turn(project_id: str, body: AgentTurn, request: Request) -> dict[str, Any]:
         """One user turn: route it, then answer, plan, or ask for script approval."""
@@ -774,8 +781,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         project = current.database.get_project(project_id)
         if project is None:
             raise HTTPException(status_code=404, detail="project not found")
-        decision: RouteDecision = route(body.text)
-        result: dict[str, Any] = {"route": decision.model_dump(mode="json")}
+        if current.llm.config.configured:
+            decision, source = route_with_llm(current.llm, body.text)
+        else:
+            decision, source = route(body.text), "rules"
+        result: dict[str, Any] = {
+            "route": {**decision.model_dump(mode="json"), "source": source},
+        }
         if decision.mode == "design":
             requirements = current.database.get_requirements(project.id)
             ledger = build_design_ledger(

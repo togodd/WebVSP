@@ -1,6 +1,6 @@
 /** Agent session state: one project, its requirements analysis and its tasks. */
 import { create } from 'zustand'
-import { agentApi, type AgentTurn, type Analysis, type Concept, type Memory, type ProgressLedger, type ProjectState, type ScriptRun, type Task, type TaskLedger } from './api'
+import { agentApi, type AgentTurn, type Analysis, type Concept, type Memory, type ModelInfo, type ProgressLedger, type ProjectState, type ScriptRun, type Task, type TaskLedger } from './api'
 
 const PROJECT_KEY = 'webvsp.agent.project'
 const DRAWER_KEY = 'webvsp.agent.drawer'
@@ -26,6 +26,7 @@ interface AgentState {
   scriptDraft: string
   connected: boolean
   hostConnected: boolean
+  model: ModelInfo | null
   busy: boolean
   error: string
   projectId: string | null
@@ -65,6 +66,7 @@ export const useAgent = create<AgentState>((set, get) => ({
   scriptDraft: '',
   connected: false,
   hostConnected: false,
+  model: null,
   busy: false,
   error: '',
   projectId: storedProject(),
@@ -170,7 +172,8 @@ export const useAgent = create<AgentState>((set, get) => ({
         projectId = project.id
         try { localStorage.setItem(PROJECT_KEY, projectId) } catch { /* ignore */ }
       }
-      set({ connected: true, projectId })
+      const model = await agentApi.model().catch(() => null)
+      set({ connected: true, projectId, model })
       await get().refresh()
     } catch (error) {
       set({ connected: false, error: error instanceof Error ? error.message : String(error) })

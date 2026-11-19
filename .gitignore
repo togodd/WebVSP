@@ -17,5 +17,6 @@ web/frontend/dist/
 # Agent backend (Python)
 agent/.venv/
 agent/.data/
+agent/.env
 .pytest_cache/
 *.pyc
