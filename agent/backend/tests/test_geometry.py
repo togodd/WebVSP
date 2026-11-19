@@ -56,6 +56,8 @@ def test_build_calls_the_api_in_order():
             self.calls.append((api, dict(arguments)))
             if api == "AddGeom":
                 return next(ids)
+            if api in ("set_wing_sections", "set_named_parm", "set_parms_by_id", "AddSubSurf", "Update"):
+                return None
             if api == "GetParmVal":
                 key = "TotalSpan" if arguments["name"] == "TotalSpan" else (
                     "TotalArea" if arguments["name"] == "TotalArea" else "Length")
@@ -70,7 +72,10 @@ def test_build_calls_the_api_in_order():
     apis = [api for api, _ in host.calls]
     assert apis[0] == "AddGeom"
     assert apis.count("AddGeom") == 4
-    assert "SetParmVal" in apis and "AddSubSurf" in apis and "Update" in apis
+    # Wings use the batched section setter; other components use direct lookups.
+    assert apis.count("set_wing_sections") == 3
+    assert "set_named_parm" in apis
+    assert "AddSubSurf" in apis and "Update" in apis
     assert result.geoms["wing"] == "id-wing"
     assert all(result.checks.values())
 

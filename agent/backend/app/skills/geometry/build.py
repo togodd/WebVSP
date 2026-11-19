@@ -23,7 +23,6 @@ class BuildResult:
         self.geoms: dict[str, str] = {}
         self.api_calls: list[str] = []
         self.tool_executions: list[Any] = []
-        self.parm_index: dict[str, list[tuple[str, str, str]]] = {}
         self.warnings: list[str] = []
         self.checks: dict[str, bool] = {}
         self.model_path: str | None = None
@@ -53,42 +52,44 @@ def _tool(host: ComputeHost, result: BuildResult, name: str, args: dict[str, Any
     return execution.outputs
 
 
-def _parm_index(host: ComputeHost, result: BuildResult, geom_id: str,
-                context: ToolContext | None = None) -> list[tuple[str, str, str]]:
-    """(id, name, group) for every parameter, fetched once per geometry."""
-    cached = result.parm_index.get(geom_id)
-    if cached is not None:
-        return cached
-    rows = _tool(host, result, "parm_index", {"geom_id": geom_id}, context)
-    index = [(str(row[0]), str(row[1]), str(row[2])) for row in (rows or [])]
-    result.parm_index[geom_id] = index
-    return index
+def _apply_parameters(host: ComputeHost, result: BuildResult, plan: GeometryPlan,
+                      context: ToolContext | None = None) -> None:
+    """Set each component's parameters with as few engine calls as possible.
 
+    Wing-like components get one `set_wing_sections` call (chord, then span) so
+    OpenVSP's section driver does not undo the span; everything else is a direct
+    name+group lookup instead of scanning every parameter.
+    """
+    by_geom: dict[str, dict[str, float]] = {}
+    for parameter in plan.parameters:
+        if parameter.name in ("Chord", "TotalSpan"):
+            entry = by_geom.setdefault(parameter.geom, {})
+            entry["chord" if parameter.name == "Chord" else "span"] = parameter.value
+        else:
+            geom_id = result.geoms.get(parameter.geom)
+            if geom_id is None:
+                raise GeometryBuildError(f"parameter {parameter.name} targets unknown component {parameter.geom}")
+            _tool(host, result, "set_named_parm", {
+                "container": geom_id, "name": parameter.name,
+                "group": parameter.group, "value": parameter.value,
+            }, context)
 
-def _set_wing_span(host: ComputeHost, result: BuildResult, geom_id: str, span: float, context: ToolContext | None = None) -> bool:
-    """Set every wing section's semi-span by parm id."""
-    spans = [parm_id for parm_id, name, group in _parm_index(host, result, geom_id, context)
-             if name == "Span" and group == "XSec"]
-    if len(spans) < 2:
-        return False
-    # Wing section Span is semi-span. Both default sections are independent;
-    # setting only the tip leaves the root's default span in place and produces
-    # the wrong TotalSpan after Update. Set every section consistently.
-    _tool(host, result, "set_parms_by_id",
-          {"items": [{"parm_id": parm_id, "value": span / 2.0} for parm_id in spans]}, context)
-    return True
-
-
-def _set_wing_chords(host: ComputeHost, result: BuildResult, geom_id: str, chord: float,
-                     context: ToolContext | None = None) -> bool:
-    """Set every wing section's root and tip chord to the same value."""
-    chords = [parm_id for parm_id, name, group in _parm_index(host, result, geom_id, context)
-              if group == "XSec" and name in ("Root_Chord", "Tip_Chord")]
-    if not chords:
-        return False
-    _tool(host, result, "set_parms_by_id",
-          {"items": [{"parm_id": parm_id, "value": chord} for parm_id in chords]}, context)
-    return True
+    for geom_key, values in by_geom.items():
+        geom_id = result.geoms.get(geom_key)
+        if geom_id is None:
+            raise GeometryBuildError(f"parameters target unknown component {geom_key}")
+        if "chord" in values and "span" in values:
+            _tool(host, result, "set_wing_sections", {
+                "geom_id": geom_id, "span": values["span"], "chord": values["chord"],
+            }, context)
+        else:
+            for name, value in (("Chord", values.get("chord")), ("TotalSpan", values.get("span"))):
+                if value is None:
+                    continue
+                group = "XSec" if name == "Chord" else "WingGeom"
+                _tool(host, result, "set_named_parm", {
+                    "container": geom_id, "name": name, "group": group, "value": value,
+                }, context)
 
 
 def build_geometry(host: ComputeHost, plan: GeometryPlan, *, export_to: str | None = None, context: ToolContext | None = None) -> BuildResult:
@@ -101,31 +102,7 @@ def build_geometry(host: ComputeHost, plan: GeometryPlan, *, export_to: str | No
         result.geoms[component.key] = str(geom_id)
         _tool(host, result, "set_geom_name", {"geom_id": geom_id, "name": component.name}, context)
 
-    # Chords first, then span: with the section driver on taper, changing the chord
-    # rescales the span, so setting span last is what makes both values stick.
-    order = {"Chord": 0, "TotalSpan": 1, "TotalArea": 2}
-    for parameter in sorted(plan.parameters, key=lambda item: order.get(item.name, 3)):
-        geom_id = result.geoms.get(parameter.geom)
-        if geom_id is None:
-            raise GeometryBuildError(f"parameter {parameter.name} targets unknown component {parameter.geom}")
-        if parameter.name == "Chord":
-            if not _set_wing_chords(host, result, geom_id, parameter.value, context):
-                result.warnings.append(f"{parameter.geom}: 未能设置翼段弦长")
-            continue
-        if parameter.name == "TotalSpan":
-            # TotalSpan is derived from the wing sections, so set the tip section's
-            # span by parm id: a later Update would otherwise re-derive the default.
-            if not _set_wing_span(host, result, geom_id, parameter.value, context):
-                _tool(host, result, "set_parameter", {
-                    "geom_id": geom_id, "name": "TotalSpan",
-                    "group": "WingGeom", "value": parameter.value,
-                }, context)
-                result.warnings.append(f"{parameter.geom}: 未能通过翼段设置翼展，退回 TotalSpan")
-            continue
-        _call(host, result, "SetParmVal", {
-            "geom_id": geom_id, "name": parameter.name,
-            "group": parameter.group, "value": parameter.value,
-        })
+    _apply_parameters(host, result, plan, context)
 
     for surface in plan.control_surfaces:
         geom_id = result.geoms.get(surface.geom)

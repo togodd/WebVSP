@@ -106,6 +106,19 @@ class AddSubSurfArgs(BaseModel):
     surfindex: int = 0
 
 
+class WingSectionsArgs(BaseModel):
+    geom_id: str = Field(min_length=1)
+    span: float = Field(gt=0)
+    chord: float = Field(gt=0)
+
+
+class NamedParmArgs(BaseModel):
+    container: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    group: str = Field(min_length=1)
+    value: float
+
+
 class ParmIndexArgs(BaseModel):
     geom_id: str = Field(min_length=1)
 
@@ -192,6 +205,18 @@ def _set_vsp_file_name(host: ComputeHost, args: ModelPathArgs, calls: list[str])
     return _call(host, "SetVSP3FileName", {"file_name": args.path}, calls)
 
 
+def _set_wing_sections(host: ComputeHost, args: WingSectionsArgs, calls: list[str]) -> Any:
+    return _call(host, "set_wing_sections", {
+        "geom_id": args.geom_id, "span": args.span, "chord": args.chord,
+    }, calls)
+
+
+def _set_named_parm(host: ComputeHost, args: NamedParmArgs, calls: list[str]) -> Any:
+    return _call(host, "set_named_parm", {
+        "container": args.container, "name": args.name, "group": args.group, "value": args.value,
+    }, calls)
+
+
 def _parm_index(host: ComputeHost, args: ParmIndexArgs, calls: list[str]) -> Any:
     return _call(host, "parm_index", {"geom_id": args.geom_id}, calls)
 
@@ -235,6 +260,8 @@ TOOLS: dict[str, Tool] = {
         Tool("set_geom_name", "Set a geometry name", SetGeomNameArgs, _set_geom_name),
         Tool("update_model", "Update OpenVSP after a batch of changes", EmptyArgs, _update),
         Tool("parm_index", "List (id, name, group) for a geometry in one call", ParmIndexArgs, _parm_index),
+        Tool("set_wing_sections", "Set every wing section's chord and span", WingSectionsArgs, _set_wing_sections),
+        Tool("set_named_parm", "Set one parameter found by name and group", NamedParmArgs, _set_named_parm),
         Tool("set_parms_by_id", "Set several parameters by id in one call", SetParmsArgs, _set_parms_by_id),
         Tool("set_vsp_file_name", "Point the live model at a /work path", ModelPathArgs, _set_vsp_file_name),
         Tool("get_geom_parm_ids", "List parameter ids for a geometry", GeomIdArgs, _get_geom_parm_ids),
