@@ -104,6 +104,15 @@ row's `log10( MaxResidual )` as the case's convergence. Reading only
 `FindResultsID(name, 0)` (or treating rows as cases) silently reports one case as if
 it were the whole sweep; that bug was found and fixed.
 
+### Geometry cost: never scan every parameter
+
+Reading names for every parameter (`GetGeomParmIDs` + `GetParmName`/`GetParmGroupName`)
+cost ~110 s per build because each call is a synchronous engine round trip. The
+build now uses `FindParm(container, name, group)` directly: one batched
+`set_wing_sections` per wing-like component (chords first, then span) and
+`set_named_parm` for everything else. A full conventional build dropped from
+>600 s to ~30 s, with wing, tail and fuselage checks passing.
+
 ## Consequences for earlier plans
 
 - "Backend Compute Runtime with native OpenVSP/VSPAERO" is withdrawn; there is no
