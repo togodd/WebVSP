@@ -101,7 +101,7 @@ def run_plan(plan: Plan, state: Any, requirements: Requirements | None,
                 if geom is None:
                     raise ValueError("页面里没有几何")
                 params = host.call("query_params", {"geom_id": geom["id"]})
-                matches = {key: value for key, value in params.items()
+                matches = {key: entry.get("value") for key, entry in params.items()
                            if not target or target in key}
                 step.result = {"geom": geom.get("name"), "params": matches,
                                "count": len(matches)}
@@ -136,16 +136,17 @@ def run_plan(plan: Plan, state: Any, requirements: Requirements | None,
                 geom = geoms[0]
                 params = host.call("query_params", {"geom_id": geom["id"]})
                 target = str(step.args.get("param") or "")
-                key = next((name for name in params if target in name), None)
+                aliases = {"后掠": "Sweep", "翼展": "TotalSpan", "面积": "TotalArea",
+                           "展弦比": "TotalSpan", "长度": "Length", "直径": "Diameter"}
+                needle = aliases.get(target, target)
+                key = next((name for name in params if needle.lower() in name.lower()), None)
                 if key is None:
                     raise ValueError(f"模型里没有匹配「{target}」的参数")
-                group, name = key.split(".", 1)
-                original = float(params[key])
+                original = float(params[key]["value"])
                 values = [float(value) for value in step.args.get("values") or []]
                 rows = []
                 for value in values:
-                    host.call("set_named_parm", {"container": geom["id"], "name": name,
-                                                 "group": group, "value": value})
+                    host.call("set_geom_parm", {"geom_id": geom["id"], "key": key, "value": value})
                     task = state.runner.submit(project_id=plan.project_id,
                                                task_type=TaskType.vspaero,
                                                payload={"mode": "sweep", "alpha_start": -2,
@@ -161,8 +162,7 @@ def run_plan(plan: Plan, state: Any, requirements: Requirements | None,
                     rows.append({"value": value, "ld": best.get("ld") if best else None,
                                  "alpha": best.get("alpha") if best else None,
                                  "status": "done"})
-                host.call("set_named_parm", {"container": geom["id"], "name": name,
-                                             "group": group, "value": original})
+                host.call("set_geom_parm", {"geom_id": geom["id"], "key": key, "value": original})
                 scored = [row for row in rows if row.get("ld") is not None]
                 best = max(scored, key=lambda row: row["ld"]) if scored else None
                 step.result = {"param": key, "original": original, "candidates": rows,
