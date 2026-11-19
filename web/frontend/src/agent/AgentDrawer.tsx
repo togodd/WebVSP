@@ -105,6 +105,9 @@ export function AgentDrawer() {
   const confirmPatch = useAgent((s) => s.confirmPatch)
   const confirmPendingPatch = useAgent((s) => s.confirmPendingPatch)
   const clearConfirm = useAgent((s) => s.clearConfirm)
+  const taskPlan = useAgent((s) => s.taskPlan)
+  const requestPlan = useAgent((s) => s.requestPlan)
+  const runTaskPlan = useAgent((s) => s.runTaskPlan)
   const undoDesign = useAgent((s) => s.undoDesign)
   const freezeDesign = useAgent((s) => s.freezeDesign)
   const whatifDesign = useAgent((s) => s.whatifDesign)
@@ -268,6 +271,33 @@ export function AgentDrawer() {
             </div>
           )}
 
+          {taskPlan && (
+            <div className="agent-block" data-testid="agent-task-plan">
+              <h4>{l('计划', 'Plan')} · {taskPlan.goal}</h4>
+              <ol className="agent-plan-list">
+                {taskPlan.steps.map((step) => (
+                  <li key={step.id} className={`plan-${step.status}`}>
+                    <span className="plan-dot" aria-hidden="true" />
+                    {step.description} <em>· {step.status}</em>
+                  </li>
+                ))}
+              </ol>
+              {taskPlan.steps.map((step) => {
+                if (step.tool !== 'optimize' || !step.result) return null
+                const best = step.result.best as { param: string; value: number; endurance_h?: number } | undefined
+                return best ? (
+                  <p key={`${step.id}-best`} className="agent-note">
+                    {l('最优', 'Best')}：{best.param} = {best.value}
+                    {best.endurance_h !== undefined ? ` · 续航 ${best.endurance_h} h` : ''}
+                  </p>
+                ) : null
+              })}
+              <div className="agent-actions">
+                <button className="primary" disabled={busy} onClick={() => void runTaskPlan(false)}>{l('运行', 'Run')}</button>
+                <button className="ghost" disabled={busy} onClick={() => void runTaskPlan(true)}>{l('运行并采用最优', 'Run and apply')}</button>
+              </div>
+            </div>
+          )}
           {confirmPatch && (
             <div className="agent-block agent-confirm" data-testid="agent-confirm-patch">
               <h4>{l('确认结构改动', 'Confirm structural change')}</h4>
@@ -401,6 +431,7 @@ export function AgentDrawer() {
           }}
         />
         <button className="ghost" data-testid="agent-more" onClick={() => setShowPython((value) => !value)}>Python</button>
+        <button className="ghost" data-testid="agent-plan-request" disabled={busy || !draft.trim()} onClick={() => void requestPlan(draft)}>{l('计划', 'Plan')}</button>
         <button className="ghost" data-testid="agent-diagnose" disabled={busy} onClick={() => void diagnose()}>{l('诊断', 'Diagnose')}</button>
         <button className="ghost" data-testid="agent-report" disabled={busy} onClick={() => void generateReport()}>{l('报告', 'Report')}</button>
         <button className="ghost" data-testid="agent-package" disabled={busy} onClick={() => void exportPackage()}>{l('设计包', 'Package')}</button>

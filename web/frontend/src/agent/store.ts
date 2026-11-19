@@ -1,6 +1,6 @@
 /** Agent session state: one project, its requirements analysis and its tasks. */
 import { create } from 'zustand'
-import { agentApi, type AgentTurn, type Analysis, type Concept, type DesignDoc, type DeltaRow, type Diagnosis, type Memory, type ModelInfo, type ProgressLedger, type ProjectState, type ScriptRun, type Task, type TaskLedger } from './api'
+import { agentApi, type AgentTurn, type Analysis, type Concept, type DesignDoc, type DeltaRow, type Diagnosis, type Memory, type ModelInfo, type ProgressLedger, type ProjectState, type ScriptRun, type Task, type TaskLedger, type TaskPlan } from './api'
 
 const PROJECT_KEY = 'webvsp.agent.project'
 const DRAWER_KEY = 'webvsp.agent.drawer'
@@ -51,8 +51,11 @@ interface AgentState {
   loadDesign: () => Promise<void>
   patchParam: (name: string, value: number | string, confirmed?: boolean) => Promise<void>
   confirmPatch: { changes: { name: string; new: number | string }[]; message: string } | null
+  taskPlan: TaskPlan | null
   confirmPendingPatch: () => Promise<void>
   clearConfirm: () => void
+  requestPlan: (text: string) => Promise<void>
+  runTaskPlan: (confirm?: boolean) => Promise<void>
   undoDesign: () => Promise<void>
   whatifDesign: (overrides: Record<string, number>) => Promise<void>
   freezeDesign: () => Promise<void>
@@ -85,6 +88,7 @@ export const useAgent = create<AgentState>((set, get) => ({
   lastSummary: '',
   freezeResult: null,
   confirmPatch: null,
+  taskPlan: null,
   lastPlan: null,
   history: [],
   progress: null,
@@ -179,6 +183,36 @@ export const useAgent = create<AgentState>((set, get) => ({
   },
 
   clearConfirm: () => set({ confirmPatch: null }),
+
+  requestPlan: async (text) => {
+    const { projectId } = get()
+    if (!projectId || !text.trim()) return
+    set({ busy: true, error: '' })
+    try {
+      set({ taskPlan: await agentApi.taskPlan(projectId, text.trim()) })
+    } catch (error) {
+      set({ error: error instanceof Error ? error.message : String(error) })
+    } finally {
+      set({ busy: false })
+    }
+  },
+
+  runTaskPlan: async (confirm = false) => {
+    const { projectId, taskPlan } = get()
+    if (!projectId || !taskPlan) return
+    set({ busy: true, error: '' })
+    try {
+      const result = await agentApi.runTaskPlan(projectId, taskPlan, confirm)
+      set({ taskPlan: result.plan, lastSummary: result.plan.reason })
+      if (result.waiting_task) set({ lastSummary: '分析已提交，等待页面完成' })
+      await get().refresh()
+      await get().loadDesign()
+    } catch (error) {
+      set({ error: error instanceof Error ? error.message : String(error) })
+    } finally {
+      set({ busy: false })
+    }
+  },
 
   confirmPendingPatch: async () => {
     const pending = get().confirmPatch

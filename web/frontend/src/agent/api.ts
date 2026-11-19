@@ -363,6 +363,26 @@ export interface ScriptRun {
   execution_id?: string
 }
 
+export interface PlanStep {
+  id: string
+  tool: 'inspect' | 'query_param' | 'optimize' | 'apply_best' | 'analysis'
+  args: Record<string, unknown>
+  description: string
+  requires_confirmation: boolean
+  status: 'pending' | 'running' | 'done' | 'failed' | 'skipped' | 'blocked'
+  result: Record<string, unknown> | null
+  error: string | null
+}
+
+export interface TaskPlan {
+  id: string
+  project_id: string
+  goal: string
+  steps: PlanStep[]
+  reason: string
+  source: 'rules' | 'llm'
+}
+
 export interface ModelInfo {
   configured: boolean
   base_url: string
@@ -388,6 +408,16 @@ export const agentApi = {
     request<{ delta: DeltaRow[]; summary: string }>(`/api/projects/${id}/agent/whatif`, {
       method: 'POST', body: JSON.stringify({ overrides }),
     }),
+  taskPlan: (id: string, text: string) =>
+    request<TaskPlan>(`/api/projects/${id}/agent/plan`, {
+      method: 'POST', body: JSON.stringify({ text, intent: 'auto' }),
+    }),
+  runTaskPlan: (id: string, plan: TaskPlan, confirm: boolean) =>
+    request<{ plan: TaskPlan; waiting_task?: string; failed?: string; error?: string }>(
+      `/api/projects/${id}/agent/plan/run`, {
+        method: 'POST', body: JSON.stringify({ plan, confirm }),
+      },
+    ),
   freeze: (id: string) =>
     request<{ frozen: boolean; summary: string; revision?: { id: string; status: string } }>(
       `/api/projects/${id}/agent/freeze`, { method: 'POST' },

@@ -40,6 +40,8 @@ from app.skills.requirements.analyze import analyze as analyze_requirements
 from app.skills.performance.performance import compute_performance
 from app.skills.sizing.sizing import SizingResult
 from app.tools.analysis import call_analysis_tool
+from app.agent.executor import run_plan
+from app.agent.task_plan import build_plan
 from app.agent.design_doc import (
     DesignDoc,
     apply_to_requirements,
@@ -116,6 +118,16 @@ class PatchRequest(BaseModel):
 class WhatIfRequest(BaseModel):
     overrides: dict[str, float] = Field(min_length=1)
     reason: str = ""
+
+
+class PlanRequest(BaseModel):
+    text: str = Field(min_length=1)
+    intent: str = "auto"
+
+
+class PlanRunRequest(BaseModel):
+    plan: dict[str, Any]
+    confirm: bool = False
 
 
 class ReportRequest(BaseModel):
@@ -1017,6 +1029,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if current.database.get_project(project_id) is None:
             raise HTTPException(status_code=404, detail="project not found")
         return current.design_document(project_id).model_dump(mode="json")
+
+    @app.post("/api/projects/{project_id}/agent/plan")
+    def agent_task_plan(project_id: str, body: PlanRequest, request: Request) -> dict[str, Any]:
+        """Generate a task-specific plan; no fixed design pipeline."""
+        current = agent(request)
+        project = current.database.get_project(project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        doc = current.design_document(project_id)
+        intent = body.intent
+        if intent == "auto":
+            from app.agent.planner import route_rules
+
+            action = route_rules(body.text)
+            intent = "optimize" if action.intent == "patch" and any(
+                word in body.text for word in ("优化", "探索", "最优", "扫一遍")) else action.intent
+        plan = build_plan(body.text, {**doc.model_dump(mode="json"), "project_id": project_id}, intent)
+        return plan.model_dump(mode="json")
+
+    @app.post("/api/projects/{project_id}/agent/plan/run")
+    def agent_task_plan_run(project_id: str, body: PlanRunRequest, request: Request) -> dict[str, Any]:
+        """Execute a generated plan step by step."""
+        current = agent(request)
+        project = current.database.get_project(project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        from app.agent.task_plan import Plan
+
+        plan = Plan.model_validate({**body.plan, "project_id": project_id})
+        requirements = current._requirements(project_id)
+        result = run_plan(plan, current, requirements, current._sweep_cases(project_id),
+                          apply_best=body.confirm)
+        return result
 
     @app.post("/api/projects/{project_id}/agent/patch")
     def agent_patch(project_id: str, body: PatchRequest, request: Request) -> dict[str, Any]:
