@@ -1,0 +1,282 @@
+"""The Phase 0 HTTP API.
+
+The browser talks to this service, not to the engine. Every endpoint is a thin
+translation: the workflow, the store and the task runner do the work.
+"""
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
+
+from app.artifacts.store import ArtifactStore
+from app.config import Settings, load_settings
+from app.domain.schemas import (
+    Approval,
+    Concept,
+    DesignRevision,
+    DesignStage,
+    Project,
+    ProjectStatus,
+    Requirements,
+    Task,
+    TaskType,
+    utcnow,
+)
+from app.graph.workflow import build_design_graph, pending_interrupt
+from app.store.sqlite_store import Database
+from app.tasks.runner import TaskContext, TaskRunner, new_id
+
+
+class CreateProject(BaseModel):
+    name: str = Field(min_length=1)
+    description: str = ""
+
+
+class StartDesign(BaseModel):
+    requirements: Requirements
+
+
+class Decision(BaseModel):
+    decision: str = Field(pattern="^(approved|rejected)$")
+    concept_id: str | None = None
+    note: str = ""
+
+
+class AppState:
+    def __init__(self, settings: Settings):
+        self.settings = settings.ensure()
+        self.database = Database(settings.database_path)
+        self.database.init()
+        self.artifacts = ArtifactStore(settings.artifacts_dir)
+        self.runner = TaskRunner(self.database)
+        self.graph = build_design_graph()
+        self.runner.register(TaskType.requirement_analysis, self.run_design)
+        self.runner.recover()
+
+    # ------------------------------------------------------------- workflow
+
+    def run_design(self, context: TaskContext) -> dict[str, Any]:
+        task = context.task
+        project = self.database.get_project(task.project_id)
+        if project is None:
+            raise ValueError("project not found")
+        requirements_payload = self.database.get_requirements(project.id)
+        if requirements_payload is None:
+            raise ValueError("project has no requirements")
+        context.progress(0.1, "normalize_requirements")
+        config = {"configurable": {"thread_id": project.id}}
+        result = self.graph.invoke(
+            {"project_id": project.id, "requirements": requirements_payload}, config
+        )
+        context.progress(0.6, "generate_concepts")
+        concepts = [Concept.model_validate(item) for item in result.get("concepts") or []]
+        self.database.save_concepts(project.id, None, concepts)
+        payload = pending_interrupt(result)
+        if payload is None:
+            return {"stage": result.get("stage"), "concepts": len(concepts)}
+        approval = Approval(
+            id=new_id(),
+            project_id=project.id,
+            stage=DesignStage.concepts,
+            kind="concept",
+            summary=payload.get("summary", "请选择一个设计概念"),
+            payload=payload,
+        )
+        self.database.save_approval(approval)
+        project.stage = DesignStage.concepts
+        project.status = ProjectStatus.waiting_for_user
+        project.updated_at = utcnow()
+        self.database.save_project(project)
+        context.checkpoint(approval.id)
+        context.progress(0.9, "await_concept_approval")
+        return {"approval_id": approval.id, "concepts": len(concepts)}
+
+    def resume_design(self, project: Project, concept_id: str) -> DesignRevision:
+        config = {"configurable": {"thread_id": project.id}}
+        result = self.graph.invoke(_resume(concept_id), config)
+        revision = DesignRevision(
+            id=new_id(),
+            project_id=project.id,
+            parent_id=project.current_revision_id,
+            reason=f"concept {concept_id} approved",
+            created_by="user",
+            status="approved",
+        )
+        self.database.save_revision(revision)
+        artifact = self.artifacts.create(
+            artifact_id=new_id(),
+            project_id=project.id,
+            revision_id=revision.id,
+            artifact_type="requirements",
+            json_payload=self.database.get_requirements(project.id),
+        )
+        self.database.save_artifact(artifact)
+        project.current_revision_id = revision.id
+        project.stage = DesignStage.sizing
+        project.status = ProjectStatus.active
+        project.updated_at = utcnow()
+        self.database.save_project(project)
+        self.database.add_event(project.id, "sizing", "stage", "概念已批准，进入初步尺寸")
+        return revision
+
+
+def _resume(concept_id: str):
+    from langgraph.types import Command
+
+    return Command(resume=concept_id)
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    state = AppState(settings or load_settings())
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        app.state.agent = state
+        yield
+
+    app = FastAPI(title="WebVSP Aircraft Design Agent", version="0.1.0", lifespan=lifespan)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://127.0.0.1:5191", "http://localhost:5191",
+                       "http://127.0.0.1:4175", "http://localhost:4175"],
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    app.state.agent = state
+
+    def agent(request: Request) -> AppState:
+        return request.app.state.agent
+
+    # -------------------------------------------------------------- health
+
+    @app.get("/api/health")
+    def health(request: Request) -> dict[str, Any]:
+        current: AppState = agent(request)
+        return {
+            "status": "ok",
+            "home": str(current.settings.home),
+            "database": str(current.settings.database_path),
+        }
+
+    # ------------------------------------------------------------ projects
+
+    @app.post("/api/projects", response_model=Project)
+    def create_project(body: CreateProject, request: Request) -> Project:
+        current = agent(request)
+        project = Project(id=new_id(), name=body.name, description=body.description)
+        current.database.save_project(project)
+        current.database.add_event(project.id, "requirements", "project", "项目已创建")
+        return project
+
+    @app.get("/api/projects", response_model=list[Project])
+    def list_projects(request: Request) -> list[Project]:
+        return agent(request).database.list_projects()
+
+    @app.get("/api/projects/{project_id}")
+    def get_project(project_id: str, request: Request) -> dict[str, Any]:
+        current = agent(request)
+        project = current.database.get_project(project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        approval = current.database.pending_approval(project_id)
+        return {
+            "project": project,
+            "requirements": current.database.get_requirements(project_id),
+            "concepts": [concept.model_dump(mode="json") for concept in current.database.list_concepts(project_id)],
+            "assumptions": current.database.list_assumptions(project_id),
+            "constraints": current.database.list_constraints(project_id),
+            "tasks": [task.model_dump(mode="json") for task in current.database.list_tasks(project_id)],
+            "revisions": [revision.model_dump(mode="json") for revision in current.database.list_revisions(project_id)],
+            "pending_approval": approval.model_dump(mode="json") if approval else None,
+            "events": current.database.list_events(project_id, limit=50),
+        }
+
+    # -------------------------------------------------------- requirements
+
+    @app.put("/api/projects/{project_id}/requirements", response_model=Requirements)
+    def put_requirements(project_id: str, body: Requirements, request: Request) -> Requirements:
+        current = agent(request)
+        project = current.database.get_project(project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        current.database.save_requirements(project_id, project.current_revision_id, body.model_dump(mode="json"))
+        project.updated_at = utcnow()
+        current.database.save_project(project)
+        return body
+
+    # ------------------------------------------------------------- workflow
+
+    @app.post("/api/projects/{project_id}/design/start", response_model=Task)
+    def start_design(project_id: str, request: Request) -> Task:
+        current = agent(request)
+        project = current.database.get_project(project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        if current.database.get_requirements(project_id) is None:
+            raise HTTPException(status_code=409, detail="requirements are missing")
+        return current.runner.submit(
+            project_id=project_id,
+            task_type=TaskType.requirement_analysis,
+            revision_id=project.current_revision_id,
+        )
+
+    @app.post("/api/approvals/{approval_id}/decide")
+    def decide(approval_id: str, body: Decision, request: Request) -> dict[str, Any]:
+        current = agent(request)
+        approval = current.database.get_approval(approval_id)
+        if approval is None:
+            raise HTTPException(status_code=404, detail="approval not found")
+        if approval.status != "pending":
+            raise HTTPException(status_code=409, detail="approval already decided")
+        project = current.database.get_project(approval.project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        approval.status = body.decision  # type: ignore[assignment]
+        approval.decided_at = utcnow()
+        approval.decided_by = "user"
+        current.database.save_approval(approval)
+        if body.decision == "rejected":
+            project.status = ProjectStatus.waiting_for_user
+            project.updated_at = utcnow()
+            current.database.save_project(project)
+            return {"approval": approval.model_dump(mode="json"), "revision": None}
+        concept_id = body.concept_id
+        if not concept_id:
+            raise HTTPException(status_code=400, detail="concept_id is required when approving")
+        revision = current.resume_design(project, concept_id)
+        return {"approval": approval.model_dump(mode="json"), "revision": revision.model_dump(mode="json")}
+
+    # ---------------------------------------------------------------- tasks
+
+    @app.get("/api/tasks/{task_id}")
+    def get_task(task_id: str, request: Request) -> dict[str, Any]:
+        current = agent(request)
+        task = current.database.get_task(task_id)
+        if task is None:
+            raise HTTPException(status_code=404, detail="task not found")
+        return {
+            "task": task.model_dump(mode="json"),
+            "events": [event.model_dump(mode="json") for event in current.database.list_task_events(task_id)],
+        }
+
+    @app.post("/api/tasks/{task_id}/cancel")
+    def cancel_task(task_id: str, request: Request) -> dict[str, Any]:
+        current = agent(request)
+        task = current.runner.cancel(task_id)
+        if task is None:
+            raise HTTPException(status_code=404, detail="task not found")
+        return task.model_dump(mode="json")
+
+    @app.get("/api/projects/{project_id}/artifacts")
+    def list_artifacts(project_id: str, request: Request) -> list[dict[str, Any]]:
+        current = agent(request)
+        return [artifact.model_dump(mode="json") for artifact in current.database.list_artifacts(project_id)]
+
+    return app
+
+
+app = create_app()

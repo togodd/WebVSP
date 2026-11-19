@@ -1,0 +1,200 @@
+"""Durable task execution.
+
+A task is a row in SQLite, not a coroutine. The runner owns a small thread pool,
+writes progress and events as it goes, honours cancellation, and leaves enough on
+disk that a restarted process can tell what was running.
+"""
+from __future__ import annotations
+
+import threading
+import traceback
+import uuid
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+from app.domain.schemas import (
+    TERMINAL_TASK_STATUSES,
+    Task,
+    TaskEvent,
+    TaskStatus,
+    TaskType,
+    utcnow,
+)
+from app.store.sqlite_store import Database
+
+
+def new_id() -> str:
+    return uuid.uuid4().hex[:12]
+
+
+@dataclass
+class TaskContext:
+    """What a handler may do to its task."""
+
+    task: Task
+    database: Database
+    _cancelled: threading.Event = field(default_factory=threading.Event)
+    _lock: threading.Lock = field(default_factory=threading.Lock)
+
+    @property
+    def cancelled(self) -> bool:
+        return self._cancelled.is_set()
+
+    def raise_if_cancelled(self) -> None:
+        if self.cancelled:
+            raise TaskCancelled()
+
+    def progress(self, value: float, node: str = "") -> None:
+        with self._lock:
+            self.task.progress = max(0.0, min(1.0, value))
+            if node:
+                self.task.current_node = node
+            self.task.heartbeat_at = utcnow()
+            self.database.save_task(self.task)
+        self.emit("progress", {"progress": self.task.progress, "node": self.task.current_node})
+
+    def log(self, message: str, **payload: Any) -> None:
+        self.emit("log", {"message": message, **payload})
+
+    def checkpoint(self, checkpoint_id: str) -> None:
+        with self._lock:
+            self.task.checkpoint_id = checkpoint_id
+            self.task.heartbeat_at = utcnow()
+            self.database.save_task(self.task)
+        self.emit("checkpoint", {"checkpoint_id": checkpoint_id})
+
+    def emit(self, event_type: str, payload: dict[str, Any]) -> None:
+        self.database.add_task_event(
+            TaskEvent(id=new_id(), task_id=self.task.id, event_type=event_type, payload=payload)  # type: ignore[arg-type]
+        )
+
+
+class TaskCancelled(Exception):
+    """Raised inside a handler when the task was cancelled."""
+
+
+Handler = Callable[[TaskContext], dict[str, Any] | None]
+
+
+class TaskRunner:
+    def __init__(self, database: Database, workers: int = 2):
+        self.database = database
+        self._handlers: dict[str, Handler] = {}
+        self._threads: dict[str, threading.Thread] = {}
+        self._cancel_flags: dict[str, threading.Event] = {}
+        self._slots = threading.Semaphore(workers)
+        self._lock = threading.Lock()
+
+    # ------------------------------------------------------------- registry
+
+    def register(self, task_type: TaskType, handler: Handler) -> None:
+        self._handlers[task_type.value] = handler
+
+    # --------------------------------------------------------------- submit
+
+    def submit(
+        self,
+        *,
+        project_id: str,
+        task_type: TaskType,
+        revision_id: str | None = None,
+        payload: dict[str, Any] | None = None,
+    ) -> Task:
+        task = Task(
+            id=new_id(),
+            project_id=project_id,
+            revision_id=revision_id,
+            task_type=task_type,
+        )
+        task.error = None
+        self.database.save_task(task)
+        self.database.add_task_event(
+            TaskEvent(id=new_id(), task_id=task.id, event_type="log",
+                      payload={"message": "queued", "payload": payload or {}})
+        )
+        thread = threading.Thread(target=self._run, args=(task.id, payload or {}), daemon=True,
+                                  name=f"task-{task.id}")
+        with self._lock:
+            self._threads[task.id] = thread
+            self._cancel_flags[task.id] = threading.Event()
+        thread.start()
+        return task
+
+    # ---------------------------------------------------------------- run
+
+    def _run(self, task_id: str, payload: dict[str, Any]) -> None:
+        with self._slots:
+            task = self.database.get_task(task_id)
+            if task is None:
+                return
+            handler = self._handlers.get(task.task_type.value)
+            if handler is None:
+                self._finish(task, TaskStatus.failed, {"message": f"no handler for {task.task_type.value}"})
+                return
+            cancel = self._cancel_flags.get(task_id, threading.Event())
+            context = TaskContext(task=task, database=self.database, _cancelled=cancel)
+            task.status = TaskStatus.running
+            task.started_at = utcnow()
+            task.worker_id = "local-1"
+            self.database.save_task(task)
+            context.emit("started", {"task_type": task.task_type.value})
+            try:
+                result = handler(context) or {}
+                if cancel.is_set():
+                    raise TaskCancelled()
+                self._finish(task, TaskStatus.succeeded, result)
+            except TaskCancelled:
+                self._finish(task, TaskStatus.cancelled, {"message": "cancelled"})
+            except Exception as error:  # noqa: BLE001 - the row is the report
+                self._finish(task, TaskStatus.failed, {
+                    "message": str(error),
+                    "traceback": traceback.format_exc(limit=8),
+                })
+
+    def _finish(self, task: Task, status: TaskStatus, payload: dict[str, Any]) -> None:
+        task.status = status
+        task.finished_at = utcnow()
+        if status is TaskStatus.failed:
+            task.error = payload
+        self.database.save_task(task)
+        self.database.add_task_event(
+            TaskEvent(id=new_id(), task_id=task.id, event_type=status.value, payload=payload)  # type: ignore[arg-type]
+        )
+
+    # -------------------------------------------------------------- control
+
+    def cancel(self, task_id: str) -> Task | None:
+        task = self.database.get_task(task_id)
+        if task is None:
+            return None
+        if task.status in TERMINAL_TASK_STATUSES:
+            return task
+        flag = self._cancel_flags.get(task_id)
+        if flag:
+            flag.set()
+        task.cancellation_requested = True
+        self.database.save_task(task)
+        self.database.add_task_event(
+            TaskEvent(id=new_id(), task_id=task_id, event_type="log", payload={"message": "cancel requested"})
+        )
+        return task
+
+    def wait(self, task_id: str, timeout: float = 5.0) -> Task | None:
+        thread = self._threads.get(task_id)
+        if thread:
+            thread.join(timeout)
+        return self.database.get_task(task_id)
+
+    def recover(self) -> list[Task]:
+        """Anything that was running when the process died is not running now."""
+        recovered: list[Task] = []
+        for task in self.database.list_tasks_by_status(TaskStatus.running):
+            task.status = TaskStatus.stale
+            task.error = {"message": "process restarted while the task was running"}
+            task.finished_at = utcnow()
+            self.database.save_task(task)
+            self.database.add_task_event(
+                TaskEvent(id=new_id(), task_id=task.id, event_type="failed", payload=task.error)
+            )
+            recovered.append(task)
+        return recovered
