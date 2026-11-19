@@ -125,6 +125,48 @@ def run_plan(plan: Plan, state: Any, requirements: Requirements | None,
                     [{"name": best["param"], "new": best["value"]}],
                     f"优化结果：{best['param']} = {best['value']}", "agent")
                 step.result = {"applied": applied.get("summary"), "revision": applied.get("revision", {}).get("id")}
+            elif step.tool == "optimize_geom":
+                host = state.hosts.host
+                if host is None:
+                    raise ValueError("几何级优化需要打开页面并加载模型")
+                snapshot = host.call("model_snapshot", {})
+                geoms = snapshot.get("geoms") or []
+                if not geoms:
+                    raise ValueError("页面里没有几何")
+                geom = geoms[0]
+                params = host.call("query_params", {"geom_id": geom["id"]})
+                target = str(step.args.get("param") or "")
+                key = next((name for name in params if target in name), None)
+                if key is None:
+                    raise ValueError(f"模型里没有匹配「{target}」的参数")
+                group, name = key.split(".", 1)
+                original = float(params[key])
+                values = [float(value) for value in step.args.get("values") or []]
+                rows = []
+                for value in values:
+                    host.call("set_named_parm", {"container": geom["id"], "name": name,
+                                                 "group": group, "value": value})
+                    task = state.runner.submit(project_id=plan.project_id,
+                                               task_type=TaskType.vspaero,
+                                               payload={"mode": "sweep", "alpha_start": -2,
+                                                        "alpha_end": 10, "alpha_npts": 7,
+                                                        "mach": 0.05, "wake_iter": 12})
+                    finished = _wait_for_task(state, task.id, timeout_s=420)
+                    if finished is None or finished.get("status") != "succeeded":
+                        rows.append({"value": value, "status": finished and finished.get("status") or "timeout"})
+                        continue
+                    sweep = state._latest_sweep(plan.project_id) or {}
+                    cases = [case for case in sweep.get("cases") or [] if case.get("ld") is not None]
+                    best = max(cases, key=lambda case: case["ld"], default=None)
+                    rows.append({"value": value, "ld": best.get("ld") if best else None,
+                                 "alpha": best.get("alpha") if best else None,
+                                 "status": "done"})
+                host.call("set_named_parm", {"container": geom["id"], "name": name,
+                                             "group": group, "value": original})
+                scored = [row for row in rows if row.get("ld") is not None]
+                best = max(scored, key=lambda row: row["ld"]) if scored else None
+                step.result = {"param": key, "original": original, "candidates": rows,
+                               "best": best}
             elif step.tool == "analysis":
                 task = state.runner.submit(
                     project_id=plan.project_id,

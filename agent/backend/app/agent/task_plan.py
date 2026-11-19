@@ -19,7 +19,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-StepTool = Literal["inspect", "query_param", "optimize", "apply_best", "analysis"]
+StepTool = Literal["inspect", "query_param", "optimize", "optimize_geom", "apply_best", "analysis"]
 StepStatus = Literal["pending", "running", "done", "failed", "skipped", "blocked"]
 
 
@@ -50,6 +50,17 @@ def build_plan(text: str, design: dict[str, Any], intent: str) -> Plan:
     """Generate a plan for the task at hand; no stage order is assumed."""
     lowered = text.lower()
     steps: list[Step] = []
+
+    if any(word in text for word in ("优化", "探索", "扫一遍", "最优")) and any(
+            word in text for word in ("几何", "模型", "后掠", "展弦", "翼展")):
+        target = _named_param(text) or "翼展"
+        values = _values_for(target)
+        steps = [
+            Step(id="s1", tool="optimize_geom", description=f"对模型参数「{target}」扫描 {len(values)} 个值，最大化 L/D",
+                 args={"param": target, "values": values, "objective": "ld"}),
+        ]
+        return Plan(id=uuid.uuid4().hex[:10], project_id=design.get("project_id", ""),
+                    goal=text, steps=steps, reason="几何级参数扫描")
 
     if intent == "optimize" or any(word in text for word in ("优化", "探索", "扫一遍", "最优")):
         param = _param_in(text) or "cruise_speed"
@@ -123,6 +134,16 @@ def _range_for(param: str, design: dict[str, Any]) -> tuple[float, float, int]:
     if param == "endurance":
         return max(0.2, current * 0.8), current * 2.5, 7
     return current * 0.8, current * 1.2, 7
+
+
+def _values_for(target: str) -> list[float]:
+    if target in ("后掠",):
+        return [0.0, 5.0, 10.0]
+    if target in ("翼展",):
+        return [3.0, 3.5, 4.0]
+    if target in ("展弦比",):
+        return [6.0, 8.0, 10.0]
+    return [0.0, 2.0, 4.0]
 
 
 def _alpha_range(text: str) -> tuple[float, float, int]:
