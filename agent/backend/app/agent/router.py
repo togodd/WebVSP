@@ -133,7 +133,7 @@ def route_with_llm(client, text: str) -> tuple[RouteDecision, str]:
         payload = client.json_object([
             {"role": "system", "content": ROUTER_PROMPT},
             {"role": "user", "content": text},
-        ])
+        ], max_tokens=1200)
         mode = str(payload.get("mode", "")).strip()
         if mode not in ("ask_inspect", "design", "analysis", "script"):
             raise LLMError(f"bad mode: {mode}")

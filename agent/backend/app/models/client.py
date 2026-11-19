@@ -107,9 +107,16 @@ class ChatClient:
             "model": payload.get("model"),
         }
 
-    def json_object(self, messages: list[dict[str, str]], *, max_tokens: int = 600) -> dict[str, Any]:
-        """Ask for a JSON object and parse it; raises LLMError when it is not JSON."""
+    def json_object(self, messages: list[dict[str, str]], *, max_tokens: int = 1500) -> dict[str, Any]:
+        """Ask for a JSON object and parse it.
+
+        DeepSeek flash can spend the whole budget on reasoning and return an empty
+        answer (`finish_reason: length`), so an empty reply is retried once with a
+        larger budget before giving up.
+        """
         result = self.chat(messages, temperature=0.0, max_tokens=max_tokens)
+        if not result["content"].strip() and result.get("finish_reason") == "length":
+            result = self.chat(messages, temperature=0.0, max_tokens=min(max_tokens * 3, 6000))
         text = result["content"].strip()
         if text.startswith("```"):
             text = text.strip("`")

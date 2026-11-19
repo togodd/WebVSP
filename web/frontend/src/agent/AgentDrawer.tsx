@@ -160,6 +160,17 @@ export function AgentDrawer() {
               {l('任务失败：', 'Task failed: ')}{String((task.error as { message?: string } | undefined)?.message ?? '')}
             </div>
           )}
+          {analysis && (
+            <div className="agent-source" data-testid="agent-analysis-source">
+              {analysis.source === 'rules+llm' ? l('规则 + 模型语义', 'rules + model semantics') : l('仅规则', 'rules only')}
+            </div>
+          )}
+          {analysis?.ambiguities?.length ? (
+            <div className="agent-block" data-testid="agent-ambiguities">
+              <h4>{l('需要澄清的表述', 'Ambiguities')}</h4>
+              <ul>{analysis.ambiguities.map((item) => <li key={item}>{item}</li>)}</ul>
+            </div>
+          ) : null}
           {requirements && (
             <dl className="agent-summary" data-testid="agent-requirements">
               <div><dt>MTOW</dt><dd>{fmt(requirements.aircraft.mtow)}</dd></div>

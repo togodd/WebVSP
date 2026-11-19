@@ -58,6 +58,7 @@ class CreateProject(BaseModel):
 class AnalyzeRequirements(BaseModel):
     text: str = Field(min_length=1)
     apply: bool = False
+    use_llm: bool = False
 
 
 class AnalysisRun(BaseModel):
@@ -988,7 +989,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if project is None:
             raise HTTPException(status_code=404, detail="project not found")
         try:
-            analysis = analyze_requirements(body.text)
+            use_llm = body.use_llm and current.llm.config.configured
+            analysis = analyze_requirements(body.text, current.llm if use_llm else None)
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
         result = analysis.model_dump(mode="json")

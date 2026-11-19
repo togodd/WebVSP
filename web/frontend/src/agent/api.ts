@@ -88,6 +88,8 @@ export interface Analysis {
   notes: string[]
   questions: Question[]
   concerns: Concern[]
+  ambiguities: string[]
+  source: 'rules' | 'rules+llm'
   ready: boolean
   applied?: boolean
 }
@@ -300,7 +302,7 @@ export const agentApi = {
   analyze: (id: string, text: string, apply: boolean) =>
     request<Analysis>(`/api/projects/${id}/requirements/analyze`, {
       method: 'POST',
-      body: JSON.stringify({ text, apply }),
+      body: JSON.stringify({ text, apply, use_llm: true }),
     }),
   startDesign: (id: string) =>
     request<Task>(`/api/projects/${id}/design/start`, { method: 'POST' }),

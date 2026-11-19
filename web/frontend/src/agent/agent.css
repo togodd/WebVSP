@@ -125,3 +125,5 @@
 .plan-done .plan-dot { background: var(--success, #8fc97a); }
 .plan-blocked .plan-dot, .plan-failed .plan-dot { background: var(--danger, #e06c6c); }
 .plan-running .plan-dot { background: var(--warning, #d6ad5a); }
+
+.agent-source { font-size: 10.5px; color: var(--accent); }

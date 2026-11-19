@@ -36,6 +36,8 @@ class RequirementAnalysis(BaseModel):
     notes: list[str] = Field(default_factory=list)
     questions: list[Question] = Field(default_factory=list)
     concerns: list[Concern] = Field(default_factory=list)
+    ambiguities: list[str] = Field(default_factory=list)
+    source: Literal["rules", "rules+llm"] = "rules"
     ready: bool = False
 
     def blocking_questions(self) -> list[Question]:
@@ -139,17 +141,27 @@ def concerns_for(requirements: Requirements) -> list[Concern]:
     return concerns
 
 
-def analyze(text: str) -> RequirementAnalysis:
+def analyze(text: str, llm=None) -> RequirementAnalysis:
+    """Rules first; the model only adds semantics it cannot extract."""
     extraction: Extraction = extract(text)
     requirements = extraction.requirements
-    questions = questions_for(requirements)
-    concerns = concerns_for(requirements)
-    blocking = [question for question in questions if question.priority == "P0"]
-    return RequirementAnalysis(
+    analysis = RequirementAnalysis(
         requirements=requirements,
         inferred=extraction.inferred,
         notes=extraction.notes,
-        questions=questions,
-        concerns=concerns,
-        ready=not blocking,
+        questions=questions_for(requirements),
+        concerns=concerns_for(requirements),
+        ready=False,
     )
+    if llm is not None:
+        from app.skills.requirements.llm_extract import enrich, merge
+
+        semantics = enrich(text, llm)
+        if semantics is not None:
+            analysis = merge(analysis, semantics)
+            analysis.source = "rules+llm"
+            analysis.questions = questions_for(requirements)
+            analysis.concerns = concerns_for(requirements)
+    blocking = [question for question in analysis.questions if question.priority == "P0"]
+    analysis.ready = not blocking
+    return analysis
