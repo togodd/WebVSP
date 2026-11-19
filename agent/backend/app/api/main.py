@@ -1023,6 +1023,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         current = agent(request)
         if current.database.get_project(project_id) is None:
             raise HTTPException(status_code=404, detail="project not found")
+        structural = {"layout", "propulsion"}
+        touched = {str(change.get("name")) for change in body.changes if isinstance(change, dict)}
+        if touched & structural and not body.confirmed:
+            raise HTTPException(status_code=409, detail={
+                "requires_confirmation": True,
+                "message": "改动布局/推进方式会影响整条链路，确认后再应用",
+                "changes": body.changes,
+            })
         try:
             return current.apply_design_changes(project_id, body.changes, body.reason)
         except ValueError as error:
@@ -1151,14 +1159,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return result
 
         host = current.hosts.host
-        if host is None:
-            raise HTTPException(status_code=409, detail="no WebVSP host connected")
         context = ToolContext(project_id=project.id, revision_id=project.current_revision_id,
                               record=current.database.save_tool_execution)
         answer = answer_question(
             body.text, host, context,
             latest_artifact=lambda kind: current._latest_artifact(project.id, kind),
             constraint_summary=lambda: current.constraint_summary(project.id),
+            design={"sizing": current.database.get_sizing(project.id),
+                    "requirements": current.database.get_requirements(project.id),
+                    "performance": current._current_performance(project.id)},
         )
         result["answer"] = answer.model_dump(mode="json")
         return result

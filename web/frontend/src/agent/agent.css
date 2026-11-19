@@ -172,3 +172,10 @@
 .agent-footer .agent-input { min-height: 26px; height: 26px; resize: none; flex: 1; }
 .agent-footer .agent-whatif-input { flex: 0 1 200px; }
 .agent-footer button { font-size: 11px; padding: 3px 9px; }
+
+.agent-knob-value { display: flex; align-items: center; gap: 3px; }
+.agent-knob-number { width: 62px; padding: 1px 4px; font: inherit; font-size: 11px; color: var(--fg-0); background: var(--bg-1); border: 1px solid var(--line-strong); border-radius: 3px; text-align: right; }
+.agent-knob-number::-webkit-outer-spin-button, .agent-knob-number::-webkit-inner-spin-button { opacity: 1; }
+.agent-segments { display: flex; gap: 3px; flex-wrap: wrap; }
+.agent-segments button { font-size: 10.5px; padding: 1px 8px; border: 1px solid var(--line-strong); background: var(--bg-1); color: var(--fg-2); border-radius: 3px; }
+.agent-segments button.active { border-color: var(--accent); color: var(--fg-0); background: var(--accent-soft); }

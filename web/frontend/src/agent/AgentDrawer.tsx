@@ -14,16 +14,62 @@ function Knob({ param }: { param: DesignParam }) {
   const patchParam = useAgent((s) => s.patchParam)
   const busy = useAgent((s) => s.busy)
   const [value, setValue] = useState(param.value ?? 0)
-  useEffect(() => { setValue(param.value ?? 0) }, [param.value])
+  const [text, setText] = useState(param.value !== null && param.value !== undefined ? String(param.value) : '')
+  useEffect(() => {
+    setValue(param.value ?? 0)
+    setText(param.value !== null && param.value !== undefined ? String(param.value) : '')
+  }, [param.value])
+  if (param.kind === 'enum') {
+    return (
+      <div className="agent-knob" data-testid={`agent-knob-${param.name}`}>
+        <span className="agent-knob-head"><span>{param.label}</span><b>{param.labels[param.value_text ?? ''] ?? param.value_text ?? '—'}</b></span>
+        <div className="agent-segments">
+          {param.options.map((option) => (
+            <button
+              key={option}
+              type="button"
+              disabled={busy}
+              className={param.value_text === option ? 'active' : ''}
+              onClick={() => void patchParam(param.name, option)}
+            >
+              {param.labels[option] ?? option}
+            </button>
+          ))}
+        </div>
+      </div>
+    )
+  }
   if (param.value === null || param.value === undefined) return null
   const min = param.min ?? 0
   const max = param.max ?? Math.max(value * 2, 1)
   const step = param.step ?? 0.1
+  const commit = () => {
+    const parsed = Number(text)
+    if (Number.isFinite(parsed) && parsed !== value) {
+      setValue(parsed)
+      void patchParam(param.name, parsed)
+    }
+  }
   return (
     <label className="agent-knob" data-testid={`agent-knob-${param.name}`}>
       <span className="agent-knob-head">
         <span>{param.label}{param.locked ? ' · 锁定' : ''}</span>
-        <b>{fmtNumber(value, 2)} {param.unit}</b>
+        <span className="agent-knob-value">
+          <input
+            className="agent-knob-number"
+            type="number"
+            min={min}
+            max={max}
+            step={step}
+            value={text}
+            disabled={busy}
+            aria-label={`${param.label} (${param.unit})`}
+            onChange={(event) => setText(event.target.value)}
+            onBlur={commit}
+            onKeyDown={(event) => { if (event.key === 'Enter') commit() }}
+          />
+          <b>{param.unit}</b>
+        </span>
       </span>
       <input
         type="range"
@@ -32,10 +78,9 @@ function Knob({ param }: { param: DesignParam }) {
         step={step}
         value={value}
         disabled={busy}
-        onChange={(event) => setValue(Number(event.target.value))}
+        onChange={(event) => { setValue(Number(event.target.value)); setText(event.target.value) }}
         onPointerUp={() => void patchParam(param.name, value)}
         onKeyUp={() => void patchParam(param.name, value)}
-        aria-label={`${param.label} (${param.unit})`}
       />
     </label>
   )
@@ -57,6 +102,9 @@ export function AgentDrawer() {
   const lastDelta = useAgent((s) => s.lastDelta)
   const lastSummary = useAgent((s) => s.lastSummary)
   const freezeResult = useAgent((s) => s.freezeResult)
+  const confirmPatch = useAgent((s) => s.confirmPatch)
+  const confirmPendingPatch = useAgent((s) => s.confirmPendingPatch)
+  const clearConfirm = useAgent((s) => s.clearConfirm)
   const undoDesign = useAgent((s) => s.undoDesign)
   const freezeDesign = useAgent((s) => s.freezeDesign)
   const whatifDesign = useAgent((s) => s.whatifDesign)
@@ -220,6 +268,16 @@ export function AgentDrawer() {
             </div>
           )}
 
+          {confirmPatch && (
+            <div className="agent-block agent-confirm" data-testid="agent-confirm-patch">
+              <h4>{l('确认结构改动', 'Confirm structural change')}</h4>
+              <p>{confirmPatch.changes.map((change) => `${change.name} → ${change.new}`).join('；')}</p>
+              <div className="agent-actions">
+                <button className="primary" disabled={busy} onClick={() => void confirmPendingPatch()}>{l('应用', 'Apply')}</button>
+                <button className="ghost" onClick={clearConfirm}>{l('取消', 'Cancel')}</button>
+              </div>
+            </div>
+          )}
           {pending && (
             <div className="agent-block agent-confirm" data-testid="agent-confirm">
               <h4>{l('需要确认', 'Confirm')}</h4>

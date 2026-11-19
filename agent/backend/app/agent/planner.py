@@ -35,6 +35,14 @@ ANALYSIS_WORDS = ("vspaero", "扫描", "跑一次", "气动分析", "扫掠")
 QUESTION_WORDS = ("多少", "是什么", "为什么", "怎么样", "吗", "?", "？", "如何")
 PATCH_WORDS = ("改", "调", "降", "升", "提高", "减少", "增加", "设为", "变", "换成")
 
+LAYOUT_WORDS = {
+    "飞翼": "flying_wing", "飞翼布局": "flying_wing", "flying wing": "flying_wing",
+    "常规": "conventional", "常规布局": "conventional",
+    "鸭式": "canard", "鸭翼": "canard", "canard": "canard",
+    "无尾": "tailless", "tailless": "tailless",
+}
+PROPULSION_WORDS = {"电动": "electric", "电推": "electric", "油动": "combustion", "燃油": "combustion"}
+
 PARAM_ALIASES = {
     "mtow": ("重量", "质量", "起飞重量", "mtow"),
     "cruise_speed": ("速度", "巡航", "speed"),
@@ -83,6 +91,17 @@ def route_rules(text: str) -> PlanAction:
         return PlanAction(intent="analysis", reason="要求运行分析", confidence=0.85)
     if any(word in lowered for word in DESIGN_WORDS):
         return PlanAction(intent="design", reason="提出整机设计目标", confidence=0.8)
+    if any(word in lowered for word in ("布局", "改成", "换成", "变成")):
+        for word, value in LAYOUT_WORDS.items():
+            if word in lowered:
+                return PlanAction(intent="patch", changes=[Change(name="layout", new=value)],
+                                  reason="切换布局", confidence=0.85)
+    if any(word in lowered for word in ("推进", "动力", "改成", "换成", "变成")):
+        for word, value in PROPULSION_WORDS.items():
+            if word in lowered:
+                return PlanAction(intent="patch", changes=[Change(name="propulsion", new=value)],
+                                  reason="切换推进方式", confidence=0.85)
+
     param = _param_in(text)
     value = _number(text)
     if param and value is not None and any(word in lowered for word in PATCH_WORDS):
@@ -178,6 +197,12 @@ def _from_payload(payload: dict[str, Any], doc: Any) -> PlanAction | None:
 
 def describe(action: PlanAction) -> str:
     if action.intent == "patch":
-        return summarize([Change(name=change.name, new=change.new) for change in action.changes]) and \
-            "；".join(f"{PARAM_SPECS[change.name]['label']} → {change.new:g}" for change in action.changes)
+        parts = []
+        for change in action.changes:
+            spec = PARAM_SPECS.get(change.name, {})
+            if spec.get("kind") == "enum":
+                parts.append(f"{spec.get('label', change.name)} → {change.new}")
+            else:
+                parts.append(f"{spec.get('label', change.name)} → {change.new:g}")
+        return "；".join(parts)
     return action.reason or action.intent

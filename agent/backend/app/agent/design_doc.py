@@ -30,7 +30,21 @@ from app.skills.sizing.sizing import SizingResult
 from app.skills.performance.performance import compute_performance
 from app.skills.sizing.sizing import size_concept
 
+ENUM_OPTIONS: dict[str, list[str]] = {
+    "layout": ["conventional", "canard", "tailless", "flying_wing"],
+    "propulsion": ["electric", "combustion"],
+}
+
+ENUM_LABELS: dict[str, dict[str, str]] = {
+    "layout": {"conventional": "常规", "canard": "鸭式", "tailless": "无尾", "flying_wing": "飞翼"},
+    "propulsion": {"electric": "电动", "combustion": "油动"},
+}
+
 PARAM_SPECS: dict[str, dict[str, Any]] = {
+    "layout": {"label": "布局", "unit": "", "path": ("aircraft", "layout"),
+               "kind": "enum", "options": ENUM_OPTIONS["layout"]},
+    "propulsion": {"label": "推进", "unit": "", "path": ("propulsion", "type"),
+                   "kind": "enum", "options": ENUM_OPTIONS["propulsion"]},
     "mtow": {"label": "最大起飞重量", "unit": "kg", "path": ("aircraft", "mtow"),
              "min": 0.5, "max": 500.0, "step": 0.5},
     "cruise_speed": {"label": "巡航速度", "unit": "km/h", "path": ("mission", "cruise_speed"),
@@ -49,8 +63,12 @@ def _now() -> str:
 class Param(BaseModel):
     name: str
     label: str
-    value: float | None
-    unit: str
+    value: float | None = None
+    value_text: str | None = None
+    kind: Literal["number", "enum"] = "number"
+    options: list[str] = Field(default_factory=list)
+    labels: dict[str, str] = Field(default_factory=dict)
+    unit: str = ""
     source: str = "user"
     locked: bool = False
     min: float | None = None
@@ -60,8 +78,8 @@ class Param(BaseModel):
 
 class Change(BaseModel):
     name: str
-    old: float | None = None
-    new: float | None = None
+    old: float | str | None = None
+    new: float | str | None = None
     unit: str | None = None
 
 
@@ -105,6 +123,19 @@ def build_doc(requirements: Requirements, sizing: dict[str, Any] | None,
               revision_id: str | None = None, project_id: str = "") -> DesignDoc:
     params = []
     for name, spec in PARAM_SPECS.items():
+        if spec.get("kind") == "enum":
+            current = getattr(requirements, spec["path"][0], None)
+            text = getattr(current, spec["path"][1], None) if current is not None else None
+            if hasattr(text, "value"):
+                text = text.value
+            params.append(Param(
+                name=name, label=spec["label"], kind="enum", unit="",
+                options=list(spec["options"]),
+                labels=ENUM_LABELS.get(name, {}),
+                value_text=str(text) if text else None,
+                locked=name == "layout",
+            ))
+            continue
         value = _quantity_value(requirements, spec["path"])
         if value is not None:
             if name == "cruise_speed":
@@ -228,6 +259,12 @@ def normalize_changes(changes: list[dict[str, Any] | Change]) -> list[Change]:
             raise ValueError(f"unknown parameter: {change.name}")
         if change.new is None:
             raise ValueError(f"{change.name} needs a value")
+        if spec.get("kind") == "enum":
+            text = str(change.new)
+            if text not in spec["options"]:
+                raise ValueError(f"{change.name} must be one of {spec['options']}")
+            normalized.append(Change(name=change.name, old=change.old, new=text, unit=""))
+            continue
         value = float(change.new)
         if spec["min"] is not None and value < spec["min"]:
             raise ValueError(f"{change.name} below {spec['min']}")
@@ -243,6 +280,10 @@ def apply_to_requirements(requirements: Requirements, changes: list[Change]) -> 
     updated = requirements.model_copy(deep=True)
     for change in changes:
         spec = PARAM_SPECS[change.name]
+        if spec.get("kind") == "enum":
+            node = getattr(updated, spec["path"][0])
+            setattr(node, spec["path"][1], change.new)
+            continue
         value = float(change.new)
         if change.name == "cruise_speed":
             value = value / 3.6  # km/h -> m/s
@@ -280,7 +321,7 @@ def revision_for(project_id: str, parent_id: str | None, changes: list[Change],
         reason=reason or "调整设计参数",
         created_by=created_by,
         changed_parameters=[
-            ParameterChange(path=PARAM_SPECS[change.name]["path"] and ".".join(PARAM_SPECS[change.name]["path"]),
+            ParameterChange(path=".".join(PARAM_SPECS[change.name]["path"]),
                             old_value=change.old, new_value=change.new,
                             unit=change.unit, reason=reason)
             for change in changes

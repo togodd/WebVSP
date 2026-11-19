@@ -49,7 +49,10 @@ interface AgentState {
   ask: (text: string) => Promise<void>
   send: (text: string) => Promise<void>
   loadDesign: () => Promise<void>
-  patchParam: (name: string, value: number) => Promise<void>
+  patchParam: (name: string, value: number | string, confirmed?: boolean) => Promise<void>
+  confirmPatch: { changes: { name: string; new: number | string }[]; message: string } | null
+  confirmPendingPatch: () => Promise<void>
+  clearConfirm: () => void
   undoDesign: () => Promise<void>
   whatifDesign: (overrides: Record<string, number>) => Promise<void>
   freezeDesign: () => Promise<void>
@@ -81,6 +84,7 @@ export const useAgent = create<AgentState>((set, get) => ({
   lastDelta: [],
   lastSummary: '',
   freezeResult: null,
+  confirmPatch: null,
   lastPlan: null,
   history: [],
   progress: null,
@@ -154,18 +158,34 @@ export const useAgent = create<AgentState>((set, get) => ({
     }
   },
 
-  patchParam: async (name, value) => {
+  patchParam: async (name, value, confirmed = false) => {
     const { projectId } = get()
     if (!projectId) return
     set({ busy: true, error: '' })
     try {
-      const result = await agentApi.patch(projectId, [{ name, new: value }], '拖动旋钮')
-      set({ designDoc: result.doc, lastDelta: result.delta, lastSummary: result.summary })
+      const result = await agentApi.patch(projectId, [{ name, new: value }], '调整参数', confirmed)
+      set({ designDoc: result.doc, lastDelta: result.delta, lastSummary: result.summary, confirmPatch: null })
       await get().refresh()
     } catch (error) {
-      set({ error: error instanceof Error ? error.message : String(error) })
+      const message = error instanceof Error ? error.message : String(error)
+      if (message.includes('requires_confirmation')) {
+        set({ confirmPatch: { changes: [{ name, new: value }], message } })
+      } else {
+        set({ error: message })
+      }
     } finally {
       set({ busy: false })
+    }
+  },
+
+  clearConfirm: () => set({ confirmPatch: null }),
+
+  confirmPendingPatch: async () => {
+    const pending = get().confirmPatch
+    if (!pending) return
+    set({ confirmPatch: null })
+    for (const change of pending.changes) {
+      await get().patchParam(change.name, change.new, true)
     }
   },
 

@@ -233,6 +233,10 @@ export interface DesignParam {
   name: string
   label: string
   value: number | null
+  value_text: string | null
+  kind: 'number' | 'enum'
+  options: string[]
+  labels: Record<string, string>
   unit: string
   source: string
   locked: boolean
@@ -263,7 +267,7 @@ export interface DeltaRow {
 
 export interface PlanActionInfo {
   intent: 'answer' | 'patch' | 'whatif' | 'analysis' | 'design' | 'freeze' | 'script'
-  changes: { name: string; old: number | null; new: number | null; unit: string | null }[]
+  changes: { name: string; old: number | string | null; new: number | string | null; unit: string | null }[]
   overrides: Record<string, number>
   reason: string
   confidence: number
@@ -373,10 +377,10 @@ export const agentApi = {
     request<Project>('/api/projects', { method: 'POST', body: JSON.stringify({ name }) }),
   getProject: (id: string) => request<ProjectState>(`/api/projects/${id}`),
   design: (id: string) => request<DesignDoc>(`/api/projects/${id}/agent/design`),
-  patch: (id: string, changes: { name: string; new: number }[], reason = '') =>
+  patch: (id: string, changes: { name: string; new: number | string }[], reason = '', confirmed = false) =>
     request<{ doc: DesignDoc; delta: DeltaRow[]; summary: string; revision: { id: string } }>(
       `/api/projects/${id}/agent/patch`,
-      { method: 'POST', body: JSON.stringify({ changes, reason }) },
+      { method: 'POST', body: JSON.stringify({ changes, reason, confirmed }) },
     ),
   undo: (id: string) =>
     request<{ doc: DesignDoc; summary: string }>(`/api/projects/${id}/agent/undo`, { method: 'POST' }),

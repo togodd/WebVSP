@@ -24,8 +24,11 @@ def classify(action: PlanAction, doc) -> tuple[Risk, str]:
     if action.intent == "script":
         return "modal", "脚本可能写入模型或文件"
     if action.intent == "patch":
-        locked = {param.name for param in doc.params if param.locked}
+        structural = {"layout", "propulsion"}
         touched = {change.name for change in action.changes}
+        if touched & structural:
+            return "inline", "改动结构参数：" + ", ".join(sorted(touched & structural))
+        locked = {param.name for param in doc.params if param.locked}
         if touched & locked:
             return "inline", "改动涉及锁定参数：" + ", ".join(sorted(touched & locked))
         if len(action.changes) > 2:
