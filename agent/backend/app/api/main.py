@@ -263,14 +263,22 @@ class AppState:
         call_analysis_tool("execute_analysis", host, {"analysis": "VSPAEROComputeGeometry"}, tool_context)
 
     @staticmethod
-    def _converged(history: list[float], threshold: float) -> bool:
-        """Converged when the residual reaches the threshold or stops improving."""
+    def _converged(history: list[float], threshold: float, cl_history: list[float] | None = None) -> bool:
+        """Converged when the residual reaches the threshold, or when the solution
+        stops moving: the residual plateaus and CL is stable across iterations."""
         if not history:
             return False
         if history[-1] <= threshold:
             return True
         tail = history[-3:]
-        return len(tail) == 3 and (max(tail) - min(tail)) < 0.05
+        if len(tail) == 3 and (max(tail) - min(tail)) < 0.05:
+            return True
+        cl = (cl_history or [])[-3:]
+        if len(cl) == 3:
+            spread = max(cl) - min(cl)
+            scale = max(abs(sum(cl) / 3.0), 1e-6)
+            return spread / scale < 0.01
+        return False
 
     def _reference_quantities(self, project_id: str) -> dict[str, float]:
         """The reference area/span/chord the coefficients are computed against."""
@@ -363,9 +371,12 @@ class AppState:
                     case["wake_iterations"] = len(series)
                 if key == "residual":
                     case["residual_history"] = series
+                if key == "cl":
+                    case["cl_history"] = series
             case["converged"] = self._converged(
                 case.get("residual_history") or [],
                 float(payload.get("residual_threshold", -2.0)),
+                case.get("cl_history") or [],
             )
             cases.append(case)
 

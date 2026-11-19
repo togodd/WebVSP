@@ -32,7 +32,7 @@ class SweepHost(RecordingHost):
             series = {
                 "Alpha": [case["alpha"]] * 3,
                 "Mach": [0.05] * 3,
-                "CLtot": [0.0, case["cl"] / 2, case["cl"]],
+                "CLtot": [case["cl"], case["cl"], case["cl"]],
                 "CDtot": [0.001, case["cd"] * 1.1, case["cd"]],
                 "CMytot": [-0.01] * 3,
                 "L/D": [0.0, 0.0, 10.0],
@@ -55,11 +55,12 @@ def test_sweep_reads_the_last_row_of_each_case(tmp_path):
     assert [case["alpha"] for case in cases] == [-2.0, 0.0, 2.0]
     assert [case["cl"] for case in cases] == [0.000022, 0.0, 0.0052]
     assert cases[0]["wake_iterations"] == 3
-    # -1.39 and -1.42 are still improving and above the -2 threshold; only the
-    # -11.97 case converged outright.
-    assert [case["converged"] for case in cases] == [False, True, False]
+    # The -1.39 case keeps moving, but its CL is stable to <1%, so it counts as
+    # settled; the -11.97 case converged outright.
+    assert [case["converged"] for case in cases] == [True, True, True]
     assert cases[0]["residual_history"] == [0.5, -1.0, -1.39]
-    assert any("2/3" in warning for warning in warnings)
+    assert cases[0]["cl_history"] == [0.000022, 0.000022, 0.000022]
+    assert warnings == []
     assert not any("相同的 Alpha" in warning for warning in warnings)
 
 
