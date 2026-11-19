@@ -191,6 +191,16 @@ Routing is the first integration: `route_with_llm` asks for
 unknown mode or missing key. `GET /api/agent/model` + `scripts/check_llm.py` verify the
 setup without touching the agent.
 
+## Diagnosis: bounded repairs
+
+`POST /api/projects/{id}/agent/diagnose` maps failed constraints to a fixed action
+list (`app/agent/diagnosis.py`): stall → more area or less payload; endurance → more
+energy or lower speed; mass budget → less payload or review assumptions; unconverged
+sweep → more wake iterations or a wider polar. The model may explain the trade-off
+and rank the repairs, but it cannot add an action, a parameter or a number; unknown
+ids in its answer are dropped. Every repair carries `requires_approval` because none
+of them is applied automatically.
+
 ## Consequences for earlier plans
 
 - "Backend Compute Runtime with native OpenVSP/VSPAERO" is withdrawn; there is no
