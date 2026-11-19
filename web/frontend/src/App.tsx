@@ -20,6 +20,8 @@ import { useWorkspaceFiles } from './workspace/store'
 import { useModelAssociation } from './workspace/modelAssociation'
 import { useConsole } from './console/consoleStore'
 import { WasmToolbar } from './WasmToolbar'
+import { AgentDrawer } from './agent/AgentDrawer'
+import { useAgent } from './agent/store'
 
 /** The right end of the top bar: the last error, dismissible by clicking it. */
 function TopBarStatus() {
@@ -30,6 +32,18 @@ function TopBarStatus() {
 
 function PythonIcon() {
   return <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2c-5 0-5 2-5 5v2h6v1H5c-4 0-4 8 0 8h1v-3c0-3 2-4 5-4h4c2 0 3-1 3-3V5c0-2-3-3-6-3Zm-3 2a1 1 0 1 1 0 2 1 1 0 0 1 0-2Z"/><path opacity=".65" d="M12 22c5 0 5-2 5-5v-2h-6v-1h8c4 0 4-8 0-8h-1v3c0 3-2 4-5 4H9c-2 0-3 1-3 3v3c0 2 3 3 6 3Zm3-2a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"/></svg>
+}
+
+function AgentIcon() {
+  return (
+    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 3v3M12 18v3M4.2 7.5l2.6 1.5M17.2 15l2.6 1.5M4.2 16.5l2.6-1.5M17.2 9l2.6-1.5" />
+      <rect x="7" y="7" width="10" height="10" rx="2.5" />
+      <circle cx="10.2" cy="11.2" r="0.9" fill="currentColor" stroke="none" />
+      <circle cx="13.8" cy="11.2" r="0.9" fill="currentColor" stroke="none" />
+      <path d="M10 14.2c.6.6 1.2.9 2 .9s1.4-.3 2-.9" />
+    </svg>
+  )
 }
 
 function WorkspaceIcon() {
@@ -113,6 +127,7 @@ export default function App() {
     document.title = file ? `${file} — WebVSP` : 'WebVSP'
   }, [tree?.fileName])
 
+  const agentOpen = useAgent((s) => s.open)
   const all = Object.values(windows).sort((a, b) => a.id - b.id)
   const browserWin = all.find((w) => w.role === 'browser' && !w.closing) ?? all.find((w) => w.role === 'browser')
   const editorWin = all.find((w) => isDocked(w) && w.role !== 'browser' && !w.closing)
@@ -125,6 +140,9 @@ export default function App() {
         <MirrorMenuBar />
         <ModelContext />
         <span className="topbar-spacer" aria-hidden="true" />
+        <button className="chrome-button" onClick={() => useAgent.getState().toggle()} data-testid="agent-open" title={zh ? '设计 Agent' : 'Design agent'} aria-label={zh ? '设计 Agent' : 'Design agent'} aria-pressed={agentOpen}>
+          <AgentIcon />
+        </button>
         <button className="chrome-button" onClick={() => useConsole.getState().openConsole()} data-testid="console-open" title={t('console.open')} aria-label={t('console.open')}>
           <PythonIcon />
         </button>
@@ -152,6 +170,7 @@ export default function App() {
         <WorkspacePanel />
         {floating.map((w, i) => <FloatingWindow key={w.id} win={w} index={i} origin={mainWin} />)}
         <ResultsViewer />
+        <AgentDrawer />
         <PythonConsole />
       </div>
       <footer className="statusbar" aria-label={zh ? '状态栏' : 'Status bar'}>

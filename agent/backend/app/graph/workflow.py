@@ -104,7 +104,10 @@ def generate_concepts(state: DesignGraphState) -> dict[str, Any]:
     layout = requirements.aircraft.layout or Layout.conventional
     seed = CONCEPT_SEEDS[layout]
     mtow = requirements.aircraft.mtow.normalized_value if requirements.aircraft.mtow else None
-    endurance = requirements.mission.endurance.normalized_value if requirements.mission.endurance else None
+    endurance = (
+        requirements.mission.endurance.normalized_value / 3600.0
+        if requirements.mission.endurance else None
+    )
     concepts = [
         Concept(
             id=f"concept-{layout.value}",

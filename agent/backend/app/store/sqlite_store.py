@@ -59,24 +59,27 @@ CREATE TABLE IF NOT EXISTS requirements (
 );
 
 CREATE TABLE IF NOT EXISTS assumptions (
-    id TEXT PRIMARY KEY,
+    id TEXT NOT NULL,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     revision_id TEXT,
-    payload TEXT NOT NULL
+    payload TEXT NOT NULL,
+    PRIMARY KEY (project_id, id)
 );
 
 CREATE TABLE IF NOT EXISTS constraints (
-    id TEXT PRIMARY KEY,
+    id TEXT NOT NULL,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     revision_id TEXT,
-    payload TEXT NOT NULL
+    payload TEXT NOT NULL,
+    PRIMARY KEY (project_id, id)
 );
 
 CREATE TABLE IF NOT EXISTS concepts (
-    id TEXT PRIMARY KEY,
+    id TEXT NOT NULL,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     revision_id TEXT,
-    payload TEXT NOT NULL
+    payload TEXT NOT NULL,
+    PRIMARY KEY (project_id, id)
 );
 
 CREATE TABLE IF NOT EXISTS decisions (
@@ -160,9 +163,19 @@ class Database:
         connection.execute("PRAGMA foreign_keys = ON")
         return connection
 
+    SCHEMA_VERSION = 2
+
     def init(self) -> None:
         with self.connect() as connection:
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if version < self.SCHEMA_VERSION:
+                # Phase 0/1 data is local scratch: rebuild rather than migrate.
+                for table in ("events", "task_events", "tasks", "artifacts", "approvals",
+                              "decisions", "concepts", "constraints", "assumptions",
+                              "requirements", "design_revisions", "projects"):
+                    connection.execute(f"DROP TABLE IF EXISTS {table}")
             connection.executescript(SCHEMA)
+            connection.execute(f"PRAGMA user_version = {self.SCHEMA_VERSION}")
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:

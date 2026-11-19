@@ -1,0 +1,148 @@
+/** Agent session state: one project, its requirements analysis and its tasks. */
+import { create } from 'zustand'
+import { agentApi, type Analysis, type Concept, type ProjectState, type Task } from './api'
+
+const PROJECT_KEY = 'webvsp.agent.project'
+const DRAWER_KEY = 'webvsp.agent.drawer'
+
+function storedProject(): string | null {
+  try { return localStorage.getItem(PROJECT_KEY) } catch { return null }
+}
+
+function storedDrawer(): boolean {
+  try { return localStorage.getItem(DRAWER_KEY) === '1' } catch { return false }
+}
+
+interface AgentState {
+  open: boolean
+  connected: boolean
+  busy: boolean
+  error: string
+  projectId: string | null
+  project: ProjectState | null
+  analysis: Analysis | null
+  draft: string
+  task: Task | null
+  toggle: () => void
+  setDraft: (text: string) => void
+  connect: () => Promise<void>
+  analyze: (apply?: boolean) => Promise<void>
+  startDesign: () => Promise<void>
+  refresh: () => Promise<void>
+  decide: (concept: Concept) => Promise<void>
+  pollTask: (taskId: string) => Promise<void>
+}
+
+let poller: ReturnType<typeof setTimeout> | undefined
+
+export const useAgent = create<AgentState>((set, get) => ({
+  open: storedDrawer(),
+  connected: false,
+  busy: false,
+  error: '',
+  projectId: storedProject(),
+  project: null,
+  analysis: null,
+  draft: '',
+  task: null,
+
+  toggle: () => {
+    const open = !get().open
+    try { localStorage.setItem(DRAWER_KEY, open ? '1' : '0') } catch { /* ignore */ }
+    set({ open })
+    if (open && !get().connected) void get().connect()
+  },
+
+  setDraft: (draft) => set({ draft }),
+
+  connect: async () => {
+    set({ busy: true, error: '' })
+    try {
+      await agentApi.health()
+      let projectId = get().projectId
+      if (!projectId) {
+        const project = await agentApi.createProject('未命名飞机设计')
+        projectId = project.id
+        try { localStorage.setItem(PROJECT_KEY, projectId) } catch { /* ignore */ }
+      }
+      set({ connected: true, projectId })
+      await get().refresh()
+    } catch (error) {
+      set({ connected: false, error: error instanceof Error ? error.message : String(error) })
+    } finally {
+      set({ busy: false })
+    }
+  },
+
+  analyze: async (apply = false) => {
+    const { projectId, draft } = get()
+    if (!projectId || !draft.trim()) return
+    set({ busy: true, error: '' })
+    try {
+      const analysis = await agentApi.analyze(projectId, draft, apply)
+      set({ analysis })
+      if (analysis.applied) await get().refresh()
+    } catch (error) {
+      set({ error: error instanceof Error ? error.message : String(error) })
+    } finally {
+      set({ busy: false })
+    }
+  },
+
+  startDesign: async () => {
+    const { projectId } = get()
+    if (!projectId) return
+    set({ busy: true, error: '' })
+    try {
+      const task = await agentApi.startDesign(projectId)
+      set({ task })
+      void get().pollTask(task.id)
+    } catch (error) {
+      set({ error: error instanceof Error ? error.message : String(error) })
+    } finally {
+      set({ busy: false })
+    }
+  },
+
+  refresh: async () => {
+    const { projectId } = get()
+    if (!projectId) return
+    try {
+      const project = await agentApi.getProject(projectId)
+      set({ project })
+    } catch (error) {
+      set({ error: error instanceof Error ? error.message : String(error) })
+    }
+  },
+
+  decide: async (concept) => {
+    const approval = get().project?.pending_approval
+    if (!approval) return
+    set({ busy: true, error: '' })
+    try {
+      await agentApi.decide(approval.id, 'approved', concept.id)
+      await get().refresh()
+    } catch (error) {
+      set({ error: error instanceof Error ? error.message : String(error) })
+    } finally {
+      set({ busy: false })
+    }
+  },
+
+  pollTask: async (taskId) => {
+    if (poller) clearTimeout(poller)
+    const tick = async () => {
+      try {
+        const { task } = await agentApi.getTask(taskId)
+        set({ task })
+        await get().refresh()
+        if (task.status === 'queued' || task.status === 'running') {
+          poller = setTimeout(tick, 700)
+        }
+      } catch (error) {
+        set({ error: error instanceof Error ? error.message : String(error) })
+      }
+    }
+    await tick()
+  },
+}))
