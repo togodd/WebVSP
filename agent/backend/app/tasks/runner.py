@@ -12,7 +12,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from app.compute.host import HostError
+from app.compute.host import CallError, HostError
 from app.compute.registry import HostRegistry
 from app.domain.schemas import (
     TERMINAL_TASK_STATUSES,
@@ -162,6 +162,8 @@ class TaskRunner:
                 self._finish(task, TaskStatus.succeeded, result)
             except TaskCancelled:
                 self._finish(task, TaskStatus.cancelled, {"message": "cancelled"})
+            except CallError:
+                raise
             except HostError as error:
                 # The page went away mid-call: pause, keep the payload, wait for it.
                 task.status = TaskStatus.paused

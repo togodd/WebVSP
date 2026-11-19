@@ -13,7 +13,7 @@ import threading
 import uuid
 from typing import Any
 
-from app.compute.host import ComputeHost, HostError
+from app.compute.host import CallError, ComputeHost, HostError
 
 CALL_TIMEOUT_S = 120.0
 
@@ -40,6 +40,8 @@ class WebSocketHost(ComputeHost):
             return future.result(CALL_TIMEOUT_S)
         except concurrent.futures.TimeoutError as error:
             raise HostError(f"{api} timed out after {CALL_TIMEOUT_S:.0f}s") from error
+        except CallError:
+            raise
         except Exception as error:  # noqa: BLE001 - transport failure
             raise HostError(f"{api}: {error}") from error
         finally:
@@ -57,7 +59,8 @@ class WebSocketHost(ComputeHost):
         if message.get("ok"):
             future.set_result(message.get("value"))
         else:
-            future.set_exception(HostError(str(message.get("error") or "call failed")))
+            # The page answered: this is an engine/tool error, not a lost host.
+            future.set_exception(CallError(str(message.get("error") or "call failed")))
 
     def close(self) -> None:
         self._closed = True

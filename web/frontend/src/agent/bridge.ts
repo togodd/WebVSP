@@ -66,6 +66,8 @@ const PRELUDE = [
   "        return len(sections)",
   "    if api == 'set_xsec_size':",
   "        surf = vsp.GetXSecSurf(args['geom_id'], 0)",
+  "        if not surf:",
+  "            return 0",
   "        sections = vsp.GetXSecIDVec(surf)",
   "        for section in sections:",
   "            vsp.SetXSecWidthHeight(section, args['width'], args['height'])",
@@ -127,6 +129,13 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
   let socket: WebSocket | null = null
   let retry: ReturnType<typeof setTimeout> | undefined
 
+  let queue: Promise<void> = Promise.resolve()
+  const serial = <T,>(task: () => Promise<T>): Promise<T> => {
+    const next = queue.then(task, task)
+    queue = next.then(() => undefined, () => undefined)
+    return next
+  }
+
   const open = () => {
     if (closed) return
     socket = new WebSocket(url)
@@ -142,12 +151,14 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
         return
       }
       if (!message.id || !message.api) return
+      const api = message.api
+      const id = message.id
       try {
-        const value = await runBridgeCall(message.api, message.args ?? {})
-        socket?.send(JSON.stringify({ id: message.id, ok: true, value }))
+        const value = await serial(() => runBridgeCall(api, message.args ?? {}))
+        socket?.send(JSON.stringify({ id, ok: true, value }))
       } catch (error) {
         socket?.send(JSON.stringify({
-          id: message.id,
+          id,
           ok: false,
           error: error instanceof Error ? error.message : String(error),
         }))

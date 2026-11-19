@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import uuid
 import urllib.error
 import urllib.request
@@ -60,10 +61,12 @@ class LLMError(RuntimeError):
 
 
 class ChatClient:
-    def __init__(self, config: LLMConfig):
+    def __init__(self, config: LLMConfig, recorder=None):
         self.config = config
+        self.recorder = recorder
 
     def chat(self, messages: list[dict[str, str]], *, temperature: float = 0.1,
+             kind: str = "chat",
              max_tokens: int = 800,
              reasoning_effort: str | None = "low") -> dict[str, Any]:
         if not self.config.configured:
@@ -88,14 +91,18 @@ class ChatClient:
             },
             method="POST",
         )
+        started = time.perf_counter()
         try:
             with urllib.request.urlopen(request, timeout=self.config.timeout_s) as response:
                 payload = json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as error:
             detail = error.read().decode("utf-8", "replace")[:400]
+            self._record(kind, started, None, f"HTTP {error.code}: {detail}")
             raise LLMError(f"HTTP {error.code}: {detail}") from error
         except Exception as error:  # noqa: BLE001 - network and decoding failures
+            self._record(kind, started, None, str(error))
             raise LLMError(str(error)) from error
+        self._record(kind, started, payload, None)
 
         choice = (payload.get("choices") or [{}])[0]
         message = choice.get("message") or {}
@@ -106,6 +113,26 @@ class ChatClient:
             "usage": payload.get("usage") or {},
             "model": payload.get("model"),
         }
+
+    def _record(self, kind: str, started: float, payload: dict | None, error: str | None) -> None:
+        if self.recorder is None:
+            return
+        usage = (payload or {}).get("usage") or {}
+        opencode = (payload or {}).get("opencode") or {}
+        cost = opencode.get("allowance") if opencode.get("allowance") is not None else opencode.get("list_cost")
+        try:
+            self.recorder({
+                "kind": kind,
+                "model": (payload or {}).get("model") or self.config.model,
+                "prompt_tokens": usage.get("prompt_tokens"),
+                "completion_tokens": usage.get("completion_tokens"),
+                "cost_usd": cost,
+                "latency_ms": round((time.perf_counter() - started) * 1000, 1),
+                "ok": error is None,
+                "error": error,
+            })
+        except Exception:  # noqa: BLE001 - recording must never break a call
+            pass
 
     def json_object(self, messages: list[dict[str, str]], *, max_tokens: int = 1500) -> dict[str, Any]:
         """Ask for a JSON object and parse it.

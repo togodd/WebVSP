@@ -35,6 +35,11 @@ def test_analysis_runs_through_the_page_api(client):
         "FindResultsID": "result-1",
     }))
     project = client.post("/api/projects", json={"name": "UAV"}).json()
+    # The analysis now refuses to run without a built geometry.
+    state.database.save_artifact(state.artifacts.create(
+        artifact_id="geo-1", project_id=project["id"], artifact_type="geometry_vsp3",
+        data=b"model", metadata={"checks": {"wing.span": True}},
+    ))
     task = client.post(f"/api/projects/{project['id']}/analysis/run").json()
 
     deadline = time.time() + 10

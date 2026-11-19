@@ -23,6 +23,10 @@ class HostError(RuntimeError):
     """The host could not run the call; nothing is known about side effects."""
 
 
+class CallError(RuntimeError):
+    """The host ran the call and the call failed (a tool/engine error, not a lost host)."""
+
+
 @dataclass
 class RecordingHost:
     """A host that records calls and replays canned results (tests, dry runs)."""

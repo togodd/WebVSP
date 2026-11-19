@@ -117,7 +117,8 @@ class Decision(BaseModel):
 class AppState:
     def __init__(self, settings: Settings):
         load_env_file()
-        self.llm = ChatClient(load_llm_config())
+        self.llm = ChatClient(load_llm_config(), recorder=self._record_model_call)
+        self._model_project: str | None = None
         self.settings = settings.ensure()
         self.database = Database(settings.database_path)
         self.database.init()
@@ -246,6 +247,8 @@ class AppState:
             task_id=task.id,
             record=self.database.save_tool_execution,
         )
+        if self._latest_geometry(project.id) is None:
+            raise ValueError("analysis needs a built geometry; run the geometry step first")
         sweep = task.payload.get("mode") == "sweep"
         model_path = f"/work/{project.id}-{task.id}.vsp3"
         context.progress(0.05, "write_model")
@@ -475,9 +478,17 @@ class AppState:
         requirements_payload = self.database.get_requirements(project.id)
         if sizing_payload is None or requirements_payload is None:
             raise ValueError("performance needs sizing and requirements")
+        geometry = self._latest_geometry(project.id)
+        if geometry is None:
+            raise ValueError("performance needs a built geometry; run the geometry step first")
+        checks = (geometry.get("metadata") or {}).get("checks") or {}
+        if not checks or not all(checks.values()):
+            raise ValueError("performance needs a geometry whose checks all pass")
         sweep = self._latest_sweep(project.id)
         if sweep is None:
             raise ValueError("performance needs a sweep result")
+        if not (sweep.get("cases") or []) or not (sweep.get("reference") or {}).get("sref"):
+            raise ValueError("performance needs a sweep with cases and a reference area")
         context.progress(0.3, "performance")
         result = compute_performance(
             Requirements.model_validate(requirements_payload),
@@ -561,6 +572,12 @@ class AppState:
             "blocking": blocking,
             "ready_to_freeze": bool(items) and not blocking,
         }
+
+    def _record_model_call(self, call: dict[str, Any]) -> None:
+        self.database.save_model_call(self._model_project, call)
+
+    def set_model_project(self, project_id: str | None) -> None:
+        self._model_project = project_id
 
     def mark_ledger_task(self, project_id: str, task_id: str, status: str,
                          evidence_id: str | None = None) -> None:
@@ -783,6 +800,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ),
         }
 
+    @app.get("/api/projects/{project_id}/agent/model-calls")
+    def model_calls(project_id: str, request: Request) -> dict[str, Any]:
+        current = agent(request)
+        calls = current.database.list_model_calls(project_id)
+        return {
+            "calls": calls,
+            "count": len(calls),
+            "prompt_tokens": sum(call.get("prompt_tokens") or 0 for call in calls),
+            "completion_tokens": sum(call.get("completion_tokens") or 0 for call in calls),
+            "cost_usd": round(sum(call.get("cost_usd") or 0 for call in calls), 8),
+            "errors": sum(1 for call in calls if not call.get("ok")),
+        }
+
     @app.get("/api/agent/model")
     def agent_model(request: Request) -> dict[str, Any]:
         return agent(request).llm.config.public()
@@ -794,6 +824,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         project = current.database.get_project(project_id)
         if project is None:
             raise HTTPException(status_code=404, detail="project not found")
+        current.set_model_project(project.id)
         if current.llm.config.configured:
             decision, source = route_with_llm(current.llm, body.text)
         else:
@@ -878,6 +909,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if project is None:
             raise HTTPException(status_code=404, detail="project not found")
         llm = current.llm if (body.use_llm and current.llm.config.configured) else None
+        current.set_model_project(project_id)
         diagnosis = diagnose_constraints(
             current.database.get_sizing(project_id),
             current._latest_artifact(project_id, "performance"),
@@ -1018,6 +1050,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="project not found")
         try:
             use_llm = body.use_llm and current.llm.config.configured
+            current.set_model_project(project.id)
             analysis = analyze_requirements(body.text, current.llm if use_llm else None)
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
@@ -1191,6 +1224,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             current.database.list_tool_executions(project_id, limit=200),
         )
         if body.use_llm and current.llm.config.configured:
+            current.set_model_project(project_id)
             summary = llm_summary(current.llm, data)
             if summary:
                 data.summary = summary
