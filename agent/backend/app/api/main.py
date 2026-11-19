@@ -40,6 +40,7 @@ from app.skills.requirements.analyze import analyze as analyze_requirements
 from app.skills.performance.performance import compute_performance
 from app.skills.sizing.sizing import SizingResult
 from app.tools.analysis import call_analysis_tool
+from app.agent.diagnosis import diagnose as diagnose_constraints
 from app.agent.ledger import build_design_ledger, build_progress
 from app.agent.memory import build_memory
 from app.agent.queries import answer as answer_question
@@ -84,6 +85,10 @@ class AgentTurn(BaseModel):
 
 class PlanApprove(BaseModel):
     ledger_id: str = Field(min_length=1)
+
+
+class DiagnoseRequest(BaseModel):
+    use_llm: bool = False
 
 
 class ScriptRequest(BaseModel):
@@ -857,6 +862,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if project is None:
             raise HTTPException(status_code=404, detail="project not found")
         return current.progress_ledger(project_id).model_dump(mode="json")
+
+    @app.post("/api/projects/{project_id}/agent/diagnose")
+    def agent_diagnose(project_id: str, body: DiagnoseRequest, request: Request) -> dict[str, Any]:
+        """Explain failed constraints and list candidate repairs (read-only)."""
+        current = agent(request)
+        project = current.database.get_project(project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        llm = current.llm if (body.use_llm and current.llm.config.configured) else None
+        diagnosis = diagnose_constraints(
+            current.database.get_sizing(project_id),
+            current._latest_artifact(project_id, "performance"),
+            current.constraint_summary(project_id),
+            llm,
+        )
+        return diagnosis.model_dump(mode="json")
 
     @app.get("/api/projects/{project_id}/agent/memory")
     def agent_memory(project_id: str, request: Request) -> dict[str, Any]:

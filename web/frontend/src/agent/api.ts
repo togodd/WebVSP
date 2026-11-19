@@ -272,6 +272,25 @@ export interface ProgressLedger {
   ready_to_freeze: boolean
 }
 
+export interface Repair {
+  id: string
+  action: string
+  label: string
+  parameter: string | null
+  change: string | null
+  expected_effect: string
+  side_effects: string[]
+  requires_approval: boolean
+}
+
+export interface Diagnosis {
+  summary: string
+  failed: string[]
+  causes: { text: string; evidence: string | null }[]
+  repairs: Repair[]
+  source: 'rules' | 'rules+llm'
+}
+
 export interface Memory {
   facts: { kind: string; text: string; source: string }[]
   decisions: { kind: string; text: string; source: string }[]
@@ -320,6 +339,10 @@ export const agentApi = {
   progress: (id: string) => request<ProgressLedger>(`/api/projects/${id}/agent/progress`),
   plan: (id: string) => request<TaskLedger>(`/api/projects/${id}/agent/plan`),
   memory: (id: string) => request<Memory>(`/api/projects/${id}/agent/memory`),
+  diagnose: (id: string, useLlm: boolean) =>
+    request<Diagnosis>(`/api/projects/${id}/agent/diagnose`, {
+      method: 'POST', body: JSON.stringify({ use_llm: useLlm }),
+    }),
   script: (id: string, code: string, approved: boolean) =>
     request<ScriptRun>(`/api/projects/${id}/script`, {
       method: 'POST', body: JSON.stringify({ code, approved }),

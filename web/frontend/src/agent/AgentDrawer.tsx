@@ -47,6 +47,8 @@ export function AgentDrawer() {
   const loadMemory = useAgent((s) => s.loadMemory)
   const planLedger = useAgent((s) => s.planLedger)
   const loadPlan = useAgent((s) => s.loadPlan)
+  const diagnosis = useAgent((s) => s.diagnosis)
+  const diagnose = useAgent((s) => s.diagnose)
   const [showTrace, setShowTrace] = useState(false)
   const zh = useLocale((s) => s.locale) === 'zh'
   const l = (cn: string, en: string) => (zh ? cn : en)
@@ -334,8 +336,29 @@ export function AgentDrawer() {
             </div>
           )}
           <div className="agent-actions">
+            <button className="ghost" data-testid="agent-diagnose" onClick={() => void diagnose()}>{l('诊断约束', 'Diagnose')}</button>
             <button className="ghost" data-testid="agent-memory" onClick={() => void loadMemory()}>{l('项目记忆', 'Memory')}</button>
           </div>
+          {diagnosis && (
+            <div className="agent-block" data-testid="agent-diagnosis">
+              <h4>{l('约束诊断', 'Diagnosis')} <span className="agent-source">{diagnosis.source}</span></h4>
+              <p>{diagnosis.summary}</p>
+              {diagnosis.causes.length > 0 && (
+                <ul>{diagnosis.causes.map((cause) => <li key={cause.text}>{cause.text}</li>)}</ul>
+              )}
+              {diagnosis.repairs.map((repair) => (
+                <div key={repair.id} className="agent-concept">
+                  <div className="agent-concept-name">{repair.label}</div>
+                  <div className="agent-concept-meta">
+                    {repair.parameter ?? ''} {repair.change ?? ''} · {repair.expected_effect}
+                  </div>
+                  {repair.side_effects.length > 0 && (
+                    <div className="agent-concept-risk">{repair.side_effects.join('；')}</div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
           {memory && (
             <div className="agent-block" data-testid="agent-memory-panel">
               <h4>{l('项目记忆', 'Project memory')}</h4>

@@ -1,6 +1,6 @@
 /** Agent session state: one project, its requirements analysis and its tasks. */
 import { create } from 'zustand'
-import { agentApi, type AgentTurn, type Analysis, type Concept, type Memory, type ModelInfo, type ProgressLedger, type ProjectState, type ScriptRun, type Task, type TaskLedger } from './api'
+import { agentApi, type AgentTurn, type Analysis, type Concept, type Diagnosis, type Memory, type ModelInfo, type ProgressLedger, type ProjectState, type ScriptRun, type Task, type TaskLedger } from './api'
 
 const PROJECT_KEY = 'webvsp.agent.project'
 const DRAWER_KEY = 'webvsp.agent.drawer'
@@ -21,6 +21,7 @@ interface AgentState {
   turn: AgentTurn | null
   progress: ProgressLedger | null
   planLedger: TaskLedger | null
+  diagnosis: Diagnosis | null
   memory: Memory | null
   script: ScriptRun | null
   scriptDraft: string
@@ -41,6 +42,7 @@ interface AgentState {
   approvePlan: () => Promise<void>
   loadProgress: () => Promise<void>
   loadPlan: () => Promise<void>
+  diagnose: () => Promise<void>
   loadMemory: () => Promise<void>
   runScript: (code: string, approved?: boolean) => Promise<void>
   setScriptDraft: (code: string) => void
@@ -61,6 +63,7 @@ export const useAgent = create<AgentState>((set, get) => ({
   turn: null,
   progress: null,
   planLedger: null,
+  diagnosis: null,
   memory: null,
   script: null,
   scriptDraft: '',
@@ -135,6 +138,19 @@ export const useAgent = create<AgentState>((set, get) => ({
       set({ planLedger: await agentApi.plan(projectId) })
     } catch {
       set({ planLedger: null })
+    }
+  },
+
+  diagnose: async () => {
+    const { projectId } = get()
+    if (!projectId) return
+    set({ busy: true, error: '' })
+    try {
+      set({ diagnosis: await agentApi.diagnose(projectId, Boolean(get().model?.configured)) })
+    } catch (error) {
+      set({ error: error instanceof Error ? error.message : String(error) })
+    } finally {
+      set({ busy: false })
     }
   },
 
