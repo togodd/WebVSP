@@ -158,6 +158,18 @@ returning the detected effects. Every run is stored in `tool_executions`.
   approvals and sizing assumptions, separating facts, decisions, rejections,
   assumptions and risks. Chat history is never the source of engineering facts.
 
+## Verifiers and stage binding
+
+`app/agent/verifiers.py` holds one deterministic check per stage: sizing (no violated
+constraints), geometry (every check true), sweep (all cases converged **and** a
+reference recorded), performance (cruise CL covered). The progress ledger reports
+them; a stage is not "done" on optimism.
+
+The task ledger is bound to the run: `run_design` marks `task-requirements` done,
+`resume_design` marks concepts and sizing, and the geometry/aero/performance
+handlers mark their own tasks with the artifact id they produced. A sweep with an
+unconverged case marks `task-aero` as `blocked` rather than done.
+
 ## Consequences for earlier plans
 
 - "Backend Compute Runtime with native OpenVSP/VSPAERO" is withdrawn; there is no
