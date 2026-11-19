@@ -13,6 +13,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from app.artifacts.store import ArtifactStore
+from app.compute.host import BridgeHost
+from app.compute.registry import HostRegistry
 from app.config import Settings, load_settings
 from app.domain.schemas import (
     Approval,
@@ -58,7 +60,8 @@ class AppState:
         self.database = Database(settings.database_path)
         self.database.init()
         self.artifacts = ArtifactStore(settings.artifacts_dir)
-        self.runner = TaskRunner(self.database)
+        self.hosts = HostRegistry()
+        self.runner = TaskRunner(self.database, hosts=self.hosts)
         self.graph = build_design_graph()
         self.runner.register(TaskType.requirement_analysis, self.run_design)
         self.runner.recover()
@@ -162,6 +165,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # -------------------------------------------------------------- health
 
+    @app.post("/api/host/connect")
+    def host_connect(request: Request) -> dict[str, Any]:
+        current = agent(request)
+        # Phase 0: the page announces itself; the bridge transport arrives later.
+        current.hosts.connect(BridgeHost(lambda line: (_ for _ in ()).throw(RuntimeError("bridge transport not wired"))))
+        return {"connected": True, "resumed": len(current.runner.resume_waiting())}
+
+    @app.post("/api/host/disconnect")
+    def host_disconnect(request: Request) -> dict[str, Any]:
+        current = agent(request)
+        current.hosts.disconnect()
+        return {"connected": False}
+
     @app.get("/api/health")
     def health(request: Request) -> dict[str, Any]:
         current: AppState = agent(request)
@@ -169,6 +185,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "status": "ok",
             "home": str(current.settings.home),
             "database": str(current.settings.database_path),
+            "host": current.hosts.available,
         }
 
     # ------------------------------------------------------------ projects

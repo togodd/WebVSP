@@ -12,6 +12,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from app.compute.host import HostError
+from app.compute.registry import HostRegistry
 from app.domain.schemas import (
     TERMINAL_TASK_STATUSES,
     Task,
@@ -77,13 +79,16 @@ Handler = Callable[[TaskContext], dict[str, Any] | None]
 
 
 class TaskRunner:
-    def __init__(self, database: Database, workers: int = 2):
+    def __init__(self, database: Database, workers: int = 2, hosts: HostRegistry | None = None):
         self.database = database
+        self.hosts = hosts or HostRegistry()
         self._handlers: dict[str, Handler] = {}
         self._threads: dict[str, threading.Thread] = {}
         self._cancel_flags: dict[str, threading.Event] = {}
         self._slots = threading.Semaphore(workers)
         self._lock = threading.Lock()
+        self.hosts.on_connect(lambda _host: self.resume_waiting())
+        self.hosts.on_disconnect(self.pause_for_host_loss)
 
     # ------------------------------------------------------------- registry
 
@@ -99,14 +104,26 @@ class TaskRunner:
         task_type: TaskType,
         revision_id: str | None = None,
         payload: dict[str, Any] | None = None,
+        requires_host: bool = False,
     ) -> Task:
         task = Task(
             id=new_id(),
             project_id=project_id,
             revision_id=revision_id,
             task_type=task_type,
+            payload=payload or {},
+            requires_host=requires_host,
         )
         task.error = None
+        if requires_host and not self.hosts.available:
+            # Nothing to execute against: keep the row, wait for the page.
+            task.status = TaskStatus.waiting_for_host
+            self.database.save_task(task)
+            self.database.add_task_event(
+                TaskEvent(id=new_id(), task_id=task.id, event_type="log",
+                          payload={"message": "waiting for the WebVSP host"})
+            )
+            return task
         self.database.save_task(task)
         self.database.add_task_event(
             TaskEvent(id=new_id(), task_id=task.id, event_type="log",
@@ -145,6 +162,15 @@ class TaskRunner:
                 self._finish(task, TaskStatus.succeeded, result)
             except TaskCancelled:
                 self._finish(task, TaskStatus.cancelled, {"message": "cancelled"})
+            except HostError as error:
+                # The page went away mid-call: pause, keep the payload, wait for it.
+                task.status = TaskStatus.paused
+                task.heartbeat_at = utcnow()
+                self.database.save_task(task)
+                self.database.add_task_event(
+                    TaskEvent(id=new_id(), task_id=task.id, event_type="log",
+                              payload={"message": f"paused: {error}"})
+                )
             except Exception as error:  # noqa: BLE001 - the row is the report
                 self._finish(task, TaskStatus.failed, {
                     "message": str(error),
@@ -160,6 +186,40 @@ class TaskRunner:
         self.database.add_task_event(
             TaskEvent(id=new_id(), task_id=task.id, event_type=status.value, payload=payload)  # type: ignore[arg-type]
         )
+
+    def resume_waiting(self) -> list[Task]:
+        """Dispatch the tasks that were waiting for a host."""
+        resumed: list[Task] = []
+        for task in self.database.list_tasks_by_status(TaskStatus.waiting_for_host):
+            self._dispatch(task)
+            resumed.append(task)
+        for task in self.database.list_tasks_by_status(TaskStatus.paused):
+            self._dispatch(task)
+            resumed.append(task)
+        return resumed
+
+    def pause_for_host_loss(self) -> None:
+        for task in self.database.list_tasks_by_status(TaskStatus.running):
+            if not task.requires_host:
+                continue
+            task.status = TaskStatus.paused
+            task.heartbeat_at = utcnow()
+            self.database.save_task(task)
+            self.database.add_task_event(
+                TaskEvent(id=new_id(), task_id=task.id, event_type="log",
+                          payload={"message": "paused: host disconnected"})
+            )
+
+    def _dispatch(self, task: Task) -> None:
+        task.status = TaskStatus.running
+        task.started_at = utcnow()
+        self.database.save_task(task)
+        thread = threading.Thread(target=self._run, args=(task.id, task.payload), daemon=True,
+                                  name=f"task-{task.id}")
+        with self._lock:
+            self._threads[task.id] = thread
+            self._cancel_flags[task.id] = threading.Event()
+        thread.start()
 
     # -------------------------------------------------------------- control
 

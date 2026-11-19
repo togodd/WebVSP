@@ -45,19 +45,20 @@ A tool is a named, schema-checked call into the bridge, not a new implementation
 
 Every tool returns the API's own result plus the artifact and evidence ids.
 
-## Where compute runs
+## Where compute runs: the page (decided)
 
-The bridge lives in the page, so the page is the compute host while it is open.
-Closing the browser stops computation. Two ways to keep "close the browser and the
-job continues", both still using the same API and the same wasm engine:
+The bridge lives in the page, so the page is the compute host. Closing the browser
+**pauses** host-dependent work instead of failing it:
 
-1. **Headless WebVSP host** — run the same `vsp.wasm` plus the same Python bridge in
-   a Node worker on the backend. Same API, no native OpenVSP.
-2. **Page-bound host** — the job pauses and resumes when the page reconnects; the
-   task row records `waiting_for_host`.
+- a task submitted while no host is connected is stored as `waiting_for_host`;
+- a task running when the page disconnects becomes `paused` and keeps its payload
+  and checkpoint;
+- `POST /api/host/connect` marks the page present and dispatches everything that was
+  waiting; `POST /api/host/disconnect` pauses running host tasks.
 
-The host is an interface (`ComputeHost.call(api, args)`), so this choice does not
-change the tools or the workflow. Phase 0/1 use `RecordingHost` in tests.
+Pure-Python work (requirements, sizing, mass/performance math) does not need a host
+and keeps running. The host is an interface (`ComputeHost.call(api, args)`), so a
+headless WebVSP worker could be added later without changing a tool.
 
 ## Consequences for earlier plans
 

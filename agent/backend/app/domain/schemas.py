@@ -313,6 +313,7 @@ class TaskStatus(str, Enum):
     queued = "queued"
     running = "running"
     waiting_for_approval = "waiting_for_approval"
+    waiting_for_host = "waiting_for_host"
     paused = "paused"
     retrying = "retrying"
     succeeded = "succeeded"
@@ -338,6 +339,8 @@ class Task(BaseModel):
     output_manifest_id: str | None = None
     checkpoint_id: str | None = None
     worker_id: str | None = None
+    payload: dict[str, Any] = Field(default_factory=dict)
+    requires_host: bool = False
     retry_count: int = 0
     cancellation_requested: bool = False
     created_at: datetime = Field(default_factory=utcnow)
