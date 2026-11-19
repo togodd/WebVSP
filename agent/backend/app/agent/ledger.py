@@ -14,7 +14,14 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from app.agent.verifiers import Verification, risks_from, verify_all
+from app.agent.verifiers import (
+    Verification,
+    risks_from,
+    verify_geometry,
+    verify_performance,
+    verify_sizing,
+    verify_sweep,
+)
 from app.domain.schemas import Requirements
 
 TaskStatus = Literal["pending", "running", "done", "failed", "blocked", "skipped"]
@@ -115,7 +122,16 @@ def build_progress(project_id: str, requirements: dict[str, Any] | None,
             elif isinstance(node, str):
                 facts.append(f"{label}：{node}")
 
-    verifications = verify_all(sizing, geometry, sweep, performance)
+    # Only stages that actually ran are reported; the rest belong in next_steps.
+    verifications = []
+    if sizing:
+        verifications.append(verify_sizing(sizing))
+    if geometry:
+        verifications.append(verify_geometry(geometry))
+    if sweep:
+        verifications.append(verify_sweep(sweep))
+    if performance:
+        verifications.append(verify_performance(performance))
     verified.extend(verifications)
     risks.extend(risks_from(verifications))
     if performance:

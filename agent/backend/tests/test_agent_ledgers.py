@@ -44,7 +44,19 @@ def test_progress_points_at_the_next_missing_step():
     progress = build_progress("p1", None, None, None, None, None,
                               {"blocking": [], "ready_to_freeze": False})
     assert "确认需求并运行初步尺寸" in progress.next_steps
+    assert progress.verified == []
     assert progress.ready_to_freeze is False
+
+
+def test_progress_skips_stages_without_data():
+    progress = build_progress(
+        "p1", None,
+        sizing={"wing_area_m2": 1.4, "span_m": 3.0, "stall_speed_mps": 9.2, "constraints": []},
+        geometry=None, sweep=None, performance=None,
+        constraints={"blocking": [], "ready_to_freeze": False},
+    )
+    assert [item.name for item in progress.verified] == ["初步尺寸"]
+    assert "构建 OpenVSP 几何" in progress.next_steps
 
 
 def test_memory_separates_decisions_and_rejections():
