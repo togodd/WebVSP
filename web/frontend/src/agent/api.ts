@@ -229,14 +229,68 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>
 }
 
+export interface DesignParam {
+  name: string
+  label: string
+  value: number | null
+  unit: string
+  source: string
+  locked: boolean
+  min: number | null
+  max: number | null
+  step: number | null
+}
+
+export interface DesignDoc {
+  project_id: string
+  revision_id: string | null
+  params: DesignParam[]
+  assumptions: Record<string, number>
+  constraints: ConstraintRow[]
+  patches: { id: string; reason: string; changes: { name: string; old: number | null; new: number | null; unit: string | null }[]; applied: boolean; created_at: string }[]
+  updated_at: string
+}
+
+export interface DeltaRow {
+  metric: string
+  label: string
+  before: number | null
+  after: number | null
+  delta: number | null
+  unit: string
+  direction: 'better' | 'worse' | 'same'
+}
+
+export interface PlanActionInfo {
+  intent: 'answer' | 'patch' | 'whatif' | 'analysis' | 'design' | 'freeze' | 'script'
+  changes: { name: string; old: number | null; new: number | null; unit: string | null }[]
+  overrides: Record<string, number>
+  reason: string
+  confidence: number
+  requires_confirmation: boolean
+  source: 'rules' | 'llm'
+  risk: 'auto' | 'inline' | 'modal'
+  risk_reason: string
+}
+
 export interface AgentTurn {
-  route: {
-    mode: 'ask_inspect' | 'design' | 'analysis' | 'script'
+  action: PlanActionInfo
+  route?: {
+    mode: string
     confidence: number
     reason: string
     requires_approval: boolean
     suggested_tools: string[]
   }
+  delta?: DeltaRow[]
+  summary?: string
+  changes?: { name: string; old: number | null; new: number | null; unit: string | null }[]
+  doc?: DesignDoc
+  revision?: { id: string; status: string; reason: string }
+  pending?: { kind: string; text: string; changes: { name: string; new: number | null }[] }
+  requirements?: Requirements
+  whatif?: { delta: DeltaRow[]; summary: string; overrides: Record<string, number> }
+  freeze?: { frozen: boolean; summary: string; revision?: { id: string; status: string } }
   answer?: {
     answer: string
     data: Record<string, unknown>
@@ -318,6 +372,22 @@ export const agentApi = {
   createProject: (name: string) =>
     request<Project>('/api/projects', { method: 'POST', body: JSON.stringify({ name }) }),
   getProject: (id: string) => request<ProjectState>(`/api/projects/${id}`),
+  design: (id: string) => request<DesignDoc>(`/api/projects/${id}/agent/design`),
+  patch: (id: string, changes: { name: string; new: number }[], reason = '') =>
+    request<{ doc: DesignDoc; delta: DeltaRow[]; summary: string; revision: { id: string } }>(
+      `/api/projects/${id}/agent/patch`,
+      { method: 'POST', body: JSON.stringify({ changes, reason }) },
+    ),
+  undo: (id: string) =>
+    request<{ doc: DesignDoc; summary: string }>(`/api/projects/${id}/agent/undo`, { method: 'POST' }),
+  whatif: (id: string, overrides: Record<string, number>) =>
+    request<{ delta: DeltaRow[]; summary: string }>(`/api/projects/${id}/agent/whatif`, {
+      method: 'POST', body: JSON.stringify({ overrides }),
+    }),
+  freeze: (id: string) =>
+    request<{ frozen: boolean; summary: string; revision?: { id: string; status: string } }>(
+      `/api/projects/${id}/agent/freeze`, { method: 'POST' },
+    ),
   analyze: (id: string, text: string, apply: boolean) =>
     request<Analysis>(`/api/projects/${id}/requirements/analyze`, {
       method: 'POST',
@@ -330,8 +400,10 @@ export const agentApi = {
       method: 'POST',
       body: JSON.stringify({ decision, concept_id: conceptId ?? null }),
     }),
-  turn: (id: string, text: string) =>
-    request<AgentTurn>(`/api/projects/${id}/agent/turn`, { method: 'POST', body: JSON.stringify({ text }) }),
+  turn: (id: string, text: string, confirm = false) =>
+    request<AgentTurn>(`/api/projects/${id}/agent/turn`, {
+      method: 'POST', body: JSON.stringify({ text, confirm }),
+    }),
   approvePlan: (id: string, ledgerId: string) =>
     request<{ ledger: TaskLedger; task: Task }>(`/api/projects/${id}/agent/plan/approve`, {
       method: 'POST', body: JSON.stringify({ ledger_id: ledgerId }),

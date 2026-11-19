@@ -40,8 +40,21 @@ from app.skills.requirements.analyze import analyze as analyze_requirements
 from app.skills.performance.performance import compute_performance
 from app.skills.sizing.sizing import SizingResult
 from app.tools.analysis import call_analysis_tool
+from app.agent.design_doc import (
+    DesignDoc,
+    apply_to_requirements,
+    build_doc,
+    diff,
+    normalize_changes,
+    patch_payload,
+    recompute,
+    revision_for,
+    summarize,
+)
 from app.agent.diagnosis import diagnose as diagnose_constraints
 from app.agent.ledger import build_design_ledger, build_progress
+from app.agent.planner import plan_turn
+from app.agent.policy import classify as classify_action
 from app.agent.report import collect as collect_report, llm_summary, render_html
 from app.agent.report_package import build_package, render_pdf
 from app.agent.memory import build_memory
@@ -83,6 +96,7 @@ class PythonRun(BaseModel):
 
 class AgentTurn(BaseModel):
     text: str = Field(min_length=1)
+    confirm: bool = False
 
 
 class PlanApprove(BaseModel):
@@ -91,6 +105,17 @@ class PlanApprove(BaseModel):
 
 class DiagnoseRequest(BaseModel):
     use_llm: bool = False
+
+
+class PatchRequest(BaseModel):
+    changes: list[dict[str, Any]] = Field(min_length=1)
+    reason: str = ""
+    confirmed: bool = False
+
+
+class WhatIfRequest(BaseModel):
+    overrides: dict[str, float] = Field(min_length=1)
+    reason: str = ""
 
 
 class ReportRequest(BaseModel):
@@ -633,6 +658,174 @@ class AppState:
             self.progress_ledger(project_id).risks,
         )
 
+    # ------------------------------------------------------------ design doc
+
+    def _requirements(self, project_id: str) -> Requirements | None:
+        payload = self.database.get_requirements(project_id)
+        return Requirements.model_validate(payload) if payload else None
+
+    def _sweep_cases(self, project_id: str) -> list[dict[str, Any]]:
+        sweep = self._latest_sweep(project_id)
+        return (sweep or {}).get("cases") or []
+
+    def _current_performance(self, project_id: str) -> dict[str, Any] | None:
+        return self._latest_artifact(project_id, "performance")
+
+    def _design_snapshot(self, requirements: Requirements, sizing: dict[str, Any] | None,
+                         performance: dict[str, Any] | None) -> dict[str, Any]:
+        from app.agent.design_doc import _snapshot
+        from app.skills.sizing.sizing import SizingResult
+
+        parsed = SizingResult.model_validate(sizing) if sizing else None
+        return _snapshot(requirements, parsed, performance)
+
+    def design_document(self, project_id: str) -> DesignDoc:
+        project = self.database.get_project(project_id)
+        requirements = self._requirements(project_id)
+        if requirements is None:
+            return DesignDoc(project_id=project_id,
+                             revision_id=project.current_revision_id if project else None)
+        stored = self.database.get_design_doc(project_id) or {}
+        return build_doc(requirements, self.database.get_sizing(project_id),
+                         self.constraint_summary(project_id), stored.get("patches"),
+                         project.current_revision_id if project else None, project_id)
+
+    def _store_patch(self, project_id: str, patch: dict[str, Any], before_requirements: dict[str, Any]) -> None:
+        stored = self.database.get_design_doc(project_id) or {"patches": []}
+        patches = [item for item in stored.get("patches") or [] if item.get("id") != patch["id"]]
+        patch = {**patch, "before_requirements": before_requirements}
+        patches.append(patch)
+        self.database.save_design_doc(project_id, {"patches": patches[-50:]})
+
+    def apply_design_changes(self, project_id: str, changes: list[Any], reason: str = "",
+                             created_by: str = "user") -> dict[str, Any]:
+        """Apply a patch, recompute, record a revision. Undo restores the snapshot."""
+        project = self.database.get_project(project_id)
+        if project is None:
+            raise ValueError("project not found")
+        requirements = self._requirements(project_id)
+        if requirements is None:
+            raise ValueError("apply requirements before changing the design")
+        normalized = normalize_changes(changes)
+        cases = self._sweep_cases(project_id)
+        before_sizing = self.database.get_sizing(project_id)
+        if before_sizing is None:
+            try:
+                from app.agent.design_doc import sizing_of
+
+                before_sizing = sizing_of(requirements).model_dump(mode="json")
+            except ValueError:
+                before_sizing = None
+        before_perf = self._current_performance(project_id)
+        before = self._design_snapshot(requirements, before_sizing, before_perf)
+        updated = apply_to_requirements(requirements, normalized)
+        sizing, performance = recompute(updated, cases)
+        after = self._design_snapshot(updated, sizing.model_dump(mode="json"), performance)
+        rows = diff(before, after)
+
+        self.database.save_requirements(project_id, project.current_revision_id,
+                                        updated.model_dump(mode="json"))
+        self.database.save_sizing(project_id, project.current_revision_id,
+                                  sizing.model_dump(mode="json"))
+        if performance:
+            artifact = self.artifacts.create(
+                artifact_id=new_id(), project_id=project_id,
+                revision_id=project.current_revision_id, artifact_type="performance",
+                json_payload=performance, metadata={"source": "design-doc"},
+            )
+            self.database.save_artifact(artifact)
+        revision = revision_for(project_id, project.current_revision_id, normalized,
+                                reason, created_by=created_by)  # type: ignore[arg-type]
+        self.database.save_revision(revision)
+        project.current_revision_id = revision.id
+        project.updated_at = utcnow()
+        self.database.save_project(project)
+        patch = patch_payload(normalized, reason)
+        patch.update({"applied": True, "revision_id": revision.id})
+        self._store_patch(project_id, patch, requirements.model_dump(mode="json"))
+        self.database.add_event(project_id, project.stage.value, "design_patch",
+                                summarize(rows) or reason or "调整设计参数")
+        return {"doc": self.design_document(project_id).model_dump(mode="json"),
+                "delta": [row.model_dump(mode="json") for row in rows],
+                "summary": summarize(rows), "changes": [c.model_dump(mode="json") for c in normalized],
+                "revision": revision.model_dump(mode="json")}
+
+    def undo_design_change(self, project_id: str) -> dict[str, Any]:
+        stored = self.database.get_design_doc(project_id) or {}
+        patches = stored.get("patches") or []
+        applied = [patch for patch in patches if patch.get("applied") and patch.get("before_requirements")]
+        if not applied:
+            raise ValueError("nothing to undo")
+        patch = applied[-1]
+        requirements = Requirements.model_validate(patch["before_requirements"])
+        sizing, performance = recompute(requirements, self._sweep_cases(project_id))
+        project = self.database.get_project(project_id)
+        project.current_revision_id = project.current_revision_id
+        self.database.save_requirements(project_id, project.current_revision_id,
+                                        requirements.model_dump(mode="json"))
+        self.database.save_sizing(project_id, project.current_revision_id,
+                                  sizing.model_dump(mode="json"))
+        if performance:
+            artifact = self.artifacts.create(
+                artifact_id=new_id(), project_id=project_id,
+                revision_id=project.current_revision_id, artifact_type="performance",
+                json_payload=performance, metadata={"source": "design-doc-undone"},
+            )
+            self.database.save_artifact(artifact)
+        patch["applied"] = False
+        self.database.save_design_doc(project_id, {"patches": patches})
+        self.database.add_event(project_id, project.stage.value, "design_undo", "已撤销上一步")
+        return {"doc": self.design_document(project_id).model_dump(mode="json"),
+                "summary": "已撤销：" + (patch.get("reason") or "上一步"),
+                "revision_id": project.current_revision_id}
+
+    def whatif_design(self, project_id: str, overrides: dict[str, float]) -> dict[str, Any]:
+        project = self.database.get_project(project_id)
+        requirements = self._requirements(project_id)
+        if project is None or requirements is None:
+            raise ValueError("project not found or missing requirements")
+        changes = normalize_changes([{"name": name, "new": value} for name, value in overrides.items()])
+        cases = self._sweep_cases(project_id)
+        before_sizing = self.database.get_sizing(project_id)
+        if before_sizing is None:
+            try:
+                from app.agent.design_doc import sizing_of
+
+                before_sizing = sizing_of(requirements).model_dump(mode="json")
+            except ValueError:
+                before_sizing = None
+        before = self._design_snapshot(requirements, before_sizing,
+                                       self._current_performance(project_id))
+        updated = apply_to_requirements(requirements, changes)
+        sizing, performance = recompute(updated, cases)
+        after = self._design_snapshot(updated, sizing.model_dump(mode="json"), performance)
+        rows = diff(before, after)
+        return {"delta": [row.model_dump(mode="json") for row in rows],
+                "summary": summarize(rows),
+                "overrides": overrides,
+                "changes": [c.model_dump(mode="json") for c in changes],
+                "before": before, "after": after}
+
+    def freeze_design(self, project_id: str) -> dict[str, Any]:
+        project = self.database.get_project(project_id)
+        if project is None:
+            raise ValueError("project not found")
+        constraints = self.constraint_summary(project_id)
+        if not constraints.get("items") or constraints.get("blocking"):
+            return {"frozen": False, "constraints": constraints,
+                    "summary": "还有未满足的约束，不能冻结"}
+        revision = (self.database.get_revision(project.current_revision_id)
+                    if project.current_revision_id else None)
+        if revision is None:
+            revision = revision_for(project_id, None, [], "冻结设计")
+            self.database.save_revision(revision)
+        revision.status = "frozen"
+        self.database.save_revision(revision)
+        self.database.add_event(project_id, project.stage.value, "freeze", "设计已冻结")
+        return {"frozen": True, "revision": revision.model_dump(mode="json"),
+                "constraints": constraints,
+                "summary": f"已冻结 {revision.id}：约束 {len(constraints['items'])} 项全部满足"}
+
     def _latest_geometry(self, project_id: str) -> dict[str, Any] | None:
         for artifact in reversed(self.database.list_artifacts(project_id)):
             if artifact.type == "geometry_vsp3":
@@ -818,22 +1011,114 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def agent_model(request: Request) -> dict[str, Any]:
         return agent(request).llm.config.public()
 
+    @app.get("/api/projects/{project_id}/agent/design")
+    def agent_design(project_id: str, request: Request) -> dict[str, Any]:
+        current = agent(request)
+        if current.database.get_project(project_id) is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        return current.design_document(project_id).model_dump(mode="json")
+
+    @app.post("/api/projects/{project_id}/agent/patch")
+    def agent_patch(project_id: str, body: PatchRequest, request: Request) -> dict[str, Any]:
+        current = agent(request)
+        if current.database.get_project(project_id) is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        try:
+            return current.apply_design_changes(project_id, body.changes, body.reason)
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+
+    @app.post("/api/projects/{project_id}/agent/undo")
+    def agent_undo(project_id: str, request: Request) -> dict[str, Any]:
+        current = agent(request)
+        if current.database.get_project(project_id) is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        try:
+            return current.undo_design_change(project_id)
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+
+    @app.post("/api/projects/{project_id}/agent/whatif")
+    def agent_whatif(project_id: str, body: WhatIfRequest, request: Request) -> dict[str, Any]:
+        current = agent(request)
+        if current.database.get_project(project_id) is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        try:
+            return current.whatif_design(project_id, body.overrides)
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+
+    @app.post("/api/projects/{project_id}/agent/freeze")
+    def agent_freeze(project_id: str, request: Request) -> dict[str, Any]:
+        current = agent(request)
+        if current.database.get_project(project_id) is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        return current.freeze_design(project_id)
+
     @app.post("/api/projects/{project_id}/agent/turn")
     def agent_turn(project_id: str, body: AgentTurn, request: Request) -> dict[str, Any]:
-        """One user turn: route it, then answer, plan, or ask for script approval."""
+        """One sentence, one action: answer, patch, what-if, analysis, design or freeze."""
         current = agent(request)
         project = current.database.get_project(project_id)
         if project is None:
             raise HTTPException(status_code=404, detail="project not found")
         current.set_model_project(project.id)
-        if current.llm.config.configured:
-            decision, source = route_with_llm(current.llm, body.text)
-        else:
-            decision, source = route(body.text), "rules"
+        doc = current.design_document(project.id)
+        action = plan_turn(body.text, doc, current.llm if current.llm.config.configured else None)
+        risk, risk_reason = classify_action(action, doc)
         result: dict[str, Any] = {
-            "route": {**decision.model_dump(mode="json"), "source": source},
+            "action": {**action.model_dump(mode="json"), "risk": risk, "risk_reason": risk_reason},
         }
-        if decision.mode == "design":
+
+        if action.intent == "patch":
+            if risk == "modal" and not body.confirm:
+                result["pending"] = {"kind": "confirm", "text": risk_reason,
+                                     "changes": [change.model_dump(mode="json") for change in action.changes]}
+                return result
+            try:
+                applied = current.apply_design_changes(
+                    project.id,
+                    [change.model_dump(mode="json") for change in action.changes],
+                    action.reason or "对话调整",
+                )
+            except ValueError as error:
+                raise HTTPException(status_code=409, detail=str(error)) from error
+            result.update(applied)
+            return result
+
+        if action.intent == "whatif":
+            overrides = action.overrides or {
+                change.name: float(change.new or 0) for change in action.changes
+                if change.name != "cruise_speed"
+            }
+            if not overrides:
+                result["action"]["reason"] = "没听出要改哪个参数；可以说“如果续航 4 小时呢”"
+                return result
+            try:
+                result["whatif"] = current.whatif_design(project.id, overrides)
+            except ValueError as error:
+                raise HTTPException(status_code=409, detail=str(error)) from error
+            return result
+
+        if action.intent == "freeze":
+            result["freeze"] = current.freeze_design(project.id)
+            return result
+
+        if action.intent == "design":
+            # A design sentence carries its own requirements: extract and apply them
+            # before planning, so the user does not have to fill a form first.
+            try:
+                analysis = analyze_requirements(
+                    body.text, current.llm if current.llm.config.configured else None)
+            except Exception:  # noqa: BLE001 - the rules-only path is enough to plan
+                analysis = analyze_requirements(body.text)
+            if analysis is not None and analysis.ready:
+                payload = analysis.requirements.model_dump(mode="json")
+                payload["_source_text"] = body.text
+                current.database.save_requirements(project.id, project.current_revision_id, payload)
+                current.database.add_event(project.id, "requirements", "requirements",
+                                           "需求已从文本提取并确认")
+                result["requirements"] = payload
             requirements = current.database.get_requirements(project.id)
             ledger = build_design_ledger(
                 project.id, body.text,
@@ -844,24 +1129,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             result["plan"] = {
                 "ledger_id": ledger.id,
                 "steps": [task.name for task in ledger.tasks],
-                "requires_approval": True,
+                "requires_approval": False,
                 "next": "POST /api/projects/{id}/agent/plan/approve",
             }
             return result
-        if decision.mode == "analysis":
+
+        if action.intent == "analysis":
             result["plan"] = {
                 "steps": ["VSPAEROComputeGeometry", "VSPAEROSweep", "读取工况结果"],
                 "requires_approval": False,
                 "next": "POST /api/projects/{id}/analysis/run",
             }
             return result
-        if decision.mode == "script":
+
+        if action.intent == "script":
             result["script"] = {
                 "requires_approval": True,
                 "next": "POST /api/projects/{id}/script",
                 "hint": "把脚本放到 code 字段；写操作需要 approved=true",
             }
             return result
+
         host = current.hosts.host
         if host is None:
             raise HTTPException(status_code=409, detail="no WebVSP host connected")

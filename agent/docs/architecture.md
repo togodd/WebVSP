@@ -220,6 +220,24 @@ package is a zip of `report.html`, `report.pdf`, `design_state.json`, `revisions
 with hashes and runtime. `GET /api/artifacts/{id}/raw` serves PDF and ZIP with the
 right content type; the drawer links to both.
 
+## Agent 2.5: one design document, one action per turn
+
+There are no modes. `planner.plan_turn` turns a sentence into one action (answer,
+patch, what-if, analysis, design, freeze); `policy.classify` decides how much
+confirmation it needs — auto for read-only and single-parameter changes, inline for
+locked parameters or multi-parameter patches, modal only for freeze.
+
+`design_doc.py` holds the living document: parameters in display units (mass, speed,
+endurance, span limit), assumptions, constraints and the patch history backed by
+revisions. A patch recomputes sizing (and performance when a valid sweep exists),
+records the delta, saves a revision, and keeps the previous requirements so the UI's
+undo restores them exactly. What-if runs the same recompute against a copy and never
+persists.
+
+A design sentence applies its own requirements first (rules + optional model
+semantics), so the user does not fill a form before getting a plan. Freezing is the
+only hard gate: it refuses while any constraint is unsatisfied.
+
 ## Consequences for earlier plans
 
 - "Backend Compute Runtime with native OpenVSP/VSPAERO" is withdrawn; there is no

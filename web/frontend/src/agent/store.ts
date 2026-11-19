@@ -1,6 +1,6 @@
 /** Agent session state: one project, its requirements analysis and its tasks. */
 import { create } from 'zustand'
-import { agentApi, type AgentTurn, type Analysis, type Concept, type Diagnosis, type Memory, type ModelInfo, type ProgressLedger, type ProjectState, type ScriptRun, type Task, type TaskLedger } from './api'
+import { agentApi, type AgentTurn, type Analysis, type Concept, type DesignDoc, type DeltaRow, type Diagnosis, type Memory, type ModelInfo, type ProgressLedger, type ProjectState, type ScriptRun, type Task, type TaskLedger } from './api'
 
 const PROJECT_KEY = 'webvsp.agent.project'
 const DRAWER_KEY = 'webvsp.agent.drawer'
@@ -19,6 +19,11 @@ interface AgentState {
   open: boolean
   mode: AgentMode
   turn: AgentTurn | null
+  designDoc: DesignDoc | null
+  lastDelta: DeltaRow[]
+  lastSummary: string
+  freezeResult: { frozen: boolean; summary: string } | null
+  history: { text: string; at: number }[]
   progress: ProgressLedger | null
   planLedger: TaskLedger | null
   diagnosis: Diagnosis | null
@@ -41,6 +46,12 @@ interface AgentState {
   setDraft: (text: string) => void
   setMode: (mode: AgentMode) => void
   ask: (text: string) => Promise<void>
+  send: (text: string) => Promise<void>
+  loadDesign: () => Promise<void>
+  patchParam: (name: string, value: number) => Promise<void>
+  undoDesign: () => Promise<void>
+  whatifDesign: (overrides: Record<string, number>) => Promise<void>
+  freezeDesign: () => Promise<void>
   approvePlan: () => Promise<void>
   loadProgress: () => Promise<void>
   loadPlan: () => Promise<void>
@@ -65,6 +76,11 @@ export const useAgent = create<AgentState>((set, get) => ({
   open: storedDrawer(),
   mode: 'ask',
   turn: null,
+  designDoc: null,
+  lastDelta: [],
+  lastSummary: '',
+  freezeResult: null,
+  history: [],
   progress: null,
   planLedger: null,
   diagnosis: null,
@@ -97,13 +113,96 @@ export const useAgent = create<AgentState>((set, get) => ({
 
   setScriptDraft: (scriptDraft) => set({ scriptDraft }),
 
-  ask: async (text) => {
-    const { projectId } = get()
+  ask: async (text: string) => {
+    await get().send(text)
+  },
+
+  send: async (text) => {
+    const { projectId, history } = get()
     if (!projectId || !text.trim()) return
-    set({ busy: true, error: '', turn: null })
+    set({ busy: true, error: '', lastDelta: [], lastSummary: '' })
     try {
-      const turn = await agentApi.turn(projectId, text)
-      set({ turn })
+      const turn = await agentApi.turn(projectId, text.trim())
+      set({
+        turn,
+        lastDelta: turn.delta ?? turn.whatif?.delta ?? [],
+        lastSummary: turn.summary ?? turn.whatif?.summary ?? turn.freeze?.summary ?? '',
+        history: [...history, { text: text.trim(), at: Date.now() }].slice(-12),
+        designDoc: turn.doc ?? get().designDoc,
+        freezeResult: turn.freeze ? { frozen: turn.freeze.frozen, summary: turn.freeze.summary } : get().freezeResult,
+      })
+      if (turn.doc) await get().refresh()
+      if (turn.freeze?.frozen || turn.plan || turn.requirements) await get().refresh()
+      if (!get().designDoc || turn.plan || turn.requirements) await get().loadDesign()
+    } catch (error) {
+      set({ error: error instanceof Error ? error.message : String(error) })
+    } finally {
+      set({ busy: false })
+    }
+  },
+
+  loadDesign: async () => {
+    const { projectId } = get()
+    if (!projectId) return
+    try {
+      set({ designDoc: await agentApi.design(projectId) })
+    } catch {
+      set({ designDoc: null })
+    }
+  },
+
+  patchParam: async (name, value) => {
+    const { projectId } = get()
+    if (!projectId) return
+    set({ busy: true, error: '' })
+    try {
+      const result = await agentApi.patch(projectId, [{ name, new: value }], '拖动旋钮')
+      set({ designDoc: result.doc, lastDelta: result.delta, lastSummary: result.summary })
+      await get().refresh()
+    } catch (error) {
+      set({ error: error instanceof Error ? error.message : String(error) })
+    } finally {
+      set({ busy: false })
+    }
+  },
+
+  undoDesign: async () => {
+    const { projectId } = get()
+    if (!projectId) return
+    set({ busy: true, error: '' })
+    try {
+      const result = await agentApi.undo(projectId)
+      set({ designDoc: result.doc, lastSummary: result.summary, lastDelta: [] })
+      await get().refresh()
+    } catch (error) {
+      set({ error: error instanceof Error ? error.message : String(error) })
+    } finally {
+      set({ busy: false })
+    }
+  },
+
+  whatifDesign: async (overrides) => {
+    const { projectId } = get()
+    if (!projectId) return
+    set({ busy: true, error: '' })
+    try {
+      const result = await agentApi.whatif(projectId, overrides)
+      set({ lastDelta: result.delta, lastSummary: result.summary })
+    } catch (error) {
+      set({ error: error instanceof Error ? error.message : String(error) })
+    } finally {
+      set({ busy: false })
+    }
+  },
+
+  freezeDesign: async () => {
+    const { projectId } = get()
+    if (!projectId) return
+    set({ busy: true, error: '' })
+    try {
+      const result = await agentApi.freeze(projectId)
+      set({ lastSummary: result.summary, freezeResult: { frozen: result.frozen, summary: result.summary } })
+      await get().refresh()
     } catch (error) {
       set({ error: error instanceof Error ? error.message : String(error) })
     } finally {
@@ -222,6 +321,7 @@ export const useAgent = create<AgentState>((set, get) => ({
       }
       const model = await agentApi.model().catch(() => null)
       set({ connected: true, projectId, model })
+      await get().loadDesign().catch(() => undefined)
       await get().refresh()
     } catch (error) {
       set({ connected: false, error: error instanceof Error ? error.message : String(error) })
