@@ -13,10 +13,17 @@ export interface BridgeOptions {
 }
 
 const PRELUDE = [
-  'import json, inspect',
+  'import base64, json, inspect',
   'import openvsp as vsp',
   '',
   'def __bridge_call(api, args):',
+  "    if api == 'read_work_file':",
+  "        with open(args['path'], 'rb') as handle:",
+  '            return base64.b64encode(handle.read()).decode()',
+  "    if api == 'write_work_file':",
+  "        with open(args['path'], 'wb') as handle:",
+  "            handle.write(base64.b64decode(args['base64']))",
+  '        return args["path"]',
   '    fn = getattr(vsp, api, None)',
   "    if fn is None:",
   "        raise AttributeError('unknown API: ' + api)",

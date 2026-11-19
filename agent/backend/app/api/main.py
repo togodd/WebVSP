@@ -17,7 +17,6 @@ from pydantic import BaseModel, Field
 from app.artifacts.store import ArtifactStore
 from app.compute.registry import HostRegistry
 from app.compute.websocket_host import WebSocketHost
-from app.tools.registry import ToolError, call_tool
 from app.config import Settings, load_settings
 from app.domain.schemas import (
     Approval,
@@ -32,7 +31,7 @@ from app.domain.schemas import (
     utcnow,
 )
 from app.graph.workflow import build_design_graph, pending_interrupt
-from app.skills.geometry.build import GeometryBuildError, build_geometry
+from app.skills.geometry.build import build_geometry
 from app.skills.geometry.plan import plan_geometry
 from app.skills.requirements.analyze import analyze as analyze_requirements
 from app.skills.sizing.sizing import SizingResult
@@ -43,10 +42,6 @@ from app.tasks.runner import TaskContext, TaskRunner, new_id
 class CreateProject(BaseModel):
     name: str = Field(min_length=1)
     description: str = ""
-
-
-class StartDesign(BaseModel):
-    requirements: Requirements
 
 
 class AnalyzeRequirements(BaseModel):

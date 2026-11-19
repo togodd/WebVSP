@@ -53,12 +53,12 @@ The bridge lives in the page, so the page is the compute host. Closing the brows
 - a task submitted while no host is connected is stored as `waiting_for_host`;
 - a task running when the page disconnects becomes `paused` and keeps its payload
   and checkpoint;
-- `POST /api/host/connect` marks the page present and dispatches everything that was
-  waiting; `POST /api/host/disconnect` pauses running host tasks.
+- the WebSocket connection marks the page present and dispatches everything that was
+  waiting; closing it pauses running host tasks.
 
 Pure-Python work (requirements, sizing, mass/performance math) does not need a host
-and keeps running. The host is an interface (`ComputeHost.call(api, args)`), so a
-headless WebVSP worker could be added later without changing a tool.
+and keeps running. The host is an interface (`ComputeHost.call(api, args)`), but the
+current product decision is page-bound execution, not a headless or native runtime.
 
 ### The bridge, concretely
 
@@ -78,7 +78,8 @@ Verified in Chromium against the real engine: `AddGeom` returned a geom id,
 
 ## Consequences for earlier plans
 
-- "Backend Compute Runtime with native OpenVSP/VSPAERO" is withdrawn.
+- "Backend Compute Runtime with native OpenVSP/VSPAERO" is withdrawn; there is no
+  second OpenVSP runtime.
 - Phase 3 geometry and Phase 4 aero are implemented as bridge calls, not adapters.
 - Deterministic engineering math (sizing, mass, performance) stays in Python: it is
   not an OpenVSP operation and needs no engine.

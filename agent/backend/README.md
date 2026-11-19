@@ -1,12 +1,14 @@
 # Agent backend
 
 The aircraft preliminary-design agent: a Python service that runs the design
-workflow, keeps every design revision and artifact, and executes long jobs
-(OpenVSP, VSPAERO, optimization, reporting) outside the browser.
+workflow, keeps every design revision and artifact, and coordinates long jobs.
 
-This is Phase 0 of the plan: the state model, artifact store, durable task
-runner, the minimal LangGraph workflow and its HTTP API. OpenVSP and VSPAERO
-adapters arrive in later phases.
+OpenVSP/VSPAERO operations never start a second native runtime: they are sent to
+the WebVSP page over its API bridge. If the page closes, host-bound work pauses;
+pure-Python work can continue.
+
+Implemented baseline: state model, artifact store, durable task runner, LangGraph
+workflow, requirements analysis, concept sizing, page bridge, and geometry build.
 
 ## Run
 

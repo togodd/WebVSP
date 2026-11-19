@@ -50,7 +50,11 @@ def _set_wing_span(host: ComputeHost, result: BuildResult, geom_id: str, span: f
             spans.append(str(parm_id))
     if len(spans) < 2:
         return False
-    _call(host, result, "SetParmValByID", {"parm_id": spans[-1], "value": span / 2.0})
+    # Wing section Span is semi-span. Both default sections are independent;
+    # setting only the tip leaves the root's default span in place and produces
+    # the wrong TotalSpan after Update. Set every section consistently.
+    for parm_id in spans:
+        _call(host, result, "SetParmValByID", {"parm_id": parm_id, "value": span / 2.0})
     return True
 
 
