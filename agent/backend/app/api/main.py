@@ -35,6 +35,7 @@ from app.skills.geometry.build import build_geometry
 from app.skills.geometry.plan import plan_geometry
 from app.skills.requirements.analyze import analyze as analyze_requirements
 from app.skills.sizing.sizing import SizingResult
+from app.tools.registry import ToolContext
 from app.store.sqlite_store import Database
 from app.tasks.runner import TaskContext, TaskRunner, new_id
 
@@ -128,7 +129,13 @@ class AppState:
             raise ValueError("no WebVSP host connected")
         path = f"/work/{project.id}-{task.id}.vsp3"
         context.progress(0.2, "build_geometry")
-        result = build_geometry(host, plan, export_to=path)
+        context = ToolContext(
+            project_id=project.id,
+            revision_id=project.current_revision_id,
+            task_id=task.id,
+            record=self.database.save_tool_execution,
+        )
+        result = build_geometry(host, plan, export_to=path, context=context)
         context.progress(0.7, "export_model")
         artifact = self.artifacts.create(
             artifact_id=new_id(),
@@ -143,6 +150,7 @@ class AppState:
                 "warnings": result.warnings,
                 "work_path": path,
                 "api_calls": result.api_calls,
+                "tool_execution_ids": [item.execution_id for item in result.tool_executions],
             },
         )
         self.database.save_artifact(artifact)
@@ -305,6 +313,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "revisions": [revision.model_dump(mode="json") for revision in current.database.list_revisions(project_id)],
             "pending_approval": approval.model_dump(mode="json") if approval else None,
             "events": current.database.list_events(project_id, limit=50),
+            "tool_executions": current.database.list_tool_executions(project_id),
         }
 
     # -------------------------------------------------------- requirements
@@ -435,6 +444,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if sizing is None:
             raise HTTPException(status_code=404, detail="no sizing result yet")
         return sizing
+
+    @app.get("/api/projects/{project_id}/tool-executions")
+    def list_tool_executions(project_id: str, request: Request) -> list[dict[str, Any]]:
+        return agent(request).database.list_tool_executions(project_id)
 
     @app.get("/api/projects/{project_id}/artifacts")
     def list_artifacts(project_id: str, request: Request) -> list[dict[str, Any]]:

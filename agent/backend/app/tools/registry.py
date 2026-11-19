@@ -1,29 +1,58 @@
-"""The agent's tools: thin, schema-checked wrappers over the WebVSP API bridge.
+"""The agent tool registry: one contract for every WebVSP API call.
 
-Each tool names the API function it calls and passes its arguments through. No
-tool reimplements OpenVSP logic: if the bridge cannot do something, the agent
-cannot either, and that is the point.
+Tools are deliberately thin. They validate arguments, call the connected page
+through ``ComputeHost``, and return the same execution envelope regardless of
+whether they create geometry, change a parameter, or write a model. A caller can
+persist that envelope as evidence without knowing the tool implementation.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+import base64
+import uuid
+from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from pydantic import BaseModel, Field
 
 from app.compute.host import ComputeHost, HostError
+from app.domain.schemas import RuntimeVersion
 
 
 class ToolError(RuntimeError):
     pass
 
 
-class ToolResult(BaseModel):
-    tool: str
+class ToolExecutionResult(BaseModel):
+    execution_id: str
+    tool_name: str
+    inputs: dict[str, Any] = Field(default_factory=dict)
+    outputs: Any = None
     api_calls: list[str] = Field(default_factory=list)
-    value: Any = None
-    artifact_ids: list[str] = Field(default_factory=list)
+
+    @property
+    def value(self) -> Any:
+        """Phase 0 compatibility alias; evidence uses the explicit outputs field."""
+        return self.outputs
     warnings: list[str] = Field(default_factory=list)
+    artifact_ids: list[str] = Field(default_factory=list)
+    evidence_ids: list[str] = Field(default_factory=list)
+    project_id: str | None = None
+    revision_id: str | None = None
+    task_id: str | None = None
+    runtime: RuntimeVersion = Field(default_factory=RuntimeVersion)
+
+
+# Backwards-compatible name for Phase 0 callers; new code should use the full name.
+ToolResult = ToolExecutionResult
+
+
+@dataclass
+class ToolContext:
+    project_id: str | None = None
+    revision_id: str | None = None
+    task_id: str | None = None
+    runtime: RuntimeVersion = field(default_factory=RuntimeVersion)
+    record: Callable[[ToolExecutionResult], None] | None = None
 
 
 class CreateGeomArgs(BaseModel):
@@ -38,6 +67,19 @@ class SetParameterArgs(BaseModel):
     value: float
 
 
+class SetParameterByIdArgs(BaseModel):
+    parm_id: str = Field(min_length=1)
+    value: float
+
+
+class GeomIdArgs(BaseModel):
+    geom_id: str = Field(min_length=1)
+
+
+class ParmIdArgs(BaseModel):
+    parm_id: str = Field(min_length=1)
+
+
 class MassPropsArgs(BaseModel):
     set_index: int = 0
     num_slices: int = 20
@@ -48,37 +90,105 @@ class ExportModelArgs(BaseModel):
     path: str = Field(min_length=1)
 
 
-@dataclass
+class EmptyArgs(BaseModel):
+    pass
+
+
+class ReadWorkFileArgs(BaseModel):
+    path: str = Field(min_length=1)
+
+
+class AddSubSurfArgs(BaseModel):
+    geom_id: str = Field(min_length=1)
+    type: int = 3
+    surfindex: int = 0
+
+
+class SetGeomNameArgs(BaseModel):
+    geom_id: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+
+
 class Tool:
-    name: str
-    description: str
-    schema: type[BaseModel]
-    run: Callable[[ComputeHost, BaseModel], ToolResult]
+    def __init__(self, name: str, description: str, schema: type[BaseModel], run: Callable[..., Any]):
+        self.name = name
+        self.description = description
+        self.schema = schema
+        self.run = run
 
 
-def _create_geom(host: ComputeHost, args: CreateGeomArgs) -> ToolResult:
-    geom_id = host.call("AddGeom", {"type": args.type, "parent": args.parent})
-    return ToolResult(tool="create_geom", api_calls=["AddGeom"], value=geom_id)
+def _call(host: ComputeHost, api: str, arguments: dict[str, Any], calls: list[str]) -> Any:
+    calls.append(api)
+    return host.call(api, arguments)
 
 
-def _set_parameter(host: ComputeHost, args: SetParameterArgs) -> ToolResult:
-    value = host.call("SetParmVal", {
+def _create_geom(host: ComputeHost, args: CreateGeomArgs, calls: list[str]) -> Any:
+    return _call(host, "AddGeom", {"type": args.type, "parent": args.parent}, calls)
+
+
+def _set_parameter(host: ComputeHost, args: SetParameterArgs, calls: list[str]) -> Any:
+    value = _call(host, "SetParmVal", {
         "geom_id": args.geom_id, "name": args.name, "group": args.group, "value": args.value,
-    })
-    host.call("Update", {})
-    return ToolResult(tool="set_parameter", api_calls=["SetParmVal", "Update"], value=value)
+    }, calls)
+    _call(host, "Update", {}, calls)
+    return value
 
 
-def _run_mass_props(host: ComputeHost, args: MassPropsArgs) -> ToolResult:
-    result_id = host.call("ComputeMassProps", {
+def _set_parameter_by_id(host: ComputeHost, args: SetParameterByIdArgs, calls: list[str]) -> Any:
+    return _call(host, "SetParmValByID", {"parm_id": args.parm_id, "value": args.value}, calls)
+
+
+def _run_mass_props(host: ComputeHost, args: MassPropsArgs, calls: list[str]) -> Any:
+    return _call(host, "ComputeMassProps", {
         "set": args.set_index, "num_slices": args.num_slices, "idir": args.idir,
-    })
-    return ToolResult(tool="run_mass_props", api_calls=["ComputeMassProps"], value=result_id)
+    }, calls)
 
 
-def _export_model(host: ComputeHost, args: ExportModelArgs) -> ToolResult:
-    host.call("WriteVSPFile", {"file_name": args.path})
-    return ToolResult(tool="export_model", api_calls=["WriteVSPFile"], value=args.path)
+def _export_model(host: ComputeHost, args: ExportModelArgs, calls: list[str]) -> Any:
+    _call(host, "WriteVSPFile", {"file_name": args.path}, calls)
+    return args.path
+
+
+def _read_work_file(host: ComputeHost, args: ReadWorkFileArgs, calls: list[str]) -> Any:
+    encoded = _call(host, "read_work_file", {"path": args.path}, calls)
+    if not encoded:
+        raise ToolError(f"read_work_file: empty file: {args.path}")
+    try:
+        return base64.b64decode(str(encoded))
+    except Exception as error:  # noqa: BLE001
+        raise ToolError(f"read_work_file: invalid base64: {error}") from error
+
+
+def _add_subsurf(host: ComputeHost, args: AddSubSurfArgs, calls: list[str]) -> Any:
+    return _call(host, "AddSubSurf", {
+        "geom_id": args.geom_id, "type": args.type, "surfindex": args.surfindex,
+    }, calls)
+
+
+def _set_geom_name(host: ComputeHost, args: SetGeomNameArgs, calls: list[str]) -> Any:
+    return _call(host, "SetGeomName", {"geom_id": args.geom_id, "name": args.name}, calls)
+
+
+def _update(host: ComputeHost, _args: BaseModel, calls: list[str]) -> Any:
+    return _call(host, "Update", {}, calls)
+
+
+def _get_geom_parm_ids(host: ComputeHost, args: GeomIdArgs, calls: list[str]) -> Any:
+    return _call(host, "GetGeomParmIDs", {"geom_id": args.geom_id}, calls)
+
+
+def _get_parm_name(host: ComputeHost, args: ParmIdArgs, calls: list[str]) -> Any:
+    return _call(host, "GetParmName", {"parm_id": args.parm_id}, calls)
+
+
+def _get_parm_group_name(host: ComputeHost, args: ParmIdArgs, calls: list[str]) -> Any:
+    return _call(host, "GetParmGroupName", {"parm_id": args.parm_id}, calls)
+
+
+def _get_parm_value(host: ComputeHost, args: SetParameterArgs, calls: list[str]) -> Any:
+    return _call(host, "GetParmVal", {
+        "geom_id": args.geom_id, "name": args.name, "group": args.group,
+    }, calls)
 
 
 TOOLS: dict[str, Tool] = {
@@ -86,13 +196,27 @@ TOOLS: dict[str, Tool] = {
     for tool in (
         Tool("create_geom", "Create a geometry through AddGeom", CreateGeomArgs, _create_geom),
         Tool("set_parameter", "Set one parameter and update", SetParameterArgs, _set_parameter),
+        Tool("set_parameter_by_id", "Set one parameter by its stable id", SetParameterByIdArgs, _set_parameter_by_id),
         Tool("run_mass_props", "Compute mass properties", MassPropsArgs, _run_mass_props),
         Tool("export_model", "Write the model to /work", ExportModelArgs, _export_model),
+        Tool("read_work_file", "Read a /work file through the page bridge", ReadWorkFileArgs, _read_work_file),
+        Tool("add_subsurface", "Add a subsurface to a geometry", AddSubSurfArgs, _add_subsurf),
+        Tool("set_geom_name", "Set a geometry name", SetGeomNameArgs, _set_geom_name),
+        Tool("update_model", "Update OpenVSP after a batch of changes", EmptyArgs, _update),
+        Tool("get_geom_parm_ids", "List parameter ids for a geometry", GeomIdArgs, _get_geom_parm_ids),
+        Tool("get_parm_name", "Read a parameter name", ParmIdArgs, _get_parm_name),
+        Tool("get_parm_group_name", "Read a parameter group", ParmIdArgs, _get_parm_group_name),
+        Tool("get_parameter", "Read a geometry parameter", SetParameterArgs, _get_parm_value),
     )
 }
 
 
-def call_tool(name: str, host: ComputeHost, arguments: dict[str, Any]) -> ToolResult:
+def call_tool(
+    name: str,
+    host: ComputeHost,
+    arguments: dict[str, Any],
+    context: ToolContext | None = None,
+) -> ToolExecutionResult:
     tool = TOOLS.get(name)
     if tool is None:
         raise ToolError(f"unknown tool: {name}")
@@ -100,7 +224,22 @@ def call_tool(name: str, host: ComputeHost, arguments: dict[str, Any]) -> ToolRe
         args = tool.schema.model_validate(arguments)
     except Exception as error:  # noqa: BLE001 - surfaced as a tool error
         raise ToolError(f"{name}: invalid arguments: {error}") from error
+    calls: list[str] = []
     try:
-        return tool.run(host, args)
+        value = tool.run(host, args, calls)
     except HostError as error:
         raise ToolError(f"{name}: {error}") from error
+    result = ToolExecutionResult(
+        execution_id=uuid.uuid4().hex[:12],
+        tool_name=name,
+        inputs=args.model_dump(mode="json"),
+        outputs=value,
+        api_calls=calls,
+        project_id=context.project_id if context else None,
+        revision_id=context.revision_id if context else None,
+        task_id=context.task_id if context else None,
+        runtime=context.runtime if context else RuntimeVersion(),
+    )
+    if context and context.record:
+        context.record(result)
+    return result

@@ -109,6 +109,16 @@ CREATE TABLE IF NOT EXISTS approvals (
     decided_by TEXT
 );
 
+CREATE TABLE IF NOT EXISTS tool_executions (
+    execution_id TEXT PRIMARY KEY,
+    project_id TEXT,
+    revision_id TEXT,
+    task_id TEXT,
+    tool_name TEXT NOT NULL,
+    at TEXT NOT NULL,
+    payload TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS artifacts (
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -154,6 +164,7 @@ CREATE INDEX IF NOT EXISTS idx_revisions_project ON design_revisions(project_id)
 CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id);
 CREATE INDEX IF NOT EXISTS idx_task_events_task ON task_events(task_id);
 CREATE INDEX IF NOT EXISTS idx_artifacts_project ON artifacts(project_id);
+CREATE INDEX IF NOT EXISTS idx_tool_executions_project ON tool_executions(project_id, at);
 CREATE INDEX IF NOT EXISTS idx_approvals_project ON approvals(project_id, status);
 """
 
@@ -180,7 +191,7 @@ class Database:
                 # Phase 0/1 data is local scratch: rebuild rather than migrate.
                 for table in ("events", "task_events", "tasks", "artifacts", "approvals",
                               "decisions", "concepts", "constraints", "assumptions",
-                              "sizing_results", "requirements", "design_revisions", "projects"):
+                              "sizing_results", "tool_executions", "requirements", "design_revisions", "projects"):
                     connection.execute(f"DROP TABLE IF EXISTS {table}")
             connection.executescript(SCHEMA)
             connection.execute(f"PRAGMA user_version = {self.SCHEMA_VERSION}")
@@ -396,6 +407,34 @@ class Database:
                 (project_id,),
             ).fetchone()
         return Approval.model_validate(json.loads(row["payload"])) if row else None
+
+    def save_tool_execution(self, execution: Any) -> Any:
+        payload = execution.model_dump(mode="json")
+        with self.transaction() as connection:
+            connection.execute(
+                """INSERT INTO tool_executions
+                   (execution_id, project_id, revision_id, task_id, tool_name, at, payload)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(execution_id) DO UPDATE SET payload=excluded.payload""",
+                (
+                    execution.execution_id,
+                    execution.project_id,
+                    execution.revision_id,
+                    execution.task_id,
+                    execution.tool_name,
+                    utcnow().isoformat(),
+                    _json(payload),
+                ),
+            )
+        return execution
+
+    def list_tool_executions(self, project_id: str, limit: int = 200) -> list[dict[str, Any]]:
+        with self.transaction() as connection:
+            rows = connection.execute(
+                "SELECT payload FROM tool_executions WHERE project_id = ? ORDER BY at DESC LIMIT ?",
+                (project_id, limit),
+            ).fetchall()
+        return [json.loads(row["payload"]) for row in rows]
 
     # ------------------------------------------------------------ artifacts
 

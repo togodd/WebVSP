@@ -103,7 +103,7 @@ def test_build_reports_api_failures():
 
             raise HostError("page is closed")
 
-    with pytest.raises(GeometryBuildError, match="AddGeom"):
+    with pytest.raises(GeometryBuildError, match="create_geom"):
         build_geometry(Host(), plan)
 
 
