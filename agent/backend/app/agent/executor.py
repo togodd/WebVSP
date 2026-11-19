@@ -139,9 +139,11 @@ def run_plan(plan: Plan, state: Any, requirements: Requirements | None,
                 aliases = {"后掠": "Sweep", "翼展": "TotalSpan", "面积": "TotalArea",
                            "展弦比": "TotalSpan", "长度": "Length", "直径": "Diameter"}
                 needle = aliases.get(target, target)
-                key = next((name for name in params if needle.lower() in name.lower()), None)
-                if key is None:
+                matches = [name for name in params if needle.lower() in name.lower()]
+                if not matches:
                     raise ValueError(f"模型里没有匹配「{target}」的参数")
+                # The root section's sweep does not move the leading edge; use the tip.
+                key = max(matches, key=lambda name: params[name].get("index", -1))
                 original = float(params[key]["value"])
                 values = [float(value) for value in step.args.get("values") or []]
                 rows = []
