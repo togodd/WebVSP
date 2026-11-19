@@ -44,6 +44,8 @@ export function AgentDrawer() {
   const approvePlan = useAgent((s) => s.approvePlan)
   const loadProgress = useAgent((s) => s.loadProgress)
   const loadMemory = useAgent((s) => s.loadMemory)
+  const planLedger = useAgent((s) => s.planLedger)
+  const loadPlan = useAgent((s) => s.loadPlan)
   const [showTrace, setShowTrace] = useState(false)
   const zh = useLocale((s) => s.locale) === 'zh'
   const l = (cn: string, en: string) => (zh ? cn : en)
@@ -280,14 +282,22 @@ export function AgentDrawer() {
               <h4>{l('设计计划', 'Design plan')}</h4>
               {turn?.plan ? (
                 <>
-                  <ol className="agent-plan-list">
-                    {turn.plan.steps.map((step) => <li key={step}>{step}</li>)}
+                  <ol className="agent-plan-list" data-testid="agent-plan-steps">
+                    {(planLedger?.tasks ?? turn.plan.steps.map((step, index) => ({
+                      id: `step-${index}`, name: step, status: 'pending', depends_on: [], note: '',
+                    }))).map((task) => (
+                      <li key={task.id} className={`plan-${task.status}`}>
+                        <span className="plan-dot" aria-hidden="true" />
+                        {task.name}
+                        {task.status !== 'pending' ? <em> · {task.status}</em> : null}
+                      </li>
+                    ))}
                   </ol>
                   <div className="agent-actions">
                     <button className="primary" data-testid="agent-plan-approve" disabled={busy} onClick={() => void approvePlan()}>
                       {l('批准计划并开始', 'Approve and start')}
                     </button>
-                    <button className="ghost" onClick={() => void loadProgress()}>{l('刷新进度', 'Refresh progress')}</button>
+                    <button className="ghost" onClick={() => { void loadPlan(); void loadProgress() }}>{l('刷新进度', 'Refresh')}</button>
                   </div>
                 </>
               ) : (

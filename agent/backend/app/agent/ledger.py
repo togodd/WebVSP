@@ -14,6 +14,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from app.agent.verifiers import Verification, risks_from, verify_all
 from app.domain.schemas import Requirements
 
 TaskStatus = Literal["pending", "running", "done", "failed", "blocked", "skipped"]
@@ -79,13 +80,6 @@ def build_design_ledger(project_id: str, text: str, requirements: Requirements |
     )
 
 
-class Verification(BaseModel):
-    name: str
-    status: Literal["pass", "fail", "inconclusive"]
-    detail: str
-    evidence_id: str | None = None
-
-
 class ProgressLedger(BaseModel):
     project_id: str
     facts: list[str] = Field(default_factory=list)
@@ -121,43 +115,10 @@ def build_progress(project_id: str, requirements: dict[str, Any] | None,
             elif isinstance(node, str):
                 facts.append(f"{label}：{node}")
 
-    if sizing:
-        verified.append(Verification(
-            name="初步尺寸", status="pass",
-            detail=(f"面积 {sizing.get('wing_area_m2')} m²，翼展 {sizing.get('span_m')} m，"
-                    f"失速 {sizing.get('stall_speed_mps')} m/s"),
-        ))
-        for item in sizing.get("constraints") or []:
-            if item.get("status") == "violated":
-                risks.append(f"尺寸约束不满足：{item.get('name')}")
-
-    if geometry:
-        checks = (geometry.get("metadata") or {}).get("checks") or {}
-        failed = [key for key, ok in checks.items() if not ok]
-        verified.append(Verification(
-            name="几何", status="pass" if checks and not failed else "fail",
-            detail="全部检查通过" if checks and not failed else f"未通过：{', '.join(failed)}",
-        ))
-
-    if sweep:
-        cases = sweep.get("cases") or []
-        converged = [case for case in cases if case.get("converged")]
-        verified.append(Verification(
-            name="VSPAERO 扫描", status="pass" if cases and len(converged) == len(cases) else "inconclusive",
-            detail=f"{len(converged)}/{len(cases)} 个工况收敛",
-        ))
-        if cases and len(converged) < len(cases):
-            risks.append(f"{len(cases) - len(converged)} 个工况未收敛")
-        if not sweep.get("reference"):
-            risks.append("扫描没有记录参考面积")
-
+    verifications = verify_all(sizing, geometry, sweep, performance)
+    verified.extend(verifications)
+    risks.extend(risks_from(verifications))
     if performance:
-        verified.append(Verification(
-            name="巡航性能", status="pass",
-            detail=(f"L/D {performance.get('lift_to_drag')}，"
-                    f"续航 {performance.get('endurance_h')} h，"
-                    f"航程 {performance.get('range_km')} km"),
-        ))
         for warning in performance.get("warnings") or []:
             risks.append(warning)
 

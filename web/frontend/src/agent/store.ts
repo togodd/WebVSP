@@ -1,6 +1,6 @@
 /** Agent session state: one project, its requirements analysis and its tasks. */
 import { create } from 'zustand'
-import { agentApi, type AgentTurn, type Analysis, type Concept, type Memory, type ProgressLedger, type ProjectState, type ScriptRun, type Task } from './api'
+import { agentApi, type AgentTurn, type Analysis, type Concept, type Memory, type ProgressLedger, type ProjectState, type ScriptRun, type Task, type TaskLedger } from './api'
 
 const PROJECT_KEY = 'webvsp.agent.project'
 const DRAWER_KEY = 'webvsp.agent.drawer'
@@ -20,6 +20,7 @@ interface AgentState {
   mode: AgentMode
   turn: AgentTurn | null
   progress: ProgressLedger | null
+  planLedger: TaskLedger | null
   memory: Memory | null
   script: ScriptRun | null
   scriptDraft: string
@@ -38,6 +39,7 @@ interface AgentState {
   ask: (text: string) => Promise<void>
   approvePlan: () => Promise<void>
   loadProgress: () => Promise<void>
+  loadPlan: () => Promise<void>
   loadMemory: () => Promise<void>
   runScript: (code: string, approved?: boolean) => Promise<void>
   setScriptDraft: (code: string) => void
@@ -57,6 +59,7 @@ export const useAgent = create<AgentState>((set, get) => ({
   mode: 'ask',
   turn: null,
   progress: null,
+  planLedger: null,
   memory: null,
   script: null,
   scriptDraft: '',
@@ -104,6 +107,7 @@ export const useAgent = create<AgentState>((set, get) => ({
     try {
       await agentApi.approvePlan(projectId, turn.plan.ledger_id)
       await get().refresh()
+      await get().loadPlan()
       await get().loadProgress()
     } catch (error) {
       set({ error: error instanceof Error ? error.message : String(error) })
@@ -119,6 +123,16 @@ export const useAgent = create<AgentState>((set, get) => ({
       set({ progress: await agentApi.progress(projectId) })
     } catch (error) {
       set({ error: error instanceof Error ? error.message : String(error) })
+    }
+  },
+
+  loadPlan: async () => {
+    const { projectId } = get()
+    if (!projectId) return
+    try {
+      set({ planLedger: await agentApi.plan(projectId) })
+    } catch {
+      set({ planLedger: null })
     }
   },
 

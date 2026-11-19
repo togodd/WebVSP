@@ -130,6 +130,7 @@ class AppState:
         result = self.graph.invoke(
             {"project_id": project.id, "requirements": requirements_payload}, config
         )
+        self.mark_ledger_task(project.id, "task-requirements", "done")
         context.progress(0.6, "generate_concepts")
         concepts = [Concept.model_validate(item) for item in result.get("concepts") or []]
         self.database.save_concepts(project.id, None, concepts)
@@ -210,6 +211,7 @@ class AppState:
             revision.geometry_artifact_id = artifact.id
             self.database.save_revision(revision)
         self.database.add_event(project.id, "geometry", "geometry", "已生成参数化几何并导出 .vsp3")
+        self.mark_ledger_task(project.id, "task-geometry", "done", artifact.id)
         context.progress(0.95, "geometry_done")
         return {"artifact_id": artifact.id, "checks": result.checks, "warnings": result.warnings}
 
@@ -275,6 +277,9 @@ class AppState:
         self.database.save_project(project)
         self.database.add_event(project.id, "aerodynamics", "analysis",
                                 f"VSPAERO 扫描完成：{len(cases)} 个工况")
+        self.mark_ledger_task(project.id, "task-aero",
+                              "done" if all(case["converged"] for case in cases) else "blocked",
+                              artifact.id)
         return {"artifact_id": artifact.id, "cases": len(cases)}
 
     def _run_compute_geometry(self, host: Any, tool_context: ToolContext) -> None:
@@ -477,6 +482,7 @@ class AppState:
         self.database.save_project(project)
         self.database.add_event(project.id, "performance", "performance",
                                 f"性能估算：续航 {result.endurance_h:.2f} h，航程 {result.range_km:.0f} km")
+        self.mark_ledger_task(project.id, "task-performance", "done", artifact.id)
         context.progress(0.9, "performance_done")
         return {"artifact_id": artifact.id, "endurance_h": result.endurance_h}
 
@@ -539,6 +545,18 @@ class AppState:
             "blocking": blocking,
             "ready_to_freeze": bool(items) and not blocking,
         }
+
+    def mark_ledger_task(self, project_id: str, task_id: str, status: str,
+                         evidence_id: str | None = None) -> None:
+        ledger = self.load_ledger(project_id)
+        if ledger is None:
+            return
+        for task in ledger.tasks:
+            if task.id == task_id:
+                task.status = status
+                if evidence_id:
+                    task.evidence_ids = sorted({*task.evidence_ids, evidence_id})
+        self.database.save_ledger(project_id, ledger.model_dump(mode="json"))
 
     def save_ledger(self, ledger: Any) -> None:
         self.database.save_ledger(ledger.project_id, ledger.model_dump(mode="json"))
@@ -635,6 +653,8 @@ class AppState:
         project.updated_at = utcnow()
         self.database.save_project(project)
         self.database.add_event(project.id, "sizing", "stage", "概念已批准，进入初步尺寸")
+        self.mark_ledger_task(project.id, "task-concepts", "done", revision.id)
+        self.mark_ledger_task(project.id, "task-sizing", "done", revision.id)
         return revision
 
 

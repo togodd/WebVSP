@@ -118,3 +118,10 @@
 .agent-trace code { color: var(--fg-0); }
 
 .agent-plan-list { margin: 0 0 6px; padding-left: 18px; font-size: 11px; color: var(--fg-1); display: grid; gap: 2px; }
+
+.agent-plan-list li { display: flex; align-items: center; gap: 6px; }
+.agent-plan-list li em { color: var(--fg-3); font-style: normal; }
+.plan-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--fg-3); }
+.plan-done .plan-dot { background: var(--success, #8fc97a); }
+.plan-blocked .plan-dot, .plan-failed .plan-dot { background: var(--danger, #e06c6c); }
+.plan-running .plan-dot { background: var(--warning, #d6ad5a); }

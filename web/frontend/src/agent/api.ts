@@ -308,6 +308,7 @@ export const agentApi = {
       method: 'POST', body: JSON.stringify({ ledger_id: ledgerId }),
     }),
   progress: (id: string) => request<ProgressLedger>(`/api/projects/${id}/agent/progress`),
+  plan: (id: string) => request<TaskLedger>(`/api/projects/${id}/agent/plan`),
   memory: (id: string) => request<Memory>(`/api/projects/${id}/agent/memory`),
   script: (id: string, code: string, approved: boolean) =>
     request<ScriptRun>(`/api/projects/${id}/script`, {

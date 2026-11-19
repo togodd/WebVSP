@@ -36,7 +36,7 @@ def test_progress_separates_facts_verified_and_risks():
     assert any("最大起飞重量" in fact for fact in progress.facts)
     names = {item.name for item in progress.verified}
     assert {"初步尺寸", "几何", "VSPAERO 扫描", "巡航性能"} <= names
-    assert any("未收敛" in risk for risk in progress.risks)
+    assert any("1/2" in risk for risk in progress.risks)
     assert progress.next_steps == ["设计可以冻结，生成报告"]
 
 
