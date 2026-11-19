@@ -228,6 +228,14 @@ class AppState:
             self.database.add_event(project.id, "aerodynamics", "analysis", "VSPAERO 几何计算完成")
             return {"artifact_id": artifact.id, "analysis": "VSPAEROComputeGeometry"}
 
+        if reference is not None:
+            component = call_analysis_tool("find_results", host, {"name": "Comp_Geom"}, tool_context).outputs
+            if component:
+                area = call_analysis_tool("get_double_results", host, {
+                    "result_id": str(component), "data_name": "Total_Theo_Area",
+                }, tool_context).outputs
+                if isinstance(area, list) and area:
+                    reference["solver_area"] = float(area[0])
         context.progress(0.35, "sweep_setup")
         reference = self._reference_quantities(project.id)
         cases, warnings = self._run_sweep(host, tool_context, task.payload, reference=reference)

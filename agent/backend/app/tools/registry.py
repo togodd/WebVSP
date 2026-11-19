@@ -113,6 +113,12 @@ class WingSectionsArgs(BaseModel):
     sweep: float = 0.0
 
 
+class XSecSizeArgs(BaseModel):
+    geom_id: str = Field(min_length=1)
+    width: float = Field(gt=0)
+    height: float = Field(gt=0)
+
+
 class NamedParmArgs(BaseModel):
     container: str = Field(min_length=1)
     name: str = Field(min_length=1)
@@ -213,6 +219,12 @@ def _set_wing_sections(host: ComputeHost, args: WingSectionsArgs, calls: list[st
     }, calls)
 
 
+def _set_xsec_size(host: ComputeHost, args: XSecSizeArgs, calls: list[str]) -> Any:
+    return _call(host, "set_xsec_size", {
+        "geom_id": args.geom_id, "width": args.width, "height": args.height,
+    }, calls)
+
+
 def _set_named_parm(host: ComputeHost, args: NamedParmArgs, calls: list[str]) -> Any:
     return _call(host, "set_named_parm", {
         "container": args.container, "name": args.name, "group": args.group, "value": args.value,
@@ -264,6 +276,7 @@ TOOLS: dict[str, Tool] = {
         Tool("parm_index", "List (id, name, group) for a geometry in one call", ParmIndexArgs, _parm_index),
         Tool("set_wing_sections", "Set every wing section's chord and span", WingSectionsArgs, _set_wing_sections),
         Tool("set_named_parm", "Set one parameter found by name and group", NamedParmArgs, _set_named_parm),
+        Tool("set_xsec_size", "Set every cross-section's width and height", XSecSizeArgs, _set_xsec_size),
         Tool("set_parms_by_id", "Set several parameters by id in one call", SetParmsArgs, _set_parms_by_id),
         Tool("set_vsp_file_name", "Point the live model at a /work path", ModelPathArgs, _set_vsp_file_name),
         Tool("get_geom_parm_ids", "List parameter ids for a geometry", GeomIdArgs, _get_geom_parm_ids),

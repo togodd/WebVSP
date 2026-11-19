@@ -66,6 +66,13 @@ def _apply_parameters(host: ComputeHost, result: BuildResult, plan: GeometryPlan
             entry = by_geom.setdefault(parameter.geom, {})
             key = {"Chord": "chord", "TotalSpan": "span", "Sweep": "sweep"}[parameter.name]
             entry[key] = parameter.value
+        elif parameter.name == "Diameter":
+            geom_id = result.geoms.get(parameter.geom)
+            if geom_id is None:
+                raise GeometryBuildError(f"parameter Diameter targets unknown component {parameter.geom}")
+            _tool(host, result, "set_xsec_size", {
+                "geom_id": geom_id, "width": parameter.value, "height": parameter.value,
+            }, context)
         else:
             geom_id = result.geoms.get(parameter.geom)
             if geom_id is None:
