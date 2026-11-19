@@ -23,6 +23,7 @@ interface AgentState {
   lastDelta: DeltaRow[]
   lastSummary: string
   freezeResult: { frozen: boolean; summary: string } | null
+  lastPlan: { ledger_id: string; steps: string[]; requires_approval: boolean; next: string } | null
   history: { text: string; at: number }[]
   progress: ProgressLedger | null
   planLedger: TaskLedger | null
@@ -80,6 +81,7 @@ export const useAgent = create<AgentState>((set, get) => ({
   lastDelta: [],
   lastSummary: '',
   freezeResult: null,
+  lastPlan: null,
   history: [],
   progress: null,
   planLedger: null,
@@ -130,6 +132,7 @@ export const useAgent = create<AgentState>((set, get) => ({
         history: [...history, { text: text.trim(), at: Date.now() }].slice(-12),
         designDoc: turn.doc ?? get().designDoc,
         freezeResult: turn.freeze ? { frozen: turn.freeze.frozen, summary: turn.freeze.summary } : get().freezeResult,
+        lastPlan: turn.plan ?? get().lastPlan,
       })
       if (turn.doc) await get().refresh()
       if (turn.freeze?.frozen || turn.plan || turn.requirements) await get().refresh()

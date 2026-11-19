@@ -67,6 +67,7 @@ export function AgentDrawer() {
   const connect = useAgent((s) => s.connect)
   const approvePlan = useAgent((s) => s.approvePlan)
   const planLedger = useAgent((s) => s.planLedger)
+  const lastPlan = useAgent((s) => s.lastPlan)
   const loadPlan = useAgent((s) => s.loadPlan)
   const decide = useAgent((s) => s.decide)
   const diagnosis = useAgent((s) => s.diagnosis)
@@ -90,8 +91,8 @@ export function AgentDrawer() {
   useEffect(() => {
     if (!open) return
     if (!designDoc && connected) void loadDesign()
-    if (!planLedger && turn?.plan) void loadPlan()
-  }, [open, connected, designDoc, planLedger, turn?.plan, loadDesign, loadPlan])
+    if (!planLedger && lastPlan) void loadPlan()
+  }, [open, connected, designDoc, planLedger, lastPlan, loadDesign, loadPlan])
   useEffect(() => {
     if (!open || !project?.pending_approval) return
     const timer = setInterval(() => void useAgent.getState().refresh(), 1500)
@@ -104,7 +105,7 @@ export function AgentDrawer() {
   const concepts: Concept[] = approval?.payload.concepts ?? project?.concepts ?? []
   const action = turn?.action
   const pending = turn?.pending
-  const planSteps = planLedger?.tasks ?? (turn?.plan?.steps ?? []).map((step, index) => ({
+  const planSteps = planLedger?.tasks ?? (lastPlan?.steps ?? []).map((step, index) => ({
     id: `step-${index}`, name: step, status: 'pending', depends_on: [], note: '',
   }))
   const doneSteps = planSteps.filter((step) => step.status === 'done').length
@@ -131,7 +132,7 @@ export function AgentDrawer() {
           {l('计划', 'Plan')}：{planSteps.length ? `${doneSteps}/${planSteps.length}` : l('尚未生成', 'none')}
           <span className="agent-caret">{showPlan ? '▾' : '▸'}</span>
         </button>
-        {turn?.plan?.requires_approval === false && planSteps.length > 0 && doneSteps === 0 && (
+        {lastPlan && lastPlan.requires_approval === false && planSteps.length > 0 && doneSteps === 0 && (
           <button className="ghost" disabled={busy} onClick={() => void approvePlan()} data-testid="agent-plan-start">
             {l('开始', 'Start')}
           </button>
