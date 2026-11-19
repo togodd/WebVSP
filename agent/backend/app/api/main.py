@@ -1043,8 +1043,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             from app.agent.planner import route_rules
 
             action = route_rules(body.text)
-            intent = "optimize" if action.intent == "patch" and any(
-                word in body.text for word in ("优化", "探索", "最优", "扫一遍")) else action.intent
+            if any(word in body.text for word in ("优化", "探索", "最优", "扫一遍", "扫一下")):
+                intent = "optimize"
+            elif any(word in body.text for word in ("参数", "几何", "导入")) and any(
+                    word in body.text for word in ("多少", "查看", "看看")):
+                intent = "inspect_param"
+            else:
+                intent = action.intent
         plan = build_plan(body.text, {**doc.model_dump(mode="json"), "project_id": project_id}, intent)
         return plan.model_dump(mode="json")
 
