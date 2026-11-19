@@ -71,6 +71,7 @@ def plan_geometry(requirements: Requirements, sizing: SizingResult, *, layout: L
     plan.parameters += [
         ParameterSet(geom="wing", name="TotalSpan", group="WingGeom", value=round(span, 4), unit="m"),
         ParameterSet(geom="wing", name="Chord", group="XSec", value=round(chord, 4), unit="m"),
+        ParameterSet(geom="wing", name="Sweep", group="XSec", value=0.0, unit="deg"),
     ]
     plan.expected["wing.span"] = round(span, 4)
     plan.expected["wing.area"] = round(area, 4)
@@ -84,6 +85,7 @@ def plan_geometry(requirements: Requirements, sizing: SizingResult, *, layout: L
             ParameterSet(geom="htail", name="TotalSpan", group="WingGeom", value=round(tail_span, 4), unit="m"),
             ParameterSet(geom="htail", name="Chord", group="XSec",
                          value=round(tail_area / tail_span, 4), unit="m"),
+            ParameterSet(geom="htail", name="Sweep", group="XSec", value=0.0, unit="deg"),
         ]
         plan.expected["htail.span"] = round(tail_span, 4)
 
@@ -95,6 +97,7 @@ def plan_geometry(requirements: Requirements, sizing: SizingResult, *, layout: L
             ParameterSet(geom="vtail", name="TotalSpan", group="WingGeom", value=round(fin_span, 4), unit="m"),
             ParameterSet(geom="vtail", name="Chord", group="XSec",
                          value=round(fin_area / fin_span, 4), unit="m"),
+            ParameterSet(geom="vtail", name="Sweep", group="XSec", value=0.0, unit="deg"),
         ]
         plan.expected["vtail.span"] = round(fin_span, 4)
 

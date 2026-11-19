@@ -110,6 +110,7 @@ class WingSectionsArgs(BaseModel):
     geom_id: str = Field(min_length=1)
     span: float = Field(gt=0)
     chord: float = Field(gt=0)
+    sweep: float = 0.0
 
 
 class NamedParmArgs(BaseModel):
@@ -208,6 +209,7 @@ def _set_vsp_file_name(host: ComputeHost, args: ModelPathArgs, calls: list[str])
 def _set_wing_sections(host: ComputeHost, args: WingSectionsArgs, calls: list[str]) -> Any:
     return _call(host, "set_wing_sections", {
         "geom_id": args.geom_id, "span": args.span, "chord": args.chord,
+        "sweep": args.sweep,
     }, calls)
 
 

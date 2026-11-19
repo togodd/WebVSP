@@ -62,9 +62,10 @@ def _apply_parameters(host: ComputeHost, result: BuildResult, plan: GeometryPlan
     """
     by_geom: dict[str, dict[str, float]] = {}
     for parameter in plan.parameters:
-        if parameter.name in ("Chord", "TotalSpan"):
+        if parameter.name in ("Chord", "TotalSpan", "Sweep"):
             entry = by_geom.setdefault(parameter.geom, {})
-            entry["chord" if parameter.name == "Chord" else "span"] = parameter.value
+            key = {"Chord": "chord", "TotalSpan": "span", "Sweep": "sweep"}[parameter.name]
+            entry[key] = parameter.value
         else:
             geom_id = result.geoms.get(parameter.geom)
             if geom_id is None:
@@ -81,6 +82,7 @@ def _apply_parameters(host: ComputeHost, result: BuildResult, plan: GeometryPlan
         if "chord" in values and "span" in values:
             _tool(host, result, "set_wing_sections", {
                 "geom_id": geom_id, "span": values["span"], "chord": values["chord"],
+                "sweep": values.get("sweep", 0.0),
             }, context)
         else:
             for name, value in (("Chord", values.get("chord")), ("TotalSpan", values.get("span"))):

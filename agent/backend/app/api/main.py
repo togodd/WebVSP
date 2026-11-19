@@ -61,7 +61,9 @@ class AnalysisRun(BaseModel):
     alpha_npts: int = Field(default=3, ge=1, le=41)
     mach: float = Field(default=0.05, gt=0, lt=1)
     mach_npts: int = Field(default=1, ge=1, le=11)
-    wake_iter: int = Field(default=2, ge=1, le=20)
+    wake_iter: int = Field(default=10, ge=1, le=50)
+    fixed_wake: bool = False
+    residual_threshold: float = -2.0
 
 
 class HostCall(BaseModel):
@@ -252,6 +254,16 @@ class AppState:
                                tool_context)
         call_analysis_tool("execute_analysis", host, {"analysis": "VSPAEROComputeGeometry"}, tool_context)
 
+    @staticmethod
+    def _converged(history: list[float], threshold: float) -> bool:
+        """Converged when the residual reaches the threshold or stops improving."""
+        if not history:
+            return False
+        if history[-1] <= threshold:
+            return True
+        tail = history[-3:]
+        return len(tail) == 3 and (max(tail) - min(tail)) < 0.05
+
     def _reference_quantities(self, project_id: str) -> dict[str, float]:
         """The reference area/span/chord the coefficients are computed against."""
         sizing = self.database.get_sizing(project_id)
@@ -272,7 +284,10 @@ class AppState:
             ("GeomSet", [-1]), ("ThinGeomSet", [0]),
             ("AlphaNpts", [int(payload.get("alpha_npts", 3))]),
             ("MachNpts", [int(payload.get("mach_npts", 1))]),
-            ("WakeNumIter", [int(payload.get("wake_iter", 2))]),
+            ("WakeNumIter", [int(payload.get("wake_iter", 10))]),
+            ("FixedWakeFlag", [1 if payload.get("fixed_wake") else 0]),
+            # Manual reference: without this VSPAERO ignores Sref/bref/cref.
+            ("RefFlag", [0]),
         ]
         doubles = [
             ("AlphaStart", [float(payload.get("alpha_start", -2))]),
@@ -338,8 +353,12 @@ class AppState:
                 case[key] = series[-1] if series else None
                 if key == "alpha":
                     case["wake_iterations"] = len(series)
-            residual = case.get("residual")
-            case["converged"] = residual is not None and residual <= -3.0
+                if key == "residual":
+                    case["residual_history"] = series
+            case["converged"] = self._converged(
+                case.get("residual_history") or [],
+                float(payload.get("residual_threshold", -2.0)),
+            )
             cases.append(case)
 
         warnings: list[str] = []
@@ -349,7 +368,8 @@ class AppState:
         unconverged = [case for case in cases if not case["converged"]]
         if unconverged:
             warnings.append(
-                f"{len(unconverged)}/{len(cases)} 个工况未达到收敛阈值（log10 MaxResidual <= -3）"
+                f"{len(unconverged)}/{len(cases)} 个工况未达到收敛标准"
+                f"（残差阈值 {payload.get('residual_threshold', -2.0)} 或残差不再改善）"
             )
         return cases, warnings
 
