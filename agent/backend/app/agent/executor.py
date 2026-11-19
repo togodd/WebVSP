@@ -7,6 +7,7 @@ running.
 """
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from app.agent.design_doc import Change, apply_to_requirements, recompute, sizing_of
@@ -58,6 +59,18 @@ def _optimize(step: Step, requirements: Requirements, cases: list[dict[str, Any]
     return {"param": param, "objective": objective, "best": best, "candidates": candidates}
 
 
+def _wait_for_task(state: Any, task_id: str, timeout_s: float = 120.0) -> dict[str, Any] | None:
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        task = state.database.get_task(task_id)
+        if task is None:
+            return None
+        if task.status in ("succeeded", "failed", "paused"):
+            return {"status": task.status.value, "error": task.error}
+        time.sleep(2)
+    return None
+
+
 def run_plan(plan: Plan, state: Any, requirements: Requirements | None,
              cases: list[dict[str, Any]], *, apply_best: bool = False) -> dict[str, Any]:
     """Run the steps in order; return the plan with each step's status and result."""
@@ -81,9 +94,17 @@ def run_plan(plan: Plan, state: Any, requirements: Requirements | None,
                 host = state.hosts.host
                 if host is None:
                     raise ValueError("需要连接页面才能读取模型参数")
-                name = step.args.get("name")
-                step.result = {"name": name,
-                               "note": "参数读取需要几何 id；先用 inspect 选择几何"}
+                target = str(step.args.get("name") or "")
+                snapshot = host.call("model_snapshot", {})
+                geoms = snapshot.get("geoms") or []
+                geom = geoms[0] if geoms else None
+                if geom is None:
+                    raise ValueError("页面里没有几何")
+                params = host.call("query_params", {"geom_id": geom["id"]})
+                matches = {key: value for key, value in params.items()
+                           if not target or target in key}
+                step.result = {"geom": geom.get("name"), "params": matches,
+                               "count": len(matches)}
             elif step.tool == "optimize":
                 if requirements is None:
                     raise ValueError("优化需要先确认需求")
@@ -110,10 +131,24 @@ def run_plan(plan: Plan, state: Any, requirements: Requirements | None,
                     task_type=TaskType.vspaero,
                     payload=dict(step.args),
                 )
-                step.result = {"task_id": task.id, "status": task.status,
-                               "note": "分析已提交，完成后回来读取结果"}
-                step.status = "done"
-                return {"plan": plan.model_dump(mode="json"), "waiting_task": task.id}
+                step.result = {"task_id": task.id, "status": task.status}
+                finished = _wait_for_task(state, task.id, timeout_s=150)
+                if not finished:
+                    step.result["note"] = "分析已提交，仍在运行"
+                    step.status = "done"
+                    return {"plan": plan.model_dump(mode="json"), "waiting_task": task.id}
+                if finished.get("status") != "succeeded":
+                    raise ValueError(f"分析任务 {finished.get('status')}: {finished.get('error')}")
+                sweep = state._latest_sweep(plan.project_id) or {}
+                cases = sweep.get("cases") or []
+                best = max((case for case in cases if case.get("ld") is not None),
+                           key=lambda case: case["ld"], default=None)
+                step.result.update({
+                    "cases": len(cases),
+                    "converged": sum(1 for case in cases if case.get("converged")),
+                    "best_ld": best.get("ld") if best else None,
+                    "best_alpha": best.get("alpha") if best else None,
+                })
             step.status = "done"
         except Exception as error:  # noqa: BLE001 - the plan reports the failure
             step.status = "failed"
