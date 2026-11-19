@@ -144,6 +144,20 @@ weighs 0.044 kg" can be checked against `ComputeMassProps → Total_Mass`.
 analysis scripts immediately and rejects writes with `409` until `approved=true`,
 returning the detected effects. Every run is stored in `tool_executions`.
 
+## Ledgers: plan, progress, memory
+
+- `POST /api/projects/{id}/agent/turn` with a design goal creates a **Task Ledger**
+  (`app/agent/ledger.py`): ordered tasks with dependencies, blocked when the
+  requirements are still missing.
+- `POST /api/projects/{id}/agent/plan/approve` approves it and starts the design run;
+  the plan is stored in `task_ledgers` so a reload keeps it.
+- `GET /api/projects/{id}/agent/progress` derives a **Progress Ledger** from the
+  domain state: confirmed facts, verified results (sizing/geometry/sweep/performance),
+  open risks, next steps and the freeze gate.
+- `GET /api/projects/{id}/agent/memory` derives **Project Memory** from requirements,
+  approvals and sizing assumptions, separating facts, decisions, rejections,
+  assumptions and risks. Chat history is never the source of engineering facts.
+
 ## Consequences for earlier plans
 
 - "Backend Compute Runtime with native OpenVSP/VSPAERO" is withdrawn; there is no
