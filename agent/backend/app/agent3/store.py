@@ -142,6 +142,15 @@ class AgentStore:
                    step=row["step"], started_at=row["started_at"],
                    finished_at=row["finished_at"], error=row["error"])
 
+    def list_runs_by_status(self, status: str) -> list[Run]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM a3_runs WHERE status = ? ORDER BY started_at", (status,)
+            ).fetchall()
+        return [Run(id=row["id"], thread_id=row["thread_id"], status=row["status"],
+                    step=row["step"], started_at=row["started_at"],
+                    finished_at=row["finished_at"], error=row["error"]) for row in rows]
+
     # ----------------------------------------------------------------- events
 
     def append_event(self, thread_id: str, type: str, payload: dict[str, Any],

@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from app.api.main import create_app
 from app.config import Settings
 from app.models.client import ChatClient, LLMConfig
+from tests.agent3_helpers import run_turn
 
 
 def _client() -> TestClient:
@@ -38,9 +39,7 @@ def test_aero_status_never_borrows_another_jobs_sweep():
         task = state.runner.submit(project_id=pid, task_type=__import__(
             "app.domain.schemas", fromlist=["TaskType"]).TaskType.vspaero,
             payload={"mode": "sweep"})
-        result = client.post(f"/api/agent3/threads/{tid}/turns",
-                             json={"text": "查看作业状态"}).json()
-        assert result["run"] is not None
+        run_turn(client, tid, "查看作业状态")
         # The status tool for a different task must not report task-a's numbers.
         from app.agent3.runtime import Runtime
         from app.agent3.tools_impl import build_registry
@@ -58,9 +57,8 @@ def test_aero_status_never_borrows_another_jobs_sweep():
 def test_the_same_approval_cannot_write_twice():
     with _client() as client:
         pid, tid = _thread(client)
-        result = client.post(f"/api/agent3/threads/{tid}/turns",
-                             json={"text": "记住我偏好电动"}).json()
-        approval = next(e for e in result["events"] if e["type"] == "approval_requested")
+        events = run_turn(client, tid, "记住我偏好电动")
+        approval = next(e for e in events if e["type"] == "approval_requested")
         first = client.post(f"/api/agent3/approvals/{approval['payload']['approval_id']}",
                             json={"approved": True})
         assert first.status_code == 200
@@ -95,8 +93,7 @@ def test_follow_up_turns_see_previous_tool_results():
 def test_approval_does_not_store_transcript_in_tool_arguments():
     with _client() as client:
         _, tid = _thread(client)
-        result = client.post(f"/api/agent3/threads/{tid}/turns",
-                             json={"text": "记住我偏好电动"}).json()
-        approval = next(e for e in result["events"] if e["type"] == "approval_requested")
+        events = run_turn(client, tid, "记住我偏好电动")
+        approval = next(e for e in events if e["type"] == "approval_requested")
         stored = client.app.state.agent.a3store.get_approval(approval["payload"]["approval_id"])
         assert "__state" not in stored.call.arguments

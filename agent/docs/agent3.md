@@ -7,10 +7,16 @@ stream, the model reads it back, and neither rewrites history.
 ## Runtime
 
 ```
-POST /api/agent3/threads/{id}/turns   one turn
+POST /api/agent3/threads/{id}/turns   queue a turn (202 + run_id)
+GET  /api/agent3/runs/{id}            run status
 GET  /api/agent3/threads/{id}/events  SSE, resumable with ?after=<seq>
+POST /api/agent3/threads/{id}/stop    stop taking new steps
 POST /api/agent3/approvals/{id}       allow/deny a write, then continue
 ```
+
+A run is executed by a background worker, never inside the HTTP request. One turn at a
+time per thread (`409 RUN_IN_PROGRESS`). Runs left `running` by a previous process are
+marked interrupted on startup instead of disappearing.
 
 - `app/agent3/runtime.py` — the loop. The model returns one structured action
   (`answer`, `plan`, `tool`). Write/execute tools stop at an approval event that

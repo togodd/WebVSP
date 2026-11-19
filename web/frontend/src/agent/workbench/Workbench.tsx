@@ -158,8 +158,8 @@ export function AgentWorkbench() {
     setBusy(true)
     setError('')
     try {
-      const result = await agent3.turn(active.id, text)
-      merge(result.events)
+      // 202: the run is queued; events arrive on the SSE stream.
+      await agent3.turn(active.id, text)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught))
     } finally {
@@ -170,8 +170,8 @@ export function AgentWorkbench() {
   const decide = async (approvalId: string, approved: boolean) => {
     setBusy(true)
     try {
-      const result = await agent3.decide(approvalId, approved)
-      merge(result.events)
+      await agent3.decide(approvalId, approved)
+      // The resumed run streams its remaining events on the same thread.
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught))
     } finally {

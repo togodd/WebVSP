@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from app.agent3 import knowledge, skills
 from app.agent3.models import MemoryItem, ToolCall
+from app.agent3.runs import RunService
 from app.agent3.runtime import Runtime
 from app.agent3.tools_impl import build_registry
 
@@ -69,6 +70,20 @@ def build_router() -> APIRouter:
         state = request.app.state.agent
         return state, state.a3store
 
+    def service(request: Request) -> RunService:
+        state = request.app.state.agent
+        existing = getattr(state, "a3runs", None)
+        if existing is None:
+            def factory(thread_id: str) -> Runtime:
+                thread = state.a3store.get_thread(thread_id)
+                runtime = Runtime(state, state.a3store)
+                runtime.registry = build_registry(runtime, thread.project_id if thread else "")
+                return runtime
+
+            existing = RunService(factory, state.a3store)
+            state.a3runs = existing
+        return existing
+
     @router.post("/threads")
     def create_thread(body: ThreadCreate, request: Request) -> dict[str, Any]:
         state, store = ctx(request)
@@ -118,18 +133,43 @@ def build_router() -> APIRouter:
         return StreamingResponse(generator(), media_type="text/event-stream",
                                  headers={"cache-control": "no-cache", "x-accel-buffering": "no"})
 
-    @router.post("/threads/{thread_id}/turns")
+    @router.post("/threads/{thread_id}/turns", status_code=202)
     def run_turn(thread_id: str, body: TurnIn, request: Request) -> dict[str, Any]:
-        state, store = ctx(request)
+        """Queue a turn; the client follows the thread's event stream."""
+        _, store = ctx(request)
         thread = store.get_thread(thread_id)
         if thread is None:
             raise HTTPException(status_code=404, detail="thread not found")
-        runtime = Runtime(state, store)
-        runtime.registry = build_registry(runtime, thread.project_id)
+        if thread.status == "running":
+            raise HTTPException(status_code=409, detail={
+                "code": "RUN_IN_PROGRESS", "message": "这一轮还没结束；可以先停止或等待"})
         run = store.create_run(thread_id)
-        runtime.run_turn(thread, run, body.text)
-        return {"run": store.get_run(run.id).model_dump(mode="json") if store.get_run(run.id) else None,
-                "events": [event.model_dump(mode="json") for event in store.list_events(thread_id) if event.run_id == run.id]}
+        store.append_event(thread_id, "run_state", {"status": "queued"}, run.id)
+        store.append_event(thread_id, "user_message", {"text": body.text}, run.id)
+        service(request).submit(thread_id, run.id)
+        return {"run": run.model_dump(mode="json"), "thread_id": thread_id, "status": "queued"}
+
+    @router.get("/runs/{run_id}")
+    def get_run(run_id: str, request: Request) -> dict[str, Any]:
+        _, store = ctx(request)
+        run = store.get_run(run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="run not found")
+        return run.model_dump(mode="json")
+
+    @router.post("/threads/{thread_id}/stop")
+    def stop_thread(thread_id: str, request: Request) -> dict[str, Any]:
+        """Stop taking new steps for this thread's queued or running work."""
+        _, store = ctx(request)
+        thread = store.get_thread(thread_id)
+        if thread is None:
+            raise HTTPException(status_code=404, detail="thread not found")
+        for run in store.list_runs_by_status("running"):
+            if run.thread_id == thread_id:
+                store.finish_run(run.id, "cancelled", "用户停止")
+        store.set_thread_status(thread_id, "paused")
+        store.append_event(thread_id, "run_state", {"status": "paused"})
+        return {"thread_id": thread_id, "status": "paused"}
 
     @router.post("/approvals/{approval_id}")
     def decide(approval_id: str, body: ApprovalIn, request: Request) -> dict[str, Any]:
@@ -137,17 +177,16 @@ def build_router() -> APIRouter:
         approval = store.get_approval(approval_id)
         if approval is None:
             raise HTTPException(status_code=404, detail="approval not found")
-        runtime = Runtime(state, store)
         thread = store.get_thread(approval.thread_id)
-        runtime.registry = build_registry(runtime, thread.project_id if thread else approval.call.arguments.get("project_id", ""))
+        runtime = Runtime(state, store)
+        runtime.registry = build_registry(runtime, thread.project_id if thread else "")
         if not runtime.resume(approval, body.approved):
             raise HTTPException(status_code=409, detail={
                 "code": "APPROVAL_ALREADY_DECIDED",
                 "message": "这个批准已经用过；不会再次执行工具",
             })
         return {"approval": store.get_approval(approval_id).model_dump(mode="json"),
-                "events": [event.model_dump(mode="json") for event in store.list_events(approval.thread_id, 0, 500)
-                           if event.run_id == approval.run_id]}
+                "status": "resumed"}
 
     # ------------------------------------------------------------- resources
 

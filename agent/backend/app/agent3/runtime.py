@@ -37,6 +37,16 @@ class Runtime:
 
     # ------------------------------------------------------------- execution
 
+    def resume_run(self, thread_id: str, run_id: str) -> None:
+        """Execute a queued run using the user message already in the event log."""
+        thread = self.store.get_thread(thread_id)
+        run = self.store.get_run(run_id)
+        if thread is None or run is None:
+            return
+        self.store.set_thread_status(thread.id, "running")
+        transcript = self._history(thread.id)
+        self._loop(thread, run, transcript)
+
     def run_turn(self, thread: Thread, run: Run, text: str) -> None:
         # Rebuild the conversation from durable events so a follow-up ("刚才那一个")
         # still refers to the same model, revision and evidence.

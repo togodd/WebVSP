@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from app.api.main import create_app
 from app.config import Settings
 from app.models.client import ChatClient, LLMConfig
+from tests.agent3_helpers import run_turn, wait_for_events
 
 
 def _client() -> TestClient:
@@ -27,10 +28,10 @@ def test_thread_turn_streams_events():
     with _client() as client:
         pid = _project(client)
         thread = client.post("/api/agent3/threads", json={"project_id": pid, "title": "t"}).json()
-        result = client.post(f"/api/agent3/threads/{thread['id']}/turns",
-                             json={"text": "你好"}).json()
-        types = [event["type"] for event in result["events"]]
-        assert types[0] == "user_message"
+        events = run_turn(client, thread["id"], "你好")
+        types = [event["type"] for event in events]
+        assert types[0] == "run_state"
+        assert "user_message" in types
         assert "assistant_message" in types
         events = client.get(f"/api/agent3/threads/{thread['id']}").json()["events"]
         assert [event["seq"] for event in events] == sorted(event["seq"] for event in events)
@@ -45,11 +46,10 @@ def test_write_tools_wait_for_approval_and_resume():
         pid = _project(client)
         thread = client.post("/api/agent3/threads", json={"project_id": pid}).json()
         # The rule planner asks for a memory proposal, a write effect.
-        result = client.post(f"/api/agent3/threads/{thread['id']}/turns",
-                             json={"text": "记住我偏好电动"}).json()
-        types = [event["type"] for event in result["events"]]
+        events = run_turn(client, thread["id"], "记住我偏好电动")
+        types = [event["type"] for event in events]
         assert "approval_requested" in types
-        approval = next(event for event in result["events"] if event["type"] == "approval_requested")
+        approval = next(event for event in events if event["type"] == "approval_requested")
         decided = client.post(f"/api/agent3/approvals/{approval['payload']['approval_id']}",
                               json={"approved": True}).json()
         assert decided["approval"]["status"] == "approved"

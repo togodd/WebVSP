@@ -41,9 +41,14 @@ export const agent3 = {
   thread: (threadId: string) =>
     request<{ thread: A3Thread; events: A3Event[] }>(`/api/agent3/threads/${threadId}`),
   turn: (threadId: string, text: string) =>
-    request<{ run: unknown; events: A3Event[] }>(`/api/agent3/threads/${threadId}/turns`, {
-      method: 'POST', body: JSON.stringify({ text }),
-    }),
+    request<{ run: { id: string }; thread_id: string; status: string }>(
+      `/api/agent3/threads/${threadId}/turns`,
+      { method: 'POST', body: JSON.stringify({ text }) },
+    ),
+  run: (runId: string) =>
+    request<{ id: string; status: string }>(`/api/agent3/runs/${runId}`),
+  stop: (threadId: string) =>
+    request<{ status: string }>(`/api/agent3/threads/${threadId}/stop`, { method: 'POST' }),
   decide: (approvalId: string, approved: boolean) =>
     request<{ approval: { status: string }; events: A3Event[] }>(`/api/agent3/approvals/${approvalId}`, {
       method: 'POST', body: JSON.stringify({ approved }),
