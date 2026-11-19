@@ -95,6 +95,15 @@ the thin-surface set (`GeomSet = SET_NONE`, `ThinGeomSet = SET_ALL`), runs
 `aero_result` artifact. A missing model path or a wrong set constant fails loudly;
 the task never reports success for an analysis that did not run.
 
+### Sweep results: one result per case
+
+VSPAERO writes one `VSPAERO_History` result per alpha case, and each result's rows
+are wake iterations. The sweep reader therefore enumerates
+`GetNumResults('VSPAERO_History')`, reads every case's **last** row, and takes that
+row's `log10( MaxResidual )` as the case's convergence. Reading only
+`FindResultsID(name, 0)` (or treating rows as cases) silently reports one case as if
+it were the whole sweep; that bug was found and fixed.
+
 ## Consequences for earlier plans
 
 - "Backend Compute Runtime with native OpenVSP/VSPAERO" is withdrawn; there is no

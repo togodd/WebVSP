@@ -114,6 +114,10 @@ def _results_names(host, _args: Any) -> tuple[Any, list[str], dict[str, Any]]:
     return host.call("GetAllResultsNames", {}), ["GetAllResultsNames"], {}
 
 
+def _num_results(host, args: FindResultsArgs) -> tuple[Any, list[str], dict[str, Any]]:
+    return host.call("GetNumResults", {"name": args.name}), ["GetNumResults"], {}
+
+
 def _vspaero_output(host, _args: Any) -> tuple[Any, list[str], dict[str, Any]]:
     return host.call("GetVSPAEROOutput", {}), ["GetVSPAEROOutput"], {}
 
@@ -145,6 +149,7 @@ ANALYSIS_TOOLS: dict[str, AnalysisTool] = {
         AnalysisTool("get_string_results", "Read a string result field", ResultFieldArgs, _string_results),
         AnalysisTool("get_data_names", "List the fields of a result", ResultIdArgs, _data_names),
         AnalysisTool("get_results_names", "List result names in the manager", EmptyArgs, _results_names),
+        AnalysisTool("get_num_results", "Count results with a name", FindResultsArgs, _num_results),
         AnalysisTool("get_vspaero_output", "Tail of the VSPAERO solver output", EmptyArgs, _vspaero_output),
     )
 }

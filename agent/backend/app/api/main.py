@@ -250,7 +250,8 @@ class AppState:
                                tool_context)
         call_analysis_tool("execute_analysis", host, {"analysis": "VSPAEROComputeGeometry"}, tool_context)
 
-    def _run_sweep(self, host: Any, tool_context: ToolContext, payload: dict[str, Any]) -> list[dict[str, Any]]:
+    def _run_sweep(self, host: Any, tool_context: ToolContext, payload: dict[str, Any],
+                   wait_seconds: float = 120.0) -> tuple[list[dict[str, Any]], list[str]]:
         analysis = "VSPAEROSweep"
         call_analysis_tool("analysis_defaults", host, {"analysis": analysis}, tool_context)
         ints = [
@@ -271,20 +272,20 @@ class AppState:
             call_analysis_tool("analysis_set_double", host, {"analysis": analysis, "name": name, "values": values}, tool_context)
         call_analysis_tool("execute_analysis", host, {"analysis": analysis}, tool_context)
 
-        # The sweep runs the solver in a worker; poll the result manager until the
-        # history appears (or give up and report that the run did not finish).
-        history = ""
-        for _ in range(120):
+        # The sweep runs the solver in a worker. Each alpha case becomes its own
+        # VSPAERO_History result; inside one result the rows are wake iterations,
+        # so the case's answer is the last row.
+        count = 0
+        attempts = max(1, int(wait_seconds / 0.5))
+        for _ in range(attempts):
             names = call_analysis_tool("get_results_names", host, {}, tool_context).outputs
             if isinstance(names, list) and "VSPAERO_History" in names:
-                history = str(call_analysis_tool("find_results", host, {"name": "VSPAERO_History"}, tool_context).outputs or "")
-                if history:
+                count = int(call_analysis_tool("get_num_results", host,
+                                               {"name": "VSPAERO_History"}, tool_context).outputs or 0)
+                if count:
                     break
-            context_ok = True
-            if not context_ok:
-                break
-            time.sleep(1.0)
-        if not history:
+            time.sleep(0.5)
+        if not count:
             output = call_analysis_tool("get_vspaero_output", host, {}, tool_context).outputs
             raise ValueError(f"VSPAERO sweep produced no history; solver output: {str(output)[-400:]}")
 
@@ -297,27 +298,38 @@ class AppState:
             "ld": "L/D",
             "residual": "log10( MaxResidual )",
         }
-        values: dict[str, list[float]] = {}
-        for key, name in fields.items():
-            try:
-                result = call_analysis_tool("get_double_results", host,
-                                            {"result_id": history, "data_name": name}, tool_context)
-                values[key] = [float(item) for item in (result.outputs or [])]
-            except Exception:
-                values[key] = []
-        count = max((len(item) for item in values.values()), default=0)
         cases: list[dict[str, Any]] = []
         for index in range(count):
-            case = {key: (item[index] if index < len(item) else None) for key, item in values.items()}
+            result_id = call_analysis_tool("find_results", host,
+                                           {"name": "VSPAERO_History", "index": index},
+                                           tool_context).outputs
+            if not result_id:
+                continue
+            case: dict[str, Any] = {"result_id": str(result_id)}
+            for key, name in fields.items():
+                try:
+                    values = call_analysis_tool("get_double_results", host,
+                                                {"result_id": str(result_id), "data_name": name},
+                                                tool_context).outputs
+                except Exception:
+                    values = []
+                series = [float(item) for item in (values or []) if isinstance(item, (int, float))]
+                case[key] = series[-1] if series else None
+                if key == "alpha":
+                    case["wake_iterations"] = len(series)
             residual = case.get("residual")
             case["converged"] = residual is not None and residual <= -3.0
             cases.append(case)
+
         warnings: list[str] = []
-        alphas = {round(case["alpha"], 4) for case in cases if case.get("alpha") is not None}
-        if len(cases) > 1 and len(alphas) == 1:
+        alphas = [round(case["alpha"], 4) for case in cases if case.get("alpha") is not None]
+        if len(cases) > 1 and len(set(alphas)) == 1:
             warnings.append("VSPAERO 对每个工况报告了相同的 Alpha，工况角度需要复核")
-        if cases and not any(case["converged"] for case in cases):
-            warnings.append("所有工况的残差都未达到收敛阈值（log10 MaxResidual <= -3）")
+        unconverged = [case for case in cases if not case["converged"]]
+        if unconverged:
+            warnings.append(
+                f"{len(unconverged)}/{len(cases)} 个工况未达到收敛阈值（log10 MaxResidual <= -3）"
+            )
         return cases, warnings
 
     def _read_result_fields(self, host: Any, tool_context: ToolContext, result_id: str) -> dict[str, Any]:
