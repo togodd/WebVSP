@@ -58,8 +58,8 @@ class AnalyzeRequirements(BaseModel):
 class AnalysisRun(BaseModel):
     mode: str = Field(default="compute", pattern="^(compute|sweep)$")
     alpha_start: float = -2.0
-    alpha_end: float = 6.0
-    alpha_npts: int = Field(default=3, ge=1, le=41)
+    alpha_end: float = 10.0
+    alpha_npts: int = Field(default=7, ge=1, le=41)
     mach: float = Field(default=0.05, gt=0, lt=1)
     mach_npts: int = Field(default=1, ge=1, le=11)
     wake_iter: int = Field(default=10, ge=1, le=50)
@@ -458,6 +458,66 @@ class AppState:
         context.progress(0.9, "performance_done")
         return {"artifact_id": artifact.id, "endurance_h": result.endurance_h}
 
+    def constraint_summary(self, project_id: str) -> dict[str, Any]:
+        """Merge sizing, aero and performance constraints into one review table."""
+        items: list[dict[str, Any]] = []
+        sizing = self.database.get_sizing(project_id)
+        if sizing:
+            for item in sizing.get("constraints") or []:
+                items.append({
+                    "source": "sizing",
+                    "name": item.get("name"),
+                    "expression": item.get("expression"),
+                    "status": item.get("status"),
+                    "measured": item.get("measured"),
+                    "limit": item.get("limit"),
+                    "unit": item.get("unit"),
+                    "severity": "hard",
+                })
+        for artifact in reversed(self.database.list_artifacts(project_id)):
+            if artifact.type != "aero_result":
+                continue
+            data = json.loads(self.artifacts.read_bytes(artifact.content_hash))
+            if data.get("mode") != "sweep":
+                continue
+            cases = data.get("cases") or []
+            converged = [case for case in cases if case.get("converged")]
+            items.append({
+                "source": "aero",
+                "name": "sweep_converged",
+                "expression": "every swept case converged",
+                "status": "satisfied" if cases and len(converged) == len(cases) else "violated",
+                "measured": len(converged),
+                "limit": len(cases),
+                "unit": "cases",
+                "severity": "hard",
+            })
+            break
+        performance = next(
+            (json.loads(self.artifacts.read_bytes(artifact.content_hash).decode("utf-8"))
+             for artifact in reversed(self.database.list_artifacts(project_id))
+             if artifact.type == "performance"),
+            None,
+        )
+        if performance:
+            for item in performance.get("constraints") or []:
+                items.append({
+                    "source": "performance",
+                    "name": item.get("name"),
+                    "expression": item.get("expression"),
+                    "status": item.get("status"),
+                    "measured": item.get("measured"),
+                    "limit": item.get("limit"),
+                    "unit": item.get("unit"),
+                    "severity": "hard",
+                })
+        blocking = [item for item in items if item["status"] != "satisfied"]
+        return {
+            "items": items,
+            "blocking": blocking,
+            "ready_to_freeze": bool(items) and not blocking,
+        }
+
     def _latest_sweep(self, project_id: str) -> dict[str, Any] | None:
         for artifact in reversed(self.database.list_artifacts(project_id)):
             if artifact.type != "aero_result":
@@ -631,6 +691,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "pending_approval": approval.model_dump(mode="json") if approval else None,
             "events": current.database.list_events(project_id, limit=50),
             "tool_executions": current.database.list_tool_executions(project_id),
+            "constraints_summary": current.constraint_summary(project_id),
         }
 
     # -------------------------------------------------------- requirements
@@ -798,6 +859,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if sizing is None:
             raise HTTPException(status_code=404, detail="no sizing result yet")
         return sizing
+
+    @app.get("/api/projects/{project_id}/constraints")
+    def project_constraints(project_id: str, request: Request) -> dict[str, Any]:
+        """Every constraint the design has produced, with its source and the gate."""
+        current = agent(request)
+        project = current.database.get_project(project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        return current.constraint_summary(project_id)
 
     @app.get("/api/projects/{project_id}/tool-executions")
     def list_tool_executions(project_id: str, request: Request) -> list[dict[str, Any]]:

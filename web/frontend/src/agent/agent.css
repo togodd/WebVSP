@@ -100,3 +100,9 @@
 .inspector-warnings, .inspector-events { margin: 4px 0 0; padding-left: 16px; color: var(--warning, #d6ad5a); display: grid; gap: 2px; }
 .inspector-events { color: var(--fg-3); }
 .inspector-empty, .inspector-note { margin: 0; color: var(--fg-3); }
+
+.inspector-gate { font-size: 10px; padding: 1px 6px; border-radius: 3px; border: 1px solid var(--line-strong); }
+.inspector-gate.ok { color: var(--success, #8fc97a); border-color: var(--success, #8fc97a); }
+.inspector-gate.blocked { color: var(--danger, #e06c6c); border-color: var(--danger, #e06c6c); }
+.inspector-table td.warn { color: var(--warning, #d6ad5a); }
+.inspector-table tr.blocked-row td:first-child { color: var(--fg-0); }

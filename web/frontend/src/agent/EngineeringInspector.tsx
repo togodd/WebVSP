@@ -119,6 +119,67 @@ export function EngineeringInspector() {
 
       {sizing && <SizingDetails sizing={sizing} zh={zh} />}
 
+      {project.performance && (
+        <section className="inspector-section" data-testid="inspector-performance">
+          <h4>
+            {l('巡航性能', 'Cruise performance')}
+            {project.performance.matched_alpha_deg !== null && (
+              <span className="inspector-hint">
+                {l('匹配攻角 ', 'at alpha ')}{num(project.performance.matched_alpha_deg, 1)}°
+              </span>
+            )}
+          </h4>
+          <dl className="inspector-grid">
+            <div><dt>{l('所需 CL', 'CL needed')}</dt><dd>{num(project.performance.required_cl, 3)}</dd></div>
+            <div><dt>L/D</dt><dd>{num(project.performance.lift_to_drag, 1)}</dd></div>
+            <div><dt>{l('巡航功率', 'Power')}</dt><dd>{num(project.performance.cruise_power_w, 0)} W</dd></div>
+            <div><dt>{l('续航', 'Endurance')}</dt><dd>{num(project.performance.endurance_h, 2)} h</dd></div>
+            <div><dt>{l('航程', 'Range')}</dt><dd>{num(project.performance.range_km, 0)} km</dd></div>
+            <div><dt>{l('失速速度', 'Stall')}</dt><dd>{num(project.performance.stall_speed_mps, 1)} m/s</dd></div>
+          </dl>
+          {project.performance.warnings.length > 0 && (
+            <ul className="inspector-warnings">
+              {project.performance.warnings.map((warning) => <li key={warning}>{warning}</li>)}
+            </ul>
+          )}
+        </section>
+      )}
+
+      {project.constraints_summary && project.constraints_summary.items.length > 0 && (
+        <section className="inspector-section" data-testid="inspector-constraints">
+          <h4>
+            {l('约束汇总', 'Constraints')}
+            <span className={`inspector-gate ${project.constraints_summary.ready_to_freeze ? 'ok' : 'blocked'}`}>
+              {project.constraints_summary.ready_to_freeze
+                ? l('可冻结', 'ready to freeze')
+                : l(`${project.constraints_summary.blocking.length} 项阻塞`, `${project.constraints_summary.blocking.length} blocking`)}
+            </span>
+          </h4>
+          <table className="inspector-table">
+            <thead>
+              <tr>
+                <th>{l('来源', 'Source')}</th>
+                <th>{l('约束', 'Constraint')}</th>
+                <th>{l('实测', 'Measured')}</th>
+                <th>{l('状态', 'Status')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {project.constraints_summary.items.map((item) => (
+                <tr key={`${item.source}-${item.name}`} className={item.status === 'satisfied' ? '' : 'blocked-row'}>
+                  <td>{item.source}</td>
+                  <td title={item.expression}>{item.name}</td>
+                  <td>{item.measured ?? '—'}{item.unit ? ` ${item.unit}` : ''}</td>
+                  <td className={item.status === 'satisfied' ? 'good' : item.status === 'violated' ? 'bad' : 'warn'}>
+                    {item.status}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+
       <section className="inspector-section">
         <h4>{l('证据', 'Evidence')}</h4>
         <p className="inspector-note">

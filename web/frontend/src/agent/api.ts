@@ -166,12 +166,47 @@ export interface ConceptComparison {
   warnings: string[]
 }
 
+export interface PerformanceResult {
+  cruise_speed_mps: number
+  required_cl: number
+  matched_alpha_deg: number | null
+  lift_to_drag: number
+  cd: number
+  cruise_power_w: number
+  thrust_n: number
+  energy_available_wh: number
+  endurance_h: number
+  range_km: number
+  stall_speed_mps: number
+  constraints: ConstraintStatus[]
+  warnings: string[]
+}
+
+export interface ConstraintRow {
+  source: 'sizing' | 'aero' | 'performance'
+  name: string
+  expression: string
+  status: 'satisfied' | 'violated' | 'inconclusive'
+  measured: number | null
+  limit: number | null
+  unit: string | null
+  severity: string
+}
+
+export interface ConstraintSummary {
+  items: ConstraintRow[]
+  blocking: ConstraintRow[]
+  ready_to_freeze: boolean
+}
+
 export interface ProjectState {
   project: Project
   requirements: Requirements | null
   concepts: Concept[]
   comparison: ConceptComparison | null
   sizing: SizingResult | null
+  performance: PerformanceResult | null
+  constraints_summary: ConstraintSummary | null
   tasks: Task[]
   revisions: { id: string; status: string; reason: string }[]
   pending_approval: Approval | null

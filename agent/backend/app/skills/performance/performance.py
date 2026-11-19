@@ -70,6 +70,10 @@ def compute_performance(
     if ld <= 0:
         warnings.append("匹配工况的 CL 与 CD 符号不一致，L/D 不可用")
 
+    ordered = sorted(usable, key=lambda case: float(case["alpha"] if case.get("alpha") is not None else 0.0))
+    if ordered and matched is ordered[0] or matched is ordered[-1]:
+        warnings.append("匹配工况位于扫描边界，巡航点可能被外推；建议扩大攻角范围")
+
     if abs(cl - required_cl) > 0.1 * max(abs(required_cl), 1e-6):
         warnings.append(
             f"扫描没有覆盖所需 CL={required_cl:.3f}，最近工况为 CL={cl:.3f}；"
