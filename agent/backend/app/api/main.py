@@ -67,6 +67,11 @@ class AnalysisRun(BaseModel):
     residual_threshold: float = -2.0
 
 
+class PythonRun(BaseModel):
+    code: str = Field(min_length=1)
+    timeout_s: float = Field(default=60.0, gt=0, le=600)
+
+
 class HostCall(BaseModel):
     api: str = Field(min_length=1)
     args: dict[str, Any] = Field(default_factory=dict)
@@ -623,6 +628,50 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return {"value": host.call(body.api, body.args)}
         except Exception as error:  # noqa: BLE001 - reported to the caller
             raise HTTPException(status_code=502, detail=str(error)) from error
+
+    @app.post("/api/projects/{project_id}/python")
+    def run_python(project_id: str, body: PythonRun, request: Request) -> dict[str, Any]:
+        """Fallback: run a Python script in the page session and return its result."""
+        current = agent(request)
+        project = current.database.get_project(project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        host = current.hosts.host
+        if host is None:
+            raise HTTPException(status_code=409, detail="no WebVSP host connected")
+        tool_context = ToolContext(project_id=project.id, revision_id=project.current_revision_id,
+                                   record=current.database.save_tool_execution)
+        try:
+            execution = call_tool("run_python", host, {"code": body.code}, tool_context)
+        except Exception as error:  # noqa: BLE001 - reported to the caller
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        return {"execution_id": execution.execution_id, "result": execution.outputs}
+
+    @app.get("/api/projects/{project_id}/snapshot")
+    def model_snapshot(project_id: str, request: Request) -> dict[str, Any]:
+        """What the live page model contains right now (ad-hoc questions)."""
+        current = agent(request)
+        project = current.database.get_project(project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        host = current.hosts.host
+        if host is None:
+            raise HTTPException(status_code=409, detail="no WebVSP host connected")
+        tool_context = ToolContext(project_id=project.id, revision_id=project.current_revision_id,
+                                   record=current.database.save_tool_execution)
+        snapshot = call_tool("model_snapshot", host, {}, tool_context)
+        mass = call_tool("run_mass_props", host, {}, tool_context)
+        return {
+            "model": snapshot.outputs,
+            "mass_props_result_id": mass.outputs,
+            "sizing": current.database.get_sizing(project_id),
+            "performance": next(
+                (json.loads(current.artifacts.read_bytes(artifact.content_hash).decode("utf-8"))
+                 for artifact in reversed(current.database.list_artifacts(project_id))
+                 if artifact.type == "performance"),
+                None,
+            ),
+        }
 
     @app.post("/api/host/disconnect")
     def host_disconnect(request: Request) -> dict[str, Any]:

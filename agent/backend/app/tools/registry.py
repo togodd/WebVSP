@@ -126,6 +126,14 @@ class NamedParmArgs(BaseModel):
     value: float
 
 
+class PythonArgs(BaseModel):
+    code: str = Field(min_length=1)
+
+
+class SnapshotArgs(BaseModel):
+    pass
+
+
 class ParmIndexArgs(BaseModel):
     geom_id: str = Field(min_length=1)
 
@@ -231,6 +239,17 @@ def _set_named_parm(host: ComputeHost, args: NamedParmArgs, calls: list[str]) ->
     }, calls)
 
 
+def _run_python(host: ComputeHost, args: PythonArgs, calls: list[str]) -> Any:
+    result = _call(host, "run_python", {"code": args.code}, calls)
+    if isinstance(result, dict) and not result.get("ok", False):
+        raise ToolError(f"python failed: {result.get('error')}")
+    return result
+
+
+def _model_snapshot(host: ComputeHost, _args: SnapshotArgs, calls: list[str]) -> Any:
+    return _call(host, "model_snapshot", {}, calls)
+
+
 def _parm_index(host: ComputeHost, args: ParmIndexArgs, calls: list[str]) -> Any:
     return _call(host, "parm_index", {"geom_id": args.geom_id}, calls)
 
@@ -277,6 +296,8 @@ TOOLS: dict[str, Tool] = {
         Tool("set_wing_sections", "Set every wing section's chord and span", WingSectionsArgs, _set_wing_sections),
         Tool("set_named_parm", "Set one parameter found by name and group", NamedParmArgs, _set_named_parm),
         Tool("set_xsec_size", "Set every cross-section's width and height", XSecSizeArgs, _set_xsec_size),
+        Tool("run_python", "Run arbitrary Python in the page session (fallback)", PythonArgs, _run_python),
+        Tool("model_snapshot", "List the geoms in the live page model", SnapshotArgs, _model_snapshot),
         Tool("set_parms_by_id", "Set several parameters by id in one call", SetParmsArgs, _set_parms_by_id),
         Tool("set_vsp_file_name", "Point the live model at a /work path", ModelPathArgs, _set_vsp_file_name),
         Tool("get_geom_parm_ids", "List parameter ids for a geometry", GeomIdArgs, _get_geom_parm_ids),
