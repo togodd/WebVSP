@@ -396,74 +396,16 @@ export const agentApi = {
   createProject: (name: string) =>
     request<Project>('/api/projects', { method: 'POST', body: JSON.stringify({ name }) }),
   getProject: (id: string) => request<ProjectState>(`/api/projects/${id}`),
-  design: (id: string) => request<DesignDoc>(`/api/projects/${id}/agent/design`),
-  patch: (id: string, changes: { name: string; new: number | string }[], reason = '', confirmed = false) =>
-    request<{ doc: DesignDoc; delta: DeltaRow[]; summary: string; revision: { id: string } }>(
-      `/api/projects/${id}/agent/patch`,
-      { method: 'POST', body: JSON.stringify({ changes, reason, confirmed }) },
-    ),
-  undo: (id: string) =>
-    request<{ doc: DesignDoc; summary: string }>(`/api/projects/${id}/agent/undo`, { method: 'POST' }),
-  whatif: (id: string, overrides: Record<string, number>) =>
-    request<{ delta: DeltaRow[]; summary: string }>(`/api/projects/${id}/agent/whatif`, {
-      method: 'POST', body: JSON.stringify({ overrides }),
-    }),
-  taskPlan: (id: string, text: string) =>
-    request<TaskPlan>(`/api/projects/${id}/agent/plan`, {
-      method: 'POST', body: JSON.stringify({ text, intent: 'auto' }),
-    }),
-  runTaskPlan: (id: string, plan: TaskPlan, confirm: boolean) =>
-    request<{ plan: TaskPlan; waiting_task?: string; failed?: string; error?: string }>(
-      `/api/projects/${id}/agent/plan/run`, {
-        method: 'POST', body: JSON.stringify({ plan, confirm }),
-      },
-    ),
-  freeze: (id: string) =>
-    request<{ frozen: boolean; summary: string; revision?: { id: string; status: string } }>(
-      `/api/projects/${id}/agent/freeze`, { method: 'POST' },
-    ),
   analyze: (id: string, text: string, apply: boolean) =>
     request<Analysis>(`/api/projects/${id}/requirements/analyze`, {
-      method: 'POST',
-      body: JSON.stringify({ text, apply, use_llm: true }),
+      method: 'POST', body: JSON.stringify({ text, apply, use_llm: true }),
     }),
   startDesign: (id: string) =>
     request<Task>(`/api/projects/${id}/design/start`, { method: 'POST' }),
   decide: (approvalId: string, decision: 'approved' | 'rejected', conceptId?: string) =>
-    request<{ approval: Approval; revision: unknown }>(`/api/approvals/${approvalId}/decide`, {
-      method: 'POST',
-      body: JSON.stringify({ decision, concept_id: conceptId ?? null }),
+    request<{ approval: Approval }>(`/api/approvals/${approvalId}/decide`, {
+      method: 'POST', body: JSON.stringify({ decision, concept_id: conceptId ?? null }),
     }),
-  turn: (id: string, text: string, confirm = false) =>
-    request<AgentTurn>(`/api/projects/${id}/agent/turn`, {
-      method: 'POST', body: JSON.stringify({ text, confirm }),
-    }),
-  approvePlan: (id: string, ledgerId: string) =>
-    request<{ ledger: TaskLedger; task: Task }>(`/api/projects/${id}/agent/plan/approve`, {
-      method: 'POST', body: JSON.stringify({ ledger_id: ledgerId }),
-    }),
-  progress: (id: string) => request<ProgressLedger>(`/api/projects/${id}/agent/progress`),
-  plan: (id: string) => request<TaskLedger>(`/api/projects/${id}/agent/plan`),
-  memory: (id: string) => request<Memory>(`/api/projects/${id}/agent/memory`),
-  report: (id: string, useLlm: boolean) =>
-    request<{ artifact_id: string; summary_source: string; summary: string; size_bytes: number;
-              pdf_artifact_id: string | null }>(
-      `/api/projects/${id}/agent/report`,
-      { method: 'POST', body: JSON.stringify({ use_llm: useLlm, pdf: true }) },
-    ),
-  designPackage: (id: string) =>
-    request<{ artifact_id: string; size_bytes: number; files: number }>(
-      `/api/projects/${id}/agent/design-package`, { method: 'POST' },
-    ),
-  artifactUrl: (id: string) => `${agentBase()}/api/artifacts/${id}/raw`,
-  diagnose: (id: string, useLlm: boolean) =>
-    request<Diagnosis>(`/api/projects/${id}/agent/diagnose`, {
-      method: 'POST', body: JSON.stringify({ use_llm: useLlm }),
-    }),
-  script: (id: string, code: string, approved: boolean) =>
-    request<ScriptRun>(`/api/projects/${id}/script`, {
-      method: 'POST', body: JSON.stringify({ code, approved }),
-    }),
-  getTask: (taskId: string) => request<{ task: Task; events: { event_type: string; payload: unknown }[] }>(`/api/tasks/${taskId}`),
-  cancelTask: (taskId: string) => request<Task>(`/api/tasks/${taskId}/cancel`, { method: 'POST' }),
+  getTask: (taskId: string) =>
+    request<{ task: Task }>(`/api/tasks/${taskId}`),
 }

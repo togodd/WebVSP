@@ -1,0 +1,41 @@
+# WebVSP Agent 3.0
+
+Agent 3.0 is a durable, streaming engineering agent. A conversation is a **thread**;
+one user turn is a **run**; every action is an **event**. The UI renders the event
+stream, the model reads it back, and neither rewrites history.
+
+## Runtime
+
+```
+POST /api/agent3/threads/{id}/turns   one turn
+GET  /api/agent3/threads/{id}/events  SSE, resumable with ?after=<seq>
+POST /api/agent3/approvals/{id}       allow/deny a write, then continue
+```
+
+- `app/agent3/runtime.py` — the loop. The model returns one structured action
+  (`answer`, `plan`, `tool`). Write/execute tools stop at an approval event that
+  stores the transcript, so resuming continues where it stopped.
+- `app/agent3/tools.py` — registry and effect policy. Read tools run immediately;
+  write/execute tools require approval; unknown tool names never execute.
+- `app/agent3/tools_impl.py` — the WebVSP tool set: model inspection, parameters,
+  VSPAERO submit/status, workspace read/write, Python WASM, knowledge search, skills,
+  assets, memory proposals, candidate promotion with read-back verification.
+- `app/agent3/store.py` — SQLite tables for threads, runs, events, approvals,
+  knowledge, skills, assets and memory.
+
+## Resources
+
+- **Knowledge** (`knowledge.py`): local FTS5 index. Ingest text/markdown, chunk by
+  heading, search returns the source path and page. Project-scoped.
+- **Skills** (`skills.py`): `SKILL.md` packages following the Agent Skills format;
+  installed per project, loaded on demand. A skill is a method, not a permission.
+- **Assets / memory**: `.vsp3` revisions and proposed/approved project memories are
+  separate tables; neither is a source of measured values.
+
+## Deliberate limits
+
+- No native OpenVSP or headless runtime: tools go through the page bridge.
+- The runtime does not store private reasoning; only the public plan and tool events.
+- Bash is not exposed yet (the project opts in later with a sandbox).
+- Without a model the runtime falls back to a rule planner and says so in an `error`
+  event rather than pretending it answered.
