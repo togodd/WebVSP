@@ -27,6 +27,7 @@ from app.domain.schemas import (
     utcnow,
 )
 from app.graph.workflow import build_design_graph, pending_interrupt
+from app.skills.requirements.analyze import analyze as analyze_requirements
 from app.store.sqlite_store import Database
 from app.tasks.runner import TaskContext, TaskRunner, new_id
 
@@ -38,6 +39,11 @@ class CreateProject(BaseModel):
 
 class StartDesign(BaseModel):
     requirements: Requirements
+
+
+class AnalyzeRequirements(BaseModel):
+    text: str = Field(min_length=1)
+    apply: bool = False
 
 
 class Decision(BaseModel):
@@ -209,6 +215,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return body
 
     # ------------------------------------------------------------- workflow
+
+    @app.post("/api/projects/{project_id}/requirements/analyze")
+    def analyze_text(project_id: str, body: AnalyzeRequirements, request: Request) -> dict[str, Any]:
+        current = agent(request)
+        project = current.database.get_project(project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        try:
+            analysis = analyze_requirements(body.text)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        result = analysis.model_dump(mode="json")
+        result["applied"] = False
+        if body.apply:
+            if not analysis.ready:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "message": "requirements still need answers",
+                        "blocking": [question.id for question in analysis.blocking_questions()],
+                    },
+                )
+            payload = analysis.requirements.model_dump(mode="json")
+            payload["_source_text"] = body.text
+            current.database.save_requirements(project_id, project.current_revision_id, payload)
+            project.updated_at = utcnow()
+            current.database.save_project(project)
+            current.database.add_event(project_id, "requirements", "requirements", "需求已从文本提取并确认")
+            result["applied"] = True
+        return result
 
     @app.post("/api/projects/{project_id}/design/start", response_model=Task)
     def start_design(project_id: str, request: Request) -> Task:
