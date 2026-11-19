@@ -48,6 +48,15 @@ when to use them.
 - Each turn rebuilds its context from the event log, so follow-ups refer to the
   same model, revision and evidence instead of only the current sentence.
 
+## Candidates
+
+`candidate.create` records an isolated change with the base revision; it never edits
+the live model. `candidate.compare` ranks only candidates that carry evidence —
+missing data means "unranked", not "worst". `candidate.promote` re-checks the base
+revision (`STALE_BASE`), writes each change, reads it back (`UNKNOWN_EFFECT` with a
+best-effort restore) and marks the candidate `promoted`; a second promotion fails with
+`ALREADY_FINAL`.
+
 ## Deliberate limits
 
 - No native OpenVSP or headless runtime: tools go through the page bridge.

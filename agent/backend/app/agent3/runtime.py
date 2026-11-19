@@ -179,6 +179,9 @@ class Runtime:
 
     def _rule_action(self, text: str) -> dict[str, Any]:
         lowered = text.lower()
+        if any(word in text for word in ("候选", "候选列表", "比较候选")):
+            return {"action": "tool", "tool": "candidate.list", "args": {},
+                    "reason": "查看候选及其状态"}
         if any(word in text for word in ("设计一架", "估算尺寸", "初步尺寸", "尺寸估算")):
             return {"action": "tool", "tool": "sizing.estimate", "args": {},
                     "reason": "按已确认需求做概念尺寸估算"}

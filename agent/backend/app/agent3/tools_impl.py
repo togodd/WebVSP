@@ -10,6 +10,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from app.agent3 import candidates as candidates_module
+from app.agent3.candidates import CandidateStore
 from app.agent3.models import MemoryItem, ToolResult, ToolSpec
 from app.agent3.tools import Registry
 
@@ -216,18 +218,63 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                                 "task_id": task_id,
                                 "warnings": result.warnings})
 
+    candidates = CandidateStore(store)
+
+    def candidate_create(args: dict[str, Any]) -> ToolResult:
+        project = state.database.get_project(project_id)
+        candidate = candidates_module.create(project_id, project.current_revision_id if project else None,
+                                             list(args.get("changes") or []),
+                                             str(args.get("objective") or ""))
+        candidates.save(candidate)
+        return ToolResult(call_id="", ok=True,
+                          summary=f"候选 {candidate.id} · {len(candidate.changes)} 项改动 · 未改动模型",
+                          data=candidate.model_dump(mode="json"))
+
+    def candidate_list(_: dict[str, Any]) -> ToolResult:
+        items = candidates.list(project_id)
+        return ToolResult(call_id="", ok=True, summary=f"{len(items)} 个候选",
+                          data={"candidates": [item.model_dump(mode="json") for item in items]})
+
+    def candidate_compare(args: dict[str, Any]) -> ToolResult:
+        evidence = dict(args.get("evidence") or {})
+        items = candidates.list(project_id)
+        return ToolResult(call_id="", ok=True, summary=f"比较 {len(items)} 个候选",
+                          data=candidates_module.compare(items, evidence))
+
     def candidate_promote(args: dict[str, Any]) -> ToolResult:
-        geom_id = str(args["geom_id"])
-        key = str(args["key"])
-        value = float(args["value"])
+        candidate_id = str(args.get("candidate_id") or "")
+        candidate = candidates.get(candidate_id) if candidate_id else None
+        if candidate is None:
+            raise RuntimeError(f"找不到候选：{candidate_id or '（未提供）'}")
+        project = state.database.get_project(project_id)
+        try:
+            candidates_module.check_promotable(candidate, project.current_revision_id if project else None)
+        except candidates_module.PromotionError as error:
+            raise RuntimeError(f"{error.code}: {error.message}") from error
         connection = host()
-        connection.call("set_geom_parm", {"geom_id": geom_id, "key": key, "value": value})
-        readback = connection.call("query_params", {"geom_id": geom_id})
-        actual = readback.get(key, {}).get("value")
-        if actual != value:
-            raise RuntimeError(f"回读不一致：写入 {value}，读回 {actual}")
-        return ToolResult(call_id="", ok=True, summary=f"已写回 {key} = {value}（回读一致）",
-                          data={"key": key, "value": value, "read_back": actual})
+        originals: dict[str, float | None] = {}
+        applied: list[dict[str, Any]] = []
+        for change in candidate.changes:
+            params = connection.call("query_params", {"geom_id": change.geom_id})
+            originals[change.key] = params.get(change.key, {}).get("value")
+            connection.call("set_geom_parm", {"geom_id": change.geom_id,
+                                               "key": change.key, "value": change.to_value})
+            readback = connection.call("query_params", {"geom_id": change.geom_id})
+            actual = readback.get(change.key, {}).get("value")
+            if actual != change.to_value:
+                for key, value in originals.items():
+                    if value is not None:
+                        connection.call("set_geom_parm", {"geom_id": change.geom_id,
+                                                           "key": key, "value": value})
+                raise RuntimeError(f"UNKNOWN_EFFECT: 写入 {change.to_value}，回读 {actual}；已尝试恢复")
+            applied.append({"key": change.key, "value": actual})
+        candidate.status = "promoted"
+        candidate.promoted_revision = project.current_revision_id if project else None
+        candidates.save(candidate)
+        return ToolResult(call_id="", ok=True,
+                          summary=f"候选 {candidate.id} 已写回并回读一致",
+                          data={"candidate_id": candidate.id, "applied": applied,
+                                "base_revision": candidate.base_revision})
 
     specs = [
         ToolSpec(name="model.inspect", description="读取当前页面模型的几何列表", family="model",
@@ -265,14 +312,23 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                  effect="execute", parameters=_schema({}), requires_approval=False),
         ToolSpec(name="performance.evaluate", description="用指定扫描作业的结果计算巡航性能（不写模型）", family="engineering",
                  effect="read", parameters=_schema({"task_id": {"type": "string"}}, ["task_id"])),
-        ToolSpec(name="candidate.promote", description="把候选参数写回当前模型并回读验证（需确认）", family="candidate",
-                 effect="write", parameters=_schema({"geom_id": {"type": "string"}, "key": {"type": "string"},
-                                                     "value": {"type": "number"}}, ["geom_id", "key", "value"]),
+        ToolSpec(name="candidate.create", description="创建一个候选改动（不修改模型）", family="candidate",
+                 effect="write", parameters=_schema({
+                     "changes": {"type": "array", "items": {"type": "object"}},
+                     "objective": {"type": "string"}}, ["changes"]),
+                 requires_approval=False),
+        ToolSpec(name="candidate.list", description="列出本项目的候选及其状态", family="candidate",
+                 effect="read", parameters=_schema({})),
+        ToolSpec(name="candidate.compare", description="按证据比较候选；没有数据的候选不参与排名", family="candidate",
+                 effect="read", parameters=_schema({"evidence": {"type": "object"}})),
+        ToolSpec(name="candidate.promote", description="把候选写回模型；要求基线未变并逐项回读（需确认）", family="candidate",
+                 effect="write", parameters=_schema({"candidate_id": {"type": "string"}}, ["candidate_id"]),
                  requires_approval=True),
     ]
     for spec, handler in zip(specs, [inspect, read_params, analysis_submit, analysis_status, workspace_read,
                                      workspace_write, python_run, kb_search, skill_list, skill_load,
                                      asset_list, memory_propose, sizing_estimate, geometry_build,
-                                     performance_evaluate, candidate_promote]):
+                                     performance_evaluate, candidate_create, candidate_list,
+                                     candidate_compare, candidate_promote]):
         registry.register(spec, handler)
     return registry
