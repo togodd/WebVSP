@@ -119,6 +119,12 @@ CREATE TABLE IF NOT EXISTS tool_executions (
     payload TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS task_ledgers (
+    project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+    payload TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS artifacts (
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -191,7 +197,7 @@ class Database:
                 # Phase 0/1 data is local scratch: rebuild rather than migrate.
                 for table in ("events", "task_events", "tasks", "artifacts", "approvals",
                               "decisions", "concepts", "constraints", "assumptions",
-                              "sizing_results", "tool_executions", "requirements", "design_revisions", "projects"):
+                              "sizing_results", "tool_executions", "task_ledgers", "requirements", "design_revisions", "projects"):
                     connection.execute(f"DROP TABLE IF EXISTS {table}")
             connection.executescript(SCHEMA)
             connection.execute(f"PRAGMA user_version = {self.SCHEMA_VERSION}")
@@ -435,6 +441,30 @@ class Database:
                 (project_id, limit),
             ).fetchall()
         return [json.loads(row["payload"]) for row in rows]
+
+    def save_ledger(self, project_id: str, payload: dict[str, Any]) -> None:
+        with self.transaction() as connection:
+            connection.execute(
+                """INSERT INTO task_ledgers (project_id, payload, updated_at) VALUES (?, ?, ?)
+                   ON CONFLICT(project_id) DO UPDATE SET payload=excluded.payload,
+                     updated_at=excluded.updated_at""",
+                (project_id, _json(payload), utcnow().isoformat()),
+            )
+
+    def get_ledger(self, project_id: str) -> dict[str, Any] | None:
+        with self.transaction() as connection:
+            row = connection.execute(
+                "SELECT payload FROM task_ledgers WHERE project_id = ?", (project_id,)
+            ).fetchone()
+        return json.loads(row["payload"]) if row else None
+
+    def list_approvals(self, project_id: str) -> list[Approval]:
+        with self.transaction() as connection:
+            rows = connection.execute(
+                "SELECT payload FROM approvals WHERE project_id = ? ORDER BY requested_at",
+                (project_id,),
+            ).fetchall()
+        return [Approval.model_validate(json.loads(row["payload"])) for row in rows]
 
     # ------------------------------------------------------------ artifacts
 

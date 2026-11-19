@@ -39,6 +39,11 @@ export function AgentDrawer() {
   const setScriptDraft = useAgent((s) => s.setScriptDraft)
   const ask = useAgent((s) => s.ask)
   const runScript = useAgent((s) => s.runScript)
+  const progress = useAgent((s) => s.progress)
+  const memory = useAgent((s) => s.memory)
+  const approvePlan = useAgent((s) => s.approvePlan)
+  const loadProgress = useAgent((s) => s.loadProgress)
+  const loadMemory = useAgent((s) => s.loadMemory)
   const [showTrace, setShowTrace] = useState(false)
   const zh = useLocale((s) => s.locale) === 'zh'
   const l = (cn: string, en: string) => (zh ? cn : en)
@@ -142,6 +147,7 @@ export function AgentDrawer() {
           <div className="agent-actions">
             <button data-testid="agent-analyze" disabled={busy || !draft.trim()} onClick={() => void analyze(false)}>{l('分析需求', 'Analyze')}</button>
             <button className="primary" data-testid="agent-apply" disabled={busy || !analysis?.ready} onClick={() => void analyze(true)}>{l('确认需求', 'Confirm requirements')}</button>
+            <button data-testid="agent-plan-generate" disabled={busy || !draft.trim()} onClick={() => void ask(draft)}>{l('生成计划', 'Plan')}</button>
             <button disabled={busy || !project?.requirements} onClick={() => void startDesign()}>{l('开始设计', 'Start design')}</button>
           </div>
           {error && <div className="agent-error" role="alert">{error}</div>}
@@ -267,6 +273,55 @@ export function AgentDrawer() {
                   ))}
                 </div>
               ) : null}
+            </div>
+          )}
+          {mode === 'design' && (
+            <div className="agent-block" data-testid="agent-plan">
+              <h4>{l('设计计划', 'Design plan')}</h4>
+              {turn?.plan ? (
+                <>
+                  <ol className="agent-plan-list">
+                    {turn.plan.steps.map((step) => <li key={step}>{step}</li>)}
+                  </ol>
+                  <div className="agent-actions">
+                    <button className="primary" data-testid="agent-plan-approve" disabled={busy} onClick={() => void approvePlan()}>
+                      {l('批准计划并开始', 'Approve and start')}
+                    </button>
+                    <button className="ghost" onClick={() => void loadProgress()}>{l('刷新进度', 'Refresh progress')}</button>
+                  </div>
+                </>
+              ) : (
+                <p className="inspector-empty">{l('先在左侧输入设计目标并提问，Agent 会给出计划。', 'Describe a design goal first.')}</p>
+              )}
+            </div>
+          )}
+          {progress && (
+            <div className="agent-block" data-testid="agent-progress">
+              <h4>{l('进度', 'Progress')}</h4>
+              {progress.facts.length > 0 && <p>{l('事实：', 'Facts: ')}{progress.facts.join('；')}</p>}
+              <ul className="agent-trace">
+                {progress.verified.map((item) => (
+                  <li key={item.name}><code>{item.name}</code> · {item.status} · {item.detail}</li>
+                ))}
+              </ul>
+              {progress.risks.length > 0 && (
+                <ul className="agent-warnings">{progress.risks.map((risk) => <li key={risk}>{risk}</li>)}</ul>
+              )}
+              <p className="inspector-note">{l('下一步：', 'Next: ')}{progress.next_steps.join(' → ')}</p>
+            </div>
+          )}
+          <div className="agent-actions">
+            <button className="ghost" data-testid="agent-memory" onClick={() => void loadMemory()}>{l('项目记忆', 'Memory')}</button>
+          </div>
+          {memory && (
+            <div className="agent-block" data-testid="agent-memory-panel">
+              <h4>{l('项目记忆', 'Project memory')}</h4>
+              <ul className="agent-trace">
+                {[...memory.facts, ...memory.decisions, ...memory.rejected, ...memory.assumptions].map((item, index) => (
+                  <li key={`${item.kind}-${index}`}><code>{item.kind}</code> · {item.text}</li>
+                ))}
+              </ul>
+              {memory.risks.length > 0 && <ul className="agent-warnings">{memory.risks.map((risk) => <li key={risk.text}>{risk.text}</li>)}</ul>}
             </div>
           )}
           {project?.events?.length ? (

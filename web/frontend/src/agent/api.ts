@@ -241,8 +241,41 @@ export interface AgentTurn {
     warnings: string[]
     trace: { tool: string; api_calls: string[]; duration_ms: number | null; error: string | null }[]
   }
-  plan?: { steps: string[]; requires_approval: boolean; next: string }
+  plan?: { ledger_id: string; steps: string[]; requires_approval: boolean; next: string }
   script?: { requires_approval: boolean; next: string; hint: string }
+}
+
+export interface LedgerTask {
+  id: string
+  name: string
+  status: string
+  depends_on: string[]
+  note: string
+}
+
+export interface TaskLedger {
+  id: string
+  project_id: string
+  goal: string
+  status: string
+  tasks: LedgerTask[]
+}
+
+export interface ProgressLedger {
+  project_id: string
+  facts: string[]
+  verified: { name: string; status: string; detail: string }[]
+  risks: string[]
+  next_steps: string[]
+  ready_to_freeze: boolean
+}
+
+export interface Memory {
+  facts: { kind: string; text: string; source: string }[]
+  decisions: { kind: string; text: string; source: string }[]
+  rejected: { kind: string; text: string; source: string }[]
+  assumptions: { kind: string; text: string; source: string }[]
+  risks: { kind: string; text: string; source: string }[]
 }
 
 export interface ScriptRun {
@@ -270,6 +303,12 @@ export const agentApi = {
     }),
   turn: (id: string, text: string) =>
     request<AgentTurn>(`/api/projects/${id}/agent/turn`, { method: 'POST', body: JSON.stringify({ text }) }),
+  approvePlan: (id: string, ledgerId: string) =>
+    request<{ ledger: TaskLedger; task: Task }>(`/api/projects/${id}/agent/plan/approve`, {
+      method: 'POST', body: JSON.stringify({ ledger_id: ledgerId }),
+    }),
+  progress: (id: string) => request<ProgressLedger>(`/api/projects/${id}/agent/progress`),
+  memory: (id: string) => request<Memory>(`/api/projects/${id}/agent/memory`),
   script: (id: string, code: string, approved: boolean) =>
     request<ScriptRun>(`/api/projects/${id}/script`, {
       method: 'POST', body: JSON.stringify({ code, approved }),

@@ -1,6 +1,6 @@
 /** Agent session state: one project, its requirements analysis and its tasks. */
 import { create } from 'zustand'
-import { agentApi, type AgentTurn, type Analysis, type Concept, type ProjectState, type ScriptRun, type Task } from './api'
+import { agentApi, type AgentTurn, type Analysis, type Concept, type Memory, type ProgressLedger, type ProjectState, type ScriptRun, type Task } from './api'
 
 const PROJECT_KEY = 'webvsp.agent.project'
 const DRAWER_KEY = 'webvsp.agent.drawer'
@@ -19,6 +19,8 @@ interface AgentState {
   open: boolean
   mode: AgentMode
   turn: AgentTurn | null
+  progress: ProgressLedger | null
+  memory: Memory | null
   script: ScriptRun | null
   scriptDraft: string
   connected: boolean
@@ -34,6 +36,9 @@ interface AgentState {
   setDraft: (text: string) => void
   setMode: (mode: AgentMode) => void
   ask: (text: string) => Promise<void>
+  approvePlan: () => Promise<void>
+  loadProgress: () => Promise<void>
+  loadMemory: () => Promise<void>
   runScript: (code: string, approved?: boolean) => Promise<void>
   setScriptDraft: (code: string) => void
   connect: () => Promise<void>
@@ -51,6 +56,8 @@ export const useAgent = create<AgentState>((set, get) => ({
   open: storedDrawer(),
   mode: 'ask',
   turn: null,
+  progress: null,
+  memory: null,
   script: null,
   scriptDraft: '',
   connected: false,
@@ -87,6 +94,41 @@ export const useAgent = create<AgentState>((set, get) => ({
       set({ error: error instanceof Error ? error.message : String(error) })
     } finally {
       set({ busy: false })
+    }
+  },
+
+  approvePlan: async () => {
+    const { projectId, turn } = get()
+    if (!projectId || !turn?.plan) return
+    set({ busy: true, error: '' })
+    try {
+      await agentApi.approvePlan(projectId, turn.plan.ledger_id)
+      await get().refresh()
+      await get().loadProgress()
+    } catch (error) {
+      set({ error: error instanceof Error ? error.message : String(error) })
+    } finally {
+      set({ busy: false })
+    }
+  },
+
+  loadProgress: async () => {
+    const { projectId } = get()
+    if (!projectId) return
+    try {
+      set({ progress: await agentApi.progress(projectId) })
+    } catch (error) {
+      set({ error: error instanceof Error ? error.message : String(error) })
+    }
+  },
+
+  loadMemory: async () => {
+    const { projectId } = get()
+    if (!projectId) return
+    try {
+      set({ memory: await agentApi.memory(projectId) })
+    } catch (error) {
+      set({ error: error instanceof Error ? error.message : String(error) })
     }
   },
 

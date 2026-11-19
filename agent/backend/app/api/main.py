@@ -39,6 +39,8 @@ from app.skills.requirements.analyze import analyze as analyze_requirements
 from app.skills.performance.performance import compute_performance
 from app.skills.sizing.sizing import SizingResult
 from app.tools.analysis import call_analysis_tool
+from app.agent.ledger import build_design_ledger, build_progress
+from app.agent.memory import build_memory
 from app.agent.queries import answer as answer_question
 from app.agent.router import RouteDecision, classify_script, route
 from app.tools.registry import call_tool
@@ -76,6 +78,10 @@ class PythonRun(BaseModel):
 
 class AgentTurn(BaseModel):
     text: str = Field(min_length=1)
+
+
+class PlanApprove(BaseModel):
+    ledger_id: str = Field(min_length=1)
 
 
 class ScriptRequest(BaseModel):
@@ -534,6 +540,53 @@ class AppState:
             "ready_to_freeze": bool(items) and not blocking,
         }
 
+    def save_ledger(self, ledger: Any) -> None:
+        self.database.save_ledger(ledger.project_id, ledger.model_dump(mode="json"))
+
+    def load_ledger(self, project_id: str) -> Any:
+        payload = self.database.get_ledger(project_id)
+        if not payload:
+            return None
+        from app.agent.ledger import TaskLedger
+
+        return TaskLedger.model_validate(payload)
+
+    def approve_ledger(self, ledger: Any) -> Any:
+        from app.agent.ledger import TaskLedger
+
+        updated = TaskLedger.model_validate({
+            **ledger.model_dump(mode="json"),
+            "status": "approved",
+        })
+        self.database.save_ledger(updated.project_id, updated.model_dump(mode="json"))
+        return updated
+
+    def progress_ledger(self, project_id: str) -> Any:
+        return build_progress(
+            project_id,
+            self.database.get_requirements(project_id),
+            self.database.get_sizing(project_id),
+            self._latest_geometry(project_id),
+            self._latest_sweep(project_id),
+            self._latest_artifact(project_id, "performance"),
+            self.constraint_summary(project_id),
+        )
+
+    def project_memory(self, project_id: str) -> Any:
+        return build_memory(
+            self.database.get_requirements(project_id),
+            [approval.model_dump(mode="json") for approval in self.database.list_approvals(project_id)],
+            [concept.model_dump(mode="json") for concept in self.database.list_concepts(project_id)],
+            self.database.get_sizing(project_id),
+            self.progress_ledger(project_id).risks,
+        )
+
+    def _latest_geometry(self, project_id: str) -> dict[str, Any] | None:
+        for artifact in reversed(self.database.list_artifacts(project_id)):
+            if artifact.type == "geometry_vsp3":
+                return {"metadata": artifact.metadata, "id": artifact.id}
+        return None
+
     def _latest_artifact(self, project_id: str, artifact_type: str) -> dict[str, Any] | None:
         for artifact in reversed(self.database.list_artifacts(project_id)):
             if artifact.type != artifact_type:
@@ -704,13 +757,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         decision: RouteDecision = route(body.text)
         result: dict[str, Any] = {"route": decision.model_dump(mode="json")}
         if decision.mode == "design":
+            requirements = current.database.get_requirements(project.id)
+            ledger = build_design_ledger(
+                project.id, body.text,
+                Requirements.model_validate(requirements) if requirements else None,
+                project.current_revision_id,
+            )
+            current.save_ledger(ledger)
             result["plan"] = {
-                "steps": [
-                    "需求澄清与归一化", "概念比较", "初步尺寸", "OpenVSP 几何",
-                    "VSPAERO 扫描", "重量与性能", "约束检查",
-                ],
+                "ledger_id": ledger.id,
+                "steps": [task.name for task in ledger.tasks],
                 "requires_approval": True,
-                "next": "POST /api/projects/{id}/design/start",
+                "next": "POST /api/projects/{id}/agent/plan/approve",
             }
             return result
         if decision.mode == "analysis":
@@ -739,6 +797,49 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         result["answer"] = answer.model_dump(mode="json")
         return result
+
+    @app.post("/api/projects/{project_id}/agent/plan/approve")
+    def approve_plan(project_id: str, body: PlanApprove, request: Request) -> dict[str, Any]:
+        """Approve a proposed plan and start the design run it describes."""
+        current = agent(request)
+        project = current.database.get_project(project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        ledger = current.load_ledger(project_id)
+        if ledger is None or ledger.id != body.ledger_id:
+            raise HTTPException(status_code=409, detail="no matching proposed plan")
+        if current.database.get_requirements(project_id) is None:
+            raise HTTPException(status_code=409, detail="apply requirements before starting the plan")
+        ledger = current.approve_ledger(ledger)
+        task = current.runner.submit(
+            project_id=project_id, task_type=TaskType.requirement_analysis,
+            revision_id=project.current_revision_id,
+        )
+        return {"ledger": ledger.model_dump(mode="json"), "task": task.model_dump(mode="json")}
+
+    @app.get("/api/projects/{project_id}/agent/progress")
+    def agent_progress(project_id: str, request: Request) -> dict[str, Any]:
+        current = agent(request)
+        project = current.database.get_project(project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        return current.progress_ledger(project_id).model_dump(mode="json")
+
+    @app.get("/api/projects/{project_id}/agent/memory")
+    def agent_memory(project_id: str, request: Request) -> dict[str, Any]:
+        current = agent(request)
+        project = current.database.get_project(project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        return current.project_memory(project_id).model_dump(mode="json")
+
+    @app.get("/api/projects/{project_id}/agent/plan")
+    def get_plan(project_id: str, request: Request) -> dict[str, Any]:
+        current = agent(request)
+        ledger = current.load_ledger(project_id)
+        if ledger is None:
+            raise HTTPException(status_code=404, detail="no plan for this project")
+        return ledger.model_dump(mode="json")
 
     @app.post("/api/projects/{project_id}/script")
     def run_script(project_id: str, body: ScriptRequest, request: Request) -> dict[str, Any]:
