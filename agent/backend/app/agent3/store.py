@@ -189,6 +189,28 @@ class AgentStore:
             row = connection.execute("SELECT payload FROM a3_approvals WHERE id = ?", (approval_id,)).fetchone()
         return Approval.model_validate(json.loads(row["payload"])) if row else None
 
+    def claim_approval(self, approval_id: str, approved: bool) -> Approval | None:
+        """Atomically move a pending approval to decided; returns None if already used.
+
+        Two concurrent or repeated decisions must not both dispatch the tool, so the
+        status transition is the claim: only the caller that wins it may execute.
+        """
+        approval = self.get_approval(approval_id)
+        if approval is None:
+            return None
+        approval.status = "approved" if approved else "denied"
+        approval.decided_at = utcnow()
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "UPDATE a3_approvals SET status = ?, decided_at = ?, payload = ?"
+                " WHERE id = ? AND status = 'pending'",
+                (approval.status, approval.decided_at.isoformat(),
+                 _json(approval.model_dump(mode="json")), approval_id),
+            )
+            if cursor.rowcount != 1:
+                return None
+        return approval
+
     def decide_approval(self, approval_id: str, approved: bool) -> Approval | None:
         approval = self.get_approval(approval_id)
         if approval is None:

@@ -32,6 +32,22 @@ POST /api/agent3/approvals/{id}       allow/deny a write, then continue
 - **Assets / memory**: `.vsp3` revisions and proposed/approved project memories are
   separate tables; neither is a source of measured values.
 
+## Engineering tools
+
+The preserved sizing/geometry/performance skills are exposed as tools, not as a
+pipeline: `sizing.estimate` (read-only concept sizing), `geometry.build` (a job) and
+`performance.evaluate` (computes from one specific sweep task). The model decides
+when to use them.
+
+## Guarantees
+
+- A sweep artifact records the task that produced it; `analysis.status` reads only
+  that task's result, never "the latest sweep".
+- An approval can be claimed once (`claim_approval`); a repeated decision returns
+  `409 APPROVAL_ALREADY_DECIDED` and performs no second write.
+- Each turn rebuilds its context from the event log, so follow-ups refer to the
+  same model, revision and evidence instead of only the current sentence.
+
 ## Deliberate limits
 
 - No native OpenVSP or headless runtime: tools go through the page bridge.

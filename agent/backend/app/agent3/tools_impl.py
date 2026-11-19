@@ -14,6 +14,20 @@ from app.agent3.models import MemoryItem, ToolResult, ToolSpec
 from app.agent3.tools import Registry
 
 
+def _sweep_for_task(state: Any, project_id: str, task_id: str) -> dict[str, Any] | None:
+    """The sweep artifact produced by exactly this task, or None."""
+    store = getattr(state, "a3store", None)
+    for artifact in reversed(state.database.list_artifacts(project_id)):
+        if artifact.type != "aero_result":
+            continue
+        if (artifact.metadata or {}).get("task_id") != task_id:
+            continue
+        data = json.loads(state.artifacts.read_bytes(artifact.content_hash))
+        if data.get("mode") == "sweep":
+            return data
+    return None
+
+
 def _schema(properties: dict[str, Any], required: list[str] | None = None) -> dict[str, Any]:
     return {"type": "object", "properties": properties, "required": required or [],
             "additionalProperties": False}
@@ -62,14 +76,22 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                           data={"task_id": task.id, "status": task.status})
 
     def analysis_status(args: dict[str, Any]) -> ToolResult:
-        task = state.database.get_task(str(args["task_id"]))
+        task_id = str(args["task_id"])
+        task = state.database.get_task(task_id)
         if task is None:
             raise RuntimeError("找不到该任务")
-        sweep = state._latest_sweep(project_id) or {}
+        # Only the artifact this task produced counts. A newer sweep from another
+        # run is not evidence about this job.
+        sweep = _sweep_for_task(state, project_id, task_id)
+        if sweep is None:
+            return ToolResult(call_id="", ok=True,
+                              summary=f"{task.status} · 该作业还没有结果",
+                              data={"status": task.status, "task_id": task_id, "cases": 0,
+                                    "ready": task.status.value in ("succeeded", "failed", "paused")})
         cases = sweep.get("cases") or []
         best = max((c for c in cases if c.get("ld") is not None), key=lambda c: c["ld"], default=None)
         return ToolResult(call_id="", ok=True, summary=f"{task.status} · {len(cases)} 个工况",
-                          data={"status": task.status, "cases": len(cases),
+                          data={"status": task.status, "task_id": task_id, "cases": len(cases),
                                 "converged": sum(1 for c in cases if c.get("converged")),
                                 "best_ld": best.get("ld") if best else None,
                                 "best_alpha": best.get("alpha") if best else None})
@@ -139,6 +161,61 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         return ToolResult(call_id="", ok=True, summary="已记录为待确认记忆",
                           data={"memory_id": item.id, "status": item.status})
 
+    def sizing_estimate(args: dict[str, Any]) -> ToolResult:
+        """Concept sizing from the stored requirements; writes nothing."""
+        from app.domain.schemas import Requirements
+        from app.skills.concepts.comparison import compare_concepts
+
+        payload = state.database.get_requirements(project_id)
+        if payload is None:
+            raise RuntimeError("项目还没有确认需求；先解析并保存需求")
+        requirements = Requirements.model_validate(payload)
+        comparison = compare_concepts(requirements)
+        best = comparison.results[0] if comparison.results else None
+        if best is None:
+            raise RuntimeError("需求不足，无法给出尺寸估算")
+        return ToolResult(call_id="", ok=True,
+                          summary=f"{best.layout.value}：面积 {best.wing_area_m2:.2f} m²，翼展 {best.span_m:.2f} m",
+                          data={"layout": best.layout.value, "wing_area_m2": best.wing_area_m2,
+                                "span_m": best.span_m, "aspect_ratio": best.aspect_ratio,
+                                "stall_speed_mps": best.stall_speed_mps,
+                                "cruise_power_w": best.cruise_power_w,
+                                "mass_total_kg": best.mass.total_kg,
+                                "constraints": [c.model_dump(mode="json") for c in best.constraints],
+                                "warnings": best.warnings})
+
+    def geometry_build(args: dict[str, Any]) -> ToolResult:
+        task = state.runner.submit(project_id=project_id,
+                                   task_type=__import__("app.domain.schemas", fromlist=["TaskType"]).TaskType.geometry_build,
+                                   payload=dict(args))
+        return ToolResult(call_id="", ok=True, summary=f"已提交几何构建 {task.id}",
+                          data={"task_id": task.id, "status": task.status})
+
+    def performance_evaluate(args: dict[str, Any]) -> ToolResult:
+        from app.domain.schemas import Requirements
+        from app.skills.performance.performance import compute_performance
+        from app.skills.sizing.sizing import SizingResult
+
+        requirements_payload = state.database.get_requirements(project_id)
+        sizing_payload = state.database.get_sizing(project_id)
+        if requirements_payload is None or sizing_payload is None:
+            raise RuntimeError("性能评估需要已确认的需求和一次尺寸估算")
+        task_id = str(args.get("task_id") or "")
+        cases = _sweep_for_task(state, project_id, task_id).get("cases") if task_id and _sweep_for_task(state, project_id, task_id) else []
+        if not cases:
+            raise RuntimeError("没有可用的扫描结果；先提交一次分析作业并等待完成")
+        result = compute_performance(Requirements.model_validate(requirements_payload),
+                                     SizingResult.model_validate(sizing_payload), cases)
+        return ToolResult(call_id="", ok=True,
+                          summary=f"L/D {result.lift_to_drag:.1f} · 续航 {result.endurance_h:.2f} h",
+                          data={"lift_to_drag": result.lift_to_drag,
+                                "endurance_h": result.endurance_h,
+                                "range_km": result.range_km,
+                                "cruise_power_w": result.cruise_power_w,
+                                "stall_speed_mps": result.stall_speed_mps,
+                                "task_id": task_id,
+                                "warnings": result.warnings})
+
     def candidate_promote(args: dict[str, Any]) -> ToolResult:
         geom_id = str(args["geom_id"])
         key = str(args["key"])
@@ -182,6 +259,12 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         ToolSpec(name="memory.propose", description="提议写入一条项目记忆（需用户确认）", family="memory",
                  effect="write", parameters=_schema({"text": {"type": "string"}, "kind": {"type": "string"}}, ["text"]),
                  requires_approval=True),
+        ToolSpec(name="sizing.estimate", description="按已确认需求给出概念尺寸估算（只读）", family="engineering",
+                 effect="read", parameters=_schema({})),
+        ToolSpec(name="geometry.build", description="按当前概念提交一次 OpenVSP 几何构建作业", family="engineering",
+                 effect="execute", parameters=_schema({}), requires_approval=False),
+        ToolSpec(name="performance.evaluate", description="用指定扫描作业的结果计算巡航性能（不写模型）", family="engineering",
+                 effect="read", parameters=_schema({"task_id": {"type": "string"}}, ["task_id"])),
         ToolSpec(name="candidate.promote", description="把候选参数写回当前模型并回读验证（需确认）", family="candidate",
                  effect="write", parameters=_schema({"geom_id": {"type": "string"}, "key": {"type": "string"},
                                                      "value": {"type": "number"}}, ["geom_id", "key", "value"]),
@@ -189,6 +272,7 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
     ]
     for spec, handler in zip(specs, [inspect, read_params, analysis_submit, analysis_status, workspace_read,
                                      workspace_write, python_run, kb_search, skill_list, skill_load,
-                                     asset_list, memory_propose, candidate_promote]):
+                                     asset_list, memory_propose, sizing_estimate, geometry_build,
+                                     performance_evaluate, candidate_promote]):
         registry.register(spec, handler)
     return registry

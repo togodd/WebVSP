@@ -140,7 +140,11 @@ def build_router() -> APIRouter:
         runtime = Runtime(state, store)
         thread = store.get_thread(approval.thread_id)
         runtime.registry = build_registry(runtime, thread.project_id if thread else approval.call.arguments.get("project_id", ""))
-        runtime.resume(approval, body.approved)
+        if not runtime.resume(approval, body.approved):
+            raise HTTPException(status_code=409, detail={
+                "code": "APPROVAL_ALREADY_DECIDED",
+                "message": "这个批准已经用过；不会再次执行工具",
+            })
         return {"approval": store.get_approval(approval_id).model_dump(mode="json"),
                 "events": [event.model_dump(mode="json") for event in store.list_events(approval.thread_id, 0, 500)
                            if event.run_id == approval.run_id]}

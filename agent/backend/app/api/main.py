@@ -242,7 +242,7 @@ class AppState:
             artifact = self._save_aero_artifact(project, "compute", {
                 "analysis": "VSPAEROComputeGeometry",
                 "components": components,
-            })
+            }, task_id=context.task.id)
             self.database.add_event(project.id, "aerodynamics", "analysis", "VSPAERO 几何计算完成")
             return {"artifact_id": artifact.id, "analysis": "VSPAEROComputeGeometry"}
 
@@ -263,7 +263,7 @@ class AppState:
             "converged": all(case["converged"] for case in cases) if cases else False,
             "reference": reference,
             "warnings": warnings,
-        })
+        }, task_id=context.task.id)
         project.stage = DesignStage.aerodynamics
         project.updated_at = utcnow()
         self.database.save_project(project)
@@ -429,14 +429,20 @@ class AppState:
                 fields[str(name)] = value
         return fields
 
-    def _save_aero_artifact(self, project: Project, mode: str, payload: dict[str, Any]) -> Any:
+    def _save_aero_artifact(self, project: Project, mode: str, payload: dict[str, Any],
+                            task_id: str | None = None) -> Any:
+        metadata: dict[str, Any] = {"mode": mode, "analysis": payload.get("analysis")}
+        if task_id:
+            # Bind the result to the task that produced it; readers must never use
+            # "the latest sweep" as a substitute for this job's own result.
+            metadata["task_id"] = task_id
         artifact = self.artifacts.create(
             artifact_id=new_id(),
             project_id=project.id,
             revision_id=project.current_revision_id,
             artifact_type="aero_result",
             json_payload={"mode": mode, **payload},
-            metadata={"mode": mode, "analysis": payload.get("analysis")},
+            metadata=metadata,
         )
         self.database.save_artifact(artifact)
         return artifact

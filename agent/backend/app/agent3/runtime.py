@@ -38,10 +38,12 @@ class Runtime:
     # ------------------------------------------------------------- execution
 
     def run_turn(self, thread: Thread, run: Run, text: str) -> None:
+        # Rebuild the conversation from durable events so a follow-up ("刚才那一个")
+        # still refers to the same model, revision and evidence.
+        transcript = self._history(thread.id)
         self.store.append_event(thread.id, "user_message", {"text": text}, run.id)
         self.store.set_thread_status(thread.id, "running")
-        transcript = [{"role": "system", "content": SYSTEM},
-                      {"role": "user", "content": text}]
+        transcript.append({"role": "user", "content": text})
         try:
             self._loop(thread, run, transcript)
         except Exception as error:  # noqa: BLE001 - a failed run is an event, not a crash
@@ -49,26 +51,29 @@ class Runtime:
             self.store.finish_run(run.id, "failed", str(error)[:800])
             self.store.set_thread_status(thread.id, "failed")
 
-    def resume(self, approval: Approval, approved: bool) -> None:
+    def resume(self, approval: Approval, approved: bool) -> bool:
+        """Continue a paused run. Returns False when this approval was already used."""
         thread = self.store.get_thread(approval.thread_id)
         if thread is None:
-            return
-        self.store.decide_approval(approval.id, approved)
+            return False
+        claimed = self.store.claim_approval(approval.id, approved)
+        if claimed is None:
+            return False
         self.store.append_event(thread.id, "approval_decided",
                                 {"approval_id": approval.id, "approved": approved}, approval.run_id)
-        state = approval.call.arguments.get("__state") or {}
-        transcript = state.get("transcript") or []
+        transcript = self._history(thread.id)
         if not approved:
             transcript.append({"role": "user", "content": f"用户拒绝了工具 {approval.call.name}。换一种不需要该操作的方式继续。"})
             self.store.set_thread_status(thread.id, "running")
             self._loop(thread, Run(id=approval.run_id, thread_id=thread.id), transcript)
-            return
+            return True
         call = approval.call
         result = self.registry.execute(call, thread.id)
         self._emit_result(thread, approval.run_id, call, result)
         transcript.append({"role": "user", "content": f"工具 {call.name} 结果: {json.dumps(result.data, ensure_ascii=False)[:2000] if result.ok else result.error}"})
         self.store.set_thread_status(thread.id, "running")
         self._loop(thread, Run(id=approval.run_id, thread_id=thread.id), transcript)
+        return True
 
     def _loop(self, thread: Thread, run: Run, transcript: list[dict[str, Any]]) -> None:
         for step in range(MAX_STEPS):
@@ -98,7 +103,6 @@ class Runtime:
                     "effect": spec.effect if spec else "unknown",
                 }, run.id)
                 if spec is None or self.registry.needs_approval(spec):
-                    call.arguments["__state"] = {"transcript": transcript}
                     approval = approval_for(run.id, thread.id, call,
                                             f"{call.name} 需要确认" if spec else "未知工具")
                     self.store.save_approval(approval)
@@ -122,6 +126,26 @@ class Runtime:
                                 {"content": "这一步的预算用完了。要继续吗？"}, run.id)
         self.store.finish_run(run.id, "done")
         self.store.set_thread_status(thread.id, "idle")
+
+    def _history(self, thread_id: str, limit: int = 40) -> list[dict[str, Any]]:
+        """Compact replay of the thread: what was asked, answered and observed."""
+        messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM}]
+        for event in self.store.list_events(thread_id)[-limit:]:
+            payload = event.payload or {}
+            if event.type == "user_message":
+                messages.append({"role": "user", "content": str(payload.get("text", ""))})
+            elif event.type == "assistant_message":
+                messages.append({"role": "assistant", "content": str(payload.get("content", ""))})
+            elif event.type == "plan":
+                steps = "; ".join(str(step) for step in payload.get("steps") or [])
+                messages.append({"role": "user", "content": f"上一轮计划：{steps}"})
+            elif event.type == "tool_result":
+                outcome = payload.get("summary") or payload.get("error") or ""
+                data = payload.get("data")
+                detail = json.dumps(data, ensure_ascii=False)[:600] if data is not None else ""
+                messages.append({"role": "user", "content": (
+                    f"工具 {payload.get('tool')} 结果：{outcome} {detail}").strip()})
+        return messages
 
     def _emit_result(self, thread: Thread, run_id: str, call: ToolCall, result: Any) -> None:
         self.store.append_event(thread.id, "tool_result", {
@@ -155,6 +179,15 @@ class Runtime:
 
     def _rule_action(self, text: str) -> dict[str, Any]:
         lowered = text.lower()
+        if any(word in text for word in ("设计一架", "估算尺寸", "初步尺寸", "尺寸估算")):
+            return {"action": "tool", "tool": "sizing.estimate", "args": {},
+                    "reason": "按已确认需求做概念尺寸估算"}
+        if any(word in text for word in ("构建几何", "生成几何", "建几何")):
+            return {"action": "tool", "tool": "geometry.build", "args": {},
+                    "reason": "提交几何构建作业"}
+        if any(word in text for word in ("性能", "续航", "航程")):
+            return {"action": "answer", "content": (
+                "性能评估需要一个已完成的扫描作业编号；请先跑一次气动扫描，再把 task_id 给我。")}
         if any(word in text for word in ("翼展", "展长", "面积", "参数")):
             return {"action": "tool", "tool": "model.inspect", "args": {},
                     "reason": "先读取当前模型和参数"}
