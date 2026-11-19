@@ -64,12 +64,12 @@ def test_invalid_arguments_and_unknown_tools():
     assert host.calls == []
 
 
-def test_host_failure_is_reported_as_a_tool_error():
+def test_host_failure_propagates_so_the_task_can_pause():
     class Failing(RecordingHost):
         def call(self, api, arguments):
             raise HostError("page closed")
 
-    with pytest.raises(ToolError, match="page closed"):
+    with pytest.raises(HostError, match="page closed"):
         call_analysis_tool("execute_analysis", Failing(), {"analysis": "VSPAEROSweep"})
 
 

@@ -23,6 +23,7 @@ class BuildResult:
         self.geoms: dict[str, str] = {}
         self.api_calls: list[str] = []
         self.tool_executions: list[Any] = []
+        self.parm_index: dict[str, list[tuple[str, str, str]]] = {}
         self.warnings: list[str] = []
         self.checks: dict[str, bool] = {}
         self.model_path: str | None = None
@@ -37,10 +38,7 @@ def _call(host: ComputeHost, result: BuildResult, api: str, args: dict[str, Any]
     result envelope.
     """
     result.api_calls.append(api)
-    try:
-        return host.call(api, args)
-    except HostError as error:
-        raise GeometryBuildError(f"{api}: {error}") from error
+    return host.call(api, args)
 
 
 def _tool(host: ComputeHost, result: BuildResult, name: str, args: dict[str, Any], context: ToolContext | None = None) -> Any:
@@ -48,31 +46,48 @@ def _tool(host: ComputeHost, result: BuildResult, name: str, args: dict[str, Any
         execution = call_tool(name, host, args, context)
     except ToolError as error:
         raise GeometryBuildError(str(error)) from error
+    except HostError:
+        raise
     result.api_calls.extend(execution.api_calls)
     result.tool_executions.append(execution)
     return execution.outputs
 
 
+def _parm_index(host: ComputeHost, result: BuildResult, geom_id: str,
+                context: ToolContext | None = None) -> list[tuple[str, str, str]]:
+    """(id, name, group) for every parameter, fetched once per geometry."""
+    cached = result.parm_index.get(geom_id)
+    if cached is not None:
+        return cached
+    rows = _tool(host, result, "parm_index", {"geom_id": geom_id}, context)
+    index = [(str(row[0]), str(row[1]), str(row[2])) for row in (rows or [])]
+    result.parm_index[geom_id] = index
+    return index
+
+
 def _set_wing_span(host: ComputeHost, result: BuildResult, geom_id: str, span: float, context: ToolContext | None = None) -> bool:
-    """Set the outermost wing section's semi-span by parm id."""
-    parm_ids = _call(host, result, "GetGeomParmIDs", {"geom_id": geom_id})
-    if not isinstance(parm_ids, list):
-        return False
-    spans: list[str] = []
-    for parm_id in parm_ids:
-        name = _call(host, result, "GetParmName", {"parm_id": parm_id})
-        if str(name) != "Span":
-            continue
-        group = _call(host, result, "GetParmGroupName", {"parm_id": parm_id})
-        if str(group) == "XSec":
-            spans.append(str(parm_id))
+    """Set every wing section's semi-span by parm id."""
+    spans = [parm_id for parm_id, name, group in _parm_index(host, result, geom_id, context)
+             if name == "Span" and group == "XSec"]
     if len(spans) < 2:
         return False
     # Wing section Span is semi-span. Both default sections are independent;
     # setting only the tip leaves the root's default span in place and produces
     # the wrong TotalSpan after Update. Set every section consistently.
-    for parm_id in spans:
-        _tool(host, result, "set_parameter_by_id", {"parm_id": parm_id, "value": span / 2.0}, context)
+    _tool(host, result, "set_parms_by_id",
+          {"items": [{"parm_id": parm_id, "value": span / 2.0} for parm_id in spans]}, context)
+    return True
+
+
+def _set_wing_chords(host: ComputeHost, result: BuildResult, geom_id: str, chord: float,
+                     context: ToolContext | None = None) -> bool:
+    """Set every wing section's root and tip chord to the same value."""
+    chords = [parm_id for parm_id, name, group in _parm_index(host, result, geom_id, context)
+              if group == "XSec" and name in ("Root_Chord", "Tip_Chord")]
+    if not chords:
+        return False
+    _tool(host, result, "set_parms_by_id",
+          {"items": [{"parm_id": parm_id, "value": chord} for parm_id in chords]}, context)
     return True
 
 
@@ -86,10 +101,17 @@ def build_geometry(host: ComputeHost, plan: GeometryPlan, *, export_to: str | No
         result.geoms[component.key] = str(geom_id)
         _tool(host, result, "set_geom_name", {"geom_id": geom_id, "name": component.name}, context)
 
-    for parameter in plan.parameters:
+    # Chords first, then span: with the section driver on taper, changing the chord
+    # rescales the span, so setting span last is what makes both values stick.
+    order = {"Chord": 0, "TotalSpan": 1, "TotalArea": 2}
+    for parameter in sorted(plan.parameters, key=lambda item: order.get(item.name, 3)):
         geom_id = result.geoms.get(parameter.geom)
         if geom_id is None:
             raise GeometryBuildError(f"parameter {parameter.name} targets unknown component {parameter.geom}")
+        if parameter.name == "Chord":
+            if not _set_wing_chords(host, result, geom_id, parameter.value, context):
+                result.warnings.append(f"{parameter.geom}: 未能设置翼段弦长")
+            continue
         if parameter.name == "TotalSpan":
             # TotalSpan is derived from the wing sections, so set the tip section's
             # span by parm id: a later Update would otherwise re-derive the default.

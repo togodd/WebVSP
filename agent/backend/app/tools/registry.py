@@ -8,6 +8,7 @@ persist that envelope as evidence without knowing the tool implementation.
 from __future__ import annotations
 
 import base64
+import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -40,6 +41,7 @@ class ToolExecutionResult(BaseModel):
     revision_id: str | None = None
     task_id: str | None = None
     runtime: RuntimeVersion = Field(default_factory=RuntimeVersion)
+    duration_ms: float | None = None
 
 
 # Backwards-compatible name for Phase 0 callers; new code should use the full name.
@@ -102,6 +104,19 @@ class AddSubSurfArgs(BaseModel):
     geom_id: str = Field(min_length=1)
     type: int = 3
     surfindex: int = 0
+
+
+class ParmIndexArgs(BaseModel):
+    geom_id: str = Field(min_length=1)
+
+
+class ParmValue(BaseModel):
+    parm_id: str = Field(min_length=1)
+    value: float
+
+
+class SetParmsArgs(BaseModel):
+    items: list[ParmValue] = Field(min_length=1)
 
 
 class ModelPathArgs(BaseModel):
@@ -177,6 +192,14 @@ def _set_vsp_file_name(host: ComputeHost, args: ModelPathArgs, calls: list[str])
     return _call(host, "SetVSP3FileName", {"file_name": args.path}, calls)
 
 
+def _parm_index(host: ComputeHost, args: ParmIndexArgs, calls: list[str]) -> Any:
+    return _call(host, "parm_index", {"geom_id": args.geom_id}, calls)
+
+
+def _set_parms_by_id(host: ComputeHost, args: SetParmsArgs, calls: list[str]) -> Any:
+    return _call(host, "set_parms_by_id", {"items": [item.model_dump() for item in args.items]}, calls)
+
+
 def _update(host: ComputeHost, _args: BaseModel, calls: list[str]) -> Any:
     return _call(host, "Update", {}, calls)
 
@@ -211,6 +234,8 @@ TOOLS: dict[str, Tool] = {
         Tool("add_subsurface", "Add a subsurface to a geometry", AddSubSurfArgs, _add_subsurf),
         Tool("set_geom_name", "Set a geometry name", SetGeomNameArgs, _set_geom_name),
         Tool("update_model", "Update OpenVSP after a batch of changes", EmptyArgs, _update),
+        Tool("parm_index", "List (id, name, group) for a geometry in one call", ParmIndexArgs, _parm_index),
+        Tool("set_parms_by_id", "Set several parameters by id in one call", SetParmsArgs, _set_parms_by_id),
         Tool("set_vsp_file_name", "Point the live model at a /work path", ModelPathArgs, _set_vsp_file_name),
         Tool("get_geom_parm_ids", "List parameter ids for a geometry", GeomIdArgs, _get_geom_parm_ids),
         Tool("get_parm_name", "Read a parameter name", ParmIdArgs, _get_parm_name),
@@ -234,10 +259,11 @@ def call_tool(
     except Exception as error:  # noqa: BLE001 - surfaced as a tool error
         raise ToolError(f"{name}: invalid arguments: {error}") from error
     calls: list[str] = []
-    try:
-        value = tool.run(host, args, calls)
-    except HostError as error:
-        raise ToolError(f"{name}: {error}") from error
+    # A HostError means the page went away: let it through so the task runner can
+    # pause the task instead of reporting a tool bug.
+    started = time.perf_counter()
+    value = tool.run(host, args, calls)
+    duration_ms = round((time.perf_counter() - started) * 1000.0, 1)
     result = ToolExecutionResult(
         execution_id=uuid.uuid4().hex[:12],
         tool_name=name,
@@ -248,6 +274,7 @@ def call_tool(
         revision_id=context.revision_id if context else None,
         task_id=context.task_id if context else None,
         runtime=context.runtime if context else RuntimeVersion(),
+        duration_ms=duration_ms,
     )
     if context and context.record:
         context.record(result)

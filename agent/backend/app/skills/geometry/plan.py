@@ -63,9 +63,14 @@ def plan_geometry(requirements: Requirements, sizing: SizingResult, *, layout: L
 
     plan = GeometryPlan(layout=layout)
     plan.components.append(Component(key="wing", geom_type="WING", name="Wing", symmetry=True))
+    # A constant chord keeps the section layout simple; the plan records the
+    # chord so the builder can set both sections instead of trusting the default.
+    chord = area / span
+    # Area is derived from chord x span; setting TotalArea as well would rescale
+    # the sections after both are applied, so it is only checked, never written.
     plan.parameters += [
         ParameterSet(geom="wing", name="TotalSpan", group="WingGeom", value=round(span, 4), unit="m"),
-        ParameterSet(geom="wing", name="TotalArea", group="WingGeom", value=round(area, 4), unit="m^2"),
+        ParameterSet(geom="wing", name="Chord", group="XSec", value=round(chord, 4), unit="m"),
     ]
     plan.expected["wing.span"] = round(span, 4)
     plan.expected["wing.area"] = round(area, 4)
@@ -77,7 +82,8 @@ def plan_geometry(requirements: Requirements, sizing: SizingResult, *, layout: L
         plan.components.append(Component(key="htail", geom_type="WING", name="HorizontalTail", symmetry=True))
         plan.parameters += [
             ParameterSet(geom="htail", name="TotalSpan", group="WingGeom", value=round(tail_span, 4), unit="m"),
-            ParameterSet(geom="htail", name="TotalArea", group="WingGeom", value=round(tail_area, 4), unit="m^2"),
+            ParameterSet(geom="htail", name="Chord", group="XSec",
+                         value=round(tail_area / tail_span, 4), unit="m"),
         ]
         plan.expected["htail.span"] = round(tail_span, 4)
 
@@ -87,7 +93,8 @@ def plan_geometry(requirements: Requirements, sizing: SizingResult, *, layout: L
         plan.components.append(Component(key="vtail", geom_type="WING", name="VerticalTail"))
         plan.parameters += [
             ParameterSet(geom="vtail", name="TotalSpan", group="WingGeom", value=round(fin_span, 4), unit="m"),
-            ParameterSet(geom="vtail", name="TotalArea", group="WingGeom", value=round(fin_area, 4), unit="m^2"),
+            ParameterSet(geom="vtail", name="Chord", group="XSec",
+                         value=round(fin_area / fin_span, 4), unit="m"),
         ]
         plan.expected["vtail.span"] = round(fin_span, 4)
 

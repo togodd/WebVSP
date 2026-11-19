@@ -9,12 +9,12 @@ from a host-dependent task: the task pauses when the page closes.
 """
 from __future__ import annotations
 
+import time
 import uuid
 from typing import Any, Callable
 
 from pydantic import BaseModel, Field
 
-from app.compute.host import HostError
 from app.domain.schemas import RuntimeVersion
 from app.tools.registry import EmptyArgs, ToolContext, ToolError, ToolExecutionResult
 
@@ -168,10 +168,10 @@ def call_analysis_tool(
         args = tool.schema.model_validate(arguments)
     except Exception as error:  # noqa: BLE001 - surfaced as a tool error
         raise ToolError(f"{name}: invalid arguments: {error}") from error
-    try:
-        value, calls, extra = tool.run(host, args)
-    except HostError as error:
-        raise ToolError(f"{name}: {error}") from error
+    # HostError is a lost host, not a bad call: let the task runner pause on it.
+    started = time.perf_counter()
+    value, calls, extra = tool.run(host, args)
+    duration_ms = round((time.perf_counter() - started) * 1000.0, 1)
     result = AnalysisToolResult(
         execution_id=uuid.uuid4().hex[:12],
         tool_name=name,
@@ -183,6 +183,7 @@ def call_analysis_tool(
         revision_id=context.revision_id if context else None,
         task_id=context.task_id if context else None,
         runtime=context.runtime if context else RuntimeVersion(),
+        duration_ms=duration_ms,
         **extra,
     )
     if context and context.record:

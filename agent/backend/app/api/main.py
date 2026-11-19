@@ -154,13 +154,13 @@ class AppState:
             raise ValueError("no WebVSP host connected")
         path = f"/work/{project.id}-{task.id}.vsp3"
         context.progress(0.2, "build_geometry")
-        context = ToolContext(
+        tool_context = ToolContext(
             project_id=project.id,
             revision_id=project.current_revision_id,
             task_id=task.id,
             record=self.database.save_tool_execution,
         )
-        result = build_geometry(host, plan, export_to=path, context=context)
+        result = build_geometry(host, plan, export_to=path, context=tool_context)
         context.progress(0.7, "export_model")
         artifact = self.artifacts.create(
             artifact_id=new_id(),
@@ -227,12 +227,14 @@ class AppState:
             return {"artifact_id": artifact.id, "analysis": "VSPAEROComputeGeometry"}
 
         context.progress(0.35, "sweep_setup")
-        cases, warnings = self._run_sweep(host, tool_context, task.payload)
+        reference = self._reference_quantities(project.id)
+        cases, warnings = self._run_sweep(host, tool_context, task.payload, reference=reference)
         context.progress(0.9, "sweep_results")
         artifact = self._save_aero_artifact(project, "sweep", {
             "analysis": "VSPAEROSweep",
             "cases": cases,
             "converged": all(case["converged"] for case in cases) if cases else False,
+            "reference": reference,
             "warnings": warnings,
         })
         project.stage = DesignStage.aerodynamics
@@ -250,7 +252,19 @@ class AppState:
                                tool_context)
         call_analysis_tool("execute_analysis", host, {"analysis": "VSPAEROComputeGeometry"}, tool_context)
 
+    def _reference_quantities(self, project_id: str) -> dict[str, float]:
+        """The reference area/span/chord the coefficients are computed against."""
+        sizing = self.database.get_sizing(project_id)
+        if not sizing:
+            return {}
+        return {
+            "sref": float(sizing.get("wing_area_m2") or 0.0),
+            "bref": float(sizing.get("span_m") or 0.0),
+            "cref": float(sizing.get("mean_chord_m") or 0.0),
+        }
+
     def _run_sweep(self, host: Any, tool_context: ToolContext, payload: dict[str, Any],
+                   reference: dict[str, float] | None = None,
                    wait_seconds: float = 120.0) -> tuple[list[dict[str, Any]], list[str]]:
         analysis = "VSPAEROSweep"
         call_analysis_tool("analysis_defaults", host, {"analysis": analysis}, tool_context)
@@ -270,6 +284,13 @@ class AppState:
             call_analysis_tool("analysis_set_int", host, {"analysis": analysis, "name": name, "values": values}, tool_context)
         for name, values in doubles:
             call_analysis_tool("analysis_set_double", host, {"analysis": analysis, "name": name, "values": values}, tool_context)
+        # Pin the reference quantities: VSPAERO's defaults are not our geometry.
+        for name, value in (reference or {}).items():
+            if value and name in ("sref", "bref", "cref"):
+                call_analysis_tool("analysis_set_double", host, {
+                    "analysis": analysis, "name": {"sref": "Sref", "bref": "bref", "cref": "cref"}[name],
+                    "values": [float(value)],
+                }, tool_context)
         call_analysis_tool("execute_analysis", host, {"analysis": analysis}, tool_context)
 
         # The sweep runs the solver in a worker. Each alpha case becomes its own

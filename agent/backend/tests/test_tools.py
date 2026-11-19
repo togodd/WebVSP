@@ -46,14 +46,14 @@ def test_unknown_tool_is_an_error():
         call_tool("launch_native_vsp", RecordingHost(), {})
 
 
-def test_host_failure_becomes_a_tool_error():
+def test_host_failure_propagates_so_the_task_can_pause():
     host = RecordingHost()
 
     def failing(api: str, arguments: dict):
         raise HostError("bridge is not connected")
 
     host.call = failing  # type: ignore[method-assign]
-    with pytest.raises(ToolError, match="bridge is not connected"):
+    with pytest.raises(HostError, match="bridge is not connected"):
         call_tool("create_geom", host, {"type": "WING"})
 
 
