@@ -104,6 +104,9 @@ class AppState:
     def resume_design(self, project: Project, concept_id: str) -> DesignRevision:
         config = {"configurable": {"thread_id": project.id}}
         result = self.graph.invoke(_resume(concept_id), config)
+        sizing = result.get("sizing")
+        if isinstance(sizing, dict):
+            self.database.save_sizing(project.id, None, sizing)
         revision = DesignRevision(
             id=new_id(),
             project_id=project.id,
@@ -193,6 +196,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "project": project,
             "requirements": current.database.get_requirements(project_id),
             "concepts": [concept.model_dump(mode="json") for concept in current.database.list_concepts(project_id)],
+            "sizing": current.database.get_sizing(project_id),
             "assumptions": current.database.list_assumptions(project_id),
             "constraints": current.database.list_constraints(project_id),
             "tasks": [task.model_dump(mode="json") for task in current.database.list_tasks(project_id)],
@@ -306,6 +310,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if task is None:
             raise HTTPException(status_code=404, detail="task not found")
         return task.model_dump(mode="json")
+
+    @app.get("/api/projects/{project_id}/sizing")
+    def get_sizing(project_id: str, request: Request) -> dict[str, Any]:
+        current = agent(request)
+        sizing = current.database.get_sizing(project_id)
+        if sizing is None:
+            raise HTTPException(status_code=404, detail="no sizing result yet")
+        return sizing
 
     @app.get("/api/projects/{project_id}/artifacts")
     def list_artifacts(project_id: str, request: Request) -> list[dict[str, Any]]:

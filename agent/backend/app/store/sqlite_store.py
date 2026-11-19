@@ -82,6 +82,14 @@ CREATE TABLE IF NOT EXISTS concepts (
     PRIMARY KEY (project_id, id)
 );
 
+CREATE TABLE IF NOT EXISTS sizing_results (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    revision_id TEXT,
+    payload TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (project_id)
+);
+
 CREATE TABLE IF NOT EXISTS decisions (
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -163,7 +171,7 @@ class Database:
         connection.execute("PRAGMA foreign_keys = ON")
         return connection
 
-    SCHEMA_VERSION = 2
+    SCHEMA_VERSION = 3
 
     def init(self) -> None:
         with self.connect() as connection:
@@ -172,7 +180,7 @@ class Database:
                 # Phase 0/1 data is local scratch: rebuild rather than migrate.
                 for table in ("events", "task_events", "tasks", "artifacts", "approvals",
                               "decisions", "concepts", "constraints", "assumptions",
-                              "requirements", "design_revisions", "projects"):
+                              "sizing_results", "requirements", "design_revisions", "projects"):
                     connection.execute(f"DROP TABLE IF EXISTS {table}")
             connection.executescript(SCHEMA)
             connection.execute(f"PRAGMA user_version = {self.SCHEMA_VERSION}")
@@ -330,6 +338,24 @@ class Database:
                 "SELECT payload FROM constraints WHERE project_id = ? ORDER BY id", (project_id,)
             ).fetchall()
         return [json.loads(row["payload"]) for row in rows]
+
+    def save_sizing(self, project_id: str, revision_id: str | None, payload: dict[str, Any]) -> None:
+        with self.transaction() as connection:
+            connection.execute(
+                """INSERT INTO sizing_results (project_id, revision_id, payload, updated_at)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT(project_id) DO UPDATE SET
+                     revision_id=excluded.revision_id, payload=excluded.payload,
+                     updated_at=excluded.updated_at""",
+                (project_id, revision_id, _json(payload), utcnow().isoformat()),
+            )
+
+    def get_sizing(self, project_id: str) -> dict[str, Any] | None:
+        with self.transaction() as connection:
+            row = connection.execute(
+                "SELECT payload FROM sizing_results WHERE project_id = ?", (project_id,)
+            ).fetchone()
+        return json.loads(row["payload"]) if row else None
 
     # ------------------------------------------------------------ approvals
 

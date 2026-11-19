@@ -23,6 +23,7 @@ from app.domain.schemas import (
     Propulsion,
     Requirements,
 )
+from app.skills.sizing.sizing import size_concept
 
 
 class DesignGraphState(TypedDict, total=False):
@@ -32,6 +33,7 @@ class DesignGraphState(TypedDict, total=False):
     feasibility: list[dict[str, Any]]
     concepts: list[dict[str, Any]]
     approved_concept_id: str | None
+    sizing: dict[str, Any] | None
     stage: str
     notes: Annotated[list[str], lambda left, right: (left or []) + (right or [])]
 
@@ -139,9 +141,19 @@ def await_concept_approval(state: DesignGraphState) -> dict[str, Any]:
 
 
 def finalize_revision(state: DesignGraphState) -> dict[str, Any]:
+    approved = state.get("approved_concept_id")
+    concepts = [Concept.model_validate(item) for item in state.get("concepts") or []]
+    concept = next((item for item in concepts if item.id == approved), None)
+    if concept is None:
+        return {"stage": "sizing", "notes": [f"批准的概念不存在：{approved}"]}
+    try:
+        result = size_concept(_requirements(state), concept)
+    except ValueError as error:
+        return {"stage": "sizing", "notes": [f"初步尺寸失败：{error}"]}
     return {
         "stage": "sizing",
-        "notes": [f"已批准概念 {state.get('approved_concept_id')}"],
+        "sizing": result.model_dump(mode="json"),
+        "notes": [f"已批准概念 {approved}"],
     }
 
 
