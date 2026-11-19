@@ -33,6 +33,7 @@ from app.domain.schemas import (
 from app.graph.workflow import build_design_graph, pending_interrupt
 from app.skills.geometry.build import build_geometry
 from app.skills.geometry.plan import plan_geometry
+from app.skills.concepts.comparison import compare_concepts
 from app.skills.requirements.analyze import analyze as analyze_requirements
 from app.skills.sizing.sizing import SizingResult
 from app.tools.registry import ToolContext
@@ -104,6 +105,16 @@ class AppState:
             payload=payload,
         )
         self.database.save_approval(approval)
+        comparison = result.get("comparison")
+        if isinstance(comparison, dict):
+            artifact = self.artifacts.create(
+                artifact_id=new_id(),
+                project_id=project.id,
+                revision_id=project.current_revision_id,
+                artifact_type="concept_comparison",
+                json_payload=comparison,
+            )
+            self.database.save_artifact(artifact)
         project.stage = DesignStage.concepts
         project.status = ProjectStatus.waiting_for_user
         project.updated_at = utcnow()
@@ -301,6 +312,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "requirements": current.database.get_requirements(project_id),
             "concepts": [concept.model_dump(mode="json") for concept in current.database.list_concepts(project_id)],
             "sizing": current.database.get_sizing(project_id),
+            "comparison": next(
+                (json.loads(current.artifacts.read_bytes(artifact.content_hash).decode("utf-8"))
+                 for artifact in reversed(current.database.list_artifacts(project_id))
+                 if artifact.type == "concept_comparison"),
+                None,
+            ),
             "geometry": next(
                 (artifact.model_dump(mode="json")
                  for artifact in reversed(current.database.list_artifacts(project_id))
@@ -360,6 +377,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             current.database.add_event(project_id, "requirements", "requirements", "需求已从文本提取并确认")
             result["applied"] = True
         return result
+
+    @app.post("/api/projects/{project_id}/concepts/compare")
+    def compare_concepts_endpoint(project_id: str, request: Request) -> dict[str, Any]:
+        current = agent(request)
+        project = current.database.get_project(project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        requirements = current.database.get_requirements(project_id)
+        if requirements is None:
+            raise HTTPException(status_code=409, detail="requirements are missing")
+        comparison = compare_concepts(Requirements.model_validate(requirements))
+        return comparison.model_dump(mode="json")
 
     @app.post("/api/projects/{project_id}/design/start", response_model=Task)
     def start_design(project_id: str, request: Request) -> Task:

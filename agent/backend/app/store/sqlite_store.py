@@ -314,7 +314,7 @@ class Database:
     def list_concepts(self, project_id: str) -> list[Concept]:
         with self.transaction() as connection:
             rows = connection.execute(
-                "SELECT payload FROM concepts WHERE project_id = ? ORDER BY id", (project_id,)
+                "SELECT payload FROM concepts WHERE project_id = ? ORDER BY rowid", (project_id,)
             ).fetchall()
         return [Concept.model_validate(json.loads(row["payload"])) for row in rows]
 

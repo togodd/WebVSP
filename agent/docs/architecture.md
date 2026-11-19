@@ -40,7 +40,9 @@ A tool is a named, schema-checked call into the bridge, not a new implementation
 | `create_geom(type, parent)` | `AddGeom` |
 | `set_parameter(id, name, group, value)` | `SetParmVal` + `Update` |
 | `run_mass_props(set)` | `ComputeMassProps` |
-| `run_vspaero(case)` | `SetAnalysisInputDefaults` / `ExecAnalysis('VSPAEROComputeGeometry')` / result getters |
+| `analysis_defaults` / `analysis_set_int` / `analysis_set_double` | `SetAnalysisInputDefaults`, `Set*AnalysisInput` |
+| `execute_analysis` | `ExecAnalysis` (`VSPAEROComputeGeometry`, `VSPAEROSweep`) |
+| `find_results` / `get_double_results` | `FindResultsID`, `GetDoubleResults` |
 | `export_model(path)` | `WriteVSPFile` |
 
 Every tool returns the API's own result plus the artifact and evidence ids.
@@ -75,6 +77,14 @@ current product decision is page-bound execution, not a headless or native runti
 Verified in Chromium against the real engine: `AddGeom` returned a geom id,
 `GetGeomTypeName` returned `Wing`, `SetParmVal` moved `TotalSpan` from 18 to 4 and
 `GetParmVal` read it back, `ComputeMassProps` returned a result id.
+
+## Concept comparison
+
+`app/skills/concepts/comparison.py` sizes every candidate with the same
+`size_concept` call and ranks them by hard-constraint violations, then cruise power,
+then concept-level mass. The workflow stores the comparison, the approval card shows
+the sized candidates, and `POST /api/projects/{id}/concepts/compare` returns the same
+table without starting a run.
 
 ## Consequences for earlier plans
 

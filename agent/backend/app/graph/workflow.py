@@ -23,6 +23,7 @@ from app.domain.schemas import (
     Propulsion,
     Requirements,
 )
+from app.skills.concepts.comparison import compare_concepts
 from app.skills.sizing.sizing import size_concept
 
 
@@ -33,6 +34,7 @@ class DesignGraphState(TypedDict, total=False):
     feasibility: list[dict[str, Any]]
     concepts: list[dict[str, Any]]
     approved_concept_id: str | None
+    comparison: dict[str, Any] | None
     sizing: dict[str, Any] | None
     stage: str
     notes: Annotated[list[str], lambda left, right: (left or []) + (right or [])]
@@ -103,29 +105,35 @@ def feasibility_screen(state: DesignGraphState) -> dict[str, Any]:
 
 def generate_concepts(state: DesignGraphState) -> dict[str, Any]:
     requirements = _requirements(state)
-    layout = requirements.aircraft.layout or Layout.conventional
-    seed = CONCEPT_SEEDS[layout]
-    mtow = requirements.aircraft.mtow.normalized_value if requirements.aircraft.mtow else None
-    endurance = (
-        requirements.mission.endurance.normalized_value / 3600.0
-        if requirements.mission.endurance else None
-    )
-    concepts = [
-        Concept(
-            id=f"concept-{layout.value}",
-            name=seed["name"],
-            layout=layout,
-            propulsion=requirements.propulsion.type,
-            geometry_strategy=seed["geometry_strategy"],
-            advantages=list(seed["advantages"]),
-            risks=list(seed["risks"]),
-            screening=ConceptScreening(
-                estimated_mass_kg=mtow,
-                endurance_h=endurance,
-            ),
-        ).model_dump(mode="json")
-    ]
-    return {"concepts": concepts, "stage": "concepts"}
+    comparison = compare_concepts(requirements)
+    concepts: list[dict[str, Any]] = []
+    for candidate in comparison.candidates:
+        result = next((item for item in comparison.results if item.concept_id == candidate.id), None)
+        seed = CONCEPT_SEEDS[candidate.layout]
+        concepts.append(
+            Concept(
+                id=candidate.id,
+                name=candidate.name,
+                layout=candidate.layout,
+                propulsion=candidate.propulsion,
+                geometry_strategy=seed["geometry_strategy"],
+                advantages=list(seed["advantages"]),
+                risks=list(seed["risks"]) + ([result.warnings[0]] if result and result.warnings else []),
+                screening=ConceptScreening(
+                    estimated_mass_kg=result.mass.total_kg if result else None,
+                    wing_area_m2=result.wing_area_m2 if result else None,
+                    aspect_ratio=result.aspect_ratio if result else None,
+                    stall_speed_mps=result.stall_speed_mps if result else None,
+                    cruise_power_w=result.cruise_power_w if result else None,
+                    endurance_h=result.endurance_h if result else None,
+                ),
+            ).model_dump(mode="json")
+        )
+    return {
+        "concepts": concepts,
+        "comparison": comparison.model_dump(mode="json"),
+        "stage": "concepts",
+    }
 
 
 def await_concept_approval(state: DesignGraphState) -> dict[str, Any]:
