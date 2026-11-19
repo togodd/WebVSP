@@ -5,16 +5,19 @@ translation: the workflow, the store and the task runner do the work.
 """
 from __future__ import annotations
 
+import asyncio
+import json
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from app.artifacts.store import ArtifactStore
-from app.compute.host import BridgeHost
 from app.compute.registry import HostRegistry
+from app.compute.websocket_host import WebSocketHost
+from app.tools.registry import ToolError, call_tool
 from app.config import Settings, load_settings
 from app.domain.schemas import (
     Approval,
@@ -46,6 +49,11 @@ class StartDesign(BaseModel):
 class AnalyzeRequirements(BaseModel):
     text: str = Field(min_length=1)
     apply: bool = False
+
+
+class HostCall(BaseModel):
+    api: str = Field(min_length=1)
+    args: dict[str, Any] = Field(default_factory=dict)
 
 
 class Decision(BaseModel):
@@ -160,17 +168,46 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.agent = state
 
-    def agent(request: Request) -> AppState:
-        return request.app.state.agent
+    def agent(request: Request | WebSocket) -> AppState:
+        return request.app.state.agent  # type: ignore[union-attr]
 
     # -------------------------------------------------------------- health
 
-    @app.post("/api/host/connect")
-    def host_connect(request: Request) -> dict[str, Any]:
+    @app.websocket("/ws/host")
+    async def host_socket(websocket: WebSocket) -> None:
+        current = agent(websocket)  # type: ignore[arg-type]
+        await websocket.accept()
+        loop = asyncio.get_running_loop()
+
+        async def send(payload: str) -> None:
+            await websocket.send_text(payload)
+
+        host = WebSocketHost(send, loop)
+        current.hosts.connect(host)
+        try:
+            while True:
+                message = json.loads(await websocket.receive_text())
+                if message.get("type") == "hello":
+                    await websocket.send_text(json.dumps({"type": "welcome", "host": "webvsp"}))
+                    continue
+                host.resolve(message)
+        except WebSocketDisconnect:
+            pass
+        finally:
+            host.close()
+            current.hosts.disconnect()
+
+    @app.post("/api/host/call")
+    def host_call(body: HostCall, request: Request) -> dict[str, Any]:
+        """Run one API call on the connected page (tools and tests use this)."""
         current = agent(request)
-        # Phase 0: the page announces itself; the bridge transport arrives later.
-        current.hosts.connect(BridgeHost(lambda line: (_ for _ in ()).throw(RuntimeError("bridge transport not wired"))))
-        return {"connected": True, "resumed": len(current.runner.resume_waiting())}
+        host = current.hosts.host
+        if host is None:
+            raise HTTPException(status_code=409, detail="no WebVSP host connected")
+        try:
+            return {"value": host.call(body.api, body.args)}
+        except Exception as error:  # noqa: BLE001 - reported to the caller
+            raise HTTPException(status_code=502, detail=str(error)) from error
 
     @app.post("/api/host/disconnect")
     def host_disconnect(request: Request) -> dict[str, Any]:

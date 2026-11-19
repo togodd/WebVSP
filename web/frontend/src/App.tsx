@@ -22,6 +22,7 @@ import { useConsole } from './console/consoleStore'
 import { WasmToolbar } from './WasmToolbar'
 import { AgentDrawer } from './agent/AgentDrawer'
 import { useAgent } from './agent/store'
+import { startAgentBridge } from './agent/bridge'
 
 /** The right end of the top bar: the last error, dismissible by clicking it. */
 function TopBarStatus() {
@@ -126,6 +127,15 @@ export default function App() {
     const file = tree?.fileName?.split(/[\\/]/).pop()
     document.title = file ? `${file} — WebVSP` : 'WebVSP'
   }, [tree?.fileName])
+
+  // The page is the agent's compute host: it serves API calls while it is open.
+  useEffect(() => {
+    if (!connected) return
+    const stop = startAgentBridge({
+      onStatus: (up) => useAgent.getState().setHostConnected(up),
+    })
+    return stop
+  }, [connected])
 
   const agentOpen = useAgent((s) => s.open)
   const all = Object.values(windows).sort((a, b) => a.id - b.id)

@@ -60,6 +60,22 @@ Pure-Python work (requirements, sizing, mass/performance math) does not need a h
 and keeps running. The host is an interface (`ComputeHost.call(api, args)`), so a
 headless WebVSP worker could be added later without changing a tool.
 
+### The bridge, concretely
+
+- The page opens `ws://127.0.0.1:8765/ws/host` when the engine is ready
+  (`src/agent/bridge.ts`, started from `App.tsx`), sends `{"type":"hello"}`, and
+  reconnects every 2 s while closed.
+- The backend sends `{"id","api","args"}`; the page runs the call in its existing
+  Python session (`import openvsp as vsp`, keyword args matched by signature) and
+  answers `{"id","ok","value"}` or `{"id","ok":false,"error"}`.
+- `POST /api/host/call {"api","args"}` runs one call through the connected page and
+  returns its value; it is how tools and tests reach the engine.
+- The socket closing pauses host-bound tasks (see above).
+
+Verified in Chromium against the real engine: `AddGeom` returned a geom id,
+`GetGeomTypeName` returned `Wing`, `SetParmVal` moved `TotalSpan` from 18 to 4 and
+`GetParmVal` read it back, `ComputeMassProps` returned a result id.
+
 ## Consequences for earlier plans
 
 - "Backend Compute Runtime with native OpenVSP/VSPAERO" is withdrawn.

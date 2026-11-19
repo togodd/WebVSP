@@ -16,6 +16,7 @@ function storedDrawer(): boolean {
 interface AgentState {
   open: boolean
   connected: boolean
+  hostConnected: boolean
   busy: boolean
   error: string
   projectId: string | null
@@ -26,6 +27,7 @@ interface AgentState {
   toggle: () => void
   setDraft: (text: string) => void
   connect: () => Promise<void>
+  setHostConnected: (up: boolean) => void
   analyze: (apply?: boolean) => Promise<void>
   startDesign: () => Promise<void>
   refresh: () => Promise<void>
@@ -38,6 +40,7 @@ let poller: ReturnType<typeof setTimeout> | undefined
 export const useAgent = create<AgentState>((set, get) => ({
   open: storedDrawer(),
   connected: false,
+  hostConnected: false,
   busy: false,
   error: '',
   projectId: storedProject(),
@@ -73,6 +76,8 @@ export const useAgent = create<AgentState>((set, get) => ({
       set({ busy: false })
     }
   },
+
+  setHostConnected: (up) => set({ hostConnected: up }),
 
   analyze: async (apply = false) => {
     const { projectId, draft } = get()

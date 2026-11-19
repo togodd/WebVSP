@@ -1,0 +1,110 @@
+/**
+ * The page side of the host bridge: run API calls the agent asks for.
+ *
+ * The page owns the engine and the Python bridge. This module connects to the
+ * agent backend over a WebSocket and executes each requested `vsp.*` call in the
+ * existing Python session, so the agent operates the same model the user sees.
+ */
+import { runInConsole } from '../dualWasmProbe/pythonConsole'
+
+export interface BridgeOptions {
+  url?: string
+  onStatus?: (connected: boolean) => void
+}
+
+const PRELUDE = [
+  'import json, inspect',
+  'import openvsp as vsp',
+  '',
+  'def __bridge_call(api, args):',
+  '    fn = getattr(vsp, api, None)',
+  "    if fn is None:",
+  "        raise AttributeError('unknown API: ' + api)",
+  '    names = [n for n in inspect.signature(fn).parameters if n != "self"]',
+  '    kwargs = {k: v for k, v in args.items() if k in names}',
+  '    if len(kwargs) == len(args):',
+  '        return fn(**kwargs)',
+  '    return fn(*args.values())',
+  '',
+  'def __bridge(api, args):',
+  '    try:',
+  "        return json.dumps({'ok': True, 'value': __bridge_call(api, args)}, default=str)",
+  '    except Exception as error:',
+  "        return json.dumps({'ok': False, 'error': str(error)})",
+  '',
+].join('\n')
+
+/** Execute one API call in the page's Python session and return its value. */
+export async function runBridgeCall(api: string, args: Record<string, unknown>): Promise<unknown> {
+  const literal = JSON.stringify(args).replace(/'''/g, "\\'\\'\\'")
+  const code = [
+    PRELUDE,
+    `__bridge_result = __bridge(${JSON.stringify(api)}, json.loads(r'''${literal}'''))`,
+    '__bridge_result',
+  ].join('\n')
+  const run = await runInConsole(code)
+  if (!run.ok) throw new Error(run.error ?? 'python failed')
+  const match = run.value.match(/\{[\s\S]*\}/)
+  if (!match) throw new Error(`unexpected bridge output: ${run.value.slice(0, 120)}`)
+  const reply = JSON.parse(match[0]) as { ok: boolean; value?: unknown; error?: string }
+  if (!reply.ok) throw new Error(reply.error ?? 'bridge call failed')
+  return reply.value
+}
+
+/** Connect the page to the agent backend and serve its API calls until disposed. */
+export function startAgentBridge(options: BridgeOptions = {}): () => void {
+  const url = options.url ?? defaultSocketUrl()
+  let closed = false
+  let socket: WebSocket | null = null
+  let retry: ReturnType<typeof setTimeout> | undefined
+
+  const open = () => {
+    if (closed) return
+    socket = new WebSocket(url)
+    socket.onopen = () => {
+      options.onStatus?.(true)
+      socket?.send(JSON.stringify({ type: 'hello', runtime: { engine: 'webvsp' } }))
+    }
+    socket.onmessage = async (event) => {
+      let message: { id?: string; api?: string; args?: Record<string, unknown> }
+      try {
+        message = JSON.parse(String(event.data))
+      } catch {
+        return
+      }
+      if (!message.id || !message.api) return
+      try {
+        const value = await runBridgeCall(message.api, message.args ?? {})
+        socket?.send(JSON.stringify({ id: message.id, ok: true, value }))
+      } catch (error) {
+        socket?.send(JSON.stringify({
+          id: message.id,
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+        }))
+      }
+    }
+    socket.onclose = () => {
+      options.onStatus?.(false)
+      if (!closed) retry = setTimeout(open, 2000)
+    }
+    socket.onerror = () => socket?.close()
+  }
+
+  open()
+  return () => {
+    closed = true
+    if (retry) clearTimeout(retry)
+    socket?.close()
+  }
+}
+
+function defaultSocketUrl(): string {
+  let base = 'http://127.0.0.1:8765'
+  try {
+    base = localStorage.getItem('webvsp.agent.base') ?? base
+  } catch {
+    // Storage can be unavailable; the default stands.
+  }
+  return base.replace(/^http/, 'ws') + '/ws/host'
+}

@@ -1,0 +1,68 @@
+"""A ComputeHost backed by the page's WebSocket connection.
+
+The page owns the engine and the Python bridge; the backend sends one API call and
+waits for its result. Calls arrive from worker threads, so the socket is owned by
+the event loop and results are handed back through futures.
+"""
+from __future__ import annotations
+
+import asyncio
+import concurrent.futures
+import json
+import threading
+import uuid
+from typing import Any
+
+from app.compute.host import ComputeHost, HostError
+
+CALL_TIMEOUT_S = 120.0
+
+
+class WebSocketHost(ComputeHost):
+    def __init__(self, send: Any, loop: asyncio.AbstractEventLoop):
+        """`send` is an async callable taking one JSON string."""
+        self._send = send
+        self._loop = loop
+        self._pending: dict[str, concurrent.futures.Future[Any]] = {}
+        self._lock = threading.Lock()
+        self._closed = False
+
+    def call(self, api: str, arguments: dict[str, Any]) -> Any:
+        if self._closed:
+            raise HostError("host disconnected")
+        call_id = uuid.uuid4().hex[:12]
+        future: concurrent.futures.Future[Any] = concurrent.futures.Future()
+        with self._lock:
+            self._pending[call_id] = future
+        payload = json.dumps({"id": call_id, "api": api, "args": arguments})
+        try:
+            asyncio.run_coroutine_threadsafe(self._send(payload), self._loop).result(30)
+            return future.result(CALL_TIMEOUT_S)
+        except concurrent.futures.TimeoutError as error:
+            raise HostError(f"{api} timed out after {CALL_TIMEOUT_S:.0f}s") from error
+        except Exception as error:  # noqa: BLE001 - transport failure
+            raise HostError(f"{api}: {error}") from error
+        finally:
+            with self._lock:
+                self._pending.pop(call_id, None)
+
+    def resolve(self, message: dict[str, Any]) -> None:
+        call_id = message.get("id")
+        if not call_id:
+            return
+        with self._lock:
+            future = self._pending.get(call_id)
+        if future is None or future.done():
+            return
+        if message.get("ok"):
+            future.set_result(message.get("value"))
+        else:
+            future.set_exception(HostError(str(message.get("error") or "call failed")))
+
+    def close(self) -> None:
+        self._closed = True
+        with self._lock:
+            for future in self._pending.values():
+                if not future.done():
+                    future.set_exception(HostError("host disconnected"))
+            self._pending.clear()
