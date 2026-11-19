@@ -1,0 +1,176 @@
+"""The agent runtime: one turn becomes a stream of events.
+
+The model is asked for one structured action at a time (answer, tool, plan). A tool
+with a write/execute effect stops at an approval event; the approval stores the
+conversation state so resuming continues where it stopped. Without a model the
+runtime falls back to a rule planner, so the workbench still works offline.
+"""
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from app.agent3.models import Approval, Event, Run, Thread, ToolCall
+from app.agent3.tools import Registry, approval_for
+
+MAX_STEPS = 6
+
+SYSTEM = """You are the WebVSP engineering agent.
+Answer questions about the current model with tools; never invent a value.
+Reply with ONE JSON object:
+{"action":"answer","content":"..."} |
+{"action":"plan","steps":["..."]} |
+{"action":"tool","tool":"<name>","args":{...},"reason":"..."}
+Rules:
+- Use model.inspect/model.read_params before claiming any model value.
+- Use kb.search only for documentation; cite the returned source path.
+- Never claim a write happened unless a tool result says so.
+- If a request is ambiguous, ask one short question with action=answer.
+"""
+
+
+class Runtime:
+    def __init__(self, state: Any, store: Any):
+        self.state = state
+        self.store = store
+        self.registry = Registry()
+
+    # ------------------------------------------------------------- execution
+
+    def run_turn(self, thread: Thread, run: Run, text: str) -> None:
+        self.store.append_event(thread.id, "user_message", {"text": text}, run.id)
+        self.store.set_thread_status(thread.id, "running")
+        transcript = [{"role": "system", "content": SYSTEM},
+                      {"role": "user", "content": text}]
+        try:
+            self._loop(thread, run, transcript)
+        except Exception as error:  # noqa: BLE001 - a failed run is an event, not a crash
+            self.store.append_event(thread.id, "error", {"message": str(error)[:800]}, run.id)
+            self.store.finish_run(run.id, "failed", str(error)[:800])
+            self.store.set_thread_status(thread.id, "failed")
+
+    def resume(self, approval: Approval, approved: bool) -> None:
+        thread = self.store.get_thread(approval.thread_id)
+        if thread is None:
+            return
+        self.store.decide_approval(approval.id, approved)
+        self.store.append_event(thread.id, "approval_decided",
+                                {"approval_id": approval.id, "approved": approved}, approval.run_id)
+        state = approval.call.arguments.get("__state") or {}
+        transcript = state.get("transcript") or []
+        if not approved:
+            transcript.append({"role": "user", "content": f"用户拒绝了工具 {approval.call.name}。换一种不需要该操作的方式继续。"})
+            self.store.set_thread_status(thread.id, "running")
+            self._loop(thread, Run(id=approval.run_id, thread_id=thread.id), transcript)
+            return
+        call = approval.call
+        result = self.registry.execute(call, thread.id)
+        self._emit_result(thread, approval.run_id, call, result)
+        transcript.append({"role": "user", "content": f"工具 {call.name} 结果: {json.dumps(result.data, ensure_ascii=False)[:2000] if result.ok else result.error}"})
+        self.store.set_thread_status(thread.id, "running")
+        self._loop(thread, Run(id=approval.run_id, thread_id=thread.id), transcript)
+
+    def _loop(self, thread: Thread, run: Run, transcript: list[dict[str, Any]]) -> None:
+        for step in range(MAX_STEPS):
+            self._last_error = None
+            action = self._next_action(transcript)
+            if getattr(self, "_last_error", None):
+                self.store.append_event(thread.id, "error", {
+                    "message": f"模型调用失败，已回退到规则模式：{self._last_error}",
+                }, run.id)
+            if action["action"] == "answer":
+                self.store.append_event(thread.id, "assistant_message",
+                                        {"content": action.get("content", "")}, run.id)
+                self.store.finish_run(run.id, "done")
+                self.store.set_thread_status(thread.id, "idle")
+                return
+            if action["action"] == "plan":
+                self.store.append_event(thread.id, "plan",
+                                        {"steps": action.get("steps", [])}, run.id)
+                transcript.append({"role": "user", "content": "计划已记录，继续。"})
+                continue
+            if action["action"] == "tool":
+                call = ToolCall(name=str(action.get("tool")), arguments=dict(action.get("args") or {}))
+                spec = self.registry.get(call.name)
+                self.store.append_event(thread.id, "tool_call", {
+                    "call_id": call.id, "tool": call.name, "args": call.arguments,
+                    "reason": action.get("reason", ""),
+                    "effect": spec.effect if spec else "unknown",
+                }, run.id)
+                if spec is None or self.registry.needs_approval(spec):
+                    call.arguments["__state"] = {"transcript": transcript}
+                    approval = approval_for(run.id, thread.id, call,
+                                            f"{call.name} 需要确认" if spec else "未知工具")
+                    self.store.save_approval(approval)
+                    self.store.append_event(thread.id, "approval_requested", {
+                        "approval_id": approval.id, "call_id": call.id,
+                        "tool": call.name, "args": action.get("args") or {},
+                    }, run.id)
+                    self.store.set_thread_status(thread.id, "waiting_approval")
+                    return
+                result = self.registry.execute(call, thread.id)
+                self._emit_result(thread, run.id, call, result)
+                transcript.append({"role": "user", "content": (
+                    f"工具 {call.name} 结果: {json.dumps(result.data, ensure_ascii=False)[:2000]}"
+                    if result.ok else f"工具 {call.name} 失败: {result.error}. 不要假设它成功了。")})
+                continue
+            self.store.append_event(thread.id, "error", {"message": "模型返回了未知动作"}, run.id)
+            self.store.finish_run(run.id, "failed")
+            self.store.set_thread_status(thread.id, "failed")
+            return
+        self.store.append_event(thread.id, "assistant_message",
+                                {"content": "这一步的预算用完了。要继续吗？"}, run.id)
+        self.store.finish_run(run.id, "done")
+        self.store.set_thread_status(thread.id, "idle")
+
+    def _emit_result(self, thread: Thread, run_id: str, call: ToolCall, result: Any) -> None:
+        self.store.append_event(thread.id, "tool_result", {
+            "call_id": call.id, "tool": call.name, "ok": result.ok,
+            "summary": result.summary, "data": result.data,
+            "error": result.error, "duration_ms": result.duration_ms,
+        }, run_id)
+
+    # ---------------------------------------------------------------- model
+
+    def _next_action(self, transcript: list[dict[str, Any]]) -> dict[str, Any]:
+        llm = getattr(self.state, "llm", None)
+        if llm is not None and getattr(llm.config, "configured", False):
+            try:
+                return self._llm_action(llm, transcript)
+            except Exception as error:  # noqa: BLE001 - fall back to rules
+                self._last_error = str(error)[:300]
+        last = transcript[-1]["content"] if transcript else ""
+        return self._rule_action(str(last))
+
+    def _llm_action(self, llm: Any, transcript: list[dict[str, Any]]) -> dict[str, Any]:
+        reply = llm.json_object(transcript, max_tokens=1200)
+        if not isinstance(reply, dict):
+            raise ValueError("model did not return an object")
+        action = str(reply.get("action") or "").strip()
+        if action not in ("answer", "plan", "tool"):
+            raise ValueError(f"unknown action {action}")
+        if action == "tool":
+            self.registry.get(str(reply.get("tool")))  # validate name only; unknown -> approval/deny path
+        return reply
+
+    def _rule_action(self, text: str) -> dict[str, Any]:
+        lowered = text.lower()
+        if any(word in text for word in ("翼展", "展长", "面积", "参数")):
+            return {"action": "tool", "tool": "model.inspect", "args": {},
+                    "reason": "先读取当前模型和参数"}
+        if any(word in text for word in ("气动", "vspaero", "扫描", "升阻")):
+            return {"action": "tool", "tool": "analysis.submit", "args": {"alpha_start": -2, "alpha_end": 10, "alpha_npts": 7},
+                    "reason": "运行气动扫描"}
+        if any(word in text for word in ("手册", "文档", "资料", "参考")):
+            return {"action": "tool", "tool": "kb.search", "args": {"query": text[:60]},
+                    "reason": "检索本地资料"}
+        if any(word in text for word in ("记忆", "偏好")):
+            return {"action": "tool", "tool": "memory.propose", "args": {"text": text[:200]},
+                    "reason": "记录用户偏好"}
+        if any(word in text for word in ("skill", "技能")):
+            return {"action": "tool", "tool": "skill.list", "args": {}, "reason": "查看可用 Skills"}
+        if any(word in text for word in ("退出", "结束")):
+            return {"action": "answer", "content": "好的。"}
+        return {"action": "answer", "content": (
+            "当前没有连接模型，我只能用固定工具回应。可以试：查看翼展、跑一次气动扫描、"
+            "检索资料、记录偏好。")}

@@ -20,7 +20,7 @@ import { useWorkspaceFiles } from './workspace/store'
 import { useModelAssociation } from './workspace/modelAssociation'
 import { useConsole } from './console/consoleStore'
 import { WasmToolbar } from './WasmToolbar'
-import { AgentDrawer } from './agent/AgentDrawer'
+import { AgentWorkbench } from './agent/workbench/Workbench'
 import { EngineeringInspector } from './agent/EngineeringInspector'
 import { useAgent } from './agent/store'
 import { startAgentBridge } from './agent/bridge'
@@ -187,7 +187,7 @@ export default function App() {
         <WorkspacePanel />
         {floating.map((w, i) => <FloatingWindow key={w.id} win={w} index={i} origin={mainWin} />)}
         <ResultsViewer />
-        <AgentDrawer />
+        <AgentWorkbench />
         <PythonConsole />
       </div>
       <footer className="statusbar" aria-label={zh ? '状态栏' : 'Status bar'}>

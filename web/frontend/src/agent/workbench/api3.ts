@@ -1,0 +1,79 @@
+/** Agent 3.0 client: durable threads, event stream, approvals and resources. */
+import { agentBase } from '../api'
+
+export interface A3Event {
+  thread_id: string
+  seq: number
+  type: string
+  payload: Record<string, unknown>
+  run_id: string | null
+  created_at: string
+}
+
+export interface A3Thread {
+  id: string
+  project_id: string
+  title: string
+  status: string
+  last_seq: number
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${agentBase()}${path}`, {
+    ...init,
+    headers: { 'content-type': 'application/json', ...(init?.headers ?? {}) },
+  })
+  if (!response.ok) {
+    let detail: unknown = response.statusText
+    try { detail = (await response.json()).detail ?? detail } catch { /* not json */ }
+    throw new Error(typeof detail === 'string' ? detail : JSON.stringify(detail))
+  }
+  return response.json() as Promise<T>
+}
+
+export const agent3 = {
+  createThread: (projectId: string, title: string) =>
+    request<A3Thread>('/api/agent3/threads', {
+      method: 'POST', body: JSON.stringify({ project_id: projectId, title }),
+    }),
+  threads: (projectId: string) =>
+    request<A3Thread[]>(`/api/agent3/threads?project_id=${encodeURIComponent(projectId)}`),
+  thread: (threadId: string) =>
+    request<{ thread: A3Thread; events: A3Event[] }>(`/api/agent3/threads/${threadId}`),
+  turn: (threadId: string, text: string) =>
+    request<{ run: unknown; events: A3Event[] }>(`/api/agent3/threads/${threadId}/turns`, {
+      method: 'POST', body: JSON.stringify({ text }),
+    }),
+  decide: (approvalId: string, approved: boolean) =>
+    request<{ approval: { status: string }; events: A3Event[] }>(`/api/agent3/approvals/${approvalId}`, {
+      method: 'POST', body: JSON.stringify({ approved }),
+    }),
+  streamUrl: (threadId: string, after: number) =>
+    `${agentBase()}/api/agent3/threads/${threadId}/events?after=${after}`,
+  ingest: (projectId: string, path: string, collection = 'default') =>
+    request<{ source_id: string; chunks: number; path: string }>('/api/agent3/knowledge/ingest', {
+      method: 'POST', body: JSON.stringify({ project_id: projectId, collection, path }),
+    }),
+  search: (projectId: string, query: string) =>
+    request<{ results: { id: string; source_path: string; page: number | null; text: string; score: number }[] }>(
+      '/api/agent3/knowledge/search',
+      { method: 'POST', body: JSON.stringify({ project_id: projectId, query }) },
+    ),
+  skills: (projectId: string) =>
+    request<{ id: string; name: string; enabled: number; version: string; path: string }[]>(
+      `/api/agent3/skills?project_id=${encodeURIComponent(projectId)}`),
+  installSkill: (projectId: string, path: string, enable = true) =>
+    request<{ id: string; name: string; enabled: boolean }>('/api/agent3/skills/install', {
+      method: 'POST', body: JSON.stringify({ project_id: projectId, path, enable }),
+    }),
+  assets: (projectId: string) =>
+    request<{ id: string; name: string; revision: number; units: string }[]>(
+      `/api/agent3/assets?project_id=${encodeURIComponent(projectId)}`),
+  memory: (projectId: string) =>
+    request<{ id: string; text: string; kind: string; status: string }[]>(
+      `/api/agent3/memory?project_id=${encodeURIComponent(projectId)}`),
+  decideMemory: (id: string, approved: boolean) =>
+    request<{ ok: boolean }>(`/api/agent3/memory/${id}/decide`, {
+      method: 'POST', body: JSON.stringify({ approved }),
+    }),
+}

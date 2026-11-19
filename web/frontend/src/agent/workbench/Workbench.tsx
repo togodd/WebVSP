@@ -1,0 +1,374 @@
+// Agent 3.0 workbench: one durable conversation, streamed events, real tools.
+// Replaces the mode-based drawer; the event stream is the primary surface.
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useAgent } from '../store'
+import { useLocale } from '../../i18n'
+import { agent3, type A3Event, type A3Thread } from './api3'
+import './workbench.css'
+
+const THREAD_KEY = 'webvsp.agent3.thread'
+
+const fmtArgs = (args: Record<string, unknown>) =>
+  Object.entries(args)
+    .filter(([key]) => !key.startsWith('__'))
+    .map(([key, value]) => `${key}=${typeof value === 'string' ? value : JSON.stringify(value)}`)
+    .join(' · ')
+
+function ToolCard({ event, onOpen }: { event: A3Event; onOpen: () => void }) {
+  const [open, setOpen] = useState(false)
+  const payload = event.payload as {
+    call_id: string
+    tool: string
+    args?: Record<string, unknown>
+    reason?: string
+    effect?: string
+    ok?: boolean
+    summary?: string
+    data?: unknown
+    error?: string | null
+    duration_ms?: number
+  }
+  return (
+    <div className={`wb-tool ${payload.ok === false ? 'failed' : ''}`} data-testid="wb-tool">
+      <button className="wb-tool-head" onClick={() => setOpen((value) => !value)}>
+        <span className="wb-tool-name">{payload.tool}</span>
+        {payload.ok !== undefined
+          ? <span className={`wb-dot ${payload.ok ? 'ok' : 'bad'}`} />
+          : <span className="wb-dot pending" />}
+        <span className="wb-tool-meta">{payload.summary ?? payload.reason ?? payload.effect ?? ''}</span>
+        <span className="wb-caret">{open ? '▾' : '▸'}</span>
+      </button>
+      {open && (
+        <div className="wb-tool-body">
+          {payload.args && <div className="wb-kv"><b>args</b><code>{fmtArgs(payload.args)}</code></div>}
+          {payload.summary && <div className="wb-kv"><b>summary</b><span>{payload.summary}</span></div>}
+          {payload.error && <div className="wb-kv bad"><b>error</b><span>{payload.error}</span></div>}
+          {payload.duration_ms !== undefined && <div className="wb-kv"><b>duration</b><span>{payload.duration_ms} ms</span></div>}
+          {payload.data !== undefined && (
+            <pre className="wb-json">{JSON.stringify(payload.data, null, 2).slice(0, 4000)}</pre>
+          )}
+          <button className="wb-link" onClick={onOpen}>查看执行凭据</button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function AgentWorkbench() {
+  const open = useAgent((s) => s.open)
+  const toggle = useAgent((s) => s.toggle)
+  const connected = useAgent((s) => s.connected)
+  const model = useAgent((s) => s.model)
+  const projectId = useAgent((s) => s.projectId)
+  const connect = useAgent((s) => s.connect)
+  const zh = useLocale((s) => s.locale) === 'zh'
+  const l = (cn: string, en: string) => (zh ? cn : en)
+
+  const [thread, setThread] = useState<A3Thread | null>(null)
+  const [events, setEvents] = useState<A3Event[]>([])
+  const [draft, setDraft] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [tab, setTab] = useState<'chat' | 'knowledge' | 'skills' | 'assets' | 'memory'>('chat')
+  const [resource, setResource] = useState<{ knowledge: unknown[]; skills: unknown[]; assets: unknown[]; memory: unknown[] }>({
+    knowledge: [], skills: [], assets: [], memory: [],
+  })
+  const [query, setQuery] = useState('')
+  const [ingestPath, setIngestPath] = useState('')
+  const [skillPath, setSkillPath] = useState('')
+  const [showEvents, setShowEvents] = useState(false)
+  const lastSeq = useRef(0)
+
+  const merge = useCallback((fresh: A3Event[]) => {
+    setEvents((current) => {
+      const seen = new Set(current.map((event) => event.seq))
+      const merged = [...current, ...fresh.filter((event) => !seen.has(event.seq))]
+      merged.sort((a, b) => a.seq - b.seq)
+      lastSeq.current = merged.length ? merged[merged.length - 1].seq : 0
+      return merged
+    })
+  }, [])
+
+  useEffect(() => { if (open && !connected) void connect() }, [open, connected, connect])
+
+  useEffect(() => {
+    if (!open || !projectId) return
+    let cancelled = false
+    const ensure = async () => {
+      try {
+        const stored = localStorage.getItem(THREAD_KEY)
+        if (stored) {
+          try {
+            const loaded = await agent3.thread(stored)
+            if (!cancelled && loaded.thread.project_id === projectId) {
+              setThread(loaded.thread)
+              setEvents(loaded.events)
+              lastSeq.current = loaded.events.length ? loaded.events[loaded.events.length - 1].seq : 0
+              return
+            }
+          } catch { /* stale thread */ }
+        }
+        const created = await agent3.createThread(projectId, l('工程会话', 'Engineering thread'))
+        localStorage.setItem(THREAD_KEY, created.id)
+        if (!cancelled) setThread(created)
+      } catch (caught) {
+        if (!cancelled) setError(caught instanceof Error ? caught.message : String(caught))
+      }
+    }
+    void ensure()
+    return () => { cancelled = true }
+  }, [open, projectId])
+
+  useEffect(() => {
+    if (!open || !thread) return
+    const source = new EventSource(agent3.streamUrl(thread.id, lastSeq.current))
+    const types = ['user_message', 'assistant_message', 'reasoning', 'plan', 'tool_call',
+      'tool_result', 'approval_requested', 'approval_decided', 'error', 'run_state', 'checkpoint']
+    const handler = (raw: MessageEvent) => {
+      try { merge([JSON.parse(raw.data) as A3Event]) } catch { /* ignore malformed */ }
+    }
+    types.forEach((type) => source.addEventListener(type, handler as EventListener))
+    source.onerror = () => source.close()
+    return () => source.close()
+  }, [open, thread, merge])
+
+  const refreshResources = async () => {
+    if (!projectId) return
+    const [skills, assets, memory] = await Promise.all([
+      agent3.skills(projectId).catch(() => []),
+      agent3.assets(projectId).catch(() => []),
+      agent3.memory(projectId).catch(() => []),
+    ])
+    setResource((current) => ({ ...current, skills, assets, memory }))
+  }
+
+  useEffect(() => { if (open && tab !== 'chat') void refreshResources() }, [open, tab])
+
+  const send = async () => {
+    const text = draft.trim()
+    if (!text) return
+    let active = thread
+    if (!active && projectId) {
+      active = await agent3.createThread(projectId, 'Engineering thread')
+      localStorage.setItem(THREAD_KEY, active.id)
+      setThread(active)
+    }
+    if (!active) return
+    setDraft('')
+    setBusy(true)
+    setError('')
+    try {
+      const result = await agent3.turn(active.id, text)
+      merge(result.events)
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const decide = async (approvalId: string, approved: boolean) => {
+    setBusy(true)
+    try {
+      const result = await agent3.decide(approvalId, approved)
+      merge(result.events)
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!open) return null
+
+  return (
+    <section className="wb" data-testid="agent-drawer" aria-label={l('工程 Agent', 'Engineering agent')}>
+      <header className="wb-head">
+        <span className="wb-title">{l('工程 Agent', 'Engineering agent')}</span>
+        <span className={`wb-badge ${connected ? 'ok' : 'off'}`}>{connected ? l('已连接', 'connected') : l('未连接', 'offline')}</span>
+        {model?.configured && <span className="wb-badge">{model.model}</span>}
+        <span className="wb-thread">{(thread?.title ?? '')} · {thread?.status ?? 'idle'}</span>
+        <span className="wb-spacer" />
+        <button className="wb-ghost" onClick={() => void refreshResources()}>{l('刷新', 'Refresh')}</button>
+        <button className="wb-ghost" onClick={toggle} aria-label={l('收起', 'Collapse')}>✕</button>
+      </header>
+
+      <div className="wb-tabs">
+        {(['chat', 'knowledge', 'skills', 'assets', 'memory'] as const).map((item) => (
+          <button key={item} className={`wb-tab ${tab === item ? 'active' : ''}`} onClick={() => setTab(item)}>
+            {item === 'chat' ? l('会话', 'Chat') : item === 'knowledge' ? l('知识库', 'Knowledge')
+              : item === 'skills' ? 'Skills' : item === 'assets' ? l('几何资产', 'Models') : l('记忆', 'Memory')}
+          </button>
+        ))}
+        <span className="wb-spacer" />
+        <button className="wb-ghost" onClick={() => setShowEvents((value) => !value)}>
+          {showEvents ? l('隐藏事件', 'Hide events') : l('事件', 'Events')}
+        </button>
+      </div>
+
+      {tab === 'chat' ? (
+        <>
+          <div className="wb-stream" data-testid="wb-stream">
+            {events.length === 0 && <p className="wb-empty">{l('说一句话开始：查看翼展 / 跑一次气动扫描 / 检索资料', 'Say something to start.')}</p>}
+            {events.map((event) => {
+              const payload = event.payload as Record<string, any>
+              if (event.type === 'user_message') {
+                return <div key={event.seq} className="wb-msg user">{payload.text}</div>
+              }
+              if (event.type === 'assistant_message') {
+                return <div key={event.seq} className="wb-msg assistant">{payload.content}</div>
+              }
+              if (event.type === 'reasoning') {
+                return (
+                  <details key={event.seq} className="wb-reasoning">
+                    <summary>{l('思考', 'Thinking')}</summary>
+                    <div>{payload.text}</div>
+                  </details>
+                )
+              }
+              if (event.type === 'plan') {
+                return (
+                  <div key={event.seq} className="wb-plan">
+                    <b>{l('计划', 'Plan')}</b>
+                    <ol>{(payload.steps ?? []).map((step: string) => <li key={step}>{step}</li>)}</ol>
+                  </div>
+                )
+              }
+              if (event.type === 'tool_call' || event.type === 'tool_result') {
+                return <ToolCard key={event.seq} event={event} onOpen={() => setShowEvents(true)} />
+              }
+              if (event.type === 'approval_requested') {
+                return (
+                  <div key={event.seq} className="wb-approval" data-testid="wb-approval">
+                    <div>
+                      <b>{l('需要确认', 'Approval')}</b>
+                      <span> {payload.tool} · {fmtArgs(payload.args ?? {})}</span>
+                    </div>
+                    <div className="wb-actions">
+                      <button className="wb-primary" disabled={busy} onClick={() => void decide(payload.approval_id, true)}>{l('允许一次', 'Allow once')}</button>
+                      <button className="wb-ghost" disabled={busy} onClick={() => void decide(payload.approval_id, false)}>{l('拒绝', 'Deny')}</button>
+                    </div>
+                  </div>
+                )
+              }
+              if (event.type === 'approval_decided') {
+                return <div key={event.seq} className="wb-note">{l('审批', 'Approval')}：{payload.approved ? l('已允许', 'allowed') : l('已拒绝', 'denied')}</div>
+              }
+              if (event.type === 'error') {
+                return <div key={event.seq} className="wb-error">{payload.message}</div>
+              }
+              if (showEvents) {
+                return <div key={event.seq} className="wb-note">{event.type}: {JSON.stringify(payload).slice(0, 200)}</div>
+              }
+              return null
+            })}
+          </div>
+          {error && <div className="wb-error">{error}</div>}
+          <footer className="wb-composer">
+            <textarea
+              data-testid="agent-input"
+              value={draft}
+              placeholder={l('继续告诉 Agent 做什么…', 'Tell the agent what to do next…')}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey) {
+                  event.preventDefault()
+                  void send()
+                }
+              }}
+            />
+            <button className="wb-primary" data-testid="agent-send" disabled={busy || !draft.trim()} onClick={() => void send()}>
+              {busy ? l('运行中…', 'running…') : l('发送', 'Send')}
+            </button>
+          </footer>
+        </>
+      ) : (
+        <div className="wb-resource">
+          {tab === 'knowledge' && (
+            <>
+              <div className="wb-row">
+                <input value={ingestPath} onChange={(event) => setIngestPath(event.target.value)}
+                       placeholder={l('要导入的本地文件绝对路径', 'Absolute path to ingest')} />
+                <button className="wb-primary" disabled={!ingestPath.trim()} onClick={async () => {
+                  if (!projectId) return
+                  try {
+                    const result = await agent3.ingest(projectId, ingestPath.trim())
+                    setQuery('')
+                    setResource((current) => ({ ...current, knowledge: [result] }))
+                  } catch (caught) { setError(String(caught)) }
+                }}>{l('导入', 'Ingest')}</button>
+              </div>
+              <div className="wb-row">
+                <input value={query} onChange={(event) => setQuery(event.target.value)}
+                       placeholder={l('检索：Sref / 参考面积', 'Search the knowledge base')} />
+                <button className="wb-ghost" disabled={!query.trim()} onClick={async () => {
+                  if (!projectId) return
+                  try {
+                    const result = await agent3.search(projectId, query.trim())
+                    setResource((current) => ({ ...current, knowledge: result.results }))
+                  } catch (caught) { setError(String(caught)) }
+                }}>{l('检索', 'Search')}</button>
+              </div>
+              <ul className="wb-list">
+                {(resource.knowledge as any[]).map((item) => (
+                  <li key={item.id ?? item.source_id}>
+                    <b>{item.source_path ?? item.path}</b>
+                    {item.page ? <span> p.{item.page}</span> : null}
+                    <p>{item.text?.slice(0, 220) ?? `${item.chunks} chunks`}</p>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {tab === 'skills' && (
+            <>
+              <div className="wb-row">
+                <input value={skillPath} onChange={(event) => setSkillPath(event.target.value)}
+                       placeholder={l('Skill 目录绝对路径（含 SKILL.md）', 'Skill directory with SKILL.md')} />
+                <button className="wb-primary" disabled={!skillPath.trim()} onClick={async () => {
+                  if (!projectId) return
+                  try {
+                    await agent3.installSkill(projectId, skillPath.trim(), true)
+                    await refreshResources()
+                  } catch (caught) { setError(String(caught)) }
+                }}>{l('安装并启用', 'Install')}</button>
+              </div>
+              <ul className="wb-list">
+                {(resource.skills as any[]).map((item) => (
+                  <li key={item.id}><b>{item.name}</b> <span>{item.version} · {item.enabled ? l('已启用', 'enabled') : l('未启用', 'disabled')}</span></li>
+                ))}
+                {!resource.skills.length && <li className="wb-empty">{l('还没有 Skill', 'No skills yet')}</li>}
+              </ul>
+            </>
+          )}
+          {tab === 'assets' && (
+            <ul className="wb-list">
+              {(resource.assets as any[]).map((item) => (
+                <li key={item.id}><b>{item.name}</b> <span>r{item.revision} · {item.units}</span></li>
+              ))}
+              {!resource.assets.length && <li className="wb-empty">{l('还没有几何资产；通过设计流程保存后会出现在这里', 'No geometry assets yet')}</li>}
+            </ul>
+          )}
+          {tab === 'memory' && (
+            <ul className="wb-list">
+              {(resource.memory as any[]).map((item) => (
+                <li key={item.id}>
+                  <b>{item.kind}</b> <span>{item.status}</span>
+                  <p>{item.text}</p>
+                  {item.status === 'proposed' && (
+                    <div className="wb-actions">
+                      <button className="wb-primary" onClick={async () => { await agent3.decideMemory(item.id, true); await refreshResources() }}>{l('记住', 'Keep')}</button>
+                      <button className="wb-ghost" onClick={async () => { await agent3.decideMemory(item.id, false); await refreshResources() }}>{l('忽略', 'Drop')}</button>
+                    </div>
+                  )}
+                </li>
+              ))}
+              {!resource.memory.length && <li className="wb-empty">{l('还没有记忆', 'No memory yet')}</li>}
+            </ul>
+          )}
+          {error && <div className="wb-error">{error}</div>}
+        </div>
+      )}
+    </section>
+  )
+}

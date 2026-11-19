@@ -1,0 +1,217 @@
+"""HTTP surface for Agent 3.0: threads, event stream, approvals and resources."""
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from typing import Any, AsyncIterator
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+
+from app.agent3 import knowledge, skills
+from app.agent3.models import MemoryItem, ToolCall
+from app.agent3.runtime import Runtime
+from app.agent3.tools_impl import build_registry
+
+
+class ThreadCreate(BaseModel):
+    project_id: str = Field(min_length=1)
+    title: str = "新会话"
+
+
+class TurnIn(BaseModel):
+    text: str = Field(min_length=1)
+
+
+class ApprovalIn(BaseModel):
+    approved: bool
+
+
+class IngestIn(BaseModel):
+    project_id: str
+    collection: str = "default"
+    path: str
+
+
+class SearchIn(BaseModel):
+    project_id: str
+    query: str = Field(min_length=1)
+    limit: int = 6
+
+
+class SkillInstallIn(BaseModel):
+    project_id: str
+    path: str
+    enable: bool = False
+
+
+class AssetIn(BaseModel):
+    project_id: str
+    name: str
+    artifact_id: str
+    revision: int = 1
+    parent_revision: int | None = None
+    units: str = "m"
+
+
+class MemoryIn(BaseModel):
+    project_id: str
+    text: str = Field(min_length=1)
+    kind: str = "preference"
+
+
+def build_router() -> APIRouter:
+    router = APIRouter(prefix="/api/agent3")
+
+    def ctx(request: Request):
+        state = request.app.state.agent
+        return state, state.a3store
+
+    @router.post("/threads")
+    def create_thread(body: ThreadCreate, request: Request) -> dict[str, Any]:
+        state, store = ctx(request)
+        if state.database.get_project(body.project_id) is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        return store.create_thread(body.project_id, body.title).model_dump(mode="json")
+
+    @router.get("/threads")
+    def list_threads(project_id: str, request: Request) -> list[dict[str, Any]]:
+        _, store = ctx(request)
+        return [thread.model_dump(mode="json") for thread in store.list_threads(project_id)]
+
+    @router.get("/threads/{thread_id}")
+    def get_thread(thread_id: str, request: Request) -> dict[str, Any]:
+        _, store = ctx(request)
+        thread = store.get_thread(thread_id)
+        if thread is None:
+            raise HTTPException(status_code=404, detail="thread not found")
+        return {"thread": thread.model_dump(mode="json"),
+                "events": [event.model_dump(mode="json") for event in store.list_events(thread_id)]}
+
+    @router.get("/threads/{thread_id}/events")
+    async def stream_events(thread_id: str, request: Request, after: int = 0,
+                            once: bool = False) -> StreamingResponse:
+        _, store = ctx(request)
+
+        async def generator() -> AsyncIterator[bytes]:
+            cursor = after
+            idle = 0
+            while idle < 60:
+                if once:
+                    for event in store.list_events(thread_id, cursor, 100):
+                        yield f"id: {event.seq}\nevent: {event.type}\ndata: {json.dumps(event.model_dump(mode='json'), ensure_ascii=False)}\n\n".encode("utf-8")
+                    return  # 30s of silence ends the stream; the client reconnects with after=seq
+                if await request.is_disconnected():
+                    return
+                events = store.list_events(thread_id, cursor, 100)
+                for event in events:
+                    cursor = event.seq
+                    yield f"id: {event.seq}\nevent: {event.type}\ndata: {json.dumps(event.model_dump(mode='json'), ensure_ascii=False)}\n\n".encode("utf-8")
+                if events:
+                    idle = 0
+                else:
+                    idle += 1
+                    yield b": keep-alive\n\n"
+                await asyncio.sleep(0.5)
+        return StreamingResponse(generator(), media_type="text/event-stream",
+                                 headers={"cache-control": "no-cache", "x-accel-buffering": "no"})
+
+    @router.post("/threads/{thread_id}/turns")
+    def run_turn(thread_id: str, body: TurnIn, request: Request) -> dict[str, Any]:
+        state, store = ctx(request)
+        thread = store.get_thread(thread_id)
+        if thread is None:
+            raise HTTPException(status_code=404, detail="thread not found")
+        runtime = Runtime(state, store)
+        runtime.registry = build_registry(runtime, thread.project_id)
+        run = store.create_run(thread_id)
+        runtime.run_turn(thread, run, body.text)
+        return {"run": store.get_run(run.id).model_dump(mode="json") if store.get_run(run.id) else None,
+                "events": [event.model_dump(mode="json") for event in store.list_events(thread_id) if event.run_id == run.id]}
+
+    @router.post("/approvals/{approval_id}")
+    def decide(approval_id: str, body: ApprovalIn, request: Request) -> dict[str, Any]:
+        state, store = ctx(request)
+        approval = store.get_approval(approval_id)
+        if approval is None:
+            raise HTTPException(status_code=404, detail="approval not found")
+        runtime = Runtime(state, store)
+        thread = store.get_thread(approval.thread_id)
+        runtime.registry = build_registry(runtime, thread.project_id if thread else approval.call.arguments.get("project_id", ""))
+        runtime.resume(approval, body.approved)
+        return {"approval": store.get_approval(approval_id).model_dump(mode="json"),
+                "events": [event.model_dump(mode="json") for event in store.list_events(approval.thread_id, 0, 500)
+                           if event.run_id == approval.run_id]}
+
+    # ------------------------------------------------------------- resources
+
+    @router.post("/knowledge/ingest")
+    def ingest(body: IngestIn, request: Request) -> dict[str, Any]:
+        _, store = ctx(request)
+        try:
+            return knowledge.ingest(store, body.project_id, body.collection, Path(body.path))
+        except (OSError, ValueError) as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+
+    @router.post("/knowledge/search")
+    def search(body: SearchIn, request: Request) -> dict[str, Any]:
+        _, store = ctx(request)
+        chunks = knowledge.search(store, body.project_id, body.query, body.limit)
+        return {"results": [chunk.model_dump(mode="json") for chunk in chunks]}
+
+    @router.post("/skills/install")
+    def install_skill(body: SkillInstallIn, request: Request) -> dict[str, Any]:
+        _, store = ctx(request)
+        try:
+            return skills.install(store, body.project_id, Path(body.path), body.enable)
+        except (OSError, ValueError) as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+
+    @router.get("/skills")
+    def list_skills(project_id: str, request: Request) -> list[dict[str, Any]]:
+        _, store = ctx(request)
+        return skills.list_skills(store, project_id)
+
+    @router.post("/assets")
+    def add_asset(body: AssetIn, request: Request) -> dict[str, Any]:
+        _, store = ctx(request)
+        from app.agent3.models import new_id
+
+        asset_id = new_id("as_")
+        with store._connect() as connection:
+            connection.execute(
+                "INSERT INTO a3_assets (id, project_id, name, revision, parent_revision, artifact_id, sha256, units, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, NULL, ?, datetime('now'))",
+                (asset_id, body.project_id, body.name, body.revision, body.parent_revision,
+                 body.artifact_id, body.units),
+            )
+        return {"id": asset_id, "name": body.name, "revision": body.revision}
+
+    @router.get("/assets")
+    def list_assets(project_id: str, request: Request) -> list[dict[str, Any]]:
+        _, store = ctx(request)
+        with store._connect() as connection:
+            rows = connection.execute("SELECT * FROM a3_assets WHERE project_id = ? ORDER BY created_at DESC",
+                                      (project_id,)).fetchall()
+        return [dict(row) for row in rows]
+
+    @router.post("/memory")
+    def propose_memory(body: MemoryIn, request: Request) -> dict[str, Any]:
+        _, store = ctx(request)
+        item = MemoryItem(project_id=body.project_id, kind=body.kind, text=body.text)  # type: ignore[arg-type]
+        return store.save_memory(item).model_dump(mode="json")
+
+    @router.get("/memory")
+    def list_memory(project_id: str, request: Request, status: str | None = None) -> list[dict[str, Any]]:
+        _, store = ctx(request)
+        return [item.model_dump(mode="json") for item in store.list_memory(project_id, status)]
+
+    @router.post("/memory/{item_id}/decide")
+    def decide_memory(item_id: str, body: ApprovalIn, request: Request) -> dict[str, Any]:
+        _, store = ctx(request)
+        store.set_memory_status(item_id, "approved" if body.approved else "rejected")
+        return {"ok": True, "status": "approved" if body.approved else "rejected"}
+
+    return router

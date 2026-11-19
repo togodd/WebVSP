@@ -1,0 +1,231 @@
+"""Persistence for threads, events, approvals, knowledge, skills, assets, memory.
+
+Everything lives in the existing agent SQLite database so a thread survives a
+backend restart. The event log is append-only: the UI and the model both read it,
+and neither rewrites history.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+from app.agent3.models import Approval, Event, MemoryItem, Run, Thread, utcnow
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS a3_threads (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, title TEXT NOT NULL,
+    status TEXT NOT NULL, last_seq INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS a3_runs (
+    id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, status TEXT NOT NULL,
+    step INTEGER NOT NULL DEFAULT 0, error TEXT,
+    started_at TEXT NOT NULL, finished_at TEXT
+);
+CREATE TABLE IF NOT EXISTS a3_events (
+    thread_id TEXT NOT NULL, seq INTEGER NOT NULL, type TEXT NOT NULL,
+    payload TEXT NOT NULL, run_id TEXT, created_at TEXT NOT NULL,
+    PRIMARY KEY (thread_id, seq)
+);
+CREATE TABLE IF NOT EXISTS a3_approvals (
+    id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, run_id TEXT NOT NULL,
+    payload TEXT NOT NULL, status TEXT NOT NULL, reason TEXT,
+    created_at TEXT NOT NULL, decided_at TEXT
+);
+CREATE TABLE IF NOT EXISTS a3_memory (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, kind TEXT NOT NULL,
+    text TEXT NOT NULL, status TEXT NOT NULL, source_thread TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS a3_assets (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT NOT NULL,
+    revision INTEGER NOT NULL, parent_revision INTEGER, artifact_id TEXT NOT NULL,
+    sha256 TEXT, units TEXT, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS a3_skills (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT NOT NULL,
+    version TEXT NOT NULL, path TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0,
+    digest TEXT, permissions TEXT, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS a3_knowledge_sources (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, collection TEXT NOT NULL,
+    path TEXT NOT NULL, sha256 TEXT, version INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS a3_knowledge_fts USING fts5(
+    chunk_id UNINDEXED, source_id UNINDEXED, project_id UNINDEXED,
+    path, heading, text
+);
+CREATE TABLE IF NOT EXISTS a3_knowledge_chunks (
+    id TEXT PRIMARY KEY, source_id TEXT NOT NULL, project_id TEXT NOT NULL,
+    path TEXT NOT NULL, page INTEGER, heading TEXT, text TEXT NOT NULL
+);
+"""
+
+
+def _json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, default=str)
+
+
+class AgentStore:
+    def __init__(self, path: str | Path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as connection:
+            connection.executescript(SCHEMA)
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self.path, timeout=10)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA journal_mode=WAL")
+        return connection
+
+    # ---------------------------------------------------------------- threads
+
+    def create_thread(self, project_id: str, title: str = "新会话") -> Thread:
+        thread = Thread(project_id=project_id, title=title)
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO a3_threads (id, project_id, title, status, last_seq, created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, 0, ?, ?)",
+                (thread.id, project_id, title, "idle", utcnow().isoformat(), utcnow().isoformat()),
+            )
+        return thread
+
+    def get_thread(self, thread_id: str) -> Thread | None:
+        with self._connect() as connection:
+            row = connection.execute("SELECT * FROM a3_threads WHERE id = ?", (thread_id,)).fetchone()
+        return self._thread(row) if row else None
+
+    def list_threads(self, project_id: str) -> list[Thread]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM a3_threads WHERE project_id = ? ORDER BY updated_at DESC",
+                (project_id,),
+            ).fetchall()
+        return [self._thread(row) for row in rows]
+
+    def _thread(self, row: sqlite3.Row) -> Thread:
+        return Thread(id=row["id"], project_id=row["project_id"], title=row["title"],
+                      status=row["status"], last_seq=row["last_seq"],
+                      created_at=row["created_at"], updated_at=row["updated_at"])
+
+    def set_thread_status(self, thread_id: str, status: str) -> None:
+        with self._connect() as connection:
+            connection.execute("UPDATE a3_threads SET status = ?, updated_at = ? WHERE id = ?",
+                               (status, utcnow().isoformat(), thread_id))
+
+    # ------------------------------------------------------------------- runs
+
+    def create_run(self, thread_id: str) -> Run:
+        run = Run(thread_id=thread_id)
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO a3_runs (id, thread_id, status, step, started_at) VALUES (?, ?, 'running', 0, ?)",
+                (run.id, thread_id, utcnow().isoformat()),
+            )
+        return run
+
+    def finish_run(self, run_id: str, status: str, error: str | None = None) -> None:
+        with self._connect() as connection:
+            connection.execute("UPDATE a3_runs SET status = ?, error = ?, finished_at = ? WHERE id = ?",
+                               (status, error, utcnow().isoformat(), run_id))
+
+    def get_run(self, run_id: str) -> Run | None:
+        with self._connect() as connection:
+            row = connection.execute("SELECT * FROM a3_runs WHERE id = ?", (run_id,)).fetchone()
+        if row is None:
+            return None
+        return Run(id=row["id"], thread_id=row["thread_id"], status=row["status"],
+                   step=row["step"], started_at=row["started_at"],
+                   finished_at=row["finished_at"], error=row["error"])
+
+    # ----------------------------------------------------------------- events
+
+    def append_event(self, thread_id: str, type: str, payload: dict[str, Any],
+                     run_id: str | None = None) -> Event:
+        with self._connect() as connection:
+            row = connection.execute("SELECT last_seq FROM a3_threads WHERE id = ?", (thread_id,)).fetchone()
+            if row is None:
+                raise KeyError(f"thread {thread_id} not found")
+            seq = row["last_seq"] + 1
+            connection.execute(
+                "INSERT INTO a3_events (thread_id, seq, type, payload, run_id, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (thread_id, seq, type, _json(payload), run_id, utcnow().isoformat()),
+            )
+            connection.execute("UPDATE a3_threads SET last_seq = ?, updated_at = ? WHERE id = ?",
+                               (seq, utcnow().isoformat(), thread_id))
+        return Event(thread_id=thread_id, seq=seq, type=type,  # type: ignore[arg-type]
+                     payload=payload, run_id=run_id)
+
+    def list_events(self, thread_id: str, after: int = 0, limit: int = 500) -> list[Event]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM a3_events WHERE thread_id = ? AND seq > ? ORDER BY seq LIMIT ?",
+                (thread_id, after, limit),
+            ).fetchall()
+        return [Event(thread_id=row["thread_id"], seq=row["seq"], type=row["type"],
+                      payload=json.loads(row["payload"]), run_id=row["run_id"],
+                      created_at=row["created_at"]) for row in rows]
+
+    # -------------------------------------------------------------- approvals
+
+    def save_approval(self, approval: Approval) -> Approval:
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO a3_approvals (id, thread_id, run_id, payload, status, reason, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (approval.id, approval.thread_id, approval.run_id,
+                 _json(approval.model_dump(mode="json")), approval.status,
+                 approval.reason, utcnow().isoformat()),
+            )
+        return approval
+
+    def get_approval(self, approval_id: str) -> Approval | None:
+        with self._connect() as connection:
+            row = connection.execute("SELECT payload FROM a3_approvals WHERE id = ?", (approval_id,)).fetchone()
+        return Approval.model_validate(json.loads(row["payload"])) if row else None
+
+    def decide_approval(self, approval_id: str, approved: bool) -> Approval | None:
+        approval = self.get_approval(approval_id)
+        if approval is None:
+            return None
+        approval.status = "approved" if approved else "denied"
+        approval.decided_at = utcnow()
+        with self._connect() as connection:
+            connection.execute("UPDATE a3_approvals SET status = ?, decided_at = ?, payload = ? WHERE id = ?",
+                               (approval.status, approval.decided_at.isoformat(),
+                                _json(approval.model_dump(mode="json")), approval_id))
+        return approval
+
+    # ----------------------------------------------------------------- memory
+
+    def save_memory(self, item: MemoryItem) -> MemoryItem:
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO a3_memory (id, project_id, kind, text, status, source_thread, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (item.id, item.project_id, item.kind, item.text, item.status,
+                 item.source_thread, item.created_at.isoformat()),
+            )
+        return item
+
+    def list_memory(self, project_id: str, status: str | None = None) -> list[MemoryItem]:
+        query = "SELECT * FROM a3_memory WHERE project_id = ?"
+        params: list[Any] = [project_id]
+        if status:
+            query += " AND status = ?"
+            params.append(status)
+        with self._connect() as connection:
+            rows = connection.execute(query + " ORDER BY created_at DESC", params).fetchall()
+        return [MemoryItem(id=row["id"], project_id=row["project_id"], kind=row["kind"],
+                           text=row["text"], status=row["status"],
+                           source_thread=row["source_thread"], created_at=row["created_at"])
+                for row in rows]
+
+    def set_memory_status(self, item_id: str, status: str) -> None:
+        with self._connect() as connection:
+            connection.execute("UPDATE a3_memory SET status = ? WHERE id = ?", (status, item_id))

@@ -53,6 +53,8 @@ from app.agent.design_doc import (
     revision_for,
     summarize,
 )
+from app.agent3.api import build_router as build_agent3_router
+from app.agent3.store import AgentStore
 from app.agent.diagnosis import diagnose as diagnose_constraints
 from app.agent.ledger import build_design_ledger, build_progress
 from app.agent.planner import plan_turn
@@ -155,6 +157,7 @@ class AppState:
     def __init__(self, settings: Settings):
         load_env_file()
         self.llm = ChatClient(load_llm_config(), recorder=self._record_model_call)
+        self.a3store = AgentStore(settings.database_path)
         self._model_project: str | None = None
         self.settings = settings.ensure()
         self.database = Database(settings.database_path)
@@ -920,6 +923,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_headers=["*"],
     )
     app.state.agent = state
+    app.include_router(build_agent3_router())
 
     def agent(request: Request | WebSocket) -> AppState:
         return request.app.state.agent  # type: ignore[union-attr]
