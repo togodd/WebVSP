@@ -43,6 +43,7 @@ from app.tools.analysis import call_analysis_tool
 from app.agent.diagnosis import diagnose as diagnose_constraints
 from app.agent.ledger import build_design_ledger, build_progress
 from app.agent.report import collect as collect_report, llm_summary, render_html
+from app.agent.report_package import build_package, render_pdf
 from app.agent.memory import build_memory
 from app.agent.queries import answer as answer_question
 from app.agent.router import RouteDecision, classify_script, route, route_with_llm
@@ -94,6 +95,7 @@ class DiagnoseRequest(BaseModel):
 
 class ReportRequest(BaseModel):
     use_llm: bool = False
+    pdf: bool = True
 
 
 class ScriptRequest(BaseModel):
@@ -1200,9 +1202,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             data=html.encode("utf-8"), metadata={"summary_source": data.summary_source},
         )
         current.database.save_artifact(artifact)
-        current.database.add_event(project_id, project.stage.value, "report", "已生成 HTML 报告")
+        pdf_bytes = render_pdf(data) if body.pdf else None
+        pdf_artifact = None
+        if pdf_bytes:
+            pdf_artifact = current.artifacts.create(
+                artifact_id=new_id(), project_id=project_id,
+                revision_id=project.current_revision_id, artifact_type="report_pdf",
+                data=pdf_bytes, metadata={"summary_source": data.summary_source},
+            )
+            current.database.save_artifact(pdf_artifact)
+        current.database.add_event(project_id, project.stage.value, "report", "已生成设计报告")
         return {"artifact_id": artifact.id, "summary_source": data.summary_source,
-                "summary": data.summary, "size_bytes": artifact.size_bytes}
+                "summary": data.summary, "size_bytes": artifact.size_bytes,
+                "pdf_artifact_id": pdf_artifact.id if pdf_artifact else None}
 
     @app.get("/api/projects/{project_id}/tool-executions")
     def list_tool_executions(project_id: str, request: Request) -> list[dict[str, Any]]:
@@ -1220,6 +1232,49 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except json.JSONDecodeError:
             return {"artifact": artifact.model_dump(mode="json"), "data": None, "size": len(data)}
 
+    @app.post("/api/projects/{project_id}/agent/design-package")
+    def design_package(project_id: str, request: Request) -> dict[str, Any]:
+        """Zip the report and every artifact a reader needs to audit the design."""
+        current = agent(request)
+        project = current.database.get_project(project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        data = collect_report(
+            project.model_dump(mode="json"),
+            current.database.get_requirements(project_id),
+            current._latest_artifact(project_id, "concept_comparison"),
+            current.database.get_sizing(project_id),
+            current._latest_geometry(project_id),
+            current._latest_sweep(project_id),
+            current._latest_artifact(project_id, "performance"),
+            current.constraint_summary(project_id),
+            [revision.model_dump(mode="json") for revision in current.database.list_revisions(project_id)],
+            current.database.list_tool_executions(project_id, limit=200),
+        )
+        bundle = []
+        for artifact in current.database.list_artifacts(project_id):
+            extension = {"geometry_vsp3": "vsp3", "report_html": "html", "report_pdf": "pdf",
+                         "performance": "json", "aero_result": "json",
+                         "concept_comparison": "json"}.get(artifact.type, "json")
+            bundle.append({
+                "id": artifact.id, "type": artifact.type,
+                "name": f"{artifact.type}-{artifact.id}.{extension}",
+                "sha256": artifact.content_hash,
+                "bytes": current.artifacts.read_bytes(artifact.content_hash),
+            })
+        revision = (current.database.get_revision(project.current_revision_id).model_dump(mode="json")
+                    if project.current_revision_id else None)
+        payload = build_package(data, bundle, revision, runtime={"openvsp": "WebVSP WASM 3.55.0"})
+        artifact = current.artifacts.create(
+            artifact_id=new_id(), project_id=project_id, revision_id=project.current_revision_id,
+            artifact_type="design_package", data=payload,
+            metadata={"files": len(bundle) + 4},
+        )
+        current.database.save_artifact(artifact)
+        current.database.add_event(project_id, project.stage.value, "report", "已导出设计包")
+        return {"artifact_id": artifact.id, "size_bytes": artifact.size_bytes,
+                "files": len(bundle) + 4}
+
     @app.get("/api/artifacts/{artifact_id}/raw")
     def artifact_raw(artifact_id: str, request: Request):
         current = agent(request)
@@ -1228,9 +1283,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="artifact not found")
         from fastapi.responses import Response
 
+        media = {"report_pdf": "application/pdf", "design_package": "application/zip",
+                 "geometry_vsp3": "application/octet-stream"}.get(artifact.type, "text/html; charset=utf-8")
+        extension = {"report_pdf": "pdf", "design_package": "zip", "geometry_vsp3": "vsp3"}.get(artifact.type, "html")
         return Response(content=current.artifacts.read_bytes(artifact.content_hash),
-                        media_type="text/html; charset=utf-8",
-                        headers={"content-disposition": f'inline; filename="{artifact_id}.html"'})
+                        media_type=media,
+                        headers={"content-disposition": f'inline; filename="{artifact_id}.{extension}"'})
 
     @app.get("/api/projects/{project_id}/artifacts")
     def list_artifacts(project_id: str, request: Request) -> list[dict[str, Any]]:

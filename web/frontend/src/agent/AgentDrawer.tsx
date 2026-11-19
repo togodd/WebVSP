@@ -52,6 +52,8 @@ export function AgentDrawer() {
   const diagnose = useAgent((s) => s.diagnose)
   const report = useAgent((s) => s.report)
   const generateReport = useAgent((s) => s.generateReport)
+  const bundle = useAgent((s) => s.bundle)
+  const exportPackage = useAgent((s) => s.exportPackage)
   const [showTrace, setShowTrace] = useState(false)
   const zh = useLocale((s) => s.locale) === 'zh'
   const l = (cn: string, en: string) => (zh ? cn : en)
@@ -341,14 +343,31 @@ export function AgentDrawer() {
           <div className="agent-actions">
             <button className="ghost" data-testid="agent-diagnose" onClick={() => void diagnose()}>{l('诊断约束', 'Diagnose')}</button>
             <button className="ghost" data-testid="agent-report" onClick={() => void generateReport()}>{l('生成报告', 'Report')}</button>
+            <button className="ghost" data-testid="agent-package" onClick={() => void exportPackage()}>{l('导出设计包', 'Package')}</button>
             <button className="ghost" data-testid="agent-memory" onClick={() => void loadMemory()}>{l('项目记忆', 'Memory')}</button>
           </div>
           {report && (
             <div className="agent-block" data-testid="agent-report-result">
               <h4>{l('设计报告', 'Report')} <span className="agent-source">{report.summary_source}</span></h4>
               <p>{report.summary}</p>
-              <a className="agent-link" href={agentApi.artifactUrl(report.artifact_id)} target="_blank" rel="noreferrer">
-                {l('打开报告（HTML）', 'Open report (HTML)')}
+              <div className="agent-actions">
+                <a className="agent-link" href={agentApi.artifactUrl(report.artifact_id)} target="_blank" rel="noreferrer">
+                  {l('打开报告（HTML）', 'Open report (HTML)')}
+                </a>
+                {report.pdf_artifact_id && (
+                  <a className="agent-link" href={agentApi.artifactUrl(report.pdf_artifact_id)} target="_blank" rel="noreferrer">
+                    {l('PDF', 'PDF')}
+                  </a>
+                )}
+              </div>
+            </div>
+          )}
+          {bundle && (
+            <div className="agent-block" data-testid="agent-package-result">
+              <h4>{l('设计包', 'Design package')}</h4>
+              <p>{bundle.files} {l('个文件', 'files')} · {Math.round(bundle.size_bytes / 1024)} KB</p>
+              <a className="agent-link" href={agentApi.artifactUrl(bundle.artifact_id)} target="_blank" rel="noreferrer">
+                {l('下载 ZIP', 'Download ZIP')}
               </a>
             </div>
           )}

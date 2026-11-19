@@ -340,9 +340,14 @@ export const agentApi = {
   plan: (id: string) => request<TaskLedger>(`/api/projects/${id}/agent/plan`),
   memory: (id: string) => request<Memory>(`/api/projects/${id}/agent/memory`),
   report: (id: string, useLlm: boolean) =>
-    request<{ artifact_id: string; summary_source: string; summary: string; size_bytes: number }>(
+    request<{ artifact_id: string; summary_source: string; summary: string; size_bytes: number;
+              pdf_artifact_id: string | null }>(
       `/api/projects/${id}/agent/report`,
-      { method: 'POST', body: JSON.stringify({ use_llm: useLlm }) },
+      { method: 'POST', body: JSON.stringify({ use_llm: useLlm, pdf: true }) },
+    ),
+  designPackage: (id: string) =>
+    request<{ artifact_id: string; size_bytes: number; files: number }>(
+      `/api/projects/${id}/agent/design-package`, { method: 'POST' },
     ),
   artifactUrl: (id: string) => `${agentBase()}/api/artifacts/${id}/raw`,
   diagnose: (id: string, useLlm: boolean) =>
