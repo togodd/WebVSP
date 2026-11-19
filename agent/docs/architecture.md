@@ -170,6 +170,27 @@ The task ledger is bound to the run: `run_design` marks `task-requirements` done
 handlers mark their own tasks with the artifact id they produced. A sweep with an
 unconverged case marks `task-aero` as `blocked` rather than done.
 
+## Model: OpenCode Go
+
+`app/models/client.py` calls OpenCode Go, an OpenAI-compatible chat endpoint:
+
+- base `https://opencode.ai/inference/go/v1`
+- `Authorization: Bearer <key>`, `user-agent: webvsp-agent/0.1`,
+  `x-opencode-session` (a stable id per conversation; the endpoint rejects requests
+  without it)
+- model `deepseek-v4.1-flash`; responses carry `reasoning_content` next to `content`,
+  so the client sends `reasoning_effort: "low"` for short structured calls
+
+The key lives in `agent/.env` (gitignored) and is read through
+`WEBVSP_AGENT_LLM_API_KEY`; `/api/agent/model` reports the model and base URL but never
+the key. `deepseek-v4.1-flash` on Go needs **Global** regions in the workspace privacy
+settings (China), otherwise requests are blocked.
+
+Routing is the first integration: `route_with_llm` asks for
+`{mode, confidence, reason}`, validates it, and falls back to `route()` on any error,
+unknown mode or missing key. `GET /api/agent/model` + `scripts/check_llm.py` verify the
+setup without touching the agent.
+
 ## Consequences for earlier plans
 
 - "Backend Compute Runtime with native OpenVSP/VSPAERO" is withdrawn; there is no
