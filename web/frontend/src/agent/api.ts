@@ -227,6 +227,30 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>
 }
 
+export interface AgentTurn {
+  route: {
+    mode: 'ask_inspect' | 'design' | 'analysis' | 'script'
+    confidence: number
+    reason: string
+    requires_approval: boolean
+    suggested_tools: string[]
+  }
+  answer?: {
+    answer: string
+    data: Record<string, unknown>
+    warnings: string[]
+    trace: { tool: string; api_calls: string[]; duration_ms: number | null; error: string | null }[]
+  }
+  plan?: { steps: string[]; requires_approval: boolean; next: string }
+  script?: { requires_approval: boolean; next: string; hint: string }
+}
+
+export interface ScriptRun {
+  effects: { kind: 'read' | 'analysis' | 'write'; apis: string[]; reason: string }
+  result?: { ok: boolean; stdout: string; value: unknown; error?: string }
+  execution_id?: string
+}
+
 export const agentApi = {
   health: () => request<{ status: string }>('/api/health'),
   createProject: (name: string) =>
@@ -243,6 +267,12 @@ export const agentApi = {
     request<{ approval: Approval; revision: unknown }>(`/api/approvals/${approvalId}/decide`, {
       method: 'POST',
       body: JSON.stringify({ decision, concept_id: conceptId ?? null }),
+    }),
+  turn: (id: string, text: string) =>
+    request<AgentTurn>(`/api/projects/${id}/agent/turn`, { method: 'POST', body: JSON.stringify({ text }) }),
+  script: (id: string, code: string, approved: boolean) =>
+    request<ScriptRun>(`/api/projects/${id}/script`, {
+      method: 'POST', body: JSON.stringify({ code, approved }),
     }),
   getTask: (taskId: string) => request<{ task: Task; events: { event_type: string; payload: unknown }[] }>(`/api/tasks/${taskId}`),
   cancelTask: (taskId: string) => request<Task>(`/api/tasks/${taskId}/cancel`, { method: 'POST' }),

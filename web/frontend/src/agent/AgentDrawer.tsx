@@ -1,6 +1,6 @@
 // The Agent drawer: requirements in, a reviewable analysis out, then the workflow.
 // It is part of the WebVSP page (bottom of the view area), not a separate app.
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useAgent } from './store'
 import type { Concept, Quantity } from './api'
 import { useLocale } from '../i18n'
@@ -31,6 +31,15 @@ export function AgentDrawer() {
   const startDesign = useAgent((s) => s.startDesign)
   const decide = useAgent((s) => s.decide)
   const refresh = useAgent((s) => s.refresh)
+  const mode = useAgent((s) => s.mode)
+  const setMode = useAgent((s) => s.setMode)
+  const turn = useAgent((s) => s.turn)
+  const script = useAgent((s) => s.script)
+  const scriptDraft = useAgent((s) => s.scriptDraft)
+  const setScriptDraft = useAgent((s) => s.setScriptDraft)
+  const ask = useAgent((s) => s.ask)
+  const runScript = useAgent((s) => s.runScript)
+  const [showTrace, setShowTrace] = useState(false)
   const zh = useLocale((s) => s.locale) === 'zh'
   const l = (cn: string, en: string) => (zh ? cn : en)
 
@@ -60,8 +69,67 @@ export function AgentDrawer() {
         <button className="ghost" onClick={toggle} aria-label={l('收起', 'Collapse')}>✕</button>
       </header>
 
+      <div className="agent-modebar" role="tablist" data-testid="agent-modebar">
+        {(['ask', 'design', 'script'] as const).map((item) => (
+          <button
+            key={item}
+            type="button"
+            role="tab"
+            aria-selected={mode === item}
+            className={`agent-mode${mode === item ? ' active' : ''}`}
+            data-testid={`agent-mode-${item}`}
+            onClick={() => setMode(item)}
+          >
+            {item === 'ask' ? l('问当前模型', 'Ask / Inspect') : item === 'design' ? l('设计', 'Design') : l('脚本', 'Script')}
+          </button>
+        ))}
+        <span className="agent-spacer" />
+        <span className="agent-badge">{turn ? `${turn.route.mode} · ${Math.round(turn.route.confidence * 100)}%` : l('等待输入', 'idle')}</span>
+      </div>
+
       <div className="agent-body">
         <div className="agent-column agent-request">
+          {mode === 'ask' && (
+            <>
+              <label className="agent-label" htmlFor="agent-ask">{l('问当前模型', 'Ask the current model')}</label>
+              <textarea
+                id="agent-ask"
+                className="agent-input"
+                data-testid="agent-ask"
+                value={draft}
+                placeholder={l('例如：当前飞机重量是多少？当前模型有哪些几何？', 'e.g. what is the current mass? which geoms are in the model?')}
+                onChange={(e) => setDraft(e.target.value)}
+              />
+              <div className="agent-actions">
+                <button className="primary" data-testid="agent-ask-send" disabled={busy || !draft.trim()} onClick={() => void ask(draft)}>
+                  {l('提问', 'Ask')}
+                </button>
+              </div>
+            </>
+          )}
+          {mode === 'script' && (
+            <>
+              <label className="agent-label" htmlFor="agent-script">{l('Python 脚本（在页面会话执行）', 'Python script (page session)')}</label>
+              <textarea
+                id="agent-script"
+                className="agent-input agent-code"
+                data-testid="agent-script"
+                value={scriptDraft}
+                placeholder={l("例如：print(len(vsp.FindGeoms()))", "e.g. print(len(vsp.FindGeoms()))")}
+                onChange={(e) => setScriptDraft(e.target.value)}
+              />
+              <div className="agent-actions">
+                <button className="primary" data-testid="agent-script-run" disabled={busy || !scriptDraft.trim()} onClick={() => void runScript(scriptDraft, false)}>
+                  {l('运行', 'Run')}
+                </button>
+                <button data-testid="agent-script-approve" disabled={busy || !scriptDraft.trim()} onClick={() => void runScript(scriptDraft, true)}>
+                  {l('批准写操作并运行', 'Approve writes and run')}
+                </button>
+              </div>
+            </>
+          )}
+          {mode === 'design' && (
+            <>
           <label className="agent-label" htmlFor="agent-request">{l('需求描述', 'Requirement')}</label>
           <textarea
             id="agent-request"
@@ -91,9 +159,56 @@ export function AgentDrawer() {
               <div><dt>{l('推进', 'Propulsion')}</dt><dd>{requirements.propulsion.type}</dd></div>
             </dl>
           )}
+            </>
+          )}
         </div>
 
         <div className="agent-column agent-review">
+          {mode === 'ask' && turn?.answer && (
+            <div className="agent-block" data-testid="agent-answer">
+              <h4>{l('回答', 'Answer')}</h4>
+              <p className="agent-answer-text">{turn.answer.answer}</p>
+              {turn.answer.warnings?.length ? (
+                <ul className="agent-warnings">
+                  {turn.answer.warnings.map((warning) => <li key={warning}>{warning}</li>)}
+                </ul>
+              ) : null}
+              <button className="ghost" onClick={() => setShowTrace((value) => !value)}>
+                {showTrace ? l('收起轨迹', 'Hide trace') : l(`轨迹 · ${turn.answer.trace.length} 次调用`, `Trace · ${turn.answer.trace.length} calls`)}
+              </button>
+              {showTrace && (
+                <ul className="agent-trace" data-testid="agent-trace">
+                  {turn.answer.trace.map((step, index) => (
+                    <li key={`${step.tool}-${index}`}>
+                      <code>{step.tool}</code>
+                      {step.api_calls.length ? <span> · {step.api_calls.join(' → ')}</span> : null}
+                      {step.error ? <span className="agent-error"> · {step.error}</span> : null}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+          {mode === 'ask' && turn && !turn.answer && (
+            <div className="agent-block" data-testid="agent-route">
+              <h4>{l('路由', 'Route')}</h4>
+              <p>{turn.route.mode} · {turn.route.reason}</p>
+              {turn.plan && <p>{turn.plan.steps.join(' → ')}</p>}
+              {turn.script && <p>{turn.script.hint}</p>}
+            </div>
+          )}
+          {mode === 'script' && script && (
+            <div className="agent-block" data-testid="agent-script-result">
+              <h4>{l('脚本结果', 'Script result')} · {script.effects.kind}</h4>
+              <p>{script.effects.reason}</p>
+              {script.result && (
+                <pre className="agent-code-out">{script.result.ok
+                  ? `${script.result.stdout || ''}${script.result.value !== null ? `
+=> ${JSON.stringify(script.result.value)}` : ''}`
+                  : script.result.error}</pre>
+              )}
+            </div>
+          )}
           {analysis?.questions?.length ? (
             <div className="agent-block" data-testid="agent-questions">
               <h4>{l('需要确认', 'Needs answers')}</h4>

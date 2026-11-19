@@ -1,6 +1,6 @@
 /** Agent session state: one project, its requirements analysis and its tasks. */
 import { create } from 'zustand'
-import { agentApi, type Analysis, type Concept, type ProjectState, type Task } from './api'
+import { agentApi, type AgentTurn, type Analysis, type Concept, type ProjectState, type ScriptRun, type Task } from './api'
 
 const PROJECT_KEY = 'webvsp.agent.project'
 const DRAWER_KEY = 'webvsp.agent.drawer'
@@ -13,8 +13,14 @@ function storedDrawer(): boolean {
   try { return localStorage.getItem(DRAWER_KEY) === '1' } catch { return false }
 }
 
+type AgentMode = 'ask' | 'design' | 'script'
+
 interface AgentState {
   open: boolean
+  mode: AgentMode
+  turn: AgentTurn | null
+  script: ScriptRun | null
+  scriptDraft: string
   connected: boolean
   hostConnected: boolean
   busy: boolean
@@ -26,6 +32,10 @@ interface AgentState {
   task: Task | null
   toggle: () => void
   setDraft: (text: string) => void
+  setMode: (mode: AgentMode) => void
+  ask: (text: string) => Promise<void>
+  runScript: (code: string, approved?: boolean) => Promise<void>
+  setScriptDraft: (code: string) => void
   connect: () => Promise<void>
   setHostConnected: (up: boolean) => void
   analyze: (apply?: boolean) => Promise<void>
@@ -39,6 +49,10 @@ let poller: ReturnType<typeof setTimeout> | undefined
 
 export const useAgent = create<AgentState>((set, get) => ({
   open: storedDrawer(),
+  mode: 'ask',
+  turn: null,
+  script: null,
+  scriptDraft: '',
   connected: false,
   hostConnected: false,
   busy: false,
@@ -57,6 +71,38 @@ export const useAgent = create<AgentState>((set, get) => ({
   },
 
   setDraft: (draft) => set({ draft }),
+
+  setMode: (mode) => set({ mode }),
+
+  setScriptDraft: (scriptDraft) => set({ scriptDraft }),
+
+  ask: async (text) => {
+    const { projectId } = get()
+    if (!projectId || !text.trim()) return
+    set({ busy: true, error: '', turn: null })
+    try {
+      const turn = await agentApi.turn(projectId, text)
+      set({ turn })
+    } catch (error) {
+      set({ error: error instanceof Error ? error.message : String(error) })
+    } finally {
+      set({ busy: false })
+    }
+  },
+
+  runScript: async (code, approved = false) => {
+    const { projectId } = get()
+    if (!projectId || !code.trim()) return
+    set({ busy: true, error: '', script: null })
+    try {
+      const script = await agentApi.script(projectId, code, approved)
+      set({ script })
+    } catch (error) {
+      set({ error: error instanceof Error ? error.message : String(error) })
+    } finally {
+      set({ busy: false })
+    }
+  },
 
   connect: async () => {
     set({ busy: true, error: '' })

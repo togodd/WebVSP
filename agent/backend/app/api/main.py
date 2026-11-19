@@ -39,6 +39,8 @@ from app.skills.requirements.analyze import analyze as analyze_requirements
 from app.skills.performance.performance import compute_performance
 from app.skills.sizing.sizing import SizingResult
 from app.tools.analysis import call_analysis_tool
+from app.agent.queries import answer as answer_question
+from app.agent.router import RouteDecision, classify_script, route
 from app.tools.registry import call_tool
 from app.tools.registry import ToolContext
 from app.store.sqlite_store import Database
@@ -70,6 +72,15 @@ class AnalysisRun(BaseModel):
 class PythonRun(BaseModel):
     code: str = Field(min_length=1)
     timeout_s: float = Field(default=60.0, gt=0, le=600)
+
+
+class AgentTurn(BaseModel):
+    text: str = Field(min_length=1)
+
+
+class ScriptRequest(BaseModel):
+    code: str = Field(min_length=1)
+    approved: bool = False
 
 
 class HostCall(BaseModel):
@@ -523,6 +534,16 @@ class AppState:
             "ready_to_freeze": bool(items) and not blocking,
         }
 
+    def _latest_artifact(self, project_id: str, artifact_type: str) -> dict[str, Any] | None:
+        for artifact in reversed(self.database.list_artifacts(project_id)):
+            if artifact.type != artifact_type:
+                continue
+            try:
+                return json.loads(self.artifacts.read_bytes(artifact.content_hash))
+            except Exception:  # noqa: BLE001 - binary artifacts are not queryable
+                return None
+        return None
+
     def _latest_sweep(self, project_id: str) -> dict[str, Any] | None:
         for artifact in reversed(self.database.list_artifacts(project_id)):
             if artifact.type != "aero_result":
@@ -672,6 +693,75 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 None,
             ),
         }
+
+    @app.post("/api/projects/{project_id}/agent/turn")
+    def agent_turn(project_id: str, body: AgentTurn, request: Request) -> dict[str, Any]:
+        """One user turn: route it, then answer, plan, or ask for script approval."""
+        current = agent(request)
+        project = current.database.get_project(project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        decision: RouteDecision = route(body.text)
+        result: dict[str, Any] = {"route": decision.model_dump(mode="json")}
+        if decision.mode == "design":
+            result["plan"] = {
+                "steps": [
+                    "需求澄清与归一化", "概念比较", "初步尺寸", "OpenVSP 几何",
+                    "VSPAERO 扫描", "重量与性能", "约束检查",
+                ],
+                "requires_approval": True,
+                "next": "POST /api/projects/{id}/design/start",
+            }
+            return result
+        if decision.mode == "analysis":
+            result["plan"] = {
+                "steps": ["VSPAEROComputeGeometry", "VSPAEROSweep", "读取工况结果"],
+                "requires_approval": False,
+                "next": "POST /api/projects/{id}/analysis/run",
+            }
+            return result
+        if decision.mode == "script":
+            result["script"] = {
+                "requires_approval": True,
+                "next": "POST /api/projects/{id}/script",
+                "hint": "把脚本放到 code 字段；写操作需要 approved=true",
+            }
+            return result
+        host = current.hosts.host
+        if host is None:
+            raise HTTPException(status_code=409, detail="no WebVSP host connected")
+        context = ToolContext(project_id=project.id, revision_id=project.current_revision_id,
+                              record=current.database.save_tool_execution)
+        answer = answer_question(
+            body.text, host, context,
+            latest_artifact=lambda kind: current._latest_artifact(project.id, kind),
+            constraint_summary=lambda: current.constraint_summary(project.id),
+        )
+        result["answer"] = answer.model_dump(mode="json")
+        return result
+
+    @app.post("/api/projects/{project_id}/script")
+    def run_script(project_id: str, body: ScriptRequest, request: Request) -> dict[str, Any]:
+        """Script Lab: read-only runs immediately; writes need explicit approval."""
+        current = agent(request)
+        project = current.database.get_project(project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        effects = classify_script(body.code)
+        if effects.kind == "write" and not body.approved:
+            raise HTTPException(status_code=409, detail={
+                "message": "script modifies the model or files",
+                "effects": effects.model_dump(mode="json"),
+                "next": "resend with approved=true",
+            })
+        host = current.hosts.host
+        if host is None:
+            raise HTTPException(status_code=409, detail="no WebVSP host connected")
+        context = ToolContext(project_id=project.id, revision_id=project.current_revision_id,
+                              record=current.database.save_tool_execution)
+        execution = call_tool("run_python", host, {"code": body.code}, context)
+        return {"effects": effects.model_dump(mode="json"), "result": execution.outputs,
+                "execution_id": execution.execution_id}
 
     @app.post("/api/host/disconnect")
     def host_disconnect(request: Request) -> dict[str, Any]:

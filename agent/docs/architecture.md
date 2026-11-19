@@ -122,6 +122,28 @@ thrust, power, endurance, range and stall speed from that polar. It reports when
 sweep does not cover the needed CL instead of extrapolating silently, and compares
 endurance against the requirement.
 
+## Agent modes: route before acting
+
+A user turn is routed before any tool runs (`app/agent/router.py`):
+
+| Mode | When | What runs |
+|---|---|---|
+| `ask_inspect` | a question about the current model or stored results | read-only query plan (`app/agent/queries.py`), no revision |
+| `design` | a design goal with numbers | returns a plan that needs approval, then the LangGraph workflow |
+| `analysis` | "run VSPAERO / sweep" | returns an analysis plan |
+| `script` | code or "run this Python" | Script Lab, with effect classification |
+
+`POST /api/projects/{id}/agent/turn` returns `{route, answer|plan|script}`. Answers
+carry a tool trace (tool, API calls, duration, error) so a claim like "the model
+weighs 0.044 kg" can be checked against `ComputeMassProps → Total_Mass`.
+
+## Script Lab: writes need approval
+
+`app/agent/router.py:classify_script` sorts a script into `read`, `analysis` or
+`write` by the API names it mentions. `POST /api/projects/{id}/script` runs read and
+analysis scripts immediately and rejects writes with `409` until `approved=true`,
+returning the detected effects. Every run is stored in `tool_executions`.
+
 ## Consequences for earlier plans
 
 - "Backend Compute Runtime with native OpenVSP/VSPAERO" is withdrawn; there is no
