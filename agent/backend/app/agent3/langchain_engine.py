@@ -162,26 +162,30 @@ def _args_model(spec: Any) -> Any:
 def _tool_from_spec(spec: Any, registry: Any, thread_id: str, events: list) -> StructuredTool:
     """Expose one registry tool to LangChain; the registry still enforces effects."""
 
-    def run(**kwargs: Any) -> str:
+    def run(**kwargs: Any) -> tuple[str, dict[str, Any]]:
         call = ToolCall(name=spec.name, arguments=kwargs)
         events.append({"kind": "call", "tool": spec.name, "args": kwargs})
         result = registry.execute(call, thread_id)
         events.append({"kind": "result", "tool": spec.name, "result": result})
         if not result.ok:
             raise RuntimeError(result.error or "tool failed")
-        return json.dumps({"summary": result.summary, "data": result.data},
-                          ensure_ascii=False)[:4000]
+        content = json.dumps({"summary": result.summary, "warnings": result.error},
+                             ensure_ascii=False)[:4000]
+        artifact = {"tool": spec.name, "call_id": call.id, "data": result.data,
+                    "duration_ms": result.duration_ms, "evidence_id": result.evidence_id}
+        return content, artifact
 
     return StructuredTool.from_function(
         func=run,
         name=spec.name,
         description=spec.description,
         args_schema=_args_model(spec),
+        response_format="content_and_artifact",
     )
 
 
 class LangChainRuntime(Runtime):
-    """Runtime with the same surface as the hand-written loop, backed by create_agent."""
+    """Only Agent 3 engine: LangChain create_agent + shared context/cancellation."""
 
     def _agent(self, thread: Any, project_id: str, token: Any = None) -> tuple[Any, Any]:
         # One persistent checkpointer for the process: conversation state survives a

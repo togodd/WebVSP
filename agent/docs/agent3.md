@@ -36,8 +36,8 @@ tools, and streamed updates translated into `tool_call` / `tool_result` /
 `approval_requested` / `assistant_message` events. LangGraph is present only as the
 framework's dependency, used for its checkpointer and `Command`.
 
-`app/agent3/runtime.py` no longer contains a loop: it holds the shared context (history,
-enabled skills, confirmed memory, cancellation tokens, timeout budget). Without a model
+`app/agent3/runtime.py` contains shared context only (history, enabled skills, confirmed
+memory, cancellation tokens, timeout budget). It is not an agent engine. Without a model
 there is no rule fallback; the run reports an error instead of pretending to answer.
 
 ## Design flow

@@ -363,12 +363,11 @@ def build_router() -> APIRouter:
     @router.post("/report")
     def build_report(project_id: str, request: Request) -> dict[str, Any]:
         state, store = ctx(request)
+        from app.agent3.langchain_engine import LangChainRuntime
         from app.agent3.models import ToolCall
-        from app.agent3.runtime import Runtime
-
-        runtime = Runtime(state, store)
         from app.agent3.tools_impl import build_registry
 
+        runtime = LangChainRuntime(state, store)
         runtime.registry = build_registry(runtime, project_id)
 
         result = runtime.registry.execute(ToolCall(name="report.build", arguments={}), "")
