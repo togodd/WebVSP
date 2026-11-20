@@ -2,10 +2,10 @@
 .python-console *, .python-console *::before, .python-console *::after { box-sizing: border-box; }
 .python-console button { font: inherit; border: 1px solid transparent; border-radius: 4px; padding: 5px 9px; min-height: 27px; background: transparent; color: inherit; cursor: pointer; white-space: nowrap; }
 .python-console button:hover:not(:disabled) { background: #ffffff10; }
-.python-console button:focus-visible, .python-splitter:focus-visible { outline: 2px solid #84b4ff; outline-offset: -2px; }
+.python-console button:focus-visible, .python-splitter:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .python-console button:disabled { opacity: .42; cursor: default; }
-.python-console button.python-run { background: #426fa8; border-color: #6288ba; color: #fff; }
-.python-console button.python-run:hover:not(:disabled) { background: #5080bc; }
+.python-console button.python-run { background: var(--bg-5); border-color: var(--line-strong); color: var(--fg-0); }
+.python-console button.python-run:hover:not(:disabled) { background: var(--line-strong); }
 .python-title { display: flex; align-items: center; justify-content: space-between; min-height: 38px; padding: 0 7px 0 13px; background: var(--bg-3); border-bottom: 1px solid var(--line-strong); user-select: none; cursor: move; touch-action: none; }
 .python-title-name { display: flex; align-items: center; gap: 9px; font-weight: 600; }
 .python-file-icon { color: #f0cc77; font: 600 12px ui-monospace, monospace; }

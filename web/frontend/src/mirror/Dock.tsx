@@ -37,7 +37,7 @@ function fit(native: { w: number; h: number }, width: number, height: number) {
 }
 
 /** A docked FLTK window that exactly fills its panel. */
-function DockedWindow({ win, width, height }: { win: MWindow; width: number; height: number }) {
+export function DockedWindow({ win, width, height }: { win: MWindow; width: number; height: number }) {
   const { scale, w, h } = fit(nativeSize(win), width, height)
 
   useEffect(() => {

@@ -67,7 +67,10 @@ export function geomCommandsAvailable() {
 }
 
 export function isTextOrUtility(target: EventTarget | null) {
-  return target instanceof Element && !!target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), .python-console, .ws-panel, .ws-menu')
+  if (!(target instanceof Element)) return false
+  if (target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), .python-console, .ws-panel, .ws-menu')) return true
+  // The right dock's chrome is text UI, but its embedded mirror keeps the usual keys.
+  return !!target.closest('.right-tool-dock') && !target.closest('.right-geometry-native')
 }
 
 export function sameSelection(a: readonly string[], b: readonly string[]) {

@@ -25,8 +25,9 @@ function clamp(b: Bounds, available: Bounds): Bounds {
 }
 
 /** Nonmodal editor over the live model. Draft and Python session survive closing this window. */
-export function PythonConsole() {
-  const { open, busy, entries, history, code, setCode, run, clear, restart, close } = useConsole()
+export function PythonConsole({ docked = false, active = true }: { docked?: boolean; active?: boolean }) {
+  const { open: floatingOpen, busy, entries, history, code, setCode, run, clear, restart, close } = useConsole()
+  const open = docked ? active : floatingOpen
   const locale = useLocale(s => s.locale)
   const l = (zh: string, en: string) => locale === 'zh' ? zh : en
   const seconds = (ms: number) => (ms / 1000).toLocaleString(locale === 'zh' ? 'zh-CN' : 'en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -47,13 +48,15 @@ export function PythonConsole() {
   const shown = maximized ? available : clamp(bounds, available)
 
   useEffect(() => {
+    if (docked) return
     const update = () => setAvailable(viewportBounds())
     window.addEventListener('resize', update)
     update()
     return () => window.removeEventListener('resize', update)
-  }, [open])
-  useEffect(() => { try { localStorage.setItem(WINDOW_KEY, JSON.stringify(bounds)) } catch { /* unavailable storage */ } }, [bounds])
-  useEffect(() => { if (output.current) output.current.scrollTop = output.current.scrollHeight }, [entries.length, busy, open])
+  }, [docked, open])
+  useEffect(() => { if (!docked) try { localStorage.setItem(WINDOW_KEY, JSON.stringify(bounds)) } catch { /* unavailable storage */ } }, [bounds, docked])
+  useEffect(() => { if (output.current && (!docked || open)) output.current.scrollTop = output.current.scrollHeight }, [entries.length, busy, docked])
+  useEffect(() => { if (docked && !active) setMenu(null) }, [docked, active])
   useEffect(() => { if (confirm) cancelButton.current?.focus() }, [confirm])
   useEffect(() => {
     if (!open || !menu) return
@@ -91,20 +94,20 @@ export function PythonConsole() {
     else { pendingLine.current = line ?? null; setCode(script); if (script === code && line) editor.current?.goToLine(line); else editor.current?.focus() }
   }
   const last = entries.at(-1)
-  if (!open) return null
+  if (!docked && !open) return null
   return (
-    <div ref={windowRef} className="python-console" style={{ left: shown.x, top: shown.y, width: shown.w, height: shown.h }} role="dialog" aria-modal="false" aria-label={l('Python 脚本编辑器', 'Python Script Editor')} data-testid="console-window"
+    <div ref={windowRef} className={`python-console${docked ? ' python-console-docked' : ''}`} style={docked ? undefined : { left: shown.x, top: shown.y, width: shown.w, height: shown.h }} role={docked ? 'region' : 'dialog'} aria-modal={docked ? undefined : false} aria-label={l('Python 脚本编辑器', 'Python Script Editor')} data-testid="console-window"
       onKeyDown={e => {
         e.stopPropagation()
         if (e.key === 'Escape') { setMenu(null); if (confirm) { setConfirm(null); editor.current?.focus() } }
       }} onKeyUp={e => e.stopPropagation()}>
-      <header className="python-title" onPointerDown={e => begin('move', e)} onPointerMove={move} onPointerUp={() => { gesture.current = null }} onPointerCancel={() => { gesture.current = null }} onDoubleClick={e => { if (!(e.target as Element).closest('button')) setMaximized(v => !v) }}>
+      {!docked && <header className="python-title" onPointerDown={e => begin('move', e)} onPointerMove={move} onPointerUp={() => { gesture.current = null }} onPointerCancel={() => { gesture.current = null }} onDoubleClick={e => { if (!(e.target as Element).closest('button')) setMaximized(v => !v) }}>
         <span className="python-title-name"><span className="python-file-icon">Py</span>{l('Python 脚本编辑器', 'Python Script Editor')}</span>
         <div className="python-window-actions">
           <button title={l(maximized ? '还原窗口' : '最大化', maximized ? 'Restore' : 'Maximize')} aria-label={l(maximized ? '还原窗口' : '最大化', maximized ? 'Restore' : 'Maximize')} onClick={() => setMaximized(v => !v)}>{maximized ? '❐' : '□'}</button>
           <button title={l('关闭', 'Close')} aria-label={l('关闭', 'Close')} onClick={() => { setMenu(null); setConfirm(null); close() }}>×</button>
         </div>
-      </header>
+      </header>}
       <div className="python-toolbar">
         <span className="python-draft" title={l('草稿自动保存在此浏览器，不是工作区文件', 'Draft saved in this browser, not a workspace file')}>script.py <span>· {l('本地草稿', 'Local draft')}</span></span>
         <button className="python-run" data-testid="console-run" disabled={busy || !code.trim()} onClick={() => void run()} title={l('运行完整脚本（Ctrl/⌘+Enter）', 'Run entire script (Ctrl/⌘+Enter)')}>▶ {busy ? l('运行中…', 'Running…') : l('运行', 'Run')}</button>
@@ -150,7 +153,7 @@ export function PythonConsole() {
         </section>
       </div>
       <footer className="python-bottom"><span className={last && !last.ok ? 'python-error' : ''}>● {busy ? l('运行中', 'Running') : last ? (last.ok ? l('运行成功', 'Completed') : l('运行失败', 'Failed')) : l('Python 就绪', 'Python ready')}</span><span>Ctrl/⌘+Enter · {l('运行完整脚本', 'Run entire script')}</span></footer>
-      {!maximized && <div className="python-resize" aria-hidden="true" onPointerDown={e => begin('resize', e)} onPointerMove={move} onPointerUp={() => { gesture.current = null }} onPointerCancel={() => { gesture.current = null }} />}
+      {!docked && !maximized && <div className="python-resize" aria-hidden="true" onPointerDown={e => begin('resize', e)} onPointerMove={move} onPointerUp={() => { gesture.current = null }} onPointerCancel={() => { gesture.current = null }} />}
       {confirm && <div className="python-confirm-shade"><section className="python-confirm" role="alertdialog" aria-modal="true" aria-labelledby="python-confirm-title" aria-describedby="python-confirm-copy" onKeyDown={e => {
         if (e.key !== 'Tab') return
         const buttons = e.currentTarget.querySelectorAll<HTMLButtonElement>('button')

@@ -54,8 +54,9 @@ function ToolCard({ event, onOpen }: { event: A3Event; onOpen: () => void }) {
   )
 }
 
-export function AgentWorkbench() {
-  const open = useAgent((s) => s.open)
+export function AgentWorkbench({ docked = false, onApprovalCount }: { docked?: boolean; onApprovalCount?: (count: number) => void }) {
+  const drawerOpen = useAgent((s) => s.open)
+  const open = docked || drawerOpen
   const toggle = useAgent((s) => s.toggle)
   const connected = useAgent((s) => s.connected)
   const model = useAgent((s) => s.model)
@@ -87,6 +88,9 @@ export function AgentWorkbench() {
   const [skillPath, setSkillPath] = useState('')
   const [showEvents, setShowEvents] = useState(false)
   const [stopping, setStopping] = useState(false)
+  const decided = new Set(events.filter(event => event.type === 'approval_decided').map(event => event.payload.approval_id))
+  const pendingCount = events.filter(event => event.type === 'approval_requested' && !decided.has(event.payload.approval_id)).length
+  useEffect(() => { onApprovalCount?.(pendingCount) }, [onApprovalCount, pendingCount])
   const lastSeq = useRef(0)
   const bootRef = useRef<{ project: string | null }>({ project: null })
 
@@ -148,7 +152,8 @@ export function AgentWorkbench() {
 
   useEffect(() => {
     if (!open || !thread) return
-    const source = new EventSource(agent3.streamUrl(thread.id, lastSeq.current))
+    let source: EventSource | undefined
+    let retry: number | undefined
     const types = ['user_message', 'assistant_message', 'reasoning', 'plan', 'tool_call',
       'tool_result', 'approval_requested', 'approval_decided', 'error', 'run_state', 'checkpoint']
     const handler = (raw: MessageEvent) => {
@@ -161,10 +166,15 @@ export function AgentWorkbench() {
         }
       } catch { /* ignore malformed */ }
     }
-    types.forEach((type) => source.addEventListener(type, handler as EventListener))
-    source.onerror = () => source.close()
-    return () => source.close()
-  }, [open, thread, merge])
+    const subscribe = () => {
+      const stream = new EventSource(agent3.streamUrl(thread.id, lastSeq.current))
+      source = stream
+      types.forEach((type) => stream.addEventListener(type, handler as EventListener))
+      stream.onerror = () => { stream.close(); retry = window.setTimeout(subscribe, 1500) }
+    }
+    subscribe()
+    return () => { source?.close(); window.clearTimeout(retry) }
+  }, [open, thread, merge, projectId])
 
   const loadThreads = async () => {
     if (!projectId) return
@@ -291,9 +301,9 @@ export function AgentWorkbench() {
   if (!open) return null
 
   return (
-    <section className="wb" data-testid="agent-drawer" aria-label={l('工程 Agent', 'Engineering agent')}>
+    <section className={`wb${docked ? " wb-docked" : ""}`} data-testid="agent-drawer" aria-label={l('工程 Agent', 'Engineering agent')}>
       <header className="wb-head">
-        <span className="wb-title">{l('工程 Agent', 'Engineering agent')}</span>
+        {!docked && <span className="wb-title">{l('工程 Agent', 'Engineering agent')}</span>}
         <span className={`wb-badge ${connected ? 'ok' : 'off'}`}>{connected ? l('已连接', 'connected') : l('未连接', 'offline')}</span>
         {model?.configured && <span className="wb-badge">{model.model}</span>}
         <select
@@ -313,6 +323,7 @@ export function AgentWorkbench() {
         </select>
         <span className="wb-badge">{thread?.status ?? 'idle'}</span>
         <span className="wb-spacer" />
+        <details className="wb-options"><summary aria-label={l('会话操作', 'Session actions')}>⋯</summary><div className="wb-options-body">
         {usage && usage.calls > 0 && (
           <span className="wb-badge" data-testid="wb-usage" title={`p50 ${usage.latency_p50_ms ?? '—'} ms · p95 ${usage.latency_p95_ms ?? '—'} ms`}>
             {usage.calls} {l('次调用', 'calls')} · {(usage.prompt_tokens + usage.completion_tokens).toLocaleString()} tok
@@ -338,6 +349,8 @@ export function AgentWorkbench() {
         )}
         <button className="wb-ghost" data-testid="wb-rename-thread" onClick={() => void renameThread()}>{l('改名', 'Rename')}</button>
         <button className="wb-ghost" data-testid="wb-delete-thread" onClick={() => void deleteThread()}>{l('删除', 'Delete')}</button>
+        <button className="wb-ghost" onClick={() => void refreshResources()}>{l('刷新', 'Refresh')}</button>
+        </div></details>
         <button className="wb-ghost" data-testid="wb-new-thread" onClick={() => void newThread()}>{l('新会话', 'New')}</button>
         {thread?.status === 'paused' && (
           <button className="wb-ghost" data-testid="wb-resume" onClick={() => void resumeRun()}>{l('继续', 'Resume')}</button>
@@ -347,8 +360,7 @@ export function AgentWorkbench() {
             {stopping ? l('正在停止…', 'stopping…') : l('停止', 'Stop')}
           </button>
         )}
-        <button className="wb-ghost" onClick={() => void refreshResources()}>{l('刷新', 'Refresh')}</button>
-        <button className="wb-ghost" onClick={toggle} aria-label={l('收起', 'Collapse')}>✕</button>
+        {!docked && <button className="wb-ghost" onClick={toggle} aria-label={l('收起', 'Collapse')}>✕</button>}
       </header>
 
       <div className="wb-tabs">
@@ -404,7 +416,7 @@ export function AgentWorkbench() {
                       <b>{l('需要确认', 'Approval')}</b>
                       <span> {payload.tool} · {fmtArgs(payload.args ?? {})}</span>
                     </div>
-                    <div className="wb-actions">
+                    {!decided.has(payload.approval_id) && <div className="wb-actions">
                       <select
                         className="wb-scope"
                         data-testid="wb-scope"
@@ -428,7 +440,7 @@ export function AgentWorkbench() {
                         {l('允许', 'Allow')}
                       </button>
                       <button className="wb-ghost" disabled={busy} onClick={() => void decide(payload.approval_id, false)}>{l('拒绝', 'Deny')}</button>
-                    </div>
+                    </div>}
                   </div>
                 )
               }

@@ -1,24 +1,31 @@
 /* Professional dark engineering theme: neutral layers carry hierarchy; semantic colors carry state. */
 :root {
-  --bg-0: #11161d;     /* viewport, deepest */
-  --bg-1: #171d25;     /* app background, input fields */
-  --bg-2: #202833;     /* panels, windows */
-  --bg-3: #293441;     /* raised: buttons, headers */
-  --bg-4: #334154;     /* hover */
-  --bg-5: #3d526a;     /* active / selected */
-  --line: #2d3947;
-  --line-strong: #465568;
-  --focus: #78b7ff;
-  --accent: #4e94dc;
-  --accent-hover: #67a6eb;
-  --accent-soft: rgba(78, 148, 220, 0.18);
-  --success: #75c69a;
-  --warning: #e1b365;
-  --danger: #e07b7b;
-  --fg-0: #edf2f7;
-  --fg-1: #c3ceda;
-  --fg-2: #93a2b3;
-  --fg-3: #6d7d8f;
+  /* Graphite palette: one neutral ramp; state is carried by text, not colour. */
+  --bg-0: #0c0f13;     /* viewport, deepest */
+  --bg-1: #12161b;     /* app background, input fields */
+  --bg-2: #171c22;     /* panels, windows, top bar */
+  --bg-3: #1e242b;     /* raised: buttons, headers, menus */
+  --bg-4: #262e37;     /* hover */
+  --bg-5: #333d48;     /* active / selected */
+  --line: #242b33;
+  --line-strong: #39434f;
+  --focus: #cfd8e3;
+  --accent: #aab6c4;
+  --accent-hover: #d3dce6;
+  --accent-soft: rgba(210, 220, 232, 0.10);
+  --success: #6fbf8f;
+  --warning: #d7b26a;
+  --danger: #d97d7d;
+  --fg-0: #e7edf4;
+  --fg-1: #bac5d1;
+  --fg-2: #8d99a7;
+  --fg-3: #68737f;
+
+  /* One type scale for the whole page. Nothing below 11px. */
+  --text-title: 13px;
+  --text-body: 12px;
+  --text-meta: 11px;
+  --text-code: 12px;
 
   --font: 'Segoe UI', system-ui, -apple-system, 'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
   --mono: 'Cascadia Mono', Consolas, ui-monospace, monospace;
@@ -35,7 +42,7 @@ html, body, #root {
 body {
   background: var(--bg-1);
   color: var(--fg-0);
-  font: 13px/1.45 var(--font);
+  font: var(--text-body)/1.45 var(--font);
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
 }
@@ -758,7 +765,7 @@ button.danger:hover:not(:disabled),
 .ws-resize {
   position: absolute; left: 0; top: 0; bottom: 0; width: 8px; cursor: ew-resize; touch-action: none; z-index: 3;
 }
-.ws-resize:focus-visible { outline: 1px solid var(--accent, #6fb3ff); outline-offset: -1px; }
+.ws-resize:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 .ws-count { font-size: 11px; color: var(--fg-3); }
 .ws-search { flex: 1; min-width: 90px; height: 20px; font-size: 11px; padding: 0 6px; }
 .ws-head, .ws-row {
@@ -770,8 +777,8 @@ button.danger:hover:not(:disabled),
 .ws-row:hover { background: var(--bg-2); }
 .ws-row.selected { background: var(--accent-soft); }
 .ws-row.selected:hover { background: var(--accent-soft); }
-.ws-row:focus-visible { box-shadow: inset 0 0 0 1px var(--accent, #6fb3ff); }
-.ws-row.focused { box-shadow: inset 2px 0 0 var(--accent, #6fb3ff); }
+.ws-row:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); }
+.ws-row.focused { box-shadow: inset 2px 0 0 var(--accent); }
 .ws-row:active { background: var(--bg-5); }
 .ws-list { flex: 1; overflow: auto; min-height: 0; }
 .ws-icon { width: 14px; flex: none; text-align: center; color: var(--fg-3); }
@@ -782,7 +789,7 @@ button.danger:hover:not(:disabled),
 .ws-kind-script { color: #76d2c0; }
 .ws-kind-folder { color: #d8b26a; }
 .ws-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ws-current { color: #6fb3ff; font-size: 10px; }
+.ws-current { color: var(--fg-1); font-size: 11px; }
 .ws-size { width: 62px; flex: none; text-align: right; color: var(--fg-3); }
 .ws-time { width: 70px; flex: none; text-align: right; color: var(--fg-3); }
 .ws-ops { width: 78px; min-width: 0; display: flex; gap: 2px; justify-content: flex-end; }

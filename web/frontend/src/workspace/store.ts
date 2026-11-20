@@ -30,6 +30,7 @@ interface WorkspaceState {
   message: WorkspaceMessage
   loaded: boolean
   toggle: () => void
+  setOpen: (open: boolean) => void
   close: () => void
   refresh: (preserveMessage?: boolean) => Promise<void>
   setQuery: (query: string) => void
@@ -110,14 +111,16 @@ export const useWorkspaceFiles = create<WorkspaceState>((set, get) => ({
   message: '',
   loaded: false,
 
-  toggle: () => {
-    const open = !get().open
+  toggle: () => get().setOpen(!get().open),
+
+  setOpen: (open) => {
+    if (open === get().open) return
     set({ open })
     if (open) startPolling()
     else stopPolling()
   },
 
-  close: () => { set({ open: false }); stopPolling() },
+  close: () => get().setOpen(false),
 
   refresh: async (preserveMessage = false) => {
     const token = ++seq

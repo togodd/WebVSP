@@ -30,7 +30,7 @@ type MenuItem = {
   run: () => void
 } | null
 
-export function WorkspacePanel() {
+export function WorkspacePanel({ docked = false, active = true }: { docked?: boolean; active?: boolean }) {
   const t = useWorkspaceText()
   const persistence = useWorkspacePersistence((s) => s.state)
   const persistenceError = useWorkspacePersistence((s) => s.error)
@@ -86,14 +86,22 @@ export function WorkspacePanel() {
   const menuRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
+    if (!docked) return
+    useWorkspaceFiles.getState().setOpen(active)
+    if (!active) setMenu(null)
+    return () => useWorkspaceFiles.getState().setOpen(false)
+  }, [docked, active])
+
+  useEffect(() => {
+    if (docked) return
     const onResize = () => setViewportWidth(window.innerWidth)
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
-  }, [])
+  }, [docked])
 
   useEffect(() => {
-    if (width !== actualWidth) setWidth(actualWidth)
-  }, [actualWidth, width])
+    if (!docked && width !== actualWidth) setWidth(actualWidth)
+  }, [docked, actualWidth, width])
 
   const descending = useWorkspaceFiles((s) => s.descending)
   const sortLabel = (key: 'name' | 'size' | 'time', label: string) =>
@@ -135,7 +143,7 @@ export function WorkspacePanel() {
     first?.focus()
   }, [menu])
 
-  if (!open) return null
+  if (!docked && !open) return null
 
   const upload = async (picked: File[]) => {
     if (!picked.length || uploading || useWorkspaceFiles.getState().busy || blocksWrites(useWorkspacePersistence.getState().state)) return
@@ -448,12 +456,12 @@ export function WorkspacePanel() {
 
   return (
     <>
-      <aside className="ws-panel" style={{ width: actualWidth }} data-testid="workspace-panel">
+      <aside className={`ws-panel${docked ? ' ws-panel-docked' : ''}`} style={docked ? undefined : { width: actualWidth }} data-testid="workspace-panel">
         <div className="ws-title">
           <span>{t('title')}</span>
           <span className="results-titlebuttons">
             <span className="ws-count" data-testid="ws-count">{t('files', { count: files.filter((file) => !file.isDir).length })}</span>
-            <button className="ghost" title={t('close')} aria-label={t('close')} onClick={close}>✕</button>
+            {!docked && <button className="ghost" title={t('close')} aria-label={t('close')} onClick={close}>✕</button>}
           </span>
         </div>
 
@@ -540,7 +548,7 @@ export function WorkspacePanel() {
           <div className="ws-hint" role="status">{selected.size > 1 ? t('filesSelected', { count: selected.size }) : renderWorkspaceMessage(message) || t('hint')}</div>
         </div>
 
-        <div
+        {!docked && <div
           className="ws-resize"
           role="separator"
           aria-label={t('resize')}
@@ -576,7 +584,7 @@ export function WorkspacePanel() {
           onPointerUp={() => { resize.current = null; persistWidth(widthRef.current) }}
           onPointerCancel={() => { resize.current = null }}
           onLostPointerCapture={() => { resize.current = null }}
-        />
+        />}
       </aside>
 
       {menu && (
