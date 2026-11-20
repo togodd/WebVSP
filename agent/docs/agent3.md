@@ -131,8 +131,13 @@ stacking duplicates.
 Ingestion parses PDFs with `pypdf` page by page, so a chunk carries the real page
 number; text and Markdown carry `page: null` and an ordinal instead of a fake page.
 
-Each chunk is also embedded locally (character trigram hashing into 256 dimensions) and
-stored in a `sqlite-vec` `vec0` table. Search runs FTS5 and KNN, fuses them with
+Each chunk is embedded by a local provider and stored in a `sqlite-vec` `vec0` table.
+The provider is resolved once: an Ollama server at `WEBVSP_EMBED_BASE_URL`
+(default `http://127.0.0.1:11434`) with `WEBVSP_EMBED_MODEL` (default `bge-m3`, 1024
+dimensions) when it answers, otherwise a deterministic character-trigram embedding
+(256 dimensions). Switching to a different dimension drops and rebuilds `vec_chunks`;
+`POST /knowledge/reindex` recomputes vectors for active chunks, and
+`GET /knowledge/embedder` reports the active provider. Search runs FTS5 and KNN, fuses them with
 reciprocal rank fusion, and only then filters to the project and active sources. If the
 extension is missing, retrieval degrades to FTS plus a substring fallback instead of
 failing.

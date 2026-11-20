@@ -128,3 +128,53 @@ def test_vector_recall_finds_text_fts_misses():
                            json={"project_id": pid, "query": "参考面积定义"}).json()["results"]
         assert hits
         assert "参考面积" in hits[0]["text"]
+
+
+class FakeEmbedder:
+    """Eight fixed dimensions, so swapping providers is visible in the table."""
+
+    name = "fake:8"
+    dim = 8
+
+    def embed(self, texts):
+        import hashlib
+
+        out = []
+        for text in texts:
+            vector = [0.0] * 8
+            for index, char in enumerate(text):
+                bucket = int(hashlib.md5(char.encode()).hexdigest(), 16) % 8
+                vector[bucket] += 1.0 + (index % 3)
+            out.append(vector)
+        return out
+
+
+def test_switching_dimension_rebuilds_the_vector_table():
+    import tempfile
+    from pathlib import Path as _Path
+
+    from app.agent3 import embeddings
+    from app.agent3.store import AgentStore
+
+    with _client() as client:
+        pid = client.post("/api/projects", json={"name": "kb"}).json()["id"]
+        path = _doc("# 参考面积\n\n参考面积定义必须一致。\n")
+        client.post("/api/agent3/knowledge/ingest", json={"project_id": pid, "path": str(path)})
+
+        embeddings.set_embedder(FakeEmbedder())
+        store = AgentStore(_Path(tempfile.mkdtemp()) / "fresh.db")
+        assert store.embedder.dim == 8
+        assert store.vec_enabled
+
+
+def test_reindex_rebuilds_vectors_for_active_sources():
+    with _client() as client:
+        pid = client.post("/api/projects", json={"name": "kb"}).json()["id"]
+        path = _doc("# 翼载\n\n翼载升高会提高失速速度。\n")
+        client.post("/api/agent3/knowledge/ingest", json={"project_id": pid, "path": str(path)})
+        result = client.post("/api/agent3/knowledge/reindex",
+                             params={"project_id": pid}).json()
+        assert result["chunks"] >= 1
+        hits = client.post("/api/agent3/knowledge/search",
+                           json={"project_id": pid, "query": "翼载"}).json()["results"]
+        assert hits

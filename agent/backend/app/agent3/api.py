@@ -298,6 +298,23 @@ def build_router() -> APIRouter:
         except (OSError, ValueError) as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
 
+    @router.get("/knowledge/embedder")
+    def embedder_info(request: Request) -> dict[str, Any]:
+        _, store = ctx(request)
+        from app.agent3.embeddings import current
+
+        active = current()
+        return {"provider": active.name, "dim": active.dim,
+                "vectors": store.vec_enabled, "rebuilt": store.vec_rebuilt}
+
+    @router.post("/knowledge/reindex")
+    def reindex(request: Request, project_id: str | None = None) -> dict[str, Any]:
+        _, store = ctx(request)
+        try:
+            return knowledge.reindex(store, project_id)
+        except ValueError as error:
+            raise HTTPException(status_code=502, detail=str(error)) from error
+
     @router.post("/knowledge/remove")
     def remove_source(source_id: str, request: Request) -> dict[str, Any]:
         _, store = ctx(request)

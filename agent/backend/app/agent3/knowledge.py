@@ -28,16 +28,16 @@ CHUNK_OVERLAP = 120
 
 
 def embed(text: str) -> list[float]:
-    """Character trigram hashing: deterministic, offline, good enough for recall."""
-    vector = [0.0] * EMBED_DIM
-    cleaned = re.sub(r"\s+", " ", text.lower())
-    for index in range(len(cleaned) - 2):
-        gram = cleaned[index:index + 3]
-        digest = hashlib.blake2b(gram.encode("utf-8"), digest_size=4).digest()
-        bucket = int.from_bytes(digest, "big") % EMBED_DIM
-        vector[bucket] += 1.0
-    norm = math.sqrt(sum(value * value for value in vector))
-    return [value / norm for value in vector] if norm else vector
+    """One embedding from the active provider (Ollama when present)."""
+    from app.agent3.embeddings import current
+
+    return current().embed([text])[0]
+
+
+def embed_many(texts: list[str]) -> list[list[float]]:
+    from app.agent3.embeddings import current
+
+    return current().embed(texts)
 
 
 def _vector_bytes(values: list[float]) -> bytes:
@@ -156,11 +156,42 @@ def _index_vectors(store: AgentStore, project_id: str, source_id: str) -> None:
     with store._connect() as connection:
         rows = connection.execute(
             "SELECT id, text FROM a3_knowledge_chunks WHERE source_id = ?", (source_id,)).fetchall()
-        for row in rows:
+        if not rows:
+            return
+        try:
+            vectors = embed_many([row["text"] for row in rows])
+        except Exception:  # noqa: BLE001 - keep the source searchable through FTS
+            return
+        for row, vector in zip(rows, vectors):
             connection.execute(
                 "INSERT INTO vec_chunks (chunk_id, project_id, source_id, embedding)"
                 " VALUES (?, ?, ?, ?)",
-                (row["id"], project_id, source_id, _vector_bytes(embed(row["text"]))))
+                (row["id"], project_id, source_id, _vector_bytes(vector)))
+
+
+def reindex(store: AgentStore, project_id: str | None = None) -> dict[str, int]:
+    """Rebuild vectors for every stored chunk (used after switching providers)."""
+    query = ("SELECT c.id, c.project_id, c.text FROM a3_knowledge_chunks c"
+             " JOIN a3_knowledge_sources s ON s.id = c.source_id WHERE s.status = 'active'")
+    params: tuple = ()
+    if project_id:
+        query += " AND c.project_id = ?"
+        params = (project_id,)
+    with store._connect() as connection:
+        rows = connection.execute(query, params).fetchall()
+        if not rows:
+            return {"chunks": 0}
+        try:
+            vectors = embed_many([row["text"] for row in rows])
+        except Exception as error:  # noqa: BLE001 - reported to the caller
+            raise ValueError(f"embedding provider failed: {error}") from error
+        connection.execute("DELETE FROM vec_chunks")
+        for row, vector in zip(rows, vectors):
+            connection.execute(
+                "INSERT INTO vec_chunks (chunk_id, project_id, source_id, embedding)"
+                " VALUES (?, ?, (SELECT source_id FROM a3_knowledge_chunks WHERE id = ?), ?)",
+                (row["id"], row["project_id"], row["id"], _vector_bytes(vector)))
+        return {"chunks": len(rows)}
 
 
 def remove(store: AgentStore, source_id: str) -> None:

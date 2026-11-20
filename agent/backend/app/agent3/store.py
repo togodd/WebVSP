@@ -84,13 +84,14 @@ class AgentStore:
             self.vec_enabled = True
         except Exception:  # noqa: BLE001 - retrieval falls back to FTS only
             pass
+        from app.agent3.embeddings import current as current_embedder
+
+        self.embedder = current_embedder()
+        self.vec_rebuilt = False
         with self._connect(load_vec=self.vec_enabled) as connection:
             connection.executescript(SCHEMA)
             if self.vec_enabled:
-                connection.execute(
-                    "CREATE VIRTUAL TABLE IF NOT EXISTS vec_chunks USING vec0("
-                    "chunk_id TEXT PRIMARY KEY, project_id TEXT, source_id TEXT,"
-                    " embedding float[256])")
+                self._ensure_vec_table(connection, self.embedder.dim)
         self.migrate_knowledge()
         self.migrate_skills()
 
@@ -99,6 +100,21 @@ class AgentStore:
             columns = {row["name"] for row in connection.execute("PRAGMA table_info(a3_skills)")}
             if "state" not in columns:
                 connection.execute("ALTER TABLE a3_skills ADD COLUMN state TEXT NOT NULL DEFAULT 'installed'")
+
+    def _ensure_vec_table(self, connection: sqlite3.Connection, dim: int) -> None:
+        """(Re)create the vector table when the embedding dimension changes."""
+        row = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE name = 'vec_chunks'").fetchone()
+        if row is not None:
+            existing = row["sql"] or ""
+            if f"float[{dim}]" in existing:
+                return
+            # A different provider/dimension: drop and rebuild from the stored chunks.
+            connection.execute("DROP TABLE vec_chunks")
+            self.vec_rebuilt = True
+        connection.execute(
+            f"CREATE VIRTUAL TABLE vec_chunks USING vec0("
+            f"chunk_id TEXT PRIMARY KEY, project_id TEXT, source_id TEXT, embedding float[{dim}])")
 
     def migrate_knowledge(self) -> None:
         """Add generation columns to databases created before generations existed."""

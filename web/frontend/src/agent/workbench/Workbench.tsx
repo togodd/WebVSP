@@ -79,6 +79,7 @@ export function AgentWorkbench() {
   const [sources, setSources] = useState<any[]>([])
   const [provider, setProvider] = useState<{ configured: boolean; base_url: string; model: string; key_present: boolean } | null>(null)
   const [providerTest, setProviderTest] = useState('')
+  const [embedder, setEmbedder] = useState<{ provider: string; dim: number } | null>(null)
   const [modelDraft, setModelDraft] = useState('')
   const [skillPath, setSkillPath] = useState('')
   const [showEvents, setShowEvents] = useState(false)
@@ -230,6 +231,7 @@ export function AgentWorkbench() {
       agent3.provider().catch(() => null),
     ])
     setResource((current) => ({ ...current, skills, assets, memory }))
+    setEmbedder(await agent3.embedder().catch(() => null))
     setProvider(info)
     setModelDraft((current) => current || info?.model || '')
   }
@@ -419,6 +421,20 @@ export function AgentWorkbench() {
                   } catch (caught) { setError(String(caught)) }
                 }}>{l('导入', 'Ingest')}</button>
               </div>
+              <p className="wb-note" data-testid="wb-embedder">
+                {l('嵌入模型', 'Embedder')}：{embedder ? `${embedder.provider} · ${embedder.dim}d` : '—'}
+                <button className="wb-ghost" style={{ marginLeft: 8 }} onClick={async () => {
+                  if (!projectId) return
+                  try {
+                    const result = await agent3.reindex(projectId)
+                    setError('')
+                    setSources((current) => current)
+                    setQuery((value) => value)
+                    await refreshResources()
+                    setProviderTest(`${l('已重建', 'reindexed')} ${result.chunks} ${l('块', 'chunks')}`)
+                  } catch (caught) { setError(String(caught)) }
+                }}>{l('重建索引', 'Reindex')}</button>
+              </p>
               <div className="wb-row">
                 <input value={query} onChange={(event) => setQuery(event.target.value)}
                        placeholder={l('检索：Sref / 参考面积', 'Search the knowledge base')} />
