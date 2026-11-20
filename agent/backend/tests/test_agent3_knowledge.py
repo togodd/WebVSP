@@ -178,3 +178,20 @@ def test_reindex_rebuilds_vectors_for_active_sources():
         hits = client.post("/api/agent3/knowledge/search",
                            json={"project_id": pid, "query": "翼载"}).json()["results"]
         assert hits
+
+
+def test_knowledge_exposes_a_langchain_vectorstore_document_contract():
+    from app.agent3.vectorstore import WebVSPVectorStore
+    from langchain_core.documents import Document
+
+    with _client() as client:
+        pid = client.post("/api/projects", json={"name": "kb"}).json()["id"]
+        path = _doc("# Sref\n\nReference area must stay consistent.\n")
+        client.post("/api/agent3/knowledge/ingest",
+                    json={"project_id": pid, "path": str(path)})
+        store = WebVSPVectorStore(client.app.state.agent.a3store, pid)
+        docs = store.similarity_search("Reference area", k=2)
+        assert docs and isinstance(docs[0], Document)
+        assert docs[0].metadata["project_id"] == pid
+        assert docs[0].metadata["generation"] == 1
+        assert docs[0].id
