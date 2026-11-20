@@ -80,6 +80,8 @@ export function AgentWorkbench() {
   const [provider, setProvider] = useState<{ configured: boolean; base_url: string; model: string; key_present: boolean } | null>(null)
   const [providerTest, setProviderTest] = useState('')
   const [embedder, setEmbedder] = useState<{ provider: string; dim: number } | null>(null)
+  const [verification, setVerification] = useState<{ items: { name: string; status: string; detail: string }[]; ready: boolean } | null>(null)
+  const [reportLink, setReportLink] = useState('')
   const [modelDraft, setModelDraft] = useState('')
   const [skillPath, setSkillPath] = useState('')
   const [showEvents, setShowEvents] = useState(false)
@@ -232,12 +234,14 @@ export function AgentWorkbench() {
     ])
     setResource((current) => ({ ...current, skills, assets, memory }))
     setEmbedder(await agent3.embedder().catch(() => null))
+    setVerification(await agent3.verifier(projectId).catch(() => null))
     setProvider(info)
     setModelDraft((current) => current || info?.model || '')
   }
 
   useEffect(() => { if (open && tab !== 'chat') void refreshResources() }, [open, tab])
   useEffect(() => { if (open) void loadThreads() }, [open, projectId, thread?.id])
+  useEffect(() => { if (open && projectId) void refreshResources() }, [open, projectId])
 
   const send = async () => {
     const text = draft.trim()
@@ -299,6 +303,23 @@ export function AgentWorkbench() {
         </select>
         <span className="wb-badge">{thread?.status ?? 'idle'}</span>
         <span className="wb-spacer" />
+        {verification && (
+          <span className={`wb-badge ${verification.ready ? 'ok' : 'off'}`} data-testid="wb-verifier">
+            {verification.ready ? l('已验证', 'verified')
+              : `${l('未验证', 'unverified')} ${verification.items.filter((item) => item.status !== 'pass').length}`}
+          </span>
+        )}
+        <button className="wb-ghost" data-testid="wb-report" onClick={async () => {
+          if (!projectId) return
+          try {
+            const result = await agent3.report(projectId)
+            setReportLink(`/api/artifacts/${result.html_artifact_id}/raw`)
+          } catch (caught) { setError(String(caught)) }
+        }}>{l('生成报告', 'Report')}</button>
+        {reportLink && (
+          <a className="wb-link" data-testid="wb-report-link" href={reportLink}
+             target="_blank" rel="noreferrer">{l('打开报告', 'Open')}</a>
+        )}
         <button className="wb-ghost" data-testid="wb-rename-thread" onClick={() => void renameThread()}>{l('改名', 'Rename')}</button>
         <button className="wb-ghost" data-testid="wb-delete-thread" onClick={() => void deleteThread()}>{l('删除', 'Delete')}</button>
         <button className="wb-ghost" data-testid="wb-new-thread" onClick={() => void newThread()}>{l('新会话', 'New')}</button>

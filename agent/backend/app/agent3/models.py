@@ -27,7 +27,7 @@ EventType = Literal[
     "artifact", "checkpoint", "error", "run_state",
 ]
 
-Effect = Literal["read", "write", "execute", "network", "model"]
+Effect = Literal["read", "write", "execute", "network", "model", "artifact"]
 
 
 class Thread(BaseModel):

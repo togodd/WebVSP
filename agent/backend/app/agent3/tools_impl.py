@@ -212,6 +212,51 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         return ToolResult(call_id="", ok=True, summary=summary,
                           data={"skill": name, "script": script, "result": result})
 
+    def verifier_run(_: dict[str, Any]) -> ToolResult:
+        from app.agent3 import verifier
+
+        report = verifier.verify_project(state, project_id)
+        verifier.save(store, report)
+        failed = [item.name for item in report.items if item.status != "pass"]
+        return ToolResult(call_id="", ok=True,
+                          summary=("全部通过" if report.ready else "未通过/未验证：" + ", ".join(failed)),
+                          data=report.model_dump(mode="json"))
+
+    def report_build(_: dict[str, Any]) -> ToolResult:
+        import uuid
+
+        from app.agent3 import report as report_module
+
+        data, verification = report_module.collect(state, project_id)
+        artifacts = []
+        for artifact in state.database.list_artifacts(project_id):
+            extension = {"geometry_vsp3": "vsp3", "performance": "json",
+                         "aero_result": "json", "report_html": "html",
+                         "report_pdf": "pdf", "design_package": "zip"}.get(artifact.type, "bin")
+            artifacts.append({"name": f"{artifact.type}-{artifact.id}.{extension}",
+                              "sha256": artifact.content_hash,
+                              "bytes": state.artifacts.read_bytes(artifact.content_hash)})
+        html = report_module.render_html(data)
+        html_artifact = state.artifacts.create(
+            artifact_id=uuid.uuid4().hex[:12], project_id=project_id,
+            artifact_type="report_html", data=html.encode("utf-8"),
+            metadata={"verified": verification.ready})
+        state.database.save_artifact(html_artifact)
+        pdf = report_module.render_pdf(data)
+        pdf_artifact = None
+        if pdf:
+            pdf_artifact = state.artifacts.create(
+                artifact_id=uuid.uuid4().hex[:12], project_id=project_id,
+                artifact_type="report_pdf", data=pdf, metadata={"verified": verification.ready})
+            state.database.save_artifact(pdf_artifact)
+        return ToolResult(call_id="", ok=True,
+                          summary=f"报告已生成{'（已通过验证）' if verification.ready else '（含未验证项）'}",
+                          data={"html_artifact_id": html_artifact.id,
+                                "pdf_artifact_id": pdf_artifact.id if pdf_artifact else None,
+                                "verified": verification.ready,
+                                "verifications": [item.model_dump(mode="json")
+                                                  for item in verification.items]})
+
     def asset_list(_: dict[str, Any]) -> ToolResult:
         with store._connect() as connection:
             rows = connection.execute(
@@ -376,6 +421,10 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                      "timeout_s": {"type": "number", "minimum": 5, "maximum": 600}},
                      ["skill", "script"]),
                  timeout_s=300.0, requires_approval=True),
+        ToolSpec(name="verifier.run", description="对现有几何/扫描/尺寸/性能做确定性检查", family="verifier",
+                 effect="read", parameters=_schema({})),
+        ToolSpec(name="report.build", description="根据现有证据生成 HTML/PDF 报告（不重算）", family="report",
+                 effect="artifact", parameters=_schema({})),
         ToolSpec(name="asset.list", description="列出项目里的 .vsp3 几何资产", family="assets",
                  effect="read", parameters=_schema({})),
         ToolSpec(name="memory.propose", description="提议写入一条项目记忆（需用户确认）", family="memory",
@@ -402,7 +451,7 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
     ]
     for spec, handler in zip(specs, [inspect, read_params, analysis_submit, analysis_status, workspace_read,
                                      workspace_write, python_run, kb_search, skill_list, skill_load,
-                                     skill_run, asset_list, memory_propose, sizing_estimate, geometry_build,
+                                     skill_run, verifier_run, report_build, asset_list, memory_propose, sizing_estimate, geometry_build,
                                      performance_evaluate, candidate_create, candidate_list,
                                      candidate_compare, candidate_promote]):
         registry.register(spec, handler)

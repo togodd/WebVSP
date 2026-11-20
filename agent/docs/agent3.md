@@ -142,6 +142,21 @@ reciprocal rank fusion, and only then filters to the project and active sources.
 extension is missing, retrieval degrades to FTS plus a substring fallback instead of
 failing.
 
+## Verification and reports
+
+`verifier.py` answers four questions from artifacts, not from prose: geometry checks all
+pass, every swept case converged and a reference area exists and the sweep covers the
+required CL, the mass budget closes without violated constraints, and the performance
+result's cruise-CL coverage is satisfied. Each stage is `pass`, `fail` or `inconclusive`;
+the project is `ready` only when all four pass. Results are stored so a later report can
+cite them, and `GET /verifier` refreshes them.
+
+`report.py` renders HTML and PDF from those same artifacts and lists the verification
+table first, so an unverified number cannot look verified. `POST /report` writes a
+`report_html` and `report_pdf` artifact; `report.build` is the tool form and
+`design_package` zips the report with the artifacts and a manifest whose `verified` flag
+comes from the verifier.
+
 ## Resource management
 
 - **Assets**: `POST /assets/from-project` registers the project's latest exported

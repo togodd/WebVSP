@@ -298,6 +298,29 @@ def build_router() -> APIRouter:
         except (OSError, ValueError) as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
 
+    @router.get("/verifier")
+    def verifier_state(project_id: str, request: Request) -> dict[str, Any]:
+        state, store = ctx(request)
+        from app.agent3 import verifier
+
+        report = verifier.latest(store, project_id) or verifier.verify_project(state, project_id)
+        verifier.save(store, report)
+        return report.model_dump(mode="json")
+
+    @router.post("/report")
+    def build_report(project_id: str, request: Request) -> dict[str, Any]:
+        state, store = ctx(request)
+        from app.agent3.runtime import Runtime
+
+        runtime = Runtime(state, store)
+        runtime.registry = build_registry(runtime, project_id)
+        from app.agent3.models import ToolCall
+
+        result = runtime.registry.execute(ToolCall(name="report.build", arguments={}), "")
+        if not result.ok:
+            raise HTTPException(status_code=422, detail=result.error or "report failed")
+        return result.data
+
     @router.get("/knowledge/embedder")
     def embedder_info(request: Request) -> dict[str, Any]:
         _, store = ctx(request)

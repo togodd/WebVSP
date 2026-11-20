@@ -18,6 +18,7 @@ EFFECT_POLICY: dict[Effect, bool] = {
     "network": True,
     "write": True,
     "execute": True,
+    "artifact": False,
 }
 
 

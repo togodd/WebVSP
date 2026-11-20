@@ -30,6 +30,9 @@ Rules:
 - If a request is ambiguous, ask one short question with action=answer.
 - When an enabled skill has a script that answers the question, call skill.run with
   {"skill": "<name>", "script": "<file.py>", "args": {...}} instead of estimating.
+- "verified" is a claim backed by verifier.run, never by your own reading of numbers.
+  If a check is fail or inconclusive, say so; call report.build only to package what
+  exists, never to fill gaps.
 """
 
 

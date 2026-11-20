@@ -34,6 +34,11 @@ CREATE TABLE IF NOT EXISTS a3_approvals (
     payload TEXT NOT NULL, status TEXT NOT NULL, reason TEXT,
     created_at TEXT NOT NULL, decided_at TEXT
 );
+CREATE TABLE IF NOT EXISTS a3_verifications (
+    project_id TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL,
+    detail TEXT NOT NULL, evidence TEXT, checked_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS a3_memory (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, kind TEXT NOT NULL,
     text TEXT NOT NULL, status TEXT NOT NULL, source_thread TEXT,

@@ -74,6 +74,12 @@ export const agent3 = {
       citations: { chunk_id: string; source_path: string; page: number | null; heading: string; generation: number | null; quote: string }[]
     }>('/api/agent3/knowledge/search',
       { method: 'POST', body: JSON.stringify({ project_id: projectId, query }) }),
+  verifier: (projectId: string) =>
+    request<{ items: { name: string; status: string; detail: string }[]; ready: boolean }>(
+      `/api/agent3/verifier?project_id=${encodeURIComponent(projectId)}`),
+  report: (projectId: string) =>
+    request<{ html_artifact_id: string; pdf_artifact_id: string | null; verified: boolean }>(
+      `/api/agent3/report?project_id=${encodeURIComponent(projectId)}`, { method: 'POST' }),
   embedder: () =>
     request<{ provider: string; dim: number; vectors: boolean; rebuilt: boolean }>(
       '/api/agent3/knowledge/embedder'),
