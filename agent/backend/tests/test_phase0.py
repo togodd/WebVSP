@@ -10,7 +10,6 @@ from fastapi.testclient import TestClient
 from app.artifacts.store import ArtifactStore
 from app.config import Settings
 from app.domain.schemas import Project, TaskType
-from app.graph.workflow import build_design_graph, pending_interrupt
 from app.store.sqlite_store import Database
 from app.tasks.runner import TaskContext, TaskRunner
 
@@ -136,33 +135,30 @@ def test_recover_marks_running_tasks_stale(database):
     assert database.get_task("t1").status.value == "stale"
 
 
-# ------------------------------------------------------------------- graph
+# ------------------------------------------------------------------- flow
 
 
-def test_graph_interrupts_for_concept_approval():
-    graph = build_design_graph()
-    config = {"configurable": {"thread_id": "p1"}}
-    result = graph.invoke({"project_id": "p1", "requirements": REQUIREMENTS}, config)
-    payload = pending_interrupt(result)
-    assert payload is not None
-    assert payload["kind"] == "concept"
-    assert payload["concepts"][0]["id"] == "concept-conventional"
+def test_flow_generates_concepts_and_sizing():
+    from app.domain.schemas import Requirements
+    from app.skills.design import flow
 
-    from langgraph.types import Command
+    requirements = Requirements.model_validate(REQUIREMENTS)
+    prepared = flow.generate_concepts(requirements)
+    assert prepared["concepts"][0]["id"] == "concept-conventional"
+    assert prepared["summary"]
 
-    resumed = graph.invoke(Command(resume="concept-conventional"), config)
-    assert resumed["approved_concept_id"] == "concept-conventional"
-    assert resumed["stage"] == "sizing"
+    sized = flow.finalize_sizing(requirements, "concept-conventional", prepared["concepts"])
+    assert sized.concept_id == "concept-conventional"
+    assert sized.wing_area_m2 > 0
 
 
 def test_missing_requirements_are_reported():
-    graph = build_design_graph()
-    result = graph.invoke(
-        {"project_id": "p1", "requirements": {"propulsion": {"type": "unknown"}}},
-        {"configurable": {"thread_id": "p2"}},
-    )
-    assert "aircraft.mtow" in result["missing_fields"]
-    assert "mission.cruise_speed" in result["missing_fields"]
+    from app.domain.schemas import Requirements
+
+    requirements = Requirements.model_validate({"propulsion": {"type": "unknown"}})
+    missing = requirements.missing_fields()
+    assert "aircraft.mtow" in missing
+    assert "mission.cruise_speed" in missing
 
 
 # --------------------------------------------------------------------- api

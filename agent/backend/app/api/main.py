@@ -32,12 +32,12 @@ from app.domain.schemas import (
     TaskType,
     utcnow,
 )
-from app.graph.workflow import build_design_graph, pending_interrupt
 from app.skills.geometry.build import build_geometry
 from app.skills.geometry.plan import plan_geometry
 from app.skills.concepts.comparison import compare_concepts
 from app.skills.requirements.analyze import analyze as analyze_requirements
 from app.skills.performance.performance import compute_performance
+from app.skills.design import flow as design_flow
 from app.skills.sizing.sizing import SizingResult
 from app.tools.analysis import call_analysis_tool
 from app.agent3.api import build_router as build_agent3_router
@@ -118,7 +118,6 @@ class AppState:
         self.artifacts = ArtifactStore(settings.artifacts_dir)
         self.hosts = HostRegistry()
         self.runner = TaskRunner(self.database, hosts=self.hosts)
-        self.graph = build_design_graph()
         self.runner.register(TaskType.requirement_analysis, self.run_design)
         self.runner.register(TaskType.geometry_build, self.run_geometry_build)
         self.runner.register(TaskType.vspaero, self.run_vspaero)
@@ -128,6 +127,7 @@ class AppState:
     # ------------------------------------------------------------- workflow
 
     def run_design(self, context: TaskContext) -> dict[str, Any]:
+        """Generate concepts and ask a human to pick one; no graph, no interrupt."""
         task = context.task
         project = self.database.get_project(task.project_id)
         if project is None:
@@ -135,36 +135,24 @@ class AppState:
         requirements_payload = self.database.get_requirements(project.id)
         if requirements_payload is None:
             raise ValueError("project has no requirements")
-        context.progress(0.1, "normalize_requirements")
-        config = {"configurable": {"thread_id": project.id}}
-        result = self.graph.invoke(
-            {"project_id": project.id, "requirements": requirements_payload}, config
-        )
-        context.progress(0.6, "generate_concepts")
-        concepts = [Concept.model_validate(item) for item in result.get("concepts") or []]
+        requirements = Requirements.model_validate(requirements_payload)
+        context.progress(0.2, "generate_concepts")
+        prepared = design_flow.generate_concepts(requirements)
+        concepts = [Concept.model_validate(item) for item in prepared["concepts"]]
         self.database.save_concepts(project.id, None, concepts)
-        payload = pending_interrupt(result)
-        if payload is None:
-            return {"stage": result.get("stage"), "concepts": len(concepts)}
+        artifact = self.artifacts.create(
+            artifact_id=new_id(), project_id=project.id,
+            revision_id=project.current_revision_id,
+            artifact_type="concept_comparison",
+            json_payload=prepared["comparison"],
+        )
+        self.database.save_artifact(artifact)
         approval = Approval(
-            id=new_id(),
-            project_id=project.id,
-            stage=DesignStage.concepts,
-            kind="concept",
-            summary=payload.get("summary", "请选择一个设计概念"),
-            payload=payload,
+            id=new_id(), project_id=project.id, stage=DesignStage.concepts,
+            kind="concept", summary=prepared["summary"],
+            payload={"kind": "concept", "concepts": prepared["concepts"]},
         )
         self.database.save_approval(approval)
-        comparison = result.get("comparison")
-        if isinstance(comparison, dict):
-            artifact = self.artifacts.create(
-                artifact_id=new_id(),
-                project_id=project.id,
-                revision_id=project.current_revision_id,
-                artifact_type="concept_comparison",
-                json_payload=comparison,
-            )
-            self.database.save_artifact(artifact)
         project.stage = DesignStage.concepts
         project.status = ProjectStatus.waiting_for_user
         project.updated_at = utcnow()
@@ -609,11 +597,15 @@ class AppState:
         return None
 
     def resume_design(self, project: Project, concept_id: str) -> DesignRevision:
-        config = {"configurable": {"thread_id": project.id}}
-        result = self.graph.invoke(_resume(concept_id), config)
-        sizing = result.get("sizing")
-        if isinstance(sizing, dict):
-            self.database.save_sizing(project.id, None, sizing)
+        requirements_payload = self.database.get_requirements(project.id)
+        if requirements_payload is None:
+            raise ValueError("project has no requirements")
+        concepts = [concept.model_dump(mode="json")
+                    for concept in self.database.list_concepts(project.id)]
+        sizing = design_flow.finalize_sizing(
+            Requirements.model_validate(requirements_payload), concept_id, concepts
+        ).model_dump(mode="json")
+        self.database.save_sizing(project.id, None, sizing)
         revision = DesignRevision(
             id=new_id(),
             project_id=project.id,
@@ -639,11 +631,6 @@ class AppState:
         self.database.add_event(project.id, "sizing", "stage", "概念已批准，进入初步尺寸")
         return revision
 
-
-def _resume(concept_id: str):
-    from langgraph.types import Command
-
-    return Command(resume=concept_id)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:

@@ -4,6 +4,15 @@ Agent 3.0 is a durable, streaming engineering agent. A conversation is a **threa
 one user turn is a **run**; every action is an **event**. The UI renders the event
 stream, the model reads it back, and neither rewrites history.
 
+## Design flow
+
+The design pipeline is plain functions in `app/skills/design/flow.py`
+(`generate_concepts`, `finalize_sizing`). It used to be a LangGraph graph whose only
+graph feature was `interrupt()` waiting for a human concept choice; the approvals table
+already models that, so `/design/start` now writes an approval and `/approvals/{id}/decide`
+finalizes sizing. `app/graph/` is gone. LangGraph remains only as the dependency of
+`create_agent`, used for its checkpointer and `Command`.
+
 ## Engines
 
 Two engines share the same event log, approvals, tools and HTTP surface:
