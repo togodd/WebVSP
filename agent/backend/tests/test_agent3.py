@@ -101,3 +101,49 @@ def test_asset_and_memory_lifecycle():
         client.post(f"/api/agent3/memory/{item['id']}/decide", json={"approved": True})
         approved = client.get("/api/agent3/memory", params={"project_id": pid, "status": "approved"}).json()
         assert approved and approved[0]["text"] == "优先电动"
+
+
+def test_asset_can_be_registered_from_the_projects_geometry():
+    with _client() as client:
+        pid = _project(client)
+        thread = client.post("/api/agent3/threads", json={"project_id": pid})
+        state = client.app.state.agent
+        state.database.save_artifact(state.artifacts.create(
+            artifact_id="geo-1", project_id=pid, artifact_type="geometry_vsp3",
+            data=b"model", metadata={"checks": {"wing.span": True}}))
+        first = client.post("/api/agent3/assets/from-project",
+                            json={"project_id": pid, "name": "uav"}).json()
+        assert first["revision"] == 1
+        second = client.post("/api/agent3/assets/from-project",
+                             json={"project_id": pid, "name": "uav"}).json()
+        assert second["revision"] == 2
+        listed = client.get("/api/agent3/assets", params={"project_id": pid}).json()
+        assert {row["revision"] for row in listed} == {1, 2}
+
+
+def test_asset_registration_needs_a_geometry():
+    with _client() as client:
+        pid = _project(client)
+        response = client.post("/api/agent3/assets/from-project", json={"project_id": pid})
+        assert response.status_code == 409
+        assert response.json()["detail"]["code"] == "NO_GEOMETRY"
+
+
+def test_memory_can_be_forgotten():
+    with _client() as client:
+        pid = _project(client)
+        item = client.post("/api/agent3/memory", json={"project_id": pid, "text": "优先电动"}).json()
+        client.post(f"/api/agent3/memory/{item['id']}/decide", json={"approved": True})
+        client.post(f"/api/agent3/memory/{item['id']}/forget")
+        approved = client.get("/api/agent3/memory", params={"project_id": pid, "status": "approved"}).json()
+        assert approved == []
+        forgotten = client.get("/api/agent3/memory", params={"project_id": pid, "status": "forgotten"}).json()
+        assert forgotten[0]["text"] == "优先电动"
+
+
+def test_provider_endpoint_never_reveals_the_key():
+    with _client() as client:
+        body = client.get("/api/agent3/provider").json()
+        assert "api_key" not in body
+        assert body["key_present"] in (True, False)
+        assert body["model"]

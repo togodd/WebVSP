@@ -105,6 +105,21 @@ export const agent3 = {
   assets: (projectId: string) =>
     request<{ id: string; name: string; revision: number; units: string }[]>(
       `/api/agent3/assets?project_id=${encodeURIComponent(projectId)}`),
+  assetFromProject: (projectId: string, name = '') =>
+    request<{ id: string; name: string; revision: number }>('/api/agent3/assets/from-project', {
+      method: 'POST', body: JSON.stringify({ project_id: projectId, name }),
+    }),
+  provider: () =>
+    request<{ configured: boolean; base_url: string; model: string; key_present: boolean }>(
+      '/api/agent3/provider'),
+  testProvider: () =>
+    request<{ ok: boolean; content: string; latency_ms: number }>('/api/agent3/provider/test',
+      { method: 'POST', body: JSON.stringify({}) }),
+  switchProvider: (model: string) =>
+    request<{ model: string }>('/api/agent3/provider/switch',
+      { method: 'POST', body: JSON.stringify({ model }) }),
+  forgetMemory: (id: string) =>
+    request<{ ok: boolean }>(`/api/agent3/memory/${id}/forget`, { method: 'POST' }),
   memory: (projectId: string) =>
     request<{ id: string; text: string; kind: string; status: string }[]>(
       `/api/agent3/memory?project_id=${encodeURIComponent(projectId)}`),

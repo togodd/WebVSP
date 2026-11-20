@@ -70,13 +70,16 @@ export function AgentWorkbench() {
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [tab, setTab] = useState<'chat' | 'knowledge' | 'skills' | 'assets' | 'memory'>('chat')
+  const [tab, setTab] = useState<'chat' | 'knowledge' | 'skills' | 'assets' | 'memory' | 'provider'>('chat')
   const [resource, setResource] = useState<{ knowledge: unknown[]; skills: unknown[]; assets: unknown[]; memory: unknown[] }>({
     knowledge: [], skills: [], assets: [], memory: [],
   })
   const [query, setQuery] = useState('')
   const [ingestPath, setIngestPath] = useState('')
   const [sources, setSources] = useState<any[]>([])
+  const [provider, setProvider] = useState<{ configured: boolean; base_url: string; model: string; key_present: boolean } | null>(null)
+  const [providerTest, setProviderTest] = useState('')
+  const [modelDraft, setModelDraft] = useState('')
   const [skillPath, setSkillPath] = useState('')
   const [showEvents, setShowEvents] = useState(false)
   const [stopping, setStopping] = useState(false)
@@ -220,12 +223,15 @@ export function AgentWorkbench() {
 
   const refreshResources = async () => {
     if (!projectId) return
-    const [skills, assets, memory] = await Promise.all([
+    const [skills, assets, memory, info] = await Promise.all([
       agent3.skills(projectId).catch(() => []),
       agent3.assets(projectId).catch(() => []),
       agent3.memory(projectId).catch(() => []),
+      agent3.provider().catch(() => null),
     ])
     setResource((current) => ({ ...current, skills, assets, memory }))
+    setProvider(info)
+    setModelDraft((current) => current || info?.model || '')
   }
 
   useEffect(() => { if (open && tab !== 'chat') void refreshResources() }, [open, tab])
@@ -307,10 +313,11 @@ export function AgentWorkbench() {
       </header>
 
       <div className="wb-tabs">
-        {(['chat', 'knowledge', 'skills', 'assets', 'memory'] as const).map((item) => (
+        {(['chat', 'knowledge', 'skills', 'assets', 'memory', 'provider'] as const).map((item) => (
           <button key={item} className={`wb-tab ${tab === item ? 'active' : ''}`} onClick={() => setTab(item)}>
             {item === 'chat' ? l('会话', 'Chat') : item === 'knowledge' ? l('知识库', 'Knowledge')
-              : item === 'skills' ? 'Skills' : item === 'assets' ? l('几何资产', 'Models') : l('记忆', 'Memory')}
+              : item === 'skills' ? 'Skills' : item === 'assets' ? l('几何资产', 'Models')
+                : item === 'memory' ? l('记忆', 'Memory') : l('Provider', 'Provider')}
           </button>
         ))}
         <span className="wb-spacer" />
@@ -496,12 +503,23 @@ export function AgentWorkbench() {
             </>
           )}
           {tab === 'assets' && (
+            <>
+            <div className="wb-row">
+              <button className="wb-primary" onClick={async () => {
+                if (!projectId) return
+                try {
+                  await agent3.assetFromProject(projectId)
+                  await refreshResources()
+                } catch (caught) { setError(String(caught)) }
+              }}>{l('登记当前项目几何', 'Register current geometry')}</button>
+            </div>
             <ul className="wb-list">
               {(resource.assets as any[]).map((item) => (
                 <li key={item.id}><b>{item.name}</b> <span>r{item.revision} · {item.units}</span></li>
               ))}
-              {!resource.assets.length && <li className="wb-empty">{l('还没有几何资产；通过设计流程保存后会出现在这里', 'No geometry assets yet')}</li>}
+              {!resource.assets.length && <li className="wb-empty">{l('还没有几何资产；先构建一次几何再登记', 'No geometry assets yet')}</li>}
             </ul>
+            </>
           )}
           {tab === 'memory' && (
             <ul className="wb-list">
@@ -515,10 +533,44 @@ export function AgentWorkbench() {
                       <button className="wb-ghost" onClick={async () => { await agent3.decideMemory(item.id, false); await refreshResources() }}>{l('忽略', 'Drop')}</button>
                     </div>
                   )}
+                  {item.status === 'approved' && (
+                    <div className="wb-actions">
+                      <button className="wb-ghost" onClick={async () => { await agent3.forgetMemory(item.id); await refreshResources() }}>{l('忘记', 'Forget')}</button>
+                    </div>
+                  )}
                 </li>
               ))}
               {!resource.memory.length && <li className="wb-empty">{l('还没有记忆', 'No memory yet')}</li>}
             </ul>
+          )}
+          {tab === 'provider' && (
+            <>
+              <ul className="wb-list">
+                <li><b>{provider?.model ?? '—'}</b> <span className="wb-note">{provider?.configured ? l('已配置', 'configured') : l('未配置', 'not configured')}</span></li>
+                <li>{l('Base URL', 'Base URL')}：<code>{provider?.base_url ?? '—'}</code></li>
+                <li>{l('API key', 'API key')}：{provider?.key_present ? l('已设置（不显示）', 'set (hidden)') : l('未设置', 'missing')}</li>
+              </ul>
+              <div className="wb-row">
+                <input value={modelDraft} onChange={(event) => setModelDraft(event.target.value)}
+                       placeholder={l('模型 ID', 'Model id')} />
+                <button className="wb-ghost" onClick={async () => {
+                  try {
+                    await agent3.switchProvider(modelDraft.trim())
+                    await refreshResources()
+                  } catch (caught) { setError(String(caught)) }
+                }}>{l('切换', 'Switch')}</button>
+              </div>
+              <div className="wb-row">
+                <button className="wb-primary" onClick={async () => {
+                  try {
+                    const result = await agent3.testProvider()
+                    setProviderTest(`${result.content || 'ok'} · ${result.latency_ms} ms`)
+                  } catch (caught) { setProviderTest(String(caught)) }
+                }}>{l('测试连接', 'Test')}</button>
+                {providerTest && <span className="wb-note">{providerTest}</span>}
+              </div>
+              <p className="wb-note">{l('切换只在本次进程生效；重启后回到 .env 配置。', 'Switching applies to this process only; restart restores .env.')}</p>
+            </>
           )}
           {error && <div className="wb-error">{error}</div>}
         </div>

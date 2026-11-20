@@ -126,6 +126,16 @@ to the trialled version and disables the previous one; `POST /skills/revoke` tak
 effect on the next tool call. Re-installing the same digest updates the row instead of
 stacking duplicates.
 
+## Resource management
+
+- **Assets**: `POST /assets/from-project` registers the project's latest exported
+  geometry as the next revision of a named asset; the workbench has one button for it.
+- **Memory**: proposed items can be kept, dropped, or forgotten later
+  (`POST /memory/{id}/forget`); the list is grouped by status.
+- **Provider**: `GET /provider` reports base URL and model and only whether a key is
+  present. `POST /provider/test` makes a tiny call and reports latency; `POST
+  /provider/switch` changes the model for this process only (restart restores `.env`).
+
 ## Deliberate limits
 
 - No native OpenVSP or headless runtime: tools go through the page bridge.

@@ -66,6 +66,21 @@ class AssetIn(BaseModel):
     units: str = "m"
 
 
+class AssetFromProjectIn(BaseModel):
+    project_id: str
+    name: str = ""
+
+
+class ModelSwitchIn(BaseModel):
+    model: str | None = None
+    base_url: str | None = None
+    api_key: str | None = None
+
+
+class TestModelIn(BaseModel):
+    prompt: str = "Reply with exactly: pong"
+
+
 class MemoryIn(BaseModel):
     project_id: str
     text: str = Field(min_length=1)
@@ -232,6 +247,49 @@ def build_router() -> APIRouter:
 
     # ------------------------------------------------------------- resources
 
+    @router.get("/provider")
+    def provider(request: Request) -> dict[str, Any]:
+        """Current model configuration. The key itself is never returned."""
+        state, _ = ctx(request)
+        info = state.llm.config.public()
+        info["key_present"] = bool(state.llm.config.api_key)
+        return info
+
+    @router.post("/provider/test")
+    def test_provider(body: TestModelIn, request: Request) -> dict[str, Any]:
+        state, _ = ctx(request)
+        if not state.llm.config.configured:
+            raise HTTPException(status_code=409, detail={
+                "code": "NO_KEY", "message": "没有配置 API key"})
+        import time
+
+        started = time.perf_counter()
+        try:
+            reply = state.llm.chat([{"role": "user", "content": body.prompt}], max_tokens=20)
+        except Exception as error:  # noqa: BLE001 - reported to the caller
+            raise HTTPException(status_code=502, detail=str(error)) from error
+        return {"ok": True, "content": reply["content"].strip()[:120],
+                "latency_ms": round((time.perf_counter() - started) * 1000, 1),
+                "model": reply.get("model")}
+
+    @router.post("/provider/switch")
+    def switch_provider(body: ModelSwitchIn, request: Request) -> dict[str, Any]:
+        """Change the model for this process (env stays the source of truth on restart)."""
+        state, _ = ctx(request)
+        current = state.llm.config
+        from app.models.client import ChatClient, LLMConfig
+
+        updated = LLMConfig(
+            base_url=(body.base_url or current.base_url).rstrip("/"),
+            api_key=body.api_key or current.api_key,
+            model=body.model or current.model,
+            session=current.session,
+            timeout_s=current.timeout_s,
+        )
+        state.llm.config = updated  # type: ignore[misc]
+        state.llm = ChatClient(updated, recorder=state._record_model_call)
+        return state.llm.config.public()
+
     @router.post("/knowledge/ingest")
     def ingest(body: IngestIn, request: Request) -> dict[str, Any]:
         _, store = ctx(request)
@@ -320,6 +378,37 @@ def build_router() -> APIRouter:
             )
         return {"id": asset_id, "name": body.name, "revision": body.revision}
 
+    @router.post("/assets/from-project")
+    def asset_from_project(body: AssetFromProjectIn, request: Request) -> dict[str, Any]:
+        """Register the project's latest exported geometry as a versioned asset."""
+        state, store = ctx(request)
+        project = state.database.get_project(body.project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        geometry = state._latest_geometry(body.project_id)
+        if geometry is None:
+            raise HTTPException(status_code=409, detail={
+                "code": "NO_GEOMETRY", "message": "这个项目还没有导出过几何"})
+        from app.agent3.models import new_id
+
+        existing = 0
+        with store._connect() as connection:
+            row = connection.execute(
+                "SELECT MAX(revision) AS r FROM a3_assets WHERE project_id = ? AND name = ?",
+                (body.project_id, body.name or project.name)).fetchone()
+            existing = int(row["r"] or 0)
+        asset_id = new_id("as_")
+        revision = existing + 1
+        with store._connect() as connection:
+            connection.execute(
+                "INSERT INTO a3_assets (id, project_id, name, revision, parent_revision,"
+                " artifact_id, sha256, units, created_at) VALUES (?, ?, ?, ?, ?, ?, NULL, 'm', datetime('now'))",
+                (asset_id, body.project_id, body.name or project.name, revision,
+                 existing or None, geometry["id"]),
+            )
+        return {"id": asset_id, "name": body.name or project.name, "revision": revision,
+                "artifact_id": geometry["id"]}
+
     @router.get("/assets")
     def list_assets(project_id: str, request: Request) -> list[dict[str, Any]]:
         _, store = ctx(request)
@@ -338,6 +427,12 @@ def build_router() -> APIRouter:
     def list_memory(project_id: str, request: Request, status: str | None = None) -> list[dict[str, Any]]:
         _, store = ctx(request)
         return [item.model_dump(mode="json") for item in store.list_memory(project_id, status)]
+
+    @router.post("/memory/{item_id}/forget")
+    def forget_memory(item_id: str, request: Request) -> dict[str, Any]:
+        _, store = ctx(request)
+        store.set_memory_status(item_id, "forgotten")
+        return {"ok": True, "status": "forgotten"}
 
     @router.post("/memory/{item_id}/decide")
     def decide_memory(item_id: str, body: ApprovalIn, request: Request) -> dict[str, Any]:
