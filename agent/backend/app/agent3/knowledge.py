@@ -130,10 +130,33 @@ def search(store: AgentStore, project_id: str, query: str, limit: int = 6) -> li
             " ORDER BY score LIMIT ?",
             (match, project_id, limit),
         ).fetchall()
+    found = [KnowledgeChunk(id=row["id"], source_id=row["source_id"], source_path=row["path"],
+                            page=row["page"], heading=row["heading"] or "",
+                            text=row["text"], score=float(-row["score"]),
+                            generation=row["generation"], status=row["status"]) for row in rows]
+    if found:
+        return found
+    # FTS5 matches whole tokens; a natural-language question often misses. Fall back to
+    # a scoped substring scan so the user gets candidates instead of a false "no data".
+    with store._connect() as connection:
+        like_rows = []
+        for term in terms[:3]:
+            if len(term) < 2:
+                continue
+            like_rows = connection.execute(
+                "SELECT c.id, c.source_id, c.path, c.page, c.heading, c.text,"
+                " s.generation, s.status"
+                " FROM a3_knowledge_chunks c JOIN a3_knowledge_sources s ON s.id = c.source_id"
+                " WHERE c.project_id = ? AND s.status = 'active' AND c.text LIKE ?"
+                " LIMIT ?", (project_id, f"%{term}%", limit),
+            ).fetchall()
+            if like_rows:
+                break
     return [KnowledgeChunk(id=row["id"], source_id=row["source_id"], source_path=row["path"],
                            page=row["page"], heading=row["heading"] or "",
-                           text=row["text"], score=float(-row["score"]),
-                           generation=row["generation"], status=row["status"]) for row in rows]
+                           text=row["text"], score=0.0,
+                           generation=row["generation"], status=row["status"])
+            for row in like_rows]
 
 
 def cite(chunk: KnowledgeChunk, quote: str | None = None) -> Citation:

@@ -44,13 +44,13 @@ class Runtime:
         if thread is None or run is None:
             return
         self.store.set_thread_status(thread.id, "running")
-        transcript = self._history(thread.id)
+        transcript = self._history(thread)
         self._loop(thread, run, transcript)
 
     def run_turn(self, thread: Thread, run: Run, text: str) -> None:
         # Rebuild the conversation from durable events so a follow-up ("刚才那一个")
         # still refers to the same model, revision and evidence.
-        transcript = self._history(thread.id)
+        transcript = self._history(thread)
         self.store.append_event(thread.id, "user_message", {"text": text}, run.id)
         self.store.set_thread_status(thread.id, "running")
         transcript.append({"role": "user", "content": text})
@@ -71,7 +71,7 @@ class Runtime:
             return False
         self.store.append_event(thread.id, "approval_decided",
                                 {"approval_id": approval.id, "approved": approved}, approval.run_id)
-        transcript = self._history(thread.id)
+        transcript = self._history(thread)
         if not approved:
             transcript.append({"role": "user", "content": f"用户拒绝了工具 {approval.call.name}。换一种不需要该操作的方式继续。"})
             self.store.set_thread_status(thread.id, "running")
@@ -137,9 +137,46 @@ class Runtime:
         self.store.finish_run(run.id, "done")
         self.store.set_thread_status(thread.id, "idle")
 
-    def _history(self, thread_id: str, limit: int = 40) -> list[dict[str, Any]]:
+    def _skills_block(self, thread: Thread) -> str:
+        """Enabled skills as progressive disclosure: names and descriptions first.
+
+        A small skill's body is included so it is actually followed; large ones stay
+        on demand through skill.load rather than flooding the context.
+        """
+        from app.agent3 import skills as skills_module
+
+        try:
+            items = [item for item in skills_module.list_skills(self.store, thread.project_id)
+                     if item.get("enabled")]
+        except Exception:  # noqa: BLE001 - skills are optional
+            return ""
+        if not items:
+            return ""
+        lines = ["Enabled skills (methods, not permissions):"]
+        budget = 8000
+        for item in items[:8]:
+            lines.append(f"- {item['name']}: {item.get('description', '')[:300]}")
+            try:
+                loaded = skills_module.load(self.store, thread.project_id, item["name"])
+            except Exception:  # noqa: BLE001
+                loaded = None
+            body = (loaded or {}).get("body", "")
+            if body and len(body) <= budget:
+                lines.append(f"  procedure:\n{body}")
+                budget -= len(body)
+        return "\n".join(lines)
+
+    def _history(self, thread: Thread | str, limit: int = 40) -> list[dict[str, Any]]:
         """Compact replay of the thread: what was asked, answered and observed."""
-        messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM}]
+        if isinstance(thread, str):
+            loaded = self.store.get_thread(thread)
+            thread = loaded or Thread(id=thread, project_id="")
+        thread_id = thread.id
+        system = SYSTEM
+        skill_block = self._skills_block(thread) if thread.project_id else ""
+        if skill_block:
+            system = f"{SYSTEM}\n\n{skill_block}"
+        messages: list[dict[str, Any]] = [{"role": "system", "content": system}]
         for event in self.store.list_events(thread_id)[-limit:]:
             payload = event.payload or {}
             if event.type == "user_message":

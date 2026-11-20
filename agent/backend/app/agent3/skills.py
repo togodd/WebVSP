@@ -29,22 +29,46 @@ KNOWN_PERMISSIONS = {
 }
 
 
+def _parse_frontmatter(front: str) -> dict[str, str]:
+    """A small YAML subset: scalars, quoted strings and `>` / `|` block scalars."""
+    meta: dict[str, str] = {}
+    lines = front.splitlines()
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        index += 1
+        if not line.strip() or line.lstrip().startswith("#") or ":" not in line:
+            continue
+        key, value = line.split(":", 1)
+        key = key.strip()
+        value = value.strip()
+        if value in (">", "|", ">-", "|-"):
+            block: list[str] = []
+            while index < len(lines) and (not lines[index].strip() or lines[index].startswith(" ")):
+                block.append(lines[index].strip())
+                index += 1
+            joined = " ".join(part for part in block if part) if value.startswith(">") else "\n".join(block)
+            meta[key] = joined.strip()
+            continue
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            value = value[1:-1]
+        meta[key] = value
+    return meta
+
+
 def parse_skill(path: Path) -> dict[str, Any]:
     text = path.read_text(encoding="utf-8")
     if not text.startswith("---"):
         raise ValueError("SKILL.md needs YAML frontmatter")
     _, front, body = text.split("---", 2)
-    meta: dict[str, str] = {}
-    for line in front.strip().splitlines():
-        if ":" in line:
-            key, value = line.split(":", 1)
-            meta[key.strip()] = value.strip().strip('"')
+    meta = _parse_frontmatter(front)
     name = meta.get("name", "")
     if not name or not NAME.match(name):
         raise ValueError("skill name must be lowercase kebab-case")
     if not meta.get("description"):
         raise ValueError("skill needs a description")
-    requested = [item.strip() for item in meta.get("allowed-tools", "").split() if item.strip()]
+    raw_tools = meta.get("allowed-tools", "") or ""
+    requested = [item.strip().strip("'\"") for item in re.split(r"[\s,]+", raw_tools) if item.strip()]
     unknown = [item for item in requested if item not in KNOWN_PERMISSIONS]
     if unknown:
         raise ValueError(f"skill requests unknown tools: {', '.join(unknown)}")

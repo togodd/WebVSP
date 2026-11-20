@@ -88,3 +88,30 @@ def test_diff_reports_new_permissions():
                                json={"project_id": pid, "name": "aero-review"}).json()
         assert compared["added_permissions"] == ["workspace.write"]
         assert compared["enabled"]["version"] == "local"
+
+
+def test_standard_skill_with_block_scalar_description_imports():
+    with _client() as client:
+        pid = client.post("/api/projects", json={"name": "std"}).json()["id"]
+        path = _skill("name: academy-guide\ndescription: >\n  First line of the description.\n  Second line.\n")
+        installed = client.post("/api/agent3/skills/install",
+                                json={"project_id": pid, "path": str(path)}).json()
+        assert installed["description"] == "First line of the description. Second line."
+        assert installed["description"] != ">"
+
+
+def test_imported_skill_body_reaches_the_model_context():
+    with _client() as client:
+        pid = client.post("/api/projects", json={"name": "ctx"}).json()["id"]
+        path = _skill("name: aero-review\ndescription: Review results.\n",
+                      body="Always cite the sweep job id.\n")
+        client.post("/api/agent3/skills/install", json={"project_id": pid, "path": str(path)})
+        client.post("/api/agent3/skills/trial", json={"project_id": pid, "name": "aero-review"})
+        client.post("/api/agent3/skills/enable", json={"project_id": pid, "name": "aero-review"})
+        thread = client.post("/api/agent3/threads", json={"project_id": pid}).json()
+        from app.agent3.runtime import Runtime
+
+        runtime = Runtime(client.app.state.agent, client.app.state.agent.a3store)
+        system = runtime._history(thread["id"])[0]["content"]
+        assert "aero-review" in system
+        assert "Always cite the sweep job id" in system
