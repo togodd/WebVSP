@@ -92,6 +92,8 @@ class Runtime:
             lines.append(f"- {name}@{item.get('version', 'local')} digest={item.get('digest')}: "
                          f"{item.get('description', '')[:300]}"
                          + (f" [scripts: {', '.join(scripts)}]" if scripts else ""))
+        current_pins = getattr(self.state, "a3skill_snapshots", {})
+        self._skill_pins = current_pins.setdefault(thread.id, pinned)
         return "\n".join(lines)
 
     def _memory_block(self, project_id: str) -> str:

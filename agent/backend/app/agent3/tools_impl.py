@@ -181,7 +181,9 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
 
         name = str(args.get("skill") or "")
         script = str(args.get("script") or "")
-        loaded = skills_module.load(store, project_id, name)
+        pins = getattr(runtime, "_skill_pins", {})
+        loaded = skills_module.load(store, project_id, name,
+                                    digest=(pins.get(name) or {}).get("digest"))
         if loaded is None:
             raise RuntimeError("Skill 不存在或未启用")
         available = loaded.get("scripts") or []

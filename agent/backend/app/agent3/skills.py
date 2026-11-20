@@ -229,11 +229,17 @@ def revoke(store: AgentStore, project_id: str, name: str) -> dict[str, Any]:
     return {"name": name, "enabled": False}
 
 
-def load(store: AgentStore, project_id: str, name: str) -> dict[str, Any] | None:
+def load(store: AgentStore, project_id: str, name: str,
+         digest: str | None = None) -> dict[str, Any] | None:
     with store._connect() as connection:
-        row = connection.execute(
-            "SELECT * FROM a3_skills WHERE project_id = ? AND name = ? AND enabled = 1"
-            " ORDER BY rowid DESC LIMIT 1", (project_id, name)).fetchone()
+        if digest:
+            row = connection.execute(
+                "SELECT * FROM a3_skills WHERE project_id = ? AND name = ? AND digest = ?"
+                " ORDER BY rowid DESC LIMIT 1", (project_id, name, digest)).fetchone()
+        else:
+            row = connection.execute(
+                "SELECT * FROM a3_skills WHERE project_id = ? AND name = ? AND enabled = 1"
+                " ORDER BY rowid DESC LIMIT 1", (project_id, name)).fetchone()
     if row is None:
         return None
     manifest = parse_skill(Path(row["path"]) / "SKILL.md")
