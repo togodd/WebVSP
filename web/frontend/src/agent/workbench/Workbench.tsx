@@ -65,6 +65,7 @@ export function AgentWorkbench() {
   const l = (cn: string, en: string) => (zh ? cn : en)
 
   const [thread, setThread] = useState<A3Thread | null>(null)
+  const [threads, setThreads] = useState<A3Thread[]>([])
   const [events, setEvents] = useState<A3Event[]>([])
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
@@ -79,6 +80,7 @@ export function AgentWorkbench() {
   const [skillPath, setSkillPath] = useState('')
   const [showEvents, setShowEvents] = useState(false)
   const lastSeq = useRef(0)
+  const creating = useRef(false)
 
   const merge = useCallback((fresh: A3Event[]) => {
     setEvents((current) => {
@@ -96,6 +98,9 @@ export function AgentWorkbench() {
     if (!open || !projectId) return
     let cancelled = false
     const ensure = async () => {
+      // React StrictMode runs effects twice in dev; never create two empty threads.
+      if (creating.current) return
+      creating.current = true
       try {
         const stored = localStorage.getItem(THREAD_KEY)
         if (stored) {
@@ -109,11 +114,27 @@ export function AgentWorkbench() {
             }
           } catch { /* stale thread */ }
         }
+        // Reuse the project's latest thread instead of piling up empty ones.
+        const existing = await agent3.threads(projectId).catch(() => [])
+        if (existing.length) {
+          const latest = existing[0]
+          localStorage.setItem(THREAD_KEY, latest.id)
+          const loaded = await agent3.thread(latest.id)
+          if (!cancelled) {
+            setThread(loaded.thread)
+            setEvents(loaded.events)
+            lastSeq.current = loaded.events.length ? loaded.events[loaded.events.length - 1].seq : 0
+            setThreads(existing)
+          }
+          return
+        }
         const created = await agent3.createThread(projectId, l('工程会话', 'Engineering thread'))
         localStorage.setItem(THREAD_KEY, created.id)
         if (!cancelled) setThread(created)
       } catch (caught) {
         if (!cancelled) setError(caught instanceof Error ? caught.message : String(caught))
+      } finally {
+        creating.current = false
       }
     }
     void ensure()
@@ -133,6 +154,33 @@ export function AgentWorkbench() {
     return () => source.close()
   }, [open, thread, merge])
 
+  const loadThreads = async () => {
+    if (!projectId) return
+    try { setThreads(await agent3.threads(projectId)) } catch { setThreads([]) }
+  }
+
+  const switchThread = async (next: A3Thread) => {
+    setThread(next)
+    localStorage.setItem(THREAD_KEY, next.id)
+    try {
+      const loaded = await agent3.thread(next.id)
+      setEvents(loaded.events)
+      lastSeq.current = loaded.events.length ? loaded.events[loaded.events.length - 1].seq : 0
+    } catch { setEvents([]); lastSeq.current = 0 }
+    void loadThreads()
+  }
+
+  const newThread = async () => {
+    if (!projectId) return
+    const created = await agent3.createThread(projectId, l('工程会话', 'Engineering thread'))
+    await switchThread(created)
+  }
+
+  const stopRun = async () => {
+    if (!thread) return
+    try { await agent3.stop(thread.id) } catch (caught) { setError(String(caught)) }
+  }
+
   const refreshResources = async () => {
     if (!projectId) return
     const [skills, assets, memory] = await Promise.all([
@@ -144,6 +192,7 @@ export function AgentWorkbench() {
   }
 
   useEffect(() => { if (open && tab !== 'chat') void refreshResources() }, [open, tab])
+  useEffect(() => { if (open) void loadThreads() }, [open, projectId, thread?.id])
 
   const send = async () => {
     const text = draft.trim()
@@ -188,8 +237,27 @@ export function AgentWorkbench() {
         <span className="wb-title">{l('工程 Agent', 'Engineering agent')}</span>
         <span className={`wb-badge ${connected ? 'ok' : 'off'}`}>{connected ? l('已连接', 'connected') : l('未连接', 'offline')}</span>
         {model?.configured && <span className="wb-badge">{model.model}</span>}
-        <span className="wb-thread">{(thread?.title ?? '')} · {thread?.status ?? 'idle'}</span>
+        <select
+          className="wb-thread-select"
+          data-testid="wb-thread-select"
+          value={thread?.id ?? ''}
+          onChange={(event) => {
+            const next = threads.find((item) => item.id === event.target.value)
+            if (next) void switchThread(next)
+          }}
+        >
+          {!thread && <option value="">{l('正在打开会话…', 'opening…')}</option>}
+          {threads.length === 0 && thread && <option value={thread.id}>{thread.title}</option>}
+          {threads.map((item) => (
+            <option key={item.id} value={item.id}>{item.title} · {item.status}</option>
+          ))}
+        </select>
+        <span className="wb-badge">{thread?.status ?? 'idle'}</span>
         <span className="wb-spacer" />
+        <button className="wb-ghost" data-testid="wb-new-thread" onClick={() => void newThread()}>{l('新会话', 'New')}</button>
+        {thread?.status === 'running' && (
+          <button className="wb-ghost" data-testid="wb-stop" onClick={() => void stopRun()}>{l('停止', 'Stop')}</button>
+        )}
         <button className="wb-ghost" onClick={() => void refreshResources()}>{l('刷新', 'Refresh')}</button>
         <button className="wb-ghost" onClick={toggle} aria-label={l('收起', 'Collapse')}>✕</button>
       </header>

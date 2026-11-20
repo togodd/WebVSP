@@ -48,3 +48,4 @@
 .wb-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .wb-list li { padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg-1); }
 .wb-list p { margin: 3px 0 0; color: var(--fg-2); }
+.wb-thread-select { max-width: 220px; font: inherit; font-size: 11px; color: var(--fg-1); background: var(--bg-1); border: 1px solid var(--line-strong); border-radius: 3px; padding: 1px 4px; }
