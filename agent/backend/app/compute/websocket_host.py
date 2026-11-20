@@ -15,7 +15,7 @@ from typing import Any
 
 from app.compute.host import CallError, Cancelled, ComputeHost, HostError
 
-CALL_TIMEOUT_S = 120.0
+CALL_TIMEOUT_S = 120.0  # default when the caller does not specify one
 
 
 class WebSocketHost(ComputeHost):
@@ -27,7 +27,9 @@ class WebSocketHost(ComputeHost):
         self._lock = threading.Lock()
         self._closed = False
 
-    def call(self, api: str, arguments: dict[str, Any], cancel: Any = None) -> Any:
+    def call(self, api: str, arguments: dict[str, Any], cancel: Any = None,
+             timeout_s: float | None = None) -> Any:
+        limit = float(timeout_s or CALL_TIMEOUT_S)
         if self._closed:
             raise HostError("host disconnected")
         call_id = uuid.uuid4().hex[:12]
@@ -38,11 +40,11 @@ class WebSocketHost(ComputeHost):
         try:
             asyncio.run_coroutine_threadsafe(self._send(payload), self._loop).result(30)
             if cancel is None:
-                return future.result(CALL_TIMEOUT_S)
+                return future.result(limit)
             # Poll in short slices so a stop request abandons the wait immediately;
             # the page may still answer, and that late answer is discarded.
             waited = 0.0
-            while waited < CALL_TIMEOUT_S:
+            while waited < limit:
                 if cancel.is_set():
                     raise Cancelled(f"{api} cancelled")
                 try:
@@ -51,7 +53,7 @@ class WebSocketHost(ComputeHost):
                     waited += 0.1
             raise HostError(f"{api} timed out after {CALL_TIMEOUT_S:.0f}s")
         except concurrent.futures.TimeoutError as error:
-            raise HostError(f"{api} timed out after {CALL_TIMEOUT_S:.0f}s") from error
+            raise HostError(f"{api} timed out after {limit:.0f}s") from error
         except CallError:
             raise
         except Exception as error:  # noqa: BLE001 - transport failure

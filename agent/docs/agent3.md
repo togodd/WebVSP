@@ -56,6 +56,14 @@ pipeline: `sizing.estimate` (read-only concept sizing), `geometry.build` (a job)
 `performance.evaluate` (computes from one specific sweep task). The model decides
 when to use them.
 
+## Timeouts
+
+Each tool declares `timeout_s`; the runtime sets it as the active budget before the tool
+runs and `ComputeHost.call` uses it for that call. Tools may pass their own value, and
+`python.run` / `skill.run` accept `timeout_s` (5–600) in their arguments. A timeout comes
+back to the model as a normal failed observation (`… timed out after Ns`), so it can
+choose a smaller request instead of retrying blindly.
+
 ## Stopping a run
 
 `POST /threads/{id}/stop` sets a per-run cancellation event. The model client streams

@@ -15,7 +15,8 @@ from typing import Any, Callable, Protocol
 class ComputeHost(Protocol):
     """A running WebVSP engine plus its Python bridge."""
 
-    def call(self, api: str, arguments: dict[str, Any], cancel: Any = None) -> Any:
+    def call(self, api: str, arguments: dict[str, Any], cancel: Any = None,
+             timeout_s: float | None = None) -> Any:
         """Call one bridged OpenVSP API function and return its result."""
 
 
@@ -38,7 +39,8 @@ class RecordingHost:
     results: dict[str, Any] = field(default_factory=dict)
     calls: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
 
-    def call(self, api: str, arguments: dict[str, Any], cancel: Any = None) -> Any:
+    def call(self, api: str, arguments: dict[str, Any], cancel: Any = None,
+             timeout_s: float | None = None) -> Any:
         self.calls.append((api, dict(arguments)))
         return self.results.get(api)
 

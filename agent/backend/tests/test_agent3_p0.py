@@ -284,3 +284,53 @@ def test_a_running_thread_cannot_be_deleted():
         response = client.delete(f"/api/agent3/threads/{tid}")
         assert response.status_code == 409
         assert response.json()["detail"]["code"] == "THREAD_RUNNING"
+
+
+def test_tools_declare_and_forward_their_budget():
+    with _client() as client:
+        pid, tid = _thread(client)
+        state = client.app.state.agent
+        from app.agent3.runtime import Runtime
+        from app.agent3.tools_impl import build_registry
+
+        runtime = Runtime(state, state.a3store)
+        runtime.registry = build_registry(runtime, pid)
+        specs = {spec.name: spec for spec in runtime.registry.specs()}
+        assert specs["python.run"].timeout_s == 300
+        assert specs["model.read_params"].timeout_s in (None, 120.0)
+
+        seen = {}
+        class QuietHost:
+            def call(self, api, arguments, cancel=None, timeout_s=None):
+                seen["timeout"] = timeout_s
+                return {"geoms": []}
+
+        state.hosts.connect(QuietHost())
+        runtime._tool_timeout = specs["python.run"].timeout_s
+        call = __import__("app.agent3.models", fromlist=["ToolCall"]).ToolCall(
+            name="python.run", arguments={"code": "print(1)"})
+        runtime.registry.execute(call, tid)
+        assert seen["timeout"] == 300
+
+
+def test_a_timeout_is_reported_as_an_observation():
+    with _client() as client:
+        pid, tid = _thread(client)
+        state = client.app.state.agent
+        from app.agent3.runtime import Runtime
+        from app.agent3.tools_impl import build_registry
+        from app.compute.host import HostError
+
+        runtime = Runtime(state, state.a3store)
+        runtime.registry = build_registry(runtime, pid)
+
+        class SlowHost:
+            def call(self, api, arguments, cancel=None, timeout_s=None):
+                raise HostError(f"{api} timed out after {timeout_s:.0f}s")
+
+        state.hosts.connect(SlowHost())
+        call = __import__("app.agent3.models", fromlist=["ToolCall"]).ToolCall(
+            name="python.run", arguments={"code": "pass", "timeout_s": 5})
+        result = runtime.registry.execute(call, tid)
+        assert not result.ok
+        assert "timed out after 5s" in (result.error or "")

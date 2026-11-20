@@ -39,6 +39,9 @@ class Runtime:
         self.store = store
         self.registry = Registry()
 
+    def current_tool_timeout(self) -> float | None:
+        return getattr(self, "_tool_timeout", None)
+
     def current_cancel(self):
         """The token for the run this worker is executing, if any."""
         return getattr(self, "_active_token", None)
@@ -150,7 +153,11 @@ class Runtime:
                     }, run.id)
                     self.store.set_thread_status(thread.id, "waiting_approval")
                     return
-                result = self.registry.execute(call, thread.id)
+                self._tool_timeout = spec.timeout_s
+                try:
+                    result = self.registry.execute(call, thread.id)
+                finally:
+                    self._tool_timeout = None
                 self._emit_result(thread, run.id, call, result)
                 transcript.append({"role": "user", "content": (
                     f"工具 {call.name} 结果: {json.dumps(result.data, ensure_ascii=False)[:2000]}"

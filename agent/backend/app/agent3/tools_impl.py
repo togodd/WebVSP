@@ -36,15 +36,20 @@ def _schema(properties: dict[str, Any], required: list[str] | None = None) -> di
 
 
 class _CancellableHost:
-    """Forwards to the page host, passing the run's cancel token on every call."""
+    """Forwards to the page host, carrying the cancel token and the tool's timeout."""
 
-    def __init__(self, connection: Any, runtime: Any):
+    def __init__(self, connection: Any, runtime: Any, timeout_s: float | None = None):
         self._connection = connection
         self._runtime = runtime
+        self._timeout_s = timeout_s
 
-    def call(self, api: str, arguments: dict[str, Any], cancel: Any = None) -> Any:
-        return self._connection.call(api, arguments,
-                                     cancel=cancel or self._runtime.current_cancel())
+    def call(self, api: str, arguments: dict[str, Any], cancel: Any = None,
+             timeout_s: float | None = None) -> Any:
+        return self._connection.call(
+            api, arguments,
+            cancel=cancel or self._runtime.current_cancel(),
+            timeout_s=timeout_s or self._timeout_s or self._runtime.current_tool_timeout(),
+        )
 
 
 def build_registry(runtime: Any, project_id: str) -> Registry:
@@ -52,20 +57,20 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
     state = runtime.state
     store = runtime.store
 
-    def host():
+    def host(timeout_s: float | None = None):
         connection = state.hosts.host
         if connection is None:
             raise RuntimeError("页面未连接：打开 WebVSP 页面后重试")
-        return _CancellableHost(connection, runtime)
+        return _CancellableHost(connection, runtime, timeout_s)
 
     def inspect(_: dict[str, Any]) -> ToolResult:
-        snapshot = host().call("model_snapshot", {})
+        snapshot = host(30).call("model_snapshot", {})
         geoms = snapshot.get("geoms") or []
         return ToolResult(call_id="", ok=True, summary=f"{len(geoms)} 个几何",
                           data={"geoms": geoms})
 
     def read_params(args: dict[str, Any]) -> ToolResult:
-        snapshot = host().call("model_snapshot", {})
+        snapshot = host(30).call("model_snapshot", {})
         geoms = snapshot.get("geoms") or []
         target = str(args.get("geom") or "").strip().lower()
         matches = [geom for geom in geoms if not target or target in str(geom.get("name", "")).lower()]
@@ -74,7 +79,7 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         if len(matches) > 1:
             raise RuntimeError("同名几何不止一个，请指明：" + ", ".join(str(g.get("name")) for g in matches))
         geom = matches[0]
-        params = host().call("query_params", {"geom_id": geom["id"]})
+        params = host(30).call("query_params", {"geom_id": geom["id"]})
         needle = str(args.get("name") or "").lower()
         selected = {key: value.get("value") for key, value in params.items()
                     if not needle or needle in key.lower()}
@@ -132,7 +137,8 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                           data={"path": path, "bytes": len(str(args["text"]))})
 
     def python_run(args: dict[str, Any]) -> ToolResult:
-        result = host().call("run_python", {"code": str(args["code"])})
+        result = host(float(args.get("timeout_s") or 300)).call(
+            "run_python", {"code": str(args["code"])})
         return ToolResult(call_id="", ok=True, summary="Python 执行完成",
                           data=result if isinstance(result, (dict, list)) else {"value": result})
 
@@ -192,7 +198,7 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
             "__result__ = __ns__['run'](__payload__) if 'run' in __ns__ else None\n"
             "print(__json.dumps(__result__, ensure_ascii=False))"
         )
-        raw = host().call("run_python", {"code": code})
+        raw = host(float(args.get("timeout_s") or 300)).call("run_python", {"code": code})
         stdout = (raw or {}).get("stdout", "") if isinstance(raw, dict) else ""
         result = None
         if stdout.strip():
@@ -309,7 +315,7 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
             candidates_module.check_promotable(candidate, project.current_revision_id if project else None)
         except candidates_module.PromotionError as error:
             raise RuntimeError(f"{error.code}: {error.message}") from error
-        connection = host()
+        connection = host(60)
         originals: dict[str, float | None] = {}
         applied: list[dict[str, Any]] = []
         for change in candidate.changes:
@@ -346,13 +352,17 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         ToolSpec(name="analysis.status", description="读取扫描作业状态与结果摘要", family="analysis",
                  effect="read", parameters=_schema({"task_id": {"type": "string"}}, ["task_id"])),
         ToolSpec(name="workspace.read", description="读取 /work 下的文本文件", family="workspace",
-                 effect="read", parameters=_schema({"path": {"type": "string"}}, ["path"])),
+                 effect="read", parameters=_schema({"path": {"type": "string"}}, ["path"]),
+                 timeout_s=30.0),
         ToolSpec(name="workspace.write", description="写入 /work 下的文本文件（需确认）", family="workspace",
                  effect="write", parameters=_schema({"path": {"type": "string"}, "text": {"type": "string"}}, ["path", "text"]),
                  requires_approval=True),
         ToolSpec(name="python.run", description="在页面 Pyodide 中运行 Python（需确认）", family="python",
-                 effect="execute", parameters=_schema({"code": {"type": "string"}}, ["code"]),
-                 requires_approval=True),
+                 effect="execute", parameters=_schema({
+                     "code": {"type": "string"},
+                     "timeout_s": {"type": "number", "minimum": 5, "maximum": 600}},
+                     ["code"]),
+                 timeout_s=300.0, requires_approval=True),
         ToolSpec(name="kb.search", description="检索本项目知识库，返回带来源的段落", family="knowledge",
                  effect="read", parameters=_schema({"query": {"type": "string"}, "limit": {"type": "integer"}}, ["query"])),
         ToolSpec(name="skill.list", description="列出本项目可用的 Skills", family="skills",
@@ -362,8 +372,10 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         ToolSpec(name="skill.run", description="运行已启用 Skill 里的 Python 脚本（需确认）", family="skills",
                  effect="execute", parameters=_schema({
                      "skill": {"type": "string"}, "script": {"type": "string"},
-                     "args": {"type": "object"}}, ["skill", "script"]),
-                 requires_approval=True),
+                     "args": {"type": "object"},
+                     "timeout_s": {"type": "number", "minimum": 5, "maximum": 600}},
+                     ["skill", "script"]),
+                 timeout_s=300.0, requires_approval=True),
         ToolSpec(name="asset.list", description="列出项目里的 .vsp3 几何资产", family="assets",
                  effect="read", parameters=_schema({})),
         ToolSpec(name="memory.propose", description="提议写入一条项目记忆（需用户确认）", family="memory",
