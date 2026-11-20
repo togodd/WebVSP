@@ -1,0 +1,65 @@
+"""Context compaction is LangChain's SummarizationMiddleware, not our own trimming."""
+from __future__ import annotations
+
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+
+from app.agent3.langchain_engine import LangChainRuntime
+from app.agent3.store import AgentStore
+
+
+class RecordingModel(BaseChatModel):
+    """Records every prompt it receives and always answers briefly."""
+
+    calls: list[list[str]] = []
+
+    @property
+    def _llm_type(self) -> str:
+        return "recording"
+
+    def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
+        return self
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
+        RecordingModel.calls.append([str(message.content) for message in messages])
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(content="ok"))])
+
+
+def _runtime() -> tuple[LangChainRuntime, Any]:
+    store = AgentStore(Path(tempfile.mkdtemp()) / "ctx.db")
+    thread = store.create_thread("p1", "t")
+    state = type("State", (), {"a3llm_override": RecordingModel()})()
+    return LangChainRuntime(state, store), thread
+
+
+def test_a_full_context_is_summarised_before_the_next_call(monkeypatch):
+    monkeypatch.setenv("WEBVSP_CONTEXT_TOKENS", "1")   # trigger immediately
+    monkeypatch.setenv("WEBVSP_CONTEXT_KEEP", "2")
+    RecordingModel.calls = []
+    runtime, thread = _runtime()
+    agent, _ = runtime._agent(thread, "p1")
+    config = {"configurable": {"thread_id": thread.id}}
+    # The middleware counts the history that already exists, so the second turn is
+    # the first one that can trigger a summary.
+    agent.invoke({"messages": [{"role": "user", "content": "第一轮的问题 " * 20}]}, config=config)
+    agent.invoke({"messages": [{"role": "user", "content": "第二轮的问题 " * 20}]}, config=config)
+    prompts = [" ".join(call) for call in RecordingModel.calls]
+    assert any("Context Extraction Assistant" in prompt for prompt in prompts)
+
+
+def test_a_small_context_is_not_summarised(monkeypatch):
+    monkeypatch.setenv("WEBVSP_CONTEXT_TOKENS", "100000")
+    monkeypatch.setenv("WEBVSP_CONTEXT_KEEP", "12")
+    RecordingModel.calls = []
+    runtime, thread = _runtime()
+    agent, _ = runtime._agent(thread, "p1")
+    config = {"configurable": {"thread_id": thread.id}}
+    agent.invoke({"messages": [{"role": "user", "content": "短问题"}]}, config=config)
+    agent.invoke({"messages": [{"role": "user", "content": "另一个短问题"}]}, config=config)
+    prompts = [" ".join(call) for call in RecordingModel.calls]
+    assert not any("Context Extraction Assistant" in prompt for prompt in prompts)

@@ -17,7 +17,7 @@ from typing import Any
 
 import httpx
 from langchain.agents import create_agent
-from langchain.agents.middleware import HumanInTheLoopMiddleware
+from langchain.agents.middleware import HumanInTheLoopMiddleware, SummarizationMiddleware
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage
 from langchain_core.tools import StructuredTool
@@ -201,9 +201,23 @@ class LangChainRuntime(Runtime):
         granted = self.store.granted_tools(project_id, thread.id)
         gated = {spec.name: True for spec in specs
                  if self.registry.needs_approval(spec) and spec.name not in granted}
-        middleware = [HumanInTheLoopMiddleware(interrupt_on=gated)] if gated else []
+        model = _to_langchain_model(self.state, token)
+        middleware: list[Any] = []
+        if gated:
+            middleware.append(HumanInTheLoopMiddleware(interrupt_on=gated))
+        # Compaction is LangChain's own middleware: it summarizes older messages when
+        # the thread nears the token budget and keeps the recent tail intact.
+        import os
+
+        trigger_tokens = int(os.environ.get("WEBVSP_CONTEXT_TOKENS", "60000"))
+        keep_messages = int(os.environ.get("WEBVSP_CONTEXT_KEEP", "12"))
+        middleware.append(SummarizationMiddleware(
+            model=model,
+            trigger=("tokens", trigger_tokens),
+            keep=("messages", keep_messages),
+        ))
         agent = create_agent(
-            _to_langchain_model(self.state, token),
+            model,
             tools=tools,
             system_prompt=AGENT_PROMPT,
             middleware=middleware,
