@@ -94,7 +94,6 @@ class AppState:
         self.a3store = AgentStore(settings.database_path)
         self.a3checkpointer = _build_checkpointer(settings)
         from app.agent3.runs import RunService
-        from app.agent3.runtime import Runtime
         from app.agent3.tools_impl import build_registry
 
         def _factory(thread_id: str) -> Any:
