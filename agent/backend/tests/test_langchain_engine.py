@@ -1,0 +1,99 @@
+"""The LangChain engine runs the agent, carries approvals and writes its events."""
+from __future__ import annotations
+
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+from fastapi.testclient import TestClient
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+
+from app.agent3.langchain_engine import LangChainRuntime
+from app.api.main import create_app
+from app.config import Settings
+
+
+class ToolThenAnswer(BaseChatModel):
+    """Calls memory.propose once, then answers from the tool result."""
+
+    tool_name: str = "memory.propose"
+
+    @property
+    def _llm_type(self) -> str:
+        return "tool-then-answer"
+
+    def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
+        return self
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
+        saw_tool = any(isinstance(message, ToolMessage) for message in messages)
+        if saw_tool:
+            reply = AIMessage(content="记住了：优先电动。")
+        else:
+            reply = AIMessage(content="", tool_calls=[{
+                "name": self.tool_name,
+                "args": {"text": "优先电动", "kind": "preference"},
+                "id": "call_test_1",
+            }])
+        return ChatResult(generations=[ChatGeneration(message=reply)])
+
+
+def _client(model: BaseChatModel) -> TestClient:
+    client = TestClient(create_app(Settings(Path(tempfile.mkdtemp())).ensure()))
+    state = client.app.state.agent
+    state.a3llm_override = model
+    return client
+
+
+def _thread(client: TestClient) -> tuple[str, str]:
+    pid = client.post("/api/projects", json={"name": "lc"}).json()["id"]
+    thread = client.post("/api/agent3/threads", json={"project_id": pid}).json()
+    return pid, thread["id"]
+
+
+def test_langchain_engine_records_tool_call_and_approval(monkeypatch):
+    monkeypatch.setenv("WEBVSP_ENGINE", "langchain")
+    with _client(ToolThenAnswer()) as client:
+        state = client.app.state.agent
+        monkeypatch.setattr(LangChainRuntime, "_to_langchain_model", lambda self, state=None: self.state.a3llm_override, raising=False)
+        pid, tid = _thread(client)
+        run = state.a3store.create_run(tid)
+        runtime = LangChainRuntime(state, state.a3store)
+        runtime.run_turn(state.a3store.get_thread(tid), run, "记住我偏好电动")
+        events = state.a3store.list_events(tid)
+        kinds = [event.type for event in events]
+        assert "tool_call" in kinds
+        assert "approval_requested" in kinds
+        assert state.a3store.get_thread(tid).status == "waiting_approval"
+
+
+def test_langchain_engine_approval_writes_through(monkeypatch):
+    monkeypatch.setenv("WEBVSP_ENGINE", "langchain")
+    with _client(ToolThenAnswer()) as client:
+        state = client.app.state.agent
+        monkeypatch.setattr(LangChainRuntime, "_to_langchain_model", lambda self, state=None: self.state.a3llm_override, raising=False)
+        pid, tid = _thread(client)
+        run = state.a3store.create_run(tid)
+        runtime = LangChainRuntime(state, state.a3store)
+        thread = state.a3store.get_thread(tid)
+        runtime.run_turn(thread, run, "记住我偏好电动")
+        approval = next(event for event in state.a3store.list_events(tid)
+                        if event.type == "approval_requested")
+        assert runtime.resume(state.a3store.get_approval(approval.payload["approval_id"]), True)
+        time.sleep(0.2)
+        memory = client.get("/api/agent3/memory", params={"project_id": pid}).json()
+        assert memory and memory[0]["status"] == "proposed"
+        assert state.a3store.get_thread(tid).status == "idle"
+
+
+def test_engine_can_be_selected_by_environment(monkeypatch):
+    monkeypatch.setenv("WEBVSP_ENGINE", "langchain")
+    with _client(ToolThenAnswer()) as client:
+        state = client.app.state.agent
+        monkeypatch.setattr(LangChainRuntime, "_to_langchain_model", lambda self, state=None: self.state.a3llm_override, raising=False)
+        pid, tid = _thread(client)
+        runtime = state.a3runs.runtime_factory(tid)
+        assert isinstance(runtime, LangChainRuntime)

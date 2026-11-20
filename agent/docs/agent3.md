@@ -4,6 +4,23 @@ Agent 3.0 is a durable, streaming engineering agent. A conversation is a **threa
 one user turn is a **run**; every action is an **event**. The UI renders the event
 stream, the model reads it back, and neither rewrites history.
 
+## Engines
+
+Two engines share the same event log, approvals, tools and HTTP surface:
+
+- **`langchain_engine.LangChainRuntime`** (default, `WEBVSP_ENGINE=langchain`): builds a
+  `create_agent` agent with our tools bound natively through `ChatOpenAI`, gates
+  write/execute tools with `HumanInTheLoopMiddleware`, and translates streamed updates
+  into `tool_call` / `tool_result` / `approval_requested` / `assistant_message` events.
+  LangChain 1.x implements agents on LangGraph, so LangGraph is present as the
+  framework's internal dependency; our code does not build graphs.
+- **`runtime.Runtime`** (legacy, `WEBVSP_ENGINE=legacy`): the hand-written loop with a
+  JSON action protocol. Kept as a fallback and as the reference for cancellation and
+  timeouts until the LangChain path covers them.
+
+Approval stays in `a3_approvals`: the LangChain interrupt is turned into an approval row,
+and deciding resumes the agent with `Command(resume={"decisions": [...]})`.
+
 ## Runtime
 
 ```

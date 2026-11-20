@@ -7,6 +7,13 @@ from app.agent3 import embeddings
 
 
 @pytest.fixture(autouse=True)
+def legacy_engine(monkeypatch):
+    """Existing tests pin the hand-written engine; the LangChain engine has its own file."""
+    monkeypatch.setenv("WEBVSP_ENGINE", "legacy")
+    yield
+
+
+@pytest.fixture(autouse=True)
 def lexical_embeddings(monkeypatch):
     monkeypatch.setenv("WEBVSP_EMBED_PROVIDER", "lexical")
     embeddings.set_embedder(embeddings.LexicalEmbedder())

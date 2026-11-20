@@ -97,8 +97,15 @@ class AppState:
         from app.agent3.tools_impl import build_registry
 
         def _factory(thread_id: str) -> Any:
+            import os
+
             thread = self.a3store.get_thread(thread_id)
-            runtime = Runtime(self, self.a3store)
+            if os.environ.get("WEBVSP_ENGINE", "langchain").lower() == "langchain":
+                from app.agent3.langchain_engine import LangChainRuntime
+
+                runtime: Any = LangChainRuntime(self, self.a3store)
+            else:
+                runtime = Runtime(self, self.a3store)
             runtime.registry = build_registry(runtime, thread.project_id if thread else "")
             return runtime
 
