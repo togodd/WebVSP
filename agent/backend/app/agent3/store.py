@@ -52,15 +52,17 @@ CREATE TABLE IF NOT EXISTS a3_skills (
 CREATE TABLE IF NOT EXISTS a3_knowledge_sources (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, collection TEXT NOT NULL,
     path TEXT NOT NULL, sha256 TEXT, version INTEGER NOT NULL DEFAULT 1,
-    status TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL
+    status TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL,
+    generation INTEGER NOT NULL DEFAULT 1
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS a3_knowledge_fts USING fts5(
     chunk_id UNINDEXED, source_id UNINDEXED, project_id UNINDEXED,
-    path, heading, text
+    path, heading, text, generation UNINDEXED
 );
 CREATE TABLE IF NOT EXISTS a3_knowledge_chunks (
     id TEXT PRIMARY KEY, source_id TEXT NOT NULL, project_id TEXT NOT NULL,
-    path TEXT NOT NULL, page INTEGER, heading TEXT, text TEXT NOT NULL
+    path TEXT NOT NULL, page INTEGER, heading TEXT, text TEXT NOT NULL,
+    generation INTEGER NOT NULL DEFAULT 1
 );
 """
 
@@ -75,6 +77,16 @@ class AgentStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as connection:
             connection.executescript(SCHEMA)
+        self.migrate_knowledge()
+
+    def migrate_knowledge(self) -> None:
+        """Add generation columns to databases created before generations existed."""
+        with self._connect() as connection:
+            for table in ("a3_knowledge_sources", "a3_knowledge_chunks"):
+                columns = {row["name"] for row in connection.execute(f"PRAGMA table_info({table})")}
+                if "generation" not in columns:
+                    connection.execute(
+                        f"ALTER TABLE {table} ADD COLUMN generation INTEGER NOT NULL DEFAULT 1")
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, timeout=10)

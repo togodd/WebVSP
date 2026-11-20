@@ -198,11 +198,28 @@ def build_router() -> APIRouter:
         except (OSError, ValueError) as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
 
+    @router.post("/knowledge/remove")
+    def remove_source(source_id: str, request: Request) -> dict[str, Any]:
+        _, store = ctx(request)
+        knowledge.remove(store, source_id)
+        return {"source_id": source_id, "status": knowledge.source_status(store, source_id)}
+
+    @router.get("/knowledge/sources")
+    def list_sources(project_id: str, request: Request) -> list[dict[str, Any]]:
+        _, store = ctx(request)
+        with store._connect() as connection:
+            rows = connection.execute(
+                "SELECT id, collection, path, status, generation, created_at"
+                " FROM a3_knowledge_sources WHERE project_id = ? ORDER BY created_at DESC",
+                (project_id,)).fetchall()
+        return [dict(row) for row in rows]
+
     @router.post("/knowledge/search")
     def search(body: SearchIn, request: Request) -> dict[str, Any]:
         _, store = ctx(request)
         chunks = knowledge.search(store, body.project_id, body.query, body.limit)
-        return {"results": [chunk.model_dump(mode="json") for chunk in chunks]}
+        return {"results": [chunk.model_dump(mode="json") for chunk in chunks],
+                "citations": [knowledge.cite(chunk).model_dump(mode="json") for chunk in chunks]}
 
     @router.post("/skills/install")
     def install_skill(body: SkillInstallIn, request: Request) -> dict[str, Any]:

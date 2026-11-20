@@ -127,9 +127,12 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
     def kb_search(args: dict[str, Any]) -> ToolResult:
         from app.agent3.knowledge import search
 
+        from app.agent3.knowledge import cite
+
         chunks = search(store, project_id, str(args["query"]), int(args.get("limit", 5)))
         return ToolResult(call_id="", ok=True, summary=f"找到 {len(chunks)} 段资料",
-                          data={"results": [chunk.model_dump(mode="json") for chunk in chunks]})
+                          data={"results": [chunk.model_dump(mode="json") for chunk in chunks],
+                                "citations": [cite(chunk).model_dump(mode="json") for chunk in chunks]})
 
     def skill_list(_: dict[str, Any]) -> ToolResult:
         from app.agent3 import skills

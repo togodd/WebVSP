@@ -60,10 +60,17 @@ export const agent3 = {
       method: 'POST', body: JSON.stringify({ project_id: projectId, collection, path }),
     }),
   search: (projectId: string, query: string) =>
-    request<{ results: { id: string; source_path: string; page: number | null; text: string; score: number }[] }>(
-      '/api/agent3/knowledge/search',
-      { method: 'POST', body: JSON.stringify({ project_id: projectId, query }) },
-    ),
+    request<{
+      results: { id: string; source_path: string; page: number | null; text: string; score: number; generation: number | null }[]
+      citations: { chunk_id: string; source_path: string; page: number | null; heading: string; generation: number | null; quote: string }[]
+    }>('/api/agent3/knowledge/search',
+      { method: 'POST', body: JSON.stringify({ project_id: projectId, query }) }),
+  sources: (projectId: string) =>
+    request<{ id: string; collection: string; path: string; status: string; generation: number }[]>(
+      `/api/agent3/knowledge/sources?project_id=${encodeURIComponent(projectId)}`),
+  removeSource: (sourceId: string) =>
+    request<{ status: string }>(`/api/agent3/knowledge/remove?source_id=${encodeURIComponent(sourceId)}`,
+      { method: 'POST' }),
   skills: (projectId: string) =>
     request<{ id: string; name: string; enabled: number; version: string; path: string }[]>(
       `/api/agent3/skills?project_id=${encodeURIComponent(projectId)}`),

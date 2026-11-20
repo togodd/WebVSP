@@ -29,6 +29,17 @@ marked interrupted on startup instead of disappearing.
 - `app/agent3/store.py` — SQLite tables for threads, runs, events, approvals,
   knowledge, skills, assets and memory.
 
+## Knowledge generations
+
+Each ingest builds a generation and publishes it only after every chunk is written:
+the new source becomes `active`, earlier versions of the same path become
+`superseded`. A failed or empty build rolls back and leaves the previous generation
+serving. Removing a source deletes its index rows (no new retrieval) but the source
+row stays as a tombstone, so old citations still resolve to a path and generation.
+
+Search returns `generation` and `status` with every chunk, and `/knowledge/search`
+plus the `kb.search` tool return `citations` (path, page, heading, generation, quote).
+
 ## Resources
 
 - **Knowledge** (`knowledge.py`): local FTS5 index. Ingest text/markdown, chunk by

@@ -1,0 +1,91 @@
+"""Knowledge generations: atomic publish, supersede, tombstone and citations."""
+from __future__ import annotations
+
+import tempfile
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from app.agent3 import knowledge
+from app.api.main import create_app
+from app.config import Settings
+
+
+def _client() -> TestClient:
+    return TestClient(create_app(Settings(Path(tempfile.mkdtemp())).ensure()))
+
+
+def _doc(text: str, name: str = "handbook.md") -> Path:
+    path = Path(tempfile.mkdtemp()) / name
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_ingest_assigns_a_generation_and_citations_carry_a_locator():
+    with _client() as client:
+        pid = client.post("/api/projects", json={"name": "kb"}).json()["id"]
+        path = _doc("# 参考面积\n\n比较升阻系数前，应确认 Sref 定义相同。\n")
+        first = client.post("/api/agent3/knowledge/ingest",
+                            json={"project_id": pid, "path": str(path)}).json()
+        assert first["generation"] == 1
+        hits = client.post("/api/agent3/knowledge/search",
+                           json={"project_id": pid, "query": "Sref"}).json()
+        citation = hits["citations"][0]
+        assert citation["page"] == 1
+        assert citation["generation"] == 1
+        assert citation["source_path"] == str(path.resolve())
+        assert "Sref" in citation["quote"]
+
+
+def test_reingesting_supersedes_the_old_generation():
+    with _client() as client:
+        pid = client.post("/api/projects", json={"name": "kb"}).json()["id"]
+        path = _doc("# A\n\n第一版内容 TotalSpan。\n")
+        client.post("/api/agent3/knowledge/ingest", json={"project_id": pid, "path": str(path)})
+        path.write_text("# A\n\n第二版内容 TotalSpan。\n", encoding="utf-8")
+        second = client.post("/api/agent3/knowledge/ingest",
+                             json={"project_id": pid, "path": str(path)}).json()
+        assert second["generation"] == 2
+        sources = client.get("/api/agent3/knowledge/sources", params={"project_id": pid}).json()
+        statuses = {row["id"]: row["status"] for row in sources}
+        assert statuses[second["source_id"]] == "active"
+        assert "superseded" in statuses.values()
+        hits = client.post("/api/agent3/knowledge/search",
+                           json={"project_id": pid, "query": "TotalSpan"}).json()["results"]
+        assert all(hit["generation"] == 2 for hit in hits)
+
+
+def test_removed_source_stops_new_retrieval():
+    with _client() as client:
+        pid = client.post("/api/projects", json={"name": "kb"}).json()["id"]
+        path = _doc("# R\n\nUniqueTokenForRemoval 说明。\n")
+        ingest = client.post("/api/agent3/knowledge/ingest",
+                             json={"project_id": pid, "path": str(path)}).json()
+        before = client.post("/api/agent3/knowledge/search",
+                             json={"project_id": pid, "query": "UniqueTokenForRemoval"}).json()["results"]
+        assert before
+        client.post("/api/agent3/knowledge/remove", params={"source_id": ingest["source_id"]})
+        after = client.post("/api/agent3/knowledge/search",
+                            json={"project_id": pid, "query": "UniqueTokenForRemoval"}).json()["results"]
+        assert after == []
+
+
+def test_empty_document_is_rejected_without_creating_a_source():
+    with _client() as client:
+        pid = client.post("/api/projects", json={"name": "kb"}).json()["id"]
+        path = _doc("\n\n   \n")
+        response = client.post("/api/agent3/knowledge/ingest",
+                               json={"project_id": pid, "path": str(path)})
+        assert response.status_code == 422
+        sources = client.get("/api/agent3/knowledge/sources", params={"project_id": pid}).json()
+        assert sources == []
+
+
+def test_search_is_scoped_to_the_project():
+    with _client() as client:
+        pid = client.post("/api/projects", json={"name": "kb"}).json()["id"]
+        path = _doc("# S\n\nScopedToken 内容。\n")
+        client.post("/api/agent3/knowledge/ingest", json={"project_id": pid, "path": str(path)})
+        other = client.post("/api/agent3/knowledge/search",
+                            json={"project_id": "someone-else", "query": "ScopedToken"}).json()
+        assert other["results"] == []

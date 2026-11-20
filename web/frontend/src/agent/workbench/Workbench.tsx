@@ -75,6 +75,7 @@ export function AgentWorkbench() {
   })
   const [query, setQuery] = useState('')
   const [ingestPath, setIngestPath] = useState('')
+  const [sources, setSources] = useState<any[]>([])
   const [skillPath, setSkillPath] = useState('')
   const [showEvents, setShowEvents] = useState(false)
   const lastSeq = useRef(0)
@@ -295,6 +296,7 @@ export function AgentWorkbench() {
                     const result = await agent3.ingest(projectId, ingestPath.trim())
                     setQuery('')
                     setResource((current) => ({ ...current, knowledge: [result] }))
+                    setSources(await agent3.sources(projectId))
                   } catch (caught) { setError(String(caught)) }
                 }}>{l('导入', 'Ingest')}</button>
               </div>
@@ -314,10 +316,26 @@ export function AgentWorkbench() {
                   <li key={item.id ?? item.source_id}>
                     <b>{item.source_path ?? item.path}</b>
                     {item.page ? <span> p.{item.page}</span> : null}
+                    {item.generation ? <span className="wb-note"> · g{item.generation}</span> : null}
                     <p>{item.text?.slice(0, 220) ?? `${item.chunks} chunks`}</p>
                   </li>
                 ))}
               </ul>
+              {sources.length > 0 && (
+                <ul className="wb-list">
+                  {sources.map((item) => (
+                    <li key={item.id}>
+                      <b>{item.path}</b> <span className="wb-note">g{item.generation} · {item.status}</span>
+                      {item.status === 'active' && (
+                        <button className="wb-ghost" onClick={async () => {
+                          await agent3.removeSource(item.id)
+                          setSources(await agent3.sources(projectId!))
+                        }}>{l('移除', 'Remove')}</button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </>
           )}
           {tab === 'skills' && (

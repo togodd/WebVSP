@@ -106,6 +106,19 @@ class KnowledgeChunk(BaseModel):
     heading: str = ""
     text: str
     score: float = 0.0
+    generation: int | None = None
+    status: str = "active"
+
+
+class Citation(BaseModel):
+    """Where an answer came from: path, page, heading and the index generation."""
+    chunk_id: str
+    source_path: str
+    page: int | None = None
+    heading: str = ""
+    generation: int | None = None
+    status: str = "active"
+    quote: str = ""
 
 
 class MemoryItem(BaseModel):
