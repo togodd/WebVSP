@@ -27,6 +27,7 @@ class TurnIn(BaseModel):
 
 class ApprovalIn(BaseModel):
     approved: bool
+    scope: str = "once"  # once | thread | project
 
 
 class IngestIn(BaseModel):
@@ -242,8 +243,14 @@ def build_router() -> APIRouter:
                 "code": "APPROVAL_ALREADY_DECIDED",
                 "message": "这个批准已经用过；不会再次执行工具",
             })
+        grant = None
+        if body.approved and body.scope in ("thread", "project"):
+            project_id = approval.project_id or (
+                store.get_thread(approval.thread_id).project_id if store.get_thread(approval.thread_id) else "")
+            grant = store.add_grant(project_id, approval.thread_id,
+                                    approval.call.name, body.scope)
         return {"approval": store.get_approval(approval_id).model_dump(mode="json"),
-                "status": "resumed"}
+                "status": "resumed", "grant": grant}
 
     # ------------------------------------------------------------- resources
 
@@ -297,6 +304,17 @@ def build_router() -> APIRouter:
             return knowledge.ingest(store, body.project_id, body.collection, Path(body.path))
         except (OSError, ValueError) as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
+
+    @router.get("/grants")
+    def list_grants(project_id: str, request: Request) -> list[dict[str, Any]]:
+        _, store = ctx(request)
+        return store.list_grants(project_id)
+
+    @router.delete("/grants/{grant_id}")
+    def delete_grant(grant_id: str, request: Request) -> dict[str, Any]:
+        _, store = ctx(request)
+        store.delete_grant(grant_id)
+        return {"deleted": grant_id}
 
     @router.get("/usage")
     def usage(project_id: str, request: Request) -> dict[str, Any]:

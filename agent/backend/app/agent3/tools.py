@@ -70,5 +70,7 @@ class Registry:
                               duration_ms=round((time.perf_counter() - started) * 1000, 1))
 
 
-def approval_for(run_id: str, thread_id: str, call: ToolCall, reason: str) -> Approval:
-    return Approval(thread_id=thread_id, run_id=run_id, call=call, reason=reason)
+def approval_for(run_id: str, thread_id: str, call: ToolCall, reason: str,
+                 project_id: str = "") -> Approval:
+    return Approval(thread_id=thread_id, run_id=run_id, call=call, reason=reason,
+                    project_id=project_id)

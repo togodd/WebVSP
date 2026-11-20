@@ -34,6 +34,11 @@ CREATE TABLE IF NOT EXISTS a3_approvals (
     payload TEXT NOT NULL, status TEXT NOT NULL, reason TEXT,
     created_at TEXT NOT NULL, decided_at TEXT
 );
+CREATE TABLE IF NOT EXISTS a3_grants (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, thread_id TEXT, tool TEXT NOT NULL,
+    scope TEXT NOT NULL, created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS a3_verifications (
     project_id TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL,
     detail TEXT NOT NULL, evidence TEXT, checked_at TEXT NOT NULL
@@ -278,6 +283,39 @@ class AgentStore:
         return [Event(thread_id=row["thread_id"], seq=row["seq"], type=row["type"],
                       payload=json.loads(row["payload"]), run_id=row["run_id"],
                       created_at=row["created_at"]) for row in rows]
+
+    # ---------------------------------------------------------------- grants
+
+    def add_grant(self, project_id: str, thread_id: str | None, tool: str,
+                  scope: str) -> dict[str, Any]:
+        import uuid
+
+        grant_id = uuid.uuid4().hex[:12]
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO a3_grants (id, project_id, thread_id, tool, scope, created_at)"
+                " VALUES (?, ?, ?, ?, ?, datetime('now'))",
+                (grant_id, project_id, thread_id, tool, scope))
+        return {"id": grant_id, "project_id": project_id, "thread_id": thread_id,
+                "tool": tool, "scope": scope}
+
+    def list_grants(self, project_id: str) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM a3_grants WHERE project_id = ? ORDER BY created_at DESC",
+                (project_id,)).fetchall()
+        return [dict(row) for row in rows]
+
+    def granted_tools(self, project_id: str, thread_id: str) -> set[str]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT tool FROM a3_grants WHERE project_id = ?"
+                " AND (scope = 'project' OR thread_id = ?)", (project_id, thread_id)).fetchall()
+        return {row["tool"] for row in rows}
+
+    def delete_grant(self, grant_id: str) -> None:
+        with self._connect() as connection:
+            connection.execute("DELETE FROM a3_grants WHERE id = ?", (grant_id,))
 
     # -------------------------------------------------------------- approvals
 

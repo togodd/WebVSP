@@ -30,9 +30,12 @@ def wait_for_events(client, thread_id: str, kind: str | None = None,
 
 
 def run_turn(client, thread_id: str, text: str, timeout: float = 10.0) -> list[dict]:
+    """Run one turn and return only the events it produced."""
+    before = client.get(f"/api/agent3/threads/{thread_id}").json()["thread"]["last_seq"]
     response = client.post(f"/api/agent3/threads/{thread_id}/turns", json={"text": text})
     assert response.status_code == 202, response.text
-    return wait_for_events(client, thread_id, timeout=timeout)
+    events = wait_for_events(client, thread_id, timeout=timeout)
+    return [event for event in events if event["seq"] > before]
 
 
 def tool_then_answer_model(tool_name: str, args: dict | None = None,
@@ -53,7 +56,9 @@ def tool_then_answer_model(tool_name: str, args: dict | None = None,
             return self
 
         def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
-            saw_tool = any(isinstance(message, ToolMessage) for message in messages)
+            # Only the message right after a tool result means "the tool just ran";
+            # an older ToolMessage from a previous turn must not end this turn.
+            saw_tool = bool(messages) and isinstance(messages[-1], ToolMessage)
             if saw_tool:
                 reply = AIMessage(content=answer)
             else:

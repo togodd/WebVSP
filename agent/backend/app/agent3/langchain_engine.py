@@ -197,7 +197,10 @@ class LangChainRuntime(Runtime):
         specs = self.registry.specs()
         events: list[dict[str, Any]] = []
         tools = [_tool_from_spec(spec, self.registry, thread.id, events) for spec in specs]
-        gated = {spec.name: True for spec in specs if self.registry.needs_approval(spec)}
+        # A tool the user already allowed for this thread (or project) is not gated again.
+        granted = self.store.granted_tools(project_id, thread.id)
+        gated = {spec.name: True for spec in specs
+                 if self.registry.needs_approval(spec) and spec.name not in granted}
         middleware = [HumanInTheLoopMiddleware(interrupt_on=gated)] if gated else []
         agent = create_agent(
             _to_langchain_model(self.state, token),
@@ -296,7 +299,8 @@ class LangChainRuntime(Runtime):
             tool = str(first.get("name") or first.get("action") or "tool")
             args = first.get("args") or {}
         approval = approval_for(run.id, thread.id, ToolCall(name=tool, arguments=args),
-                                f"{tool} 需要确认（LangChain 中断）")
+                                f"{tool} 需要确认（LangChain 中断）",
+                                project_id=thread.project_id)
         self.store.save_approval(approval)
         return approval.id, tool, args
 

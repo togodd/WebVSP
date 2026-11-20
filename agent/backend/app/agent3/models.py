@@ -89,6 +89,7 @@ class ToolResult(BaseModel):
 
 class Approval(BaseModel):
     id: str = Field(default_factory=lambda: new_id("ap_"))
+    project_id: str = ""
     thread_id: str
     run_id: str
     call: ToolCall

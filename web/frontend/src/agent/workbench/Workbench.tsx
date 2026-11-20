@@ -275,10 +275,11 @@ export function AgentWorkbench() {
     }
   }
 
-  const decide = async (approvalId: string, approved: boolean) => {
+  const decide = async (approvalId: string, approved: boolean,
+                        scope: 'once' | 'thread' | 'project' = 'once') => {
     setBusy(true)
     try {
-      await agent3.decide(approvalId, approved)
+      await agent3.decide(approvalId, approved, scope)
       // The resumed run streams its remaining events on the same thread.
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught))
@@ -369,6 +370,7 @@ export function AgentWorkbench() {
           <div className="wb-stream" data-testid="wb-stream">
             {events.length === 0 && <p className="wb-empty">{l('说一句话开始：查看翼展 / 跑一次气动扫描 / 检索资料', 'Say something to start.')}</p>}
             {events.map((event) => {
+              const eventSeq = event.seq
               const payload = event.payload as Record<string, any>
               if (event.type === 'user_message') {
                 return <div key={event.seq} className="wb-msg user">{payload.text}</div>
@@ -403,7 +405,28 @@ export function AgentWorkbench() {
                       <span> {payload.tool} · {fmtArgs(payload.args ?? {})}</span>
                     </div>
                     <div className="wb-actions">
-                      <button className="wb-primary" disabled={busy} onClick={() => void decide(payload.approval_id, true)}>{l('允许一次', 'Allow once')}</button>
+                      <select
+                        className="wb-scope"
+                        data-testid="wb-scope"
+                        value={String((payload.scope as string) ?? 'once')}
+                        onChange={(event) => {
+                          const next = event.target.value
+                          setEvents((current) => current.map((item) => (
+                            item.seq === eventSeq
+                              ? { ...item, payload: { ...item.payload, scope: next } }
+                              : item
+                          )))
+                        }}
+                      >
+                        <option value="once">{l('仅这一次', 'Once')}</option>
+                        <option value="thread">{l('本线程记住', 'Remember in thread')}</option>
+                        <option value="project">{l('本项目记住', 'Remember in project')}</option>
+                      </select>
+                      <button className="wb-primary" disabled={busy}
+                              onClick={() => void decide(payload.approval_id, true,
+                                (payload.scope as 'once' | 'thread' | 'project') ?? 'once')}>
+                        {l('允许', 'Allow')}
+                      </button>
                       <button className="wb-ghost" disabled={busy} onClick={() => void decide(payload.approval_id, false)}>{l('拒绝', 'Deny')}</button>
                     </div>
                   </div>

@@ -58,10 +58,16 @@ export const agent3 = {
       { method: 'POST' }),
   stop: (threadId: string) =>
     request<{ status: string }>(`/api/agent3/threads/${threadId}/stop`, { method: 'POST' }),
-  decide: (approvalId: string, approved: boolean) =>
-    request<{ approval: { status: string }; events: A3Event[] }>(`/api/agent3/approvals/${approvalId}`, {
-      method: 'POST', body: JSON.stringify({ approved }),
-    }),
+  decide: (approvalId: string, approved: boolean, scope: 'once' | 'thread' | 'project' = 'once') =>
+    request<{ approval: { status: string }; grant: { id: string } | null }>(
+      `/api/agent3/approvals/${approvalId}`,
+      { method: 'POST', body: JSON.stringify({ approved, scope }) },
+    ),
+  grants: (projectId: string) =>
+    request<{ id: string; tool: string; scope: string; thread_id: string }[]>(
+      `/api/agent3/grants?project_id=${encodeURIComponent(projectId)}`),
+  revokeGrant: (grantId: string) =>
+    request<{ deleted: string }>(`/api/agent3/grants/${grantId}`, { method: 'DELETE' }),
   streamUrl: (threadId: string, after: number) =>
     `${agentBase()}/api/agent3/threads/${threadId}/events?after=${after}`,
   ingest: (projectId: string, path: string, collection = 'default') =>
