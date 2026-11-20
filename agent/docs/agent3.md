@@ -13,6 +13,21 @@ already models that, so `/design/start` now writes an approval and `/approvals/{
 finalizes sizing. `app/graph/` is gone. LangGraph remains only as the dependency of
 `create_agent`, used for its checkpointer and `Command`.
 
+## LangChain middleware
+
+The single engine now uses LangChain middleware instead of custom limits/retry branches:
+
+- `HumanInTheLoopMiddleware`: write/execute approvals;
+- `SummarizationMiddleware`: long-thread compaction;
+- `ToolErrorMiddleware`: converts tool exceptions into model-visible observations;
+- `ToolRetryMiddleware`: retries only `analysis.status` and `kb.search` transient errors;
+  deterministic `STALE_BASE`, `UNKNOWN_EFFECT`, approval and cancellation errors never retry;
+- `ModelCallLimitMiddleware(run_limit=24)`: caps model calls per run;
+- `ToolCallLimitMiddleware(run_limit=40)`: caps tool calls per run.
+
+The WebVSP registry still owns asset/revision/readback/verifier safety; middleware owns
+agent-loop behavior. This is the intentional LangChain boundary.
+
 ## Engine
 
 `app/agent3/langchain_engine.py` is the only engine: LangChain's `create_agent` with our

@@ -21,6 +21,7 @@ from langchain.agents.middleware import HumanInTheLoopMiddleware, SummarizationM
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage
 from langchain_core.tools import StructuredTool
+from langchain.agents.middleware import ToolRetryMiddleware, ToolErrorMiddleware, ModelCallLimitMiddleware, ToolCallLimitMiddleware
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
@@ -203,6 +204,23 @@ class LangChainRuntime(Runtime):
         middleware: list[Any] = []
         if gated:
             middleware.append(HumanInTheLoopMiddleware(interrupt_on=gated))
+        # Let LangChain handle transient tool errors and call budgets. The internal
+        # registry still classifies STALE_BASE/UNKNOWN_EFFECT and those exceptions are
+        # never retried by the selected tool list.
+        middleware.append(ToolErrorMiddleware(
+            on_error=lambda error, request: f"Tool failed: {error}. Treat this as an observation; do not claim success."
+        ))
+        def retryable(error: BaseException) -> bool:
+            text = str(error)
+            # Stale/revision/write outcomes are deterministic and must never be retried.
+            return not any(code in text for code in ("STALE_BASE", "UNKNOWN_EFFECT",
+                                                     "APPROVAL", "Cancelled", "cancelled"))
+
+        middleware.append(ToolRetryMiddleware(max_retries=2,
+                                               tools=["analysis.status", "kb.search"],
+                                               retry_on=retryable))
+        middleware.append(ModelCallLimitMiddleware(run_limit=24, exit_behavior="end"))
+        middleware.append(ToolCallLimitMiddleware(run_limit=40, exit_behavior="continue"))
         # Compaction is LangChain's own middleware: it summarizes older messages when
         # the thread nears the token budget and keeps the recent tail intact.
         import os
