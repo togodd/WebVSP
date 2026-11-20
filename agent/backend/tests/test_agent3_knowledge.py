@@ -31,7 +31,8 @@ def test_ingest_assigns_a_generation_and_citations_carry_a_locator():
         hits = client.post("/api/agent3/knowledge/search",
                            json={"project_id": pid, "query": "Sref"}).json()
         citation = hits["citations"][0]
-        assert citation["page"] == 1
+        # Markdown has no real pages; only PDFs carry one.
+        assert citation["page"] is None
         assert citation["generation"] == 1
         assert citation["source_path"] == str(path.resolve())
         assert "Sref" in citation["quote"]
@@ -89,3 +90,41 @@ def test_search_is_scoped_to_the_project():
         other = client.post("/api/agent3/knowledge/search",
                             json={"project_id": "someone-else", "query": "ScopedToken"}).json()
         assert other["results"] == []
+
+
+def _pdf(path: Path) -> Path:
+    from reportlab.pdfgen import canvas
+
+    document = canvas.Canvas(str(path))
+    document.drawString(72, 720, "Page one: reference area Sref definition.")
+    document.showPage()
+    document.drawString(72, 720, "Page two: lift slope and angle of attack.")
+    document.save()
+    return path
+
+
+def test_pdf_chunks_keep_real_page_numbers():
+    with _client() as client:
+        pid = client.post("/api/projects", json={"name": "kb"}).json()["id"]
+        path = _pdf(Path(tempfile.mkdtemp()) / "handbook.pdf")
+        ingest = client.post("/api/agent3/knowledge/ingest",
+                             json={"project_id": pid, "path": str(path)}).json()
+        assert ingest["paginated"] is True
+        hits = client.post("/api/agent3/knowledge/search",
+                           json={"project_id": pid, "query": "lift slope"}).json()["results"]
+        assert hits and hits[0]["page"] == 2
+        first = client.post("/api/agent3/knowledge/search",
+                            json={"project_id": pid, "query": "reference area Sref"}).json()["results"]
+        assert first and first[0]["page"] == 1
+
+
+def test_vector_recall_finds_text_fts_misses():
+    with _client() as client:
+        pid = client.post("/api/projects", json={"name": "kb"}).json()["id"]
+        path = _doc("# 参考面积\n\n参考面积定义必须前后一致。\n")
+        client.post("/api/agent3/knowledge/ingest", json={"project_id": pid, "path": str(path)})
+        # A long joined query that no single token matches still returns the chunk.
+        hits = client.post("/api/agent3/knowledge/search",
+                           json={"project_id": pid, "query": "参考面积定义"}).json()["results"]
+        assert hits
+        assert "参考面积" in hits[0]["text"]

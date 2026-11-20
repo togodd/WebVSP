@@ -108,6 +108,7 @@ class KnowledgeChunk(BaseModel):
     score: float = 0.0
     generation: int | None = None
     status: str = "active"
+    ordinal: int | None = None
 
 
 class Citation(BaseModel):

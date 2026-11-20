@@ -63,7 +63,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS a3_knowledge_fts USING fts5(
 CREATE TABLE IF NOT EXISTS a3_knowledge_chunks (
     id TEXT PRIMARY KEY, source_id TEXT NOT NULL, project_id TEXT NOT NULL,
     path TEXT NOT NULL, page INTEGER, heading TEXT, text TEXT NOT NULL,
-    generation INTEGER NOT NULL DEFAULT 1
+    generation INTEGER NOT NULL DEFAULT 1, ordinal INTEGER NOT NULL DEFAULT 0
 );
 """
 
@@ -76,8 +76,21 @@ class AgentStore:
     def __init__(self, path: str | Path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as connection:
+        sqlite_vec = None
+        self.vec_enabled = False
+        try:
+            import sqlite_vec as _sqlite_vec
+            sqlite_vec = _sqlite_vec
+            self.vec_enabled = True
+        except Exception:  # noqa: BLE001 - retrieval falls back to FTS only
+            pass
+        with self._connect(load_vec=self.vec_enabled) as connection:
             connection.executescript(SCHEMA)
+            if self.vec_enabled:
+                connection.execute(
+                    "CREATE VIRTUAL TABLE IF NOT EXISTS vec_chunks USING vec0("
+                    "chunk_id TEXT PRIMARY KEY, project_id TEXT, source_id TEXT,"
+                    " embedding float[256])")
         self.migrate_knowledge()
         self.migrate_skills()
 
@@ -95,11 +108,26 @@ class AgentStore:
                 if "generation" not in columns:
                     connection.execute(
                         f"ALTER TABLE {table} ADD COLUMN generation INTEGER NOT NULL DEFAULT 1")
+            columns = {row["name"] for row in connection.execute("PRAGMA table_info(a3_knowledge_chunks)")}
+            if "ordinal" not in columns:
+                connection.execute(
+                    "ALTER TABLE a3_knowledge_chunks ADD COLUMN ordinal INTEGER NOT NULL DEFAULT 0")
 
-    def _connect(self) -> sqlite3.Connection:
+    def _connect(self, load_vec: bool | None = None) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, timeout=10)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA journal_mode=WAL")
+        if load_vec is None:
+            load_vec = getattr(self, "vec_enabled", False)
+        if load_vec:
+            try:
+                import sqlite_vec
+
+                connection.enable_load_extension(True)
+                sqlite_vec.load(connection)
+                connection.enable_load_extension(False)
+            except Exception:  # noqa: BLE001 - a build without the extension still works
+                pass
         return connection
 
     # ---------------------------------------------------------------- threads

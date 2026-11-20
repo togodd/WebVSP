@@ -126,6 +126,17 @@ to the trialled version and disables the previous one; `POST /skills/revoke` tak
 effect on the next tool call. Re-installing the same digest updates the row instead of
 stacking duplicates.
 
+## Retrieval: pages and vectors
+
+Ingestion parses PDFs with `pypdf` page by page, so a chunk carries the real page
+number; text and Markdown carry `page: null` and an ordinal instead of a fake page.
+
+Each chunk is also embedded locally (character trigram hashing into 256 dimensions) and
+stored in a `sqlite-vec` `vec0` table. Search runs FTS5 and KNN, fuses them with
+reciprocal rank fusion, and only then filters to the project and active sources. If the
+extension is missing, retrieval degrades to FTS plus a substring fallback instead of
+failing.
+
 ## Resource management
 
 - **Assets**: `POST /assets/from-project` registers the project's latest exported

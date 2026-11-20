@@ -434,7 +434,7 @@ export function AgentWorkbench() {
                 {(resource.knowledge as any[]).map((item) => (
                   <li key={item.id ?? item.source_id}>
                     <b>{item.source_path ?? item.path}</b>
-                    {item.page ? <span> p.{item.page}</span> : null}
+                    {item.page ? <span> p.{item.page}</span> : <span className="wb-note"> · {l('无页码', 'no page')}</span>}
                     {item.generation ? <span className="wb-note"> · g{item.generation}</span> : null}
                     <p>{item.text?.slice(0, 220) ?? `${item.chunks} chunks`}</p>
                   </li>
