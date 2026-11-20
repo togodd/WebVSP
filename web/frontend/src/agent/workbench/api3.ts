@@ -47,6 +47,12 @@ export const agent3 = {
     ),
   run: (runId: string) =>
     request<{ id: string; status: string }>(`/api/agent3/runs/${runId}`),
+  rename: (threadId: string, title: string) =>
+    request<A3Thread>(`/api/agent3/threads/${threadId}`, {
+      method: 'PATCH', body: JSON.stringify({ title }),
+    }),
+  remove: (threadId: string) =>
+    request<{ deleted: string }>(`/api/agent3/threads/${threadId}`, { method: 'DELETE' }),
   resume: (threadId: string) =>
     request<{ run: { id: string }; status: string }>(`/api/agent3/threads/${threadId}/resume`,
       { method: 'POST' }),

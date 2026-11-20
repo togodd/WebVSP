@@ -259,3 +259,28 @@ def test_cancelling_a_run_cancels_the_jobs_it_started():
         last = [e for e in events if e.type == "run_state"][-1]
         assert last.payload["status"] == "cancelled"
         assert last.payload["cancelled_tasks"] == ["task-1"]
+
+
+def test_thread_can_be_renamed_and_deleted():
+    with _client() as client:
+        pid, tid = _thread(client)
+        state = client.app.state.agent
+        state.a3store.append_event(tid, "user_message", {"text": "hello"})
+        renamed = client.patch(f"/api/agent3/threads/{tid}", json={"title": "机翼校核"}).json()
+        assert renamed["title"] == "机翼校核"
+        listed = client.get("/api/agent3/threads", params={"project_id": pid}).json()
+        assert listed[0]["title"] == "机翼校核"
+        response = client.delete(f"/api/agent3/threads/{tid}")
+        assert response.status_code == 200
+        assert client.get(f"/api/agent3/threads/{tid}").status_code == 404
+        assert client.get("/api/agent3/threads", params={"project_id": pid}).json() == []
+        assert state.a3store.list_events(tid) == []
+
+
+def test_a_running_thread_cannot_be_deleted():
+    with _client() as client:
+        pid, tid = _thread(client)
+        client.app.state.agent.a3store.set_thread_status(tid, "running")
+        response = client.delete(f"/api/agent3/threads/{tid}")
+        assert response.status_code == 409
+        assert response.json()["detail"]["code"] == "THREAD_RUNNING"

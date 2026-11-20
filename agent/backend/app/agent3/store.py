@@ -132,6 +132,19 @@ class AgentStore:
                       status=row["status"], last_seq=row["last_seq"],
                       created_at=row["created_at"], updated_at=row["updated_at"])
 
+    def rename_thread(self, thread_id: str, title: str) -> Thread | None:
+        with self._connect() as connection:
+            connection.execute("UPDATE a3_threads SET title = ?, updated_at = ? WHERE id = ?",
+                               (title[:120], utcnow().isoformat(), thread_id))
+        return self.get_thread(thread_id)
+
+    def delete_thread(self, thread_id: str) -> None:
+        with self._connect() as connection:
+            connection.execute("DELETE FROM a3_events WHERE thread_id = ?", (thread_id,))
+            connection.execute("DELETE FROM a3_runs WHERE thread_id = ?", (thread_id,))
+            connection.execute("DELETE FROM a3_approvals WHERE thread_id = ?", (thread_id,))
+            connection.execute("DELETE FROM a3_threads WHERE id = ?", (thread_id,))
+
     def set_thread_status(self, thread_id: str, status: str) -> None:
         with self._connect() as connection:
             connection.execute("UPDATE a3_threads SET status = ?, updated_at = ? WHERE id = ?",

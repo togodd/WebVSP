@@ -81,7 +81,7 @@ export function AgentWorkbench() {
   const [showEvents, setShowEvents] = useState(false)
   const [stopping, setStopping] = useState(false)
   const lastSeq = useRef(0)
-  const creating = useRef(false)
+  const bootRef = useRef<{ project: string | null }>({ project: null })
 
   const merge = useCallback((fresh: A3Event[]) => {
     setEvents((current) => {
@@ -97,49 +97,46 @@ export function AgentWorkbench() {
 
   useEffect(() => {
     if (!open || !projectId) return
-    let cancelled = false
+    // One bootstrap per project: connect() sets projectId after the first render, and
+    // StrictMode re-runs effects; a shared promise keeps both from racing.
+    if (bootRef.current.project === projectId) return
+    bootRef.current.project = projectId
     const ensure = async () => {
-      // React StrictMode runs effects twice in dev; never create two empty threads.
-      if (creating.current) return
-      creating.current = true
       try {
         const stored = localStorage.getItem(THREAD_KEY)
         if (stored) {
           try {
             const loaded = await agent3.thread(stored)
-            if (!cancelled && loaded.thread.project_id === projectId) {
+            if (loaded.thread.project_id === projectId) {
               setThread(loaded.thread)
               setEvents(loaded.events)
               lastSeq.current = loaded.events.length ? loaded.events[loaded.events.length - 1].seq : 0
+              setThreads(await agent3.threads(projectId).catch(() => []))
               return
             }
-          } catch { /* stale thread */ }
+          } catch { /* stale thread from another project */ }
         }
         // Reuse the project's latest thread instead of piling up empty ones.
         const existing = await agent3.threads(projectId).catch(() => [])
         if (existing.length) {
-          const latest = existing[0]
-          localStorage.setItem(THREAD_KEY, latest.id)
-          const loaded = await agent3.thread(latest.id)
-          if (!cancelled) {
-            setThread(loaded.thread)
-            setEvents(loaded.events)
-            lastSeq.current = loaded.events.length ? loaded.events[loaded.events.length - 1].seq : 0
-            setThreads(existing)
-          }
+          localStorage.setItem(THREAD_KEY, existing[0].id)
+          const loaded = await agent3.thread(existing[0].id)
+          setThread(loaded.thread)
+          setEvents(loaded.events)
+          lastSeq.current = loaded.events.length ? loaded.events[loaded.events.length - 1].seq : 0
+          setThreads(existing)
           return
         }
-        const created = await agent3.createThread(projectId, l('工程会话', 'Engineering thread'))
+        const created = await agent3.createThread(projectId, '工程会话')
         localStorage.setItem(THREAD_KEY, created.id)
-        if (!cancelled) setThread(created)
+        setThread(created)
+        setThreads(await agent3.threads(projectId).catch(() => []))
       } catch (caught) {
-        if (!cancelled) setError(caught instanceof Error ? caught.message : String(caught))
-      } finally {
-        creating.current = false
+        bootRef.current.project = null
+        setError(caught instanceof Error ? caught.message : String(caught))
       }
     }
     void ensure()
-    return () => { cancelled = true }
   }, [open, projectId])
 
   useEffect(() => {
@@ -175,6 +172,32 @@ export function AgentWorkbench() {
     if (!projectId) return
     const created = await agent3.createThread(projectId, l('工程会话', 'Engineering thread'))
     await switchThread(created)
+  }
+
+  const renameThread = async () => {
+    if (!thread) return
+    const next = window.prompt(l('会话名称', 'Thread name'), thread.title)
+    if (!next || !next.trim() || next.trim() === thread.title) return
+    const updated = await agent3.rename(thread.id, next.trim())
+    setThread(updated)
+    await loadThreads()
+  }
+
+  const deleteThread = async () => {
+    if (!thread) return
+    if (!window.confirm(l(`删除「${thread.title}」？事件记录也会删除。`, `Delete "${thread.title}" and its events?`))) return
+    try {
+      await agent3.remove(thread.id)
+      localStorage.removeItem(THREAD_KEY)
+      const remaining = await agent3.threads(projectId ?? '').catch(() => [])
+      setThreads(remaining)
+      if (remaining.length) {
+        await switchThread(remaining[0])
+      } else if (projectId) {
+        const created = await agent3.createThread(projectId, l('工程会话', 'Engineering thread'))
+        await switchThread(created)
+      }
+    } catch (caught) { setError(String(caught)) }
   }
 
   const resumeRun = async () => {
@@ -268,6 +291,8 @@ export function AgentWorkbench() {
         </select>
         <span className="wb-badge">{thread?.status ?? 'idle'}</span>
         <span className="wb-spacer" />
+        <button className="wb-ghost" data-testid="wb-rename-thread" onClick={() => void renameThread()}>{l('改名', 'Rename')}</button>
+        <button className="wb-ghost" data-testid="wb-delete-thread" onClick={() => void deleteThread()}>{l('删除', 'Delete')}</button>
         <button className="wb-ghost" data-testid="wb-new-thread" onClick={() => void newThread()}>{l('新会话', 'New')}</button>
         {thread?.status === 'paused' && (
           <button className="wb-ghost" data-testid="wb-resume" onClick={() => void resumeRun()}>{l('继续', 'Resume')}</button>

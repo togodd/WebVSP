@@ -48,6 +48,10 @@ class SkillInstallIn(BaseModel):
     enable: bool = False
 
 
+class ThreadUpdate(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+
+
 class SkillActionIn(BaseModel):
     project_id: str
     name: str
@@ -99,6 +103,26 @@ def build_router() -> APIRouter:
             raise HTTPException(status_code=404, detail="thread not found")
         return {"thread": thread.model_dump(mode="json"),
                 "events": [event.model_dump(mode="json") for event in store.list_events(thread_id)]}
+
+    @router.patch("/threads/{thread_id}")
+    def rename_thread(thread_id: str, body: ThreadUpdate, request: Request) -> dict[str, Any]:
+        _, store = ctx(request)
+        thread = store.rename_thread(thread_id, body.title.strip())
+        if thread is None:
+            raise HTTPException(status_code=404, detail="thread not found")
+        return thread.model_dump(mode="json")
+
+    @router.delete("/threads/{thread_id}")
+    def delete_thread(thread_id: str, request: Request) -> dict[str, Any]:
+        _, store = ctx(request)
+        thread = store.get_thread(thread_id)
+        if thread is None:
+            raise HTTPException(status_code=404, detail="thread not found")
+        if thread.status == "running":
+            raise HTTPException(status_code=409, detail={
+                "code": "THREAD_RUNNING", "message": "会话正在运行；先停止再删除"})
+        store.delete_thread(thread_id)
+        return {"deleted": thread_id}
 
     @router.get("/threads/{thread_id}/events")
     async def stream_events(thread_id: str, request: Request, after: int = 0,
