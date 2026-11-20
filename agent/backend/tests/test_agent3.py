@@ -82,10 +82,11 @@ def test_skill_install_validates_and_lists():
             "---\nname: aero-review\ndescription: Review VSPAERO results.\n---\nCheck convergence.\n",
             encoding="utf-8")
         installed = client.post("/api/agent3/skills/install",
-                                json={"project_id": pid, "path": str(directory), "enable": True}).json()
+                                json={"project_id": pid, "path": str(directory)}).json()
         assert installed["name"] == "aero-review"
+        assert installed["enabled"] is False
         listed = client.get("/api/agent3/skills", params={"project_id": pid}).json()
-        assert listed[0]["enabled"] == 1
+        assert listed[0]["enabled"] == 0
 
 
 def test_asset_and_memory_lifecycle():

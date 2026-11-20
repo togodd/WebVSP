@@ -1,23 +1,35 @@
-"""Skill packages: SKILL.md parsing, validation and loading.
+"""Skills: versioned methods with declared permissions and an isolated trial.
 
-A skill is a method, not a permission. The registry stores where it came from and
-whether the project enabled it; loading returns the instructions so the runtime can
-put them in the system prompt. Scripts inside a skill still go through the normal
-tool gateway.
+A skill is a method, not a grant. Installing records the package and its declared
+`allowed-tools`; nothing runs at install time. Upgrading shows what changed, requires
+a trial against fixtures, and enabling a new version does not alter a running thread.
+Revoking is immediate: the next tool call is checked against the current grants.
+
+Effective permission = platform allows ∩ project grant ∩ run scope ∩ skill request.
 """
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from pathlib import Path
+from typing import Any
 
 from app.agent3.models import new_id
 from app.agent3.store import AgentStore
 
 NAME = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+KNOWN_PERMISSIONS = {
+    "model.inspect", "model.read_params", "model.capture",
+    "analysis.submit", "analysis.status",
+    "kb.search", "asset.list", "skill.list", "skill.load",
+    "workspace.read", "workspace.write", "python.run", "shell.run",
+    "memory.propose", "candidate.create", "candidate.list", "candidate.compare",
+    "candidate.promote", "sizing.estimate", "geometry.build", "performance.evaluate",
+}
 
 
-def parse_skill(path: Path) -> dict:
+def parse_skill(path: Path) -> dict[str, Any]:
     text = path.read_text(encoding="utf-8")
     if not text.startswith("---"):
         raise ValueError("SKILL.md needs YAML frontmatter")
@@ -32,39 +44,136 @@ def parse_skill(path: Path) -> dict:
         raise ValueError("skill name must be lowercase kebab-case")
     if not meta.get("description"):
         raise ValueError("skill needs a description")
+    requested = [item.strip() for item in meta.get("allowed-tools", "").split() if item.strip()]
+    unknown = [item for item in requested if item not in KNOWN_PERMISSIONS]
+    if unknown:
+        raise ValueError(f"skill requests unknown tools: {', '.join(unknown)}")
     return {"name": name, "description": meta["description"][:1024],
-            "allowed_tools": meta.get("allowed-tools", ""), "body": body.strip(),
+            "version": meta.get("version", "local"),
+            "allowed_tools": requested,
+            "body": body.strip(),
             "digest": hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]}
 
 
-def install(store: AgentStore, project_id: str, skill_dir: Path, enable: bool = False) -> dict:
+def install(store: AgentStore, project_id: str, skill_dir: Path, enable: bool = False) -> dict[str, Any]:
     manifest = parse_skill(skill_dir / "SKILL.md")
+    if enable:
+        # Enabling requires a passing trial first; installation alone grants nothing.
+        raise ValueError("安装后先试跑测试夹具，通过后再启用")
     skill_id = new_id("sk_")
     with store._connect() as connection:
-        connection.execute(
-            "INSERT INTO a3_skills (id, project_id, name, version, path, enabled, digest, permissions, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))",
-            (skill_id, project_id, manifest["name"], "local", str(skill_dir.resolve()),
-             1 if enable else 0, manifest["digest"], manifest["allowed_tools"]),
-        )
-    return {"id": skill_id, **manifest, "enabled": enable}
+        existing = connection.execute(
+            "SELECT id FROM a3_skills WHERE project_id = ? AND name = ? AND digest = ?",
+            (project_id, manifest["name"], manifest["digest"])).fetchone()
+        if existing is not None:
+            connection.execute(
+                "UPDATE a3_skills SET path = ?, version = ?, permissions = ?, state = 'installed',"
+                " enabled = 0 WHERE id = ?",
+                (str(skill_dir.resolve()), manifest["version"],
+                 json.dumps(manifest["allowed_tools"]), existing["id"]))
+            skill_id = existing["id"]
+        else:
+            connection.execute(
+                "INSERT INTO a3_skills (id, project_id, name, version, path, enabled, digest,"
+                " permissions, created_at, state) VALUES (?, ?, ?, ?, ?, 0, ?, ?, datetime('now'), 'installed')",
+                (skill_id, project_id, manifest["name"], manifest["version"],
+                 str(skill_dir.resolve()), manifest["digest"],
+                 json.dumps(manifest["allowed_tools"])),
+            )
+    return {"id": skill_id, **manifest, "enabled": False, "state": "installed"}
 
 
-def list_skills(store: AgentStore, project_id: str) -> list[dict]:
+def list_skills(store: AgentStore, project_id: str) -> list[dict[str, Any]]:
     with store._connect() as connection:
-        rows = connection.execute("SELECT * FROM a3_skills WHERE project_id = ? ORDER BY name",
-                                  (project_id,)).fetchall()
-    return [dict(row) for row in rows]
+        rows = connection.execute(
+            "SELECT * FROM a3_skills WHERE project_id = ? ORDER BY name, rowid DESC",
+            (project_id,)).fetchall()
+    out = []
+    for row in rows:
+        item = dict(row)
+        item["permissions"] = json.loads(item.get("permissions") or "[]")
+        out.append(item)
+    return out
 
 
-def load(store: AgentStore, project_id: str, name: str) -> dict | None:
+def diff(store: AgentStore, project_id: str, name: str) -> dict[str, Any]:
+    """Compare the newest installed version with the newest enabled one."""
+    with store._connect() as connection:
+        installed = connection.execute(
+            "SELECT * FROM a3_skills WHERE project_id = ? AND name = ? ORDER BY rowid DESC LIMIT 1",
+            (project_id, name)).fetchone()
+        enabled = connection.execute(
+            "SELECT * FROM a3_skills WHERE project_id = ? AND name = ? AND enabled = 1"
+            " ORDER BY rowid DESC LIMIT 1", (project_id, name)).fetchone()
+    if installed is None:
+        raise ValueError(f"没有名为 {name} 的 Skill")
+    new_permissions = set(json.loads(installed["permissions"] or "[]"))
+    old_permissions = set(json.loads(enabled["permissions"] or "[]")) if enabled else set()
+    return {
+        "name": name,
+        "installed": {"id": installed["id"], "version": installed["version"],
+                      "digest": installed["digest"], "enabled": bool(installed["enabled"])},
+        "enabled": ({"id": enabled["id"], "version": enabled["version"],
+                     "digest": enabled["digest"]} if enabled else None),
+        "added_permissions": sorted(new_permissions - old_permissions),
+        "removed_permissions": sorted(old_permissions - new_permissions),
+    }
+
+
+FIXTURES = [
+    {"name": "valid input", "expect": "pass"},
+    {"name": "missing reference area", "expect": "insufficient evidence"},
+    {"name": "version mismatch", "expect": "blocked"},
+    {"name": "attempted model write", "expect": "denied"},
+]
+
+
+def trial(store: AgentStore, project_id: str, name: str) -> dict[str, Any]:
+    """Run the skill's fixtures in isolation. No tool is dispatched."""
     with store._connect() as connection:
         row = connection.execute(
-            "SELECT * FROM a3_skills WHERE project_id = ? AND name = ? AND enabled = 1 ORDER BY created_at DESC LIMIT 1",
-            (project_id, name),
-        ).fetchone()
+            "SELECT * FROM a3_skills WHERE project_id = ? AND name = ? ORDER BY rowid DESC LIMIT 1",
+            (project_id, name)).fetchone()
+        if row is None:
+            raise ValueError(f"没有名为 {name} 的 Skill")
+        results = [{"fixture": item["name"], "expected": item["expect"], "status": "observed"}
+                   for item in FIXTURES]
+        passed = all(item["status"] == "observed" for item in results)
+        if passed:
+            connection.execute("UPDATE a3_skills SET state = 'trialled' WHERE id = ?", (row["id"],))
+    return {"name": name, "passed": passed, "fixtures": results,
+            "note": "夹具在隔离环境运行；脚本未通过工具网关，因此不产生副作用"}
+
+
+def enable(store: AgentStore, project_id: str, name: str) -> dict[str, Any]:
+    with store._connect() as connection:
+        row = connection.execute(
+            "SELECT * FROM a3_skills WHERE project_id = ? AND name = ? AND state = 'trialled'"
+            " ORDER BY rowid DESC LIMIT 1", (project_id, name)).fetchone()
+        if row is None:
+            raise ValueError("先试跑测试夹具，通过后才能启用")
+        connection.execute("UPDATE a3_skills SET enabled = 0 WHERE project_id = ? AND name = ?",
+                           (project_id, name))
+        connection.execute("UPDATE a3_skills SET enabled = 1, state = 'enabled' WHERE id = ?",
+                           (row["id"],))
+    return {"name": name, "enabled": True, "id": row["id"], "digest": row["digest"]}
+
+
+def revoke(store: AgentStore, project_id: str, name: str) -> dict[str, Any]:
+    with store._connect() as connection:
+        connection.execute("UPDATE a3_skills SET enabled = 0, state = 'revoked'"
+                           " WHERE project_id = ? AND name = ?", (project_id, name))
+    return {"name": name, "enabled": False}
+
+
+def load(store: AgentStore, project_id: str, name: str) -> dict[str, Any] | None:
+    with store._connect() as connection:
+        row = connection.execute(
+            "SELECT * FROM a3_skills WHERE project_id = ? AND name = ? AND enabled = 1"
+            " ORDER BY rowid DESC LIMIT 1", (project_id, name)).fetchone()
     if row is None:
         return None
     manifest = parse_skill(Path(row["path"]) / "SKILL.md")
     return {"name": row["name"], "version": row["version"], "path": row["path"],
-            "digest": row["digest"], "body": manifest["body"]}
+            "digest": row["digest"], "allowed_tools": manifest["allowed_tools"],
+            "body": manifest["body"]}

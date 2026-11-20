@@ -47,7 +47,8 @@ CREATE TABLE IF NOT EXISTS a3_assets (
 CREATE TABLE IF NOT EXISTS a3_skills (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT NOT NULL,
     version TEXT NOT NULL, path TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0,
-    digest TEXT, permissions TEXT, created_at TEXT NOT NULL
+    digest TEXT, permissions TEXT, created_at TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'installed'
 );
 CREATE TABLE IF NOT EXISTS a3_knowledge_sources (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, collection TEXT NOT NULL,
@@ -78,6 +79,13 @@ class AgentStore:
         with self._connect() as connection:
             connection.executescript(SCHEMA)
         self.migrate_knowledge()
+        self.migrate_skills()
+
+    def migrate_skills(self) -> None:
+        with self._connect() as connection:
+            columns = {row["name"] for row in connection.execute("PRAGMA table_info(a3_skills)")}
+            if "state" not in columns:
+                connection.execute("ALTER TABLE a3_skills ADD COLUMN state TEXT NOT NULL DEFAULT 'installed'")
 
     def migrate_knowledge(self) -> None:
         """Add generation columns to databases created before generations existed."""

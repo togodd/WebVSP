@@ -346,14 +346,35 @@ export function AgentWorkbench() {
                 <button className="wb-primary" disabled={!skillPath.trim()} onClick={async () => {
                   if (!projectId) return
                   try {
-                    await agent3.installSkill(projectId, skillPath.trim(), true)
+                    await agent3.installSkill(projectId, skillPath.trim())
                     await refreshResources()
                   } catch (caught) { setError(String(caught)) }
                 }}>{l('安装并启用', 'Install')}</button>
               </div>
               <ul className="wb-list">
                 {(resource.skills as any[]).map((item) => (
-                  <li key={item.id}><b>{item.name}</b> <span>{item.version} · {item.enabled ? l('已启用', 'enabled') : l('未启用', 'disabled')}</span></li>
+                  <li key={item.id}>
+                    <b>{item.name}</b>
+                    <span className="wb-note"> {item.version} · {item.state} · {item.digest}</span>
+                    <p>{(item.permissions ?? []).join(', ') || l('未声明工具', 'no tools declared')}</p>
+                    <div className="wb-actions">
+                      <button className="wb-ghost" onClick={async () => {
+                        const result = await agent3.trialSkill(projectId!, item.name)
+                        setError(result.passed ? '' : l('夹具未通过', 'fixtures failed'))
+                        await refreshResources()
+                      }}>{l('试跑', 'Trial')}</button>
+                      <button className="wb-primary" onClick={async () => {
+                        try {
+                          await agent3.enableSkill(projectId!, item.name)
+                        } catch (caught) { setError(String(caught)) }
+                        await refreshResources()
+                      }}>{l('启用', 'Enable')}</button>
+                      <button className="wb-ghost" onClick={async () => {
+                        await agent3.revokeSkill(projectId!, item.name)
+                        await refreshResources()
+                      }}>{l('撤销', 'Revoke')}</button>
+                    </div>
+                  </li>
                 ))}
                 {!resource.skills.length && <li className="wb-empty">{l('还没有 Skill', 'No skills yet')}</li>}
               </ul>

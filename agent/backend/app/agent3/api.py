@@ -48,6 +48,11 @@ class SkillInstallIn(BaseModel):
     enable: bool = False
 
 
+class SkillActionIn(BaseModel):
+    project_id: str
+    name: str
+
+
 class AssetIn(BaseModel):
     project_id: str
     name: str
@@ -228,6 +233,35 @@ def build_router() -> APIRouter:
             return skills.install(store, body.project_id, Path(body.path), body.enable)
         except (OSError, ValueError) as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
+
+    @router.post("/skills/trial")
+    def trial_skill(body: SkillActionIn, request: Request) -> dict[str, Any]:
+        _, store = ctx(request)
+        try:
+            return skills.trial(store, body.project_id, body.name)
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+
+    @router.post("/skills/diff")
+    def diff_skill(body: SkillActionIn, request: Request) -> dict[str, Any]:
+        _, store = ctx(request)
+        try:
+            return skills.diff(store, body.project_id, body.name)
+        except ValueError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+
+    @router.post("/skills/enable")
+    def enable_skill(body: SkillActionIn, request: Request) -> dict[str, Any]:
+        _, store = ctx(request)
+        try:
+            return skills.enable(store, body.project_id, body.name)
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+
+    @router.post("/skills/revoke")
+    def revoke_skill(body: SkillActionIn, request: Request) -> dict[str, Any]:
+        _, store = ctx(request)
+        return skills.revoke(store, body.project_id, body.name)
 
     @router.get("/skills")
     def list_skills(project_id: str, request: Request) -> list[dict[str, Any]]:

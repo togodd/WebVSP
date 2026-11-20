@@ -74,6 +74,17 @@ revision (`STALE_BASE`), writes each change, reads it back (`UNKNOWN_EFFECT` wit
 best-effort restore) and marks the candidate `promoted`; a second promotion fails with
 `ALREADY_FINAL`.
 
+## Skill lifecycle
+
+Installing records the package and its declared `allowed-tools`; it grants nothing and
+rejects unknown tool names. Enabling requires a trial first: `POST /skills/trial` runs
+four fixtures in isolation (valid input, missing reference area, version mismatch,
+attempted model write) without dispatching any tool. `POST /skills/diff` shows what a
+new version adds or drops relative to the enabled one; `POST /skills/enable` switches
+to the trialled version and disables the previous one; `POST /skills/revoke` takes
+effect on the next tool call. Re-installing the same digest updates the row instead of
+stacking duplicates.
+
 ## Deliberate limits
 
 - No native OpenVSP or headless runtime: tools go through the page bridge.

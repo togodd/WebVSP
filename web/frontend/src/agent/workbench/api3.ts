@@ -72,12 +72,27 @@ export const agent3 = {
     request<{ status: string }>(`/api/agent3/knowledge/remove?source_id=${encodeURIComponent(sourceId)}`,
       { method: 'POST' }),
   skills: (projectId: string) =>
-    request<{ id: string; name: string; enabled: number; version: string; path: string }[]>(
+    request<{ id: string; name: string; enabled: number; version: string; path: string;
+              state: string; digest: string; permissions: string[] }[]>(
       `/api/agent3/skills?project_id=${encodeURIComponent(projectId)}`),
-  installSkill: (projectId: string, path: string, enable = true) =>
-    request<{ id: string; name: string; enabled: boolean }>('/api/agent3/skills/install', {
-      method: 'POST', body: JSON.stringify({ project_id: projectId, path, enable }),
-    }),
+  installSkill: (projectId: string, path: string) =>
+    request<{ id: string; name: string; enabled: boolean; state: string; allowed_tools: string[] }>(
+      '/api/agent3/skills/install',
+      { method: 'POST', body: JSON.stringify({ project_id: projectId, path }) }),
+  trialSkill: (projectId: string, name: string) =>
+    request<{ passed: boolean; fixtures: { fixture: string; expected: string }[] }>(
+      '/api/agent3/skills/trial',
+      { method: 'POST', body: JSON.stringify({ project_id: projectId, name }) }),
+  diffSkill: (projectId: string, name: string) =>
+    request<{ added_permissions: string[]; removed_permissions: string[]; installed: { version: string }; enabled: { version: string } | null }>(
+      '/api/agent3/skills/diff',
+      { method: 'POST', body: JSON.stringify({ project_id: projectId, name }) }),
+  enableSkill: (projectId: string, name: string) =>
+    request<{ enabled: boolean }>('/api/agent3/skills/enable',
+      { method: 'POST', body: JSON.stringify({ project_id: projectId, name }) }),
+  revokeSkill: (projectId: string, name: string) =>
+    request<{ enabled: boolean }>('/api/agent3/skills/revoke',
+      { method: 'POST', body: JSON.stringify({ project_id: projectId, name }) }),
   assets: (projectId: string) =>
     request<{ id: string; name: string; revision: number; units: string }[]>(
       `/api/agent3/assets?project_id=${encodeURIComponent(projectId)}`),
