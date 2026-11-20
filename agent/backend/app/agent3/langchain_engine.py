@@ -15,6 +15,7 @@ import json
 import threading
 from typing import Any
 
+import httpx
 from langchain.agents import create_agent
 from langchain.agents.middleware import HumanInTheLoopMiddleware
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -52,15 +53,51 @@ def _to_langchain_model(state: Any) -> BaseChatModel:
 
     config = state.llm.config
     os.environ.setdefault("OPENAI_API_KEY", config.api_key)
+    # trust_env=False and an explicit proxy: a bracketed IPv6 in no_proxy makes httpx fail.
+    from app.models.client import _proxy_for
+
+    # A stopped run must not hang forever: the request deadline bounds it even when
+    # closing the client cannot interrupt the stream immediately.
+    http_client = httpx.Client(
+        timeout=httpx.Timeout(30.0, connect=10.0),
+        trust_env=False,
+        proxy=_proxy_for(httpx.URL(f"{config.base_url}/chat/completions").host),
+    )
+    _register_client(state, http_client)
     return ChatOpenAI(
         model=config.model,
         base_url=config.base_url,
         api_key=config.api_key,
-        timeout=config.timeout_s,
-        max_retries=1,
+        http_client=http_client,
+        timeout=30.0,
+        max_retries=0,
         default_headers={"x-opencode-session": config.session, "user-agent": "webvsp-agent/0.1"},
         temperature=0.1,
     )
+
+
+def _register_client(state: Any, client: Any) -> None:
+    """Remember the HTTP client of the active run so /stop can close it mid-stream."""
+    clients = getattr(state, "a3clients", None)
+    if clients is None:
+        clients = {}
+        state.a3clients = clients
+    run_id = getattr(state, "a3current_run", None)
+    if run_id:
+        clients[run_id] = client
+
+
+def cancel_run(state: Any, run_id: str) -> bool:
+    """Abort an in-flight model request by closing its HTTP client."""
+    clients = getattr(state, "a3clients", None) or {}
+    client = clients.pop(run_id, None)
+    if client is None:
+        return False
+    try:
+        client.close()
+        return True
+    except Exception:  # noqa: BLE001 - closing is best effort
+        return False
 
 
 def _args_model(spec: Any) -> Any:
@@ -149,6 +186,7 @@ class LangChainRuntime(Runtime):
 
     def run_turn(self, thread: Any, run: Any, text: str, replay: bool = False) -> None:
         self.store.append_event(thread.id, "run_state", {"engine": "langchain"}, run.id)
+        self.state.a3current_run = run.id
         if not replay:
             self.store.append_event(thread.id, "user_message", {"text": text}, run.id)
         self.store.set_thread_status(thread.id, "running")
@@ -160,6 +198,10 @@ class LangChainRuntime(Runtime):
                                       config=config, stream_mode="updates"):
                 self._record_chunk(thread, run, chunk)
         except Exception as error:  # noqa: BLE001 - a failed run is an event
+            token = self._cancel_token(run.id)
+            if token.is_set():
+                self._finish_cancelled(thread, run)
+                return
             self.store.append_event(thread.id, "error", {"message": str(error)[:800]}, run.id)
             self.store.finish_run(run.id, "failed", str(error)[:800])
             self.store.set_thread_status(thread.id, "failed")

@@ -18,6 +18,14 @@ Two engines share the same event log, approvals, tools and HTTP surface:
   JSON action protocol. Kept as a fallback and as the reference for cancellation and
   timeouts until the LangChain path covers them.
 
+Cancellation: `/stop` sets the run's token and closes the LangChain HTTP client. Closing
+an httpx client does not always interrupt an in-flight stream immediately, so the engine
+also uses a 30 s request deadline; a stopped run is therefore marked `cancelled` within
+that bound, not instantly.
+
+The ASGI entry point is `app.api.entry:app`; importing `app.api.main` no longer opens the
+development database (a test run and the server writing the same file corrupted it).
+
 Approval stays in `a3_approvals`: the LangChain interrupt is turned into an approval row,
 and deciding resumes the agent with `Command(resume={"decisions": [...]})`.
 

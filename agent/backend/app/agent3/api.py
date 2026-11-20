@@ -218,9 +218,12 @@ def build_router() -> APIRouter:
             tokens = {}
             state.a3cancel = tokens
         cancelled = []
+        from app.agent3.langchain_engine import cancel_run
+
         for run in store.list_runs_by_status("running"):
             if run.thread_id == thread_id:
                 tokens.setdefault(run.id, __import__("threading").Event()).set()
+                cancel_run(state, run.id)  # closes the in-flight HTTP stream
                 cancelled.append(run.id)
         # The worker aborts the in-flight model request and marks the run itself;
         # this only reports what was signalled.

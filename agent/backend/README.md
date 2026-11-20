@@ -15,7 +15,7 @@ workflow, requirements analysis, concept sizing, page bridge, and geometry build
 ```bash
 python3 -m venv ../.venv
 ../.venv/bin/python -m pip install -e '.[dev]'
-../.venv/bin/python -m uvicorn app.api.main:app --reload --port 8765
+../.venv/bin/python -m uvicorn app.api.entry:app --reload --port 8765
 ```
 
 ## Test
