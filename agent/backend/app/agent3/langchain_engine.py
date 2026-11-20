@@ -182,15 +182,13 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, events: list) -> S
 class LangChainRuntime(Runtime):
     """Runtime with the same surface as the hand-written loop, backed by create_agent."""
 
-    def _agent(self, thread: Any, project_id: str, token: Any = None) -> tuple[Any, InMemorySaver]:
-        checkpointer = getattr(self.state, "a3checkpointers", None)
-        if checkpointer is None:
-            checkpointer = {}
-            self.state.a3checkpointers = checkpointer
-        saver = checkpointer.get(thread.id)
+    def _agent(self, thread: Any, project_id: str, token: Any = None) -> tuple[Any, Any]:
+        # One persistent checkpointer for the process: conversation state survives a
+        # restart, so the model keeps the thread's history instead of starting blank.
+        saver = getattr(self.state, "a3checkpointer", None)
         if saver is None:
             saver = InMemorySaver()
-            checkpointer[thread.id] = saver
+            self.state.a3checkpointer = saver
         from app.agent3.tools_impl import build_registry
 
         self.registry = build_registry(self, project_id)

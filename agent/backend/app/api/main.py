@@ -92,6 +92,7 @@ class AppState:
         load_env_file()
         self.llm = ChatClient(load_llm_config(), recorder=self._record_model_call)
         self.a3store = AgentStore(settings.database_path)
+        self.a3checkpointer = _build_checkpointer(settings)
         from app.agent3.runs import RunService
         from app.agent3.runtime import Runtime
         from app.agent3.tools_impl import build_registry
@@ -626,6 +627,23 @@ class AppState:
         self.database.add_event(project.id, "sizing", "stage", "概念已批准，进入初步尺寸")
         return revision
 
+
+
+def _build_checkpointer(settings: Settings):
+    """A SQLite checkpointer beside the agent database; falls back to memory."""
+    try:
+        import sqlite3
+
+        from langgraph.checkpoint.sqlite import SqliteSaver
+
+        path = settings.database_path.parent / "checkpoints.db"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(str(path), check_same_thread=False)
+        return SqliteSaver(connection)
+    except Exception:  # noqa: BLE001 - the agent still works, just without persistence
+        from langgraph.checkpoint.memory import InMemorySaver
+
+        return InMemorySaver()
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
