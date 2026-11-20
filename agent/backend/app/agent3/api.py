@@ -76,18 +76,8 @@ def build_router() -> APIRouter:
         return state, state.a3store
 
     def service(request: Request) -> RunService:
-        state = request.app.state.agent
-        existing = getattr(state, "a3runs", None)
-        if existing is None:
-            def factory(thread_id: str) -> Runtime:
-                thread = state.a3store.get_thread(thread_id)
-                runtime = Runtime(state, state.a3store)
-                runtime.registry = build_registry(runtime, thread.project_id if thread else "")
-                return runtime
-
-            existing = RunService(factory, state.a3store)
-            state.a3runs = existing
-        return existing
+        """The single queue created with the app; it owns the worker thread."""
+        return request.app.state.agent.a3runs
 
     @router.post("/threads")
     def create_thread(body: ThreadCreate, request: Request) -> dict[str, Any]:
@@ -164,17 +154,25 @@ def build_router() -> APIRouter:
 
     @router.post("/threads/{thread_id}/stop")
     def stop_thread(thread_id: str, request: Request) -> dict[str, Any]:
-        """Stop taking new steps for this thread's queued or running work."""
-        _, store = ctx(request)
+        """Abort the in-flight model call and stop taking new steps."""
+        state, store = ctx(request)
         thread = store.get_thread(thread_id)
         if thread is None:
             raise HTTPException(status_code=404, detail="thread not found")
+        tokens = getattr(state, "a3cancel", None)
+        if tokens is None:
+            tokens = {}
+            state.a3cancel = tokens
+        cancelled = []
         for run in store.list_runs_by_status("running"):
             if run.thread_id == thread_id:
-                store.finish_run(run.id, "cancelled", "用户停止")
-        store.set_thread_status(thread_id, "paused")
-        store.append_event(thread_id, "run_state", {"status": "paused"})
-        return {"thread_id": thread_id, "status": "paused"}
+                tokens.setdefault(run.id, __import__("threading").Event()).set()
+                cancelled.append(run.id)
+        # The worker aborts the in-flight model request and marks the run itself;
+        # this only reports what was signalled.
+        state.a3store.set_thread_status(thread_id, "paused")
+        store.append_event(thread_id, "run_state", {"status": "stopping", "runs": cancelled})
+        return {"thread_id": thread_id, "status": "stopping", "cancelled": cancelled}
 
     @router.post("/approvals/{approval_id}")
     def decide(approval_id: str, body: ApprovalIn, request: Request) -> dict[str, Any]:

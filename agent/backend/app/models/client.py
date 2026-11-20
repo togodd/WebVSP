@@ -1,27 +1,38 @@
-"""OpenCode Go chat client (OpenAI-compatible).
+"""OpenCode Go chat client (OpenAI-compatible), cancellable while streaming.
 
 The Go endpoint is `https://opencode.ai/inference/go/v1`; it needs the API key, a
 client user-agent and a stable `x-opencode-session` per conversation. Requests use
 the chat-completions shape, and DeepSeek models return `reasoning_content` next to
 `content`.
 
-Nothing here is required for the agent to work: every caller treats the model as an
-optional accelerator and falls back to the deterministic path.
+A caller may pass a `threading.Event`; when it is set the response stream is closed
+and `Cancelled` is raised, so a stop request takes effect without waiting for the
+model to finish.
 """
 from __future__ import annotations
 
 import json
 import os
+import re
+import threading
 import time
 import uuid
-import urllib.error
-import urllib.request
 from dataclasses import dataclass
 from typing import Any
+
+import httpx
 
 DEFAULT_BASE_URL = "https://opencode.ai/inference/go/v1"
 DEFAULT_MODEL = "deepseek-v4.1-flash"
 USER_AGENT = "webvsp-agent/0.1"
+
+
+class LLMError(RuntimeError):
+    pass
+
+
+class Cancelled(LLMError):
+    """The caller cancelled the request while it was streaming."""
 
 
 @dataclass(frozen=True)
@@ -56,22 +67,37 @@ def load_llm_config() -> LLMConfig:
     )
 
 
-class LLMError(RuntimeError):
-    pass
+def _no_proxy_hosts() -> set[str]:
+    """httpx chokes on bracketed IPv6 entries such as `[::1]`; strip them."""
+    hosts: set[str] = set()
+    for entry in re.split(r"[,\s]+", os.environ.get("no_proxy") or os.environ.get("NO_PROXY") or ""):
+        entry = entry.strip().lower()
+        if not entry or entry == "*":
+            continue
+        hosts.add(entry.strip("[]"))
+    return hosts
+
+
+def _proxy_for(host: str) -> str | None:
+    if host in _no_proxy_hosts():
+        return None
+    return (os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+            or os.environ.get("ALL_PROXY") or os.environ.get("all_proxy"))
 
 
 class ChatClient:
-    def __init__(self, config: LLMConfig, recorder=None):
+    def __init__(self, config: LLMConfig, recorder=None, transport: httpx.BaseTransport | None = None):
         self.config = config
         self.recorder = recorder
+        self.transport = transport
 
     def chat(self, messages: list[dict[str, str]], *, temperature: float = 0.1,
-             kind: str = "chat",
-             max_tokens: int = 800,
-             reasoning_effort: str | None = "low") -> dict[str, Any]:
+             max_tokens: int = 800, kind: str = "chat",
+             reasoning_effort: str | None = "low",
+             cancel: threading.Event | None = None) -> dict[str, Any]:
         if not self.config.configured:
             raise LLMError("no API key configured")
-        body = {
+        body: dict[str, Any] = {
             "model": self.config.model,
             "messages": messages,
             "temperature": temperature,
@@ -80,25 +106,39 @@ class ChatClient:
         if reasoning_effort:
             # DeepSeek flash spends reasoning tokens first; low keeps parsing cheap.
             body["reasoning_effort"] = reasoning_effort
-        request = urllib.request.Request(
-            f"{self.config.base_url}/chat/completions",
-            data=json.dumps(body).encode("utf-8"),
-            headers={
-                "authorization": f"Bearer {self.config.api_key}",
-                "content-type": "application/json",
-                "user-agent": USER_AGENT,
-                "x-opencode-session": self.config.session,
-            },
-            method="POST",
-        )
+        headers = {
+            "authorization": f"Bearer {self.config.api_key}",
+            "content-type": "application/json",
+            "user-agent": USER_AGENT,
+            "x-opencode-session": self.config.session,
+        }
         started = time.perf_counter()
+        if cancel is not None and cancel.is_set():
+            raise Cancelled("cancelled before dispatch")
         try:
-            with urllib.request.urlopen(request, timeout=self.config.timeout_s) as response:
-                payload = json.loads(response.read().decode("utf-8"))
-        except urllib.error.HTTPError as error:
-            detail = error.read().decode("utf-8", "replace")[:400]
-            self._record(kind, started, None, f"HTTP {error.code}: {detail}")
-            raise LLMError(f"HTTP {error.code}: {detail}") from error
+            chunks: list[bytes] = []
+            # trust_env=False so a malformed no_proxy cannot break the request;
+            # the proxy (when configured) is resolved here instead.
+            proxy = None if self.transport is not None else _proxy_for(httpx.URL(
+                f"{self.config.base_url}/chat/completions").host)
+            with httpx.Client(timeout=self.config.timeout_s, transport=self.transport,
+                              trust_env=False, proxy=proxy) as client:
+                with client.stream("POST", f"{self.config.base_url}/chat/completions",
+                                   json=body, headers=headers) as response:
+                    if response.status_code >= 400:
+                        detail = response.read().decode("utf-8", "replace")[:400]
+                        raise LLMError(f"HTTP {response.status_code}: {detail}")
+                    for chunk in response.iter_bytes():
+                        if cancel is not None and cancel.is_set():
+                            raise Cancelled("cancelled while streaming")
+                        chunks.append(chunk)
+            payload = json.loads(b"".join(chunks).decode("utf-8"))
+        except Cancelled as error:
+            self._record(kind, started, None, str(error))
+            raise
+        except LLMError as error:
+            self._record(kind, started, None, str(error))
+            raise
         except Exception as error:  # noqa: BLE001 - network and decoding failures
             self._record(kind, started, None, str(error))
             raise LLMError(str(error)) from error
@@ -134,16 +174,18 @@ class ChatClient:
         except Exception:  # noqa: BLE001 - recording must never break a call
             pass
 
-    def json_object(self, messages: list[dict[str, str]], *, max_tokens: int = 1500) -> dict[str, Any]:
+    def json_object(self, messages: list[dict[str, str]], *, max_tokens: int = 1500,
+                    cancel: threading.Event | None = None) -> dict[str, Any]:
         """Ask for a JSON object and parse it.
 
         DeepSeek flash can spend the whole budget on reasoning and return an empty
         answer (`finish_reason: length`), so an empty reply is retried once with a
         larger budget before giving up.
         """
-        result = self.chat(messages, temperature=0.0, max_tokens=max_tokens)
+        result = self.chat(messages, temperature=0.0, max_tokens=max_tokens, cancel=cancel)
         if not result["content"].strip() and result.get("finish_reason") == "length":
-            result = self.chat(messages, temperature=0.0, max_tokens=min(max_tokens * 3, 6000))
+            result = self.chat(messages, temperature=0.0,
+                               max_tokens=min(max_tokens * 3, 6000), cancel=cancel)
         text = result["content"].strip()
         if text.startswith("```"):
             text = text.strip("`")

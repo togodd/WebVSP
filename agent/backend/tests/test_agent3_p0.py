@@ -97,3 +97,87 @@ def test_approval_does_not_store_transcript_in_tool_arguments():
         approval = next(e for e in events if e["type"] == "approval_requested")
         stored = client.app.state.agent.a3store.get_approval(approval["payload"]["approval_id"])
         assert "__state" not in stored.call.arguments
+
+
+def test_stop_signals_the_inflight_run():
+    """Stop marks a cancellation event for running runs instead of only editing rows."""
+    with _client() as client:
+        pid, tid = _thread(client)
+        state = client.app.state.agent
+        run = state.a3store.create_run(tid)
+        state.a3store.set_thread_status(tid, "running")
+        response = client.post(f"/api/agent3/threads/{tid}/stop")
+        assert response.status_code == 200
+        body = response.json()
+        assert body["status"] == "stopping"
+        assert run.id in body["cancelled"]
+        token = state.a3cancel[run.id]
+        assert token.is_set()
+
+
+def test_a_stopped_run_does_not_call_the_model():
+    with _client() as client:
+        pid, tid = _thread(client)
+        state = client.app.state.agent
+        state.a3store.append_event(tid, "user_message", {"text": "写一篇长综述"}, "run_x")
+        run = state.a3store.create_run(tid)
+        client.post(f"/api/agent3/threads/{tid}/stop")
+
+        calls = []
+        class FakeLLM:
+            config = type("Config", (), {"configured": True})()
+            def json_object(self, *args, **kwargs):
+                calls.append(1)
+                return {"action": "answer", "content": "should not run"}
+
+        state.llm = FakeLLM()
+        from app.agent3.runtime import Runtime
+
+        runtime = Runtime(state, state.a3store)
+        runtime.resume_run(tid, run.id)
+        assert calls == []
+        stored = state.a3store.get_run(run.id)
+        assert stored.status == "cancelled"
+        assert state.a3store.get_thread(tid).status == "paused"
+
+
+def test_stop_aborts_a_running_model_call():
+    """A stop during generation ends the run as cancelled and emits no reply."""
+    import time
+
+    from app.models.client import Cancelled
+
+    with _client() as client:
+        pid, tid = _thread(client)
+        state = client.app.state.agent
+
+        class SlowLLM:
+            config = type("Config", (), {"configured": True})()
+
+            def json_object(self, messages, max_tokens=1200, cancel=None):
+                for _ in range(150):  # up to 3s
+                    if cancel is not None and cancel.is_set():
+                        raise Cancelled("stopped")
+                    time.sleep(0.02)
+                return {"action": "answer", "content": "finished"}
+
+        state.llm = SlowLLM()
+        response = client.post(f"/api/agent3/threads/{tid}/turns", json={"text": "写一篇长综述"})
+        assert response.status_code == 202
+        run_id = response.json()["run"]["id"]
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            if state.a3store.get_run(run_id).status == "running":
+                break
+            time.sleep(0.02)
+        time.sleep(0.2)
+        stopped = client.post(f"/api/agent3/threads/{tid}/stop").json()
+        assert run_id in stopped["cancelled"]
+        for _ in range(100):
+            if state.a3store.get_run(run_id).status != "running":
+                break
+            time.sleep(0.05)
+        assert state.a3store.get_run(run_id).status == "cancelled"
+        events = state.a3store.list_events(tid)
+        assert not any(event.type == "assistant_message" for event in events)
+        assert state.a3store.get_thread(tid).status == "paused"

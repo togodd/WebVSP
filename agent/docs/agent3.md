@@ -56,6 +56,17 @@ pipeline: `sizing.estimate` (read-only concept sizing), `geometry.build` (a job)
 `performance.evaluate` (computes from one specific sweep task). The model decides
 when to use them.
 
+## Stopping a run
+
+`POST /threads/{id}/stop` sets a per-run cancellation event. The model client streams
+through httpx and checks that event for every chunk, so an in-flight generation is
+closed instead of awaited; `Cancelled` propagates out of the loop (never treated as a
+model failure) and the run is recorded as `cancelled` with no reply event.
+
+The client resolves its proxy from `HTTPS_PROXY`/`ALL_PROXY` itself with
+`trust_env=False`, because a bracketed IPv6 entry in `no_proxy` makes httpx fail with
+`Invalid port`.
+
 ## Guarantees
 
 - A sweep artifact records the task that produced it; `analysis.status` reads only

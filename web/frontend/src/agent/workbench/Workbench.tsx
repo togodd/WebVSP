@@ -79,6 +79,7 @@ export function AgentWorkbench() {
   const [sources, setSources] = useState<any[]>([])
   const [skillPath, setSkillPath] = useState('')
   const [showEvents, setShowEvents] = useState(false)
+  const [stopping, setStopping] = useState(false)
   const lastSeq = useRef(0)
   const creating = useRef(false)
 
@@ -178,7 +179,12 @@ export function AgentWorkbench() {
 
   const stopRun = async () => {
     if (!thread) return
-    try { await agent3.stop(thread.id) } catch (caught) { setError(String(caught)) }
+    try {
+      const result = await agent3.stop(thread.id)
+      setStopping(result.status === 'stopping')
+      // The worker aborts the model call; the stream reports the cancelled run.
+      window.setTimeout(() => setStopping(false), 8000)
+    } catch (caught) { setError(String(caught)) }
   }
 
   const refreshResources = async () => {
@@ -255,8 +261,10 @@ export function AgentWorkbench() {
         <span className="wb-badge">{thread?.status ?? 'idle'}</span>
         <span className="wb-spacer" />
         <button className="wb-ghost" data-testid="wb-new-thread" onClick={() => void newThread()}>{l('新会话', 'New')}</button>
-        {thread?.status === 'running' && (
-          <button className="wb-ghost" data-testid="wb-stop" onClick={() => void stopRun()}>{l('停止', 'Stop')}</button>
+        {(thread?.status === 'running' || stopping) && (
+          <button className="wb-ghost" data-testid="wb-stop" disabled={stopping} onClick={() => void stopRun()}>
+            {stopping ? l('正在停止…', 'stopping…') : l('停止', 'Stop')}
+          </button>
         )}
         <button className="wb-ghost" onClick={() => void refreshResources()}>{l('刷新', 'Refresh')}</button>
         <button className="wb-ghost" onClick={toggle} aria-label={l('收起', 'Collapse')}>✕</button>

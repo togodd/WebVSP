@@ -92,6 +92,18 @@ class AppState:
         load_env_file()
         self.llm = ChatClient(load_llm_config(), recorder=self._record_model_call)
         self.a3store = AgentStore(settings.database_path)
+        from app.agent3.runs import RunService
+        from app.agent3.runtime import Runtime
+        from app.agent3.tools_impl import build_registry
+
+        def _factory(thread_id: str) -> Any:
+            thread = self.a3store.get_thread(thread_id)
+            runtime = Runtime(self, self.a3store)
+            runtime.registry = build_registry(runtime, thread.project_id if thread else "")
+            return runtime
+
+        self.a3runs = RunService(_factory, self.a3store)
+        self.a3runs.reap_interrupted()
         self._model_project: str | None = None
         self.settings = settings.ensure()
         self.database = Database(settings.database_path)

@@ -8,9 +8,11 @@ runtime falls back to a rule planner, so the workbench still works offline.
 from __future__ import annotations
 
 import json
+import threading
 from typing import Any
 
 from app.agent3.models import Approval, Event, Run, Thread, ToolCall
+from app.models.client import Cancelled
 from app.agent3.tools import Registry, approval_for
 
 MAX_STEPS = 6
@@ -36,6 +38,14 @@ class Runtime:
         self.state = state
         self.store = store
         self.registry = Registry()
+
+    def _cancel_token(self, run_id: str):
+        """One event per run; the stop endpoint sets it and the next chunk aborts."""
+        tokens = getattr(self.state, "a3cancel", None)
+        if tokens is None:
+            tokens = {}
+            self.state.a3cancel = tokens
+        return tokens.setdefault(run_id, threading.Event())
 
     # ------------------------------------------------------------- execution
 
@@ -88,9 +98,17 @@ class Runtime:
         return True
 
     def _loop(self, thread: Thread, run: Run, transcript: list[dict[str, Any]]) -> None:
+        token = self._cancel_token(run.id)
         for step in range(MAX_STEPS):
+            if token.is_set():
+                self._finish_cancelled(thread, run)
+                return
             self._last_error = None
-            action = self._next_action(transcript)
+            try:
+                action = self._next_action(transcript, token)
+            except Cancelled:
+                self._finish_cancelled(thread, run)
+                return
             if getattr(self, "_last_error", None):
                 self.store.append_event(thread.id, "error", {
                     "message": f"模型调用失败，已回退到规则模式：{self._last_error}",
@@ -106,6 +124,9 @@ class Runtime:
                                         {"steps": action.get("steps", [])}, run.id)
                 transcript.append({"role": "user", "content": "计划已记录，继续。"})
                 continue
+            if token.is_set():
+                self._finish_cancelled(thread, run)
+                return
             if action["action"] == "tool":
                 call = ToolCall(name=str(action.get("tool")), arguments=dict(action.get("args") or {}))
                 spec = self.registry.get(call.name)
@@ -207,18 +228,28 @@ class Runtime:
 
     # ---------------------------------------------------------------- model
 
-    def _next_action(self, transcript: list[dict[str, Any]]) -> dict[str, Any]:
+    def _finish_cancelled(self, thread: Thread, run: Run) -> None:
+        self.store.append_event(thread.id, "run_state", {"status": "cancelled"}, run.id)
+        self.store.finish_run(run.id, "cancelled", "用户停止")
+        self.store.set_thread_status(thread.id, "paused")
+
+    def _next_action(self, transcript: list[dict[str, Any]],
+                     token: threading.Event | None = None) -> dict[str, Any]:
         llm = getattr(self.state, "llm", None)
         if llm is not None and getattr(llm.config, "configured", False):
             try:
-                return self._llm_action(llm, transcript)
+                return self._llm_action(llm, transcript, token)
+            except Cancelled:
+                # A stop is not a model failure: never fall back to the rules here.
+                raise
             except Exception as error:  # noqa: BLE001 - fall back to rules
                 self._last_error = str(error)[:300]
         last = transcript[-1]["content"] if transcript else ""
         return self._rule_action(str(last))
 
-    def _llm_action(self, llm: Any, transcript: list[dict[str, Any]]) -> dict[str, Any]:
-        reply = llm.json_object(transcript, max_tokens=1200)
+    def _llm_action(self, llm: Any, transcript: list[dict[str, Any]],
+                    token: threading.Event | None = None) -> dict[str, Any]:
+        reply = llm.json_object(transcript, max_tokens=1200, cancel=token)
         if not isinstance(reply, dict):
             raise ValueError("model did not return an object")
         action = str(reply.get("action") or "").strip()

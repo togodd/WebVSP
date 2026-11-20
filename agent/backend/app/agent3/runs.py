@@ -62,6 +62,11 @@ class RunService:
         self.runtime_factory = runtime_factory
         self.queue = RunQueue(self._execute)
         self.queue.start()
+        # Reaping belongs to process start, not to a request that may already own a
+        # run; calling it here would mark the caller's own run as interrupted.
+
+    def reap_interrupted(self) -> None:
+        """Called once at startup: runs left behind by a previous process."""
         self._reap()
 
     def submit(self, thread_id: str, run_id: str) -> None:
