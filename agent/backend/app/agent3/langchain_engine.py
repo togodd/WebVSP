@@ -40,7 +40,39 @@ AGENT_PROMPT = """You are the WebVSP engineering agent working on the open proje
 """
 
 
-def _to_langchain_model(state: Any) -> BaseChatModel:
+class _CancelStream(httpx.SyncByteStream):
+    """Yield the response body, refusing to continue once the run is stopped."""
+
+    def __init__(self, inner: Any, token: Any):
+        self._inner = inner
+        self._token = token
+
+    def __iter__(self):
+        for chunk in self._inner:
+            if self._token is not None and self._token.is_set():
+                from app.compute.host import Cancelled
+
+                raise Cancelled("cancelled mid-stream")
+            yield chunk
+
+    def close(self) -> None:
+        self._inner.close()
+
+
+class _CancelTransport(httpx.BaseTransport):
+    """Wrap the real transport so every response checks the run's cancel token."""
+
+    def __init__(self, inner: httpx.BaseTransport, token: Any):
+        self._inner = inner
+        self._token = token
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        response = self._inner.handle_request(request)
+        response.stream = _CancelStream(response.stream, self._token)
+        return response
+
+
+def _to_langchain_model(state: Any, token: Any = None) -> BaseChatModel:
     """The provider as a real LangChain chat model, so tool schemas reach the model.
 
     The OpenCode Go endpoint is OpenAI-compatible and supports function calling, so
@@ -61,10 +93,12 @@ def _to_langchain_model(state: Any) -> BaseChatModel:
 
     # A stopped run must not hang forever: the request deadline bounds it even when
     # closing the client cannot interrupt the stream immediately.
+    proxy = _proxy_for(httpx.URL(f"{config.base_url}/chat/completions").host)
+    inner = httpx.HTTPTransport(proxy=proxy) if proxy else httpx.HTTPTransport()
     http_client = httpx.Client(
         timeout=httpx.Timeout(30.0, connect=10.0),
+        transport=_CancelTransport(inner, token),
         trust_env=False,
-        proxy=_proxy_for(httpx.URL(f"{config.base_url}/chat/completions").host),
     )
     _register_client(state, http_client)
     return ChatOpenAI(
@@ -148,7 +182,7 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, events: list) -> S
 class LangChainRuntime(Runtime):
     """Runtime with the same surface as the hand-written loop, backed by create_agent."""
 
-    def _agent(self, thread: Any, project_id: str) -> tuple[Any, InMemorySaver]:
+    def _agent(self, thread: Any, project_id: str, token: Any = None) -> tuple[Any, InMemorySaver]:
         checkpointer = getattr(self.state, "a3checkpointers", None)
         if checkpointer is None:
             checkpointer = {}
@@ -166,7 +200,7 @@ class LangChainRuntime(Runtime):
         gated = {spec.name: True for spec in specs if self.registry.needs_approval(spec)}
         middleware = [HumanInTheLoopMiddleware(interrupt_on=gated)] if gated else []
         agent = create_agent(
-            _to_langchain_model(self.state),
+            _to_langchain_model(self.state, token),
             tools=tools,
             system_prompt=AGENT_PROMPT,
             middleware=middleware,
@@ -191,6 +225,7 @@ class LangChainRuntime(Runtime):
     def run_turn(self, thread: Any, run: Any, text: str, replay: bool = False) -> None:
 
         token = self._cancel_token(run.id)
+        self._active_token = token
         if token.is_set():
             # Stopped before this run started: never spend a model call.
             self._finish_cancelled(thread, run)
@@ -201,7 +236,7 @@ class LangChainRuntime(Runtime):
             self.store.append_event(thread.id, "user_message", {"text": text}, run.id)
         self.store.set_thread_status(thread.id, "running")
         self._project_id = thread.project_id
-        agent, _ = self._agent(thread, thread.project_id)
+        agent, _ = self._agent(thread, thread.project_id, token)
         config = {"configurable": {"thread_id": thread.id}}
         try:
             for chunk in agent.stream({"messages": [HumanMessage(content=text)]},
@@ -280,7 +315,7 @@ class LangChainRuntime(Runtime):
             return False
         self.store.append_event(thread.id, "approval_decided",
                                 {"approval_id": approval.id, "approved": approved}, approval.run_id)
-        agent, _ = self._agent(thread, thread.project_id)
+        agent, _ = self._agent(thread, thread.project_id, self._cancel_token(approval.run_id))
         config = {"configurable": {"thread_id": thread.id}}
         decision = {"type": "approve"} if approved else {"type": "reject"}
         try:

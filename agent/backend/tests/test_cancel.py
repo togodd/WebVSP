@@ -74,3 +74,29 @@ def test_normal_response_still_parses():
         [{"role": "user", "content": "hi"}])
     assert result["content"] == "ok"
     assert result["reasoning"] == "r"
+
+
+def test_stream_stops_yielding_once_the_token_is_set():
+    from app.agent3.langchain_engine import _CancelStream
+    from app.compute.host import Cancelled
+
+    class Inner:
+        def __init__(self):
+            self.read = 0
+        def __iter__(self):
+            for index in range(100):
+                self.read += 1
+                yield b"x"
+        def close(self):
+            pass
+
+    inner = Inner()
+    token = threading.Event()
+    stream = _CancelStream(inner, token)
+    chunks = []
+    with pytest.raises(Cancelled):
+        for chunk in stream:
+            chunks.append(chunk)
+            if len(chunks) == 3:
+                token.set()
+    assert inner.read == 4  # it stopped instead of reading all 100 chunks
