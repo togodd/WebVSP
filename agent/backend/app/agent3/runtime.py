@@ -39,6 +39,10 @@ class Runtime:
         self.store = store
         self.registry = Registry()
 
+    def current_cancel(self):
+        """The token for the run this worker is executing, if any."""
+        return getattr(self, "_active_token", None)
+
     def _cancel_token(self, run_id: str):
         """One event per run; the stop endpoint sets it and the next chunk aborts."""
         tokens = getattr(self.state, "a3cancel", None)
@@ -99,6 +103,7 @@ class Runtime:
 
     def _loop(self, thread: Thread, run: Run, transcript: list[dict[str, Any]]) -> None:
         token = self._cancel_token(run.id)
+        self._active_token = token
         for step in range(MAX_STEPS):
             if token.is_set():
                 self._finish_cancelled(thread, run)
@@ -229,7 +234,22 @@ class Runtime:
     # ---------------------------------------------------------------- model
 
     def _finish_cancelled(self, thread: Thread, run: Run) -> None:
-        self.store.append_event(thread.id, "run_state", {"status": "cancelled"}, run.id)
+        # Stop the jobs this run started so they do not keep burning compute.
+        cancelled_tasks = []
+        for event in self.store.list_events(thread.id):
+            if event.run_id != run.id or event.type != "tool_result":
+                continue
+            task_id = (event.payload or {}).get("data", {}) if isinstance(event.payload, dict) else {}
+            if isinstance(task_id, dict) and task_id.get("task_id"):
+                try:
+                    if self.state.runner.cancel(task_id["task_id"]) is not None:
+                        cancelled_tasks.append(task_id["task_id"])
+                except Exception:  # noqa: BLE001 - best effort
+                    pass
+        payload = {"status": "cancelled"}
+        if cancelled_tasks:
+            payload["cancelled_tasks"] = cancelled_tasks
+        self.store.append_event(thread.id, "run_state", payload, run.id)
         self.store.finish_run(run.id, "cancelled", "用户停止")
         self.store.set_thread_status(thread.id, "paused")
 

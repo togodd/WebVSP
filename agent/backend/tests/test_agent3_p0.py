@@ -181,3 +181,81 @@ def test_stop_aborts_a_running_model_call():
         events = state.a3store.list_events(tid)
         assert not any(event.type == "assistant_message" for event in events)
         assert state.a3store.get_thread(tid).status == "paused"
+
+
+def test_resume_continues_a_paused_thread():
+    with _client() as client:
+        pid, tid = _thread(client)
+        state = client.app.state.agent
+        state.a3store.append_event(tid, "user_message", {"text": "写一篇长综述"})
+        state.a3store.set_thread_status(tid, "paused")
+        response = client.post(f"/api/agent3/threads/{tid}/resume")
+        assert response.status_code == 202
+        run = state.a3store.get_run(response.json()["run"]["id"])
+        assert run is not None
+        import time
+        for _ in range(100):
+            if state.a3store.get_run(run.id).status != "running":
+                break
+            time.sleep(0.05)
+        events = state.a3store.list_events(tid)
+        assert any(event.type == "run_state" and event.payload.get("status") == "resumed"
+                   for event in events)
+
+
+def test_resume_refuses_a_running_thread():
+    with _client() as client:
+        pid, tid = _thread(client)
+        client.app.state.agent.a3store.set_thread_status(tid, "running")
+        response = client.post(f"/api/agent3/threads/{tid}/resume")
+        assert response.status_code == 409
+        assert response.json()["detail"]["code"] == "NOT_PAUSED"
+
+
+def test_concurrent_appends_never_collide():
+    """The worker and an HTTP request can append at the same moment."""
+    import threading
+
+    with _client() as client:
+        pid, tid = _thread(client)
+        store = client.app.state.agent.a3store
+        errors: list[Exception] = []
+
+        def writer(index: int) -> None:
+            try:
+                for _ in range(10):
+                    store.append_event(tid, "run_state", {"writer": index})
+            except Exception as error:  # noqa: BLE001 - collected for the assertion
+                errors.append(error)
+
+        threads = [threading.Thread(target=writer, args=(index,)) for index in range(6)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert errors == []
+        events = store.list_events(tid)
+        assert [event.seq for event in events] == list(range(1, 61))
+
+
+def test_cancelling_a_run_cancels_the_jobs_it_started():
+    with _client() as client:
+        pid, tid = _thread(client)
+        state = client.app.state.agent
+        run = state.a3store.create_run(tid)
+        state.a3store.append_event(tid, "tool_result", {
+            "tool": "analysis.submit", "ok": True, "data": {"task_id": "task-1"}}, run.id)
+        cancelled: list[str] = []
+        state.runner.cancel = lambda task_id: cancelled.append(task_id) or object()
+
+        from app.agent3.runtime import Runtime
+        from app.agent3.models import Thread
+
+        runtime = Runtime(state, state.a3store)
+        thread = state.a3store.get_thread(tid)
+        runtime._finish_cancelled(thread, run)
+        assert cancelled == ["task-1"]
+        events = state.a3store.list_events(tid)
+        last = [e for e in events if e.type == "run_state"][-1]
+        assert last.payload["status"] == "cancelled"
+        assert last.payload["cancelled_tasks"] == ["task-1"]

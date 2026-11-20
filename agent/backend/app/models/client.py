@@ -31,8 +31,7 @@ class LLMError(RuntimeError):
     pass
 
 
-class Cancelled(LLMError):
-    """The caller cancelled the request while it was streaming."""
+from app.compute.host import Cancelled  # shared with host calls
 
 
 @dataclass(frozen=True)

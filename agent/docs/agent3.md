@@ -63,6 +63,17 @@ through httpx and checks that event for every chunk, so an in-flight generation 
 closed instead of awaited; `Cancelled` propagates out of the loop (never treated as a
 model failure) and the run is recorded as `cancelled` with no reply event.
 
+Tool calls carry the same token into `ComputeHost.call`, which polls the pending future
+in 100 ms slices and abandons the wait when the token is set. VSPAERO jobs the run
+submitted are cancelled through the task runner and listed in the `cancelled` event.
+
+Limitation: a page-side computation (Pyodide or the engine call already running) cannot
+be preempted from the backend; a stop abandons the wait and marks the run cancelled, but
+the browser may finish its work in the background.
+
+`POST /threads/{id}/resume` starts a new run over the existing event history, so a paused
+thread continues where it stopped without re-typing the request.
+
 The client resolves its proxy from `HTTPS_PROXY`/`ALL_PROXY` itself with
 `trust_env=False`, because a bracketed IPv6 entry in `no_proxy` makes httpx fail with
 `Invalid port`.

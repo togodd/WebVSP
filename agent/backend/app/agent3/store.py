@@ -175,20 +175,37 @@ class AgentStore:
 
     def append_event(self, thread_id: str, type: str, payload: dict[str, Any],
                      run_id: str | None = None) -> Event:
-        with self._connect() as connection:
-            row = connection.execute("SELECT last_seq FROM a3_threads WHERE id = ?", (thread_id,)).fetchone()
-            if row is None:
-                raise KeyError(f"thread {thread_id} not found")
-            seq = row["last_seq"] + 1
-            connection.execute(
-                "INSERT INTO a3_events (thread_id, seq, type, payload, run_id, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?)",
-                (thread_id, seq, type, _json(payload), run_id, utcnow().isoformat()),
-            )
-            connection.execute("UPDATE a3_threads SET last_seq = ?, updated_at = ? WHERE id = ?",
-                               (seq, utcnow().isoformat(), thread_id))
-        return Event(thread_id=thread_id, seq=seq, type=type,  # type: ignore[arg-type]
-                     payload=payload, run_id=run_id)
+        """Append one event with an atomic sequence number.
+
+        The worker and an HTTP request (for example a stop) can append at the same
+        time; reading `last_seq` outside a write transaction lets both pick the same
+        number and one insert dies. BEGIN IMMEDIATE serialises them.
+        """
+        for attempt in range(5):
+            connection = self._connect()
+            try:
+                connection.execute("BEGIN IMMEDIATE")
+                row = connection.execute("SELECT last_seq FROM a3_threads WHERE id = ?",
+                                         (thread_id,)).fetchone()
+                if row is None:
+                    raise KeyError(f"thread {thread_id} not found")
+                seq = row["last_seq"] + 1
+                connection.execute(
+                    "INSERT INTO a3_events (thread_id, seq, type, payload, run_id, created_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?)",
+                    (thread_id, seq, type, _json(payload), run_id, utcnow().isoformat()),
+                )
+                connection.execute("UPDATE a3_threads SET last_seq = ?, updated_at = ? WHERE id = ?",
+                                   (seq, utcnow().isoformat(), thread_id))
+                connection.commit()
+                return Event(thread_id=thread_id, seq=seq, type=type,  # type: ignore[arg-type]
+                             payload=payload, run_id=run_id)
+            except sqlite3.IntegrityError:
+                connection.rollback()
+                continue
+            finally:
+                connection.close()
+        raise sqlite3.IntegrityError("could not append event after retries")
 
     def list_events(self, thread_id: str, after: int = 0, limit: int = 500) -> list[Event]:
         with self._connect() as connection:

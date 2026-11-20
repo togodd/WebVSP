@@ -50,7 +50,10 @@ class RunQueue:
                 continue
             try:
                 self._worker(thread_id, run_id)
-            except Exception:  # noqa: BLE001 - the worker reports through events
+            except Exception as error:  # noqa: BLE001 - the worker reports through events
+                import sys
+
+                print(f"[agent3] run {run_id} failed: {error!r}", file=sys.stderr, flush=True)
                 continue
 
 

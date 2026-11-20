@@ -177,6 +177,14 @@ export function AgentWorkbench() {
     await switchThread(created)
   }
 
+  const resumeRun = async () => {
+    if (!thread) return
+    try {
+      await agent3.resume(thread.id)
+      setThread({ ...thread, status: 'running' })
+    } catch (caught) { setError(String(caught)) }
+  }
+
   const stopRun = async () => {
     if (!thread) return
     try {
@@ -261,6 +269,9 @@ export function AgentWorkbench() {
         <span className="wb-badge">{thread?.status ?? 'idle'}</span>
         <span className="wb-spacer" />
         <button className="wb-ghost" data-testid="wb-new-thread" onClick={() => void newThread()}>{l('新会话', 'New')}</button>
+        {thread?.status === 'paused' && (
+          <button className="wb-ghost" data-testid="wb-resume" onClick={() => void resumeRun()}>{l('继续', 'Resume')}</button>
+        )}
         {(thread?.status === 'running' || stopping) && (
           <button className="wb-ghost" data-testid="wb-stop" disabled={stopping} onClick={() => void stopRun()}>
             {stopping ? l('正在停止…', 'stopping…') : l('停止', 'Stop')}

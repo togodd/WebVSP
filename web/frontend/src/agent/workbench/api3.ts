@@ -47,6 +47,9 @@ export const agent3 = {
     ),
   run: (runId: string) =>
     request<{ id: string; status: string }>(`/api/agent3/runs/${runId}`),
+  resume: (threadId: string) =>
+    request<{ run: { id: string }; status: string }>(`/api/agent3/threads/${threadId}/resume`,
+      { method: 'POST' }),
   stop: (threadId: string) =>
     request<{ status: string }>(`/api/agent3/threads/${threadId}/stop`, { method: 'POST' }),
   decide: (approvalId: string, approved: boolean) =>

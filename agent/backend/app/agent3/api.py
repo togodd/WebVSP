@@ -152,6 +152,21 @@ def build_router() -> APIRouter:
             raise HTTPException(status_code=404, detail="run not found")
         return run.model_dump(mode="json")
 
+    @router.post("/threads/{thread_id}/resume", status_code=202)
+    def resume_thread(thread_id: str, request: Request) -> dict[str, Any]:
+        """Continue a paused thread: a new run over the existing event history."""
+        _, store = ctx(request)
+        thread = store.get_thread(thread_id)
+        if thread is None:
+            raise HTTPException(status_code=404, detail="thread not found")
+        if thread.status not in ("paused", "failed", "idle"):
+            raise HTTPException(status_code=409, detail={
+                "code": "NOT_PAUSED", "message": f"线程状态是 {thread.status}，不需要继续"})
+        run = store.create_run(thread_id)
+        store.append_event(thread_id, "run_state", {"status": "resumed"}, run.id)
+        service(request).submit(thread_id, run.id)
+        return {"run": run.model_dump(mode="json"), "thread_id": thread_id, "status": "resumed"}
+
     @router.post("/threads/{thread_id}/stop")
     def stop_thread(thread_id: str, request: Request) -> dict[str, Any]:
         """Abort the in-flight model call and stop taking new steps."""

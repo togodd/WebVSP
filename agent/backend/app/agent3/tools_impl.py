@@ -35,6 +35,18 @@ def _schema(properties: dict[str, Any], required: list[str] | None = None) -> di
             "additionalProperties": False}
 
 
+class _CancellableHost:
+    """Forwards to the page host, passing the run's cancel token on every call."""
+
+    def __init__(self, connection: Any, runtime: Any):
+        self._connection = connection
+        self._runtime = runtime
+
+    def call(self, api: str, arguments: dict[str, Any], cancel: Any = None) -> Any:
+        return self._connection.call(api, arguments,
+                                     cancel=cancel or self._runtime.current_cancel())
+
+
 def build_registry(runtime: Any, project_id: str) -> Registry:
     registry = Registry()
     state = runtime.state
@@ -44,7 +56,7 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         connection = state.hosts.host
         if connection is None:
             raise RuntimeError("页面未连接：打开 WebVSP 页面后重试")
-        return connection
+        return _CancellableHost(connection, runtime)
 
     def inspect(_: dict[str, Any]) -> ToolResult:
         snapshot = host().call("model_snapshot", {})

@@ -13,7 +13,7 @@ import threading
 import uuid
 from typing import Any
 
-from app.compute.host import CallError, ComputeHost, HostError
+from app.compute.host import CallError, Cancelled, ComputeHost, HostError
 
 CALL_TIMEOUT_S = 120.0
 
@@ -27,7 +27,7 @@ class WebSocketHost(ComputeHost):
         self._lock = threading.Lock()
         self._closed = False
 
-    def call(self, api: str, arguments: dict[str, Any]) -> Any:
+    def call(self, api: str, arguments: dict[str, Any], cancel: Any = None) -> Any:
         if self._closed:
             raise HostError("host disconnected")
         call_id = uuid.uuid4().hex[:12]
@@ -37,7 +37,19 @@ class WebSocketHost(ComputeHost):
         payload = json.dumps({"id": call_id, "api": api, "args": arguments})
         try:
             asyncio.run_coroutine_threadsafe(self._send(payload), self._loop).result(30)
-            return future.result(CALL_TIMEOUT_S)
+            if cancel is None:
+                return future.result(CALL_TIMEOUT_S)
+            # Poll in short slices so a stop request abandons the wait immediately;
+            # the page may still answer, and that late answer is discarded.
+            waited = 0.0
+            while waited < CALL_TIMEOUT_S:
+                if cancel.is_set():
+                    raise Cancelled(f"{api} cancelled")
+                try:
+                    return future.result(0.1)
+                except concurrent.futures.TimeoutError:
+                    waited += 0.1
+            raise HostError(f"{api} timed out after {CALL_TIMEOUT_S:.0f}s")
         except concurrent.futures.TimeoutError as error:
             raise HostError(f"{api} timed out after {CALL_TIMEOUT_S:.0f}s") from error
         except CallError:
