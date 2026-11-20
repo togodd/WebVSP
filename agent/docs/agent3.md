@@ -74,6 +74,17 @@ revision (`STALE_BASE`), writes each change, reads it back (`UNKNOWN_EFFECT` wit
 best-effort restore) and marks the candidate `promoted`; a second promotion fails with
 `ALREADY_FINAL`.
 
+## Skills are Python-only
+
+A skill package may contain `.md`, `.txt`, `.json`, `.yaml`, `.csv` and `.py` only; shell,
+Node or compiled helpers are rejected at install time, because scripts run in the page's
+Pyodide session. `skill.run` executes a script from an enabled skill inside a fresh
+namespace (`__name__` is not `__main__`, so CLI blocks do not read stdin), prints the
+script's return value as JSON, and parses it back. Execute-effect, so it needs approval.
+
+Three aircraft-design skills live in `agent/skills/`: `wing-sizing-check`,
+`vspaero-result-audit`, `mass-budget-check`.
+
 ## Skill lifecycle
 
 Installing records the package and its declared `allowed-tools`; it grants nothing and

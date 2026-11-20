@@ -357,6 +357,9 @@ export function AgentWorkbench() {
                     <b>{item.name}</b>
                     <span className="wb-note"> {item.version} · {item.state} · {item.digest}</span>
                     <p>{(item.permissions ?? []).join(', ') || l('未声明工具', 'no tools declared')}</p>
+                    {item.scripts?.length ? (
+                      <p className="wb-note">{l('脚本', 'scripts')}: {(item.scripts as string[]).join(', ')}</p>
+                    ) : null}
                     <div className="wb-actions">
                       <button className="wb-ghost" onClick={async () => {
                         const result = await agent3.trialSkill(projectId!, item.name)

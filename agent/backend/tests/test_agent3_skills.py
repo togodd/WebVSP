@@ -115,3 +115,29 @@ def test_imported_skill_body_reaches_the_model_context():
         system = runtime._history(thread["id"])[0]["content"]
         assert "aero-review" in system
         assert "Always cite the sweep job id" in system
+
+
+def test_shell_scripts_are_rejected():
+    with _client() as client:
+        pid = client.post("/api/projects", json={"name": "sk"}).json()["id"]
+        path = _skill("name: legacy-pack\ndescription: Old style.\n")
+        (path / "scripts").mkdir()
+        (path / "scripts" / "run.sh").write_text("#!/bin/bash\necho hi\n", encoding="utf-8")
+        response = client.post("/api/agent3/skills/install",
+                               json={"project_id": pid, "path": str(path)})
+        assert response.status_code == 422
+        assert "只能包含 Python 脚本" in response.text
+
+
+def test_python_scripts_are_listed_after_install():
+    with _client() as client:
+        pid = client.post("/api/projects", json={"name": "sk"}).json()["id"]
+        path = _skill("name: wing-check\ndescription: Wing check.\n")
+        (path / "scripts").mkdir()
+        (path / "scripts" / "check.py").write_text(
+            "def run(payload):\n    return {'verdict': 'pass'}\n", encoding="utf-8")
+        installed = client.post("/api/agent3/skills/install",
+                                json={"project_id": pid, "path": str(path)}).json()
+        assert installed["scripts"] == ["check.py"]
+        listed = client.get("/api/agent3/skills", params={"project_id": pid}).json()
+        assert listed[0]["scripts"] == ["check.py"]

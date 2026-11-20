@@ -151,6 +151,49 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         return ToolResult(call_id="", ok=True, summary=f"已载入 {loaded['name']}",
                           data={"name": loaded["name"], "body": loaded["body"]})
 
+    def skill_run(args: dict[str, Any]) -> ToolResult:
+        from app.agent3 import skills as skills_module
+
+        name = str(args.get("skill") or "")
+        script = str(args.get("script") or "")
+        loaded = skills_module.load(store, project_id, name)
+        if loaded is None:
+            raise RuntimeError("Skill 不存在或未启用")
+        available = loaded.get("scripts") or []
+        if script not in available:
+            if len(available) == 1:
+                script = available[0]
+            else:
+                raise RuntimeError(f"Skill 没有脚本 {script}；可用：{', '.join(available)}")
+        source = (Path(loaded["path"]) / "scripts" / script).read_text(encoding="utf-8")
+        payload = args.get("args") or {}
+        # Run inside the page's Pyodide session; the script's run() gets the payload.
+        # The page runs code in exec mode, so the value must be printed as JSON.
+        # Exec in a fresh namespace whose __name__ is not "__main__", so the script's
+        # CLI block does not try to read stdin inside the page.
+        code = (
+            "import json as __json\n"
+            f"__source__ = {json.dumps(source)}\n"
+            f"__payload__ = __json.loads({json.dumps(json.dumps(payload, ensure_ascii=False))})\n"
+            f"__ns__ = {{'__name__': {json.dumps(name + '.' + script)}}}\n"
+            f"exec(compile(__source__, {json.dumps(script)}, 'exec'), __ns__)\n"
+            "__result__ = __ns__['run'](__payload__) if 'run' in __ns__ else None\n"
+            "print(__json.dumps(__result__, ensure_ascii=False))"
+        )
+        raw = host().call("run_python", {"code": code})
+        stdout = (raw or {}).get("stdout", "") if isinstance(raw, dict) else ""
+        result = None
+        if stdout.strip():
+            try:
+                result = json.loads(stdout.strip().splitlines()[-1])
+            except ValueError:
+                result = {"raw_stdout": stdout[-2000:]}
+        summary = "脚本执行完成"
+        if isinstance(result, dict) and result.get("verdict"):
+            summary = f"{name}/{script} · {result['verdict']}"
+        return ToolResult(call_id="", ok=True, summary=summary,
+                          data={"skill": name, "script": script, "result": result})
+
     def asset_list(_: dict[str, Any]) -> ToolResult:
         with store._connect() as connection:
             rows = connection.execute(
@@ -304,6 +347,11 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                  effect="read", parameters=_schema({})),
         ToolSpec(name="skill.load", description="载入一个已启用的 Skill 正文", family="skills",
                  effect="read", parameters=_schema({"name": {"type": "string"}}, ["name"])),
+        ToolSpec(name="skill.run", description="运行已启用 Skill 里的 Python 脚本（需确认）", family="skills",
+                 effect="execute", parameters=_schema({
+                     "skill": {"type": "string"}, "script": {"type": "string"},
+                     "args": {"type": "object"}}, ["skill", "script"]),
+                 requires_approval=True),
         ToolSpec(name="asset.list", description="列出项目里的 .vsp3 几何资产", family="assets",
                  effect="read", parameters=_schema({})),
         ToolSpec(name="memory.propose", description="提议写入一条项目记忆（需用户确认）", family="memory",
@@ -330,7 +378,7 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
     ]
     for spec, handler in zip(specs, [inspect, read_params, analysis_submit, analysis_status, workspace_read,
                                      workspace_write, python_run, kb_search, skill_list, skill_load,
-                                     asset_list, memory_propose, sizing_estimate, geometry_build,
+                                     skill_run, asset_list, memory_propose, sizing_estimate, geometry_build,
                                      performance_evaluate, candidate_create, candidate_list,
                                      candidate_compare, candidate_promote]):
         registry.register(spec, handler)

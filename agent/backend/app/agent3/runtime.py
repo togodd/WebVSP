@@ -26,6 +26,8 @@ Rules:
 - Use kb.search only for documentation; cite the returned source path.
 - Never claim a write happened unless a tool result says so.
 - If a request is ambiguous, ask one short question with action=answer.
+- When an enabled skill has a script that answers the question, call skill.run with
+  {"skill": "<name>", "script": "<file.py>", "args": {...}} instead of estimating.
 """
 
 
@@ -155,7 +157,9 @@ class Runtime:
         lines = ["Enabled skills (methods, not permissions):"]
         budget = 8000
         for item in items[:8]:
-            lines.append(f"- {item['name']}: {item.get('description', '')[:300]}")
+            scripts = item.get("scripts") or []
+            lines.append(f"- {item['name']}: {item.get('description', '')[:300]}"
+                         + (f" [scripts: {', '.join(scripts)}]" if scripts else ""))
             try:
                 loaded = skills_module.load(self.store, thread.project_id, item["name"])
             except Exception:  # noqa: BLE001

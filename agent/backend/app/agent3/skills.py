@@ -19,6 +19,30 @@ from app.agent3.models import new_id
 from app.agent3.store import AgentStore
 
 NAME = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+
+# This project runs skills in the page's Pyodide session: Python only, no shell,
+# no Node, no compiled helpers.
+ALLOWED_SUFFIXES = {".md", ".txt", ".json", ".yaml", ".yml", ".csv", ".py"}
+FORBIDDEN_SUFFIXES = {".sh", ".bash", ".zsh", ".ps1", ".js", ".mjs", ".cjs", ".ts",
+                      ".rb", ".go", ".rs", ".c", ".cc", ".cpp", ".jar", ".exe", ".bat"}
+
+
+def validate_package(skill_dir: Path) -> None:
+    """Every executable in a skill must be Python; reject anything else by name."""
+    for path in skill_dir.rglob("*"):
+        if not path.is_file():
+            continue
+        suffix = path.suffix.lower()
+        if suffix in FORBIDDEN_SUFFIXES:
+            raise ValueError(
+                f"skill 只能包含 Python 脚本；发现 {path.name}。"
+                "本项目的 Skill 在页面 Pyodide 中运行，没有 shell 或 Node")
+        if suffix not in ALLOWED_SUFFIXES:
+            raise ValueError(f"不支持的文件类型：{path.name}")
+        if suffix == ".py":
+            first = path.read_text(encoding="utf-8", errors="replace").splitlines()[:1]
+            if first and first[0].startswith("#!") and "python" not in first[0]:
+                raise ValueError(f"{path.name} 的 shebang 不是 Python")
 KNOWN_PERMISSIONS = {
     "model.inspect", "model.read_params", "model.capture",
     "analysis.submit", "analysis.status",
@@ -80,6 +104,7 @@ def parse_skill(path: Path) -> dict[str, Any]:
 
 
 def install(store: AgentStore, project_id: str, skill_dir: Path, enable: bool = False) -> dict[str, Any]:
+    validate_package(skill_dir)
     manifest = parse_skill(skill_dir / "SKILL.md")
     if enable:
         # Enabling requires a passing trial first; installation alone grants nothing.
@@ -104,7 +129,15 @@ def install(store: AgentStore, project_id: str, skill_dir: Path, enable: bool = 
                  str(skill_dir.resolve()), manifest["digest"],
                  json.dumps(manifest["allowed_tools"])),
             )
-    return {"id": skill_id, **manifest, "enabled": False, "state": "installed"}
+    return {"id": skill_id, **manifest, "enabled": False, "state": "installed",
+            "scripts": list_scripts(skill_dir)}
+
+
+def list_scripts(skill_dir: Path) -> list[str]:
+    scripts = skill_dir / "scripts"
+    if not scripts.is_dir():
+        return []
+    return sorted(path.name for path in scripts.glob("*.py"))
 
 
 def list_skills(store: AgentStore, project_id: str) -> list[dict[str, Any]]:
@@ -116,6 +149,12 @@ def list_skills(store: AgentStore, project_id: str) -> list[dict[str, Any]]:
     for row in rows:
         item = dict(row)
         item["permissions"] = json.loads(item.get("permissions") or "[]")
+        try:
+            manifest = parse_skill(Path(row["path"]) / "SKILL.md")
+            item["description"] = manifest["description"]
+            item["scripts"] = list_scripts(Path(row["path"]))
+        except Exception:  # noqa: BLE001 - a moved skill still lists, without details
+            item["scripts"] = []
         out.append(item)
     return out
 
@@ -200,4 +239,4 @@ def load(store: AgentStore, project_id: str, name: str) -> dict[str, Any] | None
     manifest = parse_skill(Path(row["path"]) / "SKILL.md")
     return {"name": row["name"], "version": row["version"], "path": row["path"],
             "digest": row["digest"], "allowed_tools": manifest["allowed_tools"],
-            "body": manifest["body"]}
+            "scripts": list_scripts(Path(row["path"])), "body": manifest["body"]}

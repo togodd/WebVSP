@@ -104,6 +104,56 @@ eCRM-002           r1  m
 
 第一次提问时，Agent 完全没有提技能——因为启用的技能只存在数据库里，**没有进入模型上下文**。现已把已启用技能的名称、描述和较小正文注入系统提示（大正文仍按需 `skill.load`），并设置了总预算。
 
+## 5. 按“只用 Python”重新整理
+
+按新的约束，标准技能被全部移除：
+
+- 它们依赖 `scripts/` 里的 Python 之外的东西（`web-artifacts-builder` 用 `.sh`，`pptx`/`claude-api` 用 JS，`algorithmic-art` 用浏览器 JS）；
+- 其中 Python 脚本也多数依赖 `python-docx`、`pypdf`、`openpyxl` 等页面里没有的库；
+- 它们都不是飞机设计方法。
+
+数据库里原有 20 条技能记录已清空。新增安装校验：
+
+```text
+允许：.md .txt .json .yaml .csv .py
+拒绝：.sh .bash .ps1 .js .mjs .ts .rb .go .rs .c .exe .bat
+拒绝：shebang 不是 python 的 .py
+```
+
+### 自建的三个飞机设计技能
+
+| 技能 | 脚本 | 输入 | 输出 |
+|---|---|---|---|
+| `wing-sizing-check` | `check.py` | MTOW、面积、翼展、巡航速度 | 翼载、展弦比、所需 CL、失速速度、失速裕度、判据 |
+| `vspaero-result-audit` | `audit.py` | 扫描 cases + sref + required_cl | `usable / needs_resweep / unusable` 与逐条问题 |
+| `mass-budget-check` | `check.py` | MTOW、空重、能源、载荷、航电 | 闭合误差、能源占比、余量、判据 |
+
+三个脚本只用标准库（`json`、`math`），参数名支持常见同义词，所以模型用 `takeoff_mass_kg` 或 `mtow_kg` 都能跑。
+
+### 真实运行验证
+
+先在本地 Python 跑通，再在页面 Pyodide 里跑同一份脚本：
+
+```text
+本地      {"aspect_ratio": 9.991, "stall_speed_mps": 9.762, "verdict": "pass"}
+Pyodide   {"aspect_ratio": 9.991, "stall_speed_mps": 9.762, "verdict": "pass"}
+```
+
+再走完整 Agent 路径（模型选择 `skill.run` → 审批 → 页面执行 → 回读）：
+
+```text
+call skill.run {"skill":"wing-sizing-check","script":"check.py","args":{...}}
+APPROVAL skill.run
+RESULT {"verdict":"pass","aspect_ratio":9.991,...}
+ANSWER: 翼载 70.05 N/m²（7.143 kg/m²）、AR 9.99、CL 0.593、失速 9.76 m/s、裕度 1.423
+```
+
+### 期间修掉的三处缺陷
+
+1. `skill.run` 最初把脚本直接 `exec`，脚本的 `if __name__ == "__main__":` 块去读 stdin，页面报 `[Errno 29] I/O error`。改为在新命名空间执行，`__name__` 设为 `skill.<name>`。
+2. 页面以 exec 模式运行，最后一个表达式不会作为返回值；改为脚本 `print(json.dumps(result))`，后端解析 stdout。
+3. 模型看不到技能有哪些脚本，会猜 `wing_sizing_check.py`。现在系统提示里列出 `[scripts: check.py]`，且单脚本技能在名字写错时自动纠正。
+
 ## 结论与限制
 
 已经验证：
