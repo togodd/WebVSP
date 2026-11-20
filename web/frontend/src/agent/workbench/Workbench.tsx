@@ -82,6 +82,7 @@ export function AgentWorkbench() {
   const [embedder, setEmbedder] = useState<{ provider: string; dim: number } | null>(null)
   const [verification, setVerification] = useState<{ items: { name: string; status: string; detail: string }[]; ready: boolean } | null>(null)
   const [reportLink, setReportLink] = useState('')
+  const [usage, setUsage] = useState<{ calls: number; prompt_tokens: number; completion_tokens: number; errors: number; cost: number; latency_p50_ms: number | null; latency_p95_ms: number | null } | null>(null)
   const [modelDraft, setModelDraft] = useState('')
   const [skillPath, setSkillPath] = useState('')
   const [showEvents, setShowEvents] = useState(false)
@@ -151,7 +152,14 @@ export function AgentWorkbench() {
     const types = ['user_message', 'assistant_message', 'reasoning', 'plan', 'tool_call',
       'tool_result', 'approval_requested', 'approval_decided', 'error', 'run_state', 'checkpoint']
     const handler = (raw: MessageEvent) => {
-      try { merge([JSON.parse(raw.data) as A3Event]) } catch { /* ignore malformed */ }
+      try {
+        const event = JSON.parse(raw.data) as A3Event
+        merge([event])
+        // One finished turn is the moment the cost changes; refresh the badge.
+        if (event.type === 'assistant_message' && projectId) {
+          void agent3.usage(projectId).then(setUsage).catch(() => undefined)
+        }
+      } catch { /* ignore malformed */ }
     }
     types.forEach((type) => source.addEventListener(type, handler as EventListener))
     source.onerror = () => source.close()
@@ -235,6 +243,7 @@ export function AgentWorkbench() {
     setResource((current) => ({ ...current, skills, assets, memory }))
     setEmbedder(await agent3.embedder().catch(() => null))
     setVerification(await agent3.verifier(projectId).catch(() => null))
+    setUsage(await agent3.usage(projectId).catch(() => null))
     setProvider(info)
     setModelDraft((current) => current || info?.model || '')
   }
@@ -303,6 +312,12 @@ export function AgentWorkbench() {
         </select>
         <span className="wb-badge">{thread?.status ?? 'idle'}</span>
         <span className="wb-spacer" />
+        {usage && usage.calls > 0 && (
+          <span className="wb-badge" data-testid="wb-usage" title={`p50 ${usage.latency_p50_ms ?? '—'} ms · p95 ${usage.latency_p95_ms ?? '—'} ms`}>
+            {usage.calls} {l('次调用', 'calls')} · {(usage.prompt_tokens + usage.completion_tokens).toLocaleString()} tok
+            {usage.errors > 0 ? ` · ${usage.errors} ${l('失败', 'failed')}` : ''}
+          </span>
+        )}
         {verification && (
           <span className={`wb-badge ${verification.ready ? 'ok' : 'off'}`} data-testid="wb-verifier">
             {verification.ready ? l('已验证', 'verified')

@@ -142,6 +142,18 @@ reciprocal rank fusion, and only then filters to the project and active sources.
 extension is missing, retrieval degrades to FTS plus a substring fallback instead of
 failing.
 
+## Memory and usage in the loop
+
+Approved memory is injected into the system prompt as `Project memory (confirmed by the
+user)`; rejected items are listed under `Previously rejected — do not propose these
+again`, so a declined suggestion is not repeated. Memory is still only written after the
+user accepts a proposal.
+
+`GET /api/agent3/usage?project_id=` reports calls, tokens, failures, cost, p50/p95
+latency and a per-kind breakdown, read from the recorded model calls. The workbench shows
+`N 次调用 · M tok` in the header and refreshes it when an answer event arrives. The runtime
+attributes each call to the thread's project so costs are never anonymous.
+
 ## Verification and reports
 
 `verifier.py` answers four questions from artifacts, not from prose: geometry checks all

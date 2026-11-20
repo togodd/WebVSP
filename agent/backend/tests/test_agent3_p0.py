@@ -334,3 +334,40 @@ def test_a_timeout_is_reported_as_an_observation():
         result = runtime.registry.execute(call, tid)
         assert not result.ok
         assert "timed out after 5s" in (result.error or "")
+
+
+def test_confirmed_memory_reaches_the_model_context():
+    with _client() as client:
+        pid, tid = _thread(client)
+        state = client.app.state.agent
+        from app.agent3.models import MemoryItem
+
+        state.a3store.save_memory(MemoryItem(project_id=pid, kind="preference",
+                                             text="优先电动", status="approved"))
+        state.a3store.save_memory(MemoryItem(project_id=pid, kind="rejected",
+                                             text="不要后掠翼", status="rejected"))
+        from app.agent3.runtime import Runtime
+
+        runtime = Runtime(state, state.a3store)
+        system = runtime._history(tid)[0]["content"]
+        assert "优先电动" in system
+        assert "不要后掠翼" in system
+        assert "do not propose these again" in system
+
+
+def test_usage_reports_tokens_latency_and_failures():
+    with _client() as client:
+        pid, _ = _thread(client)
+        state = client.app.state.agent
+        state.database.save_model_call(pid, {"kind": "chat", "model": "m", "prompt_tokens": 10,
+                                             "completion_tokens": 5, "cost_usd": 0.001,
+                                             "latency_ms": 100, "ok": True})
+        state.database.save_model_call(pid, {"kind": "chat", "model": "m", "prompt_tokens": 20,
+                                             "completion_tokens": 8, "cost_usd": 0.002,
+                                             "latency_ms": 300, "ok": False, "error": "boom"})
+        body = client.get("/api/agent3/usage", params={"project_id": pid}).json()
+        assert body["calls"] == 2
+        assert body["prompt_tokens"] == 30
+        assert body["errors"] == 1
+        assert body["latency_p50_ms"] in (100.0, 300.0)
+        assert body["by_kind"]["chat"]["calls"] == 2

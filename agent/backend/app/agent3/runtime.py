@@ -66,6 +66,7 @@ class Runtime:
         if thread is None or run is None:
             return
         self.store.set_thread_status(thread.id, "running")
+        self._project_id = thread.project_id
         transcript = self._history(thread)
         self._loop(thread, run, transcript)
 
@@ -115,6 +116,10 @@ class Runtime:
                 self._finish_cancelled(thread, run)
                 return
             self._last_error = None
+            # Attribute usage to the thread's project so costs are not anonymous.
+            setter = getattr(self.state, "set_model_project", None)
+            if setter is not None:
+                setter(getattr(self, "_project_id", None))
             try:
                 action = self._next_action(transcript, token)
             except Cancelled:
@@ -206,6 +211,24 @@ class Runtime:
                 budget -= len(body)
         return "\n".join(lines)
 
+    def _memory_block(self, project_id: str) -> str:
+        """Approved memory feeds the model; rejected items are named so they are not re-suggested."""
+        try:
+            approved = self.store.list_memory(project_id, "approved")[:20]
+            rejected = self.store.list_memory(project_id, "rejected")[:10]
+        except Exception:  # noqa: BLE001 - memory is optional
+            return ""
+        if not approved and not rejected:
+            return ""
+        lines = ["Project memory (confirmed by the user):"]
+        for item in approved:
+            lines.append(f"- [{item.kind}] {item.text[:200]}")
+        if rejected:
+            lines.append("Previously rejected — do not propose these again:")
+            for item in rejected:
+                lines.append(f"- {item.text[:160]}")
+        return "\n".join(lines)
+
     def _history(self, thread: Thread | str, limit: int = 40) -> list[dict[str, Any]]:
         """Compact replay of the thread: what was asked, answered and observed."""
         if isinstance(thread, str):
@@ -214,8 +237,11 @@ class Runtime:
         thread_id = thread.id
         system = SYSTEM
         skill_block = self._skills_block(thread) if thread.project_id else ""
+        memory_block = self._memory_block(thread.project_id) if thread.project_id else ""
         if skill_block:
-            system = f"{SYSTEM}\n\n{skill_block}"
+            system = f"{system}\n\n{skill_block}"
+        if memory_block:
+            system = f"{system}\n\n{memory_block}"
         messages: list[dict[str, Any]] = [{"role": "system", "content": system}]
         for event in self.store.list_events(thread_id)[-limit:]:
             payload = event.payload or {}
