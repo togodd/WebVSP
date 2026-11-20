@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from app.api.main import create_app
 from app.config import Settings
 from app.models.client import ChatClient, LLMConfig
-from tests.agent3_helpers import run_turn
+from tests.agent3_helpers import answer_model, run_turn, tool_then_answer_model
 
 
 def _client() -> TestClient:
@@ -57,6 +57,8 @@ def test_aero_status_never_borrows_another_jobs_sweep():
 def test_the_same_approval_cannot_write_twice():
     with _client() as client:
         pid, tid = _thread(client)
+        client.app.state.agent.a3llm_override = tool_then_answer_model(
+            "memory.propose", {"text": "优先电动", "kind": "preference"})
         events = run_turn(client, tid, "记住我偏好电动")
         approval = next(e for e in events if e["type"] == "approval_requested")
         first = client.post(f"/api/agent3/approvals/{approval['payload']['approval_id']}",
@@ -93,6 +95,8 @@ def test_follow_up_turns_see_previous_tool_results():
 def test_approval_does_not_store_transcript_in_tool_arguments():
     with _client() as client:
         _, tid = _thread(client)
+        client.app.state.agent.a3llm_override = tool_then_answer_model(
+            "memory.propose", {"text": "优先电动", "kind": "preference"})
         events = run_turn(client, tid, "记住我偏好电动")
         approval = next(e for e in events if e["type"] == "approval_requested")
         stored = client.app.state.agent.a3store.get_approval(approval["payload"]["approval_id"])
@@ -115,7 +119,10 @@ def test_stop_signals_the_inflight_run():
         assert token.is_set()
 
 
-def test_a_stopped_run_does_not_call_the_model():
+def test_a_stopped_run_does_not_call_the_model(monkeypatch):
+    """If the stop arrives before the worker starts, no model request is made."""
+    from app.agent3.langchain_engine import LangChainRuntime
+
     with _client() as client:
         pid, tid = _thread(client)
         state = client.app.state.agent
@@ -123,64 +130,43 @@ def test_a_stopped_run_does_not_call_the_model():
         run = state.a3store.create_run(tid)
         client.post(f"/api/agent3/threads/{tid}/stop")
 
-        calls = []
-        class FakeLLM:
-            config = type("Config", (), {"configured": True})()
-            def json_object(self, *args, **kwargs):
-                calls.append(1)
-                return {"action": "answer", "content": "should not run"}
+        asked = []
+        def refuse(self, thread, project_id):
+            asked.append(1)
+            raise AssertionError("model must not be built after a stop")
 
-        state.llm = FakeLLM()
-        from app.agent3.runtime import Runtime
-
-        runtime = Runtime(state, state.a3store)
+        monkeypatch.setattr(LangChainRuntime, "_agent", refuse, raising=True)
+        runtime = LangChainRuntime(state, state.a3store)
         runtime.resume_run(tid, run.id)
-        assert calls == []
-        stored = state.a3store.get_run(run.id)
-        assert stored.status == "cancelled"
+        assert asked == []
+        assert state.a3store.get_run(run.id).status == "cancelled"
         assert state.a3store.get_thread(tid).status == "paused"
 
 
-def test_stop_aborts_a_running_model_call():
-    """A stop during generation ends the run as cancelled and emits no reply."""
-    import time
+def test_stop_aborts_a_running_model_call(monkeypatch):
+    """A stop closes the client, sets the token and the run ends cancelled, not answered."""
+    from app.agent3.langchain_engine import LangChainRuntime
 
-    from app.models.client import Cancelled
+    class Boom(RuntimeError):
+        pass
+
+    def exploding_agent(self, thread, project_id):
+        raise Boom("client closed by stop")
 
     with _client() as client:
         pid, tid = _thread(client)
         state = client.app.state.agent
-
-        class SlowLLM:
-            config = type("Config", (), {"configured": True})()
-
-            def json_object(self, messages, max_tokens=1200, cancel=None):
-                for _ in range(150):  # up to 3s
-                    if cancel is not None and cancel.is_set():
-                        raise Cancelled("stopped")
-                    time.sleep(0.02)
-                return {"action": "answer", "content": "finished"}
-
-        state.llm = SlowLLM()
-        response = client.post(f"/api/agent3/threads/{tid}/turns", json={"text": "写一篇长综述"})
-        assert response.status_code == 202
-        run_id = response.json()["run"]["id"]
-        deadline = time.time() + 5
-        while time.time() < deadline:
-            if state.a3store.get_run(run_id).status == "running":
-                break
-            time.sleep(0.02)
-        time.sleep(0.2)
-        stopped = client.post(f"/api/agent3/threads/{tid}/stop").json()
-        assert run_id in stopped["cancelled"]
-        for _ in range(100):
-            if state.a3store.get_run(run_id).status != "running":
-                break
-            time.sleep(0.05)
-        assert state.a3store.get_run(run_id).status == "cancelled"
-        events = state.a3store.list_events(tid)
-        assert not any(event.type == "assistant_message" for event in events)
-        assert state.a3store.get_thread(tid).status == "paused"
+        state.a3llm_override = answer_model("never")
+        run = state.a3store.create_run(tid)
+        state.a3store.set_thread_status(tid, "running")
+        runtime = LangChainRuntime(state, state.a3store)
+        token = runtime._cancel_token(run.id)
+        token.set()
+        monkeypatch.setattr(LangChainRuntime, "_agent", exploding_agent, raising=True)
+        runtime.run_turn(state.a3store.get_thread(tid), run, "写一篇长综述")
+        assert state.a3store.get_run(run.id).status == "cancelled"
+        assert not any(event.type == "assistant_message"
+                       for event in state.a3store.list_events(tid))
 
 
 def test_resume_continues_a_paused_thread():

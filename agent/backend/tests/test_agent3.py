@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from app.api.main import create_app
 from app.config import Settings
 from app.models.client import ChatClient, LLMConfig
-from tests.agent3_helpers import run_turn, wait_for_events
+from tests.agent3_helpers import answer_model, run_turn, tool_then_answer_model, wait_for_events
 
 
 def _client() -> TestClient:
@@ -27,6 +27,7 @@ def _project(client: TestClient) -> str:
 def test_thread_turn_streams_events():
     with _client() as client:
         pid = _project(client)
+        client.app.state.agent.a3llm_override = answer_model("你好")
         thread = client.post("/api/agent3/threads", json={"project_id": pid, "title": "t"}).json()
         events = run_turn(client, thread["id"], "你好")
         types = [event["type"] for event in events]
@@ -44,8 +45,9 @@ def test_thread_turn_streams_events():
 def test_write_tools_wait_for_approval_and_resume():
     with _client() as client:
         pid = _project(client)
+        client.app.state.agent.a3llm_override = tool_then_answer_model(
+            "memory.propose", {"text": "优先电动", "kind": "preference"}, answer="已提交")
         thread = client.post("/api/agent3/threads", json={"project_id": pid}).json()
-        # The rule planner asks for a memory proposal, a write effect.
         events = run_turn(client, thread["id"], "记住我偏好电动")
         types = [event["type"] for event in events]
         assert "approval_requested" in types

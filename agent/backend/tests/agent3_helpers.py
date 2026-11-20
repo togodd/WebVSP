@@ -4,18 +4,25 @@ from __future__ import annotations
 import time
 
 
+TERMINAL = ("assistant_message", "error", "approval_requested", "run_state")
+
+
 def wait_for_events(client, thread_id: str, kind: str | None = None,
-                    timeout: float = 10.0, settle: float = 0.4) -> list[dict]:
-    """Poll the thread until it leaves 'running' (or the stream has an approval)."""
+                    timeout: float = 10.0, settle: float = 0.3) -> list[dict]:
+    """Wait until the run produced a terminal event.
+
+    The thread is idle before the worker starts, so status alone is not a signal; wait
+    for an assistant message, an error, or an approval request.
+    """
     deadline = time.time() + timeout
     last: list[dict] = []
     while time.time() < deadline:
         payload = client.get(f"/api/agent3/threads/{thread_id}").json()
         last = payload["events"]
-        thread = payload["thread"]
-        if kind and any(event["type"] == kind for event in last):
+        types = [event["type"] for event in last]
+        if kind and kind in types:
             return last
-        if thread["status"] in ("idle", "failed", "waiting_approval", "paused"):
+        if "assistant_message" in types or "error" in types or "approval_requested" in types:
             time.sleep(settle)
             return client.get(f"/api/agent3/threads/{thread_id}").json()["events"]
         time.sleep(0.05)
@@ -26,3 +33,55 @@ def run_turn(client, thread_id: str, text: str, timeout: float = 10.0) -> list[d
     response = client.post(f"/api/agent3/threads/{thread_id}/turns", json={"text": text})
     assert response.status_code == 202, response.text
     return wait_for_events(client, thread_id, timeout=timeout)
+
+
+def tool_then_answer_model(tool_name: str, args: dict | None = None,
+                            answer: str = "done"):
+    """A deterministic chat model: one tool call, then a final answer."""
+    from typing import Any
+
+    from langchain_core.language_models.chat_models import BaseChatModel
+    from langchain_core.messages import AIMessage, ToolMessage
+    from langchain_core.outputs import ChatGeneration, ChatResult
+
+    class _Model(BaseChatModel):
+        @property
+        def _llm_type(self) -> str:
+            return "tool-then-answer"
+
+        def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
+            return self
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
+            saw_tool = any(isinstance(message, ToolMessage) for message in messages)
+            if saw_tool:
+                reply = AIMessage(content=answer)
+            else:
+                reply = AIMessage(content="", tool_calls=[{
+                    "name": tool_name, "args": args or {}, "id": "call_test_1",
+                }])
+            return ChatResult(generations=[ChatGeneration(message=reply)])
+
+    return _Model()
+
+
+def answer_model(answer: str = "ok"):
+    """A deterministic model that answers without calling a tool."""
+    from typing import Any
+
+    from langchain_core.language_models.chat_models import BaseChatModel
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, ChatResult
+
+    class _Model(BaseChatModel):
+        @property
+        def _llm_type(self) -> str:
+            return "answer-only"
+
+        def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
+            return self
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content=answer))])
+
+    return _Model()

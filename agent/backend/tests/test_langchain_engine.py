@@ -55,7 +55,6 @@ def _thread(client: TestClient) -> tuple[str, str]:
 
 
 def test_langchain_engine_records_tool_call_and_approval(monkeypatch):
-    monkeypatch.setenv("WEBVSP_ENGINE", "langchain")
     with _client(ToolThenAnswer()) as client:
         state = client.app.state.agent
         monkeypatch.setattr(LangChainRuntime, "_to_langchain_model", lambda self, state=None: self.state.a3llm_override, raising=False)
@@ -71,7 +70,6 @@ def test_langchain_engine_records_tool_call_and_approval(monkeypatch):
 
 
 def test_langchain_engine_approval_writes_through(monkeypatch):
-    monkeypatch.setenv("WEBVSP_ENGINE", "langchain")
     with _client(ToolThenAnswer()) as client:
         state = client.app.state.agent
         monkeypatch.setattr(LangChainRuntime, "_to_langchain_model", lambda self, state=None: self.state.a3llm_override, raising=False)
@@ -89,8 +87,7 @@ def test_langchain_engine_approval_writes_through(monkeypatch):
         assert state.a3store.get_thread(tid).status == "idle"
 
 
-def test_engine_can_be_selected_by_environment(monkeypatch):
-    monkeypatch.setenv("WEBVSP_ENGINE", "langchain")
+def test_the_engine_is_always_langchain(monkeypatch):
     with _client(ToolThenAnswer()) as client:
         state = client.app.state.agent
         monkeypatch.setattr(LangChainRuntime, "_to_langchain_model", lambda self, state=None: self.state.a3llm_override, raising=False)

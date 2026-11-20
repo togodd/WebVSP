@@ -51,6 +51,9 @@ def _to_langchain_model(state: Any) -> BaseChatModel:
 
     from langchain_openai import ChatOpenAI
 
+    override = getattr(state, "a3llm_override", None)
+    if override is not None:
+        return override
     config = state.llm.config
     os.environ.setdefault("OPENAI_API_KEY", config.api_key)
     # trust_env=False and an explicit proxy: a bracketed IPv6 in no_proxy makes httpx fail.
@@ -172,6 +175,7 @@ class LangChainRuntime(Runtime):
         return agent, saver
 
     def resume_run(self, thread_id: str, run_id: str) -> None:
+
         """The queue path: replay the queued user message through the LangChain agent."""
         thread = self.store.get_thread(thread_id)
         run = self.store.get_run(run_id)
@@ -185,6 +189,12 @@ class LangChainRuntime(Runtime):
         self.run_turn(thread, run, text, replay=True)
 
     def run_turn(self, thread: Any, run: Any, text: str, replay: bool = False) -> None:
+
+        token = self._cancel_token(run.id)
+        if token.is_set():
+            # Stopped before this run started: never spend a model call.
+            self._finish_cancelled(thread, run)
+            return
         self.store.append_event(thread.id, "run_state", {"engine": "langchain"}, run.id)
         self.state.a3current_run = run.id
         if not replay:

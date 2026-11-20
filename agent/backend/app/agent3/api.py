@@ -13,8 +13,7 @@ from pydantic import BaseModel, Field
 from app.agent3 import knowledge, skills
 from app.agent3.models import MemoryItem, ToolCall
 from app.agent3.runs import RunService
-from app.agent3.runtime import Runtime
-from app.agent3.tools_impl import build_registry
+
 
 
 class ThreadCreate(BaseModel):
@@ -237,9 +236,7 @@ def build_router() -> APIRouter:
         approval = store.get_approval(approval_id)
         if approval is None:
             raise HTTPException(status_code=404, detail="approval not found")
-        thread = store.get_thread(approval.thread_id)
-        runtime = Runtime(state, store)
-        runtime.registry = build_registry(runtime, thread.project_id if thread else "")
+        runtime = service(request).runtime_factory(approval.thread_id)
         if not runtime.resume(approval, body.approved):
             raise HTTPException(status_code=409, detail={
                 "code": "APPROVAL_ALREADY_DECIDED",
@@ -348,11 +345,13 @@ def build_router() -> APIRouter:
     @router.post("/report")
     def build_report(project_id: str, request: Request) -> dict[str, Any]:
         state, store = ctx(request)
+        from app.agent3.models import ToolCall
         from app.agent3.runtime import Runtime
 
         runtime = Runtime(state, store)
+        from app.agent3.tools_impl import build_registry
+
         runtime.registry = build_registry(runtime, project_id)
-        from app.agent3.models import ToolCall
 
         result = runtime.registry.execute(ToolCall(name="report.build", arguments={}), "")
         if not result.ok:

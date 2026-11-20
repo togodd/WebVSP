@@ -13,30 +13,23 @@ already models that, so `/design/start` now writes an approval and `/approvals/{
 finalizes sizing. `app/graph/` is gone. LangGraph remains only as the dependency of
 `create_agent`, used for its checkpointer and `Command`.
 
-## Engines
+## Engine
 
-Two engines share the same event log, approvals, tools and HTTP surface:
+`app/agent3/langchain_engine.py` is the only engine: LangChain's `create_agent` with our
+tools bound natively through `ChatOpenAI`, `HumanInTheLoopMiddleware` for write/execute
+tools, and streamed updates translated into `tool_call` / `tool_result` /
+`approval_requested` / `assistant_message` events. LangGraph is present only as the
+framework's dependency, used for its checkpointer and `Command`.
 
-- **`langchain_engine.LangChainRuntime`** (default, `WEBVSP_ENGINE=langchain`): builds a
-  `create_agent` agent with our tools bound natively through `ChatOpenAI`, gates
-  write/execute tools with `HumanInTheLoopMiddleware`, and translates streamed updates
-  into `tool_call` / `tool_result` / `approval_requested` / `assistant_message` events.
-  LangChain 1.x implements agents on LangGraph, so LangGraph is present as the
-  framework's internal dependency; our code does not build graphs.
-- **`runtime.Runtime`** (legacy, `WEBVSP_ENGINE=legacy`): the hand-written loop with a
-  JSON action protocol. Kept as a fallback and as the reference for cancellation and
-  timeouts until the LangChain path covers them.
+`app/agent3/runtime.py` no longer contains a loop: it holds the shared context (history,
+enabled skills, confirmed memory, cancellation tokens, timeout budget). Without a model
+there is no rule fallback; the run reports an error instead of pretending to answer.
 
-Cancellation: `/stop` sets the run's token and closes the LangChain HTTP client. Closing
-an httpx client does not always interrupt an in-flight stream immediately, so the engine
-also uses a 30 s request deadline; a stopped run is therefore marked `cancelled` within
-that bound, not instantly.
+## Design flow
 
-The ASGI entry point is `app.api.entry:app`; importing `app.api.main` no longer opens the
-development database (a test run and the server writing the same file corrupted it).
-
-Approval stays in `a3_approvals`: the LangChain interrupt is turned into an approval row,
-and deciding resumes the agent with `Command(resume={"decisions": [...]})`.
+The design pipeline is plain functions in `app/skills/design/flow.py`
+(`generate_concepts`, `finalize_sizing`). `/design/start` writes an approval and
+`/approvals/{id}/decide` finalizes sizing; `app/graph/` is gone.
 
 ## Runtime
 
