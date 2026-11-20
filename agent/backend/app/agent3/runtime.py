@@ -66,6 +66,7 @@ class Runtime:
     # -------------------------------------------------------------- context
 
     def _skills_block(self, thread: Thread) -> str:
+        """Metadata-first skills: body/references load only through skill.load."""
         from app.agent3 import skills as skills_module
 
         try:
@@ -75,20 +76,22 @@ class Runtime:
             return ""
         if not items:
             return ""
-        lines = ["Enabled skills (methods, not permissions):"]
-        budget = 8000
-        for item in items[:8]:
+        snapshots = getattr(self.state, "a3skill_snapshots", None)
+        if snapshots is None:
+            snapshots = {}
+            self.state.a3skill_snapshots = snapshots
+        pinned = snapshots.setdefault(thread.id, {
+            item["name"]: {"digest": item.get("digest"), "version": item.get("version"),
+                           "description": item.get("description", ""),
+                           "scripts": item.get("scripts") or []}
+            for item in items
+        })
+        lines = ["Available skills (metadata only; call skill.load before following instructions):"]
+        for name, item in list(pinned.items())[:12]:
             scripts = item.get("scripts") or []
-            lines.append(f"- {item['name']}: {item.get('description', '')[:300]}"
+            lines.append(f"- {name}@{item.get('version', 'local')} digest={item.get('digest')}: "
+                         f"{item.get('description', '')[:300]}"
                          + (f" [scripts: {', '.join(scripts)}]" if scripts else ""))
-            try:
-                loaded = skills_module.load(self.store, thread.project_id, item["name"])
-            except Exception:  # noqa: BLE001
-                loaded = None
-            body = (loaded or {}).get("body", "")
-            if body and len(body) <= budget:
-                lines.append(f"  procedure:\n{body}")
-                budget -= len(body)
         return "\n".join(lines)
 
     def _memory_block(self, project_id: str) -> str:

@@ -114,7 +114,10 @@ def test_imported_skill_body_reaches_the_model_context():
         runtime = Runtime(client.app.state.agent, client.app.state.agent.a3store)
         system = runtime._history(thread["id"])[0]["content"]
         assert "aero-review" in system
-        assert "Always cite the sweep job id" in system
+        assert "Always cite the sweep job id" not in system
+        loaded = client.post("/api/agent3/threads/%s/turns" % thread["id"],
+                             json={"text": "载入 aero-review"})
+        assert loaded.status_code == 202
 
 
 def test_shell_scripts_are_rejected():
@@ -141,3 +144,21 @@ def test_python_scripts_are_listed_after_install():
         assert installed["scripts"] == ["check.py"]
         listed = client.get("/api/agent3/skills", params={"project_id": pid}).json()
         assert listed[0]["scripts"] == ["check.py"]
+
+
+def test_enabled_skill_history_is_metadata_only_until_skill_load():
+    with _client() as client:
+        pid = client.post("/api/projects", json={"name": "ctx"}).json()["id"]
+        path = _skill("name: aero-review\ndescription: Review results.\n",
+                      body="Private procedure detail: cite job id.\n")
+        client.post("/api/agent3/skills/install", json={"project_id": pid, "path": str(path)})
+        client.post("/api/agent3/skills/trial", json={"project_id": pid, "name": "aero-review"})
+        client.post("/api/agent3/skills/enable", json={"project_id": pid, "name": "aero-review"})
+        thread = client.post("/api/agent3/threads", json={"project_id": pid}).json()
+        from app.agent3.runtime import Runtime
+        runtime = Runtime(client.app.state.agent, client.app.state.agent.a3store)
+        system = runtime._history(thread["id"])[0]["content"]
+        assert "aero-review" in system
+        assert "Private procedure detail" not in system
+        loaded = client.app.state.agent.a3store
+        assert runtime._skills_block(runtime.store.get_thread(thread["id"]))

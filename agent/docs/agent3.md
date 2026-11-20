@@ -146,6 +146,19 @@ revision (`STALE_BASE`), writes each change, reads it back (`UNKNOWN_EFFECT` wit
 best-effort restore) and marks the candidate `promoted`; a second promotion fails with
 `ALREADY_FINAL`.
 
+## LangChain-first retrieval and Skills
+
+The agent-facing knowledge tool now goes through `WebVSPVectorStore`, LangChain's
+`VectorStore`/`Document` contract. The storage backend remains local SQLite + FTS5 +
+sqlite-vec because it owns project/generation/citation lifecycle; this is an adapter
+boundary, not a second retriever protocol.
+
+Enabled Skills are metadata-first in thread context: name/version/digest/description
+and script names are visible, but the body is not injected. The model must call
+`skill.load` to read instructions, then `skill.run` to execute a Python script. The
+thread pins the first seen digest; updating a Skill does not silently change a running
+thread.
+
 ## Skills are Python-only
 
 A skill package may contain `.md`, `.txt`, `.json`, `.yaml`, `.csv` and `.py` only; shell,

@@ -146,11 +146,18 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         from app.agent3.knowledge import search
 
         from app.agent3.knowledge import cite
+        from app.agent3.vectorstore import WebVSPVectorStore
 
-        chunks = search(store, project_id, str(args["query"]), int(args.get("limit", 5)))
-        return ToolResult(call_id="", ok=True, summary=f"找到 {len(chunks)} 段资料",
-                          data={"results": [chunk.model_dump(mode="json") for chunk in chunks],
-                                "citations": [cite(chunk).model_dump(mode="json") for chunk in chunks]})
+        documents = WebVSPVectorStore(store, project_id).similarity_search(
+            str(args["query"]), int(args.get("limit", 5)))
+        return ToolResult(call_id="", ok=True, summary=f"找到 {len(documents)} 段资料",
+                          data={"results": [{"id": doc.id, "text": doc.page_content,
+                                             "metadata": doc.metadata} for doc in documents],
+                                "citations": [{"chunk_id": doc.id,
+                                               "source_path": doc.metadata.get("source_path"),
+                                               "page": doc.metadata.get("page"),
+                                               "generation": doc.metadata.get("generation"),
+                                               "quote": doc.page_content[:160]} for doc in documents]})
 
     def skill_list(_: dict[str, Any]) -> ToolResult:
         from app.agent3 import skills
