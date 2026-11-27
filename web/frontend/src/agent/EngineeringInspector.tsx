@@ -93,7 +93,9 @@ export function EngineeringInspector() {
               <tbody>
                 {comparison.results.map((result) => {
                   const candidate = comparison.candidates.find((item) => item.id === result.concept_id)
-                  const violated = result.constraints.filter((item) => item.status === 'violated').length
+                  const hard = result.constraints.filter((item) => item.severity !== 'soft')
+                  const violated = hard.filter((item) => item.status === 'violated').length
+                  const incomplete = !hard.length || hard.some((item) => item.status === 'inconclusive')
                   return (
                     <tr
                       key={result.concept_id}
@@ -104,7 +106,8 @@ export function EngineeringInspector() {
                       <td className="metric">{num(result.stall_speed_mps, 1)} m/s</td>
                       <td className="metric">{num(result.cruise_power_w, 0)} W</td>
                       <td className="metric">{num(result.lift_to_drag, 1)}</td>
-                      <td className={violated ? 'bad' : 'good'}>{violated ? l(`${violated} 项越界`, `${violated} violated`) : l('通过', 'ok')}</td>
+                      <td className={violated ? 'bad' : incomplete ? undefined : 'good'}>{violated ? l(`${violated} 项越界`, `${violated} violated`)
+                        : incomplete ? l('证据不足', 'Incomplete evidence') : l('通过初筛', 'Screened')}</td>
                     </tr>
                   )
                 })}
@@ -213,7 +216,7 @@ function SizingDetails({ sizing, zh }: { sizing: SizingResult; zh: boolean }) {
         <div><dt>{l('巡航功率', 'Cruise power')}</dt><dd>{num(sizing.cruise_power_w, 0)} W</dd></div>
         <div><dt>{l('电池/燃油', 'Energy mass')}</dt><dd>{num(sizing.mass.energy_storage_kg)} kg</dd></div>
         <div><dt>{l('结构', 'Structure')}</dt><dd>{num(sizing.mass.structure_kg)} kg</dd></div>
-        <div><dt>{l('质量预算余量', 'Mass spare')}</dt><dd>{num(sizing.constraints.find((item) => item.name === 'mass_budget')?.measured)} kg</dd></div>
+        <div><dt>{l('质量预算余量', 'Mass spare')}</dt><dd>{num(sizing.mass.spare_kg ?? sizing.constraints.find((item) => item.name === 'mass_budget')?.measured)} kg</dd></div>
       </dl>
       <ul className="inspector-constraints">
         {sizing.constraints.map((item) => (

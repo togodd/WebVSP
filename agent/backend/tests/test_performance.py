@@ -23,6 +23,7 @@ CASES = [
 
 def _sizing():
     requirements = analyze(BENCHMARK_A).requirements
+    requirements.aircraft.sizing_profile = "small_prop_fixed_wing_v1"
     concept = Concept(id="c", name="A", layout=Layout.conventional, propulsion=Propulsion.electric)
     return requirements, size_concept(requirements, concept)
 

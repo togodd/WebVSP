@@ -12,6 +12,7 @@ REQUIREMENTS = {
     "aircraft": {
         "mtow": {"value": 10, "unit": "kg", "normalized_value": 10, "normalized_unit": "kg"},
         "layout": "conventional",
+        "sizing_profile": "small_prop_fixed_wing_v1",
     },
     "mission": {
         "cruise_speed": {"value": 50, "unit": "km/h", "normalized_value": 13.8889,
@@ -37,7 +38,7 @@ def test_compare_endpoint_returns_three_sized_candidates(client):
     body = client.post(f"/api/projects/{project_id}/concepts/compare").json()
     assert len(body["candidates"]) == 3
     assert len(body["results"]) == 3
-    assert body["recommended_id"]
+    assert body["recommended_id"] is None  # endurance has not been demonstrated
     first = body["results"][0]
     assert first["wing_area_m2"] > 0
     assert first["stall_speed_mps"] > 0

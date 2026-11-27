@@ -112,6 +112,9 @@ class MissionRequirements(BaseModel):
     range: Quantity | None = None
     cruise_altitude: Quantity | None = None
     payload_mass: Quantity | None = None
+    # Explicit simplification for converting range to cruise time; never a flight guarantee.
+    model: Literal["steady_cruise_no_wind"] | None = None
+    max_speed_role: Literal["limit", "target"] = "target"
 
 
 class AircraftRequirements(BaseModel):
@@ -120,6 +123,8 @@ class AircraftRequirements(BaseModel):
     wingspan_limit: Quantity | None = None
     takeoff_mode: str | None = None
     landing_mode: str | None = None
+    stall_speed_limit: Quantity | None = None
+    sizing_profile: Literal["small_prop_fixed_wing_v1"] | None = None
 
 
 class PropulsionRequirements(BaseModel):
@@ -192,7 +197,7 @@ class Constraint(BaseModel):
     severity: Literal["hard", "soft"] = "hard"
     target: float | None = None
     unit: str | None = None
-    status: Literal["unknown", "satisfied", "violated", "inconclusive"] = "unknown"
+    status: Literal["unknown", "satisfied", "violated", "inconclusive", "not_applicable"] = "unknown"
     measured_value: float | None = None
     evidence_id: str | None = None
 

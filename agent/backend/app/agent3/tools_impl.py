@@ -305,107 +305,80 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                           data={"memory_id": item.id, "status": item.status})
 
     def sizing_estimate(args: dict[str, Any]) -> ToolResult:
-        """Concept sizing from stored requirements or explicit inputs; writes nothing."""
-        from app.domain.schemas import (AircraftRequirements, Layout, MissionRequirements,
-                                        Propulsion, PropulsionRequirements, Quantity, Requirements)
-        from app.skills.concepts.comparison import compare_concepts
+        """Read-only sizing of a specific layout/propulsion with a named method."""
+        import math
+        from app.domain.schemas import Concept, Layout, Propulsion, Requirements
         from app.skills.requirements.units import normalize_number, quantity as quantity_from
+        from app.skills.sizing.sizing import PROFILE, SizingInputError, size_concept
 
         payload = state.database.get_requirements(project_id)
         requirements = Requirements.model_validate(payload) if payload is not None else Requirements()
-
-        def quantity(key: str, unit: str) -> Quantity | None:
-            raw = args.get(key)
-            if not isinstance(raw, (int, float)) or isinstance(raw, bool):
-                return None
-            # Normalize through the shared units parser so a hand-typed value is
-            # recorded exactly like one parsed from the user's sentence.
-            parsed = normalize_number(str(float(raw)), unit)
-            return quantity_from(parsed) if parsed is not None else None
-
-        # Explicit inputs let a conversational task size a concept without the
-        # legacy requirement record; they never overwrite stored requirements.
-        explicit = {
-            "mtow": quantity("mtow_kg", "kg"),
-            "wingspan_limit": quantity("wingspan_limit_m", "m"),
-            "cruise_speed": quantity("cruise_speed_mps", "m/s"),
-            "max_speed": quantity("max_speed_mps", "m/s"),
-            "endurance": quantity("endurance_h", "h"),
-            "range": quantity("range_km", "km"),
-            "payload_mass": quantity("payload_kg", "kg"),
+        aircraft, mission, propulsion = requirements.aircraft, requirements.mission, requirements.propulsion
+        inputs = {
+            "mtow_kg": (aircraft, "mtow", "kg"), "wingspan_limit_m": (aircraft, "wingspan_limit", "m"),
+            "stall_speed_limit_mps": (aircraft, "stall_speed_limit", "m/s"),
+            "cruise_speed_mps": (mission, "cruise_speed", "m/s"), "max_speed_mps": (mission, "max_speed", "m/s"),
+            "endurance_h": (mission, "endurance", "h"), "range_km": (mission, "range", "km"),
+            "payload_kg": (mission, "payload_mass", "kg"), "cruise_altitude_m": (mission, "cruise_altitude", "m"),
         }
-        layout = args.get("layout")
-        if isinstance(layout, str) and layout in Layout.__members__:
-            requirements.aircraft.layout = Layout[layout]
-        propulsion = args.get("propulsion")
-        if isinstance(propulsion, str) and propulsion in Propulsion.__members__:
-            requirements.propulsion.type = Propulsion[propulsion]
-        if isinstance(args.get("propeller_efficiency"), (int, float)):
-            requirements.propulsion.propeller_efficiency = float(args["propeller_efficiency"])
-        for name, value in explicit.items():
-            if value is None:
+        for key, (group, field, unit) in inputs.items():
+            if key not in args:
                 continue
-            group = requirements.aircraft if name in {"mtow", "wingspan_limit"} else requirements.mission
-            setattr(group, name, value)
-
-        assumptions: list[str] = []
-        if requirements.aircraft.layout is None:
-            requirements.aircraft.layout = Layout.conventional
-            assumptions.append("aircraft.layout=conventional (default when the user has not chosen one)")
-        if requirements.propulsion.type is Propulsion.unknown:
-            requirements.propulsion.type = Propulsion.electric
-            assumptions.append("propulsion.type=electric (default when the user has not chosen one)")
-
-        missing = [name for name in requirements.blocking_missing_fields() if name != "aircraft.mtow"]
+            value = args[key]
+            if type(value) not in (int, float) or not math.isfinite(value):
+                raise ToolError(f"{key} must be a finite number", code="SIZING_INVALID_INPUT", field=key)
+            setattr(group, field, quantity_from(normalize_number(str(value), unit)))
+        for key, group, field, allowed in (
+            ("layout", aircraft, "layout", {value.value: value for value in Layout}),
+            ("propulsion", propulsion, "type", {value.value: value for value in Propulsion if value is not Propulsion.unknown}),
+            ("sizing_profile", aircraft, "sizing_profile", {PROFILE: PROFILE}),
+            ("mission_model", mission, "model", {"steady_cruise_no_wind": "steady_cruise_no_wind"}),
+            ("max_speed_role", mission, "max_speed_role", {"limit": "limit", "target": "target"}),
+        ):
+            if key in args:
+                if not isinstance(args[key], str) or args[key] not in allowed:
+                    raise ToolError(f"Unsupported {key}: choose one of {', '.join(allowed)}", code="SIZING_INVALID_INPUT", field=key)
+                setattr(group, field, allowed[args[key]])
+        if "max_speed_mps" in args and "max_speed_role" not in args:
+            mission.max_speed_role = "limit"  # documented tool spelling; select target for attainable-speed requirement.
+        if "propeller_efficiency" in args:
+            value = args["propeller_efficiency"]
+            if type(value) not in (int, float) or not math.isfinite(value) or not 0 < value <= 1:
+                raise ToolError("propeller_efficiency must be in (0, 1]", code="SIZING_INVALID_INPUT", field="propeller_efficiency")
+            propulsion.propeller_efficiency = value
+        masses = args.get("study_masses_kg")
+        if masses is not None and (not isinstance(masses, list) or not 1 <= len(masses) <= 8 or
+                                   any(type(value) not in (int, float) or not math.isfinite(value) or value <= 0 for value in masses)):
+            raise ToolError("study_masses_kg requires one to eight positive finite masses", code="SIZING_INVALID_INPUT")
+        missing = requirements.blocking_missing_fields()
+        if masses is not None:
+            missing = [name for name in missing if name != "aircraft.mtow"]
+        if aircraft.sizing_profile is None:
+            missing.append("aircraft.sizing_profile")
         if missing:
-            raise ToolError(
-                "Concept sizing needs " + ", ".join(missing) + ". "
-                "Pass explicit values (mtow_kg, layout, cruise_speed_mps, endurance_h or range_km, propulsion) "
-                "or check your stored requirements.",
-                code="SIZING_INPUTS_REQUIRED",
-                missing=missing, accepted_inputs=[
-                    "mtow_kg", "layout", "cruise_speed_mps", "max_speed_mps", "endurance_h",
-                    "range_km", "wingspan_limit_m", "payload_kg", "propulsion", "propeller_efficiency"])
+            raise ToolError("Cannot size without " + ", ".join(missing), code="SIZING_INPUTS_REQUIRED", missing=missing,
+                            accepted_inputs=[*inputs, "layout", "propulsion", "sizing_profile", "study_masses_kg", "mission_model"])
+        concept = Concept(id="screening", name="Screening", layout=aircraft.layout, propulsion=propulsion.type)
 
-        def summarise(result) -> dict[str, Any]:
-            return {"layout": result.layout.value, "wing_area_m2": result.wing_area_m2, "span_m": result.span_m,
-                    "aspect_ratio": result.aspect_ratio, "stall_speed_mps": result.stall_speed_mps,
-                    "cruise_power_w": result.cruise_power_w, "mass_total_kg": result.mass.total_kg}
+        def calculate(selected):
+            try:
+                return size_concept(selected, concept).model_dump(mode="json")
+            except SizingInputError as error:
+                raise ToolError(str(error), code=error.code, **error.details) from error
 
-        if requirements.aircraft.mtow is None:
-            # No mass was given: report a stated weight range instead of failing or
-            # inventing one number.
+        if masses is not None:
             rows = []
-            for mtow in (2.5, 4.0, 6.0):
+            for mtow in masses:
                 probe = requirements.model_copy(deep=True)
                 probe.aircraft.mtow = quantity_from(normalize_number(str(mtow), "kg"))
-                probe_comparison = compare_concepts(probe)
-                best_probe = probe_comparison.results[0] if probe_comparison.results else None
-                if best_probe is not None:
-                    rows.append({"mtow_kg": mtow, **summarise(best_probe)})
-            if not rows:
-                raise RuntimeError("需求不足，无法给出尺寸估算")
-            return ToolResult(call_id="", ok=True,
-                              summary=f"起飞质量未知；按 {len(rows)} 档质量给出概念尺寸区间",
-                              data={"weight_study": rows, "assumed_inputs": assumptions,
-                                    "note": "Mass was not supplied; each row is a separate concept sizing, "
-                                            "not a recommendation for one takeoff weight.",
-                                    "constraints": []})
-
-        comparison = compare_concepts(requirements)
-        best = comparison.results[0] if comparison.results else None
-        if best is None:
-            raise RuntimeError("需求不足，无法给出尺寸估算")
+                rows.append({"mtow_kg": mtow, **calculate(probe)})
+            return ToolResult(call_id="", ok=True, summary=f"按明确指定的 {len(rows)} 档质量估算",
+                              data={"weight_study": rows, "profile": PROFILE, "requirements": requirements.model_dump(mode="json")})
+        sizing = calculate(requirements)
         return ToolResult(call_id="", ok=True,
-                          summary=f"{best.layout.value}：面积 {best.wing_area_m2:.2f} m²，翼展 {best.span_m:.2f} m",
-                          data={"layout": best.layout.value, "wing_area_m2": best.wing_area_m2,
-                                "span_m": best.span_m, "aspect_ratio": best.aspect_ratio,
-                                "stall_speed_mps": best.stall_speed_mps,
-                                "cruise_power_w": best.cruise_power_w,
-                                "mass_total_kg": best.mass.total_kg,
-                                "assumed_inputs": assumptions,
-                                "constraints": [c.model_dump(mode="json") for c in best.constraints],
-                                "warnings": best.warnings})
+                          summary=f"概念筛选：面积 {sizing['wing_area_m2']:.2f} m²，翼展 {sizing['span_m']:.2f} m；不是性能验证",
+                          data={**sizing, "mass_total_kg": sizing["mass"]["total_kg"],
+                                "requirements": requirements.model_dump(mode="json")})
 
     def geometry_build(args: dict[str, Any]) -> ToolResult:
         task = state.runner.submit(project_id=project_id,
@@ -564,13 +537,18 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         ToolSpec(name="memory.propose", description="提议写入一条项目记忆（需用户确认）", family="memory",
                  effect="write", parameters=_schema({"text": {"type": "string"}, "kind": {"type": "string"}}, ["text"]),
                  requires_approval=True),
-        ToolSpec(name="sizing.estimate", description="概念尺寸估算（只读）：优先用已保存需求，也可直接传入 mtow_kg / layout / cruise_speed_mps / endurance_h 或 range_km / propulsion 等显式输入；不写需求、不改模型。", family="engineering",
+        ToolSpec(name="sizing.estimate", description="只读尺寸筛选：明确采用适用方法后提供质量、布局、推进、巡航速度与续航或航程；不默认机型、质量或推进。航程换算必须指定等速无风简化。", family="engineering",
                  effect="read", parameters=_schema({
                      "mtow_kg": {"type": "number"}, "layout": {"type": "string"},
                      "cruise_speed_mps": {"type": "number"}, "max_speed_mps": {"type": "number"},
+                     "max_speed_role": {"type": "string", "enum": ["limit", "target"], "description": "Upper limit by default; use target for a required attainable maximum."},
+                     "cruise_altitude_m": {"type": "number"}, "stall_speed_limit_mps": {"type": "number"},
                      "endurance_h": {"type": "number"}, "range_km": {"type": "number"},
                      "wingspan_limit_m": {"type": "number"}, "payload_kg": {"type": "number"},
-                     "propulsion": {"type": "string"}, "propeller_efficiency": {"type": "number"},
+                     "propulsion": {"type": "string", "enum": ["electric", "combustion"]}, "propeller_efficiency": {"type": "number"},
+                     "sizing_profile": {"type": "string", "enum": ["small_prop_fixed_wing_v1"], "description": "Empirical screening at sea level for propeller fixed wings ≤25 kg only."},
+                     "mission_model": {"type": "string", "enum": ["steady_cruise_no_wind"]},
+                     "study_masses_kg": {"type": "array", "items": {"type": "number", "exclusiveMinimum": 0}, "minItems": 1, "maxItems": 8},
                  })),
         ToolSpec(name="geometry.build", description="按当前概念提交一次 OpenVSP 几何构建作业", family="engineering",
                  effect="execute", parameters=_schema({}), requires_approval=False),

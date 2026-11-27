@@ -29,8 +29,6 @@ class ConceptComparison(BaseModel):
 
 def default_candidates(requirements: Requirements) -> list[ConceptCandidate]:
     propulsion = requirements.propulsion.type
-    if propulsion is Propulsion.unknown:
-        propulsion = Propulsion.electric
     requested = requirements.aircraft.layout
     layouts = [requested] if requested else [Layout.conventional, Layout.flying_wing, Layout.canard]
     # Do not duplicate a requested layout; retain a deterministic order.
@@ -69,16 +67,14 @@ def compare_concepts(requirements: Requirements,
     if not results:
         return ConceptComparison(candidates=candidates, results=[], warnings=warnings)
 
-    def score(result: SizingResult) -> tuple[int, float, float]:
-        violated = sum(item.status == "violated" for item in result.constraints)
-        # Feasible concepts first, then lower power, then lower empty/system mass.
-        return violated, result.cruise_power_w, result.mass.total_kg
-
-    recommended = min(results, key=score)
+    eligible = [result for result in results if all(item.severity != "hard" or item.status in {"satisfied", "not_applicable"}
+                                                     for item in result.constraints)]
+    recommended = min(eligible, key=lambda result: (result.cruise_power_w, result.mass.total_kg), default=None)
     return ConceptComparison(
         candidates=candidates,
         results=results,
-        recommended_id=recommended.concept_id,
-        recommendation_reason="优先满足硬约束，再比较巡航功率和概念级质量预算",
+        recommended_id=recommended.concept_id if recommended else None,
+        recommendation_reason=("在满足适用硬性筛选条件的方案中比较巡航功率和概念级质量预算"
+                               if recommended else "没有方案满足所有适用硬约束；未知项不能按通过处理"),
         warnings=warnings,
     )

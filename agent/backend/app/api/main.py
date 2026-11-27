@@ -152,6 +152,10 @@ class AppState:
         requirements = Requirements.model_validate(requirements_payload)
         context.progress(0.2, "generate_concepts")
         prepared = design_flow.generate_concepts(requirements)
+        if not prepared["comparison"]["results"]:
+            raise ValueError("Concept screening is unavailable: " + "; ".join(prepared["comparison"]["warnings"]))
+        sized = {row["concept_id"] for row in prepared["comparison"]["results"]}
+        prepared["concepts"] = [item for item in prepared["concepts"] if item["id"] in sized]
         concepts = [Concept.model_validate(item) for item in prepared["concepts"]]
         self.database.save_concepts(project.id, None, concepts)
         artifact = self.artifacts.create(
@@ -164,7 +168,7 @@ class AppState:
         approval = Approval(
             id=new_id(), project_id=project.id, stage=DesignStage.concepts,
             kind="concept", summary=prepared["summary"],
-            payload={"kind": "concept", "concepts": prepared["concepts"]},
+            payload={"kind": "concept", "concepts": prepared["concepts"], "sizing_requirements": requirements_payload},
         )
         self.database.save_approval(approval)
         project.stage = DesignStage.concepts
@@ -530,7 +534,8 @@ class AppState:
                     "measured": item.get("measured"),
                     "limit": item.get("limit"),
                     "unit": item.get("unit"),
-                    "severity": "hard",
+                    "severity": item.get("severity", "hard"),
+                    "basis": item.get("basis"),
                 })
         for artifact in reversed(self.database.list_artifacts(project_id)):
             if artifact.type != "aero_result":
@@ -567,13 +572,16 @@ class AppState:
                     "measured": item.get("measured"),
                     "limit": item.get("limit"),
                     "unit": item.get("unit"),
-                    "severity": "hard",
+                    "severity": item.get("severity", "hard"),
+                    "basis": item.get("basis"),
                 })
-        blocking = [item for item in items if item["status"] != "satisfied"]
+        blocking = [item for item in items if item["severity"] == "hard" and item["status"] not in ("satisfied", "not_applicable")]
+        # A green subset cannot authorize freeze if evidence for another stage is absent.
+        from app.agent3.verifier import verify_project
         return {
             "items": items,
             "blocking": blocking,
-            "ready_to_freeze": bool(items) and not blocking,
+            "ready_to_freeze": bool(items) and not blocking and verify_project(self, project_id).ready,
         }
 
     def _record_model_call(self, call: dict[str, Any]) -> None:
@@ -977,6 +985,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         project = current.database.get_project(approval.project_id)
         if project is None:
             raise HTTPException(status_code=404, detail="project not found")
+        if body.decision == "approved":
+            if not body.concept_id:
+                raise HTTPException(status_code=400, detail="concept_id is required when approving")
+            if approval.payload.get("sizing_requirements") != current.database.get_requirements(project.id):
+                raise HTTPException(status_code=409, detail="Requirements changed or were not recorded; rerun concept screening")
+            try:
+                design_flow.finalize_sizing(Requirements.model_validate(approval.payload["sizing_requirements"]),
+                                           body.concept_id, approval.payload.get("concepts") or [])
+            except ValueError as error:
+                raise HTTPException(status_code=409, detail=str(error)) from error
         approval.status = body.decision  # type: ignore[assignment]
         approval.decided_at = utcnow()
         approval.decided_by = "user"

@@ -131,7 +131,9 @@ export interface Approval {
 export interface ConstraintStatus {
   name: string
   expression: string
-  status: 'satisfied' | 'violated' | 'inconclusive'
+  severity?: 'hard' | 'soft'
+  basis?: string
+  status: 'satisfied' | 'violated' | 'inconclusive' | 'not_applicable'
   measured: number | null
   limit: number | null
   unit: string | null
@@ -162,6 +164,7 @@ export interface SizingResult {
     total_kg: number
     closure_error_kg: number
     closure_error_fraction: number
+    spare_kg?: number | null
   }
   constraints: ConstraintStatus[]
   warnings: string[]
@@ -179,14 +182,14 @@ export interface PerformanceResult {
   cruise_speed_mps: number
   required_cl: number
   matched_alpha_deg: number | null
-  lift_to_drag: number
-  cd: number
-  cruise_power_w: number
-  thrust_n: number
-  energy_available_wh: number
-  endurance_h: number
-  range_km: number
-  stall_speed_mps: number
+  lift_to_drag: number | null
+  cd: number | null
+  cruise_power_w: number | null
+  thrust_n: number | null
+  energy_available_wh: number | null
+  endurance_h: number | null
+  range_km: number | null
+  stall_speed_mps: number | null
   constraints: ConstraintStatus[]
   warnings: string[]
 }
@@ -195,7 +198,7 @@ export interface ConstraintRow {
   source: 'sizing' | 'aero' | 'performance'
   name: string
   expression: string
-  status: 'satisfied' | 'violated' | 'inconclusive'
+  status: 'satisfied' | 'violated' | 'inconclusive' | 'not_applicable'
   measured: number | null
   limit: number | null
   unit: string | null

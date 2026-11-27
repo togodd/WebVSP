@@ -30,11 +30,12 @@ REQUIREMENTS = {
     "aircraft": {
         "mtow": {"value": 10, "unit": "kg", "normalized_value": 10, "normalized_unit": "kg"},
         "layout": "conventional",
+        "sizing_profile": "small_prop_fixed_wing_v1",
     },
     "mission": {
         "cruise_speed": {"value": 50, "unit": "km/h", "normalized_value": 13.8889,
                           "normalized_unit": "m/s"},
-        "endurance": {"value": 2, "unit": "h", "normalized_value": 2, "normalized_unit": "h"},
+        "endurance": {"value": 2, "unit": "h", "normalized_value": 7200, "normalized_unit": "s"},
     },
     "propulsion": {"type": "electric"},
 }

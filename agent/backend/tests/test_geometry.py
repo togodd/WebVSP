@@ -18,6 +18,7 @@ BENCHMARK_A = (
 
 def _sizing(text: str = BENCHMARK_A):
     analysis = analyze(text)
+    analysis.requirements.aircraft.sizing_profile = "small_prop_fixed_wing_v1"
     concept = Concept(
         id="concept-1",
         name="A",
@@ -39,6 +40,7 @@ def test_conventional_plan_has_wing_tails_and_body():
 
 def test_flying_wing_plan_has_a_pod_and_elevons():
     analysis = analyze("25 kg，续航 5 小时，巡航 25 km/h，飞翼布局，电动")
+    analysis.requirements.aircraft.sizing_profile = "small_prop_fixed_wing_v1"
     concept = Concept(id="c", name="W", layout=Layout.flying_wing, propulsion=Propulsion.electric)
     sizing = size_concept(analysis.requirements, concept)
     plan = plan_geometry(analysis.requirements, sizing)

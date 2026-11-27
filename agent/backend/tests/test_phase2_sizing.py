@@ -17,6 +17,7 @@ BENCHMARK_B = "25 kg，续航 5 小时，巡航 25 km/h，飞翼布局，电动"
 def concept_for(text: str, propulsion: Propulsion | None = None) -> tuple[Concept, object]:
     analysis = analyze(text)
     requirements = analysis.requirements
+    requirements.aircraft.sizing_profile = "small_prop_fixed_wing_v1"
     concept = Concept(
         id="concept-test",
         name="test",

@@ -53,7 +53,7 @@ def test_constraints_merge_sizing_aero_and_performance(tmp_path):
     summary = state.constraint_summary("p1")
     assert {item["source"] for item in summary["items"]} == {"sizing", "aero", "performance"}
     assert summary["blocking"] == []
-    assert summary["ready_to_freeze"] is True
+    assert summary["ready_to_freeze"] is False  # partial, unlinked evidence is not a freeze gate
 
 
 def test_unconverged_sweep_blocks_the_freeze(tmp_path):
@@ -82,6 +82,18 @@ def test_violated_performance_blocks_the_freeze(tmp_path):
     ]})
     summary = state.constraint_summary("p1")
     assert [item["name"] for item in summary["blocking"]] == ["endurance"]
+    assert summary["ready_to_freeze"] is False
+
+
+def test_soft_and_inapplicable_rows_do_not_block_but_unknown_hard_rows_do(tmp_path):
+    state = _state(tmp_path)
+    state.database.save_sizing("p1", None, {"constraints": [
+        {"name": "advice", "severity": "soft", "status": "violated"},
+        {"name": "unused", "severity": "hard", "status": "not_applicable"},
+        {"name": "uncertain", "severity": "hard", "status": "inconclusive"},
+    ]})
+    summary = state.constraint_summary("p1")
+    assert [row["name"] for row in summary["blocking"]] == ["uncertain"]
     assert summary["ready_to_freeze"] is False
 
 
