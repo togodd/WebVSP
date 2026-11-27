@@ -68,6 +68,11 @@ def test_native_todos_and_question_resume_are_durable(tmp_path):
         task = client.get(f'/api/agent3/threads/{tid}/engineering-task').json()["task"]
         assert task["status"] == "waiting_question"
         assert task["stages"][0]["content"] == "Clarify the objective"
+        budget_url = f'/api/agent3/threads/{tid}/engineering-task/budget'
+        budget = client.patch(budget_url, json={"analysis_limit": 13, "model_limit": 500, "expected_version": task["version"]})
+        assert budget.status_code == 409 and "pending question" in budget.text
+        unchanged = client.get(f'/api/agent3/threads/{tid}/engineering-task').json()["task"]
+        assert unchanged["version"] == task["version"] and unchanged["budget"] == task["budget"]
     # Reopening the same DB also reopens LangChain's native SQLite checkpointer.
     with TestClient(create_app(settings)) as client:
         client.app.state.agent.a3llm_override = PlanningQuestionModel()

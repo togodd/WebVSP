@@ -202,6 +202,15 @@ class EngineeringTaskStore:
             if expected is not None and expected != task["version"]:
                 raise TaskStateError("stale task version")
             if "budget" in fields:
+                # Question receipts are bound to this task version. Reject before
+                # changing it even if an answer is already queued but not claimed.
+                waiting = connection.execute(
+                    "SELECT 1 FROM a3_task_questions WHERE status IN ('pending', 'answered') "
+                    "AND json_extract(data, '$.task_id') = ? AND json_extract(data, '$.task_version') = ? LIMIT 1",
+                    (task_id, task["version"]),
+                ).fetchone()
+                if waiting:
+                    raise TaskStateError("Answer the pending question and let it resume before changing the budget")
                 # Limits are editable task content; usage is an atomic meter and
                 # must not be rolled back by a stale form or parallel model call.
                 fields["budget"] = {**task["budget"], **fields["budget"],
