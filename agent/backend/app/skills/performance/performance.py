@@ -1,11 +1,4 @@
-"""Cruise performance from real aero results.
-
-The concept sizing gives areas, masses and a power estimate from an assumed L/D.
-This module replaces that assumption with the sweep: it finds the lift coefficient
-the aircraft needs at cruise, takes the matching drag from the polar, and recomputes
-power, endurance and range. When the aero data does not cover the needed CL the
-result says so instead of extrapolating silently.
-"""
+"""First-order steady cruise performance with explicit power and evidence boundaries."""
 from __future__ import annotations
 
 import math
@@ -13,8 +6,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from app.domain.schemas import Layout, Propulsion, Requirements
-from app.skills.sizing.sizing import G, RHO_SL, SizingResult
+from app.domain.schemas import Propulsion, Requirements
+from app.skills.sizing.sizing import DEFAULTS, G, SizingResult
 
 
 class PerformanceConstraint(BaseModel):
@@ -30,17 +23,25 @@ class PerformanceResult(BaseModel):
     cruise_speed_mps: float
     required_cl: float
     matched_alpha_deg: float | None
-    lift_to_drag: float
-    cd: float
-    cruise_power_w: float
-    thrust_n: float
-    energy_available_wh: float
-    endurance_h: float
-    range_km: float
-    stall_speed_mps: float
+    lift_to_drag: float | None
+    cd: float | None
+    cruise_power_w: float | None  # compatibility: shaft power, not electrical input
+    aero_power_w: float | None = None
+    shaft_power_w: float | None = None
+    electrical_power_w: float | None = None
+    fuel_flow_kg_per_h: float | None = None
+    thrust_n: float | None
+    energy_available_wh: float | None
+    endurance_h: float | None
+    range_km: float | None
+    stall_speed_mps: float | None
     constraints: list[PerformanceConstraint] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     assumptions: dict[str, Any] = Field(default_factory=dict)
+
+
+def _number(value: Any) -> bool:
+    return type(value) in (int, float) and math.isfinite(value)
 
 
 def compute_performance(
@@ -48,98 +49,104 @@ def compute_performance(
     sizing: SizingResult,
     cases: list[dict[str, Any]],
     *,
-    eta_prop: float = 0.78,
-    eta_system: float = 0.85,
+    reference_area_m2: float,
+    air_density_kg_m3: float,
+    eta_prop: float | None = None,
+    eta_system: float | None = None,
+    available_electric_wh: float | None = None,
+    usable_fuel_kg: float | None = None,
+    bsfc_kg_per_kwh: float | None = None,
+    evidence_compatible: bool = False,
 ) -> PerformanceResult:
-    cruise = sizing.cruise_speed_mps
-    area = sizing.wing_area_m2
-    mass = sizing.mass.total_kg
-    weight = mass * G
-    warnings: list[str] = []
+    """Estimate one steady no-wind cruise point; caller establishes flow/area provenance."""
+    cruise, mass = sizing.cruise_speed_mps, sizing.mass.total_kg
+    area, rho = reference_area_m2, air_density_kg_m3
+    if not all(_number(value) and value > 0 for value in (cruise, mass, area, rho)):
+        raise ValueError("performance requires positive finite mass, airspeed, SI reference area and density")
+    if not cases:
+        raise ValueError("performance requires aerodynamic cases")
+    defaults = getattr(sizing, "assumptions", {})
+    if eta_prop is None:
+        eta_prop = requirements.propulsion.propeller_efficiency
+    if eta_prop is None:
+        eta_prop = defaults.get("propeller_efficiency", DEFAULTS["propeller_efficiency"])
+    if eta_system is None:
+        eta_system = defaults.get("motor_efficiency", DEFAULTS["motor_efficiency"])
+    if not all(_number(value) and 0 < value <= 1 for value in (eta_prop, eta_system)):
+        raise ValueError("propeller and motor-system efficiency must be in (0, 1]")
+    for value in (available_electric_wh, usable_fuel_kg, bsfc_kg_per_kwh):
+        if value is not None and (not _number(value) or value <= 0):
+            raise ValueError("energy, fuel and BSFC inputs must be finite and positive")
 
-    usable = [case for case in cases
-              if case.get("cl") is not None and case.get("cd") is not None and case.get("cd") > 0]
-    if not usable:
-        raise ValueError("performance needs at least one aero case with CL and CD")
+    q = .5 * rho * cruise * cruise
+    required_cl = mass * G / (q * area)
+    # Sort by alpha, not CL: non-monotonic regions can contain multiple branches.
+    rows = sorted((row for row in cases if _number(row.get("alpha"))), key=lambda row: row["alpha"])
 
-    required_cl = weight / (0.5 * RHO_SL * cruise * cruise * area)
-    matched = min(usable, key=lambda case: abs(float(case["cl"]) - required_cl))
-    cl = float(matched["cl"])
-    cd = float(matched["cd"])
-    ld = cl / cd if cd else 0.0
-    if ld <= 0:
-        warnings.append("匹配工况的 CL 与 CD 符号不一致，L/D 不可用")
+    def usable(row):
+        return (row.get("converged") is True and _number(row.get("cl")) and _number(row.get("cd")) and row["cd"] > 0)
 
-    ordered = sorted(usable, key=lambda case: float(case["alpha"] if case.get("alpha") is not None else 0.0))
-    if ordered and matched is ordered[0] or matched is ordered[-1]:
-        warnings.append("匹配工况位于扫描边界，巡航点可能被外推；建议扩大攻角范围")
-
-    if abs(cl - required_cl) > 0.1 * max(abs(required_cl), 1e-6):
-        warnings.append(
-            f"扫描没有覆盖所需 CL={required_cl:.3f}，最近工况为 CL={cl:.3f}；"
-            "结果按该工况给出，需要补充扫描点"
-        )
-
-    power = weight * cruise / ld / eta_prop if ld > 0 else float("inf")
-    thrust = weight / ld if ld > 0 else float("inf")
-
-    energy_wh = sizing.energy_wh
+    matches = [(row["alpha"], row["cd"]) for row in rows
+               if evidence_compatible and usable(row) and math.isclose(row["cl"], required_cl, rel_tol=1e-7)]
+    if evidence_compatible and not matches:
+        for left, right in zip(rows, rows[1:]):
+            if not (usable(left) and usable(right) and left["cl"] < required_cl < right["cl"] and left["alpha"] < right["alpha"]):
+                continue
+            frac = (required_cl - left["cl"]) / (right["cl"] - left["cl"])
+            matches.append((left["alpha"] + frac * (right["alpha"] - left["alpha"]), left["cd"] + frac * (right["cd"] - left["cd"])))
+    match = matches[0] if len(matches) == 1 else None
+    warnings = ([] if match else ["收敛扫描没有覆盖所需 CL，或存在多个可匹配分支；不外推性能。"]
+                if evidence_compatible else ["扫描与巡航工况、模型和参考面积的对应尚未验证；不推算性能。"])
+    alpha, cd = match if match else (None, None)
+    thrust = q * area * cd if cd is not None else None
+    aero_power = thrust * cruise if thrust is not None else None
+    shaft_power = aero_power / eta_prop if aero_power is not None else None
+    electrical_power = fuel_flow = energy = endurance = None
+    energy_source = "not_available"
     if sizing.propulsion is Propulsion.electric:
-        endurance_h = (energy_wh * eta_system * eta_prop / power) if power > 0 else 0.0
-    else:
-        endurance_h = (energy_wh * eta_prop / power) if power > 0 else 0.0
-    endurance_h = max(0.0, min(endurance_h, 24.0))
-    range_km = cruise * endurance_h * 3600 / 1000.0
+        electrical_power = shaft_power / eta_system if shaft_power is not None else None
+        energy = available_electric_wh
+        if energy is None and _number(sizing.energy_wh) and sizing.energy_wh > 0:
+            energy = sizing.energy_wh
+            energy_source = "concept_sizing_planned_usable_energy"
+            warnings.append("使用同一尺寸方案的计划可用电量，未验证实际电池容量。")
+        elif energy is not None:
+            energy_source = "explicit_usable_electrical_energy"
+        if energy is not None and electrical_power is not None:
+            endurance = energy / electrical_power
+    elif sizing.propulsion is Propulsion.combustion:
+        bsfc = bsfc_kg_per_kwh or defaults.get("bsfc_kg_per_kwh")
+        if bsfc is not None and shaft_power is not None and _number(bsfc) and bsfc > 0:
+            fuel_flow = bsfc * shaft_power / 1000
+        fuel = usable_fuel_kg if usable_fuel_kg is not None else sizing.mass.energy_storage_kg
+        if fuel_flow and _number(fuel) and fuel > 0:
+            endurance = fuel / fuel_flow
+            energy_source = "explicit_usable_fuel" if usable_fuel_kg is not None else "concept_sizing_planned_fuel"
+    range_km = cruise * endurance * 3.6 if endurance is not None else None
+    constraints = [PerformanceConstraint(name="cruise_cl_coverage", expression="required CL measured or bracketed on one converged branch",
+                                         status="satisfied" if match else "inconclusive", measured=round(required_cl, 4))]
+    # A steady attached-flow polar is not CLmax evidence.
+    warnings.append("该稳态扫描不能确定失速速度；尺寸阶段的经验值不是失速验证。")
+    for name, quantity, scale, value, unit in (
+        ("endurance", requirements.mission.endurance, 3600, endurance, "h"),
+        ("range", requirements.mission.range, 1000, range_km, "km"),
+    ):
+        if quantity is not None:
+            target = quantity.normalized_value / scale
+            status = "inconclusive" if value is None else "satisfied" if value >= target else "violated"
+            constraints.append(PerformanceConstraint(name=name, expression=f"{name} >= {target:.3g} {unit}", status=status,
+                                                     measured=round(value, 3) if value is not None else None, limit=target, unit=unit))
 
-    cl_max = max(float(case["cl"]) for case in usable)
-    stall = math.sqrt(2 * weight / (RHO_SL * area * max(cl_max, 0.1)))
-    if cl_max < 0.8:
-        warnings.append(f"扫描的最大 CL 只有 {cl_max:.2f}，失速速度按此估算会偏保守")
-
-    target_endurance = (requirements.mission.endurance.normalized_value / 3600.0
-                        if requirements.mission.endurance else None)
-    constraints = [
-        PerformanceConstraint(
-            name="cruise_cl_coverage",
-            expression="required CL inside the swept range",
-            status="satisfied" if abs(cl - required_cl) <= 0.1 * max(abs(required_cl), 1e-6) else "inconclusive",
-            measured=round(required_cl, 4), limit=round(cl, 4),
-        ),
-        PerformanceConstraint(
-            name="stall_speed",
-            expression="V_stall <= 18 m/s",
-            status="satisfied" if stall <= 18.0 else "violated",
-            measured=round(stall, 3), limit=18.0, unit="m/s",
-        ),
-    ]
-    if target_endurance is not None:
-        constraints.append(PerformanceConstraint(
-            name="endurance",
-            expression=f"endurance >= {target_endurance:.2f} h",
-            status="satisfied" if endurance_h >= target_endurance else "violated",
-            measured=round(endurance_h, 3), limit=round(target_endurance, 3), unit="h",
-        ))
+    def rounded(value, digits):
+        return round(value, digits) if value is not None else None
 
     return PerformanceResult(
-        cruise_speed_mps=cruise,
-        required_cl=round(required_cl, 4),
-        matched_alpha_deg=matched.get("alpha"),
-        lift_to_drag=round(ld, 2),
-        cd=cd,
-        cruise_power_w=round(power, 1),
-        thrust_n=round(thrust, 2),
-        energy_available_wh=round(energy_wh, 1),
-        endurance_h=round(endurance_h, 3),
-        range_km=round(range_km, 2),
-        stall_speed_mps=round(stall, 3),
-        constraints=constraints,
-        warnings=warnings,
-        assumptions={
-            "eta_prop": eta_prop,
-            "eta_system": eta_system if sizing.propulsion is Propulsion.electric else 1.0,
-            "aero_cases": len(cases),
-            "mass_kg": mass,
-            "wing_area_m2": area,
-            "layout": sizing.layout.value if isinstance(sizing.layout, Layout) else str(sizing.layout),
-        },
+        cruise_speed_mps=cruise, required_cl=round(required_cl, 4), matched_alpha_deg=alpha,
+        lift_to_drag=rounded(required_cl / cd if cd is not None else None, 2), cd=cd,
+        cruise_power_w=rounded(shaft_power, 1), aero_power_w=rounded(aero_power, 1), shaft_power_w=rounded(shaft_power, 1),
+        electrical_power_w=rounded(electrical_power, 1), fuel_flow_kg_per_h=rounded(fuel_flow, 6), thrust_n=rounded(thrust, 2),
+        energy_available_wh=rounded(energy, 1), endurance_h=rounded(endurance, 3), range_km=rounded(range_km, 2),
+        stall_speed_mps=None, constraints=constraints, warnings=warnings,
+        assumptions={"method": "steady_cruise_no_wind_v2", "air_density_kg_m3": rho, "reference_area_m2": area,
+                     "mass_kg": mass, "eta_prop": eta_prop, "eta_system": eta_system, "energy_source": energy_source},
     )

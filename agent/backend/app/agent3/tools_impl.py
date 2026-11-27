@@ -18,16 +18,20 @@ from app.agent3.tools import Registry, ToolError, exposed_name
 
 def _sweep_for_task(state: Any, project_id: str, task_id: str) -> dict[str, Any] | None:
     """The sweep artifact produced by exactly this task, or None."""
-    store = getattr(state, "a3store", None)
-    for artifact in reversed(state.database.list_artifacts(project_id)):
-        if artifact.type != "aero_result":
-            continue
-        if (artifact.metadata or {}).get("task_id") != task_id:
-            continue
-        data = json.loads(state.artifacts.read_bytes(artifact.content_hash))
-        if data.get("mode") == "sweep":
-            return data
-    return None
+    import hashlib
+
+    matches = [artifact for artifact in state.database.list_artifacts(project_id)
+               if artifact.project_id == project_id and artifact.type == "aero_result"
+               and (artifact.metadata or {}).get("task_id") == task_id
+               and (artifact.metadata or {}).get("mode") == "sweep"]
+    if len(matches) != 1:
+        return None
+    artifact = matches[0]
+    raw = state.artifacts.read_bytes(artifact.content_hash)
+    if len(raw) != artifact.size_bytes or hashlib.sha256(raw).hexdigest() != artifact.content_hash:
+        return None
+    data = json.loads(raw)
+    return {**data, "artifact_ref": artifact.id} if isinstance(data, dict) and data.get("mode") == "sweep" else None
 
 
 def _schema(properties: dict[str, Any], required: list[str] | None = None) -> dict[str, Any]:
@@ -411,29 +415,47 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                           data={"task_id": task.id, "status": task.status})
 
     def performance_evaluate(args: dict[str, Any]) -> ToolResult:
-        from app.domain.schemas import Requirements
+        from app.domain.schemas import Requirements, TaskStatus
         from app.skills.performance.performance import compute_performance
-        from app.skills.sizing.sizing import SizingResult
+        from app.skills.sizing.sizing import RHO_SL, SizingResult
 
-        requirements_payload = state.database.get_requirements(project_id)
-        sizing_payload = state.database.get_sizing(project_id)
+        requirements_payload = args.get("requirements") or state.database.get_requirements(project_id)
+        sizing_payload = args.get("sizing") or state.database.get_sizing(project_id)
         if requirements_payload is None or sizing_payload is None:
-            raise RuntimeError("性能评估需要已确认的需求和一次尺寸估算")
-        task_id = str(args.get("task_id") or "")
-        cases = _sweep_for_task(state, project_id, task_id).get("cases") if task_id and _sweep_for_task(state, project_id, task_id) else []
-        if not cases:
-            raise RuntimeError("没有可用的扫描结果；先提交一次分析作业并等待完成")
-        result = compute_performance(Requirements.model_validate(requirements_payload),
-                                     SizingResult.model_validate(sizing_payload), cases)
-        return ToolResult(call_id="", ok=True,
-                          summary=f"L/D {result.lift_to_drag:.1f} · 续航 {result.endurance_h:.2f} h",
-                          data={"lift_to_drag": result.lift_to_drag,
-                                "endurance_h": result.endurance_h,
-                                "range_km": result.range_km,
-                                "cruise_power_w": result.cruise_power_w,
-                                "stall_speed_mps": result.stall_speed_mps,
-                                "task_id": task_id,
-                                "warnings": result.warnings})
+            raise ToolError("性能评估需要同一设计的需求和尺寸数据。", code="PERFORMANCE_INPUTS_REQUIRED")
+        task_id = str(args.get("run_id") or args.get("task_id") or "")
+        task = state.database.get_task(task_id) if task_id else None
+        sweep = (_sweep_for_task(state, project_id, task_id)
+                 if task and task.project_id == project_id and task.status == TaskStatus.succeeded else None)
+        if not sweep or not sweep.get("cases"):
+            raise ToolError("请提供本项目已完成、可读取的扫描作业。", code="AVAILABLE_EVIDENCE_REQUIRED")
+        sizing = SizingResult.model_validate(sizing_payload)
+        requirements = Requirements.model_validate(requirements_payload)
+        from math import isclose, isfinite
+        from app.agent3.isolated_jobs import PROVENANCE
+        basis = args.get("cruise_basis")
+        cases = sweep["cases"]
+        area, density, compatible = sizing.wing_area_m2, RHO_SL, False
+        if basis is not None:
+            inputs = task.payload.get("inputs") or {}
+            reference = (sweep.get("reference") or {}).get("sref")
+            values = (basis.get("meters_per_native_unit"), basis.get("air_density_kg_m3"), basis.get("mach"), basis.get("reynolds"), basis.get("beta_deg"))
+            if (not all(type(value) in (int, float) and isfinite(value) for value in values)
+                    or min(values[:2]) <= 0 or values[2] < 0 or values[3] <= 0
+                    or not basis.get("snapshot_sha256") or basis["snapshot_sha256"] != inputs.get("snapshot_sha256")
+                    or sweep.get("provenance") != PROVENANCE or sweep.get("inputs") != inputs
+                    or not isinstance(reference, (float, int)) or not isfinite(reference) or reference <= 0):
+                raise ToolError("巡航依据必须指向实际扫描的快照摘要，并包含明确的长度单位换算、密度和无量纲工况。", code="PERFORMANCE_BASIS_MISMATCH")
+            length_scale, density, mach, reynolds, beta = values
+            area = reference * length_scale ** 2
+            compatible = all(all(type(row.get(key)) in (float, int) and isclose(row[key], expected, rel_tol=1e-5, abs_tol=1e-6)
+                                 for key, expected in (("mach", mach), ("reynolds", reynolds), ("beta", beta))) for row in cases)
+        result = compute_performance(requirements, sizing, cases, reference_area_m2=area,
+                                     air_density_kg_m3=density, evidence_compatible=compatible)
+        summary = (f"指定巡航工况估算：L/D {result.lift_to_drag:.2f}"
+                   if result.lift_to_drag is not None else "已记录巡航所需 CL；尚无适用的巡航证据")
+        return ToolResult(call_id="", ok=True, summary=summary, data={**result.model_dump(mode="json"),
+                          "run_id": task_id, "artifact_ref": sweep["artifact_ref"], "cruise_basis": basis})
 
     candidates = CandidateStore(store)
 
@@ -552,8 +574,13 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                  })),
         ToolSpec(name="geometry.build", description="按当前概念提交一次 OpenVSP 几何构建作业", family="engineering",
                  effect="execute", parameters=_schema({}), requires_approval=False),
-        ToolSpec(name="performance.evaluate", description="用指定扫描作业的结果计算巡航性能（不写模型）", family="engineering",
-                 effect="read", parameters=_schema({"task_id": {"type": "string"}}, ["task_id"])),
+        ToolSpec(name="performance.evaluate", description="用指定扫描作业做巡航证据检查；未能绑定 SI 参考面积/模型/工况时仅返回所需 CL，不外推性能。", family="engineering",
+                 effect="read", parameters=_schema({"run_id": {"type": "string"}, "task_id": {"type": "string"},
+                                                     "requirements": {"type": "object"}, "sizing": {"type": "object"},
+                                                     "cruise_basis": _schema({"snapshot_sha256": {"type": "string"},
+                                                        "meters_per_native_unit": {"type": "number"}, "air_density_kg_m3": {"type": "number"},
+                                                        "mach": {"type": "number"}, "reynolds": {"type": "number"}, "beta_deg": {"type": "number"}},
+                                                        ["snapshot_sha256", "meters_per_native_unit", "air_density_kg_m3", "mach", "reynolds", "beta_deg"])})),
         ToolSpec(name="candidate.create", description="创建一个候选改动（不修改模型）", family="candidate",
                  effect="write", parameters=_schema({
                      "changes": {"type": "array", "items": {"type": "object"}},

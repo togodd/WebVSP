@@ -494,6 +494,8 @@ class AppState:
             Requirements.model_validate(requirements_payload),
             SizingResult.model_validate(sizing_payload),
             sweep.get("cases") or [],
+            reference_area_m2=sizing_payload["wing_area_m2"],
+            air_density_kg_m3=1.225,
         )
         artifact = self.artifacts.create(
             artifact_id=new_id(),
@@ -508,8 +510,9 @@ class AppState:
         project.stage = DesignStage.performance
         project.updated_at = utcnow()
         self.database.save_project(project)
-        self.database.add_event(project.id, "performance", "performance",
-                                f"性能估算：续航 {result.endurance_h:.2f} h，航程 {result.range_km:.0f} km")
+        summary = (f"性能估算：续航 {result.endurance_h:.2f} h，航程 {result.range_km:.0f} km"
+                   if result.endurance_h is not None and result.range_km is not None else "性能评估：缺少与巡航工况匹配的证据")
+        self.database.add_event(project.id, "performance", "performance", summary)
         context.progress(0.9, "performance_done")
         return {"artifact_id": artifact.id, "endurance_h": result.endurance_h}
 
