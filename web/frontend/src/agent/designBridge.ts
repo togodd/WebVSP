@@ -11,38 +11,6 @@ const fail = (code: string, message: string, effect_state: 'no_change' | 'unknow
   ok: false, code, message, effect_state,
 })
 
-type CachedParameter = { id: string; name: string; groupName: string; group: string; container: string
-  active: boolean; lower: number | null; upper: number | null; value: number | null; type: number }
-
-/** Full parameter catalogues already read in this tab, keyed by candidate+geometry+station. */
-const catalogueCache = new Map<string, CachedParameter[]>()
-const CACHE_LIMIT = 24
-
-function selectFromCatalogue(catalogue: CachedParameter[], query: DesignInspection) {
-  let rows = catalogue
-  if (query.parameter_names?.length) {
-    const wanted = query.parameter_names.map(name => name.trim().toLowerCase())
-    const byName = new Map(rows.map(item => [item.name.toLowerCase(), item]))
-    return {
-      snapshot_sha256: '', geometries: undefined, geometry: undefined, surfaces: undefined,
-      section_id: undefined, parameters: wanted.map(name => byName.get(name)).filter(Boolean).slice(query.offset, query.offset + query.limit),
-      analysis_settings: undefined, total: wanted.filter(name => byName.has(name)).length, next_offset: null,
-      from_catalogue: true,
-    }
-  }
-  if (query.parameter_query) {
-    const term = query.parameter_query.trim().toLowerCase()
-    rows = rows.filter(item => `${item.name} ${item.group} ${item.groupName}`.toLowerCase().includes(term))
-  }
-  const pageRows = rows.slice(query.offset, query.offset + query.limit)
-  return {
-    snapshot_sha256: '', geometries: undefined, geometry: undefined, surfaces: undefined,
-    section_id: undefined, parameters: pageRows, analysis_settings: undefined,
-    total: rows.length, next_offset: query.offset + query.limit < rows.length ? query.offset + query.limit : null,
-    from_catalogue: true,
-  }
-}
-
 async function sha256(bytes: Uint8Array<ArrayBuffer>) {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
   return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('')
@@ -140,27 +108,10 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
       }
       if (api === 'engineering_design_candidate_inspect') {
         const query = args.query as DesignInspection
-        // A full catalogue read already happened for this geometry? Answer name and
-        // substring probes from it instead of paying another worker round-trip. This is
-        // what stops a model from "discovering" a geometry one parameter at a time.
-        const key = `${args.snapshot_sha256}:${query.geometry_id ?? ''}:${query.section ? `${query.section.surface_index}/${query.section.section_index}` : ''}`
-        const cached = catalogueCache.get(key)
-        const filtered = cached ? selectFromCatalogue(cached, query) : null
-        if (filtered) return filtered
+        // The worker is the source of truth for exact-name resolution, station
+        // scope and optional fields; don't synthesize a partial cache receipt.
         const { inspectIsolatedDesign } = await import('./isolatedSweep')
-        const reply = await inspectIsolatedDesign({ bytes, name }, query)
-        if (!query.geometry_id && !query.parameter_query && !query.parameter_names && reply.geometries === undefined) {
-          return reply
-        }
-        if (query.geometry_id && !query.parameter_query && !query.parameter_names && query.offset === 0
-            && (reply.total ?? 0) <= (query.limit ?? 0) && reply.parameters?.length) {
-          if (catalogueCache.size >= CACHE_LIMIT) {
-            const oldest = catalogueCache.keys().next().value
-            if (oldest) catalogueCache.delete(oldest)
-          }
-          catalogueCache.set(key, reply.parameters.map(item => ({ ...item })))
-        }
-        return reply
+        return await inspectIsolatedDesign({ bytes, name }, query)
       }
       if (api === 'engineering_design_candidate_preview') {
         const [{ previewIsolatedDesign }, { showCandidatePreview }] = await Promise.all([

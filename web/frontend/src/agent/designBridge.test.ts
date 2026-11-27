@@ -3,7 +3,7 @@ import { openCandidateAsModel, runAgentDesign } from './designBridge'
 import { useCandidateView } from './candidateView'
 
 const mocks = vi.hoisted(() => ({ getInfo: vi.fn(), listTypes: vi.fn(), close: vi.fn(), capture: vi.fn(),
-  apply: vi.fn(), build: vi.fn(), analyze: vi.fn(), open: vi.fn(), write: vi.fn(), read: vi.fn() }))
+  apply: vi.fn(), build: vi.fn(), analyze: vi.fn(), inspect: vi.fn(), open: vi.fn(), write: vi.fn(), read: vi.fn() }))
 vi.mock('../api/wasmEngine', () => ({
   captureAgentDesignSnapshot: mocks.capture,
   applyAgentDesignSnapshot: mocks.apply,
@@ -17,7 +17,7 @@ vi.mock('../modeling', () => ({
   ModelingError: class extends Error {},
 }))
 vi.mock('./analysisBridge', () => ({ startIsolatedAnalysis: mocks.analyze }))
-vi.mock('./isolatedSweep', () => ({ buildIsolatedDesign: mocks.build }))
+vi.mock('./isolatedSweep', () => ({ buildIsolatedDesign: mocks.build, inspectIsolatedDesign: mocks.inspect }))
 
 const target = { session_id: 'session', project_id: 'project', run_id: 'run' }
 const identity = { sessionId: 'session', modelEpoch: '1' }
@@ -124,6 +124,26 @@ describe('Agent design bridge', () => {
     expect(useCandidateView.getState().label).toBe('Other base')
     expect(mocks.open).toHaveBeenCalledOnce()
     expect(mocks.write).toHaveBeenCalledOnce()
+  })
+
+  it('retains the frozen receipt and its pagination after a full catalogue read', async () => {
+    const geometry = { id: 'wing', name: 'Wing', type: 'WING', parent: null }
+    const surfaces = [{ id: 'surface', xsecs: ['station'] }]
+    const parameters = ['Span', 'Sweep'].map((name, id) => ({ id: `p${id}`, name, groupName: 'XSec_1', group: 'XSec',
+      container: 'station', active: true, lower: 0, upper: 40, value: id + 1, type: 0 }))
+    const context = { snapshot_sha256: snapshot.snapshot_sha256, geometry, surfaces, section_id: 'station', total: 2 }
+    mocks.inspect.mockResolvedValueOnce({ ...context, parameters, next_offset: null })
+      .mockResolvedValueOnce({ ...context, parameters: [parameters[0]], next_offset: 1 })
+      .mockResolvedValueOnce({ ...context, parameters: [parameters[1]], next_offset: null })
+    const scope = { geometry_id: 'wing', section: { surface_index: 0, section_index: 0 } }
+    const inspect = (query: Record<string, unknown>) => runAgentDesign('engineering_design_candidate_inspect', target,
+      { ...snapshot, query: { ...scope, ...query } })
+    expect(await inspect({ offset: 0, limit: 10 })).toEqual({ ...context, parameters, next_offset: null })
+    expect(await inspect({ offset: 0, limit: 1, parameter_names: ['Span', 'Sweep'] }))
+      .toEqual({ ...context, parameters: [parameters[0]], next_offset: 1 })
+    expect(await inspect({ offset: 1, limit: 1, parameter_names: ['Span', 'Sweep'] }))
+      .toEqual({ ...context, parameters: [parameters[1]], next_offset: null })
+    expect(mocks.inspect).toHaveBeenCalledTimes(3)
   })
 
   it('never gives corrupt bytes to a worker', async () => {
