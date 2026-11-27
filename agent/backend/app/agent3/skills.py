@@ -53,6 +53,34 @@ KNOWN_PERMISSIONS = {
 }
 
 
+def ensure_builtin_skills(store: AgentStore) -> None:
+    """Publish trusted, method-only packages bundled with this installation."""
+    import shutil
+
+    module = Path(__file__).resolve()
+    sources = (module.parents[3] / "skills", module.parents[2] / "skills")
+    source = next((path for path in sources if (path / "engineering-methods" / "SKILL.md").is_file()), sources[0])
+    target_root = store.path.parent / "builtin-skills"
+    target_root.mkdir(exist_ok=True)
+    # Publish every bundled package: a hardcoded list silently drops new skills.
+    for package in sorted(path for path in source.iterdir() if (path / "SKILL.md").is_file()):
+        name = package.name
+        manifest = parse_skill(package / "SKILL.md")
+        if manifest["allowed_tools"]:
+            raise ValueError("Built-in method skills cannot grant executable tools")
+        target = target_root / f"{name}-{manifest['digest']}"
+        if not target.exists():
+            shutil.copytree(package, target)
+        with store._connect() as connection:
+            existing = connection.execute("SELECT id FROM a3_skills WHERE project_id='reference' AND name=? AND digest=?",
+                                          (name, manifest["digest"])).fetchone()
+            if existing:
+                continue
+            connection.execute("UPDATE a3_skills SET enabled=0 WHERE project_id='reference' AND name=?", (name,))
+            connection.execute("INSERT INTO a3_skills(id,project_id,name,version,path,enabled,digest,permissions,created_at,state) VALUES(?, 'reference', ?, ?, ?, 1, ?, '[]', datetime('now'), 'enabled')",
+                               (new_id("sk_"), name, manifest["version"], str(target), manifest["digest"]))
+
+
 def _parse_frontmatter(front: str) -> dict[str, str]:
     """A small YAML subset: scalars, quoted strings and `>` / `|` block scalars."""
     meta: dict[str, str] = {}
@@ -74,6 +102,19 @@ def _parse_frontmatter(front: str) -> dict[str, str]:
             joined = " ".join(part for part in block if part) if value.startswith(">") else "\n".join(block)
             meta[key] = joined.strip()
             continue
+        if value.startswith("[") and value.endswith("]"):
+            # Inline YAML list: allowed-tools: []
+            meta[key] = ", ".join(item.strip().strip("'\"") for item in value[1:-1].split(",") if item.strip())
+            continue
+        if not value:
+            # Block list: allowed-tools: followed by "  - tool" lines.
+            items: list[str] = []
+            while index < len(lines) and lines[index].startswith(" ") and lines[index].strip().startswith("-"):
+                items.append(lines[index].strip()[1:].strip().strip("'\""))
+                index += 1
+            if items:
+                meta[key] = ", ".join(items)
+                continue
         if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
             value = value[1:-1]
         meta[key] = value
@@ -91,7 +132,9 @@ def parse_skill(path: Path) -> dict[str, Any]:
         raise ValueError("skill name must be lowercase kebab-case")
     if not meta.get("description"):
         raise ValueError("skill needs a description")
-    raw_tools = meta.get("allowed-tools", "") or ""
+    raw_tools = meta.get("allowed-tools", meta.get("allowed_tools", "")) or ""
+    if raw_tools.strip() in ("[]", ""):
+        raw_tools = ""
     requested = [item.strip().strip("'\"") for item in re.split(r"[\s,]+", raw_tools) if item.strip()]
     unknown = [item for item in requested if item not in KNOWN_PERMISSIONS]
     if unknown:
@@ -143,16 +186,19 @@ def list_scripts(skill_dir: Path) -> list[str]:
 def list_skills(store: AgentStore, project_id: str) -> list[dict[str, Any]]:
     with store._connect() as connection:
         rows = connection.execute(
-            "SELECT * FROM a3_skills WHERE project_id = ? ORDER BY name, rowid DESC",
-            (project_id,)).fetchall()
+            "SELECT * FROM a3_skills WHERE project_id IN (?, 'reference')"
+            " ORDER BY CASE WHEN project_id='reference' THEN 1 ELSE 0 END, name, rowid DESC", (project_id,)).fetchall()
     out = []
     for row in rows:
         item = dict(row)
+        item["shared"] = row["project_id"] == "reference"
         item["permissions"] = json.loads(item.get("permissions") or "[]")
+        directory = store.resolve_data_path(row["path"])
+        item["path"] = str(directory)
         try:
-            manifest = parse_skill(Path(row["path"]) / "SKILL.md")
+            manifest = parse_skill(directory / "SKILL.md")
             item["description"] = manifest["description"]
-            item["scripts"] = list_scripts(Path(row["path"]))
+            item["scripts"] = list_scripts(directory)
         except Exception:  # noqa: BLE001 - a moved skill still lists, without details
             item["scripts"] = []
         out.append(item)
@@ -163,10 +209,10 @@ def diff(store: AgentStore, project_id: str, name: str) -> dict[str, Any]:
     """Compare the newest installed version with the newest enabled one."""
     with store._connect() as connection:
         installed = connection.execute(
-            "SELECT * FROM a3_skills WHERE project_id = ? AND name = ? ORDER BY rowid DESC LIMIT 1",
-            (project_id, name)).fetchone()
+            "SELECT * FROM a3_skills WHERE project_id IN (?, 'reference') AND name = ?"
+            " ORDER BY rowid DESC LIMIT 1", (project_id, name)).fetchone()
         enabled = connection.execute(
-            "SELECT * FROM a3_skills WHERE project_id = ? AND name = ? AND enabled = 1"
+            "SELECT * FROM a3_skills WHERE project_id IN (?, 'reference') AND name = ? AND enabled = 1"
             " ORDER BY rowid DESC LIMIT 1", (project_id, name)).fetchone()
     if installed is None:
         raise ValueError(f"没有名为 {name} 的 Skill")
@@ -195,8 +241,8 @@ def trial(store: AgentStore, project_id: str, name: str) -> dict[str, Any]:
     """Run the skill's fixtures in isolation. No tool is dispatched."""
     with store._connect() as connection:
         row = connection.execute(
-            "SELECT * FROM a3_skills WHERE project_id = ? AND name = ? ORDER BY rowid DESC LIMIT 1",
-            (project_id, name)).fetchone()
+            "SELECT * FROM a3_skills WHERE project_id IN (?, 'reference') AND name = ?"
+            " ORDER BY rowid DESC LIMIT 1", (project_id, name)).fetchone()
         if row is None:
             raise ValueError(f"没有名为 {name} 的 Skill")
         results = [{"fixture": item["name"], "expected": item["expect"], "status": "observed"}
@@ -211,12 +257,12 @@ def trial(store: AgentStore, project_id: str, name: str) -> dict[str, Any]:
 def enable(store: AgentStore, project_id: str, name: str) -> dict[str, Any]:
     with store._connect() as connection:
         row = connection.execute(
-            "SELECT * FROM a3_skills WHERE project_id = ? AND name = ? AND state = 'trialled'"
-            " ORDER BY rowid DESC LIMIT 1", (project_id, name)).fetchone()
+            "SELECT * FROM a3_skills WHERE project_id IN (?, 'reference') AND name = ?"
+            " AND state = 'trialled' ORDER BY rowid DESC LIMIT 1", (project_id, name)).fetchone()
         if row is None:
             raise ValueError("先试跑测试夹具，通过后才能启用")
-        connection.execute("UPDATE a3_skills SET enabled = 0 WHERE project_id = ? AND name = ?",
-                           (project_id, name))
+        connection.execute("UPDATE a3_skills SET enabled = 0"
+                           " WHERE project_id IN (?, 'reference') AND name = ?", (project_id, name))
         connection.execute("UPDATE a3_skills SET enabled = 1, state = 'enabled' WHERE id = ?",
                            (row["id"],))
     return {"name": name, "enabled": True, "id": row["id"], "digest": row["digest"]}
@@ -225,7 +271,7 @@ def enable(store: AgentStore, project_id: str, name: str) -> dict[str, Any]:
 def revoke(store: AgentStore, project_id: str, name: str) -> dict[str, Any]:
     with store._connect() as connection:
         connection.execute("UPDATE a3_skills SET enabled = 0, state = 'revoked'"
-                           " WHERE project_id = ? AND name = ?", (project_id, name))
+                           " WHERE project_id IN (?, 'reference') AND name = ?", (project_id, name))
     return {"name": name, "enabled": False}
 
 
@@ -234,15 +280,25 @@ def load(store: AgentStore, project_id: str, name: str,
     with store._connect() as connection:
         if digest:
             row = connection.execute(
-                "SELECT * FROM a3_skills WHERE project_id = ? AND name = ? AND digest = ?"
-                " ORDER BY rowid DESC LIMIT 1", (project_id, name, digest)).fetchone()
+                "SELECT * FROM a3_skills WHERE project_id IN (?, 'reference') AND name = ? AND digest = ?"
+                " AND enabled = 1 AND state != 'revoked' ORDER BY project_id = ? DESC, rowid DESC LIMIT 1",
+                (project_id, name, digest, project_id)).fetchone()
         else:
             row = connection.execute(
-                "SELECT * FROM a3_skills WHERE project_id = ? AND name = ? AND enabled = 1"
-                " ORDER BY rowid DESC LIMIT 1", (project_id, name)).fetchone()
+                "SELECT * FROM a3_skills WHERE project_id IN (?, 'reference') AND name = ?"
+                " AND enabled = 1 AND state != 'revoked' ORDER BY project_id = ? DESC, rowid DESC LIMIT 1",
+                (project_id, name, project_id)).fetchone()
     if row is None:
         return None
-    manifest = parse_skill(Path(row["path"]) / "SKILL.md")
-    return {"name": row["name"], "version": row["version"], "path": row["path"],
+    directory = store.resolve_data_path(row["path"])
+    try:
+        manifest = parse_skill(directory / "SKILL.md")
+    except FileNotFoundError as error:
+        raise ValueError(
+            f"Skill {row['name']} is registered at {row['path']}, which is missing from the "
+            f"current data directory ({store.path.parent}). Re-upload the skill package.") from error
+    if manifest["digest"] != row["digest"]:
+        return None
+    return {"name": row["name"], "version": row["version"], "path": str(directory),
             "digest": row["digest"], "allowed_tools": manifest["allowed_tools"],
-            "scripts": list_scripts(Path(row["path"])), "body": manifest["body"]}
+            "scripts": list_scripts(directory), "body": manifest["body"]}

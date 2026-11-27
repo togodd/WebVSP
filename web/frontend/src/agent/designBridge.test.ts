@@ -1,0 +1,93 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { runAgentDesign } from './designBridge'
+
+const mocks = vi.hoisted(() => ({ getInfo: vi.fn(), listTypes: vi.fn(), close: vi.fn(), capture: vi.fn(), apply: vi.fn(), build: vi.fn(), analyze: vi.fn() }))
+vi.mock('../api/wasmEngine', () => ({
+  captureAgentDesignSnapshot: mocks.capture,
+  applyAgentDesignSnapshot: mocks.apply,
+  WasmEngineError: class extends Error {},
+}))
+vi.mock('../modeling', () => ({
+  createBrowserModelingService: () => ({ model: { getInfo: mocks.getInfo }, geometry: { listTypes: mocks.listTypes }, close: mocks.close }),
+  ModelingError: class extends Error {},
+}))
+vi.mock('./analysisBridge', () => ({ startIsolatedAnalysis: mocks.analyze }))
+vi.mock('./isolatedSweep', () => ({ buildIsolatedDesign: mocks.build }))
+
+const target = { session_id: 'session', project_id: 'project', run_id: 'run' }
+const identity = { sessionId: 'session', modelEpoch: '1' }
+const context = { sessionId: 'session', engineRevision: 3, engineVersion: 'native' }
+const current = { identity, context, fileName: 'Test Wing.vsp3', geometries: [] }
+const bytes = new TextEncoder().encode('base')
+const snapshot = { snapshot_sha256: 'cae662172fd450bb0cd710a769079c05bfc5d8e35efa6576edc7d0377afdd4a2', snapshot_base64: 'YmFzZQ==' }
+const args = { ...snapshot, identity, base_revision: 3, base: snapshot }
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  mocks.getInfo.mockResolvedValue(current)
+  mocks.listTypes.mockResolvedValue(['FUSELAGE', 'WING', 'CUSTOM'])
+  mocks.capture.mockResolvedValue({ bytes, name: current.fileName })
+})
+
+describe('Agent design bridge', () => {
+  it('captures a stable native base and reports only supported built-in types', async () => {
+    expect(await runAgentDesign('engineering_design_snapshot', target, {})).toEqual({
+      ...snapshot, identity, context, model_name: current.fileName, geometry_count: 0, geometry_types: ['FUSELAGE', 'WING'],
+    })
+    expect(mocks.apply).not.toHaveBeenCalled()
+    expect(mocks.close).toHaveBeenCalledOnce()
+  })
+
+  it('rejects a live NGon mesh that cannot round-trip through a native snapshot', async () => {
+    mocks.getInfo.mockResolvedValueOnce({ ...current, geometries: [{ type: 'NGonMesh' }] })
+    expect(await runAgentDesign('engineering_design_snapshot', target, {}))
+      .toMatchObject({ ok: false, code: 'UNSUPPORTED_GEOMETRY' })
+    expect(mocks.capture).not.toHaveBeenCalled()
+  })
+
+  it('does not accept a base if capture observes a changed revision', async () => {
+    mocks.getInfo.mockResolvedValueOnce(current).mockResolvedValueOnce({ ...current, context: { ...context, engineRevision: 4 } })
+    expect(await runAgentDesign('engineering_design_snapshot', target, {})).toMatchObject({ ok: false, code: 'STALE_BASE' })
+  })
+
+  it('rejects unbound, stale, or corrupt applies before dispatch', async () => {
+    expect(await runAgentDesign('engineering_design_candidate_apply', { ...target, session_id: 'other' }, args))
+      .toMatchObject({ ok: false, code: 'INVALID_ARGUMENT', effect_state: 'no_change' })
+    expect(await runAgentDesign('engineering_design_candidate_apply', target, { ...args, base_revision: 2 }))
+      .toMatchObject({ ok: false, code: 'STALE_BASE', effect_state: 'no_change' })
+    expect(await runAgentDesign('engineering_design_candidate_apply', target, { ...args, snapshot_sha256: '0'.repeat(64) }))
+      .toMatchObject({ ok: false, code: 'INVALID_ARGUMENT', effect_state: 'no_change' })
+    expect(mocks.apply).not.toHaveBeenCalled()
+  })
+
+  it('requires a verified new epoch and revision after guarded apply', async () => {
+    mocks.getInfo.mockResolvedValueOnce(current).mockResolvedValueOnce({ ...current,
+      identity: { ...identity, modelEpoch: '2' }, context: { ...context, engineRevision: 4 }, geometries: [{ id: 'new' }],
+    })
+    expect(await runAgentDesign('engineering_design_candidate_apply', target, args)).toMatchObject({ geometry_count: 1 })
+    expect(mocks.apply).toHaveBeenCalledWith(bytes, bytes, '1', 3)
+    expect(await runAgentDesign('engineering_design_candidate_apply', target, args))
+      .toMatchObject({ ok: false, code: 'OUTCOME_UNKNOWN', effect_state: 'unknown' })
+  })
+
+  it('dispatches up to 128 operations and rejects larger batches before building', async () => {
+    const operations = Array.from({ length: 128 }, (_, index) => ({ kind: 'add_geometry', ref: `g${index}`, type: 'WING' }))
+    const readback = operations.map(op => ({ ...op, geometry_id: op.ref }))
+    mocks.build.mockResolvedValue({ bytes, snapshotSha256: snapshot.snapshot_sha256, readback, geometryCount: 128 })
+    expect(await runAgentDesign('engineering_design_candidate_create', target, { ...snapshot, operations }))
+      .toMatchObject({ readback, geometry_count: 128 })
+    // The build also returns the native mesh so the viewport can show it immediately.
+    expect(mocks.build).toHaveBeenCalledWith({ bytes, name: '' }, operations, { display: true })
+    expect(await runAgentDesign('engineering_design_candidate_create', target, {
+      ...snapshot, operations: [...operations, { ...operations[0], ref: 'overflow' }],
+    })).toMatchObject({ ok: false, code: 'INVALID_ARGUMENT' })
+    expect(mocks.build).toHaveBeenCalledOnce()
+  })
+
+  it('never gives corrupt bytes to a worker', async () => {
+    expect(await runAgentDesign('engineering_design_candidate_create', target, {
+      ...snapshot, snapshot_base64: 'b3RoZXI=', operations: [{ kind: 'add_geometry', ref: 'wing', type: 'WING' }],
+    })).toMatchObject({ ok: false, code: 'BUILD_FAILED' })
+    expect(mocks.build).not.toHaveBeenCalled()
+  })
+})

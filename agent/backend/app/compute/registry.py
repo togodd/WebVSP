@@ -16,6 +16,7 @@ from app.compute.host import ComputeHost
 class HostRegistry:
     def __init__(self) -> None:
         self._host: ComputeHost | None = None
+        self._sessions: dict[str, ComputeHost] = {}
         self._lock = threading.Lock()
         self._on_connect: list[Callable[[ComputeHost], None]] = []
         self._on_disconnect: list[Callable[[], None]] = []
@@ -30,17 +31,35 @@ class HostRegistry:
         with self._lock:
             return self._host
 
-    def connect(self, host: ComputeHost) -> None:
+    def sessions(self) -> dict[str, ComputeHost]:
+        """A copy of the live session map, for code that must not guess between tabs."""
+        with self._lock:
+            return dict(self._sessions)
+
+    def session(self, session_id: str | None) -> ComputeHost | None:
+        with self._lock:
+            return self._sessions.get(session_id) if session_id else None
+
+    def connect(self, host: ComputeHost, session_id: str | None = None) -> None:
         with self._lock:
             self._host = host
+            if session_id:
+                self._sessions[session_id] = host
         for callback in list(self._on_connect):
             callback(host)
 
-    def disconnect(self) -> None:
+    def disconnect(self, host: ComputeHost | None = None) -> None:
         with self._lock:
             was_connected = self._host is not None
-            self._host = None
-        if was_connected:
+            if host is None:
+                self._sessions.clear()
+                self._host = None
+            else:
+                self._sessions = {key: value for key, value in self._sessions.items() if value is not host}
+                if self._host is host:
+                    self._host = next(reversed(self._sessions.values()), None)
+            disconnected = self._host is None and was_connected
+        if disconnected:
             for callback in list(self._on_disconnect):
                 callback()
 

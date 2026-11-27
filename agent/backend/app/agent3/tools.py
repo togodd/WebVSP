@@ -7,6 +7,8 @@ immediately; write/execute tools stop at an approval event and resume later.
 """
 from __future__ import annotations
 
+import json
+import re
 import time
 from typing import Any, Callable
 
@@ -22,18 +24,35 @@ EFFECT_POLICY: dict[Effect, bool] = {
 }
 
 
+_NAME_SAFE = re.compile(r"[^A-Za-z0-9_-]")
+
+
+def exposed_name(name: str) -> str:
+    """Provider-safe function name: only letters, digits, `_` and `-` are allowed."""
+    return _NAME_SAFE.sub("_", name)
+
+
 class ToolError(RuntimeError):
-    pass
+    def __init__(self, message: str, *, code: str = "TOOL_ERROR", **data: Any):
+        super().__init__(message)
+        self.data = {"code": code, **data}
 
 
 class Registry:
     def __init__(self) -> None:
         self._specs: dict[str, ToolSpec] = {}
         self._handlers: dict[str, Callable[[dict[str, Any]], ToolResult]] = {}
+        self._originals: dict[str, Callable[[dict[str, Any]], ToolResult]] = {}
+        # Obvious spellings a model reaches for; a wrong name costs a whole turn.
+        self._aliases: dict[str, str] = {}
+
+    def alias(self, name: str, target: str) -> None:
+        self._aliases[name] = target
 
     def register(self, spec: ToolSpec, handler: Callable[[dict[str, Any]], ToolResult]) -> None:
         self._specs[spec.name] = spec
         self._handlers[spec.name] = handler
+        self._originals[spec.name] = handler
 
     def specs(self) -> list[ToolSpec]:
         return list(self._specs.values())
@@ -52,9 +71,18 @@ class Registry:
         } for spec in self._specs.values()]
 
     def needs_approval(self, spec: ToolSpec) -> bool:
+        if spec.approval != "default":
+            return spec.approval == "once"
         return spec.requires_approval or EFFECT_POLICY.get(spec.effect, True)
 
+    def apply_run_guard(self, runtime: Any) -> None:
+        """Wrap every handler with this run's budgets and duplicate detection."""
+        for name, handler in list(self._originals.items()):
+            self._handlers[name] = _guarded(self._specs[name], handler, runtime)
+
     def execute(self, call: ToolCall, thread_id: str) -> ToolResult:
+        if call.name in self._aliases:
+            call = ToolCall(id=call.id, name=self._aliases[call.name], arguments=call.arguments)
         spec = self._specs.get(call.name)
         if spec is None:
             return ToolResult(call_id=call.id, ok=False, error=f"unknown tool: {call.name}")
@@ -67,7 +95,128 @@ class Registry:
             return result
         except Exception as error:  # noqa: BLE001 - reported to the model as an observation
             return ToolResult(call_id=call.id, ok=False, error=str(error)[:800],
+                              data=error.data if isinstance(error, ToolError) else None,
                               duration_ms=round((time.perf_counter() - started) * 1000, 1))
+
+
+# Pure functions: identical arguments always give the identical answer, so repeating the
+# call cannot teach the caller anything. A model that loops on one of these burns the turn.
+DETERMINISTIC_TOOLS = {"calculate", "tail_sizing", "atmosphere"}
+# Reads that are stable until the candidate changes. A repeat with the same arguments
+# inside one run is a loop, not new information; a successful mutation clears them.
+STABLE_READS = {"design_candidate_inspect", "design_candidate_list"}
+# A model can loop on a read by varying one argument each time; a per-run cap turns that
+# into an explicit "use what you have" instead of an endless turn.
+DEFAULT_LIMITS = {"design_candidate_inspect": 24, "design_candidate_list": 6,
+                  "model_inspect": 8, "calculate": 30, "workspace_list": 8,
+                  # A build that keeps failing must not be retried all turn.
+                  # Building from the base is the expensive, duplicating path; edits are
+                  # how a design improves. Keep the create budget small.
+                  "design_candidate_create": 6, "design_component_edit": 24}
+MUTATIONS = {"design_candidate_create", "design_component_edit", "design_candidate_apply",
+             "design_candidate_apply_new_model", "design_new_base", "design_snapshot"}
+# These isolated builds have artifact effects and default to cheap cost, but a failed
+# native build is still expensive. Do not extend this policy to other artifact tools.
+FAILURE_GUARDED_BUILDS = {"design_candidate_create": "base_ref",
+                          "design_component_edit": "candidate_ref"}
+
+
+def _build_failure_key(name: str, args: dict[str, Any], runtime: Any) -> str:
+    """Equivalent frozen inputs share failures, regardless of artifact ID or label.
+
+    Resolve lineage refs to snapshot hashes so a freshly captured identical base cannot
+    bypass the guard. A different snapshot remains retryable: native parameter validity
+    can depend on its geometry/driver state. Unknown refs retain their original identity.
+    """
+    ref_field = FAILURE_GUARDED_BUILDS[name]
+    normalized = {key: value for key, value in args.items() if key != "label"}
+    database = getattr(getattr(runtime, "state", None), "database", None)
+    if database is not None and isinstance(normalized.get(ref_field), str):
+        item = database.get_artifact(normalized[ref_field])
+        if item is not None:
+            normalized[ref_field] = {"snapshot_sha256": item.content_hash}
+    operations = normalized.get("operations")
+    if isinstance(operations, list):
+        # Notes are explicitly ignored by the native builder. Keep target IDs, order,
+        # sections, groups and values intact so corrected operations can run.
+        normalized["operations"] = [
+            {key: value for key, value in operation.items() if key != "note"}
+            if isinstance(operation, dict) else operation for operation in operations]
+    return name + "\0" + json.dumps({
+        "run_id": getattr(runtime, "_run_id", None) or getattr(runtime, "_browser_run", None),
+        "arguments": normalized,
+    }, sort_keys=True, default=str)
+
+
+def _guarded(spec: ToolSpec, handler: Callable[[dict[str, Any]], ToolResult],
+             runtime: Any) -> Callable[[dict[str, Any]], ToolResult]:
+    """Ration expensive work and stop an identical expensive call from repeating.
+
+    Cheap reads are left alone: polling status or re-reading a file can legitimately
+    return something new. The budget lives on the runtime, so it resets per run.
+    """
+    def run(args: dict[str, Any]) -> ToolResult:
+        uses: dict[str, int] = runtime.__dict__.setdefault("_tool_uses", {})
+        seen: dict[str, str] = runtime.__dict__.setdefault("_expensive_calls", {})
+        failures: dict[str, int] = runtime.__dict__.setdefault("_expensive_failures", {})
+        key = spec.name + "\0" + json.dumps(args, sort_keys=True, default=str)
+        repeated = (spec.cost == "expensive" or spec.name in DETERMINISTIC_TOOLS
+                    or spec.name in STABLE_READS)
+        build = spec.name in FAILURE_GUARDED_BUILDS
+        # Successful no-change edits are replayable only for equivalent operations.
+        no_change: dict[str, ToolResult] = runtime.__dict__.setdefault("_no_change_edits", {})
+        is_edit = spec.name == "design_component_edit"
+        failure_key = _build_failure_key(spec.name, args, runtime) if build else key
+        no_change_key = failure_key if is_edit else ""
+        if no_change_key and no_change_key in no_change:
+            return no_change[no_change_key].model_copy(deep=True)
+        if repeated and key in seen:
+            raise ToolError(
+                f"{spec.name} 已用相同参数执行过；结果：{seen[key]}。不要重复调用，"
+                "请使用该结果，或换参数后说明原因。", code="DUPLICATE_CALL",
+                previous_result=seen[key])
+        if (repeated or build) and failures.get(failure_key, 0) >= 2:
+            # Echo the last real reason: "change your inputs" is useless without it.
+            previous = (runtime.__dict__.get("_last_failure") or {}).get(failure_key)
+            raise ToolError(
+                f"{spec.name} 对相同原生输入已失败两次，重复不会改变结果。"
+                + (f"上次失败原因：{previous}" if previous else "")
+                + " 请按该原因修改操作（参数名、站位、形状或数值），或换一个不同的快照。",
+                code="DUPLICATE_FAILURE", attempts=failures[failure_key], previous_error=previous)
+        limit = spec.max_per_run if spec.max_per_run is not None else DEFAULT_LIMITS.get(spec.name)
+        if limit is not None and uses.get(spec.name, 0) >= limit:
+            raise ToolError(
+                f"{spec.name} 本轮成功调用已达 {limit} 次。用已有结果继续（建模/分析/回答），"
+                "不要再重复读取；确实缺数据时说明缺什么。",
+                code="TOOL_BUDGET", limit=limit)
+        try:
+            result = handler(args)
+        except Exception:
+            # Registry.execute turns raised handler failures into observations too.
+            # Count them for isolated builds just like an explicit failed result.
+            if build:
+                failures[failure_key] = failures.get(failure_key, 0) + 1
+            raise
+        changed = (result.data or {}).get("changed") if isinstance(result.data, dict) else None
+        if spec.name in MUTATIONS and result.ok and changed is not False:
+            # A successful mutation can stale earlier reads; a reported no-op cannot.
+            for stale in [item for item in seen if item.split("\0", 1)[0] in STABLE_READS]:
+                seen.pop(stale, None)
+        if is_edit and result.ok and changed is False:
+            no_change[no_change_key] = result.model_copy(deep=True)
+        if result.ok:
+            if build:
+                failures.pop(failure_key, None)
+            if repeated:
+                uses[spec.name] = uses.get(spec.name, 0) + 1
+                seen[key] = (result.summary or "ok")[:200]
+        elif repeated or build:
+            # Failed builds do not consume a success budget; only equivalent failed
+            # inputs are stopped. Corrected operations and other tools stay available.
+            failures[failure_key] = failures.get(failure_key, 0) + 1
+            runtime.__dict__.setdefault("_last_failure", {})[failure_key] = str(result.error or "")[:300]
+        return result
+    return run
 
 
 def approval_for(run_id: str, thread_id: str, call: ToolCall, reason: str,

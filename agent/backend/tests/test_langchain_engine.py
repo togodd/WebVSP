@@ -19,7 +19,7 @@ from app.config import Settings
 class ToolThenAnswer(BaseChatModel):
     """Calls memory.propose once, then answers from the tool result."""
 
-    tool_name: str = "memory.propose"
+    tool_name: str = "memory_propose"
 
     @property
     def _llm_type(self) -> str:
@@ -85,6 +85,11 @@ def test_langchain_engine_approval_writes_through(monkeypatch):
         memory = client.get("/api/agent3/memory", params={"project_id": pid}).json()
         assert memory and memory[0]["status"] == "proposed"
         assert state.a3store.get_thread(tid).status == "idle"
+        events = state.a3store.list_events(tid)
+        call = next(event for event in events if event.type == "tool_call")
+        result = next(event for event in events if event.type == "tool_result")
+        assert result.payload["call_id"] == call.payload["call_id"] == "call_test_1"
+        assert result.payload["ok"] is True
 
 
 def test_the_engine_is_always_langchain(monkeypatch):

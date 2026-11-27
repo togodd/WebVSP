@@ -58,7 +58,7 @@ def test_the_same_approval_cannot_write_twice():
     with _client() as client:
         pid, tid = _thread(client)
         client.app.state.agent.a3llm_override = tool_then_answer_model(
-            "memory.propose", {"text": "优先电动", "kind": "preference"})
+            "memory_propose", {"text": "优先电动", "kind": "preference"})
         events = run_turn(client, tid, "记住我偏好电动")
         approval = next(e for e in events if e["type"] == "approval_requested")
         first = client.post(f"/api/agent3/approvals/{approval['payload']['approval_id']}",
@@ -96,7 +96,7 @@ def test_approval_does_not_store_transcript_in_tool_arguments():
     with _client() as client:
         _, tid = _thread(client)
         client.app.state.agent.a3llm_override = tool_then_answer_model(
-            "memory.propose", {"text": "优先电动", "kind": "preference"})
+            "memory_propose", {"text": "优先电动", "kind": "preference"})
         events = run_turn(client, tid, "记住我偏好电动")
         approval = next(e for e in events if e["type"] == "approval_requested")
         stored = client.app.state.agent.a3store.get_approval(approval["payload"]["approval_id"])

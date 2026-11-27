@@ -47,13 +47,13 @@ export function EngineeringInspector() {
 
   return (
     <div className="inspector" data-testid="engineering-inspector">
-      <header className="inspector-head">
-        <span className="inspector-title">{l('工程检查器', 'Engineering inspector')}</span>
+      <div className="inspector-head">
+        <span>{l('项目阶段', 'Project stage')}</span>
         <span className="inspector-stage">{project.project.stage}</span>
-      </header>
+      </div>
 
       <section className="inspector-section">
-        <h4>{l('需求', 'Requirements')}</h4>
+        <h3>{l('需求', 'Requirements')}</h3>
         {requirements ? (
           <dl className="inspector-grid">
             <div><dt>MTOW</dt><dd>{requirements.aircraft.mtow ? `${num(requirements.aircraft.mtow.normalized_value, 1)} kg` : '—'}</dd></div>
@@ -70,45 +70,47 @@ export function EngineeringInspector() {
 
       {comparison && (
         <section className="inspector-section" data-testid="inspector-comparison">
-          <h4>
+          <h3>
             {l('概念比较', 'Concept comparison')}
             {comparison.recommended_id && (
               <span className="inspector-hint">
                 {l('推荐：', 'recommended: ')}{comparison.recommended_id.replace('concept-', '')}
               </span>
             )}
-          </h4>
-          <table className="inspector-table">
-            <thead>
-              <tr>
-                <th>{l('方案', 'Concept')}</th>
-                <th>{l('面积', 'Area')}</th>
-                <th>{l('失速', 'Stall')}</th>
-                <th>{l('功率', 'Power')}</th>
-                <th>L/D</th>
-                <th>{l('状态', 'Status')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {comparison.results.map((result) => {
-                const candidate = comparison.candidates.find((item) => item.id === result.concept_id)
-                const violated = result.constraints.filter((item) => item.status === 'violated').length
-                return (
-                  <tr
-                    key={result.concept_id}
-                    className={`${result.concept_id === comparison.recommended_id ? 'recommended' : ''}${result.concept_id === approved ? ' approved' : ''}`}
-                  >
-                    <td title={candidate?.name}>{result.concept_id.replace('concept-', '')}</td>
-                    <td>{num(result.wing_area_m2)} m²</td>
-                    <td>{num(result.stall_speed_mps, 1)} m/s</td>
-                    <td>{num(result.cruise_power_w, 0)} W</td>
-                    <td>{num(result.lift_to_drag, 1)}</td>
-                    <td className={violated ? 'bad' : 'good'}>{violated ? l(`${violated} 项越界`, `${violated} violated`) : l('通过', 'ok')}</td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
+          </h3>
+          <div className="inspector-table-scroll">
+            <table className="inspector-table">
+              <thead>
+                <tr>
+                  <th>{l('方案', 'Concept')}</th>
+                  <th className="metric">{l('面积', 'Area')}</th>
+                  <th className="metric">{l('失速', 'Stall')}</th>
+                  <th className="metric">{l('功率', 'Power')}</th>
+                  <th className="metric">L/D</th>
+                  <th>{l('状态', 'Status')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {comparison.results.map((result) => {
+                  const candidate = comparison.candidates.find((item) => item.id === result.concept_id)
+                  const violated = result.constraints.filter((item) => item.status === 'violated').length
+                  return (
+                    <tr
+                      key={result.concept_id}
+                      className={`${result.concept_id === comparison.recommended_id ? 'recommended' : ''}${result.concept_id === approved ? ' approved' : ''}`}
+                    >
+                      <td title={candidate?.name}>{result.concept_id.replace('concept-', '')}</td>
+                      <td className="metric">{num(result.wing_area_m2)} m²</td>
+                      <td className="metric">{num(result.stall_speed_mps, 1)} m/s</td>
+                      <td className="metric">{num(result.cruise_power_w, 0)} W</td>
+                      <td className="metric">{num(result.lift_to_drag, 1)}</td>
+                      <td className={violated ? 'bad' : 'good'}>{violated ? l(`${violated} 项越界`, `${violated} violated`) : l('通过', 'ok')}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
           {comparison.warnings.length > 0 && (
             <ul className="inspector-warnings">
               {comparison.warnings.map((warning) => <li key={warning}>{warning}</li>)}
@@ -121,14 +123,14 @@ export function EngineeringInspector() {
 
       {project.performance && (
         <section className="inspector-section" data-testid="inspector-performance">
-          <h4>
+          <h3>
             {l('巡航性能', 'Cruise performance')}
             {project.performance.matched_alpha_deg !== null && (
               <span className="inspector-hint">
                 {l('匹配攻角 ', 'at alpha ')}{num(project.performance.matched_alpha_deg, 1)}°
               </span>
             )}
-          </h4>
+          </h3>
           <dl className="inspector-grid">
             <div><dt>{l('所需 CL', 'CL needed')}</dt><dd>{num(project.performance.required_cl, 3)}</dd></div>
             <div><dt>L/D</dt><dd>{num(project.performance.lift_to_drag, 1)}</dd></div>
@@ -147,41 +149,43 @@ export function EngineeringInspector() {
 
       {project.constraints_summary && project.constraints_summary.items.length > 0 && (
         <section className="inspector-section" data-testid="inspector-constraints">
-          <h4>
+          <h3>
             {l('约束汇总', 'Constraints')}
             <span className={`inspector-gate ${project.constraints_summary.ready_to_freeze ? 'ok' : 'blocked'}`}>
               {project.constraints_summary.ready_to_freeze
                 ? l('可冻结', 'ready to freeze')
                 : l(`${project.constraints_summary.blocking.length} 项阻塞`, `${project.constraints_summary.blocking.length} blocking`)}
             </span>
-          </h4>
-          <table className="inspector-table">
-            <thead>
-              <tr>
-                <th>{l('来源', 'Source')}</th>
-                <th>{l('约束', 'Constraint')}</th>
-                <th>{l('实测', 'Measured')}</th>
-                <th>{l('状态', 'Status')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {project.constraints_summary.items.map((item) => (
-                <tr key={`${item.source}-${item.name}`} className={item.status === 'satisfied' ? '' : 'blocked-row'}>
-                  <td>{item.source}</td>
-                  <td title={item.expression}>{item.name}</td>
-                  <td>{item.measured ?? '—'}{item.unit ? ` ${item.unit}` : ''}</td>
-                  <td className={item.status === 'satisfied' ? 'good' : item.status === 'violated' ? 'bad' : 'warn'}>
-                    {item.status}
-                  </td>
+          </h3>
+          <div className="inspector-table-scroll">
+            <table className="inspector-table">
+              <thead>
+                <tr>
+                  <th>{l('来源', 'Source')}</th>
+                  <th>{l('约束', 'Constraint')}</th>
+                  <th>{l('实测', 'Measured')}</th>
+                  <th>{l('状态', 'Status')}</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {project.constraints_summary.items.map((item) => (
+                  <tr key={`${item.source}-${item.name}`} className={item.status === 'satisfied' ? '' : 'blocked-row'}>
+                    <td>{item.source}</td>
+                    <td title={item.expression}>{item.name}</td>
+                    <td>{item.measured ?? '—'}{item.unit ? ` ${item.unit}` : ''}</td>
+                    <td className={item.status === 'satisfied' ? 'good' : item.status === 'violated' ? 'bad' : 'warn'}>
+                      {item.status}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </section>
       )}
 
       <section className="inspector-section">
-        <h4>{l('证据', 'Evidence')}</h4>
+        <h3>{l('证据', 'Evidence')}</h3>
         <p className="inspector-note">
           {l('工具调用 ', 'Tool calls ')}{project.tool_executions?.length ?? 0}
           {l(' 次；revision ', '; revisions ')}{project.revisions.length}
@@ -200,7 +204,7 @@ function SizingDetails({ sizing, zh }: { sizing: SizingResult; zh: boolean }) {
   const l = (cn: string, en: string) => (zh ? cn : en)
   return (
     <section className="inspector-section" data-testid="inspector-sizing">
-      <h4>{l('已批准方案尺寸', 'Approved sizing')} <span className="inspector-hint">{sizing.concept_id.replace('concept-', '')}</span></h4>
+      <h3>{l('已批准方案尺寸', 'Approved sizing')} <span className="inspector-hint">{sizing.concept_id.replace('concept-', '')}</span></h3>
       <dl className="inspector-grid">
         <div><dt>{l('翼面积', 'Wing area')}</dt><dd>{num(sizing.wing_area_m2)} m²</dd></div>
         <div><dt>{l('翼展', 'Span')}</dt><dd>{num(sizing.span_m)} m</dd></div>

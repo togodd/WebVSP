@@ -74,26 +74,24 @@ class Runtime:
                      if item.get("enabled")]
         except Exception:  # noqa: BLE001 - skills are optional
             return ""
-        if not items:
+        pinned = getattr(self, "_skill_pins", None)
+        if pinned is None:
+            pinned = {}
+            for item in sorted(items, key=lambda row: bool(row.get("shared"))):
+                pinned.setdefault(item["name"], {"digest": item.get("digest"), "version": item.get("version"),
+                                                 "description": item.get("description", ""),
+                                                 "scripts": item.get("scripts") or []})
+            self._skill_pins = pinned
+        available = {(item["name"], item.get("digest")) for item in items}
+        visible = {name: item for name, item in pinned.items() if (name, item["digest"]) in available}
+        if not visible:
             return ""
-        snapshots = getattr(self.state, "a3skill_snapshots", None)
-        if snapshots is None:
-            snapshots = {}
-            self.state.a3skill_snapshots = snapshots
-        pinned = snapshots.setdefault(thread.id, {
-            item["name"]: {"digest": item.get("digest"), "version": item.get("version"),
-                           "description": item.get("description", ""),
-                           "scripts": item.get("scripts") or []}
-            for item in items
-        })
         lines = ["Available skills (metadata only; call skill.load before following instructions):"]
-        for name, item in list(pinned.items())[:12]:
+        for name, item in list(visible.items())[:12]:
             scripts = item.get("scripts") or []
             lines.append(f"- {name}@{item.get('version', 'local')} digest={item.get('digest')}: "
                          f"{item.get('description', '')[:300]}"
                          + (f" [scripts: {', '.join(scripts)}]" if scripts else ""))
-        current_pins = getattr(self.state, "a3skill_snapshots", {})
-        self._skill_pins = current_pins.setdefault(thread.id, pinned)
         return "\n".join(lines)
 
     def _memory_block(self, project_id: str) -> str:

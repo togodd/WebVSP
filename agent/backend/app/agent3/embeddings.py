@@ -57,15 +57,21 @@ class OllamaEmbedder(Embedder):
         self.base_url = base_url.rstrip("/")
 
     def embed(self, texts: list[str]) -> list[list[float]]:
-        # trust_env=False: a corporate proxy must not intercept a localhost call.
-        with httpx.Client(timeout=120, trust_env=False) as client:
-            response = client.post(f"{self.base_url}/api/embed",
-                                   json={"model": self.model, "input": texts})
-            response.raise_for_status()
-            vectors = response.json().get("embeddings") or []
-        if len(vectors) != len(texts):
-            raise RuntimeError(f"embedding count mismatch: {len(vectors)} != {len(texts)}")
-        return [[float(value) for value in vector] for vector in vectors]
+        # Batch large documents: one request per 32 chunks keeps the local server
+        # responsive and avoids a single multi-megabyte payload timing out.
+        vectors: list[list[float]] = []
+        with httpx.Client(timeout=300, trust_env=False) as client:
+            for start in range(0, len(texts), 32):
+                batch = texts[start:start + 32]
+                response = client.post(f"{self.base_url}/api/embed",
+                                       json={"model": self.model, "input": batch})
+                response.raise_for_status()
+                batch_vectors = response.json().get("embeddings") or []
+                if len(batch_vectors) != len(batch):
+                    raise RuntimeError(
+                        f"embedding count mismatch: {len(batch_vectors)} != {len(batch)}")
+                vectors.extend([[float(value) for value in vector] for vector in batch_vectors])
+        return vectors
 
 
 def probe(base_url: str, model: str) -> OllamaEmbedder | None:

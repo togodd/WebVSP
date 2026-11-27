@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from contextlib import asynccontextmanager
 from typing import Any
@@ -92,6 +93,18 @@ class AppState:
         load_env_file()
         self.llm = ChatClient(load_llm_config(), recorder=self._record_model_call)
         self.a3store = AgentStore(settings.database_path)
+        from app.agent3.skills import ensure_builtin_skills
+        ensure_builtin_skills(self.a3store)
+        self.a3retry = "default"
+        saved_provider = self.a3store.provider_settings()
+        if saved_provider:
+            from dataclasses import replace as dataclass_replace
+
+            self.llm.config = dataclass_replace(  # type: ignore[misc]
+                self.llm.config, base_url=saved_provider["base_url"],
+                api_key=saved_provider["api_key"], model=saved_provider["model"])
+            self.llm = ChatClient(self.llm.config, recorder=self._record_model_call)
+            self.a3retry = saved_provider["retry"]
         self.a3checkpointer = _build_checkpointer(settings)
         from app.agent3.runs import RunService
         from app.agent3.tools_impl import build_registry
@@ -102,6 +115,9 @@ class AppState:
 
             runtime: Any = LangChainRuntime(self, self.a3store)
             runtime.registry = build_registry(runtime, thread.project_id if thread else "")
+            # Budgets and duplicate detection live on the run guard; without it a model can
+            # repeat one calculation for the whole turn.
+            runtime.registry.apply_run_guard(runtime)
             return runtime
 
         self.a3runs = RunService(_factory, self.a3store)
@@ -116,6 +132,9 @@ class AppState:
         self.runner.register(TaskType.requirement_analysis, self.run_design)
         self.runner.register(TaskType.geometry_build, self.run_geometry_build)
         self.runner.register(TaskType.vspaero, self.run_vspaero)
+        from app.agent3.isolated_jobs import collect_isolated_sweep
+
+        self.runner.register(TaskType.isolated_vspaero, lambda context: collect_isolated_sweep(self, context))
         self.runner.register(TaskType.performance, self.run_performance)
         self.runner.recover()
 
@@ -679,11 +698,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await websocket.send_text(payload)
 
         host = WebSocketHost(send, loop)
-        current.hosts.connect(host)
         try:
             while True:
                 message = json.loads(await websocket.receive_text())
                 if message.get("type") == "hello":
+                    session_id = message.get("session_id")
+                    if not isinstance(session_id, str) or not re.fullmatch(r"[0-9a-f-]{36}", session_id):
+                        session_id = None
+                    if host.session_id is None:
+                        host.session_id = session_id
+                        current.hosts.connect(host, session_id)
                     await websocket.send_text(json.dumps({"type": "welcome", "host": "webvsp"}))
                     continue
                 host.resolve(message)
@@ -691,12 +715,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             pass
         finally:
             host.close()
-            current.hosts.disconnect()
+            current.hosts.disconnect(host)
 
     @app.post("/api/host/call")
     def host_call(body: HostCall, request: Request) -> dict[str, Any]:
         """Run one API call on the connected page (tools and tests use this)."""
         current = agent(request)
+        if body.api.startswith(("agent_workspace_", "engineering_")) or body.api == "agent_operation_get_receipt":
+            raise HTTPException(status_code=403, detail="Scoped tools require an Agent run")
         host = current.hosts.host
         if host is None:
             raise HTTPException(status_code=409, detail="no WebVSP host connected")

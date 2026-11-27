@@ -24,7 +24,8 @@ def utcnow() -> datetime:
 EventType = Literal[
     "user_message", "assistant_message", "reasoning", "plan",
     "tool_call", "tool_result", "approval_requested", "approval_decided",
-    "artifact", "checkpoint", "error", "run_state",
+    "artifact", "checkpoint", "error", "run_state", "task_progress",
+    "question_requested", "question_answered", "checkpoint_saved", "waiting_browser", "task_suspended",
 ]
 
 Effect = Literal["read", "write", "execute", "network", "model", "artifact"]
@@ -36,7 +37,7 @@ class Thread(BaseModel):
     title: str = "新会话"
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
-    status: Literal["idle", "running", "waiting_approval", "paused", "failed"] = "idle"
+    status: Literal["idle", "queued", "running", "waiting_approval", "waiting_question", "waiting_browser", "paused", "failed"] = "idle"
     last_seq: int = 0
 
 
@@ -67,6 +68,11 @@ class ToolSpec(BaseModel):
     parameters: dict[str, Any] = Field(default_factory=dict)  # JSON schema
     host: Literal["backend", "page"] = "backend"
     requires_approval: bool = False
+    approval: Literal["default", "auto", "once"] = "default"
+    # What one call costs in wall-clock and context. Expensive tools are rationed per
+    # run and cannot be repeated with identical arguments; cheap reads are not.
+    cost: Literal["cheap", "normal", "expensive"] = "cheap"
+    max_per_run: int | None = None
     timeout_s: float | None = 120.0
 
 
@@ -94,6 +100,7 @@ class Approval(BaseModel):
     run_id: str
     call: ToolCall
     reason: str = ""
+    interrupt_id: str | None = None
     status: Literal["pending", "approved", "denied"] = "pending"
     created_at: datetime = Field(default_factory=utcnow)
     decided_at: datetime | None = None

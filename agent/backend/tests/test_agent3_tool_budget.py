@@ -1,0 +1,118 @@
+"""Run budgets and duplicate detection apply to every expensive tool."""
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from app.agent3.models import ToolResult, ToolSpec
+from app.agent3.tools import Registry, ToolError
+
+
+def runtime():
+    return SimpleNamespace(_tool_uses={}, _expensive_calls={})
+
+
+def build(run):
+    registry = Registry()
+    calls = []
+
+    def handler(args):
+        calls.append(args)
+        return ToolResult(call_id="", ok=True, summary=f"ran {len(calls)}")
+
+    registry.register(ToolSpec(name="sweep", description="expensive", family="test", effect="execute",
+                               cost="expensive", max_per_run=1), handler)
+    registry.register(ToolSpec(name="read", description="cheap", family="test", effect="read"), handler)
+    registry.apply_run_guard(run)
+    return registry, calls
+
+
+def test_an_expensive_tool_runs_once_per_run():
+    run = runtime()
+    registry, calls = build(run)
+    first = registry.execute(type("C", (), {"name": "sweep", "arguments": {"a": 1}, "id": "1"})(), "t")
+    assert first.ok
+    second = registry.execute(type("C", (), {"name": "sweep", "arguments": {"a": 2}, "id": "2"})(), "t")
+    assert not second.ok and second.data["code"] == "TOOL_BUDGET"
+    assert calls == [{"a": 1}]
+
+
+def test_identical_expensive_calls_are_refused_with_the_previous_result():
+    run = runtime()
+    registry = Registry()
+    registry.register(ToolSpec(name="sweep", description="expensive", family="test", effect="execute",
+                               cost="expensive", max_per_run=5),
+                      lambda args: ToolResult(call_id="", ok=True, summary="26f1027a3cfb succeeded"))
+    registry.apply_run_guard(run)
+    call = type("C", (), {"name": "sweep", "arguments": {"alpha": 0}, "id": "1"})
+    assert registry.execute(call(), "t").ok
+    repeat = registry.execute(call(), "t")
+    assert not repeat.ok
+    assert repeat.data["code"] == "DUPLICATE_CALL"
+    assert "26f1027a3cfb" in repeat.error
+
+
+def test_a_failed_expensive_call_does_not_consume_the_success_budget():
+    run = runtime()
+    attempts = []
+
+    def handler(args):
+        attempts.append(args)
+        if len(attempts) == 1:
+            return ToolResult(call_id="", ok=False, error="HOST_OFFLINE: browser interrupted",
+                              data={"code": "HOST_OFFLINE"})
+        return ToolResult(call_id="", ok=True, summary="started")
+
+    registry = Registry()
+    registry.register(ToolSpec(name="sweep", description="expensive", family="test", effect="execute",
+                               cost="expensive", max_per_run=1), handler)
+    registry.apply_run_guard(run)
+
+    def call(alpha):
+        return type("C", (), {"name": "sweep", "arguments": {"alpha": alpha}, "id": "1"})()
+
+    assert not registry.execute(call(0), "t").ok
+    assert registry.execute(call(1), "t").ok, "a failed attempt must leave the one success available"
+    repeat = registry.execute(call(2), "t")
+    assert not repeat.ok and repeat.data["code"] == "TOOL_BUDGET"
+
+
+def test_the_same_failing_call_is_stopped_after_two_attempts():
+    run = runtime()
+    registry = Registry()
+    registry.register(ToolSpec(name="sweep", description="expensive", family="test", effect="execute",
+                               cost="expensive", max_per_run=3),
+                      lambda args: ToolResult(call_id="", ok=False, error="timed out",
+                                              data={"code": "HOST_OFFLINE"}))
+    registry.apply_run_guard(run)
+    call = type("C", (), {"name": "sweep", "arguments": {"alpha": 0}, "id": "1"})
+    assert not registry.execute(call(), "t").ok
+    assert not registry.execute(call(), "t").ok
+    third = registry.execute(call(), "t")
+    assert not third.ok and third.data["code"] == "DUPLICATE_FAILURE"
+
+
+def test_cheap_reads_are_never_rationed_or_deduplicated():
+    run = runtime()
+    registry, calls = build(run)
+    call = type("C", (), {"name": "read", "arguments": {"x": 1}, "id": "1"})
+    for _ in range(5):
+        assert registry.execute(call(), "t").ok
+    assert len(calls) == 5
+
+
+def test_budgets_reset_between_runs():
+    run = runtime()
+    registry, calls = build(run)
+    call = type("C", (), {"name": "sweep", "arguments": {"a": 1}, "id": "1"})
+    registry.execute(call(), "t")
+    # A new run starts with empty counters on the same runtime object.
+    run._tool_uses, run._expensive_calls = {}, {}
+    registry.apply_run_guard(run)
+    assert registry.execute(call(), "t").ok
+    assert len(calls) == 2
+
+
+def test_tool_error_carries_a_code_for_the_model():
+    error = ToolError("stop", code="TOOL_BUDGET", limit=1)
+    assert error.data == {"code": "TOOL_BUDGET", "limit": 1}
+    assert str(error) == "stop"

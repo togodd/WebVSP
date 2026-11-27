@@ -6,12 +6,16 @@ import json
 from pathlib import Path
 from typing import Any, AsyncIterator
 
-from fastapi import APIRouter, HTTPException, Request
+import shutil
+import tempfile
+import zipfile
+
+from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.agent3 import knowledge, skills
-from app.agent3.models import MemoryItem, ToolCall
+from app.agent3.models import MemoryItem, ToolCall, new_id
 from app.agent3.runs import RunService
 
 
@@ -21,8 +25,30 @@ class ThreadCreate(BaseModel):
     title: str = "新会话"
 
 
-class TurnIn(BaseModel):
+def _key_hint(key: str) -> str:
+    """Last four characters only, so a stored key can be recognised, not reused."""
+    return f"…{key[-4:]}" if len(key) >= 8 else ""
+
+
+class BrowserTargetIn(BaseModel):
+    browser_session_id: str | None = Field(default=None, pattern=r"^[0-9a-f-]{36}$")
+
+
+class TurnIn(BrowserTargetIn):
     text: str = Field(min_length=1)
+    client_message_id: str | None = Field(default=None, pattern=r"^[0-9a-f-]{36}$")
+    attachment_ids: list[str] = Field(default_factory=list, max_length=8)
+
+
+class TaskBudgetIn(BaseModel):
+    expected_version: int = Field(ge=1)
+    analysis_limit: int = Field(ge=0, le=50)
+    model_limit: int = Field(ge=0, le=500)
+
+
+class QuestionAnswerIn(BrowserTargetIn):
+    selected: list[str] = Field(default_factory=list, max_length=3)
+    custom: str | None = Field(default=None, max_length=4000)
 
 
 class ApprovalIn(BaseModel):
@@ -79,6 +105,22 @@ class ModelSwitchIn(BaseModel):
 
 class TestModelIn(BaseModel):
     prompt: str = "Reply with exactly: pong"
+    base_url: str | None = None
+    model: str | None = None
+    api_key: str | None = None
+
+
+class ProviderModelIn(BaseModel):
+    id: str = Field(min_length=1, max_length=120)
+    label: str = Field(default="", max_length=120)
+
+
+class ProviderIn(BaseModel):
+    base_url: str = Field(min_length=1, max_length=500)
+    model: str = Field(min_length=1, max_length=120)
+    api_key: str | None = None
+    retry: str = "default"
+    models: list[ProviderModelIn] = Field(default_factory=list)
 
 
 class MemoryIn(BaseModel):
@@ -174,14 +216,26 @@ def build_router() -> APIRouter:
         thread = store.get_thread(thread_id)
         if thread is None:
             raise HTTPException(status_code=404, detail="thread not found")
-        if thread.status == "running":
+        if thread.status in ("queued", "running", "waiting_approval", "waiting_question"):
             raise HTTPException(status_code=409, detail={
-                "code": "RUN_IN_PROGRESS", "message": "这一轮还没结束；可以先停止或等待"})
-        run = store.create_run(thread_id)
+                "code": "RUN_IN_PROGRESS", "message": "这一轮还没结束；请回答待处理问题、停止或等待"})
+        if body.attachment_ids:
+            from app.agent3.media import get_thread_attachments, AttachmentError
+            try:
+                get_thread_attachments(store, thread_id, body.attachment_ids)
+            except AttachmentError as error:
+                raise HTTPException(status_code=error.status_code, detail={"code":error.code,"message":str(error)}) from error
+        run = store.create_run(thread_id, body.browser_session_id)
+        # Show the wait: an idle-looking thread with a queued turn reads as "nothing happens".
+        store.set_thread_status(thread_id, "queued")
         store.append_event(thread_id, "run_state", {"status": "queued"}, run.id)
-        store.append_event(thread_id, "user_message", {"text": body.text}, run.id)
+        payload = {"text": body.text, "attachment_ids": body.attachment_ids}
+        if body.client_message_id is not None:
+            payload["client_message_id"] = body.client_message_id
+        message = store.append_event(thread_id, "user_message", payload, run.id)
         service(request).submit(thread_id, run.id)
-        return {"run": run.model_dump(mode="json"), "thread_id": thread_id, "status": "queued"}
+        return {"run": run.model_dump(mode="json"), "thread_id": thread_id, "status": "queued",
+                "message": message.model_dump(mode="json")}
 
     @router.get("/runs/{run_id}")
     def get_run(run_id: str, request: Request) -> dict[str, Any]:
@@ -191,23 +245,78 @@ def build_router() -> APIRouter:
             raise HTTPException(status_code=404, detail="run not found")
         return run.model_dump(mode="json")
 
+    @router.get("/threads/{thread_id}/engineering-task")
+    def engineering_task(thread_id: str, request: Request) -> dict[str, Any]:
+        _, store = ctx(request)
+        if store.get_thread(thread_id) is None:
+            raise HTTPException(status_code=404, detail="thread not found")
+        from app.agent3.task_state import EngineeringTaskStore
+        return {"task": EngineeringTaskStore(store).current(thread_id)}
+
+    @router.patch("/threads/{thread_id}/engineering-task/budget")
+    def update_task_budget(thread_id: str, body: TaskBudgetIn, request: Request) -> dict[str, Any]:
+        _, store = ctx(request)
+        from app.agent3.task_state import EngineeringTaskStore, TaskStateError
+        tasks = EngineeringTaskStore(store)
+        task = tasks.current(thread_id)
+        if task is None:
+            raise HTTPException(status_code=404, detail="task not found")
+        budget = task["budget"]
+        if body.analysis_limit < budget["analysis_used"] or body.model_limit < budget["model_used"]:
+            raise HTTPException(status_code=422, detail="Budget cannot be below already consumed usage")
+        try:
+            task = tasks.update(task["id"], budget={**budget,"analysis_limit":body.analysis_limit,"model_limit":body.model_limit}, expected_version=body.expected_version)
+        except TaskStateError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        store.append_event(thread_id, "task_progress", {"task":task})
+        return {"task":task}
+
+    @router.post("/questions/{question_id}/answer", status_code=202)
+    def answer_question(question_id: str, body: QuestionAnswerIn, request: Request) -> dict[str, Any]:
+        _, store = ctx(request)
+        from app.agent3.task_state import EngineeringTaskStore, TaskStateError
+        tasks = EngineeringTaskStore(store)
+        question = tasks.get_question(question_id)
+        if question is None:
+            raise HTTPException(status_code=404, detail="question not found")
+        try:
+            answered = tasks.answer_question(question_id, body.selected, body.custom)
+        except TaskStateError as error:
+            raise HTTPException(status_code=409, detail={"code":"QUESTION_CONFLICT", "message":str(error)}) from error
+        # The queue worker claims this durable answer before resuming LangChain.
+        # Duplicate HTTP delivery cannot execute the synthetic tool response twice.
+        if answered["status"] != "claimed":
+            if body.browser_session_id:
+                with store._connect(load_vec=False) as connection:
+                    connection.execute("INSERT INTO a3_run_hosts(run_id,session_id) VALUES(?,?) ON CONFLICT(run_id) DO UPDATE SET session_id=excluded.session_id",
+                                       (question["run_id"], body.browser_session_id))
+            store.append_event(question["thread_id"], "question_answered", {
+                "question_id":question_id,"answer":answered["answer"]}, question["run_id"])
+            service(request).queue.submit(question["thread_id"], "question:" + question_id)
+        return {"status":"resumed", "question_id":question_id, "answer":answered["answer"]}
+
     @router.post("/threads/{thread_id}/resume", status_code=202)
-    def resume_thread(thread_id: str, request: Request) -> dict[str, Any]:
+    def resume_thread(thread_id: str, request: Request, body: BrowserTargetIn | None = None) -> dict[str, Any]:
         """Continue a paused thread: a new run over the existing event history."""
         _, store = ctx(request)
         thread = store.get_thread(thread_id)
         if thread is None:
             raise HTTPException(status_code=404, detail="thread not found")
-        if thread.status not in ("paused", "failed", "idle"):
+        if thread.status not in ("paused", "failed", "idle", "waiting_browser"):
             raise HTTPException(status_code=409, detail={
                 "code": "NOT_PAUSED", "message": f"线程状态是 {thread.status}，不需要继续"})
-        run = store.create_run(thread_id)
+        from app.agent3.task_state import EngineeringTaskStore
+        tasks = EngineeringTaskStore(store)
+        task = tasks.current(thread_id)
+        if task and task["status"] in ("paused", "waiting_browser", "blocked"):
+            tasks.update(task["id"], status="active")
+        run = store.create_run(thread_id, body.browser_session_id if body else None)
         store.append_event(thread_id, "run_state", {"status": "resumed"}, run.id)
         service(request).submit(thread_id, run.id)
         return {"run": run.model_dump(mode="json"), "thread_id": thread_id, "status": "resumed"}
 
     @router.post("/threads/{thread_id}/stop")
-    def stop_thread(thread_id: str, request: Request) -> dict[str, Any]:
+    def stop_thread(thread_id: str, request: Request, mode: str = "stop") -> dict[str, Any]:
         """Abort the in-flight model call and stop taking new steps."""
         state, store = ctx(request)
         thread = store.get_thread(thread_id)
@@ -217,6 +326,14 @@ def build_router() -> APIRouter:
         if tokens is None:
             tokens = {}
             state.a3cancel = tokens
+        if mode not in {"pause", "stop"}:
+            raise HTTPException(status_code=422, detail="mode must be pause or stop")
+        from app.agent3.task_state import EngineeringTaskStore
+        tasks = EngineeringTaskStore(store)
+        task = tasks.current(thread_id)
+        if task and task["status"] != "completed":
+            task = tasks.update(task["id"], status="paused" if mode == "pause" else "stopped")
+            store.append_event(thread_id, "task_progress", {"task":task})
         cancelled = []
         from app.agent3.langchain_engine import cancel_run
 
@@ -256,43 +373,94 @@ def build_router() -> APIRouter:
 
     @router.get("/provider")
     def provider(request: Request) -> dict[str, Any]:
-        """Current model configuration. The key itself is never returned."""
-        state, _ = ctx(request)
-        info = state.llm.config.public()
-        info["key_present"] = bool(state.llm.config.api_key)
-        return info
+        """The saved connection. The key itself is never returned."""
+        state, store = ctx(request)
+        config = state.llm.config
+        saved = store.provider_settings()
+        models = saved["models"] if saved else []
+        if not models:
+            models = [{"model_id": config.model, "label": config.model}]
+        return {
+            **config.public(),
+            "key_present": bool(config.api_key),
+            "key_hint": _key_hint(config.api_key),
+            "retry": getattr(state, "a3retry", "default"),
+            "persisted": saved is not None,
+            "models": [{"id": item["model_id"], "label": item["label"],
+                        "default": item["model_id"] == config.model} for item in models],
+        }
+
+    @router.put("/provider")
+    def save_provider(body: ProviderIn, request: Request) -> dict[str, Any]:
+        """Persist one connection and its model catalog; apply it to this process."""
+        state, store = ctx(request)
+        current = state.llm.config
+        key = (body.api_key or "").strip() or current.api_key
+        if not key:
+            raise HTTPException(status_code=409, detail={
+                "code": "NO_KEY", "message": "需要 API key：首次保存请填写，之后留空表示沿用"})
+        if body.retry not in ("default", "never", "always"):
+            raise HTTPException(status_code=422, detail={
+                "code": "INVALID_RETRY", "message": "重试策略只能是 default / never / always"})
+        models = [{"id": item.id.strip(), "label": (item.label or item.id).strip()}
+                  for item in body.models if item.id.strip()]
+        if not any(item["id"] == body.model for item in models):
+            models.insert(0, {"id": body.model, "label": body.model})
+        from app.models.client import ChatClient, LLMConfig
+
+        updated = LLMConfig(base_url=body.base_url.rstrip("/"), api_key=key, model=body.model,
+                            session=current.session, timeout_s=current.timeout_s)
+        store.save_provider(updated.base_url, key, body.model, body.retry, models)
+        state.llm.config = updated  # type: ignore[misc]
+        state.llm = ChatClient(updated, recorder=state._record_model_call)
+        state.a3retry = body.retry
+        return {**updated.public(), "key_present": True, "key_hint": _key_hint(key),
+                "retry": body.retry, "persisted": True,
+                "models": [{"id": item["id"], "label": item["label"],
+                            "default": item["id"] == body.model} for item in models]}
 
     @router.post("/provider/test")
     def test_provider(body: TestModelIn, request: Request) -> dict[str, Any]:
+        """Test a saved or draft connection without changing it."""
         state, _ = ctx(request)
-        if not state.llm.config.configured:
-            raise HTTPException(status_code=409, detail={
-                "code": "NO_KEY", "message": "没有配置 API key"})
         import time
 
+        from app.models.client import ChatClient, LLMConfig
+
+        current = state.llm.config
+        base_url = (body.base_url or current.base_url).rstrip("/")
+        model = body.model or current.model
+        key = (body.api_key or "").strip() or current.api_key
+        if not key:
+            raise HTTPException(status_code=409, detail={
+                "code": "NO_KEY", "message": "没有配置 API key"})
+        draft = ChatClient(LLMConfig(base_url=base_url, api_key=key, model=model,
+                                     session=current.session, timeout_s=min(current.timeout_s, 20.0)))
         started = time.perf_counter()
         try:
-            reply = state.llm.chat([{"role": "user", "content": body.prompt}], max_tokens=20)
+            reply = draft.chat([{"role": "user", "content": body.prompt}], max_tokens=20)
         except Exception as error:  # noqa: BLE001 - reported to the caller
             raise HTTPException(status_code=502, detail=str(error)) from error
         return {"ok": True, "content": reply["content"].strip()[:120],
                 "latency_ms": round((time.perf_counter() - started) * 1000, 1),
-                "model": reply.get("model")}
+                "model": reply.get("model") or model}
 
     @router.post("/provider/switch")
     def switch_provider(body: ModelSwitchIn, request: Request) -> dict[str, Any]:
-        """Change the model for this process (env stays the source of truth on restart)."""
-        state, _ = ctx(request)
+        """Compatibility: switch the model and persist it with the current settings."""
+        state, store = ctx(request)
         current = state.llm.config
+        model = body.model or current.model
+        base_url = (body.base_url or current.base_url).rstrip("/")
+        key = body.api_key or current.api_key
+        saved = store.provider_settings() or {"models": [], "retry": "default"}
+        models = [item for item in saved["models"] if item["model_id"] != model]
+        models.insert(0, {"model_id": model, "label": model})
+        store.save_provider(base_url, key, model, saved["retry"], models)
         from app.models.client import ChatClient, LLMConfig
 
-        updated = LLMConfig(
-            base_url=(body.base_url or current.base_url).rstrip("/"),
-            api_key=body.api_key or current.api_key,
-            model=body.model or current.model,
-            session=current.session,
-            timeout_s=current.timeout_s,
-        )
+        updated = LLMConfig(base_url=base_url, api_key=key, model=model,
+                            session=current.session, timeout_s=current.timeout_s)
         state.llm.config = updated  # type: ignore[misc]
         state.llm = ChatClient(updated, recorder=state._record_model_call)
         return state.llm.config.public()
@@ -301,7 +469,7 @@ def build_router() -> APIRouter:
     def ingest(body: IngestIn, request: Request) -> dict[str, Any]:
         _, store = ctx(request)
         try:
-            return knowledge.ingest(store, body.project_id, body.collection, Path(body.path))
+            return knowledge.ingest(store, body.project_id, body.collection, store.resolve_data_path(body.path))
         except (OSError, ValueError) as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
 
@@ -349,6 +517,9 @@ def build_router() -> APIRouter:
             "latency_p95_ms": percentile(latencies, 0.95),
             "by_kind": by_kind,
             "recent": calls[-10:],
+            "last_prompt_tokens": next((call.get("prompt_tokens") for call in reversed(calls)
+                                        if call.get("prompt_tokens")), None),
+            "context_budget": int(__import__("os").environ.get("WEBVSP_CONTEXT_TOKENS", "60000")),
         }
 
     @router.get("/verifier")
@@ -375,6 +546,111 @@ def build_router() -> APIRouter:
             raise HTTPException(status_code=422, detail=result.error or "report failed")
         return result.data
 
+    def _uploads_dir(state: Any) -> Path:
+        path = state.settings.home / "uploads"
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def _upload_target(state: Any, project_id: str, filename: str) -> Path:
+        """Keep the original file name inside a per-upload folder."""
+        safe = Path(filename or "upload").name.replace("\x00", "")[-120:] or "upload"
+        folder = _uploads_dir(state) / project_id / new_id("up_")
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder / safe
+
+    @router.post("/knowledge/upload")
+    async def upload_knowledge(project_id: str, request: Request,
+                               file: UploadFile = File(...),
+                               collection: str = "default") -> dict[str, Any]:
+        state, store = ctx(request)
+        suffix = Path(file.filename or "").suffix.lower()
+        if suffix not in (".pdf", ".md", ".markdown", ".txt", ".rst", ".csv"):
+            raise HTTPException(status_code=415, detail={
+                "code": "UNSUPPORTED_TYPE", "message": "知识库支持 PDF、Markdown 或 TXT"})
+        target = _upload_target(state, project_id, file.filename or f"upload{suffix}")
+        target.write_bytes(await file.read())
+        try:
+            result = knowledge.ingest(store, project_id, collection, target)
+        except ValueError as error:
+            target.unlink(missing_ok=True)
+            raise HTTPException(status_code=422, detail={"code": "INGEST_FAILED",
+                                                         "message": str(error)[:300]})
+        return result
+
+    @router.post("/skills/upload")
+    async def upload_skill(project_id: str, request: Request,
+                           file: UploadFile = File(...)) -> dict[str, Any]:
+        state, store = ctx(request)
+        if Path(file.filename or "").suffix.lower() != ".zip":
+            raise HTTPException(status_code=415, detail={
+                "code": "UNSUPPORTED_TYPE", "message": "Skill 需要上传 zip 包"})
+        work = Path(tempfile.mkdtemp(prefix="skill-upload-"))
+        archive = work / "skill.zip"
+        archive.write_bytes(await file.read())
+        target = work / "package"
+        target.mkdir()
+        permanent = _uploads_dir(state) / project_id / new_id("skill_")
+        try:
+            with zipfile.ZipFile(archive) as bundle:
+                for info in bundle.infolist():
+                    name = Path(info.filename)
+                    if name.is_absolute() or ".." in name.parts:
+                        raise ValueError("zip 包含越界路径")
+                    if (info.external_attr >> 16) & 0o170000 == 0o120000:
+                        raise ValueError("zip 不能包含符号链接")
+                bundle.extractall(target)
+            roots = [item for item in target.iterdir() if item.is_dir()]
+            package = roots[0] if len(roots) == 1 and len(list(target.iterdir())) == 1 else target
+            if not (package / "SKILL.md").is_file():
+                raise ValueError("zip 根目录需要 SKILL.md")
+            permanent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(package, permanent, dirs_exist_ok=True)
+            result = skills.install(store, project_id, permanent)
+        except (ValueError, zipfile.BadZipFile) as error:
+            shutil.rmtree(work, ignore_errors=True)
+            shutil.rmtree(permanent, ignore_errors=True)
+            raise HTTPException(status_code=422, detail={"code": "SKILL_INVALID",
+                                                         "message": str(error)[:300]})
+        shutil.rmtree(work, ignore_errors=True)
+        result["path"] = str(permanent)
+        return result
+
+    @router.post("/assets/upload")
+    async def upload_asset(project_id: str, request: Request,
+                           file: UploadFile = File(...)) -> dict[str, Any]:
+        state, store = ctx(request)
+        suffix = Path(file.filename or "").suffix.lower()
+        if suffix not in (".vsp3", ".adb"):
+            raise HTTPException(status_code=415, detail={
+                "code": "UNSUPPORTED_TYPE", "message": "几何资产支持 .vsp3 或 .adb"})
+        target = _upload_target(state, project_id, file.filename or f"asset{suffix}")
+        target.write_bytes(await file.read())
+        asset_id = new_id("as_")
+        with store._connect() as connection:
+            connection.execute(
+                "INSERT INTO a3_assets (id, project_id, name, revision, parent_revision,"
+                " artifact_id, sha256, units, created_at) VALUES (?, ?, ?, 1, NULL, ?, NULL, 'm', datetime('now'))",
+                (asset_id, project_id, file.filename or target.name, str(target)))
+        return {"id": asset_id, "name": file.filename, "path": str(target), "revision": 1}
+
+    @router.post("/threads/{thread_id}/attachments")
+    async def attach_file(thread_id: str, request: Request,
+                          file: UploadFile = File(...)) -> dict[str, Any]:
+        state, store = ctx(request)
+        thread = store.get_thread(thread_id)
+        if thread is None:
+            raise HTTPException(status_code=404, detail="thread not found")
+        from app.agent3.media import ingest_thread_attachment, build_attachment_content_blocks, AttachmentError
+        data = await file.read(20 * 1024 * 1024 + 1)
+        try:
+            descriptor = ingest_thread_attachment(state, store, thread_id, file.filename or "attachment", data, file.content_type)
+            if descriptor["kind"] == "document":
+                blocks = build_attachment_content_blocks(store, thread_id, [descriptor["attachment_id"]])
+                descriptor["text"] = "\n\n".join(block.get("text", "") for block in blocks if block.get("type") == "text")
+            return descriptor
+        except AttachmentError as error:
+            raise HTTPException(status_code=error.status_code, detail=error.as_detail()) from error
+
     @router.get("/knowledge/embedder")
     def embedder_info(request: Request) -> dict[str, Any]:
         _, store = ctx(request)
@@ -399,13 +675,20 @@ def build_router() -> APIRouter:
         return {"source_id": source_id, "status": knowledge.source_status(store, source_id)}
 
     @router.get("/knowledge/sources")
-    def list_sources(project_id: str, request: Request) -> list[dict[str, Any]]:
+    def list_sources(project_id: str, request: Request,
+                     include_reference: bool = False) -> list[dict[str, Any]]:
         _, store = ctx(request)
         with store._connect() as connection:
-            rows = connection.execute(
-                "SELECT id, collection, path, status, generation, created_at"
-                " FROM a3_knowledge_sources WHERE project_id = ? ORDER BY created_at DESC",
-                (project_id,)).fetchall()
+            if include_reference:
+                rows = connection.execute(
+                    "SELECT id, collection, project_id, path, status, generation, created_at"
+                    " FROM a3_knowledge_sources WHERE project_id IN (?, ?) ORDER BY created_at DESC",
+                    (project_id, knowledge.REFERENCE_PROJECT)).fetchall()
+            else:
+                rows = connection.execute(
+                    "SELECT id, collection, project_id, path, status, generation, created_at"
+                    " FROM a3_knowledge_sources WHERE project_id = ? ORDER BY created_at DESC",
+                    (project_id,)).fetchall()
         return [dict(row) for row in rows]
 
     @router.post("/knowledge/search")
@@ -419,7 +702,7 @@ def build_router() -> APIRouter:
     def install_skill(body: SkillInstallIn, request: Request) -> dict[str, Any]:
         _, store = ctx(request)
         try:
-            return skills.install(store, body.project_id, Path(body.path), body.enable)
+            return skills.install(store, body.project_id, store.resolve_data_path(body.path), body.enable)
         except (OSError, ValueError) as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
 

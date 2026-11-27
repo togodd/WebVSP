@@ -18,12 +18,14 @@ import { solverExited, solverSpawned } from './solverRun'
 import { submitPending } from './pendingCall'
 import { settleBridgeResult } from './settleBridgeResult'
 import { emitListeners } from './emitListeners'
+import { createSerialQueue } from './mutationQueue'
 import { drainBatch } from './drainBatch'
 import { facadeSubmit } from './facadeSubmit'
 import { stageImportWithMetadata } from './importStaging'
 import { safelyNotifyPartialImport } from './partialImportNotice'
 import { createWorkspacePersistence, WORKSPACE_ROOT, workspacePath, type WorkspaceFs } from './workspacePersistence'
 import { checkedWorkspacePath } from './pythonSharedFs'
+import { createWorkspaceChanges, type WorkspaceChanges, type WorkspaceChangeOptions } from './workspaceChanges'
 
 interface VspModule {
   call(id: number, op: string, a: string, b: string, value: number): void
@@ -93,6 +95,49 @@ const listeners = new Set<(e: SocketMessage) => void>()
 let ready: (() => void) | null = null
 const readyPromise = new Promise<void>((r) => (ready = r))
 let workspacePersistence: Awaited<ReturnType<typeof createWorkspacePersistence>> | undefined
+let workspaceChanges: WorkspaceChanges | undefined
+let workspaceMutation = false
+let pythonRuns = 0
+
+export function beginPythonWorkspaceUse() {
+  if (workspaceMutation) throw new Error('A workspace update is in progress')
+  pythonRuns++
+  let active = true
+  return () => { if (active) { active = false; pythonRuns-- } }
+}
+
+const workspaceMutations = createSerialQueue()
+
+/**
+ * Run one workspace mutation at a time.
+ *
+ * Agent tool calls arrive in parallel (a plan often creates a folder, saves a file and
+ * writes notes together), so a busy workspace must be *waited for*, not rejected: the
+ * operations are independent and short. Only a genuinely stuck engine times out.
+ */
+export async function withAgentWorkspaceMutation<T>(operation: () => Promise<T>): Promise<T> {
+  const run = async (): Promise<T> => {
+    const deadline = Date.now() + 15000
+    while (workspaceMutation || pythonRuns || programs.size || pending.size) {
+      if (Date.now() > deadline) {
+        throw new WasmEngineError(409, 'Wait for the current workspace or engine operation to finish.', 'not_written', null, 'WORKSPACE_BUSY')
+      }
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
+    assertWorkspaceWritable()
+    workspaceMutation = true
+    try { return await operation() } finally { workspaceMutation = false }
+  }
+  return workspaceMutations(run)
+}
+
+export async function agentWorkspaceChanges(options: WorkspaceChangeOptions) {
+  const fs = await workspaceEngineFs()
+  const persistence = workspacePersistence
+  if (!persistence?.workspaceId) throw new WasmEngineError(409, 'Workspace storage is unavailable.', 'not_written', null, 'PERSISTENCE_UNAVAILABLE')
+  workspaceChanges ??= createWorkspaceChanges(fs, persistence, options)
+  return { changes: workspaceChanges, workspaceId: persistence.workspaceId, revision: persistence.revision }
+}
 
 export async function workspaceEngineFs() { return (await load()).FS }
 export async function persistWorkspaceNow() { await workspacePersistence?.save() }
@@ -206,6 +251,7 @@ function drain(vsp: VspModule) {
 async function call(op: string, a = '', b = '', value = 0): Promise<unknown> {
   const vsp = await load()
   await readyPromise
+  if (workspaceMutation && op === 'writeFile') assertWorkspaceWritable()
   const id = nextId++
   return submitPending(pending, id, () => vsp.call(id, op, a, b, value))
 }
@@ -267,7 +313,7 @@ export interface EngineModelEpoch {
 }
 
 /** Deliberately limited to operations that do not pump the GUI or replace the model. */
-export const GUARDED_OPS = ['model', 'geomTypes', 'bbox', 'origin', 'move', 'addGeom', 'geomXSecs', 'fuselageXSecShapes', 'wingXSecShapes', 'geomParmIDs', 'xsecParmIDs', 'geomParm', 'xsecParm', 'parm_value_id', 'parm_int_value_id', 'parm_name_id', 'parm_type_id', 'fuselageLength', 'geomSetParm', 'xsecSetParm', 'guardedUpdate', 'guardedSetGeomName', 'guardedDeleteGeom'] as const
+export const GUARDED_OPS = ['model', 'geomTypes', 'bbox', 'origin', 'move', 'addGeom', 'geomXSecs', 'fuselageXSecShapes', 'wingXSecShapes', 'geomParmIDs', 'xsecParmIDs', 'geomParm', 'xsecParm', 'parm_value_id', 'parm_int_value_id', 'parm_name_id', 'parm_type_id', 'fuselageLength', 'geomSetParm', 'xsecSetParm', 'guardedUpdate', 'guardedSetGeomName', 'guardedDeleteGeom', 'agentApplySnapshot'] as const
 export type GuardedOp = (typeof GUARDED_OPS)[number]
 
 /** Submit against the engine's model identity, checked atomically on its owning thread. */
@@ -410,9 +456,47 @@ const RESTORE_PATH = '/tmp/webvsp-restore.vsp3'
  * as they are. The bytes are copied out of the module's memory.
  */
 export async function snapshotModel(): Promise<{ bytes: Uint8Array<ArrayBuffer>; name: string }> {
+  return captureModelSnapshot(SNAPSHOT_PATH)
+}
+
+/** A unique scratch copy for an isolated analysis module. */
+export async function captureAnalysisSnapshot() {
+  return captureModelSnapshot(`/tmp/webvsp-analysis-${crypto.randomUUID()}.vsp3`, true)
+}
+
+// The native Agent apply compares a freshly serialized base at this same path,
+// because OpenVSP can derive export settings from the write path. Calls to this
+// helper are serialized by the Agent bridge.
+const AGENT_DESIGN_CAPTURE = '/tmp/webvsp-agent-design-base.vsp3'
+export function captureAgentDesignSnapshot() {
+  return captureModelSnapshot(AGENT_DESIGN_CAPTURE, true)
+}
+
+/** A dedicated engine-thread compare-and-apply. Never fall back to unguarded restore. */
+export async function applyAgentDesignSnapshot(base: Uint8Array<ArrayBuffer>, candidate: Uint8Array<ArrayBuffer>, epoch: string, revision: number) {
   const vsp = await load()
-  const r = (await call('snapshot', SNAPSHOT_PATH)) as { name: string }
-  return { bytes: new Uint8Array(vsp.FS.readFile(SNAPSHOT_PATH)), name: r.name }
+  await readyPromise
+  const prefix = `/tmp/webvsp-agent-design-${crypto.randomUUID()}`
+  const expectedPath = `${prefix}-expected.vsp3`, candidatePath = `${prefix}-candidate.vsp3`
+  try {
+    vsp.FS.writeFile(expectedPath, base)
+    vsp.FS.writeFile(candidatePath, candidate)
+    await submitGuardedTo(vsp, 'agentApplySnapshot', candidatePath, expectedPath, revision, epoch)
+  } finally {
+    for (const path of [expectedPath, candidatePath]) {
+      if (vsp.FS.analyzePath(path).exists) vsp.FS.unlink(path)
+    }
+  }
+}
+
+async function captureModelSnapshot(path: string, temporary = false) {
+  const vsp = await load()
+  try {
+    const r = (await call('snapshot', path)) as { name: string }
+    return { bytes: new Uint8Array(vsp.FS.readFile(path)), name: r.name }
+  } finally {
+    if (temporary && vsp.FS.analyzePath(path).exists) vsp.FS.unlink(path)
+  }
 }
 
 /** Replace the model with an autosave copy, giving it back its name; it is marked unsaved. */
@@ -595,6 +679,7 @@ export async function saveWorkspaceModel(path: string): Promise<void> {
 }
 
 export function assertWorkspaceWritable() {
+  if (workspaceMutation) throw new WasmEngineError(409, 'A workspace update is in progress.', 'not_written', null, 'WORKSPACE_BUSY')
   if (workspacePersistence?.blocked) throw new Error('Workspace storage is unavailable or another tab has changed it.')
 }
 

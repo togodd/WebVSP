@@ -64,8 +64,10 @@ export function isPreviewable(kind: FileKind): boolean {
   return kind === 'text' || kind === 'table' || kind === 'script' || kind === 'image'
 }
 
-function toWorkspaceFile(file: EngineEntryInfo): WorkspaceFile {
-  const rel = file.path.startsWith(WORKSPACE_ROOT + '/') ? file.path.slice(WORKSPACE_ROOT.length + 1) : file.name
+function toWorkspaceFile(file: EngineEntryInfo, root = WORKSPACE_ROOT): WorkspaceFile {
+  const from = root.endsWith('/') ? root : `${root}/`
+  const rel = file.path.startsWith(from) ? file.path.slice(from.length)
+    : file.path.startsWith(WORKSPACE_ROOT + '/') ? file.path.slice(WORKSPACE_ROOT.length + 1) : file.name
   const spec = file.isDir ? { kind: 'folder' as const } : classify(file.name)
   const dot = file.name.lastIndexOf('.')
   return { ...file, rel, kind: spec.kind, ext: dot > 0 ? file.name.slice(dot + 1).toLowerCase() : '' }
@@ -74,8 +76,14 @@ function toWorkspaceFile(file: EngineEntryInfo): WorkspaceFile {
 /** Every file and folder under a workspace directory, sorted by relative path. */
 export async function listWorkspace(root = WORKSPACE_ROOT): Promise<WorkspaceFile[]> {
   const entries = await engineListEntries(root)
-  return entries
-    .map(toWorkspaceFile)
+  // The engine walks the whole subtree; a file manager shows one level at a time, so a
+  // file inside candidates/ belongs to candidates/, not to the root listing.
+  const level = entries.filter(entry => {
+    const parent = entry.path.slice(0, Math.max(entry.path.lastIndexOf('/'), 0)) || '/'
+    return parent === root || (root === WORKSPACE_ROOT && parent === WORKSPACE_ROOT)
+  })
+  return level
+    .map(entry => toWorkspaceFile(entry, root))
     .sort((a, b) => a.rel.localeCompare(b.rel, undefined, { numeric: true, sensitivity: 'base' }))
 }
 

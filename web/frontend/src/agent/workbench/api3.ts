@@ -1,4 +1,5 @@
 /** Agent 3.0 client: durable threads, event stream, approvals and resources. */
+import { getEngineSessionId } from '../../api/wasmEngine'
 import { agentBase } from '../api'
 
 export interface A3Event {
@@ -18,6 +19,68 @@ export interface A3Thread {
   last_seq: number
 }
 
+export type TaskStageStatus = 'pending' | 'in_progress' | 'completed'
+
+export interface A3TaskStage {
+  content: string
+  status: TaskStageStatus
+}
+
+export interface A3TaskBudget {
+  analysis_limit: number
+  analysis_used: number
+  model_limit?: number
+  model_used?: number
+}
+
+export interface A3Task {
+  id: string
+  thread_id: string
+  version?: number
+  objective: string
+  status: string
+  stages: A3TaskStage[]
+  budget: A3TaskBudget
+  constraints?: unknown
+  checkpoint?: unknown
+  updated_at: string
+}
+
+export interface A3QuestionOption {
+  id: string
+  label: string
+  description?: string
+}
+
+export interface A3Question {
+  question_id: string
+  question: string
+  options: A3QuestionOption[]
+  multi_select?: boolean
+  allow_custom: boolean
+  required: boolean
+  task_id?: string
+  task_version?: string | number
+  interrupt_id?: string
+}
+
+export interface A3QuestionAnswer {
+  selected: string[]
+  custom?: string
+}
+
+export interface A3Attachment {
+  attachment_id: string
+  name: string
+  kind: string
+  content_type: string
+  size_bytes?: number
+  sha256?: string
+  width?: number
+  height?: number
+  text?: string
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${agentBase()}${path}`, {
     ...init,
@@ -31,6 +94,42 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>
 }
 
+async function upload<T>(path: string, file: File, params: Record<string, string> = {}): Promise<T> {
+  const query = new URLSearchParams(params).toString()
+  const body = new FormData()
+  body.append('file', file)
+  const response = await fetch(`${agentBase()}${path}${query ? `?${query}` : ''}`, { method: 'POST', body })
+  if (!response.ok) {
+    let detail: unknown = response.statusText
+    try { const payload = await response.json(); detail = payload.detail ?? detail } catch { /* not json */ }
+    const message = typeof detail === 'string' ? detail
+      : (detail as { message?: string })?.message ?? JSON.stringify(detail)
+    throw new Error(message)
+  }
+  return response.json() as Promise<T>
+}
+
+export interface ProviderModel { id: string; label: string; default: boolean }
+
+export interface ProviderInfo {
+  configured: boolean
+  base_url: string
+  model: string
+  key_present: boolean
+  key_hint: string
+  retry: 'default' | 'never' | 'always'
+  persisted: boolean
+  models: ProviderModel[]
+}
+
+export interface ProviderDraft {
+  base_url: string
+  model: string
+  api_key?: string
+  retry: 'default' | 'never' | 'always'
+  models: { id: string; label: string }[]
+}
+
 export const agent3 = {
   createThread: (projectId: string, title: string) =>
     request<A3Thread>('/api/agent3/threads', {
@@ -40,10 +139,16 @@ export const agent3 = {
     request<A3Thread[]>(`/api/agent3/threads?project_id=${encodeURIComponent(projectId)}`),
   thread: (threadId: string) =>
     request<{ thread: A3Thread; events: A3Event[] }>(`/api/agent3/threads/${threadId}`),
-  turn: (threadId: string, text: string) =>
-    request<{ run: { id: string }; thread_id: string; status: string }>(
+  engineeringTask: (threadId: string) =>
+    request<{ task: A3Task | null }>(`/api/agent3/threads/${threadId}/engineering-task`),
+  updateTaskBudget: (threadId: string, budget: { expected_version: number; analysis_limit: number; model_limit: number }) =>
+    request<{ task: A3Task }>(`/api/agent3/threads/${threadId}/engineering-task/budget`, {
+      method: 'PATCH', body: JSON.stringify(budget),
+    }),
+  turn: (threadId: string, text: string, clientMessageId?: string, attachmentIds: string[] = []) =>
+    request<{ run: { id: string }; thread_id: string; status: string; message?: A3Event }>(
       `/api/agent3/threads/${threadId}/turns`,
-      { method: 'POST', body: JSON.stringify({ text }) },
+      { method: 'POST', body: JSON.stringify({ text, browser_session_id: getEngineSessionId(), client_message_id: clientMessageId, attachment_ids: attachmentIds }) },
     ),
   run: (runId: string) =>
     request<{ id: string; status: string }>(`/api/agent3/runs/${runId}`),
@@ -55,9 +160,14 @@ export const agent3 = {
     request<{ deleted: string }>(`/api/agent3/threads/${threadId}`, { method: 'DELETE' }),
   resume: (threadId: string) =>
     request<{ run: { id: string }; status: string }>(`/api/agent3/threads/${threadId}/resume`,
-      { method: 'POST' }),
-  stop: (threadId: string) =>
-    request<{ status: string }>(`/api/agent3/threads/${threadId}/stop`, { method: 'POST' }),
+      { method: 'POST', body: JSON.stringify({ browser_session_id: getEngineSessionId() }) }),
+  stop: (threadId: string, mode: 'pause' | 'stop' = 'stop') =>
+    request<{ status: string }>(`/api/agent3/threads/${threadId}/stop${mode === 'stop' ? '' : `?mode=${mode}`}`, { method: 'POST' }),
+  answerQuestion: (questionId: string, answer: A3QuestionAnswer) =>
+    request<{ status: 'accepted' | 'resumed' | string; thread_id?: string; run?: { id: string } }>(
+      `/api/agent3/questions/${encodeURIComponent(questionId)}/answer`,
+      { method: 'POST', body: JSON.stringify({ selected: answer.selected, custom: answer.custom ?? '', browser_session_id: getEngineSessionId() }) },
+    ),
   decide: (approvalId: string, approved: boolean, scope: 'once' | 'thread' | 'project' = 'once') =>
     request<{ approval: { status: string }; grant: { id: string } | null }>(
       `/api/agent3/approvals/${approvalId}`,
@@ -70,6 +180,17 @@ export const agent3 = {
     request<{ deleted: string }>(`/api/agent3/grants/${grantId}`, { method: 'DELETE' }),
   streamUrl: (threadId: string, after: number) =>
     `${agentBase()}/api/agent3/threads/${threadId}/events?after=${after}`,
+  uploadKnowledge: (projectId: string, file: File, collection = 'default') =>
+    upload<{ source_id: string; chunks: number; path: string }>(
+      '/api/agent3/knowledge/upload', file, { project_id: projectId, collection }),
+  uploadSkill: (projectId: string, file: File) =>
+    upload<{ id: string; name: string; state: string }>(
+      '/api/agent3/skills/upload', file, { project_id: projectId }),
+  uploadAsset: (projectId: string, file: File) =>
+    upload<{ id: string; name: string; revision: number }>(
+      '/api/agent3/assets/upload', file, { project_id: projectId }),
+  attach: (threadId: string, file: File) =>
+    upload<A3Attachment>(`/api/agent3/threads/${threadId}/attachments`, file),
   ingest: (projectId: string, path: string, collection = 'default') =>
     request<{ source_id: string; chunks: number; path: string }>('/api/agent3/knowledge/ingest', {
       method: 'POST', body: JSON.stringify({ project_id: projectId, collection, path }),
@@ -93,12 +214,12 @@ export const agent3 = {
   embedder: () =>
     request<{ provider: string; dim: number; vectors: boolean; rebuilt: boolean }>(
       '/api/agent3/knowledge/embedder'),
-  reindex: (projectId: string) =>
-    request<{ chunks: number }>(`/api/agent3/knowledge/reindex?project_id=${encodeURIComponent(projectId)}`,
+  reindex: (projectId?: string) =>
+    request<{ chunks: number }>(`/api/agent3/knowledge/reindex${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ''}`,
       { method: 'POST' }),
   sources: (projectId: string) =>
     request<{ id: string; collection: string; path: string; status: string; generation: number }[]>(
-      `/api/agent3/knowledge/sources?project_id=${encodeURIComponent(projectId)}`),
+      `/api/agent3/knowledge/sources?project_id=${encodeURIComponent(projectId)}&include_reference=true`),
   removeSource: (sourceId: string) =>
     request<{ status: string }>(`/api/agent3/knowledge/remove?source_id=${encodeURIComponent(sourceId)}`,
       { method: 'POST' }),
@@ -131,14 +252,15 @@ export const agent3 = {
     request<{ id: string; name: string; revision: number }>('/api/agent3/assets/from-project', {
       method: 'POST', body: JSON.stringify({ project_id: projectId, name }),
     }),
-  provider: () =>
-    request<{ configured: boolean; base_url: string; model: string; key_present: boolean }>(
-      '/api/agent3/provider'),
-  testProvider: () =>
-    request<{ ok: boolean; content: string; latency_ms: number }>('/api/agent3/provider/test',
-      { method: 'POST', body: JSON.stringify({}) }),
+  provider: () => request<ProviderInfo>('/api/agent3/provider'),
+  saveProvider: (draft: ProviderDraft) =>
+    request<ProviderInfo>('/api/agent3/provider',
+      { method: 'PUT', body: JSON.stringify(draft) }),
+  testProvider: (draft: Partial<ProviderDraft> = {}) =>
+    request<{ ok: boolean; content: string; latency_ms: number; model: string }>(
+      '/api/agent3/provider/test', { method: 'POST', body: JSON.stringify(draft) }),
   switchProvider: (model: string) =>
-    request<{ model: string }>('/api/agent3/provider/switch',
+    request<Partial<ProviderInfo> & { model: string }>('/api/agent3/provider/switch',
       { method: 'POST', body: JSON.stringify({ model }) }),
   forgetMemory: (id: string) =>
     request<{ ok: boolean }>(`/api/agent3/memory/${id}/forget`, { method: 'POST' }),

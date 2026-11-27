@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS a3_runs (
     step INTEGER NOT NULL DEFAULT 0, error TEXT,
     started_at TEXT NOT NULL, finished_at TEXT
 );
+CREATE TABLE IF NOT EXISTS a3_run_hosts (run_id TEXT PRIMARY KEY, session_id TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS a3_events (
     thread_id TEXT NOT NULL, seq INTEGER NOT NULL, type TEXT NOT NULL,
     payload TEXT NOT NULL, run_id TEXT, created_at TEXT NOT NULL,
@@ -33,6 +34,14 @@ CREATE TABLE IF NOT EXISTS a3_approvals (
     id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, run_id TEXT NOT NULL,
     payload TEXT NOT NULL, status TEXT NOT NULL, reason TEXT,
     created_at TEXT NOT NULL, decided_at TEXT
+);
+CREATE TABLE IF NOT EXISTS a3_provider (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    base_url TEXT NOT NULL, api_key TEXT NOT NULL, model TEXT NOT NULL,
+    retry TEXT NOT NULL DEFAULT 'default', updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS a3_provider_models (
+    model_id TEXT PRIMARY KEY, label TEXT NOT NULL, position INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS a3_grants (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, thread_id TEXT, tool TEXT NOT NULL,
@@ -78,6 +87,13 @@ CREATE TABLE IF NOT EXISTS a3_knowledge_chunks (
 """
 
 
+def _vec_dim(table_sql: str) -> int | None:
+    import re
+
+    match = re.search(r"float\[(\d+)\]", table_sql)
+    return int(match.group(1)) if match else None
+
+
 def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, default=str)
 
@@ -88,16 +104,19 @@ class AgentStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         sqlite_vec = None
         self.vec_enabled = False
+        self.vec_available = False
         try:
             import sqlite_vec as _sqlite_vec
             sqlite_vec = _sqlite_vec
             self.vec_enabled = True
+            self.vec_available = True
         except Exception:  # noqa: BLE001 - retrieval falls back to FTS only
             pass
         from app.agent3.embeddings import current as current_embedder
 
         self.embedder = current_embedder()
         self.vec_rebuilt = False
+        self.vec_mismatch: dict[str, Any] | None = None
         with self._connect(load_vec=self.vec_enabled) as connection:
             connection.executescript(SCHEMA)
             if self.vec_enabled:
@@ -112,19 +131,64 @@ class AgentStore:
                 connection.execute("ALTER TABLE a3_skills ADD COLUMN state TEXT NOT NULL DEFAULT 'installed'")
 
     def _ensure_vec_table(self, connection: sqlite3.Connection, dim: int) -> None:
-        """(Re)create the vector table when the embedding dimension changes."""
+        """Create the vector table, or step aside when its dimension no longer matches.
+
+        The embedding provider is resolved at startup. A deployment where the local
+        model is briefly unreachable falls back to lexical embeddings; dropping the
+        stored vectors then would silently discard an index that comes back with the
+        provider. Retrieval stays on FTS until an explicit reindex rebuilds it.
+        """
         row = connection.execute(
             "SELECT sql FROM sqlite_master WHERE name = 'vec_chunks'").fetchone()
         if row is not None:
             existing = row["sql"] or ""
             if f"float[{dim}]" in existing:
                 return
-            # A different provider/dimension: drop and rebuild from the stored chunks.
-            connection.execute("DROP TABLE vec_chunks")
-            self.vec_rebuilt = True
+            self.vec_enabled = False
+            self.vec_mismatch = {"stored_dim": _vec_dim(existing), "provider_dim": dim,
+                                 "next_action": "reindex when the original embedding provider is available"}
+            return
         connection.execute(
             f"CREATE VIRTUAL TABLE vec_chunks USING vec0("
             f"chunk_id TEXT PRIMARY KEY, project_id TEXT, source_id TEXT, embedding float[{dim}])")
+
+    def resolve_data_path(self, raw: str | Path) -> Path:
+        """Locate a stored file after the data directory moved (host ↔ container).
+
+        Paths are written when a source is installed or ingested, so they keep the
+        absolute prefix of the process that recorded them. A deployment that mounts the
+        same data at another location (Docker uses /data) would otherwise lose every
+        skill and upload. Relative paths resolve under the current home; an absolute
+        path that no longer exists is re-rooted by the portion after `.data/`.
+        """
+        value = str(raw)
+        path = Path(value)
+        if path.exists():
+            return path
+        home = self.path.parent
+        if not path.is_absolute():
+            candidate = home / path
+            if candidate.exists():
+                return candidate
+        marker = value.rfind("/.data/")
+        if marker >= 0:
+            candidate = home / value[marker + len("/.data/"):]
+            if candidate.exists():
+                return candidate
+        return path
+
+    def rebuild_vec_table(self, dim: int) -> None:
+        """Replace the vector table at the current provider's dimension (explicit reindex)."""
+        if not getattr(self, "vec_available", False):
+            raise ValueError("the sqlite-vec extension is unavailable")
+        with self._connect(load_vec=True) as connection:
+            connection.execute("DROP TABLE IF EXISTS vec_chunks")
+            connection.execute(
+                f"CREATE VIRTUAL TABLE vec_chunks USING vec0("
+                f"chunk_id TEXT PRIMARY KEY, project_id TEXT, source_id TEXT, embedding float[{dim}])")
+        self.vec_enabled = True
+        self.vec_rebuilt = True
+        self.vec_mismatch = None
 
     def migrate_knowledge(self) -> None:
         """Add generation columns to databases created before generations existed."""
@@ -142,7 +206,10 @@ class AgentStore:
     def _connect(self, load_vec: bool | None = None) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, timeout=10)
         connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA journal_mode=WAL")
+        # WAL is persistent per database. Reassigning it on every connection
+        # can race active transactions even when the mode is already WAL.
+        if connection.execute("PRAGMA journal_mode").fetchone()[0].lower() != "wal":
+            connection.execute("PRAGMA journal_mode=WAL")
         if load_vec is None:
             load_vec = getattr(self, "vec_enabled", False)
         if load_vec:
@@ -195,6 +262,7 @@ class AgentStore:
     def delete_thread(self, thread_id: str) -> None:
         with self._connect() as connection:
             connection.execute("DELETE FROM a3_events WHERE thread_id = ?", (thread_id,))
+            connection.execute("DELETE FROM a3_run_hosts WHERE run_id IN (SELECT id FROM a3_runs WHERE thread_id = ?)", (thread_id,))
             connection.execute("DELETE FROM a3_runs WHERE thread_id = ?", (thread_id,))
             connection.execute("DELETE FROM a3_approvals WHERE thread_id = ?", (thread_id,))
             connection.execute("DELETE FROM a3_threads WHERE id = ?", (thread_id,))
@@ -206,14 +274,31 @@ class AgentStore:
 
     # ------------------------------------------------------------------- runs
 
-    def create_run(self, thread_id: str) -> Run:
+    def create_run(self, thread_id: str, browser_session_id: str | None = None) -> Run:
         run = Run(thread_id=thread_id)
         with self._connect() as connection:
             connection.execute(
                 "INSERT INTO a3_runs (id, thread_id, status, step, started_at) VALUES (?, ?, 'running', 0, ?)",
                 (run.id, thread_id, utcnow().isoformat()),
             )
+            if browser_session_id:
+                connection.execute("INSERT INTO a3_run_hosts (run_id, session_id) VALUES (?, ?)",
+                                   (run.id, browser_session_id))
         return run
+
+    def set_run_host(self, run_id: str, session_id: str) -> None:
+        """Rebind a run after its tab reconnected under a new engine session."""
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO a3_run_hosts (run_id, session_id) VALUES (?, ?)"
+                " ON CONFLICT(run_id) DO UPDATE SET session_id = excluded.session_id",
+                (run_id, session_id),
+            )
+
+    def run_host(self, run_id: str) -> str | None:
+        with self._connect() as connection:
+            row = connection.execute("SELECT session_id FROM a3_run_hosts WHERE run_id = ?", (run_id,)).fetchone()
+        return row["session_id"] if row else None
 
     def finish_run(self, run_id: str, status: str, error: str | None = None) -> None:
         with self._connect() as connection:
@@ -274,6 +359,22 @@ class AgentStore:
                 connection.close()
         raise sqlite3.IntegrityError("could not append event after retries")
 
+    def run_user_message(self, thread_id: str, run_id: str) -> str | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT payload FROM a3_events WHERE thread_id = ? AND run_id = ? AND type = 'user_message' "
+                "ORDER BY seq DESC LIMIT 1", (thread_id, run_id),
+            ).fetchone()
+        return str(json.loads(row["payload"]).get("text", "")) if row else None
+
+    def last_event_at(self, thread_id: str) -> str | None:
+        """Timestamp of the newest event: inactivity is what tells a stuck run apart."""
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT created_at FROM a3_events WHERE thread_id = ? ORDER BY seq DESC LIMIT 1",
+                (thread_id,)).fetchone()
+        return row["created_at"] if row is not None else None
+
     def list_events(self, thread_id: str, after: int = 0, limit: int = 500) -> list[Event]:
         with self._connect() as connection:
             rows = connection.execute(
@@ -305,6 +406,33 @@ class AgentStore:
                 "SELECT * FROM a3_grants WHERE project_id = ? ORDER BY created_at DESC",
                 (project_id,)).fetchall()
         return [dict(row) for row in rows]
+
+    # ------------------------------------------------------------- provider
+
+    def provider_settings(self) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute("SELECT * FROM a3_provider WHERE id = 1").fetchone()
+            models = connection.execute(
+                "SELECT model_id, label FROM a3_provider_models ORDER BY position").fetchall()
+        if row is None:
+            return None
+        return {"base_url": row["base_url"], "api_key": row["api_key"], "model": row["model"],
+                "retry": row["retry"], "models": [dict(item) for item in models]}
+
+    def save_provider(self, base_url: str, api_key: str, model: str, retry: str,
+                      models: list[dict[str, str]]) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO a3_provider (id, base_url, api_key, model, retry, updated_at)"
+                " VALUES (1, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET"
+                " base_url = excluded.base_url, api_key = excluded.api_key, model = excluded.model,"
+                " retry = excluded.retry, updated_at = excluded.updated_at",
+                (base_url, api_key, model, retry, utcnow().isoformat()))
+            connection.execute("DELETE FROM a3_provider_models")
+            for position, item in enumerate(models):
+                connection.execute(
+                    "INSERT OR REPLACE INTO a3_provider_models (model_id, label, position) VALUES (?, ?, ?)",
+                    (item["id"], item.get("label") or item["id"], position))
 
     def granted_tools(self, project_id: str, thread_id: str) -> set[str]:
         with self._connect() as connection:

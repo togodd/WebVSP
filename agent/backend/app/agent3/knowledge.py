@@ -20,6 +20,7 @@ from app.agent3.store import AgentStore
 TEXT_SUFFIXES = {".md", ".markdown", ".txt", ".rst", ".csv", ".json", ".yaml", ".yml"}
 PDF_SUFFIXES = {".pdf"}
 EMBED_DIM = 256
+REFERENCE_PROJECT = "reference"  # shared standards library, searchable from every project
 CHUNK_SIZE = 900
 CHUNK_OVERLAP = 120
 
@@ -179,19 +180,25 @@ def reindex(store: AgentStore, project_id: str | None = None) -> dict[str, int]:
         params = (project_id,)
     with store._connect() as connection:
         rows = connection.execute(query, params).fetchall()
-        if not rows:
-            return {"chunks": 0}
-        try:
-            vectors = embed_many([row["text"] for row in rows])
-        except Exception as error:  # noqa: BLE001 - reported to the caller
-            raise ValueError(f"embedding provider failed: {error}") from error
+    if not rows:
+        return {"chunks": 0}
+    try:
+        vectors = embed_many([row["text"] for row in rows])
+    except Exception as error:  # noqa: BLE001 - reported to the caller
+        raise ValueError(f"embedding provider failed: {error}") from error
+    if not vectors:
+        return {"chunks": 0}
+    # The provider may have changed dimension: recreate the table, then insert in a
+    # fresh connection so this transaction sees the new schema.
+    store.rebuild_vec_table(len(vectors[0]))
+    with store._connect() as connection:
         connection.execute("DELETE FROM vec_chunks")
-        for row, vector in zip(rows, vectors):
-            connection.execute(
-                "INSERT INTO vec_chunks (chunk_id, project_id, source_id, embedding)"
-                " VALUES (?, ?, (SELECT source_id FROM a3_knowledge_chunks WHERE id = ?), ?)",
-                (row["id"], row["project_id"], row["id"], _vector_bytes(vector)))
-        return {"chunks": len(rows)}
+        connection.executemany(
+            "INSERT INTO vec_chunks (chunk_id, project_id, source_id, embedding)"
+            " VALUES (?, ?, (SELECT source_id FROM a3_knowledge_chunks WHERE id = ?), ?)",
+            [(row["id"], row["project_id"], row["id"], _vector_bytes(vector))
+             for row, vector in zip(rows, vectors)])
+    return {"chunks": len(rows)}
 
 
 def remove(store: AgentStore, source_id: str) -> None:
@@ -213,25 +220,31 @@ def _fts(connection: sqlite3.Connection, project_id: str, query: str, limit: int
     rows = connection.execute(
         "SELECT f.chunk_id FROM a3_knowledge_fts f"
         " JOIN a3_knowledge_sources s ON s.id = f.source_id"
-        " WHERE a3_knowledge_fts MATCH ? AND f.project_id = ? AND s.status = 'active'"
+        " WHERE a3_knowledge_fts MATCH ? AND f.project_id IN (?, ?) AND s.status = 'active'"
         " ORDER BY bm25(a3_knowledge_fts) LIMIT ?",
-        (match, project_id, limit)).fetchall()
+        (match, project_id, REFERENCE_PROJECT, limit)).fetchall()
     return [(row["chunk_id"], index) for index, row in enumerate(rows, start=1)]
 
 
 def _dense(connection: sqlite3.Connection, project_id: str, query: str, limit: int) -> list[tuple[str, int]]:
-    rows = connection.execute(
-        "SELECT chunk_id FROM vec_chunks WHERE embedding MATCH ? AND k = ? AND project_id = ?",
-        (_vector_bytes(embed(query)), limit * 4, project_id)).fetchall()
-    kept = []
-    for index, row in enumerate(rows, start=1):
-        status = connection.execute(
-            "SELECT s.status FROM a3_knowledge_chunks c JOIN a3_knowledge_sources s ON s.id = c.source_id"
-            " WHERE c.id = ?", (row["chunk_id"],)).fetchone()
-        if status and status["status"] == "active":
-            kept.append((row["chunk_id"], index))
-        if len(kept) >= limit:
-            break
+    vector = _vector_bytes(embed(query))
+    kept: list[tuple[str, int]] = []
+    seen: set[str] = set()
+    for scope in (project_id, REFERENCE_PROJECT):
+        rows = connection.execute(
+            "SELECT chunk_id FROM vec_chunks WHERE embedding MATCH ? AND k = ? AND project_id = ?",
+            (vector, limit * 4, scope)).fetchall()
+        for row in rows:
+            if row["chunk_id"] in seen:
+                continue
+            status = connection.execute(
+                "SELECT s.status FROM a3_knowledge_chunks c JOIN a3_knowledge_sources s ON s.id = c.source_id"
+                " WHERE c.id = ?", (row["chunk_id"],)).fetchone()
+            if status and status["status"] == "active":
+                seen.add(row["chunk_id"])
+                kept.append((row["chunk_id"], len(kept) + 1))
+            if len(kept) >= limit:
+                return kept
     return kept
 
 
@@ -259,10 +272,16 @@ def search(store: AgentStore, project_id: str, query: str, limit: int = 6) -> li
             if row is None:
                 continue
             out.append(KnowledgeChunk(
-                id=row["id"], source_id=row["source_id"], source_path=row["path"],
+                id=row["id"], source_id=row["source_id"],
+                source_path=_current_path(store, row["path"]),
                 page=row["page"], heading=row["heading"] or "", text=row["text"],
                 score=0.0, generation=row["generation"], status=row["status"]))
         return out
+
+
+def _current_path(store: AgentStore, stored: str) -> str:
+    """Report where a source lives now, not the machine that ingested it."""
+    return str(store.resolve_data_path(stored))
 
 
 def _substring(connection: sqlite3.Connection, project_id: str, query: str,
@@ -273,11 +292,11 @@ def _substring(connection: sqlite3.Connection, project_id: str, query: str,
         rows = connection.execute(
             "SELECT c.id, c.source_id, c.path, c.page, c.heading, c.text, c.generation, s.status"
             " FROM a3_knowledge_chunks c JOIN a3_knowledge_sources s ON s.id = c.source_id"
-            " WHERE c.project_id = ? AND s.status = 'active' AND c.text LIKE ? LIMIT ?",
-            (project_id, f"%{term}%", limit)).fetchall()
+            " WHERE c.project_id IN (?, ?) AND s.status = 'active' AND c.text LIKE ? LIMIT ?",
+            (project_id, REFERENCE_PROJECT, f"%{term}%", limit)).fetchall()
         if rows:
             return [KnowledgeChunk(id=row["id"], source_id=row["source_id"],
-                                   source_path=row["path"], page=row["page"],
+                                   source_path=_current_path(store, row["path"]), page=row["page"],
                                    heading=row["heading"] or "", text=row["text"],
                                    score=0.0, generation=row["generation"],
                                    status=row["status"]) for row in rows]

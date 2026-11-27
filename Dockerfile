@@ -44,7 +44,7 @@ COPY --from=engine /src/src/python_api/packages/degen_geom/degen_geom/ /python-s
 COPY --from=engine /src/src/python_api/packages/utilities/utilities/ /python-source/utilities/utilities/
 ENV VSP_API_DIR=/api-source VSP_PYTHON_PACKAGES_DIR=/python-source
 COPY --from=engine /src/web/frontend/public/wasm/ public/wasm/
-RUN npm run build
+RUN VITE_WEBVSP_AGENT_SAME_ORIGIN=1 npm run build
 
 FROM nginx:1.27-alpine AS runtime
 COPY deploy/docker/nginx.conf /etc/nginx/conf.d/default.conf

@@ -1,0 +1,939 @@
+from __future__ import annotations
+
+import base64
+import hashlib
+from types import SimpleNamespace
+
+import pytest
+
+from app.agent3.design_tools import InspectCandidate, SetParameter, register_design_tools
+from app.agent3.engineering_tools import BrowserIdentity, _bind_model
+from app.agent3.models import ToolCall
+from app.agent3.tools import Registry
+from app.artifacts.store import ArtifactStore
+from app.domain.schemas import Project, TaskStatus, TaskType
+from app.store.sqlite_store import Database
+
+IDENTITY = {"sessionId": "browser", "modelEpoch": "17"}
+CONTEXT = {"sessionId": "browser", "engineRevision": 21, "engineVersion": "3.55.0"}
+GRID = {"alpha_start_deg": -2, "alpha_end_deg": 4, "alpha_points": 3}
+OPS = [
+    {"kind": "add_geometry", "ref": "wing", "type": "WING", "name": "Test wing"},
+    {"kind": "set_parameter", "target": {"ref": "wing"}, "parameter": {"name": "TotalSpan", "group": "WingGeom"}, "value": 9},
+]
+
+
+def encoded(data):
+    return {"snapshot_base64": base64.b64encode(data).decode(), "snapshot_sha256": hashlib.sha256(data).hexdigest()}
+
+
+class Browser:
+    def __init__(self):
+        self.calls = []
+        self.override = {}
+        self.archived = []
+        # Distinct bytes per build: the real page never returns the same snapshot twice,
+        # and an identical snapshot is now refused as a duplicate candidate.
+        self.builds = 0
+
+    def __call__(self, api, args):
+        self.calls.append((api, args))
+        if api in self.override:
+            value = self.override[api]
+            return value(args) if callable(value) else value
+        if api == "engineering_design_snapshot":
+            return {**encoded(b"base"), "identity": IDENTITY, "context": CONTEXT, "model_name": "",
+                    "geometry_count": 0, "geometry_types": ["WING", "FUSELAGE"]}
+        if api == "engineering_design_candidate_create":
+            assert args["snapshot_sha256"] in {encoded(b"base")["snapshot_sha256"],
+                                               encoded(b"blank-base")["snapshot_sha256"],
+                                               encoded(b"candidate")["snapshot_sha256"]}
+            self.builds += 1
+            payload = b"candidate" if self.builds == 1 else f"candidate-{self.builds}".encode()
+            return {**encoded(payload), "geometry_count": 1, "readback": [
+                {"kind": "add_geometry", "ref": "wing", "type": "WING", "name": "Test wing", "geometry_id": "g"},
+                {"kind": "set_parameter", "geometry_id": "g", "parameters": [
+                    {"parameter_ref": "span", "name": "TotalSpan", "previous": 8.0, "actual": 9.0}]},
+            ]}
+        if api == "engineering_design_candidate_analyze":
+            return {"job_ref": "d24dbac7-a362-4abc-b2fc-0d2f8648b26c", "status": "running",
+                    "model_name": args["model_name"], "snapshot_sha256": args["snapshot_sha256"]}
+        if api == "agent_workspace_write_bytes":
+            self.archived.append((args["path"], args["snapshot_sha256"] if "snapshot_sha256" in args else args.get("sha256")))
+            return {"ok": True, "path": args["path"], "byte_count": len(base64.b64decode(args["base64"])),
+                    "sha256": args["sha256"], "effect_state": "committed"}
+        if api == "engineering_design_blank_base":
+            return {**encoded(b"blank-base"), "geometry_count": 0, "geometry_types": ["WING", "FUSELAGE", "POD"]}
+        if api == "engineering_design_candidate_apply_new_model":
+            assert args["snapshot_sha256"] == encoded(b"candidate")["snapshot_sha256"]
+            assert "identity" not in args and "base" not in args
+            return {"identity": {**IDENTITY, "modelEpoch": "19"}, "context": {**CONTEXT, "engineRevision": 22},
+                    "geometry_count": 1, "model_name": args["model_name"], "replaced_live_model": True}
+        if api == "engineering_design_candidate_apply":
+            assert args["identity"] == IDENTITY and args["base_revision"] == CONTEXT["engineRevision"]
+            assert args["base"] == encoded(b"base")
+            assert args["snapshot_sha256"] == encoded(b"candidate")["snapshot_sha256"]
+            return {"identity": {**IDENTITY, "modelEpoch": "19"}, "context": {**CONTEXT, "engineRevision": 22}, "geometry_count": 1}
+        if api == "engineering_analysis_cancel":
+            return {"status": "cancelled"}
+        raise AssertionError(api)
+
+
+@pytest.fixture
+def fixture(tmp_path):
+    db = Database(tmp_path / "design.db")
+    db.init()
+    for name in ("p", "other"):
+        db.save_project(Project(id=name, name=name))
+    tasks = []
+
+    def submit(**kwargs):
+        tasks.append(kwargs)
+        return SimpleNamespace(id="solver", status=TaskStatus.queued)
+
+    state = SimpleNamespace(database=db, artifacts=ArtifactStore(tmp_path / "artifacts"), runner=SimpleNamespace(submit=submit))
+    browser = Browser()
+    runtime = SimpleNamespace(state=state, browser_call=browser, _browser_session=IDENTITY["sessionId"], _browser_run="run")
+    return runtime, browser, tasks
+
+
+def tools(runtime, project="p"):
+    registry = Registry()
+    register_design_tools(registry, runtime, project)
+    return registry
+
+
+def run(registry, tool, **args):
+    return registry.execute(ToolCall(name="design_" + tool, arguments=args), "thread")
+
+
+def checked(result):
+    assert result.ok, result
+    return result.data
+
+
+def base_capture(registry):
+    return checked(run(registry, "snapshot", model_ref=_bind_model("p", BrowserIdentity.model_validate(IDENTITY))))
+
+
+def make_candidate(registry):
+    base = base_capture(registry)
+    return checked(run(registry, "candidate_create", base_ref=base["base_ref"], operations=OPS, label="Trial"))
+
+
+def test_set_parameter_expands_xsec_group_to_section():
+    operation = SetParameter.model_validate({
+        "kind": "set_parameter",
+        "target": {"ref": "wing"},
+        "parameter": {"name": "Taper", "group": "XSec_1"},
+        "value": 0.06,
+    })
+    assert operation.section is not None
+    assert operation.section.surface_index == 0
+    assert operation.section.section_index == 1
+    assert operation.parameter.group == "XSec"
+
+
+def test_snapshot_and_native_candidate_stay_project_bound_and_durable(fixture):
+    runtime, browser, _ = fixture
+    registry = tools(runtime)
+    candidate = make_candidate(registry)
+    assert [api for api, _ in browser.calls] == ["engineering_design_snapshot", "engineering_design_candidate_create",
+                                                 "agent_workspace_write_bytes"]
+    assert candidate["analysis_status"] == "not_run" and "score" not in candidate
+    assert "snapshot_base64" not in candidate
+    assert runtime.state.artifacts.read_bytes(candidate["snapshot_sha256"]) == b"candidate"
+    assert checked(run(tools(runtime), "candidate_list"))["candidates"][0]["candidate_ref"] == candidate["candidate_ref"]
+    assert checked(run(tools(runtime, "other"), "candidate_list"))["total"] == 0
+    before = len(browser.calls)
+    foreign = run(tools(runtime, "other"), "candidate_apply", candidate_ref=candidate["candidate_ref"])
+    assert foreign.data["error"]["code"] == "DESIGN_NOT_FOUND"
+    assert len(browser.calls) == before
+
+
+def test_schema_rejects_invalid_references_and_nonfinite_values(fixture):
+    runtime, browser, _ = fixture
+    registry = tools(runtime)
+    base = base_capture(registry)
+    for operations in ([OPS[1]], [{**OPS[1], "value": float("nan")}], [OPS[0], {**OPS[1], "value": "9"}],
+                       [OPS[0], OPS[0]], [{"kind": "run_python"}]):
+        result = run(registry, "candidate_create", base_ref=base["base_ref"], operations=operations)
+        assert result.data["error"]["code"] == "INVALID_ARGUMENT"
+    assert len(browser.calls) == 1
+
+
+@pytest.mark.parametrize("count", [37, 128])
+def test_candidate_accepts_large_operation_and_readback_batches(fixture, count):
+    runtime, browser, _ = fixture
+    registry = tools(runtime)
+    base = base_capture(registry)
+    operations = [{"kind": "add_geometry", "ref": f"g{i}", "type": "WING"} for i in range(count)]
+    readback = [{**op, "geometry_id": op["ref"]} for op in operations]
+    browser.override["engineering_design_candidate_create"] = {
+        **encoded(b"candidate"), "geometry_count": count, "readback": readback,
+    }
+    result = checked(run(registry, "candidate_create", base_ref=base["base_ref"], operations=operations))
+    assert result["readback"] == readback
+    assert next(args for api, args in browser.calls if api == "engineering_design_candidate_create")["operations"] == operations
+    if count == 128:
+        calls = len(browser.calls)
+        over = run(registry, "candidate_create", base_ref=base["base_ref"], operations=[*operations, {**operations[0], "ref": "overflow"}])
+        assert over.data["error"]["code"] == "INVALID_ARGUMENT"
+        assert len(browser.calls) == calls
+
+
+def test_analysis_binds_candidate_digest_grid_and_project(fixture):
+    runtime, browser, tasks = fixture
+    registry = tools(runtime)
+    candidate = make_candidate(registry)
+    reply = checked(run(registry, "candidate_analyze", candidate_ref=candidate["candidate_ref"], conditions=GRID))
+    assert reply["run_id"] == "solver" and reply["task_id"] == "solver"
+    assert reply["inputs"]["candidate_ref"] == candidate["candidate_ref"]
+    assert reply["inputs"]["snapshot_sha256"] == candidate["snapshot_sha256"]
+    assert reply["inputs"]["conditions"] == GRID
+    assert tasks[0]["task_type"] == TaskType.isolated_vspaero
+    assert tasks[0]["project_id"] == "p" and tasks[0]["payload"]["inputs"] == reply["inputs"]
+    assert browser.calls[-1][1]["snapshot_base64"] == encoded(b"candidate")["snapshot_base64"]
+    assert not registry.needs_approval(registry.get("design_candidate_analyze"))
+
+
+def test_candidate_catalog_returns_native_values_for_the_exact_snapshot(fixture):
+    runtime, browser, _ = fixture
+    registry = tools(runtime)
+    candidate = make_candidate(registry)
+    geom = {"id": "g", "name": "Test wing", "type": "WING", "parent": None}
+    span = {"id": "span", "name": "TotalSpan", "group": "WingGeom", "groupName": "WingGeom", "container": "g",
+            "active": True, "type": 0, "lower": .01, "upper": 100.0, "value": 9.0}
+    location = {"id": "xloc", "name": "X_Rel_Location", "group": "XForm", "groupName": "XForm", "container": "g",
+                "active": True, "type": 0, "lower": -1e12, "upper": 1e12, "value": 0.0}
+    url = "engineering_design_candidate_inspect"
+    browser.override[url] = {"snapshot_sha256": candidate["snapshot_sha256"], "geometry": geom,
+                             "parameters": [span], "surfaces": [{"id": "surf", "xsecs": ["root", "tip"]}],
+                             "total": 1, "next_offset": None}
+    args = {"candidate_ref": candidate["candidate_ref"], "geometry_id": "g", "parameter_query": "Span"}
+    data = checked(run(registry, "candidate_inspect", **args))
+    assert data["parameters"][0] == {**span, "parameter_ref": "span"}
+    assert data["surfaces"][0]["xsecs"] == ["root", "tip"]
+    assert browser.calls[-1][1]["query"] == {"geometry_id": "g", "parameter_query": "Span", "include_analysis_settings": False,
+                                             "offset": 0, "limit": 20}
+    browser.override[url].update(parameters=[span, location], total=2)
+    names = checked(run(registry, "candidate_inspect", candidate_ref=candidate["candidate_ref"], geometry_id="g",
+                        parameter_names=["TotalSpan", "X_Rel_Location"]))
+    assert [row["name"] for row in names["parameters"]] == ["TotalSpan", "X_Rel_Location"]
+    assert browser.calls[-1][1]["query"]["parameter_names"] == ["TotalSpan", "X_Rel_Location"]
+    for invalid in (
+        {"parameter_names": ["TotalSpan"], "parameter_query": "Span"},
+        {"parameter_names": [f"Parm{index}" for index in range(33)]},
+    ):
+        bad = run(registry, "candidate_inspect", candidate_ref=candidate["candidate_ref"], geometry_id="g", **invalid)
+        assert bad.data["error"]["code"] == "INVALID_ARGUMENT"
+    browser.override[url]["snapshot_sha256"] = "0" * 64
+    assert run(registry, "candidate_inspect", **args).data["error"]["code"] == "INVALID_HOST_RESPONSE"
+
+
+def test_candidate_preview_never_returns_meshes_to_model(fixture):
+    runtime, browser, _ = fixture
+    registry = tools(runtime)
+    candidate = make_candidate(registry)
+    url = "engineering_design_candidate_preview"
+    browser.override[url] = {"shown": True, "snapshot_sha256": candidate["snapshot_sha256"],
+                             "surface_count": 2, "vertex_count": 96}
+    args = {"candidate_ref": candidate["candidate_ref"]}
+    result = checked(run(registry, "candidate_preview", **args))
+    assert result["shown"] and result["effect_state"] == "no_change" and "snapshot_base64" not in result
+    assert browser.calls[-1][1]["snapshot_sha256"] == candidate["snapshot_sha256"]
+    browser.override[url]["snapshot_sha256"] = "0" * 64
+    assert run(registry, "candidate_preview", **args).data["error"]["code"] == "INVALID_HOST_RESPONSE"
+
+
+def test_candidate_solver_settings_are_validated_and_frozen(fixture):
+    runtime, browser, tasks = fixture
+    registry = tools(runtime)
+    candidate = make_candidate(registry)
+    args = {"candidate_ref": candidate["candidate_ref"], "conditions": GRID}
+    calls = len(browser.calls)
+    for invalid in ({"RedirectFile": "/work/a"}, {"MachStart": "0.145"}, {"WakeNumIter": 1}):
+        assert run(registry, "candidate_analyze", **args, analysis_settings=invalid).data["error"]["code"] == "INVALID_ARGUMENT"
+    assert len(browser.calls) == calls
+    overrides = {"MachStart": 0.145, "ReCref": 3_500_000, "Vinf": 50, "WakeNumIter": 4}
+    checked(run(registry, "candidate_analyze", **args, analysis_settings=overrides))
+    assert browser.calls[-1][1]["analysis_settings"] == overrides
+    assert tasks[0]["payload"]["inputs"]["analysis_settings"] == overrides
+
+
+def test_apply_requires_fresh_approval_and_reports_stale_no_effect(fixture):
+    runtime, browser, _ = fixture
+    registry = tools(runtime)
+    candidate = make_candidate(registry)
+    spec = registry.get("design_candidate_apply")
+    assert registry.needs_approval(spec) and spec.approval == "once"
+    browser.override["engineering_design_candidate_apply"] = {"ok": False, "code": "STALE_BASE", "effect_state": "no_change"}
+    args = {"candidate_ref": candidate["candidate_ref"]}
+    stale = run(registry, "candidate_apply", **args)
+    assert not stale.ok and stale.data["error"]["code"] == "STALE_BASE" and stale.data["effect_state"] == "no_change"
+    browser.override.pop("engineering_design_candidate_apply")
+    assert checked(run(registry, "candidate_apply", **args))["engine_context"]["engineRevision"] == 22
+    runtime._browser_session = "another-tab"
+    count = len(browser.calls)
+    assert run(registry, "candidate_apply", **args).data["error"]["code"] == "STALE_MODEL"
+    assert len(browser.calls) == count
+
+
+def test_corrupt_snapshot_never_stored_or_analyzed(fixture):
+    runtime, browser, _ = fixture
+    registry = tools(runtime)
+    valid = browser("engineering_design_snapshot", {})
+    browser.override["engineering_design_snapshot"] = {**valid, "snapshot_sha256": "a" * 64}
+    result = run(registry, "snapshot", model_ref=_bind_model("p", BrowserIdentity.model_validate(IDENTITY)))
+    assert result.data["error"]["code"] == "INVALID_HOST_RESPONSE"
+    assert not runtime.state.database.list_artifacts("p")
+
+
+def test_forward_design_starts_from_an_empty_base_and_creates_a_new_model(fixture):
+    runtime, browser, _ = fixture
+    registry = tools(runtime)
+    new_base = checked(run(registry, "new_base", name="Concept UAV"))
+    assert new_base["source"] == "blank" and new_base["geometry_count"] == 0
+    assert new_base["geometry_types"] == ["WING", "FUSELAGE", "POD"]
+    # The tab's live model is never read on this path.
+    assert [api for api, _ in browser.calls] == ["engineering_design_blank_base"]
+    candidate = checked(run(registry, "candidate_create", base_ref=new_base["base_ref"], operations=OPS, label="Concept v1"))
+    assert candidate["geometry_count"] == 1
+    applied = checked(run(registry, "candidate_apply", candidate_ref=candidate["candidate_ref"]))
+    assert applied["replaced_live_model"] is True and applied["source"] == "blank"
+    assert browser.calls[-1][0] == "engineering_design_candidate_apply_new_model"
+
+
+def test_new_base_rejects_a_host_that_returns_geometry(fixture):
+    runtime, browser, _ = fixture
+    browser.override["engineering_design_blank_base"] = {
+        **encoded(b"blank-base"), "geometry_count": 1, "geometry_types": ["WING"]}
+    result = run(tools(runtime), "new_base", name="Not empty")
+    assert result.data["error"]["code"] == "INVALID_HOST_RESPONSE"
+
+
+def test_every_candidate_is_archived_in_the_workspace(fixture):
+    runtime, browser, _ = fixture
+    candidate = make_candidate(tools(runtime))
+    assert browser.archived, "creating a candidate must also write it to the workspace"
+    path, digest = browser.archived[-1]
+    assert path.startswith("candidates/") and path.endswith(".vsp3")
+    assert digest == candidate["snapshot_sha256"]
+    assert candidate["archived_path"] == path
+
+
+def test_archiving_failure_does_not_lose_the_candidate(fixture):
+    runtime, browser, _ = fixture
+    browser.override["agent_workspace_write_bytes"] = {"ok": False, "code": "FILE_EXISTS", "message": "exists"}
+    candidate = make_candidate(tools(runtime))
+    assert candidate["candidate_ref"] and "archive_error" not in candidate
+    assert candidate["archived_path"].startswith("candidates/")
+
+
+def test_component_edit_builds_a_new_version_with_lineage(fixture):
+    runtime, browser, _ = fixture
+    registry = tools(runtime)
+    candidate = make_candidate(registry)
+    browser.override["engineering_design_candidate_create"] = {
+        **encoded(b"candidate-v2"), "geometry_count": 1, "readback": [
+            {"kind": "set_parameter", "geometry_id": "g", "parameters": [
+                {"parameter_ref": "span", "name": "TotalSpan", "previous": 9.0, "actual": 10.0}]}]}
+    edited = checked(run(registry, "component_edit", candidate_ref=candidate["candidate_ref"],
+                         label="v2", operations=[{
+                             "kind": "set_parameter", "target": {"geometry_id": "g"},
+                             "parameter": {"name": "TotalSpan", "group": "WingGeom"}, "value": 10}]))
+    assert edited["derived_from"] == candidate["candidate_ref"]
+    assert edited["base_ref"] == candidate["base_ref"]
+    assert edited["candidate_ref"] != candidate["candidate_ref"]
+    assert edited["readback"][0]["parameters"][0]["actual"] == 10.0
+    assert edited["archived_path"].startswith("candidates/")
+    # The edit used the candidate's own bytes as the base, not the original base snapshot.
+    call = [args for api, args in browser.calls if api == "engineering_design_candidate_create"][-1]
+    assert call["snapshot_sha256"] == candidate["snapshot_sha256"]
+
+
+def test_component_edit_refuses_a_no_op(fixture):
+    runtime, browser, _ = fixture
+    registry = tools(runtime)
+    candidate = make_candidate(registry)
+    browser.override["engineering_design_candidate_create"] = {
+        **encoded(b"candidate"), "geometry_count": 1, "readback": [
+            {"kind": "set_parameter", "geometry_id": "g", "parameters": [
+                {"parameter_ref": "span", "name": "TotalSpan", "previous": 9.0, "actual": 9.0}]}]}
+    result = run(registry, "component_edit", candidate_ref=candidate["candidate_ref"],
+                 operations=[{"kind": "set_parameter", "target": {"geometry_id": "g"},
+                              "parameter": {"name": "TotalSpan"}, "value": 9}])
+    assert result.ok and result.data["no_change"] is True
+    assert result.data["candidate_ref"] == candidate["candidate_ref"]
+
+
+def test_section_operations_are_accepted_and_verified(fixture):
+    runtime, browser, _ = fixture
+    base = base_capture(tools(runtime))
+    browser.override["engineering_design_candidate_create"] = {
+        **encoded(b"candidate-sections"), "geometry_count": 1, "readback": [
+            {"kind": "add_geometry", "ref": "wing", "type": "WING", "name": "Wing", "geometry_id": "g"},
+            {"kind": "add_section", "geometry_id": "g", "section_id": "x2"},
+            {"kind": "delete_section", "geometry_id": "g", "section_id": "x2"}]}
+    result = run(tools(runtime), "candidate_create", base_ref=base["base_ref"], operations=[
+        {"kind": "add_geometry", "ref": "wing", "type": "WING", "name": "Wing"},
+        {"kind": "add_section", "target": {"geometry_id": "g"}},
+        {"kind": "delete_section", "target": {"geometry_id": "g"}, "section": {"surface_index": 0, "section_index": 1}},
+    ])
+    assert result.ok, result
+    kinds = [item["kind"] for item in result.data["readback"]]
+    assert kinds == ["add_geometry", "add_section", "delete_section"]
+
+
+def test_section_operation_readback_must_not_carry_parameters(fixture):
+    runtime, browser, _ = fixture
+    base = base_capture(tools(runtime))
+    browser.override["engineering_design_candidate_create"] = {
+        **encoded(b"candidate-bad"), "geometry_count": 1, "readback": [
+            {"kind": "add_section", "geometry_id": "g", "section_id": "x2",
+             "parameters": [{"parameter_ref": "span", "name": "TotalSpan", "previous": 1, "actual": 2}]}]}
+    result = run(tools(runtime), "candidate_create", base_ref=base["base_ref"],
+                 operations=[{"kind": "add_section", "target": {"geometry_id": "g"}}])
+    assert not result.ok and result.data["error"]["code"] == "INVALID_HOST_RESPONSE"
+
+
+def test_topology_operations_change_names_and_count(fixture):
+    runtime, browser, _ = fixture
+    base = base_capture(tools(runtime))
+    browser.override["engineering_design_candidate_create"] = {
+        **encoded(b"candidate-topology"), "geometry_count": 0, "readback": [
+            {"kind": "add_geometry", "ref": "wing", "type": "WING", "name": "Wing", "geometry_id": "g"},
+            {"kind": "rename_geometry", "geometry_id": "g", "name": "WingMain"},
+            {"kind": "delete_geometry", "geometry_id": "old"}]}
+    result = run(tools(runtime), "candidate_create", base_ref=base["base_ref"], operations=[
+        {"kind": "add_geometry", "ref": "wing", "type": "WING", "name": "Wing"},
+        {"kind": "rename_geometry", "target": {"geometry_id": "g"}, "name": "WingMain"},
+        {"kind": "delete_geometry", "target": {"geometry_id": "old"}},
+    ])
+    assert result.ok, result
+    assert result.data["geometry_count"] == 0
+    assert [item["kind"] for item in result.data["readback"]][-2:] == ["rename_geometry", "delete_geometry"]
+
+
+def test_rename_readback_must_match_the_requested_name(fixture):
+    runtime, browser, _ = fixture
+    base = base_capture(tools(runtime))
+    browser.override["engineering_design_candidate_create"] = {
+        **encoded(b"candidate-rename"), "geometry_count": 0, "readback": [
+            {"kind": "rename_geometry", "geometry_id": "g", "name": "SomethingElse"}]}
+    result = run(tools(runtime), "candidate_create", base_ref=base["base_ref"],
+                 operations=[{"kind": "rename_geometry", "target": {"geometry_id": "g"}, "name": "WingMain"}])
+    assert not result.ok and result.data["error"]["code"] == "INVALID_HOST_RESPONSE"
+
+
+def test_control_surface_operations_are_verified(fixture):
+    runtime, browser, _ = fixture
+    base = base_capture(tools(runtime))
+    browser.override["engineering_design_candidate_create"] = {
+        **encoded(b"candidate-cs"), "geometry_count": 0, "readback": [
+            {"kind": "vspaero_auto_group"},
+            {"kind": "vspaero_group_name"},
+            {"kind": "vspaero_add_all"},
+            {"kind": "vspaero_ref_wing", "geometry_id": "wing"}]}
+    result = run(tools(runtime), "candidate_create", base_ref=base["base_ref"], operations=[
+        {"kind": "vspaero_auto_group"},
+        {"kind": "vspaero_group_name", "index": 0, "name": "elevator"},
+        {"kind": "vspaero_add_all", "index": 0},
+        {"kind": "vspaero_ref_wing", "target": {"geometry_id": "wing"}}])
+    assert result.ok, result
+    assert [item["kind"] for item in result.data["readback"]] == [
+        "vspaero_auto_group", "vspaero_group_name", "vspaero_add_all", "vspaero_ref_wing"]
+
+
+def test_ref_wing_readback_must_name_the_requested_geometry(fixture):
+    runtime, browser, _ = fixture
+    base = base_capture(tools(runtime))
+    browser.override["engineering_design_candidate_create"] = {
+        **encoded(b"candidate-cs2"), "geometry_count": 0, "readback": [
+            {"kind": "vspaero_ref_wing", "geometry_id": "other"}]}
+    result = run(tools(runtime), "candidate_create", base_ref=base["base_ref"], operations=[
+        {"kind": "vspaero_ref_wing", "target": {"geometry_id": "wing"}}])
+    assert not result.ok and result.data["error"]["code"] == "INVALID_HOST_RESPONSE"
+
+
+def test_analysis_settings_accept_the_native_bref_cref_spelling():
+    from app.agent3.design_tools import AnalysisSettings
+    mapped = AnalysisSettings.model_validate({"Sref": 27.9, "Bref": 9.96, "Cref": 3.0}).model_dump(exclude_none=True)
+    assert mapped == {"Sref": 27.9, "bref": 9.96, "cref": 3.0}
+
+
+def test_targets_may_be_addressed_by_name(fixture):
+    runtime, browser, _ = fixture
+    base = base_capture(tools(runtime))
+    browser.override["engineering_design_candidate_create"] = {
+        **encoded(b"candidate-by-name"), "geometry_count": 1, "readback": [
+            {"kind": "add_geometry", "ref": "wing", "type": "WING", "name": "Wing", "geometry_id": "g1"},
+            {"kind": "set_parameter", "geometry_id": "g1", "parameters": [
+                {"parameter_ref": "span", "name": "TotalSpan", "previous": 9.0, "actual": 10.0}]}]}
+    result = run(tools(runtime), "candidate_create", base_ref=base["base_ref"], operations=[
+        {"kind": "add_geometry", "ref": "wing", "type": "WING", "name": "Wing"},
+        {"kind": "set_parameter", "target": {"name": "Wing"}, "parameter": {"name": "TotalSpan"}, "value": 10}])
+    assert result.ok, result
+    sent = [args for api, args in browser.calls if api == "engineering_design_candidate_create"][-1]
+    assert sent["operations"][1]["target"] == {"name": "Wing"}
+
+
+def test_tree_listing_can_carry_per_part_drivers(fixture):
+    runtime, browser, _ = fixture
+    candidate = make_candidate(tools(runtime))
+    browser.override["engineering_design_candidate_inspect"] = {
+        "snapshot_sha256": candidate["snapshot_sha256"], "geometries": [
+            {"id": "g", "type": "WING", "name": "Wing", "parent": None, "origin": [0, 0, 0],
+             "drivers": [{"id": "p", "name": "Root_Chord", "group": "XSec", "groupName": "XSec",
+                          "container": "x", "active": True, "type": 0, "lower": 0.1, "upper": 20, "value": 3}]}],
+        "analysis_settings": None, "total": 1, "next_offset": None}
+    result = run(tools(runtime), "candidate_inspect", candidate_ref=candidate["candidate_ref"], geometry_id=None,
+                 section=None, parameter_query=None, parameter_names=None, offset=0, limit=20)
+    assert result.ok, result
+    assert result.data["geometries"][0]["drivers"][0]["name"] == "Root_Chord"
+
+
+def test_a_stray_artifact_ref_is_ignored():
+    from app.agent3.design_tools import InspectCandidate
+    parsed = InspectCandidate.model_validate({"candidate_ref": "c", "artifact_ref": "c"})
+    assert parsed.candidate_ref == "c" and parsed.artifact_ref == "c"
+
+
+def test_a_detached_part_is_flagged_in_the_tree(fixture):
+    runtime, browser, _ = fixture
+    candidate = make_candidate(tools(runtime))
+    browser.override["engineering_design_candidate_inspect"] = {
+        "snapshot_sha256": candidate["snapshot_sha256"], "geometries": [
+            {"id": "w", "type": "WING", "name": "Wing", "parent": None, "origin": [9, 0, 0], "detached": True}],
+        "analysis_settings": None, "total": 1, "next_offset": None}
+    result = run(tools(runtime), "candidate_inspect", candidate_ref=candidate["candidate_ref"],
+                 geometry_id=None, section=None, parameter_query=None, parameter_names=None, offset=0, limit=20)
+    assert result.ok, result
+    assert result.data["geometries"][0]["detached"] is True
+
+
+def test_a_promoted_candidate_reports_where_it_landed(fixture):
+    runtime, browser, _ = fixture
+    base = base_capture(tools(runtime))
+    browser.override["engineering_design_candidate_create"] = {
+        **encoded(b"candidate-live"), "geometry_count": 1, "live_model": True,
+        "live_path": "/work/F16_Concept/v1.vsp3", "readback": [
+            {"kind": "add_geometry", "ref": "wing", "type": "WING", "name": "Wing", "geometry_id": "g"}]}
+    result = run(tools(runtime), "candidate_create", base_ref=base["base_ref"],
+                 operations=[{"kind": "add_geometry", "ref": "wing", "type": "WING", "name": "Wing"}])
+    assert result.ok, result
+    assert result.data["live_model"] is True and result.data["live_path"].endswith("v1.vsp3")
+
+
+def test_a_batch_read_returns_every_part_in_one_call(fixture):
+    runtime, browser, _ = fixture
+    candidate = make_candidate(tools(runtime))
+    part = {"geometry": {"id": "w", "type": "WING", "name": "Wing", "parent": None, "origin": [0.7, 0, 0]},
+            "surfaces": [{"id": "s0", "xsecs": ["x1"]}],
+            "drivers": [{"id": "p", "name": "TotalSpan", "group": "WingGeom", "groupName": "WingGeom",
+                         "container": "w", "active": True, "type": 0, "lower": 0, "upper": 100, "value": 2.5}],
+            "bbox": {"min": [0, -1.25, 0], "max": [2.2, 1.25, 0.1]}}
+    browser.override["engineering_design_candidate_inspect"] = {
+        "snapshot_sha256": candidate["snapshot_sha256"], "parts": [part], "total": 1, "next_offset": None}
+    result = run(tools(runtime), "candidate_inspect", candidate_ref=candidate["candidate_ref"], geometry_ids=["w"])
+    assert result.ok, result
+    assert result.data["parts"][0]["geometry"]["name"] == "Wing"
+    assert result.data["parts"][0]["drivers"][0]["value"] == 2.5
+    assert result.data["parts"][0]["bbox"]["max"][1] == 1.25
+
+
+def test_a_batch_read_reports_missing_ids_without_failing(fixture):
+    runtime, browser, _ = fixture
+    candidate = make_candidate(tools(runtime))
+    browser.override["engineering_design_candidate_inspect"] = {
+        "snapshot_sha256": candidate["snapshot_sha256"], "parts": [], "total": 0, "next_offset": None}
+    result = run(tools(runtime), "candidate_inspect", candidate_ref=candidate["candidate_ref"], geometry_ids=["w"])
+    assert result.ok, result
+    assert result.data["missing"] == ["w"]
+
+
+def test_a_batch_read_rejects_parts_that_were_not_asked_for(fixture):
+    runtime, browser, _ = fixture
+    candidate = make_candidate(tools(runtime))
+    browser.override["engineering_design_candidate_inspect"] = {
+        "snapshot_sha256": candidate["snapshot_sha256"],
+        "parts": [{"geometry": {"id": "other", "type": "WING", "name": "Other"}, "surfaces": [{"id": "s", "xsecs": ["x"]}]}],
+        "total": 1, "next_offset": None}
+    result = run(tools(runtime), "candidate_inspect", candidate_ref=candidate["candidate_ref"], geometry_ids=["w"])
+    assert not result.ok and result.data["error"]["code"] == "INVALID_HOST_RESPONSE"
+
+
+def test_a_section_group_expects_a_section_in_the_readback(fixture):
+    runtime, browser, _ = fixture
+    candidate = make_candidate(tools(runtime))
+    browser.override["engineering_design_candidate_create"] = {
+        **encoded(b"candidate-section-group"), "geometry_count": 1, "readback": [
+            {"kind": "set_parameter", "geometry_id": "w", "section_id": "x1", "parameters": [
+                {"parameter_ref": "span", "name": "Span", "previous": 1.0, "actual": 1.25,
+                 "requested": 1.25, "recomputed": False}]}]}
+    result = run(tools(runtime), "component_edit", candidate_ref=candidate["candidate_ref"],
+                 operations=[{"kind": "set_parameter", "target": {"geometry_id": "w"},
+                              "parameter": {"name": "Span", "group": "XSec_1"}, "value": 1.25}])
+    assert result.ok, result
+
+
+def test_float_noise_in_the_readback_is_not_a_host_error(fixture):
+    runtime, browser, _ = fixture
+    base = base_capture(tools(runtime))
+    browser.override["engineering_design_candidate_create"] = {
+        **encoded(b"candidate-noise"), "geometry_count": 1, "readback": [
+            {"kind": "add_geometry", "ref": "wing", "type": "WING", "name": "Wing", "geometry_id": "g"},
+            {"kind": "set_parameter", "geometry_id": "g", "parameters": [
+                {"parameter_ref": "area", "name": "TotalArea", "previous": 1.0,
+                 "actual": 1.5999999999999994, "requested": 1.6, "recomputed": False}]}]}
+    result = run(tools(runtime), "candidate_create", base_ref=base["base_ref"], operations=[
+        {"kind": "add_geometry", "ref": "wing", "type": "WING", "name": "Wing"},
+        {"kind": "set_parameter", "target": {"ref": "wing"}, "parameter": {"name": "TotalArea"}, "value": 1.6}])
+    assert result.ok, result
+
+
+def test_a_build_can_report_shape_warnings(fixture):
+    runtime, browser, _ = fixture
+    base = base_capture(tools(runtime))
+    browser.override["engineering_design_candidate_create"] = {
+        **encoded(b"candidate-fat"), "geometry_count": 1,
+        "warnings": ["Fuselage: fineness ratio 2.2 (length 2.20 / max section 1.00) — sections are probably still at the default size"],
+        "readback": [{"kind": "add_geometry", "ref": "body", "type": "FUSELAGE", "name": "Fuselage", "geometry_id": "f"}]}
+    result = run(tools(runtime), "candidate_create", base_ref=base["base_ref"],
+                 operations=[{"kind": "add_geometry", "ref": "body", "type": "FUSELAGE", "name": "Fuselage"}])
+    assert result.ok, result
+    assert "fineness ratio 2.2" in result.data["warnings"][0]
+
+
+@pytest.mark.parametrize("name", ["Taper", "Sweep", "Dihedral", "Root_Chord"])
+def test_single_panel_resolution_receipt_is_accepted(fixture, name):
+    runtime, browser, _ = fixture
+    base = base_capture(tools(runtime))
+    browser.override["engineering_design_candidate_create"] = {
+        **encoded(b"single-panel"), "geometry_count": 1, "readback": [
+            {"kind": "add_geometry", "ref": "wing", "type": "WING", "name": "Wing", "geometry_id": "w"},
+            {"kind": "set_parameter", "geometry_id": "w", "section_id": "x1",
+             "resolved_section": {"surface_index": 0, "section_index": 1},
+             "section_resolution": "single_wing_panel",
+             "parameters": [{"parameter_ref": "p", "name": name, "previous": 1, "actual": 0.5}]}]}
+    result = run(tools(runtime), "candidate_create", base_ref=base["base_ref"], operations=[
+        {"kind": "add_geometry", "ref": "wing", "type": "WING", "name": "Wing"},
+        {"kind": "set_parameter", "target": {"ref": "wing"}, "parameter": {"name": name}, "value": 0.5}])
+    assert result.ok, result
+    assert result.data["readback"][1]["resolved_section"]["section_index"] == 1
+
+
+@pytest.mark.parametrize("name,section", [("Length", None), ("Sweep", {"surface_index": 0, "section_index": 0})])
+def test_host_cannot_infer_arbitrary_parameters_or_replace_explicit_section(fixture, name, section):
+    runtime, browser, _ = fixture
+    base = base_capture(tools(runtime))
+    browser.override["engineering_design_candidate_create"] = {
+        **encoded(b"bad-inference"), "geometry_count": 1, "readback": [
+            {"kind": "add_geometry", "ref": "wing", "type": "WING", "name": "Wing", "geometry_id": "w"},
+            {"kind": "set_parameter", "geometry_id": "w", "section_id": "x1",
+             "resolved_section": {"surface_index": 0, "section_index": 1},
+             "section_resolution": "single_wing_panel",
+             "parameters": [{"parameter_ref": "p", "name": name, "previous": 1, "actual": 0.5}]}]}
+    op = {"kind": "set_parameter", "target": {"ref": "wing"}, "parameter": {"name": name}, "value": 0.5}
+    if section is not None:
+        op["section"] = section
+    result = run(tools(runtime), "candidate_create", base_ref=base["base_ref"], operations=[
+        {"kind": "add_geometry", "ref": "wing", "type": "WING", "name": "Wing"}, op])
+    assert not result.ok and result.data["error"]["code"] == "INVALID_HOST_RESPONSE"
+
+
+def test_a_ghost_panel_redirect_receipt_is_accepted(fixture):
+    runtime, browser, _ = fixture
+    base = base_capture(tools(runtime))
+    browser.override["engineering_design_candidate_create"] = {
+        **encoded(b"ghost-redirect"), "geometry_count": 1, "readback": [
+            {"kind": "add_geometry", "ref": "wing", "type": "WING", "name": "Wing", "geometry_id": "g"},
+            {"kind": "set_parameter", "geometry_id": "g", "section_id": "x1",
+             "resolved_section": {"surface_index": 0, "section_index": 1},
+             "section_resolution": "ghost_panel_redirect",
+             "parameters": [{"parameter_ref": "p", "name": "Root_Chord", "previous": 1.0, "actual": 1.2,
+                             "requested": 1.2, "recomputed": False}]}]}
+    result = run(tools(runtime), "candidate_create", base_ref=base["base_ref"], operations=[
+        {"kind": "add_geometry", "ref": "wing", "type": "WING", "name": "Wing"},
+        {"kind": "set_parameter", "target": {"ref": "wing"},
+         "section": {"surface_index": 0, "section_index": 0},
+         "parameter": {"name": "Root_Chord"}, "value": 1.2}])
+    assert result.ok, result
+    assert result.data["readback"][1]["section_resolution"] == "ghost_panel_redirect"
+
+
+def test_a_section_shape_change_is_accepted(fixture):
+    runtime, browser, _ = fixture
+    candidate = make_candidate(tools(runtime))
+    browser.override["engineering_design_candidate_create"] = {
+        **encoded(b"candidate-shape"), "geometry_count": 1, "readback": [
+            {"kind": "set_section_shape", "geometry_id": "f", "section_id": "x2"}]}
+    result = run(tools(runtime), "component_edit", candidate_ref=candidate["candidate_ref"],
+                 operations=[{"kind": "set_section_shape", "target": {"geometry_id": "f"},
+                              "section": {"surface_index": 0, "section_index": 2}, "shape": 2}])
+    assert result.ok, result
+
+
+def test_a_build_can_report_the_measured_planform(fixture):
+    runtime, browser, _ = fixture
+    base = base_capture(tools(runtime))
+    browser.override["engineering_design_candidate_create"] = {
+        **encoded(b"candidate-planform"), "geometry_count": 1,
+        "planform": [{"id": "g", "name": "MainWing", "span": 2.5, "rootChord": 1.208,
+                      "tipChord": 0.072, "leSweep": 55.0, "teSweep": 27.5, "shape": "swept"}],
+        "warnings": ["MainWing: as built this is a SWEPT wing, not a delta"],
+        "readback": [{"kind": "add_geometry", "ref": "w", "type": "WING", "name": "MainWing", "geometry_id": "g"}]}
+    result = run(tools(runtime), "candidate_create", base_ref=base["base_ref"],
+                 operations=[{"kind": "add_geometry", "ref": "w", "type": "WING", "name": "MainWing"}])
+    assert result.ok, result
+    assert result.data["planform"][0]["shape"] == "swept"
+    assert result.data["planform"][0]["teSweep"] == 27.5
+
+
+def test_a_planform_shape_must_be_a_known_value(fixture):
+    runtime, browser, _ = fixture
+    base = base_capture(tools(runtime))
+    browser.override["engineering_design_candidate_create"] = {
+        **encoded(b"candidate-bad-planform"), "geometry_count": 1,
+        "planform": [{"id": "g", "name": "MainWing", "span": 2.5, "rootChord": 1.2,
+                      "tipChord": 0.1, "leSweep": 55, "teSweep": 27, "shape": "triangle-ish"}],
+        "readback": [{"kind": "add_geometry", "ref": "w", "type": "WING", "name": "MainWing", "geometry_id": "g"}]}
+    result = run(tools(runtime), "candidate_create", base_ref=base["base_ref"],
+                 operations=[{"kind": "add_geometry", "ref": "w", "type": "WING", "name": "MainWing"}])
+    assert not result.ok and result.data["error"]["code"] == "INVALID_HOST_RESPONSE"
+
+
+def test_two_candidates_can_be_compared_numerically(fixture):
+    runtime, browser, _ = fixture
+    registry = tools(runtime)
+    candidate = make_candidate(registry)
+    second = make_candidate(registry)
+    # The fixture returns identical bytes for both builds, so hand out the area by call
+    # order: comparison reads A then B.
+    values = iter([1.6, 1.76])
+
+    def inspect(args):
+        return {"snapshot_sha256": args["snapshot_sha256"],
+                "geometries": [{"id": "w", "type": "WING", "name": "Wing",
+                                "drivers": [{"id": "p", "name": "TotalArea", "group": "WingGeom",
+                                             "groupName": "WingGeom", "container": "g", "active": True,
+                                             "type": 0, "lower": 0, "upper": 10, "value": next(values)}]}],
+                "total": 1, "next_offset": None}
+
+    browser.override["engineering_design_candidate_inspect"] = inspect
+    result = run(registry, "candidate_compare", candidate_a=candidate["candidate_ref"],
+                 candidate_b=second["candidate_ref"], parameter_names=["TotalArea"])
+    assert result.ok, result
+    change = result.data["geometry"][0]["parameters"]["TotalArea"]
+    assert change["a"] == 1.6 and change["b"] == 1.76
+    assert change["percent"] == 10.0
+
+
+def test_a_comparison_without_a_sweep_says_so(fixture):
+    runtime, browser, _ = fixture
+    registry = tools(runtime)
+    candidate = make_candidate(registry)
+    second = make_candidate(registry)
+    browser.override["engineering_design_candidate_inspect"] = lambda args: {
+        "snapshot_sha256": args["snapshot_sha256"],
+        "geometries": [{"id": "w", "type": "WING", "name": "Wing", "drivers": []}],
+        "total": 1, "next_offset": None}
+    result = run(registry, "candidate_compare", candidate_a=candidate["candidate_ref"],
+                 candidate_b=second["candidate_ref"])
+    assert result.ok, result
+    assert result.data["aero"] is None and "recorded sweep" in result.data["aero_note"]
+
+
+def test_comparison_reads_a_real_recorded_sweep(fixture):
+    """The sweep lookup must survive real task/artifact records, not just mocks."""
+    import json as _json
+    from app.domain.schemas import TaskStatus as _TaskStatus
+
+    runtime, browser, _ = fixture
+    registry = tools(runtime)
+    candidate = make_candidate(registry)
+    second = make_candidate(registry)
+    record = {"mode": "sweep", "provenance": "isolated_browser_vspaero",
+              "inputs": {}, "cases": [{"alpha": 4.0, "cl": 0.17, "cd": 0.0168, "ld": 10.3, "cmy": -0.146}],
+              "sweep_inputs": {}, "reference": {"sref": 1.6, "bref": 2.5, "cref": 0.85}}
+    data = _json.dumps(record).encode()
+    import hashlib as _hashlib
+    digest = _hashlib.sha256(data).hexdigest()
+    state = runtime.state
+    state.database.save_artifact(state.artifacts.create(
+        artifact_id="aero1", project_id="p", artifact_type="aero_result",
+        data=data, metadata={"task_id": "run1", "mode": "sweep"}))
+    second_data = _json.dumps(record).encode()
+    state.database.save_artifact(state.artifacts.create(
+        artifact_id="aero2", project_id="p", artifact_type="aero_result",
+        data=second_data, metadata={"task_id": "run2", "mode": "sweep"}))
+    task = SimpleNamespace(id="run1", project_id="p", task_type=TaskType.isolated_vspaero,
+                           status=_TaskStatus.succeeded, created_at="2026-01-01T00:00:00",
+                           payload={"inputs": {"snapshot_sha256": candidate["snapshot_sha256"]}})
+    task2 = SimpleNamespace(id="run2", project_id="p", task_type=TaskType.isolated_vspaero,
+                            status=_TaskStatus.succeeded, created_at="2026-01-02T00:00:00",
+                            payload={"inputs": {"snapshot_sha256": second["snapshot_sha256"]}})
+    state.database.list_tasks = lambda project_id: [task, task2]
+    browser.override["engineering_design_candidate_inspect"] = lambda args: {
+        "snapshot_sha256": args["snapshot_sha256"],
+        "geometries": [{"id": "w", "type": "WING", "name": "Wing", "drivers": []}],
+        "total": 1, "next_offset": None}
+    result = run(registry, "candidate_compare", candidate_a=candidate["candidate_ref"],
+                 candidate_b=second["candidate_ref"], alpha=4)
+    assert result.ok, result
+    assert result.data["aero"]["alpha"] == 4.0
+    assert result.data["aero"]["fields"]["cl"]["a"] == 0.17
+
+
+def test_a_group_operation_without_a_geometry_is_not_a_bad_receipt(fixture):
+    """vspaero_auto_group has no geometry; '' must read as absent, not as an invalid id."""
+    runtime, browser, _ = fixture
+    base = base_capture(tools(runtime))
+    browser.override["engineering_design_candidate_create"] = {
+        **encoded(b"candidate-group"), "geometry_count": 1, "readback": [
+            {"kind": "add_geometry", "ref": "wing", "type": "WING", "name": "Wing", "geometry_id": "g"},
+            {"kind": "vspaero_auto_group", "geometry_id": "", "parameters": []}]}
+    result = run(tools(runtime), "candidate_create", base_ref=base["base_ref"], operations=[
+        {"kind": "add_geometry", "ref": "wing", "type": "WING", "name": "Wing"},
+        {"kind": "vspaero_auto_group"}])
+    assert result.ok, result
+
+
+@pytest.mark.parametrize("args,expected", [
+    ({"value": 2.5}, None),
+    ({"delta": -0.02}, None),
+    ({"delta_percent": 5}, 5.0),
+])
+def test_a_parameter_can_be_set_absolutely_or_relatively(args, expected):
+    op = SetParameter.model_validate({"kind": "set_parameter", "target": {"ref": "w"},
+                                      "parameter": {"name": "TotalSpan"}, **args})
+    assert op.delta_percent == expected
+
+
+def test_a_relative_adjustment_needs_exactly_one_amount():
+    with pytest.raises(ValueError):
+        SetParameter.model_validate({"kind": "set_parameter", "target": {"ref": "w"},
+                                     "parameter": {"name": "TotalSpan"}})
+    with pytest.raises(ValueError):
+        SetParameter.model_validate({"kind": "set_parameter", "target": {"ref": "w"},
+                                     "parameter": {"name": "TotalSpan"}, "value": 2.5, "delta": 0.1})
+
+
+def test_a_delta_write_is_not_checked_against_an_absolute_value(fixture):
+    """The backend never sees the resolved absolute value, so it must not fail the receipt."""
+    runtime, browser, _ = fixture
+    base = base_capture(tools(runtime))
+    browser.override["engineering_design_candidate_create"] = {
+        **encoded(b"candidate-delta"), "geometry_count": 1, "readback": [
+            {"kind": "add_geometry", "ref": "wing", "type": "WING", "name": "Wing", "geometry_id": "g"},
+            {"kind": "set_parameter", "geometry_id": "g",
+             "parameters": [{"parameter_ref": "p", "name": "TotalSpan", "previous": 2.5,
+                             "actual": 2.625, "requested": 2.625, "recomputed": False}]}]}
+    result = run(tools(runtime), "candidate_create", base_ref=base["base_ref"], operations=[
+        {"kind": "add_geometry", "ref": "wing", "type": "WING", "name": "Wing"},
+        {"kind": "set_parameter", "target": {"ref": "wing"}, "parameter": {"name": "TotalSpan"},
+         "delta_percent": 5}])
+    assert result.ok, result
+
+
+def test_rebuilding_an_identical_candidate_is_refused(fixture):
+    """A duplicate build adds a second identical wing; point at the existing candidate."""
+    runtime, browser, _ = fixture
+    registry = tools(runtime)
+    base = base_capture(registry)
+    browser.override["engineering_design_candidate_create"] = {
+        **encoded(b"same-geometry"), "geometry_count": 1, "readback": [
+            {"kind": "add_geometry", "ref": "wing", "type": "WING", "name": "MainWing", "geometry_id": "g"}]}
+    operations = [{"kind": "add_geometry", "ref": "wing", "type": "WING", "name": "MainWing"}]
+    first = run(registry, "candidate_create", base_ref=base["base_ref"], operations=operations)
+    assert first.ok, first
+    again = run(registry, "candidate_create", base_ref=base["base_ref"], operations=operations)
+    assert not again.ok
+    assert again.data["error"]["code"] == "DUPLICATE_CANDIDATE"
+    assert first.data["candidate_ref"][:8] in again.error
+
+
+def test_a_single_part_read_can_include_the_bbox(fixture):
+    """include=['bbox'] adds a field: the receipt must accept it or every such read fails."""
+    runtime, browser, _ = fixture
+    candidate = make_candidate(tools(runtime))
+    browser.override["engineering_design_candidate_inspect"] = {
+        "snapshot_sha256": candidate["snapshot_sha256"],
+        "geometry": {"id": "w", "type": "WING", "name": "Wing"},
+        "surfaces": [{"id": "s", "xsecs": ["x"]}],
+        "parameters": [],
+        "bbox": {"min": [0, -1, -1], "max": [3, 1, 1]},
+        "total": 0, "next_offset": None}
+    result = run(tools(runtime), "candidate_inspect", candidate_ref=candidate["candidate_ref"],
+                 geometry_id="w", include=["bbox"])
+    assert result.ok, result
+    assert result.data["bbox"]["max"] == [3, 1, 1]
+
+
+def test_a_five_digit_airfoil_is_rejected_with_a_clear_reason(fixture):
+    runtime, browser, _ = fixture
+    base = base_capture(tools(runtime))
+    result = run(tools(runtime), "candidate_create", base_ref=base["base_ref"], operations=[
+        {"kind": "add_geometry", "ref": "wing", "type": "WING", "name": "Wing"},
+        {"kind": "set_airfoil", "target": {"ref": "wing"},
+         "section": {"surface_index": 0, "section_index": 1}, "naca4": "23015"}])
+    assert not result.ok
+    assert "five-digit" in result.error
+    assert [api for api, _ in browser.calls if api == "engineering_design_candidate_create"] == []
+
+
+def test_a_part_without_cross_sections_is_not_a_bad_receipt(fixture):
+    """POD and BodyOfRevolution parts have no XSec surfaces; a batch read must still pass."""
+    runtime, browser, _ = fixture
+    candidate = make_candidate(tools(runtime))
+    browser.override["engineering_design_candidate_inspect"] = {
+        "snapshot_sha256": candidate["snapshot_sha256"],
+        "parts": [
+            {"geometry": {"id": "w", "type": "WING", "name": "Wing"},
+             "surfaces": [{"id": "s", "xsecs": ["x"]}]},
+            {"geometry": {"id": "n", "type": "POD", "name": "Nacelle"},
+             "surfaces": [], "bbox": {"min": [0, 0, 0], "max": [1, 1, 1]}}],
+        "total": 2, "next_offset": None}
+    result = run(tools(runtime), "candidate_inspect", candidate_ref=candidate["candidate_ref"],
+                 geometry_ids=["w", "n"])
+    assert result.ok, result
+    assert result.data["parts"][1]["surfaces"] == []
+
+
+def test_repeated_parameter_names_are_read_once():
+    query = InspectCandidate.model_validate({"candidate_ref": "x", "geometry_id": "g",
+                                             "parameter_names": ["Sweep", "sweep", "Span"]})
+    assert query.parameter_names == ["Sweep", "Span"]
+
+
+def test_a_sweep_reference_write_may_move_its_partner(fixture):
+    """OpenVSP requires the two reference points to differ: one operation, two values."""
+    runtime, browser, _ = fixture
+    base = base_capture(tools(runtime))
+    browser.override["engineering_design_candidate_create"] = {
+        **encoded(b"sweep-pair"), "geometry_count": 1, "readback": [
+            {"kind": "add_geometry", "ref": "wing", "type": "WING", "name": "Wing", "geometry_id": "g"},
+            {"kind": "set_parameter", "geometry_id": "g", "section_id": "x1",
+             "resolved_section": {"surface_index": 0, "section_index": 1},
+             "section_resolution": "explicit",
+             "parameters": [
+                 {"parameter_ref": "a", "name": "Sweep_Location", "previous": 0, "actual": 1,
+                  "requested": 1, "recomputed": False},
+                 {"parameter_ref": "b", "name": "Sec_Sweep_Location", "previous": 1, "actual": 0,
+                  "requested": 0, "recomputed": False}]}]}
+    result = run(tools(runtime), "candidate_create", base_ref=base["base_ref"], operations=[
+        {"kind": "add_geometry", "ref": "wing", "type": "WING", "name": "Wing"},
+        {"kind": "set_parameter", "target": {"ref": "wing"},
+         "section": {"surface_index": 0, "section_index": 1},
+         "parameter": {"name": "Sweep_Location"}, "value": 1}])
+    assert result.ok, result
+    assert len(result.data["readback"][1]["parameters"]) == 2
+
+
+def test_the_analysis_names_the_comparison_that_advances_the_round():
+    """A finished sweep must point at the lineage comparison, or a round stalls."""
+    import inspect as pyinspect
+    from app.agent3 import engineering_tools
+    source = pyinspect.getsource(engineering_tools.register_engineering_tools)
+    assert "compare_with" in source and "derived_from" in source
+    assert "design_candidate_compare(candidate_a=" in source

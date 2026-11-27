@@ -46,7 +46,7 @@ def test_write_tools_wait_for_approval_and_resume():
     with _client() as client:
         pid = _project(client)
         client.app.state.agent.a3llm_override = tool_then_answer_model(
-            "memory.propose", {"text": "优先电动", "kind": "preference"}, answer="已提交")
+            "memory_propose", {"text": "优先电动", "kind": "preference"}, answer="已提交")
         thread = client.post("/api/agent3/threads", json={"project_id": pid}).json()
         events = run_turn(client, thread["id"], "记住我偏好电动")
         types = [event["type"] for event in events]

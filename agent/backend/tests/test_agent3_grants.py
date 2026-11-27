@@ -11,7 +11,7 @@ from app.config import Settings
 from tests.agent3_helpers import run_turn, tool_then_answer_model
 
 
-def _client(tool: str = "memory.propose") -> TestClient:
+def _client(tool: str = "memory_propose") -> TestClient:
     client = TestClient(create_app(Settings(Path(tempfile.mkdtemp())).ensure()))
     client.app.state.agent.a3llm_override = tool_then_answer_model(
         tool, {"text": "优先电动", "kind": "preference"}, answer="已提交")
@@ -76,3 +76,18 @@ def test_revoking_a_grant_restores_the_approval():
         client.delete(f"/api/agent3/grants/{grant['id']}")
         again = _ask(client, tid)
         assert any(e["type"] == "approval_requested" for e in again)
+
+
+def test_a_project_grant_silences_a_per_call_tool():
+    """A tool with approval="once" must still honour a remembered scope."""
+    with _client() as client:
+        pid, tid = _thread(client)
+        events = _ask(client, tid)
+        approval = next(e for e in events if e["type"] == "approval_requested")
+        client.post(f"/api/agent3/approvals/{approval['payload']['approval_id']}",
+                    json={"approved": True, "scope": "project"})
+        grants = client.get("/api/agent3/grants", params={"project_id": pid}).json()
+        assert grants and grants[0]["scope"] == "project"
+        second = _ask(client, tid)
+        assert not any(e["type"] == "approval_requested" for e in second)
+        assert client.get("/api/agent3/grants", params={"project_id": pid}).json()

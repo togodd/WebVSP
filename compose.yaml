@@ -10,4 +10,32 @@ services:
         BUILD_JOBS: ${WEBVSP_BUILD_JOBS:-4}
     ports:
       - "127.0.0.1:${WEBVSP_PORT:-8090}:80"
+    depends_on:
+      agent:
+        condition: service_healthy
+    restart: unless-stopped
+
+  agent:
+    image: webvsp-agent:local
+    build:
+      context: .
+      dockerfile: deploy/docker/agent.Dockerfile
+    # Match the host account that owns the bind-mounted data directory so the
+    # container does not leave root-owned SQLite files behind.
+    user: "${WEBVSP_UID:-1000}:${WEBVSP_GID:-1000}"
+    env_file:
+      - path: ./agent/.env
+        required: false
+    environment:
+      WEBVSP_AGENT_HOME: ${WEBVSP_AGENT_CONTAINER_HOME:-/data}
+      WEBVSP_EMBED_BASE_URL: ${WEBVSP_DOCKER_EMBED_BASE_URL:-http://host.docker.internal:11434}
+      # "none" turns reasoning off; "low" keeps a little. Override to trade latency for depth.
+      WEBVSP_AGENT_REASONING_EFFORT: ${WEBVSP_AGENT_REASONING_EFFORT:-none}
+      # OpenCode Go covers its own models; other models bill pay-as-you-go and 402 when
+      # the balance is empty, so the default stays on the Go route.
+      WEBVSP_AGENT_LLM_BASE_URL: ${WEBVSP_AGENT_LLM_BASE_URL:-https://opencode.ai/inference/go/v1}
+    volumes:
+      - type: bind
+        source: ${WEBVSP_AGENT_DATA_DIR:-./agent/.data}
+        target: ${WEBVSP_AGENT_CONTAINER_HOME:-/data}
     restart: unless-stopped

@@ -55,6 +55,8 @@
 //   newModel, readFile(a=path), writeFile(a=path)   (paths in the in-memory file system)
 //   snapshot(a=path): copy of the model for autosave, keeping its name and unsaved state
 //   restoreSnapshot(a=path, b=name): load an autosave copy as unnamed and mark it unsaved
+//   agentApplySnapshot(a=candidate scratch path, b=base scratch path, value=base rev):
+//         guarded atomic revision/base comparison and application as an unsaved edit
 //   pick(a=geom id, b="1" to toggle)    select as if picked in the 3D view (shift/ctrl-click)
 //   origin(a=geom id)                   [x,y,z] of the geom's origin
 //   move(a=ids, b="dx,dy,dz")           move geoms by an offset (one undo step)
@@ -2216,13 +2218,13 @@ bool GuardedOpAllowed( const string &op )
            op == "xsecParmIDs" || op == "geomParm" || op == "xsecParm" ||
            op == "parm_value_id" || op == "parm_int_value_id" || op == "parm_name_id" || op == "parm_type_id" ||
            op == "fuselageLength" || op == "geomSetParm" || op == "xsecSetParm" || op == "guardedUpdate" ||
-           op == "guardedSetGeomName" || op == "guardedDeleteGeom";
+           op == "guardedSetGeomName" || op == "guardedDeleteGeom" || op == "agentApplySnapshot";
 }
 
 bool GuardedWrite( const string &op )
 {
     return op == "move" || op == "addGeom" || op == "geomSetParm" || op == "xsecSetParm" || op == "guardedUpdate" ||
-           op == "guardedSetGeomName" || op == "guardedDeleteGeom";
+           op == "guardedSetGeomName" || op == "guardedDeleteGeom" || op == "agentApplySnapshot";
 }
 
 // Fail closed for future or malformed type IDs rather than treating the enum range
@@ -6778,6 +6780,86 @@ void RunImpl( const Job &j )
         if ( !err.empty() ) return Result( j.id, err, "" );
         if ( !restore_err.empty() ) return Result( j.id, restore_err, "" );
         return Result( j.id, "", "{\"path\":" + Quote( j.a ) + ",\"name\":" + Quote( name ) + "}" );
+    }
+    if ( j.op == "agentApplySnapshot" )
+    {
+        if ( !j.guarded ) return Result( j.id, "agentApplySnapshot requires a model guard", "" );
+        const string prefix = "/tmp/webvsp-agent-design-";
+        auto scratch = [&]( const string &path, const string &suffix )
+        {
+            if ( path.size() != prefix.size() + 36 + suffix.size() ||
+                 path.compare( 0, prefix.size(), prefix ) || path.compare( path.size() - suffix.size(), suffix.size(), suffix ) ) return false;
+            return std::all_of( path.begin() + prefix.size(), path.end() - suffix.size(), []( char c ) {
+                return c == '-' || ( c >= '0' && c <= '9' ) || ( c >= 'a' && c <= 'f' );
+            } );
+        };
+        if ( !scratch( j.a, "-candidate.vsp3" ) || !scratch( j.b, "-expected.vsp3" ) )
+            return ParmWriteFailure( j.id, "Invalid Agent snapshot scratch path", "not_written", "null" );
+        struct stat candidate_info{}, base_info{};
+        if ( lstat( j.a.c_str(), &candidate_info ) || lstat( j.b.c_str(), &base_info ) ||
+             !S_ISREG( candidate_info.st_mode ) || !S_ISREG( base_info.st_mode ) ||
+             candidate_info.st_size <= 0 || base_info.st_size <= 0 ||
+             candidate_info.st_size > 3 * 1024 * 1024 || base_info.st_size > 3 * 1024 * 1024 )
+            return ParmWriteFailure( j.id, "Candidate or base snapshot is unavailable", "not_written", "null" );
+        auto stale = [&]() {
+            PublishResult( "{\"t\":\"result\",\"id\":" + std::to_string( j.id ) +
+                ",\"ok\":false,\"error\":\"The live model no longer matches the candidate base\",\"code\":\"STALE_BASE\","
+                "\"outcome\":\"not_written\",\"actual\":null}" );
+        };
+        if ( j.value != static_cast<double>(g_Rev) ) return stale();
+        const string name = vsp::GetVSPFileName();
+        const bool dirty = g_Dirty;
+        const string path = "/tmp/webvsp-agent-design-base.vsp3";
+        // Serialize using the same path as the original capture. This also picks up
+        // native changes not yet observed by the model-event watcher (e.g. analysis settings).
+        struct RemoveCopy { const string &path; ~RemoveCopy() { std::remove( path.c_str() ); } } cleanup{ path };
+        vsp::WriteVSPFile( path );
+        DrainedErrors captured = TakeWriteErrors();
+        vsp::SetVSP3FileName( name );
+        DrainedErrors restored = TakeWriteErrors();
+        if ( captured.had_errors || restored.had_errors )
+            return ParmWriteFailure( j.id, "Unable to serialize the current model for comparison", "not_written", "null" );
+        auto identical = []( const string &a, const string &b )
+        {
+            FILE *left = fopen( a.c_str(), "rb" ), *right = fopen( b.c_str(), "rb" );
+            bool match = left && right;
+            while ( match )
+            {
+                char l[8192], r[8192];
+                const size_t got_left = fread( l, 1, sizeof l, left ), got_right = fread( r, 1, sizeof r, right );
+                match = got_left == got_right && !ferror( left ) && !ferror( right ) && !memcmp( l, r, got_left );
+                if ( got_left < sizeof l ) break;
+            }
+            if ( left ) fclose( left );
+            if ( right ) fclose( right );
+            return match;
+        };
+        if ( j.value != static_cast<double>(g_Rev) || !identical( path, j.b ) ) return stale();
+        if ( !BeginGuardedWrite() ) return;
+        auto load_copy = [&]( const string &source )
+        {
+            vsp::ClearVSPModel();
+            if ( TakeWriteErrors().had_errors ) return false;
+            vsp::ReadVSPFile( source );
+            if ( TakeWriteErrors().had_errors ) return false;
+            vsp::SetVSP3FileName( name );
+            if ( TakeWriteErrors().had_errors ) return false;
+            vsp::Update();
+            return !TakeWriteErrors().had_errors;
+        };
+        if ( !load_copy( j.a ) )
+        {
+            // Only restore the snapshot taken by this very engine job. No other
+            // engine or GUI job can run in the gap after the comparison.
+            const bool recovered = load_copy( path );
+            Watch( "Candidate apply failed", true );
+            g_Dirty = recovered ? dirty : true;
+            return ParmWriteFailure( j.id, recovered ? "Candidate load failed; the base copy was restored" :
+                "Candidate load and base restore failed; inspect the current model", "unknown", "null" );
+        }
+        g_Dirty = true;
+        Watch( "Apply Agent candidate", true );
+        return Result( j.id, "", "{\"ok\":true}" );
     }
     if ( j.op == "restoreSnapshot" )
     {

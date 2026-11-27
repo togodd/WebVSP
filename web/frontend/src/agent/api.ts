@@ -3,11 +3,18 @@
 const BASE_KEY = 'webvsp.agent.base'
 const DEFAULT_BASE = 'http://127.0.0.1:8765'
 
+function defaultAgentBase(): string {
+  return import.meta.env.VITE_WEBVSP_AGENT_SAME_ORIGIN === '1' && typeof window !== 'undefined'
+    ? window.location.origin : DEFAULT_BASE
+}
+
 export function agentBase(): string {
   try {
-    return localStorage.getItem(BASE_KEY) ?? DEFAULT_BASE
+    const saved = localStorage.getItem(BASE_KEY)
+    const fallback = defaultAgentBase()
+    return saved && !(fallback !== DEFAULT_BASE && /^http:\/\/(localhost|127\.0\.0\.1):8765\/?$/.test(saved)) ? saved : fallback
   } catch {
-    return DEFAULT_BASE
+    return defaultAgentBase()
   }
 }
 

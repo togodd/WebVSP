@@ -6,6 +6,13 @@
  * existing Python session, so the agent operates the same model the user sees.
  */
 import { runInConsole } from '../dualWasmProbe/pythonConsole'
+import { getEngineSessionId } from '../api/wasmEngine'
+import { runEngineeringRead } from './engineeringBridge'
+import { runAgentAnalysis } from './analysisBridge'
+import { runAgentDesign } from './designBridge'
+import { runAgentWorkspace, type BrowserRunTarget } from './workspaceBridge'
+import { useAgent } from './store'
+import { agentBase } from './api'
 
 export interface BridgeOptions {
   url?: string
@@ -24,16 +31,8 @@ const PRELUDE = [
   '            try:',
   "                value = eval(compile(code, '<agent>', 'eval'), namespace)",
   '            except SyntaxError:',
-  '                lines = code.strip().splitlines()',
-  '                body = "\\n".join(lines[:-1])',
-  '                if body:',
-  "                    exec(compile(body, '<agent>', 'exec'), namespace)",
-  '                last = lines[-1] if lines else ""',
-  '                try:',
-  "                    value = eval(compile(last, '<agent>', 'eval'), namespace)",
-  '                except SyntaxError:',
-  "                    exec(compile(last, '<agent>', 'exec'), namespace)",
-  '                    value = None',
+  "                exec(compile(code, '<agent>', 'exec'), namespace)",
+  '                value = None',
   "        return {'ok': True, 'stdout': buffer.getvalue(), 'value': value}",
   '    except Exception as error:',
   "        return {'ok': False, 'stdout': buffer.getvalue(), 'error': str(error)}",
@@ -172,33 +171,51 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
 
   const open = () => {
     if (closed) return
-    socket = new WebSocket(url)
-    socket.onopen = () => {
-      options.onStatus?.(true)
-      socket?.send(JSON.stringify({ type: 'hello', runtime: { engine: 'webvsp' } }))
+    const connection = new WebSocket(url)
+    socket = connection
+    connection.onopen = () => {
+      connection.send(JSON.stringify({ type: 'hello', session_id: getEngineSessionId(), runtime: { engine: 'webvsp' } }))
     }
-    socket.onmessage = async (event) => {
+    connection.onmessage = async (event) => {
       let message: { id?: string; api?: string; args?: Record<string, unknown> }
       try {
         message = JSON.parse(String(event.data))
       } catch {
         return
       }
+      if ((message as { type?: string }).type === 'welcome') options.onStatus?.(true)
       if (!message.id || !message.api) return
-      const api = message.api
-      const id = message.id
+      const { api, id } = message
+      const send = (value: unknown) => {
+        if (connection.readyState === WebSocket.OPEN) connection.send(JSON.stringify(value))
+      }
+      const scoped = api.startsWith('agent_workspace_') || api === 'agent_operation_get_receipt' || api.startsWith('engineering_')
       try {
-        const value = await serial(() => runBridgeCall(api, message.args ?? {}))
-        socket?.send(JSON.stringify({ id, ok: true, value }))
+        const value = await serial(async () => {
+          if (closed || connection.readyState !== WebSocket.OPEN) throw new Error('Browser connection closed')
+          const { __target, ...args } = message.args ?? {}
+          if (!scoped) return runBridgeCall(api, args)
+          const target = __target as BrowserRunTarget | undefined
+          if (!target || target.session_id !== getEngineSessionId() || target.project_id !== useAgent.getState().projectId || !/^run_[a-f0-9]{16}$/.test(target.run_id)) {
+            return { ok: false, code: 'WORKSPACE_MISMATCH', message: 'Run is not bound to this browser project.' }
+          }
+          if (api.startsWith('engineering_design_')) return runAgentDesign(api, target, args)
+          if (api.startsWith('engineering_analysis_')) return runAgentAnalysis(api, target, args)
+          return api.startsWith('engineering_') ? runEngineeringRead(api, args) : runAgentWorkspace(api, target, args)
+        })
+        send({ id, ok: true, value })
       } catch (error) {
-        socket?.send(JSON.stringify({
-          id,
-          ok: false,
-          error: error instanceof Error ? error.message : String(error),
-        }))
+        // A thrown plain object must not reach the agent as "[object Object]".
+        const message = error instanceof Error ? error.message
+          : typeof error === 'string' ? error
+            : (() => { try { return JSON.stringify(error) } catch { return String(error) } })()
+        if (scoped) {
+          const code = (error as { code?: string } | null)?.code ?? 'BROWSER_TOOL_FAILED'
+          send({ id, ok: true, value: { ok: false, code, message, operation_ref: (error as { operation_ref?: string } | null)?.operation_ref } })
+        } else send({ id, ok: false, error: message })
       }
     }
-    socket.onclose = () => {
+    connection.onclose = () => {
       options.onStatus?.(false)
       if (!closed) retry = setTimeout(open, 2000)
     }
@@ -214,11 +231,7 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
 }
 
 function defaultSocketUrl(): string {
-  let base = 'http://127.0.0.1:8765'
-  try {
-    base = localStorage.getItem('webvsp.agent.base') ?? base
-  } catch {
-    // Storage can be unavailable; the default stands.
-  }
-  return base.replace(/^http/, 'ws') + '/ws/host'
+  const base = new URL(agentBase(), window.location.href)
+  base.protocol = base.protocol === 'https:' ? 'wss:' : 'ws:'
+  return new URL('/ws/host', base).href
 }

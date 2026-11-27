@@ -98,7 +98,7 @@ export default function App() {
 
   useEffect(() => {
     const file = tree?.fileName?.split(/[\\/]/).pop()
-    document.title = file ? `${file} — WebVSP` : 'WebVSP'
+    document.title = file ? `${file} — 智能飞行器概念设计平台` : '智能飞行器概念设计平台'
   }, [tree?.fileName])
 
   // The page is the agent's compute host: it serves API calls while it is open.

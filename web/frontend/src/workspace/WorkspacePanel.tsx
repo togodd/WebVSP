@@ -460,7 +460,7 @@ export function WorkspacePanel({ docked = false, active = true }: { docked?: boo
         <div className="ws-title">
           <span>{t('title')}</span>
           <span className="results-titlebuttons">
-            <span className="ws-count" data-testid="ws-count">{t('files', { count: files.filter((file) => !file.isDir).length })}</span>
+            {!docked && <span className="ws-count" data-testid="ws-count">{t('files', { count: files.filter((file) => !file.isDir).length })}</span>}
             {!docked && <button className="ghost" title={t('close')} aria-label={t('close')} onClick={close}>✕</button>}
           </span>
         </div>
@@ -484,7 +484,7 @@ export function WorkspacePanel({ docked = false, active = true }: { docked?: boo
           />
         </div>
 
-        <div className="py-console-workspace">
+        <div className="py-console-workspace ws-searchbar">
           <input
             className="ws-search"
             value={query}
@@ -498,7 +498,9 @@ export function WorkspacePanel({ docked = false, active = true }: { docked?: boo
           {root !== WORKSPACE_ROOT && (
             <button className="ws-up" title={`${t('up')} (Backspace)`} aria-label={t('up')} onClick={() => void up()}>↑ {t('up')}</button>
           )}
-          <button className="ws-crumb" onClick={() => void enter(WORKSPACE_ROOT)}>{t('title')}</button>
+          {root === WORKSPACE_ROOT
+            ? <span className="ws-crumb ws-crumb-here" aria-current="page">{t('title')}</span>
+            : <button className="ws-crumb" onClick={() => void enter(WORKSPACE_ROOT)}>{t('title')}</button>}
           {root.slice(WORKSPACE_ROOT.length + 1).split('/').filter(Boolean).map((segment, index, parts) => {
             const path = `${WORKSPACE_ROOT}/${parts.slice(0, index + 1).join('/')}`
             const current = index === parts.length - 1
@@ -508,6 +510,7 @@ export function WorkspacePanel({ docked = false, active = true }: { docked?: boo
                 : <button className="ws-crumb" onClick={() => void enter(path)}>{segment}</button>}
             </span>
           })}
+          {docked && <span className="ws-count" data-testid="ws-count">{t('files', { count: files.filter((file) => !file.isDir).length })}</span>}
         </div>
 
         <div

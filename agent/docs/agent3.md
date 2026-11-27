@@ -4,47 +4,40 @@ Agent 3.0 is a durable, streaming engineering agent. A conversation is a **threa
 one user turn is a **run**; every action is an **event**. The UI renders the event
 stream, the model reads it back, and neither rewrites history.
 
-## Design flow
+## Engine and native middleware
 
-The design pipeline is plain functions in `app/skills/design/flow.py`
-(`generate_concepts`, `finalize_sizing`). It used to be a LangGraph graph whose only
-graph feature was `interrupt()` waiting for a human concept choice; the approvals table
-already models that, so `/design/start` now writes an approval and `/approvals/{id}/decide`
-finalizes sizing. `app/graph/` is gone. LangGraph remains only as the dependency of
-`create_agent`, used for its checkpointer and `Command`.
+`app/agent3/langchain_engine.py` is the only agent engine. It uses LangChain's
+`create_agent` with the configured OpenAI-compatible chat model and the native
+checkpointer. There is no custom `StateGraph`, JSON-action fallback, or rule planner;
+LangGraph is used only through LangChain's native checkpointer and `Command` resume
+support.
 
-## LangChain middleware
+The middleware stack owns agent-loop behavior:
 
-The single engine now uses LangChain middleware instead of custom limits/retry branches:
+- `TodoListMiddleware` owns the model's native `write_todos` plan. Durable task state
+  mirrors that plan for the UI; it is not a second planner.
+- `HumanInTheLoopMiddleware` pauses gated writes and executions for approval. The same
+  interrupt mechanism handles `ask_user` questions with `respond` decisions; question
+  choices are validated as two or three options and may include a custom answer.
+- `ModelRetryMiddleware` retries one transient model connection/timeout failure.
+- `ToolRetryMiddleware` applies the configured read-tool retry policy; deterministic
+  stale-base, unknown-effect, approval, and cancellation outcomes are not retried.
+- `ToolErrorMiddleware` turns tool failures into model-visible observations rather than
+  success claims.
+- `SummarizationMiddleware` compacts older messages at the configured token threshold
+  while retaining a recent message tail.
+- `ModelCallLimitMiddleware` allows 500 model calls per native agent batch; the
+  `ToolCallLimitMiddleware` allows 500 tool calls per batch, including 500 `python.run`
+  calls. These are runaway guards, not design quotas; `WEBVSP_AGENT_BATCH_*_CALLS`
+  overrides them.
 
-- `HumanInTheLoopMiddleware`: write/execute approvals;
-- `SummarizationMiddleware`: long-thread compaction;
-- `ToolErrorMiddleware`: converts tool exceptions into model-visible observations;
-- `ToolRetryMiddleware`: retries only `analysis.status` and `kb.search` transient errors;
-  deterministic `STALE_BASE`, `UNKNOWN_EFFECT`, approval and cancellation errors never retry;
-- `ModelCallLimitMiddleware(run_limit=24)`: caps model calls per run;
-- `ToolCallLimitMiddleware(run_limit=40)`: caps tool calls per run.
+The WebVSP registry remains responsible for tool schemas, scope, approvals, artifact
+integrity, revision/readback checks, and evidence quality. Middleware is responsible for
+native agent-loop behavior; these boundaries are intentional.
 
-The WebVSP registry still owns asset/revision/readback/verifier safety; middleware owns
-agent-loop behavior. This is the intentional LangChain boundary.
-
-## Engine
-
-`app/agent3/langchain_engine.py` is the only engine: LangChain's `create_agent` with our
-tools bound natively through `ChatOpenAI`, `HumanInTheLoopMiddleware` for write/execute
-tools, and streamed updates translated into `tool_call` / `tool_result` /
-`approval_requested` / `assistant_message` events. LangGraph is present only as the
-framework's dependency, used for its checkpointer and `Command`.
-
-`app/agent3/runtime.py` contains shared context only (history, enabled skills, confirmed
-memory, cancellation tokens, timeout budget). It is not an agent engine. Without a model
-there is no rule fallback; the run reports an error instead of pretending to answer.
-
-## Design flow
-
-The design pipeline is plain functions in `app/skills/design/flow.py`
-(`generate_concepts`, `finalize_sizing`). `/design/start` writes an approval and
-`/approvals/{id}/decide` finalizes sizing; `app/graph/` is gone.
+`app/agent3/runtime.py` supplies shared context only: compact event history, enabled skill
+metadata, confirmed memory, browser cancellation, and timeout state. Without a model the
+run reports an error instead of pretending to answer.
 
 ## Runtime
 
@@ -60,16 +53,92 @@ A run is executed by a background worker, never inside the HTTP request. One tur
 time per thread (`409 RUN_IN_PROGRESS`). Runs left `running` by a previous process are
 marked interrupted on startup instead of disappearing.
 
-- `app/agent3/runtime.py` — the loop. The model returns one structured action
-  (`answer`, `plan`, `tool`). Write/execute tools stop at an approval event that
-  stores the transcript, so resuming continues where it stopped.
-- `app/agent3/tools.py` — registry and effect policy. Read tools run immediately;
-  write/execute tools require approval; unknown tool names never execute.
-- `app/agent3/tools_impl.py` — the WebVSP tool set: model inspection, parameters,
-  VSPAERO submit/status, workspace read/write, Python WASM, knowledge search, skills,
-  assets, memory proposals, candidate promotion with read-back verification.
-- `app/agent3/store.py` — SQLite tables for threads, runs, events, approvals,
-  knowledge, skills, assets and memory.
+- `app/agent3/tools.py` — registry and effect policy. Read/model tools run immediately;
+  write/execute tools are approval-gated according to their spec and grants; unknown tool
+  names never execute.
+- `app/agent3/tools_impl.py` — combines the general tool set with browser-scoped model,
+  geometry, analysis, workspace, report, skill, asset, memory, task, and design tools.
+  Browser-bound runs use the scoped tools below and never fall back to another tab.
+- `app/agent3/task_state.py` — durable engineering task snapshots, native todo mirrors,
+  task budgets, analysis receipts, question records, and checkpoint metadata. It lazily
+  creates `a3_engineering_tasks`, `a3_task_usage`, `a3_task_receipts`, and
+  `a3_task_questions` in the existing AgentStore SQLite database.
+- `app/agent3/task_tools.py` — `calculate`, `task_context`, `task_update`, `task_budget`,
+  and the `ask_user` schema intercepted by native human-in-the-loop middleware.
+- `app/agent3/workspace_tools.py` — workspace list/read/write plus plan → apply → restore
+  and `operation_get_receipt`; cleanup is reversible (trash), scoped to the run's browser.
+- `app/agent3/engineering_tools.py` — `model_inspect`, `geometry_inspect`,
+  `analysis_submit`, `analysis_get_run`, `analysis_list`, `analysis_cancel`,
+  `evidence_verify`, `artifact_build_report`, and `artifact_get`; project- and
+  browser-bound, with explicit evidence states instead of inferred units or convergence.
+- `app/agent3/design_tools.py` — native isolated design snapshot, candidate create/list,
+  inspect, analyze, preview, and approval-gated apply tools.
+- `app/agent3/isolated_jobs.py` — collects a snapshot-bound sweep from the browser and
+  stores it only when the snapshot digest, solver exit, finite values, unique histories,
+  and requested grid all match.
+- `app/agent3/store.py` — base SQLite tables for threads, runs, events, approvals,
+  knowledge, skills, assets and memory; task tables share this same database.
+
+## Running cheaply and truthfully
+
+Long work uses the model's native todo plan and a separate durable task record rather
+than a fixed mission flow. Task state and usage reservations are stored in SQLite beside
+the thread/event tables. A task starts with an analysis budget of 12 and model-call budget
+of 120; an approved `task_budget` update may raise these up to 50 analyses and 500 model
+calls, but never below already consumed usage.
+
+- **Usage reserves before work.** Active-task model calls and analysis submissions reserve
+  usage in `a3_task_usage`. Failed and unknown outcomes remain consumed; the same reserved
+  call key cannot be silently executed a second time. Receipts let identical analysis
+  requests reuse their result when the model reference and arguments match.
+- **Native batch limits are runaway guards.** Each LangChain batch allows 500 model
+  calls, 500 tool calls and 500 `python.run` calls, so a normal task never stops on a
+  counter; the environment variables can lower them if an operator wants a tighter cap. Long tasks can continue in additional batches while
+  task budget and checkpoints remain available; these limits do not guarantee an optimizer
+  or a globally optimal design.
+- **Questions resume the checkpoint.** `ask_user` creates a durable question linked to the
+  native interrupt. Answers are validated and resume that checkpoint with `respond`; a
+  process restart can resume from the same native checkpointer and task records.
+- **Reuse before compute.** `analysis_list(model_ref=..., required_metric=...)` finds
+  compatible evidence. A same-project historical run alone does not establish compatibility
+  with the current model snapshot and conditions.
+- **Quality grades, not all-or-nothing.** Analysis results carry
+  `quality: verified | sampled | unverified`. Sampled or unverified records can be reported
+  with their caveats, but are not certified design rankings. A finite-data snapshot and
+  convergence screen do not establish global optimality or physical validation.
+- **Safety-based approval.** `approval="auto"` is reserved for isolated reads/computation;
+  writes stay gated unless the existing grant policy permits them. A grant may skip the
+  prompt for its thread or project scope.
+- **Skills are data.** Enabled skill metadata is visible; the body loads on demand. A skill
+  does not expand runtime permissions, and tool descriptions and system policy take
+  precedence over skill prose.
+
+## Pitch-moment output
+
+The isolated worker captures `CMytot` from both final-iteration history and the polar,
+and compares the two. It records the actual solver setup's `X_cg`, `Y_cg`, `Z_cg`,
+`Sref` and `Cref` and cross-checks each history's reference center.
+`analysis_get_run(..., include=["metrics"])` returns `metrics.pitch_slope` fitted
+from at least three distinct samples bracketing zero within ±5 degrees, under constant
+Mach, beta and Reynolds number. It provides both per-degree and per-radian values,
+fit R², sample count, converged count and the exact moment center. A sampled fit is
+reported as sampled even when R² is high. The moment center is not proof of the
+actual center of gravity; coordinate zero does not imply it was never configured.
+
+## Model connection
+
+`GET /api/agent3/provider` reports the effective connection: base URL, model, whether a key
+exists, its last four characters, the retry policy and the saved model catalog. The key
+itself never leaves the server.
+
+`PUT /api/agent3/provider` writes `a3_provider` (one row) and `a3_provider_models`, then
+applies the connection to the running client. An empty `api_key` keeps the stored key, so
+the form can change other fields without re-entering it. On startup the saved row wins over
+the environment; without one, `WEBVSP_AGENT_LLM_*` is used as before.
+
+The retry policy is part of the connection: `default` retries only `analysis.status` and
+`kb.search`, `never` disables retries, and `always` extends them to every read tool. Writes
+and unknown outcomes (`OUTCOME_UNKNOWN`) are never retried, whatever the setting.
 
 ## Knowledge generations
 
@@ -97,6 +166,27 @@ The preserved sizing/geometry/performance skills are exposed as tools, not as a
 pipeline: `sizing.estimate` (read-only concept sizing), `geometry.build` (a job) and
 `performance.evaluate` (computes from one specific sweep task). The model decides
 when to use them.
+
+### Browser-bound tools
+
+A turn started from the page records the browser session (`a3_run_hosts`). Tools then
+route to that session only: `HostRegistry.session()` resolves it, and a missing session
+returns `HOST_OFFLINE` instead of falling back to another tab. `/api/host/call` refuses
+the scoped names (`agent_workspace_*`, `engineering_*`, `agent_operation_get_receipt`),
+so they cannot run outside a run's own binding.
+
+`model_inspect` derives `model_ref` from the project, browser session and model epoch,
+and `geometry_inspect` re-checks the echoed identity. Units stay `unknown` and driver
+constraints are reported as unavailable rather than guessed.
+
+`analysis_submit` captures a `.vsp3` snapshot, hands it to `runIsolatedSweep`, and submits
+an `isolated_vspaero` task that polls the browser job. The record is stored only when the
+solver exits 0, the digest matches, every requested alpha is present and finite, and each
+history ID is unique; `converged` means final `log10(max residual) <= -3`, a stated
+screen rather than solver certification. `analysis_get_run` can wait briefly
+(`wait_seconds`, ≤ 20) for a running job, and reports `verified_best_ld` only for a
+snapshot-verified record with eligible cases. Legacy `vspaero` tasks keep
+`provenance: unverified_legacy_live_runner` and never claim a verified best L/D.
 
 ## Timeouts
 
@@ -128,14 +218,42 @@ The client resolves its proxy from `HTTPS_PROXY`/`ALL_PROXY` itself with
 `trust_env=False`, because a bracketed IPv6 entry in `no_proxy` makes httpx fail with
 `Invalid port`.
 
-## Guarantees
+## Guarantees and design candidates
 
-- A sweep artifact records the task that produced it; `analysis.status` reads only
+- A sweep artifact records the task that produced it; `analysis_get_run` reads only
   that task's result, never "the latest sweep".
+- Workspace cleanup is reversible: `workspace_plan_change` freezes the scope, apply and
+  restore commit through IndexedDB with a receipt, and an interrupted call reports
+  `OUTCOME_UNKNOWN` with the receipt to check rather than claiming success.
+- Browser-bound design tools operate on isolated native `.vsp3` snapshots. The flow is
+  `design_snapshot` → `design_candidate_create` → `design_candidate_inspect` /
+  `design_candidate_analyze` /
+  `design_candidate_preview` → approval-gated `design_candidate_apply` when explicitly
+  requested. Candidate creation, inspection, preview, and analysis do not modify the live
+  model; apply is an unsaved live-model edit and verifies the new browser identity.
+- Snapshot and candidate transport is base64 over the browser bridge with a hard 3 MiB
+  byte limit per `.vsp3` payload. Candidate creation accepts 1–128 typed operations and
+  supports native numeric parameter changes, adding supported geometry types, and explicit
+  NACA four-digit airfoil station operations. NACA4 values are checked and read back from
+  the native section parameters; an image or visual resemblance cannot prove a unique
+  airfoil.
+- Candidate analysis runs a steady, static-blade, single-CPU isolated VSPAERO alpha sweep
+  with the requested alpha grid (1–41 points, -180° to +180°). Optional native settings
+  include Mach, beta, Reynolds/`ReCref`, velocity, density, reference dimensions, moment
+  center, and wake iterations; captured native limits are enforced, and manual reference
+  dimensions require manual reference mode. The initial isolated setup preserves the
+  captured VSPAERO settings and forces `NCPU=1`.
+- A candidate list has no implicit score and the system provides no global optimizer
+  guarantee. It can compare explicitly evidenced runs, but sampled results are not
+  certified optimization or physical validation.
+- Non-finite native solver values, incomplete cases, duplicate histories, mismatched
+  snapshot/reference settings, and invalid readbacks fail the operation rather than being
+  converted into a result. Finite values and a residual screen support an evidence grade;
+  they do not prove certification.
 - An approval can be claimed once (`claim_approval`); a repeated decision returns
   `409 APPROVAL_ALREADY_DECIDED` and performs no second write.
-- Each turn rebuilds its context from the event log, so follow-ups refer to the
-  same model, revision and evidence instead of only the current sentence.
+- Each turn rebuilds its public context from the event log and native checkpoint; follow-ups
+  refer to the same model, revision, task, and evidence rather than only the current sentence.
 
 ## Candidates
 
@@ -158,6 +276,66 @@ and script names are visible, but the body is not injected. The model must call
 `skill.load` to read instructions, then `skill.run` to execute a Python script. The
 thread pins the first seen digest; updating a Skill does not silently change a running
 thread.
+
+## Shared reference library
+
+Standards and handbooks live in a `reference` scope, separate from any one project:
+
+- six public documents (NACA TR-824, NASA SEH, FAA weight and balance, EASA CS-23,
+  EASA CS-25, a NASA-hosted VSPAERO paper) are indexed once under `reference`;
+- `knowledge.search` searches the project's own sources plus `reference`, so every
+  project can cite the same standards without duplicating 15k chunks;
+- the resources panel lists them with a "参考库" badge, and `GET /knowledge/sources`
+  accepts `include_reference=true`;
+- EASA documents are free to download but remain EASA copyright: they are kept in the
+  local data directory for indexing and are not redistributed with the repository.
+
+## Bundled method skills
+
+The backend seeds four trusted, tool-free method skills into the shared `reference`
+scope at startup: `engineering-methods`, `capability-discovery`, `requirements-shaping`,
+and `evidence-validation`. They are available to every project and follow the same
+metadata-first, digest-pinned lifecycle as other shared skills. These methods help the
+agent discover actual run capabilities, shape measurable requirements, and validate
+sources, units, quality, and readback. They do not encode a mission-specific flow, grant
+permissions, guarantee an optimum, or replace tool evidence. Existing aircraft-design
+and WebVSP API skills remain separate packages.
+
+## Project identity
+
+The Agent now shares one in-flight `connect()` across React StrictMode and the dock
+effect. Before the fix a first load created two projects; the newest was saved, leaving
+an ever-growing list of "未命名飞机设计". Existing duplicates are not removed.
+
+## Browser uploads
+
+Resources are uploaded from the browser; the API no longer needs a server path:
+
+- `POST /api/agent3/knowledge/upload`: PDF, Markdown or TXT, stored under
+  `uploads/<project>/<id>/<original name>` so citations keep the real filename;
+- `POST /api/agent3/skills/upload`: a zip with `SKILL.md`; traversal and symlinks are
+  rejected, the package is validated (Python only) and installed from its permanent path;
+- `POST /api/agent3/assets/upload`: `.vsp3` or `.adb`, registered as a project asset;
+- `POST /api/agent3/threads/{id}/attachments`: text, Markdown, PDF, JSON, Python, PNG,
+  JPEG, or WebP. Attachment bytes are private, thread-scoped records; public metadata
+  contains an attachment ID, safe name, kind, MIME type, size, digest, and image dimensions,
+  never a host path or raw bytes. Text/PDF extraction is preserved for model context and is
+  not added to the project knowledge base unless the user chooses that scope.
+- A turn may reference up to eight existing attachment IDs (32 MiB total; images up to
+  10 MiB and documents up to 20 MiB). The engine builds standard LangChain text/image
+  content blocks in the requested order. Provider vision capability is intentionally
+  unknown by default: the image is sent to the configured model, whose API may reject it;
+  the backend does not infer or fabricate image contents. The helper can return an explicit
+  unsupported error when a caller has confirmed the provider lacks vision. Attachment IDs
+  and safe metadata may be replayed; raw image content is
+  not placed in public event/history payloads.
+
+## Geometry dock
+
+The geometry dock renders mirrored windows at 1:1 inside scrollable regions. The tree is
+compact (capped at 240 px) and the properties pane takes the remaining height; the modes
+are "tree and properties", "tree only" and "properties only". No CSS scale is applied, so
+changing a set, selecting a component or resizing the dock never changes the text size.
 
 ## Skills are Python-only
 
@@ -207,7 +385,9 @@ user accepts a proposal.
 `GET /api/agent3/usage?project_id=` reports calls, tokens, failures, cost, p50/p95
 latency and a per-kind breakdown, read from the recorded model calls. The workbench shows
 `N 次调用 · M tok` in the header and refreshes it when an answer event arrives. The runtime
-attributes each call to the thread's project so costs are never anonymous.
+attributes each call to the thread's project so costs are never anonymous. Task model and
+analysis reservations are separate from this reporting table and remain durable in the
+AgentStore database.
 
 ## Verification and reports
 
@@ -236,8 +416,17 @@ comes from the verifier.
 
 ## Deliberate limits
 
-- No native OpenVSP or headless runtime: tools go through the page bridge.
-- The runtime does not store private reasoning; only the public plan and tool events.
-- Bash is not exposed yet (the project opts in later with a sandbox).
-- Without a model the runtime falls back to a rule planner and says so in an `error`
-  event rather than pretending it answered.
+- No backend-native OpenVSP runtime: browser-bound engineering and design tools go through
+  the page bridge; an unbound run reports that the browser capability is unavailable.
+- The runtime does not store private reasoning; public events contain plans/todos, tool
+  calls, bounded results, approvals, questions, and task checkpoints.
+- Bash is not exposed as a general agent tool; skills are Python-only and their declared
+  permissions do not override runtime policy.
+- Native solver outputs must be finite and structurally complete. Non-finite CL/CD/CM or
+  residual values fail validation, while sampled finite results remain sampled rather than
+  certified.
+- The candidate workflow is an evidence-driven modeling and comparison capability, not a
+  global optimizer. It cannot promise a best design or physical certification from a finite
+  candidate set.
+- Image providers are not assumed to support vision. A provider rejection is reported
+  truthfully; no text or geometry is fabricated from an image.

@@ -99,6 +99,7 @@ button.danger:hover:not(:disabled),
 
 .app {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 34px minmax(0, 1fr) 30px;
   height: 100%;
 }

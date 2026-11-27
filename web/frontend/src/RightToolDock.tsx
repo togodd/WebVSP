@@ -4,10 +4,10 @@ import { EngineeringInspector } from './agent/EngineeringInspector'
 import { PythonConsole } from './console/PythonConsole'
 import { useConsole } from './console/consoleStore'
 import { useLocale } from './i18n'
-import { DockedWindow } from './mirror/Dock'
 import { GeomBrowserFooter } from './mirror/GeomBrowserFooter'
 import { MirrorWindow } from './mirror/Window'
 import type { MWindow } from './mirror/types'
+import { sendMirror } from './mirror/store'
 import { WorkspacePanel } from './workspace/WorkspacePanel'
 import './rightToolDock.css'
 
@@ -24,9 +24,6 @@ const KEY = 'webvsp.rightDock'
 const DEFAULT_WIDTH = 460
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
 const nativeSize = (win: MWindow) => ({ w: win.dw ?? win.w, h: win.dh ?? win.h })
-const readableScale = (win: MWindow, width: number, height: number) =>
-  Math.min(1, width / nativeSize(win).w, height / nativeSize(win).h)
-const READABLE_FLOOR = 0.9
 
 function loadDock(): { tool: Tool; open: boolean; width: number } {
   try {
@@ -39,73 +36,80 @@ function loadDock(): { tool: Tool; open: boolean; width: number } {
   return { tool: 'geometry', open: true, width: DEFAULT_WIDTH }
 }
 
-function useElementSize(ref: React.RefObject<HTMLDivElement | null>) {
-  const [box, setBox] = useState({ width: 0, height: 0 })
+type GeometryMode = 'both' | 'structure' | 'properties'
+const GEOMETRY_MODE_KEY = 'webvsp.geometry.mode'
+/** Keep the real FLTK layout and event coordinates; give resizable windows the dock's width. */
+function GeometryMirror({ win, tree = false }: { win: MWindow; tree?: boolean }) {
+  const region = useRef<HTMLDivElement>(null)
+  const { w: nativeWidth, h: nativeHeight } = nativeSize(win)
+  const { id, w, h, rs, closing } = win
   useEffect(() => {
-    const element = ref.current
-    if (!element) return
-    const measure = () => setBox({ width: element.clientWidth, height: element.clientHeight })
-    const observer = new ResizeObserver(measure)
-    observer.observe(element)
-    measure()
-    return () => observer.disconnect()
-  }, [])
-  return box
+    const el = region.current
+    if (!el || closing || (!tree && !rs)) return
+    let timer: ReturnType<typeof setTimeout>
+    const observer = new ResizeObserver(([entry]) => {
+      clearTimeout(timer)
+      const width = Math.max(nativeWidth, Math.floor(entry.contentRect.width))
+      const titleBand = parseFloat(getComputedStyle(el).getPropertyValue('--geom-title-band'))
+      // Only the tree's flexible body shrinks. Keep the properties' vertical layout intact.
+      const height = tree ? Math.max(200, Math.floor(entry.contentRect.height + titleBand)) : nativeHeight
+      if (width !== w || height !== h) timer = setTimeout(() => sendMirror({ op: 'resize', win: id, w: width, h: height }), 60)
+    })
+    observer.observe(el)
+    return () => { observer.disconnect(); clearTimeout(timer) }
+  }, [id, w, h, rs, closing, nativeWidth, nativeHeight, tree])
+
+  return <div ref={region} className="right-geometry-mirror" data-tree={tree || undefined}>
+    <MirrorWindow win={win} />
+  </div>
 }
 
-function GeometryDock({ browser, editor, zh, wideOpen, onWide }: { browser?: MWindow; editor?: MWindow; zh: boolean; wideOpen: boolean; onWide: (win: MWindow) => void }) {
-  const panel = useRef<HTMLDivElement>(null)
-  const size = useElementSize(panel)
-  const [split, setSplit] = useState(44)
-  const dragging = useRef(false)
-  const headerHeight = 24
-  const footerHeight = 34
-  const separatorHeight = 7
-  const treeHeight = editor ? Math.round(size.height * split / 100) : size.height
-  const editorHeight = Math.max(0, size.height - treeHeight - separatorHeight)
+function loadGeometryMode(): GeometryMode {
+  try {
+    const saved = localStorage.getItem(GEOMETRY_MODE_KEY)
+    if (saved === 'both' || saved === 'structure' || saved === 'properties') return saved
+  } catch { /* Storage is optional. */ }
+  return 'both'
+}
+
+/** The tree is compact and the properties take the rest; neither is scaled down. */
+function GeometryDock({ browser, editor, zh }: { browser?: MWindow; editor?: MWindow; zh: boolean }) {
+  const [mode, setMode] = useState<GeometryMode>(loadGeometryMode)
   const label = zh ? { tree: '模型结构', props: '部件参数', waiting: '正在等待几何体浏览器…',
-    hint: '从模型树或视口选择部件，查看对应参数。', resize: '调整几何树高度' }
+    hint: '从模型树或视口选择部件，查看对应参数。', both: '结构与参数', structure: '仅结构', properties: '仅参数' }
     : { tree: 'Model tree', props: 'Component properties', waiting: 'Waiting for geometry browser…',
-    hint: 'Select a component in the tree or viewport to see its properties.', resize: 'Resize model tree' }
-  if (wideOpen) return <div className="right-geometry" ref={panel} />
-  const editorScale = editor && editorHeight > headerHeight
-    ? readableScale(editor, size.width, editorHeight - headerHeight) : 1
-  const tooSmall = editorScale < READABLE_FLOOR
-  return <div className="right-geometry" ref={panel}>
-    <section className="right-geometry-tree" style={{ height: treeHeight }}>
-      <h3>{label.tree}</h3>
-      <div className="right-geometry-native" id="dock-right">
-        {browser && size.width > 0 && treeHeight > headerHeight + footerHeight
-          ? <DockedWindow win={browser} width={size.width}
-                          height={treeHeight - headerHeight - footerHeight} />
-          : <p className="right-dock-empty">{label.waiting}</p>}
-      </div>
-      {browser && treeHeight > headerHeight + footerHeight && <GeomBrowserFooter win={browser.id} />}
-    </section>
-    {editor ? <>
-      <div className="right-geometry-separator" role="separator" tabIndex={0} aria-orientation="horizontal" aria-label={label.resize} aria-valuemin={25} aria-valuemax={75} aria-valuenow={split}
-        onPointerDown={event => { if (event.button === 0) { dragging.current = true; event.currentTarget.setPointerCapture(event.pointerId) } }}
-        onPointerMove={event => { const box = panel.current?.getBoundingClientRect(); if (dragging.current && box?.height) setSplit(clamp(Math.round((event.clientY - box.top) * 100 / box.height), 25, 75)) }}
-        onLostPointerCapture={() => { dragging.current = false }}
-        onDoubleClick={() => setSplit(44)}
-        onKeyDown={event => { if (event.key === 'ArrowUp' || event.key === 'ArrowDown') { event.preventDefault(); setSplit(value => clamp(value + (event.key === 'ArrowDown' ? 4 : -4), 25, 75)) } }} />
-      <section className="right-geometry-editor" style={{ height: editorHeight }}>
+    hint: 'Select a component in the tree or viewport to see its properties.', both: 'Tree and properties', structure: 'Tree only', properties: 'Properties only' }
+  function choose(next: GeometryMode) {
+    setMode(next)
+    try { localStorage.setItem(GEOMETRY_MODE_KEY, next) } catch { /* Storage is optional. */ }
+  }
+  const showTree = mode !== 'properties'
+  const showProperties = mode !== 'structure' && !!editor
+  const tree = <section className="right-geometry-tree" data-compact={showProperties || undefined}>
+    <h3>{label.tree}</h3>
+    <div className="right-geometry-native" id="dock-right" role="region" aria-label={label.tree} tabIndex={0}>
+      {browser
+        ? <GeometryMirror win={browser} tree />
+        : <p className="right-dock-empty">{label.waiting}</p>}
+    </div>
+    {browser && <GeomBrowserFooter win={browser.id} />}
+  </section>
+  return <div className="right-geometry">
+    <div className="right-geometry-modes" role="group" aria-label={zh ? '几何视图' : 'Geometry view'}>
+      {(['both', 'structure', 'properties'] as const).map(item =>
+        <button key={item} type="button" className={mode === item ? 'is-active' : ''} aria-pressed={mode === item}
+                data-testid={`geometry-mode-${item}`} onClick={() => choose(item)}>{label[item]}</button>)}
+    </div>
+    <div className={`right-geometry-body mode-${mode}`}>
+      {showTree && tree}
+      {showProperties && <section className="right-geometry-editor" aria-label={label.props}>
         <h3>{label.props}</h3>
-        <div className="right-geometry-native">
-          {tooSmall ? (
-            <div className="right-readable" data-testid="readability-notice">
-              <b>{zh ? `当前缩放 ${Math.round(editorScale * 100)}%，低于可读阈值` : `Scale ${Math.round(editorScale * 100)}% is below the readable floor`}</b>
-              <p>{zh ? '参数表单不再缩小显示。全宽编辑按 100% 打开，可滚动查看完整表单。' : 'The form is no longer scaled down. Open it at 100% and scroll.'}</p>
-              <button type="button" className="right-readable-action" data-testid="readability-open" onClick={() => onWide(editor)}>
-                {zh ? '全宽编辑' : 'Edit at 100%'}
-              </button>
-            </div>
-          ) : size.width > 0 && editorHeight > headerHeight
-            ? <DockedWindow key={editor.id} win={editor} width={size.width} height={editorHeight - headerHeight} />
-            : null}
+        <div className="right-geometry-native" role="region" aria-label={label.props} tabIndex={0}>
+          <GeometryMirror key={editor.id} win={editor} />
         </div>
-      </section>
-    </> : <p className="right-geometry-hint">{label.hint}</p>}
+      </section>}
+      {!showProperties && !showTree && <p className="right-geometry-hint">{label.hint}</p>}
+    </div>
   </div>
 }
 
@@ -117,10 +121,10 @@ export function RightToolDock({ browser, editor, fullscreen }: { browser?: MWind
   const [approvalCount, setApprovalCount] = useState(0)
   const [widthLimit, setWidthLimit] = useState(760)
   const [dragging, setDragging] = useState(false)
-  const [wide, setWide] = useState<MWindow | null>(null)
   const host = useRef<HTMLDivElement>(null)
   const buttons = useRef<(HTMLButtonElement | null)[]>([])
   const drag = useRef<{ x: number; width: number } | null>(null)
+  const restoreWidth = useRef<number | null>(null)
   const activeIndex = tools.findIndex(tool => tool.id === dock.tool)
   const current = tools[activeIndex]
   const visible = dock.open && !fullscreen
@@ -135,22 +139,20 @@ export function RightToolDock({ browser, editor, fullscreen }: { browser?: MWind
     setVisited(old => new Set([...old, tool]))
     update({ ...dock, tool, open: true })
   }
-  function openWide(win: MWindow) { setWide(win) }
-  function closeWide() { setWide(null) }
-  useEffect(() => {
-    if (!wide) return
-    const onKey = (event: globalThis.KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); closeWide() } }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [wide])
-  // Leaving the geometry tool, collapsing the dock or losing the editor closes the overlay.
-  useEffect(() => { setWide(null) }, [dock.tool, dock.open])
-  useEffect(() => { if (!editor) setWide(null) }, [editor])
   function collapse() {
     update({ ...dock, open: false })
     buttons.current[activeIndex]?.focus()
   }
-  function resize(value: number) { update({ ...dock, width: clamp(value, 300, widthLimit) }) }
+  function resize(value: number) { update({ ...dock, width: clamp(value, Math.min(300, widthLimit), widthLimit) }) }
+  function toggleWidth() {
+    if (width >= widthLimit - 1) {
+      update({ ...dock, width: restoreWidth.current ?? Math.min(DEFAULT_WIDTH, Math.max(300, widthLimit - 80)) })
+      restoreWidth.current = null
+    } else {
+      restoreWidth.current = width
+      update({ ...dock, width: widthLimit })
+    }
+  }
   function onRailKey(event: KeyboardEvent, index: number) {
     const delta = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
     const target = event.key === 'Home' ? 0 : event.key === 'End' ? tools.length - 1 : delta ? (index + delta + tools.length) % tools.length : -1
@@ -166,49 +168,48 @@ export function RightToolDock({ browser, editor, fullscreen }: { browser?: MWind
     host.current = element
     const main = element?.parentElement
     if (!main) return
-    const measure = () => setWidthLimit(Math.min(760, Math.max(300, Math.floor(main.clientWidth * 0.56))))
+    const measure = () => {
+      const rail = parseFloat(getComputedStyle(element).getPropertyValue('--tool-rail-width'))
+      const available = main.clientWidth <= 850 ? main.clientWidth - rail : main.clientWidth * 0.56
+      setWidthLimit(Math.min(760, Math.max(1, Math.floor(available))))
+    }
     observe.current = new ResizeObserver(measure)
     observe.current.observe(main)
     measure()
   }
   const contents: Record<Tool, ReactNode> = {
-    geometry: visible && dock.tool === 'geometry' ? <GeometryDock browser={browser} editor={editor} zh={zh} wideOpen={!!wide} onWide={openWide} /> : null,
+    geometry: visible && dock.tool === 'geometry' ? <GeometryDock browser={browser} editor={editor} zh={zh} /> : null,
     workspace: <WorkspacePanel docked active={visible && dock.tool === 'workspace'} />,
     python: <PythonConsole docked active={visible && dock.tool === 'python'} />,
-    agent: <AgentWorkbench docked onApprovalCount={setApprovalCount} />,
+    agent: <AgentWorkbench docked onApprovalCount={setApprovalCount} onWorkspace={() => choose('workspace')} />,
     inspector: visible && dock.tool === 'inspector' ? <EngineeringInspector /> : null,
   }
   return <div ref={setHost} className={`right-tool-dock${visible ? ' is-open' : ''}${dragging ? ' is-resizing' : ''}`} data-testid="right-tool-dock" hidden={fullscreen}>
     <div className="right-dock-content" style={{ width }} hidden={!visible} inert={!visible}>
-      <div className="right-dock-handle" role="separator" tabIndex={0} aria-orientation="vertical" aria-label={zh ? '调整右侧工具坞宽度' : 'Resize right dock'} aria-valuemin={300} aria-valuemax={widthLimit} aria-valuenow={width}
+      <div className="right-dock-handle" role="separator" tabIndex={0} aria-orientation="vertical" aria-label={zh ? '调整右侧工具坞宽度' : 'Resize right dock'} aria-valuemin={Math.min(300, widthLimit)} aria-valuemax={widthLimit} aria-valuenow={width}
         title={zh ? '拖动调整宽度 · 双击恢复默认' : 'Drag to resize · Double-click to reset'}
         onPointerDown={event => { if (event.button === 0) { event.preventDefault(); drag.current = { x: event.clientX, width }; setDragging(true); event.currentTarget.setPointerCapture(event.pointerId) } }}
         onPointerMove={event => { if (drag.current) resize(drag.current.width + drag.current.x - event.clientX) }}
         onLostPointerCapture={() => { drag.current = null; setDragging(false) }}
         onDoubleClick={() => update({ ...dock, width: DEFAULT_WIDTH })}
         onKeyDown={event => { if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); resize(width + (event.key === 'ArrowLeft' ? 20 : -20)) } }} />
-      <header className="right-dock-header"><h2>{label(current)}</h2>
-        {dock.tool === 'geometry' && editor && <button type="button" className="right-dock-mode" data-testid="dock-wide" onClick={() => openWide(editor)}>{zh ? '全宽编辑' : '100%'}</button>}
-        <button type="button" className="right-dock-collapse" data-testid="dock-widen"
-          onClick={() => update({ ...dock, width: width >= widthLimit - 1 ? DEFAULT_WIDTH : widthLimit })}
-          aria-label={zh ? (width >= widthLimit - 1 ? '恢复默认宽度' : '加宽工具坞') : (width >= widthLimit - 1 ? 'Restore width' : 'Widen dock')}
-          title={zh ? (width >= widthLimit - 1 ? '恢复默认宽度' : '加宽工具坞') : (width >= widthLimit - 1 ? 'Restore width' : 'Widen dock')}>
-          {width >= widthLimit - 1 ? '⇥' : '⇤'}
-        </button>
-        <button type="button" className="right-dock-collapse" onClick={collapse} aria-label={zh ? '收起右侧工具坞' : 'Collapse right dock'} title={zh ? '收起右侧工具坞' : 'Collapse right dock'} data-testid="dock-collapse">›</button>
-      </header>
-      {wide && <div className="right-wide" role="dialog" aria-modal="true" aria-label={zh ? '全宽编辑' : 'Edit at 100%'} data-testid="wide-editor">
-        <header className="right-wide-head">
-          <b>{zh ? '全宽编辑' : 'Edit at 100%'}</b>
-          <span className="right-wide-scale">100%</span>
-          <span className="right-wide-name">{wide.screen || wide.title || ''}</span>
-          <button type="button" className="right-dock-mode" onClick={closeWide} data-testid="wide-exit">{zh ? '退出  Esc' : 'Exit  Esc'}</button>
-        </header>
-        <div className="right-wide-body">
-          {browser && <section className="right-wide-tree" aria-label={zh ? '模型结构' : 'Model tree'}><MirrorWindow win={browser} scale={1} /></section>}
-          <section className="right-wide-form" aria-label={zh ? '部件参数' : 'Component properties'}><MirrorWindow win={wide} scale={1} /></section>
+      <header className="right-dock-header">
+        <h2>{label(current)}</h2>
+        <div className="right-dock-actions">
+          <button type="button" className="right-dock-icon" data-testid="dock-widen"
+            disabled={widthLimit <= 300}
+            onClick={toggleWidth}
+            aria-label={zh ? (width >= widthLimit - 1 ? '恢复宽度' : '加宽工具坞') : (width >= widthLimit - 1 ? 'Restore width' : 'Widen dock')}
+            title={zh ? (width >= widthLimit - 1 ? '恢复宽度' : '加宽工具坞') : (width >= widthLimit - 1 ? 'Restore width' : 'Widen dock')}>
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d={width >= widthLimit - 1 ? 'M16 5v10M4 10h9m-4-4 4 4-4 4' : 'M4 5v10m12-5H7m4-4-4 4 4 4'} />
+            </svg>
+          </button>
+          <button type="button" className="right-dock-icon" onClick={collapse} aria-label={zh ? '收起右侧工具坞' : 'Collapse right dock'} title={zh ? '收起右侧工具坞' : 'Collapse right dock'} data-testid="dock-collapse">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m8 5 5 5-5 5" /></svg>
+          </button>
         </div>
-      </div>}
+      </header>
       {tools.map(tool => <section key={tool.id} className="right-dock-panel" role="tabpanel" id={`right-pane-${tool.id}`} aria-labelledby={`right-tool-${tool.id}`} hidden={!visible || dock.tool !== tool.id} inert={!visible || dock.tool !== tool.id}>
         {visited.has(tool.id) ? contents[tool.id] : null}
       </section>)}
@@ -221,7 +222,7 @@ export function RightToolDock({ browser, editor, fullscreen }: { browser?: MWind
           tabIndex={index === activeIndex ? 0 : -1} aria-controls={`right-pane-${tool.id}`} aria-selected={selected} aria-label={[label(tool), status].filter(Boolean).join(' · ')} title={[label(tool), status].filter(Boolean).join(' · ')}
           onClick={() => selected ? collapse() : choose(tool.id)} onKeyDown={event => onRailKey(event, index)}>
           <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={tool.icon} /></svg>
-          <span>{label(tool)}</span>{status && <i className="right-tool-indicator" aria-hidden="true" />}
+          {status && <i className="right-tool-indicator" aria-hidden="true" />}
         </button>
       })}
     </div>

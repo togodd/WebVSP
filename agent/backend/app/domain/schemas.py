@@ -303,6 +303,7 @@ class TaskType(str, Enum):
     concept_sizing = "concept_sizing"
     geometry_build = "geometry_build"
     vspaero = "vspaero"
+    isolated_vspaero = "isolated_vspaero"
     mass_estimation = "mass_estimation"
     performance = "performance"
     optimization = "optimization"

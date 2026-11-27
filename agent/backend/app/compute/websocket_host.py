@@ -26,6 +26,7 @@ class WebSocketHost(ComputeHost):
         self._pending: dict[str, concurrent.futures.Future[Any]] = {}
         self._lock = threading.Lock()
         self._closed = False
+        self.session_id: str | None = None
 
     def call(self, api: str, arguments: dict[str, Any], cancel: Any = None,
              timeout_s: float | None = None) -> Any:

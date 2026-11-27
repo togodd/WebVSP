@@ -1,4 +1,4 @@
-import { persistWorkspaceNow, syncProbeEngineCall, WasmEngineError, workspaceEngineFs } from '../api/wasmEngine'
+import { beginPythonWorkspaceUse, persistWorkspaceNow, syncProbeEngineCall, WasmEngineError, workspaceEngineFs } from '../api/wasmEngine'
 import { checkedWorkspacePath, createPythonSharedFs } from '../api/pythonSharedFs'
 import { FS_CHUNK, FS_HEADER, type FsRequest } from './sharedFsProtocol'
 
@@ -90,6 +90,10 @@ export function startConsoleSession(): Promise<ConsoleSession> {
 async function run(mode: 'script' | 'console', script?: string): Promise<unknown> {
   if (!crossOriginIsolated || typeof SharedArrayBuffer === 'undefined') throw new Error('Cross-origin isolation and SharedArrayBuffer are required')
   const worker = new Worker(new URL('./syncWorker.ts', import.meta.url), { type: 'module' })
+  let releaseScript: (() => void) | undefined
+  try {
+    if (mode === 'script') releaseScript = beginPythonWorkspaceUse()
+  } catch (error) { worker.terminate(); throw error }
   const assets = new URL(`${import.meta.env.BASE_URL}pyodide/`, window.location.href).href
   return new Promise((resolve, reject) => {
     let finished = false
@@ -102,7 +106,7 @@ async function run(mode: 'script' | 'console', script?: string): Promise<unknown
     let sharedFs: ReturnType<typeof createPythonSharedFs> | undefined
     let workspace: ReturnType<typeof workspaceEngineFs> | undefined
     const getWorkspace = () => workspace ??= workspaceEngineFs()
-    const consoleRuns = new Map<number, { resolve: (r: ConsoleResult) => void; reject: (e: Error) => void }>()
+    const consoleRuns = new Map<number, { resolve: (r: ConsoleResult) => void; reject: (e: Error) => void; release: () => void }>()
     const flushWorkspace = async () => {
       if (!workspaceDirty) return
       workspaceDirty = false
@@ -115,9 +119,13 @@ async function run(mode: 'script' | 'console', script?: string): Promise<unknown
       clearTimeout(timer)
       worker.terminate()
       sharedFs?.close()
-      for (const entry of consoleRuns.values()) entry.reject(error ?? new Error('Python session closed'))
+      const interrupted = [...consoleRuns.values()]
+      for (const entry of interrupted) entry.reject(error ?? new Error('Python session closed'))
       consoleRuns.clear()
-      void flushWorkspace().then(
+      void flushWorkspace().finally(() => {
+        releaseScript?.()
+        interrupted.forEach(entry => entry.release())
+      }).then(
         () => error ? reject(error) : resolve(value),
         (persistError: unknown) => {
           if (mode === 'console') console.error('Python workspace persistence failed', persistError)
@@ -858,8 +866,10 @@ async function run(mode: 'script' | 'console', script?: string): Promise<unknown
             if (finished) return rej(new Error('Python session closed. Reset the Python session before continuing.'))
             if (consoleRuns.size) return rej(new Error('A Python run is already in progress'))
             const runId = ++consoleRunId
-            consoleRuns.set(runId, { resolve: res, reject: rej })
-            worker.postMessage({ type: 'run', id: runId, code, profile })
+            const release = beginPythonWorkspaceUse()
+            consoleRuns.set(runId, { resolve: res, reject: rej, release })
+            try { worker.postMessage({ type: 'run', id: runId, code, profile }) }
+            catch (error) { consoleRuns.delete(runId); release(); throw error }
           }),
           close: () => finish(),
         })
@@ -871,7 +881,7 @@ async function run(mode: 'script' | 'console', script?: string): Promise<unknown
         void flushWorkspace().then(
           () => entry.resolve({ ok: !!msg.ok, value: msg.value ?? '', stdout: msg.stdout ?? '', error: msg.error, profile: msg.profile }),
           error => entry.resolve({ ok: false, value: msg.value ?? '', stdout: msg.stdout ?? '', error: [msg.error, `Workspace persistence failed: ${String(error)}`].filter(Boolean).join('\n'), profile: msg.profile }),
-        ).finally(() => consoleRuns.delete(msg.id ?? -1))
+        ).finally(() => { consoleRuns.delete(msg.id ?? -1); entry.release() })
         return
       }
       if (msg.type === 'done') {

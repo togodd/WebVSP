@@ -27,6 +27,8 @@ interface AgentState {
   decide: (concept: Concept) => Promise<void>
 }
 
+let connecting: Promise<void> | null = null
+
 export const useAgent = create<AgentState>((set, get) => ({
   open: stored(DRAWER_KEY) === '1',
   connected: false,
@@ -46,21 +48,29 @@ export const useAgent = create<AgentState>((set, get) => ({
 
   setHostConnected: (up) => set({ hostConnected: up }),
 
-  connect: async () => {
-    try {
-      await agentApi.health()
-      let projectId = get().projectId
-      if (!projectId) {
-        const project = await agentApi.createProject('未命名飞机设计')
-        projectId = project.id
-        localStorage.setItem(PROJECT_KEY, projectId)
+  connect: () => {
+    // StrictMode and the dock effect can ask twice before the first request ends;
+    // share one in-flight connect so the page does not create two projects.
+    if (connecting) return connecting
+    connecting = (async () => {
+      try {
+        await agentApi.health()
+        let projectId = get().projectId
+        if (!projectId) {
+          const project = await agentApi.createProject('未命名飞机设计')
+          projectId = project.id
+          localStorage.setItem(PROJECT_KEY, projectId)
+        }
+        const model = await agentApi.model().catch(() => null)
+        set({ connected: true, projectId, model })
+        await get().refresh()
+      } catch (error) {
+        set({ connected: false, error: error instanceof Error ? error.message : String(error) })
+      } finally {
+        connecting = null
       }
-      const model = await agentApi.model().catch(() => null)
-      set({ connected: true, projectId, model })
-      await get().refresh()
-    } catch (error) {
-      set({ connected: false, error: error instanceof Error ? error.message : String(error) })
-    }
+    })()
+    return connecting
   },
 
   refresh: async () => {

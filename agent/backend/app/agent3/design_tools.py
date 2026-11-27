@@ -1,0 +1,1239 @@
+"""Native snapshot, isolated candidate, and approval-gated promotion tools."""
+from __future__ import annotations
+
+import base64
+import binascii
+import hashlib
+import json
+import re
+from typing import Annotated, Any, Callable, Literal
+from uuid import uuid4
+
+from pydantic import (AliasChoices, BaseModel, Field, StringConstraints, ValidationError,
+                      field_validator, model_validator)
+
+from app.agent3.engineering_tools import (
+    AlphaSweep, BrowserContext, BrowserIdentity, Identifier, Number, ScopeError, Strict,
+    _bind_model, _descriptor, _failure, _result,
+)
+from app.agent3.models import ToolResult, ToolSpec
+from app.agent3.tools import Registry, ToolError
+from app.compute.host import Cancelled
+from app.domain.schemas import Artifact, TaskStatus, TaskType
+
+_BASE_TYPE = "design_base_vsp3"
+_CANDIDATE_TYPE = "design_candidate_vsp3"
+# Public alias for modules that save candidates into the workspace.
+CANDIDATE_TYPE = _CANDIDATE_TYPE
+_MAX_BYTES = 3 * 1024 * 1024  # WebSocket JSON carries base64; keep two snapshots below its limit.
+_MAX_OPERATIONS = 128  # Keep in sync with designBridge.ts.
+_SHA256 = re.compile(r"[a-f0-9]{64}")
+_Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+_LocalRef = Annotated[str, StringConstraints(pattern=r"^[A-Za-z][A-Za-z0-9_-]{0,31}$")]
+_NACA4 = re.compile(r"^(?:00|[1-9][1-9])(?:0[1-9]|[1-9][0-9])$")
+
+
+def _naca_code(value: str) -> str:
+    """Validate a NACA designation, naming the real limitation when it is not four digits."""
+    text = str(value).strip()
+    if _NACA4.fullmatch(text):
+        return text
+    if re.fullmatch(r"\d{5}", text):
+        raise ValueError(f"NACA {text} is a five-digit section, which this build does not implement. "
+                         "Use a four-digit code (e.g. 0012, 2412, 4415) or model the section in python_run.")
+    if re.fullmatch(r"\d", text) or len(text) > 5:
+        raise ValueError(f"{text!r} is not a NACA designation this build accepts; give four digits such as 2412.")
+    raise ValueError(f"{text!r} is not a valid four-digit NACA code (first two digits digits of camber, last two thickness).")
+
+
+class Snapshot(Strict):
+    model_ref: Identifier = Field(description="From model_inspect, including when the live model is empty.")
+
+
+class ExistingTarget(Strict):
+    geometry_id: Identifier
+
+
+class NewTarget(Strict):
+    ref: _LocalRef = Field(description="Local ref of an earlier add_geometry operation in the same candidate.")
+
+
+class NamedTarget(Strict):
+    name: str = Field(min_length=1, max_length=120,
+                      description="Geometry name, resolved at build time. Stable across rebuilds, unlike ids.")
+
+
+Target = ExistingTarget | NewTarget | NamedTarget
+
+
+class Section(Strict):
+    surface_index: int = Field(ge=0, le=999)
+    section_index: int = Field(ge=0, le=999, description="Zero-based native station index, including wing station 0.")
+
+
+class ParameterId(Strict):
+    parameter_ref: Identifier
+
+
+class ParameterName(Strict):
+    name: Identifier
+    group: Identifier | None = Field(default=None, description="Exact native group (internal or display) if needed to disambiguate.")
+
+
+class AddGeometry(Strict):
+    kind: Literal["add_geometry"]
+    ref: _LocalRef
+    type: Identifier = Field(description="An exact type name from design_snapshot.geometry_types (the engine's own list), e.g. WING, FUSELAGE, POD, STACK, PROP.")
+    name: _Name | None = None
+    parent: Target | None = None
+    note: str | None = Field(default=None, max_length=200, description="Free-text remark; ignored by the build.")
+
+
+class SetParameter(Strict):
+    kind: Literal["set_parameter"]
+    note: str | None = Field(default=None, max_length=200, description="Free-text remark; ignored by the build.")
+    target: Target
+    section: Section | None = Field(default=None, description="Explicit native station. For a single-panel WING only, omitted panel inputs (Taper/Sweep/Dihedral/chords) resolve to station 1 and are reported as resolved_section. Multi-panel wings require a station; explicit station 0 is never redirected.")
+    parameter: ParameterId | ParameterName
+    value: Number | None = Field(default=None,
+        description="Absolute value in the parameter's native OpenVSP units. Give this, or one of the deltas below.")
+    # Fine tuning without a read-first round trip: the page resolves the current value.
+    delta: Number | None = Field(default=None,
+        description="Add this amount to the current value (native units), e.g. -0.02.")
+    delta_percent: Number | None = Field(default=None,
+        description="Scale the current value by this percentage, e.g. 5 means +5%.")
+
+    @model_validator(mode="after")
+    def expand_section_group(self):
+        given = [name for name, present in (("value", self.value is not None),
+                                            ("delta", self.delta is not None),
+                                            ("delta_percent", self.delta_percent is not None)) if present]
+        if len(given) != 1:
+            raise ValueError("Give exactly one of value, delta or delta_percent.")
+        if self.delta_percent is not None and self.delta_percent <= -100:
+            raise ValueError("delta_percent must be greater than -100.")
+        # The agent often spells a wing station as the native display group
+        # XSec_1. Normalize that to an explicit section before the browser
+        # build. Otherwise Taper/Sweep look ambiguous when both XSec_0 and
+        # XSec_1 exist, and the build fails before it can read the parameter.
+        if self.section is None and isinstance(self.parameter, ParameterName):
+            match = re.fullmatch(r"(?:XSec|WingSect|Section)_(\d+)", self.parameter.group or "")
+            if match:
+                self.section = Section(surface_index=0, section_index=int(match.group(1)))
+                self.parameter.group = "XSec"
+        return self
+
+
+class SetAirfoil(Strict):
+    kind: Literal["set_airfoil"]
+    note: str | None = Field(default=None, max_length=200, description="Free-text remark; ignored by the build.")
+    target: Target
+    section: Section
+    naca4: str = Field(description="Four-digit designation, e.g. '0012' or '2412'. Five-digit and 6-series are not implemented.")
+
+    @field_validator("naca4")
+    @classmethod
+    def four_digit_only(cls, value: str) -> str:
+        return _naca_code(value)
+
+
+class AddSection(Strict):
+    kind: Literal["add_section"]
+    target: Target
+    section: Section | None = Field(default=None, description="Surface to add to; defaults to surface 0.")
+    shape: int | None = Field(default=None, ge=0, le=30, description="Native XSec curve type; 7 is a four-series airfoil.")
+    index: int | None = Field(default=None, ge=0, le=999, description="Where to insert; default appends at the end.")
+    note: str | None = Field(default=None, max_length=200)
+
+
+class DeleteSectionOp(Strict):
+    kind: Literal["delete_section"]
+    target: ExistingTarget
+    section: Section
+    note: str | None = Field(default=None, max_length=200)
+
+
+class RenameGeometry(Strict):
+    kind: Literal["rename_geometry"]
+    target: ExistingTarget
+    name: _Name
+    note: str | None = Field(default=None, max_length=200)
+
+
+class ReparentGeometry(Strict):
+    kind: Literal["reparent_geometry"]
+    target: ExistingTarget
+    parent: ExistingTarget | None = Field(default=None, description="New parent, or omit to move to the top level.")
+    note: str | None = Field(default=None, max_length=200)
+
+
+class DeleteGeometry(Strict):
+    kind: Literal["delete_geometry"]
+    target: ExistingTarget
+    note: str | None = Field(default=None, max_length=200)
+
+
+class VspaeroAutoGroup(Strict):
+    kind: Literal["vspaero_auto_group"]
+    note: str | None = Field(default=None, max_length=200)
+
+
+class VspaeroGroupName(Strict):
+    kind: Literal["vspaero_group_name"]
+    index: int = Field(ge=0, le=99)
+    name: str = Field(min_length=1, max_length=60)
+    note: str | None = Field(default=None, max_length=200)
+
+
+class VspaeroAddAll(Strict):
+    kind: Literal["vspaero_add_all"]
+    index: int = Field(ge=0, le=99)
+    note: str | None = Field(default=None, max_length=200)
+
+
+class VspaeroRefWing(Strict):
+    kind: Literal["vspaero_ref_wing"]
+    target: Target
+    note: str | None = Field(default=None, max_length=200)
+
+
+class SetSectionShape(Strict):
+    kind: Literal["set_section_shape"]
+    target: Target
+    section: Section
+    shape: int = Field(ge=0, le=30, description="Native XSec type: 0 point, 1 circle, 2 ellipse, 6/7 airfoil.")
+    note: str | None = Field(default=None, max_length=200)
+
+
+Operation = Annotated[AddGeometry | SetParameter | SetAirfoil | AddSection | DeleteSectionOp
+                     | RenameGeometry | ReparentGeometry | DeleteGeometry
+                     | VspaeroAutoGroup | VspaeroGroupName | VspaeroAddAll | VspaeroRefWing | SetSectionShape,
+                     Field(discriminator="kind")]
+
+
+def _validate_sweep_locations(operations: list[Operation]) -> None:
+    """Reject an impossible final pair before dispatching a disposable browser build."""
+    pairs: dict[str, dict[str, float]] = {}
+    for op in operations:
+        if (not isinstance(op, SetParameter) or not isinstance(op.parameter, ParameterName)
+                or op.parameter.name not in {"Sweep_Location", "Sec_Sweep_Location"}):
+            continue
+        key = str((op.target.model_dump(), op.section.model_dump() if op.section else None))
+        pairs.setdefault(key, {})[op.parameter.name] = op.value
+    for pair in pairs.values():
+        if (len(pair) == 2 and abs(pair["Sweep_Location"] - pair["Sec_Sweep_Location"]) < 0.001):
+            requested = pair["Sweep_Location"]
+            other = 0.0 if requested >= 0.5 else 1.0
+            raise ScopeError("PARAMETER_CONSTRAINT", "Sweep_Location and Sec_Sweep_Location must be different; "
+                             f"both were requested as {requested}.",
+                             f"Use Sweep_Location={requested} together with Sec_Sweep_Location={other} "
+                             f"(0 is leading edge, 1 is trailing edge); never set both to {requested}. "
+                             "Repeating this pair cannot succeed.")
+
+
+class CreateCandidate(Strict):
+    base_ref: Identifier = Field(description="Frozen base_ref from design_snapshot. Reuse it across alternatives.")
+    operations: list[Operation] = Field(min_length=1, max_length=_MAX_OPERATIONS)
+
+    @field_validator("operations", mode="before")
+    @classmethod
+    def one_operation_is_a_list(cls, value):
+        # A single operation object is an obvious slip; wrapping it is unambiguous.
+        if isinstance(value, dict) and "kind" in value:
+            return [value]
+        return value
+    label: _Name | None = None
+
+    @model_validator(mode="after")
+    def validate_order(self):
+        refs = set()
+        for op in self.operations:
+            if isinstance(op, AddGeometry):
+                if op.parent is not None and isinstance(op.parent, NewTarget) and op.parent.ref not in refs:
+                    raise ValueError("Local geometry refs must refer to a preceding add_geometry operation.")
+                if op.ref in refs:
+                    raise ValueError("Every add_geometry ref must be unique.")
+                refs.add(op.ref)
+                continue
+            target = getattr(op, "target", None)
+            if isinstance(target, NewTarget) and target.ref not in refs:
+                raise ValueError("Local geometry refs must refer to a preceding add_geometry operation.")
+        return self
+
+
+class EditComponent(Strict):
+    """Batch edits against an existing candidate, producing the next version."""
+
+    @field_validator("operations", mode="before")
+    @classmethod
+    def one_operation_is_a_list(cls, value):
+        if isinstance(value, dict) and "kind" in value:
+            return [value]
+        return value
+
+    candidate_ref: Identifier = Field(description="Candidate to edit; the result is a new candidate derived from it.")
+    operations: list[Operation] = Field(min_length=1, max_length=_MAX_OPERATIONS,
+                                        description="Only set_parameter and set_airfoil: geometry must already exist. "
+                                                    "Every target is a geometry_id (or a local ref declared earlier in this list).")
+    label: _Name | None = Field(default=None, description="Label for the new version, e.g. v2_washout.")
+
+
+class ListCandidates(Strict):
+    limit: int = Field(default=8, ge=1, le=20)
+
+
+class CompareCandidates(Strict):
+    """Diff two stored candidates: geometry, headline dimensions, and recorded sweeps."""
+
+    candidate_a: Identifier = Field(description="Baseline candidate_ref.")
+    candidate_b: Identifier = Field(description="Candidate to compare against the baseline.")
+    parameter_names: list[Identifier] | None = Field(default=None, min_length=1, max_length=12,
+        description="Native parameters to compare per geometry, e.g. TotalSpan, TotalArea, Root_Chord.")
+    alpha: float | None = Field(default=None, description="Compare the sweep at this alpha; default is the closest common point.")
+
+
+class CandidateRef(Strict):
+    candidate_ref: Identifier
+    # Models sometimes echo a field from another tool; ignoring it beats spending a turn.
+    artifact_ref: str | None = Field(default=None, max_length=200,
+                                     description="Ignored; accepted for compatibility with candidate listings.")
+
+
+class InspectCandidate(CandidateRef):
+    geometry_ids: list[Identifier] | None = Field(default=None, min_length=1, max_length=12,
+        description="Read several parts in ONE call (preferred for a whole-aircraft check): each part comes back with its "
+                    "drivers, surfaces and bounding box. Omit both ids to list the tree.")
+    geometry_id: Identifier | None = Field(default=None, description="If omitted, list the candidate's geometries. Pass a returned ID to discover parameters and sections.")
+    section: Section | None = None
+    parameter_query: Identifier | None = Field(default=None, description="Optional substring of the native parameter name or group.")
+    include: list[Identifier] | None = Field(default=None, max_length=8,
+        description="Ignored; accepted for symmetry with model geometry inspection.")
+    parameter_names: list[Identifier] | None = Field(default=None, min_length=1, max_length=32, description="Optional exact native parameter names, returned together in one bounded call.")
+    include_analysis_settings: bool = Field(default=False, description="Also read captured VSPAERO override defaults and native limits.")
+    offset: int = Field(default=0, ge=0, le=100_000)
+    limit: int = Field(default=20, ge=1, le=50, description="Page size, at most 50.")
+
+    @model_validator(mode="after")
+    def geometry_scope(self):
+        if self.geometry_ids is not None and (self.geometry_id is not None or self.section is not None):
+            raise ValueError("Use geometry_ids for a batch read, or geometry_id with a section, not both.")
+        if self.geometry_id is None and self.geometry_ids is None and (self.section is not None or self.parameter_query is not None or self.parameter_names is not None):
+            raise ValueError("A geometry_id is required for section or parameter queries. Call inspect with no "
+                             "geometry_id first to list the candidate's geometries and their ids.")
+        if self.parameter_query is not None and self.parameter_names is not None:
+            raise ValueError("Use exact parameter_names or parameter_query, not both.")
+        if self.parameter_names is not None:
+            # A repeated name asks for the same value twice; keep the first and read on.
+            seen: set[str] = set()
+            unique: list[str] = []
+            for name in self.parameter_names:
+                key = name.casefold()
+                if key in seen:
+                    continue
+                seen.add(key)
+                unique.append(name)
+            self.parameter_names = unique
+        return self
+
+
+class CatalogGeometry(Strict):
+    id: Identifier
+    type: Identifier
+    name: str
+    # A top-level part has no parent; treat "absent" and "null" the same way.
+    parent: Identifier | None = None
+    # Model-space origin of the part: lets a caller verify the layout it intended
+    # (wing sitting on the fuselage, tail at the right arm) instead of assuming it.
+    origin: list[float] | None = Field(default=None, min_length=3, max_length=3)
+    # The handful of parameters worth setting on this part, so a caller does not have to
+    # discover them one substring query at a time.
+    drivers: list[CatalogParameter] | None = Field(default=None, max_length=12)
+    # True when this part's bounding box misses its parent: the numbers place it in
+    # space next to the aircraft instead of on it.
+    detached: bool | None = None
+
+
+class CatalogParameter(Strict):
+    id: Identifier
+    name: Identifier
+    group: str
+    groupName: str
+    container: Identifier
+    active: bool
+    type: int
+    lower: Number | None
+    upper: Number | None
+    value: Number | None
+
+
+class FleetPart(Strict):
+    id: Identifier
+    name: str
+    type: Identifier
+    origin: list[float] | None = Field(default=None, min_length=3, max_length=3)
+    totals: dict[str, float] | None = None
+
+
+class BBox(Strict):
+    min: list[float] = Field(min_length=3, max_length=3)
+    max: list[float] = Field(min_length=3, max_length=3)
+
+
+class InspectPart(Strict):
+    geometry: CatalogGeometry
+    # A POD, BodyOfRevolution or mesh part has no cross sections: an empty list is a
+    # property of the geometry, not an invalid receipt.
+    surfaces: list[CatalogSurface] = Field(default_factory=list, max_length=32)
+    drivers: list[CatalogParameter] | None = Field(default=None, max_length=12)
+    bbox: BBox | None = None
+    # True when the bounding box could not be read: the detached check did not run for it.
+    bbox_missing: bool | None = None
+
+
+class CatalogSurface(Strict):
+    id: Identifier
+    xsecs: list[Identifier]
+
+
+class InspectionReceipt(Strict):
+    snapshot_sha256: str
+    parts: list[InspectPart] | None = Field(default=None, max_length=12)
+    geometries: list[CatalogGeometry] | None = Field(default=None, max_length=50)
+    geometry: CatalogGeometry | None = None
+    section_id: Identifier | None = None
+    surfaces: list[CatalogSurface] | None = None
+    parameters: list[CatalogParameter] | None = Field(default=None, max_length=50)
+    # World-coordinate bounds of the queried geometry when include=["bbox"] asked for them.
+    bbox: BBox | None = None
+    # Every part's origin and headline totals, so one call describes the whole aircraft.
+    fleet: list[FleetPart] | None = Field(default=None, max_length=24)
+    analysis_settings: list[CatalogParameter] | None = Field(default=None, max_length=12)
+    total: int = Field(ge=0)
+    next_offset: int | None = Field(default=None, ge=0)
+
+
+class AnalysisSettings(Strict):
+    MachStart: Annotated[Number, Field(ge=0, le=5)] | None = None
+    BetaStart: Annotated[Number, Field(ge=-180, le=180)] | None = None
+    ReCref: Annotated[Number, Field(gt=0, le=1e12)] | None = None
+    Vinf: Annotated[Number, Field(ge=0, le=1e6)] | None = Field(default=None, description="Freestream speed in the model's consistent native units; does not derive Mach or Reynolds number.")
+    Rho: Annotated[Number, Field(gt=0, le=1e3)] | None = Field(default=None, description="Density in the model's consistent native units.")
+    Sref: Annotated[Number, Field(gt=0, le=1e12)] | None = None
+    bref: Annotated[Number, Field(gt=0, le=1e6)] | None = None
+    cref: Annotated[Number, Field(gt=0, le=1e6)] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def accept_native_spelling(cls, data):
+        """VSPAERO spells these lowercase; models habitually write Bref/Cref."""
+        if isinstance(data, dict):
+            data = dict(data)
+            for alt, name in (("Bref", "bref"), ("Cref", "cref")):
+                if alt in data and name not in data:
+                    data[name] = data.pop(alt)
+        return data
+    Xcg: Annotated[Number, Field(ge=-1e12, le=1e12)] | None = None
+    Ycg: Annotated[Number, Field(ge=-1e12, le=1e12)] | None = None
+    Zcg: Annotated[Number, Field(ge=-1e12, le=1e12)] | None = None
+    WakeNumIter: int | None = Field(default=None, ge=3, le=255)
+
+
+class AnalyzeCandidate(CandidateRef):
+    conditions: AlphaSweep
+    analysis_settings: AnalysisSettings | None = Field(default=None, description="Explicit isolated native solver overrides. Omitted values come from the frozen candidate. Reference dimensions require manual reference mode.")
+
+
+class NewBase(Strict):
+    name: _Name | None = Field(default=None, description="Optional label for the new empty base.")
+
+
+class BlankBase(Strict):
+    geometry_count: int = Field(ge=0, le=0, description="A new base contains no geometry.")
+    geometry_types: list[Identifier]
+    snapshot_sha256: str
+    snapshot_base64: str
+
+
+class NativeSnapshot(Strict):
+    identity: BrowserIdentity
+    context: BrowserContext
+    model_name: str
+    geometry_count: int = Field(ge=0)
+    geometry_types: list[Identifier]
+    snapshot_sha256: str
+    snapshot_base64: str
+
+
+class ReadParameter(Strict):
+    parameter_ref: Identifier
+    name: Identifier
+    previous: Number
+    actual: Number
+    # VSP may recompute a derived parameter: report what was asked and what took effect.
+    requested: Number | None = None
+    recomputed: bool | None = None
+
+
+class ReadOperation(Strict):
+    kind: Literal["add_geometry", "set_parameter", "set_airfoil", "add_section", "delete_section",
+                  "rename_geometry", "reparent_geometry", "delete_geometry",
+                  "vspaero_auto_group", "vspaero_group_name", "vspaero_add_all", "vspaero_ref_wing",
+                  "set_section_shape"]
+    geometry_id: Identifier | None = None
+    ref: _LocalRef | None = None
+    type: Identifier | None = None
+    name: str | None = None
+    section_id: Identifier | None = None
+    resolved_section: Section | None = None
+    section_resolution: Literal["explicit", "group_suffix", "single_wing_panel", "ghost_panel_redirect"] | None = None
+    naca4: str | None = None
+    parameters: list[ReadParameter] | None = Field(default=None, max_length=4)
+
+    @field_validator("geometry_id", "ref", "section_id", "naca4", mode="before")
+    @classmethod
+    def blank_identifier_means_absent(cls, value):
+        # A page may spell "this operation has no geometry" as an empty string. Treating
+        # that as absent keeps a valid build from being rejected as a bad receipt.
+        return None if value == "" else value
+
+
+class WriteDrift(Strict):
+    name: str
+    requested: Number
+    effective: Number | None = None
+
+
+class AirfoilDrift(Strict):
+    geometry_id: Identifier
+    section_index: int
+    effective_shape: Number | None = None
+
+
+class MeasuredPlanform(Strict):
+    """Planform read back from the native tessellation, not from the parameter names."""
+
+    id: Identifier
+    name: str
+    span: Number
+    rootChord: Number
+    tipChord: Number
+    leSweep: Number
+    teSweep: Number
+    shape: Literal["delta", "swept", "tapered", "rectangular", "vertical", "unknown"]
+    # A vertical surface (tail rotated out of the horizontal plane) has no planform.
+    vertical: bool | None = None
+
+
+class BuiltSnapshot(Strict):
+    snapshot_sha256: str
+    snapshot_base64: str
+    geometry_count: int = Field(ge=0)
+    readback: list[ReadOperation] = Field(min_length=1, max_length=_MAX_OPERATIONS)
+    # A later operation or driver may rewrite an earlier value; that is reported,
+    # not a failed build.
+    changed_after_write: list[WriteDrift] = Field(default_factory=list, max_length=_MAX_OPERATIONS)
+    changed_after_write_airfoil: list[AirfoilDrift] = Field(default_factory=list, max_length=_MAX_OPERATIONS)
+    # The page promotes a from-scratch candidate into the live model and reports where it
+    # landed; a failed promotion is informational, never a failed build.
+    already_at_value: list[str] | None = Field(default=None, max_length=32)
+    warnings: list[str] | None = Field(default=None, max_length=16)
+    planform: list[MeasuredPlanform] | None = Field(default=None, max_length=24)
+    live_model: bool | None = None
+    live_path: str | None = Field(default=None, max_length=400)
+    live_error: str | None = Field(default=None, max_length=400)
+
+
+class AnalysisReceipt(Strict):
+    job_ref: Annotated[str, StringConstraints(pattern=r"^[a-f0-9-]{36}$")]
+    snapshot_sha256: str
+    model_name: str
+    status: Literal["running"]
+
+
+class PreviewReceipt(Strict):
+    shown: Literal[True]
+    snapshot_sha256: str
+    surface_count: int = Field(gt=0)
+    vertex_count: int = Field(gt=0, le=500_000)
+
+
+class ApplyReceipt(Strict):
+    identity: BrowserIdentity
+    context: BrowserContext
+    geometry_count: int = Field(ge=0)
+    model_name: str | None = None
+    replaced_live_model: bool | None = None
+
+
+def _invalid_host(effect: str = "no_change", detail: str = "") -> ScopeError:
+    """A receipt the page produced that does not describe what we asked for.
+
+    `detail` names the check that failed: without it the model (and we) can only guess.
+    """
+    message = "The browser did not provide a valid native design receipt."
+    if detail:
+        message = f"{message} ({detail})"
+    return ScopeError("INVALID_HOST_RESPONSE", message,
+                      "Inspect the originating browser and do not retry an uncertain write.", effect=effect)
+
+
+def _decode(encoded: str, digest: str) -> bytes:
+    if not _SHA256.fullmatch(digest) or not encoded or len(encoded) > 4 * ((_MAX_BYTES + 2) // 3):
+        raise _invalid_host()
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except (ValueError, binascii.Error) as error:
+        raise _invalid_host() from error
+    if not data or len(data) > _MAX_BYTES or hashlib.sha256(data).hexdigest() != digest:
+        raise _invalid_host()
+    return data
+
+
+def _verify_readback(operations: list[Operation], items: list[ReadOperation]) -> None:
+    if len(operations) != len(items):
+        raise _invalid_host()
+    refs = {}
+    for op, item in zip(operations, items):
+        if op.kind != item.kind:
+            raise _invalid_host(detail=f"operation {op.kind} reported as {item.kind}")
+        if isinstance(op, AddGeometry):
+            if (item.ref != op.ref or not item.type or item.type.casefold() != op.type.casefold()
+                    or (op.name is not None and item.name != op.name)):
+                raise _invalid_host(detail=f"geometry {op.ref} came back as {item.type}/{item.name}")
+            refs[op.ref] = item.geometry_id
+            continue
+        target = getattr(op, "target", None)
+        if isinstance(op, (VspaeroAutoGroup, VspaeroGroupName, VspaeroAddAll)):
+            if item.parameters or item.geometry_id:
+                raise _invalid_host()
+            continue
+        expected_id = (target.geometry_id if isinstance(target, ExistingTarget)
+                       else refs[target.ref] if isinstance(target, NewTarget) else None)
+        # add_section reports the NEW section id even though the operation names none.
+        if isinstance(op, RenameGeometry) and item.name != op.name:
+            raise _invalid_host()
+        if isinstance(op, (DeleteGeometry, ReparentGeometry, RenameGeometry, VspaeroRefWing)) and not item.geometry_id:
+            raise _invalid_host()
+        # A section parameter can also be named by its group (XSec, XSec_1, WingSect_2):
+        # the page resolves the station from that spelling, so expect a section back.
+        group = getattr(getattr(op, "parameter", None), "group", None) or ""
+        by_group = bool(re.match(r"^(?:XSec|XSecCurve|WingSect|Section)_\d+$", str(group)))
+        inferred = item.section_resolution == "single_wing_panel"
+        if inferred:
+            panel_names = {"Taper", "Sweep", "Sweep_Location", "Sec_Sweep", "Sec_Sweep_Location",
+                           "Dihedral", "Root_Chord", "Tip_Chord", "Avg_Chord", "Span", "Area",
+                           "Aspect", "Twist", "Twist_Location"}
+            if (not isinstance(op, SetParameter) or not isinstance(op.parameter, ParameterName)
+                    or op.parameter.name not in panel_names or op.section is not None
+                    or group not in ("", "XSec") or item.resolved_section != Section(surface_index=0, section_index=1)):
+                raise _invalid_host(detail="invalid implicit wing-panel resolution")
+        if item.section_resolution == "explicit" and item.resolved_section != getattr(op, "section", None):
+            raise _invalid_host(detail="explicit section changed during resolution")
+        if item.section_resolution == "ghost_panel_redirect":
+            if not isinstance(op, SetParameter) or not isinstance(op.parameter, ParameterName) or op.section is None:
+                raise _invalid_host(detail="invalid ghost-panel redirect")
+            if op.section != Section(surface_index=0, section_index=0) or item.resolved_section != Section(surface_index=0, section_index=1):
+                raise _invalid_host(detail="ghost-panel redirect must resolve 0 to 1")
+        wants_section = (getattr(op, "section", None) is not None) or isinstance(op, AddSection) or by_group or inferred
+        if (expected_id is not None and item.geometry_id != expected_id) or wants_section != bool(item.section_id):
+            raise _invalid_host()
+        actual = item.parameters or []
+        if isinstance(op, SetParameter):
+            # A sweep-reference write may also move its partner, because OpenVSP requires
+            # Sweep_Location != Sec_Sweep_Location. That is one operation, two values.
+            partners = {"Sweep_Location": "Sec_Sweep_Location", "Sec_Sweep_Location": "Sweep_Location"}
+            expected_name = getattr(getattr(op, "parameter", None), "name", None)
+            allowed = 2 if expected_name in partners else 1
+            if not 1 <= len(actual) <= allowed:
+                raise _invalid_host()
+            if (isinstance(op.parameter, ParameterId) and actual[0].parameter_ref != op.parameter.parameter_ref
+                    or isinstance(op.parameter, ParameterName) and actual[0].name != op.parameter.name):
+                raise _invalid_host()
+            if len(actual) == 2 and actual[1].name != partners[expected_name]:
+                raise _invalid_host(detail=f"unexpected co-adjusted parameter {actual[1].name}")
+            # Equal values are the normal case. A different value is accepted only when
+            # the host says VSP recomputed it, and it is surfaced to the caller below.
+            # Same tolerance as the page: a round-trip through VSP can turn 1.6 into
+            # 1.5999999999999994, which is not a different value.
+            # A delta was resolved against a value the backend has not seen, so only
+            # an absolute request can be checked exactly; both are reported back.
+            if op.value is not None:
+                tolerance = 1e-9 * max(1.0, abs(op.value))
+                if abs(op.value - actual[0].actual) > tolerance and not actual[0].recomputed:
+                    raise _invalid_host(detail=f"{actual[0].name} read back {actual[0].actual}, asked {op.value}")
+        elif isinstance(op, SetSectionShape):
+            if not item.section_id or item.parameters:
+                raise _invalid_host(detail="set_section_shape reported no station")
+        elif isinstance(op, (AddSection, DeleteSectionOp, RenameGeometry, ReparentGeometry, DeleteGeometry,
+                             VspaeroAutoGroup, VspaeroGroupName, VspaeroAddAll, VspaeroRefWing)):
+            if item.parameters:
+                raise _invalid_host()
+        elif isinstance(op, VspaeroRefWing):
+            if item.geometry_id != expected_id or item.parameters:
+                raise _invalid_host()
+            if item.parameters:
+                raise _invalid_host()
+        else:
+            observed = {p.name: p.actual for p in actual}
+            expected = {"CamberInputFlag": 0, "Camber": int(op.naca4[0]) / 100,
+                        "CamberLoc": int(op.naca4[1]) / 10 or .2, "ThickChord": int(op.naca4[2:]) / 100}
+            if item.naca4 != op.naca4 or observed != expected:
+                raise _invalid_host()
+
+
+def _archive_candidate(runtime: Any, item: Any, data: bytes, label: str | None) -> dict[str, Any]:
+    """Write every candidate into the workspace.
+
+    Keeping intermediate designs is the default, not a decision the model may skip when
+    it is busy: each created candidate is archived as a file, and the receipt names it.
+    A workspace that cannot be written does not fail the build.
+    """
+    if not getattr(runtime, "_browser_session", None) or not getattr(runtime, "_browser_run", None):
+        return {}
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", label or "candidate").strip("._")[:60] or "candidate"
+    path = f"candidates/{safe}-{item.id[:8]}.vsp3"
+    try:
+        reply = runtime.browser_call("agent_workspace_write_bytes", {
+            "path": path, "base64": base64.b64encode(data).decode("ascii"),
+            "sha256": item.content_hash, "overwrite": False,
+        })
+    except Exception as error:  # noqa: BLE001 - archiving must not lose the build
+        detail = getattr(error, "data", None) or str(error)
+        return {"archive_error": str(detail)[:300], "archive_hint": "Save it with workspace_save_candidate."}
+    if isinstance(reply, dict) and reply.get("ok") is False:
+        code = reply.get("code")
+        if code == "FILE_EXISTS":
+            return {"archived_path": path, "archive_note": "An identical path already exists; keep it or save under another name."}
+        return {"archive_error": str(reply.get("message") or code), "archive_hint": "Save it with workspace_save_candidate."}
+    return {"archived_path": path, "archive_note": "Archived in the workspace; mention this path in the final answer."}
+
+
+def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> None:
+    """Register only in a browser-bound Agent registry. No live fallback exists."""
+    state = runtime.state
+
+    def browser(api: str, args: dict[str, Any], schema: type[BaseModel], *, mutates: bool = False):
+        if not getattr(runtime, "_browser_session", None) or not getattr(runtime, "_browser_run", None):
+            raise ScopeError("HOST_OFFLINE", "A WebVSP browser bound to this run is required.",
+                             "Send the request from the project tab with the model open.")
+        effect = "unknown" if mutates else "no_change"
+        try:
+            result = runtime.browser_call("engineering_design_" + api, args)
+        except Cancelled:
+            raise
+        except Exception as error:
+            offline = isinstance(error, ToolError) and error.data.get("code") == "HOST_OFFLINE"
+            code = "OUTCOME_UNKNOWN" if mutates else "HOST_OFFLINE" if offline else "BROWSER_TOOL_FAILED"
+            # Keep the underlying reason: "no confirmed response" alone hides whether the
+            # tab closed, the session changed, or the page refused the call.
+            detail = str(error)[:300] if str(error) else "No confirmed browser response."
+            raise ScopeError(code, detail,
+                             "Inspect the live model before retrying." if mutates
+                             else "Reopen this conversation in the WebVSP tab, then retry.",
+                             retryable=not mutates and offline, effect=effect) from error
+        if isinstance(result, dict) and result.get("ok") is False:
+            code = str(result.get("code", "BROWSER_TOOL_FAILED"))[:64]
+            if result.get("effect_state") == "no_change":
+                effect = "no_change"
+            message = str(result.get("message", "The browser could not complete the request."))[:400]
+            if "Sweep_Location equal to Sec_Sweep_Location" in message or "PARAMETER_CONSTRAINT" in message:
+                raise ScopeError("PARAMETER_CONSTRAINT", message,
+                                 "Sweep_Location and Sec_Sweep_Location must differ (0=leading edge, 1=trailing edge). "
+                                 "Inspect both current values; change the conflicting input. A new snapshot or identical retry will not fix this.",
+                                 effect=effect)
+            raise ScopeError(code, message,
+                             "Inspect the live model; do not retry an uncertain apply." if effect == "unknown" else
+                             "Verify the target and inputs; take a fresh snapshot if the base is stale.", effect=effect)
+        try:
+            return schema.model_validate(result)
+        except ValidationError as error:
+            # Name the offending fields: "not a valid receipt" alone hides whether the
+            # page or the request is wrong, and the caller cannot fix what it cannot see.
+            detail = "; ".join(
+                f"{'.'.join(map(str, item['loc'])) or 'receipt'}: {item['msg']}"
+                for item in error.errors(include_input=False, include_url=False)[:4])
+            raise _invalid_host(effect, detail=detail) from error
+
+    def project_artifact(ref: str, kind: str) -> Artifact:
+        item = state.database.get_artifact(ref)
+        if item is None or item.project_id != project_id or item.type != kind:
+            # A label such as "v1_baseline" is not a reference. Resolve it when it is
+            # unambiguous instead of failing with a message the caller cannot act on.
+            wanted = kind == _CANDIDATE_TYPE and str(ref).strip().casefold()
+            if wanted:
+                matches = [candidate for candidate in state.database.list_artifacts(project_id)
+                           if candidate.project_id == project_id and candidate.type == kind
+                           and str((candidate.metadata or {}).get("label") or "").casefold() == wanted]
+                if len(matches) == 1:
+                    return matches[0]
+                if len(matches) > 1:
+                    raise ScopeError("AMBIGUOUS_REFERENCE",
+                                     f"Several candidates are labelled {ref}.",
+                                     "Pass the candidate_ref from design_candidate_list, not the label.")
+            raise ScopeError("DESIGN_NOT_FOUND", "That snapshot or candidate is not in this project.",
+                             "Use the base_ref from design_snapshot or a candidate_ref from design_candidate_list.")
+        return item
+
+    def payload(item: Artifact) -> dict[str, str]:
+        if not _SHA256.fullmatch(item.content_hash) or not 0 < item.size_bytes <= _MAX_BYTES:
+            raise ScopeError("SNAPSHOT_UNAVAILABLE", "Invalid snapshot artifact.", "Capture a fresh model snapshot.")
+        try:
+            data = state.artifacts.read_bytes(item.content_hash)
+        except OSError as error:
+            raise ScopeError("SNAPSHOT_UNAVAILABLE", "Snapshot bytes are unavailable.", "Capture a fresh model snapshot.") from error
+        if len(data) != item.size_bytes or hashlib.sha256(data).hexdigest() != item.content_hash:
+            raise ScopeError("SNAPSHOT_UNAVAILABLE", "Snapshot bytes failed integrity verification.", "Capture a fresh model snapshot.")
+        return {"snapshot_sha256": item.content_hash, "snapshot_base64": base64.b64encode(data).decode("ascii")}
+
+    def save(kind: str, data: bytes, meta: dict[str, Any], parent: str | None = None) -> Artifact:
+        artifact = state.artifacts.create(artifact_id=uuid4().hex, project_id=project_id, artifact_type=kind,
+                                          data=data, metadata=meta, parent_artifact_id=parent)
+        return state.database.save_artifact(artifact)
+
+    def snapshot(args: Snapshot) -> ToolResult:
+        # The browser adapter captures the native file and checks identity + revision
+        # before and after capture; the model_ref is validated before storing bytes.
+        receipt: NativeSnapshot = browser("snapshot", {}, NativeSnapshot)
+        if (receipt.identity.sessionId != receipt.context.sessionId
+                or receipt.identity.sessionId != runtime._browser_session):
+            raise _invalid_host()
+        if args.model_ref != _bind_model(project_id, receipt.identity):
+            raise ScopeError("STALE_MODEL", "The model reference no longer identifies the bound tab's model.",
+                             "Call model_inspect and design_snapshot again.")
+        result = {"base_revision": receipt.context.engineRevision, "model_ref": args.model_ref,
+                  "model_name": receipt.model_name, "geometry_count": receipt.geometry_count,
+                  "geometry_types": receipt.geometry_types}
+        item = save(_BASE_TYPE, _decode(receipt.snapshot_base64, receipt.snapshot_sha256), {
+            **result, "identity": receipt.identity.model_dump(),
+        })
+        return _result("Captured an isolated design base; the live model is unchanged", {
+            **result, "base_ref": item.id, "snapshot_sha256": item.content_hash,
+        }, effect="committed")
+
+    def new_base(args: NewBase) -> ToolResult:
+        """A genuinely empty native base, independent of the tab's current model."""
+        receipt: BlankBase = browser("blank_base", {}, BlankBase)
+        data = _decode(receipt.snapshot_base64, receipt.snapshot_sha256)
+        description = {"source": "blank", "base_revision": 0, "model_ref": "blank",
+                       "model_name": args.name or "New model", "geometry_count": 0,
+                       "geometry_types": receipt.geometry_types, "identity": None}
+        item = save(_BASE_TYPE, data, description)
+        return _result("Created an empty isolated design base; the tab's current model was not read or changed", {
+            "base_ref": item.id, "source": "blank", "snapshot_sha256": item.content_hash,
+            "geometry_count": 0, "geometry_types": receipt.geometry_types,
+            "hint": "Build candidates from this base_ref; promote the chosen one with design_candidate_apply to create the new model.",
+        }, effect="committed")
+
+    def create(args: CreateCandidate) -> ToolResult:
+        base = project_artifact(args.base_ref, _BASE_TYPE)
+        operations = [op.model_dump(exclude_none=True) for op in args.operations]
+        built: BuiltSnapshot = browser("candidate_create", {
+            **payload(base), "model_name": base.metadata["model_name"], "operations": operations,
+            # Lets the page promote a from-scratch candidate straight into the live model.
+            "model_ref": str(base.metadata.get("model_ref") or ""),
+        }, BuiltSnapshot)
+        _verify_readback(args.operations, built.readback)
+        expected_count = (base.metadata["geometry_count"] + sum(isinstance(op, AddGeometry) for op in args.operations)
+                          - sum(isinstance(op, DeleteGeometry) for op in args.operations))
+        if built.geometry_count != expected_count:
+            raise _invalid_host(detail=f"geometry count {built.geometry_count}, expected {expected_count}")
+        data = _decode(built.snapshot_base64, built.snapshot_sha256)
+        if built.snapshot_sha256 == base.content_hash:
+            raise ScopeError("NO_DESIGN_CHANGE", "The isolated operations did not change the captured model.",
+                             "Choose a changed value or use analysis_submit on the unchanged model.")
+        # Creating the same geometry twice adds a duplicate wing to the project and makes
+        # the next round slower. Point at the candidate that already holds this result.
+        existing = next((item for item in state.database.list_artifacts(project_id)
+                         if item.project_id == project_id and item.type == _CANDIDATE_TYPE
+                         and item.content_hash == built.snapshot_sha256), None)
+        if existing is not None:
+            raise ScopeError(
+                "DUPLICATE_CANDIDATE",
+                f"Candidate {existing.id[:8]} already holds exactly this geometry; a second copy was not stored.",
+                f"Iterate on that candidate with design_component_edit(candidate_ref='{existing.id}', ...) "
+                "instead of rebuilding from the base. Create again only for a genuinely different layout, "
+                "and then change more than a label.")
+        description = {"base_ref": base.id, "base_revision": base.metadata["base_revision"],
+                       "model_ref": base.metadata["model_ref"], "label": args.label,
+                       "geometry_count": built.geometry_count, "operations": operations,
+                       "readback": [item.model_dump(exclude_none=True) for item in built.readback]}
+        item = save(_CANDIDATE_TYPE, data, description, base.id)
+        archived = _archive_candidate(runtime, item, data, args.label)
+        recomputed = [{"name": parameter.name, "requested": parameter.requested,
+                       "effective": parameter.actual, "geometry_id": entry.geometry_id}
+                      for entry in built.readback for parameter in (entry.parameters or [])
+                      if parameter.recomputed]
+        drifted = [item.model_dump() for item in built.changed_after_write]
+        return _result(
+            "Built and checked a native candidate in an isolated OpenVSP engine; no solver run or live edits"
+            + (f"; OpenVSP recomputed {len(recomputed)} derived value(s)" if recomputed else "")
+            + (f"; {len(drifted)} value(s) changed after being written" if drifted else ""), {
+            **description, "candidate_ref": item.id, "snapshot_sha256": item.content_hash,
+            "artifact": _descriptor(item), "analysis_status": "not_run",
+            **archived,
+            **({"warnings": built.warnings} if built.warnings else {}),
+            **({"planform": [item.model_dump() for item in built.planform]} if built.planform else {}),
+            **({"live_model": built.live_model} if built.live_model is not None else {}),
+            **({"live_path": built.live_path} if built.live_path else {}),
+            **({"live_error": built.live_error} if built.live_error else {}),
+            "keep_this_version": f"workspace_save_candidate(candidate_ref='{item.id}', "
+                                 f"path='<project>/{item.metadata.get('label') or item.id[:8]}.vsp3')",
+            **({"recomputed_parameters": recomputed,
+                "recomputed_hint": "These values are derived in the current driver selection; change the "
+                                   "driving parameter, or accept the effective values explicitly."} if recomputed else {}),
+            **({"changed_after_write": drifted,
+                "changed_hint": "A later operation or driver rewrote these after they were set; inspect the "
+                                "candidate and report the effective values."} if drifted else {}),
+            **({"changed_after_write_airfoil": [item.model_dump() for item in built.changed_after_write_airfoil]}
+               if built.changed_after_write_airfoil else {}),
+        }, effect="committed")
+
+    def list_candidates(args: ListCandidates) -> ToolResult:
+        items = [item for item in state.database.list_artifacts(project_id)
+                 if item.project_id == project_id and item.type == _CANDIDATE_TYPE]
+        items.sort(key=lambda item: item.created_at, reverse=True)
+        return _result(f"Found {len(items)} isolated candidates", {"candidates": [
+            {"candidate_ref": item.id, "base_ref": item.metadata["base_ref"],
+             "label": item.metadata["label"], "base_revision": item.metadata["base_revision"],
+             "geometry_count": item.metadata["geometry_count"], "snapshot_sha256": item.content_hash}
+            for item in items[:args.limit]], "total": len(items)})
+
+    def compare(args: CompareCandidates) -> ToolResult:
+        """Diff two stored candidates so an optimisation round has a numeric verdict."""
+        first = project_artifact(args.candidate_a, _CANDIDATE_TYPE)
+        second = project_artifact(args.candidate_b, _CANDIDATE_TYPE)
+        names = args.parameter_names or ["TotalSpan", "TotalArea", "Root_Chord", "Tip_Chord"]
+
+        def read(item: Artifact) -> dict[str, Any]:
+            # The tree listing already carries each part's drivers, so one call per
+            # candidate is enough: no per-geometry round trips during a comparison.
+            reply: InspectionReceipt = browser("candidate_inspect", {
+                **payload(item), "model_name": item.metadata.get("label") or "",
+                "query": {"offset": 0, "limit": 50},
+            }, InspectionReceipt)
+            if reply.snapshot_sha256 != item.content_hash:
+                raise _invalid_host(detail="comparison read a different snapshot")
+            if reply.geometries is None:
+                raise _invalid_host(detail="comparison received no geometry tree")
+            wanted = {name.casefold() for name in names}
+            totals = {part.name: {parm.name: parm.value for parm in (part.drivers or [])
+                                  if parm.name.casefold() in wanted}
+                      for part in reply.geometries}
+            # The tree lists what is drivable; the headline totals come from the fleet
+            # summary, so merge both instead of trusting one of them.
+            for part in (reply.fleet or []):
+                merged = totals.setdefault(part.name, {})
+                for key, value in (part.totals or {}).items():
+                    if key.casefold() in wanted or key.startswith("Total"):
+                        merged.setdefault(key, value)
+            return {"geometry_ids": [part.id for part in reply.geometries], "totals": totals}
+
+        def sweeps(item: Artifact) -> dict[float, dict[str, Any]]:
+            # A candidate's recorded sweeps are its analyses; keep the newest succeeded one.
+            runs = [task for task in state.database.list_tasks(project_id)
+                    if task.task_type == TaskType.isolated_vspaero
+                    and (task.payload or {}).get("inputs", {}).get("snapshot_sha256") == item.content_hash
+                    and task.status == TaskStatus.succeeded]
+            if not runs:
+                return {}
+            runs.sort(key=lambda task: task.created_at, reverse=True)
+            for task in runs:
+                for item in state.database.list_artifacts(project_id):
+                    if (item.type != "aero_result" or item.metadata.get("mode") != "sweep"
+                            or item.metadata.get("task_id") != task.id):
+                        continue
+                    try:
+                        record = json.loads(state.artifacts.read_bytes(item.content_hash))
+                    except (OSError, ValueError):
+                        continue
+                    if isinstance(record, dict) and isinstance(record.get("cases"), list):
+                        return {round(float(case["alpha"]), 3): case for case in record["cases"]
+                                if case.get("alpha") is not None}
+            return {}
+
+        left, right = read(first), read(second)
+        geometry = []
+        for name, values in left["totals"].items():
+            other = right["totals"].get(name)
+            if other is None:
+                geometry.append({"geometry": name, "status": "only_in_a"})
+                continue
+            changes = {}
+            for key, before in values.items():
+                after = other.get(key)
+                if before is None or after is None or before == after:
+                    continue
+                changes[key] = {"a": before, "b": after,
+                                "delta": round(after - before, 6),
+                                "percent": round((after - before) / before * 100, 3) if before else None}
+            if changes:
+                geometry.append({"geometry": name, "status": "changed", "parameters": changes})
+        for name in right["totals"]:
+            if name not in left["totals"]:
+                geometry.append({"geometry": name, "status": "only_in_b"})
+
+        aero = None
+        left_sweep, right_sweep = sweeps(first), sweeps(second)
+        common = sorted(set(left_sweep) & set(right_sweep))
+        if common:
+            # Compare at the most informative common point: the one with the best L/D.
+            # alpha = 0 has L/D ≈ 0, where a percentage change is meaningless.
+            def best_alpha(values):
+                ranked = [value for value in values if isinstance(right_sweep[value].get("ld"), (int, float))]
+                return max(ranked, key=lambda value: right_sweep[value]["ld"]) if ranked else min(values, key=lambda value: abs(value))
+            alpha = args.alpha if args.alpha is not None else best_alpha(common)
+            match = min(common, key=lambda value: abs(value - alpha))
+            point = {}
+            for field in ("cl", "cd", "ld", "cmy", "residual", "converged"):
+                before = left_sweep[match].get(field)
+                after = right_sweep[match].get(field)
+                if isinstance(before, (int, float)) and isinstance(after, (int, float)):
+                    point[field] = {"a": before, "b": after, "delta": round(after - before, 6)}
+                else:
+                    point[field] = {"a": before, "b": after}
+            aero = {"alpha": match, "fields": point,
+                    "note": "Same-alpha recorded points; residual and reference still apply."}
+            ld_left, ld_right = left_sweep[match].get("ld"), right_sweep[match].get("ld")
+            # A percentage on a near-zero L/D is noise: report the absolute change instead.
+            if isinstance(ld_left, (int, float)) and isinstance(ld_right, (int, float)):
+                aero["ld_change"] = round(ld_right - ld_left, 4)
+                aero["ld_change_percent"] = (round((ld_right - ld_left) / abs(ld_left) * 100, 2)
+                                             if abs(ld_left) >= 1 else None)
+        return _result(
+            f"Compared {first.metadata.get('label') or first.id[:8]} → {second.metadata.get('label') or second.id[:8]}"
+            + (f" at alpha={aero['alpha']}°" if aero else ""), {
+            "candidate_a": first.id, "candidate_b": second.id,
+            "geometry_count": {"a": first.metadata["geometry_count"], "b": second.metadata["geometry_count"]},
+            "geometry": geometry,
+            **({"aero": aero} if aero else {"aero": None,
+               "aero_note": "Both candidates need a recorded sweep to compare aerodynamics."}),
+            "save_hint": f"workspace_save_candidate(candidate_ref='{second.id}', path='<project>/v<n>.vsp3') "
+                         "keeps the version you just compared.",
+        })
+
+    def inspect(args: InspectCandidate) -> ToolResult:
+        item = project_artifact(args.candidate_ref, _CANDIDATE_TYPE)
+        reply: InspectionReceipt = browser("candidate_inspect", {
+            **payload(item), "model_name": item.metadata["label"] or "",
+            "query": args.model_dump(exclude={"candidate_ref"}, exclude_none=True),
+        }, InspectionReceipt)
+        if args.geometry_ids is not None:
+            if reply.parts is None or reply.snapshot_sha256 != item.content_hash:
+                raise _invalid_host(detail="batch read returned no parts")
+            returned = [part.geometry.id for part in reply.parts]
+            if not set(returned) <= set(args.geometry_ids):
+                raise _invalid_host(detail="batch read returned parts that were not requested")
+            missing = [identifier for identifier in args.geometry_ids if identifier not in returned]
+            return _result(f"Read {len(reply.parts)} of {len(args.geometry_ids)} parts in one call", {
+                "candidate_ref": item.id, "snapshot_sha256": reply.snapshot_sha256,
+                "parts": [part.model_dump(exclude_none=True) for part in reply.parts],
+                **({"missing": missing} if missing else {})})
+        end = args.offset + args.limit
+        expected_next = end if end < reply.total else None
+        if (reply.snapshot_sha256 != item.content_hash or reply.next_offset != expected_next
+                or (reply.analysis_settings is not None) != args.include_analysis_settings
+                or (reply.analysis_settings is not None and {p.name for p in reply.analysis_settings} != set(AnalysisSettings.model_fields))):
+            raise _invalid_host()
+        expected_length = min(args.limit, max(reply.total - args.offset, 0))
+        if args.geometry_id is None:
+            if (reply.geometries is None or reply.geometry is not None or reply.parameters is not None
+                    or len(reply.geometries) != expected_length or reply.total != item.metadata["geometry_count"]):
+                raise _invalid_host()
+        elif (reply.geometry is None or reply.geometry.id != args.geometry_id or reply.geometries is not None
+              or reply.parameters is None or len(reply.parameters) != expected_length or reply.surfaces is None
+              or (reply.section_id is not None) != (args.section is not None)
+              or (args.parameter_names is not None and not {p.name.casefold() for p in reply.parameters} <= {name.casefold() for name in args.parameter_names})): 
+            raise _invalid_host()
+        result = reply.model_dump(exclude_none=True)
+        if reply.parameters is not None:
+            result["parameters"] = [{**parm.model_dump(), "parameter_ref": parm.id} for parm in reply.parameters]
+        return _result("Read native data from the isolated candidate", {
+            **result, "candidate_ref": item.id, "next_offset": reply.next_offset,
+            "units": "Native OpenVSP values; physical units are not inferred.",
+        })
+
+    def analyze(args: AnalyzeCandidate) -> ToolResult:
+        item = project_artifact(args.candidate_ref, _CANDIDATE_TYPE)
+        if not item.metadata["geometry_count"]:
+            raise ScopeError("AVAILABLE_INPUT_REQUIRED", "The captured candidate has no geometry.", "Build a nonempty candidate.")
+        conditions = args.conditions.model_dump()
+        overrides = args.analysis_settings.model_dump(exclude_none=True) if args.analysis_settings is not None else {}
+        name = item.metadata["label"] or ("Candidate " + item.id[:8])
+        receipt: AnalysisReceipt = browser("candidate_analyze", {
+            **payload(item), "conditions": conditions, "model_name": name,
+            **({"analysis_settings": overrides} if overrides else {}),
+        }, AnalysisReceipt)
+        if receipt.snapshot_sha256 != item.content_hash or receipt.model_name != name:
+            runtime.browser_call("engineering_analysis_cancel", {"job_ref": receipt.job_ref})
+            raise _invalid_host()
+        inputs = {"candidate_ref": item.id, "model_ref": item.metadata["model_ref"],
+                  "model_name": name, "conditions": conditions, "snapshot_sha256": item.content_hash,
+                  **({"analysis_settings": overrides} if overrides else {})}
+        try:
+            task = state.runner.submit(project_id=project_id, task_type=TaskType.isolated_vspaero,
+                                       payload={"mode": "sweep", "job_ref": receipt.job_ref, "inputs": inputs,
+                                                "browser_session_id": runtime._browser_session, "agent_run_id": runtime._browser_run})
+        except Exception:
+            runtime.browser_call("engineering_analysis_cancel", {"job_ref": receipt.job_ref})
+            raise
+        return _result("Started VSPAERO against the exact candidate snapshot", {
+            "run_id": task.id, "task_id": task.id, "run_status": task.status.value, "inputs": inputs,
+            "hint": "Read the actual cases, convergence and metrics with analysis_get_run.",
+        }, effect="queued")
+
+    def preview(args: CandidateRef) -> ToolResult:
+        item = project_artifact(args.candidate_ref, _CANDIDATE_TYPE)
+        shown: PreviewReceipt = browser("candidate_preview", {
+            **payload(item), "model_name": item.metadata["label"] or ("Candidate " + item.id[:8]),
+        }, PreviewReceipt)
+        if shown.snapshot_sha256 != item.content_hash:
+            raise _invalid_host()
+        return _result("Opened a read-only preview of the native candidate in this browser; the live model is unchanged", {
+            **shown.model_dump(), "candidate_ref": item.id,
+        })
+
+    def apply(args: CandidateRef) -> ToolResult:
+        item = project_artifact(args.candidate_ref, _CANDIDATE_TYPE)
+        base = project_artifact(item.metadata["base_ref"], _BASE_TYPE)
+        if base.metadata.get("source") == "blank":
+            receipt: ApplyReceipt = browser("candidate_apply_new_model", {
+                **payload(item), "model_name": item.metadata.get("label") or item.metadata["model_name"],
+            }, ApplyReceipt, mutates=True)
+            if (receipt.identity.sessionId != runtime._browser_session
+                    or receipt.context.sessionId != runtime._browser_session
+                    or receipt.geometry_count != item.metadata["geometry_count"]
+                    or not getattr(receipt, "replaced_live_model", False)):
+                raise _invalid_host("unknown")
+            return _result("Created the approved design as a new model in the tab, as an unsaved edit; the previous model was replaced", {
+                "candidate_ref": item.id, "snapshot_sha256": item.content_hash, "source": "blank",
+                "engine_context": receipt.context.model_dump(), "replaced_live_model": True,
+                "model_ref": _bind_model(project_id, receipt.identity),
+                "geometry_count": receipt.geometry_count,
+            }, effect="committed")
+        if base.metadata["identity"]["sessionId"] != getattr(runtime, "_browser_session", None):
+            raise ScopeError("STALE_MODEL", "Candidate base is from a different browser session.",
+                             "Capture a fresh base for the current model and rebuild the candidate.")
+        receipt: ApplyReceipt = browser("candidate_apply", {
+            **payload(item), "base": payload(base), "identity": base.metadata["identity"],
+            "base_revision": base.metadata["base_revision"],
+        }, ApplyReceipt, mutates=True)
+        if (receipt.identity.sessionId != runtime._browser_session or receipt.context.sessionId != runtime._browser_session
+                or receipt.identity.modelEpoch == base.metadata["identity"]["modelEpoch"]
+                or receipt.context.engineRevision <= base.metadata["base_revision"]
+                or receipt.geometry_count != item.metadata["geometry_count"]):
+            raise _invalid_host("unknown")
+        return _result("Applied the approved candidate to the live model as an unsaved edit", {
+            "candidate_ref": item.id, "snapshot_sha256": item.content_hash,
+            "engine_context": receipt.context.model_dump(), "model_ref": _bind_model(project_id, receipt.identity),
+            "geometry_count": receipt.geometry_count,
+        }, effect="committed")
+
+    def edit(args: EditComponent) -> ToolResult:
+        """Apply parameter/airfoil changes on top of an existing candidate."""
+        item = project_artifact(args.candidate_ref, _CANDIDATE_TYPE)
+        operations = [op.model_dump(exclude_none=True) for op in args.operations]
+        built: BuiltSnapshot = browser("candidate_create", {
+            **payload(item), "model_name": item.metadata.get("model_name") or "candidate",
+            "operations": operations,
+        }, BuiltSnapshot)
+        _verify_readback(args.operations, built.readback)
+        expected = (item.metadata["geometry_count"] + sum(isinstance(op, AddGeometry) for op in args.operations)
+                    - sum(isinstance(op, DeleteGeometry) for op in args.operations))
+        if built.geometry_count != expected:
+            raise _invalid_host()
+        data = _decode(built.snapshot_base64, built.snapshot_sha256)
+        if built.snapshot_sha256 == item.content_hash:
+            same = ", ".join(built.already_at_value or []) or "every requested parameter"
+            # Say what this means, not what was skipped: the candidate already IS the
+            # requested state, so the next step is analysis or saving, not another edit.
+            return _result(
+                f"Candidate {item.id[:8]} already had the requested values; no edit was needed",
+                {
+                    "candidate_ref": item.id,
+                    "snapshot_sha256": item.content_hash,
+                    "artifact": _descriptor(item),
+                    "analysis_status": "not_run",
+                    "changed": False,
+                    "no_change": True,
+                    "already_at_value": built.already_at_value or [],
+                    "hint": "Continue from this candidate with analysis, comparison, saving, or a genuinely different edit.",
+                })
+        description = {"base_ref": item.metadata["base_ref"], "derived_from": item.id,
+                       "base_revision": item.metadata.get("base_revision"),
+                       "model_ref": item.metadata.get("model_ref"), "label": args.label,
+                       "geometry_count": built.geometry_count, "operations": operations,
+                       "readback": [entry.model_dump(exclude_none=True) for entry in built.readback]}
+        created = save(_CANDIDATE_TYPE, data, description, item.id)
+        archived = _archive_candidate(runtime, created, data, args.label or item.metadata.get("label"))
+        recomputed = [{"name": parameter.name, "requested": parameter.requested,
+                       "effective": parameter.actual, "geometry_id": entry.geometry_id}
+                      for entry in built.readback for parameter in (entry.parameters or []) if parameter.recomputed]
+        return _result("Edited the candidate in an isolated engine; a new version was stored", {
+            **description, "candidate_ref": created.id, "snapshot_sha256": created.content_hash,
+            "artifact": _descriptor(created), "analysis_status": "not_run",
+            **archived,
+            **({"warnings": built.warnings} if built.warnings else {}),
+            **({"planform": [item.model_dump() for item in built.planform]} if built.planform else {}),
+            **({"live_model": built.live_model} if built.live_model is not None else {}),
+            **({"live_path": built.live_path} if built.live_path else {}),
+            **({"live_error": built.live_error} if built.live_error else {}),
+            **({"recomputed_parameters": recomputed} if recomputed else {}),
+        }, effect="committed")
+
+    def register(name: str, schema: type[BaseModel], handler: Callable, description: str, **kwargs):
+        def run(raw: dict[str, Any]) -> ToolResult:
+            if not project_id:
+                return _failure(ScopeError("PROJECT_REQUIRED", "No project is bound.", "Open a project in WebVSP."))
+            try:
+                return handler(schema.model_validate(raw))
+            except ValidationError as error:
+                detail = "; ".join(f"{'.'.join(map(str, item['loc'])) or 'arguments'}: {item['msg']}"
+                                   for item in error.errors(include_input=False, include_url=False)[:4])
+                return _failure(ScopeError("INVALID_ARGUMENT", detail, "Correct the arguments using the tool schema."))
+            except ScopeError as error:
+                return _failure(error)
+        registry.register(ToolSpec(name=name, family="design", description=description,
+                                   parameters=schema.model_json_schema(), **kwargs), run)
+
+    register("design_snapshot", Snapshot, snapshot,
+             "Freeze the model currently open in the tab (even when empty) without changing it. Use this only when the user wants to modify or analyse that open model; for a brand-new design from requirements use design_new_base instead. Pass model_ref from model_inspect.",
+             host="page", effect="artifact")
+    register("design_new_base", NewBase, new_base,
+             "Start a brand-new design from an EMPTY isolated vehicle. Use this for forward design from requirements so the currently open tab model is neither read nor treated as the baseline; then create candidates from the returned base_ref and promote one with design_candidate_apply.",
+             host="page", effect="artifact")
+    register("design_candidate_create", CreateCandidate, create,
+             "Build an isolated native .vsp3 variant from any base_ref (blank or captured) with ordered geometry, numeric parameter and NACA4 station operations. Values that OpenVSP derives from a driver are reported as recomputed (requested vs effective) instead of failing the build; adjust the driver if the effective value is wrong. No live edit or solver. Inspect model/geometry for existing IDs and native values; new geometry can be targeted by its local ref.",
+             host="page", effect="artifact")
+    register("design_component_edit", EditComponent, edit,
+             "Edit an existing candidate in place and get a NEW version: batch up to 32 set_parameter / set_airfoil / "
+             "add_section / delete_section operations "
+             "against the geometries that already exist, in one isolated build with per-value readback. Use design_candidate_inspect "
+             "first to read the exact parameter names, groups, active flags and limits; a failure names the offending parameter and "
+             "its native limits. The result keeps lineage (derived_from) and is archived to the workspace.",
+             host="page", effect="artifact")
+    # Forgiving spellings: a model that says "candidate_edit" or "candidate_build" means
+    # the tool above, and a failed name lookup costs a turn without teaching anything.
+    for alias, target in (("design_candidate_edit", "design_component_edit"),
+                          ("design_candidate_build", "design_candidate_create"),
+                          ("design_edit", "design_component_edit"),
+                          ("design_candidate_inspect_geometry", "design_candidate_inspect")):
+        registry.alias(alias, target)
+    register("design_candidate_list", ListCandidates, list_candidates,
+             "List stored candidates in the current project; candidates have no implicit scores.", effect="read")
+    register("design_candidate_compare", CompareCandidates, compare,
+             "Diff two stored candidates numerically: per-geometry parameter changes (absolute and percent) and, "
+             "when both have a recorded sweep, the same-alpha CL/CD/L-D/CM difference. Use this for every optimisation "
+             "round instead of eyeballing two readbacks; it reports what changed, not which candidate is better.",
+             effect="read")
+    register("design_candidate_inspect", InspectCandidate, inspect,
+             "Read a frozen candidate's native geometry tree, cross-section indices and numeric parameter catalogue. To learn what a geometry type accepts, call this ONCE with parameter_names listing the 6–16 names you need (for a wing: TotalSpan, TotalArea, Root_Chord, Tip_Chord, Taper, Sweep, X_Rel_Location, Z_Rel_Location) instead of probing them one by one; a name that does not exist is simply absent, which also tells you the type (values, names, groups, active flags and limits). Request 1-16 exact parameter_names together to reduce round trips, or use parameter_query for substring search. After creating a default shape, inspect it before editing. When rebuilding new geometry from the original base, use discovered names/groups with local refs rather than prior candidate IDs.",
+             host="page", effect="read")
+    register("design_candidate_analyze", AnalyzeCandidate, analyze,
+             "Run an isolated VSPAERO alpha sweep on a built candidate, optionally with explicit native solver settings. Wait for any earlier sweep to complete, then read actual evidence using analysis_get_run. Does not derive speed from Mach or vice versa, or edit either stored or live geometry.",
+             host="page", effect="execute", approval="auto", cost="expensive")
+    register("design_candidate_preview", CandidateRef, preview,
+             "Show a read-only 3D view of the exact stored candidate in the connected browser. No solver or live model edit. Use when the user wants to see the candidate before deciding whether to apply it.",
+             host="page", effect="read")
+    register("design_candidate_apply", CandidateRef, apply,
+             "Apply the exact stored candidate to the live model only after approval and only if its original live base still matches. Replaces the live model as an unsaved edit; does not write a workspace file.",
+             host="page", effect="write", approval="once")

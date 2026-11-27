@@ -113,12 +113,22 @@ describe('visibleFiles', () => {
 describe('listWorkspace', () => {
   it('turns engine entries into workspace files with a relative path', async () => {
     vi.mocked(engineListEntries).mockResolvedValueOnce([
+      { path: '/work/a', name: 'a', size: 0, mtime: 1, isDir: true },
       { path: '/work/x/b.vsp3', name: 'b.vsp3', size: 5, mtime: 1, isDir: false },
-      { path: '/work/a/csv.csv', name: 'csv.csv', size: 6, mtime: 2, isDir: false },
     ])
     const files = await listWorkspace()
-    expect(files.map((f) => f.rel)).toEqual(['a/csv.csv', 'x/b.vsp3'])
-    expect(files.map((f) => f.kind)).toEqual(['table', 'model'])
+    // Only direct children of the listed folder: x/b.vsp3 lives inside x/.
+    expect(files.map((f) => f.rel)).toEqual(['a'])
+    expect(files.map((f) => f.kind)).toEqual(['folder'])
+  })
+
+  it('lists the contents of a subfolder when asked for that folder', async () => {
+    vi.mocked(engineListEntries).mockResolvedValueOnce([
+      { path: '/work/x/b.vsp3', name: 'b.vsp3', size: 5, mtime: 1, isDir: false },
+    ])
+    const files = await listWorkspace('/work/x')
+    expect(files.map((f) => f.rel)).toEqual(['b.vsp3'])
+    expect(files.map((f) => f.kind)).toEqual(['model'])
   })
 })
 
@@ -249,5 +259,19 @@ describe('workspace message localization', () => {
       expect(renderWorkspaceMessage(status)).toBe('Download started: 翼.vsp3')
       expect(renderWorkspaceMessage(failure)).toBe('Operation failed: File not found in the engine file system')
     } finally { useLocale.getState().setLocale(initial) }
+  })
+})
+
+describe('workspace listing scope', () => {
+  it('shows only the direct children of the current folder', () => {
+    const root = '/work/F16_Concept'
+    const listed = [
+      { path: '/work/F16_Concept', name: 'F16_Concept', isDir: true, size: 0, mtime: 1 },
+      { path: '/work/F16_Concept/a.vsp3', name: 'a.vsp3', isDir: false, size: 10, mtime: 1 },
+      { path: '/work/F16_Concept/sub/b.vsp3', name: 'b.vsp3', isDir: false, size: 10, mtime: 1 },
+    ]
+    const parentOf = (path: string) => path.slice(0, Math.max(path.lastIndexOf('/'), 0))
+    const visible = listed.filter(item => parentOf(item.path) === root)
+    expect(visible.map(item => item.path)).toEqual(['/work/F16_Concept/a.vsp3'])
   })
 })
