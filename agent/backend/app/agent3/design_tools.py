@@ -533,14 +533,9 @@ class BuiltSnapshot(Strict):
     # not a failed build.
     changed_after_write: list[WriteDrift] = Field(default_factory=list, max_length=_MAX_OPERATIONS)
     changed_after_write_airfoil: list[AirfoilDrift] = Field(default_factory=list, max_length=_MAX_OPERATIONS)
-    # The page promotes a from-scratch candidate into the live model and reports where it
-    # landed; a failed promotion is informational, never a failed build.
     already_at_value: list[str] | None = Field(default=None, max_length=32)
     warnings: list[str] | None = Field(default=None, max_length=16)
     planform: list[MeasuredPlanform] | None = Field(default=None, max_length=24)
-    live_model: bool | None = None
-    live_path: str | None = Field(default=None, max_length=400)
-    live_error: str | None = Field(default=None, max_length=400)
 
 
 class AnalysisReceipt(Strict):
@@ -829,8 +824,7 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
         operations = [op.model_dump(exclude_none=True) for op in args.operations]
         built: BuiltSnapshot = browser("candidate_create", {
             **payload(base), "model_name": base.metadata["model_name"], "operations": operations,
-            # Lets the page promote a from-scratch candidate straight into the live model.
-            "model_ref": str(base.metadata.get("model_ref") or ""),
+            "label": args.label,
         }, BuiltSnapshot)
         _verify_readback(args.operations, built.readback)
         expected_count = (base.metadata["geometry_count"] + sum(isinstance(op, AddGeometry) for op in args.operations)
@@ -873,9 +867,6 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
             **archived,
             **({"warnings": built.warnings} if built.warnings else {}),
             **({"planform": [item.model_dump() for item in built.planform]} if built.planform else {}),
-            **({"live_model": built.live_model} if built.live_model is not None else {}),
-            **({"live_path": built.live_path} if built.live_path else {}),
-            **({"live_error": built.live_error} if built.live_error else {}),
             "keep_this_version": f"workspace_save_candidate(candidate_ref='{item.id}', "
                                  f"path='<project>/{item.metadata.get('label') or item.id[:8]}.vsp3')",
             **({"recomputed_parameters": recomputed,
@@ -1134,7 +1125,7 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
         operations = [op.model_dump(exclude_none=True) for op in args.operations]
         built: BuiltSnapshot = browser("candidate_create", {
             **payload(item), "model_name": item.metadata.get("model_name") or "candidate",
-            "operations": operations,
+            "operations": operations, "label": args.label or item.metadata.get("label"),
         }, BuiltSnapshot)
         _verify_readback(args.operations, built.readback)
         expected = (item.metadata["geometry_count"] + sum(isinstance(op, AddGeometry) for op in args.operations)
@@ -1174,9 +1165,6 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
             **archived,
             **({"warnings": built.warnings} if built.warnings else {}),
             **({"planform": [item.model_dump() for item in built.planform]} if built.planform else {}),
-            **({"live_model": built.live_model} if built.live_model is not None else {}),
-            **({"live_path": built.live_path} if built.live_path else {}),
-            **({"live_error": built.live_error} if built.live_error else {}),
             **({"recomputed_parameters": recomputed} if recomputed else {}),
         }, effect="committed")
 

@@ -512,7 +512,7 @@ def test_a_detached_part_is_flagged_in_the_tree(fixture):
     assert result.data["geometries"][0]["detached"] is True
 
 
-def test_a_promoted_candidate_reports_where_it_landed(fixture):
+def test_build_does_not_accept_a_live_model_write_receipt(fixture):
     runtime, browser, _ = fixture
     base = base_capture(tools(runtime))
     browser.override["engineering_design_candidate_create"] = {
@@ -521,8 +521,11 @@ def test_a_promoted_candidate_reports_where_it_landed(fixture):
             {"kind": "add_geometry", "ref": "wing", "type": "WING", "name": "Wing", "geometry_id": "g"}]}
     result = run(tools(runtime), "candidate_create", base_ref=base["base_ref"],
                  operations=[{"kind": "add_geometry", "ref": "wing", "type": "WING", "name": "Wing"}])
-    assert result.ok, result
-    assert result.data["live_model"] is True and result.data["live_path"].endswith("v1.vsp3")
+    assert not result.ok, result
+    assert result.data["error"]["code"] == "INVALID_HOST_RESPONSE"
+    assert not browser.archived
+    sent = next(args for api, args in browser.calls if api == "engineering_design_candidate_create")
+    assert "model_ref" not in sent
 
 
 def test_a_batch_read_returns_every_part_in_one_call(fixture):

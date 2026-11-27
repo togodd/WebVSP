@@ -1,12 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { runAgentDesign } from './designBridge'
+import { openCandidateAsModel, runAgentDesign } from './designBridge'
+import { useCandidateView } from './candidateView'
 
-const mocks = vi.hoisted(() => ({ getInfo: vi.fn(), listTypes: vi.fn(), close: vi.fn(), capture: vi.fn(), apply: vi.fn(), build: vi.fn(), analyze: vi.fn() }))
+const mocks = vi.hoisted(() => ({ getInfo: vi.fn(), listTypes: vi.fn(), close: vi.fn(), capture: vi.fn(),
+  apply: vi.fn(), build: vi.fn(), analyze: vi.fn(), open: vi.fn(), write: vi.fn(), read: vi.fn() }))
 vi.mock('../api/wasmEngine', () => ({
   captureAgentDesignSnapshot: mocks.capture,
   applyAgentDesignSnapshot: mocks.apply,
   WasmEngineError: class extends Error {},
+  engineWriteFile: mocks.write,
+  readEngineFile: mocks.read,
 }))
+vi.mock('../api/openWorkspaceModel', () => ({ openWorkspaceModel: mocks.open }))
 vi.mock('../modeling', () => ({
   createBrowserModelingService: () => ({ model: { getInfo: mocks.getInfo }, geometry: { listTypes: mocks.listTypes }, close: mocks.close }),
   ModelingError: class extends Error {},
@@ -24,6 +29,7 @@ const args = { ...snapshot, identity, base_revision: 3, base: snapshot }
 
 beforeEach(() => {
   vi.resetAllMocks()
+  useCandidateView.getState().clear()
   mocks.getInfo.mockResolvedValue(current)
   mocks.listTypes.mockResolvedValue(['FUSELAGE', 'WING', 'CUSTOM'])
   mocks.capture.mockResolvedValue({ bytes, name: current.fileName })
@@ -82,6 +88,42 @@ describe('Agent design bridge', () => {
       ...snapshot, operations: [...operations, { ...operations[0], ref: 'overflow' }],
     })).toMatchObject({ ok: false, code: 'INVALID_ARGUMENT' })
     expect(mocks.build).toHaveBeenCalledOnce()
+  })
+
+  it('only replaces the active model after a separate explicit open, never on build or iteration', async () => {
+    const operations = [{ kind: 'add_geometry', ref: 'wing', type: 'WING' }]
+    const mesh = new ArrayBuffer(16)
+    mocks.build.mockResolvedValue({ bytes, snapshotSha256: snapshot.snapshot_sha256, geometryCount: 1,
+      readback: [], meshes: [mesh] })
+    mocks.read.mockRejectedValue(new Error('not found'))
+    const build = (label: string, model_ref?: string) => runAgentDesign('engineering_design_candidate_create', target,
+      { ...snapshot, operations, label, model_ref })
+
+    // Include the old blank-base marker to prevent reintroducing this behavior
+    // even when an older backend sends it.
+    expect(await build('Blank-based', 'blank')).toMatchObject({ geometry_count: 1 })
+    expect(useCandidateView.getState()).toMatchObject({ label: 'Blank-based', meshes: [mesh], opened: false })
+    expect(mocks.open).not.toHaveBeenCalled()
+    expect(mocks.write).not.toHaveBeenCalled()
+    expect(mocks.apply).not.toHaveBeenCalled()
+
+    expect(await openCandidateAsModel()).toMatchObject({ ok: true, path: '/work/Blank-based.vsp3' })
+    expect(mocks.open).toHaveBeenCalledOnce()
+    expect(mocks.write).toHaveBeenCalledOnce()
+
+    await build('Iteration')
+    await runAgentDesign('engineering_design_candidate_create', { ...target, run_id: 'next-run' },
+      { ...snapshot, operations, label: 'Other base', model_ref: 'captured' })
+    expect(useCandidateView.getState()).toMatchObject({ label: 'Other base', meshes: [mesh], opened: false })
+    expect(mocks.open).toHaveBeenCalledOnce()
+    expect(mocks.write).toHaveBeenCalledOnce()
+    expect(mocks.apply).not.toHaveBeenCalled()
+
+    mocks.build.mockRejectedValueOnce(new Error('native worker rejected the edit'))
+    expect(await build('Failed')).toMatchObject({ ok: false, code: 'BUILD_FAILED', effect_state: 'no_change' })
+    expect(useCandidateView.getState().label).toBe('Other base')
+    expect(mocks.open).toHaveBeenCalledOnce()
+    expect(mocks.write).toHaveBeenCalledOnce()
   })
 
   it('never gives corrupt bytes to a worker', async () => {

@@ -11,9 +11,6 @@ const fail = (code: string, message: string, effect_state: 'no_change' | 'unknow
   ok: false, code, message, effect_state,
 })
 
-/** Once a candidate has been promoted to the live model, later versions follow it. */
-let autoFollowed = false
-
 type CachedParameter = { id: string; name: string; groupName: string; group: string; container: string
   active: boolean; lower: number | null; upper: number | null; value: number | null; type: number }
 
@@ -136,20 +133,8 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
             snapshot: { snapshot_sha256: result.snapshotSha256, snapshot_base64: snapshot.snapshot_base64 },
           })
         }
-        // A candidate built from a blank base has nothing to overwrite, so it becomes the
-        // live model straight away; later edits follow it in, replacing the previous
-        // version instead of stacking a translucent overlay on top of it.
-        const fromBlank = args.model_ref === 'blank'
-        if (fromBlank || autoFollowed) {
-          const opened = await openCandidateAsModel()
-          autoFollowed = opened.ok
-          if (opened.ok) {
-            const { useCandidateView } = await import('./candidateView')
-            useCandidateView.getState().clear()
-          }
-          return { ...snapshot, ...buildExtras(result), readback: result.readback, geometry_count: result.geometryCount,
-            ...(opened.ok ? { live_path: opened.path, live_model: true } : { live_model: false, live_error: opened.message }) }
-        }
+        // A blank *candidate base* says nothing about the active model. Building
+        // or iterating a candidate is preview-only, even after an explicit open.
         return { ...snapshot, ...buildExtras(result), readback: result.readback, geometry_count: result.geometryCount }
       }
       if (api === 'engineering_design_candidate_inspect') {
