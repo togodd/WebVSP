@@ -271,6 +271,33 @@ def test_submit_reuses_only_matching_snapshot_build_grid_and_usable_job(scope):
     assert scan()["run_id"] == "job-5" and len(starts) == 5
 
 
+@pytest.mark.parametrize(("angles", "drag", "grade", "coherent"), [
+    ([0, 1, 2], -.02, "unusable", False), ([8, 9, 10], .02, "verified", True), ([2], .02, "sampled", None),
+])
+def test_quality_requires_physical_evidence_independently_of_residual(scope, angles, drag, grade, coherent):
+    from app.agent3.isolated_jobs import PROVENANCE
+
+    state, _ = scope
+    registry = registry_for(scope)
+    inputs = {"snapshot_sha256": "a" * 64}
+    state.database.save_task(Task(id="screen", project_id=PROJECT, status=TaskStatus.succeeded,
+                                 task_type=TaskType.isolated_vspaero, payload={"mode": "sweep", "inputs": inputs}))
+    cases = [{"alpha": alpha, "cl": .1 * alpha, "cd": drag, "ld": .1 * alpha / drag,
+              "converged": True, "residual": -4} for alpha in angles]
+    state.database.save_artifact(state.artifacts.create(
+        artifact_id="screen-artifact", project_id=PROJECT, artifact_type="aero_result",
+        metadata={"mode": "sweep", "task_id": "screen"},
+        json_payload={"mode": "sweep", "provenance": PROVENANCE, "inputs": inputs, "cases": cases},
+    ))
+    data = invoke(registry, "analysis_get_run", run_id="screen").data
+    assert data["quality"]["grade"] == grade
+    assert data["quality"]["physically_consistent"] is coherent
+    assert data["quality"]["residual_screen_passed"] is True
+    assert (data["metrics"]["verified_best_ld"] is not None) == (grade == "verified")
+    checked = invoke(registry, "evidence_verify", subject={"kind": "analysis_run", "run_id": "screen"}, checks=[{"kind": "best_ld"}])
+    assert checked.data["checks"][0]["verdict"] == {"verified": "pass", "unusable": "fail", "sampled": "insufficient"}[grade]
+
+
 def test_run_scope_rejects_wrong_project_and_type_and_never_uses_latest(scope):
     state, _ = scope
     registry = registry_for(scope)

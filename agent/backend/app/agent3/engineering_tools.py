@@ -292,34 +292,47 @@ MAX_LOG10_RESIDUAL_NOTE = ("Residuals are a solver-quality signal, not a gate on
                            "always publish the numbers with their residual.")
 
 
-def _sweep_consistency(cases: list[dict[str, Any]]) -> tuple[bool, list[str]]:
-    """Is the sweep physically believable, regardless of the residual screen?
-
-    Smooth monotonic lift, positive drag and a lift sign that follows alpha are evidence
-    the case solved something real. Anything else is not a "sampled" result to caveat —
-    it is unusable, and saying so is more useful than a residual number.
-    """
+def _sweep_consistency(cases: list[dict[str, Any]]) -> tuple[bool | None, list[str]]:
+    """Screen contradictions independently of residuals; None means insufficient data."""
     problems: list[str] = []
-    points = [(case.get("alpha"), case.get("cl"), case.get("cd")) for case in cases]
-    points = [(alpha, cl, cd) for alpha, cl, cd in points if alpha is not None and cl is not None]
-    if len(points) < 3:
-        return False, ["fewer than three usable points, so no trend can be checked"]
-    if any(cd is None for _, _, cd in points):
-        problems.append("drag is missing on some points")
-    elif any(cd <= 0 for _, _, cd in points):
+    missing: list[str] = []
+    points = [tuple(_finite(case.get(key)) for key in ("alpha", "cl", "cd")) for case in cases]
+    if any(cd is not None and cd <= 0 for _, _, cd in points):
         problems.append("drag coefficient is zero or negative, which is not physical")
-    ordered = sorted(points)
-    slopes = [b[1] - a[1] for a, b in zip(ordered, ordered[1:])]
-    if any(slope <= 0 for slope in slopes):
-        problems.append("lift does not rise with angle of attack at every step")
-    lift_range = max(cl for _, cl, _ in points) - min(cl for _, cl, _ in points)
-    if lift_range <= 1e-6:
-        problems.append("lift coefficient never changes, so the sweep carries no signal")
-    if not problems:
-        zero = min(points, key=lambda item: abs(item[0]))
-        if abs(zero[1]) > 0.5:
-            problems.append(f"lift at alpha≈0 is {zero[1]:.2f}, which is not a plausible zero-lift offset")
-    return (not problems), problems
+    if len(points) < 3:
+        missing.append("fewer than three points, so no trend can be checked")
+    if any(None in point for point in points):
+        missing.append("some cases are missing finite alpha, lift, or drag")
+    if not missing:
+        ordered = sorted(points)
+        if len({point[0] for point in ordered}) != len(ordered):
+            problems.append("repeated angles cannot establish a lift trend")
+        elif any(b[1] <= a[1] for a, b in zip(ordered, ordered[1:])):
+            problems.append("lift does not rise with angle within the attached-flow sweep assumption")
+        if max(cl for _, cl, _ in points) - min(cl for _, cl, _ in points) <= 1e-6:
+            problems.append("lift coefficient never changes, so the sweep carries no signal")
+    # No zero-lift-offset test: the closest sample need not be near zero, and
+    # camber, incidence and trim can produce lift at a true zero body attitude.
+    return (False if problems else None if missing else True), problems + missing
+
+
+def sweep_quality(cases: list[dict[str, Any]], *, snapshot_bound: bool) -> dict[str, Any]:
+    coherent, problems = _sweep_consistency(cases)
+    flags = [case["recorded_converged"] for case in cases]
+    all_converged = False if False in flags else True if flags and all(flag is True for flag in flags) else None
+    if not snapshot_bound:
+        grade, note = "unverified", "Provenance or effective inputs are not verified; report as historical."
+    elif coherent is False:
+        grade, note = "unusable", "Physical screening failed, regardless of the solver residual."
+    elif coherent is None:
+        grade, note = "sampled", "Insufficient samples or data for a physical trend; report recorded values only."
+    elif all_converged is True:
+        grade, note = "verified", "Snapshot, residual and physical screens passed. This does not establish mission compliance or physical validation."
+    else:
+        grade, note = "consistent", "Physical screen passed, but convergence did not. Report trends with residuals, not verified improvements."
+    return {"grade": grade, "snapshot_bound": snapshot_bound, "all_cases_converged": all_converged,
+            "residual_screen_passed": all_converged, "physically_consistent": coherent,
+            "inconsistencies": problems or None, "note": note}
 
 
 def _case(source: Any) -> dict[str, Any]:
@@ -599,7 +612,8 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
             except ScopeError:
                 record = None
             pitch = pitch_slope(record, snapshot_bound=isolated_record(task, record)) if record else None
-            if args.required_metric == "pitch_slope" and (not pitch or pitch["status"] != "available"):
+            if args.required_metric == "pitch_slope" and (not pitch or pitch["status"] != "available"
+                    or _sweep_consistency([_case(item) for item in record["cases"]])[0] is False):
                 continue
             rows.append({"run_id": task.id, "status": task.status.value,
                          "angles": (record or {}).get("inputs", {}).get("conditions") or task.payload.get("alpha_npts"),
@@ -625,6 +639,7 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
         include = set(args.include or ("inputs", "metrics", "cases"))
         artifact, record = exact_result(task) if include or args.cursor else (None, None)
         cases = [_case(item) for item in record["cases"]] if record is not None else []
+        quality = sweep_quality(cases, snapshot_bound=isolated_record(task, record))
         data: dict[str, Any] = {"run_id": task.id, "run_status": task.status.value, "progress": task.progress,
                                 "stage": task.current_node, "terminal": task.status in TERMINAL_TASK_STATUSES,
                                 "cancellation_requested": task.cancellation_requested,
@@ -635,10 +650,11 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
         if "metrics" in include:
             reference = (record or {}).get("reference")
             data["metrics"] = ({"recorded_case_count": len(cases),
-                                "pitch_slope": pitch_slope(record, snapshot_bound=isolated_record(task, record)),
+                                "pitch_slope": ({"status": "insufficient", "reason": "physical_screen_failed"}
+                                                if quality["grade"] == "unusable" else pitch_slope(record, snapshot_bound=isolated_record(task, record))),
                                 "recorded_converged_count": sum(c["recorded_converged"] is True for c in cases),
                                 "unknown_convergence_count": sum(c["recorded_converged"] is None for c in cases),
-                                "verified_best_ld": best_case(cases) if isolated_record(task, record) else None,
+                                "verified_best_ld": best_case(cases) if quality["grade"] == "verified" else None,
                                 "recorded_reference": {k: _finite(reference.get(k)) for k in ("sref", "bref", "cref", "xcg", "ycg", "zcg", "solver_area")
                                                        if k in reference} if isinstance(reference, dict) else None,
                                 "reference_is_verified_effective_config": isolated_record(task, record),
@@ -688,36 +704,8 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
         if args.cursor is not None and ("cases" not in include or artifact is None):
             raise ScopeError("INVALID_CURSOR", "That cursor does not belong to the requested run/cases view.",
                              "Read the run with include=['cases'] and use its next_cursor.")
-        if include and (record is not None or task.status.value == "succeeded"):
-            verified = isolated_record(task, record)
-            all_converged = bool(cases) and all(case["recorded_converged"] is True for case in cases)
-            # A residual threshold is a proxy, not the goal: a coarse VLM sweep can sit near
-            # 1e-1..1e-2 and still be smooth and physical. Grade the data, then say what it
-            # supports, instead of refusing to report anything that missed one threshold.
-            coherent, problems = _sweep_consistency(cases)
-            if verified and all_converged:
-                grade = "verified"
-                note = "Snapshot-bound and every case met the residual screen; usable for design conclusions."
-            elif verified and coherent:
-                grade = "consistent"
-                note = ("Snapshot-bound; residuals sit above the strict screen but the sweep is monotonic and physical "
-                        "(positive drag, lift rising with alpha). Usable for trends, comparisons and first-pass sizing; "
-                        "quote the residual alongside every number.")
-            elif verified:
-                grade = "unusable"
-                note = "Snapshot-bound but the sweep is not physically consistent: " + "; ".join(problems)
-            else:
-                grade = "unverified"
-                note = "Legacy record: provenance and effective solver inputs are not verified; report as historical."
-            data["quality"] = {
-                "grade": grade,
-                "snapshot_bound": verified,
-                "all_cases_converged": all_converged if cases else None,
-                "residual_screen_passed": all_converged if cases else None,
-                "physically_consistent": coherent if cases else None,
-                "inconsistencies": problems or None,
-                "note": note,
-            }
+        if include and (record is not None or task.status == TaskStatus.succeeded):
+            data["quality"] = quality
         if cases:
             data["cl_by_alpha"] = [{"alpha": case["alpha"], "cl": case["cl"], "cd": case["cd"],
                                     "ld": case["ld"], "residual": case["residual"],
@@ -803,9 +791,10 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
                 elif check.kind == "frozen_inputs" and isolated_record(task, record):
                     actual, verdict, basis = record["inputs"]["snapshot_sha256"], "pass", "The isolated run matched the captured model digest and requested grid."
                 elif check.kind == "best_ld" and isolated_record(task, record):
-                    actual = best_case(cases)
-                    verdict = "pass" if actual else "insufficient"
-                    basis = f"Only cases meeting final log10(max residual) ≤ {MAX_LOG10_RESIDUAL:g} enter the sampled ranking."
+                    quality = sweep_quality(cases, snapshot_bound=True)
+                    actual = best_case(cases) if quality["grade"] == "verified" else None
+                    verdict = "pass" if actual else "fail" if quality["grade"] == "unusable" else "insufficient"
+                    basis = quality["note"]
                 elif check.kind in ("frozen_inputs", "best_ld"):
                     verdict, basis = "insufficient", "The legacy live runner did not bind verified input capture, actual reference settings, or isolated solver history to this run."
                 else:
@@ -845,11 +834,12 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
             included.append({**_descriptor(artifact), "run_id": task_id})
             observations = [_case(item) for item in record["cases"]]
             verified_input = isolated_record(task, record)
+            quality = sweep_quality(observations, snapshot_bound=verified_input)
             evidence.append({"source": _descriptor(artifact), "run_id": task_id,
                              "inputs": run_inputs(task, record), "recorded_case_count": len(observations),
-                             "snapshot_verified": verified_input,
+                             "snapshot_verified": verified_input, "quality": quality,
                              "convergence_threshold": MAX_LOG10_RESIDUAL if verified_input else None,
-                             "best_eligible_case": best_case(observations) if verified_input else None,
+                             "best_eligible_case": best_case(observations) if quality["grade"] == "verified" else None,
                              "recorded_cases": observations[:41], "cases_truncated": len(observations) > 41})
         if not included:
             raise ScopeError("AVAILABLE_EVIDENCE_REQUIRED", "No selected sweep evidence was available for a report.",
