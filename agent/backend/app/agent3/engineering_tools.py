@@ -664,17 +664,6 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
         # A sweep on its own does not advance a design: name the comparison the caller
         # should make next, so an optimisation round cannot stall after the solve.
         candidate_ref = (task.payload.get("inputs") or {}).get("candidate_ref")
-        # After three measured versions the evidence is enough to conclude: say so, so a
-        # demo cannot spend its whole budget in another round.
-        try:
-            measured = {item.metadata.get("label") or item.id[:8] for item in state.database.list_artifacts(project_id)
-                        if item.type == "design_candidate_vsp3"}
-        except Exception:  # noqa: BLE001 - optional hint
-            measured = set()
-        if len(measured) >= 3 and task.status == TaskStatus.succeeded:
-            data["wrap_up_hint"] = ("Three or more candidates now exist. Save each measured version "
-                                    "(workspace_save_candidate) and write NOTES.md before starting another round; "
-                                    "the comparison you have is enough to pick the best one.")
         if candidate_ref and task.status == TaskStatus.succeeded:
             try:
                 artifacts = {item.id: item for item in state.database.list_artifacts(project_id)
@@ -694,8 +683,7 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
                 data["next_step"] = {
                     "compare_with": previous,
                     "call": f"design_candidate_compare(candidate_a='{previous}', candidate_b='{candidate_ref}')",
-                    "why": "This candidate is a version of the one named here; comparing them gives the round's "
-                           "delta (CL, CD, L/D, CM at the same alpha) instead of two separate readbacks.",
+                    "why": "Inspect the geometry changes first. For aerodynamic deltas, pass run_a and run_b for comparable sweeps and specify the objective point.",
                 }
             data["save_hint"] = (f"workspace_save_candidate(candidate_ref='{candidate_ref}', "
                                  "path='<project>/v<n>.vsp3') keeps the version you just measured.")

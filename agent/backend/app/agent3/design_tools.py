@@ -16,8 +16,9 @@ from app.agent3.engineering_tools import (
     AlphaSweep, BrowserContext, BrowserIdentity, Identifier, Number, ScopeError, Strict,
     _bind_model, _descriptor, _failure, _result,
 )
-from app.agent3.isolated_jobs import compatible_sweep
+from app.agent3.isolated_jobs import PROVENANCE, compatible_sweep
 from app.agent3.models import ToolResult, ToolSpec
+from app.agent3.sweep_comparison import compare_sweeps
 from app.agent3.tools import Registry, ToolError
 from app.compute.host import Cancelled
 from app.domain.schemas import Artifact, TaskStatus, TaskType
@@ -290,7 +291,20 @@ class CompareCandidates(Strict):
     candidate_b: Identifier = Field(description="Candidate to compare against the baseline.")
     parameter_names: list[Identifier] | None = Field(default=None, min_length=1, max_length=12,
         description="Native parameters to compare per geometry, e.g. TotalSpan, TotalArea, Root_Chord.")
-    alpha: float | None = Field(default=None, description="Compare the sweep at this alpha; default is the closest common point.")
+    run_a: Identifier | None = Field(default=None, description="Completed analysis run ID for candidate A.")
+    run_b: Identifier | None = Field(default=None, description="Completed analysis run ID for candidate B.")
+    alpha: Number | None = Field(default=None, description="Equal-angle comparison; with no target uses the common angle closest to zero.")
+    required_cl: Annotated[Number, Field(gt=0)] | None = Field(default=None, description="Compare at the mission's required CL (assumes shared dynamic pressure and requires common Sref).")
+
+    @model_validator(mode="after")
+    def common_target(self):
+        if (self.run_a is None) != (self.run_b is None):
+            raise ValueError("Provide both run_a and run_b, or neither for a geometry-only comparison.")
+        if self.alpha is not None and self.required_cl is not None:
+            raise ValueError("Compare at either equal alpha or required CL, not both.")
+        if self.run_a is None and (self.alpha is not None or self.required_cl is not None):
+            raise ValueError("Provide both run IDs to compare aerodynamics.")
+        return self
 
 
 class CandidateRef(Strict):
@@ -924,28 +938,30 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
                         merged.setdefault(key, value)
             return {"geometry_ids": [part.id for part in reply.geometries], "totals": totals}
 
-        def sweeps(item: Artifact) -> dict[float, dict[str, Any]]:
-            # A candidate's recorded sweeps are its analyses; keep the newest succeeded one.
-            runs = [task for task in state.database.list_tasks(project_id)
-                    if task.task_type == TaskType.isolated_vspaero
-                    and (task.payload or {}).get("inputs", {}).get("snapshot_sha256") == item.content_hash
-                    and task.status == TaskStatus.succeeded]
-            if not runs:
-                return {}
-            runs.sort(key=lambda task: task.created_at, reverse=True)
-            for task in runs:
-                for item in state.database.list_artifacts(project_id):
-                    if (item.type != "aero_result" or item.metadata.get("mode") != "sweep"
-                            or item.metadata.get("task_id") != task.id):
-                        continue
-                    try:
-                        record = json.loads(state.artifacts.read_bytes(item.content_hash))
-                    except (OSError, ValueError):
-                        continue
-                    if isinstance(record, dict) and isinstance(record.get("cases"), list):
-                        return {round(float(case["alpha"]), 3): case for case in record["cases"]
-                                if case.get("alpha") is not None}
-            return {}
+        def sweep(item: Artifact, run_id: str) -> tuple[Artifact, dict[str, Any]]:
+            task = state.database.get_task(run_id)
+            if (task is None or task.project_id != project_id or task.task_type != TaskType.isolated_vspaero
+                    or task.status != TaskStatus.succeeded or task.payload.get("mode") != "sweep"
+                    or (task.payload.get("inputs") or {}).get("snapshot_sha256") != item.content_hash):
+                raise ScopeError("SWEEP_MISMATCH", "Run is not a completed isolated sweep for this candidate's snapshot.",
+                                 "Pass the correct run_a and run_b from analysis_get_run.")
+            matches = [evidence for evidence in state.database.list_artifacts(project_id)
+                       if evidence.project_id == project_id and evidence.type == "aero_result"
+                       and evidence.metadata.get("mode") == "sweep" and evidence.metadata.get("task_id") == run_id]
+            if len(matches) == 1:
+                evidence = matches[0]
+                try:
+                    raw = state.artifacts.read_bytes(evidence.content_hash)
+                    if len(raw) == evidence.size_bytes and hashlib.sha256(raw).hexdigest() == evidence.content_hash:
+                        record = json.loads(raw)
+                        if (isinstance(record, dict) and record.get("mode") == "sweep" and record.get("provenance") == PROVENANCE
+                                and record.get("inputs") == task.payload["inputs"] and isinstance(record.get("cases"), list)
+                                and record["cases"] and all(isinstance(row, dict) for row in record["cases"])):
+                            return evidence, record
+                except (OSError, ValueError, RecursionError):
+                    pass
+            raise ScopeError("INVALID_EVIDENCE", "Run has missing, ambiguous or unbound solver evidence.",
+                             "Choose a valid isolated sweep from analysis_get_run.")
 
         left, right = read(first), read(second)
         geometry = []
@@ -969,40 +985,20 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
                 geometry.append({"geometry": name, "status": "only_in_b"})
 
         aero = None
-        left_sweep, right_sweep = sweeps(first), sweeps(second)
-        common = sorted(set(left_sweep) & set(right_sweep))
-        if common:
-            # Compare at the most informative common point: the one with the best L/D.
-            # alpha = 0 has L/D ≈ 0, where a percentage change is meaningless.
-            def best_alpha(values):
-                ranked = [value for value in values if isinstance(right_sweep[value].get("ld"), (int, float))]
-                return max(ranked, key=lambda value: right_sweep[value]["ld"]) if ranked else min(values, key=lambda value: abs(value))
-            alpha = args.alpha if args.alpha is not None else best_alpha(common)
-            match = min(common, key=lambda value: abs(value - alpha))
-            point = {}
-            for field in ("cl", "cd", "ld", "cmy", "residual", "converged"):
-                before = left_sweep[match].get(field)
-                after = right_sweep[match].get(field)
-                if isinstance(before, (int, float)) and isinstance(after, (int, float)):
-                    point[field] = {"a": before, "b": after, "delta": round(after - before, 6)}
-                else:
-                    point[field] = {"a": before, "b": after}
-            aero = {"alpha": match, "fields": point,
-                    "note": "Same-alpha recorded points; residual and reference still apply."}
-            ld_left, ld_right = left_sweep[match].get("ld"), right_sweep[match].get("ld")
-            # A percentage on a near-zero L/D is noise: report the absolute change instead.
-            if isinstance(ld_left, (int, float)) and isinstance(ld_right, (int, float)):
-                aero["ld_change"] = round(ld_right - ld_left, 4)
-                aero["ld_change_percent"] = (round((ld_right - ld_left) / abs(ld_left) * 100, 2)
-                                             if abs(ld_left) >= 1 else None)
+        note = "Choose a recorded sweep for each candidate using run_a and run_b to compare aerodynamics."
+        sources = None
+        if args.run_a is not None and args.run_b is not None:
+            art_a, record_a = sweep(first, args.run_a)
+            art_b, record_b = sweep(second, args.run_b)
+            aero, note = compare_sweeps(record_a, record_b, alpha=args.alpha, lift_coefficient=args.required_cl)
+            sources = [{"run_id": run_id, "artifact_ref": art.id, "reference": record.get("reference"),
+                        "cases": record["cases"] if aero is None else None}
+                       for run_id, art, record in ((args.run_a, art_a, record_a), (args.run_b, art_b, record_b))]
         return _result(
-            f"Compared {first.metadata.get('label') or first.id[:8]} → {second.metadata.get('label') or second.id[:8]}"
-            + (f" at alpha={aero['alpha']}°" if aero else ""), {
+            f"Compared {first.metadata.get('label') or first.id[:8]} → {second.metadata.get('label') or second.id[:8]}", {
             "candidate_a": first.id, "candidate_b": second.id,
             "geometry_count": {"a": first.metadata["geometry_count"], "b": second.metadata["geometry_count"]},
-            "geometry": geometry,
-            **({"aero": aero} if aero else {"aero": None,
-               "aero_note": "Both candidates need a recorded sweep to compare aerodynamics."}),
+            "geometry": geometry, "aero": aero, "aero_note": note, "aero_sources": sources,
             "save_hint": f"workspace_save_candidate(candidate_ref='{second.id}', path='<project>/v<n>.vsp3') "
                          "keeps the version you just compared.",
         })
@@ -1221,9 +1217,8 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
     register("design_candidate_list", ListCandidates, list_candidates,
              "List stored candidates in the current project; candidates have no implicit scores.", effect="read")
     register("design_candidate_compare", CompareCandidates, compare,
-             "Diff two stored candidates numerically: per-geometry parameter changes (absolute and percent) and, "
-             "when both have a recorded sweep, the same-alpha CL/CD/L-D/CM difference. Use this for every optimisation "
-             "round instead of eyeballing two readbacks; it reports what changed, not which candidate is better.",
+             "Diff two stored candidates numerically. Pass explicit run_a and run_b for aerodynamic deltas at an equal angle "
+             "or required CL. The tool checks common solver, flow and reference quantities, and reports raw evidence and no deltas if incompatible.",
              effect="read")
     register("design_candidate_inspect", InspectCandidate, inspect,
              "Read a frozen candidate's native geometry tree, cross-section indices and numeric parameter catalogue. To learn what a geometry type accepts, call this ONCE with parameter_names listing the 6–16 names you need (for a wing: TotalSpan, TotalArea, Root_Chord, Tip_Chord, Taper, Sweep, X_Rel_Location, Z_Rel_Location) instead of probing them one by one; a name that does not exist is simply absent, which also tells you the type (values, names, groups, active flags and limits). Request 1-16 exact parameter_names together to reduce round trips, or use parameter_query for substring search. After creating a default shape, inspect it before editing. When rebuilding new geometry from the original base, use discovered names/groups with local refs rather than prior candidate IDs.",

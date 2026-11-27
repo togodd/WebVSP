@@ -750,45 +750,63 @@ def test_a_comparison_without_a_sweep_says_so(fixture):
     assert result.data["aero"] is None and "recorded sweep" in result.data["aero_note"]
 
 
-def test_comparison_reads_a_real_recorded_sweep(fixture):
-    """The sweep lookup must survive real task/artifact records, not just mocks."""
-    import json as _json
-    from app.domain.schemas import TaskStatus as _TaskStatus
+@pytest.mark.parametrize("mismatch", [None, "mach", "reynolds", "beta", "sref", "xcg", "solver", "unconverged"])
+def test_comparison_uses_explicit_snapshot_bound_sweeps(fixture, mismatch):
+    from app.agent3.isolated_jobs import PROVENANCE
+    from app.domain.schemas import Task
 
     runtime, browser, _ = fixture
     registry = tools(runtime)
-    candidate = make_candidate(registry)
-    second = make_candidate(registry)
-    record = {"mode": "sweep", "provenance": "isolated_browser_vspaero",
-              "inputs": {}, "cases": [{"alpha": 4.0, "cl": 0.17, "cd": 0.0168, "ld": 10.3, "cmy": -0.146}],
-              "sweep_inputs": {}, "reference": {"sref": 1.6, "bref": 2.5, "cref": 0.85}}
-    data = _json.dumps(record).encode()
-    import hashlib as _hashlib
-    digest = _hashlib.sha256(data).hexdigest()
+    candidates = [make_candidate(registry), make_candidate(registry)]
     state = runtime.state
-    state.database.save_artifact(state.artifacts.create(
-        artifact_id="aero1", project_id="p", artifact_type="aero_result",
-        data=data, metadata={"task_id": "run1", "mode": "sweep"}))
-    second_data = _json.dumps(record).encode()
-    state.database.save_artifact(state.artifacts.create(
-        artifact_id="aero2", project_id="p", artifact_type="aero_result",
-        data=second_data, metadata={"task_id": "run2", "mode": "sweep"}))
-    task = SimpleNamespace(id="run1", project_id="p", task_type=TaskType.isolated_vspaero,
-                           status=_TaskStatus.succeeded, created_at="2026-01-01T00:00:00",
-                           payload={"inputs": {"snapshot_sha256": candidate["snapshot_sha256"]}})
-    task2 = SimpleNamespace(id="run2", project_id="p", task_type=TaskType.isolated_vspaero,
-                            status=_TaskStatus.succeeded, created_at="2026-01-02T00:00:00",
-                            payload={"inputs": {"snapshot_sha256": second["snapshot_sha256"]}})
-    state.database.list_tasks = lambda project_id: [task, task2]
+    for index, candidate in enumerate(candidates):
+        run_id = f"run{index}"
+        inputs = {"snapshot_sha256": candidate["snapshot_sha256"], "solver_build": "b" * 64}
+        reference = {"sref": 1.6, "bref": 2.5, "cref": .85, "xcg": 0, "ycg": 0, "zcg": 0}
+        cases = [{"alpha": alpha, "cl": .1 * alpha + .025 * index, "cd": .02, "ld": 5 * alpha + 1.25 * index,
+                  "mach": .2, "beta": 0, "reynolds": 1e6, "converged": True} for alpha in (0, 2, 4)]
+        if index == 1:
+            if mismatch in ("mach", "beta", "reynolds"):
+                for row in cases:
+                    row[mismatch] *= 2
+                    if not row[mismatch]:
+                        row[mismatch] = 1
+            elif mismatch in ("sref", "xcg"):
+                reference[mismatch] += 1
+            elif mismatch == "solver":
+                inputs["solver_build"] = "c" * 64
+            elif mismatch == "unconverged":
+                cases[1]["converged"] = False
+        record = {"mode": "sweep", "provenance": PROVENANCE, "inputs": inputs, "cases": cases,
+                  "sweep_inputs": {"WakeNumIter": 15}, "reference": reference}
+        state.database.save_task(Task(id=run_id, project_id="p", task_type=TaskType.isolated_vspaero,
+                                      status=TaskStatus.succeeded, payload={"mode": "sweep", "inputs": inputs}))
+        state.database.save_artifact(state.artifacts.create(
+            artifact_id=f"aero{index}", project_id="p", artifact_type="aero_result",
+            json_payload=record, metadata={"task_id": run_id, "mode": "sweep"}))
     browser.override["engineering_design_candidate_inspect"] = lambda args: {
         "snapshot_sha256": args["snapshot_sha256"],
         "geometries": [{"id": "w", "type": "WING", "name": "Wing", "drivers": []}],
         "total": 1, "next_offset": None}
-    result = run(registry, "candidate_compare", candidate_a=candidate["candidate_ref"],
-                 candidate_b=second["candidate_ref"], alpha=4)
+    args = {"candidate_a": candidates[0]["candidate_ref"], "candidate_b": candidates[1]["candidate_ref"],
+            "run_a": "run0", "run_b": "run1"}
+    result = run(registry, "candidate_compare", **args, alpha=2)
     assert result.ok, result
-    assert result.data["aero"]["alpha"] == 4.0
-    assert result.data["aero"]["fields"]["cl"]["a"] == 0.17
+    if mismatch:
+        assert result.data["aero"] is None
+        assert all(row["cases"] for row in result.data["aero_sources"])
+        return
+    assert result.data["aero"]["alpha"] == 2
+    assert result.data["aero"]["fields"]["cl"]["a"] == .2
+    matched = run(registry, "candidate_compare", **args, required_cl=.3).data["aero"]
+    assert matched["alpha_by_candidate"] == pytest.approx([3, 2.75])
+    assert matched["interpolation_range"] == {"axis": "cl", "a": [.2, .4], "b": [.225, .42500000000000004]}
+    assert run(registry, "candidate_compare", **args, alpha=20).data["aero"] is None
+    assert run(registry, "candidate_compare", **args).data["aero"]["alpha"] == 0
+    reversed_args = {"candidate_a": args["candidate_b"], "candidate_b": args["candidate_a"], "run_a": "run1", "run_b": "run0"}
+    assert run(registry, "candidate_compare", **reversed_args).data["aero"]["alpha"] == 0
+    bad = run(registry, "candidate_compare", **dict(args, run_a="run1"), alpha=2)
+    assert bad.data["error"]["code"] == "SWEEP_MISMATCH"
 
 
 def test_a_group_operation_without_a_geometry_is_not_a_bad_receipt(fixture):
