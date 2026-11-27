@@ -82,8 +82,11 @@ class EngineeringContextMiddleware(AgentMiddleware):
                 "message": "Analysis requires an active task. Resolve the pending question, reconnect the browser, or explicitly resume the task before submitting work."}),
                 tool_call_id=request.tool_call["id"], name=name, status="error", artifact={"ok": False})
         args = request.tool_call.get("args") or {}
-        model_ref = args.get("model_ref") or args.get("candidate_ref")
-        receipt = self.tasks.find_receipt(task["id"], name, args, model_ref)
+        # A delivery replay and a new request are different: only the same run +
+        # model tool-call ID can replay a submission receipt. The tools themselves
+        # check snapshot/configuration and job state for new requests.
+        call_key = f"{self.owner._run_id}:{request.tool_call['id']}"
+        receipt = self.tasks.find_receipt(task["id"], name, args, call_key)
         if receipt:
             content = receipt["result_summary"]
             try:
@@ -101,7 +104,7 @@ class EngineeringContextMiddleware(AgentMiddleware):
             return ToolMessage(content=content, artifact={"ok": True, "tool": name, "data": data},
                                tool_call_id=request.tool_call["id"], name=name)
         try:
-            reservation = self.tasks.reserve_usage(task["id"], "analysis", call_key=request.tool_call["id"])
+            reservation = self.tasks.reserve_usage(task["id"], "analysis", call_key=call_key)
         except UsageLimitError:
             return ToolMessage(content=json.dumps({"ok":False,"code":"TASK_BUDGET",
                 "message":"Task analysis budget exhausted. Summarize completed evidence; use task_budget only with user approval to increase it."}),
@@ -117,13 +120,16 @@ class EngineeringContextMiddleware(AgentMiddleware):
             raise
         artifact = getattr(result, "artifact", None)
         ok = artifact.get("ok") is True if isinstance(artifact, dict) else getattr(result, "status", "success") != "error"
-        self.tasks.finalize_usage(task["id"], "analysis", reservation["call_key"], "succeeded" if ok else "failed")
+        data = artifact.get("data") if isinstance(artifact, dict) else None
+        if ok and isinstance(data, dict) and data.get("reused") is True:
+            self.tasks.release_usage(task["id"], "analysis", reservation["call_key"])
+        else:
+            self.tasks.finalize_usage(task["id"], "analysis", reservation["call_key"], "succeeded" if ok else "failed")
         if ok:
             saved = json.dumps({"receipt_format": "tool_message_v1", "content": result.content,
                                 "artifact": artifact, "status": getattr(result, "status", "success")},
                                ensure_ascii=False)
-            self.tasks.record_receipt(task["id"], name, args, saved, self.owner._run_id, model_ref)
-            data = artifact.get("data") if isinstance(artifact, dict) else None
+            self.tasks.record_receipt(task["id"], name, args, saved, self.owner._run_id, call_key)
             if isinstance(data, dict) and data.get("run_id"):
                 current = self.tasks.get(task["id"])
                 evidence = list(dict.fromkeys([*current["evidence_refs"], data["run_id"]]))

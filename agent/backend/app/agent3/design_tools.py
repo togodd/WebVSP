@@ -16,6 +16,7 @@ from app.agent3.engineering_tools import (
     AlphaSweep, BrowserContext, BrowserIdentity, Identifier, Number, ScopeError, Strict,
     _bind_model, _descriptor, _failure, _result,
 )
+from app.agent3.isolated_jobs import compatible_sweep
 from app.agent3.models import ToolResult, ToolSpec
 from app.agent3.tools import Registry, ToolError
 from app.compute.host import Cancelled
@@ -538,7 +539,11 @@ class BuiltSnapshot(Strict):
     planform: list[MeasuredPlanform] | None = Field(default=None, max_length=24)
 
 
-class AnalysisReceipt(Strict):
+class SolverBuild(Strict):
+    solver_build: Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
+
+
+class AnalysisReceipt(SolverBuild):
     job_ref: Annotated[str, StringConstraints(pattern=r"^[a-f0-9-]{36}$")]
     snapshot_sha256: str
     model_name: str
@@ -1050,16 +1055,23 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
         conditions = args.conditions.model_dump()
         overrides = args.analysis_settings.model_dump(exclude_none=True) if args.analysis_settings is not None else {}
         name = item.metadata["label"] or ("Candidate " + item.id[:8])
-        receipt: AnalysisReceipt = browser("candidate_analyze", {
-            **payload(item), "conditions": conditions, "model_name": name,
-            **({"analysis_settings": overrides} if overrides else {}),
-        }, AnalysisReceipt)
-        if receipt.snapshot_sha256 != item.content_hash or receipt.model_name != name:
-            runtime.browser_call("engineering_analysis_cancel", {"job_ref": receipt.job_ref})
-            raise _invalid_host()
+        build: SolverBuild = browser("solver_build", {}, SolverBuild)
         inputs = {"candidate_ref": item.id, "model_ref": item.metadata["model_ref"],
                   "model_name": name, "conditions": conditions, "snapshot_sha256": item.content_hash,
-                  **({"analysis_settings": overrides} if overrides else {})}
+                  "solver_build": build.solver_build, **({"analysis_settings": overrides} if overrides else {})}
+        if existing := compatible_sweep(state, project_id, inputs):
+            return _result("Reused a sweep for the same frozen model, conditions and solver build", {
+                "run_id": existing.id, "run_status": existing.status.value,
+                "inputs": existing.payload["inputs"], "reused": True, "hint": "Read this run with analysis_get_run.",
+            })
+        receipt: AnalysisReceipt = browser("candidate_analyze", {
+            **payload(item), "conditions": conditions, "model_name": name, "solver_build": build.solver_build,
+            **({"analysis_settings": overrides} if overrides else {}),
+        }, AnalysisReceipt)
+        if (receipt.snapshot_sha256 != item.content_hash or receipt.model_name != name
+                or receipt.solver_build != build.solver_build):
+            runtime.browser_call("engineering_analysis_cancel", {"job_ref": receipt.job_ref})
+            raise _invalid_host()
         try:
             task = state.runner.submit(project_id=project_id, task_type=TaskType.isolated_vspaero,
                                        payload={"mode": "sweep", "job_ref": receipt.job_ref, "inputs": inputs,

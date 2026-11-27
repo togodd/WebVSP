@@ -266,6 +266,19 @@ class EngineeringTaskStore:
                                (outcome, task_id, kind, call_key))
             return {"acquired": False, "call_key": call_key, "status": outcome, "task": task}
 
+    def release_usage(self, task_id: str, kind: UsageKind, call_key: str) -> None:
+        """Refund a reservation only when no new job was dispatched (evidence reuse)."""
+        with self._connection(write=True) as connection:
+            task = self._task(connection, task_id)
+            updated = connection.execute(
+                "UPDATE a3_task_usage SET status = 'reused' WHERE task_id = ? AND kind = ? AND call_key = ? AND status = 'reserved'",
+                (task_id, kind, call_key),
+            )
+            if updated.rowcount != 1:
+                raise TaskStateError("usage reservation is not active")
+            task["budget"][kind + "_used"] -= 1
+            self._save_task(connection, task)
+
     @staticmethod
     def receipt_key(tool: str, args: dict, model_ref: Any = None) -> str:
         """Include a model revision/content reference, not merely Python source."""

@@ -459,9 +459,9 @@ export async function snapshotModel(): Promise<{ bytes: Uint8Array<ArrayBuffer>;
   return captureModelSnapshot(SNAPSHOT_PATH)
 }
 
-/** A unique scratch copy for an isolated analysis module. */
-export async function captureAnalysisSnapshot() {
-  return captureModelSnapshot(`/tmp/webvsp-analysis-${crypto.randomUUID()}.vsp3`, true)
+/** Agent bridge calls are serialized; a stable path keeps path-derived fields comparable. */
+export function captureAnalysisSnapshot() {
+  return captureModelSnapshot('/tmp/webvsp-analysis.vsp3', true)
 }
 
 // The native Agent apply compares a freshly serialized base at this same path,

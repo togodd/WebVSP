@@ -104,15 +104,16 @@ def test_pitch_lookup_requires_current_snapshot_and_complete_moment_data(scope):
     def call(api, args):
         if api == "engineering_analysis_snapshot":
             assert args["identity"] == IDENTITY
-            return {"snapshot_sha256": "a" * 64}
+            return {"snapshot_sha256": "a" * 64, "solver_build": "c" * 64}
         return browser(api, args)
 
     registry = registry_for(scope, browser_call=call)
     model_ref = invoke(registry, "model_inspect").data["model_ref"]
     samples = [{"alpha": alpha, "cmy": -.02 * alpha, "mach": .1, "beta": 0,
                 "reynolds": 1e6, "converged": True} for alpha in (-4, 0, 4)]
-    for run_id, digest, cases in (("old", "a", []), ("different", "b", samples), ("matched", "a", samples)):
-        inputs = {"snapshot_sha256": digest * 64}
+    for run_id, digest, build, cases in (("old", "a", "c", []), ("different", "b", "c", samples),
+                                         ("other-build", "a", "d", samples), ("matched", "a", "c", samples)):
+        inputs = {"snapshot_sha256": digest * 64, "solver_build": build * 64}
         state.database.save_task(Task(id=run_id, project_id=PROJECT, status=TaskStatus.succeeded,
                                      task_type=TaskType.isolated_vspaero, payload={"mode": "sweep", "inputs": inputs}))
         state.database.save_artifact(state.artifacts.create(
@@ -221,6 +222,53 @@ def test_schema_is_nested_and_analysis_does_not_submit_without_frozen_config(sco
                       dict(conditions, alpha_end_deg=float("inf")), dict(conditions, alpha_points=1),
                       dict(conditions, alpha_points=42), dict(conditions, pretend_mach=0.1)):
         check_error(invoke(registry, "analysis_submit", **dict(args, conditions=malformed)), "INVALID_ARGUMENT")
+
+
+def test_submit_reuses_only_matching_snapshot_build_grid_and_usable_job(scope):
+    state, browser = scope
+    frozen = {"snapshot_sha256": "a" * 64, "solver_build": "b" * 64}
+    starts = []
+
+    def call(api, args):
+        if api == "engineering_analysis_snapshot":
+            return dict(frozen)
+        if api == "engineering_analysis_start":
+            assert {key: args[key] for key in frozen} == frozen
+            starts.append(args)
+            return {**frozen, "job_ref": "d24dbac7-a362-4abc-b2fc-0d2f8648b26c", "status": "running"}
+        return browser(api, args)
+
+    def submit(**kwargs):
+        return state.database.save_task(Task(id=f"job-{len(starts)}", **kwargs))
+
+    state.runner.submit = submit
+    registry = Registry()
+    owner = SimpleNamespace(state=state, _browser_session=IDENTITY["sessionId"], _browser_run="agent-run")
+    register_engineering_tools(registry, owner, PROJECT, call)
+    registry.apply_run_guard(owner)
+    ref = invoke(registry, "model_inspect").data["model_ref"]
+    grid = dict(alpha_start_deg=0, alpha_end_deg=2, alpha_points=3)
+
+    def scan():
+        result = invoke(registry, "analysis_submit", model_ref=ref, kind="alpha_sweep", conditions=grid)
+        assert result.ok, result
+        return result.data
+
+    first = scan()
+    assert scan()["run_id"] == first["run_id"] and len(starts) == 1
+    browser.model["context"]["engineRevision"] += 1  # in-place edit: no new epoch
+    frozen["snapshot_sha256"] = "c" * 64
+    second = scan()
+    assert second["run_id"] != first["run_id"] and len(starts) == 2
+    failed = state.database.get_task(second["run_id"])
+    failed.status = TaskStatus.failed
+    state.database.save_task(failed)
+    third = scan()
+    assert third["run_id"] != second["run_id"] and len(starts) == 3
+    frozen["solver_build"] = "d" * 64
+    assert scan()["run_id"] != third["run_id"] and len(starts) == 4
+    grid["alpha_end_deg"] = 3
+    assert scan()["run_id"] == "job-5" and len(starts) == 5
 
 
 def test_run_scope_rejects_wrong_project_and_type_and_never_uses_latest(scope):

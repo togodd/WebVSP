@@ -3,14 +3,35 @@ import { createBrowserModelingService, type ModelIdentity } from '../modeling'
 import type { BrowserRunTarget } from './workspaceBridge'
 
 type RunState = { status: 'running' | 'succeeded' | 'failed' | 'cancelled'; result?: unknown; error?: string }
+type Snapshot = { bytes: Uint8Array<ArrayBuffer>; name: string }
+
+const sha256 = async (bytes: ArrayBuffer | Uint8Array<ArrayBuffer>) =>
+  Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), byte => byte.toString(16).padStart(2, '0')).join('')
+
+// Scope reuse to the actual browser build, not just the public OpenVSP release
+// number (which stays the same for local rebuilds). Cache this per page load.
+let buildDigest: Promise<string> | undefined
+function solverBuild() {
+  const assets = new URL(import.meta.env.BASE_URL, window.location.href)
+  return buildDigest ??= Promise.all(['wasm/vsp.wasm', 'wasm/vspaero.wasm', 'wasm/vsp.js', 'wasm/vspaero.js', 'program.worker.js'].map(async path => {
+    const response = await fetch(new URL(path, assets))
+    if (!response.ok) throw new Error(`Could not identify solver asset: ${path}`)
+    return sha256(await response.arrayBuffer())
+  })).then(digests => sha256(new TextEncoder().encode(digests.join(':')))).catch(error => {
+    buildDigest = undefined
+    throw error
+  })
+}
+
 const jobs = new Map<string, { projectId: string; runId: string; controller: AbortController; state: RunState; created: number }>()
 let starting = false
 
 export async function startIsolatedAnalysis(
   target: BrowserRunTarget,
-  capture: () => Promise<{ bytes: Uint8Array<ArrayBuffer>; name: string }>,
+  capture: () => Promise<Snapshot | { ok: false; code: string; message: string }>,
   conditions: import('./isolatedSweep').IsolatedSweepConditions,
   settings?: import('./isolatedSweep').SweepSettings,
+  expected?: { snapshot_sha256: unknown; solver_build: unknown },
 ) {
   for (const [ref, job] of jobs) if (job.state.status !== 'running' && Date.now() - job.created > 20 * 60_000) jobs.delete(ref)
   if (starting || jobs.size >= 32 || Array.from(jobs.values()).some(job => job.state.status === 'running')) {
@@ -19,44 +40,48 @@ export async function startIsolatedAnalysis(
   starting = true
   try {
     const snapshot = await capture()
+    if ('ok' in snapshot) return snapshot
+    const [snapshot_sha256, solver_build] = await Promise.all([sha256(snapshot.bytes), solverBuild()])
+    if (expected && (snapshot_sha256 !== expected.snapshot_sha256 || solver_build !== expected.solver_build)) {
+      return { ok: false, code: 'STALE_BASE', message: 'The frozen model or solver build changed before dispatch. Read the current model and resubmit.' }
+    }
     const { runIsolatedSweep } = await import('./isolatedSweep')
-    const digest = await crypto.subtle.digest('SHA-256', snapshot.bytes)
-    const snapshot_sha256 = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
     const controller = new AbortController()
     const ref = crypto.randomUUID()
     const job = { projectId: target.project_id, runId: target.run_id, controller, state: { status: 'running' } as RunState, created: Date.now() }
     jobs.set(ref, job)
     void runIsolatedSweep(snapshot, conditions, { signal: controller.signal, settings }).then(
-      result => { if (job.state.status === 'running') job.state = { status: 'succeeded', result } },
+      result => { if (job.state.status === 'running') job.state = { status: 'succeeded', result: { ...result, solverBuild: solver_build } } },
       error => { if (job.state.status === 'running') job.state = { status: 'failed', error: error instanceof Error ? error.message : String(error) } },
     )
-    return { job_ref: ref, snapshot_sha256, model_name: snapshot.name, status: 'running' }
+    return { job_ref: ref, snapshot_sha256, solver_build, model_name: snapshot.name, status: 'running' }
   } finally { starting = false }
 }
 
 export async function runAgentAnalysis(api: string, target: BrowserRunTarget, args: Record<string, unknown>) {
-  if (api === 'engineering_analysis_snapshot') {
+  if (api === 'engineering_analysis_build') return { solver_build: await solverBuild() }
+  if (api === 'engineering_analysis_snapshot' || api === 'engineering_analysis_start') {
     const model = createBrowserModelingService()
     try {
       const identity = args.identity as ModelIdentity
-      await model.model.getInfo(identity)
-      const snapshot = await captureAnalysisSnapshot()
-      await model.model.getInfo(identity)
-      const digest = await crypto.subtle.digest('SHA-256', snapshot.bytes)
-      return { snapshot_sha256: Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('') }
-    } finally { model.close() }
-  }
-  if (api === 'engineering_analysis_start') {
-    const model = createBrowserModelingService()
-    try {
-      const identity = args.identity as ModelIdentity
-      const before = await model.model.getInfo(identity)
-      if (!before.geometries.length) return { ok: false, code: 'AVAILABLE_INPUT_REQUIRED', message: 'Add geometry to the current model before running a scan.' }
-      return await startIsolatedAnalysis(target, async () => {
+      const capture = async () => {
+        const before = await model.model.getInfo(identity)
+        if (!before.geometries.length) return { ok: false as const, code: 'AVAILABLE_INPUT_REQUIRED', message: 'Add geometry to the current model before running a scan.' }
         const snapshot = await captureAnalysisSnapshot()
-        await model.model.getInfo(identity)
-        return { ...snapshot, name: before.fileName }
-      }, args.conditions as import('./isolatedSweep').IsolatedSweepConditions)
+        const after = await model.model.getInfo(identity)
+        if (before.context.engineRevision !== after.context.engineRevision || before.fileName !== after.fileName) {
+          return { ok: false as const, code: 'STALE_BASE', message: 'The current model changed during capture.' }
+        }
+        return snapshot
+      }
+      if (api === 'engineering_analysis_start') {
+        return await startIsolatedAnalysis(target, capture, args.conditions as import('./isolatedSweep').IsolatedSweepConditions,
+          undefined, { snapshot_sha256: args.snapshot_sha256, solver_build: args.solver_build })
+      }
+      const snapshot = await capture()
+      if ('ok' in snapshot) return snapshot
+      const [snapshot_sha256, solver_build] = await Promise.all([sha256(snapshot.bytes), solverBuild()])
+      return { snapshot_sha256, solver_build }
     } finally { model.close() }
   }
   const job = jobs.get(String(args.job_ref ?? ''))

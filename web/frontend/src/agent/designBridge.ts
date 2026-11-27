@@ -1,6 +1,6 @@
 import { applyAgentDesignSnapshot, captureAgentDesignSnapshot, wasmRequest, WasmEngineError } from '../api/wasmEngine'
 import { createBrowserModelingService, ModelingError, type ModelIdentity } from '../modeling'
-import { startIsolatedAnalysis } from './analysisBridge'
+import { runAgentAnalysis, startIsolatedAnalysis } from './analysisBridge'
 import type { DesignInspection, DesignOperation, IsolatedSweepConditions, SweepSettings } from './isolatedSweep'
 import type { BrowserRunTarget } from './workspaceBridge'
 
@@ -69,6 +69,7 @@ async function decode(args: Record<string, unknown>) {
 
 /** These routes are called only by the browser bridge after it checks the run target. */
 export async function runAgentDesign(api: string, target: BrowserRunTarget, args: Record<string, unknown>) {
+  if (api === 'engineering_design_solver_build') return runAgentAnalysis('engineering_analysis_build', target, {})
   if (api === 'engineering_design_snapshot') {
     const service = createBrowserModelingService()
     try {
@@ -171,7 +172,8 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
         return { shown: true, snapshot_sha256: preview.snapshotSha256, ...displayed }
       }
       return await startIsolatedAnalysis(target, async () => ({ bytes, name }),
-        args.conditions as IsolatedSweepConditions, args.analysis_settings as SweepSettings | undefined)
+        args.conditions as IsolatedSweepConditions, args.analysis_settings as SweepSettings | undefined,
+        { snapshot_sha256: args.snapshot_sha256, solver_build: args.solver_build })
     } catch (error) {
       return fail(api === 'engineering_design_candidate_create' ? 'BUILD_FAILED' :
         api === 'engineering_design_candidate_inspect' ? 'INSPECTION_FAILED' :

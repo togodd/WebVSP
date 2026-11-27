@@ -1,12 +1,15 @@
 """Collect results from a snapshot-bound browser solver job."""
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import time
 from typing import Any
 from uuid import uuid4
 
 from app.agent3.browser_target import call_browser
+from app.domain.schemas import TaskStatus, TaskType
 from app.tasks.runner import TaskCancelled, TaskContext
 
 PROVENANCE = "isolated_browser_snapshot"
@@ -14,9 +17,49 @@ PROVENANCE = "isolated_browser_snapshot"
 MAX_LOG10_RESIDUAL = -3.0
 
 
+def compatible_sweep(state: Any, project_id: str, inputs: dict[str, Any]):
+    """Find a usable existing job, not merely a successful submit receipt."""
+    def key(value):
+        return (value.get("snapshot_sha256"), value.get("solver_build"),
+                value.get("conditions"), value.get("analysis_settings") or {})
+
+    requested = key(inputs)
+    if not requested[0] or not requested[1]:
+        return None  # Historical records without a build identity cannot be reused here.
+    for task in sorted(state.database.list_tasks(project_id), key=lambda item: item.created_at, reverse=True):
+        other = task.payload.get("inputs") or {}
+        if (task.project_id != project_id or task.task_type != TaskType.isolated_vspaero or task.payload.get("mode") != "sweep"
+                or key(other) != requested or getattr(task, "cancellation_requested", False)):
+            continue
+        if task.status in (TaskStatus.queued, TaskStatus.running):
+            return task
+        if task.status != TaskStatus.succeeded:
+            continue
+        # A completed job without its exact evidence cannot satisfy a new request.
+        matches = [item for item in state.database.list_artifacts(project_id)
+                   if item.project_id == project_id and item.type == "aero_result"
+                   and item.metadata.get("mode") == "sweep" and item.metadata.get("task_id") == task.id]
+        if len(matches) != 1:
+            continue
+        artifact = matches[0]
+        try:
+            raw = state.artifacts.read_bytes(artifact.content_hash)
+            if len(raw) != artifact.size_bytes or hashlib.sha256(raw).hexdigest() != artifact.content_hash:
+                continue
+            record = json.loads(raw)
+        except (OSError, ValueError, RecursionError):
+            continue
+        if (isinstance(record, dict) and record.get("provenance") == PROVENANCE and record.get("mode") == "sweep"
+                and record.get("inputs") == other and isinstance(record.get("cases"), list) and record["cases"]):
+            return task
+    return None
+
+
 def sweep_record(result: Any, inputs: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(result, dict) or result.get("snapshotSha256") != inputs["snapshot_sha256"]:
         raise ValueError("Solver result did not match the captured model snapshot")
+    if inputs.get("solver_build") is not None and inputs["solver_build"] != result.get("solverBuild"):
+        raise ValueError("Solver result did not match the identified WASM build")
     solver = result.get("solver")
     if not isinstance(solver, dict) or solver.get("exitCode") != 0 or not result.get("rootId"):
         raise ValueError("The isolated solver did not finish successfully")

@@ -44,15 +44,15 @@ def test_success_receipt_reuses_result_without_spending_again(context):
         return success(req)
 
     first = context.middleware.wrap_tool_call(request(), handler)
-    replay = context.middleware.wrap_tool_call(request("call2"), handler)
+    replay = context.middleware.wrap_tool_call(request(), handler)
     assert called == ["call1"]
-    assert replay.content == first.content and replay.tool_call_id == "call2"
+    assert replay.content == first.content and replay.tool_call_id == "call1"
     assert context.tasks.get(context.task["id"])["budget"]["analysis_used"] == 1
     assert context.tasks.get(context.task["id"])["evidence_refs"] == ["solver-run"]
     assert replay.artifact["data"] == first.artifact["data"]
 
 
-def test_changed_model_reference_executes_again(context):
+def test_new_call_with_same_model_ref_is_checked_by_analysis_tool(context):
     calls = []
 
     def handler(req):
@@ -60,14 +60,27 @@ def test_changed_model_reference_executes_again(context):
         return success(req)
 
     context.middleware.wrap_tool_call(request(), handler)
-    context.middleware.wrap_tool_call(request("call2", "model-b"), handler)
+    context.middleware.wrap_tool_call(request("call2"), handler)
     assert calls == ["call1", "call2"]
     assert context.tasks.get(context.task["id"])["budget"]["analysis_used"] == 2
 
 
+def test_verified_reuse_does_not_spend_another_analysis(context):
+    def reused(req):
+        result = success(req)
+        result.artifact["data"]["reused"] = True
+        return result
+
+    context.middleware.wrap_tool_call(request(), success)
+    reused_result = context.middleware.wrap_tool_call(request("reuse"), reused)
+    assert reused_result.artifact["data"]["reused"]
+    assert context.tasks.get(context.task["id"])["budget"]["analysis_used"] == 1
+    assert context.middleware.wrap_tool_call(request("reuse"), lambda _: pytest.fail("already delivered")).artifact == reused_result.artifact
+
+
 def test_budget_refusal_and_unknown_reservation_are_error_messages(context):
-    context.tasks.reserve_usage(context.task["id"], "analysis", "reserved")
-    context.tasks.finalize_usage(context.task["id"], "analysis", "reserved", "unknown")
+    context.tasks.reserve_usage(context.task["id"], "analysis", "run:reserved")
+    context.tasks.finalize_usage(context.task["id"], "analysis", "run:reserved", "unknown")
     unknown = context.middleware.wrap_tool_call(request("reserved"), lambda _: pytest.fail("must not retry"))
     assert unknown.status == "error"
     assert json.loads(unknown.content)["code"] == "OUTCOME_UNKNOWN"
@@ -86,8 +99,8 @@ def test_failed_analysis_consumes_attempt_without_success_receipt(context):
     result = context.middleware.wrap_tool_call(request(), failed)
     assert json.loads(result.content)["ok"] is False
     assert context.tasks.get(context.task["id"])["budget"]["analysis_used"] == 1
-    assert context.tasks.find_receipt(context.task["id"], "analysis_submit", request().tool_call["args"], "model-a") is None
-    assert not context.tasks.reserve_usage(context.task["id"], "analysis", "call1")["acquired"]
+    assert context.tasks.find_receipt(context.task["id"], "analysis_submit", request().tool_call["args"], "run:call1") is None
+    assert not context.tasks.reserve_usage(context.task["id"], "analysis", "run:call1")["acquired"]
 
 
 def test_unknown_effect_never_retries_same_operation(context):

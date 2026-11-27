@@ -55,9 +55,12 @@ class Browser:
                 {"kind": "set_parameter", "geometry_id": "g", "parameters": [
                     {"parameter_ref": "span", "name": "TotalSpan", "previous": 8.0, "actual": 9.0}]},
             ]}
+        if api == "engineering_design_solver_build":
+            return {"solver_build": "b" * 64}
         if api == "engineering_design_candidate_analyze":
             return {"job_ref": "d24dbac7-a362-4abc-b2fc-0d2f8648b26c", "status": "running",
-                    "model_name": args["model_name"], "snapshot_sha256": args["snapshot_sha256"]}
+                    "model_name": args["model_name"], "snapshot_sha256": args["snapshot_sha256"],
+                    "solver_build": args["solver_build"]}
         if api == "agent_workspace_write_bytes":
             self.archived.append((args["path"], args["snapshot_sha256"] if "snapshot_sha256" in args else args.get("sha256")))
             return {"ok": True, "path": args["path"], "byte_count": len(base64.b64decode(args["base64"])),

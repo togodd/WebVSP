@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 
-from app.agent3.isolated_jobs import PROVENANCE, MAX_LOG10_RESIDUAL
+from app.agent3.isolated_jobs import PROVENANCE, MAX_LOG10_RESIDUAL, compatible_sweep
 from app.agent3.pitch_metrics import pitch_slope
 from app.agent3.models import ToolResult, ToolSpec
 from app.agent3.tools import Registry
@@ -31,6 +31,8 @@ GeometryField = Literal["dimensions", "sections", "parameters", "constraints"]
 RunField = Literal["inputs", "metrics", "artifacts", "cases"]
 _ROUTE_ERRORS = {
     "STALE_MODEL": "Call model_inspect again and rediscover the geometry IDs.",
+    "STALE_BASE": "Read the current model again and resubmit against the new snapshot.",
+    "AVAILABLE_INPUT_REQUIRED": "Make sure the browser model has geometry before submitting analysis.",
     "GEOMETRY_NOT_FOUND": "Call model_inspect again and select an existing geometry ID.",
     "CROSS_SECTION_NOT_FOUND": "Read sections from the selected geometry again.",
     "SESSION_CLOSED": "Reconnect the project's browser and read the model again.",
@@ -41,6 +43,13 @@ _ROUTE_ERRORS = {
 }
 _PAGE_SIZE = 20
 _MAX_TEXT_BYTES = 2 * 1024 * 1024
+
+
+class AnalysisCapture(BaseModel):
+    """An identity for the full frozen model/settings and the executing WASM build."""
+
+    snapshot_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    solver_build: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
 class Strict(BaseModel):
@@ -463,7 +472,15 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
             raise ScopeError("AVAILABLE_INPUT_REQUIRED", "No browser is bound to this analysis request.",
                              "Send the request from the WebVSP tab with the model open.", model_ref=args.model_ref,
                              requested_conditions=conditions)
-        capture = browser_call("engineering_analysis_start", {"identity": model.identity.model_dump(), "conditions": conditions})
+        identity = model.identity.model_dump()
+        frozen: AnalysisCapture = call_browser("engineering_analysis_snapshot", {"identity": identity}, AnalysisCapture)
+        inputs = {"model_ref": args.model_ref, "model_name": model.fileName, "conditions": conditions, **frozen.model_dump()}
+        if existing := compatible_sweep(state, project_id, inputs):
+            return _result("Reused a sweep for the same frozen model, conditions and solver build", {
+                "run_id": existing.id, "run_status": existing.status.value, "inputs": existing.payload["inputs"],
+                "reused": True, "hint": "Read this run with analysis_get_run.",
+            })
+        capture = browser_call("engineering_analysis_start", {"identity": identity, "conditions": conditions, **frozen.model_dump()})
         if isinstance(capture, dict) and capture.get("ok") is False:
             code = capture.get("code")
             raise ScopeError(code if isinstance(code, str) else "AVAILABLE_INPUT_REQUIRED",
@@ -471,13 +488,13 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
                              "Check the current model and analysis settings in WebVSP.")
         import re
 
-        if (not isinstance(capture, dict) or not re.fullmatch(r"[0-9a-f-]{36}", str(capture.get("job_ref", "")))
-                or not re.fullmatch(r"[0-9a-f]{64}", str(capture.get("snapshot_sha256", "")))
-                or capture.get("status") != "running"):
-            raise ScopeError("INVALID_HOST_RESPONSE", "No valid isolated solver receipt was returned.",
+        job_ref = capture.get("job_ref") if isinstance(capture, dict) else None
+        valid_ref = isinstance(job_ref, str) and re.fullmatch(r"[0-9a-f-]{36}", job_ref)
+        if not valid_ref or capture.get("status") != "running" or any(capture.get(key) != value for key, value in frozen.model_dump().items()):
+            if valid_ref:
+                browser_call("engineering_analysis_cancel", {"job_ref": job_ref})
+            raise ScopeError("INVALID_HOST_RESPONSE", "No matching isolated solver receipt was returned.",
                              "Check the originating browser before resubmitting.", effect="unknown")
-        inputs = {"model_ref": args.model_ref, "model_name": model.fileName,
-                  "conditions": conditions, "snapshot_sha256": capture["snapshot_sha256"]}
         try:
             task = state.runner.submit(project_id=project_id, task_type=TaskType.isolated_vspaero,
                                        payload={"mode": "sweep", "job_ref": capture["job_ref"], "inputs": inputs,
@@ -571,13 +588,10 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
         tasks.sort(key=lambda task: task.created_at, reverse=True)
         if args.model_ref is not None and tasks:
             model, _ = current_model(args.model_ref)
-            capture = browser_call("engineering_analysis_snapshot", {"identity": model.identity.model_dump()})
-            digest = capture.get("snapshot_sha256") if isinstance(capture, dict) else None
-            if not isinstance(digest, str) or len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
-                raise ScopeError("SNAPSHOT_UNAVAILABLE", "Could not match a saved result to the current model.",
-                                 "Submit one new analysis for the current model if a result is needed.")
+            capture = call_browser("engineering_analysis_snapshot", {"identity": model.identity.model_dump()}, AnalysisCapture)
             tasks = [task for task in tasks if task.task_type == TaskType.isolated_vspaero
-                     and (task.payload.get("inputs") or {}).get("snapshot_sha256") == digest]
+                     and all((task.payload.get("inputs") or {}).get(key) == value
+                             for key, value in capture.model_dump().items())]
         rows = []
         for task in tasks:
             try:

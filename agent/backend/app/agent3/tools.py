@@ -160,8 +160,10 @@ def _guarded(spec: ToolSpec, handler: Callable[[dict[str, Any]], ToolResult],
         seen: dict[str, str] = runtime.__dict__.setdefault("_expensive_calls", {})
         failures: dict[str, int] = runtime.__dict__.setdefault("_expensive_failures", {})
         key = spec.name + "\0" + json.dumps(args, sort_keys=True, default=str)
-        repeated = (spec.cost == "expensive" or spec.name in DETERMINISTIC_TOOLS
-                    or spec.name in STABLE_READS)
+        # Analysis reuse is keyed by the frozen snapshot/configuration in the tool,
+        # not by model_ref (a live model reference survives in-place edits).
+        repeated = ((spec.cost == "expensive" and spec.name not in {"analysis_submit", "design_candidate_analyze"})
+                    or spec.name in DETERMINISTIC_TOOLS or spec.name in STABLE_READS)
         build = spec.name in FAILURE_GUARDED_BUILDS
         # Successful no-change edits are replayable only for equivalent operations.
         no_change: dict[str, ToolResult] = runtime.__dict__.setdefault("_no_change_edits", {})
