@@ -9,6 +9,7 @@ stops being a word the model can use on its own.
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -55,29 +56,39 @@ def verify_geometry(geometry: dict[str, Any] | None) -> Verification:
                         detail=f"{len(checks)} 项检查全部通过", evidence=geometry.get("id"))
 
 
+def _number(value: Any) -> bool:
+    return type(value) in (int, float) and math.isfinite(value)
+
+
 def verify_sweep(sweep: dict[str, Any] | None, required_cl: float | None) -> Verification:
-    if not sweep:
-        return Verification(name="aero", status="inconclusive", detail="还没有扫描结果")
-    cases = sweep.get("cases") or []
-    if not cases:
-        return Verification(name="aero", status="fail", detail="扫描没有任何工况")
-    converged = [case for case in cases if case.get("converged")]
+    evidence = (sweep or {}).get("artifact_id")
+    def outcome(status, detail):
+        return Verification(name="aero", status=status, detail=detail, evidence=evidence)
+
+    if not sweep or not (cases := sweep.get("cases")):
+        return outcome("inconclusive", "还没有完整扫描结果")
     reference = (sweep.get("reference") or {}).get("sref")
-    findings = []
-    if len(converged) != len(cases):
-        findings.append(f"{len(cases) - len(converged)}/{len(cases)} 个工况未收敛")
-    if not reference:
-        findings.append("没有记录参考面积")
-    cls = [float(case["cl"]) for case in cases if case.get("cl") is not None]
-    if required_cl is not None and cls:
-        if not (min(cls) <= required_cl <= max(cls)):
-            findings.append(f"所需 CL {required_cl:.3f} 不在扫描范围 {min(cls):.2f}–{max(cls):.2f}")
-    if not cls:
-        findings.append("扫描没有 CL 数据")
-    status = "pass" if not findings else ("fail" if not cls or not reference else "inconclusive")
-    return Verification(name="aero", status=status,
-                        detail="；".join(findings) or f"{len(cases)} 个工况全部收敛且覆盖巡航 CL",
-                        evidence=sweep.get("artifact_id"))
+    if not _number(reference) or reference <= 0:
+        return outcome("fail", "没有记录有效参考面积")
+    if any(_number(case.get("cd")) and case["cd"] <= 0 for case in cases):
+        return outcome("fail", "有工况的阻力系数非正")
+    if any(case.get("converged") is not True or not _number(case.get("cl")) or not _number(case.get("cd")) for case in cases):
+        return outcome("inconclusive", "扫描缺少完整的收敛、CL 或 CD 数据")
+    if not _number(required_cl):
+        return outcome("inconclusive", "缺少已知巡航所需 CL，无法判断覆盖")
+    cls = [case["cl"] for case in cases]
+    if not (min(cls) <= required_cl <= max(cls)):
+        return outcome("inconclusive", f"所需 CL {required_cl:.3f} 不在扫描范围 {min(cls):.2f}–{max(cls):.2f}")
+    return outcome("pass", f"{len(cases)} 个工况记录为收敛且覆盖巡航 CL；不等于完成物理验证")
+
+
+def _constraints(rows: list[dict[str, Any]], required: set[str]) -> tuple[list[str], list[str]]:
+    by_name = {row.get("name"): row for row in rows if row.get("severity", "hard") == "hard"}
+    failed = [key for key, row in by_name.items() if row.get("status") == "violated"]
+    missing = sorted((required - set(by_name)) | {key for key, row in by_name.items()
+                     if key is not None and (row.get("status") not in {"satisfied", "violated", "not_applicable"}
+                         or key in required and row.get("status") == "not_applicable")})
+    return failed, missing
 
 
 def verify_sizing(sizing: dict[str, Any] | None, requirements: dict[str, Any] | None) -> Verification:
@@ -85,52 +96,61 @@ def verify_sizing(sizing: dict[str, Any] | None, requirements: dict[str, Any] | 
         return Verification(name="sizing", status="inconclusive", detail="还没有尺寸结果")
     mass = sizing.get("mass") or {}
     error = mass.get("closure_error_fraction")
-    findings = []
-    if isinstance(error, (int, float)) and abs(error) > 0.02:
-        findings.append(f"质量闭合误差 {error * 100:.1f}%")
-    violations = [item.get("name") for item in sizing.get("constraints") or []
-                  if item.get("status") == "violated"]
-    if violations:
-        findings.append("违反约束：" + ", ".join(str(name) for name in violations))
-    return Verification(name="sizing", status="pass" if not findings else "fail",
-                        detail="；".join(findings) or
-                        f"质量闭合，面积 {sizing.get('wing_area_m2')} m²")
+    needed = {"mass_budget", "mass_closure"}
+    if requirements:
+        aircraft, mission = requirements.get("aircraft") or {}, requirements.get("mission") or {}
+        if aircraft.get("wingspan_limit"):
+            needed.add("wingspan")
+        if mission.get("cruise_speed"):
+            needed.add("cruise_above_stall")
+    failed, missing = _constraints(sizing.get("constraints") or [], needed)
+    if _number(error) and error > .02:
+        failed.append(f"质量超限 {error * 100:.1f}%")
+    if failed:
+        return Verification(name="sizing", status="fail", detail="违反约束：" + ", ".join(map(str, failed)))
+    if not _number(error) or not _number(mass.get("total_kg")) or mass["total_kg"] <= 0:
+        missing.append("实际质量或闭合误差")
+    area = sizing.get("wing_area_m2")
+    if not _number(area) or area <= 0:
+        missing.append("有效翼面积")
+    if missing:
+        return Verification(name="sizing", status="inconclusive", detail="缺少证据：" + ", ".join(missing))
+    return Verification(name="sizing", status="pass", detail=f"已记录质量预算，面积 {area} m²")
 
 
 def verify_performance(performance: dict[str, Any] | None) -> Verification:
     if not performance:
         return Verification(name="performance", status="inconclusive", detail="还没有性能结果")
-    coverage = next((item for item in performance.get("constraints") or []
-                     if item.get("name") == "cruise_cl_coverage"), None)
-    if coverage is None:
-        return Verification(name="performance", status="inconclusive",
-                            detail="性能结果缺少巡航 CL 覆盖检查")
-    if coverage.get("status") != "satisfied":
-        return Verification(name="performance", status="inconclusive",
-                            detail="巡航 CL 未被扫描覆盖，性能属于外推")
+    evidence = performance.get("artifact_id")
+    failed, missing = _constraints(performance.get("constraints") or [], {"cruise_cl_coverage"})
+    if failed:
+        return Verification(name="performance", status="fail", detail="违反约束：" + ", ".join(map(str, failed)), evidence=evidence)
+    if missing or not _number(performance.get("lift_to_drag")) or not _number(performance.get("endurance_h")):
+        return Verification(name="performance", status="inconclusive", detail="缺少有效巡航覆盖、升阻比、续航或其他约束证据", evidence=evidence)
     return Verification(name="performance", status="pass",
-                        detail=(f"L/D {performance.get('lift_to_drag')}，"
-                                f"续航 {performance.get('endurance_h')} h"))
+                        detail=f"L/D {performance['lift_to_drag']}，续航 {performance['endurance_h']} h", evidence=evidence)
 
 
 def verify_project(state: Any, project_id: str) -> VerificationReport:
     """Run every check against the newest artifact of each kind."""
-    from app.agent3.knowledge import search  # noqa: F401 - keeps the import graph warm
-
     artifacts = state.database.list_artifacts(project_id)
     geometry = state._latest_geometry(project_id)
     sweep = state._latest_sweep(project_id)
     sizing = state.database.get_sizing(project_id)
-    performance = next((_artifact_json(state, artifact) for artifact in reversed(artifacts)
-                        if artifact.type == "performance"), None)
-    required_cl = None
+    performance_artifact = next((artifact for artifact in reversed(artifacts) if artifact.type == "performance"), None)
+    performance = _artifact_json(state, performance_artifact) if performance_artifact else None
     if performance:
-        required_cl = performance.get("required_cl")
+        performance = {**performance, "artifact_id": performance_artifact.id}
+    linked = bool(performance and sweep and geometry and sweep.get("artifact_id")
+                  and (performance_artifact.metadata or {}).get("sweep_artifact_id") == sweep["artifact_id"]
+                  and (performance_artifact.metadata or {}).get("geometry_artifact_id") == geometry["id"])
+    required_cl = performance.get("required_cl") if linked else None
     items = [
         verify_geometry(geometry),
         verify_sweep(sweep, required_cl),
         verify_sizing(sizing, state.database.get_requirements(project_id)),
-        verify_performance(performance),
+        (Verification(name="performance", status="inconclusive", detail="性能记录未关联所选的几何及扫描",
+                      evidence=performance.get("artifact_id")) if performance and not linked else verify_performance(performance)),
     ]
     return VerificationReport(project_id=project_id, items=items,
                               ready=all(item.status == "pass" for item in items))

@@ -501,7 +501,8 @@ class AppState:
             revision_id=project.current_revision_id,
             artifact_type="performance",
             json_payload=result.model_dump(mode="json"),
-            metadata={"aero_cases": len(sweep.get("cases") or [])},
+            metadata={"aero_cases": len(sweep.get("cases") or []), "sweep_artifact_id": sweep.get("artifact_id"),
+                      "geometry_artifact_id": geometry["id"]},
         )
         self.database.save_artifact(artifact)
         project.stage = DesignStage.performance
@@ -607,7 +608,7 @@ class AppState:
                 continue
             data = json.loads(self.artifacts.read_bytes(artifact.content_hash))
             if data.get("mode") == "sweep":
-                return data
+                return {**data, "artifact_id": artifact.id}
         return None
 
     def resume_design(self, project: Project, concept_id: str) -> DesignRevision:

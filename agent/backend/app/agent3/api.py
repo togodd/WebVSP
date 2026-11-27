@@ -527,7 +527,7 @@ def build_router() -> APIRouter:
         state, store = ctx(request)
         from app.agent3 import verifier
 
-        report = verifier.latest(store, project_id) or verifier.verify_project(state, project_id)
+        report = verifier.verify_project(state, project_id)
         verifier.save(store, report)
         return report.model_dump(mode="json")
 

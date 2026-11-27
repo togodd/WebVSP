@@ -28,7 +28,7 @@ def _sizing(error: float = 0.0, status: str = "satisfied") -> dict:
         "wing_area_m2": 1.4, "span_m": 3.74, "aspect_ratio": 9.99,
         "stall_speed_mps": 9.76, "cruise_power_w": 40.0,
         "mass": {"total_kg": 5.79, "closure_error_fraction": error},
-        "constraints": [{"name": "mass_budget", "status": status}],
+        "constraints": [{"name": "mass_budget", "status": status}, {"name": "mass_closure", "status": "satisfied"}],
     }
 
 
@@ -38,7 +38,7 @@ def test_geometry_and_sweep_checks():
     assert verifier.verify_geometry({"metadata": {"checks": {"wing.span": False}}}).status == "fail"
     assert verifier.verify_geometry(None).status == "inconclusive"
 
-    sweep = {"cases": [{"cl": 0.42, "converged": True}, {"cl": 0.68, "converged": True}],
+    sweep = {"cases": [{"cl": 0.42, "cd": .03, "converged": True}, {"cl": 0.68, "cd": .04, "converged": True}],
              "reference": {"sref": 1.4}}
     assert verifier.verify_sweep(sweep, 0.42).status == "pass"
     uncovered = verifier.verify_sweep(sweep, 0.95)
@@ -52,6 +52,10 @@ def test_mass_closure_and_constraints_decide_sizing():
     assert verifier.verify_sizing(_sizing(), None).status == "pass"
     assert verifier.verify_sizing(_sizing(error=0.33), None).status == "fail"
     assert verifier.verify_sizing(_sizing(status="violated"), None).status == "fail"
+    assert verifier.verify_sizing({"wing_area_m2": 1}, {}).status == "inconclusive"
+    assert verifier.verify_sizing(_sizing(status="inconclusive"), None).status == "inconclusive"
+    assert verifier.verify_sizing(_sizing(), {"aircraft": {"wingspan_limit": 4}}).status == "inconclusive"
+    assert verifier.verify_sweep({"cases": [{"converged": True}], "reference": {"sref": 1}}, .4).status == "inconclusive"
 
 
 def test_performance_without_coverage_is_not_verified():
@@ -74,6 +78,9 @@ def test_verifier_endpoint_reports_each_stage():
         assert names["sizing"] == "pass"
         assert names["aero"] == "inconclusive"
         assert body["ready"] is False
+        state.database.save_sizing(pid, None, {"wing_area_m2": 1})
+        newer = client.get("/api/agent3/verifier", params={"project_id": pid}).json()
+        assert next(row for row in newer["items"] if row["name"] == "sizing")["status"] == "inconclusive"
 
 
 def test_report_includes_verification_and_exports_a_package():
