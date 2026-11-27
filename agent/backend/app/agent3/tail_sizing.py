@@ -148,12 +148,13 @@ def size_tail(
         s_v = v_v * area_w * span_w / arm
         values.update(target_v_v=v_v, vertical_tail_arm=arm, vertical_area=s_v)
     elif solve == "both_areas":
-        arm = need_target("tail_arm", l_h)
+        arm_h = need_target("tail_arm", l_h)
+        arm_v = need_target("vertical_tail_arm", l_v)
         v_h = need_target("target_v_h", target_v_h)
         v_v = need_target("target_v_v", target_v_v)
-        values.update(target_v_h=v_h, target_v_v=v_v, tail_arm=arm, vertical_tail_arm=arm,
-                      horizontal_area=v_h * area_w * mac_w / arm,
-                      vertical_area=v_v * area_w * span_w / arm)
+        values.update(target_v_h=v_h, target_v_v=v_v, tail_arm=arm_h, vertical_tail_arm=arm_v,
+                      horizontal_area=v_h * area_w * mac_w / arm_h,
+                      vertical_area=v_v * area_w * span_w / arm_v)
     elif solve == "evaluate":
         # Evaluate whatever complete pairs the caller has: a design may only have a
         # horizontal tail so far, and refusing that would be unhelpful.

@@ -31,6 +31,16 @@ def test_both_areas_at_one_arm():
     assert result.values["tail_arm"] == result.values["vertical_tail_arm"] == pytest.approx(1.2)
 
 
+def test_independent_arms_in_joint_solution_match_individual_solvers():
+    wing = {"wing_area": 20, "mac": 2, "span": 10}
+    joint = size_tail(solve="both_areas", **wing, target_v_h=.6, target_v_v=.05, tail_arm=4, vertical_tail_arm=2).values
+    horizontal = size_tail(solve="horizontal_area", **wing, target_v_h=.6, tail_arm=4).values
+    vertical = size_tail(solve="vertical_area", **wing, target_v_v=.05, vertical_tail_arm=2).values
+    assert joint["horizontal_area"] == horizontal["horizontal_area"] == pytest.approx(6.0)
+    assert joint["vertical_area"] == vertical["vertical_area"] == pytest.approx(5.0)
+    assert joint["vertical_tail_arm"] == 2
+
+
 def test_solved_area_round_trips_through_evaluate():
     solved = size_tail(solve="horizontal_area", **WING, target_v_h=0.75, tail_arm=0.9)
     check = size_tail(solve="evaluate", **WING, horizontal_area=solved.values["horizontal_area"], tail_arm=0.9)
