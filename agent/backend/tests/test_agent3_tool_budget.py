@@ -112,6 +112,26 @@ def test_budgets_reset_between_runs():
     assert len(calls) == 2
 
 
+def test_success_caps_apply_to_cheap_candidate_mutations_and_model_reads():
+    from app.agent3.models import ToolCall
+
+    registry = Registry()
+    run = runtime()
+    counts = {}
+    for name, limit in (("design_candidate_create", 6), ("design_component_edit", 24), ("model_inspect", 8)):
+        def handler(args, tool=name):
+            counts[tool] = counts.get(tool, 0) + 1
+            return ToolResult(call_id="", ok=True, data={"changed": True})
+        registry.register(ToolSpec(name=name, description=name, family="test", effect="artifact"), handler)
+    registry.apply_run_guard(run)
+    for name, limit in (("design_candidate_create", 6), ("design_component_edit", 24), ("model_inspect", 8)):
+        for i in range(limit):
+            assert registry.execute(ToolCall(name=name, arguments={"attempt": i}), "t").ok
+        stopped = registry.execute(ToolCall(name=name, arguments={"attempt": limit}), "t")
+        assert not stopped.ok and stopped.data["code"] == "TOOL_BUDGET"
+        assert counts[name] == limit
+
+
 def test_tool_error_carries_a_code_for_the_model():
     error = ToolError("stop", code="TOOL_BUDGET", limit=1)
     assert error.data == {"code": "TOOL_BUDGET", "limit": 1}

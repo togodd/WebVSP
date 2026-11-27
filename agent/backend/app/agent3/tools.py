@@ -209,8 +209,9 @@ def _guarded(spec: ToolSpec, handler: Callable[[dict[str, Any]], ToolResult],
         if result.ok:
             if build:
                 failures.pop(failure_key, None)
-            if repeated:
+            if limit is not None and (not build or changed is not False):
                 uses[spec.name] = uses.get(spec.name, 0) + 1
+            if repeated:
                 seen[key] = (result.summary or "ok")[:200]
         elif repeated or build:
             # Failed builds do not consume a success budget; only equivalent failed
