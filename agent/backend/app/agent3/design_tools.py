@@ -802,6 +802,22 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
                              "Use the base_ref from design_snapshot or a candidate_ref from design_candidate_list.")
         return item
 
+    def project_snapshot(ref: str) -> Artifact:
+        """A base or candidate snapshot: both are frozen .vsp3 bytes and read-only."""
+        item = state.database.get_artifact(str(ref))
+        if item is not None and item.project_id == project_id and item.type in {_BASE_TYPE, _CANDIDATE_TYPE}:
+            return item
+        try:
+            return project_artifact(ref, _CANDIDATE_TYPE)
+        except ScopeError as error:
+            if error.code == "AMBIGUOUS_REFERENCE":
+                raise
+            raise ScopeError("DESIGN_NOT_FOUND", "That snapshot or candidate is not in this project.",
+                             "Use the base_ref from design_snapshot or a candidate_ref from design_candidate_list.") from error
+
+    def snapshot_label(item: Artifact) -> str:
+        return str(item.metadata.get("label") or item.metadata.get("model_name") or item.id[:8])
+
     def payload(item: Artifact) -> dict[str, str]:
         if not _SHA256.fullmatch(item.content_hash) or not 0 < item.size_bytes <= _MAX_BYTES:
             raise ScopeError("SNAPSHOT_UNAVAILABLE", "Invalid snapshot artifact.", "Capture a fresh model snapshot.")
@@ -974,8 +990,8 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
 
     def compare(args: CompareCandidates) -> ToolResult:
         """Diff two stored candidates so an optimisation round has a numeric verdict."""
-        first = project_artifact(args.candidate_a, _CANDIDATE_TYPE)
-        second = project_artifact(args.candidate_b, _CANDIDATE_TYPE)
+        first = project_snapshot(args.candidate_a)
+        second = project_snapshot(args.candidate_b)
         names = args.parameter_names or ["TotalSpan", "TotalArea", "Root_Chord", "Tip_Chord"]
 
         def read(item: Artifact) -> dict[str, Any]:
@@ -1114,9 +1130,9 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
         })
 
     def inspect(args: InspectCandidate) -> ToolResult:
-        item = project_artifact(args.candidate_ref, _CANDIDATE_TYPE)
+        item = project_snapshot(args.candidate_ref)
         reply: InspectionReceipt = browser("candidate_inspect", {
-            **payload(item), "model_name": item.metadata["label"] or "",
+            **payload(item), "model_name": snapshot_label(item),
             "query": args.model_dump(exclude={"candidate_ref"}, exclude_none=True),
         }, InspectionReceipt)
         if args.geometry_ids is not None:
@@ -1342,10 +1358,10 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
     register("design_candidate_list", ListCandidates, list_candidates,
              "List stored candidates in the current project; candidates have no implicit scores.", effect="read")
     register("design_candidate_compare", CompareCandidates, compare,
-             "Diff two stored candidates numerically. Parts are matched by native geometry identity and hierarchy path, never by display name; geometry_seen and geometry_complete report the coverage. Pass explicit run_a and run_b for aerodynamic deltas at an equal angle or required CL. The tool checks common solver, flow and reference quantities, and reports raw evidence and no deltas if incompatible.",
+             "Diff two stored candidates, or a base snapshot against a candidate, numerically. Parts are matched by native geometry identity and hierarchy path, never by display name; geometry_seen and geometry_complete report the coverage. Pass explicit run_a and run_b for aerodynamic deltas at an equal angle or required CL. The tool checks common solver, flow and reference quantities, and reports raw evidence and no deltas if incompatible.",
              effect="read")
     register("design_candidate_inspect", InspectCandidate, inspect,
-             "Read a frozen candidate's native geometry tree, cross-section indices and numeric parameter catalogue. To learn what a geometry type accepts, call this ONCE with parameter_names listing the 6–16 names you need (for a wing: TotalSpan, TotalArea, Root_Chord, Tip_Chord, Taper, Sweep, X_Rel_Location, Z_Rel_Location) instead of probing them one by one; a name that does not exist is reported in unmatched_parameter_names, and a name shared by several panels returns every match plus ambiguous_parameter_names. Use section or parameter_ref to disambiguate. Request 1-16 exact parameter_names together to reduce round trips, or use parameter_query for substring search. After creating a default shape, inspect it before editing. When rebuilding new geometry from the original base, use discovered names/groups with local refs rather than prior candidate IDs.",
+             "Read a frozen candidate or base snapshot's native geometry tree, cross-section indices and numeric parameter catalogue. To learn what a geometry type accepts, call this ONCE with parameter_names listing the 6–16 names you need (for a wing: TotalSpan, TotalArea, Root_Chord, Tip_Chord, Taper, Sweep, X_Rel_Location, Z_Rel_Location) instead of probing them one by one; a name that does not exist is reported in unmatched_parameter_names, and a name shared by several panels returns every match plus ambiguous_parameter_names. Use section or parameter_ref to disambiguate. Request 1-16 exact parameter_names together to reduce round trips, or use parameter_query for substring search. After creating a default shape, inspect it before editing. When rebuilding new geometry from the original base, use discovered names/groups with local refs rather than prior candidate IDs.",
              host="page", effect="read")
     register("design_candidate_analyze", AnalyzeCandidate, analyze,
              "Run an isolated VSPAERO alpha sweep on a built candidate, optionally with explicit native solver settings. Wait for any earlier sweep to complete, then read actual evidence using analysis_get_run. Does not derive speed from Mach or vice versa, or edit either stored or live geometry.",

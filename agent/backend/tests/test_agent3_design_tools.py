@@ -141,6 +141,20 @@ def test_set_parameter_expands_xsec_group_to_section():
     assert operation.parameter.group == "XSec"
 
 
+def test_a_base_snapshot_is_readable_by_candidate_inspect(fixture):
+    runtime, browser, _ = fixture
+    registry = tools(runtime)
+    base = base_capture(registry)
+    browser.override["engineering_design_candidate_inspect"] = {
+        "snapshot_sha256": base["snapshot_sha256"], "geometries": [], "total": 0, "next_offset": None,
+    }
+    result = run(registry, "candidate_inspect", candidate_ref=base["base_ref"])
+    assert result.ok, result
+    assert result.data["candidate_ref"] == base["base_ref"]
+    assert result.data["snapshot_sha256"] == base["snapshot_sha256"]
+    assert result.data["geometries"] == []
+
+
 def test_snapshot_and_native_candidate_stay_project_bound_and_durable(fixture):
     runtime, browser, _ = fixture
     registry = tools(runtime)
