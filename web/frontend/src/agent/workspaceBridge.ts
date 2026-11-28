@@ -5,6 +5,7 @@ import type { WorkspaceChangeInput, WorkspaceChangeResult } from '../api/workspa
 import { useWorkspaceFiles } from '../workspace/store'
 import { useStore } from '../store'
 import { markWorkspaceModelDeleted, useModelAssociation } from '../workspace/modelAssociation'
+import { textWindow } from './workspaceText'
 
 export interface BrowserRunTarget { session_id: string; project_id: string; run_id: string }
 
@@ -106,10 +107,9 @@ export async function runAgentWorkspace(api: string, target: BrowserRunTarget, a
       const lines = new TextDecoder('utf-8', { fatal: true }).decode(bytes).split(/\r?\n/)
       const start = Number(args.line_start ?? 1), count = Number(args.line_count ?? 50)
       if (!Number.isInteger(start) || start < 1 || !Number.isInteger(count) || count < 1 || count > 200) throw new Error('Invalid line range.')
-      const end = Math.min(lines.length, start - 1 + count)
-      const text = lines.slice(start - 1, end).join('\n')
-      return { summary: `读取 ${String(args.path)}`, file_version: await fingerprint(bytes), text: text.slice(0, 12000), truncated: text.length > 12000,
-        next_line: end < lines.length ? end + 1 : null, byte_count: bytes.length }
+      const window = textWindow(lines, start, count)
+      return { summary: `读取 ${String(args.path)}`, file_version: await fingerprint(bytes), ...window,
+        byte_count: bytes.length }
     }
     case 'agent_workspace_write_text': {
       const fs = await workspaceEngineFs()
