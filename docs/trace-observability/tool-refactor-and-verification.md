@@ -63,7 +63,7 @@ request, and records the exact tool sequence.
 | Overlap preflight | An isolated sweep rejects `GeomSet === ThinGeomSet` before meshing and names `thin_geom_set=-1` as the fix | The solver used to fail later with the opaque `meshed twice` error |
 | Run input receipt | `analysis_get_run` returns a compact actionable solver-input view plus the omitted-key list/count | The full native sweep input dump repeated dozens of inert defaults in every read |
 | Candidate settings readback | `design_candidate_inspect(include_analysis_settings)` compares the 13 captured VSPAERO keys, not all 15 override-capable schema fields | The real candidate read failed with `INVALID_HOST_RESPONSE` after sets were added to the schema |
-| Candidate default references | When no explicit refs are passed, `design_candidate_analyze` reads captured defaults and runs the same totals check with `source=captured_defaults` | The captured Sref=100 was silently accepted against a wing with TotalArea=78 |
+| Candidate default references | When no explicit refs are passed, `design_candidate_analyze` reads captured defaults and runs the same totals check with `source=captured_defaults`; a non-matching result adds `reference_warning` | The captured Sref=100 was silently accepted against a wing with TotalArea=78 |
 
 ## Real Agent evidence
 
@@ -165,7 +165,8 @@ request, and records the exact tool sequence.
   RefFlag=0) after the validator stopped comparing them to the 15-field override schema.
   The Agent immediately flagged the captured Sref=100 versus TotalArea=78 as a future
   reference conflict. The analyzer now performs that check itself when no explicit
-  references are supplied.
+  references are supplied and adds `reference_warning` when the defaults disagree with
+  the candidate's own totals.
 - **Candidate overwrite:** a save with an explicit `expected_file_version` forwards it to
   the browser; the browser refuses a changed target with `STALE_FILE` instead of replacing
   it. The test drives this through the registry/browser boundary; no live stale overwrite
