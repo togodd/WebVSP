@@ -840,6 +840,13 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
             return explicit
         return "baseline" if item.type == _BASE_TYPE else "improvement"
 
+    def candidate_summary(item: Artifact) -> dict[str, Any]:
+        metadata = item.metadata or {}
+        return {"candidate_ref": item.id, "label": snapshot_label(item),
+                "role": candidate_role(item), "derived_from": metadata.get("derived_from"),
+                "snapshot_sha256": item.content_hash,
+                **({"totals": metadata["totals"]} if metadata.get("totals") else {})}
+
     def lineage_root(item: Artifact) -> str:
         seen: set[str] = set()
         current = item
@@ -1287,7 +1294,7 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
                 "candidate_ref": item.id, "snapshot_sha256": item.content_hash, "source": "blank",
                 "engine_context": receipt.context.model_dump(), "replaced_live_model": True,
                 "model_ref": _bind_model(project_id, receipt.identity),
-                "geometry_count": receipt.geometry_count,
+                "geometry_count": receipt.geometry_count, "design_identity": candidate_summary(item),
             }, effect="committed")
         if base.metadata["identity"]["sessionId"] != getattr(runtime, "_browser_session", None):
             raise ScopeError("STALE_MODEL", "Candidate base is from a different browser session.",
@@ -1304,7 +1311,7 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
         return _result("Applied the approved candidate to the live model as an unsaved edit", {
             "candidate_ref": item.id, "snapshot_sha256": item.content_hash,
             "engine_context": receipt.context.model_dump(), "model_ref": _bind_model(project_id, receipt.identity),
-            "geometry_count": receipt.geometry_count,
+            "geometry_count": receipt.geometry_count, "design_identity": candidate_summary(item),
         }, effect="committed")
 
     def edit(args: EditComponent) -> ToolResult:

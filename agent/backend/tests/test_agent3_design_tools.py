@@ -372,7 +372,9 @@ def test_apply_requires_fresh_approval_and_reports_stale_no_effect(fixture):
     stale = run(registry, "candidate_apply", **args)
     assert not stale.ok and stale.data["error"]["code"] == "STALE_BASE" and stale.data["effect_state"] == "no_change"
     browser.override.pop("engineering_design_candidate_apply")
-    assert checked(run(registry, "candidate_apply", **args))["engine_context"]["engineRevision"] == 22
+    applied = checked(run(registry, "candidate_apply", **args))
+    assert applied["engine_context"]["engineRevision"] == 22
+    assert applied["design_identity"]["role"] == "improvement"
     runtime._browser_session = "another-tab"
     count = len(browser.calls)
     assert run(registry, "candidate_apply", **args).data["error"]["code"] == "STALE_MODEL"
