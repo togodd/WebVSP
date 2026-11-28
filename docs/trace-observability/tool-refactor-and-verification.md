@@ -47,6 +47,7 @@ request, and records the exact tool sequence.
 | `geometry_inspect` query | `parameter_query` now scans each station catalogue as well as the flat geometry list | `parameter_query="Sweep"` returned zero matches and `parameter_scan_truncated` on a real wing |
 | `analysis_cancel` | `solver_stop` distinguishes `requested`, `confirmed`, `unknown` (legacy), and `not_requested` | The old result only had a nullable boolean, so a request could read like a stopped solver |
 | Tool exposure | In browser-bound turns, the five design/analysis actions stay out of the model's schema until `vsp-parameters`/`vspaero-result-audit` is loaded; unbound mode is unchanged | The full 47-tool schema was sent before any method was loaded |
+| `workspace_save_candidate` | `expected_file_version` is carried to the browser and a changed target returns `STALE_FILE` | An explicit overwrite could replace a file changed after planning |
 
 ## Real Agent evidence
 
@@ -107,6 +108,10 @@ request, and records the exact tool sequence.
   after `skill_load("vsp-parameters")` it created and saved an 18° outer-section candidate,
   quoted the durable SHA/totals, and left the live model unchanged. Unbound wire mode still
   declares its full legacy set.
+- **Candidate overwrite:** a save with an explicit `expected_file_version` forwards it to
+  the browser; the browser refuses a changed target with `STALE_FILE` instead of replacing
+  it. The test drives this through the registry/browser boundary; no live stale overwrite
+  was manufactured.
 - **Baseline/improvement:** comparing a frozen `base_ref` with an 18° candidate returned
   `roles={a: baseline, b: improvement}`, `baseline_candidate=base_…`, and
   `Sweep [XSec_2] 15→18`; the Agent explicitly said `improvement` does not prove the
@@ -125,9 +130,10 @@ request, and records the exact tool sequence.
 
 ## Test status
 
-- Backend: `640 passed, 0 xfailed` after the Agent-behavior, live-geometry,
-  workspace-folder, Python-error, text-path, restore-conflict and phased-tool changes;
-  all previously characterized audit gaps now pass their desired-behavior tests.
+- Backend: `641 passed, 0 xfailed` after the Agent-behavior, live-geometry,
+  workspace-folder, Python-error, text-path, restore-conflict, phased-tool and
+  candidate-overwrite changes; all previously characterized audit gaps now pass their
+  desired-behavior tests.
 - Frontend: `npx tsc -b`; `designBridge.test.ts` 9/9; judge/audit Node tests are
   unchanged by these tool edits.
 - Real VSPAERO sweep validation on a full model was blocked by this headless
