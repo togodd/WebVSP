@@ -62,6 +62,7 @@ request, and records the exact tool sequence.
 | Exact geometry totals | Named scans use a wider bounded window; `TotalArea`, `TotalSpan`, and `TotalChord` were all returned on the real wing | The earlier 3-name window (40 IDs) stopped before `TotalSpan/TotalChord`, making the reference check look insufficient |
 | Overlap preflight | An isolated sweep rejects `GeomSet === ThinGeomSet` before meshing and names `thin_geom_set=-1` as the fix | The solver used to fail later with the opaque `meshed twice` error |
 | Run input receipt | `analysis_get_run` returns a compact actionable solver-input view plus the omitted-key list/count | The full native sweep input dump repeated dozens of inert defaults in every read |
+| Candidate settings readback | `design_candidate_inspect(include_analysis_settings)` compares the 13 captured VSPAERO keys, not all 15 override-capable schema fields | The real candidate read failed with `INVALID_HOST_RESPONSE` after sets were added to the schema |
 
 ## Real Agent evidence
 
@@ -158,6 +159,11 @@ request, and records the exact tool sequence.
 - **Compact inputs:** a run receipt now returns 28 actionable keys (split/alpha/flow/
   reference/sets) plus `actual_solver_input_count` and `...omitted`, instead of the full
   native sweep dump; `actual_geometry_inputs` remains the authority for sets.
+- **Candidate settings:** a real candidate read with `include_analysis_settings=true`
+  returned all 13 native VSPAERO settings (MachStart=0, BetaStart=0, ReCref=1e7, ...,
+  RefFlag=0) after the validator stopped comparing them to the 15-field override schema.
+  The Agent immediately flagged the captured Sref=100 versus TotalArea=78 as a future
+  reference conflict.
 - **Candidate overwrite:** a save with an explicit `expected_file_version` forwards it to
   the browser; the browser refuses a changed target with `STALE_FILE` instead of replacing
   it. The test drives this through the registry/browser boundary; no live stale overwrite
@@ -204,12 +210,12 @@ request, and records the exact tool sequence.
 
 ## Test status
 
-- Backend: `651 passed, 0 xfailed` after the Agent-behavior, live-geometry,
+- Backend: `652 passed, 0 xfailed` after the Agent-behavior, live-geometry,
   workspace-folder, Python-error, text-path, restore-conflict, phased-tool,
   candidate-overwrite, candidate-pagination, final-claim, verification-event,
-  VSPAERO geometry-set, override-diagnostic, candidate-reference-mode and
-  reference-check changes; all previously characterized audit gaps now pass their
-  desired-behavior tests.
+  VSPAERO geometry-set, override-diagnostic, candidate-reference-mode,
+  reference-check and candidate-settings changes; all previously characterized audit
+  gaps now pass their desired-behavior tests.
 - Frontend: `npx tsc -b`; `designBridge.test.ts` 9/9; judge/audit Node tests are
   unchanged by these tool edits.
 - Real VSPAERO sweep validation on a full model was blocked by this headless
