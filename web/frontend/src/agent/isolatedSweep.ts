@@ -1483,6 +1483,10 @@ function isolatedWorker(importModule: (url: string) => Promise<unknown>, measure
         UseModeFlag: 0, GeomSet: geomSetOverride ?? sweepInputs.GeomSet,
         ThinGeomSet: thinSetOverride ?? sweepInputs.ThinGeomSet, Symmetry: sweepInputs.Symmetry,
       }))
+      if (geometryInputs.GeomSet === geometryInputs.ThinGeomSet) {
+        throw new Error(`VSPAERO thick and thin geometry both use set ${geometryInputs.GeomSet}; ` +
+          'pass thin_geom_set=-1 for thick-only or a different thin set before submitting.')
+      }
       const meshId = await call<string>('liveAnalysisRun', MESH)
       if (!meshId) throw new Error('OpenVSP did not return VSPAERO geometry results')
       const mesh = new Uint8Array(fs.readFile(`${BASE}.vspgeom`))
