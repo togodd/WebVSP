@@ -683,6 +683,26 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
         return (task.task_type == TaskType.isolated_vspaero and record is not None
                 and record.get("provenance") == PROVENANCE and record.get("inputs") == task.payload.get("inputs"))
 
+    def effective_config_verified(record: dict[str, Any] | None) -> bool:
+        """A provenance tag is not an effective configuration.
+
+        Verification needs the actual solver inputs, the geometry inputs that produced
+        them, and a complete positive moment/area reference. Any absent piece is
+        unverified, never a passing default.
+        """
+        if not isinstance(record, dict):
+            return False
+        settings = record.get("sweep_inputs")
+        geometry = record.get("geometry_inputs")
+        reference = record.get("reference")
+        if not (isinstance(settings, dict) and settings and isinstance(geometry, dict) and geometry
+                and isinstance(reference, dict)):
+            return False
+        keys = ("sref", "bref", "cref", "xcg", "ycg", "zcg")
+        if any(type(reference.get(key)) not in {int, float} or not math.isfinite(reference[key]) for key in keys):
+            return False
+        return all(reference[key] > 0 for key in ("sref", "bref", "cref"))
+
     def run_inputs(task: Task, record: dict[str, Any] | None) -> dict[str, Any]:
         if task.task_type != TaskType.isolated_vspaero:
             return legacy_inputs(task)
@@ -739,7 +759,8 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
         include = set(args.include or ("inputs", "metrics", "cases"))
         artifact, record = exact_result(task) if include or args.cursor else (None, None)
         cases = [_case(item) for item in record["cases"]] if record is not None else []
-        quality = sweep_quality(cases, snapshot_bound=isolated_record(task, record))
+        verified = isolated_record(task, record) and effective_config_verified(record)
+        quality = sweep_quality(cases, snapshot_bound=verified)
         data: dict[str, Any] = {"run_id": task.id, "run_status": task.status.value, "progress": task.progress,
                                 "stage": task.current_node, "terminal": task.status in TERMINAL_TASK_STATUSES,
                                 "cancellation_requested": task.cancellation_requested,
@@ -757,7 +778,7 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
                                 "verified_best_ld": best_case(cases) if quality["grade"] == "verified" else None,
                                 "recorded_reference": {k: _finite(reference.get(k)) for k in ("sref", "bref", "cref", "xcg", "ycg", "zcg", "solver_area")
                                                        if k in reference} if isinstance(reference, dict) else None,
-                                "reference_is_verified_effective_config": isolated_record(task, record),
+                                "reference_is_verified_effective_config": verified,
                                 "recorded_fields": {"alpha": "Alpha (deg reported by VSPAERO)", "cl": "CLtot", "cd": "CDtot", "cmy": "CMytot about the recorded reference center", "ld": "L/D"},
                                 "convergence_basis": f"Final log10(max residual) ≤ {MAX_LOG10_RESIDUAL:g}." if isolated_record(task, record) else "Legacy runner flags (log10 residual threshold or plateau/stable CL heuristic); not a strict threshold guarantee."}
                                if artifact else None)

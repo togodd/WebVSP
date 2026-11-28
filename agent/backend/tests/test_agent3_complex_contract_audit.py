@@ -70,7 +70,6 @@ def _solver_reply(*, with_effective_config=True):
     return reply
 
 
-@_gap("Missing effective settings and reference are incorrectly reported as verified.")
 def test_analysis_does_not_verify_absent_effective_configuration(scope):
     state, browser = scope
     inputs = {**INPUTS, "solver_build": "b" * 64}

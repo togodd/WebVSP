@@ -411,7 +411,11 @@ def test_quality_requires_physical_evidence_independently_of_residual(scope, ang
     state.database.save_artifact(state.artifacts.create(
         artifact_id="screen-artifact", project_id=PROJECT, artifact_type="aero_result",
         metadata={"mode": "sweep", "task_id": "screen"},
-        json_payload={"mode": "sweep", "provenance": PROVENANCE, "inputs": inputs, "cases": cases},
+        json_payload={"mode": "sweep", "provenance": PROVENANCE, "inputs": inputs, "cases": cases,
+                      "sweep_inputs": {"AlphaStart": angles[0], "AlphaEnd": angles[-1]},
+                      "geometry_inputs": {"snapshot_sha256": inputs["snapshot_sha256"]},
+                      "reference": {"sref": 1.0, "bref": 1.0, "cref": 1.0,
+                                    "xcg": 0.0, "ycg": 0.0, "zcg": 0.0}},
     ))
     data = invoke(registry, "analysis_get_run", run_id="screen").data
     assert data["quality"]["grade"] == grade
