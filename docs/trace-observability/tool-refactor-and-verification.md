@@ -137,9 +137,11 @@ request, and records the exact tool sequence.
   returned an empty page with the same total. The Agent explained the empty page as an
   out-of-range offset, not a truncated list.
 - **Final claims:** a "已保存" answer with no verified save receipt now emits a
-  `verification_warning` plus a separate runtime assistant message. The check is
-  intentionally narrow (save/apply only) and does not attempt a general natural-language
-  grader.
+  `verification_warning` plus a separate runtime assistant message. A first execution
+  exposed that the event type was not persistable; adding it to the event schema and the
+  UI transcript fixed a real run-stuck failure. A real Agent refused to utter the
+  unsupported claim, so the warning path is proven by the runtime hook and pure tests,
+  not by coercing the model into a false statement.
 - **Baseline/improvement:** comparing a frozen `base_ref` with an 18° candidate returned
   `roles={a: baseline, b: improvement}`, `baseline_candidate=base_…`, and
   `Sweep [XSec_2] 15→18`; the Agent explicitly said `improvement` does not prove the
@@ -158,10 +160,10 @@ request, and records the exact tool sequence.
 
 ## Test status
 
-- Backend: `645 passed, 0 xfailed` after the Agent-behavior, live-geometry,
+- Backend: `647 passed, 0 xfailed` after the Agent-behavior, live-geometry,
   workspace-folder, Python-error, text-path, restore-conflict, phased-tool,
-  candidate-overwrite, candidate-pagination and final-claim changes; all previously
-  characterized audit gaps now pass their desired-behavior tests.
+  candidate-overwrite, candidate-pagination, final-claim and verification-event changes;
+  all previously characterized audit gaps now pass their desired-behavior tests.
 - Frontend: `npx tsc -b`; `designBridge.test.ts` 9/9; judge/audit Node tests are
   unchanged by these tool edits.
 - Real VSPAERO sweep validation on a full model was blocked by this headless
