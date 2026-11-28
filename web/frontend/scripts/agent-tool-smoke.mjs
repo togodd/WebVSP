@@ -11,6 +11,7 @@ const [out, fixture, task, forbidden = 'candidate.', expected = 'design_'] = pro
 const pageOrigin = process.env.WEBVSP_TEST_PAGE ?? 'http://127.0.0.1:5197'
 const apiOrigin = process.env.WEBVSP_AGENT_API ?? 'http://127.0.0.1:8765'
 const wsOrigin = apiOrigin.replace(/^http/, 'ws')
+const approveTools = new Set((process.env.WEBVSP_TEST_APPROVE ?? '').split(',').map(item => item.trim()).filter(Boolean))
 assert.ok(out && fixture && task, 'Usage: agent-tool-smoke.mjs <new-dir> <fixture.vsp3> <task> [forbidden-prefix] [expected-prefix]')
 assert.ok(process.env.WEBVSP_TEST_CHROMIUM, 'Set WEBVSP_TEST_CHROMIUM')
 const pageUrl = new URL(pageOrigin)
@@ -71,7 +72,10 @@ try {
     if (state.status === 'waiting_approval') {
       snapshot = await api(threadPath)
       for (const event of snapshot.events.filter(event => event.type === 'approval_requested')) {
-        if (event.payload.approval_id) await api(`/api/agent3/approvals/${event.payload.approval_id}`, { approved: false, scope: 'once' }).catch(() => {})
+        if (event.payload.approval_id) {
+          const approved = approveTools.has(String(event.payload.tool ?? ''))
+          await api(`/api/agent3/approvals/${event.payload.approval_id}`, { approved, scope: 'once' }).catch(() => {})
+        }
       }
     }
     if (state.status === 'waiting_question') break
