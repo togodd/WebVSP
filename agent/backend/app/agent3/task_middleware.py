@@ -33,6 +33,17 @@ _REQUIRED_SKILLS = {
     "analysis_submit": "vspaero-result-audit",
 }
 
+# Until the matching method is loaded, omit the high-impact action from the
+# model's tool list. The skill catalogue and prompt tell it how to reveal them;
+# the wrap_tool_call gate still protects a direct/replayed call.
+_PHASE_TOOLS = {
+    "design_candidate_create": "vsp-parameters",
+    "design_component_edit": "vsp-parameters",
+    "design_candidate_apply": "vsp-parameters",
+    "design_candidate_analyze": "vspaero-result-audit",
+    "analysis_submit": "vspaero-result-audit",
+}
+
 
 class EngineeringContextMiddleware(AgentMiddleware):
     def __init__(self, owner: Any):
@@ -64,7 +75,22 @@ class EngineeringContextMiddleware(AgentMiddleware):
                         call.id = call_id
                 existing.add(call_id)
 
+    def _phase_request(self, request):
+        if not getattr(self.owner, "_browser_binding", False):
+            return request
+        state = getattr(request, "state", None)
+        loaded = self._loaded_skill_names(state)
+        blocked = {name for name, skill in _PHASE_TOOLS.items() if skill not in loaded}
+        tools = getattr(request, "tools", None)
+        if not blocked or not tools:
+            return request
+        kept = [tool for tool in tools if getattr(tool, "name", None) not in blocked]
+        if len(kept) == len(tools):
+            return request
+        return request.override(tools=kept)
+
     def wrap_model_call(self, request, handler):
+        request = self._phase_request(request)
         started = time.perf_counter()
         def record(response=None, error=None):
             database = getattr(getattr(self.owner, "state", None), "database", None)

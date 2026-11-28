@@ -22,6 +22,7 @@ from app.agent3 import skills
 from app.agent3.langchain_engine import LangChainRuntime
 from app.agent3.store import AgentStore
 from app.agent3.task_state import EngineeringTaskStore
+from app.agent3.task_middleware import _PHASE_TOOLS
 from app.agent3.tools_impl import build_registry
 from app.compute.registry import HostRegistry
 from app.models.client import LLMConfig
@@ -138,7 +139,7 @@ def _registry_reference(state, store, bound):
     else:
         expected_effects.update(analysis_status="read", workspace_write="write", report_build="artifact")
     assert {name: specs[name].effect for name in expected_effects} == expected_effects
-    return set(specs) | {"write_todos"}, _fingerprint(definitions), len(specs)
+    return set(specs) | {"write_todos"}, _fingerprint(definitions), len(specs), definitions
 
 
 def _check_declared_tools(definitions, expected_names, registry_digest, bound):
@@ -152,19 +153,12 @@ def _check_declared_tools(definitions, expected_names, registry_digest, bound):
                 "task_budget": {"task_id", "reason"}, "ask_user": {"question", "options"}}
     if bound:
         required.update(geometry_inspect={"model_ref", "geometry_id", "include"},
-                        design_candidate_create={"base_ref", "operations"},
-                        analysis_submit={"model_ref", "kind", "conditions"},
                         workspace_save_candidate={"candidate_ref", "path"})
         geometry = functions["geometry_inspect"]["parameters"]["properties"]
         assert {"section", "section_id", "parameter_names"} <= geometry.keys()
         station = next(branch for branch in geometry["section"]["anyOf"] if branch["type"] == "object")
         assert set(station["required"]) == {"surface_index", "section_index"}
-        conditions = functions["analysis_submit"]["parameters"]["properties"]["conditions"]
-        assert set(conditions["required"]) == {"alpha_start_deg", "alpha_end_deg", "alpha_points"}
-        operations = functions["design_candidate_create"]["parameters"]["properties"]["operations"]
-        set_parameter = next(option for option in operations["items"]["oneOf"]
-                             if option["properties"]["kind"]["const"] == "set_parameter")
-        assert set(set_parameter["required"]) == {"kind", "target", "parameter"}
+        assert not set(_PHASE_TOOLS) & functions.keys()
         assert not {"design_candidate_build", "design_candidate_edit", "agent_workspace_write_bytes"} & functions.keys()
     else:
         required.update(analysis_status={"task_id"}, workspace_write={"path", "text"})
@@ -204,7 +198,10 @@ def _wire_system_text(request):
 @pytest.mark.parametrize("bound", [False, True], ids=["unbound", "browser-bound-offline"])
 def test_agent3_complex_skill_and_audit_at_chat_openai_wire(isolated_wire, monkeypatch, bound):
     state, store, digest, skill_dir = isolated_wire
-    expected_names, registry_digest, registered_count = _registry_reference(state, store, bound)
+    expected_names, registry_digest, registered_count, definitions = _registry_reference(state, store, bound)
+    visible_names = expected_names if not bound else expected_names - set(_PHASE_TOOLS)
+    visible_definitions = [item for item in definitions if item["function"]["name"] in visible_names]
+    visible_digest = _fingerprint(visible_definitions)
     captured, offered = [], []
     metadata = ["Available skills (metadata only; call skill_load for the body or section directory):",
                 f"- {NAME}@{VERSION} digest={digest}: {DESCRIPTION} [scripts: sample.py]"]
@@ -219,7 +216,7 @@ def test_agent3_complex_skill_and_audit_at_chat_openai_wire(isolated_wire, monke
         assert index <= len(CALL_IDS), "Unexpected request (or retry)"
         assert body["model"] == MODEL and not body.get("stream")
         assert body["reasoning_effort"] == "low"
-        _check_declared_tools(body["tools"], expected_names, registry_digest, bound)
+        _check_declared_tools(body["tools"], visible_names, visible_digest, bound)
         assert not {"artifact", "checkpoint", "thread_id", "run_id", "api_key"} & body.keys()
         wire = json.dumps(body, ensure_ascii=False)
         assert all(secret not in wire for secret in (PRIVATE, UNSELECTED, ARTIFACT_ONLY, str(skill_dir), API_KEY, SESSION))
@@ -329,7 +326,7 @@ def test_agent3_complex_skill_and_audit_at_chat_openai_wire(isolated_wire, monke
         ids = [item["tool_call_id"] for item in _wire_tools(request)]
         assert start["invocation_id"] == end["invocation_id"]
         assert start["model"] == request["model"]
-        assert start["schema_count"] == len(names) == registered_count + 1
+        assert start["schema_count"] == len(names) == len(visible_names)
         assert start["tool_names"] == names[:64]
         assert start["message_count"] == len(request["messages"]) - 1  # The system message is counted separately.
         assert start["system_bytes"] == len(_wire_system_text(request).encode("utf-8"))

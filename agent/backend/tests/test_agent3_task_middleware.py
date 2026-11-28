@@ -18,7 +18,7 @@ def context(tmp_path):
     tasks = EngineeringTaskStore(store)
     task = tasks.ensure_task("thread", "project", "Analyze wing")
     published = []
-    owner = SimpleNamespace(store=store, _thread_id="thread", _run_id="run",
+    owner = SimpleNamespace(store=store, _thread_id="thread", _run_id="run", _browser_binding=True,
                             publish_task=lambda: published.append(True))
     middleware = EngineeringContextMiddleware(owner)
     return SimpleNamespace(tasks=tasks, task=task, middleware=middleware, published=published)
@@ -58,6 +58,21 @@ def test_success_receipt_reuses_result_without_spending_again(context):
     assert context.tasks.get(context.task["id"])["budget"]["analysis_used"] == 1
     assert context.tasks.get(context.task["id"])["evidence_refs"] == ["solver-run"]
     assert replay.artifact["data"] == first.artifact["data"]
+
+
+def test_high_impact_tools_stay_hidden_until_their_skill_is_loaded(context):
+    def model_request(skills):
+        tools = [SimpleNamespace(name=name) for name in
+                 ("design_candidate_create", "design_candidate_apply", "analysis_submit", "model_inspect")]
+        return SimpleNamespace(state={"messages": [loaded_skill(name) for name in skills]}, tools=tools,
+                               override=lambda **kwargs: SimpleNamespace(tools=kwargs["tools"]))
+
+    initial = context.middleware._phase_request(model_request(()))
+    assert {tool.name for tool in initial.tools} == {"model_inspect"}
+    parameters = context.middleware._phase_request(model_request(("vsp-parameters",)))
+    assert {tool.name for tool in parameters.tools} == {"design_candidate_create", "design_candidate_apply", "model_inspect"}
+    both = context.middleware._phase_request(model_request(("vsp-parameters", "vspaero-result-audit")))
+    assert {tool.name for tool in both.tools} == {"design_candidate_create", "design_candidate_apply", "analysis_submit", "model_inspect"}
 
 
 def test_new_call_with_same_model_ref_is_checked_by_analysis_tool(context):
