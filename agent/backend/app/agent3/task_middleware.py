@@ -8,9 +8,10 @@ from __future__ import annotations
 import json
 import time
 from typing import Any
+from uuid import uuid4
 
 from langchain.agents.middleware import AgentMiddleware
-from langchain_core.messages import ToolMessage
+from langchain_core.messages import AIMessage, ToolMessage
 
 from app.agent3.task_state import EngineeringTaskStore, UsageLimitError
 
@@ -27,6 +28,31 @@ class EngineeringContextMiddleware(AgentMiddleware):
     def __init__(self, owner: Any):
         self.owner = owner
         self.tasks = EngineeringTaskStore(owner.store)
+
+    @staticmethod
+    def _unique_tool_call_ids(request, response):
+        """Keep provider-reused IDs from colliding with an earlier turn's ToolMessage.
+
+        OpenAI-compatible providers may reuse a call ID across turns. LangGraph then
+        sees two observations with the same identity and can replay a stale result.
+        Preserve every novel ID; rewrite only a collision before ToolNode runs.
+        """
+        if request is None or response is None or not hasattr(response, "result"):
+            return
+        existing = {message.tool_call_id for message in (getattr(request, "messages", None) or [])
+                    if isinstance(message, ToolMessage)}
+        for message in response.result or []:
+            if not isinstance(message, AIMessage):
+                continue
+            for call in getattr(message, "tool_calls", None) or []:
+                call_id = call.get("id") if isinstance(call, dict) else getattr(call, "id", None)
+                if not call_id or call_id in existing:
+                    call_id = f"call_{uuid4().hex[:24]}"
+                    if isinstance(call, dict):
+                        call["id"] = call_id
+                    else:
+                        call.id = call_id
+                existing.add(call_id)
 
     def wrap_model_call(self, request, handler):
         started = time.perf_counter()
@@ -55,6 +81,7 @@ class EngineeringContextMiddleware(AgentMiddleware):
                 record(error=error)
                 raise
             self.tasks.finalize_usage(task["id"], "model", reservation["call_key"], "succeeded")
+            self._unique_tool_call_ids(request, result)
             record(result)
             return result
         try:
@@ -62,6 +89,7 @@ class EngineeringContextMiddleware(AgentMiddleware):
         except BaseException as error:
             record(error=error)
             raise
+        self._unique_tool_call_ids(request, result)
         record(result)
         return result
 

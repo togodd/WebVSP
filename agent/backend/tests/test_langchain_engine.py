@@ -123,6 +123,28 @@ def test_langchain_engine_approval_writes_through(monkeypatch):
         assert result.payload["ok"] is True
 
 
+def test_reused_tool_call_ids_are_made_unique_before_dispatch():
+    class DuplicateIds(ToolThenAnswer):
+        def _generate(self, messages, **kwargs):
+            if any(isinstance(message, ToolMessage) for message in messages):
+                return ChatResult(generations=[ChatGeneration(message=AIMessage(content="done"))])
+            calls = [{"name": "calculate", "args": {"expression": "1+1"}, "id": "call_same"},
+                     {"name": "calculate", "args": {"expression": "2+2"}, "id": "call_same"}]
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content="", tool_calls=calls))])
+
+    with _client(DuplicateIds()) as client:
+        state = client.app.state.agent
+        _, tid = _thread(client)
+        run = state.a3store.create_run(tid)
+        LangChainRuntime(state, state.a3store).run_turn(state.a3store.get_thread(tid), run, "Calculate twice.")
+        events = state.a3store.list_events(tid)
+        calls = [event.payload["call_id"] for event in events if event.type == "tool_call"]
+        results = [event.payload for event in events if event.type == "tool_result"]
+        assert len(calls) == 2 and len(set(calls)) == 2
+        assert sorted(item["call_id"] for item in results) == sorted(calls)
+        assert all(item["ok"] is True for item in results)
+
+
 def test_stop_expires_pending_approval_before_it_can_write_or_grant():
     with _client(ToolThenAnswer()) as client:
         state = client.app.state.agent
