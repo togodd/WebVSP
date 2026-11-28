@@ -69,6 +69,12 @@ def execute(bench, name, **args):
     return registry(bench).execute(ToolCall(name=name, arguments=args), "thread")
 
 
+def test_text_writer_refuses_native_model_paths(bench):
+    result = execute(bench, "workspace_write_text", path="notes.vsp3", text="not a model")
+    assert not result.ok
+    assert "workspace_save_candidate" in (result.error or "")
+
+
 def test_mkdir_partial_creation_is_not_reported_as_no_change(bench):
     reply = {"ok": False, "code": "MKDIR_FAILED", "message": "Later segment failed.",
              "effect_state": "unknown", "created_paths": ["a", "a/b"]}

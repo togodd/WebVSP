@@ -84,6 +84,14 @@ class WriteText(Input):
     mode: Literal["create", "overwrite"] = "create"
     expected_file_version: Ref | None = None
 
+    @field_validator("path")
+    @classmethod
+    def text_not_native_model(cls, value: str) -> str:
+        if value.casefold().endswith(".vsp3"):
+            raise ValueError("Write .vsp3 files only with workspace_save_candidate from a native candidate; "
+                             "this text writer would corrupt the model bytes.")
+        return value
+
 
 def write_workspace_bytes(browser_call: Any, *, path: str, data: bytes, sha256: str,
                           overwrite: bool) -> ToolResult:
