@@ -1,0 +1,14 @@
+from pathlib import Path
+from runpy import run_path
+
+
+_audit = run_path(str(Path(__file__).resolve().parents[2] / 'skills/vspaero-result-audit/scripts/audit.py'))['audit']
+
+
+def test_only_complete_converged_evidence_can_pass_the_audit():
+    reference = {'sref': 1}
+    assert _audit({'reference': reference, 'cases': [{'converged': True}]})['verdict'] == 'unusable'
+    rows = [{'cl': .3, 'cd': .02, 'converged': True}, {'cl': .5, 'cd': .03, 'converged': True}]
+    assert _audit({'reference': reference, 'required_cl': .4, 'cases': rows})['verdict'] == 'usable'
+    assert _audit({'reference': reference, 'cases': [rows[0], {**rows[1], 'cd': -.01}]})['verdict'] == 'unusable'
+    assert _audit({'reference': reference, 'cases': [rows[0], {**rows[1], 'converged': 'yes'}]})['verdict'] == 'needs_resweep'

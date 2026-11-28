@@ -1,5 +1,10 @@
 """VSPAERO 扫描审计：收敛、参考面积、CL 覆盖。"""
 import json
+import math
+
+
+def finite(value):
+    return type(value) in (int, float) and math.isfinite(value)
 
 
 def audit(data):
@@ -13,35 +18,38 @@ def audit(data):
                 "cl_range": None, "required_cl": required_cl,
                 "findings": ["扫描没有任何工况"]}
 
-    converged = sum(1 for case in cases if case.get("converged"))
+    if not all(isinstance(case, dict) for case in cases):
+        return {"verdict": "unusable", "converged": 0, "total": len(cases),
+                "cl_range": None, "required_cl": required_cl, "findings": ["工况记录无效"]}
+    converged = sum(1 for case in cases if case.get("converged") is True)
     if converged < len(cases):
         findings.append(f"{len(cases) - converged} 个工况未收敛")
 
     sref = reference.get("sref")
-    if not sref or sref <= 0:
-        findings.append("没有记录参考面积，升力系数不可比")
+    valid_area = finite(sref) and sref > 0
+    if not valid_area:
+        findings.append("没有记录有效参考面积，升力系数不可比")
 
-    cls = [float(case["cl"]) for case in cases if case.get("cl") is not None]
+    cls = [case["cl"] for case in cases if case.get("converged") is True and finite(case.get("cl"))]
+    complete_lift = all(finite(case.get("cl")) for case in cases)
     cl_range = (min(cls), max(cls)) if cls else None
+    if not complete_lift:
+        findings.append("缺少有限 CL 数据，无法判断覆盖")
     if required_cl is not None:
-        if cl_range is None:
-            findings.append("没有 CL 数据，无法判断覆盖")
+        if not finite(required_cl):
+            findings.append("巡航所需 CL 不是有效数字")
+        elif cl_range is None:
+            findings.append("没有收敛工况的 CL 数据，无法判断覆盖")
         elif not (cl_range[0] <= required_cl <= cl_range[1]):
             findings.append(
                 f"巡航所需 CL {required_cl} 不在扫描范围 "
                 f"{cl_range[0]:.2f}–{cl_range[1]:.2f} 内，属于外推")
 
-    if cl_range and cl_range[1] < 1.0:
-        findings.append(f"最大 CL 仅 {cl_range[1]:.2f}，攻角范围可能不足")
+    valid_drag = all(finite(case.get("cd")) and case["cd"] > 0 for case in cases)
+    if not valid_drag:
+        findings.append("有工况的 CD 缺失或非正，不能用于性能结论")
 
-    cds = [float(case["cd"]) for case in cases if case.get("cd") is not None]
-    invalid_drag = bool(cds) and max(cds) <= 0
-    if invalid_drag:
-        findings.append("所有工况阻力系数为 0，数据无效")
-
-    blocking = (invalid_drag
-                or "没有记录参考面积" in " ".join(findings)
-                or "没有 CL 数据" in " ".join(findings))
+    blocking = not valid_drag or not valid_area or not complete_lift
     verdict = "unusable" if blocking else ("usable" if not findings else "needs_resweep")
     return {
         "verdict": verdict,
