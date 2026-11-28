@@ -350,8 +350,10 @@ def build_router() -> APIRouter:
         approval = store.get_approval(approval_id)
         if approval is None:
             raise HTTPException(status_code=404, detail="approval not found")
-        runtime = service(request).runtime_factory(approval.thread_id)
-        if not runtime.resume(approval, body.approved):
+        runs = service(request)
+        with runs.graph_lock(approval.thread_id):
+            resumed = runs.runtime_factory(approval.thread_id).resume(approval, body.approved)
+        if not resumed:
             raise HTTPException(status_code=409, detail={
                 "code": "APPROVAL_ALREADY_DECIDED",
                 "message": "这个批准已经用过；不会再次执行工具",

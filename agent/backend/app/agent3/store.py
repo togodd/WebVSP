@@ -576,6 +576,12 @@ class AgentStore:
             ).fetchone()
         return str(json.loads(row["payload"]).get("text", "")) if row else None
 
+    def run_activity(self, thread_id: str, run_id: str) -> str | None:
+        with closing(self._connect(load_vec=False)) as connection:
+            row = connection.execute("SELECT created_at FROM a3_events WHERE thread_id=? AND run_id=? ORDER BY seq DESC LIMIT 1",
+                                     (thread_id, run_id)).fetchone()
+        return row["created_at"] if row else None
+
     def last_event_at(self, thread_id: str) -> str | None:
         """Timestamp of the newest event: inactivity is what tells a stuck run apart."""
         with self._connect() as connection:

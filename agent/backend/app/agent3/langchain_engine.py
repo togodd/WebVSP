@@ -75,12 +75,18 @@ class _CancelTransport(httpx.BaseTransport):
         self._token = token
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
+        if self._token is not None and self._token.is_set():
+            from app.compute.host import Cancelled
+            raise Cancelled("cancelled before requesting the model")
         response = self._inner.handle_request(request)
         response.stream = _CancelStream(response.stream, self._token)
         return response
 
+    def close(self) -> None:
+        self._inner.close()
 
-def _to_langchain_model(state: Any, token: Any = None) -> BaseChatModel:
+
+def _to_langchain_model(state: Any, token: Any = None, run_id: str | None = None) -> BaseChatModel:
     """The provider as a real LangChain chat model, so tool schemas reach the model.
 
     The OpenCode Go endpoint is OpenAI-compatible and supports function calling, so
@@ -108,7 +114,7 @@ def _to_langchain_model(state: Any, token: Any = None) -> BaseChatModel:
         transport=_CancelTransport(inner, token),
         trust_env=False,
     )
-    _register_client(state, http_client)
+    _register_client(state, http_client, run_id)
     # Reasoning tokens are pure latency here: every turn already spends them parsing
     # geometry the tools describe precisely. Keep a low effort and let callers raise it.
     effort = os.environ.get("WEBVSP_AGENT_REASONING_EFFORT", "low").strip().lower() or None
@@ -130,15 +136,10 @@ def _to_langchain_model(state: Any, token: Any = None) -> BaseChatModel:
     )
 
 
-def _register_client(state: Any, client: Any) -> None:
-    """Remember the HTTP client of the active run so /stop can close it mid-stream."""
-    clients = getattr(state, "a3clients", None)
-    if clients is None:
-        clients = {}
-        state.a3clients = clients
-    run_id = getattr(state, "a3current_run", None)
+def _register_client(state: Any, client: Any, run_id: str | None) -> None:
+    """Index by the executing run, never by another worker's current run."""
     if run_id:
-        clients[run_id] = client
+        state.__dict__.setdefault("a3clients", {})[run_id] = client
 
 
 def cancel_run(state: Any, run_id: str) -> bool:
@@ -262,7 +263,7 @@ class LangChainRuntime(Runtime):
             except ValueError:
                 return False  # The tool reports validation feedback for repair.
         gated["ask_user"] = {"allowed_decisions": ["respond"], "when": valid_question}
-        model = _to_langchain_model(self.state, token)
+        model = _to_langchain_model(self.state, token, getattr(self, "_run_id", None))
         @wrap_model_call
         def add_run_context(request, handler):
             from langchain_core.messages import SystemMessage
@@ -354,7 +355,6 @@ class LangChainRuntime(Runtime):
             self._finish_cancelled(thread, run)
             return
         self.store.append_event(thread.id, "run_state", {"engine": "langchain"}, run.id)
-        self.state.a3current_run = run.id
         if not replay:
             self.store.append_event(thread.id, "user_message", {"text": text}, run.id)
         if not self.store.mark_execution_phase(thread.id, run.id, "running"):
@@ -382,6 +382,8 @@ class LangChainRuntime(Runtime):
         except Exception as error:
             self._suspend_or_fail(thread, run, error)
             return
+        finally:
+            cancel_run(self.state, run.id)  # Also close on normal completion or an interrupt.
         self._finish_if_done(thread, run)
 
     def _suspend_or_fail(self, thread: Any, run: Any, error: Exception) -> None:
@@ -515,7 +517,6 @@ class LangChainRuntime(Runtime):
         self._thread_id, self._run_id, self._active_run = thread.id, run.id, run
         self._project_id = thread.project_id
         self._request_text = self.store.run_user_message(thread.id, run.id) or thread.title
-        self.state.a3current_run = run.id
         self._active_token = token
         if token.is_set() or not self.store.can_dispatch(thread.id, run.id):
             return
@@ -532,6 +533,8 @@ class LangChainRuntime(Runtime):
         except Exception as error:
             self._suspend_or_fail(thread, run, error)
             return
+        finally:
+            cancel_run(self.state, run.id)  # Also close on normal completion or an interrupt.
         self._finish_if_done(thread, run)
 
 
@@ -673,6 +676,8 @@ class LangChainRuntime(Runtime):
         except Exception as error:
             self._suspend_or_fail(thread, run, error)
             return True
+        finally:
+            cancel_run(self.state, run.id)
         self._finish_if_done(thread, run)
         return True
 

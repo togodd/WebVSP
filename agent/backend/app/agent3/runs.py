@@ -69,6 +69,11 @@ class RunService:
     def __init__(self, runtime_factory: Callable[[], Any], store: Any):
         self.store = store
         self.runtime_factory = runtime_factory
+        # LangGraph persists by thread ID. Keep old graph writers fenced until
+        # their stream actually exits, even if the durable run was already stopped.
+        from weakref import WeakValueDictionary
+        self._graph_locks = WeakValueDictionary()
+        self._graph_locks_guard = threading.Lock()
         self.queue = RunQueue(self._execute)
         self.queue.start()
         threading.Thread(target=self._watch, name="agent3-watchdog", daemon=True).start()
@@ -82,15 +87,24 @@ class RunService:
     def submit(self, thread_id: str, run_id: str) -> None:
         self.queue.submit(thread_id, run_id)
 
+    def graph_lock(self, thread_id: str):
+        with self._graph_locks_guard:
+            lock = self._graph_locks.get(thread_id)
+            if lock is None:
+                lock = threading.RLock()
+                self._graph_locks[thread_id] = lock
+            return lock
+
     def _execute(self, thread_id: str, run_id: str) -> None:
-        if run_id.startswith("question:"):
+        with self.graph_lock(thread_id):
+            if run_id.startswith("question:"):
+                runtime = self.runtime_factory(thread_id)
+                runtime.resume_question(run_id.removeprefix("question:"))
+                return
+            if not self.store.claim_queued_run(thread_id, run_id):
+                return
             runtime = self.runtime_factory(thread_id)
-            runtime.resume_question(run_id.removeprefix("question:"))
-            return
-        if not self.store.claim_queued_run(thread_id, run_id):
-            return
-        runtime = self.runtime_factory(thread_id)
-        runtime.resume_run(thread_id, run_id)
+            runtime.resume_run(thread_id, run_id)
 
     def _watch(self) -> None:
         """A run whose thread died must not block the queue or claim to be running."""
@@ -100,40 +114,37 @@ class RunService:
             time.sleep(120)
             try:
                 self._reap_stale()
-            except Exception:  # noqa: BLE001 - the watchdog must keep running
-                continue
+            except Exception:
+                import logging
+                logging.getLogger(__name__).exception("Agent watchdog scan failed")
 
-    def _reap_stale(self) -> None:
-        import time
-        from datetime import datetime
+    def _reap_stale(self, now=None) -> None:
+        from datetime import datetime, timezone
+        from app.agent3.langchain_engine import cancel_run
 
-        stale_after = 1800  # a legitimate long python_run stays well under this
-        idle_after = 600  # no event for ten minutes: the turn is not progressing
+        now = now or datetime.now(timezone.utc)
+
+        def aware(value):
+            return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+
         for run in self.store.list_runs_by_status("running"):
-            started = run.started_at or ""
-            try:
-                age = time.time() - datetime.fromisoformat(started.replace("Z", "+00:00")).timestamp()
-            except ValueError:
-                continue
-            # A run that stopped producing events keeps a worker slot and starves the queue;
-            # judge by inactivity as well as by total age.
-            last = self.store.last_event_at(run.thread_id)
-            idle = age
-            if last:
-                try:
-                    idle = time.time() - datetime.fromisoformat(str(last).replace("Z", "+00:00")).timestamp()
-                except ValueError:
-                    idle = age
-            if age < stale_after and idle < idle_after:
-                continue
             thread = self.store.get_thread(run.thread_id)
-            if thread and thread.status in {"waiting_question", "waiting_approval"}:
+            if not thread or thread.status != "running":
+                continue  # Human waits are not stalled executions.
+            started = aware(run.started_at)
+            last_text = self.store.run_activity(thread.id, run.id)
+            last = aware(datetime.fromisoformat(last_text)) if last_text else started
+            idle_seconds = (now - max(started, last)).total_seconds()
+            age_seconds = (now - started).total_seconds()
+            if idle_seconds < 600 and age_seconds < 1800:
                 continue
-            self.store.finish_run(run.id, "failed", "长时间没有进展，已判定中断；检查点保留，可继续")
-            self.store.set_thread_status(run.thread_id, "paused")
-            self.store.append_event(run.thread_id, "error",
-                                    {"message": "这一轮长时间没有进展，已停止。可以继续或重新提问。"}, run.id)
-            self.store.append_event(run.thread_id, "run_state", {"status": "paused"}, run.id)
+            reason = "长时间没有进展；本轮已中断，检查点可继续。"
+            if self.store.finish_execution(thread.id, run.id, "failed", "paused", reason=reason, task_status="paused",
+                                           expected_activity=(run.started_at.isoformat(), last_text)):
+                runtime = self.runtime_factory(thread.id)
+                runtime._cancel_token(run.id).set()
+                cancel_run(runtime.state, run.id)
+                runtime.cancel_owned_jobs(thread, run)
 
     def _reap(self) -> None:
         """Runs left 'running' by a previous process are interrupted, not invisible."""

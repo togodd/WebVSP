@@ -111,6 +111,25 @@ def test_stop_expires_pending_approval_before_it_can_write_or_grant():
         assert state.a3store.get_thread(tid).status == "paused"
 
 
+def test_closing_one_run_closes_its_underlying_transport_only():
+    from types import SimpleNamespace
+    import httpx
+    from app.agent3.langchain_engine import _CancelTransport, _register_client, cancel_run
+
+    class TrackTransport(httpx.BaseTransport):
+        closed = False
+        def close(self):
+            self.closed = True
+
+    state = SimpleNamespace()
+    first, second = TrackTransport(), TrackTransport()
+    _register_client(state, httpx.Client(transport=_CancelTransport(first, None)), 'first')
+    _register_client(state, httpx.Client(transport=_CancelTransport(second, None)), 'second')
+    assert cancel_run(state, 'first') and first.closed and not second.closed
+    assert not cancel_run(state, 'first')
+    assert cancel_run(state, 'second') and second.closed
+
+
 def test_the_engine_is_always_langchain(monkeypatch):
     with _client(ToolThenAnswer()) as client:
         state = client.app.state.agent

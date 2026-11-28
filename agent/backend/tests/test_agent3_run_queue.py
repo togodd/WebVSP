@@ -14,6 +14,40 @@ from app.api.main import create_app
 from app.config import Settings
 
 
+def test_watchdog_handles_real_datetimes_and_ignores_human_waits(tmp_path):
+    from datetime import timedelta
+    from app.agent3.models import utcnow
+    from app.agent3.runtime import Runtime
+
+    store = AgentStore(tmp_path / 'watch.db')
+    state = SimpleNamespace()
+    service = RunService(lambda thread_id: Runtime(state, store), store)
+    try:
+        now = utcnow()
+        rows = {}
+        for name, age, phase in [('recent', 30, 'running'), ('stale', 800, 'running'), ('waiting', 9000, 'waiting_approval')]:
+            thread = store.create_thread('project', name)
+            run, _, _ = store.enqueue_run(thread.id, message={'text': name})
+            assert store.claim_queued_run(thread.id, run.id)
+            store.mark_execution_phase(thread.id, run.id, phase)
+            with store._connect(load_vec=False) as connection:
+                connection.execute('UPDATE a3_runs SET started_at=? WHERE id=?', ((now-timedelta(seconds=age)).isoformat(), run.id))
+                connection.execute('UPDATE a3_events SET created_at=? WHERE run_id=?', ((now-timedelta(seconds=age)).isoformat(), run.id))
+            rows[name] = (thread.id, run.id)
+        service._reap_stale(now)
+        stale_t, stale_r = rows['stale']
+        assert store.get_run(stale_r).status == 'failed'
+        assert store.get_thread(stale_t).status == 'paused'
+        assert state.a3cancel[stale_r].is_set()
+        assert not store.mark_execution_phase(stale_t, stale_r, 'running')
+        for name in ('recent', 'waiting'):
+            tid, rid = rows[name]
+            assert store.get_run(rid).status == 'running'
+            assert rid not in state.a3cancel
+    finally:
+        service.queue.stop()
+
+
 def test_several_runs_progress_even_when_one_blocks():
     seen: list[str] = []
     release = threading.Event()
