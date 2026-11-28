@@ -5,7 +5,7 @@ import base64
 import re
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
 
 from app.agent3.coerce import FlexBool, FlexInt
 from app.agent3.models import ToolResult, ToolSpec
@@ -69,6 +69,13 @@ class SaveCandidate(Input):
     candidate_ref: Ref = Field(description="candidate_ref from design_candidate_create or design_candidate_list.")
     path: Path = Field(description="Workspace-relative .vsp3 path. Its folders are created as needed.")
     overwrite: bool = Field(default=False, description="Replace an existing file at that path.")
+
+    @field_validator("path")
+    @classmethod
+    def native_model_extension(cls, value: str) -> str:
+        if not value.casefold().endswith(".vsp3"):
+            raise ValueError("A native candidate must be saved with a .vsp3 extension.")
+        return value
 
 
 class WriteText(Input):

@@ -97,6 +97,13 @@ def test_save_candidate_streams_the_stored_bytes(candidate_bench):
     assert result.data == {**verified_reply(args), "candidate_ref": SAVE_ARGS["candidate_ref"]}
 
 
+def test_save_candidate_requires_a_vsp3_extension(candidate_bench):
+    result = execute(candidate_bench, "workspace_save_candidate",
+                     candidate_ref="cand1", path="UAV/v1.txt")
+    assert not result.ok
+    assert "vsp3" in (result.error or "").lower()
+
+
 def test_save_candidate_rejects_another_projects_artifact(bench):
     artifact = SimpleNamespace(id="cand2", project_id="other", type="design_candidate_vsp3",
                                content_hash="x", size_bytes=1)
