@@ -48,6 +48,7 @@ request, and records the exact tool sequence.
 | `analysis_cancel` | `solver_stop` distinguishes `requested`, `confirmed`, `unknown` (legacy), and `not_requested` | The old result only had a nullable boolean, so a request could read like a stopped solver |
 | Tool exposure | In browser-bound turns, the five design/analysis actions stay out of the model's schema until `vsp-parameters`/`vspaero-result-audit` is loaded; unbound mode is unchanged | The full 47-tool schema was sent before any method was loaded |
 | `workspace_save_candidate` | `expected_file_version` is carried to the browser and a changed target returns `STALE_FILE` | An explicit overwrite could replace a file changed after planning |
+| `task_budget` | Receipt carries `previous`, `changed` and `reason` alongside the updated task | An approved budget change only returned the new task, so the model could not quote what changed |
 
 ## Real Agent evidence
 
@@ -112,6 +113,9 @@ request, and records the exact tool sequence.
   the browser; the browser refuses a changed target with `STALE_FILE` instead of replacing
   it. The test drives this through the registry/browser boundary; no live stale overwrite
   was manufactured.
+- **Budget change:** a real Agent changed `analysis_limit` from 12 to 5 with reason
+  `验证预算回执`; the receipt quoted `previous`, `changed`, the reason, and the updated
+  `task.budget` with `analysis_used` preserved.
 - **Baseline/improvement:** comparing a frozen `base_ref` with an 18° candidate returned
   `roles={a: baseline, b: improvement}`, `baseline_candidate=base_…`, and
   `Sweep [XSec_2] 15→18`; the Agent explicitly said `improvement` does not prove the
