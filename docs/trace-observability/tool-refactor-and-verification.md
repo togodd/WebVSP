@@ -30,6 +30,8 @@ request, and records the exact tool sequence.
 | `9d02a04` | Frozen base is the baseline; a built candidate is an improvement; `analysis` accepts `base_ref`; save receipts carry the candidate identity/totals | A4 analyzed a derived v2 candidate and called it the baseline; final answers had no saved-object summary |
 | `7fd0006` | First `design_candidate_create`/`edit` requires `vsp-parameters`; first analysis requires `vspaero-result-audit` | A2/A3 never loaded the method skills; B loaded one but still invented constraints |
 | `8db047d` | Successful mutation reopens the candidate-inspection budget; limit is 48 | A4 exhausted 24 reads before doing the final verification |
+| `5ef7065` | `analysis_submit` identifies a live-model run separately from a candidate/base run | A live run could be read as if it were a candidate baseline |
+| `bfd115a` | `design_candidate_apply` returns the applied candidate's label/role/totals and snapshot | The live model changed, but the apply receipt had no model identity to quote |
 
 ## Real Agent evidence
 
@@ -62,10 +64,17 @@ request, and records the exact tool sequence.
   `roles={a: baseline, b: improvement}`, `baseline_candidate=base_…`, and
   `Sweep [XSec_2] 15→18`; the Agent explicitly said `improvement` does not prove the
   design is better.
+- **Apply:** the Agent built a candidate, requested approval, applied it to the live
+  model, then re-read the same station: 15°→18°. The apply receipt returned
+  `design_identity` with the candidate label, role, snapshot and final totals.
+- **Live analysis:** `analysis_submit` now returns `design_identity.kind=live_model`; a
+  live run cannot be described as a candidate baseline. A full live VSPAERO attempt on
+  `uber2.vsp3` still did not settle in this headless environment, so this path has unit
+  coverage rather than a completed solver trace.
 
 ## Test status
 
-- Backend: `632 passed, 0 xfailed` after the Agent-behavior changes; all previously
+- Backend: `633 passed, 0 xfailed` after the Agent-behavior changes; all previously
   characterized audit gaps now pass their desired-behavior tests.
 - Frontend: `npx tsc -b`; `designBridge.test.ts` 9/9; judge/audit Node tests are
   unchanged by these tool edits.
