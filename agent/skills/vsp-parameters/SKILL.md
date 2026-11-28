@@ -1,7 +1,7 @@
 ---
 name: vsp-parameters
 description: Use to read or change exact OpenVSP parameters on an open model or isolated candidate. Covers locating a wing panel, reading Sweep in degrees at its chord reference, and checking a targeted edit before saving a copy.
-version: 1.1.0
+version: 1.2.0
 allowed-tools: []
 ---
 
@@ -23,9 +23,13 @@ values; a wing section's `Sweep` and `Sec_Sweep` are angles in **degrees**.
    `Sec_Sweep_Location`. If both requested fields are not read back, or the location
    is not 0, do not present the native `Sweep` as a verified leading-edge angle. For
    a read-only request stop here: do not freeze, build or try a write to see what happens.
+   When `include: ["sections"]` returns a wing, use `section_semantics.panels`: station 0
+   is the root airfoil, and panel `i` runs from station `i-1` to station `i`.
 3. To change just this panel's leading-edge angle when its reference is 0, freeze the
    current model with `design_snapshot(model_ref)` and use its **returned `base_ref`**
-   in `design_candidate_create`. Send one `set_parameter` operation on the chosen
+   in `design_candidate_create`. A base snapshot is also valid input to
+   `design_candidate_inspect` and `design_candidate_compare`; it is not a candidate and
+   does not need to be rebuilt just to read it. Send one `set_parameter` operation on the chosen
    `section: {surface_index, section_index}`, `parameter: {name: "Sweep", group: "XSec"}`.
    Do not substitute whole-wing span or recompute a different parameter. Verify the
    candidate readback identifies this part and station and matches the expected previous
@@ -70,9 +74,10 @@ inputs such as `Taper`, `Sweep`, `Dihedral`, `Span`, `Root_Chord`, and `Tip_Chor
 `section: {surface_index: 0, section_index: 1}` automatically. The receipt includes
 `resolved_section` and `section_resolution: "single_wing_panel"` so this is visible.
 Do not ask for `group: WingGeom` for those panel inputs: their native group is `XSec`.
-`XSec_0` and `XSec_1` are display group names for two stations, not two different
+`XSec_0` and `XSec_1` are station-scoped group names for two stations, not two different
 parameter families. The tool does not infer a station on multi-panel wings; give the
-section explicitly, or use a checked display group such as `XSec_2`.
+section explicitly. A requested name that occurs on several stations is returned as every
+match with `ambiguous_parameter_names`; do not silently keep the last one.
 
 ```json
 {"kind": "set_parameter", "target": {"name": "Wing"},
@@ -141,9 +146,11 @@ the candidate or switch to the name-based form above.
 
 ## Which native group is which
 
-`design_candidate_inspect` reports two group fields: `group` is the **display** name
-(`XSec_0`, `XSec_1` for stations) and `groupName` is the **native** group (`XSec`).
-When you write a parameter, pass the native group:
+`design_candidate_inspect` reports two group fields: `group` is the station-scoped
+native group (`XSec_0`, `XSec_1`, …) and `groupName` is the family (`XSec`). The write
+schema wants the **family** plus an explicit `section`; do not copy a scoped
+`group` such as `XSec_2` into `parameter.group` as if it were the family. When you write
+a parameter, pass the native family:
 
 | Parameter | Native group |
 |---|---|

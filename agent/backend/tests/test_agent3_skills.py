@@ -274,7 +274,8 @@ def test_builtin_skills_name_only_real_tools():
     # Argument and identifier examples, not tool calls.
     fields = {"candidate_ref", "candidate_a", "candidate_b", "model_ref", "geometry_id", "geometry_ids",
               "base_ref", "task_id", "run_id", "thread_id", "project_id", "call_id", "evidence_refs",
-              "skill_id", "snapshot_sha256", "parameter_ref", "section_index", "surface_index"}
+              "skill_id", "snapshot_sha256", "parameter_ref", "section_index", "surface_index",
+                  "design_binding", "candidate_label"}
     pattern = re.compile(r"\b(?:design|workspace|analysis|model|geometry|engineering|skill|kb|task|artifact|"
                          r"evidence|candidate|context|capability)_[a-z][a-z0-9_]*\b")
     seen = set()
