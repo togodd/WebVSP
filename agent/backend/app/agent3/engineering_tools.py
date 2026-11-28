@@ -743,14 +743,20 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
                 _, record = exact_result(task) if task.status == TaskStatus.succeeded else (None, None)
             except ScopeError:
                 record = None
-            pitch = pitch_slope(record, snapshot_bound=isolated_record(task, record)) if record else None
+            provenance_bound = bool(record) and isolated_record(task, record)
+            config_verified = provenance_bound and effective_config_verified(record)
+            pitch = pitch_slope(record, snapshot_bound=provenance_bound) if record else None
+            cases = [_case(item) for item in record["cases"]] if record else []
+            quality = sweep_quality(cases, snapshot_bound=config_verified) if cases else None
             if args.required_metric == "pitch_slope" and (not pitch or pitch["status"] != "available"
-                    or _sweep_consistency([_case(item) for item in record["cases"]])[0] is False):
+                    or _sweep_consistency(cases)[0] is False):
                 continue
             rows.append({"run_id": task.id, "status": task.status.value,
                          "angles": (record or {}).get("inputs", {}).get("conditions") or task.payload.get("alpha_npts"),
                          "provenance": (record or {}).get("provenance"),
-                         "has_cases": bool((record or {}).get("cases")),
+                         "has_cases": bool(cases), "case_count": len(cases),
+                         "effective_config_verified": config_verified,
+                         "quality": quality["grade"] if quality else None,
                          "pitch_slope_available": bool(pitch and pitch["status"] == "available")})
             if len(rows) >= args.limit:
                 break

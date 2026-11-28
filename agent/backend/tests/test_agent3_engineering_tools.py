@@ -124,6 +124,8 @@ def test_pitch_lookup_requires_current_snapshot_and_complete_moment_data(scope):
         ))
     result = invoke(registry, "analysis_list", model_ref=model_ref, required_metric="pitch_slope")
     assert [row["run_id"] for row in result.data["runs"]] == ["matched"]
+    assert result.data["runs"][0]["effective_config_verified"] is False
+    assert result.data["runs"][0]["quality"] in {"unverified", "insufficient", None}
     fit = invoke(registry, "analysis_get_run", run_id="matched", include=["metrics"])
     assert fit.data["metrics"]["pitch_slope"]["slope_per_deg"] == pytest.approx(-.02)
 
