@@ -46,7 +46,7 @@ export async function runEngineeringRead(api: string, args: Record<string, unkno
       // Station-level names repeat across a wing. Read each station's own bounded
       // catalogue first; this reaches Sweep on every panel without scanning the
       // whole geometry's hundreds of unrelated IDs.
-      const stationWanted = !section && !refs && [...wanted].some(name => stationNames.has(name))
+      const stationWanted = !section && !refs && (query.length > 0 || [...wanted].some(name => stationNames.has(name)))
       if (stationWanted) {
         const surfaces = await service.parameter.listSurfaces(id, identity)
         for (const surface of surfaces) {
@@ -55,7 +55,8 @@ export async function runEngineeringRead(api: string, args: Record<string, unkno
             const values = await Promise.all(stationIds.map(parameterId =>
               read.getCrossSectionParameter(station, parameterId, identity)))
             for (const value of values) {
-              if (wanted.has(value.name.toLowerCase())) collected.push(value)
+              const haystack = `${value.name} ${value.group} ${value.container}`.toLowerCase()
+              if (query ? haystack.includes(query) : wanted.has(value.name.toLowerCase())) collected.push(value)
             }
           }
         }
