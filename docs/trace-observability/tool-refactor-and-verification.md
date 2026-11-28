@@ -49,6 +49,7 @@ request, and records the exact tool sequence.
 | Tool exposure | In browser-bound turns, the five design/analysis actions stay out of the model's schema until `vsp-parameters`/`vspaero-result-audit` is loaded; unbound mode is unchanged | The full 47-tool schema was sent before any method was loaded |
 | `workspace_save_candidate` | `expected_file_version` is carried to the browser and a changed target returns `STALE_FILE` | An explicit overwrite could replace a file changed after planning |
 | `task_budget` | Receipt carries `previous`, `changed` and `reason` alongside the updated task | An approved budget change only returned the new task, so the model could not quote what changed |
+| `analysis_list` | Rows expose `case_count`, `effective_config_verified`, and `quality` alongside `pitch_slope_available` | A provenance-only run looked like a quality-verified candidate when scanning recent sweeps |
 
 ## Real Agent evidence
 
@@ -116,6 +117,10 @@ request, and records the exact tool sequence.
 - **Budget change:** a real Agent changed `analysis_limit` from 12 to 5 with reason
   `验证预算回执`; the receipt quoted `previous`, `changed`, the reason, and the updated
   `task.budget` with `analysis_used` preserved.
+- **Analysis listing:** a provenance-only sweep is now listed with
+  `effective_config_verified=false` and `quality=unverified` (or insufficient); it is no
+  longer indistinguishable from a fully configured run. No live solver evidence was
+  available to run this through the Agent this round.
 - **Baseline/improvement:** comparing a frozen `base_ref` with an 18° candidate returned
   `roles={a: baseline, b: improvement}`, `baseline_candidate=base_…`, and
   `Sweep [XSec_2] 15→18`; the Agent explicitly said `improvement` does not prove the
