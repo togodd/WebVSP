@@ -71,7 +71,12 @@ def sweep_record(result: Any, inputs: dict[str, Any]) -> dict[str, Any]:
     if overrides and (not isinstance(actual_inputs, dict) or any(
             type(actual_inputs.get(key)) not in {int, float} or actual_inputs[key] != value
             for key, value in overrides.items())):
-        raise ValueError("Solver inputs did not match the requested candidate overrides")
+        mismatches = {} if not isinstance(actual_inputs, dict) else {
+            key: {"requested": value, "actual": actual_inputs.get(key)}
+            for key, value in overrides.items()
+            if type(actual_inputs.get(key)) not in {int, float} or actual_inputs[key] != value}
+        raise ValueError("Solver inputs did not match the requested overrides: " +
+                         json.dumps(mismatches, sort_keys=True, ensure_ascii=False))
     grid = inputs["conditions"]
     points = grid["alpha_points"]
     if not isinstance(raw, list) or len(raw) != points:

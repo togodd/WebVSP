@@ -57,6 +57,13 @@ def test_rejects_results_that_do_not_match_the_captured_run(result):
         sweep_record(result, INPUTS)
 
 
+def test_override_mismatch_names_the_setting_and_values():
+    result = solver([row(-2, -4.0), row(1, -1.2), row(4, -4.0)])
+    result["sweepInputs"] = {"Sref": 100}
+    with pytest.raises(ValueError, match=r'Sref.*100.*78'):
+        sweep_record(result, {**INPUTS, "analysis_settings": {"Sref": 78}})
+
+
 @pytest.mark.parametrize('mode', ['success', 'invalid_result', 'cancelled', 'not_audited', 'wrong_project', 'audit_unavailable'])
 def test_background_collection_audit_matches_its_origin(monkeypatch, mode):
     calls, stored, audits = [], [], []
