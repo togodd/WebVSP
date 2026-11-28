@@ -3,6 +3,7 @@ import { checkedWorkspacePath } from '../api/pythonSharedFs'
 import { WORKSPACE_ROOT, workspaceFileStamp, workspacePath } from '../api/workspacePersistence'
 import type { WorkspaceChangeInput, WorkspaceChangeResult } from '../api/workspaceChanges'
 import { useWorkspaceFiles } from '../workspace/store'
+import { useStore } from '../store'
 import { markWorkspaceModelDeleted, useModelAssociation } from '../workspace/modelAssociation'
 
 export interface BrowserRunTarget { session_id: string; project_id: string; run_id: string }
@@ -79,7 +80,17 @@ export async function runAgentWorkspace(api: string, target: BrowserRunTarget, a
         next_cursor: offset + limit < entries.length ? `${offset + limit}:${scope}` : null }
     }
     case 'agent_workspace_plan_change': {
-      const plan = await changes.plan(owner, args as unknown as WorkspaceChangeInput)
+      const input = args as unknown as WorkspaceChangeInput
+      const tree = useStore.getState().tree
+      // A model opened through the test/agent file hook may not have an explicit
+      // association, but its raw workspace path is still the live object to protect.
+      const livePath = useModelAssociation.getState().path
+        ?? (tree?.rawFileName?.startsWith(`${WORKSPACE_ROOT}/`) ? tree.rawFileName : null)
+      if (input.scope?.kind === 'all_files' && livePath?.startsWith(`${WORKSPACE_ROOT}/`)) {
+        const relative = livePath.slice(WORKSPACE_ROOT.length + 1)
+        input.exclude_paths = [...new Set([...(input.exclude_paths ?? []), relative])]
+      }
+      const plan = await changes.plan(owner, input)
       return { ...plan, summary: `计划移至回收站 ${plan.file_count} 个文件` }
     }
     case 'agent_workspace_apply_change':

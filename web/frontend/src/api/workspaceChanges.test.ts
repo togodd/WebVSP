@@ -101,7 +101,8 @@ describe('workspace trash changes', () => {
     fs.mkdirTree('/work/empty')
     entries.set('/work/link', { mode: LINK, mtime: 0 })
     const plan = await service.plan(owner, { ...all, exclude_paths: ['keep', 'z'], expected_revision: service.revision })
-    expect(plan).toMatchObject({ operation: 'trash', file_count: 2, total_bytes: 3, sample_paths: ['nested/a', 'nested/deep/b'] })
+    expect(plan).toMatchObject({ operation: 'trash', file_count: 2, total_bytes: 3, sample_paths: ['nested/a', 'nested/deep/b'],
+      excluded_count: 2, excluded_paths: ['keep', 'z'] })
     expect(await service.status(owner, plan.plan_id)).toMatchObject({ receipt_state: 'not_committed', remaining_count: 4 })
     expect(fs.unlink).not.toHaveBeenCalled()
 

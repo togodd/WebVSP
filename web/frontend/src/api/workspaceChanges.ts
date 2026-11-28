@@ -23,6 +23,8 @@ export interface WorkspaceChangePlan {
   file_count: number
   total_bytes: number
   sample_paths: string[]
+  excluded_count: number
+  excluded_paths: string[]
   expires_at: string
 }
 
@@ -306,6 +308,8 @@ export function createWorkspaceChanges(fs: ChangeFs, persistence: WorkspacePersi
         return {
           operation: 'trash', plan_id: id, workspace_id: owner.workspaceId, workspace_revision: revision,
           file_count: manifest.length, total_bytes: totalBytes, sample_paths: paths.slice(0, MAX_SAMPLE_PATHS).map(relative),
+          excluded_count: scope.exclusions.size,
+          excluded_paths: [...scope.exclusions].sort().slice(0, MAX_SAMPLE_PATHS).map(relative),
           expires_at: new Date(expiresAt).toISOString(),
         }
       })
