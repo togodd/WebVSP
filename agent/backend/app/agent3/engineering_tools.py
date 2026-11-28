@@ -987,11 +987,13 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
                 continue
             included.append({**_descriptor(artifact), "run_id": task_id})
             observations = [_case(item) for item in record["cases"]]
-            verified_input = isolated_record(task, record)
+            provenance_bound = isolated_record(task, record)
+            verified_input = provenance_bound and effective_config_verified(record)
             quality = sweep_quality(observations, snapshot_bound=verified_input)
             evidence.append({"source": _descriptor(artifact), "run_id": task_id,
                              "inputs": run_inputs(task, record), "recorded_case_count": len(observations),
-                             "snapshot_verified": verified_input, "quality": quality,
+                             "snapshot_verified": provenance_bound,
+                             "effective_config_verified": verified_input, "quality": quality,
                              "convergence_threshold": MAX_LOG10_RESIDUAL if verified_input else None,
                              "best_eligible_case": best_case(observations) if quality["grade"] == "verified" else None,
                              "recorded_cases": observations[:41], "cases_truncated": len(observations) > 41})
@@ -1003,12 +1005,14 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
                           "<h1>Selected WebVSP sweep evidence</h1><p>Each result identifies its producing run and states whether the snapshot was verified. Reported rankings use the stated residual threshold and sampled angles.</p>",
                           "<pre>", html.escape(json.dumps({"evidence": evidence, "missing": missing}, ensure_ascii=False, indent=2)),
                           "</pre></body></html>"))
+        verified = bool(evidence) and all(item["quality"]["grade"] == "verified" for item in evidence)
         artifact = state.artifacts.create(artifact_id=uuid4().hex, project_id=project_id, artifact_type="report_html",
                                           data=report.encode("utf-8"), metadata={"included": included, "missing": missing,
-                                                                                 "verified": False, "scope": "explicit_evidence_refs"})
+                                                                                 "verified": verified, "scope": "explicit_evidence_refs"})
         state.database.save_artifact(artifact)
         return _result("Created a report from the selected sweep evidence", {
-            **_descriptor(artifact), "included": included, "missing": missing, "verified": False,
+            **_descriptor(artifact), "included": included, "missing": missing, "verified": verified,
+            "quality_grades": [item["quality"]["grade"] for item in evidence],
         }, effect="committed")
 
     def open_artifact(args: ArtifactGet) -> ToolResult:
