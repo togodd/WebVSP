@@ -553,12 +553,7 @@ class LangChainRuntime(Runtime):
                         pending.append((interrupt_id, value.get("args") or {}))
                         self._pending_question_specs = pending
                         continue
-                    approval_id, tool, args = self._approval_from_interrupt(thread, run, value, interrupt_id)
-                    self.store.append_event(thread.id, "approval_requested", {
-                        "approval_id": approval_id, "tool": tool, "args": args,
-                        "framework": "langchain",
-                    }, run.id)
-                    self.store.mark_execution_phase(thread.id, run.id, "waiting_approval")
+                    self._approval_from_interrupt(thread, run, value, interrupt_id)
                 continue
             if isinstance(update, dict) and "todos" in update:
                 todos = update.get("todos") or []
@@ -611,7 +606,7 @@ class LangChainRuntime(Runtime):
                         "duration_ms": artifact.get("duration_ms") if isinstance(artifact, dict) else None,
                     }, run.id)
 
-    def _approval_from_interrupt(self, thread: Any, run: Any, value: Any, interrupt_id: str | None = None) -> tuple[str, str, dict]:
+    def _approval_from_interrupt(self, thread: Any, run: Any, value: Any, interrupt_id: str | None = None) -> None:
         """Turn a HITL interrupt into our approval row so the UI can decide it."""
         from app.agent3.tools import approval_for
 
@@ -628,8 +623,7 @@ class LangChainRuntime(Runtime):
                                 f"{tool} 需要确认（LangChain 中断）",
                                 project_id=thread.project_id)
         approval.interrupt_id = interrupt_id
-        self.store.save_approval(approval)
-        return approval.id, tool, args
+        self.store.publish_approval(approval)
 
     def _finish_if_done(self, thread: Any, run: Any) -> None:
         if not self.store.can_dispatch(thread.id, run.id):

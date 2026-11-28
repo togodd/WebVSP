@@ -674,8 +674,20 @@ class AgentStore:
 
     # -------------------------------------------------------------- approvals
 
-    def save_approval(self, approval: Approval) -> Approval:
-        with self._connect() as connection:
+    def publish_approval(self, approval: Approval) -> bool:
+        """Publish a native interrupt once, only while its run still owns the thread."""
+        with closing(self._connect(load_vec=False)) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            thread = connection.execute("SELECT t.active_run_id FROM a3_threads t JOIN a3_runs r ON r.thread_id=t.id"
+                                        " WHERE t.id=? AND r.id=? AND r.status='running'",
+                                        (approval.thread_id, approval.run_id)).fetchone()
+            if not thread or thread["active_run_id"] not in (None, approval.run_id):
+                return False
+            if approval.interrupt_id and connection.execute(
+                    "SELECT 1 FROM a3_approvals WHERE run_id=? AND json_extract(payload,'$.interrupt_id')=? LIMIT 1",
+                    (approval.run_id, approval.interrupt_id)).fetchone():
+                connection.execute("UPDATE a3_threads SET status='waiting_approval' WHERE id=?", (approval.thread_id,))
+                return False
             connection.execute(
                 "INSERT INTO a3_approvals (id, thread_id, run_id, payload, status, reason, created_at)"
                 " VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -683,7 +695,12 @@ class AgentStore:
                  _json(approval.model_dump(mode="json")), approval.status,
                  approval.reason, utcnow().isoformat()),
             )
-        return approval
+            self._append_event(connection, approval.thread_id, "approval_requested", {
+                "approval_id": approval.id, "tool": approval.call.name, "args": approval.call.arguments,
+                "framework": "langchain",
+            }, approval.run_id)
+            connection.execute("UPDATE a3_threads SET status='waiting_approval' WHERE id=?", (approval.thread_id,))
+            return True
 
     def get_approval(self, approval_id: str) -> Approval | None:
         with self._connect() as connection:

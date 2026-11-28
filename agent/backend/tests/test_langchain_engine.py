@@ -111,6 +111,28 @@ def test_stop_expires_pending_approval_before_it_can_write_or_grant():
         assert state.a3store.get_thread(tid).status == "paused"
 
 
+def test_parallel_approval_replay_does_not_duplicate_pending_cards():
+    class TwoApprovals(ToolThenAnswer):
+        def _generate(self, messages, **kwargs):
+            if any(isinstance(message, ToolMessage) for message in messages):
+                return super()._generate(messages, **kwargs)
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content='', tool_calls=[
+                {'name': 'memory_propose', 'id': f'proposal_{n}', 'args': {'text': f'Preference {n}', 'kind': 'preference'}} for n in range(2)
+            ]))])
+
+    with _client(TwoApprovals()) as client:
+        state = client.app.state.agent
+        pid, tid = _thread(client)
+        run = state.a3store.create_run(tid)
+        LangChainRuntime(state, state.a3store).run_turn(state.a3store.get_thread(tid), run, 'Remember two facts')
+        approvals = [event.payload['approval_id'] for event in state.a3store.list_events(tid) if event.type == 'approval_requested']
+        assert len(approvals) == 2
+        for approval in approvals:
+            assert client.post(f'/api/agent3/approvals/{approval}', json={'approved': True}).status_code == 200
+        assert len([event for event in state.a3store.list_events(tid) if event.type == 'approval_requested']) == 2
+        assert len(client.get('/api/agent3/memory', params={'project_id': pid}).json()) == 2
+
+
 def test_native_agent_stops_after_repeated_no_progress_without_using_the_batch_cap(monkeypatch):
     from app.agent3.models import ToolResult, ToolSpec
     from app.agent3.tools import Registry
