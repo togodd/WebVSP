@@ -8,7 +8,7 @@ import pytest
 
 from app.agent3.engineering_tools import register_engineering_tools
 from app.agent3.models import ToolCall
-from app.agent3.tools import Registry
+from app.agent3.tools import Registry, ToolError
 from app.artifacts.store import ArtifactStore
 from app.compute.host import HostError
 from app.domain.schemas import Project, Task, TaskEvent, TaskStatus, TaskType
@@ -174,6 +174,41 @@ def test_wing_topology_distinguishes_surface_and_outer_panel_ids(scope):
     assert surface["id"] == "surface" and surface["outer_section_id"] == "outer"
     assert "outer_section_id" not in empty and "outer_section_id" not in truncated
     assert len(truncated["xsecs"]) == 64 and truncated["section_count"] == 65
+    semantics = result.data["section_semantics"]
+    assert semantics["root_station_index"] == 0 and semantics["physical_panel_count"] == 2
+    assert semantics["panels"] == [
+        {"panel_index": 1, "root_section_index": 0, "tip_section_index": 1,
+         "root_station_id": "root", "tip_station_id": "inner"},
+        {"panel_index": 2, "root_section_index": 1, "tip_section_index": 2,
+         "root_station_id": "inner", "tip_station_id": "outer"},
+    ]
+
+
+def test_geometry_requested_names_report_only_what_was_not_found(scope):
+    registry = registry_for(scope)
+    ref = invoke(registry, "model_inspect").data["model_ref"]
+    data = invoke(registry, "geometry_inspect", model_ref=ref, geometry_id="wing", include=["parameters"],
+                  parameter_names=["TotalSpan", "NoSuchParameter"]).data
+    assert data["requested_parameters"] == ["TotalSpan", "NoSuchParameter"]
+    assert data["unmatched_parameters"] == ["NoSuchParameter"]
+
+
+def test_geometry_timeout_is_actionable_and_retryable(scope):
+    browser = scope[1]
+
+    def timed_out(api, args):
+        if api == "engineering_geometry_inspect":
+            raise ToolError("browser read timed out", code="HOST_TIMEOUT")
+        return browser(api, args)
+
+    registry = registry_for(scope, browser_call=timed_out)
+    ref = invoke(registry, "model_inspect").data["model_ref"]
+    result = invoke(registry, "geometry_inspect", model_ref=ref, geometry_id="wing", include=["parameters"],
+                    parameter_names=["TotalSpan"])
+    check_error(result, "HOST_TIMEOUT")
+    assert result.data["error"]["retryable"] is True
+    assert "fewer parameter_names" in result.data["error"]["next_action"]
+    assert result.data["error"]["code"] != "ENGINE_ERROR"
 
 
 @pytest.mark.parametrize("selector", [

@@ -59,9 +59,12 @@ def call_browser(state: Any, session_id: str | None, project_id: str, run_id: st
                 args, "The browser stopped answering during the save.", code="OUTCOME_UNKNOWN",
             ) from e
         if timed_out:
+            if api in {"engineering_geometry_inspect", "engineering_model_inspect"}:
+                guidance = "Narrow the read (fewer parameter_names) or retry once; do not repeat the identical broad read."
+            else:
+                guidance = "A large candidate can exceed that; retry once, and if it repeats, split the operations into smaller batches."
             raise ToolError(
-                f"The browser did not answer within {timeout_for(api)} s. A large candidate can exceed that; "
-                "retry once, and if it repeats, split the operations into smaller batches.",
+                f"The browser did not answer within {timeout_for(api)} s. {guidance}",
                 code="HOST_TIMEOUT", effect_state="no_change", next_action="retry_browser_call") from e
         mutating_calls = {
             "agent_workspace_apply_change", "agent_workspace_restore", "agent_workspace_write_text",

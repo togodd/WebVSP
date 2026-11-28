@@ -21,7 +21,7 @@ from app.agent3.isolated_jobs import PROVENANCE, MAX_LOG10_RESIDUAL, compatible_
 from app.agent3.pitch_metrics import pitch_slope
 from app.agent3.models import ToolResult, ToolSpec
 from app.agent3.run_audit import solver_audit_origin
-from app.agent3.tools import Registry
+from app.agent3.tools import Registry, ToolError
 from app.compute.host import Cancelled, HostError
 from app.domain.schemas import TERMINAL_TASK_STATUSES, Artifact, Task, TaskStatus, TaskType
 
@@ -40,6 +40,8 @@ _ROUTE_ERRORS = {
     "HOST_OFFLINE": "Reconnect the project's browser and read the model again.",
     "INVALID_ARGUMENT": "Check the requested geometry and section IDs.",
     "UNSUPPORTED_OPERATION": "Choose a browser-supported read.",
+    "HOST_TIMEOUT": "The live browser read timed out. Retry once with fewer parameter_names, or inspect a frozen candidate with design_candidate_inspect.",
+    "BROWSER_TOOL_FAILED": "The browser did not complete the read. Reconnect and retry; change the scope instead of repeating the identical call.",
     "ENGINE_ERROR": "Read the model again or inspect it directly in the browser.",
 }
 _PAGE_SIZE = 20
@@ -380,7 +382,7 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
     def call_browser(api: str, args: dict[str, Any], shape: type[BaseModel]) -> Any:
         def reject(code: str) -> None:
             raise ScopeError(code, "The scoped browser read failed.", _ROUTE_ERRORS[code],
-                             retryable=code == "HOST_OFFLINE")
+                             retryable=code in {"HOST_OFFLINE", "HOST_TIMEOUT"})
 
         try:
             value = browser_call(api, args)
@@ -388,7 +390,10 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
             raise
         except Exception as error:
             prefix = str(error).partition(":")[0]
-            code = getattr(error, "code", None) or prefix
+            code = getattr(error, "code", None)
+            if not code and isinstance(error, ToolError):
+                code = (error.data or {}).get("code")
+            code = code or prefix
             if isinstance(code, str) and code in _ROUTE_ERRORS:
                 reject(code)
             if isinstance(error, HostError):
@@ -547,6 +552,23 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
                 entry = [item.model_dump(exclude_none=False) for item in items[:64]]
             data[name] = entry
             data[f"{name}_count"] = len(items)
+        if is_wing and read.sections:
+            primary = read.sections[0]
+            stations = [item if isinstance(item, str) else item.id for item in primary.xsecs]
+            data["section_semantics"] = {
+                "root_station_index": 0,
+                "physical_panel_count": max(len(stations) - 1, 0),
+                "note": "Station 0 is the root airfoil, not a physical panel. Panel i runs from station i-1 to station i.",
+                "panels": [{"panel_index": i, "root_section_index": i - 1, "tip_section_index": i,
+                            "root_station_id": stations[i - 1], "tip_station_id": stations[i]}
+                           for i in range(1, len(stations))][:48],
+            }
+        if args.parameter_names:
+            found = {item.name.casefold() for item in (read.parameters or [])}
+            data["requested_parameters"] = list(args.parameter_names)
+            if "parameter_scan_truncated" not in read.missing:
+                data["unmatched_parameters"] = [name for name in args.parameter_names
+                                                if name.casefold() not in found]
         if "constraints" in args.include:
             data["constraints"] = None
             missing.append("driver constraints unavailable; active flags and numeric limits are not driver constraints")
