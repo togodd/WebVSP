@@ -174,10 +174,12 @@ def register_task_tools(registry: Registry, runtime: Any, project_id: str) -> No
         for name, value in limits.items():
             if value < task["budget"][name.replace("_limit", "_used")]:
                 raise ToolError("A budget limit cannot be below usage already consumed.", code="TASK_BUDGET_BELOW_USAGE")
+        previous = {key: task["budget"][key] for key in ("analysis_limit", "analysis_used", "model_limit", "model_used")}
         updated = tasks.update(task["id"], budget={**task["budget"], **limits},
                                expected_version=parsed.expected_version or task["version"])
         emit(updated)
-        return ToolResult(call_id="", ok=True, summary="Approved task budget updated.", data={"task": updated})
+        return ToolResult(call_id="", ok=True, summary="Approved task budget updated.",
+                          data={"task": updated, "previous": previous, "changed": limits, "reason": parsed.reason})
 
     def ask(args):
         QuestionArgs.model_validate(args)

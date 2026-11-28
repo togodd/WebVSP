@@ -151,6 +151,9 @@ def test_budget_preserves_usage_enforces_caps_and_compares_version(setup):
     assert result.ok
     budget = result.data["task"]["budget"]
     assert budget == {"analysis_limit": 20, "analysis_used": 1, "model_limit": 200, "model_used": 0}
+    assert result.data["previous"] == {"analysis_limit": 12, "analysis_used": 1, "model_limit": 500, "model_used": 0}
+    assert result.data["changed"] == {"analysis_limit": 20, "model_limit": 200}
+    assert result.data["reason"] == "More work"
     assert setup.events[-1][1] == "task_progress"
 
 
