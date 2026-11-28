@@ -58,7 +58,7 @@ request, and records the exact tool sequence.
 | `design_candidate_analyze` | `analysis_settings` now accepts `GeomSet`/`ThinGeomSet` as well as flow/reference overrides | Candidate sweeps had no way to resolve the same thick/thin overlap |
 | Solver override diagnostics | A mismatch lists each setting's requested and actual value instead of one generic sentence | A candidate sweep failed with "inputs did not match" but did not say which reference was rejected |
 | Candidate reference mode | `RefFlag` is an accepted solver setting, and `GeomSet`/`ThinGeomSet` are checked against `geometryInputs`, not the sweep file | Explicit candidate references and thin-set overrides were rejected by the wrong input dump |
-| Candidate reference check | `design_candidate_analyze` compares requested `Sref/bref/cref` to stored native totals and reports `matches`/`matched_geometry` | The reference and candidate area looked consistent but only by hand inspection |
+| Candidate reference check | `design_candidate_analyze` compares requested `Sref/bref/cref` to stored native totals and reports `matches`/`status`/`missing_fields`; live analysis does the same for wing totals | A live check with missing `TotalSpan/TotalChord` was reported as a mismatch, which overstated what was known |
 
 ## Real Agent evidence
 
@@ -143,7 +143,9 @@ request, and records the exact tool sequence.
   not claim verified improvement.
 - **Reference check:** the candidate's stored totals (78/40/2.2) now travel with a
   `reference_check`; a matching override is explicit evidence, a mismatch is reported
-  rather than silently assumed.
+  rather than silently assumed. A live attempt found only `TotalArea` and therefore now
+  reports `status=insufficient`, `matches=null`, `missing_fields=["bref","cref"]` instead
+  of calling the values mismatched.
 - **Candidate overwrite:** a save with an explicit `expected_file_version` forwards it to
   the browser; the browser refuses a changed target with `STALE_FILE` instead of replacing
   it. The test drives this through the registry/browser boundary; no live stale overwrite
