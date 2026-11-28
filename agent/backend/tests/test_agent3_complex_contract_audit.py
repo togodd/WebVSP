@@ -65,7 +65,6 @@ def test_analysis_does_not_verify_absent_effective_configuration(scope):
     assert grade != "verified" and reference_is_verified is not True
 
 
-@_gap("The same-condition comparator ignores control deflection in the recorded solver setup.")
 def test_sweep_compare_does_not_rank_different_control_settings():
     inputs = {**INPUTS, "solver_build": "b" * 64}
     left = sweep_record(_solver_reply(), inputs)

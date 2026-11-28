@@ -37,6 +37,15 @@ def compare_sweeps(a: dict[str, Any], b: dict[str, Any], *, alpha: float | None,
             {key: value for key, value in settings[0].items() if key not in _CASE_SETTINGS}
             != {key: value for key, value in settings[1].items() if key not in _CASE_SETTINGS}):
         return None, "Effective solver settings are missing or differ."
+    # setup text carries control-surface deflections and other solver switches that
+    # are not in sweep_inputs. Different text may be a different physical experiment.
+    setups = [((record.get("solver") or {}).get("setup")
+               if isinstance(record.get("solver"), dict) else None) for record in (a, b)]
+    if any(item is not None for item in setups):
+        if not all(isinstance(item, str) and item.strip() for item in setups):
+            return None, "Solver setup was not recorded for both sweeps."
+        if " ".join(setups[0].split()) != " ".join(setups[1].split()):
+            return None, "The solver setup differs (including control deflection or solver switches); coefficients are not directly comparable."
     cases = [record["cases"] for record in (a, b)]
     flow = [{key: _finite(rows[0].get(key)) for key in _FLOW} for rows in cases]
     if (any(value is None for row in flow for value in row.values()) or flow[0] != flow[1]
