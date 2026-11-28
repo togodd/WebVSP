@@ -79,7 +79,8 @@ try {
       const approvalId = event.payload.approval_id
       if (!approvalId || decided.has(approvalId) || handledApprovals.has(approvalId)) continue
       handledApprovals.add(approvalId)
-      const approved = approveTools.has(String(event.payload.tool ?? ''))
+      const toolName = String(event.payload.tool ?? '').replaceAll('.', '_')
+      const approved = approveTools.has(toolName)
       await api(`/api/agent3/approvals/${approvalId}`, { approved, scope: 'once' }).catch(() => {})
     }
     if (snapshot.thread.status === 'waiting_question') break
@@ -93,7 +94,7 @@ try {
   const issues = []
   if (state.status !== 'done') issues.push(`run-${state.status}`)
   if (calls.some(tool => String(tool).startsWith(forbidden))) issues.push(`removed-tool-called:${calls.find(tool => String(tool).startsWith(forbidden))}`)
-  if (!calls.some(tool => String(tool).startsWith(expected))) issues.push(`expected-family-not-used:${expected}`)
+  if (!calls.some(tool => String(tool).replaceAll('.', '_').startsWith(expected))) issues.push(`expected-family-not-used:${expected}`)
   const result = { project: project.id, thread: thread.id, run: run.id, status: state.status,
     tool_calls: calls, issues, assistant }
   await writeFile(join(out, 'smoke.json'), JSON.stringify({ ...result, events }, null, 2) + '\n', { flag: 'wx' })
