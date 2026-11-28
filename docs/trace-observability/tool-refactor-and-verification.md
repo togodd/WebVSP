@@ -25,6 +25,8 @@ request, and records the exact tool sequence.
 | `2e50211` | Reused provider tool-call IDs are rewritten before ToolNode dispatch | Duplicate IDs across turns replayed a stale `ToolMessage` |
 | `cdbab20` | Approval POST claims synchronously and returns; the graph resumes on a worker | A4's approval request blocked for the whole turn and timed out |
 | `edce698` | Build/edit receipts include final `TotalSpan`, `TotalProjectedSpan`, `TotalArea`, `TotalChord`, `TotalAR` | A4 saved correct geometry but could not verify the final totals without another inspect |
+| `8cfd2a0` | `workspace_save_candidate` requires a `.vsp3` path | A native candidate could be written under a misleading extension |
+| `ba390aa` | Same-condition comparison rejects different solver `setup` (including control deflection) | A control-deflection change could be reported as a 100% L/D gain |
 
 ## Real Agent evidence
 
@@ -51,8 +53,8 @@ request, and records the exact tool sequence.
 
 ## Test status
 
-- Backend: `625 passed, 1 xfailed` after the approval/ID work; the remaining strict
-  xfail is the known same-condition comparator control-deflection gap.
+- Backend: `627 passed, 0 xfailed` after the final comparator fix; all previously
+  characterized audit gaps now pass their desired-behavior tests.
 - Frontend: `npx tsc -b`; `designBridge.test.ts` 9/9; judge/audit Node tests are
   unchanged by these tool edits.
 - Real VSPAERO sweep validation on a full model was blocked by this headless
