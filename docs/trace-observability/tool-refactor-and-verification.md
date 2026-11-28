@@ -34,6 +34,7 @@ request, and records the exact tool sequence.
 | `bfd115a` | `design_candidate_apply` returns the applied candidate's label/role/totals and snapshot | The live model changed, but the apply receipt had no model identity to quote |
 | `e9f6242` | Live `geometry_inspect` reads each station's own catalogue for repeated names; returns all matches plus `ambiguous_parameter_names`; adds `parameter_query` | The 737-ID flat scan stopped after 48 IDs and returned zero `Sweep` values on a real wing |
 | `22b6688` | `workspace_mkdir` reports `created_paths` and `effect_state=unknown` on a partial failure | A later segment could fail after parents were created, yet the tool said `no_change` |
+| `47b8973` | `python_run` maps a page-side `{ok:false, error}` to an outer failed tool result | The model could mistake a failed script for a successful measurement because the outer result was `ok=true` |
 
 ## Real Agent evidence
 
@@ -62,6 +63,8 @@ request, and records the exact tool sequence.
 - **Saved-object binding:** a save task returned the exact durable SHA-256 and
   candidate totals; the final answer quoted them and separately verified that the live
   model still had the original `Sweep=15°`.
+- **Python failure:** an intentional `ValueError` returned outer `ok=false`, `data.ok=false`,
+  and `PYTHON_ERROR: intentional`; the Agent did not present it as a successful run.
 - **Baseline/improvement:** comparing a frozen `base_ref` with an 18° candidate returned
   `roles={a: baseline, b: improvement}`, `baseline_candidate=base_…`, and
   `Sweep [XSec_2] 15→18`; the Agent explicitly said `improvement` does not prove the
@@ -80,9 +83,9 @@ request, and records the exact tool sequence.
 
 ## Test status
 
-- Backend: `636 passed, 0 xfailed` after the Agent-behavior, live-geometry and
-  workspace-folder changes; all previously characterized audit gaps now pass their
-  desired-behavior tests.
+- Backend: `637 passed, 0 xfailed` after the Agent-behavior, live-geometry,
+  workspace-folder and Python-error changes; all previously characterized audit gaps
+  now pass their desired-behavior tests.
 - Frontend: `npx tsc -b`; `designBridge.test.ts` 9/9; judge/audit Node tests are
   unchanged by these tool edits.
 - Real VSPAERO sweep validation on a full model was blocked by this headless
