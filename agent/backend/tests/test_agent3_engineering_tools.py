@@ -395,6 +395,38 @@ def test_submit_reuses_only_matching_snapshot_build_grid_and_usable_job(scope):
     assert scan()["run_id"] == "job-5" and len(starts) == 5
 
 
+def test_get_run_reports_which_candidate_or_live_model_it_belongs_to(scope):
+    from app.agent3.isolated_jobs import PROVENANCE
+
+    state, _ = scope
+    candidate = state.artifacts.create(
+        artifact_id="cand-v2", project_id=PROJECT, artifact_type="design_candidate_vsp3",
+        data=b"candidate bytes", metadata={"label": "v2", "derived_from": "cand-v1"},
+    )
+    state.database.save_artifact(candidate)
+    inputs = {"snapshot_sha256": candidate.content_hash, "candidate_ref": candidate.id}
+    state.database.save_task(Task(id="bound-run", project_id=PROJECT, task_type=TaskType.isolated_vspaero,
+                                 status=TaskStatus.succeeded, payload={"mode": "sweep", "inputs": inputs}))
+    cases = [{"alpha": alpha, "cl": .1 * alpha, "cd": .02, "ld": 5.0, "converged": True, "residual": -4}
+             for alpha in (0, 1, 2)]
+    state.database.save_artifact(state.artifacts.create(
+        artifact_id="bound-evidence", project_id=PROJECT, artifact_type="aero_result",
+        metadata={"mode": "sweep", "task_id": "bound-run"},
+        json_payload={"mode": "sweep", "provenance": PROVENANCE, "inputs": inputs, "cases": cases,
+                      "sweep_inputs": {"AlphaStart": 0, "AlphaEnd": 2},
+                      "geometry_inputs": {"snapshot_sha256": candidate.content_hash},
+                      "reference": {"sref": 1.0, "bref": 1.0, "cref": 1.0,
+                                    "xcg": 0.0, "ycg": 0.0, "zcg": 0.0}},
+    ))
+    result = invoke(registry_for(scope), "analysis_get_run", run_id="bound-run")
+    assert result.ok, result
+    assert result.data["design_binding"] == {
+        "candidate_ref": candidate.id, "live_model": False, "candidate_label": "v2",
+        "derived_from": "cand-v1", "candidate_snapshot_sha256": candidate.content_hash,
+        "snapshot_matches": True,
+    }
+
+
 def test_evidence_verify_refuses_unverified_effective_configuration(scope):
     from app.agent3.isolated_jobs import PROVENANCE
 

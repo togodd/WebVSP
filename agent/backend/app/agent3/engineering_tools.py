@@ -761,13 +761,26 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
         cases = [_case(item) for item in record["cases"]] if record is not None else []
         verified = isolated_record(task, record) and effective_config_verified(record)
         quality = sweep_quality(cases, snapshot_bound=verified)
+        inputs = run_inputs(task, record) if record is not None else (task.payload.get("inputs") or {})
+        candidate_ref = inputs.get("candidate_ref")
+        design_binding: dict[str, Any] = {"candidate_ref": candidate_ref, "live_model": not candidate_ref}
+        if candidate_ref:
+            candidate = state.database.get_artifact(str(candidate_ref))
+            if candidate is not None and candidate.project_id == project_id:
+                design_binding.update({
+                    "candidate_label": (candidate.metadata or {}).get("label"),
+                    "derived_from": (candidate.metadata or {}).get("derived_from"),
+                    "candidate_snapshot_sha256": candidate.content_hash,
+                    "snapshot_matches": candidate.content_hash == inputs.get("snapshot_sha256"),
+                })
         data: dict[str, Any] = {"run_id": task.id, "run_status": task.status.value, "progress": task.progress,
                                 "stage": task.current_node, "terminal": task.status in TERMINAL_TASK_STATUSES,
                                 "cancellation_requested": task.cancellation_requested,
                                 "failure": {"message":str((getattr(task, "error", None) or {}).get("message", "Analysis failed"))[:500]} if task.status == TaskStatus.failed else None,
-                                "source": PROVENANCE if isolated_record(task, record) else "legacy_task" if task.task_type == TaskType.vspaero else "isolated_browser_job"}
+                                "source": PROVENANCE if isolated_record(task, record) else "legacy_task" if task.task_type == TaskType.vspaero else "isolated_browser_job",
+                                "design_binding": design_binding}
         if "inputs" in include:
-            data["inputs"] = run_inputs(task, record)
+            data["inputs"] = inputs
         if "metrics" in include:
             reference = (record or {}).get("reference")
             data["metrics"] = ({"recorded_case_count": len(cases),
@@ -1022,7 +1035,7 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
     register("analysis_submit", "Freeze the current browser model and run an isolated alpha sweep, returning run_id; read analysis_get_run for the result. No live model edits. Reuse compatible evidence first; new candidates/conditions may be analysed within the task budget.",
              "analysis", AnalysisSubmit, submit, effect="execute", host="page", approval="auto",
              cost="expensive")
-    register("analysis_get_run", "Read one project-owned sweep by run_id. Returns coefficient samples, reference values and metrics.pitch_slope (dCm/dalpha) directly.",
+    register("analysis_get_run", "Read one project-owned sweep by run_id. Returns design_binding (candidate vs live model), coefficient samples, reference values and metrics.pitch_slope (dCm/dalpha) directly.",
              "analysis", RunGet, get_run)
     register("analysis_list", "Find reusable sweeps. For the current model pass model_ref. For dCm/dalpha pass required_metric=pitch_slope. If none match, submit a new sweep.",
              "analysis", RunList, list_runs)
