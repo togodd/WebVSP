@@ -461,6 +461,8 @@ class AnalysisSettings(Strict):
     Ycg: Annotated[Number, Field(ge=-1e12, le=1e12)] | None = None
     Zcg: Annotated[Number, Field(ge=-1e12, le=1e12)] | None = None
     WakeNumIter: int | None = Field(default=None, ge=3, le=255)
+    RefFlag: int | None = Field(default=None, ge=0, le=1,
+        description="VSPAERO reference mode: 0 selects manual reference dimensions; 1 uses automatic geometry references. Explicit Sref/bref/cref require 0.")
     GeomSet: int | None = Field(default=None, ge=-1, le=999,
         description="VSPAERO thick-geometry set index; 0=all, 1=shown, -1=none.")
     ThinGeomSet: int | None = Field(default=None, ge=-1, le=999,

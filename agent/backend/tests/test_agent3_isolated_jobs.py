@@ -64,6 +64,14 @@ def test_override_mismatch_names_the_setting_and_values():
         sweep_record(result, {**INPUTS, "analysis_settings": {"Sref": 78}})
 
 
+def test_geometry_set_overrides_are_checked_against_the_mesh_inputs():
+    result = solver([row(-2, -4.0), row(1, -1.2), row(4, -4.0)])
+    result["geometryInputs"] = {"GeomSet": 1, "ThinGeomSet": -1}
+    result["sweepInputs"] = {"GeomSet": 1, "ThinGeomSet": 1}
+    record = sweep_record(result, {**INPUTS, "analysis_settings": {"ThinGeomSet": -1}})
+    assert record["geometry_inputs"]["ThinGeomSet"] == -1
+
+
 @pytest.mark.parametrize('mode', ['success', 'invalid_result', 'cancelled', 'not_audited', 'wrong_project', 'audit_unavailable'])
 def test_background_collection_audit_matches_its_origin(monkeypatch, mode):
     calls, stored, audits = [], [], []

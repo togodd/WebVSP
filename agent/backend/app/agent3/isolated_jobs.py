@@ -66,15 +66,20 @@ def sweep_record(result: Any, inputs: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(solver, dict) or solver.get("exitCode") != 0 or not result.get("rootId"):
         raise ValueError("The isolated solver did not finish successfully")
     raw = result.get("cases")
-    overrides = inputs.get("analysis_settings") or {}
+    overrides = {**(inputs.get("analysis_settings") or {}), **(inputs.get("solver_overrides") or {})}
     actual_inputs = result.get("sweepInputs")
-    if overrides and (not isinstance(actual_inputs, dict) or any(
-            type(actual_inputs.get(key)) not in {int, float} or actual_inputs[key] != value
-            for key, value in overrides.items())):
-        mismatches = {} if not isinstance(actual_inputs, dict) else {
-            key: {"requested": value, "actual": actual_inputs.get(key)}
-            for key, value in overrides.items()
-            if type(actual_inputs.get(key)) not in {int, float} or actual_inputs[key] != value}
+    actual_geometry = result.get("geometryInputs")
+    geometry_keys = {"GeomSet", "ThinGeomSet"}
+    # ThinGeomSet/GeomSet live in the VSPAEROComputeGeometry input set; flow,
+    # reference and iteration settings live in the sweep input set.
+    mismatches = {}
+    for key, value in overrides.items():
+        actual = actual_geometry.get(key) if key in geometry_keys and isinstance(actual_geometry, dict) else (
+            actual_inputs.get(key) if isinstance(actual_inputs, dict) else None)
+        if type(actual) not in {int, float} or actual != value:
+            mismatches[key] = {"requested": value, "actual": actual,
+                               "source": "geometry" if key in geometry_keys else "sweep"}
+    if mismatches:
         raise ValueError("Solver inputs did not match the requested overrides: " +
                          json.dumps(mismatches, sort_keys=True, ensure_ascii=False))
     grid = inputs["conditions"]

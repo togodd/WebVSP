@@ -8,7 +8,7 @@ export interface IsolatedSweepConditions {
 }
 
 export type SweepSettings = Partial<Record<'MachStart' | 'BetaStart' | 'ReCref' | 'Vinf' | 'Rho' |
-  'Sref' | 'bref' | 'cref' | 'Xcg' | 'Ycg' | 'Zcg' | 'WakeNumIter' | 'GeomSet' | 'ThinGeomSet', number>>
+  'Sref' | 'bref' | 'cref' | 'Xcg' | 'Ycg' | 'Zcg' | 'WakeNumIter' | 'RefFlag' | 'GeomSet' | 'ThinGeomSet', number>>
 
 export interface IsolatedSweepResult {
   snapshotSha256: string
@@ -513,7 +513,7 @@ function isolatedWorker(importModule: (url: string) => Promise<unknown>, measure
     }
     const getSurfaces = (id: string) => call<DesignSurface[]>('geomXSecs', id)
     const parameterIds = (owner: string, section?: string) => call<string[]>(section ? 'xsecParmIDs' : 'geomParmIDs', section ?? owner)
-    const sweepConfigKeys = ['MachStart', 'BetaStart', 'ReCref', 'Vinf', 'Rho', 'Sref', 'bref', 'cref', 'Xcg', 'Ycg', 'Zcg', 'WakeNumIter']
+    const sweepConfigKeys = ['MachStart', 'BetaStart', 'ReCref', 'Vinf', 'Rho', 'Sref', 'bref', 'cref', 'Xcg', 'Ycg', 'Zcg', 'WakeNumIter', 'RefFlag']
     async function sweepSettingContainer() {
       const ids = await call<string[]>('liveApi', 'FindContainersWithName', `Vs\x1f${packet('VSPAEROSettings')}`)
       if (ids.length !== 1) throw new Error('OpenVSP could not identify the captured VSPAERO settings')
