@@ -160,6 +160,11 @@ request, and records the exact tool sequence.
 - **Compact inputs:** a run receipt now returns 28 actionable keys (split/alpha/flow/
   reference/sets) plus `actual_solver_input_count` and `...omitted`, instead of the full
   native sweep dump; `actual_geometry_inputs` remains the authority for sets.
+- **Report flow:** a real Agent ran a single-point sweep (`succeeded`, `quality=sampled`),
+  built an HTML report from only its `aero_result` (`verified=false`, 6745 bytes), and
+  read the first 500 characters of that report. `missing=[]`, range 0–500, total 6745;
+  the Agent kept the sampled/uncovnerged caveat instead of presenting the report as a
+  verified result.
 - **Candidate settings:** a real candidate read with `include_analysis_settings=true`
   returned all 13 native VSPAERO settings (MachStart=0, BetaStart=0, ReCref=1e7, ...,
   RefFlag=0) after the validator stopped comparing them to the 15-field override schema.
