@@ -368,7 +368,7 @@ class CatalogGeometry(Strict):
     origin: list[float] | None = Field(default=None, min_length=3, max_length=3)
     # The handful of parameters worth setting on this part, so a caller does not have to
     # discover them one substring query at a time.
-    drivers: list[CatalogParameter] | None = Field(default=None, max_length=12)
+    drivers: list[CatalogParameter] | None = Field(default=None, max_length=64)
     # True when this part's bounding box misses its parent: the numbers place it in
     # space next to the aircraft instead of on it.
     detached: bool | None = None
@@ -405,7 +405,7 @@ class InspectPart(Strict):
     # A POD, BodyOfRevolution or mesh part has no cross sections: an empty list is a
     # property of the geometry, not an invalid receipt.
     surfaces: list[CatalogSurface] = Field(default_factory=list, max_length=32)
-    drivers: list[CatalogParameter] | None = Field(default=None, max_length=12)
+    drivers: list[CatalogParameter] | None = Field(default=None, max_length=64)
     bbox: BBox | None = None
     # True when the bounding box could not be read: the detached check did not run for it.
     bbox_missing: bool | None = None
@@ -980,27 +980,50 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
 
         def read(item: Artifact) -> dict[str, Any]:
             # The tree listing already carries each part's drivers, so one call per
-            # candidate is enough: no per-geometry round trips during a comparison.
+            # candidate is enough. Identity is the geometry id (and a hierarchy path
+            # fallback), never the display name: two Twin wings are different parts.
             reply: InspectionReceipt = browser("candidate_inspect", {
                 **payload(item), "model_name": item.metadata.get("label") or "",
-                "query": {"offset": 0, "limit": 50},
+                "query": {"offset": 0, "limit": 50, "parameter_names": names},
             }, InspectionReceipt)
             if reply.snapshot_sha256 != item.content_hash:
                 raise _invalid_host(detail="comparison read a different snapshot")
             if reply.geometries is None:
                 raise _invalid_host(detail="comparison received no geometry tree")
             wanted = {name.casefold() for name in names}
-            totals = {part.name: {parm.name: parm.value for parm in (part.drivers or [])
-                                  if parm.name.casefold() in wanted}
-                      for part in reply.geometries}
-            # The tree lists what is drivable; the headline totals come from the fleet
-            # summary, so merge both instead of trusting one of them.
-            for part in (reply.fleet or []):
-                merged = totals.setdefault(part.name, {})
-                for key, value in (part.totals or {}).items():
+            by_id = {part.id: part for part in reply.geometries}
+            fleet = {part.id: part for part in (reply.fleet or [])}
+
+            def path(part) -> tuple[str, ...]:
+                names_out: list[str] = []
+                seen: set[str] = set()
+                current = part
+                while current is not None and current.id not in seen:
+                    seen.add(current.id)
+                    names_out.append(current.name)
+                    current = by_id.get(current.parent) if current.parent else None
+                return tuple(reversed(names_out))
+
+            parts = []
+            for part in reply.geometries:
+                # A name can occur on several panels. Keep every match and label it with
+                # its native group instead of overwriting the previous value.
+                counts = {}
+                for parm in part.drivers or []:
+                    if parm.name.casefold() in wanted:
+                        counts[parm.name] = counts.get(parm.name, 0) + 1
+                totals = {}
+                for parm in part.drivers or []:
+                    if parm.name.casefold() not in wanted:
+                        continue
+                    label = parm.group if parm.group and parm.group != parm.groupName else parm.groupName
+                    key = f"{parm.name} [{label}]" if counts.get(parm.name, 0) > 1 else parm.name
+                    totals[key] = parm.value
+                for key, value in ((fleet.get(part.id).totals if fleet.get(part.id) else {}) or {}).items():
                     if key.casefold() in wanted or key.startswith("Total"):
-                        merged.setdefault(key, value)
-            return {"geometry_ids": [part.id for part in reply.geometries], "totals": totals}
+                        totals.setdefault(key, value)
+                parts.append({"id": part.id, "name": part.name, "path": path(part), "totals": totals})
+            return {"parts": parts, "total": reply.total, "complete": len(parts) >= reply.total}
 
         def sweep(item: Artifact, run_id: str) -> tuple[Artifact, dict[str, Any]]:
             task = state.database.get_task(run_id)
@@ -1028,25 +1051,46 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
                              "Choose a valid isolated sweep from analysis_get_run.")
 
         left, right = read(first), read(second)
-        geometry = []
-        for name, values in left["totals"].items():
-            other = right["totals"].get(name)
+        geometry: list[dict[str, Any]] = []
+        used: set[str] = set()
+        matched = 0
+        right_by_id = {part["id"]: part for part in right["parts"]}
+        for part in left["parts"]:
+            other = right_by_id.get(part["id"])
             if other is None:
-                geometry.append({"geometry": name, "status": "only_in_a"})
+                # The same hierarchy path is a safe fallback; if it is shared, refuse
+                # to guess and say the pair is ambiguous.
+                candidates = [item for item in right["parts"]
+                              if item["id"] not in used and item["path"] == part["path"]]
+                if len(candidates) == 1:
+                    other = candidates[0]
+                elif len(candidates) > 1:
+                    geometry.append({"geometry": part["name"], "geometry_id": part["id"],
+                                     "path": list(part["path"]), "status": "ambiguous"})
+                    continue
+            if other is None:
+                geometry.append({"geometry": part["name"], "geometry_id": part["id"],
+                                 "path": list(part["path"]), "status": "only_in_a"})
                 continue
+            used.add(other["id"])
+            matched += 1
             changes = {}
-            for key, before in values.items():
-                after = other.get(key)
+            for key, before in part["totals"].items():
+                after = other["totals"].get(key)
                 if before is None or after is None or before == after:
                     continue
                 changes[key] = {"a": before, "b": after,
                                 "delta": round(after - before, 6),
                                 "percent": round((after - before) / before * 100, 3) if before else None}
             if changes:
-                geometry.append({"geometry": name, "status": "changed", "parameters": changes})
-        for name in right["totals"]:
-            if name not in left["totals"]:
-                geometry.append({"geometry": name, "status": "only_in_b"})
+                geometry.append({"geometry": part["name"], "geometry_id": part["id"],
+                                 "path": list(part["path"]), "status": "changed", "parameters": changes})
+        for part in right["parts"]:
+            if part["id"] not in used:
+                # Only report as one-sided after the id/path alignment above.
+                if not any(entry["geometry_id"] == part["id"] for entry in geometry):
+                    geometry.append({"geometry": part["name"], "geometry_id": part["id"],
+                                     "path": list(part["path"]), "status": "only_in_b"})
 
         aero = None
         note = "Choose a recorded sweep for each candidate using run_a and run_b to compare aerodynamics."
@@ -1062,6 +1106,8 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
             f"Compared {first.metadata.get('label') or first.id[:8]} → {second.metadata.get('label') or second.id[:8]}", {
             "candidate_a": first.id, "candidate_b": second.id,
             "geometry_count": {"a": first.metadata["geometry_count"], "b": second.metadata["geometry_count"]},
+            "geometry_seen": {"a": len(left["parts"]), "b": len(right["parts"]), "matched": matched},
+            "geometry_complete": bool(left["complete"] and right["complete"]),
             "geometry": geometry, "aero": aero, "aero_note": note, "aero_sources": sources,
             "save_hint": f"workspace_save_candidate(candidate_ref='{second.id}', path='<project>/v<n>.vsp3') "
                          "keeps the version you just compared.",
@@ -1296,8 +1342,7 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
     register("design_candidate_list", ListCandidates, list_candidates,
              "List stored candidates in the current project; candidates have no implicit scores.", effect="read")
     register("design_candidate_compare", CompareCandidates, compare,
-             "Diff two stored candidates numerically. Pass explicit run_a and run_b for aerodynamic deltas at an equal angle "
-             "or required CL. The tool checks common solver, flow and reference quantities, and reports raw evidence and no deltas if incompatible.",
+             "Diff two stored candidates numerically. Parts are matched by native geometry identity and hierarchy path, never by display name; geometry_seen and geometry_complete report the coverage. Pass explicit run_a and run_b for aerodynamic deltas at an equal angle or required CL. The tool checks common solver, flow and reference quantities, and reports raw evidence and no deltas if incompatible.",
              effect="read")
     register("design_candidate_inspect", InspectCandidate, inspect,
              "Read a frozen candidate's native geometry tree, cross-section indices and numeric parameter catalogue. To learn what a geometry type accepts, call this ONCE with parameter_names listing the 6–16 names you need (for a wing: TotalSpan, TotalArea, Root_Chord, Tip_Chord, Taper, Sweep, X_Rel_Location, Z_Rel_Location) instead of probing them one by one; a name that does not exist is reported in unmatched_parameter_names, and a name shared by several panels returns every match plus ambiguous_parameter_names. Use section or parameter_ref to disambiguate. Request 1-16 exact parameter_names together to reduce round trips, or use parameter_query for substring search. After creating a default shape, inspect it before editing. When rebuilding new geometry from the original base, use discovered names/groups with local refs rather than prior candidate IDs.",

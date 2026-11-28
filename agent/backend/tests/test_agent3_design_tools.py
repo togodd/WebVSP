@@ -862,6 +862,77 @@ def test_two_candidates_can_be_compared_numerically(fixture):
     assert change["percent"] == 10.0
 
 
+def test_comparison_does_not_collapse_same_named_parts(fixture):
+    runtime, browser, _ = fixture
+    registry = tools(runtime)
+    a, b = make_candidate(registry), make_candidate(registry)
+
+    def inspect(args):
+        digest = args["snapshot_sha256"]
+        areas = (3.0, 7.0) if digest == a["snapshot_sha256"] else (5.0, 7.0)
+        parts = []
+        for index, area in enumerate(areas, 1):
+            parts.append({"id": f"w{index}", "type": "WING", "name": "Twin", "parent": None,
+                          "drivers": [{"id": f"p{index}", "name": "TotalArea", "group": "WingGeom",
+                                       "groupName": "WingGeom", "container": f"w{index}", "active": True,
+                                       "type": 0, "lower": 0, "upper": 100, "value": area}]})
+        return {"snapshot_sha256": digest, "geometries": parts, "total": 2, "next_offset": None}
+
+    browser.override["engineering_design_candidate_inspect"] = inspect
+    result = run(registry, "candidate_compare", candidate_a=a["candidate_ref"], candidate_b=b["candidate_ref"],
+                 parameter_names=["TotalArea"])
+    assert result.ok, result
+    assert result.data["geometry_seen"] == {"a": 2, "b": 2, "matched": 2}
+    assert result.data["geometry_complete"] is True
+    assert len(result.data["geometry"]) == 1
+    change = result.data["geometry"][0]
+    assert (change["geometry_id"], change["geometry"], change["status"]) == ("w1", "Twin", "changed")
+    assert change["parameters"]["TotalArea"] == {"a": 3.0, "b": 5.0, "delta": 2.0, "percent": 66.667}
+
+
+def test_comparison_labels_duplicate_parameter_matches(fixture):
+    runtime, browser, _ = fixture
+    registry = tools(runtime)
+    a, b = make_candidate(registry), make_candidate(registry)
+
+    def inspect(args):
+        digest = args["snapshot_sha256"]
+        values = (10.0, 12.0) if digest == a["snapshot_sha256"] else (12.0, 14.0)
+        drivers = [{"id": f"p{index}", "name": "Sweep", "group": f"XSec_{index}", "groupName": "XSec",
+                    "container": f"w", "active": True, "type": 0, "lower": -180, "upper": 180, "value": value}
+                   for index, value in enumerate(values, 1)]
+        return {"snapshot_sha256": digest,
+                "geometries": [{"id": "w", "type": "WING", "name": "Wing", "drivers": drivers}],
+                "total": 1, "next_offset": None}
+
+    browser.override["engineering_design_candidate_inspect"] = inspect
+    result = run(registry, "candidate_compare", candidate_a=a["candidate_ref"], candidate_b=b["candidate_ref"],
+                 parameter_names=["Sweep"])
+    assert result.ok, result
+    changes = result.data["geometry"][0]["parameters"]
+    assert changes == {
+        "Sweep [XSec_1]": {"a": 10.0, "b": 12.0, "delta": 2.0, "percent": 20.0},
+        "Sweep [XSec_2]": {"a": 12.0, "b": 14.0, "delta": 2.0, "percent": 16.667},
+    }
+
+
+def test_comparison_refuses_to_hide_an_unread_page(fixture):
+    runtime, browser, _ = fixture
+    registry = tools(runtime)
+    a, b = make_candidate(registry), make_candidate(registry)
+
+    def inspect(args):
+        return {"snapshot_sha256": args["snapshot_sha256"],
+                "geometries": [{"id": "w1", "type": "WING", "name": "Twin", "drivers": []}],
+                "total": 60, "next_offset": 50}
+
+    browser.override["engineering_design_candidate_inspect"] = inspect
+    result = run(registry, "candidate_compare", candidate_a=a["candidate_ref"], candidate_b=b["candidate_ref"])
+    assert result.ok, result
+    assert result.data["geometry_complete"] is False
+    assert result.data["geometry_seen"] == {"a": 1, "b": 1, "matched": 1}
+
+
 def test_a_comparison_without_a_sweep_says_so(fixture):
     runtime, browser, _ = fixture
     registry = tools(runtime)

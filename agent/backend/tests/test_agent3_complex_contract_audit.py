@@ -25,37 +25,6 @@ def _gap(reason):
     return pytest.mark.xfail(strict=True, raises=_KnownAuditGap, reason=reason)
 
 
-@_gap("The comparator collapses distinct geometries with duplicate names.")
-def test_compare_does_not_hide_change_to_first_same_named_part(fixture):
-    runtime, browser, _ = fixture
-    registry = tools(runtime)
-    a, b = make_candidate(registry), make_candidate(registry)
-
-    def wing(geom_id, area):
-        return {"id": geom_id, "type": "WING", "name": "Twin", "drivers": [{
-            "id": f"{geom_id}-area", "name": "TotalArea", "group": "WingGeom", "groupName": "WingGeom",
-            "container": geom_id, "active": True, "type": 0, "lower": 0, "upper": 10, "value": area,
-        }]}
-
-    def inspect(args):
-        digest = args["snapshot_sha256"]
-        assert digest in {a["snapshot_sha256"], b["snapshot_sha256"]}
-        area = 3 if digest == a["snapshot_sha256"] else 5
-        return {"snapshot_sha256": digest, "geometries": [wing("first", area), wing("second", 7)],
-                "total": 2, "next_offset": None}
-
-    browser.override["engineering_design_candidate_inspect"] = inspect
-    result = run(registry, "candidate_compare", candidate_a=a["candidate_ref"], candidate_b=b["candidate_ref"],
-                 parameter_names=["TotalArea"])
-    if result.ok:
-        geometry = result.data["geometry"]
-        if geometry == []:
-            raise _KnownAuditGap("The known 3→5 TotalArea change was reported as no changes.")
-        assert any(change.get("parameters", {}).get("TotalArea", {}).get("delta") == 2
-                   or change.get("status") == "ambiguous" for change in geometry)
-    else:
-        assert "AMBIGUOUS" in result.data["error"]["code"]
-
 
 def _solver_reply(*, with_effective_config=True):
     cases = [{**row(alpha, -4), "cl": 0.1 * (i + 1), "ld": 10.0 * (i + 1)}

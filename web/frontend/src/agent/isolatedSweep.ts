@@ -571,11 +571,22 @@ function isolatedWorker(importModule: (url: string) => Promise<unknown>, measure
         const drivers = new Map<string, DesignParameter[]>()
         const boxes = new Map<string, { min: number[]; max: number[] }>()
         const detached = new Set<string>()
+        const requestedNames = query.parameter_names?.map(name => name.trim().toLowerCase()).filter(Boolean) ?? []
         for (const geom of page(geoms)) {
           try {
             const rows = await Promise.all((await parameterIds(geom.id)).map(getParm))
             const usable = rows.filter(p => p.active && p.value !== null && driverPattern.test(p.name))
-            if (usable.length) drivers.set(geom.id, usable.slice(0, 10))
+            let selected: DesignParameter[] = usable.slice(0, 10)
+            if (requestedNames.length) {
+              const byName = new Map<string, DesignParameter[]>()
+              for (const row of rows) {
+                const key = row.name.toLowerCase()
+                byName.set(key, [...(byName.get(key) ?? []), row])
+              }
+              const exact = requestedNames.flatMap(name => (byName.get(name) ?? []).slice(0, 8))
+              selected = [...exact, ...selected.filter(item => !exact.includes(item))].slice(0, 64)
+            }
+            if (selected.length) drivers.set(geom.id, selected)
           } catch { /* a part without a readable catalogue simply has no drivers */ }
           try {
             const [min, max] = await Promise.all([
