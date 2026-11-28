@@ -288,6 +288,7 @@ class EditComponent(Strict):
 
 class ListCandidates(Strict):
     limit: int = Field(default=8, ge=1, le=20)
+    offset: int = Field(default=0, ge=0, le=10_000)
 
 
 class CompareCandidates(Strict):
@@ -1027,13 +1028,17 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
         items = [item for item in state.database.list_artifacts(project_id)
                  if item.project_id == project_id and item.type == _CANDIDATE_TYPE]
         items.sort(key=lambda item: item.created_at, reverse=True)
-        return _result(f"Found {len(items)} isolated candidates", {"candidates": [
+        page = items[args.offset:args.offset + args.limit]
+        end = args.offset + len(page)
+        return _result(f"Found {len(items)} isolated candidates; showing {args.offset + 1 if page else 0}-{end}",
+                       {"candidates": [
             {"candidate_ref": item.id, "base_ref": item.metadata["base_ref"],
              "label": item.metadata["label"], "base_revision": item.metadata["base_revision"],
              "derived_from": item.metadata.get("derived_from"), "role": candidate_role(item),
              "geometry_count": item.metadata["geometry_count"], "snapshot_sha256": item.content_hash,
              **({"totals": item.metadata["totals"]} if item.metadata.get("totals") else {})}
-            for item in items[:args.limit]], "total": len(items)})
+            for item in page], "total": len(items), "offset": args.offset,
+            "returned_count": len(page), "next_offset": end if end < len(items) else None})
 
     def compare(args: CompareCandidates) -> ToolResult:
         """Diff two stored candidates so an optimisation round has a numeric verdict."""

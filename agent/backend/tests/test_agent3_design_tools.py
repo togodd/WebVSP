@@ -689,6 +689,17 @@ def test_a_batch_read_returns_every_part_in_one_call(fixture):
     assert result.data["parts"][0]["bbox"]["max"][1] == 1.25
 
 
+def test_candidate_list_paginates_without_hiding_older_candidates(fixture):
+    runtime, _, _ = fixture
+    registry = tools(runtime)
+    candidate = make_candidate(registry)
+    first = checked(run(registry, "candidate_list", limit=1, offset=0))
+    assert first["returned_count"] == 1 and first["candidates"][0]["candidate_ref"] == candidate["candidate_ref"]
+    assert first["next_offset"] is None and first["total"] >= 1
+    empty = checked(run(registry, "candidate_list", limit=1, offset=99))
+    assert empty["returned_count"] == 0 and empty["candidates"] == [] and empty["next_offset"] is None
+
+
 def test_candidate_list_and_compare_mark_baseline_and_improvement_roles(fixture):
     runtime, browser, _ = fixture
     registry = tools(runtime)
