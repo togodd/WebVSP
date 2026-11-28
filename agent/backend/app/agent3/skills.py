@@ -52,7 +52,6 @@ KNOWN_PERMISSIONS = {
     "model.inspect", "model.read_params", "analysis.submit", "analysis.status",
     "kb.search", "asset.list", "skill.list", "skill.load", "skill.run",
     "workspace.read", "workspace.write", "python.run", "memory.propose",
-    "candidate.create", "candidate.list", "candidate.compare", "candidate.promote",
     "sizing.estimate", "geometry.build", "performance.evaluate", "report.build",
     "verifier.run", "capability_find", "context_get",
     # task and numeric helpers

@@ -1,8 +1,9 @@
-"""Model-facing contracts that keep the legacy change list apart from native candidates."""
+"""The obsolete change-list tools must not be offered to the model at all."""
 from __future__ import annotations
 
 from types import SimpleNamespace
 
+from app.agent3.skills import KNOWN_PERMISSIONS
 from app.agent3.store import AgentStore
 from app.agent3.tools_impl import build_registry
 from app.store.sqlite_store import Database
@@ -16,19 +17,25 @@ def _registry(tmp_path):
     return build_registry(runtime, "p")
 
 
-def test_legacy_candidates_declare_that_they_are_not_native(tmp_path):
-    specs = {spec.name: spec for spec in _registry(tmp_path).specs()}
-    for legacy, native, word in [("candidate.create", "design_candidate_create", ".vsp3"),
-                                 ("candidate.list", "design_candidate_list", "native"),
-                                 ("candidate.compare", "design_candidate_compare", "native"),
-                                 ("candidate.promote", "design_candidate_apply", "native")]:
-        text = specs[legacy].description
-        assert "legacy" in text.lower(), legacy
-        assert native in text, (legacy, native)
-        assert word in text.lower(), legacy
+def test_legacy_change_list_tools_are_gone(tmp_path):
+    names = {spec.name for spec in _registry(tmp_path).specs()}
+    assert not {name for name in names if name.startswith("candidate.")}
+    assert not {name for name in KNOWN_PERMISSIONS if name.startswith("candidate.")}
 
 
-def test_legacy_candidate_has_no_native_build_arguments(tmp_path):
-    spec = {spec.name: spec for spec in _registry(tmp_path).specs()}["candidate.create"]
-    assert set(spec.parameters["properties"]) == {"changes", "objective"}
-    assert "base_ref" not in spec.parameters["properties"]
+def test_skill_permissions_only_name_registered_tools(tmp_path):
+    names = {spec.name for spec in _registry(tmp_path).specs()}
+    shared = KNOWN_PERMISSIONS - names
+    # Browser-bound design tools are registered by the engineering/design registrars,
+    # not by this unbound registry; everything else must exist.
+    browser_only = {
+        "model_open", "geometry_inspect", "analysis_get_run", "analysis_list", "analysis_cancel",
+        "evidence_verify", "artifact_build_report", "artifact_get", "design_snapshot",
+        "design_new_base", "design_candidate_create", "design_component_edit",
+        "design_candidate_list", "design_candidate_compare", "design_candidate_inspect",
+        "design_candidate_analyze", "design_candidate_preview", "design_candidate_apply",
+        "workspace_save_candidate", "workspace_mkdir", "workspace_list", "workspace_read",
+        "workspace_plan_change", "workspace_apply_change", "workspace_restore",
+        "workspace_write_text", "operation_get_receipt", "capability_find", "context_get",
+    }
+    assert shared <= browser_only, f"Skill permissions mention unknown tools: {sorted(shared - browser_only)}"

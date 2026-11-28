@@ -1,3 +1,6 @@
+> **2026-11-29 update:** the legacy `candidate.create/list/compare/promote` family and
+> `app/agent3/candidates.py` were removed. References below describe the pre-removal state.
+
 # WebVSP Agent 3.0 首轮工具盘点：案例 A（只读）／B（改几何并另存）
 
 **结论。** 当前工作树的模型工具目录是**未绑定 30 项、浏览器绑定 51 项**（分别为 29／50 个 WebVSP 注册项，均另含原生 `write_todos`；两个配置合计 61 个不同注册/原生契约、58 个不同模型侧名字）。已绑定但浏览器离线仍是 51 项，不会自动裁掉不可执行工具；正常 API 排队调用即使未提交 session 也可能进入这套目录。首轮应优先比较 **A 的目标识别与参数/单位证据**、**B 的冻结候选、最终读回与指定文件核验**，而非按调用次数删工具。`workspace_save_candidate` 的持久化证据应保留；`geometry_inspect` 的目标与单位契约应收紧；两个案例都不应借 `python_run`、实时模型替换或求解来掩盖原有接口的缺口。

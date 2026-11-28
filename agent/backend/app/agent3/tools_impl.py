@@ -10,8 +10,6 @@ import json
 from pathlib import Path
 from typing import Any
 
-from app.agent3 import candidates as candidates_module
-from app.agent3.candidates import CandidateStore
 from app.agent3.models import MemoryItem, ToolResult, ToolSpec
 from app.agent3.tools import Registry, ToolError, exposed_name
 
@@ -447,64 +445,6 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         return ToolResult(call_id="", ok=True, summary=summary, data={**result.model_dump(mode="json"),
                           "run_id": task_id, "artifact_ref": sweep["artifact_ref"], "cruise_basis": basis})
 
-    candidates = CandidateStore(store)
-
-    def candidate_create(args: dict[str, Any]) -> ToolResult:
-        project = state.database.get_project(project_id)
-        candidate = candidates_module.create(project_id, project.current_revision_id if project else None,
-                                             list(args.get("changes") or []),
-                                             str(args.get("objective") or ""))
-        candidates.save(candidate)
-        return ToolResult(call_id="", ok=True,
-                          summary=f"候选 {candidate.id} · {len(candidate.changes)} 项改动 · 未改动模型",
-                          data=candidate.model_dump(mode="json"))
-
-    def candidate_list(_: dict[str, Any]) -> ToolResult:
-        items = candidates.list(project_id)
-        return ToolResult(call_id="", ok=True, summary=f"{len(items)} 个候选",
-                          data={"candidates": [item.model_dump(mode="json") for item in items]})
-
-    def candidate_compare(args: dict[str, Any]) -> ToolResult:
-        evidence = dict(args.get("evidence") or {})
-        items = candidates.list(project_id)
-        return ToolResult(call_id="", ok=True, summary=f"比较 {len(items)} 个候选",
-                          data=candidates_module.compare(items, evidence))
-
-    def candidate_promote(args: dict[str, Any]) -> ToolResult:
-        candidate_id = str(args.get("candidate_id") or "")
-        candidate = candidates.get(candidate_id) if candidate_id else None
-        if candidate is None:
-            raise RuntimeError(f"找不到候选：{candidate_id or '（未提供）'}")
-        project = state.database.get_project(project_id)
-        try:
-            candidates_module.check_promotable(candidate, project.current_revision_id if project else None)
-        except candidates_module.PromotionError as error:
-            raise RuntimeError(f"{error.code}: {error.message}") from error
-        connection = host(60)
-        originals: dict[str, float | None] = {}
-        applied: list[dict[str, Any]] = []
-        for change in candidate.changes:
-            params = connection.call("query_params", {"geom_id": change.geom_id})
-            originals[change.key] = params.get(change.key, {}).get("value")
-            connection.call("set_geom_parm", {"geom_id": change.geom_id,
-                                               "key": change.key, "value": change.to_value})
-            readback = connection.call("query_params", {"geom_id": change.geom_id})
-            actual = readback.get(change.key, {}).get("value")
-            if actual != change.to_value:
-                for key, value in originals.items():
-                    if value is not None:
-                        connection.call("set_geom_parm", {"geom_id": change.geom_id,
-                                                           "key": key, "value": value})
-                raise RuntimeError(f"UNKNOWN_EFFECT: 写入 {change.to_value}，回读 {actual}；已尝试恢复")
-            applied.append({"key": change.key, "value": actual})
-        candidate.status = "promoted"
-        candidate.promoted_revision = project.current_revision_id if project else None
-        candidates.save(candidate)
-        return ToolResult(call_id="", ok=True,
-                          summary=f"候选 {candidate.id} 已写回并回读一致",
-                          data={"candidate_id": candidate.id, "applied": applied,
-                                "base_revision": candidate.base_revision})
-
     specs = [
         ToolSpec(name="model.inspect", description="读取当前页面模型的几何列表", family="model",
                  effect="read", parameters=_schema({})),
@@ -577,30 +517,15 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                                                         "meters_per_native_unit": {"type": "number"}, "air_density_kg_m3": {"type": "number"},
                                                         "mach": {"type": "number"}, "reynolds": {"type": "number"}, "beta_deg": {"type": "number"}},
                                                         ["snapshot_sha256", "meters_per_native_unit", "air_density_kg_m3", "mach", "reynolds", "beta_deg"])})),
-        ToolSpec(name="candidate.create",
-                 description="Legacy project change-list only: store an objective and a JSON diff for recording. It does not build, open, modify or save any .vsp3 and cannot produce a native candidate. For a real geometry variant use design_candidate_create with a frozen base_ref.",
-                 family="candidate",
-                 effect="write", parameters=_schema({
-                     "changes": {"type": "array", "items": {"type": "object"}},
-                     "objective": {"type": "string"}}, ["changes"]),
-                 requires_approval=False),
-        ToolSpec(name="candidate.list", description="List legacy change-list candidates (never native .vsp3 candidates). Use design_candidate_list for built variants.", family="candidate",
-                 effect="read", parameters=_schema({})),
-        ToolSpec(name="candidate.compare", description="Compare legacy change-list candidates by supplied evidence only; no numeric or native verification. Native variants: design_candidate_compare.", family="candidate",
-                 effect="read", parameters=_schema({"evidence": {"type": "object"}})),
-        ToolSpec(name="candidate.promote", description="Apply a legacy change-list candidate to the project record; this is not a native model edit. To replace the live model with a built variant use design_candidate_apply (approval required).", family="candidate",
-                 effect="write", parameters=_schema({"candidate_id": {"type": "string"}}, ["candidate_id"]),
-                 requires_approval=True),
     ]
     use_bound_tools = getattr(runtime, "_browser_binding", False)
     replaced = {"workspace.read", "workspace.write", "model.inspect", "model.read_params",
                 "analysis.submit", "analysis.status", "report.build", "verifier.run",
-                "geometry.build", "candidate.promote"}
+                "geometry.build"}
     for spec, handler in zip(specs, [inspect, read_params, analysis_submit, analysis_status, workspace_read,
                                      workspace_write, python_run, kb_search, skill_list, skill_load,
                                      skill_run, verifier_run, report_build, asset_list, memory_propose, sizing_estimate, geometry_build,
-                                     performance_evaluate, candidate_create, candidate_list,
-                                     candidate_compare, candidate_promote]):
+                                     performance_evaluate]):
         if use_bound_tools and spec.name in replaced:
             continue
         registry.register(spec, handler)

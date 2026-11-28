@@ -19,7 +19,6 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 from langgraph.checkpoint.sqlite import SqliteSaver
 
 from app.agent3 import skills
-from app.agent3.candidates import Candidate, CandidateStore
 from app.agent3.langchain_engine import LangChainRuntime
 from app.agent3.store import AgentStore
 from app.agent3.task_state import EngineeringTaskStore
@@ -45,11 +44,11 @@ ANSWER = "Fixture method received. ASSISTANT_TEXT_88ac2"
 SECTION = f"## {HEADING}\n\n记录 {BODY_MARKER}."
 OUTLINE = [{"index": 1, "heading": None, "level": 0},
            {"index": 2, "heading": HEADING, "level": 2}]
-CALL_IDS = ("call_wire_directory", "call_wire_section", "call_wire_candidate")
-TOOL_NAMES = ("skill_load", "skill_load", "candidate_list")
-REGISTRY_NAMES = ("skill.load", "skill.load", "candidate.list")
+CALL_IDS = ("call_wire_directory", "call_wire_section", "call_wire_task")
+TOOL_NAMES = ("skill_load", "skill_load", "task_context")
+REGISTRY_NAMES = ("skill.load", "skill.load", "task_context")
 ARTIFACT_ONLY = "SYNTHETIC_ARTIFACT_TAIL_61af"
-CANDIDATE_OBJECTIVE = "Synthetic candidate receipt prefix. " * 600 + ARTIFACT_ONLY
+TASK_CHECKPOINT = "Synthetic task receipt prefix. " * 600 + ARTIFACT_ONLY + PRIVATE
 
 
 @pytest.fixture
@@ -132,7 +131,7 @@ def _registry_reference(state, store, bound):
             func=not_executable, name=name, description=spec.description, args_schema=spec.parameters,
         )
         definitions.append(convert_to_openai_tool(reference))
-    expected_effects = {"skill_load": "read", "python_run": "execute", "candidate_create": "write"}
+    expected_effects = {"skill_load": "read", "python_run": "execute", "task_context": "read"}
     if bound:
         expected_effects.update(geometry_inspect="read", design_candidate_create="artifact",
                                 analysis_submit="execute", workspace_save_candidate="write")
@@ -249,7 +248,7 @@ def test_agent3_complex_skill_and_audit_at_chat_openai_wire(isolated_wire, monke
         if index == 3:
             preview = json.loads(observations[2]["content"])
             assert preview["ok"] and preview["truncated"] and "data" not in preview
-            assert "Synthetic candidate receipt prefix." in preview["data_preview"]
+            assert "Synthetic task receipt prefix." in preview["data_preview"]
             offered.append([])
             return _reply(index, {"role": "assistant", "content": ANSWER}, "stop")
         if index == 0:
@@ -269,10 +268,9 @@ def test_agent3_complex_skill_and_audit_at_chat_openai_wire(isolated_wire, monke
     thread = store.create_thread(PROJECT)
     tasks = EngineeringTaskStore(store)
     task = tasks.ensure_task(thread.id, PROJECT, "Inspect the synthetic method")
-    tasks.update(task["id"], checkpoint={"internal": PRIVATE})
-    # Read-only candidate_list gives the real Adapter a result that needs preview
-    # truncation, independent of the separate section-size limit in skill_load.
-    CandidateStore(store).save(Candidate(project_id=PROJECT, objective=CANDIDATE_OBJECTIVE))
+    tasks.update(task["id"], checkpoint={"large": TASK_CHECKPOINT})
+    # Read-only task_context returns the large checkpoint, so the real Adapter has a
+    # result that needs preview truncation without a legacy candidate tool.
     run = store.create_run(thread.id, browser_session_id=SESSION if bound else None)
     runtime = LangChainRuntime(state, store)
     runtime.run_turn(thread, run, USER_TEXT)
@@ -299,7 +297,7 @@ def test_agent3_complex_skill_and_audit_at_chat_openai_wire(isolated_wire, monke
         is_preview = index == 2
         assert artifact["model_output_truncated"] is is_preview and artifact["ok"] is True
         if is_preview:
-            assert artifact["data"]["candidates"][0]["objective"] == CANDIDATE_OBJECTIVE
+            assert artifact["data"]["task"]["checkpoint"]["large"] == TASK_CHECKPOINT
             assert ARTIFACT_ONLY not in persisted.content
         else:
             assert artifact["data"] == content["data"]

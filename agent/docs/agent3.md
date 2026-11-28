@@ -301,12 +301,12 @@ The client resolves its proxy from `HTTPS_PROXY`/`ALL_PROXY` itself with
 
 ## Candidates
 
-`candidate.create` records an isolated change with the base revision; it never edits
-the live model. `candidate.compare` ranks only candidates that carry evidence —
-missing data means "unranked", not "worst". `candidate.promote` re-checks the base
-revision (`STALE_BASE`), writes each change, reads it back (`UNKNOWN_EFFECT` with a
-best-effort restore) and marks the candidate `promoted`; a second promotion fails with
-`ALREADY_FINAL`.
+Native design candidates are the only candidate tools: `design_candidate_create`
+builds an isolated `.vsp3` from a frozen `base_ref`, `design_candidate_inspect`
+reads it, `design_candidate_compare` checks explicit runs, and
+`design_candidate_apply` applies it only after a fresh approval and a base check.
+The old change-list (`candidate.create/list/compare/promote`) was removed because it
+could not build, open, or verify a native model and overlapped with the design tools.
 
 ## LangChain-first retrieval and Skills
 
