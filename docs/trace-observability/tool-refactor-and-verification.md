@@ -27,6 +27,9 @@ request, and records the exact tool sequence.
 | `edce698` | Build/edit receipts include final `TotalSpan`, `TotalProjectedSpan`, `TotalArea`, `TotalChord`, `TotalAR` | A4 saved correct geometry but could not verify the final totals without another inspect |
 | `8cfd2a0` | `workspace_save_candidate` requires a `.vsp3` path | A native candidate could be written under a misleading extension |
 | `ba390aa` | Same-condition comparison rejects different solver `setup` (including control deflection) | A control-deflection change could be reported as a 100% L/D gain |
+| `9d02a04` | Frozen base is the baseline; a built candidate is an improvement; `analysis` accepts `base_ref`; save receipts carry the candidate identity/totals | A4 analyzed a derived v2 candidate and called it the baseline; final answers had no saved-object summary |
+| `7fd0006` | First `design_candidate_create`/`edit` requires `vsp-parameters`; first analysis requires `vspaero-result-audit` | A2/A3 never loaded the method skills; B loaded one but still invented constraints |
+| `8db047d` | Successful mutation reopens the candidate-inspection budget; limit is 48 | A4 exhausted 24 reads before doing the final verification |
 
 ## Real Agent evidence
 
@@ -50,10 +53,19 @@ request, and records the exact tool sequence.
   `TotalSpan=40`, `TotalArea=78`, `TotalChord=2.2`, `TotalAR=20.4738` with no inspect call.
 - **Large model:** `uber2.vsp3` first read timed out, the retry succeeded with 24
   geometries and the correct parent hierarchy.
+- **Skill precondition:** a create task first received `SKILL_REQUIRED`, loaded
+  `vsp-parameters` (including sections), then built the candidate.
+- **Saved-object binding:** a save task returned the exact durable SHA-256 and
+  candidate totals; the final answer quoted them and separately verified that the live
+  model still had the original `Sweep=15°`.
+- **Baseline/improvement:** comparing a frozen `base_ref` with an 18° candidate returned
+  `roles={a: baseline, b: improvement}`, `baseline_candidate=base_…`, and
+  `Sweep [XSec_2] 15→18`; the Agent explicitly said `improvement` does not prove the
+  design is better.
 
 ## Test status
 
-- Backend: `627 passed, 0 xfailed` after the final comparator fix; all previously
+- Backend: `632 passed, 0 xfailed` after the Agent-behavior changes; all previously
   characterized audit gaps now pass their desired-behavior tests.
 - Frontend: `npx tsc -b`; `designBridge.test.ts` 9/9; judge/audit Node tests are
   unchanged by these tool edits.
@@ -68,8 +80,9 @@ request, and records the exact tool sequence.
 - Bound registry is still 47 tools / ~79.8 KB of JSON schema. Phase-scoped exposure is
   the next structural improvement; it was not attempted here because hiding a tool by a
   guessed task phase is riskier than the current explicit catalog.
-- A4's final answer can still contradict a correct receipt; totals and
-  `design_binding` make the truth available, but there is no final-answer verifier.
+- A4's final answer can still contradict a correct receipt, although save receipts now
+  carry the saved bytes' identity/totals and the prompt requires quoting them. There is
+  still no hard final-answer verifier.
 - B's “recommend the largest compliant lift” still depends on the model reading the
   constraint; the skills now state the evidence semantics but do not add a constraint
   solver.
