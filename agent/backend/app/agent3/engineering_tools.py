@@ -92,6 +92,8 @@ class GeometryInspect(Strict):
         description="Alternative to section: copy the opaque station ID from sections[].xsecs or outer_section_id; not sections[].id or a numeric index.")
     parameter_names: list[Identifier] | None = Field(default=None, min_length=1, max_length=32,
         description="Exact native names (case-insensitive). For wing-section leading-edge sweep read Sweep and Sweep_Location at the chosen station; do not use span, Sec_Sweep, or a broad geometry scan.")
+    parameter_query: str | None = Field(default=None, min_length=1, max_length=80,
+        description="Case-insensitive substring search over name/group/container when the exact name is unknown. Do not combine with a broad scan when parameter_names can be used.")
 
     @model_validator(mode="before")
     @classmethod
@@ -275,6 +277,8 @@ class BrowserGeometryRead(Strict):
     context: BrowserContext
     geometry: BrowserGeometry
     parameters: list[BrowserParameter] | None = None
+    # A requested name that occurs on several stations (for example Sweep on a wing).
+    ambiguous_parameter_names: list[str] | None = None
     # Cheap id sample for a follow-up call that names the parameters it wants.
     parameter_id_sample: list[Identifier] | None = None
     sections: list[BrowserSurface] | None = None
@@ -563,9 +567,13 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
                             "root_station_id": stations[i - 1], "tip_station_id": stations[i]}
                            for i in range(1, len(stations))][:48],
             }
+        if args.parameter_query:
+            data["parameter_query"] = args.parameter_query
         if args.parameter_names:
             found = {item.name.casefold() for item in (read.parameters or [])}
             data["requested_parameters"] = list(args.parameter_names)
+            if read.ambiguous_parameter_names:
+                data["ambiguous_parameter_names"] = list(read.ambiguous_parameter_names)
             if "parameter_scan_truncated" not in read.missing:
                 data["unmatched_parameters"] = [name for name in args.parameter_names
                                                 if name.casefold() not in found]
@@ -1052,7 +1060,7 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
              "model", ModelOpen, open_model, effect="write", host="page", approval="once")
     register("model_inspect", "Inspect the connected project's current model, hierarchy and selection; use the returned model_ref for geometry.",
              "model", ModelInspect, inspect_model, host="page")
-    register("geometry_inspect", "Read live geometry or a specific native station without changing the model. Discover station IDs before reading panel values. Length units and driver choices are not inferred.",
+    register("geometry_inspect", "Read live geometry or a specific native station without changing the model. Use parameter_names for exact values; without a section, repeated station names return every match plus ambiguous_parameter_names. Use parameter_query for bounded substring discovery, and discover station IDs before editing. Length units and driver choices are not inferred.",
              "model", GeometryInspect, inspect_geometry, host="page")
     register("analysis_submit", "Freeze the current browser model and run an isolated alpha sweep, returning run_id; read analysis_get_run for the result. No live model edits. Reuse compatible evidence first; new candidates/conditions may be analysed within the task budget.",
              "analysis", AnalysisSubmit, submit, effect="execute", host="page", approval="auto",

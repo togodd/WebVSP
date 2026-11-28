@@ -265,6 +265,35 @@ def test_geometry_reports_known_panel_angle_units_but_not_length_units(scope):
     assert "unit" not in fields["Span"]
 
 
+def test_geometry_accepts_a_parameter_query_for_discovery(scope):
+    registry = registry_for(scope)
+    ref = invoke(registry, "model_inspect").data["model_ref"]
+    result = invoke(registry, "geometry_inspect", model_ref=ref, geometry_id="wing", include=["parameters"],
+                    parameter_query="Sweep")
+    assert result.ok, result
+    assert result.data["parameter_query"] == "Sweep"
+    assert result.data["parameters"][0]["name"] == "TotalSpan"  # fixture returns its catalogue
+
+
+def test_geometry_reports_duplicate_parameter_names_without_hiding_matches(scope):
+    scope[1].geometry["parameters"] = [
+        {"id": "s0", "value": 0.0, "type": 0, "name": "Sweep", "group": "XSec_0",
+         "container": "root", "lowerLimit": -89, "upperLimit": 89, "active": True},
+        {"id": "s1", "value": 5.0, "type": 0, "name": "Sweep", "group": "XSec_1",
+         "container": "inner", "lowerLimit": -89, "upperLimit": 89, "active": True},
+        {"id": "s2", "value": 15.0, "type": 0, "name": "Sweep", "group": "XSec_2",
+         "container": "outer", "lowerLimit": -89, "upperLimit": 89, "active": True},
+    ]
+    scope[1].geometry["ambiguous_parameter_names"] = ["Sweep"]
+    registry = registry_for(scope)
+    ref = invoke(registry, "model_inspect").data["model_ref"]
+    result = invoke(registry, "geometry_inspect", model_ref=ref, geometry_id="wing", include=["parameters"],
+                    parameter_names=["Sweep"])
+    assert result.ok, result
+    assert result.data["ambiguous_parameter_names"] == ["Sweep"]
+    assert [item["parameter_ref"] for item in result.data["parameters"]] == ["s0", "s1", "s2"]
+
+
 def test_geometry_wrong_surface_selector_returns_actionable_nonretryable_error(scope):
     browser = scope[1]
 
