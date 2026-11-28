@@ -69,6 +69,8 @@ class SaveCandidate(Input):
     candidate_ref: Ref = Field(description="candidate_ref from design_candidate_create or design_candidate_list.")
     path: Path = Field(description="Workspace-relative .vsp3 path. Its folders are created as needed.")
     overwrite: bool = Field(default=False, description="Replace an existing file at that path.")
+    expected_file_version: str | None = Field(default=None, max_length=128,
+        description="When overwriting, the current file_version from workspace_read; a stale value is refused.")
 
     @field_validator("path")
     @classmethod
@@ -94,13 +96,14 @@ class WriteText(Input):
 
 
 def write_workspace_bytes(browser_call: Any, *, path: str, data: bytes, sha256: str,
-                          overwrite: bool) -> ToolResult:
+                          overwrite: bool, expected_file_version: str | None = None) -> ToolResult:
     """Only a matching durable receipt proves the requested candidate was saved."""
     try:
-        reply = browser_call("agent_workspace_write_bytes", {
-            "path": path, "base64": base64.b64encode(data).decode("ascii"),
-            "sha256": sha256, "overwrite": overwrite,
-        })
+        payload = {"path": path, "base64": base64.b64encode(data).decode("ascii"),
+                   "sha256": sha256, "overwrite": overwrite}
+        if expected_file_version is not None:
+            payload["expected_file_version"] = expected_file_version
+        reply = browser_call("agent_workspace_write_bytes", payload)
     except ToolError as error:
         message = str(error)[:800]
         failure = {**error.data, "ok": False, "path": path, "expected_sha256": sha256, "message": message}
@@ -191,7 +194,8 @@ def register_workspace_tools(registry: Registry, browser_call: Any,
             raise ToolError("No such candidate in this project. Use design_candidate_list.",
                             code="DESIGN_NOT_FOUND", candidate_ref=parsed["candidate_ref"])
         result = write_workspace_bytes(browser_call, path=parsed["path"], data=artifact["bytes"],
-                                       sha256=artifact["sha256"], overwrite=parsed["overwrite"])
+                                       sha256=artifact["sha256"], overwrite=parsed["overwrite"],
+                                       expected_file_version=parsed.get("expected_file_version"))
         metadata = artifact.get("metadata") or {}
         result.data = {**result.data, "candidate_ref": parsed["candidate_ref"],
                        **({"candidate": metadata} if metadata else {})}

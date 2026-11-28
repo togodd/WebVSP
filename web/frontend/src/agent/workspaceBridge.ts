@@ -179,6 +179,13 @@ export async function runAgentWorkspace(api: string, target: BrowserRunTarget, a
       if (exists && args.overwrite !== true) {
         return { ok: false, code: 'FILE_EXISTS', message: 'Choose a new path or pass overwrite with a version.', effect_state: 'no_change' }
       }
+      if (exists && args.overwrite === true && typeof args.expected_file_version === 'string' && args.expected_file_version) {
+        const prior = readVersionedFile(path, fs)
+        if (await fingerprint(prior.bytes) !== args.expected_file_version) {
+          return { ok: false, code: 'STALE_FILE', message: 'The target changed. Read its current file_version and retry.',
+            effect_state: 'no_change' }
+        }
+      }
       const { engineWriteFile, readPersistedWorkspaceFile } = await import('../api/wasmEngine')
       const evidence = { path: path.slice(WORKSPACE_ROOT.length + 1), expected_sha256: digest }
       try {

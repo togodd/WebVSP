@@ -113,6 +113,14 @@ def test_mkdir_is_a_workspace_write(bench):
     assert bench.browser.calls[-1] == ("agent_workspace_mkdir", {"path": "UAV/intermediate"})
 
 
+def test_candidate_save_forwards_an_expected_file_version(candidate_bench):
+    version = "a" * 64
+    result = execute(candidate_bench, "workspace_save_candidate", **{**SAVE_ARGS, "expected_file_version": version})
+    assert result.ok, result
+    (_, args), = candidate_bench.browser.calls
+    assert args["expected_file_version"] == version
+
+
 def test_save_candidate_streams_the_stored_bytes(candidate_bench):
     result = execute(candidate_bench, "workspace_save_candidate", **SAVE_ARGS)
     assert result.ok, result
