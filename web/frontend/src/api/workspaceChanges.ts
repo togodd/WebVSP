@@ -27,6 +27,9 @@ export interface WorkspaceChangePlan {
 }
 
 export interface WorkspaceChangeResult {
+  ok?: false
+  code?: 'RESTORE_CONFLICT'
+  message?: string
   operation: Operation
   receipt_id: string
   operation_ref: string
@@ -373,6 +376,9 @@ export function createWorkspaceChanges(fs: ChangeFs, persistence: WorkspacePersi
         const conflicts = files.filter(file => restoreConflict(file.path)).map(file => relative(file.path)).sort()
         if (conflicts.length) {
           return {
+            ok: false,
+            code: 'RESTORE_CONFLICT',
+            message: 'One or more destinations already exist; the trash batch is intact and no file was restored.',
             ...baseResult('restore', owner.workspaceId, receiptId), receipt_state: receipt.state,
             remaining_count: current.size, conflicts: conflicts.slice(0, MAX_SAMPLE_PATHS), conflict_count: conflicts.length,
           }

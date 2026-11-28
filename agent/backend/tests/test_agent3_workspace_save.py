@@ -69,6 +69,16 @@ def execute(bench, name, **args):
     return registry(bench).execute(ToolCall(name=name, arguments=args), "thread")
 
 
+def test_restore_conflict_is_a_failed_tool_result(bench):
+    reply = {"ok": False, "code": "RESTORE_CONFLICT", "message": "Destination occupied.",
+             "effect_state": "not_committed", "conflicts": ["a"], "conflict_count": 1}
+    bench.browser = lambda api, args: reply if api == "agent_workspace_restore" else {"ok": True}
+    result = execute(bench, "workspace_restore", receipt_id="restore_abc")
+    assert not result.ok
+    assert result.data["code"] == "RESTORE_CONFLICT"
+    assert result.data["conflict_count"] == 1
+
+
 def test_text_writer_refuses_native_model_paths(bench):
     result = execute(bench, "workspace_write_text", path="notes.vsp3", text="not a model")
     assert not result.ok

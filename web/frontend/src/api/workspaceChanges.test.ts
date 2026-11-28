@@ -231,7 +231,8 @@ describe('workspace trash changes', () => {
     put('/work/a', [3])
     entries.set('/work/nested', { mode: LINK, mtime: 0 })
     const conflicts = await service.restore(reconnected, result.receipt_id)
-    expect(conflicts).toMatchObject({ persistence: 'not_committed', restored_count: 0, conflicts: ['a', 'nested/b'], conflict_count: 2, receipt_state: 'trashed' })
+    expect(conflicts).toMatchObject({ ok: false, code: 'RESTORE_CONFLICT', persistence: 'not_committed',
+      restored_count: 0, conflicts: ['a', 'nested/b'], conflict_count: 2, receipt_state: 'trashed' })
     expect(fs.writeFile).not.toHaveBeenCalled()
     expect(storage.commit).toHaveBeenCalledTimes(1)
     expect(entries.get('/work/a')!.bytes).toEqual(Uint8Array.of(3))
