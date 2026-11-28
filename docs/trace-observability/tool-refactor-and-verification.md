@@ -46,7 +46,7 @@ request, and records the exact tool sequence.
 | `workspace_apply_change` / `workspace_restore` | Receipts persist the affected paths and expose `removed_paths`/`restored_paths` | Counts alone could not prove which files were moved, especially after a replay |
 | `geometry_inspect` query | `parameter_query` now scans each station catalogue as well as the flat geometry list | `parameter_query="Sweep"` returned zero matches and `parameter_scan_truncated` on a real wing |
 | `analysis_cancel` | `solver_stop` distinguishes `requested`, `confirmed`, `unknown` (legacy), and `not_requested` | The old result only had a nullable boolean, so a request could read like a stopped solver |
-| Tool exposure | In browser-bound turns, the five design/analysis actions stay out of the model's schema until `vsp-parameters`/`vspaero-result-audit` is loaded; unbound mode is unchanged | The full 47-tool schema was sent before any method was loaded |
+| Tool exposure | In browser-bound turns, the three design mutations stay out of the model's schema until `vsp-parameters` is loaded; `analysis_submit` stays visible so its `SKILL_REQUIRED` gate can trigger; unbound mode is unchanged | Hiding `analysis_submit` made a real Agent unable to even discover the submit path |
 | `workspace_save_candidate` | `expected_file_version` is carried to the browser and a changed target returns `STALE_FILE` | An explicit overwrite could replace a file changed after planning |
 | `task_budget` | Receipt carries `previous`, `changed` and `reason` alongside the updated task | An approved budget change only returned the new task, so the model could not quote what changed |
 | `analysis_list` | Rows expose `case_count`, `effective_config_verified`, and `quality` alongside `pitch_slope_available` | A provenance-only run looked like a quality-verified candidate when scanning recent sweeps |
@@ -114,6 +114,12 @@ request, and records the exact tool sequence.
   after `skill_load("vsp-parameters")` it created and saved an 18° outer-section candidate,
   quoted the durable SHA/totals, and left the live model unchanged. Unbound wire mode still
   declares its full legacy set.
+- **Analysis discovery:** hiding `analysis_submit` caused a real Agent to report no submit
+  tool at all. After restoring its visibility (skill gate unchanged), the Agent called it,
+  received `SKILL_REQUIRED`, loaded `vspaero-result-audit`, and submitted a single-point
+  sweep. The solver then failed with the model's explicit `meshed twice: Wing` error, which
+  the Agent reported verbatim; that is a model VSPAERO thick/thin-set defect, not a
+  tool-contract failure.
 - **Candidate overwrite:** a save with an explicit `expected_file_version` forwards it to
   the browser; the browser refuses a changed target with `STALE_FILE` instead of replacing
   it. The test drives this through the registry/browser boundary; no live stale overwrite
