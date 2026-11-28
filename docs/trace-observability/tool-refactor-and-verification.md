@@ -32,6 +32,7 @@ request, and records the exact tool sequence.
 | `8db047d` | Successful mutation reopens the candidate-inspection budget; limit is 48 | A4 exhausted 24 reads before doing the final verification |
 | `5ef7065` | `analysis_submit` identifies a live-model run separately from a candidate/base run | A live run could be read as if it were a candidate baseline |
 | `bfd115a` | `design_candidate_apply` returns the applied candidate's label/role/totals and snapshot | The live model changed, but the apply receipt had no model identity to quote |
+| `e9f6242` | Live `geometry_inspect` reads each station's own catalogue for repeated names; returns all matches plus `ambiguous_parameter_names`; adds `parameter_query` | The 737-ID flat scan stopped after 48 IDs and returned zero `Sweep` values on a real wing |
 
 ## Real Agent evidence
 
@@ -71,11 +72,15 @@ request, and records the exact tool sequence.
   live run cannot be described as a candidate baseline. A full live VSPAERO attempt on
   `uber2.vsp3` still did not settle in this headless environment, so this path has unit
   coverage rather than a completed solver trace.
+- **Live duplicate parameters:** `geometry_inspect(parameter_names=["Sweep"])` without a
+  section returned all three station values (0/5/15°), `ambiguous_parameter_names:
+  ["sweep"]`, and no truncation; the Agent correctly said the three containers are
+  distinct and the chord reference still needs `Sweep_Location`.
 
 ## Test status
 
-- Backend: `633 passed, 0 xfailed` after the Agent-behavior changes; all previously
-  characterized audit gaps now pass their desired-behavior tests.
+- Backend: `635 passed, 0 xfailed` after the Agent-behavior and live-geometry changes;
+  all previously characterized audit gaps now pass their desired-behavior tests.
 - Frontend: `npx tsc -b`; `designBridge.test.ts` 9/9; judge/audit Node tests are
   unchanged by these tool edits.
 - Real VSPAERO sweep validation on a full model was blocked by this headless
