@@ -35,6 +35,7 @@ request, and records the exact tool sequence.
 | `e9f6242` | Live `geometry_inspect` reads each station's own catalogue for repeated names; returns all matches plus `ambiguous_parameter_names`; adds `parameter_query` | The 737-ID flat scan stopped after 48 IDs and returned zero `Sweep` values on a real wing |
 | `22b6688` | `workspace_mkdir` reports `created_paths` and `effect_state=unknown` on a partial failure | A later segment could fail after parents were created, yet the tool said `no_change` |
 | `47b8973` | `python_run` maps a page-side `{ok:false, error}` to an outer failed tool result | The model could mistake a failed script for a successful measurement because the outer result was `ok=true` |
+| `ed18d8d` | `workspace_write_text` rejects `.vsp3` paths and points to `workspace_save_candidate` | A text write would corrupt a native model or bypass the candidate receipt |
 
 ## Real Agent evidence
 
@@ -83,9 +84,9 @@ request, and records the exact tool sequence.
 
 ## Test status
 
-- Backend: `637 passed, 0 xfailed` after the Agent-behavior, live-geometry,
-  workspace-folder and Python-error changes; all previously characterized audit gaps
-  now pass their desired-behavior tests.
+- Backend: `638 passed, 0 xfailed` after the Agent-behavior, live-geometry,
+  workspace-folder, Python-error and text-path changes; all previously characterized
+  audit gaps now pass their desired-behavior tests.
 - Frontend: `npx tsc -b`; `designBridge.test.ts` 9/9; judge/audit Node tests are
   unchanged by these tool edits.
 - Real VSPAERO sweep validation on a full model was blocked by this headless
