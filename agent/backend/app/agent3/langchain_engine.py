@@ -280,7 +280,9 @@ class LangChainRuntime(Runtime):
             base = request.system_message.content if request.system_message else AGENT_PROMPT
             return handler(request.override(system_message=SystemMessage(content=str(base) + "\n" + context)))
 
-        middleware: list[Any] = [TodoListMiddleware(), add_run_context]
+        from app.agent3.progress_guard import ProgressGuard
+
+        middleware: list[Any] = [TodoListMiddleware(), add_run_context, ProgressGuard(self)]
         if gated:
             middleware.append(HumanInTheLoopMiddleware(interrupt_on=gated, interrupt_mode="per_call"))
         from openai import APIConnectionError, APITimeoutError
@@ -479,7 +481,7 @@ class LangChainRuntime(Runtime):
                         "config": snapshot.config, "next": list(snapshot.next)})
                     self.publish_task()
                 self.store.append_event(thread.id, "checkpoint_saved", {"task_id": task["id"], "checkpoint": snapshot.config}, run.id)
-            if snapshot.next or self.store.get_thread(thread.id).status in {"waiting_question", "waiting_approval"}:
+            if snapshot.next or getattr(self, "_stopped_without_progress", False) or self.store.get_thread(thread.id).status in {"waiting_question", "waiting_approval"}:
                 return
             # A successful stopped/paused task must never be auto-restarted just
             # because the graph still holds an older todo list.

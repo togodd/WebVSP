@@ -1,0 +1,82 @@
+"""Stop an Agent from burning model turns after repeated no-progress tool batches."""
+from __future__ import annotations
+
+import json
+
+from langchain.agents.middleware import AgentMiddleware
+from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
+
+
+_BLOCKING_CODES = {"DUPLICATE_FAILURE", "DUPLICATE_CALL", "TOOL_BUDGET", "DUPLICATE_CANDIDATE", "NO_DESIGN_CHANGE"}
+_BUILD_TOOLS = {"design_candidate_create", "design_component_edit"}
+_ADVISORY_LIMIT = 2
+_STOP_LIMIT = 4
+
+
+def stalled_observations(messages):
+    """Return the recent consecutive tool batches that did not advance the objective."""
+    batches: list[list[ToolMessage]] = []
+    pending: list[ToolMessage] = []
+    for message in reversed(messages):
+        if isinstance(message, ToolMessage):
+            pending.append(message)
+        elif isinstance(message, AIMessage):
+            if not pending and not getattr(message, "tool_calls", None):
+                break  # A finished answer separates the current graph input from earlier batches.
+            if pending:
+                batches.append(pending)
+                pending = []
+        elif getattr(message, "type", None) == "human":
+            break
+    reasons = []
+    for batch in batches:
+        rejected = []
+        for msg in batch:
+            artifact = msg.artifact if isinstance(msg.artifact, dict) else {}
+            try:
+                content = json.loads(msg.content) if isinstance(msg.content, str) else {}
+            except ValueError:
+                content = {}
+            if not isinstance(content, dict):
+                content = {}
+            data = artifact.get("data") or content.get("data") or {}
+            data = data if isinstance(data, dict) else {}
+            detail = data.get("error")
+            code = data.get("code") or (detail.get("code") if isinstance(detail, dict) else None)
+            tool = artifact.get("tool") or msg.name
+            no_progress = (code in _BLOCKING_CODES or tool in _BUILD_TOOLS and
+                           (artifact.get("ok") is False or content.get("ok") is False or data.get("changed") is False))
+            if no_progress:
+                rejected.append(str(content.get("summary") or data.get("previous_error") or code or tool)[:220])
+        if not rejected or len(rejected) != len(batch):
+            break
+        reasons.extend(rejected)
+        if len(reasons) >= _STOP_LIMIT:
+            break
+    return reasons
+
+
+class ProgressGuard(AgentMiddleware):
+    def __init__(self, owner):
+        self.owner = owner
+
+    def wrap_model_call(self, request, handler):
+        reasons = stalled_observations(request.messages)
+        if len(reasons) >= _STOP_LIMIT:
+            task = self.owner.tasks.current(self.owner._thread_id)
+            if task and task["status"] == "active":
+                self.owner.tasks.update(task["id"], status="blocked", checkpoint={**(task.get("checkpoint") or {}),
+                    "no_progress": reasons[0]})
+                self.owner.publish_task()
+            self.owner._stopped_without_progress = True
+            english = not any('\u3400' <= char <= '\u9fff' for char in getattr(self.owner, "_request_text", ""))
+            message = ("I stopped after repeated attempts produced no new evidence. No result was verified by those attempts. "
+                       "Existing candidates and analysis records are unchanged. Latest blocker: " if english else
+                       "连续尝试没有取得新证据，本轮已停止。已有候选和分析记录已保留；本轮未据此验证任何结论。最近阻塞：")
+            return AIMessage(content=message + reasons[0])
+        if len(reasons) >= _ADVISORY_LIMIT:
+            base = request.system_message.content if request.system_message else ""
+            guidance = ("\nRepeated identical or invalid work produced no evidence. Use a different, evidence-based repair "
+                        "or report the blocker and existing evidence. Do not retry by changing labels or repeat the same inputs.")
+            return handler(request.override(system_message=SystemMessage(content=str(base) + guidance)))
+        return handler(request)

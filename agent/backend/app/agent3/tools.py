@@ -157,6 +157,8 @@ def _guarded(spec: ToolSpec, handler: Callable[[dict[str, Any]], ToolResult],
     """
     def run(args: dict[str, Any]) -> ToolResult:
         uses: dict[str, int] = runtime.__dict__.setdefault("_tool_uses", {})
+        metrics = runtime.__dict__.setdefault("_tool_progress", {}).setdefault(spec.name, {"attempted": 0, "dispatched": 0, "succeeded": 0, "no_progress": 0})
+        metrics["attempted"] += 1
         seen: dict[str, str] = runtime.__dict__.setdefault("_expensive_calls", {})
         failures: dict[str, int] = runtime.__dict__.setdefault("_expensive_failures", {})
         key = spec.name + "\0" + json.dumps(args, sort_keys=True, default=str)
@@ -171,13 +173,16 @@ def _guarded(spec: ToolSpec, handler: Callable[[dict[str, Any]], ToolResult],
         failure_key = _build_failure_key(spec.name, args, runtime) if build else key
         no_change_key = failure_key if is_edit else ""
         if no_change_key and no_change_key in no_change:
+            metrics["no_progress"] += 1
             return no_change[no_change_key].model_copy(deep=True)
         if repeated and key in seen:
+            metrics["no_progress"] += 1
             raise ToolError(
                 f"{spec.name} 已用相同参数执行过；结果：{seen[key]}。不要重复调用，"
                 "请使用该结果，或换参数后说明原因。", code="DUPLICATE_CALL",
                 previous_result=seen[key])
         if (repeated or build) and failures.get(failure_key, 0) >= 2:
+            metrics["no_progress"] += 1
             # Echo the last real reason: "change your inputs" is useless without it.
             previous = (runtime.__dict__.get("_last_failure") or {}).get(failure_key)
             raise ToolError(
@@ -187,13 +192,16 @@ def _guarded(spec: ToolSpec, handler: Callable[[dict[str, Any]], ToolResult],
                 code="DUPLICATE_FAILURE", attempts=failures[failure_key], previous_error=previous)
         limit = spec.max_per_run if spec.max_per_run is not None else DEFAULT_LIMITS.get(spec.name)
         if limit is not None and uses.get(spec.name, 0) >= limit:
+            metrics["no_progress"] += 1
             raise ToolError(
                 f"{spec.name} 本轮成功调用已达 {limit} 次。用已有结果继续（建模/分析/回答），"
                 "不要再重复读取；确实缺数据时说明缺什么。",
                 code="TOOL_BUDGET", limit=limit)
+        metrics["dispatched"] += 1
         try:
             result = handler(args)
         except Exception:
+            metrics["no_progress"] += 1
             # Registry.execute turns raised handler failures into observations too.
             # Count them for isolated builds just like an explicit failed result.
             if build:
@@ -207,17 +215,21 @@ def _guarded(spec: ToolSpec, handler: Callable[[dict[str, Any]], ToolResult],
         if is_edit and result.ok and changed is False:
             no_change[no_change_key] = result.model_copy(deep=True)
         if result.ok:
+            metrics["succeeded"] += 1
+            if changed is False:
+                metrics["no_progress"] += 1
             if build:
                 failures.pop(failure_key, None)
             if limit is not None and (not build or changed is not False):
                 uses[spec.name] = uses.get(spec.name, 0) + 1
             if repeated:
                 seen[key] = (result.summary or "ok")[:200]
-        elif repeated or build:
-            # Failed builds do not consume a success budget; only equivalent failed
-            # inputs are stopped. Corrected operations and other tools stay available.
-            failures[failure_key] = failures.get(failure_key, 0) + 1
-            runtime.__dict__.setdefault("_last_failure", {})[failure_key] = str(result.error or "")[:300]
+        else:
+            metrics["no_progress"] += 1
+            if repeated or build:
+                # Failed builds do not consume a success budget; only equivalent inputs are stopped.
+                failures[failure_key] = failures.get(failure_key, 0) + 1
+                runtime.__dict__.setdefault("_last_failure", {})[failure_key] = str(result.error or "")[:300]
         return result
     return run
 
