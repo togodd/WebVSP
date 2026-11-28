@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.agent3.design_tools import InspectCandidate, SetParameter, register_design_tools
+from app.agent3.design_tools import InspectCandidate, SetParameter, reference_check, register_design_tools
 from app.agent3.engineering_tools import BrowserIdentity, _bind_model
 from app.agent3.models import ToolCall
 from app.agent3.tools import Registry
@@ -1237,3 +1237,14 @@ def test_the_analysis_names_the_comparison_that_advances_the_round():
     source = pyinspect.getsource(engineering_tools.register_engineering_tools)
     assert "compare_with" in source and "derived_from" in source
     assert "design_candidate_compare(candidate_a=" in source
+
+
+def test_candidate_reference_check_compares_requested_values_to_stored_totals():
+    item = SimpleNamespace(metadata={"totals": [
+        {"id": "wing", "name": "Wing", "totals": {"TotalArea": 78.0, "TotalSpan": 40.0, "TotalChord": 2.2}},
+    ]})
+    matched = reference_check(item, {"Sref": 78, "bref": 40, "cref": 2.2})
+    assert matched["matches"] is True and matched["matched_geometry"]["geometry_id"] == "wing"
+    mismatched = reference_check(item, {"Sref": 100})
+    assert mismatched["matches"] is False and mismatched["requested"] == {"Sref": 100}
+    assert reference_check(item, {}) is None

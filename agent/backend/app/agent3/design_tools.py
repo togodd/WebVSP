@@ -34,6 +34,30 @@ _MAX_OPERATIONS = 128  # Keep in sync with designBridge.ts.
 _SHA256 = re.compile(r"[a-f0-9]{64}")
 _Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
 _LocalRef = Annotated[str, StringConstraints(pattern=r"^[A-Za-z][A-Za-z0-9_-]{0,31}$")]
+
+def reference_check(item: Artifact, overrides: dict[str, Any]) -> dict[str, Any] | None:
+    """Compare explicit VSPAERO references with the candidate's stored native totals."""
+    requested = {key: overrides[key] for key in ("Sref", "bref", "cref") if key in overrides}
+    if not requested:
+        return None
+    rows = []
+    matched = None
+    for entry in (item.metadata or {}).get("totals") or []:
+        values = entry.get("totals") if isinstance(entry, dict) else None
+        if not isinstance(values, dict):
+            continue
+        row = {"geometry_id": entry.get("id"), "name": entry.get("name"),
+               "TotalArea": values.get("TotalArea"), "TotalSpan": values.get("TotalSpan"),
+               "TotalChord": values.get("TotalChord")}
+        rows.append(row)
+        if ((requested.get("Sref") is None or row["TotalArea"] == requested["Sref"]) and
+                (requested.get("bref") is None or row["TotalSpan"] == requested["bref"]) and
+                (requested.get("cref") is None or row["TotalChord"] == requested["cref"])):
+            matched = matched or row
+    return {"requested": requested, "candidate_totals": rows[:24],
+            "matches": matched is not None, "matched_geometry": matched,
+            "note": "Candidate totals are native stored values; an explicit solver reference that differs is not rejected, but coefficients are then normalized to the requested reference."}
+
 _NACA4 = re.compile(r"^(?:00|[1-9][1-9])(?:0[1-9]|[1-9][0-9])$")
 
 
@@ -1247,9 +1271,11 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
                            "role": role, "derived_from": item.metadata.get("derived_from"),
                            "lineage_root_ref": lineage_root(item)}
         build: SolverBuild = browser("solver_build", {}, SolverBuild)
+        measured_reference = reference_check(item, overrides)
         inputs = {"candidate_ref": item.id, "model_ref": item.metadata["model_ref"],
                   "model_name": name, "conditions": conditions, "snapshot_sha256": item.content_hash,
-                  "solver_build": build.solver_build, **({"analysis_settings": overrides} if overrides else {})}
+                  "solver_build": build.solver_build, **({"analysis_settings": overrides} if overrides else {}),
+                  **({"reference_check": measured_reference} if measured_reference else {})}
         if existing := compatible_sweep(state, project_id, inputs):
             return _result("Reused a sweep for the same frozen model, conditions and solver build", {
                 "run_id": existing.id, "run_status": existing.status.value,
@@ -1275,6 +1301,7 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
         return _result("Started VSPAERO against the exact frozen snapshot", {
             "run_id": task.id, "task_id": task.id, "run_status": task.status.value, "inputs": inputs,
             "design_identity": design_identity,
+            **({"reference_check": measured_reference} if measured_reference else {}),
             "hint": "Read the actual cases, convergence and metrics with analysis_get_run.",
         }, effect="queued")
 
