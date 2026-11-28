@@ -24,9 +24,17 @@ def context(tmp_path):
     return SimpleNamespace(tasks=tasks, task=task, middleware=middleware, published=published)
 
 
-def request(call_id="call1", model_ref="model-a"):
+def loaded_skill(name):
+    data = {"name": name, "version": "1.0.0", "digest": "a" * 16}
+    return ToolMessage(content=json.dumps({"ok": True, "data": data}),
+                       tool_call_id=f"skill-{name}", name="skill_load",
+                       artifact={"ok": True, "tool": "skill_load", "data": data})
+
+
+def request(call_id="call1", model_ref="model-a", skills=("vspaero-result-audit",)):
     return SimpleNamespace(tool_call={"id": call_id, "name": "analysis_submit",
-                                     "args": {"model_ref": model_ref, "kind": "alpha_sweep"}})
+                                      "args": {"model_ref": model_ref, "kind": "alpha_sweep"}},
+                           state={"messages": [loaded_skill(name) for name in skills]})
 
 
 def success(req):
@@ -146,7 +154,8 @@ def test_native_approval_happens_before_analysis_reservation(context):
             return self
 
         def _generate(self, messages, **kwargs):
-            if any(isinstance(message, ToolMessage) for message in messages):
+            if any(isinstance(message, ToolMessage) and message.name == "analysis_submit"
+                   for message in messages):
                 response = AIMessage(content="Done")
             else:
                 response = AIMessage(content="", tool_calls=[{
@@ -165,7 +174,8 @@ def test_native_approval_happens_before_analysis_reservation(context):
         HumanInTheLoopMiddleware(interrupt_on={"analysis_submit": {"allowed_decisions": ["approve"]}},
                                 interrupt_mode="per_call"), context.middleware])
     config = {"configurable": {"thread_id": "thread"}}
-    first = graph.invoke({"messages": [HumanMessage(content="Analyze")]}, config=config)
+    first = graph.invoke({"messages": [HumanMessage(content="Analyze"),
+                                       loaded_skill("vspaero-result-audit")]}, config=config)
     assert calls == []
     assert context.tasks.get(context.task["id"])["budget"]["analysis_used"] == 0
     interrupt = first["__interrupt__"][0]
@@ -187,3 +197,31 @@ def test_model_attempts_are_nonrefundable_and_exhaustion_is_explicit(context):
     assert context.tasks.get(task["id"])["budget"]["model_used"] == 2
     with pytest.raises(TaskBudgetExceeded):
         context.middleware.wrap_model_call(None, lambda _: pytest.fail("over budget"))
+
+
+def test_first_design_or_analysis_call_requires_the_matching_skill(context):
+    calls = []
+
+    def handler(req):
+        calls.append(req.tool_call["name"])
+        return ToolMessage(content=json.dumps({"ok": True}), tool_call_id=req.tool_call["id"],
+                           name=req.tool_call["name"])
+
+    def design(state):
+        return SimpleNamespace(tool_call={"id": "d1", "name": "design_candidate_create",
+                                          "args": {"base_ref": "base"}}, state=state)
+
+    blocked = context.middleware.wrap_tool_call(design({"messages": []}), handler)
+    assert blocked.status == "error" and json.loads(blocked.content)["code"] == "SKILL_REQUIRED"
+    assert calls == []
+    allowed = context.middleware.wrap_tool_call(design({"messages": [loaded_skill("vsp-parameters")]}), handler)
+    assert allowed.status == "success" and calls == ["design_candidate_create"]
+
+    def edit(state):
+        return SimpleNamespace(tool_call={"id": "d2", "name": "design_component_edit",
+                                          "args": {"candidate_ref": "c1"}}, state=state)
+
+    analysis = context.middleware.wrap_tool_call(
+        SimpleNamespace(tool_call={"id": "a1", "name": "design_candidate_analyze", "args": {"candidate_ref": "c1"}},
+                        state={"messages": []}), handler)
+    assert analysis.status == "error" and json.loads(analysis.content)["skill"] == "vspaero-result-audit"

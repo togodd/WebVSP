@@ -24,6 +24,16 @@ class WaitingForBrowser(RuntimeError):
     pass
 
 
+# First use of a design/analysis tool in a thread must load the matching method.
+# This is a precondition, not a permission grant: the tools remain available.
+_REQUIRED_SKILLS = {
+    "design_candidate_create": "vsp-parameters",
+    "design_component_edit": "vsp-parameters",
+    "design_candidate_analyze": "vspaero-result-audit",
+    "analysis_submit": "vspaero-result-audit",
+}
+
+
 class EngineeringContextMiddleware(AgentMiddleware):
     def __init__(self, owner: Any):
         self.owner = owner
@@ -93,9 +103,40 @@ class EngineeringContextMiddleware(AgentMiddleware):
         record(result)
         return result
 
+    @staticmethod
+    def _loaded_skill_names(state: Any) -> set[str]:
+        messages = state.get("messages") if isinstance(state, dict) else getattr(state, "messages", None)
+        loaded: set[str] = set()
+        for message in messages or []:
+            if not isinstance(message, ToolMessage) or message.name != "skill_load":
+                continue
+            candidates: list[Any] = []
+            artifact = getattr(message, "artifact", None)
+            if isinstance(artifact, dict):
+                candidates.append(artifact.get("data"))
+            try:
+                content = json.loads(message.content) if isinstance(message.content, str) else None
+            except (TypeError, ValueError):
+                content = None
+            if isinstance(content, dict):
+                candidates.append(content.get("data"))
+            for data in candidates:
+                name = data.get("name") if isinstance(data, dict) else None
+                if isinstance(name, str) and name:
+                    loaded.add(name)
+        return loaded
+
     def wrap_tool_call(self, request, handler):
-        task = self.tasks.current(self.owner._thread_id)
         name = request.tool_call["name"]
+        required = _REQUIRED_SKILLS.get(name)
+        if required and required not in self._loaded_skill_names(getattr(request, "state", None)):
+            return ToolMessage(
+                content=json.dumps({"ok": False, "code": "SKILL_REQUIRED", "skill": required,
+                                    "message": f"Load the {required} skill with skill_load before the first {name}; "
+                                               "then retry the same engineering action. This is a method precondition, not a permission."}),
+                tool_call_id=request.tool_call["id"], name=name, status="error",
+                artifact={"ok": False, "code": "SKILL_REQUIRED", "skill": required})
+        task = self.tasks.current(self.owner._thread_id)
         if name not in {"analysis_submit", "design_candidate_analyze"}:
             return handler(request)
         if task is None:

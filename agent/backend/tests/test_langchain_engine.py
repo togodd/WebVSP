@@ -217,7 +217,12 @@ def test_native_agent_stops_after_repeated_no_progress_without_using_the_batch_c
 
     class StuckModel(ToolThenAnswer):
         def _generate(self, messages, **kwargs):
-            attempts = sum(isinstance(message, ToolMessage) for message in messages)
+            if not any(isinstance(message, ToolMessage) and message.name == "skill_load" for message in messages):
+                return ChatResult(generations=[ChatGeneration(message=AIMessage(content='', tool_calls=[{
+                    'name': 'skill_load', 'id': 'load-method', 'args': {'name': 'vsp-parameters'},
+                }]))])
+            attempts = sum(isinstance(message, ToolMessage) and message.name == "design_candidate_create"
+                           for message in messages)
             return ChatResult(generations=[ChatGeneration(message=AIMessage(content='', tool_calls=[{
                 'name': 'design_candidate_create', 'id': f'failed_{attempts}', 'args': {'base_ref': 'same'},
             }]))])
@@ -229,6 +234,9 @@ def test_native_agent_stops_after_repeated_no_progress_without_using_the_batch_c
             dispatched.append(args)
             return ToolResult(call_id='', ok=False, error='cannot fit panel', data={'code': 'BUILD_FAILED'})
         registry.register(ToolSpec(name='design_candidate_create', family='design', effect='artifact', description='Build'), fail)
+        registry.register(ToolSpec(name='skill_load', family='skill', effect='read', description='Load method'),
+                          lambda args: ToolResult(call_id='', ok=True, summary='loaded',
+                                                  data={'name': 'vsp-parameters'}))
         return registry
 
     monkeypatch.setattr('app.agent3.tools_impl.build_registry', registry_factory)
