@@ -215,7 +215,7 @@ def register_workspace_tools(registry: Registry, browser_call: Any,
              SaveCandidate, "write", "auto", handler=save_candidate)
     register("workspace_mkdir", "Create a folder and any missing parents in the browser workspace. On a partial failure, created_paths shows what already exists and effect_state is unknown; verify before retrying. Use it to keep intermediate models, notes and results in a named project folder.", MakeDir, "write", "auto")
 
-    register("workspace_list", "List files and folders in the current browser workspace. Use recursive=true to check all subfolders. Returns file_count, workspace_revision, and a cursor for more results.", ListFiles)
+    register("workspace_list", "List files and folders in the current browser workspace. Use recursive=true to check all subfolders. Returns file_count, folder_count, entry_count, workspace_revision, and a cursor for more results; returned_count describes the current page only.", ListFiles)
     register("workspace_read", "Read a bounded slice of a UTF-8 file in the current tab's live workspace and obtain its live file version. "
              "Paths are workspace-relative. This tool does not verify browser persistence or that the file survives a reload.", ReadFile)
     register("workspace_plan_change", "Prepare a reversible cleanup. Use all_files to remove ordinary files recursively while keeping folders and the associated live model file; explicit paths are honored as given. Pass the revision returned by workspace_list. Returns a plan_id and affected counts without modifying files.", Plan)

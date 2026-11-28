@@ -73,11 +73,14 @@ export async function runAgentWorkspace(api: string, target: BrowserRunTarget, a
       if (cursor === null || (cursor && cursor[2] !== scope)) return { ok: false, code: 'STALE_CURSOR', message: 'Workspace results changed. Start at the first page.' }
       const offset = cursor ? Number(cursor[1]) : 0
       const file_count = entries.filter(e => !e.isDir).length
+      const folder_count = entries.length - file_count
       // The caller chooses the page size; keep it bounded so a reply stays small.
       const requested = typeof args.limit === 'number' ? args.limit : Number(args.limit ?? 50)
       const limit = Number.isFinite(requested) ? Math.min(500, Math.max(1, Math.trunc(requested))) : 50
-      return { summary: `找到 ${file_count} 个文件`, file_count, workspace_revision: revision,
-        entries: entries.slice(offset, offset + limit).map(e => ({ path: e.path.slice(WORKSPACE_ROOT.length + 1), kind: e.isDir ? 'directory' : 'file', size: e.size })),
+      const page = entries.slice(offset, offset + limit)
+      return { summary: `找到 ${file_count} 个文件、${folder_count} 个文件夹`,
+        file_count, folder_count, entry_count: entries.length, returned_count: page.length, workspace_revision: revision,
+        entries: page.map(e => ({ path: e.path.slice(WORKSPACE_ROOT.length + 1), kind: e.isDir ? 'directory' : 'file', size: e.size })),
         next_cursor: offset + limit < entries.length ? `${offset + limit}:${scope}` : null }
     }
     case 'agent_workspace_plan_change': {
