@@ -54,9 +54,13 @@ def reference_check(item: Artifact, overrides: dict[str, Any]) -> dict[str, Any]
                 (requested.get("bref") is None or row["TotalSpan"] == requested["bref"]) and
                 (requested.get("cref") is None or row["TotalChord"] == requested["cref"])):
             matched = matched or row
+    fields = {"Sref": "TotalArea", "bref": "TotalSpan", "cref": "TotalChord"}
+    missing = [key for key in requested if not any(row[fields[key]] is not None for row in rows)]
+    status = "insufficient" if missing else "matched" if matched is not None else "mismatched"
     return {"requested": requested, "candidate_totals": rows[:24],
-            "matches": matched is not None, "matched_geometry": matched,
-            "note": "Candidate totals are native stored values; an explicit solver reference that differs is not rejected, but coefficients are then normalized to the requested reference."}
+            "matches": None if missing else matched is not None,
+            "status": status, "missing_fields": missing, "matched_geometry": matched,
+            "note": "Candidate totals are native stored values; a missing field makes the check insufficient, and a differing explicit reference is reported rather than silently normalized."}
 
 _NACA4 = re.compile(r"^(?:00|[1-9][1-9])(?:0[1-9]|[1-9][0-9])$")
 

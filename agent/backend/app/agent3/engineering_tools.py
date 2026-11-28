@@ -609,8 +609,39 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
                              requested_conditions=conditions)
         identity = model.identity.model_dump()
         frozen: AnalysisCapture = call_browser("engineering_analysis_snapshot", {"identity": identity}, AnalysisCapture)
+        requested_refs = {key: overrides[key] for key in ("Sref", "bref", "cref") if key in overrides}
+        reference_check = None
+        if requested_refs:
+            rows = []
+            missing = []
+            for geom in [item for item in model.geometries if item.type.casefold() in {"wing", "ms_wing"}][:8]:
+                try:
+                    read, _ = read_geometry(GeometryInspect(model_ref=args.model_ref, geometry_id=geom.id,
+                                                            include=["parameters"],
+                                                            parameter_names=["TotalArea", "TotalSpan", "TotalChord"]))
+                except ScopeError:
+                    missing.append(geom.id)
+                    continue
+                values = {item.name: item.value for item in read.parameters or []}
+                rows.append({"geometry_id": geom.id, "name": geom.name,
+                             "TotalArea": values.get("TotalArea"), "TotalSpan": values.get("TotalSpan"),
+                             "TotalChord": values.get("TotalChord")})
+            matched = next((row for row in rows
+                            if ((requested_refs.get("Sref") is None or row["TotalArea"] == requested_refs["Sref"]) and
+                                (requested_refs.get("bref") is None or row["TotalSpan"] == requested_refs["bref"]) and
+                                (requested_refs.get("cref") is None or row["TotalChord"] == requested_refs["cref"]))), None)
+            fields = {"Sref": "TotalArea", "bref": "TotalSpan", "cref": "TotalChord"}
+            missing_fields = [key for key in requested_refs
+                              if not any(row[fields[key]] is not None for row in rows)]
+            reference_check = {"requested": requested_refs, "model_totals": rows,
+                               "matches": None if missing_fields else matched is not None,
+                               "status": "insufficient" if missing_fields else "matched" if matched is not None else "mismatched",
+                               "missing_fields": missing_fields, "missing_geometry": missing,
+                               "matched_geometry": matched,
+                               "note": "Live native totals are compared with the explicit solver references; missing fields are insufficient, and a mismatch is reported, not silently normalized."}
         inputs = {"model_ref": args.model_ref, "model_name": model.fileName, "conditions": conditions,
-                  **frozen.model_dump(), **({"solver_overrides": overrides} if overrides else {})}
+                  **frozen.model_dump(), **({"solver_overrides": overrides} if overrides else {}),
+                  **({"reference_check": reference_check} if reference_check else {})}
         design_identity = {"kind": "live_model", "role": "live_model", "model_ref": args.model_ref,
                            "model_name": model.fileName, "snapshot_sha256": frozen.snapshot_sha256}
         if existing := compatible_sweep(state, project_id, inputs):
@@ -647,6 +678,7 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
         return _result("Snapshot captured and isolated sweep started", {
             "run_id": task.id, "run_status": task.status.value, "inputs": inputs,
             "design_identity": design_identity,
+            **({"reference_check": reference_check} if reference_check else {}),
             "hint": "Read this run with analysis_get_run when it completes.",
         }, effect="queued")
 

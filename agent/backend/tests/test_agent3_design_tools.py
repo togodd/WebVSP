@@ -1248,3 +1248,7 @@ def test_candidate_reference_check_compares_requested_values_to_stored_totals():
     mismatched = reference_check(item, {"Sref": 100})
     assert mismatched["matches"] is False and mismatched["requested"] == {"Sref": 100}
     assert reference_check(item, {}) is None
+    partial = SimpleNamespace(metadata={"totals": [{"id": "wing", "name": "Wing", "totals": {"TotalArea": 78.0}}]})
+    insufficient = reference_check(partial, {"Sref": 78, "bref": 40})
+    assert insufficient["matches"] is None and insufficient["status"] == "insufficient"
+    assert insufficient["missing_fields"] == ["bref"]
