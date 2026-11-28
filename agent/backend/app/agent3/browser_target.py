@@ -8,6 +8,10 @@ from app.compute.host import CallError, Cancelled, HostError
 # A whole-aircraft build with many sections and parameters can take minutes in WASM, so
 # design calls get their own budget; the short default is for workspace and editor calls.
 DESIGN_TIMEOUTS = {
+    # Opening and reading a large public model can spend most of a minute in the
+    # engine's request queue; a 45 s default turns a slow load into a false tool error.
+    "engineering_model_inspect": 120,
+    "engineering_model_open": 120,
     "engineering_design_candidate_create": 300,
     "engineering_design_candidate_inspect": 180,
     "engineering_design_candidate_analyze": 180,
@@ -59,8 +63,10 @@ def call_browser(state: Any, session_id: str | None, project_id: str, run_id: st
                 args, "The browser stopped answering during the save.", code="OUTCOME_UNKNOWN",
             ) from e
         if timed_out:
-            if api in {"engineering_geometry_inspect", "engineering_model_inspect"}:
+            if api == "engineering_geometry_inspect":
                 guidance = "Narrow the read (fewer parameter_names) or retry once; do not repeat the identical broad read."
+            elif api == "engineering_model_inspect":
+                guidance = "The tab may still be opening the model. Wait for it to finish, then retry once."
             else:
                 guidance = "A large candidate can exceed that; retry once, and if it repeats, split the operations into smaller batches."
             raise ToolError(

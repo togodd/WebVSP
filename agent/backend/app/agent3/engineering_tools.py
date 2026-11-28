@@ -40,7 +40,7 @@ _ROUTE_ERRORS = {
     "HOST_OFFLINE": "Reconnect the project's browser and read the model again.",
     "INVALID_ARGUMENT": "Check the requested geometry and section IDs.",
     "UNSUPPORTED_OPERATION": "Choose a browser-supported read.",
-    "HOST_TIMEOUT": "The live browser read timed out. Retry once with fewer parameter_names, or inspect a frozen candidate with design_candidate_inspect.",
+    "HOST_TIMEOUT": "The live browser read timed out. Wait for the page/model load to finish; retry once, narrowing the read if the tool accepts parameters.",
     "BROWSER_TOOL_FAILED": "The browser did not complete the read. Reconnect and retry; change the scope instead of repeating the identical call.",
     "ENGINE_ERROR": "Read the model again or inspect it directly in the browser.",
 }

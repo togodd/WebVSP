@@ -207,7 +207,7 @@ def test_geometry_timeout_is_actionable_and_retryable(scope):
                     parameter_names=["TotalSpan"])
     check_error(result, "HOST_TIMEOUT")
     assert result.data["error"]["retryable"] is True
-    assert "fewer parameter_names" in result.data["error"]["next_action"]
+    assert "retry once" in result.data["error"]["next_action"]
     assert result.data["error"]["code"] != "ENGINE_ERROR"
 
 

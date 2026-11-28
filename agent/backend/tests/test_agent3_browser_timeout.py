@@ -26,6 +26,8 @@ def state_with(connection):
 
 def test_design_builds_get_a_longer_budget_than_workspace_writes():
     assert browser_target.timeout_for("engineering_design_candidate_create") >= 240
+    assert browser_target.timeout_for("engineering_model_inspect") >= 90
+    assert browser_target.timeout_for("engineering_model_open") >= 90
     assert browser_target.timeout_for("agent_workspace_mkdir") == browser_target.DEFAULT_TIMEOUT
     connection = Connection()
     browser_target.call_browser(state_with(connection), "s", "p", "r", "engineering_design_candidate_create", {})
