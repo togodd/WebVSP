@@ -173,6 +173,11 @@ request, and records the exact tool sequence.
   MXCUGJEPNKU`, then verified it with `expected=78`, native units, tolerance 0. The tool
   returned `pass`, `actual_native_value=78.0`, and an identity-scoped browser source; the
   Agent kept the "native, unit unknown" caveat.
+- **Engineering calculators:** a real Agent ran `atmosphere(1000 m, 50 m/s, cref=2.2)`,
+  `tail_sizing(tail_arm, V_H=0.6, S_h=3.0)` and `calculate(78*2.2)`. Results were
+  internally consistent (rho=1.11164, Mach=0.14862, Re=6.9566e6, arm=34.32), and the
+  Agent surfaced the tail-sizing `H_AREA_RATIO`/`ARM_TO_MAC` warnings instead of hiding
+  them.
 - **Candidate settings:** a real candidate read with `include_analysis_settings=true`
   returned all 13 native VSPAERO settings (MachStart=0, BetaStart=0, ReCref=1e7, ...,
   RefFlag=0) after the validator stopped comparing them to the 15-field override schema.
