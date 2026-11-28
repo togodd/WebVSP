@@ -36,6 +36,7 @@ request, and records the exact tool sequence.
 | `22b6688` | `workspace_mkdir` reports `created_paths` and `effect_state=unknown` on a partial failure | A later segment could fail after parents were created, yet the tool said `no_change` |
 | `47b8973` | `python_run` maps a page-side `{ok:false, error}` to an outer failed tool result | The model could mistake a failed script for a successful measurement because the outer result was `ok=true` |
 | `ed18d8d` | `workspace_write_text` rejects `.vsp3` paths and points to `workspace_save_candidate` | A text write would corrupt a native model or bypass the candidate receipt |
+| `skill_run` receipt | `skill_digest` and `script_sha256` now travel with every run; script exceptions use `SKILL_SCRIPT_FAILED` with effect unknown | A skill result could not be tied to the exact script bytes, and an exception looked like a generic runner failure |
 
 ## Real Agent evidence
 
@@ -66,6 +67,8 @@ request, and records the exact tool sequence.
   model still had the original `Sweep=15°`.
 - **Python failure:** an intentional `ValueError` returned outer `ok=false`, `data.ok=false`,
   and `PYTHON_ERROR: intentional`; the Agent did not present it as a successful run.
+- **Skill run:** `wing-sizing-check/check.py` returned `verdict=pass` together with
+  `script_sha256` and the skill digest; the Agent quoted the exact bytes that produced it.
 - **Baseline/improvement:** comparing a frozen `base_ref` with an 18° candidate returned
   `roles={a: baseline, b: improvement}`, `baseline_candidate=base_…`, and
   `Sweep [XSec_2] 15→18`; the Agent explicitly said `improvement` does not prove the
