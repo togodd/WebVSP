@@ -75,6 +75,9 @@ def test_task_update_preserves_plan_and_emits_progress(setup):
     # and usage receipts move the version between the model's read and its patch.
     rebased = execute(setup, "task_update", {"task_id": task["id"], "expected_version": task["version"], "status": "active"})
     assert rebased.ok and "concurrent" in rebased.summary and rebased.data["note"]
+    assert rebased.data["rebased_from"] == task["version"]
+    assert rebased.data["rebased_to"] == changed["version"]
+    assert rebased.data["result_version"] == changed["version"] + 1
     assert rebased.data["task"]["stages"] == task["stages"]
     assert rebased.data["task"]["status"] == "active"
     assert [event[1] for event in setup.events] == ["task_progress", "task_progress"]

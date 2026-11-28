@@ -157,7 +157,9 @@ def register_task_tools(registry: Registry, runtime: Any, project_id: str) -> No
             return ToolResult(call_id="", ok=True, summary=(summary or "Task updated.")
                               + f" (rebased on version {latest['version']} after a concurrent plan/usage update)",
                               data={"task": updated,
-                                    "note": "A todo/usage update changed the task version; this patch was applied to the latest version."})
+                                    "note": "A todo/usage update changed the task version; this patch was applied to the latest version.",
+                                    "rebased_from": parsed.expected_version, "rebased_to": latest["version"],
+                                    "result_version": updated["version"]})
         emit(updated)
         data = {"task": updated}
         if status == "completed" and not updated["evidence_refs"]:
