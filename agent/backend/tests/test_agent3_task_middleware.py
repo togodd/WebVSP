@@ -68,9 +68,9 @@ def test_high_impact_tools_stay_hidden_until_their_skill_is_loaded(context):
                                override=lambda **kwargs: SimpleNamespace(tools=kwargs["tools"]))
 
     initial = context.middleware._phase_request(model_request(()))
-    assert {tool.name for tool in initial.tools} == {"model_inspect"}
+    assert {tool.name for tool in initial.tools} == {"model_inspect", "analysis_submit"}
     parameters = context.middleware._phase_request(model_request(("vsp-parameters",)))
-    assert {tool.name for tool in parameters.tools} == {"design_candidate_create", "design_candidate_apply", "model_inspect"}
+    assert {tool.name for tool in parameters.tools} == {"design_candidate_create", "design_candidate_apply", "analysis_submit", "model_inspect"}
     both = context.middleware._phase_request(model_request(("vsp-parameters", "vspaero-result-audit")))
     assert {tool.name for tool in both.tools} == {"design_candidate_create", "design_candidate_apply", "analysis_submit", "model_inspect"}
 

@@ -153,11 +153,14 @@ def _check_declared_tools(definitions, expected_names, registry_digest, bound):
                 "task_budget": {"task_id", "reason"}, "ask_user": {"question", "options"}}
     if bound:
         required.update(geometry_inspect={"model_ref", "geometry_id", "include"},
+                        analysis_submit={"model_ref", "kind", "conditions"},
                         workspace_save_candidate={"candidate_ref", "path"})
         geometry = functions["geometry_inspect"]["parameters"]["properties"]
         assert {"section", "section_id", "parameter_names"} <= geometry.keys()
         station = next(branch for branch in geometry["section"]["anyOf"] if branch["type"] == "object")
         assert set(station["required"]) == {"surface_index", "section_index"}
+        conditions = functions["analysis_submit"]["parameters"]["properties"]["conditions"]
+        assert set(conditions["required"]) == {"alpha_start_deg", "alpha_end_deg", "alpha_points"}
         assert not set(_PHASE_TOOLS) & functions.keys()
         assert not {"design_candidate_build", "design_candidate_edit", "agent_workspace_write_bytes"} & functions.keys()
     else:

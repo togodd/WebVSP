@@ -40,8 +40,6 @@ _PHASE_TOOLS = {
     "design_candidate_create": "vsp-parameters",
     "design_component_edit": "vsp-parameters",
     "design_candidate_apply": "vsp-parameters",
-    "design_candidate_analyze": "vspaero-result-audit",
-    "analysis_submit": "vspaero-result-audit",
 }
 
 
