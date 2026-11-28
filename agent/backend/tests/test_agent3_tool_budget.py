@@ -136,3 +136,27 @@ def test_tool_error_carries_a_code_for_the_model():
     error = ToolError("stop", code="TOOL_BUDGET", limit=1)
     assert error.data == {"code": "TOOL_BUDGET", "limit": 1}
     assert str(error) == "stop"
+
+
+def test_a_successful_candidate_mutation_reopens_the_final_inspection_window():
+    run = runtime()
+    registry = Registry()
+
+    def inspect(args):
+        return ToolResult(call_id="", ok=True, summary=f"read {args['n']}")
+
+    def edit(args):
+        return ToolResult(call_id="", ok=True, summary="edited", data={"changed": True})
+
+    registry.register(ToolSpec(name="design_candidate_inspect", description="read", family="test", effect="read"), inspect)
+    registry.register(ToolSpec(name="design_component_edit", description="write", family="test", effect="write"), edit)
+    registry.apply_run_guard(run)
+
+    def call(name, n):
+        return type("C", (), {"name": name, "arguments": {"n": n}, "id": f"{name}-{n}"})()
+
+    for n in range(48):
+        assert registry.execute(call("design_candidate_inspect", n), "t").ok
+    assert not registry.execute(call("design_candidate_inspect", 48), "t").ok
+    assert registry.execute(call("design_component_edit", 1), "t").ok
+    assert registry.execute(call("design_candidate_inspect", 49), "t").ok

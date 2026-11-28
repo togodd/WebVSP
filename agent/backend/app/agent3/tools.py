@@ -107,7 +107,7 @@ DETERMINISTIC_TOOLS = {"calculate", "tail_sizing", "atmosphere"}
 STABLE_READS = {"design_candidate_inspect", "design_candidate_list"}
 # A model can loop on a read by varying one argument each time; a per-run cap turns that
 # into an explicit "use what you have" instead of an endless turn.
-DEFAULT_LIMITS = {"design_candidate_inspect": 24, "design_candidate_list": 6,
+DEFAULT_LIMITS = {"design_candidate_inspect": 48, "design_candidate_list": 6,
                   "model_inspect": 8, "calculate": 30, "workspace_list": 8,
                   # A build that keeps failing must not be retried all turn.
                   # Building from the base is the expensive, duplicating path; edits are
@@ -212,6 +212,9 @@ def _guarded(spec: ToolSpec, handler: Callable[[dict[str, Any]], ToolResult],
             # A successful mutation can stale earlier reads; a reported no-op cannot.
             for stale in [item for item in seen if item.split("\0", 1)[0] in STABLE_READS]:
                 seen.pop(stale, None)
+            # The final object is new evidence: keep one post-mutation verification
+            # window even when the model already spent its inspection budget.
+            uses.pop("design_candidate_inspect", None)
         if is_edit and result.ok and changed is False:
             no_change[no_change_key] = result.model_copy(deep=True)
         if result.ok:
