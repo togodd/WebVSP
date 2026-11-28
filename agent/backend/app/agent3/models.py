@@ -26,6 +26,7 @@ EventType = Literal[
     "tool_call", "tool_result", "approval_requested", "approval_decided",
     "artifact", "checkpoint", "error", "run_state", "task_progress",
     "question_requested", "question_answered", "checkpoint_saved", "waiting_browser", "task_suspended",
+    "verification_warning",
 ]
 
 Effect = Literal["read", "write", "execute", "network", "model", "artifact"]

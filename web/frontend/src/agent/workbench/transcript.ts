@@ -9,7 +9,7 @@ type UserMessage = { kind: 'user'; key: string; event: A3Event }
 const visibleReplies = new Set([
   'assistant_message', 'reasoning', 'plan', 'tool_call', 'tool_result',
   'approval_requested', 'approval_decided', 'error',
-  'question_requested', 'question_answered', 'task_suspended',
+  'question_requested', 'question_answered', 'task_suspended', 'verification_warning',
 ])
 
 function callId(event: A3Event) {
