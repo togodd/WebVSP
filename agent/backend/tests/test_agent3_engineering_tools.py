@@ -428,6 +428,32 @@ def test_get_run_reports_which_candidate_or_live_model_it_belongs_to(scope):
     }
 
 
+def test_live_analysis_run_remains_a_live_model_not_a_candidate_baseline(scope):
+    from app.agent3.isolated_jobs import PROVENANCE
+
+    state, _ = scope
+    inputs = {"snapshot_sha256": "e" * 64, "model_name": "demo.vsp3"}
+    state.database.save_task(Task(id="live-run", project_id=PROJECT, task_type=TaskType.isolated_vspaero,
+                                 status=TaskStatus.succeeded, payload={"mode": "sweep", "inputs": inputs}))
+    cases = [{"alpha": alpha, "cl": .1 * alpha, "cd": .02, "ld": 5.0, "converged": True, "residual": -4}
+             for alpha in (0, 1, 2)]
+    state.database.save_artifact(state.artifacts.create(
+        artifact_id="live-evidence", project_id=PROJECT, artifact_type="aero_result",
+        metadata={"mode": "sweep", "task_id": "live-run"},
+        json_payload={"mode": "sweep", "provenance": PROVENANCE, "inputs": inputs, "cases": cases,
+                      "sweep_inputs": {"AlphaStart": 0, "AlphaEnd": 2},
+                      "geometry_inputs": {"snapshot_sha256": inputs["snapshot_sha256"]},
+                      "reference": {"sref": 1.0, "bref": 1.0, "cref": 1.0,
+                                    "xcg": 0.0, "ycg": 0.0, "zcg": 0.0}},
+    ))
+    result = invoke(registry_for(scope), "analysis_get_run", run_id="live-run")
+    assert result.ok, result
+    assert result.data["design_binding"] == {
+        "candidate_ref": None, "live_model": True, "role": "live_model",
+        "kind": "live_model", "model_name": "demo.vsp3",
+    }
+
+
 def test_evidence_verify_refuses_unverified_effective_configuration(scope):
     from app.agent3.isolated_jobs import PROVENANCE
 

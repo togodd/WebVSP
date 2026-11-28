@@ -587,9 +587,12 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
         identity = model.identity.model_dump()
         frozen: AnalysisCapture = call_browser("engineering_analysis_snapshot", {"identity": identity}, AnalysisCapture)
         inputs = {"model_ref": args.model_ref, "model_name": model.fileName, "conditions": conditions, **frozen.model_dump()}
+        design_identity = {"kind": "live_model", "role": "live_model", "model_ref": args.model_ref,
+                           "model_name": model.fileName, "snapshot_sha256": frozen.snapshot_sha256}
         if existing := compatible_sweep(state, project_id, inputs):
             return _result("Reused a sweep for the same frozen model, conditions and solver build", {
                 "run_id": existing.id, "run_status": existing.status.value, "inputs": existing.payload["inputs"],
+                "design_identity": design_identity,
                 "reused": True, "hint": "Read this run with analysis_get_run.",
             })
         capture = browser_call("engineering_analysis_start", {"identity": identity, "conditions": conditions, **frozen.model_dump()})
@@ -617,6 +620,7 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
             raise
         return _result("Snapshot captured and isolated sweep started", {
             "run_id": task.id, "run_status": task.status.value, "inputs": inputs,
+            "design_identity": design_identity,
             "hint": "Read this run with analysis_get_run when it completes.",
         }, effect="queued")
 
@@ -765,6 +769,8 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
         candidate_ref = inputs.get("candidate_ref")
         design_binding: dict[str, Any] = {"candidate_ref": candidate_ref, "live_model": not candidate_ref,
                                           "role": "live_model" if not candidate_ref else None}
+        if not candidate_ref:
+            design_binding.update({"kind": "live_model", "model_name": inputs.get("model_name")})
         if candidate_ref:
             candidate = state.database.get_artifact(str(candidate_ref))
             if candidate is not None and candidate.project_id == project_id:
