@@ -524,6 +524,9 @@ export function AgentWorkbench({ docked = false, onApprovalCount, onWorkspace }:
       const group = questionGroup(event)
       // One carousel per paused turn, anchored at its first question.
       if (group.length > 1 && group[0].question_id !== question.question_id) return null
+      if (event.run_id && events.some(item => item.run_id === event.run_id && item.type === 'run_state' && item.payload.status === 'cancelled')) {
+        return <div className="wb-note">{question.question} · {l('任务已停止，问题已过期', 'Run stopped; question expired')}</div>
+      }
       // Answered? Replace the whole card with one readable line per choice.
       const answeredAll = group.every(item => answeredQuestions[item.question_id])
       if (answeredAll) {
@@ -571,7 +574,7 @@ export function AgentWorkbench({ docked = false, onApprovalCount, onWorkspace }:
         </div>
       </div>
     }
-    if (event.type === 'approval_decided') return <div key={event.seq} className="wb-note">{l('审批', 'Approval')}：{payload.approved ? l('已允许', 'allowed') : l('已拒绝', 'denied')}</div>
+    if (event.type === 'approval_decided') return <div key={event.seq} className="wb-note">{l('审批', 'Approval')}：{payload.expired ? l('已过期', 'expired') : payload.approved ? l('已允许', 'allowed') : l('已拒绝', 'denied')}</div>
     if (event.type === 'error') return <div key={event.seq} className="wb-error">{payload.message}</div>
     if (event.type === 'run_state' && payload.status === 'cancelled') return <div key={event.seq} className="wb-note">{l('本轮已停止，已完成的记录保留。', 'Stopped; finished records are kept.')}</div>
     return null

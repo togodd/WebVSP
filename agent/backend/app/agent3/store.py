@@ -376,6 +376,18 @@ class AgentStore:
                                (utcnow().isoformat(), thread_id))
             return True
 
+    def mark_execution_phase(self, thread_id: str, run_id: str, status: str, *, renew: bool = False) -> bool:
+        with closing(self._connect(load_vec=False)) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            changed = connection.execute(
+                "UPDATE a3_threads SET status=?, updated_at=? WHERE id=? AND (active_run_id IS NULL OR active_run_id=?)"
+                " AND EXISTS (SELECT 1 FROM a3_runs WHERE id=? AND thread_id=? AND status='running')",
+                (status, utcnow().isoformat(), thread_id, run_id, run_id, thread_id),
+            ).rowcount
+            if changed and renew:
+                connection.execute("UPDATE a3_runs SET started_at=? WHERE id=?", (utcnow().isoformat(), run_id))
+            return changed == 1
+
     def finish_queued_run(self, thread_id: str, status: str, reason: str, *, run_id: str | None = None) -> str | None:
         """Stop an unclaimed owner (or retire it at startup) before it can execute."""
         with closing(self._connect(load_vec=False)) as connection, connection:
@@ -397,6 +409,43 @@ class AgentStore:
                                {"status": "cancelled" if status == "cancelled" else "paused", "reason": reason}, owner)
             return owner
 
+    def can_dispatch(self, thread_id: str, run_id: str) -> bool:
+        with closing(self._connect(load_vec=False)) as connection:
+            row = connection.execute(
+                "SELECT t.active_run_id, r.status FROM a3_threads t JOIN a3_runs r ON r.thread_id=t.id "
+                "WHERE t.id=? AND r.id=?", (thread_id, run_id),
+            ).fetchone()
+        return bool(row and row["active_run_id"] in (None, run_id) and row["status"] == "running")
+
+    def stop_runs(self, thread_id: str, reason: str) -> list[str]:
+        """Retire the durable owner and its unconsumed human decisions in one transaction."""
+        with closing(self._connect(load_vec=False)) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            thread = connection.execute("SELECT active_run_id FROM a3_threads WHERE id=?", (thread_id,)).fetchone()
+            if not thread:
+                return []
+            rows = connection.execute("SELECT id FROM a3_runs WHERE thread_id=? AND status IN ('queued','running','waiting_approval')",
+                                      (thread_id,)).fetchall()
+            ids = [row["id"] for row in rows if thread["active_run_id"] in (None, row["id"])]
+            now = utcnow()
+            for run_id in ids:
+                connection.execute("UPDATE a3_runs SET status='cancelled', error=?, finished_at=? WHERE id=?", (reason, now.isoformat(), run_id))
+                for row in connection.execute("SELECT payload FROM a3_approvals WHERE run_id=? AND status='pending'", (run_id,)).fetchall():
+                    approval = Approval.model_validate(json.loads(row["payload"]))
+                    approval.status, approval.decided_at = "expired", now
+                    connection.execute("UPDATE a3_approvals SET status='expired', decided_at=?, payload=? WHERE id=?",
+                                       (now.isoformat(), _json(approval.model_dump(mode="json")), approval.id))
+                    self._append_event(connection, thread_id, "approval_decided",
+                                       {"approval_id": approval.id, "approved": False, "expired": True}, run_id)
+                # The task store can be empty on an older database.
+                if connection.execute("SELECT 1 FROM sqlite_master WHERE name='a3_task_questions'").fetchone():
+                    connection.execute("UPDATE a3_task_questions SET status='expired', data=json_set(data,'$.status','expired')"
+                                       " WHERE run_id=? AND status IN ('pending','answered')", (run_id,))
+                self._append_event(connection, thread_id, "run_state", {"status": "cancelled", "reason": reason}, run_id)
+            if ids:
+                connection.execute("UPDATE a3_threads SET status='paused' WHERE id=?", (thread_id,))
+            return ids
+
     def set_run_host(self, run_id: str, session_id: str) -> None:
         """Rebind a run after its tab reconnected under a new engine session."""
         with self._connect() as connection:
@@ -413,7 +462,8 @@ class AgentStore:
 
     def finish_run(self, run_id: str, status: str, error: str | None = None) -> None:
         with self._connect() as connection:
-            connection.execute("UPDATE a3_runs SET status = ?, error = ?, finished_at = ? WHERE id = ?",
+            connection.execute("UPDATE a3_runs SET status = ?, error = ?, finished_at = ? WHERE id = ?"
+                               " AND status IN ('queued','running','waiting_approval')",
                                (status, error, utcnow().isoformat(), run_id))
 
     def get_run(self, run_id: str) -> Run | None:
@@ -597,7 +647,9 @@ class AgentStore:
         with self._connect() as connection:
             cursor = connection.execute(
                 "UPDATE a3_approvals SET status = ?, decided_at = ?, payload = ?"
-                " WHERE id = ? AND status = 'pending'",
+                " WHERE id = ? AND status = 'pending' AND EXISTS (SELECT 1 FROM a3_runs r "
+                " JOIN a3_threads t ON r.thread_id=t.id WHERE r.id=a3_approvals.run_id AND r.status='running' "
+                " AND t.status='waiting_approval' AND (t.active_run_id IS NULL OR t.active_run_id=r.id))",
                 (approval.status, approval.decided_at.isoformat(),
                  _json(approval.model_dump(mode="json")), approval_id),
             )

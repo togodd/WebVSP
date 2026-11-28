@@ -322,33 +322,26 @@ def build_router() -> APIRouter:
         thread = store.get_thread(thread_id)
         if thread is None:
             raise HTTPException(status_code=404, detail="thread not found")
-        tokens = getattr(state, "a3cancel", None)
-        if tokens is None:
-            tokens = {}
-            state.a3cancel = tokens
         if mode not in {"pause", "stop"}:
             raise HTTPException(status_code=422, detail="mode must be pause or stop")
+        from app.agent3.langchain_engine import cancel_run
+        from app.agent3.runtime import Runtime
         from app.agent3.task_state import EngineeringTaskStore
+
+        cancelled = store.stop_runs(thread_id, "用户停止")
+        runtime = Runtime(state, store)
+        for run_id in cancelled:
+            runtime._cancel_token(run_id).set()
+            cancel_run(state, run_id)
         tasks = EngineeringTaskStore(store)
         task = tasks.current(thread_id)
-        if task and task["status"] != "completed":
+        if cancelled and task and task["status"] != "completed":
             task = tasks.update(task["id"], status="paused" if mode == "pause" else "stopped")
-            store.append_event(thread_id, "task_progress", {"task":task})
-        queued = store.finish_queued_run(thread_id, "cancelled", "用户停止")
-        if queued:
-            return {"thread_id": thread_id, "status": "stopping", "cancelled": [queued]}
-        cancelled = []
-        from app.agent3.langchain_engine import cancel_run
-
-        for run in store.list_runs_by_status("running"):
-            if run.thread_id == thread_id:
-                tokens.setdefault(run.id, __import__("threading").Event()).set()
-                cancel_run(state, run.id)  # closes the in-flight HTTP stream
-                cancelled.append(run.id)
-        # The worker aborts the in-flight model request and marks the run itself;
-        # this only reports what was signalled.
-        state.a3store.set_thread_status(thread_id, "paused")
-        store.append_event(thread_id, "run_state", {"status": "stopping", "runs": cancelled})
+            store.append_event(thread_id, "task_progress", {"task": task}, cancelled[-1])
+        for run_id in cancelled:
+            run = store.get_run(run_id)
+            if run:
+                runtime.cancel_owned_jobs(thread, run)
         return {"thread_id": thread_id, "status": "stopping", "cancelled": cancelled}
 
     @router.post("/approvals/{approval_id}")
@@ -364,7 +357,8 @@ def build_router() -> APIRouter:
                 "message": "这个批准已经用过；不会再次执行工具",
             })
         grant = None
-        if body.approved and body.scope in ("thread", "project"):
+        decided_run = store.get_run(approval.run_id)
+        if body.approved and body.scope in ("thread", "project") and decided_run and decided_run.status not in {"cancelled", "failed"}:
             project_id = approval.project_id or (
                 store.get_thread(approval.thread_id).project_id if store.get_thread(approval.thread_id) else "")
             grant = store.add_grant(project_id, approval.thread_id,

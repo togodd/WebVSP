@@ -101,7 +101,7 @@ class Approval(BaseModel):
     call: ToolCall
     reason: str = ""
     interrupt_id: str | None = None
-    status: Literal["pending", "approved", "denied"] = "pending"
+    status: Literal["pending", "approved", "denied", "expired"] = "pending"
     created_at: datetime = Field(default_factory=utcnow)
     decided_at: datetime | None = None
 

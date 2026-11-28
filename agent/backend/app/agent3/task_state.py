@@ -382,6 +382,8 @@ class EngineeringTaskStore:
         answer["custom"] = answer["custom"] or None
         with self._connection(write=True) as connection:
             question = self._question(connection, question_id)
+            if question["status"] == "expired":
+                raise TaskStateError("question expired when its Agent run stopped")
             if question["status"] == "claimed" and question.get("answer") == answer:
                 return question
             self._check_question_version(connection, question)

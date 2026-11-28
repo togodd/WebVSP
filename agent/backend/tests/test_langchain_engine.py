@@ -92,6 +92,25 @@ def test_langchain_engine_approval_writes_through(monkeypatch):
         assert result.payload["ok"] is True
 
 
+def test_stop_expires_pending_approval_before_it_can_write_or_grant():
+    with _client(ToolThenAnswer()) as client:
+        state = client.app.state.agent
+        pid, tid = _thread(client)
+        run = state.a3store.create_run(tid)
+        runtime = LangChainRuntime(state, state.a3store)
+        runtime.run_turn(state.a3store.get_thread(tid), run, "记住我偏好电动")
+        requested = next(event for event in state.a3store.list_events(tid) if event.type == "approval_requested")
+        approval_id = requested.payload["approval_id"]
+        assert client.post(f"/api/agent3/threads/{tid}/stop").json()["cancelled"] == [run.id]
+        assert state.a3store.get_run(run.id).status == "cancelled"
+        assert state.a3store.get_approval(approval_id).status == "expired"
+        decide = client.post(f"/api/agent3/approvals/{approval_id}", json={"approved": True, "scope": "project"})
+        assert decide.status_code == 409
+        assert client.get("/api/agent3/memory", params={"project_id": pid}).json() == []
+        assert state.a3store.list_grants(pid) == []
+        assert state.a3store.get_thread(tid).status == "paused"
+
+
 def test_the_engine_is_always_langchain(monkeypatch):
     with _client(ToolThenAnswer()) as client:
         state = client.app.state.agent

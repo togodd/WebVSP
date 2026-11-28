@@ -48,6 +48,9 @@ class Runtime:
         payload = {"status": "cancelled"}
         if cancelled_tasks:
             payload["cancelled_tasks"] = cancelled_tasks
+        persisted = self.store.get_run(run.id)
+        if persisted and persisted.status not in {"queued", "running", "waiting_approval"}:
+            return  # The stop transaction already published its authoritative outcome.
         self.store.append_event(thread.id, "run_state", payload, run.id)
         self.store.finish_run(run.id, "cancelled", "用户停止")
         self.store.set_thread_status(thread.id, "paused")

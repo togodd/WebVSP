@@ -154,17 +154,20 @@ def cancel_run(state: Any, run_id: str) -> bool:
         return False
 
 
-def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None) -> StructuredTool:
+def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, active: Any = None) -> StructuredTool:
     """Expose one registry tool to LangChain; the registry still enforces effects."""
 
+    def dispatch(call: ToolCall) -> Any:
+        if active is not None and not active():
+            from app.compute.host import Cancelled
+            raise Cancelled("Agent run no longer owns tool dispatch")
+        return registry.execute(call, thread_id)
+
     def execute(call: ToolCall) -> Any:
-        # The page runs one workspace/engine mutation at a time and refuses a second
-        # one. Parallel model tool calls therefore serialize here, where we can wait,
-        # instead of surfacing WORKSPACE_BUSY to the model.
         if lock is not None and spec.effect in {"write", "execute"}:
             with lock:
-                return registry.execute(call, thread_id)
-        return registry.execute(call, thread_id)
+                return dispatch(call)
+        return dispatch(call)
 
     def run(**kwargs: Any) -> tuple[str, dict[str, Any]]:
         call = ToolCall(name=spec.name, arguments=kwargs)
@@ -236,7 +239,12 @@ class LangChainRuntime(Runtime):
         specs = self.registry.specs()
         self.tasks = EngineeringTaskStore(self.store)
         self._mutation_lock = threading.Lock()
-        tools = [_tool_from_spec(spec, self.registry, thread.id, self._mutation_lock) for spec in specs]
+        def active():
+            run_id = getattr(self, "_run_id", None)
+            return ((token is None or not token.is_set()) and
+                    (run_id is None or self.store.can_dispatch(thread.id, run_id)))
+
+        tools = [_tool_from_spec(spec, self.registry, thread.id, self._mutation_lock, active) for spec in specs]
         # Events and receipts keep the readable registry spelling.
         self._display_names = {exposed_name(spec.name): spec.name for spec in specs}
         # A tool the user already allowed for this thread (or project) is not gated again.
@@ -349,7 +357,8 @@ class LangChainRuntime(Runtime):
         self.state.a3current_run = run.id
         if not replay:
             self.store.append_event(thread.id, "user_message", {"text": text}, run.id)
-        self.store.set_thread_status(thread.id, "running")
+        if not self.store.mark_execution_phase(thread.id, run.id, "running"):
+            return
         self._project_id = thread.project_id
         self._thread_id = thread.id
         self._run_id = run.id
@@ -443,7 +452,7 @@ class LangChainRuntime(Runtime):
             task = self.tasks.update(task["id"], status="waiting_question")
         question = self.tasks.create_question(thread.id, run.id, interrupt_id or "batched", parsed)
         self.store.append_event(thread.id, "question_requested", {**question, "question_id": question["id"]}, run.id)
-        self.store.set_thread_status(thread.id, "waiting_question")
+        self.store.mark_execution_phase(thread.id, run.id, "waiting_question")
         self.publish_task()
 
     def _stream_agent(self, agent: Any, thread: Any, run: Any, inputs: Any, config: dict) -> None:
@@ -452,6 +461,8 @@ class LangChainRuntime(Runtime):
         for batch in range(8):
             call_limit_hit = False
             for chunk in agent.stream(inputs, config=config, stream_mode="updates"):
+                if self.current_cancel().is_set() or not self.store.can_dispatch(thread.id, run.id):
+                    raise RuntimeError("cancelled")
                 for update in chunk.values():
                     if isinstance(update, dict):
                         for message in update.get("messages") or []:
@@ -502,6 +513,9 @@ class LangChainRuntime(Runtime):
         question = self.tasks.get_question(question_id)
         if question is None:
             return
+        token = self._cancel_token(question["run_id"])
+        if token.is_set() or not self.store.can_dispatch(question["thread_id"], question["run_id"]):
+            return
         questions = self.tasks.claim_answers(question["run_id"])
         if not questions:
             return
@@ -514,12 +528,13 @@ class LangChainRuntime(Runtime):
         self._project_id = thread.project_id
         self._request_text = self.store.run_user_message(thread.id, run.id) or thread.title
         self.state.a3current_run = run.id
-        token = self._cancel_token(run.id)
-        token.clear()
         self._active_token = token
+        if token.is_set() or not self.store.can_dispatch(thread.id, run.id):
+            return
         self.bind_browser(thread, run.id)
+        if not self.store.mark_execution_phase(thread.id, run.id, "running", renew=True):
+            return
         self.tasks.update(question["task_id"], status="active")
-        self.store.set_thread_status(thread.id, "running")
         self.store.append_event(thread.id, "run_state", {"status":"resumed"}, run.id)
         try:
             agent, _ = self._agent(thread, thread.project_id, token)
@@ -550,7 +565,7 @@ class LangChainRuntime(Runtime):
                         "approval_id": approval_id, "tool": tool, "args": args,
                         "framework": "langchain",
                     }, run.id)
-                    self.store.set_thread_status(thread.id, "waiting_approval")
+                    self.store.mark_execution_phase(thread.id, run.id, "waiting_approval")
                 continue
             if isinstance(update, dict) and "todos" in update:
                 todos = update.get("todos") or []
@@ -646,6 +661,9 @@ class LangChainRuntime(Runtime):
         self.store.append_event(thread.id, "run_state", {"status": "idle"}, run.id)
 
     def resume(self, approval: Any, approved: bool) -> bool:
+        token = self._cancel_token(approval.run_id)
+        if token.is_set() or not self.store.can_dispatch(approval.thread_id, approval.run_id):
+            return False
         claimed = self.store.claim_approval(approval.id, approved)
         if claimed is None:
             return False
@@ -654,8 +672,9 @@ class LangChainRuntime(Runtime):
             return False
         self.store.append_event(thread.id, "approval_decided",
                                 {"approval_id": approval.id, "approved": approved}, approval.run_id)
-        token = self._cancel_token(approval.run_id)
         self._active_token = token
+        if token.is_set() or not self.store.can_dispatch(thread.id, approval.run_id):
+            return False
         self._thread_id, self._run_id, self._active_run = thread.id, approval.run_id, Run(id=approval.run_id, thread_id=thread.id)
         self._project_id = thread.project_id
         self._request_text = self.store.run_user_message(thread.id, approval.run_id) or thread.title
@@ -664,7 +683,8 @@ class LangChainRuntime(Runtime):
         config = {"configurable": {"thread_id": thread.id}}
         run = Run(id=approval.run_id, thread_id=thread.id)
         decision = {"type": "approve" if approved else "reject"}
-        self.store.set_thread_status(thread.id, "running")
+        if not self.store.mark_execution_phase(thread.id, run.id, "running", renew=True):
+            return False
         try:
             agent, _ = self._agent(thread, thread.project_id, token)
             response = {approval.interrupt_id: decision} if approval.interrupt_id else {"decisions": [decision]}
