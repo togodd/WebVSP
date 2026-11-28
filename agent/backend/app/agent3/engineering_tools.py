@@ -885,9 +885,18 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
         return _result(f"Analysis {task.id}: {task.status.value}", data)
 
     def cancel(args: RunRef) -> ToolResult:
+        def stop_state(status: TaskStatus, requested: bool) -> str:
+            if status == TaskStatus.cancelled:
+                # An isolated job has its own confirmed terminal state; the legacy
+                # runner only reports flags, so its solver stop stays unknown.
+                return "confirmed" if task.task_type == TaskType.isolated_vspaero else "unknown"
+            return "requested" if requested else "not_requested"
+
         task = sweep_task(args.run_id)
         data = {"run_id": task.id, "run_status": task.status.value,
-                "cancellation_requested": task.cancellation_requested, "solver_stopped": True if task.task_type == TaskType.isolated_vspaero and task.status == TaskStatus.cancelled else None}
+                "cancellation_requested": task.cancellation_requested,
+                "solver_stop": stop_state(task.status, task.cancellation_requested),
+                "solver_stopped": True if task.task_type == TaskType.isolated_vspaero and task.status == TaskStatus.cancelled else None}
         if task.status not in (TaskStatus.queued, TaskStatus.running) or task.cancellation_requested:
             return _result("No new cancellation request was made", data)
         try:
@@ -898,7 +907,8 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
         if updated is None or updated.project_id != project_id:
             raise ScopeError("OUTCOME_UNKNOWN", "The job could not be read back after requesting cancellation.",
                              "Query analysis_get_run before retrying cancellation.", effect="unknown", run_id=task.id)
-        data.update(run_status=updated.status.value, cancellation_requested=updated.cancellation_requested)
+        data.update(run_status=updated.status.value, cancellation_requested=updated.cancellation_requested,
+                    solver_stop=stop_state(updated.status, updated.cancellation_requested))
         if not updated.cancellation_requested:
             return _result("No cancellation request was confirmed; read the run's status", data)
         return _result("Task cancellation requested; read the task status for confirmation", data,
@@ -1073,7 +1083,7 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
              "analysis", RunGet, get_run)
     register("analysis_list", "Find reusable sweeps. For the current model pass model_ref. For dCm/dalpha pass required_metric=pitch_slope. If none match, submit a new sweep.",
              "analysis", RunList, list_runs)
-    register("analysis_cancel", "Request cancellation of a specified active project sweep task; use analysis_get_run to check task status. Legacy solver stop is not verified.",
+    register("analysis_cancel", "Request cancellation of a specified active project sweep task; use analysis_get_run to check task status. solver_stop says confirmed, requested, unknown (legacy solver), or not_requested; never present a request as a confirmed stop.",
              "analysis", RunRef, cancel, effect="execute")
     register("evidence_verify", "Check explicit geometry parameter readback or a specific sweep record; report insufficient evidence when provenance or units are unknown.",
              "verifier", EvidenceVerify, verify)

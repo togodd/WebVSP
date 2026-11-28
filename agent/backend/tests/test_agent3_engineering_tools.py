@@ -591,6 +591,7 @@ def test_cancel_is_a_request_for_an_active_task_not_a_solver_stop(scope):
     cancelled = invoke(registry, "analysis_cancel", run_id="r-run")
     assert cancelled.data["effect_state"] == "queued"
     assert cancelled.data["solver_stopped"] is None
+    assert cancelled.data["solver_stop"] == "requested"
     assert cancelled.data["run_status"] == "running"
     assert invoke(registry, "analysis_get_run", run_id="r-run").data["cancellation_requested"] is True
     assert invoke(registry, "analysis_cancel", run_id="r-run").data["effect_state"] == "no_change"
