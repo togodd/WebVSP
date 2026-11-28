@@ -449,7 +449,31 @@ def test_component_edit_refuses_a_no_op(fixture):
                  operations=[{"kind": "set_parameter", "target": {"geometry_id": "g"},
                               "parameter": {"name": "TotalSpan"}, "value": 9}])
     assert result.ok and result.data["no_change"] is True
+    assert result.data["no_new_version"] is True and result.data["changed"] is False
     assert result.data["candidate_ref"] == candidate["candidate_ref"]
+    assert "no new version" in result.summary
+
+
+def test_component_edit_reports_final_drift_like_create(fixture):
+    runtime, browser, _ = fixture
+    registry = tools(runtime)
+    candidate = make_candidate(registry)
+    browser.override["engineering_design_candidate_create"] = {
+        **encoded(b"candidate-v2-drift"), "geometry_count": 1,
+        "changed_after_write": [{"name": "Sweep", "requested": 10.0, "effective": 8.0}],
+        "readback": [{"kind": "set_parameter", "geometry_id": "g", "section_id": "station",
+                      "resolved_section": {"surface_index": 0, "section_index": 1},
+                      "section_resolution": "explicit", "parameters": [
+                          {"parameter_ref": "sweep", "name": "Sweep", "previous": 6.0,
+                           "requested": 10.0, "actual": 10.0}]}],
+    }
+    edited = checked(run(registry, "component_edit", candidate_ref=candidate["candidate_ref"],
+                         operations=[{"kind": "set_parameter", "target": {"geometry_id": "g"},
+                                      "section": {"surface_index": 0, "section_index": 1},
+                                      "parameter": {"name": "Sweep", "group": "XSec"}, "value": 10}]))
+    assert edited["changed"] is True
+    assert edited["changed_after_write"] == [{"name": "Sweep", "requested": 10.0, "effective": 8.0}]
+    assert "rewrote these" in edited["changed_hint"]
 
 
 def test_section_operations_are_accepted_and_verified(fixture):

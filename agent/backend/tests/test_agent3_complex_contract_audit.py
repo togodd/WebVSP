@@ -111,26 +111,3 @@ def test_sweep_compare_does_not_rank_different_control_settings():
     assert comparison is None and any(term in note.lower() for term in ("control", "setup", "settings"))
 
 
-@_gap("Component-edit receipts omit recorded final write drift.")
-def test_component_edit_reports_scoped_sweep_drift(fixture):
-    runtime, browser, _ = fixture
-    registry = tools(runtime)
-    candidate = make_candidate(registry)
-    section = {"surface_index": 0, "section_index": 1}
-    drift = [{"name": "Sweep", "requested": 10.0, "effective": 8.0}]
-    browser.override["engineering_design_candidate_create"] = {
-        **encoded(b"audit-candidate-with-later-drift"), "geometry_count": 1, "changed_after_write": drift,
-        "readback": [{"kind": "set_parameter", "geometry_id": "g", "section_id": "station",
-                      "resolved_section": section, "section_resolution": "explicit", "parameters": [
-                          {"parameter_ref": "sweep", "name": "Sweep", "previous": 6, "requested": 10, "actual": 10},
-                      ]}],
-    }
-    result = run(registry, "component_edit", candidate_ref=candidate["candidate_ref"], operations=[{
-        "kind": "set_parameter", "target": {"geometry_id": "g"}, "section": section,
-        "parameter": {"name": "Sweep", "group": "XSec"}, "value": 10,
-    }])
-    assert result.ok, result
-    assert result.data["readback"][0]["parameters"][0]["actual"] == 10
-    if "changed_after_write" not in result.data:
-        raise _KnownAuditGap("Only the immediate 10° readback is exposed; final 8° drift is omitted.")
-    assert result.data["changed_after_write"] == drift

@@ -1211,7 +1211,7 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
             # Say what this means, not what was skipped: the candidate already IS the
             # requested state, so the next step is analysis or saving, not another edit.
             return _result(
-                f"Candidate {item.id[:8]} already had the requested values; no edit was needed",
+                f"Candidate {item.id[:8]} already had the requested values; no new version was created",
                 {
                     "candidate_ref": item.id,
                     "snapshot_sha256": item.content_hash,
@@ -1219,6 +1219,7 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
                     "analysis_status": "not_run",
                     "changed": False,
                     "no_change": True,
+                    "no_new_version": True,
                     "already_at_value": built.already_at_value or [],
                     "hint": "Continue from this candidate with analysis, comparison, saving, or a genuinely different edit.",
                 })
@@ -1232,13 +1233,21 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
         recomputed = [{"name": parameter.name, "requested": parameter.requested,
                        "effective": parameter.actual, "geometry_id": entry.geometry_id}
                       for entry in built.readback for parameter in (entry.parameters or []) if parameter.recomputed]
-        return _result("Edited the candidate in an isolated engine; a new version was stored", {
+        drifted = [item.model_dump() for item in built.changed_after_write]
+        airfoil_drift = [item.model_dump() for item in built.changed_after_write_airfoil]
+        return _result(
+            "Edited the candidate in an isolated engine; a new version was stored"
+            + (f"; {len(drifted)} value(s) changed after being written" if drifted else "")
+            + (f"; {len(airfoil_drift)} airfoil value(s) changed after being written" if airfoil_drift else ""), {
             **description, "candidate_ref": created.id, "snapshot_sha256": created.content_hash,
-            "artifact": _descriptor(created), "analysis_status": "not_run",
+            "artifact": _descriptor(created), "analysis_status": "not_run", "changed": True,
             **archived,
             **({"warnings": built.warnings} if built.warnings else {}),
             **({"planform": [item.model_dump() for item in built.planform]} if built.planform else {}),
             **({"recomputed_parameters": recomputed} if recomputed else {}),
+            **({"changed_after_write": drifted,
+                "changed_hint": "A later operation or driver rewrote these after they were set; report the effective values."} if drifted else {}),
+            **({"changed_after_write_airfoil": airfoil_drift} if airfoil_drift else {}),
         }, effect="committed")
 
     def register(name: str, schema: type[BaseModel], handler: Callable, description: str, **kwargs):
