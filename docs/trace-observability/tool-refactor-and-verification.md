@@ -145,10 +145,10 @@ request, and records the exact tool sequence.
 - **Reference check:** the candidate's stored totals (78/40/2.2) now travel with a
   `reference_check`; a matching override is explicit evidence, a mismatch is reported
   rather than silently assumed. A live attempt found only `TotalArea`; the tool correctly
-  reported `status=insufficient` rather than a mismatch. Widening the named-scan window
-  then returned all three totals (`TotalArea=78`, `TotalSpan=40`, `TotalChord=2.2`) from
-  the same real wing, so the insufficient result was a scan-budget effect, not missing
-  model data.
+  reported `status=insufficient` rather than a mismatch. After widening the named-scan
+  window, a real live run returned `reference_check.matches=true` with
+  `matched_geometry=QSUHFYQZWT` and totals 78/40/2.2; the solver still produced only a
+  single-point `sampled` record, so no trend claim was made.
 - **Candidate overwrite:** a save with an explicit `expected_file_version` forwards it to
   the browser; the browser refuses a changed target with `STALE_FILE` instead of replacing
   it. The test drives this through the registry/browser boundary; no live stale overwrite
