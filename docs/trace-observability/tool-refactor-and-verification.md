@@ -40,6 +40,7 @@ request, and records the exact tool sequence.
 | `artifact_build_report` | `effective_config_verified` gates the `verified` flag and quality grade; metadata lists `quality_grades` | A report could label evidence verified while its solver settings/reference were absent |
 | `workspace_restore` | An occupied destination returns `ok=false`, `RESTORE_CONFLICT`, and the intact trash batch | A conflict looked like a successful no-op, so the model could say restore completed |
 | `workspace_plan_change` | `all_files` automatically excludes the associated or currently open model path; the plan lists `excluded_count`/`excluded_paths` | The description promised to keep the live model, but the plan selected its `.vsp3` for deletion |
+| `workspace_read` | A mid-line character cap now sets `next_line` to the cut line instead of the line after the requested window; returns `line_count`/`end_line` | A long line was silently skipped because `next_line` jumped to `end + 1` |
 
 ## Real Agent evidence
 
@@ -78,6 +79,9 @@ request, and records the exact tool sequence.
 - **All-files cleanup:** a plan over a workspace containing only `wing.vsp3` returned
   `file_count=0`, `excluded_count=1`, and `excluded_paths=["wing.vsp3"]`; the Agent did
   not apply a plan that would delete the live model.
+- **Bounded workspace read:** a >12k-character line window now resumes at the cut line
+  rather than `end + 1`, so the skipped suffix is visible in the next read. The Agent
+  long-input attempt was noisy; the boundary is covered by a deterministic unit test.
 - **Baseline/improvement:** comparing a frozen `base_ref` with an 18° candidate returned
   `roles={a: baseline, b: improvement}`, `baseline_candidate=base_…`, and
   `Sweep [XSec_2] 15→18`; the Agent explicitly said `improvement` does not prove the
