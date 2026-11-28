@@ -51,6 +51,7 @@ request, and records the exact tool sequence.
 | `task_budget` | Receipt carries `previous`, `changed` and `reason` alongside the updated task | An approved budget change only returned the new task, so the model could not quote what changed |
 | `analysis_list` | Rows expose `case_count`, `effective_config_verified`, and `quality` alongside `pitch_slope_available` | A provenance-only run looked like a quality-verified candidate when scanning recent sweeps |
 | `design_candidate_preview` | The tool reads the live model reference before and after the preview, returns `live_model_unchanged`, and raises `LIVE_MODEL_CHANGED` if it moved | The "read-only" preview had no positive check that the live model stayed put |
+| `artifact_get` | Text reads echo the requested `range` and returned character count; metadata-only artifacts carry an explicit `next_action` | A page of text did not state which window it represented, and metadata-only looked like an empty result |
 
 ## Real Agent evidence
 
@@ -126,6 +127,9 @@ request, and records the exact tool sequence.
   preview (`live_model_unchanged=true`, 2 surfaces, 1650 vertices), then re-read the live
   wing at 15° with the same `model_ref`; no apply or save was needed to prove the preview
   was read-only.
+- **Artifact read:** a report range read now returns `range={start,length,returned_chars}`
+  and `total_chars`; an unsupported preview says `preview_available=false` with a
+  download/open `next_action` instead of looking empty.
 - **Baseline/improvement:** comparing a frozen `base_ref` with an 18° candidate returned
   `roles={a: baseline, b: improvement}`, `baseline_candidate=base_…`, and
   `Sweep [XSec_2] 15→18`; the Agent explicitly said `improvement` does not prove the
