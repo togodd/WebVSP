@@ -56,6 +56,7 @@ request, and records the exact tool sequence.
 | Final-answer check | Completion claims such as "已保存"/"已应用" are checked against save/apply receipts; a missing receipt appends a visible runtime warning | The prompt and receipts were the only guard against unsupported final claims |
 | `analysis_submit` | Optional `geom_set`/`thin_geom_set` and native `solver_settings` overrides reach the isolated VSPAERO inputs; the run exposes `actual_geometry_inputs` and names it as the authoritative set source | A wing with overlapping thick/thin sets failed with `meshed twice`; the model had no way to choose sets or reference dimensions |
 | `design_candidate_analyze` | `analysis_settings` now accepts `GeomSet`/`ThinGeomSet` as well as flow/reference overrides | Candidate sweeps had no way to resolve the same thick/thin overlap |
+| Solver override diagnostics | A mismatch lists each setting's requested and actual value instead of one generic sentence | A candidate sweep failed with "inputs did not match" but did not say which reference was rejected |
 
 ## Real Agent evidence
 
@@ -131,8 +132,11 @@ request, and records the exact tool sequence.
   `bref=40`, `cref=2.2` and `thin_geom_set=-1` returned `succeeded` and
   `quality.grade=consistent`; all four residuals were above the −3 threshold, so the Agent
   quoted CL/CD/L/D and dCM/dα ≈ −0.0953/deg as trend data, explicitly not verified and not
-  safe for a stability conclusion. Candidate analysis exposes the same set overrides, but
-  this round did not spend another solver run to exercise the candidate path.
+  safe for a stability conclusion.
+- **Candidate analysis:** a real candidate sweep with explicit `Sref/bref/cref` failed
+  because the candidate's frozen reference mode rejected those overrides. The tool now
+  reports the exact key and requested/actual values; the Agent stopped and asked whether to
+  drop the reference overrides rather than pretending the run was valid.
 - **Candidate overwrite:** a save with an explicit `expected_file_version` forwards it to
   the browser; the browser refuses a changed target with `STALE_FILE` instead of replacing
   it. The test drives this through the registry/browser boundary; no live stale overwrite
@@ -179,11 +183,11 @@ request, and records the exact tool sequence.
 
 ## Test status
 
-- Backend: `648 passed, 0 xfailed` after the Agent-behavior, live-geometry,
+- Backend: `649 passed, 0 xfailed` after the Agent-behavior, live-geometry,
   workspace-folder, Python-error, text-path, restore-conflict, phased-tool,
-  candidate-overwrite, candidate-pagination, final-claim, verification-event and
-  VSPAERO geometry-set changes; all previously characterized audit gaps now pass their
-  desired-behavior tests.
+  candidate-overwrite, candidate-pagination, final-claim, verification-event,
+  VSPAERO geometry-set and override-diagnostic changes; all previously characterized
+  audit gaps now pass their desired-behavior tests.
 - Frontend: `npx tsc -b`; `designBridge.test.ts` 9/9; judge/audit Node tests are
   unchanged by these tool edits.
 - Real VSPAERO sweep validation on a full model was blocked by this headless
