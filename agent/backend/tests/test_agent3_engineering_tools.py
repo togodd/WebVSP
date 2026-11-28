@@ -426,6 +426,33 @@ def test_submit_reuses_only_matching_snapshot_build_grid_and_usable_job(scope):
     assert scan()["run_id"] == "job-5" and len(starts) == 5
 
 
+def test_submit_can_override_overlapping_geometry_sets(scope):
+    state, browser = scope
+    frozen = {"snapshot_sha256": "a" * 64, "solver_build": "b" * 64}
+    starts = []
+
+    def call(api, args):
+        if api == "engineering_analysis_snapshot":
+            return dict(frozen)
+        if api == "engineering_analysis_start":
+            starts.append(args)
+            return {**frozen, "job_ref": "d24dbac7-a362-4abc-b2fc-0d2f8648b26c", "status": "running"}
+        return browser(api, args)
+
+    state.runner.submit = lambda **kwargs: state.database.save_task(Task(id="job-override", **kwargs))
+    registry = Registry()
+    owner = SimpleNamespace(state=state, _browser_session=IDENTITY["sessionId"], _browser_run="agent-run")
+    register_engineering_tools(registry, owner, PROJECT, call)
+    registry.apply_run_guard(owner)
+    ref = invoke(registry, "model_inspect").data["model_ref"]
+    result = invoke(registry, "analysis_submit", model_ref=ref, kind="alpha_sweep",
+                    conditions={"alpha_start_deg": 0, "alpha_end_deg": 0, "alpha_points": 1},
+                    geom_set=1, thin_geom_set=-1)
+    assert result.ok, result
+    assert starts[0]["settings"] == {"GeomSet": 1, "ThinGeomSet": -1}
+    assert result.data["inputs"]["solver_overrides"] == {"GeomSet": 1, "ThinGeomSet": -1}
+
+
 def test_get_run_reports_which_candidate_or_live_model_it_belongs_to(scope):
     from app.agent3.isolated_jobs import PROVENANCE
 

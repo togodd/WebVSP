@@ -135,6 +135,10 @@ class AnalysisSubmit(Strict):
     model_ref: Identifier
     kind: Literal["alpha_sweep"]
     conditions: AlphaSweep
+    geom_set: int | None = Field(default=None, ge=-1, le=999,
+        description="Optional VSPAERO thick-geometry set index (0=all, 1=shown, -1=none).")
+    thin_geom_set: int | None = Field(default=None, ge=-1, le=999,
+        description="Optional VSPAERO thin-geometry set index. Use -1 (none) when the model's thick and thin sets overlap.")
 
 
 class RunRef(Strict):
@@ -586,6 +590,8 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
     def submit(args: AnalysisSubmit) -> ToolResult:
         model, _ = current_model(args.model_ref)
         conditions = args.conditions.model_dump()
+        overrides = {key: value for key, value in (("GeomSet", args.geom_set), ("ThinGeomSet", args.thin_geom_set))
+                     if value is not None}
         session = getattr(runtime, "_browser_session", None)
         agent_run = getattr(runtime, "_browser_run", None)
         if not session or not agent_run or session != model.identity.sessionId:
@@ -594,7 +600,8 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
                              requested_conditions=conditions)
         identity = model.identity.model_dump()
         frozen: AnalysisCapture = call_browser("engineering_analysis_snapshot", {"identity": identity}, AnalysisCapture)
-        inputs = {"model_ref": args.model_ref, "model_name": model.fileName, "conditions": conditions, **frozen.model_dump()}
+        inputs = {"model_ref": args.model_ref, "model_name": model.fileName, "conditions": conditions,
+                  **frozen.model_dump(), **({"solver_overrides": overrides} if overrides else {})}
         design_identity = {"kind": "live_model", "role": "live_model", "model_ref": args.model_ref,
                            "model_name": model.fileName, "snapshot_sha256": frozen.snapshot_sha256}
         if existing := compatible_sweep(state, project_id, inputs):
@@ -603,7 +610,9 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
                 "design_identity": design_identity,
                 "reused": True, "hint": "Read this run with analysis_get_run.",
             })
-        capture = browser_call("engineering_analysis_start", {"identity": identity, "conditions": conditions, **frozen.model_dump()})
+        capture = browser_call("engineering_analysis_start", {"identity": identity, "conditions": conditions,
+                                                              **frozen.model_dump(),
+                                                              **({"settings": overrides} if overrides else {})})
         if isinstance(capture, dict) and capture.get("ok") is False:
             code = capture.get("code")
             raise ScopeError(code if isinstance(code, str) else "AVAILABLE_INPUT_REQUIRED",
@@ -719,7 +728,9 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
         if task.task_type != TaskType.isolated_vspaero:
             return legacy_inputs(task)
         return {**task.payload.get("inputs", {}), "provenance": PROVENANCE,
-                "actual_solver_inputs": record.get("sweep_inputs") if isolated_record(task, record) else None}
+                "actual_solver_inputs": record.get("sweep_inputs") if isolated_record(task, record) else None,
+                "actual_geometry_inputs": record.get("geometry_inputs") if isolated_record(task, record) else None,
+                "geometry_set_source": "actual_geometry_inputs (VSPAEROComputeGeometry); actual_solver_inputs is the sweep file and may retain an unused ThinGeomSet default."}
 
     def best_case(cases: list[dict[str, Any]]) -> dict[str, Any] | None:
         eligible = [case for case in cases if case["recorded_converged"] is True and case["ld"] is not None]
@@ -1085,7 +1096,7 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
              "model", ModelInspect, inspect_model, host="page")
     register("geometry_inspect", "Read live geometry or a specific native station without changing the model. Use parameter_names for exact values; without a section, repeated station names return every match plus ambiguous_parameter_names. Use parameter_query for bounded substring discovery, and discover station IDs before editing. Length units and driver choices are not inferred.",
              "model", GeometryInspect, inspect_geometry, host="page")
-    register("analysis_submit", "Freeze the current browser model and run an isolated alpha sweep, returning run_id; read analysis_get_run for the result. No live model edits. Reuse compatible evidence first; new candidates/conditions may be analysed within the task budget.",
+    register("analysis_submit", "Freeze the current browser model and run an isolated alpha sweep, returning run_id; read analysis_get_run for the result. No live model edits. Optional geom_set/thin_geom_set override overlapping VSPAERO geometry sets (for example thin_geom_set=-1 for a thick-only wing). Reuse compatible evidence first; new candidates/conditions may be analysed within the task budget.",
              "analysis", AnalysisSubmit, submit, effect="execute", host="page", approval="auto",
              cost="expensive")
     register("analysis_get_run", "Read one project-owned sweep by run_id. Returns design_binding (candidate vs live model), coefficient samples, reference values and metrics.pitch_slope (dCm/dalpha) directly.",

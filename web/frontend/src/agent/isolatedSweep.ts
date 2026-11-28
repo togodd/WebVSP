@@ -8,7 +8,7 @@ export interface IsolatedSweepConditions {
 }
 
 export type SweepSettings = Partial<Record<'MachStart' | 'BetaStart' | 'ReCref' | 'Vinf' | 'Rho' |
-  'Sref' | 'bref' | 'cref' | 'Xcg' | 'Ycg' | 'Zcg' | 'WakeNumIter', number>>
+  'Sref' | 'bref' | 'cref' | 'Xcg' | 'Ycg' | 'Zcg' | 'WakeNumIter' | 'GeomSet' | 'ThinGeomSet', number>>
 
 export interface IsolatedSweepResult {
   snapshotSha256: string
@@ -1443,11 +1443,17 @@ function isolatedWorker(importModule: (url: string) => Promise<unknown>, measure
       const { conditions, settings = {} } = request
       await call('setVspFileName', `${BASE}.vsp3`)
       const container = await sweepSettingContainer()
-      for (const [key, value] of Object.entries(settings)) {
+      const { GeomSet: geomSetOverride, ThinGeomSet: thinSetOverride, ...sweepSettings } = settings
+      for (const [key, value] of Object.entries(sweepSettings)) {
         if (!sweepConfigKeys.includes(key) || !finite(value)) throw new Error(`Unsupported VSPAERO override ${key}`)
         const parm = await settingParm(container, key)
         if ((parm.lower !== null && value < parm.lower) || (parm.upper !== null && value > parm.upper) ||
             (key === 'WakeNumIter' && !Number.isInteger(value))) throw new Error(`Outside native VSPAERO limits: ${key}`)
+      }
+      for (const [key, value] of [['GeomSet', geomSetOverride], ['ThinGeomSet', thinSetOverride]] as const) {
+        if (value !== undefined && (!Number.isInteger(value) || value < -1 || value > 999)) {
+          throw new Error(`Invalid VSPAERO geometry set ${key}`)
+        }
       }
       const slices = await call<number>('liveParmSet', container, 'VSPAERO\x1fCpSliceFlag', 0)
       if (slices !== 0) throw new Error('OpenVSP could not disable Cp slicing for this sweep')
@@ -1466,7 +1472,7 @@ function isolatedWorker(importModule: (url: string) => Promise<unknown>, measure
           throw new Error('A wake iteration override is not effective when the captured model uses a fixed wake')
         }
         return {
-          ...settings,
+          ...sweepSettings,
           NCPU: 1, UseModeFlag: 0, StopBeforeRun: 0, RedirectFile: '',
           AlphaStart: conditions.alpha_start_deg, AlphaEnd: conditions.alpha_end_deg, AlphaNpts: conditions.alpha_points,
           BetaEnd: settings.BetaStart ?? inputs.BetaStart, BetaNpts: 1, MachEnd: settings.MachStart ?? inputs.MachStart, MachNpts: 1,
@@ -1474,7 +1480,8 @@ function isolatedWorker(importModule: (url: string) => Promise<unknown>, measure
         }
       })
       const geometryInputs = await bindInputs(MESH, () => ({
-        UseModeFlag: 0, GeomSet: sweepInputs.GeomSet, ThinGeomSet: sweepInputs.ThinGeomSet, Symmetry: sweepInputs.Symmetry,
+        UseModeFlag: 0, GeomSet: geomSetOverride ?? sweepInputs.GeomSet,
+        ThinGeomSet: thinSetOverride ?? sweepInputs.ThinGeomSet, Symmetry: sweepInputs.Symmetry,
       }))
       const meshId = await call<string>('liveAnalysisRun', MESH)
       if (!meshId) throw new Error('OpenVSP did not return VSPAERO geometry results')

@@ -93,8 +93,10 @@ export async function runAgentAnalysis(api: string, target: BrowserRunTarget, ar
         return snapshot
       }
       if (api === 'engineering_analysis_start') {
+        const settings = args.settings && typeof args.settings === 'object' && !Array.isArray(args.settings)
+          ? args.settings as import('./isolatedSweep').SweepSettings : undefined
         return await startIsolatedAnalysis(target, capture, args.conditions as import('./isolatedSweep').IsolatedSweepConditions,
-          undefined, { snapshot_sha256: args.snapshot_sha256, solver_build: args.solver_build })
+          settings, { snapshot_sha256: args.snapshot_sha256, solver_build: args.solver_build })
       }
       const snapshot = await capture()
       if ('ok' in snapshot) return snapshot
