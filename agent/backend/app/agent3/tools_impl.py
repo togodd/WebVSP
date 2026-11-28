@@ -235,7 +235,9 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
             script = skills_module.resolve_script(script, loaded.get("scripts") or [])
         except ValueError as error:
             raise RuntimeError(str(error)) from error
-        source = (Path(loaded["path"]) / "scripts" / script).read_text(encoding="utf-8")
+        source_path = Path(loaded["path"]) / "scripts" / script
+        source = source_path.read_text(encoding="utf-8")
+        script_digest = __import__("hashlib").sha256(source.encode("utf-8")).hexdigest()
         payload = args.get("args") or {}
         # Run inside the page's Pyodide session; the script's run() gets the payload.
         # The page runs code in exec mode, so the value must be printed as JSON.
@@ -252,7 +254,8 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         )
         raw = host(float(args.get("timeout_s") or 300)).call("run_python", {"code": code})
         if isinstance(raw, dict) and raw.get("ok") is False:
-            raise RuntimeError(str(raw.get("error") or "脚本执行失败"))
+            raise ToolError(str(raw.get("error") or "脚本执行失败"), code="SKILL_SCRIPT_FAILED",
+                            skill=name, script=script, script_sha256=script_digest, effect_state="unknown")
         stdout = (raw or {}).get("stdout", "") if isinstance(raw, dict) else ""
         result = None
         if stdout.strip():
@@ -264,7 +267,9 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         if isinstance(result, dict) and result.get("verdict"):
             summary = f"{name}/{script} · {result['verdict']}"
         return ToolResult(call_id="", ok=True, summary=summary,
-                          data={"skill": name, "script": script, "result": result})
+                          data={"skill": name, "skill_digest": loaded.get("digest"),
+                                "script": script, "script_sha256": script_digest,
+                                "result": result})
 
     def verifier_run(_: dict[str, Any]) -> ToolResult:
         from app.agent3 import verifier
