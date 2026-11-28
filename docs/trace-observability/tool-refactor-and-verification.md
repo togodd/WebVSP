@@ -169,6 +169,10 @@ request, and records the exact tool sequence.
   and compared them. Both were correctly labelled `improvement` (no baseline), the matched
   geometry was exact, Sweep delta +2.0°, TotalArea/TotalSpan unchanged, and the Agent
   refused to call it a baseline comparison or produce aerodynamic deltas without runs.
+- **Evidence verification:** a real Agent read `TotalArea=78.0` with `parameter_ref
+  MXCUGJEPNKU`, then verified it with `expected=78`, native units, tolerance 0. The tool
+  returned `pass`, `actual_native_value=78.0`, and an identity-scoped browser source; the
+  Agent kept the "native, unit unknown" caveat.
 - **Candidate settings:** a real candidate read with `include_analysis_settings=true`
   returned all 13 native VSPAERO settings (MachStart=0, BetaStart=0, ReCref=1e7, ...,
   RefFlag=0) after the validator stopped comparing them to the 15-field override schema.
