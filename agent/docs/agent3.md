@@ -89,8 +89,10 @@ calls, but never below already consumed usage.
 
 - **Usage reserves before work.** Active-task model calls and analysis submissions reserve
   usage in `a3_task_usage`. Failed and unknown outcomes remain consumed; the same reserved
-  call key cannot be silently executed a second time. Receipts let identical analysis
-  requests reuse their result when the model reference and arguments match.
+  call key cannot be silently executed a second time. A new analysis request reuses a
+  live or completed job only for the same frozen snapshot, WASM build, condition grid and
+  overrides; a failed job does not block a new attempt. A repeated delivery of the same
+  native tool call is a separate idempotency check.
 - **Native batch limits are runaway guards.** Each LangChain batch allows 500 model
   calls, 500 tool calls and 500 `python.run` calls, so a normal task never stops on a
   counter; the environment variables can lower them if an operator wants a tighter cap. Long tasks can continue in additional batches while
@@ -102,16 +104,42 @@ calls, but never below already consumed usage.
 - **Reuse before compute.** `analysis_list(model_ref=..., required_metric=...)` finds
   compatible evidence. A same-project historical run alone does not establish compatibility
   with the current model snapshot and conditions.
-- **Quality grades, not all-or-nothing.** Analysis results carry
-  `quality: verified | sampled | unverified`. Sampled or unverified records can be reported
-  with their caveats, but are not certified design rankings. A finite-data snapshot and
-  convergence screen do not establish global optimality or physical validation.
+- **Quality grades describe screens, not flight validation.** A `verified` sweep must
+  pass provenance, recorded convergence and the physical screen. `consistent` identifies
+  trends without passing the residual screen; `sampled` lacks trend evidence, `unusable`
+  contradicts the physical screen, and `unverified` lacks verified provenance.
+  Pass `run_a` and `run_b` for candidate aerodynamic comparisons. The tool requires
+  compatible effective solver settings, flow and references and will not extrapolate.
 - **Safety-based approval.** `approval="auto"` is reserved for isolated reads/computation;
   writes stay gated unless the existing grant policy permits them. A grant may skip the
   prompt for its thread or project scope.
 - **Skills are data.** Enabled skill metadata is visible; the body loads on demand. A skill
   does not expand runtime permissions, and tool descriptions and system policy take
   precedence over skill prose.
+
+## Concept sizing and cruise estimates
+
+`sizing_estimate` does not invent an aircraft class, propulsion, or take-off mass. The
+implemented empirical profile `small_prop_fixed_wing_v1` is an opt-in, sea-level,
+propeller-driven fixed-wing screening method for masses up to 25 kg. Use explicitly
+selected `study_masses_kg` for sensitivity studies. A range target needs an explicit
+`steady_cruise_no_wind` mission simplification to convert it to cruise time; this does
+not validate that either the range or endurance is achievable.
+
+`performance_evaluate` can take explicit `requirements` and `sizing` from the same
+study, or use the saved project data. Its optional cruise basis identifies the exact
+snapshot, native length scale, density, Mach, Reynolds number and sideslip. Without a
+compatible basis or converged coverage, cruise power and endurance remain unknown.
+Steady alpha sweep samples do not independently establish stall speed.
+
+## Regression checks
+
+The Agent CI runs the backend suite and frontend tests/type checking on Agent changes.
+To also check the production worker in a real local browser, build the frontend with
+native WASM assets and run `node scripts/agent-candidate-regression.mjs` from the
+frontend directory (set `WEBVSP_TEST_CHROMIUM` for a custom Chromium binary).
+This script does not require provider credentials, an existing WebVSP server, or
+access to an existing user workspace.
 
 ## Pitch-moment output
 
