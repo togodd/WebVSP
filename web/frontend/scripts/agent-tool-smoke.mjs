@@ -49,6 +49,14 @@ try {
     await io.put(name, b64)
     await io.openModel(`/work/${name}`)
   }, { name, b64: bytes.toString('base64') })
+  // Opening resolves before a large model has necessarily settled. Wait for the
+  // engine itself, otherwise the first model_inspect competes with the load.
+  await page.waitForFunction(async () => {
+    try {
+      const info = await window.__webvspEngine?.request('GET', '/model')
+      return Boolean(info && Array.isArray(info.geoms))
+    } catch { return false }
+  }, null, { timeout: 180000, polling: 1000 })
   const session = await page.evaluate(() => window.__webvspFileIO.sessionId())
   for (let i = 0; i < 80 && !(await api('/api/health')).host; i++) await delay(250)
   assert.equal((await api('/api/health')).host, true, 'The page did not connect to the Agent backend')
