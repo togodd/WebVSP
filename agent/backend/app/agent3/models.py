@@ -44,7 +44,7 @@ class Thread(BaseModel):
 class Run(BaseModel):
     id: str = Field(default_factory=lambda: new_id("run_"))
     thread_id: str
-    status: Literal["running", "waiting_approval", "done", "failed", "cancelled"] = "running"
+    status: Literal["queued", "running", "waiting_approval", "done", "failed", "cancelled"] = "running"
     step: int = 0
     started_at: datetime = Field(default_factory=utcnow)
     finished_at: datetime | None = None

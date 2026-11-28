@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from app.agent3 import knowledge, skills
 from app.agent3.models import MemoryItem, ToolCall, new_id
 from app.agent3.runs import RunService
+from app.agent3.store import RunEnqueueConflict
 
 
 
@@ -213,28 +214,34 @@ def build_router() -> APIRouter:
     def run_turn(thread_id: str, body: TurnIn, request: Request) -> dict[str, Any]:
         """Queue a turn; the client follows the thread's event stream."""
         _, store = ctx(request)
-        thread = store.get_thread(thread_id)
-        if thread is None:
-            raise HTTPException(status_code=404, detail="thread not found")
-        if thread.status in ("queued", "running", "waiting_approval", "waiting_question"):
-            raise HTTPException(status_code=409, detail={
-                "code": "RUN_IN_PROGRESS", "message": "这一轮还没结束；请回答待处理问题、停止或等待"})
+        attachment_error = None
         if body.attachment_ids:
             from app.agent3.media import get_thread_attachments, AttachmentError
             try:
                 get_thread_attachments(store, thread_id, body.attachment_ids)
             except AttachmentError as error:
-                raise HTTPException(status_code=error.status_code, detail={"code":error.code,"message":str(error)}) from error
-        run = store.create_run(thread_id, body.browser_session_id)
-        # Show the wait: an idle-looking thread with a queued turn reads as "nothing happens".
-        store.set_thread_status(thread_id, "queued")
-        store.append_event(thread_id, "run_state", {"status": "queued"}, run.id)
+                attachment_error = HTTPException(status_code=error.status_code, detail=error.as_detail())
+
+        def validate_new_message() -> None:
+            # The media store may initialize its own schema, so validate outside the
+            # write lock but apply the result only to a new, otherwise eligible turn.
+            if attachment_error is not None:
+                raise attachment_error
+
         payload = {"text": body.text, "attachment_ids": body.attachment_ids}
         if body.client_message_id is not None:
             payload["client_message_id"] = body.client_message_id
-        message = store.append_event(thread_id, "user_message", payload, run.id)
-        service(request).submit(thread_id, run.id)
-        return {"run": run.model_dump(mode="json"), "thread_id": thread_id, "status": "queued",
+        try:
+            run, message, created = store.enqueue_run(thread_id, body.browser_session_id, message=payload,
+                                                     validate=validate_new_message)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail="thread not found") from error
+        except RunEnqueueConflict as error:
+            raise HTTPException(status_code=409, detail={"code": error.code, "message": str(error)}) from error
+        if created:
+            service(request).submit(thread_id, run.id)
+        assert message is not None
+        return {"run": run.model_dump(mode="json"), "thread_id": thread_id, "status": run.status,
                 "message": message.model_dump(mode="json")}
 
     @router.get("/runs/{run_id}")
@@ -299,19 +306,12 @@ def build_router() -> APIRouter:
     def resume_thread(thread_id: str, request: Request, body: BrowserTargetIn | None = None) -> dict[str, Any]:
         """Continue a paused thread: a new run over the existing event history."""
         _, store = ctx(request)
-        thread = store.get_thread(thread_id)
-        if thread is None:
-            raise HTTPException(status_code=404, detail="thread not found")
-        if thread.status not in ("paused", "failed", "idle", "waiting_browser"):
-            raise HTTPException(status_code=409, detail={
-                "code": "NOT_PAUSED", "message": f"线程状态是 {thread.status}，不需要继续"})
-        from app.agent3.task_state import EngineeringTaskStore
-        tasks = EngineeringTaskStore(store)
-        task = tasks.current(thread_id)
-        if task and task["status"] in ("paused", "waiting_browser", "blocked"):
-            tasks.update(task["id"], status="active")
-        run = store.create_run(thread_id, body.browser_session_id if body else None)
-        store.append_event(thread_id, "run_state", {"status": "resumed"}, run.id)
+        try:
+            run, _, _ = store.enqueue_run(thread_id, body.browser_session_id if body else None)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail="thread not found") from error
+        except RunEnqueueConflict as error:
+            raise HTTPException(status_code=409, detail={"code": error.code, "message": str(error)}) from error
         service(request).submit(thread_id, run.id)
         return {"run": run.model_dump(mode="json"), "thread_id": thread_id, "status": "resumed"}
 
@@ -334,6 +334,9 @@ def build_router() -> APIRouter:
         if task and task["status"] != "completed":
             task = tasks.update(task["id"], status="paused" if mode == "pause" else "stopped")
             store.append_event(thread_id, "task_progress", {"task":task})
+        queued = store.finish_queued_run(thread_id, "cancelled", "用户停止")
+        if queued:
+            return {"thread_id": thread_id, "status": "stopping", "cancelled": [queued]}
         cancelled = []
         from app.agent3.langchain_engine import cancel_run
 

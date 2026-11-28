@@ -1,6 +1,6 @@
 """Run execution in the background so HTTP requests never wait for the model.
 
-A run is queued, picked up by a single worker thread, and every step appends events.
+A run is queued, claimed by one worker, and every step appends events.
 Requests return 202 with the run id; clients follow the thread's SSE stream. When the
 worker stops (including a process restart) the run is marked interrupted rather than
 silently lost, and a paused run can be resumed from its durable state.
@@ -87,8 +87,7 @@ class RunService:
             runtime = self.runtime_factory(thread_id)
             runtime.resume_question(run_id.removeprefix("question:"))
             return
-        run = self.store.get_run(run_id)
-        if run is None:
+        if not self.store.claim_queued_run(thread_id, run_id):
             return
         runtime = self.runtime_factory(thread_id)
         runtime.resume_run(thread_id, run_id)
@@ -140,6 +139,11 @@ class RunService:
         """Runs left 'running' by a previous process are interrupted, not invisible."""
         from app.agent3.task_state import EngineeringTaskStore
         tasks = EngineeringTaskStore(self.store)
+        # The queue lives in memory. If the previous process died before a worker
+        # claimed a durable turn, leave the receipt intact and allow explicit resume.
+        for run in self.store.list_runs_by_status("queued"):
+            self.store.finish_queued_run(run.thread_id, "failed", "进程重启前未领取；可继续",
+                                         run_id=run.id)
         for run in self.store.list_runs_by_status("running"):
             thread = self.store.get_thread(run.thread_id)
             if thread and thread.status in {"waiting_question", "waiting_approval"}:
@@ -153,8 +157,7 @@ class RunService:
 
 
 def run_or_enqueue(store: Any, service: RunService, thread_id: str, text: str | None = None) -> Run:
-    run = store.create_run(thread_id)
-    if text is not None:
-        store.append_event(thread_id, "user_message", {"text": text}, run.id)
-    service.submit(thread_id, run.id)
+    run, _, created = store.enqueue_run(thread_id, message={"text": text} if text is not None else None)
+    if created:
+        service.submit(thread_id, run.id)
     return run

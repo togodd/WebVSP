@@ -13,6 +13,7 @@ import { buildTranscript } from './transcript'
 import './workbench.css'
 
 const THREAD_KEY = 'webvsp.agent3.thread'
+type TurnDelivery = { id: string; threadId: string; text: string; attachmentIds: string[]; failed: boolean }
 
 /** The status shown under the composer, in the same words the thread uses. */
 function statusText(status?: string): [string, string] {
@@ -86,11 +87,12 @@ export function AgentWorkbench({ docked = false, onApprovalCount, onWorkspace }:
   const [stopping, setStopping] = useState(false)
   const [runActive, setRunActive] = useState(false)
   // Echo the sent text immediately; the thread event replaces it a moment later.
-  const [pendingUser, setPendingUser] = useState<{ id: string; threadId: string; text: string } | null>(null)
+  const [pendingUser, setPendingUser] = useState<TurnDelivery | null>(null)
+  const deliveries = useRef(new Map<string, TurnDelivery>())
   const activeThreadId = useRef<string | null>(null)
   const threadGeneration = useRef(0)
   const sending = useRef(false)
-  const pendingVisible = pendingUser && pendingUser.threadId === thread?.id && !events.some(event =>
+  const pendingVisible = pendingUser && !pendingUser.failed && pendingUser.threadId === thread?.id && !events.some(event =>
     event.type === 'user_message' && event.payload.client_message_id === pendingUser.id)
   const decided = new Set(events.filter(event => event.type === 'approval_decided').map(event => event.payload.approval_id))
   const pendingCount = events.filter(event => event.type === 'approval_requested' && !decided.has(event.payload.approval_id)).length
@@ -110,6 +112,19 @@ export function AgentWorkbench({ docked = false, onApprovalCount, onWorkspace }:
     })
   }, [])
 
+  const confirmDelivery = (event: A3Event) => {
+    const pending = deliveries.current.get(event.thread_id)
+    if (event.type !== 'user_message' || !pending || event.payload.client_message_id !== pending.id) return
+    deliveries.current.delete(event.thread_id)
+    setPendingUser(current => current?.id === pending.id ? null : current)
+    if (pending.failed && activeThreadId.current === event.thread_id) {
+      // A late SSE echo can arrive after we restored the draft on network error.
+      // Clear that exact draft, but do not discard a newly edited message.
+      setDraft(current => current === pending.text ? '' : current)
+      setAttachments(current => current.filter(item => !pending.attachmentIds.includes(item.attachment_id)))
+    }
+  }
+
   const selectThread = (next: A3Thread, history: A3Event[] = []) => {
     threadGeneration.current++
     activeThreadId.current = next.id
@@ -125,7 +140,8 @@ export function AgentWorkbench({ docked = false, onApprovalCount, onWorkspace }:
       if (payload.question_id && payload.answer) answers[payload.question_id] = payload.answer
     })
     setAnsweredQuestions(answers)
-    setPendingUser(null)
+    history.forEach(confirmDelivery)
+    setPendingUser(deliveries.current.get(next.id) ?? null)
     setAtBottom(true)
   }
 
@@ -202,7 +218,7 @@ export function AgentWorkbench({ docked = false, onApprovalCount, onWorkspace }:
         const event = JSON.parse(raw.data) as A3Event
         if (!active() || event.thread_id !== threadId || !Number.isSafeInteger(event.seq) || event.seq <= cursorFor(threadId)) return
         cursors.current.set(threadId, event.seq)
-        if (event.type === 'user_message') setPendingUser(pending => pending?.id === event.payload.client_message_id ? null : pending)
+        if (event.type === 'user_message') confirmDelivery(event)
         if (event.type === 'error') setRunActive(false)
         else if (event.type === 'task_progress') {
           const nextTask = (event.payload as { task?: A3Task }).task
@@ -270,7 +286,10 @@ export function AgentWorkbench({ docked = false, onApprovalCount, onWorkspace }:
     try {
       const loaded = await agent3.thread(next.id)
       // SSE may already contain events newer than this snapshot. Merge, never replace.
-      if (generation === threadGeneration.current) merge(next.id, loaded.events)
+      if (generation === threadGeneration.current) {
+        loaded.events.forEach(confirmDelivery)
+        merge(next.id, loaded.events)
+      }
     } catch { /* the stream still starts at zero and can replay history */ }
     void loadThreads()
   }
@@ -351,30 +370,43 @@ export function AgentWorkbench({ docked = false, onApprovalCount, onWorkspace }:
 
   const send = async () => {
     const text = draft.trim()
-    if (!text) return
-    const message = text
-    if (!thread || sending.current || runActive || busy) return
+    if (!text || !thread || sending.current || runActive || busy) return
     const threadId = thread.id
-    const id = crypto.randomUUID()
+    const prior = deliveries.current.get(threadId)
+    const attachmentIds = attachments.map(item => item.attachment_id)
+    const id = prior?.failed && prior.text === text && prior.attachmentIds.length === attachmentIds.length
+      && prior.attachmentIds.every((item, index) => item === attachmentIds[index]) ? prior.id : crypto.randomUUID()
+    const delivery = { id, threadId, text, attachmentIds, failed: false }
+    deliveries.current.set(threadId, delivery)
     sending.current = true
     setDraft('')
     setAtBottom(true)
-    setPendingUser({ id, threadId, text })
+    setPendingUser(delivery)
     setBusy(true)
     setRunActive(true)
     setError('')
+    const cursor = cursorFor(threadId)
     try {
-      const { message: confirmed } = await agent3.turn(threadId, message, id, attachments.map(item => item.attachment_id))
+      const { message: confirmed, status } = await agent3.turn(threadId, text, id, attachmentIds)
       // Do not advance the stream cursor from the POST receipt: earlier events may
       // still be in flight. The stream will replay and deduplicate this same event.
       if (confirmed) {
+        confirmDelivery(confirmed)
         merge(threadId, [confirmed])
-        setPendingUser(pending => pending?.id === id ? null : pending)
       }
-      setAttachments([])
+      if (cursorFor(threadId) === cursor && !['queued', 'running'].includes(status)) setRunActive(false)
+      setAttachments(current => current.filter(item => !attachmentIds.includes(item.attachment_id)))
     } catch (caught) {
+      // If SSE already confirmed the send (even if its POST reply was lost), don't
+      // put the same text back into the composer or reset the live run state.
+      if (deliveries.current.get(threadId)?.id !== id) {
+        setAttachments(current => current.filter(item => !attachmentIds.includes(item.attachment_id)))
+        return
+      }
+      const failed = { ...delivery, failed: true }
+      deliveries.current.set(threadId, failed)
       setRunActive(false)
-      setPendingUser(pending => pending?.id === id ? null : pending)
+      setPendingUser(failed)
       setDraft(current => current || text)
       setError(caught instanceof Error ? caught.message : String(caught))
     } finally {

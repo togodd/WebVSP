@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from app.agent3.models import Approval, Event, MemoryItem, Run, Thread, utcnow
 
@@ -17,7 +18,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS a3_threads (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, title TEXT NOT NULL,
     status TEXT NOT NULL, last_seq INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL, active_run_id TEXT
 );
 CREATE TABLE IF NOT EXISTS a3_runs (
     id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, status TEXT NOT NULL,
@@ -30,6 +31,9 @@ CREATE TABLE IF NOT EXISTS a3_events (
     payload TEXT NOT NULL, run_id TEXT, created_at TEXT NOT NULL,
     PRIMARY KEY (thread_id, seq)
 );
+CREATE INDEX IF NOT EXISTS a3_message_client_id
+    ON a3_events (thread_id, json_extract(payload, '$.client_message_id'))
+    WHERE type = 'user_message';
 CREATE TABLE IF NOT EXISTS a3_approvals (
     id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, run_id TEXT NOT NULL,
     payload TEXT NOT NULL, status TEXT NOT NULL, reason TEXT,
@@ -98,6 +102,14 @@ def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, default=str)
 
 
+class RunEnqueueConflict(ValueError):
+    """The thread is busy, or an idempotency key was used for another message."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
 class AgentStore:
     def __init__(self, path: str | Path):
         self.path = Path(path)
@@ -123,6 +135,11 @@ class AgentStore:
                 self._ensure_vec_table(connection, self.embedder.dim)
         self.migrate_knowledge()
         self.migrate_skills()
+        with closing(self._connect(load_vec=False)) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            columns = {row["name"] for row in connection.execute("PRAGMA table_info(a3_threads)")}
+            if "active_run_id" not in columns:
+                connection.execute("ALTER TABLE a3_threads ADD COLUMN active_run_id TEXT")
 
     def migrate_skills(self) -> None:
         with self._connect() as connection:
@@ -274,17 +291,111 @@ class AgentStore:
 
     # ------------------------------------------------------------------- runs
 
+    @staticmethod
+    def _insert_run(connection: sqlite3.Connection, run: Run, browser_session_id: str | None) -> None:
+        connection.execute(
+            "INSERT INTO a3_runs (id, thread_id, status, step, started_at) VALUES (?, ?, ?, 0, ?)",
+            (run.id, run.thread_id, run.status, run.started_at.isoformat()),
+        )
+        if browser_session_id:
+            connection.execute("INSERT INTO a3_run_hosts (run_id, session_id) VALUES (?, ?)",
+                               (run.id, browser_session_id))
+
     def create_run(self, thread_id: str, browser_session_id: str | None = None) -> Run:
         run = Run(thread_id=thread_id)
         with self._connect() as connection:
-            connection.execute(
-                "INSERT INTO a3_runs (id, thread_id, status, step, started_at) VALUES (?, ?, 'running', 0, ?)",
-                (run.id, thread_id, utcnow().isoformat()),
-            )
-            if browser_session_id:
-                connection.execute("INSERT INTO a3_run_hosts (run_id, session_id) VALUES (?, ?)",
-                                   (run.id, browser_session_id))
+            self._insert_run(connection, run, browser_session_id)
         return run
+
+    def enqueue_run(self, thread_id: str, browser_session_id: str | None = None, *,
+                    message: dict[str, Any] | None = None,
+                    validate: Callable[[], None] | None = None) -> tuple[Run, Event | None, bool]:
+        """Reserve the thread, persisting the run and its receipt before publishing to the queue.
+
+        A retry of an accepted message returns that run and event without publishing again.
+        `validate` may report a previously collected input error; it must not open a writer.
+        """
+        with closing(self._connect(load_vec=False)) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            thread = connection.execute(
+                "SELECT status, active_run_id FROM a3_threads WHERE id = ?", (thread_id,),
+            ).fetchone()
+            if thread is None:
+                raise KeyError(thread_id)
+            client_id = message.get("client_message_id") if message else None
+            if client_id is not None:
+                # Keep old databases readable even if earlier versions let an ID through twice.
+                prior = connection.execute(
+                    "SELECT e.* FROM a3_events e JOIN a3_runs r ON r.id = e.run_id AND r.thread_id = e.thread_id"
+                    " WHERE e.thread_id = ? AND e.type = 'user_message'"
+                    " AND json_extract(e.payload, '$.client_message_id') = ? ORDER BY e.seq LIMIT 1",
+                    (thread_id, client_id),
+                ).fetchone()
+                if prior:
+                    original = self._event(prior)
+                    if (original.payload.get("text") != message["text"]
+                            or original.payload.get("attachment_ids", []) != message.get("attachment_ids", [])):
+                        raise RunEnqueueConflict("CLIENT_MESSAGE_ID_CONFLICT", "该消息 ID 已用于不同的正文或附件")
+                    run = connection.execute("SELECT * FROM a3_runs WHERE id = ?", (original.run_id,)).fetchone()
+                    return self._run(run), original, False
+
+            owner = connection.execute("SELECT status FROM a3_runs WHERE id = ? AND thread_id = ?",
+                                       (thread["active_run_id"], thread_id)).fetchone()
+            busy = owner is not None and owner["status"] in {"queued", "running", "waiting_approval"}
+            if message is None:
+                if busy or thread["status"] not in {"paused", "failed", "idle", "waiting_browser"}:
+                    raise RunEnqueueConflict("NOT_PAUSED", "当前会话尚不可继续；请等待这一轮结束")
+            elif busy or thread["status"] in {"queued", "running", "waiting_approval", "waiting_question"}:
+                raise RunEnqueueConflict("RUN_IN_PROGRESS", "这一轮还没结束；请回答待处理问题、停止或等待")
+            if validate is not None:
+                validate()
+
+            run = Run(thread_id=thread_id, status="queued")
+            self._insert_run(connection, run, browser_session_id)
+            connection.execute("UPDATE a3_threads SET status = 'queued', active_run_id = ? WHERE id = ?",
+                               (run.id, thread_id))
+            self._append_event(connection, thread_id, "run_state",
+                               {"status": "resumed" if message is None else "queued"}, run.id)
+            receipt = (self._append_event(connection, thread_id, "user_message", message, run.id)
+                       if message is not None else None)
+            return run, receipt, True
+
+    def claim_queued_run(self, thread_id: str, run_id: str) -> bool:
+        """Take the first execution of a queued owner, never a duplicate queue item."""
+        with closing(self._connect(load_vec=False)) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            updated = connection.execute(
+                "UPDATE a3_runs SET status = 'running', started_at = ? WHERE id = ? AND thread_id = ?"
+                " AND status = 'queued' AND EXISTS (SELECT 1 FROM a3_threads"
+                " WHERE id = ? AND active_run_id = ? AND status = 'queued')",
+                (utcnow().isoformat(), run_id, thread_id, thread_id, run_id),
+            )
+            if updated.rowcount != 1:
+                return False
+            connection.execute("UPDATE a3_threads SET status = 'running', updated_at = ? WHERE id = ?",
+                               (utcnow().isoformat(), thread_id))
+            return True
+
+    def finish_queued_run(self, thread_id: str, status: str, reason: str, *, run_id: str | None = None) -> str | None:
+        """Stop an unclaimed owner (or retire it at startup) before it can execute."""
+        with closing(self._connect(load_vec=False)) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            thread = connection.execute("SELECT active_run_id FROM a3_threads WHERE id = ? AND status = 'queued'",
+                                        (thread_id,)).fetchone()
+            owner = thread["active_run_id"] if thread else None
+            if owner is None or (run_id is not None and owner != run_id):
+                return None
+            updated = connection.execute(
+                "UPDATE a3_runs SET status = ?, error = ?, finished_at = ?"
+                " WHERE id = ? AND thread_id = ? AND status = 'queued'",
+                (status, reason, utcnow().isoformat(), owner, thread_id),
+            )
+            if updated.rowcount != 1:
+                return None
+            connection.execute("UPDATE a3_threads SET status = 'paused' WHERE id = ?", (thread_id,))
+            self._append_event(connection, thread_id, "run_state",
+                               {"status": "cancelled" if status == "cancelled" else "paused", "reason": reason}, owner)
+            return owner
 
     def set_run_host(self, run_id: str, session_id: str) -> None:
         """Rebind a run after its tab reconnected under a new engine session."""
@@ -308,8 +419,10 @@ class AgentStore:
     def get_run(self, run_id: str) -> Run | None:
         with self._connect() as connection:
             row = connection.execute("SELECT * FROM a3_runs WHERE id = ?", (run_id,)).fetchone()
-        if row is None:
-            return None
+        return self._run(row) if row else None
+
+    @staticmethod
+    def _run(row: sqlite3.Row) -> Run:
         return Run(id=row["id"], thread_id=row["thread_id"], status=row["status"],
                    step=row["step"], started_at=row["started_at"],
                    finished_at=row["finished_at"], error=row["error"])
@@ -319,9 +432,7 @@ class AgentStore:
             rows = connection.execute(
                 "SELECT * FROM a3_runs WHERE status = ? ORDER BY started_at", (status,)
             ).fetchall()
-        return [Run(id=row["id"], thread_id=row["thread_id"], status=row["status"],
-                    step=row["step"], started_at=row["started_at"],
-                    finished_at=row["finished_at"], error=row["error"]) for row in rows]
+        return [self._run(row) for row in rows]
 
     # ----------------------------------------------------------------- events
 
@@ -337,27 +448,38 @@ class AgentStore:
             connection = self._connect()
             try:
                 connection.execute("BEGIN IMMEDIATE")
-                row = connection.execute("SELECT last_seq FROM a3_threads WHERE id = ?",
-                                         (thread_id,)).fetchone()
-                if row is None:
-                    raise KeyError(f"thread {thread_id} not found")
-                seq = row["last_seq"] + 1
-                connection.execute(
-                    "INSERT INTO a3_events (thread_id, seq, type, payload, run_id, created_at)"
-                    " VALUES (?, ?, ?, ?, ?, ?)",
-                    (thread_id, seq, type, _json(payload), run_id, utcnow().isoformat()),
-                )
-                connection.execute("UPDATE a3_threads SET last_seq = ?, updated_at = ? WHERE id = ?",
-                                   (seq, utcnow().isoformat(), thread_id))
+                event = self._append_event(connection, thread_id, type, payload, run_id)
                 connection.commit()
-                return Event(thread_id=thread_id, seq=seq, type=type,  # type: ignore[arg-type]
-                             payload=payload, run_id=run_id)
+                return event
             except sqlite3.IntegrityError:
                 connection.rollback()
                 continue
             finally:
                 connection.close()
         raise sqlite3.IntegrityError("could not append event after retries")
+
+    @staticmethod
+    def _append_event(connection: sqlite3.Connection, thread_id: str, type: str,
+                      payload: dict[str, Any], run_id: str | None) -> Event:
+        """Append under the caller's write transaction, including its sequence update."""
+        row = connection.execute("SELECT last_seq FROM a3_threads WHERE id = ?", (thread_id,)).fetchone()
+        if row is None:
+            raise KeyError(thread_id)
+        seq = row["last_seq"] + 1
+        now = utcnow()
+        connection.execute(
+            "INSERT INTO a3_events (thread_id, seq, type, payload, run_id, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (thread_id, seq, type, _json(payload), run_id, now.isoformat()),
+        )
+        connection.execute("UPDATE a3_threads SET last_seq = ?, updated_at = ? WHERE id = ?",
+                           (seq, now.isoformat(), thread_id))
+        return Event(thread_id=thread_id, seq=seq, type=type,  # type: ignore[arg-type]
+                     payload=payload, run_id=run_id, created_at=now)
+
+    @staticmethod
+    def _event(row: sqlite3.Row) -> Event:
+        return Event(thread_id=row["thread_id"], seq=row["seq"], type=row["type"],
+                     payload=json.loads(row["payload"]), run_id=row["run_id"], created_at=row["created_at"])
 
     def run_user_message(self, thread_id: str, run_id: str) -> str | None:
         with self._connect() as connection:
@@ -381,9 +503,7 @@ class AgentStore:
                 "SELECT * FROM a3_events WHERE thread_id = ? AND seq > ? ORDER BY seq LIMIT ?",
                 (thread_id, after, limit),
             ).fetchall()
-        return [Event(thread_id=row["thread_id"], seq=row["seq"], type=row["type"],
-                      payload=json.loads(row["payload"]), run_id=row["run_id"],
-                      created_at=row["created_at"]) for row in rows]
+        return [self._event(row) for row in rows]
 
     # ---------------------------------------------------------------- grants
 

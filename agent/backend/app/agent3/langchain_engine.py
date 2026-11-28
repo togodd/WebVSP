@@ -358,7 +358,9 @@ class LangChainRuntime(Runtime):
         self._new_user_turn = self.store.run_user_message(thread.id, run.id) is not None
         task_store = EngineeringTaskStore(self.store)
         previous = task_store.current(thread.id)
-        if self._new_user_turn and previous and previous["status"] in {"paused", "waiting_browser", "blocked"}:
+        if previous and previous["status"] in {"paused", "waiting_browser", "blocked"}:
+            # An explicit resume and a new turn both activate the task only after
+            # the queue worker has claimed the thread.
             task_store.update(previous["id"], status="active")
         self._previous_terminal_task_id = previous["id"] if self._new_user_turn and previous and previous["status"] in {"completed", "stopped"} else None
         if replay or self.store.run_host(run.id):
