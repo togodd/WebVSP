@@ -58,7 +58,7 @@ function setup(options: WorkspaceChangeOptions = {}) {
         ? {
           id: batch.id, owner: batch.owner, state: batch.files.length ? 'trashed' : 'no_change',
           remainingCount: batch.remainingCount, trashRemainingCount: batch.remainingCount, fileCount: batch.files.length,
-          revision, trashRevision: revision,
+          paths: (batch.files as WorkspaceTrashFile[]).map((file: WorkspaceTrashFile) => file.path), revision, trashRevision: revision,
         }
         : { ...batch.receipt, state: 'restored', remainingCount: batch.remainingCount, revision }
       receipts.set(receipt.id, receipt)
@@ -110,6 +110,7 @@ describe('workspace trash changes', () => {
     expect(outcome).toMatchObject({
       effect_state: 'committed', persistence: 'committed', removed_count: 2, remaining_count: 2, receipt_state: 'trashed',
       operation_ref: plan.plan_id, receipt_id: plan.plan_id, workspace_revision: 'work_rev_1',
+      removed_paths: ['nested/a', 'nested/deep/b'],
     })
     expect([...entries.keys()]).toEqual(['/work', '/work/z', '/work/nested', '/work/nested/deep', '/work/keep', '/work/keep/c', '/work/empty', '/work/link'])
     expect(onReconciled).toHaveBeenCalledWith('trash', ['/work/nested/a', '/work/nested/deep/b'], outcome.receipt_id)

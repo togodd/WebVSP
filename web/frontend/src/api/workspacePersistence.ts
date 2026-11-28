@@ -48,6 +48,7 @@ export interface WorkspaceStoredReceipt {
   owner: WorkspaceChangeOwner
   state: 'trashed' | 'restored' | 'no_change'
   fileCount: number
+  paths?: string[]
   revision: number
   /** Counts and versions describe the durable operation, including after a replay. */
   remainingCount: number
@@ -346,8 +347,8 @@ export async function createWorkspacePersistence(fs: WorkspaceFs): Promise<Works
             ? { ...batch.receipt, state: 'restored', revision: next, remainingCount: batch.remainingCount }
             : {
               id: batch.id, owner: batch.owner, state: files.length ? 'trashed' : 'no_change',
-              fileCount: files.length, revision: next, remainingCount: batch.remainingCount,
-              trashRevision: next, trashRemainingCount: batch.remainingCount,
+              fileCount: files.length, paths: files.map(file => file.path), revision: next,
+              remainingCount: batch.remainingCount, trashRevision: next, trashRemainingCount: batch.remainingCount,
             }
           status('saving')
           try {

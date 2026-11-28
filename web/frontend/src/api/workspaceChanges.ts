@@ -44,6 +44,8 @@ export interface WorkspaceChangeResult {
   remaining_count: number
   conflicts: string[]
   conflict_count: number
+  removed_paths?: string[]
+  restored_paths?: string[]
   receipt_state: WorkspaceStoredReceipt['state'] | 'not_committed'
 }
 
@@ -256,6 +258,9 @@ export function createWorkspaceChanges(fs: ChangeFs, persistence: WorkspacePersi
       removed_count: restore ? 0 : receipt.fileCount,
       restored_count: restore ? receipt.fileCount : 0,
       remaining_count: restore ? receipt.remainingCount : receipt.trashRemainingCount,
+      ...(receipt.paths?.length ? restore
+        ? { restored_paths: receipt.paths.slice(0, MAX_SAMPLE_PATHS).map(relative) }
+        : { removed_paths: receipt.paths.slice(0, MAX_SAMPLE_PATHS).map(relative) } : {}),
       receipt_state: receipt.state,
     }
   }
