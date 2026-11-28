@@ -33,6 +33,7 @@ request, and records the exact tool sequence.
 | `5ef7065` | `analysis_submit` identifies a live-model run separately from a candidate/base run | A live run could be read as if it were a candidate baseline |
 | `bfd115a` | `design_candidate_apply` returns the applied candidate's label/role/totals and snapshot | The live model changed, but the apply receipt had no model identity to quote |
 | `e9f6242` | Live `geometry_inspect` reads each station's own catalogue for repeated names; returns all matches plus `ambiguous_parameter_names`; adds `parameter_query` | The 737-ID flat scan stopped after 48 IDs and returned zero `Sweep` values on a real wing |
+| `22b6688` | `workspace_mkdir` reports `created_paths` and `effect_state=unknown` on a partial failure | A later segment could fail after parents were created, yet the tool said `no_change` |
 
 ## Real Agent evidence
 
@@ -79,8 +80,9 @@ request, and records the exact tool sequence.
 
 ## Test status
 
-- Backend: `635 passed, 0 xfailed` after the Agent-behavior and live-geometry changes;
-  all previously characterized audit gaps now pass their desired-behavior tests.
+- Backend: `636 passed, 0 xfailed` after the Agent-behavior, live-geometry and
+  workspace-folder changes; all previously characterized audit gaps now pass their
+  desired-behavior tests.
 - Frontend: `npx tsc -b`; `designBridge.test.ts` 9/9; judge/audit Node tests are
   unchanged by these tool edits.
 - Real VSPAERO sweep validation on a full model was blocked by this headless
