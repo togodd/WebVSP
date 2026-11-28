@@ -1,3 +1,6 @@
+import { measureWingPlanform } from './wingPlanform'
+import type { WingPlanform } from './wingPlanform'
+
 export interface IsolatedSweepConditions {
   alpha_start_deg: number
   alpha_end_deg: number
@@ -81,9 +84,8 @@ export interface IsolatedDesignResult {
   already_at_value?: string[]
   /** Engineering sanity notes: shapes that are probably not what was intended. */
   warnings?: string[]
-  /** Wing planform measured from the native tessellation, not from the parameter names. */
-  planform?: Array<{ id: string; name: string; span: number; rootChord: number; tipChord: number
-    leSweep: number; teSweep: number; shape: string }>
+  /** Projected wing measurements from the native tessellation, not a requirement check. */
+  planform?: Array<{ id: string; name: string } & WingPlanform>
   /** Values a later operation or driver rewrote after they were set. */
   changed_after_write?: { name: string; requested: number; effective: number | null }[]
   changed_after_write_airfoil?: { geometry_id: string; section_index: number; effective_shape: number }[]
@@ -208,9 +210,9 @@ function runIsolatedJob<T extends IsolatedResult>(snapshot: Snapshot, job: Isola
     }
 
     const assets = new URL(import.meta.env.BASE_URL, window.location.href).href
-    // Scope permits one source file. The worker entry is self-contained and its
-    // native dynamic import runs in the worker realm, outside Vite's dev helper.
-    const bootstrap = `(${isolatedWorker.toString()})(url => import(url))`
+    // Serialize the entry and its pure measurement helper together; neither can
+    // close over module scope. Use the worker realm's native dynamic import.
+    const bootstrap = `(${isolatedWorker.toString()})(url => import(url), (${measureWingPlanform.toString()}))`
     const source = URL.createObjectURL(new Blob([bootstrap], { type: 'text/javascript' }))
     let worker: Worker
     try {
@@ -258,8 +260,8 @@ function runIsolatedJob<T extends IsolatedResult>(snapshot: Snapshot, job: Isola
   })
 }
 
-// Serialized into the dedicated worker. Keep all runtime dependencies inside this function.
-function isolatedWorker(importModule: (url: string) => Promise<unknown>) {
+// Serialized into the dedicated worker. No references to module-scope values.
+function isolatedWorker(importModule: (url: string) => Promise<unknown>, measureWing: typeof measureWingPlanform) {
   interface FileCopy { path: string; data: Uint8Array<ArrayBuffer> }
   interface ProcessRequest { t: 'spawn' | 'kill'; id: number; cmd?: string; args?: string[]; cwd?: string }
   interface EngineMessage { t?: string; type?: string; id?: number; ok?: boolean; bin?: boolean; error?: string;
@@ -691,69 +693,29 @@ function isolatedWorker(importModule: (url: string) => Promise<unknown>) {
       return meshes
     }
 
-    /**
-     * Read the planform back from the native tessellation instead of trusting names.
-     * Root and tip chord lines give the real leading- and trailing-edge sweep, which is
-     * what tells a delta (straight trailing edge) from a swept wing.
-     */
-    async function measurePlanform(): Promise<Array<{ id: string; name: string; span: number
-      rootChord: number; tipChord: number; leSweep: number; teSweep: number; shape: string
-      /** True for a surface rotated out of the horizontal plane (a vertical tail). */
-      vertical: boolean }>> {
+    /** Cross-section and cap parameters identify U rows; chord/sweep come from the mesh. */
+    async function measurePlanform(): Promise<NonNullable<IsolatedDesignResult['planform']>> {
       const { geoms } = await geometryTree()
-      const measured = []
+      const measured: NonNullable<IsolatedDesignResult['planform']> = []
+      const parmValue = async (owner: string, group: string, name: string) => {
+        const id = await call<string>('liveParmFind', owner, `${group}\x1f${name}`)
+        if (!id) throw new Error(`Missing tessellation parameter ${name}`)
+        return call<number>('liveParmValueById', id)
+      }
       for (const geom of geoms) {
         if (geom.type.toUpperCase() !== 'WING') continue
-        // A vertical surface spans Z, not Y: measuring it as a planform would report a
-        // meaningless "sweep" and a bogus delta/taper judgement.
-        let vertical = false
         try {
-          const rows = await Promise.all((await parameterIds(geom.id)).map(getParm))
-          const rotation = Number(rows.find(row => row.name === 'X_Rel_Rotation')?.value ?? 0)
-          vertical = Math.abs(Math.abs(rotation) - 90) <= 5
-        } catch { /* no rotation readable: treat as horizontal */ }
-        const mesh = await call<Uint8Array<ArrayBuffer>>('mesh', geom.id)
-        if (!mesh?.byteLength) continue
-        const view = new DataView(mesh.buffer, mesh.byteOffset, mesh.byteLength)
-        let offset = 8
-        const surfaces = view.getUint32(4, true)
-        const xs: number[] = []; const ys: number[] = []
-        for (let s = 0; s < surfaces; s += 1) {
-          const nu = view.getUint32(offset, true); offset += 4
-          const nw = view.getUint32(offset, true); offset += 4
-          const nidx = view.getUint32(offset, true); offset += 4
-          const vertices = nw === 0 ? nu : nu * nw
-          for (let v = 0; v < vertices; v += 1) {
-            xs.push(view.getFloat32(offset + v * 12, true))
-            ys.push(view.getFloat32(offset + v * 12 + 4, true))
-          }
-          offset += vertices * 24 + nidx * 4
-        }
-        if (!xs.length) continue
-        const yMin = Math.min(...ys); const yMax = Math.max(...ys)
-        const span = yMax - yMin
-        if (!(span > 0)) continue
-        const half = span / 2
-        const band = half * 0.06
-        // Root slices near the centreline; tip slices at the outermost stations.
-        const rootX: number[] = []; const tipX: number[] = []
-        for (let i = 0; i < xs.length; i += 1) {
-          if (Math.abs(ys[i]) <= band) rootX.push(xs[i])
-          if (Math.abs(ys[i]) >= yMax - band) tipX.push(xs[i])
-        }
-        const rootChord = rootX.length ? Math.max(...rootX) - Math.min(...rootX) : 0
-        const tipChord = tipX.length ? Math.max(...tipX) - Math.min(...tipX) : 0
-        const leSweep = rootX.length && tipX.length
-          ? Math.atan2(Math.min(...tipX) - Math.min(...rootX), half) * 180 / Math.PI : NaN
-        const teSweep = rootX.length && tipX.length
-          ? Math.atan2(Math.max(...tipX) - Math.max(...rootX), half) * 180 / Math.PI : NaN
-        const ratio = rootChord > 0 ? tipChord / rootChord : 0
-        const shape = vertical ? 'vertical'
-          : !Number.isFinite(leSweep) ? 'unknown'
-            : Math.abs(teSweep) <= 5 ? 'delta'
-              : ratio > 0.85 ? 'rectangular'
-                : Math.abs(teSweep) >= 15 || ratio < 0.15 ? 'swept' : 'tapered'
-        measured.push({ id: geom.id, name: geom.name, span, rootChord, tipChord, leSweep, teSweep, shape, vertical })
+          const [surfaces, mesh, rootCap, tipCap, capRows] = await Promise.all([
+            getSurfaces(geom.id), call<Uint8Array<ArrayBuffer>>('mesh', geom.id),
+            parmValue(geom.id, 'EndCap', 'CapUMinOption'), parmValue(geom.id, 'EndCap', 'CapUMaxOption'),
+            parmValue(geom.id, 'EndCap', 'CapUMinTess'),
+          ])
+          if (surfaces.length !== 1) continue
+          const rows = await Promise.all(surfaces[0].xsecs.slice(1).map(id => parmValue(id, 'XSec', 'SectTess_U')))
+          const planform = measureWing(mesh, rows, rootCap ? capRows : 0, tipCap ? capRows : 0)
+          if (planform) measured.push({ id: geom.id, name: geom.name, ...planform })
+          if (measured.length === 24) break // bounded browser receipt
+        } catch { /* optional readback: one unmeasurable wing must not hide the others */ }
       }
       return measured
     }
@@ -1307,8 +1269,7 @@ function isolatedWorker(importModule: (url: string) => Promise<unknown>) {
       if ('display' in request && request.display) await collectMeshes().then(meshes => { displayMeshes = meshes })
       const path = '/work/candidate.vsp3'
       await call('snapshot', path)
-      // A new fuselage keeps OpenVSP's default ~1 m sections until they are set, so a
-      // 2.2 m body ends up with a fineness ratio of 2 and looks like a balloon. Say so.
+      // These are measured geometry diagnostics, not shape or size requirements.
       const warnings: string[] = []
       for (const geom of (await call<Model>('model')).geoms) {
         if (!/fuselage/i.test(geom.type)) continue
@@ -1319,90 +1280,45 @@ function isolatedWorker(importModule: (url: string) => Promise<unknown>) {
           let widest = 0
           for (const surface of surfaces) {
             for (const xsec of surface.xsecs) {
-              const sectionRows = await Promise.all((await call<string[]>('xsecParmIDs', xsec)).map(getParm))
-              for (const row of sectionRows) {
-                if (/^(Ellipse_Width|Ellipse_Height|Circle_Diameter|Diameter)$/.test(row.name) && typeof row.value === 'number') {
-                  widest = Math.max(widest, row.value)
-                }
-              }
+              const [width, height] = await Promise.all([
+                call<number>('liveXSecWidth', xsec), call<number>('liveXSecHeight', xsec),
+              ])
+              widest = Math.max(widest, width, height)
             }
           }
           if (length > 0 && widest > 0) {
             const fineness = length / widest
             if (fineness < 5) {
-              warnings.push(`${geom.name}: fineness ratio ${fineness.toFixed(1)} (length ${length.toFixed(2)} / max section ${widest.toFixed(2)}) — `
-                + 'sections are probably still at the default size; set Ellipse_Width/Ellipse_Height per section')
+              warnings.push(`${geom.name}: fineness ratio ${fineness.toFixed(2)} `
+                + `(native Length ${length} / largest section width or height ${widest}; same model units).`)
             }
           }
         } catch { /* a body without readable sections is reported elsewhere */ }
       }
-      // A new WING is 18 m across until its section span is set. A fin or winglet that
-      // reports that size will be rotated into an 18 m blade, so say it before analysis.
-      for (const geom of (await call<Model>('model')).geoms) {
-        if (!/wing|fin|stab/i.test(geom.name)) continue
-        try {
-          const rows = await Promise.all((await parameterIds(geom.id)).map(getParm))
-          const span = rows.find(row => row.name === 'TotalSpan')?.value
-          const isSmallPart = /fin|winglet|stab|canard/i.test(geom.name)
-          if (isSmallPart && typeof span === 'number' && span > 1.0) {
-            warnings.push(`${geom.name}: span ${span.toFixed(2)} m looks like the default wing section size — `
-              + 'set the section Span (e.g. 0.35) before rotating it into place')
+      let planform: NonNullable<IsolatedDesignResult['planform']> = []
+      try { planform = await measurePlanform() } catch { /* optional native readback */ }
+      // Compare the final native parameter to the actual requested value (including
+      // relative writes), not to a projected mesh span that changes with placement.
+      const requestedSpans = new Map<string, { geometryId: string; value: number }>()
+      for (const op of readback) {
+        if (op.kind !== 'set_parameter' || op.section_id || !op.geometry_id || !ids.has(op.geometry_id)) continue
+        for (const parm of op.parameters ?? []) {
+          if (parm.name === 'TotalSpan' && finite(parm.requested)) {
+            requestedSpans.set(parm.parameter_ref, { geometryId: op.geometry_id, value: parm.requested })
           }
-        } catch { /* no catalogue for this part */ }
-      }
-      // Measure the wing as built. A requested "delta" is only a delta if the trailing
-      // edge comes out roughly perpendicular to the centreline; the numbers say which.
-      let planform: Awaited<ReturnType<typeof measurePlanform>> = []
-      try { planform = await measurePlanform() } catch { /* preview-only measurement */ }
-      // A requested TotalSpan can be silently re-derived when chords are written after
-      // it; report the span the model actually has, and the degenerate-tip case that
-      // makes a trailing-edge angle meaningless.
-      const requestedSpan = new Map<string, number>()
-      for (const op of operations) {
-        if (op.kind === 'set_parameter' && 'name' in op.parameter && op.parameter.name === 'TotalSpan' && !op.section) {
-          try { requestedSpan.set(targetId(op.target), op.value) } catch { /* unresolved ref */ }
         }
       }
-      // A delta/taper judgement only applies to the main wing. A tail is sized by volume
-      // and is often rectangular or slightly tapered; calling it "not a delta" is noise.
-      const tailLike = (name: string) => /tail|stab|fin|canard|winglet/i.test(name)
-      for (const wing of planform) {
-        if (wing.vertical) continue
-        if (tailLike(wing.name)) continue
-        const asked = requestedSpan.get(wing.id)
-        if (typeof asked === 'number' && asked > 0 && Math.abs(wing.span - asked) > 0.02 * asked) {
-          warnings.push(`${wing.name}: span came out ${wing.span.toFixed(3)} m, not the requested ${asked.toFixed(3)} m — `
-            + 'writing section chords after a geometry-level TotalSpan re-derives the span. '
-            + `Set the section Span (half of ${asked.toFixed(3)}) as the independent input, or set TotalSpan last, `
-            + 'then re-read span before analysing.')
-        }
-        if (wing.rootChord > 0 && wing.tipChord / wing.rootChord < 0.01) {
-          warnings.push(`${wing.name}: tip chord collapsed to ${wing.tipChord.toFixed(4)} m (of root ${wing.rootChord.toFixed(3)} m). `
-            + 'A point tip is not a straight trailing edge and produces a degenerate panel; '
-            + 'for a delta keep a small positive tip chord (about 2% of root) and check the measured teSweep.')
-        }
-        if (!Number.isFinite(wing.leSweep) || !Number.isFinite(wing.teSweep)) continue
-        if (wing.shape === 'swept') {
-          // Name the exact number that fixes it for the chords already in place: the
-          // caller should not have to re-derive trigonometry from a measured angle.
-          const halfSpan = wing.span / 2
-          const straightTeSweep = halfSpan > 0
-            ? Math.atan2(wing.rootChord - wing.tipChord, halfSpan) * 180 / Math.PI : NaN
-          const correction = Number.isFinite(straightTeSweep)
-            ? `With root chord ${wing.rootChord.toFixed(3)} m and tip chord ${wing.tipChord.toFixed(3)} m at half-span `
-              + `${halfSpan.toFixed(3)} m, a straight trailing edge needs leading-edge sweep `
-              + `${straightTeSweep.toFixed(2)}° — set Sweep = ${straightTeSweep.toFixed(2)} and leave `
-              + `Sweep_Location / Sec_Sweep_Location at 0 / 1 (leading edge). `
-            : ''
-          warnings.push(`${wing.name}: as built this is a SWEPT wing, not a delta — measured leading-edge sweep `
-            + `${wing.leSweep.toFixed(1)}°, trailing-edge sweep ${wing.teSweep.toFixed(1)}°, `
-            + `root chord ${wing.rootChord.toFixed(3)} m, tip chord ${wing.tipChord.toFixed(3)} m. `
-            + correction
-            + 'A delta keeps the trailing edge within about 5° of perpendicular (|TE sweep| ≤ 5°).')
+      for (const [id, { geometryId, value }] of requestedSpans) {
+        const actual = await getParm(id).then(parm => parm.value).catch(() => null)
+        if (!finite(actual) || !(value > 0)) continue
+        const relativeError = (actual - value) / value
+        if (Math.abs(relativeError) > 0.02) {
+          warnings.push(`${geometryNames.get(geometryId) || geometryId}: final native TotalSpan ${actual} differs from `
+            + `the requested ${value} by ${(relativeError * 100).toFixed(1)}% (same model units).`)
         }
       }
-      // Attachment check from world boxes: every part must touch something. A part whose
-      // box misses all others is floating, and the measured gap says by how much.
+      // A positive world-box distance is evidence of separation, not a requirement
+      // that parts must be joined. Missing boxes cannot prove separation from all parts.
       try {
         const bodies = (await call<Model>('model')).geoms
         const boxes = new Map<string, { min: number[]; max: number[] }>()
@@ -1412,32 +1328,24 @@ function isolatedWorker(importModule: (url: string) => Promise<unknown>) {
               call<[number, number, number]>('liveGeomBBoxMin', geom.id, '1', 0),
               call<[number, number, number]>('liveGeomBBoxMax', geom.id, '1', 0),
             ])
-            if (Array.isArray(min) && Array.isArray(max)) boxes.set(geom.id, { min, max })
-          } catch { /* reported as unmeasured below */ }
+            if (Array.isArray(min) && Array.isArray(max) && min.length === 3 && max.length === 3 &&
+                min.every((value, axis) => finite(value) && finite(max[axis]) && value <= max[axis])) {
+              boxes.set(geom.id, { min, max })
+            }
+          } catch { /* incomplete measurement */ }
         }
-        const overlaps = (a: { min: number[]; max: number[] }, b: { min: number[]; max: number[] }) =>
-          [0, 1, 2].every(axis => a.min[axis] <= b.max[axis] + 1e-6 && a.max[axis] >= b.min[axis] - 1e-6)
-        if (bodies.length > 1) {
+        if (boxes.size === bodies.length && bodies.length > 1) {
           for (const geom of bodies) {
-            const own = boxes.get(geom.id)
-            if (!own) continue
-            // The fuselage is the aircraft's reference body: report the part that failed to
-            // reach it, not the body itself, or the message names the wrong culprit.
-            if (/fuselage/i.test(geom.type) && bodies.some(other => !/fuselage/i.test(other.type))) continue
-            const touches = bodies.some(other => {
-              if (other.id === geom.id) return false
-              const box = boxes.get(other.id)
-              return box ? overlaps(own, box) : false
-            })
-            if (!touches) {
-              const fuselage = bodies.find(other => /fuselage/i.test(other.type))
-              const host = fuselage ? boxes.get(fuselage.id) : undefined
-              const gap = host ? [0, 1, 2].map(axis => Math.max(host.min[axis] - own.max[axis], own.min[axis] - host.max[axis]))
-                .reduce((best, value) => Math.abs(value) < Math.abs(best) ? value : best, Infinity) : NaN
-              warnings.push(`${geom.name}: its bounding box touches no other part`
-                + (Number.isFinite(gap) ? ` (nearest gap to the fuselage ${gap.toFixed(3)} m)` : '')
-                + ' — it is placed in space next to the aircraft, not on it. Move it onto the host surface and re-read '
-                + 'the boxes; if the value cannot be reconciled in one or two edits, record the residual gap and continue.')
+            const own = boxes.get(geom.id)!
+            let nearest = Infinity
+            for (const [id, box] of boxes) {
+              if (id === geom.id) continue
+              const gaps = own.min.map((min, axis) => Math.max(0, min - box.max[axis], box.min[axis] - own.max[axis]))
+              nearest = Math.min(nearest, Math.hypot(...gaps))
+            }
+            if (nearest > 0 && Number.isFinite(nearest)) {
+              warnings.push(`${geom.name}: its bounding box touches no other part `
+                + `(nearest box gap ${nearest.toPrecision(4)} in model units).`)
             }
           }
         }
@@ -1450,7 +1358,7 @@ function isolatedWorker(importModule: (url: string) => Promise<unknown>) {
       if (!candidate.byteLength) throw new Error('OpenVSP produced an empty candidate')
       return { bytes: candidate, snapshotSha256: await sha256(candidate), readback, geometryCount: ids.size,
         ...(unchanged.length ? { already_at_value: unchanged } : {}),
-        ...(warnings.length ? { warnings } : {}),
+        ...(warnings.length ? { warnings: warnings.slice(0, 16) } : {}),
         ...(planform.length ? { planform } : {}),
         ...(drifted.length ? { changed_after_write: drifted } : {}),
         ...(airfoilDrift.length ? { changed_after_write_airfoil: airfoilDrift } : {}),
