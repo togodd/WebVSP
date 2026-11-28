@@ -1,0 +1,51 @@
+name: Agent regression
+
+on:
+  pull_request:
+    paths:
+      - 'agent/**'
+      - 'web/frontend/**'
+      - '.github/workflows/agent-regression.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'agent/**'
+      - 'web/frontend/**'
+      - '.github/workflows/agent-regression.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: agent/backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked --extra dev
+      - run: uv run --locked --extra dev pytest -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: web/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/frontend/package-lock.json
+      - run: npm ci
+      - run: npx vitest run
+      - run: npx tsc -b --pretty false
