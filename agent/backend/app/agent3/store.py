@@ -277,7 +277,14 @@ class AgentStore:
         return self.get_thread(thread_id)
 
     def delete_thread(self, thread_id: str) -> None:
-        with self._connect() as connection:
+        with closing(self._connect(load_vec=False)) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute("SELECT t.status AS phase, r.status AS owner FROM a3_threads t LEFT JOIN a3_runs r"
+                                     " ON t.active_run_id=r.id WHERE t.id=?", (thread_id,)).fetchone()
+            if row is None:
+                raise KeyError(thread_id)
+            if row["phase"] in {'queued', 'running', 'waiting_approval', 'waiting_question'} or row["owner"] in {'queued', 'running', 'waiting_approval'}:
+                raise RunEnqueueConflict("THREAD_RUNNING", "会话仍有活跃任务；先停止再删除")
             connection.execute("DELETE FROM a3_events WHERE thread_id = ?", (thread_id,))
             connection.execute("DELETE FROM a3_run_hosts WHERE run_id IN (SELECT id FROM a3_runs WHERE thread_id = ?)", (thread_id,))
             connection.execute("DELETE FROM a3_runs WHERE thread_id = ?", (thread_id,))
@@ -454,7 +461,7 @@ class AgentStore:
             ).fetchone()
         return bool(row and row["active_run_id"] in (None, run_id) and row["status"] == "running")
 
-    def stop_runs(self, thread_id: str, reason: str) -> list[str]:
+    def stop_runs(self, thread_id: str, reason: str, *, task_status: str = "stopped") -> list[str]:
         """Retire the durable owner and its unconsumed human decisions in one transaction."""
         with closing(self._connect(load_vec=False)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -481,6 +488,13 @@ class AgentStore:
                 self._append_event(connection, thread_id, "run_state", {"status": "cancelled", "reason": reason}, run_id)
             if ids:
                 connection.execute("UPDATE a3_threads SET status='paused' WHERE id=?", (thread_id,))
+                if connection.execute("SELECT 1 FROM sqlite_master WHERE name='a3_engineering_tasks'").fetchone():
+                    from app.agent3.task_state import EngineeringTaskStore
+                    task = EngineeringTaskStore._current(connection, thread_id)
+                    if task and task["status"] != "completed":
+                        task.update(status=task_status, version=task["version"] + 1, updated_at=now.isoformat())
+                        task = EngineeringTaskStore._save_task(connection, task)
+                        self._append_event(connection, thread_id, "task_progress", {"task": task}, ids[-1])
             return ids
 
     def set_run_host(self, run_id: str, session_id: str) -> None:

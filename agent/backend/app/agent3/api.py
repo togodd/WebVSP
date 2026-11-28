@@ -173,13 +173,12 @@ def build_router() -> APIRouter:
     @router.delete("/threads/{thread_id}")
     def delete_thread(thread_id: str, request: Request) -> dict[str, Any]:
         _, store = ctx(request)
-        thread = store.get_thread(thread_id)
-        if thread is None:
-            raise HTTPException(status_code=404, detail="thread not found")
-        if thread.status == "running":
-            raise HTTPException(status_code=409, detail={
-                "code": "THREAD_RUNNING", "message": "会话正在运行；先停止再删除"})
-        store.delete_thread(thread_id)
+        try:
+            store.delete_thread(thread_id)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail="thread not found") from error
+        except RunEnqueueConflict as error:
+            raise HTTPException(status_code=409, detail={"code": error.code, "message": str(error)}) from error
         return {"deleted": thread_id}
 
     @router.get("/threads/{thread_id}/events")
@@ -326,18 +325,12 @@ def build_router() -> APIRouter:
             raise HTTPException(status_code=422, detail="mode must be pause or stop")
         from app.agent3.langchain_engine import cancel_run
         from app.agent3.runtime import Runtime
-        from app.agent3.task_state import EngineeringTaskStore
 
-        cancelled = store.stop_runs(thread_id, "用户停止")
+        cancelled = store.stop_runs(thread_id, "用户停止", task_status="paused" if mode == "pause" else "stopped")
         runtime = Runtime(state, store)
         for run_id in cancelled:
             runtime._cancel_token(run_id).set()
             cancel_run(state, run_id)
-        tasks = EngineeringTaskStore(store)
-        task = tasks.current(thread_id)
-        if cancelled and task and task["status"] != "completed":
-            task = tasks.update(task["id"], status="paused" if mode == "pause" else "stopped")
-            store.append_event(thread_id, "task_progress", {"task": task}, cancelled[-1])
         for run_id in cancelled:
             run = store.get_run(run_id)
             if run:
