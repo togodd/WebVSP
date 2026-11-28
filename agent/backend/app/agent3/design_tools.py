@@ -463,6 +463,7 @@ class AnalysisSettings(Strict):
 
 
 class AnalyzeCandidate(CandidateRef):
+    candidate_ref: Identifier = Field(description="A candidate_ref, or the base_ref of a frozen snapshot for a true baseline analysis.")
     conditions: AlphaSweep
     analysis_settings: AnalysisSettings | None = Field(default=None, description="Explicit isolated native solver overrides. Omitted values come from the frozen candidate. Reference dimensions require manual reference mode.")
 
@@ -827,6 +828,31 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
     def snapshot_label(item: Artifact) -> str:
         return str(item.metadata.get("label") or item.metadata.get("model_name") or item.id[:8])
 
+    def candidate_role(item: Artifact) -> str:
+        """The frozen base is the baseline; a built candidate is a variant of it.
+
+        A candidate with no `derived_from` is still derived from its `base_ref` by its
+        operations, so it is not the original baseline merely because its lineage field
+        is empty. Only an explicit `role: baseline` can override this.
+        """
+        explicit = (item.metadata or {}).get("role")
+        if explicit in {"baseline", "improvement"}:
+            return explicit
+        return "baseline" if item.type == _BASE_TYPE else "improvement"
+
+    def lineage_root(item: Artifact) -> str:
+        seen: set[str] = set()
+        current = item
+        while True:
+            seen.add(current.id)
+            parent = (current.metadata or {}).get("derived_from")
+            if not isinstance(parent, str) or parent in seen:
+                return current.id
+            nxt = state.database.get_artifact(parent)
+            if nxt is None or nxt.project_id != project_id:
+                return current.id
+            current = nxt
+
     def payload(item: Artifact) -> dict[str, str]:
         if not _SHA256.fullmatch(item.content_hash) or not 0 < item.size_bytes <= _MAX_BYTES:
             raise ScopeError("SNAPSHOT_UNAVAILABLE", "Invalid snapshot artifact.", "Capture a fresh model snapshot.")
@@ -958,6 +984,8 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
         description = {"base_ref": base.id, "base_revision": base.metadata["base_revision"],
                        "model_ref": base.metadata["model_ref"], "label": args.label,
                        "geometry_count": built.geometry_count, "operations": operations,
+                       **({"totals": [item.model_dump() for item in built.totals]} if built.totals else {}),
+                       **({"planform": [item.model_dump() for item in built.planform]} if built.planform else {}),
                        "readback": [item.model_dump(exclude_none=True) for item in built.readback]}
         item = save(_CANDIDATE_TYPE, data, description, base.id)
         archived = _archive_candidate(runtime, item, data, args.label)
@@ -995,7 +1023,9 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
         return _result(f"Found {len(items)} isolated candidates", {"candidates": [
             {"candidate_ref": item.id, "base_ref": item.metadata["base_ref"],
              "label": item.metadata["label"], "base_revision": item.metadata["base_revision"],
-             "geometry_count": item.metadata["geometry_count"], "snapshot_sha256": item.content_hash}
+             "derived_from": item.metadata.get("derived_from"), "role": candidate_role(item),
+             "geometry_count": item.metadata["geometry_count"], "snapshot_sha256": item.content_hash,
+             **({"totals": item.metadata["totals"]} if item.metadata.get("totals") else {})}
             for item in items[:args.limit]], "total": len(items)})
 
     def compare(args: CompareCandidates) -> ToolResult:
@@ -1009,7 +1039,7 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
             # candidate is enough. Identity is the geometry id (and a hierarchy path
             # fallback), never the display name: two Twin wings are different parts.
             reply: InspectionReceipt = browser("candidate_inspect", {
-                **payload(item), "model_name": item.metadata.get("label") or "",
+                **payload(item), "model_name": snapshot_label(item),
                 "query": {"offset": 0, "limit": 50, "parameter_names": names},
             }, InspectionReceipt)
             if reply.snapshot_sha256 != item.content_hash:
@@ -1128,9 +1158,15 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
             sources = [{"run_id": run_id, "artifact_ref": art.id, "reference": record.get("reference"),
                         "cases": record["cases"] if aero is None else None}
                        for run_id, art, record in ((args.run_a, art_a, record_a), (args.run_b, art_b, record_b))]
+        roles = {"a": candidate_role(first), "b": candidate_role(second)}
+        baseline_ref = first.id if roles["a"] == "baseline" else second.id if roles["b"] == "baseline" else None
+        baseline_note = (None if baseline_ref else
+                         "Neither input is an original baseline; both are derived candidates. "
+                         "Do not call this a baseline-vs-improvement comparison.")
         return _result(
             f"Compared {first.metadata.get('label') or first.id[:8]} → {second.metadata.get('label') or second.id[:8]}", {
-            "candidate_a": first.id, "candidate_b": second.id,
+            "candidate_a": first.id, "candidate_b": second.id, "roles": roles,
+            "baseline_candidate": baseline_ref, "baseline_note": baseline_note,
             "geometry_count": {"a": first.metadata["geometry_count"], "b": second.metadata["geometry_count"]},
             "geometry_seen": {"a": len(left["parts"]), "b": len(right["parts"]), "matched": matched},
             "geometry_complete": bool(left["complete"] and right["complete"]),
@@ -1181,12 +1217,17 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
         })
 
     def analyze(args: AnalyzeCandidate) -> ToolResult:
-        item = project_artifact(args.candidate_ref, _CANDIDATE_TYPE)
+        item = project_snapshot(args.candidate_ref)
         if not item.metadata["geometry_count"]:
             raise ScopeError("AVAILABLE_INPUT_REQUIRED", "The captured candidate has no geometry.", "Build a nonempty candidate.")
         conditions = args.conditions.model_dump()
         overrides = args.analysis_settings.model_dump(exclude_none=True) if args.analysis_settings is not None else {}
-        name = item.metadata["label"] or ("Candidate " + item.id[:8])
+        name = snapshot_label(item)
+        role = candidate_role(item)
+        design_identity = {"candidate_ref": item.id, "candidate_label": snapshot_label(item),
+                           "kind": "baseline" if item.type == _BASE_TYPE else "candidate",
+                           "role": role, "derived_from": item.metadata.get("derived_from"),
+                           "lineage_root_ref": lineage_root(item)}
         build: SolverBuild = browser("solver_build", {}, SolverBuild)
         inputs = {"candidate_ref": item.id, "model_ref": item.metadata["model_ref"],
                   "model_name": name, "conditions": conditions, "snapshot_sha256": item.content_hash,
@@ -1194,7 +1235,8 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
         if existing := compatible_sweep(state, project_id, inputs):
             return _result("Reused a sweep for the same frozen model, conditions and solver build", {
                 "run_id": existing.id, "run_status": existing.status.value,
-                "inputs": existing.payload["inputs"], "reused": True, "hint": "Read this run with analysis_get_run.",
+                "inputs": existing.payload["inputs"], "design_identity": design_identity,
+                "reused": True, "hint": "Read this run with analysis_get_run.",
             })
         receipt: AnalysisReceipt = browser("candidate_analyze", {
             **payload(item), "conditions": conditions, "model_name": name, "solver_build": build.solver_build,
@@ -1212,8 +1254,9 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
         except Exception:
             runtime.browser_call("engineering_analysis_cancel", {"job_ref": receipt.job_ref})
             raise
-        return _result("Started VSPAERO against the exact candidate snapshot", {
+        return _result("Started VSPAERO against the exact frozen snapshot", {
             "run_id": task.id, "task_id": task.id, "run_status": task.status.value, "inputs": inputs,
+            "design_identity": design_identity,
             "hint": "Read the actual cases, convergence and metrics with analysis_get_run.",
         }, effect="queued")
 
@@ -1299,6 +1342,8 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
                        "base_revision": item.metadata.get("base_revision"),
                        "model_ref": item.metadata.get("model_ref"), "label": args.label,
                        "geometry_count": built.geometry_count, "operations": operations,
+                       **({"totals": [entry.model_dump() for entry in built.totals]} if built.totals else {}),
+                       **({"planform": [entry.model_dump() for entry in built.planform]} if built.planform else {}),
                        "readback": [entry.model_dump(exclude_none=True) for entry in built.readback]}
         created = save(_CANDIDATE_TYPE, data, description, item.id)
         archived = _archive_candidate(runtime, created, data, args.label or item.metadata.get("label"))
@@ -1375,7 +1420,7 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
              "Read a frozen candidate or base snapshot's native geometry tree, cross-section indices and numeric parameter catalogue. To learn what a geometry type accepts, call this ONCE with parameter_names listing the 6–16 names you need (for a wing: TotalSpan, TotalArea, Root_Chord, Tip_Chord, Taper, Sweep, X_Rel_Location, Z_Rel_Location) instead of probing them one by one; a name that does not exist is reported in unmatched_parameter_names, and a name shared by several panels returns every match plus ambiguous_parameter_names. Use section or parameter_ref to disambiguate. Request 1-16 exact parameter_names together to reduce round trips, or use parameter_query for substring search. After creating a default shape, inspect it before editing. When rebuilding new geometry from the original base, use discovered names/groups with local refs rather than prior candidate IDs.",
              host="page", effect="read")
     register("design_candidate_analyze", AnalyzeCandidate, analyze,
-             "Run an isolated VSPAERO alpha sweep on a built candidate, optionally with explicit native solver settings. Wait for any earlier sweep to complete, then read actual evidence using analysis_get_run. Does not derive speed from Mach or vice versa, or edit either stored or live geometry.",
+             "Run an isolated VSPAERO alpha sweep on a built candidate or a frozen base snapshot (use base_ref for the true baseline), optionally with explicit native solver settings. Wait for any earlier sweep to complete, then read actual evidence using analysis_get_run. Does not derive speed from Mach or vice versa, or edit either stored or live geometry.",
              host="page", effect="execute", approval="auto", cost="expensive")
     register("design_candidate_preview", CandidateRef, preview,
              "Show a read-only 3D view of the exact stored candidate in the connected browser. No solver or live model edit. Use when the user wants to see the candidate before deciding whether to apply it.",

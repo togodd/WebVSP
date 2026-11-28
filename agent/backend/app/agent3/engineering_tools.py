@@ -763,13 +763,29 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
         quality = sweep_quality(cases, snapshot_bound=verified)
         inputs = run_inputs(task, record) if record is not None else (task.payload.get("inputs") or {})
         candidate_ref = inputs.get("candidate_ref")
-        design_binding: dict[str, Any] = {"candidate_ref": candidate_ref, "live_model": not candidate_ref}
+        design_binding: dict[str, Any] = {"candidate_ref": candidate_ref, "live_model": not candidate_ref,
+                                          "role": "live_model" if not candidate_ref else None}
         if candidate_ref:
             candidate = state.database.get_artifact(str(candidate_ref))
             if candidate is not None and candidate.project_id == project_id:
+                derived_from = (candidate.metadata or {}).get("derived_from")
+                root = candidate
+                seen: set[str] = set()
+                while isinstance((root.metadata or {}).get("derived_from"), str) and root.id not in seen:
+                    seen.add(root.id)
+                    parent = state.database.get_artifact(str(root.metadata["derived_from"]))
+                    if parent is None or parent.project_id != project_id:
+                        break
+                    root = parent
+                explicit = (candidate.metadata or {}).get("role")
+                role = explicit if explicit in {"baseline", "improvement"} else (
+                    "baseline" if candidate.type == "design_base_vsp3" else "improvement")
                 design_binding.update({
-                    "candidate_label": (candidate.metadata or {}).get("label"),
-                    "derived_from": (candidate.metadata or {}).get("derived_from"),
+                    "candidate_label": (candidate.metadata or {}).get("label") or (candidate.metadata or {}).get("model_name"),
+                    "derived_from": derived_from,
+                    "role": role,
+                    "kind": "baseline" if candidate.type == "design_base_vsp3" else "candidate",
+                    "lineage_root_ref": root.id,
                     "candidate_snapshot_sha256": candidate.content_hash,
                     "snapshot_matches": candidate.content_hash == inputs.get("snapshot_sha256"),
                 })

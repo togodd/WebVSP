@@ -547,7 +547,11 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                         return None
                     if len(data) != item.size_bytes:
                         return None
-                    return {"bytes": data, "sha256": item.content_hash}
+                    metadata = getattr(item, "metadata", None) or {}
+                    summary = {key: metadata.get(key) for key in
+                               ("label", "base_ref", "derived_from", "geometry_count", "model_ref", "totals")}
+                    return {"bytes": data, "sha256": item.content_hash,
+                            "metadata": {key: value for key, value in summary.items() if value is not None}}
             return None
 
         register_workspace_tools(registry, runtime.browser_call, read_candidate)

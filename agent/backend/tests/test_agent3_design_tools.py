@@ -141,6 +141,21 @@ def test_set_parameter_expands_xsec_group_to_section():
     assert operation.parameter.group == "XSec"
 
 
+def test_a_base_snapshot_can_be_analyzed_as_the_baseline(fixture):
+    runtime, browser, _ = fixture
+    registry = tools(runtime)
+    base = base_capture(registry)
+    frozen = runtime.state.database.get_artifact(base["base_ref"])
+    frozen.metadata["geometry_count"] = 1
+    runtime.state.database.save_artifact(frozen)
+    result = run(registry, "candidate_analyze", candidate_ref=base["base_ref"],
+                 conditions={"alpha_start_deg": -2, "alpha_end_deg": 2, "alpha_points": 3})
+    assert result.ok, result
+    assert result.data["design_identity"]["role"] == "baseline"
+    assert result.data["design_identity"]["kind"] == "baseline"
+    assert result.data["inputs"]["snapshot_sha256"] == base["snapshot_sha256"]
+
+
 def test_a_base_snapshot_is_readable_by_candidate_inspect(fixture):
     runtime, browser, _ = fixture
     registry = tools(runtime)
@@ -668,6 +683,35 @@ def test_a_batch_read_returns_every_part_in_one_call(fixture):
     assert result.data["parts"][0]["geometry"]["name"] == "Wing"
     assert result.data["parts"][0]["drivers"][0]["value"] == 2.5
     assert result.data["parts"][0]["bbox"]["max"][1] == 1.25
+
+
+def test_candidate_list_and_compare_mark_baseline_and_improvement_roles(fixture):
+    runtime, browser, _ = fixture
+    registry = tools(runtime)
+    base = base_capture(registry)
+    frozen = runtime.state.database.get_artifact(base["base_ref"])
+    frozen.metadata["geometry_count"] = 1
+    runtime.state.database.save_artifact(frozen)
+    browser.override["engineering_design_candidate_create"] = {
+        **encoded(b"candidate-derived-role"), "geometry_count": 1,
+        "readback": [{"kind": "set_parameter", "geometry_id": "g",
+                      "parameters": [{"parameter_ref": "span", "name": "TotalSpan",
+                                      "previous": 9.0, "actual": 10.0}]}]}
+    candidate = checked(run(registry, "candidate_create", base_ref=base["base_ref"],
+                            operations=[{"kind": "set_parameter", "target": {"geometry_id": "g"},
+                                         "parameter": {"name": "TotalSpan"}, "value": 10}]))
+    listed = checked(run(registry, "candidate_list"))
+    roles = {item["candidate_ref"]: item["role"] for item in listed["candidates"]}
+    assert roles[candidate["candidate_ref"]] == "improvement"
+    browser.override["engineering_design_candidate_inspect"] = lambda args: {
+        "snapshot_sha256": args["snapshot_sha256"],
+        "geometries": [{"id": "g", "type": "WING", "name": "Wing", "drivers": []}],
+        "total": 1, "next_offset": None}
+    compared = checked(run(registry, "candidate_compare", candidate_a=base["base_ref"],
+                           candidate_b=candidate["candidate_ref"]))
+    assert compared["roles"] == {"a": "baseline", "b": "improvement"}
+    assert compared["baseline_candidate"] == base["base_ref"]
+    assert compared["baseline_note"] is None
 
 
 def test_a_duplicate_parameter_name_is_returned_with_its_ambiguity(fixture):

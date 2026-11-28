@@ -422,8 +422,9 @@ def test_get_run_reports_which_candidate_or_live_model_it_belongs_to(scope):
     assert result.ok, result
     assert result.data["design_binding"] == {
         "candidate_ref": candidate.id, "live_model": False, "candidate_label": "v2",
-        "derived_from": "cand-v1", "candidate_snapshot_sha256": candidate.content_hash,
-        "snapshot_matches": True,
+        "derived_from": "cand-v1", "role": "improvement", "kind": "candidate",
+        "lineage_root_ref": "cand-v2",
+        "candidate_snapshot_sha256": candidate.content_hash, "snapshot_matches": True,
     }
 
 

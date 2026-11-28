@@ -104,6 +104,16 @@ def test_save_candidate_requires_a_vsp3_extension(candidate_bench):
     assert "vsp3" in (result.error or "").lower()
 
 
+def test_save_candidate_reports_the_final_model_summary(candidate_bench):
+    artifact = candidate_bench.db.list_artifacts("p")[0]
+    artifact.metadata = {"label": "v2", "derived_from": "v1",
+                         "totals": [{"id": "g", "name": "Wing", "totals": {"TotalSpan": 2.5, "TotalArea": 1.0}}]}
+    result = execute(candidate_bench, "workspace_save_candidate", **SAVE_ARGS)
+    assert result.ok, result
+    assert result.data["candidate"] == artifact.metadata
+    assert "TotalSpan=2.5" in result.summary and "TotalArea=1.0" in result.summary
+
+
 def test_save_candidate_rejects_another_projects_artifact(bench):
     artifact = SimpleNamespace(id="cand2", project_id="other", type="design_candidate_vsp3",
                                content_hash="x", size_bytes=1)

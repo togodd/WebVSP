@@ -184,14 +184,23 @@ def register_workspace_tools(registry: Registry, browser_call: Any,
                             code="DESIGN_NOT_FOUND", candidate_ref=parsed["candidate_ref"])
         result = write_workspace_bytes(browser_call, path=parsed["path"], data=artifact["bytes"],
                                        sha256=artifact["sha256"], overwrite=parsed["overwrite"])
-        result.data = {**result.data, "candidate_ref": parsed["candidate_ref"]}
+        metadata = artifact.get("metadata") or {}
+        result.data = {**result.data, "candidate_ref": parsed["candidate_ref"],
+                       **({"candidate": metadata} if metadata else {})}
         if result.ok:
-            result.summary = f"已保存候选到 {parsed['path']}"
+            totals = metadata.get("totals")
+            detail = ""
+            if isinstance(totals, list) and totals and isinstance(totals[0], dict):
+                values = totals[0].get("totals")
+                if isinstance(values, dict):
+                    detail = " · " + ", ".join(f"{key}={value}" for key, value in values.items())
+            result.summary = f"已保存候选到 {parsed['path']}{detail}"
         return result
 
     register("workspace_save_candidate", "Use this tool first when the user supplies a candidate ref and only asks to save it to a specified .vsp3 path. "
              "Do not preview or inspect the candidate first unless the user asks for a geometry check. "
              "Creates folders as needed and only replaces an existing file with overwrite=true. "
+             "The result's candidate block (label, derived_from, totals) describes the exact bytes just saved; quote those totals for the saved object, not an earlier candidate. "
              "Report verified delivery only for the requested path with durability_status=verified and matching expected/durable SHA-256. "
              "On unknown, say durability is unconfirmed, not that the file was saved or missing. Do not retry automatically, "
              "fall back to Python, or use a live workspace read as verification. Ask the user to reopen the workspace and check the target before another write.",
