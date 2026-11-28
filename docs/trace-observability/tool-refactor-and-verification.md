@@ -54,6 +54,7 @@ request, and records the exact tool sequence.
 | `artifact_get` | Text reads echo the requested `range` and returned character count; metadata-only artifacts carry an explicit `next_action` | A page of text did not state which window it represented, and metadata-only looked like an empty result |
 | `design_candidate_list` | Adds `offset`/`next_offset`, `returned_count`, and an explicit showing range | `limit` alone truncated older candidates with no way to page |
 | Final-answer check | Completion claims such as "已保存"/"已应用" are checked against save/apply receipts; a missing receipt appends a visible runtime warning | The prompt and receipts were the only guard against unsupported final claims |
+| `analysis_submit` | Optional `geom_set`/`thin_geom_set` overrides reach the isolated VSPAERO MESH inputs; the run exposes `actual_geometry_inputs` and names it as the authoritative set source | A wing with overlapping thick/thin sets failed with `meshed twice`; the model had no way to choose sets |
 
 ## Real Agent evidence
 
@@ -120,6 +121,11 @@ request, and records the exact tool sequence.
   sweep. The solver then failed with the model's explicit `meshed twice: Wing` error, which
   the Agent reported verbatim; that is a model VSPAERO thick/thin-set defect, not a
   tool-contract failure.
+- **VSPAERO geometry sets:** submitting the same wing with `geom_set=1, thin_geom_set=-1`
+  completed (`run_status=succeeded`) and returned CLtot=0.077339 at alpha=0, with
+  `actual_geometry_inputs.GeomSet=1, ThinGeomSet=-1`; grade remained `sampled` because a
+  single point and a residual above the convergence threshold. The Agent correctly refused
+  to call it verified or extrapolate a trend.
 - **Candidate overwrite:** a save with an explicit `expected_file_version` forwards it to
   the browser; the browser refuses a changed target with `STALE_FILE` instead of replacing
   it. The test drives this through the registry/browser boundary; no live stale overwrite
@@ -166,10 +172,11 @@ request, and records the exact tool sequence.
 
 ## Test status
 
-- Backend: `647 passed, 0 xfailed` after the Agent-behavior, live-geometry,
+- Backend: `648 passed, 0 xfailed` after the Agent-behavior, live-geometry,
   workspace-folder, Python-error, text-path, restore-conflict, phased-tool,
-  candidate-overwrite, candidate-pagination, final-claim and verification-event changes;
-  all previously characterized audit gaps now pass their desired-behavior tests.
+  candidate-overwrite, candidate-pagination, final-claim, verification-event and
+  VSPAERO geometry-set changes; all previously characterized audit gaps now pass their
+  desired-behavior tests.
 - Frontend: `npx tsc -b`; `designBridge.test.ts` 9/9; judge/audit Node tests are
   unchanged by these tool edits.
 - Real VSPAERO sweep validation on a full model was blocked by this headless
