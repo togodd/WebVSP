@@ -520,6 +520,9 @@ def test_live_analysis_run_remains_a_live_model_not_a_candidate_baseline(scope):
         "candidate_ref": None, "live_model": True, "role": "live_model",
         "kind": "live_model", "model_name": "demo.vsp3",
     }
+    assert result.data["inputs"]["actual_solver_inputs"] == {"AlphaStart": 0, "AlphaEnd": 2}
+    assert result.data["inputs"]["actual_solver_input_count"] == 2
+    assert result.data["inputs"]["actual_solver_inputs_omitted"] == []
 
 
 def test_evidence_verify_refuses_unverified_effective_configuration(scope):

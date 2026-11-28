@@ -332,6 +332,13 @@ def _finite(value: Any) -> float | None:
         return None
 
 
+_COMPACT_SOLVER_KEYS = (
+    "AlphaStart", "AlphaEnd", "AlphaNpts", "BetaStart", "BetaEnd", "BetaNpts",
+    "MachStart", "MachEnd", "MachNpts", "ReCref", "ReCrefEnd", "ReCrefNpts",
+    "Vinf", "Rho", "Sref", "bref", "cref", "Xcg", "Ycg", "Zcg", "RefFlag",
+    "WakeNumIter", "NCPU", "GeomSet", "ThinGeomSet", "FixedWakeFlag", "UseModeFlag", "Symmetry",
+)
+
 MAX_LOG10_RESIDUAL_NOTE = ("Residuals are a solver-quality signal, not a gate on reporting: "
                            "always publish the numbers with their residual.")
 
@@ -768,10 +775,16 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
     def run_inputs(task: Task, record: dict[str, Any] | None) -> dict[str, Any]:
         if task.task_type != TaskType.isolated_vspaero:
             return legacy_inputs(task)
+        sweep = record.get("sweep_inputs") if isolated_record(task, record) else None
+        compact = ({key: sweep[key] for key in _COMPACT_SOLVER_KEYS if key in sweep}
+                   if isinstance(sweep, dict) else None)
         return {**task.payload.get("inputs", {}), "provenance": PROVENANCE,
-                "actual_solver_inputs": record.get("sweep_inputs") if isolated_record(task, record) else None,
+                "actual_solver_inputs": compact,
+                "actual_solver_input_count": len(sweep) if isinstance(sweep, dict) else None,
+                "actual_solver_inputs_omitted": ([key for key in sweep if key not in compact][:24]
+                                                  if isinstance(sweep, dict) and compact is not None else None),
                 "actual_geometry_inputs": record.get("geometry_inputs") if isolated_record(task, record) else None,
-                "geometry_set_source": "actual_geometry_inputs (VSPAEROComputeGeometry); actual_solver_inputs is the sweep file and may retain an unused ThinGeomSet default."}
+                "geometry_set_source": "actual_geometry_inputs (VSPAEROComputeGeometry); actual_solver_inputs is the compact sweep-file view and may retain an unused ThinGeomSet default."}
 
     def best_case(cases: list[dict[str, Any]]) -> dict[str, Any] | None:
         eligible = [case for case in cases if case["recorded_converged"] is True and case["ld"] is not None]
