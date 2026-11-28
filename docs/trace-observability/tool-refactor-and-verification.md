@@ -44,6 +44,7 @@ request, and records the exact tool sequence.
 | `workspace_list` | Returns `file_count`, `folder_count`, `entry_count`, `returned_count`; the summary names both kinds | `file_count=1` with two entries looked inconsistent and invited a false data-quality complaint |
 | `task_update` | A stale patch returns `rebased_from`, `rebased_to`, and `result_version` | The result note said "rebased" but could not show which versions the patch crossed |
 | `workspace_apply_change` / `workspace_restore` | Receipts persist the affected paths and expose `removed_paths`/`restored_paths` | Counts alone could not prove which files were moved, especially after a replay |
+| `geometry_inspect` query | `parameter_query` now scans each station catalogue as well as the flat geometry list | `parameter_query="Sweep"` returned zero matches and `parameter_scan_truncated` on a real wing |
 
 ## Real Agent evidence
 
@@ -94,6 +95,9 @@ request, and records the exact tool sequence.
 - **Workspace cleanup:** applying a plan for `note.txt` returned
   `removed_paths=["note.txt"]`; the Agent listed `wing.vsp3` and the unchanged model
   afterward, so both the removal and the protected file were verified.
+- **Live parameter query:** `geometry_inspect(parameter_query="Sweep")` returned 24
+  station parameters across 3 containers, including `Sweep=0/5/15°`, with no truncation;
+  the Agent distinguished `Sweep` from `Sec_Sweep` and stated the chord-reference caveat.
 - **Baseline/improvement:** comparing a frozen `base_ref` with an 18° candidate returned
   `roles={a: baseline, b: improvement}`, `baseline_candidate=base_…`, and
   `Sweep [XSec_2] 15→18`; the Agent explicitly said `improvement` does not prove the
