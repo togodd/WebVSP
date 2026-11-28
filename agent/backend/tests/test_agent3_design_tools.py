@@ -474,6 +474,7 @@ def test_component_edit_reports_final_drift_like_create(fixture):
     candidate = make_candidate(registry)
     browser.override["engineering_design_candidate_create"] = {
         **encoded(b"candidate-v2-drift"), "geometry_count": 1,
+        "totals": [{"id": "g", "name": "Wing", "totals": {"TotalSpan": 9.0}}],
         "changed_after_write": [{"name": "Sweep", "requested": 10.0, "effective": 8.0}],
         "readback": [{"kind": "set_parameter", "geometry_id": "g", "section_id": "station",
                       "resolved_section": {"surface_index": 0, "section_index": 1},
@@ -486,6 +487,7 @@ def test_component_edit_reports_final_drift_like_create(fixture):
                                       "section": {"surface_index": 0, "section_index": 1},
                                       "parameter": {"name": "Sweep", "group": "XSec"}, "value": 10}]))
     assert edited["changed"] is True
+    assert edited["totals"] == [{"id": "g", "name": "Wing", "totals": {"TotalSpan": 9.0}}]
     assert edited["changed_after_write"] == [{"name": "Sweep", "requested": 10.0, "effective": 8.0}]
     assert "rewrote these" in edited["changed_hint"]
 
@@ -829,12 +831,15 @@ def test_a_build_can_report_the_measured_planform(fixture):
         "planform": [{"id": "g", "name": "MainWing", "span": 2.5, "rootChord": 1.208,
                       "tipChord": 0.072, "leSweep": 55.0, "teSweep": 27.5, "shape": "swept"}],
         "warnings": ["MainWing: as built this is a SWEPT wing, not a delta"],
+        "totals": [{"id": "g", "name": "MainWing", "totals": {"TotalSpan": 2.5, "TotalArea": 1.5, "TotalAR": 4.17}}],
         "readback": [{"kind": "add_geometry", "ref": "w", "type": "WING", "name": "MainWing", "geometry_id": "g"}]}
     result = run(tools(runtime), "candidate_create", base_ref=base["base_ref"],
                  operations=[{"kind": "add_geometry", "ref": "w", "type": "WING", "name": "MainWing"}])
     assert result.ok, result
     assert result.data["planform"][0]["shape"] == "swept"
     assert result.data["planform"][0]["teSweep"] == 27.5
+    assert result.data["totals"] == [{"id": "g", "name": "MainWing",
+                                      "totals": {"TotalSpan": 2.5, "TotalArea": 1.5, "TotalAR": 4.17}}]
 
 
 def test_a_planform_shape_must_be_a_known_value(fixture):

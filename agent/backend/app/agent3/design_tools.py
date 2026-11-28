@@ -553,11 +553,20 @@ class MeasuredPlanform(Strict):
     vertical: bool | None = None
 
 
+class MeasuredTotals(Strict):
+    id: Identifier
+    name: str
+    totals: dict[str, Number]
+
+
 class BuiltSnapshot(Strict):
     snapshot_sha256: str
     snapshot_base64: str
     geometry_count: int = Field(ge=0)
     readback: list[ReadOperation] = Field(min_length=1, max_length=_MAX_OPERATIONS)
+    # Final whole-wing native totals, so a build receipt can be checked without
+    # spending another inspect call (and without trusting a level parameter).
+    totals: list[MeasuredTotals] | None = Field(default=None, max_length=24)
     # A later operation or driver may rewrite an earlier value; that is reported,
     # not a failed build.
     changed_after_write: list[WriteDrift] = Field(default_factory=list, max_length=_MAX_OPERATIONS)
@@ -966,6 +975,7 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
             **archived,
             **({"warnings": built.warnings} if built.warnings else {}),
             **({"planform": [item.model_dump() for item in built.planform]} if built.planform else {}),
+            **({"totals": [item.model_dump() for item in built.totals]} if built.totals else {}),
             "keep_this_version": f"workspace_save_candidate(candidate_ref='{item.id}', "
                                  f"path='<project>/{item.metadata.get('label') or item.id[:8]}.vsp3')",
             **({"recomputed_parameters": recomputed,
@@ -1306,6 +1316,7 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
             **archived,
             **({"warnings": built.warnings} if built.warnings else {}),
             **({"planform": [item.model_dump() for item in built.planform]} if built.planform else {}),
+            **({"totals": [item.model_dump() for item in built.totals]} if built.totals else {}),
             **({"recomputed_parameters": recomputed} if recomputed else {}),
             **({"changed_after_write": drifted,
                 "changed_hint": "A later operation or driver rewrote these after they were set; report the effective values."} if drifted else {}),

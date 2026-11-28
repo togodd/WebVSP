@@ -86,6 +86,8 @@ export interface IsolatedDesignResult {
   warnings?: string[]
   /** Projected wing measurements from the native tessellation, not a requirement check. */
   planform?: Array<{ id: string; name: string } & WingPlanform>
+  /** Final whole-wing native totals, read by exact name after all operations. */
+  totals?: Array<{ id: string; name: string; totals: Record<string, number> }>
   /** Values a later operation or driver rewrote after they were set. */
   changed_after_write?: { name: string; requested: number; effective: number | null }[]
   changed_after_write_airfoil?: { geometry_id: string; section_index: number; effective_shape: number }[]
@@ -746,6 +748,27 @@ function isolatedWorker(importModule: (url: string) => Promise<unknown>, measure
       return measured
     }
 
+    async function measureTotals(): Promise<NonNullable<IsolatedDesignResult['totals']>> {
+      const { geoms } = await geometryTree()
+      const measured: NonNullable<IsolatedDesignResult['totals']> = []
+      for (const geom of geoms) {
+        if (geom.type.toUpperCase() !== 'WING') continue
+        const totals: Record<string, number> = {}
+        for (const name of ['TotalSpan', 'TotalProjectedSpan', 'TotalArea', 'TotalChord', 'TotalAR']) {
+          try {
+            const id = await call<string>('liveParmFind', geom.id, `WingGeom\x1f${name}`)
+            if (id) {
+              const value = await call<number>('liveParmValueById', id)
+              if (finite(value)) totals[name] = value
+            }
+          } catch { /* one unreadable total must not hide the others */ }
+        }
+        if (Object.keys(totals).length) measured.push({ id: geom.id, name: geom.name, totals })
+        if (measured.length === 24) break
+      }
+      return measured
+    }
+
     async function preview(): Promise<IsolatedDesignPreview> {
       return { snapshotSha256, meshes: await collectMeshes() }
     }
@@ -1321,7 +1344,9 @@ function isolatedWorker(importModule: (url: string) => Promise<unknown>, measure
         } catch { /* a body without readable sections is reported elsewhere */ }
       }
       let planform: NonNullable<IsolatedDesignResult['planform']> = []
+      let totals: NonNullable<IsolatedDesignResult['totals']> = []
       try { planform = await measurePlanform() } catch { /* optional native readback */ }
+      try { totals = await measureTotals() } catch { /* optional native readback */ }
       // Compare the final native parameter to the actual requested value (including
       // relative writes), not to a projected mesh span that changes with placement.
       const requestedSpans = new Map<string, { geometryId: string; value: number }>()
@@ -1385,6 +1410,7 @@ function isolatedWorker(importModule: (url: string) => Promise<unknown>, measure
         ...(unchanged.length ? { already_at_value: unchanged } : {}),
         ...(warnings.length ? { warnings: warnings.slice(0, 16) } : {}),
         ...(planform.length ? { planform } : {}),
+        ...(totals.length ? { totals } : {}),
         ...(drifted.length ? { changed_after_write: drifted } : {}),
         ...(airfoilDrift.length ? { changed_after_write_airfoil: airfoilDrift } : {}),
         ...(displayMeshes ? { meshes: displayMeshes } : {}) }

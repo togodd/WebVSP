@@ -80,10 +80,11 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
         // Everything the worker measured travels with the receipt: dropping a field here
     // silently hides warnings and the measured planform from the caller.
     const buildExtras = (result: { already_at_value?: string[]; warnings?: string[]
-      planform?: unknown[]; changed_after_write?: unknown[]; changed_after_write_airfoil?: unknown[] }) => ({
+      planform?: unknown[]; totals?: unknown[]; changed_after_write?: unknown[]; changed_after_write_airfoil?: unknown[] }) => ({
       ...(result.already_at_value ? { already_at_value: result.already_at_value } : {}),
       ...(result.warnings ? { warnings: result.warnings } : {}),
       ...(result.planform ? { planform: result.planform } : {}),
+      ...(result.totals ? { totals: result.totals } : {}),
       ...(result.changed_after_write ? { changed_after_write: result.changed_after_write } : {}),
       ...(result.changed_after_write_airfoil ? { changed_after_write_airfoil: result.changed_after_write_airfoil } : {}),
     })
