@@ -886,6 +886,7 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
             task = sweep_task(subject.run_id)
             artifact, record = exact_result(task)
             cases = [_case(item) for item in record["cases"]] if record is not None else []
+            bound = isolated_record(task, record) and effective_config_verified(record)
             if artifact:
                 refs.append(artifact.id)
             for check in args.checks:
@@ -897,15 +898,16 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
                     unknown = sum(c["recorded_converged"] is None for c in cases)
                     verdict = "pass" if actual >= check.minimum else "insufficient" if actual + unknown >= check.minimum else "fail"
                     basis = "Count of legacy runner convergence flags only; this does not verify convergence independently."
-                elif check.kind == "frozen_inputs" and isolated_record(task, record):
-                    actual, verdict, basis = record["inputs"]["snapshot_sha256"], "pass", "The isolated run matched the captured model digest and requested grid."
-                elif check.kind == "best_ld" and isolated_record(task, record):
+                elif check.kind == "frozen_inputs" and bound:
+                    actual, verdict, basis = record["inputs"]["snapshot_sha256"], "pass", "The isolated run matched the captured model digest, effective solver settings and reference."
+                elif check.kind == "best_ld" and bound:
                     quality = sweep_quality(cases, snapshot_bound=True)
                     actual = best_case(cases) if quality["grade"] == "verified" else None
                     verdict = "pass" if actual else "fail" if quality["grade"] == "unusable" else "insufficient"
                     basis = quality["note"]
                 elif check.kind in ("frozen_inputs", "best_ld"):
-                    verdict, basis = "insufficient", "The legacy live runner did not bind verified input capture, actual reference settings, or isolated solver history to this run."
+                    verdict, basis = "insufficient", ("The run lacks an identified snapshot, effective solver settings, or a complete reference; "
+                                                      "provenance alone is not verification.")
                 else:
                     verdict, basis = "insufficient", "The requested task has no completed, attributable sweep cases yet."
                 outcomes.append({"check": check.model_dump(), "verdict": verdict, "basis": basis,

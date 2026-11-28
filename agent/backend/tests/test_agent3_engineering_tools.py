@@ -395,6 +395,30 @@ def test_submit_reuses_only_matching_snapshot_build_grid_and_usable_job(scope):
     assert scan()["run_id"] == "job-5" and len(starts) == 5
 
 
+def test_evidence_verify_refuses_unverified_effective_configuration(scope):
+    from app.agent3.isolated_jobs import PROVENANCE
+
+    state, _ = scope
+    registry = registry_for(scope)
+    inputs = {"snapshot_sha256": "c" * 64}
+    state.database.save_task(Task(id="unconfigured", project_id=PROJECT, status=TaskStatus.succeeded,
+                                 task_type=TaskType.isolated_vspaero, payload={"mode": "sweep", "inputs": inputs}))
+    cases = [{"alpha": alpha, "cl": .1 * alpha, "cd": .02, "ld": 5.0, "converged": True, "residual": -4}
+             for alpha in (0, 1, 2)]
+    state.database.save_artifact(state.artifacts.create(
+        artifact_id="unconfigured-artifact", project_id=PROJECT, artifact_type="aero_result",
+        metadata={"mode": "sweep", "task_id": "unconfigured"},
+        json_payload={"mode": "sweep", "provenance": PROVENANCE, "inputs": inputs, "cases": cases},
+    ))
+    result = invoke(registry, "evidence_verify", subject={"kind": "analysis_run", "run_id": "unconfigured"},
+                    checks=[{"kind": "frozen_inputs"}, {"kind": "best_ld"}])
+    assert result.ok, result
+    assert [check["verdict"] for check in result.data["checks"]] == ["insufficient", "insufficient"]
+    assert result.data["all_checks_pass"] is False
+    assert all("reference" in check["basis"].lower() or "settings" in check["basis"].lower()
+               for check in result.data["checks"])
+
+
 @pytest.mark.parametrize(("angles", "drag", "grade", "coherent"), [
     ([0, 1, 2], -.02, "unusable", False), ([8, 9, 10], .02, "verified", True), ([2], .02, "sampled", None),
 ])
