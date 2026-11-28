@@ -424,6 +424,9 @@ class InspectionReceipt(Strict):
     section_id: Identifier | None = None
     surfaces: list[CatalogSurface] | None = None
     parameters: list[CatalogParameter] | None = Field(default=None, max_length=50)
+    # A name that occurs on several panels is returned as every match, never last-one-wins.
+    ambiguous_parameter_names: list[Identifier] | None = Field(default=None, max_length=32)
+    unmatched_parameter_names: list[Identifier] | None = Field(default=None, max_length=32)
     # World-coordinate bounds of the queried geometry when include=["bbox"] asked for them.
     bbox: BBox | None = None
     # Every part's origin and headline totals, so one call describes the whole aircraft.
@@ -1288,7 +1291,7 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
              "or required CL. The tool checks common solver, flow and reference quantities, and reports raw evidence and no deltas if incompatible.",
              effect="read")
     register("design_candidate_inspect", InspectCandidate, inspect,
-             "Read a frozen candidate's native geometry tree, cross-section indices and numeric parameter catalogue. To learn what a geometry type accepts, call this ONCE with parameter_names listing the 6–16 names you need (for a wing: TotalSpan, TotalArea, Root_Chord, Tip_Chord, Taper, Sweep, X_Rel_Location, Z_Rel_Location) instead of probing them one by one; a name that does not exist is simply absent, which also tells you the type (values, names, groups, active flags and limits). Request 1-16 exact parameter_names together to reduce round trips, or use parameter_query for substring search. After creating a default shape, inspect it before editing. When rebuilding new geometry from the original base, use discovered names/groups with local refs rather than prior candidate IDs.",
+             "Read a frozen candidate's native geometry tree, cross-section indices and numeric parameter catalogue. To learn what a geometry type accepts, call this ONCE with parameter_names listing the 6–16 names you need (for a wing: TotalSpan, TotalArea, Root_Chord, Tip_Chord, Taper, Sweep, X_Rel_Location, Z_Rel_Location) instead of probing them one by one; a name that does not exist is reported in unmatched_parameter_names, and a name shared by several panels returns every match plus ambiguous_parameter_names. Use section or parameter_ref to disambiguate. Request 1-16 exact parameter_names together to reduce round trips, or use parameter_query for substring search. After creating a default shape, inspect it before editing. When rebuilding new geometry from the original base, use discovered names/groups with local refs rather than prior candidate IDs.",
              host="page", effect="read")
     register("design_candidate_analyze", AnalyzeCandidate, analyze,
              "Run an isolated VSPAERO alpha sweep on a built candidate, optionally with explicit native solver settings. Wait for any earlier sweep to complete, then read actual evidence using analysis_get_run. Does not derive speed from Mach or vice versa, or edit either stored or live geometry.",

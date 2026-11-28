@@ -122,6 +122,10 @@ export interface IsolatedDesignInspection {
   geometry?: DesignGeometry
   section_id?: string
   parameters?: DesignParameter[]
+  /** Names that matched more than one parameter (for example one Sweep per panel). */
+  ambiguous_parameter_names?: string[]
+  /** Requested names that the native catalogue does not contain. */
+  unmatched_parameter_names?: string[]
   analysis_settings?: DesignParameter[]
   fleet?: Array<{ id: string; name: string; type: string; origin?: number[]; totals?: Record<string, number> }>
   total: number
@@ -606,12 +610,21 @@ function isolatedWorker(importModule: (url: string) => Promise<unknown>, measure
       const term = query.parameter_query?.trim().toLowerCase()
       let selected: DesignParameter[]
       let total: number
+      let ambiguousNames: string[] | undefined
+      let unmatchedNames: string[] | undefined
       if (query.parameter_names) {
-        const requested = query.parameter_names.map(name => name.trim().toLowerCase())
+        const requested = [...new Set(query.parameter_names.map(name => name.trim()).filter(Boolean))]
         const catalogue: DesignParameter[] = []
         for (let i = 0; i < ids.length; i += 64) catalogue.push(...await Promise.all(ids.slice(i, i + 64).map(getParm)))
-        const byName = new Map(catalogue.map(parameter => [parameter.name.toLowerCase(), parameter]))
-        selected = requested.map(name => byName.get(name)).filter((item): item is DesignParameter => !!item)
+        const byName = new Map<string, DesignParameter[]>()
+        for (const parameter of catalogue) {
+          const key = parameter.name.toLowerCase()
+          byName.set(key, [...(byName.get(key) ?? []), parameter])
+        }
+        // Never silently keep the last duplicate: one name can exist on every panel.
+        selected = requested.flatMap(name => (byName.get(name.toLowerCase()) ?? []).slice(0, 8))
+        ambiguousNames = requested.filter(name => (byName.get(name.toLowerCase())?.length ?? 0) > 1)
+        unmatchedNames = requested.filter(name => !(byName.get(name.toLowerCase())?.length))
         total = selected.length
         selected = page(selected)
       } else if (term) {
@@ -672,6 +685,8 @@ function isolatedWorker(importModule: (url: string) => Promise<unknown>, measure
           ...(Object.keys(totals).length ? { totals } : {}) })
       }
       return { snapshot_sha256: snapshotSha256, geometry, surfaces, section_id, parameters: parms, analysis_settings,
+        ...(ambiguousNames?.length ? { ambiguous_parameter_names: ambiguousNames } : {}),
+        ...(unmatchedNames?.length ? { unmatched_parameter_names: unmatchedNames } : {}),
         ...(bbox ? { bbox } : {}), ...(children ? { children } : {}), fleet,
         total, next_offset: next(total) }
     }

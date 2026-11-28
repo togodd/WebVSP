@@ -630,6 +630,27 @@ def test_a_batch_read_returns_every_part_in_one_call(fixture):
     assert result.data["parts"][0]["bbox"]["max"][1] == 1.25
 
 
+def test_a_duplicate_parameter_name_is_returned_with_its_ambiguity(fixture):
+    runtime, browser, _ = fixture
+    candidate = make_candidate(tools(runtime))
+    def parm(pid, group):
+        return {"id": pid, "name": "Sweep", "group": group, "groupName": group, "container": pid,
+                "active": True, "type": 0, "lower": -180, "upper": 180, "value": 15.0}
+    browser.override["engineering_design_candidate_inspect"] = {
+        "snapshot_sha256": candidate["snapshot_sha256"],
+        "geometry": {"id": "w", "type": "WING", "name": "Wing", "parent": None, "origin": [0.7, 0, 0]},
+        "surfaces": [{"id": "s", "xsecs": ["x1", "x2"]}], "section_id": None,
+        "parameters": [parm("p1", "XSec_1"), parm("p2", "XSec_2")], "total": 2, "next_offset": None,
+        "ambiguous_parameter_names": ["Sweep"], "unmatched_parameter_names": ["NoSuch"],
+    }
+    result = run(tools(runtime), "candidate_inspect", candidate_ref=candidate["candidate_ref"],
+                 geometry_id="w", parameter_names=["Sweep", "NoSuch"])
+    assert result.ok, result
+    assert [(p["id"], p["groupName"]) for p in result.data["parameters"]] == [("p1", "XSec_1"), ("p2", "XSec_2")]
+    assert result.data["ambiguous_parameter_names"] == ["Sweep"]
+    assert result.data["unmatched_parameter_names"] == ["NoSuch"]
+
+
 def test_a_batch_read_reports_missing_ids_without_failing(fixture):
     runtime, browser, _ = fixture
     candidate = make_candidate(tools(runtime))
