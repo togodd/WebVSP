@@ -39,6 +39,7 @@ request, and records the exact tool sequence.
 | `skill_run` receipt | `skill_digest` and `script_sha256` now travel with every run; script exceptions use `SKILL_SCRIPT_FAILED` with effect unknown | A skill result could not be tied to the exact script bytes, and an exception looked like a generic runner failure |
 | `artifact_build_report` | `effective_config_verified` gates the `verified` flag and quality grade; metadata lists `quality_grades` | A report could label evidence verified while its solver settings/reference were absent |
 | `workspace_restore` | An occupied destination returns `ok=false`, `RESTORE_CONFLICT`, and the intact trash batch | A conflict looked like a successful no-op, so the model could say restore completed |
+| `workspace_plan_change` | `all_files` automatically excludes the associated or currently open model path; the plan lists `excluded_count`/`excluded_paths` | The description promised to keep the live model, but the plan selected its `.vsp3` for deletion |
 
 ## Real Agent evidence
 
@@ -74,6 +75,9 @@ request, and records the exact tool sequence.
 - **Restore conflict:** trash `conflict.txt`, create a same-named folder, then restore:
   the tool returned `ok=false`, `RESTORE_CONFLICT`, `restored_count=0`, and the folder
   remained; the Agent did not claim the file was restored.
+- **All-files cleanup:** a plan over a workspace containing only `wing.vsp3` returned
+  `file_count=0`, `excluded_count=1`, and `excluded_paths=["wing.vsp3"]`; the Agent did
+  not apply a plan that would delete the live model.
 - **Baseline/improvement:** comparing a frozen `base_ref` with an 18° candidate returned
   `roles={a: baseline, b: improvement}`, `baseline_candidate=base_…`, and
   `Sweep [XSec_2] 15→18`; the Agent explicitly said `improvement` does not prove the
