@@ -42,6 +42,7 @@ request, and records the exact tool sequence.
 | `workspace_plan_change` | `all_files` automatically excludes the associated or currently open model path; the plan lists `excluded_count`/`excluded_paths` | The description promised to keep the live model, but the plan selected its `.vsp3` for deletion |
 | `workspace_read` | A mid-line character cap now sets `next_line` to the cut line instead of the line after the requested window; returns `line_count`/`end_line` | A long line was silently skipped because `next_line` jumped to `end + 1` |
 | `workspace_list` | Returns `file_count`, `folder_count`, `entry_count`, `returned_count`; the summary names both kinds | `file_count=1` with two entries looked inconsistent and invited a false data-quality complaint |
+| `task_update` | A stale patch returns `rebased_from`, `rebased_to`, and `result_version` | The result note said "rebased" but could not show which versions the patch crossed |
 
 ## Real Agent evidence
 
@@ -86,6 +87,9 @@ request, and records the exact tool sequence.
 - **Workspace listing:** after creating `tmpdir`, a root listing returned
   `file_count=1`, `folder_count=1`, `entry_count=2`, `returned_count=2`; the Agent
   explained the relation correctly instead of calling the counts inconsistent.
+- **Task rebase:** two `task_update` calls reusing version 2 returned
+  `rebased_from=2`, `rebased_to=3/4`, `result_version=4/5`; the Agent quoted the exact
+  chain instead of claiming a silent success.
 - **Baseline/improvement:** comparing a frozen `base_ref` with an 18° candidate returned
   `roles={a: baseline, b: improvement}`, `baseline_candidate=base_…`, and
   `Sweep [XSec_2] 15→18`; the Agent explicitly said `improvement` does not prove the
