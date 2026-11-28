@@ -61,6 +61,7 @@ request, and records the exact tool sequence.
 | Candidate reference check | `design_candidate_analyze` compares requested `Sref/bref/cref` to stored native totals and reports `matches`/`status`/`missing_fields`; live analysis does the same for wing totals | A live check with missing `TotalSpan/TotalChord` was reported as a mismatch, which overstated what was known |
 | Exact geometry totals | Named scans use a wider bounded window; `TotalArea`, `TotalSpan`, and `TotalChord` were all returned on the real wing | The earlier 3-name window (40 IDs) stopped before `TotalSpan/TotalChord`, making the reference check look insufficient |
 | Overlap preflight | An isolated sweep rejects `GeomSet === ThinGeomSet` before meshing and names `thin_geom_set=-1` as the fix | The solver used to fail later with the opaque `meshed twice` error |
+| Run input receipt | `analysis_get_run` returns a compact actionable solver-input view plus the omitted-key list/count | The full native sweep input dump repeated dozens of inert defaults in every read |
 
 ## Real Agent evidence
 
@@ -154,6 +155,9 @@ request, and records the exact tool sequence.
   explicit `VSPAERO thick and thin geometry both use set 1; pass thin_geom_set=-1...`
   message instead of the solver's `meshed twice`; the Agent quoted the fix and did not
   claim any aerodynamic result.
+- **Compact inputs:** a run receipt now returns 28 actionable keys (split/alpha/flow/
+  reference/sets) plus `actual_solver_input_count` and `...omitted`, instead of the full
+  native sweep dump; `actual_geometry_inputs` remains the authority for sets.
 - **Candidate overwrite:** a save with an explicit `expected_file_version` forwards it to
   the browser; the browser refuses a changed target with `STALE_FILE` instead of replacing
   it. The test drives this through the registry/browser boundary; no live stale overwrite
