@@ -145,6 +145,31 @@ def test_reused_tool_call_ids_are_made_unique_before_dispatch():
         assert all(item["ok"] is True for item in results)
 
 
+def test_approval_returns_before_a_slow_turn_finishes():
+    class SlowAfterTool(ToolThenAnswer):
+        def _generate(self, messages, **kwargs):
+            if any(isinstance(message, ToolMessage) for message in messages):
+                time.sleep(3)
+                return ChatResult(generations=[ChatGeneration(message=AIMessage(content="done"))])
+            return super()._generate(messages, **kwargs)
+
+    with _client(SlowAfterTool()) as client:
+        state = client.app.state.agent
+        pid, tid = _thread(client)
+        run = state.a3store.create_run(tid)
+        LangChainRuntime(state, state.a3store).run_turn(state.a3store.get_thread(tid), run, "记住我偏好电动")
+        approval = next(event for event in state.a3store.list_events(tid) if event.type == "approval_requested")
+        started = time.monotonic()
+        decided = client.post(f"/api/agent3/approvals/{approval.payload['approval_id']}", json={"approved": True})
+        assert decided.status_code == 200
+        assert decided.json()["status"] == "accepted"
+        assert time.monotonic() - started < 2.8
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and not client.get("/api/agent3/memory", params={"project_id": pid}).json():
+            time.sleep(.2)
+        assert client.get("/api/agent3/memory", params={"project_id": pid}).json()
+
+
 def test_stop_expires_pending_approval_before_it_can_write_or_grant():
     with _client(ToolThenAnswer()) as client:
         state = client.app.state.agent

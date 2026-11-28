@@ -677,18 +677,19 @@ class LangChainRuntime(Runtime):
         completed = bool(task and task["status"] == "active" and all(stage["status"] == "completed" for stage in task["stages"]))
         self.store.finish_execution(thread.id, run.id, "done", "idle", task_status="completed" if completed else None)
 
-    def resume(self, approval: Any, approved: bool) -> bool:
+    def resume(self, approval: Any, approved: bool, *, claimed: bool = False) -> bool:
         token = self._cancel_token(approval.run_id)
         if token.is_set() or not self.store.can_dispatch(approval.thread_id, approval.run_id):
             return False
-        claimed = self.store.claim_approval(approval.id, approved)
-        if claimed is None:
-            return False
+        if not claimed:
+            approval = self.store.claim_approval(approval.id, approved)
+            if approval is None:
+                return False
         thread = self.store.get_thread(approval.thread_id)
         if thread is None:
             return False
         self.store.append_event(thread.id, "approval_decided",
-                                {"approval_id": approval.id, "call_id": claimed.call.id, "approved": approved}, approval.run_id)
+                                {"approval_id": approval.id, "call_id": approval.call.id, "approved": approved}, approval.run_id)
         self._active_token = token
         if token.is_set() or not self.store.can_dispatch(thread.id, approval.run_id):
             return False

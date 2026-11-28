@@ -8,6 +8,7 @@ from typing import Any, AsyncIterator
 
 import shutil
 import tempfile
+import threading
 import zipfile
 
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
@@ -18,6 +19,9 @@ from app.agent3 import knowledge, skills
 from app.agent3.models import MemoryItem, ToolCall, new_id
 from app.agent3.runs import RunService
 from app.agent3.store import RunEnqueueConflict
+
+# A decision is acknowledged quickly; the graph turn continues on a worker.
+_APPROVAL_WAIT_SECONDS = 2.0
 
 
 
@@ -347,23 +351,50 @@ def build_router() -> APIRouter:
         approval = store.get_approval(approval_id)
         if approval is None:
             raise HTTPException(status_code=404, detail="approval not found")
-        runs = service(request)
-        with runs.graph_lock(approval.thread_id):
-            resumed = runs.runtime_factory(approval.thread_id).resume(approval, body.approved)
-        if not resumed:
+        # Claim synchronously so a repeated POST can never dispatch twice. The graph
+        # turn itself may take minutes (solver, model), so do not hold this request
+        # open for it; return as soon as the claim is durable.
+        claimed = store.claim_approval(approval.id, body.approved)
+        if claimed is None:
             raise HTTPException(status_code=409, detail={
                 "code": "APPROVAL_ALREADY_DECIDED",
                 "message": "这个批准已经用过；不会再次执行工具",
             })
+        runs = service(request)
+        outcome: dict[str, Any] = {}
+        completed = threading.Event()
+
+        def resume_once() -> None:
+            try:
+                with runs.graph_lock(claimed.thread_id):
+                    outcome["resumed"] = runs.runtime_factory(claimed.thread_id).resume(
+                        claimed, body.approved, claimed=True)
+            except BaseException as error:  # noqa: BLE001 - surfaced after the wait
+                outcome["error"] = error
+            finally:
+                completed.set()
+
+        threading.Thread(target=resume_once, name=f"approval-{claimed.id}", daemon=True).start()
+        completed.wait(_APPROVAL_WAIT_SECONDS)
+        if "error" in outcome:
+            raise HTTPException(status_code=500, detail={
+                "code": "APPROVAL_RESUME_FAILED",
+                "message": "The approval was recorded but the turn could not resume.",
+            })
+        if completed.is_set() and not outcome.get("resumed"):
+            raise HTTPException(status_code=409, detail={
+                "code": "APPROVAL_NOT_RESUMABLE",
+                "message": "这个批准已不可恢复；请检查运行状态。",
+            })
         grant = None
-        decided_run = store.get_run(approval.run_id)
+        decided_run = store.get_run(claimed.run_id)
         if body.approved and body.scope in ("thread", "project") and decided_run and decided_run.status not in {"cancelled", "failed"}:
-            project_id = approval.project_id or (
-                store.get_thread(approval.thread_id).project_id if store.get_thread(approval.thread_id) else "")
-            grant = store.add_grant(project_id, approval.thread_id,
-                                    approval.call.name, body.scope)
-        return {"approval": store.get_approval(approval_id).model_dump(mode="json"),
-                "status": "resumed", "grant": grant}
+            project_id = claimed.project_id or (
+                store.get_thread(claimed.thread_id).project_id if store.get_thread(claimed.thread_id) else "")
+            grant = store.add_grant(project_id, claimed.thread_id,
+                                    claimed.call.name, body.scope)
+        return {"approval": store.get_approval(claimed.id).model_dump(mode="json"),
+                "status": "resumed" if completed.is_set() else "accepted", "grant": grant}
 
     # ------------------------------------------------------------- resources
 
