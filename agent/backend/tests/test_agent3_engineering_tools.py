@@ -641,6 +641,7 @@ def test_scoped_report_previews_and_lists_missing_evidence_without_substitution(
     assert "<script>" not in read.data["content"] and "&lt;script&gt;" in read.data["content"]
     assert "download_url" not in read.data
     assert read.data["next_start"] is None
+    assert read.data["range"] == {"start": 0, "length": 8000, "returned_chars": len(read.data["content"])}
     check_error(invoke(registry_for(scope, OTHER), "artifact_get", artifact_ref=report_ref), "ARTIFACT_NOT_FOUND")
     check_error(invoke(registry, "artifact_get", artifact_ref=report_ref, range={"start": 10_000}), "INVALID_RANGE")
 

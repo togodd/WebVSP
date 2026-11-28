@@ -1038,7 +1038,9 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
             if args.range is not None:
                 raise ScopeError("UNSUPPORTED_PREVIEW", "This artifact cannot be read as a bounded text preview.",
                                  "Use the project's artifact interface to open the full file.")
-            return _result("Artifact metadata only; no bounded text preview is available", {**data, "preview_available": False})
+            return _result("Artifact metadata only; no bounded text preview is available",
+                           {**data, "preview_available": False,
+                            "next_action": "Use the project's download or artifact-open interface for the full file."})
         try:
             text = read_bytes(artifact).decode("utf-8")
         except UnicodeError as error:
@@ -1052,7 +1054,8 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
         end = min(start + limits.length, len(text))
         return _result("Read project artifact text", {**data, "content": text[start:end], "start": start,
                        "end": end, "total_chars": len(text), "next_start": end if end < len(text) else None,
-                       "preview_available": True, "media_type": "text/html" if artifact.type == "report_html" else "application/json"})
+                       "preview_available": True, "media_type": "text/html" if artifact.type == "report_html" else "application/json",
+                       "range": {"start": start, "length": limits.length, "returned_chars": end - start}})
 
     def register(name: str, description: str, family: str, schema: type[BaseModel],
                  handler: Callable, *, effect: str = "read", host: str = "backend",
