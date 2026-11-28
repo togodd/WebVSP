@@ -55,6 +55,7 @@ request, and records the exact tool sequence.
 | `design_candidate_list` | Adds `offset`/`next_offset`, `returned_count`, and an explicit showing range | `limit` alone truncated older candidates with no way to page |
 | Final-answer check | Completion claims such as "已保存"/"已应用" are checked against save/apply receipts; a missing receipt appends a visible runtime warning | The prompt and receipts were the only guard against unsupported final claims |
 | `analysis_submit` | Optional `geom_set`/`thin_geom_set` and native `solver_settings` overrides reach the isolated VSPAERO inputs; the run exposes `actual_geometry_inputs` and names it as the authoritative set source | A wing with overlapping thick/thin sets failed with `meshed twice`; the model had no way to choose sets or reference dimensions |
+| `design_candidate_analyze` | `analysis_settings` now accepts `GeomSet`/`ThinGeomSet` as well as flow/reference overrides | Candidate sweeps had no way to resolve the same thick/thin overlap |
 
 ## Real Agent evidence
 
@@ -130,7 +131,8 @@ request, and records the exact tool sequence.
   `bref=40`, `cref=2.2` and `thin_geom_set=-1` returned `succeeded` and
   `quality.grade=consistent`; all four residuals were above the −3 threshold, so the Agent
   quoted CL/CD/L/D and dCM/dα ≈ −0.0953/deg as trend data, explicitly not verified and not
-  safe for a stability conclusion.
+  safe for a stability conclusion. Candidate analysis exposes the same set overrides, but
+  this round did not spend another solver run to exercise the candidate path.
 - **Candidate overwrite:** a save with an explicit `expected_file_version` forwards it to
   the browser; the browser refuses a changed target with `STALE_FILE` instead of replacing
   it. The test drives this through the registry/browser boundary; no live stale overwrite
