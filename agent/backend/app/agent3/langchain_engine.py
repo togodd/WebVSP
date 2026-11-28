@@ -391,22 +391,11 @@ class LangChainRuntime(Runtime):
         if isinstance(error, (WaitingForBrowser, TaskBudgetExceeded)):
             waiting = isinstance(error, WaitingForBrowser)
             status = "waiting_browser" if waiting else "paused"
-            task = self.tasks.current(thread.id)
-            if task:
-                self.tasks.update(task["id"], status=status, checkpoint={**(task.get("checkpoint") or {}), "summary":str(error)})
-                self.publish_task()
-            self.store.set_thread_status(thread.id, status)
-            self.store.finish_run(run.id, "cancelled", str(error))
-            self.store.append_event(thread.id, "run_state", {"status":status,"reason":str(error)}, run.id)
+            self.store.finish_execution(thread.id, run.id, "cancelled", status, reason=str(error),
+                                        task_status=status, checkpoint={"suspension_reason": str(error)})
             return
-        task = self.tasks.current(thread.id)
-        if task and task["status"] == "active":
-            self.tasks.update(task["id"], status="paused", checkpoint={**(task.get("checkpoint") or {}),"summary":str(error)[:400]})
-            self.publish_task()
-        self.store.append_event(thread.id, "error", {"message":str(error)[:800]}, run.id)
-        self.store.append_event(thread.id, "run_state", {"status":"failed"}, run.id)
-        self.store.set_thread_status(thread.id, "failed")
-        self.store.finish_run(run.id, "failed", str(error)[:800])
+        self.store.finish_execution(thread.id, run.id, "failed", "failed", reason=str(error)[:800],
+                                    task_status="paused", checkpoint={"summary": str(error)[:400]})
 
     def publish_task(self) -> None:
         task = self.tasks.current(self._thread_id)
@@ -484,8 +473,8 @@ class LangChainRuntime(Runtime):
                 # Do not invalidate a question's versioned answer lease after its
                 # card was emitted. LangChain itself persisted the interrupt.
                 if self.store.get_thread(thread.id).status not in {"waiting_question", "waiting_approval"}:
-                    self.tasks.update(task["id"], checkpoint={"config": snapshot.config,
-                        "next": list(snapshot.next), "summary": "LangChain checkpoint saved"})
+                    self.tasks.update(task["id"], checkpoint={**(task.get("checkpoint") or {}),
+                        "config": snapshot.config, "next": list(snapshot.next)})
                     self.publish_task()
                 self.store.append_event(thread.id, "checkpoint_saved", {"task_id": task["id"], "checkpoint": snapshot.config}, run.id)
             if snapshot.next or self.store.get_thread(thread.id).status in {"waiting_question", "waiting_approval"}:
@@ -502,9 +491,8 @@ class LangChainRuntime(Runtime):
             if self.current_cancel().is_set():
                 raise RuntimeError("cancelled")
             if batch == 7:
-                self.tasks.update(task["id"], status="paused", checkpoint={**(task.get("checkpoint") or {}), "config":snapshot.config, "next":list(snapshot.next), "summary":"自动批次已保存；可继续任务。"})
-                self.store.set_thread_status(thread.id, "paused")
-                self.publish_task()
+                self.store.finish_execution(thread.id, run.id, "cancelled", "paused", task_status="paused",
+                    reason="自动批次额度已用完；检查点已保存，可继续任务。", checkpoint={"config": snapshot.config, "next": list(snapshot.next)})
                 return
             inputs = {"messages": [SystemMessage(content="当前持久化计划仍有未完成阶段。继续执行下一个可用动作；需要关键决策就 ask_user；能力或预算不足就 task_update 为 blocked 并说明。不要只说以后会做。不要重复已完成的作业。")]}
 
@@ -639,26 +627,19 @@ class LangChainRuntime(Runtime):
         return approval.id, tool, args
 
     def _finish_if_done(self, thread: Any, run: Any) -> None:
+        if not self.store.can_dispatch(thread.id, run.id):
+            return
         status = self.store.get_thread(thread.id).status
-        if status in ("waiting_approval", "waiting_question", "waiting_browser", "paused"):
+        if status in ("waiting_approval", "waiting_question"):
             self.store.append_event(thread.id, "run_state", {"status": status}, run.id)
             return
-        current_task = self.tasks.current(thread.id) if hasattr(self, "tasks") else None
-        if current_task and current_task["status"] in {"waiting_browser", "paused"}:
-            next_status = current_task["status"]
-            self.store.set_thread_status(thread.id, next_status)
-            self.store.append_event(thread.id, "run_state", {"status":next_status}, run.id)
-            self.store.finish_run(run.id, "cancelled", "Task checkpoint suspended")
-            return
         task = self.tasks.current(thread.id) if hasattr(self, "tasks") else None
-        if task and task["status"] == "active" and all(stage["status"] == "completed" for stage in task["stages"]):
-            self.tasks.update(task["id"], status="completed")
-            self.publish_task()
-        self.store.finish_run(run.id, "done")
-        self.store.set_thread_status(thread.id, "idle")
-        # A terminal marker so a client can tell "still working" from "finished"
-        # without polling the thread row.
-        self.store.append_event(thread.id, "run_state", {"status": "idle"}, run.id)
+        if task and task["status"] in {"waiting_browser", "paused", "blocked"}:
+            next_status = "waiting_browser" if task["status"] == "waiting_browser" else "paused"
+            self.store.finish_execution(thread.id, run.id, "cancelled", next_status, reason="Task checkpoint suspended")
+            return
+        completed = bool(task and task["status"] == "active" and all(stage["status"] == "completed" for stage in task["stages"]))
+        self.store.finish_execution(thread.id, run.id, "done", "idle", task_status="completed" if completed else None)
 
     def resume(self, approval: Any, approved: bool) -> bool:
         token = self._cancel_token(approval.run_id)

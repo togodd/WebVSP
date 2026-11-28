@@ -24,6 +24,40 @@ class BatchModel(BaseChatModel):
         return ChatResult(generations=[ChatGeneration(message=reply)])
 
 
+class EndlessPlanModel(BatchModel):
+    def _generate(self, messages, **kwargs):
+        if not any(isinstance(m, AIMessage) and m.tool_calls for m in messages):
+            return super()._generate(messages, **kwargs)
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(content="Still incomplete."))])
+
+
+def test_exhausted_batches_suspend_run_and_allow_one_new_owner(tmp_path):
+    import time
+    from app.agent3.task_state import EngineeringTaskStore
+
+    with TestClient(create_app(Settings(tmp_path).ensure())) as client:
+        state = client.app.state.agent
+        state.a3llm_override = EndlessPlanModel()
+        pid = client.post('/api/projects', json={'name': 'pause'}).json()['id']
+        tid = client.post('/api/agent3/threads', json={'project_id': pid}).json()['id']
+        run = client.post(f'/api/agent3/threads/{tid}/turns', json={'text': 'Work'}).json()['run']['id']
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline and state.a3store.get_run(run).status != 'cancelled':
+            time.sleep(.02)
+        task = EngineeringTaskStore(state.a3store).current(tid)
+        assert task['status'] == state.a3store.get_thread(tid).status == 'paused'
+        assert task['checkpoint']['config']['configurable']['checkpoint_id']
+        assert state.a3store.get_run(run).finished_at
+        events = state.a3store.list_events(tid)
+        assert sum(e.type == 'checkpoint_saved' for e in events) == 8
+        assert sum(e.type == 'run_state' and e.payload.get('status') == 'paused' for e in events) == 1
+        submitted = []
+        state.a3runs.submit = lambda *args: submitted.append(args)
+        assert client.post(f'/api/agent3/threads/{tid}/resume').status_code == 202
+        assert client.post(f'/api/agent3/threads/{tid}/resume').status_code == 409
+        assert len(submitted) == 1
+
+
 def test_incomplete_plan_automatically_gets_another_native_agent_batch(tmp_path, monkeypatch):
     monkeypatch.setenv('WEBVSP_AGENT_BATCH_MODEL_CALLS', '2')
     with TestClient(create_app(Settings(tmp_path).ensure())) as client:

@@ -409,6 +409,43 @@ class AgentStore:
                                {"status": "cancelled" if status == "cancelled" else "paused", "reason": reason}, owner)
             return owner
 
+    def finish_execution(self, thread_id: str, run_id: str, run_status: str, thread_status: str, *,
+                         reason: str | None = None, task_status: str | None = None,
+                         checkpoint: dict[str, Any] | None = None, expected_activity: tuple[str, str | None] | None = None) -> bool:
+        """Complete/suspend one executing owner and publish its coherent final state."""
+        with closing(self._connect(load_vec=False)) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute("SELECT t.active_run_id, t.status AS phase, r.status, r.started_at FROM a3_threads t"
+                                     " JOIN a3_runs r ON r.thread_id=t.id WHERE t.id=? AND r.id=?", (thread_id, run_id)).fetchone()
+            if not row or row["active_run_id"] not in (None, run_id) or row["status"] != "running" or row["phase"] != "running":
+                return False
+            if expected_activity is not None:
+                last = connection.execute("SELECT created_at FROM a3_events WHERE thread_id=? AND run_id=? ORDER BY seq DESC LIMIT 1",
+                                          (thread_id, run_id)).fetchone()
+                if (self._run_started(row["started_at"]), last["created_at"] if last else None) != expected_activity:
+                    return False
+            now = utcnow().isoformat()
+            connection.execute("UPDATE a3_runs SET status=?, error=?, finished_at=? WHERE id=?", (run_status, reason, now, run_id))
+            connection.execute("UPDATE a3_threads SET status=? WHERE id=?", (thread_status, thread_id))
+            if task_status and connection.execute("SELECT 1 FROM sqlite_master WHERE name='a3_engineering_tasks'").fetchone():
+                from app.agent3.task_state import EngineeringTaskStore
+                task = EngineeringTaskStore._current(connection, thread_id)
+                if task and task["status"] not in {"stopped", "completed"}:
+                    task.update(status=task_status, version=task["version"] + 1, updated_at=now)
+                    if checkpoint is not None:
+                        task["checkpoint"] = {**(task.get("checkpoint") or {}), **checkpoint}
+                    task = EngineeringTaskStore._save_task(connection, task)
+                    self._append_event(connection, thread_id, "task_progress", {"task": task}, run_id)
+            if run_status == "failed" and reason:
+                self._append_event(connection, thread_id, "error", {"message": reason}, run_id)
+            self._append_event(connection, thread_id, "run_state", {"status": thread_status, **({"reason": reason} if reason else {})}, run_id)
+            return True
+
+    @staticmethod
+    def _run_started(raw: str) -> str:
+        from datetime import datetime
+        return datetime.fromisoformat(raw).isoformat()
+
     def can_dispatch(self, thread_id: str, run_id: str) -> bool:
         with closing(self._connect(load_vec=False)) as connection:
             row = connection.execute(
