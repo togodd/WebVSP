@@ -461,6 +461,10 @@ class AnalysisSettings(Strict):
     Ycg: Annotated[Number, Field(ge=-1e12, le=1e12)] | None = None
     Zcg: Annotated[Number, Field(ge=-1e12, le=1e12)] | None = None
     WakeNumIter: int | None = Field(default=None, ge=3, le=255)
+    GeomSet: int | None = Field(default=None, ge=-1, le=999,
+        description="VSPAERO thick-geometry set index; 0=all, 1=shown, -1=none.")
+    ThinGeomSet: int | None = Field(default=None, ge=-1, le=999,
+        description="VSPAERO thin-geometry set index; use -1 (none) when thick and thin sets overlap.")
 
 
 class AnalyzeCandidate(CandidateRef):
