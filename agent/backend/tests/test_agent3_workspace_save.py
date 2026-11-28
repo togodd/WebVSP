@@ -69,6 +69,16 @@ def execute(bench, name, **args):
     return registry(bench).execute(ToolCall(name=name, arguments=args), "thread")
 
 
+def test_mkdir_partial_creation_is_not_reported_as_no_change(bench):
+    reply = {"ok": False, "code": "MKDIR_FAILED", "message": "Later segment failed.",
+             "effect_state": "unknown", "created_paths": ["a", "a/b"]}
+    bench.browser = lambda api, args: reply if api == "agent_workspace_mkdir" else {"ok": True}
+    result = execute(bench, "workspace_mkdir", path="a/b/c")
+    assert not result.ok
+    assert result.data["effect_state"] == "unknown"
+    assert result.data["created_paths"] == ["a", "a/b"]
+
+
 def test_candidate_save_guidance_distinguishes_live_read_and_unknown(bench):
     save = registry(bench).get("workspace_save_candidate").description
     read = registry(bench).get("workspace_read").description

@@ -128,21 +128,25 @@ export async function runAgentWorkspace(api: string, target: BrowserRunTarget, a
       // withAgentWorkspaceMutation would trip its own "an update is in progress" check.
       const segments = relative.split('/').filter(Boolean)
       let current = WORKSPACE_ROOT
-      let createdAny = false
+      const createdPaths: string[] = []
       for (const segment of segments) {
         current = `${current}/${segment}`
         try {
           await engineMakeDir(current)
-          createdAny = true
+          createdPaths.push(current.slice(WORKSPACE_ROOT.length + 1))
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
           if (/Already exists/.test(message)) continue
-          return { ok: false, code: 'MKDIR_FAILED', message, effect_state: 'no_change' }
+          // A later segment can fail after an earlier parent was created. Never call
+          // that "no_change": the caller must verify the partial tree.
+          return { ok: false, code: 'MKDIR_FAILED', message, created_paths: createdPaths,
+            effect_state: createdPaths.length ? 'unknown' : 'no_change' }
         }
       }
       void useWorkspaceFiles.getState().refresh(true).catch(() => {})
-      return { summary: createdAny ? `已创建文件夹 ${relative}` : `文件夹已存在 ${relative}`,
-        path: relative, created: createdAny, effect_state: createdAny ? 'committed' : 'no_change' }
+      return { summary: createdPaths.length ? `已创建文件夹 ${relative}` : `文件夹已存在 ${relative}`,
+        path: relative, created: createdPaths.length > 0, created_paths: createdPaths,
+        effect_state: createdPaths.length ? 'committed' : 'no_change' }
     }
     case 'agent_workspace_write_bytes': {
       const fs = await workspaceEngineFs()

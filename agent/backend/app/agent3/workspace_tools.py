@@ -205,7 +205,7 @@ def register_workspace_tools(registry: Registry, browser_call: Any,
              "On unknown, say durability is unconfirmed, not that the file was saved or missing. Do not retry automatically, "
              "fall back to Python, or use a live workspace read as verification. Ask the user to reopen the workspace and check the target before another write.",
              SaveCandidate, "write", "auto", handler=save_candidate)
-    register("workspace_mkdir", "Create a folder in the browser workspace (parent must exist). Use it to keep intermediate models, notes and results in a named project folder.", MakeDir, "write", "auto")
+    register("workspace_mkdir", "Create a folder and any missing parents in the browser workspace. On a partial failure, created_paths shows what already exists and effect_state is unknown; verify before retrying. Use it to keep intermediate models, notes and results in a named project folder.", MakeDir, "write", "auto")
 
     register("workspace_list", "List files and folders in the current browser workspace. Use recursive=true to check all subfolders. Returns file_count, workspace_revision, and a cursor for more results.", ListFiles)
     register("workspace_read", "Read a bounded slice of a UTF-8 file in the current tab's live workspace and obtain its live file version. "
