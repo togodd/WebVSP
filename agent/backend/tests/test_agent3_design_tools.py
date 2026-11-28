@@ -341,7 +341,9 @@ def test_candidate_preview_never_returns_meshes_to_model(fixture):
     args = {"candidate_ref": candidate["candidate_ref"]}
     result = checked(run(registry, "candidate_preview", **args))
     assert result["shown"] and result["effect_state"] == "no_change" and "snapshot_base64" not in result
-    assert browser.calls[-1][1]["snapshot_sha256"] == candidate["snapshot_sha256"]
+    assert result["live_model_unchanged"] is True and result["model_ref"]
+    preview_call = next(args for api, args in browser.calls if api == url)
+    assert preview_call["snapshot_sha256"] == candidate["snapshot_sha256"]
     browser.override[url]["snapshot_sha256"] = "0" * 64
     assert run(registry, "candidate_preview", **args).data["error"]["code"] == "INVALID_HOST_RESPONSE"
 

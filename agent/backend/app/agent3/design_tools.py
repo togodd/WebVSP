@@ -1269,13 +1269,29 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
 
     def preview(args: CandidateRef) -> ToolResult:
         item = project_artifact(args.candidate_ref, _CANDIDATE_TYPE)
+        def live_ref() -> str:
+            try:
+                model = BrowserModel.model_validate(runtime.browser_call("engineering_model_inspect", {}))
+            except Exception as error:
+                raise ScopeError("HOST_OFFLINE", "The live model could not be read before preview.",
+                                 "Reopen this conversation in the WebVSP tab, then retry.") from error
+            if model.context.sessionId != model.identity.sessionId:
+                raise ScopeError("INVALID_HOST_RESPONSE", "The browser returned inconsistent model identity.",
+                                 "Read the current browser model again.")
+            return _bind_model(project_id, model.identity)
+        before_ref = live_ref()
         shown: PreviewReceipt = browser("candidate_preview", {
             **payload(item), "model_name": item.metadata["label"] or ("Candidate " + item.id[:8]),
         }, PreviewReceipt)
         if shown.snapshot_sha256 != item.content_hash:
             raise _invalid_host()
+        after_ref = live_ref()
+        if before_ref != after_ref:
+            raise ScopeError("LIVE_MODEL_CHANGED", "The candidate preview replaced the live model.",
+                             "Reopen the original model and retry the read-only preview.", effect="unknown")
         return _result("Opened a read-only preview of the native candidate in this browser; the live model is unchanged", {
-            **shown.model_dump(), "candidate_ref": item.id,
+            **shown.model_dump(), "candidate_ref": item.id, "model_ref": before_ref,
+            "live_model_unchanged": True,
         })
 
     def apply(args: CandidateRef) -> ToolResult:
