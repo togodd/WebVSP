@@ -35,6 +35,7 @@ from app.agent3.tools import exposed_name
 from app.agent3.task_state import EngineeringTaskStore, QuestionArgs
 from app.agent3.task_middleware import EngineeringContextMiddleware, TaskBudgetExceeded, WaitingForBrowser
 from app.agent3.workspace_save_guard import SAVE_TOOL, WorkspaceSaveGuard
+from app.agent3.final_verify import audit_final_answer
 from app.agent3.run_audit import AuditMiddleware, RunAudit, audited_browser_call, result_markers, tool_event
 
 
@@ -656,9 +657,31 @@ class LangChainRuntime(Runtime):
         approval.interrupt_id = interrupt_id
         self.store.publish_approval(approval)
 
+    def _audit_final_answer(self, thread: Any, run: Any) -> None:
+        events = [event for event in self.store.list_events(thread.id) if getattr(event, "run_id", None) == run.id]
+        answers = [event.payload.get("content") for event in events
+                   if event.type == "assistant_message" and isinstance(event.payload, dict)
+                   and event.payload.get("source") != "runtime"]
+        if not answers or not isinstance(answers[-1], str):
+            return
+        results = [event.payload for event in events if event.type == "tool_result"]
+        warnings = audit_final_answer(answers[-1], results)
+        if not warnings:
+            return
+        if any(event.type == "verification_warning" for event in events):
+            return
+        self.store.append_event(thread.id, "verification_warning", {"warnings": warnings}, run.id)
+        # A separate runtime message makes the caveat visible without rewriting the
+        # model's words; the warning event keeps the machine-readable copy.
+        self.store.append_event(thread.id, "assistant_message", {
+            "content": "Runtime verification: " + " ".join(warnings),
+            "source": "runtime", "reason": "final_answer_claim_unverified",
+        }, run.id)
+
     def _finish_if_done(self, thread: Any, run: Any) -> None:
         if not self.store.can_dispatch(thread.id, run.id):
             return
+        self._audit_final_answer(thread, run)
         status = self.store.get_thread(thread.id).status
         if status in ("waiting_approval", "waiting_question"):
             self.store.append_event(thread.id, "run_state", {"status": status}, run.id)
