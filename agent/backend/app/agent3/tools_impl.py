@@ -146,8 +146,15 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
             # Long prints dominate the context and make later model calls time out.
             result = {**result, "stdout": result["stdout"][:4000],
                       "stdout_truncated": len(result["stdout"]) > 4000}
-        return ToolResult(call_id="", ok=True, summary="Python 执行完成",
-                          data=result if isinstance(result, (dict, list)) else {"value": result})
+        payload = result if isinstance(result, (dict, list)) else {"value": result}
+        # The page distinguishes a Python exception from a transport success. Do not
+        # collapse that into outer ok=true: the model would quote a failed script as
+        # a successful measurement.
+        if isinstance(payload, dict) and payload.get("ok") is False:
+            message = str(payload.get("error") or "Python raised an exception.")
+            return ToolResult(call_id="", ok=False, summary="Python 执行失败",
+                              data={**payload, "ok": False}, error=f"PYTHON_ERROR: {message}"[:800])
+        return ToolResult(call_id="", ok=True, summary="Python 执行完成", data=payload)
 
     def kb_search(args: dict[str, Any]) -> ToolResult:
         from app.agent3.knowledge import search

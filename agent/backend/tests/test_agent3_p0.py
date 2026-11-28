@@ -322,6 +322,29 @@ def test_a_timeout_is_reported_as_an_observation():
         assert "timed out after 5s" in (result.error or "")
 
 
+def test_python_exception_is_a_failed_tool_result():
+    with _client() as client:
+        pid, tid = _thread(client)
+        state = client.app.state.agent
+        from app.agent3.runtime import Runtime
+        from app.agent3.tools_impl import build_registry
+
+        runtime = Runtime(state, state.a3store)
+        runtime.registry = build_registry(runtime, pid)
+
+        class FailingPython:
+            def call(self, api, arguments, cancel=None, timeout_s=None):
+                return {"ok": False, "stdout": "", "error": "NameError: missing_variable"}
+
+        state.hosts.connect(FailingPython())
+        call = __import__("app.agent3.models", fromlist=["ToolCall"]).ToolCall(
+            name="python.run", arguments={"code": "print(missing_variable)"})
+        result = runtime.registry.execute(call, tid)
+        assert not result.ok
+        assert "NameError" in (result.error or "")
+        assert result.data["ok"] is False
+
+
 def test_confirmed_memory_reaches_the_model_context():
     with _client() as client:
         pid, tid = _thread(client)
