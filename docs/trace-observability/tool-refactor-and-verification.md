@@ -60,6 +60,7 @@ request, and records the exact tool sequence.
 | Candidate reference mode | `RefFlag` is an accepted solver setting, and `GeomSet`/`ThinGeomSet` are checked against `geometryInputs`, not the sweep file | Explicit candidate references and thin-set overrides were rejected by the wrong input dump |
 | Candidate reference check | `design_candidate_analyze` compares requested `Sref/bref/cref` to stored native totals and reports `matches`/`status`/`missing_fields`; live analysis does the same for wing totals | A live check with missing `TotalSpan/TotalChord` was reported as a mismatch, which overstated what was known |
 | Exact geometry totals | Named scans use a wider bounded window; `TotalArea`, `TotalSpan`, and `TotalChord` were all returned on the real wing | The earlier 3-name window (40 IDs) stopped before `TotalSpan/TotalChord`, making the reference check look insufficient |
+| Overlap preflight | An isolated sweep rejects `GeomSet === ThinGeomSet` before meshing and names `thin_geom_set=-1` as the fix | The solver used to fail later with the opaque `meshed twice` error |
 
 ## Real Agent evidence
 
@@ -149,6 +150,10 @@ request, and records the exact tool sequence.
   window, a real live run returned `reference_check.matches=true` with
   `matched_geometry=QSUHFYQZWT` and totals 78/40/2.2; the solver still produced only a
   single-point `sampled` record, so no trend claim was made.
+- **Overlap preflight:** a real Agent submission without `thin_geom_set` failed with the
+  explicit `VSPAERO thick and thin geometry both use set 1; pass thin_geom_set=-1...`
+  message instead of the solver's `meshed twice`; the Agent quoted the fix and did not
+  claim any aerodynamic result.
 - **Candidate overwrite:** a save with an explicit `expected_file_version` forwards it to
   the browser; the browser refuses a changed target with `STALE_FILE` instead of replacing
   it. The test drives this through the registry/browser boundary; no live stale overwrite
