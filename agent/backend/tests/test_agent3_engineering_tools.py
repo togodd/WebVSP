@@ -428,6 +428,14 @@ def test_submit_reuses_only_matching_snapshot_build_grid_and_usable_job(scope):
 
 def test_submit_can_override_overlapping_geometry_sets(scope):
     state, browser = scope
+    browser.geometry["parameters"] = [
+        {"id": "area", "value": 78.0, "type": 0, "name": "TotalArea", "group": "WingGeom",
+         "container": "wing", "lowerLimit": 0.0, "upperLimit": 1000.0, "active": True},
+        {"id": "span2", "value": 40.0, "type": 0, "name": "TotalSpan", "group": "WingGeom",
+         "container": "wing", "lowerLimit": 0.0, "upperLimit": 1000.0, "active": True},
+        {"id": "chord", "value": 2.2, "type": 0, "name": "TotalChord", "group": "WingGeom",
+         "container": "wing", "lowerLimit": 0.0, "upperLimit": 1000.0, "active": True},
+    ]
     frozen = {"snapshot_sha256": "a" * 64, "solver_build": "b" * 64}
     starts = []
 
@@ -451,6 +459,8 @@ def test_submit_can_override_overlapping_geometry_sets(scope):
     assert result.ok, result
     assert starts[0]["settings"] == {"GeomSet": 1, "ThinGeomSet": -1, "Sref": 78}
     assert result.data["inputs"]["solver_overrides"] == {"GeomSet": 1, "ThinGeomSet": -1, "Sref": 78}
+    assert result.data["reference_check"]["matches"] is True
+    assert result.data["reference_check"]["matched_geometry"]["geometry_id"] == "wing"
 
 
 def test_get_run_reports_which_candidate_or_live_model_it_belongs_to(scope):
