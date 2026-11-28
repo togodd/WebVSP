@@ -1281,7 +1281,22 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
                            "role": role, "derived_from": item.metadata.get("derived_from"),
                            "lineage_root_ref": lineage_root(item)}
         build: SolverBuild = browser("solver_build", {}, SolverBuild)
-        measured_reference = reference_check(item, overrides)
+        reference_source = "requested" if any(key in overrides for key in ("Sref", "bref", "cref")) else "captured_defaults"
+        reference_values = dict(overrides)
+        if reference_source == "captured_defaults":
+            try:
+                inspected: InspectionReceipt = browser("candidate_inspect", {
+                    **payload(item), "model_name": name,
+                    "query": {"offset": 0, "limit": 1, "include_analysis_settings": True},
+                }, InspectionReceipt)
+                if inspected.snapshot_sha256 == item.content_hash and inspected.analysis_settings:
+                    defaults = {p.name: p.value for p in inspected.analysis_settings if p.value is not None}
+                    reference_values = {key: defaults[key] for key in ("Sref", "bref", "cref") if key in defaults}
+            except Exception:  # noqa: BLE001 - the reference note is optional, not a reason to fail analysis
+                reference_values = {}
+        measured_reference = reference_check(item, reference_values)
+        if measured_reference is not None:
+            measured_reference["source"] = reference_source
         inputs = {"candidate_ref": item.id, "model_ref": item.metadata["model_ref"],
                   "model_name": name, "conditions": conditions, "snapshot_sha256": item.content_hash,
                   "solver_build": build.solver_build, **({"analysis_settings": overrides} if overrides else {}),
