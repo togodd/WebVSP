@@ -68,7 +68,7 @@ export async function runEngineeringRead(api: string, args: Record<string, unkno
       // Every value is a separate native read. A whole-geometry scan can exceed the
       // host call budget, so it is bounded; callers narrow it with parameter_names
       // or parameter_refs, or look at the returned id sample and ask again.
-      const scanLimit = wanted.size ? Math.min(selected.length, wanted.size * 8 + 16) : 48
+      const scanLimit = wanted.size ? Math.min(selected.length, wanted.size * 16 + 32) : 48
       const mayRepeat = !section && [...wanted].some(name => stationNames.has(name))
       let scanned = 0
       for (const parm of selected) {
