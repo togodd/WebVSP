@@ -139,6 +139,8 @@ class AnalysisSubmit(Strict):
         description="Optional VSPAERO thick-geometry set index (0=all, 1=shown, -1=none).")
     thin_geom_set: int | None = Field(default=None, ge=-1, le=999,
         description="Optional VSPAERO thin-geometry set index. Use -1 (none) when the model's thick and thin sets overlap.")
+    solver_settings: dict[str, float] | None = Field(default=None,
+        description="Optional native VSPAERO numeric overrides, e.g. Sref, cref, bref, WakeNumIter, MachStart, ReCref. The browser validates each name and native range; use explicit geometry-set fields, not GeomSet/ThinGeomSet here.")
 
 
 class RunRef(Strict):
@@ -592,6 +594,13 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
         conditions = args.conditions.model_dump()
         overrides = {key: value for key, value in (("GeomSet", args.geom_set), ("ThinGeomSet", args.thin_geom_set))
                      if value is not None}
+        for key, value in (args.solver_settings or {}).items():
+            if key in {"GeomSet", "ThinGeomSet"}:
+                raise ScopeError("INVALID_ARGUMENT", "Use geom_set/thin_geom_set for geometry sets.",
+                                 "Pass numeric solver settings such as Sref or WakeNumIter here.")
+            if not math.isfinite(value):
+                raise ScopeError("INVALID_ARGUMENT", f"Solver setting {key} must be finite.", "Pass a finite numeric value.")
+            overrides[key] = value
         session = getattr(runtime, "_browser_session", None)
         agent_run = getattr(runtime, "_browser_run", None)
         if not session or not agent_run or session != model.identity.sessionId:

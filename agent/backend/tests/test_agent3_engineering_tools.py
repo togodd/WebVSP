@@ -447,10 +447,10 @@ def test_submit_can_override_overlapping_geometry_sets(scope):
     ref = invoke(registry, "model_inspect").data["model_ref"]
     result = invoke(registry, "analysis_submit", model_ref=ref, kind="alpha_sweep",
                     conditions={"alpha_start_deg": 0, "alpha_end_deg": 0, "alpha_points": 1},
-                    geom_set=1, thin_geom_set=-1)
+                    geom_set=1, thin_geom_set=-1, solver_settings={"Sref": 78})
     assert result.ok, result
-    assert starts[0]["settings"] == {"GeomSet": 1, "ThinGeomSet": -1}
-    assert result.data["inputs"]["solver_overrides"] == {"GeomSet": 1, "ThinGeomSet": -1}
+    assert starts[0]["settings"] == {"GeomSet": 1, "ThinGeomSet": -1, "Sref": 78}
+    assert result.data["inputs"]["solver_overrides"] == {"GeomSet": 1, "ThinGeomSet": -1, "Sref": 78}
 
 
 def test_get_run_reports_which_candidate_or_live_model_it_belongs_to(scope):
