@@ -50,6 +50,7 @@ request, and records the exact tool sequence.
 | `workspace_save_candidate` | `expected_file_version` is carried to the browser and a changed target returns `STALE_FILE` | An explicit overwrite could replace a file changed after planning |
 | `task_budget` | Receipt carries `previous`, `changed` and `reason` alongside the updated task | An approved budget change only returned the new task, so the model could not quote what changed |
 | `analysis_list` | Rows expose `case_count`, `effective_config_verified`, and `quality` alongside `pitch_slope_available` | A provenance-only run looked like a quality-verified candidate when scanning recent sweeps |
+| `design_candidate_preview` | The tool reads the live model reference before and after the preview, returns `live_model_unchanged`, and raises `LIVE_MODEL_CHANGED` if it moved | The "read-only" preview had no positive check that the live model stayed put |
 
 ## Real Agent evidence
 
@@ -121,6 +122,10 @@ request, and records the exact tool sequence.
   `effective_config_verified=false` and `quality=unverified` (or insufficient); it is no
   longer indistinguishable from a fully configured run. No live solver evidence was
   available to run this through the Agent this round.
+- **Candidate preview:** a real Agent built an outer-section 18° candidate, opened the
+  preview (`live_model_unchanged=true`, 2 surfaces, 1650 vertices), then re-read the live
+  wing at 15° with the same `model_ref`; no apply or save was needed to prove the preview
+  was read-only.
 - **Baseline/improvement:** comparing a frozen `base_ref` with an 18° candidate returned
   `roles={a: baseline, b: improvement}`, `baseline_candidate=base_…`, and
   `Sweep [XSec_2] 15→18`; the Agent explicitly said `improvement` does not prove the
