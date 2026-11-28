@@ -66,19 +66,23 @@ try {
   const run = (await api(`${threadPath}/turns`, { text: task, browser_session_id: session })).run
   const started = Date.now()
   let state, snapshot
+  const handledApprovals = new Set()
   for (;;) {
     state = await api(`/api/agent3/runs/${run.id}`)
     if (['done', 'failed', 'cancelled'].includes(state.status)) break
-    if (state.status === 'waiting_approval') {
-      snapshot = await api(threadPath)
-      for (const event of snapshot.events.filter(event => event.type === 'approval_requested')) {
-        if (event.payload.approval_id) {
-          const approved = approveTools.has(String(event.payload.tool ?? ''))
-          await api(`/api/agent3/approvals/${event.payload.approval_id}`, { approved, scope: 'once' }).catch(() => {})
-        }
-      }
+    // The run stays "running"; the thread carries waiting_approval. Poll the thread
+    // for pending cards instead of assuming the run status mirrors it.
+    snapshot = await api(threadPath)
+    const decided = new Set(snapshot.events.filter(event => event.type === 'approval_decided')
+      .map(event => event.payload.approval_id))
+    for (const event of snapshot.events.filter(event => event.type === 'approval_requested')) {
+      const approvalId = event.payload.approval_id
+      if (!approvalId || decided.has(approvalId) || handledApprovals.has(approvalId)) continue
+      handledApprovals.add(approvalId)
+      const approved = approveTools.has(String(event.payload.tool ?? ''))
+      await api(`/api/agent3/approvals/${approvalId}`, { approved, scope: 'once' }).catch(() => {})
     }
-    if (state.status === 'waiting_question') break
+    if (snapshot.thread.status === 'waiting_question') break
     assert.ok(Date.now() - started < 900000, 'Tool smoke timed out')
     await delay(500)
   }
