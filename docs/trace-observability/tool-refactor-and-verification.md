@@ -58,6 +58,7 @@ request, and records the exact tool sequence.
 | `design_candidate_analyze` | `analysis_settings` now accepts `GeomSet`/`ThinGeomSet` as well as flow/reference overrides | Candidate sweeps had no way to resolve the same thick/thin overlap |
 | Solver override diagnostics | A mismatch lists each setting's requested and actual value instead of one generic sentence | A candidate sweep failed with "inputs did not match" but did not say which reference was rejected |
 | Candidate reference mode | `RefFlag` is an accepted solver setting, and `GeomSet`/`ThinGeomSet` are checked against `geometryInputs`, not the sweep file | Explicit candidate references and thin-set overrides were rejected by the wrong input dump |
+| Candidate reference check | `design_candidate_analyze` compares requested `Sref/bref/cref` to stored native totals and reports `matches`/`matched_geometry` | The reference and candidate area looked consistent but only by hand inspection |
 
 ## Real Agent evidence
 
@@ -140,6 +141,9 @@ request, and records the exact tool sequence.
   to `succeeded` with `quality.grade=consistent` (CL at alpha 0 = 0.09979, four points,
   residuals still above the −3 threshold). The Agent reported trend-only values and did
   not claim verified improvement.
+- **Reference check:** the candidate's stored totals (78/40/2.2) now travel with a
+  `reference_check`; a matching override is explicit evidence, a mismatch is reported
+  rather than silently assumed.
 - **Candidate overwrite:** a save with an explicit `expected_file_version` forwards it to
   the browser; the browser refuses a changed target with `STALE_FILE` instead of replacing
   it. The test drives this through the registry/browser boundary; no live stale overwrite
@@ -186,11 +190,12 @@ request, and records the exact tool sequence.
 
 ## Test status
 
-- Backend: `650 passed, 0 xfailed` after the Agent-behavior, live-geometry,
+- Backend: `651 passed, 0 xfailed` after the Agent-behavior, live-geometry,
   workspace-folder, Python-error, text-path, restore-conflict, phased-tool,
   candidate-overwrite, candidate-pagination, final-claim, verification-event,
-  VSPAERO geometry-set, override-diagnostic and candidate-reference-mode changes; all
-  previously characterized audit gaps now pass their desired-behavior tests.
+  VSPAERO geometry-set, override-diagnostic, candidate-reference-mode and
+  reference-check changes; all previously characterized audit gaps now pass their
+  desired-behavior tests.
 - Frontend: `npx tsc -b`; `designBridge.test.ts` 9/9; judge/audit Node tests are
   unchanged by these tool edits.
 - Real VSPAERO sweep validation on a full model was blocked by this headless
