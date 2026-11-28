@@ -37,6 +37,7 @@ request, and records the exact tool sequence.
 | `47b8973` | `python_run` maps a page-side `{ok:false, error}` to an outer failed tool result | The model could mistake a failed script for a successful measurement because the outer result was `ok=true` |
 | `ed18d8d` | `workspace_write_text` rejects `.vsp3` paths and points to `workspace_save_candidate` | A text write would corrupt a native model or bypass the candidate receipt |
 | `skill_run` receipt | `skill_digest` and `script_sha256` now travel with every run; script exceptions use `SKILL_SCRIPT_FAILED` with effect unknown | A skill result could not be tied to the exact script bytes, and an exception looked like a generic runner failure |
+| `artifact_build_report` | `effective_config_verified` gates the `verified` flag and quality grade; metadata lists `quality_grades` | A report could label evidence verified while its solver settings/reference were absent |
 
 ## Real Agent evidence
 
