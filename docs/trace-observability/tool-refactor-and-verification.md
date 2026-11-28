@@ -54,7 +54,7 @@ request, and records the exact tool sequence.
 | `artifact_get` | Text reads echo the requested `range` and returned character count; metadata-only artifacts carry an explicit `next_action` | A page of text did not state which window it represented, and metadata-only looked like an empty result |
 | `design_candidate_list` | Adds `offset`/`next_offset`, `returned_count`, and an explicit showing range | `limit` alone truncated older candidates with no way to page |
 | Final-answer check | Completion claims such as "已保存"/"已应用" are checked against save/apply receipts; a missing receipt appends a visible runtime warning | The prompt and receipts were the only guard against unsupported final claims |
-| `analysis_submit` | Optional `geom_set`/`thin_geom_set` overrides reach the isolated VSPAERO MESH inputs; the run exposes `actual_geometry_inputs` and names it as the authoritative set source | A wing with overlapping thick/thin sets failed with `meshed twice`; the model had no way to choose sets |
+| `analysis_submit` | Optional `geom_set`/`thin_geom_set` and native `solver_settings` overrides reach the isolated VSPAERO inputs; the run exposes `actual_geometry_inputs` and names it as the authoritative set source | A wing with overlapping thick/thin sets failed with `meshed twice`; the model had no way to choose sets or reference dimensions |
 
 ## Real Agent evidence
 
@@ -126,6 +126,11 @@ request, and records the exact tool sequence.
   `actual_geometry_inputs.GeomSet=1, ThinGeomSet=-1`; grade remained `sampled` because a
   single point and a residual above the convergence threshold. The Agent correctly refused
   to call it verified or extrapolate a trend.
+- **VSPAERO settings and trend:** a four-point sweep at alpha −2…4 with `Sref=78`,
+  `bref=40`, `cref=2.2` and `thin_geom_set=-1` returned `succeeded` and
+  `quality.grade=consistent`; all four residuals were above the −3 threshold, so the Agent
+  quoted CL/CD/L/D and dCM/dα ≈ −0.0953/deg as trend data, explicitly not verified and not
+  safe for a stability conclusion.
 - **Candidate overwrite:** a save with an explicit `expected_file_version` forwards it to
   the browser; the browser refuses a changed target with `STALE_FILE` instead of replacing
   it. The test drives this through the registry/browser boundary; no live stale overwrite
