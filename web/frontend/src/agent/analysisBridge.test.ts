@@ -41,6 +41,22 @@ describe('scoped analysis capture', () => {
     expect(mocks.run).toHaveBeenCalledOnce()
   })
 
+  it('cancels an owned job even without a job receipt and refuses a late start', async () => {
+    const owned = { ...target, run_id: 'cancel-this-run' }
+    const frozen = await snapshot()
+    mocks.run.mockImplementationOnce(() => new Promise(() => {}))
+    const result = await runAgentAnalysis('engineering_analysis_start', owned, { ...frozen, identity, conditions })
+    expect(result).toMatchObject({ status: 'running' })
+    const signal = mocks.run.mock.calls[0][2].signal as AbortSignal
+    expect(await runAgentAnalysis('engineering_analysis_stop_run', target, {})).toEqual({ cancelled: 0 })
+    expect(signal.aborted).toBe(false)
+    expect(await runAgentAnalysis('engineering_analysis_stop_run', owned, {})).toEqual({ cancelled: 1 })
+    expect(signal.aborted).toBe(true)
+    expect(await runAgentAnalysis('engineering_analysis_start', owned, { ...frozen, identity, conditions }))
+      .toMatchObject({ ok: false, code: 'CANCELLED' })
+    expect(mocks.run).toHaveBeenCalledOnce()
+  })
+
   it('rejects a live edit during capture even if it did not replace the model', async () => {
     mocks.getInfo.mockResolvedValueOnce(state).mockResolvedValueOnce({ ...state, context: { engineRevision: 2 } })
     expect(await snapshot()).toMatchObject({ ok: false, code: 'STALE_BASE' })

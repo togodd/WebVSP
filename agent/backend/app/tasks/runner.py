@@ -142,13 +142,16 @@ class TaskRunner:
     def _run(self, task_id: str, payload: dict[str, Any]) -> None:
         with self._slots:
             task = self.database.get_task(task_id)
-            if task is None:
+            if task is None or task.status in TERMINAL_TASK_STATUSES:
+                return
+            cancel = self._cancel_flags.get(task_id, threading.Event())
+            if task.cancellation_requested or cancel.is_set():
+                self._finish(task, TaskStatus.cancelled, {"message": "cancelled before execution"})
                 return
             handler = self._handlers.get(task.task_type.value)
             if handler is None:
                 self._finish(task, TaskStatus.failed, {"message": f"no handler for {task.task_type.value}"})
                 return
-            cancel = self._cancel_flags.get(task_id, threading.Event())
             context = TaskContext(task=task, database=self.database, _cancelled=cancel)
             task.status = TaskStatus.running
             task.started_at = utcnow()
@@ -156,15 +159,21 @@ class TaskRunner:
             self.database.save_task(task)
             context.emit("started", {"task_type": task.task_type.value})
             try:
+                context.raise_if_cancelled()
                 result = handler(context) or {}
                 if cancel.is_set():
                     raise TaskCancelled()
                 self._finish(task, TaskStatus.succeeded, result)
             except TaskCancelled:
+                task.cancellation_requested = True
                 self._finish(task, TaskStatus.cancelled, {"message": "cancelled"})
             except CallError:
                 raise
             except HostError as error:
+                if cancel.is_set():
+                    task.cancellation_requested = True
+                    self._finish(task, TaskStatus.cancelled, {"message": "cancelled"})
+                    return
                 # The page went away mid-call: pause, keep the payload, wait for it.
                 task.status = TaskStatus.paused
                 task.heartbeat_at = utcnow()
@@ -213,33 +222,41 @@ class TaskRunner:
             )
 
     def _dispatch(self, task: Task) -> None:
-        task.status = TaskStatus.running
-        task.started_at = utcnow()
-        self.database.save_task(task)
-        thread = threading.Thread(target=self._run, args=(task.id, task.payload), daemon=True,
-                                  name=f"task-{task.id}")
         with self._lock:
-            self._threads[task.id] = thread
-            self._cancel_flags[task.id] = threading.Event()
-        thread.start()
+            current = self.database.get_task(task.id)
+            prior = self._threads.get(task.id)
+            if (current is None or current.status in TERMINAL_TASK_STATUSES or current.cancellation_requested
+                    or prior is not None and prior.is_alive()):
+                return
+            current.status = TaskStatus.running
+            current.started_at = utcnow()
+            self.database.save_task(current)
+            thread = threading.Thread(target=self._run, args=(current.id, current.payload), daemon=True,
+                                      name=f"task-{current.id}")
+            self._threads[current.id] = thread
+            self._cancel_flags[current.id] = threading.Event()
+            thread.start()
 
     # -------------------------------------------------------------- control
 
     def cancel(self, task_id: str) -> Task | None:
-        task = self.database.get_task(task_id)
-        if task is None:
-            return None
-        if task.status in TERMINAL_TASK_STATUSES:
+        with self._lock:
+            task = self.database.get_task(task_id)
+            if task is None or task.status in TERMINAL_TASK_STATUSES:
+                return task
+            flag = self._cancel_flags.get(task_id)
+            if flag:
+                flag.set()
+            task.cancellation_requested = True
+            worker = self._threads.get(task_id)
+            if worker is None or not worker.is_alive():
+                self._finish(task, TaskStatus.cancelled, {"message": "cancelled without an active worker"})
+            else:
+                self.database.save_task(task)
+                self.database.add_task_event(
+                    TaskEvent(id=new_id(), task_id=task_id, event_type="log", payload={"message": "cancel requested"})
+                )
             return task
-        flag = self._cancel_flags.get(task_id)
-        if flag:
-            flag.set()
-        task.cancellation_requested = True
-        self.database.save_task(task)
-        self.database.add_task_event(
-            TaskEvent(id=new_id(), task_id=task_id, event_type="log", payload={"message": "cancel requested"})
-        )
-        return task
 
     def wait(self, task_id: str, timeout: float = 5.0) -> Task | None:
         thread = self._threads.get(task_id)

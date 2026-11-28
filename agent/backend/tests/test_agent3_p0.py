@@ -224,27 +224,27 @@ def test_concurrent_appends_never_collide():
         assert [event.seq for event in events] == list(range(1, 61))
 
 
-def test_cancelling_a_run_cancels_the_jobs_it_started():
+def test_cancelling_a_run_cancels_only_its_durable_active_jobs():
+    from app.agent3.runtime import Runtime
+    from app.domain.schemas import Task, TaskStatus, TaskType
+
     with _client() as client:
         pid, tid = _thread(client)
         state = client.app.state.agent
         run = state.a3store.create_run(tid)
-        state.a3store.append_event(tid, "tool_result", {
-            "tool": "analysis.submit", "ok": True, "data": {"task_id": "task-1"}}, run.id)
-        cancelled: list[str] = []
+        for i in range(505):
+            state.a3store.append_event(tid, "run_state", {"step": i})
+        for task_id, owner, status in (("owned", run.id, TaskStatus.running), ("foreign", "other", TaskStatus.running),
+                                       ("completed", run.id, TaskStatus.succeeded)):
+            state.database.save_task(Task(id=task_id, project_id=pid, task_type=TaskType.isolated_vspaero,
+                                          status=status, payload={"agent_run_id": owner}))
+        state.a3store.append_event(tid, "tool_result", {"tool": "analysis_submit", "ok": True, "data": {"run_id": "owned"}}, run.id)
+        cancelled = []
         state.runner.cancel = lambda task_id: cancelled.append(task_id) or object()
-
-        from app.agent3.runtime import Runtime
-        from app.agent3.models import Thread
-
-        runtime = Runtime(state, state.a3store)
-        thread = state.a3store.get_thread(tid)
-        runtime._finish_cancelled(thread, run)
-        assert cancelled == ["task-1"]
-        events = state.a3store.list_events(tid)
-        last = [e for e in events if e.type == "run_state"][-1]
-        assert last.payload["status"] == "cancelled"
-        assert last.payload["cancelled_tasks"] == ["task-1"]
+        Runtime(state, state.a3store)._finish_cancelled(state.a3store.get_thread(tid), run)
+        assert cancelled == ["owned"]
+        last = state.a3store.list_events(tid, after=500)[-1]
+        assert last.payload == {"status": "cancelled", "cancelled_tasks": ["owned"]}
 
 
 def test_thread_can_be_renamed_and_deleted():

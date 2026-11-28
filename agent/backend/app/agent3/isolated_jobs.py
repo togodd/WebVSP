@@ -121,12 +121,18 @@ def collect_isolated_sweep(state: Any, context: TaskContext) -> dict[str, Any]:
     deadline = time.monotonic() + 620
     while True:
         if context.cancelled:
-            page("engineering_analysis_cancel")
-            raise TaskCancelled()
+            try:
+                page("engineering_analysis_cancel")
+            finally:
+                raise TaskCancelled()
         if time.monotonic() > deadline:
             page("engineering_analysis_cancel")
             raise TimeoutError("The isolated sweep exceeded its time budget")
-        status = page("engineering_analysis_status")
+        try:
+            status = page("engineering_analysis_status")
+        except Exception:
+            context.raise_if_cancelled()
+            raise
         if status.get("status") == "succeeded":
             break
         if status.get("status") == "cancelled":

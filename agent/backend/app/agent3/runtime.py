@@ -44,24 +44,36 @@ class Runtime:
 
     def _finish_cancelled(self, thread: Thread, run: Run) -> None:
         """Mark the run cancelled and stop the jobs it started."""
-        cancelled_tasks = []
-        for event in self.store.list_events(thread.id):
-            if event.run_id != run.id or event.type != "tool_result":
-                continue
-            payload = event.payload if isinstance(event.payload, dict) else {}
-            data = payload.get("data")
-            if isinstance(data, dict) and data.get("task_id"):
-                try:
-                    if self.state.runner.cancel(data["task_id"]) is not None:
-                        cancelled_tasks.append(data["task_id"])
-                except Exception:  # noqa: BLE001 - best effort
-                    pass
+        cancelled_tasks = self.cancel_owned_jobs(thread, run)
         payload = {"status": "cancelled"}
         if cancelled_tasks:
             payload["cancelled_tasks"] = cancelled_tasks
         self.store.append_event(thread.id, "run_state", payload, run.id)
         self.store.finish_run(run.id, "cancelled", "用户停止")
         self.store.set_thread_status(thread.id, "paused")
+
+    def cancel_owned_jobs(self, thread: Thread, run: Run) -> list[str]:
+        """Cancel by durable owner and fence browser starts whose receipt was lost."""
+        from app.agent3.browser_target import call_browser
+        from app.domain.schemas import TERMINAL_TASK_STATUSES
+
+        database = getattr(self.state, "database", None)
+        cancelled = []
+        if database is not None:
+            for task in database.list_tasks(thread.project_id):
+                if task.status not in TERMINAL_TASK_STATUSES and task.payload.get("agent_run_id") == run.id:
+                    try:
+                        if self.state.runner.cancel(task.id) is not None:
+                            cancelled.append(task.id)
+                    except Exception:  # Other owned tasks must still be cancelled.
+                        continue
+        session = self.store.run_host(run.id)
+        if session and getattr(self.state, "hosts", None) and self.state.hosts.session(session):
+            try:
+                call_browser(self.state, session, thread.project_id, run.id, "engineering_analysis_stop_run", {})
+            except Exception:  # Browser may have disconnected; its worker dies with the page.
+                pass
+        return cancelled
 
     # -------------------------------------------------------------- context
 

@@ -95,7 +95,7 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
     def analysis_submit(args: dict[str, Any]) -> ToolResult:
         task = state.runner.submit(project_id=project_id,
                                    task_type=state.task_type_for("vspaero") if hasattr(state, "task_type_for") else __import__("app.domain.schemas", fromlist=["TaskType"]).TaskType.vspaero,
-                                   payload={"mode": "sweep", **args})
+                                   payload={"mode": "sweep", **args, "agent_run_id": getattr(runtime, "_run_id", None)})
         return ToolResult(call_id="", ok=True, summary=f"已提交扫描 {task.id}",
                           data={"task_id": task.id, "status": task.status})
 
@@ -383,7 +383,7 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
     def geometry_build(args: dict[str, Any]) -> ToolResult:
         task = state.runner.submit(project_id=project_id,
                                    task_type=__import__("app.domain.schemas", fromlist=["TaskType"]).TaskType.geometry_build,
-                                   payload=dict(args))
+                                   payload={**args, "agent_run_id": getattr(runtime, "_run_id", None)})
         return ToolResult(call_id="", ok=True, summary=f"已提交几何构建 {task.id}",
                           data={"task_id": task.id, "status": task.status})
 

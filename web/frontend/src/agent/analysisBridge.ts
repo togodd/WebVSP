@@ -24,6 +24,8 @@ function solverBuild() {
 }
 
 const jobs = new Map<string, { projectId: string; runId: string; controller: AbortController; state: RunState; created: number }>()
+const stoppedRuns = new Map<string, number>()
+const ownerKey = (target: BrowserRunTarget) => `${target.project_id}:${target.run_id}`
 let starting = false
 
 export async function startIsolatedAnalysis(
@@ -33,6 +35,9 @@ export async function startIsolatedAnalysis(
   settings?: import('./isolatedSweep').SweepSettings,
   expected?: { snapshot_sha256: unknown; solver_build: unknown },
 ) {
+  const cancelled = () => ({ ok: false, code: 'CANCELLED', message: 'The owning Agent run stopped before analysis dispatch.' })
+  for (const [owner, when] of stoppedRuns) if (Date.now() - when > 20 * 60_000) stoppedRuns.delete(owner)
+  if (stoppedRuns.has(ownerKey(target))) return cancelled()
   for (const [ref, job] of jobs) if (job.state.status !== 'running' && Date.now() - job.created > 20 * 60_000) jobs.delete(ref)
   if (starting || jobs.size >= 32 || Array.from(jobs.values()).some(job => job.state.status === 'running')) {
     return { ok: false, code: 'ANALYSIS_BUSY', message: 'An isolated analysis is already running, or the local results cache is full.' }
@@ -46,6 +51,7 @@ export async function startIsolatedAnalysis(
       return { ok: false, code: 'STALE_BASE', message: 'The frozen model or solver build changed before dispatch. Read the current model and resubmit.' }
     }
     const { runIsolatedSweep } = await import('./isolatedSweep')
+    if (stoppedRuns.has(ownerKey(target))) return cancelled()
     const controller = new AbortController()
     const ref = crypto.randomUUID()
     const job = { projectId: target.project_id, runId: target.run_id, controller, state: { status: 'running' } as RunState, created: Date.now() }
@@ -59,6 +65,18 @@ export async function startIsolatedAnalysis(
 }
 
 export async function runAgentAnalysis(api: string, target: BrowserRunTarget, args: Record<string, unknown>) {
+  if (api === 'engineering_analysis_stop_run') {
+    stoppedRuns.set(ownerKey(target), Date.now())
+    let cancelled = 0
+    for (const job of jobs.values()) {
+      if (job.projectId === target.project_id && job.runId === target.run_id && job.state.status === 'running') {
+        job.controller.abort()
+        job.state = { status: 'cancelled' }
+        cancelled += 1
+      }
+    }
+    return { cancelled }
+  }
   if (api === 'engineering_analysis_build') return { solver_build: await solverBuild() }
   if (api === 'engineering_analysis_snapshot' || api === 'engineering_analysis_start') {
     const model = createBrowserModelingService()
