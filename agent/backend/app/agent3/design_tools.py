@@ -1297,6 +1297,11 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
         measured_reference = reference_check(item, reference_values)
         if measured_reference is not None:
             measured_reference["source"] = reference_source
+        reference_warning = None
+        if (measured_reference is not None and reference_source == "captured_defaults"
+                and measured_reference["status"] != "matched"):
+            reference_warning = ("Captured candidate solver references do not match its stored geometry totals. "
+                                 "Pass analysis_settings with Sref/bref/cref and RefFlag=0 before trusting coefficients.")
         inputs = {"candidate_ref": item.id, "model_ref": item.metadata["model_ref"],
                   "model_name": name, "conditions": conditions, "snapshot_sha256": item.content_hash,
                   "solver_build": build.solver_build, **({"analysis_settings": overrides} if overrides else {}),
@@ -1327,6 +1332,7 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
             "run_id": task.id, "task_id": task.id, "run_status": task.status.value, "inputs": inputs,
             "design_identity": design_identity,
             **({"reference_check": measured_reference} if measured_reference else {}),
+            **({"reference_warning": reference_warning} if reference_warning else {}),
             "hint": "Read the actual cases, convergence and metrics with analysis_get_run.",
         }, effect="queued")
 
