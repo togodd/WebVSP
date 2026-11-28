@@ -53,6 +53,7 @@ request, and records the exact tool sequence.
 | `design_candidate_preview` | The tool reads the live model reference before and after the preview, returns `live_model_unchanged`, and raises `LIVE_MODEL_CHANGED` if it moved | The "read-only" preview had no positive check that the live model stayed put |
 | `artifact_get` | Text reads echo the requested `range` and returned character count; metadata-only artifacts carry an explicit `next_action` | A page of text did not state which window it represented, and metadata-only looked like an empty result |
 | `design_candidate_list` | Adds `offset`/`next_offset`, `returned_count`, and an explicit showing range | `limit` alone truncated older candidates with no way to page |
+| Final-answer check | Completion claims such as "已保存"/"已应用" are checked against save/apply receipts; a missing receipt appends a visible runtime warning | The prompt and receipts were the only guard against unsupported final claims |
 
 ## Real Agent evidence
 
@@ -135,6 +136,10 @@ request, and records the exact tool sequence.
   `limit=1`: offset 0 returned the candidate with `total=1` and `next_offset=null`; offset 1
   returned an empty page with the same total. The Agent explained the empty page as an
   out-of-range offset, not a truncated list.
+- **Final claims:** a "已保存" answer with no verified save receipt now emits a
+  `verification_warning` plus a separate runtime assistant message. The check is
+  intentionally narrow (save/apply only) and does not attempt a general natural-language
+  grader.
 - **Baseline/improvement:** comparing a frozen `base_ref` with an 18° candidate returned
   `roles={a: baseline, b: improvement}`, `baseline_candidate=base_…`, and
   `Sweep [XSec_2] 15→18`; the Agent explicitly said `improvement` does not prove the
@@ -153,10 +158,10 @@ request, and records the exact tool sequence.
 
 ## Test status
 
-- Backend: `642 passed, 0 xfailed` after the Agent-behavior, live-geometry,
+- Backend: `645 passed, 0 xfailed` after the Agent-behavior, live-geometry,
   workspace-folder, Python-error, text-path, restore-conflict, phased-tool,
-  candidate-overwrite and candidate-pagination changes; all previously characterized
-  audit gaps now pass their desired-behavior tests.
+  candidate-overwrite, candidate-pagination and final-claim changes; all previously
+  characterized audit gaps now pass their desired-behavior tests.
 - Frontend: `npx tsc -b`; `designBridge.test.ts` 9/9; judge/audit Node tests are
   unchanged by these tool edits.
 - Real VSPAERO sweep validation on a full model was blocked by this headless
