@@ -1,7 +1,7 @@
 # Docker Desktop Deployment
 
-在 Windows Docker Desktop 的 **Linux containers** 模式下运行。项目可放在
-WSL 的 `~/WebVSP`，从该目录执行命令即可；宿主机无需安装 Emscripten、PowerShell 或 Node。
+在 Linux Docker 或 Windows Docker Desktop 的 **Linux containers** 模式下运行。项目可放在
+WSL 的 `~/WebVSP`，从仓库根目录执行命令；完整镜像构建无需在宿主机安装 Emscripten、PowerShell 或 Node。
 
 现在由两个服务组成：
 
@@ -35,7 +35,9 @@ docker compose build \
 ## Agent 配置与数据
 
 - LLM 凭据来自 `agent/.env`（`WEBVSP_AGENT_LLM_*`），通过 compose `env_file` 注入，
-  **不会**打包进镜像；`.dockerignore` 已排除 `.env` 与 `agent/.data`。
+  **不会**打包进镜像；`.dockerignore` 已排除 `.env` 与 `agent/.data`。用
+  `WEBVSP_AGENT_ENV_FILE` 指向其他文件，避免隔离测试使用已有凭据。Compose 层的模型 URL
+  用宿主环境变量 `WEBVSP_AGENT_LLM_BASE_URL`（或 Compose 的 `.env`）设置。
 - Agent 数据目录默认绑定挂载宿主机的 `./agent/.data` 到容器 `/data`：
   `agent.db`、`checkpoints.db`、`artifacts/`、`skills`、知识库索引都在宿主机上，
   重建镜像或删除容器不会丢失。可用 `WEBVSP_AGENT_DATA_DIR` 指向其他目录。
@@ -59,6 +61,26 @@ OLLAMA_HOST=0.0.0.0:11434 ollama serve
 ```bash
 docker compose exec agent python -c "import os,urllib.request;print(urllib.request.urlopen(os.environ['WEBVSP_EMBED_BASE_URL']+'/api/tags',timeout=5).status)"
 ```
+
+## 本机 Ollama 独立部署
+
+如果 `host.docker.internal` 已能访问本机 Ollama，不需要改变 Ollama 的监听地址。
+下面的[本地模型配置](agent-local-ollama.env)固定为本次 Agent 审计使用的 9B 模型；换模型时用自己的 env 文件，不要误填真实云端密钥。单独的数据目录不会碰仓库里的原有 Agent 数据和技能。
+
+```bash
+export WEBVSP_AGENT_DATA_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/webvsp/docker-local"
+mkdir -p -m 700 "$WEBVSP_AGENT_DATA_DIR"
+export WEBVSP_AGENT_ENV_FILE=./deploy/docker/agent-local-ollama.env
+export WEBVSP_AGENT_LLM_BASE_URL=http://host.docker.internal:11434/v1
+export WEBVSP_UID="$(id -u)" WEBVSP_GID="$(id -g)"
+docker compose -p webvsp-local up -d --build --wait
+curl -fsS http://127.0.0.1:8090/api/health
+```
+
+前端只发布到本机回环；应用没有多用户鉴权，不要直接公开部署。若 Linux Docker 不提供
+`host.docker.internal` 或不能访问宿主只监听回环的模型，使用可达的私有模型网关，而不是直接将 Ollama 暴露到公网。Docker Desktop 如报 WSL 的凭证助手 `exec format error`，可以为这里用到的公开镜像单独使用临时、空的 `DOCKER_CONFIG`；不用改现有 Docker 登录配置。
+
+有预构建 WASM 时可临时打包，不声称等同全源码编译：使用 `VITE_WEBVSP_AGENT_SAME_ORIGIN=1 npm run build` 生成前端，从仓库根将 `web/frontend/dist` 内容放入新构建目录的 `dist/`，同时复制 `deploy/docker/nginx.conf`、`deploy/docker/SOURCE.txt`、`LICENSE` 到这个构建目录根。用 [备用 Dockerfile](prebuilt-web.Dockerfile) 构建并设置 `WEBVSP_WEB_IMAGE`；普通 [Dockerfile](../../Dockerfile) 仍是正式构建路径。
 
 ## 端口与变量
 
@@ -111,5 +133,22 @@ curl -fsSI http://127.0.0.1:8090/wasm/vsp.wasm | grep -iE 'content-type|cross-or
   会话读取同一工作区。
 - Agent 可读取当前模型、提交隔离式迎角扫描（独立 Worker + 独立 VSPAERO 进程），
   结果带模型快照摘要与残差，并按作业 ID 查询。求解器不支持带地面效应的快照。
-- 模型参数写入、报告下载鉴权、多用户账号仍未实现；VSPAERO 为单线程。
-- 容器不保存浏览器工作区文件；工作区在浏览器内，关闭标签页前请下载副本。
+- Agent 可以编辑隔离候选，再将候选另存到浏览器工作区；`apply` 另有审批，不等于另存。报告下载鉴权、多用户账号未实现；VSPAERO 为单线程。
+- 工作区保存在该浏览器和入口域名的 IndexedDB，不在 `/data`；清除站点数据或换浏览器不会带过去，需要时下载副本。
+- [Agent A/B 端到端审计](../../docs/trace-observability/agent-ab.md)包括通过同源 Docker 服务做故障回归，不需发布后端端口。
+
+## 固定模型测试与运行审计（2026-11-28）
+
+`opencode-go.yaml` 把 Agent 的模型和端点固定为 `deepseek-v4.1-flash` 与
+`https://opencode.ai/inference/openai/v1`（`WEBVSP_AGENT_FIXED_PROVIDER=1`）。此时
+`PUT /api/agent3/provider` 与 `POST /api/agent3/provider/test` 返回 409，数据库里保存过的旧
+provider 设置也不会覆盖环境变量。密钥只从 `WEBVSP_AGENT_ENV_FILE` 指向的私有文件读取（保持
+0600、位于仓库和镜像之外）。当前该端点对最小请求返回 **HTTP 402**（余额不足）；失败会作为
+`run.status=failed` 和 `PROVIDER_PAYMENT_REQUIRED` 错误事件出现；上游 HTTP 状态单独列为 `provider_http_status: 402`，不会暴露供应商原始正文、重试 402 或静默回退到其他模型。连接测试接口的外层状态仍为 502，使用 `detail` 中的结构化字段区分上游失败。
+
+`compose.audit.yaml` 另开可选的运行审计（`WEBVSP_AGENT_TRACE_AUDIT=1`），按 run 记录模型调用
+及用量、工具包装进入/返回、Registry 分发、浏览器 RPC 起止与运行时拒绝，不含消息正文或推理。异步 VSPAERO 作业另记录后台采集开始／结束、轮询次数与已存产物 ID；结束事件可能晚于聊天轮次，且不代替作业状态或收敛检查。
+读取：`GET /api/agent3/runs/{run_id}/audit?after=0&limit=100`，返回
+`{run_id, recorded, items, next_after}`；`recorded=false` 表示该轮未开启采集或历史无数据。
+测试镜像与证据归档目录：`webvsp:agent-depth` / `webvsp-agent:agent-depth`，
+`~/.local/state/webvsp/agent-depth-2026-11-28/`。

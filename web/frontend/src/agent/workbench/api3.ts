@@ -89,7 +89,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     let detail: unknown = response.statusText
     try { detail = (await response.json()).detail ?? detail } catch { /* not json */ }
-    throw new Error(typeof detail === 'string' ? detail : JSON.stringify(detail))
+    const message = typeof detail === 'string' ? detail : (detail as { message?: unknown })?.message
+    throw new Error(typeof message === 'string' ? message : JSON.stringify(detail))
   }
   return response.json() as Promise<T>
 }

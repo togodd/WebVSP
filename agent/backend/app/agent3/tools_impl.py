@@ -192,9 +192,28 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         # result, instead of letting the model imitate them.
         available = {spec.name for spec in registry.specs()}
         missing = [tool for tool in loaded.get("allowed_tools") or [] if tool not in available]
+        requested = args.get("section")
+        try:
+            index = skills.model_sections(loaded["body"], requested)
+        except ValueError as error:
+            raise ToolError(str(error), code="SKILL_SECTION_INVALID") from error
+        # Keep the directory bounded independently of how a package was authored.
+        index["section_count"] = len(index["sections"])
+        index["sections"] = [{**item, "heading": (item["heading"] or "")[:120] or None}
+                             for item in index["sections"][:30]]
+        body = index["body"]
+        # An opaque truncated prefix hides the directory and may leave an unsafe
+        # partial example. Make large bodies explicitly navigable instead.
+        oversized = len(json.dumps(body, ensure_ascii=False)) > 10_000
+        if oversized and requested is None:
+            index["body"] = None
+            index["next_action"] = "Call skill_load again with section=<index> from sections."
+        elif oversized:
+            raise ToolError("This section is too large for one model observation; split the source skill into smaller headings.",
+                            code="SKILL_SECTION_TOO_LARGE", section=requested)
         return ToolResult(call_id="", ok=True, summary=f"已载入 {loaded['name']}",
-                          data={"name": loaded["name"], "body": loaded["body"],
-                                "unavailable_tools": missing,
+                          data={"name": loaded["name"], "version": loaded["version"], "digest": loaded["digest"],
+                                **index, "unavailable_tools": missing,
                                 "tool_precedence": "工具说明与系统规则优先于技能正文；技能里提到的操作若已有专用工具，用专用工具。"})
 
     def skill_run(args: dict[str, Any]) -> ToolResult:
@@ -207,12 +226,10 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                                     digest=(pins.get(name) or {}).get("digest"))
         if loaded is None:
             raise RuntimeError("Skill 不存在或未启用")
-        available = loaded.get("scripts") or []
-        if script not in available:
-            if len(available) == 1:
-                script = available[0]
-            else:
-                raise RuntimeError(f"Skill 没有脚本 {script}；可用：{', '.join(available)}")
+        try:
+            script = skills_module.resolve_script(script, loaded.get("scripts") or [])
+        except ValueError as error:
+            raise RuntimeError(str(error)) from error
         source = (Path(loaded["path"]) / "scripts" / script).read_text(encoding="utf-8")
         payload = args.get("args") or {}
         # Run inside the page's Pyodide session; the script's run() gets the payload.
@@ -519,8 +536,9 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                  effect="read", parameters=_schema({"query": {"type": "string"}, "limit": {"type": "integer"}}, ["query"])),
         ToolSpec(name="skill.list", description="列出本项目可用的 Skills", family="skills",
                  effect="read", parameters=_schema({})),
-        ToolSpec(name="skill.load", description="载入一个已启用的 Skill 正文", family="skills",
-                 effect="read", parameters=_schema({"name": {"type": "string"}}, ["name"])),
+        ToolSpec(name="skill.load", description="载入已启用 Skill；正文较长时先返回分节目录，再用 section 获取所需节。", family="skills",
+                 effect="read", parameters=_schema({"name": {"type": "string"},
+                     "section": {"type": "integer", "minimum": 1, "description": "目录中的分节编号，从 1 开始。"}}, ["name"])),
         ToolSpec(name="skill.run", description="运行已启用 Skill 里的 Python 脚本（需确认）", family="skills",
                  effect="execute", parameters=_schema({
                      "skill": {"type": "string"}, "script": {"type": "string"},
@@ -559,16 +577,18 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                                                         "meters_per_native_unit": {"type": "number"}, "air_density_kg_m3": {"type": "number"},
                                                         "mach": {"type": "number"}, "reynolds": {"type": "number"}, "beta_deg": {"type": "number"}},
                                                         ["snapshot_sha256", "meters_per_native_unit", "air_density_kg_m3", "mach", "reynolds", "beta_deg"])})),
-        ToolSpec(name="candidate.create", description="创建一个候选改动（不修改模型）", family="candidate",
+        ToolSpec(name="candidate.create",
+                 description="Legacy project change-list only: store an objective and a JSON diff for recording. It does not build, open, modify or save any .vsp3 and cannot produce a native candidate. For a real geometry variant use design_candidate_create with a frozen base_ref.",
+                 family="candidate",
                  effect="write", parameters=_schema({
                      "changes": {"type": "array", "items": {"type": "object"}},
                      "objective": {"type": "string"}}, ["changes"]),
                  requires_approval=False),
-        ToolSpec(name="candidate.list", description="列出本项目的候选及其状态", family="candidate",
+        ToolSpec(name="candidate.list", description="List legacy change-list candidates (never native .vsp3 candidates). Use design_candidate_list for built variants.", family="candidate",
                  effect="read", parameters=_schema({})),
-        ToolSpec(name="candidate.compare", description="按证据比较候选；没有数据的候选不参与排名", family="candidate",
+        ToolSpec(name="candidate.compare", description="Compare legacy change-list candidates by supplied evidence only; no numeric or native verification. Native variants: design_candidate_compare.", family="candidate",
                  effect="read", parameters=_schema({"evidence": {"type": "object"}})),
-        ToolSpec(name="candidate.promote", description="把候选写回模型；要求基线未变并逐项回读（需确认）", family="candidate",
+        ToolSpec(name="candidate.promote", description="Apply a legacy change-list candidate to the project record; this is not a native model edit. To replace the live model with a built variant use design_candidate_apply (approval required).", family="candidate",
                  effect="write", parameters=_schema({"candidate_id": {"type": "string"}}, ["candidate_id"]),
                  requires_approval=True),
     ]
@@ -622,13 +642,17 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                 term in (item.name + " " + item.family + " " + item.description).casefold() for term in terms)]
             return ToolResult(call_id="", ok=True, summary=f"{len(matches)} matching tools", data={
                 "tools": [{"name": exposed_name(item.name), "description": item.description,
-                           "available": item.host != "page" or connected,
+                           "host": item.host or "backend",
+                           "requires_page": item.host == "page",
+                           # Only a page-hosted tool's availability follows from this run's
+                           # connection; backend tools may still need a page, so do not claim more.
+                           "available": connected if item.host == "page" else None,
                            "approval_required": registry.needs_approval(item)} for item in matches[:12]],
             })
 
         registry.register(ToolSpec(name="context_get", description="Read this run's browser connection and available operation modes.",
                                    family="context", effect="read", parameters=_schema({})), context_get)
-        registry.register(ToolSpec(name="capability_find", description="Search the registered WebVSP tool names and descriptions by keyword.",
+        registry.register(ToolSpec(name="capability_find", description="Search registered WebVSP tools by keyword. Each hit reports its host; availability is only known for page-hosted tools (this run's browser), and a backend tool may still need a connected page.",
                                    family="context", effect="read", parameters=_schema({"query": {"type": "string", "maxLength": 200}}, ["query"])), capability_find)
     from app.agent3.task_tools import register_task_tools
     register_task_tools(registry, runtime, project_id)

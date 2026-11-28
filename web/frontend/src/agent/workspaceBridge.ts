@@ -161,18 +161,35 @@ export async function runAgentWorkspace(api: string, target: BrowserRunTarget, a
       if (exists && args.overwrite !== true) {
         return { ok: false, code: 'FILE_EXISTS', message: 'Choose a new path or pass overwrite with a version.', effect_state: 'no_change' }
       }
-      // engineWriteFile creates missing folders and persists; it also takes the
-      // workspace mutation guard itself, so this path must not wrap it again.
-      const { engineWriteFile } = await import('../api/wasmEngine')
+      const { engineWriteFile, readPersistedWorkspaceFile } = await import('../api/wasmEngine')
+      const evidence = { path: path.slice(WORKSPACE_ROOT.length + 1), expected_sha256: digest }
       try {
         await engineWriteFile(path, bytes)
       } catch (error) {
+        // A checkpoint can fail after the live file has already changed.
         const message = error instanceof Error ? error.message : String(error)
-        return { ok: false, code: 'WRITE_FAILED', message, effect_state: 'no_change' }
+        return { ...evidence, ok: false, code: 'WRITE_FAILED',
+          message: `写入未完成验证：${message}。请核对持久化工作区后再决定是否重试。`, effect_state: 'unknown',
+          durability_status: 'unknown', durable_sha256: null }
+      } finally {
+        void useWorkspaceFiles.getState().refresh(true).catch(() => {})
       }
-      void useWorkspaceFiles.getState().refresh(true).catch(() => {})
-      return { summary: `已写入 ${String(args.path)}`, path: String(args.path), byte_count: bytes.length,
-        sha256: digest, file_version: digest, effect_state: 'committed' }
+      let durableDigest: string | null
+      try {
+        const persisted = await readPersistedWorkspaceFile(path)
+        durableDigest = persisted === null ? null : await fingerprint(persisted)
+      } catch {
+        return { ...evidence, ok: false, code: 'DURABLE_VERIFICATION_UNKNOWN',
+          message: '写入事务已返回，但无法读取持久化文件以核验。不要自动重试。', effect_state: 'unknown',
+          durability_status: 'unknown', durable_sha256: null }
+      }
+      if (durableDigest !== digest) {
+        return { ...evidence, ok: false, code: durableDigest === null ? 'DURABLE_FILE_MISSING' : 'DURABLE_DIGEST_MISMATCH',
+          message: durableDigest === null ? '持久化核验未找到目标文件；不要自动重试。' : '持久化目标文件的摘要与候选不一致；不要自动重试。',
+          effect_state: 'unknown', durability_status: 'mismatch', durable_sha256: durableDigest }
+      }
+      return { ...evidence, ok: true, summary: `已写入并核验 ${evidence.path}`, byte_count: bytes.length,
+        sha256: digest, file_version: digest, effect_state: 'committed', durability_status: 'verified', durable_sha256: durableDigest }
     }
     default: throw new Error('Unknown workspace operation.')
   }

@@ -9,6 +9,8 @@ from typing import Any
 from uuid import uuid4
 
 from app.agent3.browser_target import call_browser
+from app.agent3.models import new_id
+from app.agent3.run_audit import RunAudit, safe_id
 from app.domain.schemas import TaskStatus, TaskType
 from app.tasks.runner import TaskCancelled, TaskContext
 
@@ -109,8 +111,48 @@ def sweep_record(result: Any, inputs: dict[str, Any]) -> dict[str, Any]:
 def collect_isolated_sweep(state: Any, context: TaskContext) -> dict[str, Any]:
     task = context.task
     data = task.payload
+    audit = None
+    meta: dict[str, str] = {}
+    if isinstance(data.get("audit_origin"), dict):
+        origin = data["audit_origin"]
+        if (call_id := safe_id(origin.get("call_id"))) and (attempt_id := safe_id(origin.get("attempt_id"))):
+            try:
+                run = state.a3store.get_run(data["agent_run_id"])
+                thread = state.a3store.get_thread(run.thread_id) if run else None
+                if thread and thread.project_id == task.project_id:
+                    audit = RunAudit(state.a3store, run.thread_id, run.id)
+                    meta = {"call_id": call_id, "attempt_id": attempt_id, "task_id": task.id,
+                            "collection_id": new_id("collect_")}
+            except Exception:
+                pass  # The audit must never change the outcome of a solver task.
+
+    def emit(kind: str, **details: Any):
+        if audit is not None:
+            audit.emit(kind, **meta, **details)
+
+    emit("solver_collection_started")
+    started = time.monotonic()
+    counts = {"status_checks": 0, "cancel_requests": 0}
+    try:
+        result = _collect(state, context, counts)
+    except TaskCancelled:
+        emit("solver_collection_finished", outcome="cancelled", duration_ms=round((time.monotonic() - started) * 1000, 1), **counts)
+        raise
+    except Exception as error:
+        emit("solver_collection_finished", outcome="failed", error_type=safe_id(type(error).__name__),
+             duration_ms=round((time.monotonic() - started) * 1000, 1), **counts)
+        raise
+    emit("solver_collection_finished", outcome="artifact_stored", artifact_id=result["artifact_id"], cases=result["cases"],
+         duration_ms=round((time.monotonic() - started) * 1000, 1), **counts)
+    return result
+
+
+def _collect(state: Any, context: TaskContext, counts: dict[str, int]) -> dict[str, Any]:
+    task = context.task
+    data = task.payload
 
     def page(api: str) -> dict:
+        counts["status_checks" if api == "engineering_analysis_status" else "cancel_requests"] += 1
         reply = call_browser(state, data["browser_session_id"], task.project_id, data["agent_run_id"],
                              api, {"job_ref": data["job_ref"]})
         if not isinstance(reply, dict) or reply.get("ok") is False:

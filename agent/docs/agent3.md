@@ -67,6 +67,22 @@ marked interrupted on startup instead of disappearing.
   and the `ask_user` schema intercepted by native human-in-the-loop middleware.
 - `app/agent3/workspace_tools.py` — workspace list/read/write plus plan → apply → restore
   and `operation_get_receipt`; cleanup is reversible (trash), scoped to the run's browser.
+  `workspace_save_candidate` reports success only if the target's IndexedDB record is read
+  back and matches the candidate SHA-256. Its tool result carries `expected_sha256`,
+  `durable_sha256` and `durability_status` (`verified`, `mismatch`, or `unknown`). A
+  failed or unknown verification does not imply that the live file was unchanged. This
+  is a content check at readback time, not proof that this call first produced that version;
+  `workspace_read` still reads the live workspace, and cleanup receipts do not cover saves.
+  For a requested `.vsp3` copy of a named candidate, the model is instructed to call the
+  dedicated save tool first, without previewing or inspecting unless a geometry check is
+  requested (create an isolated candidate first if geometry changes are needed), never to infer
+  persistence from a live read or a different archive path. A LangChain save guard stops
+  further model calls and mutating dispatch in the current run after an explicit save
+  returns an unknown durable outcome. It records a `source: runtime` notice in the normal
+  conversation/SSE stream, rejects unexecuted approval siblings in the same tool batch,
+  and pauses an active plan instead of marking it complete. This is a run-scoped fence,
+  not a persistent ban for later user turns. Known refusals and known readback mismatches
+  still return to the model as ordinary tool results.
 - `app/agent3/engineering_tools.py` — `model_inspect`, `geometry_inspect`,
   `analysis_submit`, `analysis_get_run`, `analysis_list`, `analysis_cancel`,
   `evidence_verify`, `artifact_build_report`, and `artifact_get`; project- and

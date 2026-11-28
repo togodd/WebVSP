@@ -41,6 +41,8 @@ class Browser:
         if api in self.override:
             value = self.override[api]
             return value(args) if callable(value) else value
+        if api == "engineering_model_inspect":
+            return {"identity": IDENTITY, "context": CONTEXT, "fileName": "demo.vsp3", "geometries": [], "selectedGeometryIds": []}
         if api == "engineering_design_snapshot":
             return {**encoded(b"base"), "identity": IDENTITY, "context": CONTEXT, "model_name": "",
                     "geometry_count": 0, "geometry_types": ["WING", "FUSELAGE"]}
@@ -63,8 +65,10 @@ class Browser:
                     "solver_build": args["solver_build"]}
         if api == "agent_workspace_write_bytes":
             self.archived.append((args["path"], args["snapshot_sha256"] if "snapshot_sha256" in args else args.get("sha256")))
-            return {"ok": True, "path": args["path"], "byte_count": len(base64.b64decode(args["base64"])),
-                    "sha256": args["sha256"], "effect_state": "committed"}
+            digest = args["sha256"]
+            return {"ok": True, "effect_state": "committed", "durability_status": "verified", "path": args["path"],
+                    "expected_sha256": digest, "durable_sha256": digest, "sha256": digest, "file_version": digest,
+                    "byte_count": len(base64.b64decode(args["base64"])), "summary": "Saved"}
         if api == "engineering_design_blank_base":
             return {**encoded(b"blank-base"), "geometry_count": 0, "geometry_types": ["WING", "FUSELAGE", "POD"]}
         if api == "engineering_design_candidate_apply_new_model":
@@ -141,7 +145,10 @@ def test_snapshot_and_native_candidate_stay_project_bound_and_durable(fixture):
     runtime, browser, _ = fixture
     registry = tools(runtime)
     candidate = make_candidate(registry)
-    assert [api for api, _ in browser.calls] == ["engineering_design_snapshot", "engineering_design_candidate_create",
+    # A snapshot also records the verified model hierarchy in the same transaction so
+    # later name edits can be rejected without a second live read.
+    assert [api for api, _ in browser.calls] == ["engineering_design_snapshot", "engineering_model_inspect",
+                                                 "engineering_design_candidate_create",
                                                  "agent_workspace_write_bytes"]
     assert candidate["analysis_status"] == "not_run" and "score" not in candidate
     assert "snapshot_base64" not in candidate
@@ -154,6 +161,66 @@ def test_snapshot_and_native_candidate_stay_project_bound_and_durable(fixture):
     assert len(browser.calls) == before
 
 
+def test_live_reference_is_rejected_before_candidate_dispatch(fixture):
+    runtime, browser, _ = fixture
+    registry = tools(runtime)
+    live = _bind_model("p", BrowserIdentity.model_validate(IDENTITY))
+    rejected = run(registry, "candidate_create", base_ref=live, operations=OPS)
+    assert rejected.data["error"]["code"] == "BASE_REF_REQUIRED"
+    assert "design_snapshot(model_ref)" in rejected.data["error"]["next_action"]
+    assert browser.calls == []
+    frozen = base_capture(registry)
+    assert frozen["base_ref"].startswith("base_")
+    assert run(registry, "candidate_create", base_ref=frozen["base_ref"], operations=OPS).ok
+
+
+def _snapshot_with(fixture, geometries):
+    _, browser, _ = fixture
+    browser.override["engineering_model_inspect"] = {
+        "identity": IDENTITY, "context": CONTEXT, "fileName": "demo.vsp3",
+        "geometries": geometries, "selectedGeometryIds": [],
+    }
+    return base_capture(tools(fixture[0]))
+
+
+def test_two_parts_with_the_same_name_cannot_be_edited_by_name(fixture):
+    wing = lambda geometry_id, parent: {"id": geometry_id, "name": "Wing", "type": "WING",
+                                        "parentId": parent, "childIds": [], "shown": True}
+    base = _snapshot_with(fixture, [wing("red", None), wing("blue", None)])
+    assert base["geometries"][0]["name"] == "Wing" and base["geometry_ids"] == ["red", "blue"]
+    registry = tools(fixture[0])
+    _, browser, _ = fixture
+    before = list(browser.calls)
+    result = run(registry, "candidate_create", base_ref=base["base_ref"],
+                 operations=[{"kind": "set_parameter", "target": {"name": "Wing"},
+                              "parameter": {"name": "Sweep", "group": "XSec"}, "value": 25}])
+    assert result.data["error"]["code"] == "AMBIGUOUS_TARGET"
+    assert "geometry_id" in result.data["error"]["next_action"]
+    assert browser.calls == before, "ambiguous target must be rejected before a candidate is built"
+
+
+def test_a_parameter_ref_cannot_target_a_part_this_build_creates(fixture):
+    base = _snapshot_with(fixture, [{"id": "g1", "name": "Wing", "type": "WING",
+                                     "parentId": None, "childIds": [], "shown": True}])
+    registry = tools(fixture[0])
+    result = run(registry, "candidate_create", base_ref=base["base_ref"], operations=[
+        {"kind": "add_geometry", "ref": "new-wing", "type": "WING"},
+        {"kind": "set_parameter", "target": {"ref": "new-wing"}, "parameter": {"parameter_ref": "p1"}, "value": 3}])
+    assert result.data["error"]["code"] == "PARAMETER_REF_OUT_OF_SCOPE"
+    assert "by name and group" in result.data["error"]["next_action"]
+
+
+def test_legacy_hex_base_reference_still_resolves_to_a_project_owned_artifact(fixture):
+    runtime, _, _ = fixture
+    registry = tools(runtime)
+    ref = "b" * 32
+    item = runtime.state.artifacts.create(artifact_id=ref, project_id="p", artifact_type="design_base_vsp3",
+        data=b"base", metadata={"model_name": "", "geometry_count": 0, "base_revision": 21, "model_ref": "legacy"})
+    runtime.state.database.save_artifact(item)
+    assert run(registry, "candidate_create", base_ref=ref, operations=OPS).ok
+    assert run(tools(runtime, "other"), "candidate_create", base_ref=ref, operations=OPS).data["error"]["code"] == "DESIGN_NOT_FOUND"
+
+
 def test_schema_rejects_invalid_references_and_nonfinite_values(fixture):
     runtime, browser, _ = fixture
     registry = tools(runtime)
@@ -162,7 +229,8 @@ def test_schema_rejects_invalid_references_and_nonfinite_values(fixture):
                        [OPS[0], OPS[0]], [{"kind": "run_python"}]):
         result = run(registry, "candidate_create", base_ref=base["base_ref"], operations=operations)
         assert result.data["error"]["code"] == "INVALID_ARGUMENT"
-    assert len(browser.calls) == 1
+    # Only the base capture touched the browser; no invalid candidate was dispatched.
+    assert [api for api, _ in browser.calls] == ["engineering_design_snapshot", "engineering_model_inspect"]
 
 
 @pytest.mark.parametrize("count", [37, 128])
@@ -325,12 +393,26 @@ def test_every_candidate_is_archived_in_the_workspace(fixture):
     assert candidate["archived_path"] == path
 
 
-def test_archiving_failure_does_not_lose_the_candidate(fixture):
+@pytest.mark.parametrize("reply,code,effect", [
+    ({"ok": False, "code": "FILE_EXISTS", "message": "exists", "effect_state": "no_change"},
+     "FILE_EXISTS", "no_change"),
+    ({"ok": False, "code": "DURABLE_DIGEST_MISMATCH", "effect_state": "unknown", "durability_status": "mismatch",
+      "durable_sha256": "a" * 64, "message": "Wrong bytes"}, "DURABLE_DIGEST_MISMATCH", "unknown"),
+    ({"ok": True, "effect_state": "committed"}, "BROWSER_PROTOCOL_ERROR", "unknown"),
+    (None, "BROWSER_PROTOCOL_ERROR", "unknown"),
+])
+def test_unverified_archive_is_not_reported_as_saved_and_does_not_lose_the_candidate(fixture, reply, code, effect):
     runtime, browser, _ = fixture
-    browser.override["agent_workspace_write_bytes"] = {"ok": False, "code": "FILE_EXISTS", "message": "exists"}
+    browser.override["agent_workspace_write_bytes"] = reply
     candidate = make_candidate(tools(runtime))
-    assert candidate["candidate_ref"] and "archive_error" not in candidate
-    assert candidate["archived_path"].startswith("candidates/")
+    assert candidate["candidate_ref"] and runtime.state.artifacts.read_bytes(candidate["snapshot_sha256"]) == b"candidate"
+    assert candidate["archive_error"] and "archived_path" not in candidate
+    assert candidate["archive_failure"]["code"] == code
+    assert candidate["archive_failure"]["effect_state"] == effect
+    if code == "FILE_EXISTS":
+        assert "different path" in candidate["archive_hint"] and "identical" not in str(candidate)
+    else:
+        assert "Reload" in candidate["archive_hint"]
 
 
 def test_component_edit_builds_a_new_version_with_lineage(fixture):

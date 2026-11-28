@@ -13,13 +13,15 @@ from pydantic import (AliasChoices, BaseModel, Field, StringConstraints, Validat
                       field_validator, model_validator)
 
 from app.agent3.engineering_tools import (
-    AlphaSweep, BrowserContext, BrowserIdentity, Identifier, Number, ScopeError, Strict,
+    AlphaSweep, BrowserContext, BrowserIdentity, BrowserModel, Identifier, Number, ScopeError, Strict,
     _bind_model, _descriptor, _failure, _result,
 )
 from app.agent3.isolated_jobs import PROVENANCE, compatible_sweep
 from app.agent3.models import ToolResult, ToolSpec
+from app.agent3.run_audit import solver_audit_origin
 from app.agent3.sweep_comparison import compare_sweeps
 from app.agent3.tools import Registry, ToolError
+from app.agent3.workspace_tools import write_workspace_bytes
 from app.compute.host import Cancelled
 from app.domain.schemas import Artifact, TaskStatus, TaskType
 
@@ -62,7 +64,7 @@ class NewTarget(Strict):
 
 class NamedTarget(Strict):
     name: str = Field(min_length=1, max_length=120,
-                      description="Geometry name, resolved at build time. Stable across rebuilds, unlike ids.")
+                      description="Exact name, allowed only when case-insensitively unique. For same-named parts inspect the hierarchy and pass the confirmed geometry_id.")
 
 
 Target = ExistingTarget | NewTarget | NamedTarget
@@ -93,10 +95,13 @@ class AddGeometry(Strict):
 
 class SetParameter(Strict):
     kind: Literal["set_parameter"]
+    # ``parameter_ref`` is meaningful only in the model instance that produced it.
+    # Keep the full observed name/group pair available for readback validation.
+    """Set one scoped native parameter and require the value to read back on that exact part and section."""
     note: str | None = Field(default=None, max_length=200, description="Free-text remark; ignored by the build.")
     target: Target
-    section: Section | None = Field(default=None, description="Explicit native station. For a single-panel WING only, omitted panel inputs (Taper/Sweep/Dihedral/chords) resolve to station 1 and are reported as resolved_section. Multi-panel wings require a station; explicit station 0 is never redirected.")
-    parameter: ParameterId | ParameterName
+    section: Section | None = Field(default=None, description="Use the native indices reported by geometry inspection on an existing part. Multi-panel wings require a station for panel inputs; a single panel may default to station 1. Station 0 is the root airfoil, not a panel; some named panel inputs at 0 redirect to 1 (see section_resolution).")
+    parameter: ParameterId | ParameterName = Field(description="Use the exact scoped native parameter. For leading-edge sweep when Sweep_Location is 0, use name=Sweep, group=XSec and the chosen wing panel. Never substitute a whole-wing size or Sec_Sweep for that angle.")
     value: Number | None = Field(default=None,
         description="Absolute value in the parameter's native OpenVSP units. Give this, or one of the deltas below.")
     # Fine tuning without a read-first round trip: the page resolves the current value.
@@ -234,7 +239,8 @@ def _validate_sweep_locations(operations: list[Operation]) -> None:
 
 
 class CreateCandidate(Strict):
-    base_ref: Identifier = Field(description="Frozen base_ref from design_snapshot. Reuse it across alternatives.")
+    base_ref: Identifier = Field(pattern=r"^(?:base_)?[0-9a-f]{32}$",
+        description="The frozen base_… token returned by design_snapshot (current open model) or design_new_base (empty vehicle). Pass exactly that return value before building. Never pass a model_ref, geometry_id, or local ref.")
     operations: list[Operation] = Field(min_length=1, max_length=_MAX_OPERATIONS)
 
     @field_validator("operations", mode="before")
@@ -482,6 +488,11 @@ class NativeSnapshot(Strict):
 class ReadParameter(Strict):
     parameter_ref: Identifier
     name: Identifier
+    # Native provenance from the page, so a caller can match this receipt against
+    # the value it read before the build without trusting a bare name.
+    group: str | None = None
+    groupName: str | None = None
+    container: str | None = None
     previous: Number
     actual: Number
     # VSP may recompute a derived parameter: report what was asked and what took effect.
@@ -698,28 +709,28 @@ def _verify_readback(operations: list[Operation], items: list[ReadOperation]) ->
 def _archive_candidate(runtime: Any, item: Any, data: bytes, label: str | None) -> dict[str, Any]:
     """Write every candidate into the workspace.
 
-    Keeping intermediate designs is the default, not a decision the model may skip when
-    it is busy: each created candidate is archived as a file, and the receipt names it.
-    A workspace that cannot be written does not fail the build.
+    Keeping intermediate designs is the default. Report the archived path only if the
+    browser verifies it; an unconfirmed archive does not fail the build.
     """
     if not getattr(runtime, "_browser_session", None) or not getattr(runtime, "_browser_run", None):
         return {}
     safe = re.sub(r"[^A-Za-z0-9._-]+", "_", label or "candidate").strip("._")[:60] or "candidate"
     path = f"candidates/{safe}-{item.id[:8]}.vsp3"
     try:
-        reply = runtime.browser_call("agent_workspace_write_bytes", {
-            "path": path, "base64": base64.b64encode(data).decode("ascii"),
-            "sha256": item.content_hash, "overwrite": False,
-        })
+        result = write_workspace_bytes(runtime.browser_call, path=path, data=data,
+                                       sha256=item.content_hash, overwrite=False)
     except Exception as error:  # noqa: BLE001 - archiving must not lose the build
-        detail = getattr(error, "data", None) or str(error)
-        return {"archive_error": str(detail)[:300], "archive_hint": "Save it with workspace_save_candidate."}
-    if isinstance(reply, dict) and reply.get("ok") is False:
-        code = reply.get("code")
-        if code == "FILE_EXISTS":
-            return {"archived_path": path, "archive_note": "An identical path already exists; keep it or save under another name."}
-        return {"archive_error": str(reply.get("message") or code), "archive_hint": "Save it with workspace_save_candidate."}
-    return {"archived_path": path, "archive_note": "Archived in the workspace; mention this path in the final answer."}
+        return {"archive_error": str(error)[:300],
+                "archive_hint": "Reload the project tab and check the workspace before saving with workspace_save_candidate."}
+    if result.ok:
+        return {"archived_path": path, "archive_note": "Archived in the workspace; mention this path in the final answer."}
+    if result.data.get("code") == "FILE_EXISTS":
+        hint = "This path is occupied; choose a different path with workspace_save_candidate."
+    elif result.data.get("effect_state") == "no_change":
+        hint = "Save it with workspace_save_candidate."
+    else:
+        hint = "Reload the project tab and check the workspace before saving with workspace_save_candidate."
+    return {"archive_error": str(result.error)[:300], "archive_hint": hint, "archive_failure": result.data}
 
 
 def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> None:
@@ -799,8 +810,20 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
             raise ScopeError("SNAPSHOT_UNAVAILABLE", "Snapshot bytes failed integrity verification.", "Capture a fresh model snapshot.")
         return {"snapshot_sha256": item.content_hash, "snapshot_base64": base64.b64encode(data).decode("ascii")}
 
+    def live_model():
+        if not getattr(runtime, "_browser_session", None) or not getattr(runtime, "_browser_run", None):
+            raise ScopeError("HOST_OFFLINE", "A WebVSP browser bound to this run is required.",
+                             "Send the request from the project tab with the model open.")
+        result = runtime.browser_call("engineering_model_inspect", {})
+        try:
+            return BrowserModel.model_validate(result)
+        except ValidationError as error:
+            raise ScopeError("INVALID_HOST_RESPONSE", "The browser returned an invalid model hierarchy.",
+                             "Reconnect WebVSP and inspect the model again.") from error
+
     def save(kind: str, data: bytes, meta: dict[str, Any], parent: str | None = None) -> Artifact:
-        artifact = state.artifacts.create(artifact_id=uuid4().hex, project_id=project_id, artifact_type=kind,
+        ref = ("base_" if kind == _BASE_TYPE else "") + uuid4().hex
+        artifact = state.artifacts.create(artifact_id=ref, project_id=project_id, artifact_type=kind,
                                           data=data, metadata=meta, parent_artifact_id=parent)
         return state.database.save_artifact(artifact)
 
@@ -817,6 +840,14 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
         result = {"base_revision": receipt.context.engineRevision, "model_ref": args.model_ref,
                   "model_name": receipt.model_name, "geometry_count": receipt.geometry_count,
                   "geometry_types": receipt.geometry_types}
+        model = live_model()
+        if model.identity != receipt.identity or model.context.engineRevision != receipt.context.engineRevision:
+            raise ScopeError("STALE_MODEL", "The model changed between snapshot and geometry signature capture.",
+                             "Read the model again and take a new isolated snapshot.")
+        result["geometry_ids"] = [geom.id for geom in model.geometries]
+        result["geometries"] = [{"id": geom.id, "name": geom.name, "type": geom.type,
+                                  "parent_id": geom.parentId, "children": geom.childIds[:32]}
+                                 for geom in model.geometries[:128]]
         item = save(_BASE_TYPE, _decode(receipt.snapshot_base64, receipt.snapshot_sha256), {
             **result, "identity": receipt.identity.model_dump(),
         })
@@ -840,6 +871,36 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
 
     def create(args: CreateCandidate) -> ToolResult:
         base = project_artifact(args.base_ref, _BASE_TYPE)
+        metadata = base.metadata or {}
+        hierarchy = metadata.get("geometries")
+        existing_ids = set(metadata.get("geometry_ids", []))
+        additions: set[str] = set()
+        for index, op in enumerate(args.operations):
+            target = getattr(op, "target", None)
+            if isinstance(target, NamedTarget) and isinstance(hierarchy, list):
+                requested = target.name.casefold()
+                base_matches = [geometry for geometry in hierarchy
+                                if str(geometry.get("name") or "").casefold() == requested]
+                already_added = requested in {name.casefold() for name in additions}
+                if len(base_matches) > 1 or already_added and not any(isinstance(x, AddGeometry) and
+                    str(x.name or "").casefold() == requested for x in args.operations[:index]):
+                    return _failure(ScopeError("AMBIGUOUS_TARGET", f"More than one geometry is named {target.name}.",
+                        "Read the hierarchy and use the selected geometry_id; do not select by name."))
+                if len(base_matches) == 0 and not already_added:
+                    return _failure(ScopeError("TARGET_NOT_FOUND", f"No geometry is named {target.name} in the frozen model.",
+                        "Inspect the frozen model and pass a geometry_id or a preceding local add_geometry ref."))
+            if isinstance(op, AddGeometry) and op.name:
+                additions.add(op.name)
+            if isinstance(op, SetParameter) and isinstance(op.parameter, ParameterId):
+                # A ref names one parameter in one model build. It cannot belong to a part
+                # this same candidate creates, and an explicit geometry must be a part of
+                # the frozen base. A unique name is resolved by the page within that part.
+                if isinstance(target, NewTarget) or (isinstance(target, ExistingTarget) and existing_ids
+                                                     and target.geometry_id not in existing_ids):
+                    return _failure(ScopeError("PARAMETER_REF_OUT_OF_SCOPE",
+                        "A parameter_ref can only address an existing geometry of the frozen model.",
+                        "Re-inspect that part and use its returned parameter_ref with its geometry_id; "
+                        "for a part created in this build, address the parameter by name and group."))
         operations = [op.model_dump(exclude_none=True) for op in args.operations]
         built: BuiltSnapshot = browser("candidate_create", {
             **payload(base), "model_name": base.metadata["model_name"], "operations": operations,
@@ -1071,7 +1132,8 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
         try:
             task = state.runner.submit(project_id=project_id, task_type=TaskType.isolated_vspaero,
                                        payload={"mode": "sweep", "job_ref": receipt.job_ref, "inputs": inputs,
-                                                "browser_session_id": runtime._browser_session, "agent_run_id": runtime._browser_run})
+                                                "browser_session_id": runtime._browser_session, "agent_run_id": runtime._browser_run,
+                                                 **({"audit_origin": origin} if (origin := solver_audit_origin()) else {})})
         except Exception:
             runtime.browser_call("engineering_analysis_cancel", {"job_ref": receipt.job_ref})
             raise
@@ -1180,6 +1242,11 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
         def run(raw: dict[str, Any]) -> ToolResult:
             if not project_id:
                 return _failure(ScopeError("PROJECT_REQUIRED", "No project is bound.", "Open a project in WebVSP."))
+            if schema is CreateCandidate:
+                ref = raw.get("base_ref")
+                if isinstance(ref, str) and ref.strip().startswith("model_"):
+                    return _failure(ScopeError("BASE_REF_REQUIRED", "A live model_ref is not a frozen base_ref.",
+                        "Call design_snapshot(model_ref), then pass its returned base_ref to design_candidate_create."))
             try:
                 return handler(schema.model_validate(raw))
             except ValidationError as error:
@@ -1198,7 +1265,7 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
              "Start a brand-new design from an EMPTY isolated vehicle. Use this for forward design from requirements so the currently open tab model is neither read nor treated as the baseline; then create candidates from the returned base_ref and promote one with design_candidate_apply.",
              host="page", effect="artifact")
     register("design_candidate_create", CreateCandidate, create,
-             "Build an isolated native .vsp3 variant from any base_ref (blank or captured) with ordered geometry, numeric parameter and NACA4 station operations. Values that OpenVSP derives from a driver are reported as recomputed (requested vs effective) instead of failing the build; adjust the driver if the effective value is wrong. No live edit or solver. Inspect model/geometry for existing IDs and native values; new geometry can be targeted by its local ref.",
+             "Build an isolated .vsp3 variant using ordered native operations. No live model edit or solver; displays the candidate and attempts an intermediate workspace archive. Read back the exact requested part, station, parameter, previous and actual value before saving. A recomputed value can differ from the request; an archive is not delivery to the user's path.",
              host="page", effect="artifact")
     register("design_component_edit", EditComponent, edit,
              "Edit an existing candidate in place and get a NEW version: batch up to 32 set_parameter / set_airfoil / "

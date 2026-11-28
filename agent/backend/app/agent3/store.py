@@ -26,6 +26,12 @@ CREATE TABLE IF NOT EXISTS a3_runs (
     started_at TEXT NOT NULL, finished_at TEXT
 );
 CREATE TABLE IF NOT EXISTS a3_run_hosts (run_id TEXT PRIMARY KEY, session_id TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS a3_run_audit (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT, thread_id TEXT NOT NULL, run_id TEXT NOT NULL,
+    kind TEXT NOT NULL, metadata TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS a3_run_audit_by_run ON a3_run_audit(run_id, seq);
+CREATE INDEX IF NOT EXISTS a3_run_audit_by_thread ON a3_run_audit(thread_id);
 CREATE TABLE IF NOT EXISTS a3_events (
     thread_id TEXT NOT NULL, seq INTEGER NOT NULL, type TEXT NOT NULL,
     payload TEXT NOT NULL, run_id TEXT, created_at TEXT NOT NULL,
@@ -286,6 +292,7 @@ class AgentStore:
             if row["phase"] in {'queued', 'running', 'waiting_approval', 'waiting_question'} or row["owner"] in {'queued', 'running', 'waiting_approval'}:
                 raise RunEnqueueConflict("THREAD_RUNNING", "会话仍有活跃任务；先停止再删除")
             connection.execute("DELETE FROM a3_events WHERE thread_id = ?", (thread_id,))
+            connection.execute("DELETE FROM a3_run_audit WHERE thread_id = ?", (thread_id,))
             connection.execute("DELETE FROM a3_run_hosts WHERE run_id IN (SELECT id FROM a3_runs WHERE thread_id = ?)", (thread_id,))
             connection.execute("DELETE FROM a3_runs WHERE thread_id = ?", (thread_id,))
             connection.execute("DELETE FROM a3_approvals WHERE thread_id = ?", (thread_id,))
@@ -418,7 +425,8 @@ class AgentStore:
 
     def finish_execution(self, thread_id: str, run_id: str, run_status: str, thread_status: str, *,
                          reason: str | None = None, task_status: str | None = None,
-                         checkpoint: dict[str, Any] | None = None, expected_activity: tuple[str, str | None] | None = None) -> bool:
+                         checkpoint: dict[str, Any] | None = None, expected_activity: tuple[str, str | None] | None = None,
+                         failure_details: dict[str, Any] | None = None) -> bool:
         """Complete/suspend one executing owner and publish its coherent final state."""
         with closing(self._connect(load_vec=False)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -444,7 +452,7 @@ class AgentStore:
                     task = EngineeringTaskStore._save_task(connection, task)
                     self._append_event(connection, thread_id, "task_progress", {"task": task}, run_id)
             if run_status == "failed" and reason:
-                self._append_event(connection, thread_id, "error", {"message": reason}, run_id)
+                self._append_event(connection, thread_id, "error", {**(failure_details or {}), "message": reason}, run_id)
             self._append_event(connection, thread_id, "run_state", {"status": thread_status, **({"reason": reason} if reason else {})}, run_id)
             return True
 
@@ -500,11 +508,15 @@ class AgentStore:
     def set_run_host(self, run_id: str, session_id: str) -> None:
         """Rebind a run after its tab reconnected under a new engine session."""
         with self._connect() as connection:
-            connection.execute(
-                "INSERT INTO a3_run_hosts (run_id, session_id) VALUES (?, ?)"
-                " ON CONFLICT(run_id) DO UPDATE SET session_id = excluded.session_id",
-                (run_id, session_id),
-            )
+            self._set_run_host(connection, run_id, session_id)
+
+    @staticmethod
+    def _set_run_host(connection: sqlite3.Connection, run_id: str, session_id: str) -> None:
+        connection.execute(
+            "INSERT INTO a3_run_hosts (run_id, session_id) VALUES (?, ?)"
+            " ON CONFLICT(run_id) DO UPDATE SET session_id = excluded.session_id",
+            (run_id, session_id),
+        )
 
     def run_host(self, run_id: str) -> str | None:
         with self._connect() as connection:
@@ -604,6 +616,15 @@ class AgentStore:
                 (thread_id,)).fetchone()
         return row["created_at"] if row is not None else None
 
+    def run_tool_results(self, thread_id: str, run_id: str, tool: str) -> list[Event]:
+        """Read one tool's receipts without scanning/paging unrelated thread history."""
+        with closing(self._connect(load_vec=False)) as connection:
+            rows = connection.execute(
+                "SELECT * FROM a3_events WHERE thread_id=? AND run_id=? AND type='tool_result' "
+                "AND json_extract(payload, '$.tool')=? ORDER BY seq", (thread_id, run_id, tool),
+            ).fetchall()
+        return [self._event(row) for row in rows]
+
     def list_events(self, thread_id: str, after: int = 0, limit: int = 500) -> list[Event]:
         with self._connect() as connection:
             rows = connection.execute(
@@ -611,6 +632,26 @@ class AgentStore:
                 (thread_id, after, limit),
             ).fetchall()
         return [self._event(row) for row in rows]
+
+    # ---------------------------------------------------------- operational audit
+
+    def append_audit(self, thread_id: str, run_id: str, kind: str, metadata: dict[str, Any]) -> None:
+        content = _json(metadata)
+        if len(content.encode("utf-8")) > 16_384:
+            raise ValueError("Audit metadata is not bounded")
+        with closing(self._connect(load_vec=False)) as connection, connection:
+            connection.execute("INSERT INTO a3_run_audit(thread_id,run_id,kind,metadata,created_at) "
+                               "SELECT thread_id,id,?,?,? FROM a3_runs WHERE id=? AND thread_id=?",
+                               (kind, content, utcnow().isoformat(), run_id, thread_id))
+
+    def read_audit(self, run_id: str, after: int, limit: int) -> tuple[bool, list[dict[str, Any]], int | None]:
+        with closing(self._connect(load_vec=False)) as connection:
+            rows = connection.execute("SELECT seq,kind,metadata,created_at FROM a3_run_audit "
+                                      "WHERE run_id=? AND seq>? ORDER BY seq LIMIT ?", (run_id, after, limit + 1)).fetchall()
+            recorded = bool(rows) or bool(connection.execute("SELECT 1 FROM a3_run_audit WHERE run_id=? LIMIT 1", (run_id,)).fetchone())
+        items = [{"seq": row["seq"], "kind": row["kind"], "created_at": row["created_at"],
+                  "metadata": json.loads(row["metadata"])} for row in rows[:limit]]
+        return recorded, items, items[-1]["seq"] if len(rows) > limit else None
 
     # ---------------------------------------------------------------- grants
 
@@ -697,7 +738,7 @@ class AgentStore:
             )
             self._append_event(connection, approval.thread_id, "approval_requested", {
                 "approval_id": approval.id, "tool": approval.call.name, "args": approval.call.arguments,
-                "framework": "langchain",
+                "call_id": approval.call.id, "framework": "langchain",
             }, approval.run_id)
             connection.execute("UPDATE a3_threads SET status='waiting_approval' WHERE id=?", (approval.thread_id,))
             return True

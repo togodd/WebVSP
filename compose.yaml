@@ -2,7 +2,7 @@ name: webvsp
 
 services:
   web:
-    image: webvsp:local
+    image: ${WEBVSP_WEB_IMAGE:-webvsp:local}
     build:
       context: .
       dockerfile: Dockerfile
@@ -16,7 +16,7 @@ services:
     restart: unless-stopped
 
   agent:
-    image: webvsp-agent:local
+    image: ${WEBVSP_AGENT_IMAGE:-webvsp-agent:local}
     build:
       context: .
       dockerfile: deploy/docker/agent.Dockerfile
@@ -24,7 +24,7 @@ services:
     # container does not leave root-owned SQLite files behind.
     user: "${WEBVSP_UID:-1000}:${WEBVSP_GID:-1000}"
     env_file:
-      - path: ./agent/.env
+      - path: ${WEBVSP_AGENT_ENV_FILE:-./agent/.env}
         required: false
     environment:
       WEBVSP_AGENT_HOME: ${WEBVSP_AGENT_CONTAINER_HOME:-/data}

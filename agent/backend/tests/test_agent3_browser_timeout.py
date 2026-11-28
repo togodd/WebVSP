@@ -3,15 +3,17 @@ import pytest
 
 from app.agent3 import browser_target
 from app.agent3.tools import ToolError
-from app.compute.host import HostError
+from app.compute.host import CallError, HostError
 
 
 class Connection:
     def __init__(self, error=None):
         self.error = error
         self.timeout = None
+        self.calls = 0
 
     def call(self, api, args, cancel=None, timeout_s=45):
+        self.calls += 1
         self.timeout = timeout_s
         if self.error:
             raise self.error
@@ -43,3 +45,30 @@ def test_a_real_disconnect_still_reports_host_offline():
         browser_target.call_browser(state_with(Connection(HostError("socket closed"))), "s", "p", "r",
                                     "engineering_design_candidate_inspect", {})
     assert caught.value.data["code"] == "HOST_OFFLINE"
+
+
+@pytest.mark.parametrize("error,code", [
+    (HostError("request timed out"), "HOST_TIMEOUT"),
+    (HostError("socket closed"), "OUTCOME_UNKNOWN"),
+    (CallError("browser threw"), "BROWSER_TOOL_FAILED"),
+])
+def test_unconfirmed_byte_write_never_claims_no_change_or_retries(error, code):
+    connection = Connection(error)
+    args = {"path": "candidate.vsp3", "sha256": "b" * 64}
+    with pytest.raises(ToolError) as caught:
+        browser_target.call_browser(state_with(connection), "s", "p", "r", "agent_workspace_write_bytes", args)
+    assert connection.calls == 1
+    assert connection.timeout == 180
+    assert caught.value.data == {
+        "code": code, "effect_state": "unknown", "durability_status": "unknown", "path": args["path"],
+        "expected_sha256": args["sha256"], "durable_sha256": None, "next_action": "reload_workspace",
+    }
+    assert "may already have been written" in str(caught.value)
+
+
+def test_byte_write_offline_before_dispatch_cannot_have_changed_workspace():
+    with pytest.raises(ToolError) as caught:
+        browser_target.call_browser(state_with(None), "s", "p", "r", "agent_workspace_write_bytes", {})
+    assert caught.value.data == {
+        "code": "HOST_OFFLINE", "effect_state": "no_change", "next_action": "reconnect_browser",
+    }

@@ -56,6 +56,59 @@ def wait(client, tid, kind, after=0):
     raise AssertionError(events)
 
 
+def test_unclaimed_answer_retries_do_not_duplicate_events_or_rebind(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    with TestClient(create_app(Settings(tmp_path).ensure())) as client:
+        state = client.app.state.agent
+        state.a3llm_override = PlanningQuestionModel()
+        pid = client.post('/api/projects', json={'name': 'answer retry'}).json()['id']
+        tid = client.post('/api/agent3/threads', json={'project_id': pid}).json()['id']
+        run = client.post(f'/api/agent3/threads/{tid}/turns', json={'text': '设计并优化一个构型'}).json()['run']
+        question = wait(client, tid, 'question_requested')['payload']
+        submitted = []
+        # Stall the worker between the durable acceptance and its claim, so this
+        # exercises the pending retry window rather than an already claimed answer.
+        monkeypatch.setattr(state.a3runs.queue, 'submit', lambda *args: submitted.append(args))
+        path = f"/api/agent3/questions/{question['question_id']}/answer"
+        first_session = 'a' * 36
+        # A failed publication must roll back both the answer and its browser binding.
+        from app.agent3.task_state import EngineeringTaskStore
+
+        tasks = EngineeringTaskStore(state.a3store)
+        original_append = state.a3store._append_event
+
+        def fail_event(connection, thread, kind, payload, run_id):
+            if kind == 'question_answered':
+                raise OSError('event store failed')
+            return original_append(connection, thread, kind, payload, run_id)
+
+        import pytest
+
+        with monkeypatch.context() as patch:
+            patch.setattr(state.a3store, '_append_event', fail_event)
+            with pytest.raises(OSError, match='event store failed'):
+                client.post(path, json={'selected': ['range'], 'browser_session_id': first_session})
+        assert tasks.get_question(question['question_id'])['status'] == 'pending'
+        assert state.a3store.run_host(run['id']) is None
+        assert not submitted
+        first = client.post(path, json={'selected': ['range'], 'browser_session_id': first_session})
+        assert first.status_code == 202
+        with ThreadPoolExecutor(max_workers=3) as workers:
+            replies = list(workers.map(lambda n: client.post(path, json={
+                'selected': ['range'], 'browser_session_id': str(n) * 36}), range(3)))
+        assert all(reply.status_code == 202 and reply.json() == first.json() for reply in replies)
+        assert client.post(path, json={'selected': ['payload'], 'browser_session_id': 'b' * 36}).status_code == 409
+        events = client.get(f'/api/agent3/threads/{tid}').json()['events']
+        answers = [event for event in events if event['type'] == 'question_answered']
+        assert len(answers) == 1
+        assert answers[0]['run_id'] == run['id']
+        assert state.a3store.run_host(run['id']) == first_session
+        assert submitted, 'Retries should leave a way to queue an unclaimed durable answer'
+        assert len(tasks.claim_answers(run['id'])) == 1
+        assert tasks.claim_answers(run['id']) == []
+
+
 def test_native_todos_and_question_resume_are_durable(tmp_path):
     settings = Settings(tmp_path).ensure()
     with TestClient(create_app(settings)) as client:

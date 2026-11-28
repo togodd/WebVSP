@@ -43,13 +43,31 @@ def validate_package(skill_dir: Path) -> None:
             first = path.read_text(encoding="utf-8", errors="replace").splitlines()[:1]
             if first and first[0].startswith("#!") and "python" not in first[0]:
                 raise ValueError(f"{path.name} 的 shebang 不是 Python")
+# Canonical registry names a skill may declare it expects. This is a declaration,
+# not a grant: loading or running a skill never adds a permission. Keep this list in
+# step with the registered specs; names that do not exist teach the model to call
+# tools that will fail.
 KNOWN_PERMISSIONS = {
-    "model.inspect", "model.read_params", "model.capture",
-    "analysis.submit", "analysis.status",
-    "kb.search", "asset.list", "skill.list", "skill.load",
-    "workspace.read", "workspace.write", "python.run", "shell.run",
-    "memory.propose", "candidate.create", "candidate.list", "candidate.compare",
-    "candidate.promote", "sizing.estimate", "geometry.build", "performance.evaluate",
+    # shared / legacy backend
+    "model.inspect", "model.read_params", "analysis.submit", "analysis.status",
+    "kb.search", "asset.list", "skill.list", "skill.load", "skill.run",
+    "workspace.read", "workspace.write", "python.run", "memory.propose",
+    "candidate.create", "candidate.list", "candidate.compare", "candidate.promote",
+    "sizing.estimate", "geometry.build", "performance.evaluate", "report.build",
+    "verifier.run", "capability_find", "context_get",
+    # task and numeric helpers
+    "calculate", "atmosphere", "tail_sizing", "ask_user",
+    "task_context", "task_update", "task_budget",
+    # browser-bound engineering
+    "model_open", "geometry_inspect", "analysis_get_run", "analysis_list",
+    "analysis_cancel", "evidence_verify", "artifact_build_report", "artifact_get",
+    # browser-bound design and workspace
+    "design_snapshot", "design_new_base", "design_candidate_create",
+    "design_component_edit", "design_candidate_list", "design_candidate_compare",
+    "design_candidate_inspect", "design_candidate_analyze", "design_candidate_preview",
+    "design_candidate_apply", "workspace_save_candidate", "workspace_mkdir",
+    "workspace_list", "workspace_read", "workspace_plan_change",
+    "workspace_apply_change", "workspace_restore", "workspace_write_text",
 }
 
 
@@ -144,6 +162,74 @@ def parse_skill(path: Path) -> dict[str, Any]:
             "allowed_tools": requested,
             "body": body.strip(),
             "digest": hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]}
+
+
+_ATX_HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*)|$)")
+_CODE_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+
+
+def model_sections(body: str, section: int | None = None) -> dict[str, Any]:
+    """Outline a verified skill body; a 1-based selector returns only that section.
+
+    Each ATX heading starts a section, including subheadings. A nonempty preface
+    (or a headingless body) is a section with no heading and level 0. The
+    indices identify text only within this version/digest, not across versions.
+    """
+    sections: list[dict[str, Any]] = []
+    starts: list[int] = []
+
+    def add(start: int, heading: str | None, level: int) -> None:
+        starts.append(start)
+        sections.append({"index": len(starts), "heading": heading, "level": level})
+
+    offset = 0
+    fence = ""
+    for line in body.splitlines(keepends=True):
+        start, offset = offset, offset + len(line)
+        line = line.rstrip("\r\n")
+        marker = _CODE_FENCE.match(line)
+        if fence:
+            if marker:
+                run, tail = marker.groups()
+                if run[0] == fence[0] and len(run) >= len(fence) and not tail.strip():
+                    fence = ""
+            continue
+        if marker:
+            run, tail = marker.groups()
+            if run[0] == "~" or "`" not in tail:
+                fence = run
+                continue
+        match = _ATX_HEADING.match(line)
+        if match:
+            hashes, title = match.groups()
+            if not starts:
+                if body[:start].strip():
+                    add(0, None, 0)
+                else:
+                    start = 0  # Keep any leading whitespace in the first section.
+            heading = re.sub(r"(?:^|[ \t]+)#+[ \t]*$", "", title or "").strip()
+            add(start, heading, len(hashes))
+    if not starts and body.strip():
+        add(0, None, 0)
+
+    if section is None:
+        return {"body": body, "sections": sections, "section": None}
+    if type(section) is not int or not 1 <= section <= len(starts):
+        raise ValueError(f"无效的 Skill 分段编号：{section}（可用分段数：{len(starts)}）")
+    end = starts[section] if section < len(starts) else len(body)
+    return {"body": body[starts[section - 1]:end], "sections": sections, "section": section}
+
+
+def resolve_script(requested: str | None, available: list[str]) -> str:
+    """Pick the script to run: an omitted name may select the only one, a wrong name never does."""
+    name = (requested or "").strip()
+    if not name:
+        if len(available) == 1:
+            return available[0]
+        raise ValueError(f"Specify a script. Available: {', '.join(available) or 'none'}")
+    if name not in available:
+        raise ValueError(f"Skill has no script {name}; available: {', '.join(available) or 'none'}")
+    return name
 
 
 def install(store: AgentStore, project_id: str, skill_dir: Path, enable: bool = False) -> dict[str, Any]:

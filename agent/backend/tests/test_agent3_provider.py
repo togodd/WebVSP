@@ -92,3 +92,57 @@ def test_the_selected_model_is_always_in_the_catalog(tmp_path):
             "models": [{"id": "other", "label": "Other"}]}).json()
         assert body["models"][0] == {"id": "chosen", "label": "chosen", "default": True}
         assert {item["id"] for item in body["models"]} == {"chosen", "other"}
+
+
+def test_provider_probe_preserves_status_not_upstream_body(tmp_path, monkeypatch):
+    from app.models.client import ChatClient, LLMError
+    from app.models.provider_failure import http_failure
+
+    def fail(*args, **kwargs):
+        raise LLMError('private upstream body', failure=http_failure(402))
+
+    monkeypatch.setenv('WEBVSP_AGENT_LLM_API_KEY', 'test-key')
+    monkeypatch.setattr(ChatClient, 'chat', fail)
+    with TestClient(create_app(_settings(tmp_path))) as client:
+        response = client.post('/api/agent3/provider/test', json={})
+        assert response.status_code == 502
+        assert response.json()['detail'] == http_failure(402).public()
+        assert 'private upstream body' not in response.text
+
+
+def test_fixed_provider_ignores_persisted_settings_and_never_tests_a_draft(tmp_path, monkeypatch):
+    settings = _settings(tmp_path)
+    monkeypatch.setenv('WEBVSP_AGENT_FIXED_PROVIDER', '0')
+    with TestClient(create_app(settings)) as client:
+        response = client.put('/api/agent3/provider', json={
+            'base_url': 'https://saved.example.test/v1', 'model': 'old', 'api_key': 'old-0000', 'retry': 'always'})
+        assert response.status_code == 200
+
+    values = {'WEBVSP_AGENT_FIXED_PROVIDER': '1',
+              'WEBVSP_AGENT_LLM_BASE_URL': 'https://opencode.ai/inference/openai/v1',
+              'WEBVSP_AGENT_LLM_MODEL': 'deepseek-v4.1-flash', 'WEBVSP_AGENT_LLM_API_KEY': 'fixed-key-for-test'}
+    for key, value in values.items():
+        monkeypatch.setenv(key, value)
+    from app.models.client import ChatClient
+
+    seen = []
+
+    def chat(self, messages, **kwargs):
+        seen.append((self.config.model, self.config.base_url, self.config.api_key))
+        return {'content': 'OK', 'model': self.config.model}
+
+    monkeypatch.setattr(ChatClient, 'chat', chat)
+    with TestClient(create_app(settings)) as client:
+        path = '/api/agent3/provider'
+        body = client.get(path).json()
+        assert body['fixed'] and not body['persisted'] and body['retry'] == 'default'
+        assert body['model'] == values['WEBVSP_AGENT_LLM_MODEL']
+        assert body['base_url'] == values['WEBVSP_AGENT_LLM_BASE_URL']
+        assert 'fixed-key-for-test' not in str(body)
+        draft = {'base_url': 'https://draft.example.test/v1', 'model': 'draft', 'api_key': 'draft-key'}
+        for response in (client.put(path, json=draft), client.post(path + '/switch', json=draft),
+                         client.post(path + '/test', json=draft)):
+            assert response.status_code == 409 and response.json()['detail']['code'] == 'FIXED_PROVIDER'
+        assert not seen
+        assert client.post(path + '/test', json={'api_key': 'ignored-draft-key'}).json()['ok']
+        assert seen == [('deepseek-v4.1-flash', 'https://opencode.ai/inference/openai/v1', 'fixed-key-for-test')]

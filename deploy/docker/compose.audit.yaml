@@ -1,0 +1,35 @@
+# Use with compose.yaml in a separate project and an EMPTY WEBVSP_AGENT_DATA_DIR.
+# This service is a deterministic test double, never a fallback for real use.
+services:
+  agent:
+    environment:
+      WEBVSP_AGENT_LLM_BASE_URL: http://audit-provider:8766/v1
+      WEBVSP_AGENT_LLM_MODEL: webvsp-ab-control
+      WEBVSP_AGENT_LLM_API_KEY: disposable-test-placeholder
+      WEBVSP_AGENT_BATCH_MODEL_CALLS: '10'
+      WEBVSP_AGENT_TRACE_AUDIT: '1'
+      WEBVSP_EMBED_PROVIDER: lexical
+      LANGSMITH_TRACING: 'false'
+      LANGCHAIN_TRACING_V2: 'false'
+      NO_PROXY: audit-provider,agent,localhost,127.0.0.1
+      no_proxy: audit-provider,agent,localhost,127.0.0.1
+    depends_on:
+      audit-provider:
+        condition: service_healthy
+  audit-provider:
+    image: python:3.12-slim
+    user: '${WEBVSP_UID:-1000}:${WEBVSP_GID:-1000}'
+    working_dir: /audit
+    read_only: true
+    environment:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONUNBUFFERED: '1'
+    volumes:
+      - ./docs/trace-observability:/audit:ro
+    command: >-
+      python agent_ab_provider.py --provider-only --port 8766 ${WEBVSP_AUDIT_PROVIDER_FLAGS:-}
+    healthcheck:
+      test: [CMD, python, -c, 'import socket; socket.create_connection(("127.0.0.1", 8766), 2).close()']
+      interval: 2s
+      timeout: 3s
+      retries: 10

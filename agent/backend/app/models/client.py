@@ -22,13 +22,17 @@ from typing import Any
 
 import httpx
 
+from app.models.provider_failure import ProviderFailure, classify, http_failure
+
 DEFAULT_BASE_URL = "https://opencode.ai/inference/go/v1"
 DEFAULT_MODEL = "deepseek-v4.1-flash"
 USER_AGENT = "webvsp-agent/0.1"
 
 
 class LLMError(RuntimeError):
-    pass
+    def __init__(self, message: str, *, failure: ProviderFailure | None = None):
+        super().__init__(message)
+        self.failure = failure
 
 
 from app.compute.host import Cancelled  # shared with host calls
@@ -125,8 +129,8 @@ class ChatClient:
                 with client.stream("POST", f"{self.config.base_url}/chat/completions",
                                    json=body, headers=headers) as response:
                     if response.status_code >= 400:
-                        detail = response.read().decode("utf-8", "replace")[:400]
-                        raise LLMError(f"HTTP {response.status_code}: {detail}")
+                        failure = http_failure(response.status_code)
+                        raise LLMError(failure.message, failure=failure)
                     for chunk in response.iter_bytes():
                         if cancel is not None and cancel.is_set():
                             raise Cancelled("cancelled while streaming")
@@ -139,8 +143,9 @@ class ChatClient:
             self._record(kind, started, None, str(error))
             raise
         except Exception as error:  # noqa: BLE001 - network and decoding failures
-            self._record(kind, started, None, str(error))
-            raise LLMError(str(error)) from error
+            failure = classify(error) or ProviderFailure("PROVIDER_INVALID_RESPONSE", "The model provider returned an unusable response.")
+            self._record(kind, started, None, failure.message)
+            raise LLMError(failure.message, failure=failure) from error
         self._record(kind, started, payload, None)
 
         choice = (payload.get("choices") or [{}])[0]

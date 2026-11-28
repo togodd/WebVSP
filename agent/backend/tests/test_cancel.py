@@ -60,10 +60,12 @@ def test_already_cancelled_never_dispatches():
 
 
 def test_http_error_is_reported_not_cancelled():
-    client = _client(lambda request: httpx.Response(429, json={"error": "rate limited"}))
+    client = _client(lambda request: httpx.Response(429, json={"error": "private upstream message"}))
     with pytest.raises(LLMError) as error:
         client.chat([{"role": "user", "content": "hi"}])
-    assert "HTTP 429" in str(error.value)
+    assert error.value.failure.code == "PROVIDER_RATE_LIMITED"
+    assert error.value.failure.provider_http_status == 429
+    assert "private upstream message" not in str(error.value)
     assert not isinstance(error.value, Cancelled)
 
 

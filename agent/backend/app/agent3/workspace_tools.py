@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import base64
-
+import re
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
@@ -78,6 +78,67 @@ class WriteText(Input):
     expected_file_version: Ref | None = None
 
 
+def write_workspace_bytes(browser_call: Any, *, path: str, data: bytes, sha256: str,
+                          overwrite: bool) -> ToolResult:
+    """Only a matching durable receipt proves the requested candidate was saved."""
+    try:
+        reply = browser_call("agent_workspace_write_bytes", {
+            "path": path, "base64": base64.b64encode(data).decode("ascii"),
+            "sha256": sha256, "overwrite": overwrite,
+        })
+    except ToolError as error:
+        message = str(error)[:800]
+        failure = {**error.data, "ok": False, "path": path, "expected_sha256": sha256, "message": message}
+        if failure.get("effect_state") != "no_change":
+            failure.setdefault("effect_state", "unknown")
+            failure.setdefault("durability_status", "unknown")
+            failure.setdefault("durable_sha256", None)
+        return ToolResult(call_id="", ok=False, error=message, data=failure)
+
+    if isinstance(reply, dict) and reply.get("ok") is False:
+        failure = {**reply}
+        if not isinstance(failure.get("code"), str) or not failure["code"]:
+            failure["code"] = "WORKSPACE_WRITE_FAILED"
+        if not (failure.get("effect_state") == "no_change"
+                and failure["code"] in ("FILE_EXISTS", "DIGEST_MISMATCH")
+                and "durability_status" not in failure):
+            # A refused or legacy reply cannot confirm a commit or promise that nothing changed.
+            failure["effect_state"] = "unknown"
+            if failure.get("durability_status") not in ("mismatch", "unknown"):
+                failure["durability_status"] = "unknown"
+            failure.setdefault("durable_sha256", None)
+        failure.setdefault("path", path)
+        failure.setdefault("expected_sha256", sha256)
+        return ToolResult(call_id="", ok=False, data=failure,
+                          error=str(failure.get("message") or failure["code"])[:800])
+
+    if isinstance(reply, dict):
+        expected = {"effect_state": "committed", "durability_status": "verified", "path": path,
+                    "expected_sha256": sha256, "durable_sha256": sha256, "sha256": sha256,
+                    "file_version": sha256, "byte_count": len(data)}
+        invalid = [key for key, value in expected.items()
+                   if type(reply.get(key)) is not type(value) or reply[key] != value]
+        if reply.get("ok") is not True:
+            invalid.append("ok")
+        if not isinstance(reply.get("summary"), str):
+            invalid.append("summary")
+        if not re.fullmatch(r"[a-f0-9]{64}", sha256):
+            invalid.append("digest format")
+        if not invalid:
+            return ToolResult(call_id="", ok=True, data=reply, summary=reply["summary"][:240])
+        detail = ", ".join(invalid)
+    else:
+        detail = "missing structured result"
+
+    message = (f"The browser did not confirm the durable write ({detail}). "
+               "Reload the project tab and check the workspace before saving again.")
+    return ToolResult(call_id="", ok=False, error=message, data={
+        "ok": False, "code": "BROWSER_PROTOCOL_ERROR", "effect_state": "unknown",
+        "durability_status": "unknown", "path": path, "expected_sha256": sha256,
+        "durable_sha256": None, "message": message,
+    })
+
+
 def register_workspace_tools(registry: Registry, browser_call: Any,
                             artifact_reader: Any = None) -> None:
     def register(name: str, description: str, schema: type[Input], effect: str = "read", approval: str = "auto",
@@ -114,25 +175,25 @@ def register_workspace_tools(registry: Registry, browser_call: Any,
         if artifact is None:
             raise ToolError("No such candidate in this project. Use design_candidate_list.",
                             code="DESIGN_NOT_FOUND", candidate_ref=parsed["candidate_ref"])
-        data = artifact["bytes"]
-        reply = browser_call("agent_workspace_write_bytes", {
-            "path": parsed["path"], "base64": base64.b64encode(data).decode("ascii"),
-            "sha256": artifact["sha256"], "overwrite": parsed["overwrite"],
-        })
-        if not isinstance(reply, dict):
-            raise ToolError("The browser did not return a structured result.", code="BROWSER_PROTOCOL_ERROR")
-        if reply.get("ok") is False:
-            raise ToolError(str(reply.get("message") or reply.get("code") or "Save failed."),
-                            code=str(reply.get("code") or "WORKSPACE_WRITE_FAILED"))
-        return ToolResult(call_id="", ok=True, summary=f"已保存候选到 {parsed['path']}", data={
-            **reply, "candidate_ref": parsed["candidate_ref"], "path": parsed["path"],
-            "byte_count": len(data), "sha256": artifact["sha256"]})
+        result = write_workspace_bytes(browser_call, path=parsed["path"], data=artifact["bytes"],
+                                       sha256=artifact["sha256"], overwrite=parsed["overwrite"])
+        result.data = {**result.data, "candidate_ref": parsed["candidate_ref"]}
+        if result.ok:
+            result.summary = f"已保存候选到 {parsed['path']}"
+        return result
 
-    register("workspace_save_candidate", "Save a stored design candidate as a .vsp3 file in the workspace, so intermediate designs survive reloads and can be reopened or compared later. Folders are created as needed; existing files are only replaced with overwrite=true. Returns the path, byte count and digest.", SaveCandidate, "write", "auto", handler=save_candidate)
+    register("workspace_save_candidate", "Use this tool first when the user supplies a candidate ref and only asks to save it to a specified .vsp3 path. "
+             "Do not preview or inspect the candidate first unless the user asks for a geometry check. "
+             "Creates folders as needed and only replaces an existing file with overwrite=true. "
+             "Report verified delivery only for the requested path with durability_status=verified and matching expected/durable SHA-256. "
+             "On unknown, say durability is unconfirmed, not that the file was saved or missing. Do not retry automatically, "
+             "fall back to Python, or use a live workspace read as verification. Ask the user to reopen the workspace and check the target before another write.",
+             SaveCandidate, "write", "auto", handler=save_candidate)
     register("workspace_mkdir", "Create a folder in the browser workspace (parent must exist). Use it to keep intermediate models, notes and results in a named project folder.", MakeDir, "write", "auto")
 
     register("workspace_list", "List files and folders in the current browser workspace. Use recursive=true to check all subfolders. Returns file_count, workspace_revision, and a cursor for more results.", ListFiles)
-    register("workspace_read", "Read a bounded slice of a UTF-8 workspace file and obtain its file version. Paths are relative to the workspace.", ReadFile)
+    register("workspace_read", "Read a bounded slice of a UTF-8 file in the current tab's live workspace and obtain its live file version. "
+             "Paths are workspace-relative. This tool does not verify browser persistence or that the file survives a reload.", ReadFile)
     register("workspace_plan_change", "Prepare a reversible cleanup. Use all_files to remove ordinary files recursively while keeping folders and the live model. Pass the revision returned by workspace_list. Returns a plan_id and affected counts without modifying files.", Plan)
     register("workspace_apply_change", "Apply a reversible cleanup using the plan_id returned in this run. Inspect remaining_count and the durable receipt before reporting completion. On uncertain effect call operation_get_receipt with the plan_id.", Apply, "write")
     register("workspace_restore", "Restore one batch from its receipt_id. If an original path is occupied, report the conflict and preserve both versions.", Restore, "write")

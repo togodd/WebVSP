@@ -374,8 +374,13 @@ class EngineeringTaskStore:
                 or task["status"] in {"completed", "stopped"}):
             raise TaskStateError("stale question task version")
 
-    def answer_question(self, question_id: str, selected: list[str], custom: str | None = None) -> dict:
-        """Validate and answer atomically; identical answers replay, conflicts fail."""
+    def answer_question(self, question_id: str, selected: list[str], custom: str | None = None, *,
+                        publish: bool = False, browser_session_id: str | None = None) -> dict:
+        """Validate and answer atomically; only first acceptance may publish or rebind.
+
+        Public submissions commit the event and optional browser binding in the same
+        transaction as the answer. Keep unclaimed answers replayable for queue recovery.
+        """
         answer = QuestionAnswer(selected=selected, custom=custom).model_dump(mode="json")
         answer["selected"] = sorted(set(answer["selected"]))
         answer["custom"] = answer["custom"].strip() if answer["custom"] else None
@@ -400,7 +405,14 @@ class EngineeringTaskStore:
                     return question
                 raise TaskStateError("conflicting question answer")
             question.update(status="answered", answer=answer)
-            return self._save_question(connection, question)
+            self._save_question(connection, question)
+            if browser_session_id:
+                self.store._set_run_host(connection, question["run_id"], browser_session_id)
+            if publish:
+                self.store._append_event(connection, question["thread_id"], "question_answered", {
+                    "question_id": question_id, "answer": answer,
+                }, question["run_id"])
+            return question
 
     def claim_answer(self, question_id: str) -> dict | None:
         """Only one worker changes answered to claimed; there is no implicit retry."""

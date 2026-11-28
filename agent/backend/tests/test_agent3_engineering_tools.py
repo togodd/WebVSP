@@ -158,6 +158,95 @@ def test_geometry_scopes_rpc_does_not_infer_units_or_driver_constraints(scope):
     assert data["constraints"] is None and "not driver constraints" in data["missing"][-1]
 
 
+def test_wing_topology_distinguishes_surface_and_outer_panel_ids(scope):
+    browser = scope[1]
+    browser.geometry["sections"] = [{"id": "surface", "xsecs": ["root", "inner", {"id": "outer", "index": 2}]},
+                                    {"id": "empty", "xsecs": []},
+                                    {"id": "long", "xsecs": [f"station-{i}" for i in range(65)]}]
+    registry = registry_for(scope)
+    ref = invoke(registry, "model_inspect").data["model_ref"]
+    result = invoke(registry, "geometry_inspect", model_ref=ref, geometry_id="wing", include=["sections"])
+    assert result.ok
+    surface, empty, truncated = result.data["sections"]
+    assert surface["xsecs"][:2] == ["root", "inner"]
+    assert surface["xsecs"][2]["id"] == "outer"
+    assert (surface["surface_index"], surface["root_station_index"], surface["outer_section_index"]) == (0, 0, 2)
+    assert surface["id"] == "surface" and surface["outer_section_id"] == "outer"
+    assert "outer_section_id" not in empty and "outer_section_id" not in truncated
+    assert len(truncated["xsecs"]) == 64 and truncated["section_count"] == 65
+
+
+@pytest.mark.parametrize("selector", [
+    {"section": {"surface_index": 0, "section_index": 2}},
+    {"section_id": '{"surface_index": 0, "section_index": 2}'},
+])
+def test_geometry_resolves_explicit_coordinates_to_the_guarded_station(scope, selector):
+    browser = scope[1]
+    browser.geometry["sections"] = [{"id": "surface", "xsecs": ["root", "inner", {"id": "outer", "index": 2}]}]
+    registry = registry_for(scope)
+    ref = invoke(registry, "model_inspect").data["model_ref"]
+    result = invoke(registry, "geometry_inspect", model_ref=ref, geometry_id="wing", include=["parameters"], **selector)
+    assert result.ok and result.data["section_id"] == "outer"
+    assert result.data["section"] == {"surface_index": 0, "section_index": 2}
+    assert browser.calls[-2][1] == {"identity": IDENTITY, "geometry_id": "wing", "include": ["sections"]}
+    assert browser.calls[-1][1] == {"identity": IDENTITY, "geometry_id": "wing", "include": ["parameters"], "section_id": "outer"}
+
+
+def test_geometry_coordinate_selection_fails_closed_on_revision_change_or_invalid_input(scope):
+    browser = scope[1]
+
+    def call(api, args):
+        reply = browser(api, args)
+        if args.get("section_id"):
+            reply["context"]["engineRevision"] += 1
+        return reply
+
+    registry = registry_for(scope, browser_call=call)
+    ref = invoke(registry, "model_inspect").data["model_ref"]
+    args = {"model_ref": ref, "geometry_id": "wing", "include": ["parameters"]}
+    check_error(invoke(registry, "geometry_inspect", **args, section={"surface_index": 0, "section_index": 0}), "STALE_MODEL")
+    check_error(invoke(registry, "geometry_inspect", **args, section={"surface_index": 0, "section_index": 4}), "CROSS_SECTION_NOT_FOUND")
+    assert browser.calls[-1][1]["include"] == ["sections"]  # no parameter read for the invalid address
+    refused = invoke(registry, "geometry_inspect", **args, section_id="xsec", section={"surface_index": 0, "section_index": 0})
+    assert not refused.ok and "not both" in refused.error
+
+
+def test_geometry_reports_known_panel_angle_units_but_not_length_units(scope):
+    browser = scope[1]
+    browser.geometry["parameters"] = [dict(PARM, id=name, name=name, group=group, value=value)
+        for name, group, value in (("Sweep", "XSec", 15.0), ("Sweep_Location", "XSec", 0.0),
+                                   ("Sec_Sweep", "XSec", 9.9), ("Sec_Sweep_Location", "XSec", 1.0),
+                                   ("Span", "XSec", 5.0))]
+    registry = registry_for(scope)
+    ref = invoke(registry, "model_inspect").data["model_ref"]
+    result = invoke(registry, "geometry_inspect", model_ref=ref, geometry_id="wing", section_id="xsec",
+                    include=["parameters"])
+    assert result.ok and result.data["unit"] is None
+    fields = {row["name"]: row for row in result.data["parameters"]}
+    for name in ("Sweep", "Sec_Sweep"):
+        assert fields[name]["unit"] == "deg"
+        assert fields[name]["chord_reference_parameter"] == name + "_Location"
+        assert fields[name + "_Location"]["unit"] == "chord_fraction"
+    assert "unit" not in fields["Span"]
+
+
+def test_geometry_wrong_surface_selector_returns_actionable_nonretryable_error(scope):
+    browser = scope[1]
+
+    def call(api, args):
+        if api == "engineering_geometry_inspect":
+            assert args["section_id"] == "surface"
+            return {"ok": False, "code": "CROSS_SECTION_NOT_FOUND"}
+        return browser(api, args)
+
+    registry = registry_for(scope, browser_call=call)
+    ref = invoke(registry, "model_inspect").data["model_ref"]
+    result = invoke(registry, "geometry_inspect", model_ref=ref, geometry_id="wing", include=["parameters"], section_id="surface")
+    check_error(result, "CROSS_SECTION_NOT_FOUND")
+    assert result.data["error"]["retryable"] is False
+    assert "not the surface id" in result.data["error"]["next_action"]
+
+
 def test_replaced_and_cross_project_model_refs_are_rejected(scope):
     registry = registry_for(scope)
     ref = invoke(registry, "model_inspect").data["model_ref"]

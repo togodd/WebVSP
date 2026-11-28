@@ -4,8 +4,10 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
+from app.agent3 import skills
 from app.api.main import create_app
 from app.config import Settings
 
@@ -162,3 +164,120 @@ def test_enabled_skill_history_is_metadata_only_until_skill_load():
         assert "Private procedure detail" not in system
         loaded = client.app.state.agent.a3store
         assert runtime._skills_block(runtime.store.get_thread(thread["id"]))
+
+
+def test_model_sections_preserve_body_and_ignore_headings_inside_code():
+    body = (
+        "Read the evidence before using this method.\n\n"
+        "# Review ###\n\n"
+        "````python\n# This is Python, not a skill section.\n```\n## Still code.\n````\n\n"
+        "## 收敛校核\n\n"
+        "~~~md\n# A Markdown sample\n~~~\n\n"
+        "## 收敛校核\n\nCite the fine-mesh run ID."
+    )
+    full = skills.model_sections(body)
+    assert full == {"body": body, "section": None, "sections": [
+        {"index": 1, "heading": None, "level": 0},
+        {"index": 2, "heading": "Review", "level": 1},
+        {"index": 3, "heading": "收敛校核", "level": 2},
+        {"index": 4, "heading": "收敛校核", "level": 2},
+    ]}
+    slices = [skills.model_sections(body, entry["index"]) for entry in full["sections"]]
+    assert "".join(result["body"] for result in slices) == body
+    assert "## Still code." in slices[1]["body"]
+    assert slices[-1] == {
+        "body": "## 收敛校核\n\nCite the fine-mesh run ID.",
+        "section": 4, "sections": full["sections"],
+    }
+
+
+def test_model_sections_handles_a_skill_without_markdown_headings():
+    body = "Cite the geometry snapshot ID."
+    assert skills.model_sections(body, 1) == {
+        "body": body, "section": 1, "sections": [{"index": 1, "heading": None, "level": 0}],
+    }
+    assert skills.model_sections("") == {"body": "", "section": None, "sections": []}
+
+
+@pytest.mark.parametrize("selector", [0, -1, 2, False, True, "1", 1.0])
+def test_model_sections_rejects_out_of_range_and_noninteger_selectors(selector):
+    with pytest.raises(ValueError, match="可用分段数：1"):
+        skills.model_sections("# Review\n\nCite the run ID.", selector)
+
+
+def test_pinned_builtin_skill_section_is_consumable_without_the_remaining_body(tmp_path, monkeypatch):
+    from app.agent3 import embeddings
+    from app.agent3.store import AgentStore
+
+    monkeypatch.setattr(embeddings, "_current", embeddings.LexicalEmbedder())
+    store = AgentStore(tmp_path / "skills.db")
+    skills.ensure_builtin_skills(store)
+    project = "eval-project"
+    catalogue = skills.list_skills(store, project)
+    digest = next(skill["digest"] for skill in catalogue if skill["name"] == "aircraft-layout")
+    loaded = skills.load(store, project, "aircraft-layout", digest=digest)
+    assert loaded is not None and loaded["digest"] == digest
+    full = skills.model_sections(loaded["body"])
+    target = next(entry["index"] for entry in full["sections"]
+                  if entry["heading"] == "Single-panel wings resolve the station for you")
+    partial = skills.model_sections(loaded["body"], target)
+    assert partial["section"] == target
+    assert "section_resolution" in partial["body"]
+    assert "readback entry" in partial["body"]
+    assert "Keep each iteration" not in partial["body"]
+    assert len(partial["body"]) < len(full["body"]) / 4
+    print(f"aircraft-layout section {target}: {len(full['body'])} → {len(partial['body'])} body chars")
+
+
+def test_every_declared_permission_names_a_registered_tool(tmp_path):
+    """`allowed-tools` must not teach the model tools that do not exist."""
+    from types import SimpleNamespace
+
+    from app.agent3.tools_impl import build_registry
+    from app.agent3.store import AgentStore
+    from app.store.sqlite_store import Database
+
+    db = Database(tmp_path / "a.db")
+    db.init()
+    runtime = SimpleNamespace(state=SimpleNamespace(database=db), store=AgentStore(tmp_path / "agent.db"),
+                               _browser_session=None, _browser_binding=False)
+    registered = {spec.name for spec in build_registry(runtime, "p").specs()}
+    # Browser-bound families are only registered with a live page; their prefixes are stable.
+    bound_prefixes = ("design_", "workspace_", "analysis_", "artifact_", "engineering_")
+    missing = sorted(name for name in skills.KNOWN_PERMISSIONS
+                     if name not in registered and not name.startswith(bound_prefixes)
+                     and name not in {"model_open", "geometry_inspect", "evidence_verify", "capability_find",
+                                      "context_get", "write_todos"})
+    assert missing == [], f"allowed-tools names not registered anywhere: {missing}"
+    assert "shell.run" not in skills.KNOWN_PERMISSIONS and "model.capture" not in skills.KNOWN_PERMISSIONS
+
+
+def test_a_named_script_is_never_replaced_by_the_only_available_one():
+    assert skills.resolve_script("", ["check.py"]) == "check.py"
+    assert skills.resolve_script(None, ["check.py"]) == "check.py"
+    assert skills.resolve_script("check.py", ["check.py", "report.py"]) == "check.py"
+    with pytest.raises(ValueError, match="no script other.py"):
+        skills.resolve_script("other.py", ["check.py"])
+    with pytest.raises(ValueError, match="Specify a script"):
+        skills.resolve_script("", ["a.py", "b.py"])
+
+
+def test_builtin_skills_name_only_real_tools():
+    """A skill that names a missing tool teaches the model a call that always fails."""
+    import re
+    from pathlib import Path
+
+    from app.agent3.tools import exposed_name
+
+    root = Path(__file__).resolve().parents[2] / "skills"
+    tools = set(skills.KNOWN_PERMISSIONS) | {exposed_name(name) for name in skills.KNOWN_PERMISSIONS}
+    # Argument and identifier examples, not tool calls.
+    fields = {"candidate_ref", "candidate_a", "candidate_b", "model_ref", "geometry_id", "geometry_ids",
+              "base_ref", "task_id", "run_id", "thread_id", "project_id", "call_id", "evidence_refs",
+              "skill_id", "snapshot_sha256", "parameter_ref", "section_index", "surface_index"}
+    pattern = re.compile(r"\b(?:design|workspace|analysis|model|geometry|engineering|skill|kb|task|artifact|"
+                         r"evidence|candidate|context|capability)_[a-z][a-z0-9_]*\b")
+    seen = set()
+    for path in sorted(root.glob("*/SKILL.md")):
+        seen.update(pattern.findall(path.read_text(encoding="utf-8")))
+    assert seen - fields - tools == set(), f"skills name unknown tools: {sorted(seen - fields - tools)}"

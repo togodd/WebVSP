@@ -1,0 +1,7 @@
+# Add after compose.yaml and compose.audit.yaml for the teaching-wing identity suite.
+services:
+  agent:
+    environment:
+      WEBVSP_AGENT_LLM_MODEL: webvsp-c-control
+  audit-provider:
+    command: [python, agent_c_provider.py, --port, '8766']

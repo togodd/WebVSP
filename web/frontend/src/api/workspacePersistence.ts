@@ -76,6 +76,8 @@ export interface WorkspacePersistence {
   readonly revision: string
   readonly needsReload: boolean
   save(force?: boolean): Promise<void>
+  /** Read committed bytes from IndexedDB, never the live WASM filesystem. */
+  readPersistedFile(path: string): Promise<Uint8Array<ArrayBuffer> | null>
   withChangeStorage<T>(task: (storage: WorkspaceChangeStorage) => Promise<T>): Promise<T>
 }
 
@@ -140,7 +142,7 @@ function restoreEntries(db: IDBDatabase): Promise<{ entries: StoredEntry[]; revi
 
 function readFromStore<T>(db: IDBDatabase, store: string, read: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(store)
+    const tx = db.transaction(store, 'readonly')
     tx.onabort = () => reject(tx.error ?? new Error('Could not read workspace storage'))
     const req = read(tx.objectStore(store))
     tx.oncomplete = () => resolve(req.result)
@@ -301,6 +303,15 @@ export async function createWorkspacePersistence(fs: WorkspaceFs): Promise<Works
           reportFailure(error)
           throw error
         }
+      })
+    },
+    async readPersistedFile(path) {
+      const key = workspacePath(path)
+      return queued(async () => {
+        const row = await readFromStore<StoredEntry | undefined>(storage(), FILES, store => store.get(key))
+        if (row === undefined || row.bytes === undefined) return null
+        if (!(row.bytes instanceof Uint8Array) || row.path !== key) throw new Error('Invalid persisted workspace file record')
+        return row.bytes
       })
     },
     withChangeStorage(task) {

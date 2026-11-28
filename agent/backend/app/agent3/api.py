@@ -10,7 +10,7 @@ import shutil
 import tempfile
 import zipfile
 
-from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -251,6 +251,15 @@ def build_router() -> APIRouter:
             raise HTTPException(status_code=404, detail="run not found")
         return run.model_dump(mode="json")
 
+    @router.get("/runs/{run_id}/audit")
+    def run_audit(run_id: str, request: Request, after: int = Query(0, ge=0),
+                  limit: int = Query(100, ge=1, le=250)) -> dict[str, Any]:
+        _, store = ctx(request)
+        if store.get_run(run_id) is None:
+            raise HTTPException(status_code=404, detail="run not found")
+        recorded, items, cursor = store.read_audit(run_id, after, limit)
+        return {"run_id": run_id, "schema_version": 1, "recorded": recorded, "items": items, "next_after": cursor}
+
     @router.get("/threads/{thread_id}/engineering-task")
     def engineering_task(thread_id: str, request: Request) -> dict[str, Any]:
         _, store = ctx(request)
@@ -286,19 +295,14 @@ def build_router() -> APIRouter:
         if question is None:
             raise HTTPException(status_code=404, detail="question not found")
         try:
-            answered = tasks.answer_question(question_id, body.selected, body.custom)
+            answered = tasks.answer_question(question_id, body.selected, body.custom, publish=True,
+                                             browser_session_id=body.browser_session_id)
         except TaskStateError as error:
             raise HTTPException(status_code=409, detail={"code":"QUESTION_CONFLICT", "message":str(error)}) from error
-        # The queue worker claims this durable answer before resuming LangChain.
-        # Duplicate HTTP delivery cannot execute the synthetic tool response twice.
-        if answered["status"] != "claimed":
-            if body.browser_session_id:
-                with store._connect(load_vec=False) as connection:
-                    connection.execute("INSERT INTO a3_run_hosts(run_id,session_id) VALUES(?,?) ON CONFLICT(run_id) DO UPDATE SET session_id=excluded.session_id",
-                                       (question["run_id"], body.browser_session_id))
-            store.append_event(question["thread_id"], "question_answered", {
-                "question_id":question_id,"answer":answered["answer"]}, question["run_id"])
-            service(request).queue.submit(question["thread_id"], "question:" + question_id)
+        # Identical, unclaimed retries may nudge the queue again (e.g. the first
+        # process stopped just after commit). The worker claims at most once.
+        if answered["status"] == "answered":
+            service(request).queue.submit(answered["thread_id"], "question:" + question_id)
         return {"status":"resumed", "question_id":question_id, "answer":answered["answer"]}
 
     @router.post("/threads/{thread_id}/resume", status_code=202)
@@ -368,7 +372,8 @@ def build_router() -> APIRouter:
         """The saved connection. The key itself is never returned."""
         state, store = ctx(request)
         config = state.llm.config
-        saved = store.provider_settings()
+        fixed = getattr(state, "a3provider_fixed", False)
+        saved = None if fixed else store.provider_settings()
         models = saved["models"] if saved else []
         if not models:
             models = [{"model_id": config.model, "label": config.model}]
@@ -378,6 +383,7 @@ def build_router() -> APIRouter:
             "key_hint": _key_hint(config.api_key),
             "retry": getattr(state, "a3retry", "default"),
             "persisted": saved is not None,
+            "fixed": fixed,
             "models": [{"id": item["model_id"], "label": item["label"],
                         "default": item["model_id"] == config.model} for item in models],
         }
@@ -386,6 +392,8 @@ def build_router() -> APIRouter:
     def save_provider(body: ProviderIn, request: Request) -> dict[str, Any]:
         """Persist one connection and its model catalog; apply it to this process."""
         state, store = ctx(request)
+        if getattr(state, "a3provider_fixed", False):
+            raise HTTPException(status_code=409, detail={"code": "FIXED_PROVIDER", "message": "This deployment fixes the model and endpoint."})
         current = state.llm.config
         key = (body.api_key or "").strip() or current.api_key
         if not key:
@@ -417,12 +425,16 @@ def build_router() -> APIRouter:
         state, _ = ctx(request)
         import time
 
-        from app.models.client import ChatClient, LLMConfig
+        from app.models.client import ChatClient, LLMConfig, LLMError
+        from app.models.provider_failure import ProviderFailure
 
         current = state.llm.config
         base_url = (body.base_url or current.base_url).rstrip("/")
         model = body.model or current.model
-        key = (body.api_key or "").strip() or current.api_key
+        fixed = getattr(state, "a3provider_fixed", False)
+        if fixed and (base_url != current.base_url or model != current.model):
+            raise HTTPException(status_code=409, detail={"code": "FIXED_PROVIDER", "message": "Test the configured model and endpoint only."})
+        key = current.api_key if fixed else (body.api_key or "").strip() or current.api_key
         if not key:
             raise HTTPException(status_code=409, detail={
                 "code": "NO_KEY", "message": "没有配置 API key"})
@@ -431,8 +443,10 @@ def build_router() -> APIRouter:
         started = time.perf_counter()
         try:
             reply = draft.chat([{"role": "user", "content": body.prompt}], max_tokens=20)
-        except Exception as error:  # noqa: BLE001 - reported to the caller
-            raise HTTPException(status_code=502, detail=str(error)) from error
+        except Exception as error:  # The provider body and SDK error text are not public.
+            failure = (error.failure if isinstance(error, LLMError) else None) or ProviderFailure(
+                "PROVIDER_TEST_FAILED", "Could not verify the model provider connection.")
+            raise HTTPException(status_code=502, detail=failure.public()) from error
         return {"ok": True, "content": reply["content"].strip()[:120],
                 "latency_ms": round((time.perf_counter() - started) * 1000, 1),
                 "model": reply.get("model") or model}
@@ -441,6 +455,8 @@ def build_router() -> APIRouter:
     def switch_provider(body: ModelSwitchIn, request: Request) -> dict[str, Any]:
         """Compatibility: switch the model and persist it with the current settings."""
         state, store = ctx(request)
+        if getattr(state, "a3provider_fixed", False):
+            raise HTTPException(status_code=409, detail={"code": "FIXED_PROVIDER", "message": "This deployment fixes the model and endpoint."})
         current = state.llm.config
         model = body.model or current.model
         base_url = (body.base_url or current.base_url).rstrip("/")

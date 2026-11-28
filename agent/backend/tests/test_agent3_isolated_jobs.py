@@ -1,9 +1,13 @@
 """Isolated solver records: only a matching snapshot and complete grid are stored."""
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
+from app.agent3 import isolated_jobs
 from app.agent3.isolated_jobs import sweep_record
+from app.tasks.runner import TaskCancelled
 
 INPUTS = {"snapshot_sha256": "a" * 64,
           "conditions": {"alpha_start_deg": -2, "alpha_end_deg": 4, "alpha_points": 3}}
@@ -51,3 +55,57 @@ def test_preserves_native_pitch_moment_and_reference_center():
 def test_rejects_results_that_do_not_match_the_captured_run(result):
     with pytest.raises(ValueError):
         sweep_record(result, INPUTS)
+
+
+@pytest.mark.parametrize('mode', ['success', 'invalid_result', 'cancelled', 'not_audited', 'wrong_project', 'audit_unavailable'])
+def test_background_collection_audit_matches_its_origin(monkeypatch, mode):
+    calls, stored, audits = [], [], []
+    raw = solver([row(-2, -4), row(1, -4), row(4, -4)], digest='b' * 64 if mode == 'invalid_result' else 'a' * 64)
+
+    def browser(state, session, project, run, api, args):
+        assert (session, project, run, args) == ('tab', 'p', 'run', {'job_ref': 'job'})
+        calls.append(api)
+        return {'status': 'succeeded', 'result': raw}
+
+    def append(thread, run, kind, metadata):
+        if mode == 'audit_unavailable':
+            raise OSError('audit storage unavailable')
+        audits.append((thread, run, kind, metadata))
+
+    monkeypatch.setattr(isolated_jobs, 'call_browser', browser)
+    payload = {'inputs': INPUTS, 'agent_run_id': 'run', 'browser_session_id': 'tab', 'job_ref': 'job'}
+    if mode != 'not_audited':
+        payload['audit_origin'] = {'call_id': 'my-call', 'attempt_id': 'my-attempt'}
+    context = SimpleNamespace(task=SimpleNamespace(id='task', project_id='p', payload=payload),
+                              cancelled=mode == 'cancelled', progress=lambda *_: None,
+                              raise_if_cancelled=lambda: None)
+    state = SimpleNamespace(a3store=SimpleNamespace(get_run=lambda _: SimpleNamespace(id='run', thread_id='th'),
+                            get_thread=lambda _: SimpleNamespace(project_id='other' if mode == 'wrong_project' else 'p'),
+                            append_audit=append),
+                            artifacts=SimpleNamespace(create=lambda **kwargs: SimpleNamespace(id=kwargs['artifact_id'])),
+                            database=SimpleNamespace(save_artifact=stored.append))
+    if mode == 'invalid_result':
+        with pytest.raises(ValueError, match='snapshot'):
+            isolated_jobs.collect_isolated_sweep(state, context)
+        assert not stored
+    elif mode == 'cancelled':
+        with pytest.raises(TaskCancelled):
+            isolated_jobs.collect_isolated_sweep(state, context)
+        assert not stored
+    else:
+        assert isolated_jobs.collect_isolated_sweep(state, context)['artifact_id'] == stored[0].id
+    if mode in {'not_audited', 'wrong_project', 'audit_unavailable'}:
+        assert not audits
+        return
+    assert [(thread, run, kind) for thread, run, kind, _ in audits] == [
+        ('th', 'run', 'solver_collection_started'), ('th', 'run', 'solver_collection_finished')]
+    start, end = (item[3] for item in audits)
+    for key, expected in {'task_id': 'task', 'call_id': 'my-call', 'attempt_id': 'my-attempt'}.items():
+        assert start[key] == end[key] == expected
+    assert start['collection_id'] == end['collection_id']
+    assert end['status_checks'] == int(mode != 'cancelled')
+    assert end['cancel_requests'] == int(mode == 'cancelled')
+    assert end['outcome'] == {'success': 'artifact_stored', 'invalid_result': 'failed', 'cancelled': 'cancelled'}[mode]
+    assert not ({'result', 'message', 'snapshot_sha256', 'job_ref', 'browser_session_id'} & end.keys())
+    if stored:
+        assert end['artifact_id'] == stored[0].id and end['cases'] == 3

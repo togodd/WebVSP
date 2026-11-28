@@ -228,24 +228,16 @@ def _fts(connection: sqlite3.Connection, project_id: str, query: str, limit: int
 
 def _dense(connection: sqlite3.Connection, project_id: str, query: str, limit: int) -> list[tuple[str, int]]:
     vector = _vector_bytes(embed(query))
-    kept: list[tuple[str, int]] = []
-    seen: set[str] = set()
-    for scope in (project_id, REFERENCE_PROJECT):
-        rows = connection.execute(
-            "SELECT chunk_id FROM vec_chunks WHERE embedding MATCH ? AND k = ? AND project_id = ?",
-            (vector, limit * 4, scope)).fetchall()
-        for row in rows:
-            if row["chunk_id"] in seen:
-                continue
-            status = connection.execute(
-                "SELECT s.status FROM a3_knowledge_chunks c JOIN a3_knowledge_sources s ON s.id = c.source_id"
-                " WHERE c.id = ?", (row["chunk_id"],)).fetchone()
-            if status and status["status"] == "active":
-                seen.add(row["chunk_id"])
-                kept.append((row["chunk_id"], len(kept) + 1))
-            if len(kept) >= limit:
-                return kept
-    return kept
+    # Filter inside the vec0 KNN query: private and shared chunks compete by
+    # distance, and superseded vectors cannot take slots from active sources.
+    scopes = (project_id, REFERENCE_PROJECT)
+    rows = connection.execute(
+        "SELECT chunk_id FROM vec_chunks WHERE embedding MATCH ? AND k = ?"
+        " AND project_id IN (?, ?) AND source_id IN ("
+        " SELECT id FROM a3_knowledge_sources WHERE project_id IN (?, ?) AND status = 'active')"
+        " ORDER BY distance",
+        (vector, limit, *scopes, *scopes)).fetchall()
+    return [(row["chunk_id"], index) for index, row in enumerate(rows, start=1)]
 
 
 def _fuse(rankings: list[list[tuple[str, int]]], k: int = 60) -> list[str]:
@@ -261,7 +253,7 @@ def search(store: AgentStore, project_id: str, query: str, limit: int = 6) -> li
         fused = _fuse([_fts(connection, project_id, query, limit * 3),
                        _dense(connection, project_id, query, limit * 3)])
         if not fused:
-            return _substring(connection, project_id, query, limit)
+            return _substring(store, connection, project_id, query, limit)
         out: list[KnowledgeChunk] = []
         for chunk_id in fused[:limit]:
             row = connection.execute(
@@ -284,8 +276,8 @@ def _current_path(store: AgentStore, stored: str) -> str:
     return str(store.resolve_data_path(stored))
 
 
-def _substring(connection: sqlite3.Connection, project_id: str, query: str,
-               limit: int) -> list[KnowledgeChunk]:
+def _substring(store: AgentStore, connection: sqlite3.Connection, project_id: str,
+               query: str, limit: int) -> list[KnowledgeChunk]:
     for term in re.split(r"\s+", query.strip()):
         if len(term) < 2:
             continue

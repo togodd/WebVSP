@@ -1,29 +1,41 @@
 """The Agent can keep intermediate designs: folders and candidate .vsp3 files."""
 import base64
 import hashlib
+import json
 from types import SimpleNamespace
 
 import pytest
 
+from app.agent3.langchain_engine import AGENT_PROMPT, LangChainRuntime, _tool_from_spec
 from app.agent3.models import ToolCall
 from app.agent3.store import AgentStore
+from app.agent3.tools import ToolError
 from app.agent3.tools_impl import build_registry
 from app.domain.schemas import Project
 from app.store.sqlite_store import Database
 
 
+SAVE_ARGS = {"candidate_ref": "cand1", "path": "UAV/v1.vsp3"}
+PAYLOAD = b"<Vsp_Geometry/>" * 10
+DIGEST = hashlib.sha256(PAYLOAD).hexdigest()
+
+
+def verified_reply(args):
+    digest = args["sha256"]
+    return {"ok": True, "effect_state": "committed", "durability_status": "verified", "path": args["path"],
+            "expected_sha256": digest, "durable_sha256": digest, "sha256": digest, "file_version": digest,
+            "byte_count": len(base64.b64decode(args["base64"])), "summary": "Saved"}
+
+
 class Browser:
     def __init__(self):
         self.calls = []
-        self.reply = None
+        self.reply = verified_reply
 
     def __call__(self, api, args):
         self.calls.append((api, args))
-        if self.reply is not None:
-            return self.reply
         if api == "agent_workspace_write_bytes":
-            return {"ok": True, "path": args["path"], "byte_count": len(base64.b64decode(args["base64"])),
-                    "sha256": args["sha256"], "effect_state": "committed"}
+            return self.reply(args) if callable(self.reply) else self.reply
         return {"ok": True, "path": args.get("path"), "effect_state": "committed"}
 
 
@@ -32,20 +44,41 @@ def bench(tmp_path):
     db = Database(tmp_path / "ws.db")
     db.init()
     db.save_project(Project(id="p", name="p"))
-    return SimpleNamespace(db=db, store=AgentStore(tmp_path / "agent.db"), browser=Browser(), tmp=tmp_path,
+    return SimpleNamespace(db=db, store=AgentStore(tmp_path / "agent.db"), browser=Browser(),
                            hosts=SimpleNamespace(session=lambda *_: None, host=None),
                            artifacts=SimpleNamespace(read_bytes=lambda _: b""))
 
 
-def registry(bench, project="p"):
-    runtime = SimpleNamespace(state=SimpleNamespace(database=bench.db, hosts=bench.hosts),
+@pytest.fixture
+def candidate_bench(bench):
+    artifact = SimpleNamespace(id=SAVE_ARGS["candidate_ref"], project_id="p", type="design_candidate_vsp3",
+                               content_hash=DIGEST, size_bytes=len(PAYLOAD))
+    bench.db.list_artifacts = lambda project: [artifact]
+    bench.artifacts.read_bytes = lambda hash_: PAYLOAD
+    return bench
+
+
+def registry(bench):
+    runtime = SimpleNamespace(state=SimpleNamespace(database=bench.db, hosts=bench.hosts, artifacts=bench.artifacts),
                               store=bench.store, browser_call=bench.browser,
                               _browser_session="s", _browser_binding=True)
-    return build_registry(runtime, project)
+    return build_registry(runtime, "p")
 
 
 def execute(bench, name, **args):
     return registry(bench).execute(ToolCall(name=name, arguments=args), "thread")
+
+
+def test_candidate_save_guidance_distinguishes_live_read_and_unknown(bench):
+    save = registry(bench).get("workspace_save_candidate").description
+    read = registry(bench).get("workspace_read").description
+    assert "Use this tool first" in save and "Do not preview or inspect" in save
+    assert "durability_status=verified" in save and "requested path" in save
+    assert "durability is unconfirmed" in save and "Do not retry automatically" in save
+    assert "does not verify browser persistence" in read
+    # The operation-specific result vocabulary belongs to the tool, not the global instructions.
+    assert "若副作用未知，不自动再写" in AGENT_PROMPT
+    assert "durability_status" not in AGENT_PROMPT
 
 
 def test_mkdir_is_a_workspace_write(bench):
@@ -54,52 +87,102 @@ def test_mkdir_is_a_workspace_write(bench):
     assert bench.browser.calls[-1] == ("agent_workspace_mkdir", {"path": "UAV/intermediate"})
 
 
-def test_save_candidate_streams_the_stored_bytes(bench):
-    payload = b"<Vsp_Geometry/>" * 10
-    digest = hashlib.sha256(payload).hexdigest()
-    artifact = SimpleNamespace(id="cand1", project_id="p", type="design_candidate_vsp3",
-                               content_hash=digest, size_bytes=len(payload))
-    bench.db.list_artifacts = lambda project: [artifact]
-    runtime = SimpleNamespace(state=SimpleNamespace(database=bench.db, hosts=bench.hosts,
-                                                    artifacts=SimpleNamespace(read_bytes=lambda hash_: payload)),
-                              store=bench.store, browser_call=bench.browser,
-                              _browser_session="s", _browser_binding=True)
-    registry_ = build_registry(runtime, "p")
-    result = registry_.execute(ToolCall(name="workspace_save_candidate",
-                                        arguments={"candidate_ref": "cand1", "path": "UAV/v1.vsp3"}), "thread")
+def test_save_candidate_streams_the_stored_bytes(candidate_bench):
+    result = execute(candidate_bench, "workspace_save_candidate", **SAVE_ARGS)
     assert result.ok, result
-    api, args = bench.browser.calls[-1]
-    assert api == "agent_workspace_write_bytes" and args["path"] == "UAV/v1.vsp3"
-    assert base64.b64decode(args["base64"]) == payload
-    assert args["sha256"] == digest and args["overwrite"] is False
-    assert result.data["byte_count"] == len(payload)
+    (api, args), = candidate_bench.browser.calls
+    assert api == "agent_workspace_write_bytes" and args["path"] == SAVE_ARGS["path"]
+    assert base64.b64decode(args["base64"]) == PAYLOAD
+    assert args["sha256"] == DIGEST and args["overwrite"] is False
+    assert result.data == {**verified_reply(args), "candidate_ref": SAVE_ARGS["candidate_ref"]}
 
 
 def test_save_candidate_rejects_another_projects_artifact(bench):
     artifact = SimpleNamespace(id="cand2", project_id="other", type="design_candidate_vsp3",
                                content_hash="x", size_bytes=1)
     bench.db.list_artifacts = lambda project: [artifact]
-    runtime = SimpleNamespace(state=SimpleNamespace(database=bench.db, hosts=bench.hosts,
-                                                    artifacts=SimpleNamespace(read_bytes=lambda _: b"x")),
-                              store=bench.store, browser_call=bench.browser,
-                              _browser_session="s", _browser_binding=True)
-    result = build_registry(runtime, "p").execute(
-        ToolCall(name="workspace_save_candidate", arguments={"candidate_ref": "cand2", "path": "a.vsp3"}), "thread")
+    result = execute(bench, "workspace_save_candidate", candidate_ref="cand2", path="a.vsp3")
     assert not result.ok and result.data["code"] == "DESIGN_NOT_FOUND"
     assert not bench.browser.calls
 
 
-def test_save_candidate_surfaces_the_page_refusal(bench):
-    payload = b"x"
-    digest = hashlib.sha256(payload).hexdigest()
-    artifact = SimpleNamespace(id="c3", project_id="p", type="design_candidate_vsp3", content_hash=digest, size_bytes=1)
-    bench.db.list_artifacts = lambda project: [artifact]
-    bench.browser.reply = {"ok": False, "code": "FILE_EXISTS", "message": "Choose a new path."}
-    runtime = SimpleNamespace(state=SimpleNamespace(database=bench.db, hosts=bench.hosts,
-                                                    artifacts=SimpleNamespace(read_bytes=lambda _: payload)),
-                              store=bench.store, browser_call=bench.browser,
-                              _browser_session="s", _browser_binding=True)
-    result = build_registry(runtime, "p").execute(
-        ToolCall(name="workspace_save_candidate", arguments={"candidate_ref": "c3", "path": "a.vsp3"}), "thread")
-    assert not result.ok
-    assert result.data["code"] == "FILE_EXISTS"
+@pytest.mark.parametrize("code", ["FILE_EXISTS", "DIGEST_MISMATCH"])
+def test_save_candidate_preserves_prewrite_refusal(candidate_bench, code):
+    reply = {"ok": False, "code": code, "message": "Not written.", "effect_state": "no_change"}
+    candidate_bench.browser.reply = reply
+    result = execute(candidate_bench, "workspace_save_candidate", **SAVE_ARGS)
+    assert not result.ok and result.error == reply["message"]
+    assert result.data == {**reply, **SAVE_ARGS, "expected_sha256": DIGEST}
+
+
+@pytest.mark.parametrize("code,status,actual", [
+    ("DURABLE_FILE_MISSING", "mismatch", None),
+    ("DURABLE_DIGEST_MISMATCH", "mismatch", "a" * 64),
+    ("DURABLE_VERIFICATION_UNKNOWN", "unknown", None),
+    ("WRITE_FAILED", "unknown", None),
+])
+def test_save_candidate_keeps_failure_details_in_native_tool_result(candidate_bench, code, status, actual):
+    reply = {"ok": False, "code": code, "message": "No confirmed save.", "effect_state": "unknown",
+             "durability_status": status, "path": SAVE_ARGS["path"], "expected_sha256": DIGEST, "durable_sha256": actual}
+    candidate_bench.browser.reply = reply
+    registry_ = registry(candidate_bench)
+    thread = candidate_bench.store.create_thread("p")
+    spec = registry_.get("workspace_save_candidate")
+    tool = _tool_from_spec(spec, registry_, thread.id)
+    message = tool.invoke({"type": "tool_call", "name": spec.name, "id": "native-call", "args": SAVE_ARGS})
+    expected = {**reply, "candidate_ref": SAVE_ARGS["candidate_ref"]}
+    assert json.loads(message.content)["data"] == expected
+    # The native LangChain artifact is recorded verbatim in the backend event stream.
+    runtime = SimpleNamespace(store=candidate_bench.store)
+    LangChainRuntime._record_chunk(runtime, thread, SimpleNamespace(id=None), {"tools": {"messages": [message]}})
+    event = candidate_bench.store.list_events(thread.id)[-1]
+    assert event.type == "tool_result"
+    assert event.payload["ok"] is False and event.payload["error"] == reply["message"]
+    assert event.payload["data"] == expected
+    assert len(candidate_bench.browser.calls) == 1
+
+
+@pytest.mark.parametrize("reply", [None, True, [], {}, {"ok": True, "effect_state": "committed"}])
+def test_save_candidate_fails_closed_on_legacy_and_unstructured_results(candidate_bench, reply):
+    candidate_bench.browser.reply = reply
+    result = execute(candidate_bench, "workspace_save_candidate", **SAVE_ARGS)
+    assert not result.ok and result.data["code"] == "BROWSER_PROTOCOL_ERROR"
+    assert result.data["effect_state"] == result.data["durability_status"] == "unknown"
+    assert result.data["expected_sha256"] == DIGEST and result.data["durable_sha256"] is None
+
+
+@pytest.mark.parametrize("field,value", [
+    ("ok", 1), ("effect_state", "unknown"), ("durability_status", "mismatch"),
+    ("path", "other.vsp3"), ("expected_sha256", "a" * 64), ("durable_sha256", None),
+    ("sha256", "a" * 64), ("file_version", "a" * 64), ("byte_count", float(len(PAYLOAD))), ("summary", None),
+])
+def test_save_candidate_rejects_invalid_verified_receipts(candidate_bench, field, value):
+    candidate_bench.browser.reply = lambda args: {**verified_reply(args), field: value}
+    result = execute(candidate_bench, "workspace_save_candidate", **SAVE_ARGS)
+    assert not result.ok and result.data["code"] == "BROWSER_PROTOCOL_ERROR"
+    assert result.data["path"] == SAVE_ARGS["path"] and result.data["effect_state"] == "unknown"
+    assert field in result.error
+
+
+def test_save_candidate_does_not_trust_legacy_write_failure_no_change(candidate_bench):
+    candidate_bench.browser.reply = {"ok": False, "code": "WRITE_FAILED", "effect_state": "no_change"}
+    result = execute(candidate_bench, "workspace_save_candidate", **SAVE_ARGS)
+    assert not result.ok and result.data["code"] == "WRITE_FAILED"
+    assert result.data["effect_state"] == result.data["durability_status"] == "unknown"
+    assert result.data["durable_sha256"] is None
+
+
+@pytest.mark.parametrize("code,effect", [("HOST_OFFLINE", "no_change"), ("HOST_TIMEOUT", "unknown")])
+def test_save_candidate_includes_request_evidence_on_transport_error(candidate_bench, code, effect):
+    def error(_):
+        raise ToolError("The browser did not reply.", code=code, effect_state=effect)
+
+    candidate_bench.browser.reply = error
+    result = execute(candidate_bench, "workspace_save_candidate", **SAVE_ARGS)
+    assert not result.ok and result.data["code"] == code and result.data["effect_state"] == effect
+    assert result.data["path"] == SAVE_ARGS["path"] and result.data["expected_sha256"] == DIGEST
+    if effect == "no_change":
+        assert "durability_status" not in result.data
+    else:
+        assert result.data["durability_status"] == "unknown" and result.data["durable_sha256"] is None
+    assert len(candidate_bench.browser.calls) == 1

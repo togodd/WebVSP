@@ -79,6 +79,7 @@ function setup(options: WorkspaceChangeOptions = {}) {
     get needsReload() { return needsReload },
     get revision() { return workspaceRevision(revision) },
     async save() { revision++ },
+    async readPersistedFile() { throw new Error('Not part of workspace change storage') },
     withChangeStorage(task) {
       const result = queue.then(() => task(storage))
       queue = result.catch(() => {})

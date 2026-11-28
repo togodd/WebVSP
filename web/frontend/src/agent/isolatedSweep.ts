@@ -752,26 +752,24 @@ function isolatedWorker(importModule: (url: string) => Promise<unknown>, measure
 
       const targetId = (target: DesignTarget) => {
         if ('name' in target) {
-          const match = [...geometryNames.entries()].find(([, name]) => name.toLowerCase() === String(target.name).toLowerCase())
-          if (!match) throw new Error(`No geometry named ${target.name}; available: ${[...geometryNames.values()].join(', ')}`)
-          return match[0]
+          const matches = [...geometryNames.entries()].filter(([, name]) => name.toLowerCase() === String(target.name).toLowerCase())
+          if (!matches.length) throw new Error(`No geometry named ${target.name}; available: ${[...geometryNames.values()].join(', ')}`)
+          if (matches.length !== 1) throw new Error(`Multiple geometries named ${target.name}; inspect their hierarchy and pass the confirmed geometry_id (matches: ${matches.slice(0, 12).map(([id]) => id).join(', ')})`)
+          return matches[0][0]
         }
         const id = 'geometry_id' in target ? target.geometry_id : refs.get(target.ref)
         if (!id || !ids.has(id)) {
-          throw new Error('Target geometry does not exist in this build (ids change on every build); '
-            + 'address it by {"name": "Wing"} instead, or inspect the candidate again')
+          throw new Error('Target geometry does not exist in this build; inspect the frozen model and use a confirmed geometry_id, '
+            + 'or use a name only when it matches exactly one part.')
         }
         return id
       }
-/** A geometry or section id that the model no longer knows, found again by position. */
+      /** Confirm an ID still exists. Never recover a stale owner by another part's name. */
       async function recoverOwner(owner: string, isSection: boolean): Promise<string | null> {
         try {
           const { geoms } = await call<Model>('model')
           if (!isSection) {
-            const name = geometryNames.get(owner)
-            const match = name ? geoms.find(geom => geom.name === name) : undefined
-            if (match) { ids.add(match.id); geometryNames.set(match.id, match.name); return match.id }
-            return null
+            return geoms.some(geom => geom.id === owner) ? owner : null
           }
           // A section: find which geometry lists it, then fall back to the same index.
           for (const geom of geoms) {
@@ -827,14 +825,12 @@ function isolatedWorker(importModule: (url: string) => Promise<unknown>, measure
         try {
           paramIds = await readIds(owner)
         } catch (error) {
-          // An edit that writes through a section can rebuild the geometry and hand it a
-          // new id. Re-read the model and match by name before calling this a failure.
+          // Check whether the same owner is still present before trying its catalogue again.
           const detail = error instanceof Error ? error.message : String(error)
           const recovered = await recoverOwner(owner, isSection)
           if (!recovered) {
             throw new Error(`${detail} — this identifier is not part of the current build. `
-              + 'Address the part by {"name": "Wing"} and the station by surface_index/section_index, '
-              + 'or inspect the candidate again for fresh ids.')
+              + 'Inspect the candidate again and confirm the current geometry and station; do not switch to a similarly named part.')
           }
           paramIds = await readIds(recovered)
         }
@@ -1018,7 +1014,8 @@ function isolatedWorker(importModule: (url: string) => Promise<unknown>, measure
         const same = Math.abs(actual - value) <= 1e-9 * Math.max(1, Math.abs(value))
         const recomputed = !same
         if (!recomputed) checks.push({ id, name: p.name, value })
-        const written = { parameter_ref: id, name: p.name, previous: p.value, actual, requested: value, recomputed }
+        const written = { parameter_ref: id, name: p.name, group: p.group, groupName: p.groupName,
+          container: p.container, previous: p.value, actual, requested: value, recomputed }
         return [written, ...(coAdjusted ? [coAdjusted] : [])]
       }
       const resolutionErrors: string[] = []
@@ -1158,6 +1155,7 @@ function isolatedWorker(importModule: (url: string) => Promise<unknown>, measure
             await call('liveSetGeomName', id, op.name)
             const renamed = (await call<Model>('model')).geoms.find(g => g.id === id)
             if (!renamed || renamed.name !== op.name) throw new Error('OpenVSP did not rename the geometry')
+            geometryNames.set(id, renamed.name)
             readback.push({ kind: op.kind, geometry_id: id, name: op.name, parameters: [] })
           } else if (op.kind === 'reparent_geometry') {
             const parent = op.parent ? targetId(op.parent) : ''
@@ -1171,6 +1169,7 @@ function isolatedWorker(importModule: (url: string) => Promise<unknown>, measure
             await call('liveUpdate')
             if ((await call<Model>('model')).geoms.some(g => g.id === id)) throw new Error('OpenVSP did not delete the geometry')
             ids.delete(id)
+            geometryNames.delete(id)
             readback.push({ kind: op.kind, geometry_id: id, parameters: [] })
           } else if (op.kind === 'add_section') {
             const surfaces = await call<DesignSurface[]>('geomXSecs', id)

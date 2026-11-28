@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 from app.agent3.isolated_jobs import PROVENANCE, MAX_LOG10_RESIDUAL, compatible_sweep
 from app.agent3.pitch_metrics import pitch_slope
 from app.agent3.models import ToolResult, ToolSpec
+from app.agent3.run_audit import solver_audit_origin
 from app.agent3.tools import Registry
 from app.compute.host import Cancelled, HostError
 from app.domain.schemas import TERMINAL_TASK_STATUSES, Artifact, Task, TaskStatus, TaskType
@@ -34,7 +35,7 @@ _ROUTE_ERRORS = {
     "STALE_BASE": "Read the current model again and resubmit against the new snapshot.",
     "AVAILABLE_INPUT_REQUIRED": "Make sure the browser model has geometry before submitting analysis.",
     "GEOMETRY_NOT_FOUND": "Call model_inspect again and select an existing geometry ID.",
-    "CROSS_SECTION_NOT_FOUND": "Read sections from the selected geometry again.",
+    "CROSS_SECTION_NOT_FOUND": "Use section coordinates or copy the actual section_id from geometry_inspect(include=['sections']), not the surface id. Do not repeat the same arguments.",
     "SESSION_CLOSED": "Reconnect the project's browser and read the model again.",
     "HOST_OFFLINE": "Reconnect the project's browser and read the model again.",
     "INVALID_ARGUMENT": "Check the requested geometry and section IDs.",
@@ -73,12 +74,43 @@ class ModelInspect(Strict):
     limit: int = Field(default=50, ge=1, le=100)
 
 
+class StationAddress(Strict):
+    surface_index: int = Field(ge=0, le=999, description="Zero-based native XSec surface index.")
+    section_index: int = Field(ge=0, le=999, description="Zero-based native station index. On wings 0 is the root airfoil, not a panel.")
+
+
 class GeometryInspect(Strict):
-    model_ref: Identifier
-    geometry_id: Identifier
-    include: list[GeometryField] = Field(min_length=1, max_length=4)
-    section_id: Identifier | None = None
-    parameter_names: list[Identifier] | None = Field(default=None, min_length=1, max_length=32)
+    model_ref: Identifier = Field(description="The model_ref returned by model_inspect for the currently open model.")
+    geometry_id: Identifier = Field(description="The target part's id from model_inspect.geometries.")
+    include: list[GeometryField] = Field(min_length=1, max_length=4,
+        description="Use ['sections'] to locate stations; then ['parameters'] to read specific native fields at that station.")
+    section: StationAddress | None = Field(default=None,
+        description="Station coordinates from the selected surface: surface_index and section_index (for the outer panel, outer_section_index). Use section OR section_id, not both.")
+    section_id: Identifier | None = Field(default=None,
+        description="Alternative to section: copy the opaque station ID from sections[].xsecs or outer_section_id; not sections[].id or a numeric index.")
+    parameter_names: list[Identifier] | None = Field(default=None, min_length=1, max_length=32,
+        description="Exact native names (case-insensitive). For wing-section leading-edge sweep read Sweep and Sweep_Location at the chosen station; do not use span, Sec_Sweep, or a broad geometry scan.")
+
+    @model_validator(mode="before")
+    @classmethod
+    def recover_explicit_station_address(cls, args: Any) -> Any:
+        # Some providers serialize an explicit coordinate pair in the older ID slot.
+        # Parse only the same strict, complete address; never guess an omitted index.
+        if isinstance(args, dict) and args.get("section") is None and isinstance(args.get("section_id"), str):
+            raw = args["section_id"].strip()
+            if raw.startswith("{") and len(raw) <= 160:
+                try:
+                    station = StationAddress.model_validate_json(raw)
+                except ValidationError:
+                    return args
+                return {**args, "section": station, "section_id": None}
+        return args
+
+    @model_validator(mode="after")
+    def one_station_selector(self) -> GeometryInspect:
+        if self.section is not None and self.section_id is not None:
+            raise ValueError("Pass section or section_id, not both.")
+        return self
 
 
 class AlphaSweep(Strict):
@@ -420,7 +452,7 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
             "next_offset": end if end < len(geoms) else None,
         })
 
-    def read_geometry(args: GeometryInspect, parameter_refs: list[str] | None = None) -> BrowserGeometryRead:
+    def read_geometry(args: GeometryInspect, parameter_refs: list[str] | None = None) -> tuple[BrowserGeometryRead, str | None]:
         model, _ = current_model(args.model_ref)
         if not any(geom.id == args.geometry_id for geom in model.geometries):
             # The tab's model may have been replaced or cleared since the last read.
@@ -432,30 +464,74 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
                 current_geometry_count=len(model.geometries),
                 current_geometries=[{"id": item.id, "name": item.name, "type": item.type}
                                     for item in model.geometries[:20]])
-        payload = args.model_dump(exclude={"model_ref"}, exclude_none=True)
-        payload["identity"] = model.identity.model_dump()
+        def scoped_read(payload: dict[str, Any]) -> BrowserGeometryRead:
+            read: BrowserGeometryRead = call_browser("engineering_geometry_inspect", {
+                **payload, "identity": model.identity.model_dump(), "geometry_id": args.geometry_id,
+            }, BrowserGeometryRead)
+            if read.identity != model.identity or read.context.sessionId != model.identity.sessionId:
+                raise ScopeError("STALE_MODEL", "The model identity changed during geometry readback.",
+                                 _ROUTE_ERRORS["STALE_MODEL"])
+            ids = {p.id for p in read.parameters or []}
+            if read.geometry.id != args.geometry_id or len(ids) != len(read.parameters or []):
+                raise ScopeError("INVALID_HOST_RESPONSE", "Geometry or parameter IDs did not match the request.",
+                                 "Read the target's current geometry and section IDs again.")
+            return read
+
+        payload = args.model_dump(exclude={"model_ref", "section", "geometry_id"}, exclude_none=True)
+        topology = None
+        if args.section is not None:
+            topology = scoped_read({"include": ["sections"]})
+            address = args.section
+            surfaces = topology.sections or []
+            if address.surface_index >= len(surfaces) or address.section_index >= len(surfaces[address.surface_index].xsecs):
+                raise ScopeError("CROSS_SECTION_NOT_FOUND", "No station at those coordinates on the selected geometry.",
+                                 _ROUTE_ERRORS["CROSS_SECTION_NOT_FOUND"])
+            station = surfaces[address.surface_index].xsecs[address.section_index]
+            payload["section_id"] = station if isinstance(station, str) else station.id
         if parameter_refs is not None:
             payload["parameter_refs"] = parameter_refs
-        read: BrowserGeometryRead = call_browser("engineering_geometry_inspect", payload, BrowserGeometryRead)
-        if read.identity != model.identity or read.context.sessionId != model.identity.sessionId:
-            raise ScopeError("STALE_MODEL", "The model identity changed during geometry readback.",
-                             _ROUTE_ERRORS["STALE_MODEL"])
-        ids = {p.id for p in read.parameters or []}
-        if read.geometry.id != args.geometry_id or len(ids) != len(read.parameters or []):
-            raise ScopeError("INVALID_HOST_RESPONSE", "Geometry or parameter IDs did not match the request.",
-                             "Read the target's current geometry and section IDs again.")
         # The native guarded parameter list/get checks scope membership, including
         # nested containers; the direct container ID is not necessarily the scope owner.
-        return read
+        read = scoped_read(payload)
+        if topology is not None and topology.context.engineRevision != read.context.engineRevision:
+            raise ScopeError("STALE_MODEL", "The model changed between station resolution and parameter readback.",
+                             _ROUTE_ERRORS["STALE_MODEL"])
+        return read, payload.get("section_id")
 
     def inspect_geometry(args: GeometryInspect) -> ToolResult:
-        read = read_geometry(args)
+        read, section_id = read_geometry(args)
+        is_wing = read.geometry.type.casefold() == "wing"
+
+        def pack_parameter(item: BrowserParameter) -> dict[str, Any]:
+            entry = {**item.model_dump(), "parameter_ref": item.id}
+            if is_wing and item.group == "XSec" and item.name in ("Sweep", "Sec_Sweep"):
+                entry.update(unit="deg", chord_reference_parameter=(
+                    "Sweep_Location" if item.name == "Sweep" else "Sec_Sweep_Location"))
+            if is_wing and item.group == "XSec" and item.name in ("Sweep_Location", "Sec_Sweep_Location"):
+                entry.update(unit="chord_fraction", reference="0 = leading edge; 1 = trailing edge")
+            return entry
+
+        def pack_surface(index: int, item: BrowserSurface) -> dict[str, Any]:
+            entry = item.model_dump()
+            stations = item.xsecs[:64]
+            entry.update(surface_index=index, section_count=len(item.xsecs), xsecs=entry["xsecs"][:64])
+            # Keep the existing raw IDs, but distinguish the surface and outer station
+            # without doubling the response for large models.
+            if is_wing and stations:
+                entry["root_station_index"] = 0
+                if 1 < len(item.xsecs) == len(stations):
+                    outer = stations[-1]
+                    entry["outer_section_id"] = outer if isinstance(outer, str) else outer.id
+                    entry["outer_section_index"] = len(stations) - 1
+            return entry
         missing = list(read.missing[:32])
         data: dict[str, Any] = {
-            "model_ref": args.model_ref, "geometry": read.geometry.model_dump(), "section_id": args.section_id,
+            "model_ref": args.model_ref, "geometry": read.geometry.model_dump(), "section_id": section_id,
             "engine_context": read.context.model_dump(), "consistency": "identity-guarded, not a revisioned snapshot",
-            "unit": None, "unit_source": "unknown; values are native OpenVSP values, not established physical units",
+            "unit": None, "unit_source": "unknown globally; use explicitly labeled native fields and do not infer length units",
         }
+        if args.section is not None:
+            data["section"] = args.section.model_dump()
         for name in ("parameters", "dimensions", "sections"):
             if name not in args.include:
                 continue
@@ -463,11 +539,12 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
             if items is None:
                 missing.append(name)
                 continue
-            entry = [item.model_dump(exclude_none=False) for item in items[:64]]
             if name == "parameters":
-                entry = [{**item, "parameter_ref": item["id"]} for item in entry]
-            if name == "sections":
-                entry = [{**item, "section_count": len(item["xsecs"]), "xsecs": item["xsecs"][:64]} for item in entry]
+                entry = [pack_parameter(item) for item in items[:64]]
+            elif name == "sections":
+                entry = [pack_surface(index, item) for index, item in enumerate(items[:64])]
+            else:
+                entry = [item.model_dump(exclude_none=False) for item in items[:64]]
             data[name] = entry
             data[f"{name}_count"] = len(items)
         if "constraints" in args.include:
@@ -511,7 +588,8 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
         try:
             task = state.runner.submit(project_id=project_id, task_type=TaskType.isolated_vspaero,
                                        payload={"mode": "sweep", "job_ref": capture["job_ref"], "inputs": inputs,
-                                                "browser_session_id": session, "agent_run_id": agent_run})
+                                                "browser_session_id": session, "agent_run_id": agent_run,
+                                                **({"audit_origin": origin} if (origin := solver_audit_origin()) else {})})
         except Exception:
             browser_call("engineering_analysis_cancel", {"job_ref": capture["job_ref"]})
             raise
@@ -746,8 +824,8 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
         refs: list[str] = []
         if isinstance(subject, GeometrySubject):
             refs = list(dict.fromkeys(check.parameter_ref for check in args.checks if isinstance(check, ParameterCheck)))
-            read = read_geometry(GeometryInspect(model_ref=subject.model_ref, geometry_id=subject.geometry_id,
-                                                 section_id=subject.section_id, include=["parameters"]), refs)
+            read, section_id = read_geometry(GeometryInspect(model_ref=subject.model_ref, geometry_id=subject.geometry_id,
+                                                             section_id=subject.section_id, include=["parameters"]), refs)
             parameters = {p.id: p for p in read.parameters or []}
             for check in args.checks:
                 assert isinstance(check, ParameterCheck)
@@ -760,7 +838,7 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
                 outcomes.append({"check": check.model_dump(), "verdict": verdict, "basis": basis,
                                  "actual_native_value": p.value if p is not None else None,
                                  "source": {"engine_context": read.context.model_dump(), "geometry_id": read.geometry.id,
-                                            "parameter_ref": p.id if p else None, "section_id": subject.section_id}})
+                                            "parameter_ref": p.id if p else None, "section_id": section_id}})
         else:
             task = sweep_task(subject.run_id)
             artifact, record = exact_result(task)
@@ -894,7 +972,7 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
              "model", ModelOpen, open_model, effect="write", host="page", approval="once")
     register("model_inspect", "Inspect the connected project's current model, hierarchy and selection; use the returned model_ref for geometry.",
              "model", ModelInspect, inspect_model, host="page")
-    register("geometry_inspect", "Read a geometry ID and optional section ID in the specified model. Units and driver constraints are not inferred.",
+    register("geometry_inspect", "Read live geometry or a specific native station without changing the model. Discover station IDs before reading panel values. Length units and driver choices are not inferred.",
              "model", GeometryInspect, inspect_geometry, host="page")
     register("analysis_submit", "Freeze the current browser model and run an isolated alpha sweep, returning run_id; read analysis_get_run for the result. No live model edits. Reuse compatible evidence first; new candidates/conditions may be analysed within the task budget.",
              "analysis", AnalysisSubmit, submit, effect="execute", host="page", approval="auto",

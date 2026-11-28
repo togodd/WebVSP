@@ -2,6 +2,8 @@
 build/
 buildlibs/
 inst/
+demo-video/
+node_modules/
 *.bak
 .idea/
 __pycache__/
@@ -23,3 +25,5 @@ agent/.env
 
 # Local deployment overrides (ports, data paths, host addresses)
 /.env
+agent-build-parameter.log
+deploy/docker/agent-local-ollama.env

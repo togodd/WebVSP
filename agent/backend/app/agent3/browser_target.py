@@ -19,6 +19,14 @@ DESIGN_TIMEOUTS = {
 DEFAULT_TIMEOUT = 45
 
 
+def _unconfirmed_byte_write(args: dict, message: str, *, code: str) -> ToolError:
+    return ToolError(
+        f"{message} The file may already have been written; reload the project tab and check the workspace before saving again.",
+        code=code, effect_state="unknown", durability_status="unknown", path=args.get("path"),
+        expected_sha256=args.get("sha256"), durable_sha256=None, next_action="reload_workspace",
+    )
+
+
 def timeout_for(api: str) -> int:
     return DESIGN_TIMEOUTS.get(api, DEFAULT_TIMEOUT)
 
@@ -34,12 +42,23 @@ def call_browser(state: Any, session_id: str | None, project_id: str, run_id: st
             "session_id": session_id, "project_id": project_id, "run_id": run_id,
         }}, cancel=cancel, timeout_s=timeout_for(api))
     except CallError as e:
+        if api == "agent_workspace_write_bytes":
+            raise _unconfirmed_byte_write(args, str(e), code="BROWSER_TOOL_FAILED") from e
         raise ToolError(str(e), code="BROWSER_TOOL_FAILED") from e
     except Cancelled:
         raise
 
     except HostError as e:
-        if "timeout" in str(e).lower() or "timed out" in str(e).lower():
+        timed_out = "timeout" in str(e).lower() or "timed out" in str(e).lower()
+        if api == "agent_workspace_write_bytes":
+            if timed_out:
+                raise _unconfirmed_byte_write(
+                    args, f"The browser did not answer within {timeout_for(api)} s.", code="HOST_TIMEOUT",
+                ) from e
+            raise _unconfirmed_byte_write(
+                args, "The browser stopped answering during the save.", code="OUTCOME_UNKNOWN",
+            ) from e
+        if timed_out:
             raise ToolError(
                 f"The browser did not answer within {timeout_for(api)} s. A large candidate can exceed that; "
                 "retry once, and if it repeats, split the operations into smaller batches.",

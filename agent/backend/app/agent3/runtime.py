@@ -101,7 +101,7 @@ class Runtime:
         visible = {name: item for name, item in pinned.items() if (name, item["digest"]) in available}
         if not visible:
             return ""
-        lines = ["Available skills (metadata only; call skill.load before following instructions):"]
+        lines = ["Available skills (metadata only; call skill_load for the body or section directory):"]
         for name, item in list(visible.items())[:12]:
             scripts = item.get("scripts") or []
             lines.append(f"- {name}@{item.get('version', 'local')} digest={item.get('digest')}: "

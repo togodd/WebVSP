@@ -28,10 +28,15 @@ if (new URLSearchParams(window.location.search).get('dualWasmProbe') === '1') {
         mountTestWorkspace(files.map((f) => ({ name: f.name, bytes: base64ToBytes(f.base64) }))),
     }
   })
-  void import('./api/wasmEngine').then(({ putEngineFile, readEngineFile }) => {
+  void import('./api/wasmEngine').then(({ putEngineFile, readEngineFile, engineStatFile, openEngineModel, getEngineSessionId, workspaceEngineFs }) => {
     ;(window as unknown as Record<string, unknown>).__webvspFileIO = {
       put: (name: string, base64: string) => putEngineFile(name, base64ToBytes(base64)),
       read: async (path: string) => bytesToBase64(await readEngineFile(path)),
+      // Only on the explicitly opted-in test page; works in built bundles without Vite source URLs.
+      stat: engineStatFile,
+      openModel: openEngineModel,
+      sessionId: getEngineSessionId,
+      ready: async () => { await workspaceEngineFs() },
     }
   })
 }

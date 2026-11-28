@@ -9,6 +9,7 @@ from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
 
 _BLOCKING_CODES = {"DUPLICATE_FAILURE", "DUPLICATE_CALL", "TOOL_BUDGET", "DUPLICATE_CANDIDATE", "NO_DESIGN_CHANGE"}
 _BUILD_TOOLS = {"design_candidate_create", "design_component_edit"}
+_GEOMETRY_SCOPE_ERRORS = {"CROSS_SECTION_NOT_FOUND", "GEOMETRY_NOT_FOUND"}
 _ADVISORY_LIMIT = 2
 _STOP_LIMIT = 4
 
@@ -44,8 +45,12 @@ def stalled_observations(messages):
             detail = data.get("error")
             code = data.get("code") or (detail.get("code") if isinstance(detail, dict) else None)
             tool = artifact.get("tool") or msg.name
-            no_progress = (code in _BLOCKING_CODES or tool in _BUILD_TOOLS and
-                           (artifact.get("ok") is False or content.get("ok") is False or data.get("changed") is False))
+            no_progress = (
+                code in _BLOCKING_CODES
+                or (tool == "geometry_inspect" and code in _GEOMETRY_SCOPE_ERRORS)
+                or (tool in _BUILD_TOOLS and
+                    (artifact.get("ok") is False or content.get("ok") is False or data.get("changed") is False))
+            )
             if no_progress:
                 rejected.append(str(content.get("summary") or data.get("previous_error") or code or tool)[:220])
         if not rejected or len(rejected) != len(batch):
@@ -73,7 +78,9 @@ class ProgressGuard(AgentMiddleware):
             message = ("I stopped after repeated attempts produced no new evidence. No result was verified by those attempts. "
                        "Existing candidates and analysis records are unchanged. Latest blocker: " if english else
                        "连续尝试没有取得新证据，本轮已停止。已有候选和分析记录已保留；本轮未据此验证任何结论。最近阻塞：")
-            return AIMessage(content=message + reasons[0])
+            return AIMessage(content=message + reasons[0], response_metadata={
+                "webvsp_runtime_notice": {"reason": "repeated_no_progress"},
+            })
         if len(reasons) >= _ADVISORY_LIMIT:
             base = request.system_message.content if request.system_message else ""
             guidance = ("\nRepeated identical or invalid work produced no evidence. Use a different, evidence-based repair "

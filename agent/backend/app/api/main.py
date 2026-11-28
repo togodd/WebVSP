@@ -96,7 +96,10 @@ class AppState:
         from app.agent3.skills import ensure_builtin_skills
         ensure_builtin_skills(self.a3store)
         self.a3retry = "default"
-        saved_provider = self.a3store.provider_settings()
+        import os
+
+        self.a3provider_fixed = os.environ.get("WEBVSP_AGENT_FIXED_PROVIDER") == "1"
+        saved_provider = None if self.a3provider_fixed else self.a3store.provider_settings()
         if saved_provider:
             from dataclasses import replace as dataclass_replace
 

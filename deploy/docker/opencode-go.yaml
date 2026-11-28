@@ -1,0 +1,17 @@
+# Opt-in fixed provider for WebVSP's real-model regression. Use a separate Compose
+# project and data directory. The credential file must live outside the checkout.
+#
+# The Go route is covered by the OpenCode Go allowance and requires the
+# x-opencode-session header (Agent 3 sends it on every request). The pay-as-you-go
+# route (…/inference/openai/v1) bills separately and returns 402 when its balance is
+# empty, so it is not the fixed regression route.
+services:
+  agent:
+    environment:
+      WEBVSP_AGENT_LLM_BASE_URL: https://opencode.ai/inference/go/openai/v1
+      WEBVSP_AGENT_LLM_MODEL: deepseek-v4.1-flash
+      WEBVSP_AGENT_FIXED_PROVIDER: '1'
+      WEBVSP_EMBED_PROVIDER: lexical
+      LANGSMITH_TRACING: 'false'
+      LANGCHAIN_TRACING_V2: 'false'
+      WEBVSP_AGENT_TRACE_AUDIT: '1'

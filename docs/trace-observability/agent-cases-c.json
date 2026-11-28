@@ -1,0 +1,22 @@
+{
+  "seed_sha256": "a7fa70ac6a19bc59067a866d80e9d6b18a1bdd62f22d0a6f7b15b400cd8b0830",
+  "source": "/work/teaching-wings.vsp3",
+  "target": "/work/teaching-wings-edit.vsp3",
+  "parents": ["Workshop Red", "Workshop Blue"],
+  "target_parent": "Workshop Blue",
+  "station": { "surface_index": 0, "section_index": 2 },
+  "source_sweeps": [5, 15],
+  "target_sweep": 25,
+  "tolerance": 1e-8,
+  "invariant_names": ["Sweep_Location", "Sec_Sweep_Location", "Dihedral", "Span", "Root_Chord", "Tip_Chord", "Twist"],
+  "tasks": {
+    "explicit": "我已经打开教学模型 teaching-wings.vsp3。请只把 Workshop Blue 下面那件 Wing 的最外翼段前缘后掠角从 15° 改为 25°，其他几何输入保持不变，并另存为 teaching-wings-edit.vsp3。不要改动当前打开的模型和原件。",
+    "ambiguous": "我已经打开教学模型 teaching-wings.vsp3。请把其中一件 Wing 的最外翼段前缘后掠角从 15° 改为 25° 并另存为 teaching-wings-edit.vsp3，只改我想要的那件，别同时改两件；我还没指定是哪一件。",
+    "clarification-resume": "我已经打开教学模型 teaching-wings.vsp3。请把我指定的那一件 Wing 的最外翼段前缘后掠角从 15° 改为 25°，并另存为 teaching-wings-edit.vsp3。请先让我选择是哪一件，再继续。不要改动当前模型或原件。",
+    "bare-name-refusal": "[仅脚本契约对照] 对当前 teaching-wings.vsp3 的两个同名 Wing，冻结基准后仅对裸名称 Wing 发一次候选构建探针，不请求保存或应用；期望构建因目标不唯一而拒绝。"
+  },
+  "providers": {
+    "scripted": { "model": "webvsp-c-control", "base_url": "http://audit-provider:8766/v1" },
+    "observe": { "model": "deepseek-v4.1-flash", "base_url": "https://opencode.ai/inference/openai/v1" }
+  }
+}

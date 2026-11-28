@@ -54,6 +54,37 @@ def _thread(client: TestClient) -> tuple[str, str]:
     return pid, thread["id"]
 
 
+def test_payment_failure_is_terminal_without_retries_or_upstream_text(monkeypatch):
+    import httpx
+    from openai import APIStatusError
+
+    attempts = []
+    secret = 'private upstream message and billing URL'
+
+    class PaymentRequired(ToolThenAnswer):
+        def _generate(self, messages, **kwargs):
+            attempts.append(1)
+            response = httpx.Response(402, request=httpx.Request('POST', 'https://provider.test/v1'))
+            raise APIStatusError(secret, response=response, body={'error': secret})
+
+    monkeypatch.setenv('WEBVSP_AGENT_TRACE_AUDIT', '1')
+    with _client(PaymentRequired()) as client:
+        state = client.app.state.agent
+        _, tid = _thread(client)
+        run = state.a3store.create_run(tid)
+        LangChainRuntime(state, state.a3store).run_turn(state.a3store.get_thread(tid), run, '只读检查模型。')
+        persisted = client.get(f'/api/agent3/runs/{run.id}').json()
+        trace = client.get(f'/api/agent3/threads/{tid}').json()['events']
+        audit = client.get(f'/api/agent3/runs/{run.id}/audit').json()['items']
+        failure, = [event['payload'] for event in trace if event['type'] == 'error']
+        assert persisted['status'] == 'failed' and len(attempts) == 1
+        assert failure['code'] == 'PROVIDER_PAYMENT_REQUIRED' and failure['provider_http_status'] == 402
+        assert failure['message'] == persisted['error']
+        assert not any(event['type'] in {'tool_call', 'assistant_message'} for event in trace)
+        assert [item['metadata']['http_status'] for item in audit if item['kind'] == 'model_finished'] == [402]
+        assert secret not in repr((persisted, trace, audit))
+
+
 def test_langchain_engine_records_tool_call_and_approval(monkeypatch):
     with _client(ToolThenAnswer()) as client:
         state = client.app.state.agent

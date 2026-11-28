@@ -142,6 +142,12 @@ export async function agentWorkspaceChanges(options: WorkspaceChangeOptions) {
 export async function workspaceEngineFs() { return (await load()).FS }
 export async function persistWorkspaceNow() { await workspacePersistence?.save() }
 
+export async function readPersistedWorkspaceFile(path: string): Promise<Uint8Array<ArrayBuffer> | null> {
+  await load()
+  if (!workspacePersistence) throw new Error('Workspace storage unavailable')
+  return workspacePersistence.readPersistedFile(path)
+}
+
 export async function downloadEngineFile(path: string, suggestedName?: string): Promise<void> {
   const bytes = await readEngineFile(path)
   const a = document.createElement('a')
