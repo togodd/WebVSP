@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.agent3.design_tools import InspectCandidate, SetParameter, reference_check, register_design_tools
+from app.agent3.design_tools import InspectCandidate, InspectionReceipt, SetParameter, reference_check, register_design_tools
 from app.agent3.engineering_tools import BrowserIdentity, _bind_model
 from app.agent3.models import ToolCall
 from app.agent3.tools import Registry
@@ -1252,3 +1252,11 @@ def test_candidate_reference_check_compares_requested_values_to_stored_totals():
     insufficient = reference_check(partial, {"Sref": 78, "bref": 40})
     assert insufficient["matches"] is None and insufficient["status"] == "insufficient"
     assert insufficient["missing_fields"] == ["bref"]
+
+
+def test_inspection_receipt_accepts_all_native_analysis_settings():
+    settings = [{"id": f"p{i}", "name": f"Key{i}", "group": "VSPAERO", "groupName": "VSPAERO",
+                 "container": "c", "active": True, "type": 0, "lower": None, "upper": None, "value": float(i)}
+                for i in range(13)]
+    receipt = InspectionReceipt(snapshot_sha256="a" * 64, total=0, analysis_settings=settings)
+    assert len(receipt.analysis_settings) == 13

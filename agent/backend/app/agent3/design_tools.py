@@ -460,9 +460,15 @@ class InspectionReceipt(Strict):
     bbox: BBox | None = None
     # Every part's origin and headline totals, so one call describes the whole aircraft.
     fleet: list[FleetPart] | None = Field(default=None, max_length=24)
-    analysis_settings: list[CatalogParameter] | None = Field(default=None, max_length=12)
+    analysis_settings: list[CatalogParameter] | None = Field(default=None, max_length=32)
     total: int = Field(ge=0)
     next_offset: int | None = Field(default=None, ge=0)
+
+
+_ANALYSIS_READBACK_KEYS = frozenset({
+    "MachStart", "BetaStart", "ReCref", "Vinf", "Rho", "Sref", "bref", "cref",
+    "Xcg", "Ycg", "Zcg", "WakeNumIter", "RefFlag",
+})
 
 
 class AnalysisSettings(Strict):
@@ -1242,7 +1248,7 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
         expected_next = end if end < reply.total else None
         if (reply.snapshot_sha256 != item.content_hash or reply.next_offset != expected_next
                 or (reply.analysis_settings is not None) != args.include_analysis_settings
-                or (reply.analysis_settings is not None and {p.name for p in reply.analysis_settings} != set(AnalysisSettings.model_fields))):
+                or (reply.analysis_settings is not None and {p.name for p in reply.analysis_settings} != _ANALYSIS_READBACK_KEYS)):
             raise _invalid_host()
         expected_length = min(args.limit, max(reply.total - args.offset, 0))
         if args.geometry_id is None:
