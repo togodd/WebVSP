@@ -45,6 +45,7 @@ request, and records the exact tool sequence.
 | `task_update` | A stale patch returns `rebased_from`, `rebased_to`, and `result_version` | The result note said "rebased" but could not show which versions the patch crossed |
 | `workspace_apply_change` / `workspace_restore` | Receipts persist the affected paths and expose `removed_paths`/`restored_paths` | Counts alone could not prove which files were moved, especially after a replay |
 | `geometry_inspect` query | `parameter_query` now scans each station catalogue as well as the flat geometry list | `parameter_query="Sweep"` returned zero matches and `parameter_scan_truncated` on a real wing |
+| `analysis_cancel` | `solver_stop` distinguishes `requested`, `confirmed`, `unknown` (legacy), and `not_requested` | The old result only had a nullable boolean, so a request could read like a stopped solver |
 
 ## Real Agent evidence
 
@@ -98,6 +99,9 @@ request, and records the exact tool sequence.
 - **Live parameter query:** `geometry_inspect(parameter_query="Sweep")` returned 24
   station parameters across 3 containers, including `Sweep=0/5/15°`, with no truncation;
   the Agent distinguished `Sweep` from `Sec_Sweep` and stated the chord-reference caveat.
+- **Cancellation:** requesting cancellation of a running legacy task returned
+  `solver_stop="requested"` (not "confirmed"), and the second call was a no-op. A live
+  solver was not available in this environment, so the confirmed branch is unit-tested.
 - **Baseline/improvement:** comparing a frozen `base_ref` with an 18° candidate returned
   `roles={a: baseline, b: improvement}`, `baseline_candidate=base_…`, and
   `Sweep [XSec_2] 15→18`; the Agent explicitly said `improvement` does not prove the
