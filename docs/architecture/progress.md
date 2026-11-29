@@ -10,7 +10,8 @@
 
 - **G-01 — `8d9d700a`:** Unified frontend verification entry points for developers and CI. Independent review confirmed both runners and found a consumed case fixture missing from CI trigger paths; both PR and push filters now include it. Passed `npm test` (645 Vitest + 12 Node tests) and `npm run typecheck` in the original checkout after migration.
 
+- **G-02 — sweep reuse:** Reproduced three stale hits when only reference area, Mach, or thin geometry set changed. Reuse and collection now use the same settings interpretation; identical bytes under different candidate references are not interchangeable evidence. The reviewer reproduced malformed stored overrides aborting lookup; those records are now skipped. The stored schema and completed-artifact checks did not change. Full backend: 684 passed. This batch used deterministic regression tests, not an additional provider call or a solver run.
+
 ## Next
 
-- G-02: unify sweep override interpretation in reuse and collected evidence; reproduce changed-override stale reuse before patching.
 - G-03/G-04/G-05 can proceed independently when paths and verification gates are reserved. Keep archived evidence, upstream changes and user data out of destructive cleanup until separately characterized.

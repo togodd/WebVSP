@@ -5,7 +5,7 @@
 | ID | Status | Area / finding | Safe boundary and acceptance |
 |---|---|---|---|
 | G-01 | Done | Frontend CI ran Node tests with the wrong runner. | One npm test command for CI/local, both suites and fixture triggers, independent review. |
-| G-02 | Ready, correctness | Live VSPAERO reuse key drops `solver_overrides`, while collection checks both payload spellings. | Reuse and record validation share semantic overrides; test different reference/Mach/set and same-input reuse; preserve stored task format and evidence criteria. |
+| G-02 | Done | Live VSPAERO reuse key dropped `solver_overrides`, while collection checked both payload spellings. | Reuse and record validation share semantic overrides; distinguish design bindings; skip malformed historical settings; retain stored format and exact evidence checks. |
 | G-03 | Ready | Dead dock components and floating-only paths; acceptance scripts still look for retired selectors. | Remove closed-world branches after migrating browser checks; keep preference migration, focus/inert, tool state and FLTK coordinate behavior. |
 | G-04 | Ready | Dead frontend project-flow actions and orphan page types; separate backend definitions-only helpers. | Remove compiled-in unused callers, not public HTTP handlers or persisted tables. Code-reference audit, type checks and unit tests. |
 | G-05 | Ready | Docs misstate current workspace, Python mount, release topology and provider mode. | Establish one current guide per audience. Correct actual behavior, label historical reports; preserve committed licenses, manifests and paths consumed at runtime. |

@@ -6,11 +6,46 @@ from types import SimpleNamespace
 import pytest
 
 from app.agent3 import isolated_jobs
-from app.agent3.isolated_jobs import sweep_record
+from app.agent3.isolated_jobs import compatible_sweep, sweep_record
+from app.domain.schemas import TaskStatus, TaskType
 from app.tasks.runner import TaskCancelled
 
 INPUTS = {"snapshot_sha256": "a" * 64,
           "conditions": {"alpha_start_deg": -2, "alpha_end_deg": 4, "alpha_points": 3}}
+
+
+@pytest.mark.parametrize(("field", "first", "second"), [
+    ("Sref", 1.0, 2.0), ("MachStart", 0.1, 0.3), ("ThinGeomSet", 1, -1),
+])
+def test_reuse_matches_effective_requested_overrides(field, first, second):
+    inputs = {**INPUTS, "solver_build": "b" * 64, "solver_overrides": {field: first}}
+    task = SimpleNamespace(id="same", project_id="p", task_type=TaskType.isolated_vspaero, created_at=0,
+                           status=TaskStatus.queued, payload={"mode": "sweep", "inputs": inputs})
+    state = SimpleNamespace(database=SimpleNamespace(list_tasks=lambda _: [task]))
+    assert compatible_sweep(state, "p", inputs) is task
+    assert compatible_sweep(state, "p", {**inputs, "solver_overrides": {field: second}}) is None
+    assert compatible_sweep(state, "p", {**inputs, "analysis_settings": {field: second}}) is task
+    assert compatible_sweep(state, "p", {**inputs, "analysis_settings": {field: first}, "solver_overrides": {}}) is task
+    # Matching bytes do not make a live run evidence for a candidate or vice versa.
+    candidate = {**inputs, "candidate_ref": "candidate-a"}
+    assert compatible_sweep(state, "p", candidate) is None
+    task.payload["inputs"] = candidate
+    assert compatible_sweep(state, "p", candidate) is task
+    assert compatible_sweep(state, "p", {**candidate, "candidate_ref": "candidate-b"}) is None
+    assert compatible_sweep(state, "p", inputs) is None
+    task.status = TaskStatus.failed
+    assert compatible_sweep(state, "p", candidate) is None
+
+
+@pytest.mark.parametrize("stored_settings", [[], ["unexpected"], "text", False])
+def test_reuse_skips_malformed_settings_without_masking_valid_jobs(stored_settings):
+    inputs = {**INPUTS, "solver_build": "b" * 64}
+    valid = SimpleNamespace(id="valid", project_id="p", task_type=TaskType.isolated_vspaero,
+                            created_at=0, status=TaskStatus.running, payload={"mode": "sweep", "inputs": inputs})
+    malformed = SimpleNamespace(**{**vars(valid), "id": "malformed", "created_at": 1,
+                                   "payload": {"mode": "sweep", "inputs": {**inputs, "solver_overrides": stored_settings}}})
+    state = SimpleNamespace(database=SimpleNamespace(list_tasks=lambda _: [valid, malformed]))
+    assert compatible_sweep(state, "p", inputs) is valid
 
 
 def solver(cases, exit_code=0, digest="a" * 64, root="R1"):
