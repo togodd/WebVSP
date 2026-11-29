@@ -1,7 +1,7 @@
 import { applyAgentDesignSnapshot, captureAgentDesignSnapshot, wasmRequest, WasmEngineError } from '../api/wasmEngine'
 import { createBrowserModelingService, ModelingError, type ModelIdentity } from '../modeling'
 import { runAgentAnalysis, startIsolatedAnalysis } from './analysisBridge'
-import type { DesignInspection, DesignOperation, IsolatedSweepConditions, SweepSettings } from './isolatedSweep'
+import type { CompMassOptions, DesignInspection, DesignOperation, IsolatedSweepConditions, SweepSettings } from './isolatedSweep'
 import type { BrowserRunTarget } from './workspaceBridge'
 
 const MAX_BYTES = 3 * 1024 * 1024
@@ -69,10 +69,14 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
     }
   }
   if (api === 'engineering_design_candidate_create' || api === 'engineering_design_candidate_analyze' ||
-      api === 'engineering_design_candidate_inspect' || api === 'engineering_design_candidate_preview') {
+      api === 'engineering_design_candidate_inspect' || api === 'engineering_design_candidate_preview' || api === 'engineering_design_comp_mass') {
     try {
       const bytes = await decode(args)
       const name = typeof args.model_name === 'string' ? args.model_name : ''
+      if (api === 'engineering_design_comp_mass') {
+        const { inspectCompMass } = await import('./isolatedSweep')
+        return await inspectCompMass({ bytes, name }, args.options as CompMassOptions)
+      }
       if (api === 'engineering_design_candidate_create') {
         if (!Array.isArray(args.operations) || args.operations.length < 1 || args.operations.length > MAX_OPERATIONS) {
           return fail('INVALID_ARGUMENT', `One to ${MAX_OPERATIONS} typed operations are required.`)

@@ -247,13 +247,33 @@ export interface IsolatedBlankBase {
   geometry_types: string[]
 }
 
+export interface CompMassOptions {
+  length_unit: 'm' | 'ft' | 'native'
+  /** Native squared length units; supplied explicitly, never guessed from tessellation. */
+  reference_area?: number
+  densities_kg_m3?: Record<string, number>
+  slices?: number
+}
+export interface IsolatedCompMass {
+  snapshot_sha256: string
+  length_unit: CompMassOptions['length_unit']
+  components: Array<{ name: string; wet_area: number; theoretical_area: number; wet_volume: number; theoretical_volume: number }>
+  totals: { wet_area: number; theoretical_area: number; wet_volume: number; theoretical_volume: number }
+  mass_properties: null | { mass_kg: number; cg: number[]; inertia_kg_length2: Record<string, number>; component_masses_kg: number[]; approximation: string }
+  density_assumptions: Record<string, number>
+  wetted_reference_ratio: number | null
+  warnings: string[]
+}
+
 export type IsolatedResult =
+  | IsolatedCompMass
   | IsolatedSweepResult
   | IsolatedDesignResult
   | IsolatedDesignInspection
   | IsolatedDesignPreview
   | IsolatedBlankBase
 export type IsolatedJob =
+  | { kind: 'comp_mass'; options: CompMassOptions }
   | {
       kind: 'sweep'
       conditions: IsolatedSweepConditions

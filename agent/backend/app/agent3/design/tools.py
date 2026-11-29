@@ -90,18 +90,27 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
             except ScopeError as error:
                 return _failure(error)
 
+        parameters = schema.model_json_schema()
+        if schema in (CreateCandidate, EditComponent):
+            from .model_schema import compact_design_schema
+            parameters = compact_design_schema(parameters, edit=schema is EditComponent)
         self.registry.register(
             ToolSpec(
                 name=name,
                 family="design",
                 description=description,
-                parameters=schema.model_json_schema(),
+                parameters=parameters,
                 **kwargs,
             ),
             run,
         )
 
     def register_all(self):
+        from .comp_mass import CompMassInput, calculate
+        self.register("geometry_comp_mass", CompMassInput, lambda a: calculate(self, a),
+            "Compute native CompGeom wetted/theoretical surface area and volume in an isolated Worker on an exact frozen base/candidate. Optional MassProps requires explicit m/ft units and effective solid density for every nonblank geometry. Returns hash-bound native approximation, not actual aircraft mass or projected wing area. Never changes the live model.",
+            host="page", effect="read", approval="auto", timeout_s=180)
+
         self.register(
             "design_snapshot",
             Snapshot,

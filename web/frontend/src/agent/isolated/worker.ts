@@ -1,4 +1,5 @@
 import { createDesignBuilder } from './designBuilder'
+import { computeCompMass } from './compMass'
 import { createEngine } from './engine'
 import { createInspector } from './inspection'
 import { createMeasurements } from './measurements'
@@ -55,6 +56,7 @@ async function run(request: WorkerRequest): Promise<IsolatedResult> {
     const hash = await sha256(request.bytes)
     const model = createModelQueries(call)
     const measurements = createMeasurements(model)
+    if (request.kind === 'comp_mass') return await computeCompMass(engine, model, hash, request.options)
     if (request.kind === 'design')
       return await createDesignBuilder(model, measurements, fs, request)(request.operations)
     if (request.kind === 'inspect') return await createInspector(model, hash)(request.query)

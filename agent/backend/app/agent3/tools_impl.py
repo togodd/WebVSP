@@ -587,6 +587,8 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                                    family="context", effect="read", parameters=_schema({"query": {"type": "string", "maxLength": 200}}, ["query"])), capability_find)
     from app.agent3.task_tools import register_task_tools
     register_task_tools(registry, runtime, project_id)
+    from app.agent3.concept_tools import register_concept_tools
+    register_concept_tools(registry, runtime, project_id)
     if use_bound_tools:
         from app.agent3.design_tools import register_design_tools
         register_design_tools(registry, runtime, project_id)

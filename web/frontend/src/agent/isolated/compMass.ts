@@ -1,0 +1,83 @@
+import type { IsolatedEngine } from './engine'
+import type { ModelQueries } from './model'
+import type { CompMassOptions, IsolatedCompMass } from './types'
+import { finite, packet } from './utils'
+
+/** Native CSG and volume integration, always inside the disposable engine Worker. */
+export async function computeCompMass(
+  engine: IsolatedEngine, model: ModelQueries, snapshot: string, options: CompMassOptions,
+): Promise<IsolatedCompMass> {
+  const { call } = engine
+  const { geoms } = await model.geometryTree()
+  if (!geoms.length || geoms.length > 64) throw new Error('CompGeom requires 1–64 source geometries')
+  const api = <T>(name: string, shape: string, ...args: (string | number)[]) =>
+    call<T>('liveApi', name, `${shape}\x1f${packet(...args)}`)
+  const values = async <T>(id: string, key: string) => {
+    const r = await call<{ value: T[] }>('liveResultValues', id, key)
+    if (!Array.isArray(r.value) || !r.value.length) throw new Error(`Missing native result ${key}`)
+    return r.value
+  }
+  const numbers = async (id: string, key: string) => {
+    const r = await values<number>(id, key)
+    if (!r.every(finite)) throw new Error(`Nonfinite native result ${key}`)
+    return r
+  }
+  const resultId = async (name: string) => {
+    const ids = await api<string[]>('FindResultsIDs', 'Vs', name)
+    if (ids.length !== 1) throw new Error(`Expected exactly one native ${name} result`)
+    return ids[0]
+  }
+  // ComputeCompGeom returns its generated mesh geometry ID, not a ResultsMgr ID.
+  const mesh = await api<string>('ComputeCompGeom', 'ibi', 0, 0, 0)
+  if (!mesh) throw new Error('Native CompGeom returned no mesh')
+  const id = await resultId('Comp_Geom')
+  const names = await values<string>(id, 'Comp_Name')
+  const fields = ['Wet_Area', 'Theo_Area', 'Wet_Vol', 'Theo_Vol'] as const
+  const arrays = await Promise.all(fields.map(f => numbers(id, f)))
+  if (arrays.some(a => a.length !== names.length)) throw new Error('CompGeom component arrays disagree')
+  const components = names.map((name, i) => ({ name, wet_area: arrays[0][i], theoretical_area: arrays[1][i], wet_volume: arrays[2][i], theoretical_volume: arrays[3][i] }))
+  const totals = {
+    wet_area: (await numbers(id, 'Total_Wet_Area'))[0],
+    theoretical_area: (await numbers(id, 'Total_Theo_Area'))[0],
+    wet_volume: (await numbers(id, 'Total_Wet_Vol'))[0],
+    theoretical_volume: (await numbers(id, 'Total_Theo_Vol'))[0],
+  }
+  if (totals.wet_area <= 0 || Object.values(totals).some(v => v < 0)) throw new Error('Invalid native CompGeom totals')
+  // Exclude the mesh introduced by CSG from subsequent all-geometry mass integration.
+  await call('liveDeleteGeom', mesh)
+  const output: IsolatedCompMass = {
+    snapshot_sha256: snapshot, length_unit: options.length_unit, components, totals,
+    mass_properties: null, density_assumptions: options.densities_kg_m3 ?? {},
+    wetted_reference_ratio: options.reference_area ? totals.wet_area / options.reference_area : null,
+    warnings: ['Native tessellation/CSG approximation; intersections, open surfaces and slice resolution can affect results. Theoretical surface area is not projected wing planform area.',
+      'Density and units are user assumptions. Geometry volume alone is not physical aircraft mass.'],
+  }
+  if (options.densities_kg_m3) {
+    const source = geoms.filter(g => g.type.toLowerCase() !== 'blank')
+    const keys = Object.keys(options.densities_kg_m3)
+    if (options.length_unit === 'native' || keys.length !== source.length || source.some(g => !keys.includes(g.id)))
+      throw new Error('Mass requires explicit m/ft units and a density for every nonblank source geometry')
+    const scale = options.length_unit === 'ft' ? .3048 : 1
+    for (const g of geoms) await call('liveParmSet', g.id, 'Mass_Props\x1fPointMass', 0)
+    for (const g of source) {
+      const density = options.densities_kg_m3[g.id]
+      if (!finite(density) || density <= 0 || density > 1e7) throw new Error('Invalid effective solid density')
+      for (const [key, value] of Object.entries({ Shell_Flag: 0, Density: density * scale ** 3 })) {
+        const actual = await call<number>('liveParmSet', g.id, `Mass_Props\x1f${key}`, value)
+        if (!finite(actual) || Math.abs(actual - value) > 1e-8 * Math.max(1, value)) throw new Error('Native density assumption did not read back')
+      }
+    }
+    await call('liveUpdate')
+    const massMesh = await api<string>('ComputeMassProps', 'iiiS', 0, options.slices ?? 40, 0)
+    if (!massMesh) throw new Error('Native MassProps returned no mesh')
+    const massId = await resultId('Mass_Properties')
+    const mass = (await numbers(massId, 'Total_Mass'))[0]
+    const cg = (await values<number[]>(massId, 'Total_CG'))[0]
+    if (!finite(mass) || mass <= 0 || cg.length !== 3 || !cg.every(finite)) throw new Error('Invalid native mass/CG')
+    const inertia = Object.fromEntries(await Promise.all(['Ixx','Iyy','Izz','Ixy','Ixz','Iyz'].map(async k => [k, (await numbers(massId, `Total_${k}`))[0]])))
+    output.mass_properties = { mass_kg: mass, cg, inertia_kg_length2: inertia,
+      component_masses_kg: await numbers(massId, 'Comp_Mass'),
+      approximation: 'Effective homogeneous solid densities override stored shell/material settings in this Worker only. Stored point masses are excluded. No equipment, fuel or payload budget is inferred.' }
+  }
+  return output
+}
