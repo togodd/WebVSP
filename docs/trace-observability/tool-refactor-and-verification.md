@@ -63,6 +63,7 @@ request, and records the exact tool sequence.
 | Overlap preflight | An isolated sweep rejects `GeomSet === ThinGeomSet` before meshing and names `thin_geom_set=-1` as the fix | The solver used to fail later with the opaque `meshed twice` error |
 | Run input receipt | `analysis_get_run` returns a compact actionable solver-input view plus the omitted-key list/count | The full native sweep input dump repeated dozens of inert defaults in every read |
 | Forward design entry | `design_candidate_create` stays in the initial tool list; its `vsp-parameters` gate still refuses the call until the method is loaded | A real `design_new_base` flow saw the base but could not create the first candidate |
+| Stale save semantics | A pre-write `STALE_FILE` refusal is preserved as `effect_state=no_change`; only genuinely unconfirmed writes stay unknown | The Agent said persistence was unconfirmed after a version check had already refused the overwrite |
 | Candidate settings readback | `design_candidate_inspect(include_analysis_settings)` compares the 13 captured VSPAERO keys, not all 15 override-capable schema fields | The real candidate read failed with `INVALID_HOST_RESPONSE` after sets were added to the schema |
 | Candidate default references | When no explicit refs are passed, `design_candidate_analyze` reads captured defaults and runs the same totals check with `source=captured_defaults`; a non-matching result adds `reference_warning` | The captured Sref=100 was silently accepted against a wing with TotalArea=78 |
 
@@ -190,6 +191,10 @@ request, and records the exact tool sequence.
   with `overwrite=false`; the receipt reported 103901 bytes, durability `verified`, and
   `file_version == durable_sha256`. The live model stayed unchanged and the Agent
   distinguished the save target from the automatic `candidates/` archive.
+- **Stale overwrite:** a second save with a deliberately wrong `expected_file_version`
+  returned `STALE_FILE` with `effect_state=no_change`; the Agent read the file back and
+  confirmed it still had candidate A's version. Before the fix the same refusal was
+  reported as an unknown persistence outcome.
 - **Candidate settings:** a real candidate read with `include_analysis_settings=true`
   returned all 13 native VSPAERO settings (MachStart=0, BetaStart=0, ReCref=1e7, ...,
   RefFlag=0) after the validator stopped comparing them to the 15-field override schema.
@@ -243,12 +248,12 @@ request, and records the exact tool sequence.
 
 ## Test status
 
-- Backend: `652 passed, 0 xfailed` after the Agent-behavior, live-geometry,
+- Backend: `653 passed, 0 xfailed` after the Agent-behavior, live-geometry,
   workspace-folder, Python-error, text-path, restore-conflict, phased-tool,
   candidate-overwrite, candidate-pagination, final-claim, verification-event,
   VSPAERO geometry-set, override-diagnostic, candidate-reference-mode,
-  reference-check and candidate-settings changes; all previously characterized audit
-  gaps now pass their desired-behavior tests.
+  reference-check, candidate-settings and stale-save-semantics changes; all previously
+  characterized audit gaps now pass their desired-behavior tests.
 - Frontend: `npx tsc -b`; `designBridge.test.ts` 9/9; judge/audit Node tests are
   unchanged by these tool edits.
 - Real VSPAERO sweep validation on a full model was blocked by this headless
