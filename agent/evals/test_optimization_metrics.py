@@ -1,0 +1,55 @@
+"""Negative controls for the independent benchmark and remote trace reconciliation."""
+import copy
+import unittest
+
+from optimization_metrics import assess
+from verify_langsmith_trace import reconcile
+
+
+class BenchmarkChecks(unittest.TestCase):
+    def test_correct_answer_does_not_hide_forbidden_python(self):
+        case={'id':'C1','max_model_calls':4,'output_paths':[]}
+        evidence={'status':'done','events':[
+            {'type':'assistant_message','payload':{'content':'0.90912 91.64 1.284 0.1058 389'}},
+            {'type':'tool_call','payload':{'tool':'python.run'}}]}
+        result=assess(case,evidence)
+        self.assertEqual(result['issues'],['prohibited_tool_proposed'])
+        self.assertEqual(assess(case,{'status':'done'})['final']['independent_checks'],'fail')
+
+    def test_unconverged_sweep_is_failure_even_with_saved_geometry(self):
+        case={'id':'C5','max_model_calls':26,'output_paths':['/work/a.vsp3']}
+        record={'inputs':{'snapshot_sha256':'a'*64},'cases':[{'alpha':a,'converged':True} for a in [-2,0,2,4]],
+                'reference':{'sref':1.5},'sweep_inputs':{'MachStart':.1}}
+        evidence={'status':'done','native':{'/work/a.vsp3':{'geometry_count':1},'sweeps':[{'record':record},{'record':copy.deepcopy(record)}]}}
+        self.assertEqual(assess(case,evidence)['issues'],[])
+        evidence['native']['sweeps'][1]['record']['cases'][0]['converged']=False
+        self.assertIn('unconverged_solver_evidence',assess(case,evidence)['issues'])
+        evidence['native']['sweeps'][1]['record']['reference']['sref']=3
+        self.assertIn('unfair_comparison_reference_or_flow',assess(case,evidence)['issues'])
+
+    def test_trace_missing_parent_token_and_failed_outcome(self):
+        meta={'thread_id':'th','session_id':'th'}
+        def run(id,name,parent=None,**kw):
+            return {'id':id,'name':name,'parent_run_id':parent,'extra':{'metadata':dict(meta)},**kw}
+        runs=[run('root','root'),run('llm','model','root',run_type='llm',prompt_tokens=10,completion_tokens=2),
+              run('tool','webvsp.tool.dispatch','root',outputs={'ok':True}),run('rpc','browser.rpc','tool')]
+        runs[2]['extra']['metadata']['call_id']='call'
+        runs[3]['extra']['metadata']['rpc_id']='rpc-a'
+        evidence={'thread_id':'th','audit':[
+            {'kind':'model_finished','metadata':{'input_tokens':10,'output_tokens':2}},
+            {'kind':'tool_entered','metadata':{'call_id':'call'}},
+            {'kind':'tool_returned','metadata':{'call_id':'call','ok':True}},
+            {'kind':'browser_finished','metadata':{'rpc_id':'rpc-a'}}],
+            'model_calls':[{'prompt_tokens':10,'completion_tokens':2}]}
+        self.assertEqual(reconcile(runs,evidence)['issues'],[])
+        runs[1]['prompt_tokens']=11
+        runs[2]['outputs']['ok']=False
+        runs[3]['parent_run_id']='unknown'
+        issues=reconcile(runs,evidence)['issues']
+        self.assertIn('token_mismatch',issues)
+        self.assertIn('tool_outcome_mismatch:call',issues)
+        self.assertIn('missing_parent:rpc',issues)
+        self.assertIn('native_span_without_tool_ancestor:rpc',issues)
+
+
+if __name__=='__main__':unittest.main()

@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""Add read-only persisted evidence from this harness's disposable SQLite home."""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import sqlite3
+
+from optimization_metrics import assess
+
+ROOT=Path(__file__).resolve().parents[2]
+
+
+def enrich(directory: Path) -> list[dict]:
+    manifest=json.loads((directory/'manifest.json').read_text())
+    frozen=Path(manifest['frozen_source']).resolve()
+    if not frozen.name.startswith('webvsp-eval-') or frozen.parent!=Path('/tmp'):
+        raise ValueError('Only harness-owned disposable homes under /tmp are supported')
+    home=frozen/'home'
+    db=sqlite3.connect(f'file:{home}/agent.db?mode=ro',uri=True)
+    db.row_factory=sqlite3.Row
+    spec=json.loads((ROOT/'agent/evals/conceptual-cases.json').read_text())
+    legacy=json.loads((ROOT/'agent/evals/complex-cases.json').read_text())
+    reports=[]
+    try:
+        for case in spec['cases']:
+            case={**case,**(legacy['cases'][case['legacy_case']] if case.get('legacy_case') else {})}
+            path=directory/(case['id']+'.json')
+            if not path.exists():continue
+            evidence=json.loads(path.read_text())
+            project=evidence.get('project_id')
+            evidence['model_calls']=[dict(r) for r in db.execute('SELECT id,kind,model,prompt_tokens,completion_tokens,ok FROM model_calls WHERE project_id=? ORDER BY at',(project,))]
+            native=evidence.setdefault('native',{})
+            native['sweeps']=[]
+            for row in db.execute("SELECT * FROM artifacts WHERE project_id=? AND type='aero_result' ORDER BY created_at",(project,)):
+                raw=Path(row['path']).resolve()
+                if not raw.is_relative_to(home/'artifacts'):raise ValueError('Artifact outside isolated evaluation home')
+                native['sweeps'].append({'artifact':json.loads(row['payload']),'record':json.loads(raw.read_text())})
+            evidence['persisted_evidence_source']='read-only evaluation database; original turn status/events/audit retained'
+            path.write_text(json.dumps(evidence,indent=2,ensure_ascii=False))
+            reports.append({'case_id':case['id'],**assess(case,evidence)})
+    finally:db.close()
+    (directory/'summary.json').write_text(json.dumps(reports,indent=2,ensure_ascii=False))
+    return reports
+
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser();parser.add_argument('directory',type=Path)
+    print(json.dumps(enrich(parser.parse_args().directory),indent=2,ensure_ascii=False))

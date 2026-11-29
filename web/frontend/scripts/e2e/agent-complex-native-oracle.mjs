@@ -1,6 +1,6 @@
 // Independent browser-side oracle: uses deployed OpenVSP WASM directly, not Agent3 tools/UI.
 // Loaded only as a serialized function by the disposable fixture preflight driver.
-export async function nativeOracle({ data, variant, solve, baselineName }) {
+export async function nativeOracle({ data, variant, solve, baselineName, fixture }) {
   const base = '/work/fixture'
   if (baselineName && !/^[a-z0-9][a-z0-9-]+\.vsp3$/.test(baselineName)) throw Error('Unexpected fixture file name')
   const inputPath = baselineName ? `/work/${baselineName}` : `${base}.vsp3`
@@ -9,7 +9,7 @@ export async function nativeOracle({ data, variant, solve, baselineName }) {
     const text = String(value)
     return `${new TextEncoder().encode(text).length}:${text}`
   }).join('')}`
-  const input = Uint8Array.from(atob(data), ch => ch.charCodeAt(0))
+  const input = Uint8Array.from(atob(data ?? ''), ch => ch.charCodeAt(0))
   const { default: wasm } = await import('/wasm/vsp.js')
   const vsp = await wasm({ print: () => {}, printErr: () => {} })
   const { FS } = vsp
@@ -111,8 +111,10 @@ export async function nativeOracle({ data, variant, solve, baselineName }) {
     if (!ready) throw failure ?? Error('OpenVSP engine not ready')
     FS.mkdirTree('/work')
     FS.chdir('/work')
-    FS.writeFile(inputPath, input)
-    await op('readFile', inputPath)
+    if (!fixture) {
+      FS.writeFile(inputPath, input)
+      await op('readFile', inputPath)
+    }
     async function readSnapshot(path) {
       await op('snapshot', path)
       return FS.readFile(path)
@@ -121,6 +123,24 @@ export async function nativeOracle({ data, variant, solve, baselineName }) {
       let text = ''
       for (const byte of bytes) text += String.fromCharCode(byte)
       return btoa(text)
+    }
+    if (fixture === 'aft-cg' || fixture === 'ambiguous') {
+      await op('addGeom', 'WING')
+      const wing = (await op('model')).geoms[0]
+      await op('liveSetGeomName',wing.id,'Wing')
+      if (fixture === 'ambiguous') {
+        const second=await op('addGeom','WING')
+        await op('liveSetGeomName',second.id,'Wing')
+        const bytes=await readSnapshot('/work/ambiguous.vsp3')
+        return {data:encode(bytes),sha256:await hash(bytes),snapshot:await op('model')}
+      }
+      for (const [name,value] of Object.entries({TotalSpan:3,TotalArea:1.5}))
+        await op('liveParmSet',wing.id,`WingGeom\x1f${name}`,value)
+      const [settings] = await api('FindContainersWithName','Vs','VSPAEROSettings')
+      for (const [name,value] of Object.entries({Xcg:2,Sref:1.5,bref:3,cref:.5,RefFlag:0,MachStart:.073,Vinf:25,Rho:1.225,WakeNumIter:5}))
+        await op('liveParmSet',settings,`VSPAERO\x1f${name}`,value)
+      const bytes=await readSnapshot('/work/aft-cg.vsp3')
+      return {data:encode(bytes),sha256:await hash(bytes),snapshot:await geoSnapshot()}
     }
     if (!variant && !solve) {
       const response = { snapshot: await geoSnapshot(), source_sha256: await hash(input) }

@@ -6,35 +6,68 @@ from collections import Counter
 import json
 
 
+def _meta(run):
+    return (run.get('extra') or {}).get('metadata') or {}
+
+
 def reconcile(runs: list[dict], evidence: dict) -> dict:
     issues = []
-    ids = {str(r['id']) for r in runs}
+    ids = {str(r['id']):r for r in runs}
     llms = [r for r in runs if r.get('run_type') == 'llm']
     tools = [r for r in runs if r.get('name') == 'webvsp.tool.dispatch']
     audit = evidence.get('audit', [])
     model_rows = [r['metadata'] for r in audit if r['kind'] == 'model_finished']
     dispatch_rows = [r['metadata'] for r in audit if r['kind'] == 'tool_entered']
     for r in runs:
-        meta = (r.get('extra') or {}).get('metadata') or {}
+        meta = _meta(r)
         if meta.get('session_id') != evidence.get('thread_id') or meta.get('thread_id') != evidence.get('thread_id'):
             issues.append('missing_thread_metadata:' + str(r['id']))
         parent = r.get('parent_run_id')
         if parent and str(parent) not in ids:
             issues.append('missing_parent:' + str(r['id']))
+        if r.get('name') in {'browser.rpc','vspaero.isolated_sweep'}:
+            seen=set()
+            while parent and str(parent) in ids and str(parent) not in seen:
+                seen.add(str(parent))
+                ancestor=ids[str(parent)]
+                if ancestor.get('name')=='webvsp.tool.dispatch':break
+                parent=ancestor.get('parent_run_id')
+            else:
+                issues.append('native_span_without_tool_ancestor:'+str(r['id']))
     if len(llms) != len(model_rows):
         issues.append('model_count_mismatch')
     actual = Counter(((r.get('extra') or {}).get('metadata') or {}).get('call_id') for r in tools)
     expected = Counter(r.get('call_id') for r in dispatch_rows)
     if actual != expected:
         issues.append('tool_dispatch_mismatch')
+    returned={r['metadata'].get('call_id'):r['metadata'] for r in audit if r['kind']=='tool_returned'}
+    receipts={e['payload'].get('call_id'):e['payload'] for e in evidence.get('events',[]) if e['type']=='tool_result'}
+    for r in tools:
+        key=_meta(r).get('call_id')
+        local=returned.get(key)
+        remote=(r.get('outputs') or {}).get('ok')
+        if local and type(remote) is bool and remote!=local.get('ok'):
+            issues.append('tool_outcome_mismatch:'+str(key))
+        if local and key in receipts and type(receipts[key].get('ok')) is bool and local.get('ok')!=receipts[key]['ok']:
+            issues.append('event_outcome_mismatch:'+str(key))
+    browser_rows=[r['metadata'] for r in audit if r['kind']=='browser_finished']
+    browser_runs=[r for r in runs if r.get('name')=='browser.rpc']
+    if Counter(r.get('rpc_id') for r in browser_rows)!=Counter(_meta(r).get('rpc_id') for r in browser_runs):
+        issues.append('browser_rpc_mismatch')
     totals = {'local_input':sum(r.get('input_tokens') or 0 for r in model_rows),
               'local_output':sum(r.get('output_tokens') or 0 for r in model_rows),
               'remote_input':sum(r.get('prompt_tokens') or ((r.get('usage_metadata') or {}).get('input_tokens') or 0) for r in llms),
               'remote_output':sum(r.get('completion_tokens') or ((r.get('usage_metadata') or {}).get('output_tokens') or 0) for r in llms)}
     if totals['local_input'] != totals['remote_input'] or totals['local_output'] != totals['remote_output']:
         issues.append('token_mismatch')
+    persisted=evidence.get('model_calls')
+    if persisted is not None:
+        if len(persisted)!=len(model_rows):issues.append('persisted_model_count_mismatch')
+        if sum(r.get('prompt_tokens') or 0 for r in persisted)!=totals['local_input'] or sum(r.get('completion_tokens') or 0 for r in persisted)!=totals['local_output']:
+            issues.append('persisted_token_mismatch')
     if not runs: issues.append('no_remote_trace')
-    return {'issues':issues,'span_count':len(runs),'model_calls':len(llms),'dispatches':len(tools),'tokens':totals}
+    return {'issues':issues,'span_count':len(runs),'model_calls':len(llms),'dispatches':len(tools),
+            'browser_rpcs':len(browser_runs),'persisted_model_calls_checked':persisted is not None,'tokens':totals}
 
 
 def main():
@@ -48,15 +81,24 @@ def main():
     load_env_file()
     for k in ('HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','http_proxy','https_proxy','all_proxy'):os.environ.pop(k,None)
     from langsmith import Client
-    c=Client(timeout_ms=10000)
+    import logging
+    from urllib3.util.retry import Retry
+    logging.disable(logging.CRITICAL)
+    c=Client(timeout_ms=10000,retry_config=Retry(total=0))
     remote=json.loads((args.directory/'langsmith.json').read_text())
+    # Query once, then partition locally. Never read a deployment database.
+    all_runs=[r.model_dump(mode='json') for r in c.list_runs(project_name=remote['project_name'],
+        select=['id','name','run_type','parent_run_id','extra','prompt_tokens','completion_tokens'])]
+    outcomes={str(r.id):r.outputs for r in c.list_runs(project_name=remote['project_name'],
+        filter='eq(name,"webvsp.tool.dispatch")', select=['id','outputs'])}
+    for r in all_runs:
+        if str(r['id']) in outcomes:r['outputs']=outcomes[str(r['id'])]
     report=[]
     for path in sorted(args.directory.glob('C[1-8].json')):
         evidence=json.loads(path.read_text())
         if not evidence.get('turns'):continue
         run_ids={t['run_id'] for t in evidence['turns']}
-        runs=[r.model_dump(mode='json') for r in c.list_runs(project_name=remote['project_name'])
-              if ((r.extra or {}).get('metadata') or {}).get('webvsp_run_id') in run_ids]
+        runs=[r for r in all_runs if _meta(r).get('webvsp_run_id') in run_ids]
         report.append({'case_id':path.stem,**reconcile(runs,evidence)})
     (args.directory/'trace-reconciliation.json').write_text(json.dumps(report,indent=2))
     print(json.dumps(report,indent=2))

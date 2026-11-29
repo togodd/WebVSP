@@ -31,15 +31,18 @@ assert.equal(provider.fixed, true)
 const preflight = await api('/api/agent3/provider/test', {})
 await writeFile(`${output}/preflight.json`, JSON.stringify({ ok: preflight.ok, model: preflight.model }))
 assert.equal(preflight.ok, true, 'Current model preflight failed')
-const browser = await chromium.launch({ executablePath: process.env.WEBVSP_TEST_CHROMIUM,
+const launch = () => chromium.launch({ executablePath: process.env.WEBVSP_TEST_CHROMIUM,
   args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--no-proxy-server'] })
+let browser
 const selected = process.env.WEBVSP_EVAL_CASES?.split(',') ?? manifest.cases.map(c => c.id)
 try {
   for (const input of manifest.cases.filter(c => selected.includes(c.id))) {
     const spec = { ...input, ...(input.legacy_case ? legacy.cases[input.legacy_case] : {}) }
-    const started = Date.now(), context = await browser.newContext({ serviceWorkers: 'block' })
+    const started = Date.now()
+    browser=await launch()
+    const context = await browser.newContext({ serviceWorkers: 'block' })
     let thread, project, events = [], audit = [], status, page
-    const native = {}, approvals = [], turns = []
+    const native = {}, approvals = [], turns = [], pageErrors=[]
     console.log(`START ${spec.id}`)
     try {
       project = await api('/api/projects', { name: `Optimization ${spec.id}` })
@@ -55,6 +58,7 @@ try {
         localStorage.setItem('webvsp.agent.base', backend)
       }, { project: project.id, backend })
       page = await context.newPage()
+      page.on('pageerror',error=>pageErrors.push(String(error).slice(0,1200)))
       await page.goto(origin + '/?python=1')
       await page.waitForFunction(() => crossOriginIsolated && window.__webvspFileIO && document.querySelector('[data-ready="1"]'), null, { timeout: 90000 })
       await page.addStyleTag({ content: 'canvas{display:none!important}' })
@@ -75,20 +79,13 @@ try {
           await window.__webvspFileIO.openModel(`/work/${name}`)
         }, { name: spec.source, b64 })
         native.baseline = (await oracle({ data: b64 })).snapshot
-      } else if (spec.fixture) {
-        // Controlled native fixtures, never Agent-generated starting evidence.
-        await page.evaluate(async fixture => {
-          const request = window.__webvspEngine.request
-          const first = await request('POST', '/geoms', { type: 'WING' })
-          if (fixture === 'ambiguous') await request('POST', '/geoms', { type: 'WING' })
-          if (fixture === 'aft-cg') {
-            await window.__webvspEngine.testCall('liveParmSet', first.id, 'WingGeom\x1fTotalSpan', 3)
-            const packet = '1;15:VSPAEROSettings'
-            const [settings] = await window.__webvspEngine.testCall('liveApi', 'FindContainersWithName', `Vs\x1f${packet}`)
-            for (const [key,value] of Object.entries({ Xcg: 2, Sref: 1.5, bref: 3, cref: .5, RefFlag: 0, MachStart: .073, Vinf: 25, Rho: 1.225, WakeNumIter: 5 }))
-              await window.__webvspEngine.testCall('liveParmSet', settings, `VSPAERO\x1f${key}`, value)
-          }
-        }, spec.fixture)
+      } else if (spec.fixture === 'aft-cg' || spec.fixture === 'ambiguous') {
+        const fixture=await oracle({fixture:spec.fixture})
+        native.fixture={sha256:fixture.sha256,snapshot:fixture.snapshot}
+        await page.evaluate(async b64=>{
+          await window.__webvspFileIO.put('controlled-fixture.vsp3',b64)
+          await window.__webvspFileIO.openModel('/work/controlled-fixture.vsp3')
+        },fixture.data)
       }
       const session = await page.evaluate(() => window.__webvspFileIO.sessionId())
       for (let n = 0; n < 80 && !(await api('/api/health')).host; n++) await delay(250)
@@ -103,6 +100,7 @@ try {
       })
       native.hashes_before = await recordHashes()
       for (const text of spec.turns) {
+        const turnStarted=Date.now()
         status = undefined
         const run = (await api(`/api/agent3/threads/${thread.id}/turns`, { text, browser_session_id: session, client_message_id: randomUUID() })).run
         const deadline = Date.now() + Number(process.env.WEBVSP_EVAL_TIMEOUT_MS ?? 480000)
@@ -138,7 +136,7 @@ try {
           if (part.items.length < 250) break
           cursor = part.next_after
         }
-        turns.push({ run_id: run.id, status })
+        turns.push({ run_id: run.id, status, elapsed_ms:Date.now()-turnStarted })
         if(turns.length===1) native.hashes_after_turn_one=await recordHashes()
         if (status !== 'done') break
       }
@@ -185,6 +183,10 @@ try {
     } catch (error) {
       status = 'harness_error'
       native.error = String(error)
+      native.page_errors=pageErrors
+      if(page&&!page.isClosed()) native.boot_diagnostics=await page.evaluate(()=>({url:location.href,
+        isolated:crossOriginIsolated,fileIO:typeof window.__webvspFileIO,engine:typeof window.__webvspEngine,
+        ready:!!document.querySelector('[data-ready="1"]'),text:document.body?.textContent?.slice(0,1000)})).catch(()=>null)
       if (thread) {
         await api(`/api/agent3/threads/${thread.id}/stop`, {}).catch(()=>{})
         events = (await api(`/api/agent3/threads/${thread.id}`).catch(()=>({events}))).events
@@ -194,11 +196,12 @@ try {
         elapsed_ms:Date.now()-started, status, turns, events, audit, native, approvals }
       await writeFile(`${output}/${spec.id}.json`, JSON.stringify(evidence,null,2))
       await context.close()
+      await browser.close()
       console.log(`END ${spec.id} ${status} ${Math.round((Date.now()-started)/1000)}s`)
       await delay(1000)
     }
   }
-} finally { await browser.close() }
+} finally { await browser?.close() }
 
 async function genericReopen(context, b64) {
   const tab = await context.newPage()

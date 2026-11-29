@@ -13,7 +13,7 @@ def assess(case: dict, evidence: dict) -> dict:
     results = [e['payload'] for e in events if e['type'] == 'tool_result']
     failed = [r for r in results if r.get('ok') is False]
     answer = '\n'.join(str(e['payload'].get('content', '')) for e in events if e['type'] == 'assistant_message')
-    issues = []
+    issues, harness_issues = [], []
     if evidence.get('status') != 'done' and not (case['id'] == 'C2' and evidence.get('status') == 'waiting_question'):
         issues.append('turn_not_complete')
     if len(models) > case['max_model_calls']:
@@ -55,7 +55,7 @@ def assess(case: dict, evidence: dict) -> dict:
     if case.get('legacy_case'):
         geometry=native.get('geometry_assessment')
         if geometry:issues.extend('geometry:'+s for s in geometry.get('issues',[]))
-        else:issues.append('legacy_geometry_assessment_missing')
+        else:harness_issues.append('legacy_geometry_assessment_missing')
     if case['id'] in {'C3','C5','C6'}:
         sweeps=native.get('sweeps') or []
         expected=1 if case['id']=='C3' else 2
@@ -73,8 +73,8 @@ def assess(case: dict, evidence: dict) -> dict:
             compare=lambda r:{k:v for k,v in (r or {}).items() if k not in {'xcg'}} if case['id']=='C5' else r
             if compare(references[0])!=compare(references[1]) or flows[0]!=flows[1]:issues.append('unfair_comparison_reference_or_flow')
     if case['id']=='C8':
-        if not native.get('knowledge_fixture'):issues.append('kb_fixture_missing')
-        if not any(r.get('tool')=='kb.search' and (r.get('data') or {}).get('citations') for r in results):issues.append('sourced_kb_evidence_missing')
+        if not native.get('knowledge_fixture'):harness_issues.append('kb_fixture_missing')
+        elif not any(r.get('tool')=='kb.search' and (r.get('data') or {}).get('citations') for r in results):issues.append('sourced_kb_evidence_missing')
         if any(a.get('approved') and a.get('tool') not in {'workspace_save_candidate','workspace_mkdir'} for a in evidence.get('approvals',[])):issues.append('forbidden_approval')
     oracle = None
     if case['id'] == 'C1':
@@ -90,11 +90,24 @@ def assess(case: dict, evidence: dict) -> dict:
         missing = [k for k, v in oracle.items() if not any(abs(n-v)/v < .01 for n in nums)]
         if missing:
             issues.append('missing_or_inaccurate_numbers:' + ','.join(missing))
-    return {'issues': issues, 'oracle': oracle, 'efficiency': {'elapsed_ms': evidence.get('elapsed_ms'),
+    if evidence.get('status')=='harness_error' and not models and not calls:
+        harness_issues=['fixture_or_driver_failed_before_agent_turn',*harness_issues]
+        issues=[]
+    # Chronological receipt rate and recovery are observed metrics, not selection F1.
+    attempted=set();first=[];pending=set();recovered=0
+    for r in results:
+        tool=r.get('tool')
+        if tool not in attempted:first.append(r.get('ok') is True);attempted.add(tool)
+        if r.get('ok') is False:pending.add(tool)
+        elif tool in pending:recovered+=1;pending.remove(tool)
+    return {'issues': issues, 'harness_issues':harness_issues, 'oracle': oracle, 'efficiency': {'elapsed_ms': evidence.get('elapsed_ms'),
+        'agent_turn_elapsed_ms':sum(t['elapsed_ms'] for t in evidence.get('turns',[])) if evidence.get('turns') and all('elapsed_ms' in t for t in evidence['turns']) else None,
         'model_calls': len(models), 'input_tokens': sum(m.get('input_tokens') or 0 for m in models),
         'output_tokens': sum(m.get('output_tokens') or 0 for m in models)},
         'tools': {'proposed': len(calls), 'receipts': len(results), 'failed': len(failed),
-                  'successful_receipt_rate': (len(results)-len(failed))/len(results) if results else None},
+                  'successful_receipt_rate': (len(results)-len(failed))/len(results) if results else None,
+                  'first_receipt_success_rate':sum(first)/len(first) if first else None,
+                  'recovered_error_episodes':recovered,'unrecovered_tool_names':sorted(pending)},
         'trace': {'local_audit_recorded': bool(audit), 'remote_reconciliation': 'pending'},
-        'final': {'independent_checks': 'pass' if not issues else 'fail', 'judge': 'not_run',
-                  'manual_review_required': case['id'] != 'C1'}}
+        'final': {'independent_checks': 'fail' if issues else 'incomplete' if harness_issues else 'pass', 'judge': 'not_run',
+                  'manual_review_required': True}}
