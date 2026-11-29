@@ -29,3 +29,18 @@ The backend now uses one monotonic budget for sending and waiting. It refuses pr
 The benchmark's `--verify-lifecycle` mode queues one expired and one cancelled text write behind a real WASM geometry read in the disposable browser. It checks `HOST_TIMEOUT` / `CANCELLED`, no handler execution, and zero resulting workspace files. Backend and frontend unit tests separately cover timeout after dispatch, a blocked socket send, reconnect, late replies, and the saved-file uncertainty guard.
 
 Real Agent run `run_dbded8dd3cbd4ada` exercised the successful write path: isolated outer-panel Sweep 15° → 18°, live station still 15°, explicit save 103,901 bytes with `effect_state=committed`, `durability_status=verified`, and matching requested/persisted SHA-256. The saved file was in the disposable test browser, not the deployed workspace.
+
+## V1 batched geometry read
+
+With a rebuilt WASM engine and current frontend, add `--batched` to the benchmark command above. It fails unless the versioned route succeeds and each warm geometry sample uses exactly one native task. It checks model identity, duplicate station names, exact-name misses, coordinate and ID lookup, wrong-surface/bad-coordinate rejection, rejection of another station’s parameter ID, and dimensions independent of parameter name filters.
+
+Re-run on the same 74,182-byte wing fixture (20 warm samples per operation, Chromium 159 / OpenVSP 3.55.0):
+
+| Browser operation | Legacy median / P95 | Batched median / P95 | Native tasks per browser operation |
+|---|---:|---:|---:|
+| Wing totals + topology | 3,102 / 3,205 ms | 68.9 / 72.5 ms | 46 → 1 |
+| Outer station by ID: Sweep and Sweep_Location | 2,374 / 2,490 ms | 70.2 / 76.0 ms | 35 → 1 |
+
+These measurements are browser RPCs, not whole Agent turns. In real Agent run `run_a501feb2bad14283`, the 12 `geometry_inspect` calls each produced exactly one audited browser RPC with `native_jobs=1`. `model_inspect` was a separate discovery step. Readback confirmed wing totals 78/40/2.2, three station sweeps 0°/5°/15°, outer sweep location 0, and a deliberately absent parameter. On the two-geometry fixture `TestChordAdjust.vsp3`, all 10 warm geometry samples also used one task. The previous WASM was verified separately (run `run_05fa4e6585c54488`): its explicit unsupported-operation reply triggers the legacy route. A stale reference, native error, or malformed receipt does not trigger fallback.
+
+The native read does not update the live model or pump GUI events. Its result is a live sample, not a frozen snapshot. It caps returned parameters, dimensions and topology, marks partial results explicitly, and does not infer absence after an incomplete scan. No changes were deployed to the running service.

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.agent3.engineering_tools import register_engineering_tools
+from app.agent3.engineering_tools import BrowserIdentity, _bind_model, register_engineering_tools
 from app.agent3.models import ToolCall
 from app.agent3.tools import Registry, ToolError
 from app.artifacts.store import ArtifactStore
@@ -37,6 +37,8 @@ class Browser:
         self.calls.append((api, args))
         if api == "engineering_model_inspect":
             return deepcopy(self.model)
+        if api == "engineering_geometry_inspect_v1":
+            return {"ok": False, "code": "UNSUPPORTED_BRIDGE"}
         assert api == "engineering_geometry_inspect"
         return deepcopy(self.geometry)
 
@@ -142,6 +144,53 @@ def test_model_filters_preserve_hierarchy_duplicate_names_and_selection(scope):
     assert [geom["id"] for geom in selected.data["geometries"]] == ["child"]
     assert selected.data["model_ref"] == both.data["model_ref"]
     assert invoke(registry_for(scope, OTHER), "model_inspect").data["model_ref"] != both.data["model_ref"]
+
+
+@pytest.mark.parametrize("selector", [{}, {"section": {"surface_index": 0, "section_index": 0}}, {"section_id": "xsec"}])
+def test_geometry_fast_path_is_one_rpc_and_does_not_treat_result_cap_as_a_miss(scope, selector):
+    browser = scope[1]
+    receipt = {**browser.geometry, "section_id": "xsec" if selector else None, "dimensions": None,
+               "unmatched_parameters": ["unknown"], "missing": ["parameter_results_truncated"]}
+    calls = []
+
+    def call(api, args):
+        calls.append((api, args))
+        assert api == "engineering_geometry_inspect_v1"
+        return receipt
+
+    registry = registry_for(scope, browser_call=call)
+    ref = _bind_model(PROJECT, BrowserIdentity.model_validate(IDENTITY))
+    arguments = {"model_ref": ref, "geometry_id": "wing", "include": ["sections", "parameters"],
+                 "parameter_names": ["TotalSpan", "Sweep", "Unknown"], **selector}
+    result = invoke(registry, "geometry_inspect", **arguments)
+    assert result.ok, result
+    assert calls == [("engineering_geometry_inspect_v1", arguments)]
+    assert result.data["section_id"] == receipt["section_id"]
+    assert result.data["unmatched_parameters"] == ["Unknown"]
+    assert result.data["parameters"][0]["value"] == 6.0
+
+
+@pytest.mark.parametrize("mode,code", [("epoch", "STALE_MODEL"), ("duplicate", "INVALID_HOST_RESPONSE"),
+                                        ("wrong_station", "INVALID_HOST_RESPONSE"), ("native_error", "ENGINE_ERROR")])
+def test_geometry_fast_path_fails_closed_without_legacy_retry(scope, mode, code):
+    read = {**deepcopy(scope[1].geometry), "section_id": "xsec", "dimensions": None}
+    if mode == "epoch":
+        read["identity"]["modelEpoch"] = "18"
+    elif mode == "duplicate":
+        read["parameters"] *= 2
+    elif mode == "wrong_station":
+        read["section_id"] = "foreign-station"
+    else:
+        read = {"ok": False, "code": "ENGINE_ERROR"}
+
+    def call(api, args):
+        assert api == "engineering_geometry_inspect_v1"
+        return read
+
+    registry = registry_for(scope, browser_call=call)
+    ref = _bind_model(PROJECT, BrowserIdentity.model_validate(IDENTITY))
+    check_error(invoke(registry, "geometry_inspect", model_ref=ref, geometry_id="wing",
+                       include=["parameters", "sections"], section={"surface_index": 0, "section_index": 0}), code)
 
 
 def test_geometry_scopes_rpc_does_not_infer_units_or_driver_constraints(scope):

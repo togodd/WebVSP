@@ -47,6 +47,20 @@ beforeEach(() => {
 afterEach(() => { dispose(); vi.useRealTimers(); vi.unstubAllGlobals() })
 
 describe('Agent bridge request lifecycle', () => {
+  it('passes the verified scope and collects native measurements for the atomic geometry route', async () => {
+    const api = 'engineering_geometry_inspect_v1'
+    const request = { model_ref: 'model', geometry_id: 'wing', include: ['sections'], project_id: 'ignored' }
+    mocks.read.mockImplementationOnce((_api, _target, _args, measurement) => {
+      measurement.native_jobs++
+      measurement.native_wait_ms += 42
+      return { read: true }
+    })
+    await socket.receive({ id: 'inspect', api, args: { ...args, ...request }, measure_bridge: true })
+    expect(mocks.read).toHaveBeenCalledExactlyOnceWith(api, args.__target, request, { native_jobs: 1, native_wait_ms: 42 })
+    expect(socket.replies).toMatchObject([{ id: 'inspect', ok: true, value: { read: true },
+      bridge_metrics: { native_jobs: 1, native_wait_ms: 42 } }])
+  })
+
   it('does not start an expired queued write and does not report execution metrics', async () => {
     const blocker = holdRead()
     await Promise.resolve()

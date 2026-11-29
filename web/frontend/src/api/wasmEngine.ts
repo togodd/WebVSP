@@ -305,6 +305,15 @@ export async function discoverModel<T = unknown>(signal: AbortSignal, measuremen
   }))
 }
 
+/** Atomic, read-only Agent3 snapshot. Its returned epoch identifies the model read by this job. */
+export async function agentGeometryInspectV1(geometryId: string, packet: string, measurement?: NativeJobMeasurement): Promise<unknown> {
+  const vsp = await load()
+  await readyPromise
+  const id = nextId++
+  return measureNativeJob(measurement,
+    () => submitPending(pending, id, () => vsp.call(id, 'agentGeometryInspectV1', geometryId, packet, 0)))
+}
+
 /** Fetch the engine's declaration without requiring a model identity or guarded export. */
 export async function discoverModelingProtocol(signal: AbortSignal): Promise<unknown> {
   return facadeSubmit(signal, load, readyPromise, (vsp) => {

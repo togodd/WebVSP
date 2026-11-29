@@ -5,8 +5,11 @@ import { checkedWorkspacePath } from '../api/pythonSharedFs'
 import { createBrowserModelingService, type ModelIdentity } from '../modeling'
 import type { EngineParameter } from '../modeling/parameterService'
 import type { NativeJobMeasurement } from '../api/bridgeMeasurement'
+import { GEOMETRY_INSPECT_V1_ROUTE, runGeometryInspectV1 } from './geometryInspect'
+import type { BrowserRunTarget } from './workspaceBridge'
 
-export async function runEngineeringRead(api: string, args: Record<string, unknown>, measurement?: NativeJobMeasurement) {
+export async function runEngineeringRead(api: string, target: BrowserRunTarget, args: Record<string, unknown>, measurement?: NativeJobMeasurement) {
+  if (api === GEOMETRY_INSPECT_V1_ROUTE) return runGeometryInspectV1(target, args, measurement)
   const service = createBrowserModelingService(measurement)
   try {
     if (api === 'engineering_model_inspect') return await service.model.getInfo()

@@ -36,10 +36,13 @@ _ROUTE_ERRORS = {
     "AVAILABLE_INPUT_REQUIRED": "Make sure the browser model has geometry before submitting analysis.",
     "GEOMETRY_NOT_FOUND": "Call model_inspect again and select an existing geometry ID.",
     "CROSS_SECTION_NOT_FOUND": "Use section coordinates or copy the actual section_id from geometry_inspect(include=['sections']), not the surface id. Do not repeat the same arguments.",
+    "QUERY_LIMIT": "Use explicit station coordinates or a narrower read; the engine did not scan the entire requested scope.",
     "SESSION_CLOSED": "Reconnect the project's browser and read the model again.",
     "HOST_OFFLINE": "Reconnect the project's browser and read the model again.",
     "INVALID_ARGUMENT": "Check the requested geometry and section IDs.",
+    "INVALID_HOST_RESPONSE": "Read the target again and check the connected browser's engineering adapter version.",
     "UNSUPPORTED_OPERATION": "Choose a browser-supported read.",
+    "UNSUPPORTED_BRIDGE": "Update the WebVSP page and engine together to enable batched reads.",
     "HOST_TIMEOUT": "The live browser read timed out. Wait for the page/model load to finish; retry once, narrowing the read if the tool accepts parameters.",
     "BROWSER_TOOL_FAILED": "The browser did not complete the read. Reconnect and retry; change the scope instead of repeating the identical call.",
     "ENGINE_ERROR": "Read the model again or inspect it directly in the browser.",
@@ -292,6 +295,11 @@ class BrowserGeometryRead(Strict):
     missing: list[str] = Field(default_factory=list)
 
 
+class BrowserBatchedGeometryRead(BrowserGeometryRead):
+    section_id: Identifier | None
+    unmatched_parameters: list[Identifier] | None = Field(default=None, max_length=32)
+
+
 class ScopeError(Exception):
     def __init__(self, code: str, message: str, next_action: str,
                  *, retryable: bool = False, effect: str = "no_change", **details: Any):
@@ -418,6 +426,10 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
             reject("ENGINE_ERROR")
         if isinstance(value, dict) and value.get("ok") is False:
             code = value.get("code")
+            if (api == "engineering_geometry_inspect_v1" and code == "BROWSER_TOOL_FAILED"
+                    and value.get("message") == "Unknown engineering operation"):
+                # An older page received the new operation before its dispatcher was updated.
+                reject("UNSUPPORTED_BRIDGE")
             reject(code if isinstance(code, str) and code in _ROUTE_ERRORS else "ENGINE_ERROR")
         try:
             return shape.model_validate(value)
@@ -485,6 +497,48 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
         })
 
     def read_geometry(args: GeometryInspect, parameter_refs: list[str] | None = None) -> tuple[BrowserGeometryRead, str | None]:
+        payload = args.model_dump(exclude_none=True)
+        if parameter_refs is not None:
+            payload["parameter_refs"] = parameter_refs
+        try:
+            read: BrowserBatchedGeometryRead = call_browser("engineering_geometry_inspect_v1", payload, BrowserBatchedGeometryRead)
+        except ScopeError as error:
+            if error.code != "UNSUPPORTED_BRIDGE":
+                raise
+            return read_geometry_legacy(args, parameter_refs)
+
+        # Revalidate the browser receipt at the tool boundary. The epoch is from
+        # the same engine job as the geometry and parameter values.
+        if (read.context.sessionId != read.identity.sessionId
+                or _bind_model(project_id, read.identity) != args.model_ref):
+            raise ScopeError("STALE_MODEL", "The response did not identify the requested model.", _ROUTE_ERRORS["STALE_MODEL"])
+        has_selector = args.section is not None or args.section_id is not None
+        parameter_ids = [p.id for p in read.parameters or []]
+        if (read.geometry.id != args.geometry_id or len(parameter_ids) != len(set(parameter_ids))
+                or any((getattr(read, field) is not None) != (field in args.include)
+                       for field in ("sections", "parameters", "dimensions"))
+                or (read.section_id is not None) != has_selector
+                or (args.section_id is not None and args.section_id != read.section_id)
+                or (parameter_refs is not None and not set(parameter_ids) <= set(parameter_refs))):
+            raise ScopeError("INVALID_HOST_RESPONSE", "Geometry, station, or parameter IDs did not match the request.",
+                             "Read the target's current geometry and section IDs again.")
+        if read.sections is not None and read.section_id is not None:
+            def station_id(item: str | BrowserSection) -> str:
+                return item if isinstance(item, str) else item.id
+            stations = [[station_id(item) for item in surface.xsecs] for surface in read.sections]
+            if args.section is not None:
+                s, i = args.section.surface_index, args.section.section_index
+                visible = s < len(stations) and i < len(stations[s])
+                valid = stations[s][i] == read.section_id if visible else "section_results_truncated" in read.missing
+            else:
+                valid = (any(read.section_id in row for row in stations)
+                         or "section_results_truncated" in read.missing)
+            if not valid:
+                raise ScopeError("INVALID_HOST_RESPONSE", "The station does not match the sampled topology.",
+                                 "Read the target's current geometry and section IDs again.")
+        return read, read.section_id
+
+    def read_geometry_legacy(args: GeometryInspect, parameter_refs: list[str] | None = None) -> tuple[BrowserGeometryRead, str | None]:
         model, _ = current_model(args.model_ref)
         if not any(geom.id == args.geometry_id for geom in model.geometries):
             # The tab's model may have been replaced or cleared since the last read.
@@ -546,12 +600,15 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
         def pack_surface(index: int, item: BrowserSurface) -> dict[str, Any]:
             entry = item.model_dump()
             stations = item.xsecs[:64]
-            entry.update(surface_index=index, section_count=len(item.xsecs), xsecs=entry["xsecs"][:64])
+            truncated = "section_results_truncated" in read.missing
+            entry.update(surface_index=index, xsecs=entry["xsecs"][:64])
+            if not truncated:
+                entry["section_count"] = len(item.xsecs)
             # Keep the existing raw IDs, but distinguish the surface and outer station
             # without doubling the response for large models.
             if is_wing and stations:
                 entry["root_station_index"] = 0
-                if 1 < len(item.xsecs) == len(stations):
+                if not truncated and 1 < len(item.xsecs) == len(stations):
                     outer = stations[-1]
                     entry["outer_section_id"] = outer if isinstance(outer, str) else outer.id
                     entry["outer_section_index"] = len(stations) - 1
@@ -559,7 +616,9 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
         missing = list(read.missing[:32])
         data: dict[str, Any] = {
             "model_ref": args.model_ref, "geometry": read.geometry.model_dump(), "section_id": section_id,
-            "engine_context": read.context.model_dump(), "consistency": "identity-guarded, not a revisioned snapshot",
+            "engine_context": read.context.model_dump(),
+            "consistency": ("single native job, live model sample (not a frozen snapshot)"
+                            if isinstance(read, BrowserBatchedGeometryRead) else "identity-guarded, not a revisioned snapshot"),
             "unit": None, "unit_source": "unknown globally; use explicitly labeled native fields and do not infer length units",
         }
         if args.section is not None:
@@ -584,7 +643,8 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
             stations = [item if isinstance(item, str) else item.id for item in primary.xsecs]
             data["section_semantics"] = {
                 "root_station_index": 0,
-                "physical_panel_count": max(len(stations) - 1, 0),
+                **({"physical_panel_count": max(len(stations) - 1, 0)}
+                   if "section_results_truncated" not in read.missing else {}),
                 "note": "Station 0 is the root airfoil, not a physical panel. Panel i runs from station i-1 to station i.",
                 "panels": [{"panel_index": i, "root_section_index": i - 1, "tip_section_index": i,
                             "root_station_id": stations[i - 1], "tip_station_id": stations[i]}
@@ -597,9 +657,12 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
             data["requested_parameters"] = list(args.parameter_names)
             if read.ambiguous_parameter_names:
                 data["ambiguous_parameter_names"] = list(read.ambiguous_parameter_names)
-            if "parameter_scan_truncated" not in read.missing:
-                data["unmatched_parameters"] = [name for name in args.parameter_names
-                                                if name.casefold() not in found]
+            if isinstance(read, BrowserBatchedGeometryRead):
+                if read.unmatched_parameters is not None:
+                    unmatched = {name.casefold() for name in read.unmatched_parameters}
+                    data["unmatched_parameters"] = [name for name in args.parameter_names if name.casefold() in unmatched]
+            elif "parameter_scan_truncated" not in read.missing:
+                data["unmatched_parameters"] = [name for name in args.parameter_names if name.casefold() not in found]
         if "constraints" in args.include:
             data["constraints"] = None
             missing.append("driver constraints unavailable; active flags and numeric limits are not driver constraints")

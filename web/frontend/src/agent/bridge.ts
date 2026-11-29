@@ -8,6 +8,7 @@
 import { runInConsole } from '../dualWasmProbe/pythonConsole'
 import { getEngineSessionId } from '../api/wasmEngine'
 import { runEngineeringRead } from './engineeringBridge'
+import { GEOMETRY_INSPECT_V1_ROUTE } from './geometryInspect'
 import { runAgentAnalysis } from './analysisBridge'
 import { runAgentDesign } from './designBridge'
 import { runAgentWorkspace, type BrowserRunTarget } from './workspaceBridge'
@@ -204,7 +205,7 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
       queued.set(id, request)
       const measured = message.measure_bridge === true
       let startedAt: number | undefined, finishedAt: number | undefined
-      const directRead = /^(?:engineering_model_inspect|engineering_geometry_inspect)$/.test(api)
+      const directRead = api === 'engineering_model_inspect' || api === 'engineering_geometry_inspect' || api === GEOMETRY_INSPECT_V1_ROUTE
       const native = measured && directRead ? { native_jobs: 0, native_wait_ms: 0 } : undefined
       const send = (value: Record<string, unknown>) => {
         if (connection.readyState !== WebSocket.OPEN) return
@@ -234,7 +235,7 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
           }
           if (api.startsWith('engineering_design_')) return runAgentDesign(api, target, args)
           if (api.startsWith('engineering_analysis_')) return runAgentAnalysis(api, target, args)
-          return api.startsWith('engineering_') ? runEngineeringRead(api, args, native) : runAgentWorkspace(api, target, args)
+          return api.startsWith('engineering_') ? runEngineeringRead(api, target, args, native) : runAgentWorkspace(api, target, args)
         })
         finishedAt = performance.now()
         // Legacy callers expect a scalar or a transport error, not a scoped receipt.

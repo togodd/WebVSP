@@ -1,5 +1,6 @@
 // Use an already-running local Vite dev server and its existing WASM; no agent backend or LLM.
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import { basename, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
@@ -25,6 +26,7 @@ const HELP = `Usage: node scripts/agent-bridge-benchmark.mjs [options]  (from we
   --warmup N                 Extra discarded requests per operation after the first (default: 2)
   --timeout-ms N             Per-step timeout (default: 90000)
   --verify-lifecycle         Exercise queued write cancellation/expiry in this disposable tab
+  --batched                  Require the V1 route and exactly one native job per geometry query
   --json                     Print machine-readable timings and counts
   --help                     Show this help
 Set WEBVSP_TEST_CHROMIUM if Chromium is not in Playwright's local browser cache. No browser or WASM is downloaded.
@@ -35,7 +37,7 @@ function options(argv) {
     page: { type: 'string' }, model: { type: 'string' }, geometry: { type: 'string' },
     parameters: { type: 'string' }, station: { type: 'boolean' }, 'station-id': { type: 'string' },
     iterations: { type: 'string' }, warmup: { type: 'string' }, 'timeout-ms': { type: 'string' },
-    json: { type: 'boolean' }, help: { type: 'boolean' }, 'verify-lifecycle': { type: 'boolean' },
+    json: { type: 'boolean' }, help: { type: 'boolean' }, 'verify-lifecycle': { type: 'boolean' }, batched: { type: 'boolean' },
   } })
   if (values.help) return { help: true }
   const page = new URL(values.page ?? process.env.WEBVSP_TEST_PAGE ?? 'http://127.0.0.1:5173/')
@@ -58,7 +60,7 @@ function options(argv) {
   return {
     page, model, geometryName: values.geometry, parameters, station: values.station || !!values['station-id'],
     stationId: values['station-id'], iterations: integer('iterations', 20, 1), warmup: integer('warmup', 2, 0),
-    timeout: integer('timeout-ms', 90_000, 1), json: values.json, lifecycle: values['verify-lifecycle'],
+    timeout: integer('timeout-ms', 90_000, 1), json: values.json, lifecycle: values['verify-lifecycle'], batched: values.batched,
   }
 }
 
@@ -254,8 +256,12 @@ async function benchmark(config) {
       assert.ok(geometry.name === 'Wing' && isWing(geometry), 'Expected the fixture wing')
     }
     const names = config.parameters ?? (isWing(geometry) ? Object.keys(FIXTURE_VALUES) : ['Scale'])
-    const geometryArgs = { identity: model.identity, geometry_id: geometry.id, include: ['parameters', 'sections'], parameter_names: names }
-    const firstGeometry = await host.call('geometry_inspect', geometryArgs)
+    const modelRef = identity => `model_${createHash('sha256')
+      .update(`[${[PROJECT, identity.sessionId, identity.modelEpoch].map(item => JSON.stringify(item)).join(', ')}]`).digest('hex')}`
+    const geometryApi = config.batched ? 'geometry_inspect_v1' : 'geometry_inspect'
+    const scope = config.batched ? { model_ref: modelRef(model.identity) } : { identity: model.identity }
+    const geometryArgs = { ...scope, geometry_id: geometry.id, include: ['parameters', 'sections'], parameter_names: names }
+    const firstGeometry = await host.call(geometryApi, geometryArgs)
     const geometryValues = checkGeometry(firstGeometry.value, model, geometry, names)
     if (fixture) checkFixture(geometryValues, FIXTURE_VALUES, geometry.id)
     const ops = [
@@ -264,7 +270,7 @@ async function benchmark(config) {
         assert.deepEqual(value.identity, model.identity)
         assert.deepEqual(value.geometries, model.geometries)
       } },
-      { label: 'geometry_inspect', api: 'geometry_inspect', args: geometryArgs, first: firstGeometry, validate: value => {
+      { label: 'geometry_inspect', api: geometryApi, args: geometryArgs, first: firstGeometry, validate: value => {
         assert.deepEqual(checkGeometry(value, model, geometry, names), geometryValues)
         assert.deepEqual(value.sections, firstGeometry.value.sections)
       } },
@@ -277,10 +283,10 @@ async function benchmark(config) {
       assert.ok(stationIndex >= 0, `No matching wing station. Available station IDs: ${stations.join(', ')}`)
       stationId = stations[stationIndex]
       const args = { ...geometryArgs, section_id: stationId, parameter_names: STATION_NAMES }
-      const first = await host.call('geometry_inspect', args)
+      const first = await host.call(geometryApi, args)
       stationValues = checkGeometry(first.value, model, geometry, STATION_NAMES, stationId)
       if (fixture) checkFixture(stationValues, { Sweep: [0, 5, 15][stationIndex], Sweep_Location: 0 }, stationId)
-      ops.push({ label: 'geometry_inspect (station)', api: 'geometry_inspect', args, first, validate: value => {
+      ops.push({ label: 'geometry_inspect (station)', api: geometryApi, args, first, validate: value => {
         assert.deepEqual(checkGeometry(value, model, geometry, STATION_NAMES, stationId), stationValues)
       } })
     }
@@ -291,6 +297,7 @@ async function benchmark(config) {
       for (const [index, op] of ops.entries()) {
         const { value, metrics } = await host.call(op.api, op.args)
         op.validate(value)
+        if (config.batched && op.api === geometryApi) assert.equal(metrics.native_jobs, 1, `${op.label} did not use exactly one native job`)
         if (i >= config.warmup) samples[index].push(metrics)
       }
     }
@@ -298,12 +305,43 @@ async function benchmark(config) {
     assert.equal(wrongProject.value.ok, false)
     assert.equal(wrongProject.value.code, 'WORKSPACE_MISMATCH')
     const wrongEpoch = model.identity.modelEpoch === '0' ? '1' : '0'
-    const stale = await host.call('geometry_inspect', { ...geometryArgs, identity: { ...model.identity, modelEpoch: wrongEpoch } })
+    const wrongIdentity = { ...model.identity, modelEpoch: wrongEpoch }
+    const stale = await host.call(geometryApi, { ...geometryArgs,
+      ...(config.batched ? { model_ref: modelRef(wrongIdentity) } : { identity: wrongIdentity }) })
     assert.equal(stale.value.ok, false)
     assert.equal(stale.value.code, 'STALE_MODEL')
 
+    if (config.batched && fixture) {
+      const query = async (args, expectedCode) => {
+        const result = await host.call(geometryApi, { ...scope, geometry_id: geometry.id, include: ['parameters'], ...args })
+        assert.equal(result.metrics.native_jobs, 1)
+        if (expectedCode) {
+          assert.equal(result.value.ok, false)
+          assert.equal(result.value.code, expectedCode)
+        } else checked(geometryApi, result.value)
+        return result.value
+      }
+      const duplicate = await query({ parameter_names: ['Sweep', 'TotalArea', 'NoSuchNativeParameter'] })
+      assert.deepEqual(duplicate.parameters.filter(p => p.name === 'Sweep').map(p => p.value).sort((a, b) => a - b), [0, 5, 15])
+      assert.equal(duplicate.parameters.find(p => p.name === 'TotalArea')?.value, 78)
+      assert.ok(duplicate.ambiguous_parameter_names?.some(name => name.toLowerCase() === 'sweep'))
+      assert.deepEqual(duplicate.unmatched_parameters?.map(name => name.toLowerCase()), ['nosuchnativeparameter'])
+      const xyz = await query({ section: { surface_index: 0, section_index: 2 }, parameter_query: 'sweep' })
+      assert.equal(xyz.section_id, firstGeometry.value.sections[0].xsecs[2])
+      assert.equal(xyz.parameters.find(p => p.name === 'Sweep')?.value, 15)
+      await query({ section_id: firstGeometry.value.sections[0].id }, 'CROSS_SECTION_NOT_FOUND')
+      await query({ section: { surface_index: 0, section_index: 999 } }, 'CROSS_SECTION_NOT_FOUND')
+      const [outerSweep] = xyz.parameters.filter(p => p.name === 'Sweep')
+      const root = await query({ section: { surface_index: 0, section_index: 0 }, parameter_refs: [outerSweep.id] })
+      assert.deepEqual(root.parameters, [], 'An out-of-scope parameter ID must not be read')
+      const sizes = await query({ include: ['dimensions'], parameter_names: ['NoSuchNativeParameter'] })
+      assert.equal(sizes.dimensions.find(p => p.name === 'TotalArea')?.value, 78)
+    }
+
     if (config.lifecycle) {
-      const blocker = host.call('geometry_inspect', geometryArgs)
+      // For deterministic queuing keep the old multi-job read as the blocker.
+      const { model_ref: _modelRef, ...legacyArgs } = geometryArgs
+      const blocker = host.call('geometry_inspect', { ...legacyArgs, identity: model.identity })
       const expiredPath = 'bridge-expired.txt', cancelledPath = 'bridge-cancelled.txt'
       const [read, expired, cancelled] = await Promise.all([
         blocker,

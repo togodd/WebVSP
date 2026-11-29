@@ -25,7 +25,8 @@ DEFAULT_TIMEOUT = 45
 # Unknown routes and reads with a page effect (such as preview) are treated
 # conservatively. A lost reply is not proof of an unmodified tab or workspace.
 READ_ONLY_CALLS = frozenset({
-    "engineering_model_inspect", "engineering_geometry_inspect", "engineering_design_candidate_inspect",
+    "engineering_model_inspect", "engineering_geometry_inspect", "engineering_geometry_inspect_v1",
+    "engineering_design_candidate_inspect",
     "engineering_design_solver_build", "engineering_analysis_build", "engineering_analysis_status",
     "agent_workspace_list", "agent_workspace_read", "agent_operation_get_receipt",
 })
