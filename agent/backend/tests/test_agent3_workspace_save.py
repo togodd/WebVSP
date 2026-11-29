@@ -157,7 +157,7 @@ def test_save_candidate_rejects_another_projects_artifact(bench):
     assert not bench.browser.calls
 
 
-@pytest.mark.parametrize("code", ["FILE_EXISTS", "DIGEST_MISMATCH"])
+@pytest.mark.parametrize("code", ["FILE_EXISTS", "DIGEST_MISMATCH", "STALE_FILE"])
 def test_save_candidate_preserves_prewrite_refusal(candidate_bench, code):
     reply = {"ok": False, "code": code, "message": "Not written.", "effect_state": "no_change"}
     candidate_bench.browser.reply = reply

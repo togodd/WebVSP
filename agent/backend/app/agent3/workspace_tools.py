@@ -118,7 +118,7 @@ def write_workspace_bytes(browser_call: Any, *, path: str, data: bytes, sha256: 
         if not isinstance(failure.get("code"), str) or not failure["code"]:
             failure["code"] = "WORKSPACE_WRITE_FAILED"
         if not (failure.get("effect_state") == "no_change"
-                and failure["code"] in ("FILE_EXISTS", "DIGEST_MISMATCH")
+                and failure["code"] in ("FILE_EXISTS", "DIGEST_MISMATCH", "STALE_FILE")
                 and "durability_status" not in failure):
             # A refused or legacy reply cannot confirm a commit or promise that nothing changed.
             failure["effect_state"] = "unknown"
