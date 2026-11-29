@@ -62,6 +62,7 @@ request, and records the exact tool sequence.
 | Exact geometry totals | Named scans use a wider bounded window; `TotalArea`, `TotalSpan`, and `TotalChord` were all returned on the real wing | The earlier 3-name window (40 IDs) stopped before `TotalSpan/TotalChord`, making the reference check look insufficient |
 | Overlap preflight | An isolated sweep rejects `GeomSet === ThinGeomSet` before meshing and names `thin_geom_set=-1` as the fix | The solver used to fail later with the opaque `meshed twice` error |
 | Run input receipt | `analysis_get_run` returns a compact actionable solver-input view plus the omitted-key list/count | The full native sweep input dump repeated dozens of inert defaults in every read |
+| Forward design entry | `design_candidate_create` stays in the initial tool list; its `vsp-parameters` gate still refuses the call until the method is loaded | A real `design_new_base` flow saw the base but could not create the first candidate |
 | Candidate settings readback | `design_candidate_inspect(include_analysis_settings)` compares the 13 captured VSPAERO keys, not all 15 override-capable schema fields | The real candidate read failed with `INVALID_HOST_RESPONSE` after sets were added to the schema |
 | Candidate default references | When no explicit refs are passed, `design_candidate_analyze` reads captured defaults and runs the same totals check with `source=captured_defaults`; a non-matching result adds `reference_warning` | The captured Sref=100 was silently accepted against a wing with TotalArea=78 |
 
@@ -178,6 +179,10 @@ request, and records the exact tool sequence.
   internally consistent (rho=1.11164, Mach=0.14862, Re=6.9566e6, arm=34.32), and the
   Agent surfaced the tail-sizing `H_AREA_RATIO`/`ARM_TO_MAC` warnings instead of hiding
   them.
+- **Forward design:** `design_new_base` produced an empty base (geometry_count=0) but the
+  Agent could not see `design_candidate_create`; after keeping that tool discoverable, the
+  same flow created a one-wing candidate `ef749dc7…` (geometry_count=1) from the blank
+  base without reading or editing the live model.
 - **Candidate settings:** a real candidate read with `include_analysis_settings=true`
   returned all 13 native VSPAERO settings (MachStart=0, BetaStart=0, ReCref=1e7, ...,
   RefFlag=0) after the validator stopped comparing them to the 15-field override schema.
