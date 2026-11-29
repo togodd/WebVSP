@@ -393,7 +393,9 @@ Windows, PowerShell. Paths relative to the repo root.
 | Build the engine (first time) | `web\wasm\build_wasm.ps1` |
 | Rebuild after C++ changes in `src/` | `web\wasm\build_wasm.ps1 -Stage vsp -Targets vsp_wasm` (add `vspaero,vsploads` if the solver changed) |
 | Dev server | `cd web\frontend; npm run dev` → http://localhost:5173/ |
-| Type-check the page | `cd web\frontend; npx tsc -b` |
+| Test the page | `cd web\frontend; npm test` |
+| Type-check the page | `cd web\frontend; npm run typecheck` |
+| Check runtime import cycles | `cd web\frontend; npm run check:cycles` |
 | Production build + preview | `web\wasm\serve.ps1 -Open` → http://localhost:4173/ |
 | Regenerate the Python bridge | `python3 web/wasm/engine/gen_live_api.py` (after a header change) |
 | Audit the Python bridge | `python3 web/wasm/engine/audit_live_api.py` |
@@ -406,14 +408,16 @@ the engine directly.
 
 ### Releasing
 
-A push to `main` that touches `src/`, `Libraries/`, `web/` or the workflow is the whole release:
-`pages.yml` builds the engine (Linux; Emscripten and CMake pinned in `EMSDK_VERSION` and
-`CMAKE_VERSION`; `build_wasm.ps1` under PowerShell 7), then the page with that engine in it,
-then deploys to GitHub Pages. Nothing is built or uploaded by hand, so any clone can release.
+A push to `main` that touches `src/`, `Libraries/`, `web/` or the workflow is the whole release
+where GitHub Pages is enabled for that repository: `pages.yml` builds the engine (Linux;
+Emscripten and CMake pinned in `EMSDK_VERSION` and `CMAKE_VERSION`; `build_wasm.ps1` under
+PowerShell 7), then the page with that engine in it, then deploys to GitHub Pages. Nothing is
+built or uploaded by hand, but a fork still needs Pages and the workflow environment configured.
 
-- The libraries and FLTK are cached (keyed on `Libraries/`, `web/wasm/fltk/`, the toolchain and
-  the build script); OpenVSP compiles through ccache. A first or library-changing run rebuilds
-  everything (about 10 minutes); an ordinary push rebuilds only what changed.
+- The libraries and FLTK are cached (keyed on `Libraries/`, `src/cmake/VSP_Version.cmake`,
+  `web/wasm/fltk/`, the toolchain and the build script); OpenVSP compiles through ccache. A
+  first or library-changing run rebuilds everything (about 10 minutes); an ordinary push
+  rebuilds only what changed.
 - Building on Linux turned up library quirks the Windows build never hit, now handled for
   WebAssembly builds: delabella adds `-mfma` on x86-64 hosts (so it also gets `-msimd128`), and
   Eigen builds a Fortran LAPACK when a Fortran compiler is around (so only its headers are
@@ -426,10 +430,10 @@ then deploys to GitHub Pages. Nothing is built or uploaded by hand, so any clone
 
 ## 8. Conventions and traps
 
-- **Repos and branches.** One branch, `main`, tracking `origin` (`MohammadAdib/WebVSP`); pushing
-  it deploys. `upstream` is OpenVSP itself, for pulling its releases: **never push to it** (its
-  push URL is disabled). `MohammadAdib/WebVSP` is a GitHub fork of `OpenVSP/OpenVSP`, so GitHub
-  compares it with upstream and can sync OpenVSP's new commits.
+- **Repos and branches.** Work on `main`, tracking `origin/main`; this checkout's origin is the
+  fork shown by `git remote -v`. Pushing `main` deploys only where Pages is configured for that
+  repository. If an `upstream` remote points at OpenVSP, use it only for pulling releases and
+  **never push to it**.
 - **Commits**: only when asked; no AI co-author or "Generated with" lines.
 - **Threading.** All OpenVSP calls happen on OpenVSP's pthread in the module. The page reaches
   it only through the exported, thread-safe functions; WebMirror's `PostEvent` and

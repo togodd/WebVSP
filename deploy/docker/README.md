@@ -65,17 +65,22 @@ docker compose exec agent python -c "import os,urllib.request;print(urllib.reque
 ## 本机 Ollama 独立部署
 
 如果 `host.docker.internal` 已能访问本机 Ollama，不需要改变 Ollama 的监听地址。
-下面的[本地模型配置](agent-local-ollama.env)固定为本次 Agent 审计使用的 9B 模型；换模型时用自己的 env 文件，不要误填真实云端密钥。单独的数据目录不会碰仓库里的原有 Agent 数据和技能。
+仓库不保存本机模型或云端密钥的 env 文件；请自己创建权限为 0600 的私有文件（放在仓库和镜像之外），
+按需填入模型端点、模型名和 key。单独的数据目录不会碰仓库里的原有 Agent 数据和技能。
 
 ```bash
 export WEBVSP_AGENT_DATA_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/webvsp/docker-local"
 mkdir -p -m 700 "$WEBVSP_AGENT_DATA_DIR"
-export WEBVSP_AGENT_ENV_FILE=./deploy/docker/agent-local-ollama.env
-export WEBVSP_AGENT_LLM_BASE_URL=http://host.docker.internal:11434/v1
+export WEBVSP_AGENT_ENV_FILE=/absolute/private/path/webvsp-local.env
+export WEBVSP_DOCKER_EMBED_BASE_URL=http://host.docker.internal:11434
 export WEBVSP_UID="$(id -u)" WEBVSP_GID="$(id -g)"
 docker compose -p webvsp-local up -d --build --wait
 curl -fsS http://127.0.0.1:8090/api/health
 ```
+
+`WEBVSP_DOCKER_EMBED_BASE_URL` 是 Compose 的宿主侧变量；容器内实际使用
+`WEBVSP_EMBED_BASE_URL`。没有可达的嵌入服务时使用 `WEBVSP_EMBED_PROVIDER=lexical`，不要假设
+UI 的重新索引会重新探测 Ollama。
 
 前端只发布到本机回环；应用没有多用户鉴权，不要直接公开部署。若 Linux Docker 不提供
 `host.docker.internal` 或不能访问宿主只监听回环的模型，使用可达的私有模型网关，而不是直接将 Ollama 暴露到公网。Docker Desktop 如报 WSL 的凭证助手 `exec format error`，可以为这里用到的公开镜像单独使用临时、空的 `DOCKER_CONFIG`；不用改现有 Docker 登录配置。
@@ -137,14 +142,19 @@ curl -fsSI http://127.0.0.1:8090/wasm/vsp.wasm | grep -iE 'content-type|cross-or
 - 工作区保存在该浏览器和入口域名的 IndexedDB，不在 `/data`；清除站点数据或换浏览器不会带过去，需要时下载副本。
 - [Agent A/B 端到端审计](../../docs/trace-observability/agent-ab.md)包括通过同源 Docker 服务做故障回归，不需发布后端端口。
 
-## 固定模型测试与运行审计（2026-11-28）
+## 固定模型测试与运行审计（2026-11-29 更新）
 
 `opencode-go.yaml` 把 Agent 的模型和端点固定为 `deepseek-v4.1-flash` 与
-`https://opencode.ai/inference/openai/v1`（`WEBVSP_AGENT_FIXED_PROVIDER=1`）。此时
-`PUT /api/agent3/provider` 与 `POST /api/agent3/provider/test` 返回 409，数据库里保存过的旧
-provider 设置也不会覆盖环境变量。密钥只从 `WEBVSP_AGENT_ENV_FILE` 指向的私有文件读取（保持
-0600、位于仓库和镜像之外）。当前该端点对最小请求返回 **HTTP 402**（余额不足）；失败会作为
-`run.status=failed` 和 `PROVIDER_PAYMENT_REQUIRED` 错误事件出现；上游 HTTP 状态单独列为 `provider_http_status: 402`，不会暴露供应商原始正文、重试 402 或静默回退到其他模型。连接测试接口的外层状态仍为 502，使用 `detail` 中的结构化字段区分上游失败。
+`https://opencode.ai/inference/go/openai/v1`（`WEBVSP_AGENT_FIXED_PROVIDER=1`）。此时
+`PUT /api/agent3/provider` 返回 409；`POST /api/agent3/provider/test` 只允许测试当前固定端点/模型，
+测试不同的端点或模型才返回 409。数据库里保存过的旧 provider 设置也不会覆盖环境变量。密钥只从
+`WEBVSP_AGENT_ENV_FILE` 指向的私有文件读取（保持 0600、位于仓库和镜像之外）。
+
+固定模式使用 OpenCode Go 额度；PAYG 路线（`…/inference/openai/v1`）单独计费，余额不足时返回
+**HTTP 402**。402 及其他上游失败会作为 `run.status=failed` 和结构化错误事件出现；上游 HTTP 状态
+单独列为 `provider_http_status`，不会暴露供应商原始正文、重试 402 或静默回退到其他模型。连接测试
+接口的外层状态为 502，使用 `detail` 中的结构化字段区分上游失败。2026-11-28 的审计记录保留了当时
+PAYG 402 的证据，不能当作当前固定路线的状态。
 
 `compose.audit.yaml` 另开可选的运行审计（`WEBVSP_AGENT_TRACE_AUDIT=1`），按 run 记录模型调用
 及用量、工具包装进入/返回、Registry 分发、浏览器 RPC 起止与运行时拒绝，不含消息正文或推理。异步 VSPAERO 作业另记录后台采集开始／结束、轮询次数与已存产物 ID；结束事件可能晚于聊天轮次，且不代替作业状态或收敛检查。

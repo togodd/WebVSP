@@ -43,7 +43,7 @@ diff -rq -x '__pycache__' src/python_api/packages web/frontend/src/dualWasmProbe
 | 上游包 | 已提供 | 未提供（原因见下文“未打包的模块”） |
 | --- | --- | --- |
 | `openvsp/openvsp/` | `utilities.py`、`degen_geom_parse.py`、`surface_patches.py` | `__init__.py`（由 WebVSP 门面代替）、`conf.py`、`parasite_drag.py`、`tests/` |
-| `degen_geom/degen_geom/` | `__init__.py`、`degen_geom.py` | 无（绘图方法依赖 matplotlib，调用时才失败） |
+| `degen_geom/degen_geom/` | `__init__.py`、`degen_geom.py` | 无（绘图方法需要按需安装的 matplotlib） |
 | `utilities/utilities/` | `__init__.py`、`files.py`、`units.py`、`transformations.py`、`uberlogging.py`、`wt_util.py`、`atmosphere.py`、`simple_rotor_calcs.py` | `plots.py`、`runners.py` |
 | `vsp_airfoils/`、`AvlPy/`、`CHARM/`、`pyPMARC/`、`PyVSP/`、`openvsp_config/` | —— | 全部，原因见下表 |
 
@@ -61,9 +61,7 @@ WebVSP 自己编写的 Python 文件在 `python/` 顶层：`openvsp_live.py`（�
   超时**不会取消**已派发的引擎工作，不要自动重试。
 - 分析执行期间引擎线程被占用，GUI 镜像与 3D 视图停止刷新，也没有取消机制；分析 OOM 或断言会连同未保存的
   修改一起结束整个页面会话。这是你本人页面里的任意 Python，不是安全沙箱。
-- 可执行的分析白名单为 `DegenGeom`、`SurfacePatches`、`MassProp` 和 `CompGeom`；`ListAnalysis()` 列出的是
-  引擎知道的全部分析，不代表全部可执行。`SetIntAnalysisInput` 只接受单个整数、`index=0`，并校验输入类型。
-  前两种分析强制全模型；后两种尊重调用方的集合。执行策略会禁用 mode 和相关文件输出，分析结果留在 ResultsManager。
+- 可执行的分析由显式白名单放行：`DegenGeom`、`SurfacePatches`、`MassProp`、`CompGeom`、`ParasiteDrag`、`WaveDrag`、`PlanarSlice`、`Projection`、`BladeElement`、`DegenGeomMesh`、`VSPAEROComputeGeometry`、`VSPAEROSweep`。`ListAnalysis()` 列出的是引擎知道的全部分析，不代表全部可执行；`BladeElement` 已放开但无螺旋桨时会返回原生错误，`EmintonLord` 仍被拒绝。整模分析强制全模型，集合分析按各自策略处理。执行策略会禁用 mode 和相关文件输出，分析结果留在 ResultsManager。`SetIntAnalysisInput`、`SetDoubleAnalysisInput`、`SetStringAnalysisInput` 均已提供，并按分析声明的类型校验。
 - 数值字段用有界二进制分块，保留 IEEE NaN/±Inf 与不规则矩阵；字符串按最多 4096 UTF-8 字节分块，支持超过
   响应缓冲区的单个字符串。同一字段可能在不同分块之间变化，形状变化能被发现，但同形状并发修改不是原子快照。
 - `parse_results_object` 先取单对象有界快照（≤512 KiB、32,768 items、1,024 字段），不支持或超限时退回逐字段
@@ -85,7 +83,7 @@ helper（[上游入口](../../../../src/python_api/packages/openvsp/openvsp/__in
 | --- | --- |
 | 原生函数形状 | `AddGeom`、`SetParmVal`、`GetNumXSec`、`ExecAnalysis`、`GetNumData` 可与[原生声明](../../../../src/geom_api/VSP_Geom_API.h)对照；门面只桥接其中一部分，例如 `SetParmVal` 支持按 ID 和按名称两种原生重载。测试范围逐项见下表，不等于桌面语义全面一致。 |
 | 浏览器扩展 | `GetParmInfo`/`GetParmInfoByName`、`GetParmValByID`/`SetParmValByID`、`GetXSecSurfIDs`/`GetXSecIDs`、`GetResultShape`/`GetBinaryResults`、`GetResultSnapshotCapabilities`/`GetResultSnapshots` 是门面提供的便利或诊断接口，不能当作桌面原生同名 API；例如原生截面列表使用 `GetXSecSurfIDVec`。批量快照有明确大小和一致性边界，见上文。 |
-| 明确不支持或受限 | `ExecAnalysis` 仅开放四种分析，`ListAnalysis` 并非可执行清单。文件 API 使用引擎虚拟文件系统，`WriteVSPFile` 只接受 `SET_ALL`，导入父几何及 STEP 导出不支持；超时不取消任务。递归结果树接口主动拒绝。细节见下方清单和文件 API。 |
+| 明确不支持或受限 | `ExecAnalysis` 仅开放显式白名单中的分析，`ListAnalysis` 并非可执行清单。文件 API 使用引擎虚拟文件系统，`WriteVSPFile` 只接受 `SET_ALL`，导入父几何及 STEP 导出不支持；超时不取消任务。递归结果树接口主动拒绝。细节见下方清单和文件 API。 |
 | 未验证 | 已桥接但未单独测试的截面、子表面及集合接口，以及 `get_wing_reference_quantities`、`get_propeller_thrust_vectors` 等 helper，不能由源码存在或依赖已测推断为可用。主机测试可能使用模拟桥；真实浏览器脚本的证据仅覆盖各自场景，见[几何测试](../../scripts/test-live-geometry.py)及文末测试表。 |
 
 **路线（按风险递进）**：先为已有但未单测接口补主机参数/错误测试与真实浏览器模型测试，对照桌面返回值、
@@ -191,7 +189,7 @@ python3 web/wasm/engine/gen_live_api.py
 | `ExecAnalysis` | ✅ | 可执行 11 个分析（见下）；其余名字返回 `Unknown analysis` |
 | `ExecAnalysis('ParasiteDrag'/'WaveDrag'/'PlanarSlice'/'Projection'/'DegenGeomMesh')` | ✅ | 进程内计算，强制整模集合、关模式与文件导出；真实浏览器逐个验证出结果 |
 | `ExecAnalysis('VSPAEROComputeGeometry'/'VSPAEROSweep')` | ✅ | 见下面 VSPAERO 章节 |
-| `ExecAnalysis('DegenGeom'/'SurfacePatches'/'MassProp'/'CompGeom')` | ✅ | 最早的四个白名单分析 |
+| `ExecAnalysis('DegenGeom'/'SurfacePatches'/'MassProp'/'CompGeom')` | ✅ | 核心白名单分析 |
 | `SetAnalysisInputDefaults` | ✅ | 对任意有效分析调用原生初始化，可能产生初始化副作用 |
 | `ExecAnalysis('VSPAEROComputeGeometry')` | ✅ | 先写 `*.vspgeom/*.csf/*.vkey`；未设置绝对模型路径时会明确拒绝 |
 | `ExecAnalysis('VSPAEROSweep')` | ✅ | `StopBeforeRun=1` 只写 setup；完整运行会启动 `vspaero.wasm` 并读回结果 |
@@ -244,7 +242,7 @@ alpha = vsp.GetDoubleResults(hist, 'Alpha', 0)
 cdtot = vsp.GetDoubleResults(hist, 'CDtot', 0)
 ```
 
-- 引擎强制 `NCPU=1`、`UseModeFlag=0`、`GeomSet=SET_ALL`、`ThinGeomSet=SET_NONE`：浏览器里没有可选集合/模式，求解器也是单线程。
+- 引擎强制 `NCPU=1`、`UseModeFlag=0`；`GeomSet`/`ThinGeomSet` 保留调用方的设置（VLM 需要按集合选择），求解器是单线程。
 - 一次求解会占住 OpenVSP 线程整段时间（实测 3 点小机翼约 2 秒，整机可达分钟级）；页面其余部分仍可交互，镜像出的 VSPAERO 屏幕里的 **Kill Solver** 仍然有效。
 - 结果字段随扫描轴变化：`VSPAERO_History` 实测含 `Alpha`、`Beta`、`Mach`、`CLtot`、`CDtot`、`CDi`、`CFx*` 等；`CL` 不是字段名，用 `GetAllDataNames()` 查实际名字。
 - `.adb` 可达数百 MB，默认扫描会连带跑 CpSlicer（`vsploads`）；不需要切片时在输入里关掉 CpSlice。
@@ -256,15 +254,15 @@ cdtot = vsp.GetDoubleResults(hist, 'CDtot', 0)
 | 模块 / 函数 | 状态 | 说明 |
 | --- | --- | --- |
 | `surface_patches.export_surface_patches`、`SurfaceComponent/Surface/SurfacePatch` | ✅ | 原样源码，真实浏览器验证 |
-| `surface_patches.plot_surface_components` | ❌ | 需要 matplotlib |
+| `surface_patches.plot_surface_components` | ⚠️ | 需要按需安装 matplotlib，未单独验证 |
 | `degen_geom_parse.parse_degen_geom` | ✅ | 原样源码，真实浏览器验证 |
 | `degen_geom` 数据类 | ✅ | 解析结果即这些对象；`DegenGeomMgr` 🟨 未单独测试 |
-| `degen_geom` 的 `plot_copies`、`plot_copies_plates` | ❌ | 延迟导入 matplotlib |
+| `degen_geom` 的 `plot_copies`、`plot_copies_plates` | ⚠️ | 延迟导入 matplotlib；未单独验证 |
 | `openvsp_utilities.parse_results_object` | ✅ | 门面优化版覆盖同名函数，上游实现仍被调用 |
 | `convert_vec3d_array_to_list_matrix`、`convert_double_tuple_to_list_matrix` | ✅ | 纯转换 |
 | `get_wing_reference_quantities` | 🟨 | 依赖的 `FindGeom`/`GetParmVal` 已测；函数本身未在控制台单独运行 |
 | `get_propeller_thrust_vectors`、`get_single_propeller_info` | 🟨 | 需要含 Prop 的 DegenGeom，未在浏览器专门验证 |
-| `plot_propeller_info`、`set_3d_axis_equal` | ❌ | 需要 matplotlib |
+| `plot_propeller_info`、`set_3d_axis_equal` | ⚠️ | 需要按需安装 matplotlib；未单独验证 |
 | `run_degen_geom`、`genX3d`、`export_airfoils` | 🟨 | 部分依赖的文件/集合 API 已桥接，但上游 helper 的文件系统和其余依赖尚未完整验证，不能视为可用 |
 
 ### `utilities` 包
@@ -300,7 +298,8 @@ cdtot = vsp.GetDoubleResults(hist, 'CDtot', 0)
 | --- | --- |
 | NumPy 2.4.6、six 1.17.0 | ✅ 预装，同源 vendored wheel，构建时校验 SHA-256 与 Pyodide lock |
 | SciPy 1.18.0 | ✅ 按需安装（约 14 MB） |
-| matplotlib、pandas、f90nml、fortranformat、multiprocessing_logging、opencv、wx、VTK | ❌ 未打包 |
+| matplotlib、pandas | ⚠️ 同源 wheel 按需安装，未逐一验证本表场景 |
+| f90nml、fortranformat、multiprocessing_logging、opencv、wx、VTK | ❌ 未打包 |
 | 进程（`subprocess`） | ❌ Pyodide 报 `OSError: emscripten does not support processes` |
 | 文件系统 | 🟨 Pyodide 内存 FS，与页面模型/宿主机磁盘不自动互通 |
 
@@ -457,9 +456,9 @@ vsp.DeleteAllResults()                      # 清空
 
 - **`GetGeomType(id)`**：**原生 API 里没有这个函数**，只有 `GetGeomTypes()`（类型名列表）和
   `GetGeomTypeName(id)`（已支持）。所以它不是缺口，不应为“补齐”去臆造一个数字类型码。
-- **`SetDoubleAnalysisInput`、`SetStringAnalysisInput` 与其它分析**：门面里没有这两个函数（调用即
-  `AttributeError`）；引擎的分析 op 仅允许 `DegenGeom`、`SurfacePatches`、`MassProp`、`CompGeom`，其它名字返回
-  `Unknown analysis`。int 输入按分析声明的类型校验。这是**策略性白名单**，不是缺少一个 setter：
+- **分析 setter 与其它分析**：`SetIntAnalysisInput`、`SetDoubleAnalysisInput`、`SetStringAnalysisInput` 均已提供，
+  并按分析声明的类型校验；引擎只放行上文的分析白名单，其它名字返回 `Unknown analysis`。这是**策略性白名单**，
+  不是缺少一个 setter：
   CFD/FEA/VSPAERO 等可能按 vehicle 导出设置写文件；
   `VSPAEROSinglePoint` 还会启动求解器（页面 worker，异步，`ExecAnalysis` 立即返回）；`ParasiteDrag`
   需要 string + 多个 double 输入，并且会写 CSV、改导出路径；大模型上的时长也可能超过同步桥 60 秒上限。
@@ -488,8 +487,8 @@ vsp.DeleteAllResults()                      # 清空
 2. 缺引擎操作：每个 API 需要 `engine.cpp` 的 op + `syncProbe.ts` 路由。
 3. 桌面进程：Pyodide 无进程，VSPAERO 由页面 worker 承担，不经 Python。
 4. 文件边界：浏览器选择器与虚拟 FS 不能替代桌面任意路径读写。
-5. 分析白名单与副作用：只开放四种分析；集合、文件输出和 mode 策略按分析区分。
-6. 绘图/重依赖未打包：matplotlib、pandas、f90nml、fortranformat 等。
+5. 分析白名单与副作用：只开放显式白名单中的分析；集合、文件输出和 mode 策略按分析区分。
+6. 重依赖：matplotlib、pandas 按需安装但未逐一验证；f90nml、fortranformat、multiprocessing_logging 等未打包。
 7. 上游自身缺陷：`files.RunManager` 的 `collections.Iterable`、`atmosphere` 整数 dtype 截断与 0 m 求根越界；保持源码原样，只记录不修改。
 8. 实验路径主动禁用：递归结果树无法证明有界且无损。
 

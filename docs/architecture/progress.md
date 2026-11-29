@@ -17,6 +17,11 @@
 
 - **G-08/G-11 (partial):** The Workbench now subscribes to `verification_warning` and `checkpoint_saved`, and renders verification warnings from live and replayed events. The default app loads `agent/.env` before resolving `WEBVSP_AGENT_HOME`, with an explicit `Settings` still winning; the compatibility provider-switch route now normalizes saved catalog rows before writing. Backend 687 passed, frontend 644 + 12, type-check and lint passed.
 
+- **G-07 — `2bb657c1`:** Extracted `WindowContext`/`WinCtx` from `Widgets.tsx` into `windowContext.ts`, removing the `Widgets` ↔ `Custom` runtime cycle; render behavior is unchanged. Added `check:cycles`, a TypeScript-AST check over 110 production modules that ignores type-only imports and tests; CI runs it. Frontend 644 + 12 tests, type-check, cycle check, lint and production build passed.
+- **G-09 — `8af1ce3c`:** Removed the unused `engineDeleteFile` export; the active path uses `engineDeletePath`. The duplicate checkpoint in `deleteWorkspaceFile` is intentionally still present pending characterization: the existing test mocks the first persist as successful, so changing the sequence without a first-failure test would not be safe.
+- **G-10 — `37d2d6f5`:** Pages and Docker now require `vsp`, `vspaero` and `vsploads` as both `.js` and `.wasm`; Docker fails the whole loop on a missing pair. Pages library cache includes `src/cmake/VSP_Version.cmake`. Native host-matrix and runtime smoke gaps remain.
+- **G-05 (continued):** Corrected Python analysis counts/setters and on-demand matplotlib/pandas, Docker's private env/embed variables and fixed-provider endpoint, Agent fixed-mode/switch and runtime-skill-pin wording, AGENTS layout/remote/release assumptions, and `SOURCE.txt` trial-only scope. Historical trace link pins remain for an archival pass.
+
 ## Next
 
 - G-07/G-08 are the next characterization batches. Keep archived evidence, upstream changes and user data out of destructive cleanup until separately characterized.

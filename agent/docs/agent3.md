@@ -178,7 +178,10 @@ itself never leaves the server.
 `PUT /api/agent3/provider` writes `a3_provider` (one row) and `a3_provider_models`, then
 applies the connection to the running client. An empty `api_key` keeps the stored key, so
 the form can change other fields without re-entering it. On startup the saved row wins over
-the environment; without one, `WEBVSP_AGENT_LLM_*` is used as before.
+the environment; without one, `WEBVSP_AGENT_LLM_*` is used as before. With
+`WEBVSP_AGENT_FIXED_PROVIDER=1`, the deployment environment wins and saved provider settings
+are ignored; provider writes are rejected and `/provider/test` only tests the fixed
+endpoint/model.
 
 The retry policy is part of the connection: `default` retries only `analysis.status` and
 `kb.search`, `never` disables retries, and `always` extends them to every read tool. Writes
@@ -318,8 +321,9 @@ boundary, not a second retriever protocol.
 Enabled Skills are metadata-first in thread context: name/version/digest/description
 and script names are visible, but the body is not injected. The model must call
 `skill.load` to read instructions, then `skill.run` to execute a Python script. The
-thread pins the first seen digest; updating a Skill does not silently change a running
-thread.
+runtime instance pins the first seen digest for that instance. The worker builds a fresh
+runtime for each run, so this is not a durable thread-wide pin across turns; a Skill update
+is not silently applied while the current instance runs.
 
 ## Shared reference library
 
@@ -456,7 +460,9 @@ comes from the verifier.
   (`POST /memory/{id}/forget`); the list is grouped by status.
 - **Provider**: `GET /provider` reports base URL and model and only whether a key is
   present. `POST /provider/test` makes a tiny call and reports latency; `POST
-  /provider/switch` changes the model for this process only (restart restores `.env`).
+  /provider/switch` is a compatibility route that persists the chosen model with the
+  current connection settings and applies it to this process. Fixed-provider deployments
+  reject both writes and only permit testing the configured endpoint/model.
 
 ## Deliberate limits
 
