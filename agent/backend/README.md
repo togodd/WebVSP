@@ -7,7 +7,7 @@
 
 ```sh
 uv sync --locked --extra dev
-uv run uvicorn app.api.entry:app --reload --port 8765
+uv run uvicorn app.api.entry:app --reload --port 8765 --ws-max-size 67108864
 uv run ruff check app tests
 uv run pytest -q
 python ../../scripts/check-python-cycles.py

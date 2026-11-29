@@ -37,6 +37,15 @@ export class CandidateSnapshotStore {
     return new Uint8Array(bytes)
   }
 
+  readChunk(hash: string, offset: number, length: number) {
+    const bytes = this.entries.get(hash)
+    if (!bytes) throw new SnapshotCacheMiss()
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset >= bytes.byteLength || !Number.isSafeInteger(length) || length < 1) throw new Error('Invalid snapshot chunk')
+    this.entries.delete(hash)
+    this.entries.set(hash, bytes)
+    return { bytes: bytes.slice(offset, Math.min(bytes.byteLength, offset + length)), size: bytes.byteLength }
+  }
+
   clear() { this.entries.clear(); this.size = 0 }
 }
 

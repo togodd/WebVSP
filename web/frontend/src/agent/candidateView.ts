@@ -2,7 +2,8 @@ import { create } from 'zustand'
 
 export interface CandidateSnapshot {
   snapshot_sha256: string
-  snapshot_base64: string
+  /** Present for small inline snapshots; large ones stay in the tab cache. */
+  snapshot_base64?: string
 }
 
 export interface CandidateViewState {

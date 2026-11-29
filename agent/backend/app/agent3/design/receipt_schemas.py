@@ -109,7 +109,14 @@ class NativeSnapshot(Strict):
     geometry_count: int = Field(ge=0)
     geometry_types: list[Identifier]
     snapshot_sha256: str
-    snapshot_base64: str
+    snapshot_base64: str | None = None
+    snapshot_size: int | None = Field(default=None, ge=0)
+
+
+class SnapshotChunk(Strict):
+    data_base64: str
+    eof: bool
+    size: int = Field(ge=1)
 
 
 class ReadParameter(Strict):
@@ -202,7 +209,8 @@ class MeasuredTotals(Strict):
 
 class BuiltSnapshot(Strict):
     snapshot_sha256: str
-    snapshot_base64: str
+    snapshot_base64: str | None = None
+    snapshot_size: int | None = Field(default=None, ge=0)
     geometry_count: int = Field(ge=0)
     readback: list[ReadOperation] = Field(min_length=1, max_length=_MAX_OPERATIONS)
     # Final whole-wing native totals, so a build receipt can be checked without

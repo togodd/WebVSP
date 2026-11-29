@@ -32,6 +32,7 @@ class Browser:
         self.calls = []
         self.override = {}
         self.archived = []
+        self.chunked = b""
         # Distinct bytes per build: the real page never returns the same snapshot twice,
         # and an identical snapshot is now refused as a duplicate candidate.
         self.builds = 0
@@ -46,6 +47,12 @@ class Browser:
         if api == "engineering_design_snapshot":
             return {**encoded(b"base"), "identity": IDENTITY, "context": CONTEXT, "model_name": "",
                     "geometry_count": 0, "geometry_types": ["WING", "FUSELAGE"]}
+        if api == "engineering_design_snapshot_read":
+            offset, length = args["offset"], args["length"]
+            chunk = self.chunked[offset:offset + length]
+            return {"data_base64": base64.b64encode(chunk).decode(),
+                    "eof": offset + len(chunk) >= len(self.chunked),
+                    "size": len(self.chunked)}
         if api == "engineering_design_candidate_create":
             assert args["snapshot_sha256"] in {encoded(b"base")["snapshot_sha256"],
                                                encoded(b"blank-base")["snapshot_sha256"],
@@ -139,6 +146,25 @@ def test_set_parameter_expands_xsec_group_to_section():
     assert operation.section.surface_index == 0
     assert operation.section.section_index == 1
     assert operation.parameter.group == "XSec"
+
+
+def test_large_snapshot_is_fetched_in_bounded_chunks(fixture):
+    runtime, browser, _ = fixture
+    data = b"x" * (4 * 1024 * 1024)
+    digest = hashlib.sha256(data).hexdigest()
+    browser.chunked = data
+    browser.override["engineering_design_snapshot"] = lambda _args: {
+        "identity": IDENTITY, "context": CONTEXT, "model_name": "large.vsp3",
+        "geometry_count": 0, "geometry_types": ["WING"], "snapshot_sha256": digest,
+        "snapshot_size": len(data),
+    }
+    result = base_capture(tools(runtime))
+    assert result["snapshot_sha256"] == digest
+    artifact = runtime.state.database.get_artifact(result["base_ref"])
+    assert artifact.size_bytes == len(data)
+    reads = [args for api, args in browser.calls if api == "engineering_design_snapshot_read"]
+    assert len(reads) == 4
+    assert all(args["length"] <= 1024 * 1024 for args in reads)
 
 
 def test_a_base_snapshot_can_be_analyzed_as_the_baseline(fixture):
@@ -1260,3 +1286,23 @@ def test_inspection_receipt_accepts_all_native_analysis_settings():
                 for i in range(13)]
     receipt = InspectionReceipt(snapshot_sha256="a" * 64, total=0, analysis_settings=settings)
     assert len(receipt.analysis_settings) == 13
+
+
+@pytest.mark.parametrize('field,value', [('eof', True), ('size', 1), ('data_base64', 'eA==')])
+def test_chunked_snapshot_rejects_inconsistent_receipts(fixture, field, value):
+    runtime, browser, _ = fixture
+    data = b'x' * (1024 * 1024 + 1)
+    browser.chunked = data
+    browser.override['engineering_design_snapshot'] = lambda _: {
+        'identity': IDENTITY, 'context': CONTEXT, 'model_name': 'large.vsp3',
+        'geometry_count': 0, 'geometry_types': ['WING'],
+        'snapshot_sha256': hashlib.sha256(data).hexdigest(), 'snapshot_size': len(data),
+    }
+    browser.override['engineering_design_snapshot_read'] = lambda _: {
+        'data_base64': base64.b64encode(data[:1024 * 1024]).decode(),
+        'eof': False, 'size': len(data), field: value,
+    }
+    registry = tools(runtime)
+    result = registry.execute(ToolCall(id='bad-chunk', name='design_snapshot', arguments={'model_ref': _bind_model('p', BrowserIdentity.model_validate(IDENTITY))}), 'thread')
+    assert not result.ok
+    assert not runtime.state.database.list_artifacts('p')

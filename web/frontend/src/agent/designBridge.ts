@@ -3,9 +3,14 @@ import { createBrowserModelingService, ModelingError, type ModelIdentity } from 
 import { runAgentAnalysis, startIsolatedAnalysis } from './analysisBridge'
 import type { CompMassOptions, DesignInspection, DesignOperation, IsolatedSweepConditions, SweepSettings } from './isolatedSweep'
 import type { BrowserRunTarget } from './workspaceBridge'
+import { agentBase } from './api'
 import { candidateSnapshots, SnapshotCacheMiss } from './snapshotStore'
 
-const MAX_BYTES = 3 * 1024 * 1024
+const MAX_BYTES = 32 * 1024 * 1024
+// Small snapshots stay inline; larger ones are fetched in bounded chunks from
+// the page's content-addressed cache.
+const INLINE_BYTES = 3 * 1024 * 1024
+const SNAPSHOT_CHUNK_BYTES = 1024 * 1024
 const MAX_OPERATIONS = 128 // Keep in sync with design_tools.py.
 const fail = (code: string, message: string, effect_state: 'no_change' | 'unknown' = 'no_change') => ({
   ok: false, code, message, effect_state,
@@ -17,19 +22,42 @@ async function sha256(bytes: Uint8Array<ArrayBuffer>) {
 }
 
 async function encode(bytes: Uint8Array<ArrayBuffer>) {
-  if (!bytes.byteLength || bytes.byteLength > MAX_BYTES) throw new Error('Snapshot is empty or exceeds the 3 MiB Agent transport limit')
+  if (!bytes.byteLength || bytes.byteLength > MAX_BYTES) throw new Error('Snapshot is empty or exceeds the 32 MiB Agent transport limit')
+  const snapshot_sha256 = await candidateSnapshots.put(bytes)
+  if (bytes.byteLength > INLINE_BYTES) return { snapshot_sha256, snapshot_size: bytes.byteLength, snapshot_cache_protocol: 2 }
   // Do not use Function.apply on a multi-megabyte typed array.
   let binary = ''
   for (let index = 0; index < bytes.length; index += 8192) {
     binary += String.fromCharCode(...bytes.subarray(index, index + 8192))
   }
-  return { snapshot_base64: btoa(binary), snapshot_sha256: await candidateSnapshots.put(bytes), snapshot_cache_protocol: 1 }
+  return { snapshot_base64: btoa(binary), snapshot_sha256, snapshot_size: bytes.byteLength, snapshot_cache_protocol: 1 }
 }
 
-async function decode(args: Record<string, unknown>) {
+async function decode(args: Record<string, unknown>, target: BrowserRunTarget) {
   const { snapshot_base64, snapshot_sha256 } = args
   if (typeof snapshot_sha256 === 'string' && /^[a-f0-9]{64}$/.test(snapshot_sha256) && snapshot_base64 === undefined) {
-    return candidateSnapshots.get(snapshot_sha256)
+    try { return candidateSnapshots.get(snapshot_sha256) }
+    catch (error) { if (!(error instanceof SnapshotCacheMiss) || typeof args.snapshot_artifact !== 'string') throw error }
+    const path = `/api/projects/${encodeURIComponent(target.project_id)}/artifacts/${encodeURIComponent(args.snapshot_artifact as string)}/raw`
+    const response = await fetch(`${agentBase()}${path}`, { cache: 'no-store', redirect: 'error' })
+    if (!response.ok || !response.body) throw new Error('Frozen snapshot artifact unavailable')
+    const reader = response.body.getReader()
+    const chunks: Uint8Array[] = []
+    let size = 0
+    try {
+      while (true) {
+        const { value, done } = await reader.read()
+        if (done) break
+        size += value.byteLength
+        if (size > MAX_BYTES) throw new Error('Snapshot exceeds 32 MiB')
+        chunks.push(value)
+      }
+    } finally { await reader.cancel() }
+    const bytes = new Uint8Array(size)
+    let offset = 0
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength }
+    await candidateSnapshots.put(bytes, snapshot_sha256)
+    return bytes
   }
   if (typeof snapshot_base64 !== 'string' || !snapshot_base64 || snapshot_base64.length > 4 * Math.ceil(MAX_BYTES / 3) ||
       typeof snapshot_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(snapshot_sha256)) throw new Error('Invalid native snapshot')
@@ -42,6 +70,26 @@ async function decode(args: Record<string, unknown>) {
 /** These routes are called only by the browser bridge after it checks the run target. */
 export async function runAgentDesign(api: string, target: BrowserRunTarget, args: Record<string, unknown>) {
   if (api === 'engineering_design_solver_build') return runAgentAnalysis('engineering_analysis_build', target, {})
+  if (api === 'engineering_design_snapshot_read') {
+    const digest = args.snapshot_sha256, offset = args.offset, length = args.length
+    if (typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest) ||
+        typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0 ||
+        typeof length !== 'number' || !Number.isSafeInteger(length) || length < 1 || length > SNAPSHOT_CHUNK_BYTES) {
+      return fail('INVALID_ARGUMENT', 'A digest, non-negative offset and bounded chunk length are required.')
+    }
+    try {
+      const { bytes: chunk, size } = candidateSnapshots.readChunk(digest, offset, length)
+      const end = offset + chunk.byteLength
+      let binary = ''
+      for (let index = 0; index < chunk.length; index += 8192) {
+        binary += String.fromCharCode(...chunk.subarray(index, index + 8192))
+      }
+      return { data_base64: btoa(binary), eof: end >= size, size }
+    } catch (error) {
+      if (error instanceof SnapshotCacheMiss) return fail('SNAPSHOT_MISS', 'Snapshot handle expired; resend the frozen bytes.')
+      throw error
+    }
+  }
   if (api === 'engineering_design_snapshot') {
     const service = createBrowserModelingService()
     try {
@@ -75,7 +123,7 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
   if (api === 'engineering_design_candidate_create' || api === 'engineering_design_candidate_analyze' ||
       api === 'engineering_design_candidate_inspect' || api === 'engineering_design_candidate_preview' || api === 'engineering_design_comp_mass') {
     try {
-      const bytes = await decode(args)
+      const bytes = await decode(args, target)
       const name = typeof args.model_name === 'string' ? args.model_name : ''
       if (api === 'engineering_design_comp_mass') {
         const { inspectCompMass } = await import('./isolatedSweep')
@@ -108,7 +156,7 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
             label: typeof args.label === 'string' && args.label ? args.label : name || 'candidate',
             digest: result.snapshotSha256,
             meshes: result.meshes,
-            snapshot: { snapshot_sha256: result.snapshotSha256, snapshot_base64: snapshot.snapshot_base64 },
+            snapshot: { snapshot_sha256: result.snapshotSha256, ...(snapshot.snapshot_base64 ? { snapshot_base64: snapshot.snapshot_base64 } : {}) },
           })
         }
         // A blank *candidate base* says nothing about the active model. Building
@@ -150,7 +198,7 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
     const service = createBrowserModelingService()
     let cleared = false
     try {
-      const candidate = await decode(args)
+      const candidate = await decode(args, target)
       const modelName = typeof args.model_name === 'string' ? args.model_name : ''
       // An explicit new model discards the tab's unsaved state; the tool is approval-gated.
       await wasmRequest('POST', '/file/new')
@@ -188,7 +236,7 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
   const service = createBrowserModelingService()
   let dispatched = false
   try {
-    const [base, candidate] = await Promise.all([decode(args.base as Record<string, unknown>), decode(args)])
+    const [base, candidate] = await Promise.all([decode(args.base as Record<string, unknown>, target), decode(args, target)])
     const before = await service.model.getInfo(identity)
     if (before.context.engineRevision !== revision) return fail('STALE_BASE', 'The current model has changed since this candidate was built.')
     dispatched = true
@@ -227,7 +275,15 @@ export async function openCandidateAsModel(): Promise<{ ok: boolean; path?: stri
   const { engineWriteFile, readEngineFile } = await import('../api/wasmEngine')
   const { openWorkspaceModel } = await import('../api/openWorkspaceModel')
   const { WORKSPACE_ROOT } = await import('../api/workspacePersistence')
-  const bytes = Uint8Array.from(atob(state.snapshot.snapshot_base64), char => char.charCodeAt(0))
+  let bytes: Uint8Array<ArrayBuffer>
+  try {
+    bytes = state.snapshot.snapshot_base64
+      ? Uint8Array.from(atob(state.snapshot.snapshot_base64), char => char.charCodeAt(0))
+      : candidateSnapshots.get(state.snapshot.snapshot_sha256)
+  } catch (error) {
+    if (error instanceof SnapshotCacheMiss) return { ok: false, code: 'SNAPSHOT_MISS', message: 'The candidate snapshot expired; build it again before opening.' }
+    throw error
+  }
   const base = (state.label || 'candidate').replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 60) || 'candidate'
   for (let index = 0; index < 50; index += 1) {
     const path = `${WORKSPACE_ROOT}/${index ? `${base}-${index + 1}` : base}.vsp3`

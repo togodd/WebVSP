@@ -290,4 +290,5 @@ class BlankBase(Strict):
     )
     geometry_types: list[Identifier]
     snapshot_sha256: str
-    snapshot_base64: str
+    snapshot_base64: str | None = None
+    snapshot_size: int | None = Field(default=None, ge=0)

@@ -225,6 +225,9 @@ class ContextTools:
                 "Invalid snapshot artifact.",
                 "Capture a fresh model snapshot.",
             )
+        if item.size_bytes > 3 * 1024 * 1024:
+            # The browser streams a project-scoped binary response only on cache miss.
+            return {"snapshot_sha256": item.content_hash, "snapshot_artifact": item.id}
         try:
             data = self.state.artifacts.read_bytes(item.content_hash)
         except OSError as error:

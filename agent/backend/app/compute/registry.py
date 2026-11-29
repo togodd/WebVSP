@@ -17,6 +17,7 @@ class HostRegistry:
     def __init__(self) -> None:
         self._host: ComputeHost | None = None
         self._sessions: dict[str, ComputeHost] = {}
+        self._snapshot_handles: dict[str, set[str]] = {}
         self._lock = threading.Lock()
         self._on_connect: list[Callable[[ComputeHost], None]] = []
         self._on_disconnect: list[Callable[[], None]] = []
@@ -45,6 +46,9 @@ class HostRegistry:
             self._host = host
             if session_id:
                 self._sessions[session_id] = host
+                # A reload reuses the tab id; old snapshot handles cannot be assumed
+                # to describe the model in the fresh page.
+                self._snapshot_handles[session_id] = set()
         for callback in list(self._on_connect):
             callback(host)
 
@@ -52,16 +56,37 @@ class HostRegistry:
         with self._lock:
             was_connected = self._host is not None
             if host is None:
+                removed = set(self._sessions)
                 self._sessions.clear()
                 self._host = None
             else:
+                removed = {key for key, value in self._sessions.items() if value is host}
                 self._sessions = {key: value for key, value in self._sessions.items() if value is not host}
                 if self._host is host:
                     self._host = next(reversed(self._sessions.values()), None)
+            for session_id in removed:
+                self._snapshot_handles.pop(session_id, None)
             disconnected = self._host is None and was_connected
         if disconnected:
             for callback in list(self._on_disconnect):
                 callback()
+
+    def snapshot_handles(self, session_id: str | None) -> set[str]:
+        """Snapshot hashes this live tab has already received from the page."""
+        with self._lock:
+            return set(self._snapshot_handles.get(session_id, ())) if session_id else set()
+
+    def remember_snapshot(self, session_id: str | None, digest: str) -> None:
+        if not session_id or not digest:
+            return
+        with self._lock:
+            self._snapshot_handles.setdefault(session_id, set()).add(digest)
+
+    def clear_snapshots(self, session_id: str | None) -> None:
+        if not session_id:
+            return
+        with self._lock:
+            self._snapshot_handles.pop(session_id, None)
 
     def on_connect(self, callback: Callable[[ComputeHost], None]) -> None:
         self._on_connect.append(callback)

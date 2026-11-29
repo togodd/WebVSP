@@ -7,6 +7,7 @@
 namespace webvsp
 {
 std::mutex g_Mutex;
+std::condition_variable g_Cv;
 std::deque< Job > g_Jobs;
 vector< string > g_Out;                              // JSON messages for take()
 std::map< int, vector< uint8_t > > g_Binary;         // results for takeBinary()

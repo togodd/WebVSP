@@ -17,4 +17,4 @@ USER webvsp
 EXPOSE 8765
 HEALTHCHECK --interval=15s --timeout=5s --start-period=15s --retries=4 \
   CMD ["python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8765/api/health', timeout=3)"]
-CMD ["uvicorn", "app.api.entry:app", "--host", "0.0.0.0", "--port", "8765", "--ws-ping-interval", "120", "--ws-ping-timeout", "900"]
+CMD ["uvicorn", "app.api.entry:app", "--host", "0.0.0.0", "--port", "8765", "--ws-ping-interval", "120", "--ws-ping-timeout", "900", "--ws-max-size", "67108864"]

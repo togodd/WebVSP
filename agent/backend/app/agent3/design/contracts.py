@@ -52,6 +52,7 @@ from .request_schemas import AnalyzeCandidate as AnalyzeCandidate
 from .request_schemas import NewBase as NewBase
 from .request_schemas import BlankBase as BlankBase
 from .receipt_schemas import NativeSnapshot as NativeSnapshot
+from .receipt_schemas import SnapshotChunk as SnapshotChunk
 from .receipt_schemas import ReadParameter as ReadParameter
 from .receipt_schemas import ReadOperation as ReadOperation
 from .receipt_schemas import WriteDrift as WriteDrift

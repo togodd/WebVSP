@@ -27,7 +27,7 @@ DEFAULT_TIMEOUT = 45
 # conservatively. A lost reply is not proof of an unmodified tab or workspace.
 READ_ONLY_CALLS = frozenset({
     "engineering_model_inspect", "engineering_geometry_inspect", "engineering_geometry_inspect_v1",
-    "engineering_design_candidate_inspect", "engineering_design_comp_mass",
+    "engineering_design_candidate_inspect", "engineering_design_comp_mass", "engineering_design_snapshot_read",
     "engineering_design_solver_build", "engineering_analysis_build", "engineering_analysis_status",
     "agent_workspace_list", "agent_workspace_read", "agent_operation_get_receipt",
 })

@@ -562,7 +562,10 @@ int main()
         }
         else
         {
-            std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) );
+            // Wake immediately when the page queues a request; otherwise sample the
+            // watch interval without a fixed 5 ms busy-poll.
+            std::unique_lock< std::mutex > lock( g_Mutex );
+            g_Cv.wait_for( lock, std::chrono::milliseconds( 50 ), [] { return !g_Jobs.empty(); } );
         }
         auto now = std::chrono::steady_clock::now();
         if ( now - last_watch > std::chrono::milliseconds( 150 ) )
@@ -583,6 +586,7 @@ void Call( int id, const string &op, const string &a, const string &b, double va
 {
     std::lock_guard< std::mutex > lock( g_Mutex );
     g_Jobs.push_back( { id, op, a, b, value, false, "" } );
+    g_Cv.notify_one();
 }
 
 void CallGuarded( int id, const string &op, const string &a, const string &b, double value,
@@ -591,11 +595,16 @@ void CallGuarded( int id, const string &op, const string &a, const string &b, do
     // The guard travels in the very same queued job as the operation, not a separate request.
     std::lock_guard< std::mutex > lock( g_Mutex );
     g_Jobs.push_back( { id, op, a, b, value, true, expected_epoch } );
+    g_Cv.notify_one();
 }
 
 void MirrorEvent( const string &json )
 {
+#ifdef VSP_WASM_GUI
     vsp::MirrorPostEvent( json ); // thread-safe: queued for the engine thread
+#else
+    (void)json;
+#endif
 }
 
 string Take()
@@ -610,7 +619,11 @@ string Take()
         }
         g_Out.clear();
     }
+#ifdef VSP_WASM_GUI
     out += "],\"mirror\":" + vsp::MirrorTakeOutput() + ",\"proc\":" + WebProcess::TakeRequests() + "}";
+#else
+    out += "],\"mirror\":[],\"proc\":" + WebProcess::TakeRequests() + "}";
+#endif
     return out;
 }
 

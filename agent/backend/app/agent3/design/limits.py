@@ -16,8 +16,8 @@ CANDIDATE_TYPE = _CANDIDATE_TYPE
 
 
 _MAX_BYTES = (
-    3 * 1024 * 1024
-)  # WebSocket JSON carries base64; keep two snapshots below its limit.
+    32 * 1024 * 1024
+)  # Native snapshots are chunked above 3 MiB; this bounds artifact assembly.
 
 
 _MAX_OPERATIONS = 128  # Keep in sync with designBridge.ts.

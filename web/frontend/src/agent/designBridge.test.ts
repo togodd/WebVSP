@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { openCandidateAsModel, runAgentDesign } from './designBridge'
+import { candidateSnapshots } from './snapshotStore'
 import { useCandidateView } from './candidateView'
 
 const mocks = vi.hoisted(() => ({ getInfo: vi.fn(), listTypes: vi.fn(), close: vi.fn(), capture: vi.fn(),
@@ -27,6 +28,11 @@ const bytes = new TextEncoder().encode('base')
 const snapshot = { snapshot_sha256: 'cae662172fd450bb0cd710a769079c05bfc5d8e35efa6576edc7d0377afdd4a2', snapshot_base64: 'YmFzZQ==' }
 const args = { ...snapshot, identity, base_revision: 3, base: snapshot }
 
+function assertChunk(result: unknown, size: number, eof: boolean) {
+  expect(result).toMatchObject({ eof, size })
+  expect(typeof (result as { data_base64?: unknown }).data_base64).toBe('string')
+}
+
 beforeEach(() => {
   vi.resetAllMocks()
   useCandidateView.getState().clear()
@@ -38,7 +44,7 @@ beforeEach(() => {
 describe('Agent design bridge', () => {
   it('captures a stable native base and reports the engine geometry type list', async () => {
     expect(await runAgentDesign('engineering_design_snapshot', target, {})).toEqual({
-      ...snapshot, snapshot_cache_protocol: 1, identity, context, model_name: current.fileName,
+      ...snapshot, snapshot_size: 4, snapshot_cache_protocol: 1, identity, context, model_name: current.fileName,
       geometry_count: 0, geometry_types: ['FUSELAGE', 'WING', 'CUSTOM'],
     })
     expect(mocks.apply).not.toHaveBeenCalled()
@@ -55,6 +61,47 @@ describe('Agent design bridge', () => {
   it('does not accept a base if capture observes a changed revision', async () => {
     mocks.getInfo.mockResolvedValueOnce(current).mockResolvedValueOnce({ ...current, context: { ...context, engineRevision: 4 } })
     expect(await runAgentDesign('engineering_design_snapshot', target, {})).toMatchObject({ ok: false, code: 'STALE_BASE' })
+  })
+
+  it('serves large snapshots in bounded chunks from the tab cache', async () => {
+    const bytes = new Uint8Array(2 * 1024 * 1024 + 7).fill(7)
+    const digest = await candidateSnapshots.put(bytes)
+    const first = await runAgentDesign('engineering_design_snapshot_read', target, {
+      snapshot_sha256: digest, offset: 0, length: 1024 * 1024,
+    })
+    assertChunk(first, 2 * 1024 * 1024 + 7, false)
+    const second = await runAgentDesign('engineering_design_snapshot_read', target, {
+      snapshot_sha256: digest, offset: 1024 * 1024, length: 1024 * 1024,
+    })
+    assertChunk(second, 2 * 1024 * 1024 + 7, false)
+    const third = await runAgentDesign('engineering_design_snapshot_read', target, {
+      snapshot_sha256: digest, offset: 2 * 1024 * 1024, length: 7,
+    })
+    assertChunk(third, 2 * 1024 * 1024 + 7, true)
+    const expired = await runAgentDesign('engineering_design_snapshot_read', target, {
+      snapshot_sha256: '0'.repeat(64), offset: 0, length: 1,
+    })
+    expect(expired).toMatchObject({ ok: false, code: 'SNAPSHOT_MISS' })
+  })
+
+  it('fetches a frozen artifact only on cache miss and verifies its digest', async () => {
+    const bytes = new Uint8Array(4 * 1024 * 1024).fill(9)
+    const digest = await candidateSnapshots.put(bytes)
+    candidateSnapshots.clear()
+    const fetcher = vi.fn().mockResolvedValue(new Response(bytes))
+    vi.stubGlobal('fetch', fetcher)
+    try {
+      mocks.inspect.mockResolvedValue({ snapshot_sha256: digest })
+      const input = { snapshot_sha256: digest, snapshot_artifact: 'candidate', query: {} }
+      await runAgentDesign('engineering_design_candidate_inspect', target, input)
+      expect(fetcher).toHaveBeenCalledOnce()
+      expect(fetcher.mock.calls[0][0]).toContain('/api/projects/project/artifacts/candidate/raw')
+      await runAgentDesign('engineering_design_candidate_inspect', target, input)
+      expect(fetcher).toHaveBeenCalledOnce()
+      candidateSnapshots.clear()
+      fetcher.mockResolvedValueOnce(new Response(new Uint8Array([1])))
+      expect(await runAgentDesign('engineering_design_candidate_inspect', target, input)).toMatchObject({ ok: false })
+    } finally { vi.unstubAllGlobals() }
   })
 
   it('rejects unbound, stale, or corrupt applies before dispatch', async () => {

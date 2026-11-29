@@ -41,9 +41,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <chrono>
-#ifdef WEBVSP_SCRIPT_GUARD_TEST
 #include <condition_variable>
-#endif
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -140,6 +138,7 @@ constexpr size_t INSPECT_PARM_LIMIT = 48;
 constexpr size_t INSPECT_DIMENSION_LIMIT = 24;
 constexpr size_t INSPECT_SAMPLE_LIMIT = 24;
 extern std::mutex g_Mutex;
+extern std::condition_variable g_Cv;
 extern std::deque< Job > g_Jobs;
 extern vector< string > g_Out;
 extern std::map< int, vector< uint8_t > > g_Binary;

@@ -36,8 +36,13 @@ def test_snapshot_retry_requires_explicit_no_change(monkeypatch, effect, attempt
     runtime._browser_session = 'tab'
     runtime._browser_project = 'project'
     runtime._browser_run = 'run'
-    runtime._browser_snapshot_handles = {'a' * 64}
-    runtime.state = SimpleNamespace(hosts=SimpleNamespace(session=lambda _: object()))
+    handles = {'a' * 64}
+    runtime.state = SimpleNamespace(hosts=SimpleNamespace(
+        session=lambda _: object(),
+        snapshot_handles=lambda _: set(handles),
+        remember_snapshot=lambda _, digest: handles.add(digest),
+        clear_snapshots=lambda _: handles.clear(),
+    ))
     runtime.current_cancel = lambda: None
     sent = []
 
@@ -56,3 +61,35 @@ def test_snapshot_retry_requires_explicit_no_change(monkeypatch, effect, attempt
     if attempts == 2:
         assert sent[1] == arguments
         assert 'snapshot_cache_protocol' not in result
+
+
+def test_snapshot_handles_persist_across_runs_and_clear_on_reconnect():
+    from app.compute.registry import HostRegistry
+
+    hosts = HostRegistry()
+    first, second = SimpleNamespace(), SimpleNamespace()
+    hosts.connect(first, 'tab-a')
+    hosts.connect(second, 'tab-b')
+    hosts.remember_snapshot('tab-a', 'a' * 64)
+    hosts.remember_snapshot('tab-b', 'b' * 64)
+    assert hosts.snapshot_handles('tab-a') == {'a' * 64}
+    assert hosts.snapshot_handles('tab-b') == {'b' * 64}
+    # A reload reuses the tab id but must not trust hashes from the previous page.
+    hosts.connect(SimpleNamespace(), 'tab-a')
+    assert hosts.snapshot_handles('tab-a') == set()
+    hosts.remember_snapshot('tab-a', 'c' * 64)
+    hosts.disconnect(hosts.session('tab-a'))
+    assert hosts.snapshot_handles('tab-a') == set()
+    assert hosts.snapshot_handles('tab-b') == {'b' * 64}
+
+
+def test_large_frozen_payload_uses_project_artifact_handle(tmp_path):
+    from app.agent3.design.context import ContextTools
+    from app.domain.schemas import Artifact
+
+    context = ContextTools()
+    # Large bytes are fetched only if the tab's LRU does not already contain them.
+    context.state = SimpleNamespace(artifacts=SimpleNamespace(read_bytes=lambda _: pytest.fail('eager full read')))
+    item = Artifact(id='candidate', project_id='project', type='design_candidate_vsp3',
+                    content_hash='a' * 64, size_bytes=4 * 1024 * 1024, path=str(tmp_path))
+    assert context.payload(item) == {'snapshot_sha256': 'a' * 64, 'snapshot_artifact': 'candidate'}

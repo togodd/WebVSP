@@ -7,7 +7,7 @@ from app.agent3.workspace_tools import register_workspace_tools
 def test_workspace_destructive_calls_require_review_but_new_files_do_not():
     registry = Registry()
     register_workspace_tools(registry, lambda *args: {})
-    for name in ("workspace_apply_change", "workspace_save_candidate", "workspace_write_text"):
+    for name in ("workspace_apply_change", "workspace_restore", "workspace_save_candidate", "workspace_write_text"):
         assert registry.needs_approval(registry.get(name))
     save = registry.get("workspace_save_candidate")
     assert not registry.needs_approval(save, {"path": "new.vsp3"})

@@ -21,12 +21,22 @@ class Host:
 class Hosts:
     def __init__(self, live):
         self.live = live
+        self.handles: set[str] = set()
 
     def session(self, session_id):
         return self.live if session_id and session_id == self.live.session_id else None
 
     def sessions(self):
         return {self.live.session_id: self.live}
+
+    def snapshot_handles(self, session_id):
+        return set(self.handles)
+
+    def remember_snapshot(self, session_id, digest):
+        self.handles.add(digest)
+
+    def clear_snapshots(self, session_id):
+        self.handles.clear()
 
     @property
     def host(self):

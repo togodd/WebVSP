@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
+import hashlib
+from typing import Any
+from tempfile import SpooledTemporaryFile
 
 from app.agent3.engineering_tools import (
     ScopeError,
@@ -18,6 +23,7 @@ from app.agent3.models import ToolResult
 from app.agent3.design.contracts import (
     _BASE_TYPE,
     _CANDIDATE_TYPE,
+    _MAX_BYTES,
     Snapshot,
     ExistingTarget,
     NewTarget,
@@ -31,6 +37,7 @@ from app.agent3.design.contracts import (
     NewBase,
     BlankBase,
     NativeSnapshot,
+    SnapshotChunk,
     BuiltSnapshot,
     _invalid_host,
     _decode,
@@ -38,8 +45,46 @@ from app.agent3.design.contracts import (
     _archive_candidate,
 )
 
+_SNAPSHOT_CHUNK = 1024 * 1024
+
 
 class OperationsTools:
+    def _snapshot_bytes(self, receipt: Any) -> bytes:
+        """Inline bytes for small receipts; bounded page reads for large ones."""
+        encoded = getattr(receipt, "snapshot_base64", None)
+        if encoded:
+            return _decode(encoded, receipt.snapshot_sha256)
+        digest = receipt.snapshot_sha256
+        size = getattr(receipt, "snapshot_size", None)
+        if not isinstance(size, int) or not 0 < size <= _MAX_BYTES:
+            raise _invalid_host()
+        hasher = hashlib.sha256()
+        offset = 0
+        # Spill large transfers to a temporary file instead of retaining every
+        # base64 chunk and another full concatenation in the Agent runtime.
+        with SpooledTemporaryFile(max_size=_SNAPSHOT_CHUNK) as output:
+            while offset < size:
+                length = min(_SNAPSHOT_CHUNK, size - offset)
+                reply = self.browser("snapshot_read", {
+                    "snapshot_sha256": digest, "offset": offset, "length": length,
+                }, SnapshotChunk)
+                if reply.size != size or len(reply.data_base64) > 4 * ((length + 2) // 3):
+                    raise _invalid_host()
+                try:
+                    chunk = base64.b64decode(reply.data_base64, validate=True)
+                except (ValueError, binascii.Error) as error:
+                    raise _invalid_host() from error
+                if len(chunk) != length or reply.eof != (offset + length == size):
+                    raise _invalid_host()
+                hasher.update(chunk)
+                output.write(chunk)
+                offset += length
+            if hasher.hexdigest() != digest:
+                raise _invalid_host()
+            output.seek(0)
+            return output.read()
+
+
     def snapshot(self, args: Snapshot) -> ToolResult:
         # The browser adapter captures the native file and checks identity + revision
         # before and after capture; the model_ref is validated before storing bytes.
@@ -85,7 +130,7 @@ class OperationsTools:
         ]
         item = self.save(
             _BASE_TYPE,
-            _decode(receipt.snapshot_base64, receipt.snapshot_sha256),
+            self._snapshot_bytes(receipt),
             {
                 **result,
                 "identity": receipt.identity.model_dump(),
@@ -104,7 +149,7 @@ class OperationsTools:
     def new_base(self, args: NewBase) -> ToolResult:
         """A genuinely empty native base, independent of the tab's current model."""
         receipt: BlankBase = self.browser("blank_base", {}, BlankBase)
-        data = _decode(receipt.snapshot_base64, receipt.snapshot_sha256)
+        data = self._snapshot_bytes(receipt)
         description = {
             "source": "blank",
             "base_revision": 0,
@@ -208,7 +253,7 @@ class OperationsTools:
             raise _invalid_host(
                 detail=f"geometry count {built.geometry_count}, expected {expected_count}"
             )
-        data = _decode(built.snapshot_base64, built.snapshot_sha256)
+        data = self._snapshot_bytes(built)
         if built.snapshot_sha256 == base.content_hash:
             raise ScopeError(
                 "NO_DESIGN_CHANGE",
@@ -354,7 +399,7 @@ class OperationsTools:
         )
         if built.geometry_count != expected:
             raise _invalid_host()
-        data = _decode(built.snapshot_base64, built.snapshot_sha256)
+        data = self._snapshot_bytes(built)
         if built.snapshot_sha256 == item.content_hash:
             # Say what this means, not what was skipped: the candidate already IS the
             # requested state, so the next step is analysis or saving, not another edit.

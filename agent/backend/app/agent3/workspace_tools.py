@@ -224,6 +224,6 @@ def register_workspace_tools(registry: Registry, browser_call: Any,
              "Paths are workspace-relative. This tool does not verify browser persistence or that the file survives a reload.", ReadFile)
     register("workspace_plan_change", "Prepare a reversible cleanup. Use all_files to remove ordinary files recursively while keeping folders and the associated live model file; explicit paths are honored as given. Pass the revision returned by workspace_list. Returns a plan_id and affected counts without modifying files.", Plan)
     register("workspace_apply_change", "Apply a reversible cleanup using the plan_id returned in this run. Inspect remaining_count and the durable receipt before reporting completion. On uncertain effect call operation_get_receipt with the plan_id.", Apply, "write", "once")
-    register("workspace_restore", "Restore one batch from its receipt_id. If an original path is occupied, report the conflict and preserve both versions.", Restore, "write")
+    register("workspace_restore", "Restore one batch from its receipt_id. If an original path is occupied, report the conflict and preserve both versions.", Restore, "write", "once")
     register("workspace_write_text", "Create or overwrite a text file. Overwrite requires a current file_version obtained from workspace_read. Use cleanup tools to remove files.", WriteText, "write", "once")
     register("operation_get_receipt", "Check whether a workspace operation committed after a timeout or reconnect. Use the original plan ID or receipt ID as operation_ref.", Receipt)
