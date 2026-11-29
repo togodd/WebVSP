@@ -12,6 +12,8 @@ results viewer.
 
 What changed and when: [CHANGES.md](CHANGES.md). User-facing docs: [README.md](README.md),
 [web/README.md](web/README.md), [web/wasm/README.md](web/wasm/README.md).
+For module ownership, architectural decisions and active cleanup batches, see the
+[architecture governance index](docs/architecture/README.md).
 
 ---
 
@@ -39,10 +41,11 @@ What changed and when: [CHANGES.md](CHANGES.md). User-facing docs: [README.md](R
 
 ## 2. Repository map
 
-Everything outside `web/` is OpenVSP. WebVSP's changes there are small and targeted; most of
-the work lives in a handful of files.
+The upstream OpenVSP base lives primarily in `src/` and `Libraries/`, with targeted browser
+changes. `web/` contains the browser port, `agent/` its companion Agent service and skills,
+and `deploy/` the local deployment setup.
 
-### `web/` (all WebVSP)
+### `web/` (browser application and engine)
 
 | Path | What |
 |---|---|

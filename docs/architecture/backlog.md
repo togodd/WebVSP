@@ -1,0 +1,25 @@
+# Architecture task pool
+
+`Ready` means there is a bounded, verifiable next batch, not permission to delete adjacent code. `Characterize` requires baseline/consumer evidence first. `Decision` needs product or migration approval; continue other work meanwhile.
+
+| ID | Status | Area / finding | Safe boundary and acceptance |
+|---|---|---|---|
+| G-01 | Done | Frontend CI ran Node tests with the wrong runner. | One npm test command for CI/local, both suites and fixture triggers, independent review. |
+| G-02 | Ready, correctness | Live VSPAERO reuse key drops `solver_overrides`, while collection checks both payload spellings. | Reuse and record validation share semantic overrides; test different reference/Mach/set and same-input reuse; preserve stored task format and evidence criteria. |
+| G-03 | Ready | Dead dock components and floating-only paths; acceptance scripts still look for retired selectors. | Remove closed-world branches after migrating browser checks; keep preference migration, focus/inert, tool state and FLTK coordinate behavior. |
+| G-04 | Ready | Dead frontend project-flow actions and orphan page types; separate backend definitions-only helpers. | Remove compiled-in unused callers, not public HTTP handlers or persisted tables. Code-reference audit, type checks and unit tests. |
+| G-05 | Ready | Docs misstate current workspace, Python mount, release topology and provider mode. | Establish one current guide per audience. Correct actual behavior, label historical reports; preserve committed licenses, manifests and paths consumed at runtime. |
+| G-06 | Ready | Orphaned `syncProbeFile`, `results_fixture_*`, and query-gated fixture without real consumers. | Verify historical removal and absence of live/test callers, preserve shared codecs, candidate/analysis hooks, console and guarded test targets. Production WASM build plus parity and smoke. |
+| G-07 | Characterize | Typed native event vocabulary and mirror `Widgets`/`Custom` runtime cycle. | Break one observed cycle and enforce verified boundary with AST check. Preserve FLTK slots, layout and events. Move type-only edges separately if useful. |
+| G-08 | Characterize | Agent event history and live SSE have different event vocabularies. | Fixture-check live, replay, reconnect, ordering and duplicate handling; retain decoding old rows. |
+| G-09 | Characterize | Workspace walkers, constants, command orchestration and duplicate checkpoint. | Characterize first checkpoint failure and live-vs-durable outcomes; preserve human vs Agent deletion, model association, path checks and ordering. |
+| G-10 | Characterize | Release staging checks only WASM, vendor parity can skip input, and library cache omits native version input. | Test both release paths, explicit JS/WASM set, generated table/native parity, production macro host matrix and runtime smoke. Prebuilt trial is not a source release. |
+| G-11 | Ready | Agent startup `.env` is read after resolving home; documented provider switch catalog shape differs from writer. | Separate correctness batches. Characterize env precedence and API responses, preserve fixed-provider behavior and keys; do not read live configuration. |
+| G-12 | Characterize | Worker/checkpointer construction and shutdown across broad AppState. | Characterize SQLite identities, worker/watchdog cleanup, stop/restart/resume and single-writer assumption before moving lifecycle. |
+| G-13 | Decision | Persisted domain schema-version mismatch currently has destructive behavior; legacy/public retirement unknown. | Freeze schema version in source cleanups. Require explicit migration/backup and compatibility decision before DB or public route cutover. |
+| G-14 | Characterize | Agent HTTP clients duplicate transport/error mechanics; eligibility and effect rules are spread across adapters. | Consolidate narrow transport with contract fixtures (multipart, JSON error variants, SSE, WebSocket); retain distinct effects and fail-closed scope. |
+| G-15 | Characterize | App CSS ownership, state projections and native visual tokens have mixed responsibilities. | Colocate one caller-owned style at a time, compare render and layout. Do not align semantically distinct GL/native/HTML constants by coincidence. |
+| G-16 | Decision | Public browser hooks, prototype code and upstream/desktop-only modules lack complete external reachability. | Record audience and supported variants; cover public integration or deprecate explicitly before deleting. Keep desktop/native API behavior and diagnostic provenance. |
+| G-17 | Characterize | Retained unbound workspace writer payload differs from browser decoder; direct HTTP Python timeout not dispatched. | Reproduce each path with its actual consumer. Keep scoped durability/approval policy separate; do not remove public endpoints based on missing UI. |
+
+Open sequencing: land independent correctness and low-risk deletion batches before cross-module migrations; add guards with each newly established invariant. Refresh this pool with concrete evidence rather than tracking broad aspirations as completion.
