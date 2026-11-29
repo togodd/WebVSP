@@ -64,6 +64,9 @@ function replyParts(events: A3Event[]): ReplyPart[] {
 
 export function buildTranscript(events: readonly A3Event[]) {
   const entries: (UserMessage | RawReply)[] = []
+  // A verification_warning and its runtime assistant_message carry the same caveat.
+  // Show the machine-readable event once; keep older runtime-only messages visible.
+  const warnedRuns = new Set(events.filter(event => event.type === 'verification_warning').map(event => event.run_id))
   let reply: RawReply | undefined
   for (const event of events) {
     const key = `${event.thread_id}:${event.seq}`
@@ -73,6 +76,7 @@ export function buildTranscript(events: readonly A3Event[]) {
       continue
     }
     if (!visibleReplies.has(event.type) && !(event.type === 'run_state' && event.payload.status === 'cancelled')) continue
+    if (event.type === 'assistant_message' && event.payload.source === 'runtime' && warnedRuns.has(event.run_id)) continue
     if (!reply || reply.runId !== event.run_id) {
       reply = { kind: 'reply', key, runId: event.run_id, events: [] }
       entries.push(reply)

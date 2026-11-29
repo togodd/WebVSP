@@ -493,8 +493,12 @@ def build_router() -> APIRouter:
         base_url = (body.base_url or current.base_url).rstrip("/")
         key = body.api_key or current.api_key
         saved = store.provider_settings() or {"models": [], "retry": "default"}
-        models = [item for item in saved["models"] if item["model_id"] != model]
-        models.insert(0, {"model_id": model, "label": model})
+        models = [{"id": item.get("id") or item["model_id"],
+                   "label": item.get("label") or item.get("model_id") or item["id"]}
+                  for item in saved["models"]]
+        existing = next((item for item in models if item["id"] == model), None)
+        models = [item for item in models if item["id"] != model]
+        models.insert(0, {"id": model, "label": existing["label"] if existing else model})
         store.save_provider(base_url, key, model, saved["retry"], models)
         from app.models.client import ChatClient, LLMConfig
 

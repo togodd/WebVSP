@@ -680,7 +680,12 @@ def _build_checkpointer(settings: Settings):
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
-    state = AppState(settings or load_settings())
+    if settings is None:
+        # Resolve the data home after agent/.env, matching the other settings that
+        # AppState reads from the same file. An explicit Settings still wins.
+        load_env_file()
+        settings = load_settings()
+    state = AppState(settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):

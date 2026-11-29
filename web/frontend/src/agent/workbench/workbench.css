@@ -90,6 +90,7 @@
 .wb-primary { font-size: 11px; padding: 3px 10px; border: 1px solid var(--accent); background: var(--accent-soft); color: var(--fg-0); border-radius: 3px; }
 .wb-ghost { font-size: 11px; padding: 2px 8px; border: 1px solid var(--line-strong); background: var(--bg-1); color: var(--fg-2); border-radius: 3px; }
 .wb-note { font-size: 10.5px; color: var(--fg-3); }
+.wb-warning { color: var(--warning, #d9a441); }
 .wb-error { font-size: 11px; color: var(--danger, #e06c6c); padding: 2px 12px; }
 .wb-empty { font-size: 11px; color: var(--fg-3); }
 .wb-resource { flex: 1; min-height: 0; overflow: auto; padding: 8px 12px; display: flex; flex-direction: column; gap: 8px; font-size: 11px; }

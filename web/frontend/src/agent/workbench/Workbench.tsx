@@ -211,7 +211,8 @@ export function AgentWorkbench({ docked = false, onApprovalCount, onWorkspace }:
     let retry: number | undefined
     const types = ['user_message', 'assistant_message', 'reasoning', 'plan', 'tool_call',
       'tool_result', 'approval_requested', 'approval_decided', 'error', 'run_state', 'checkpoint',
-      'task_progress', 'question_requested', 'question_answered', 'task_suspended']
+      'checkpoint_saved', 'task_progress', 'question_requested', 'question_answered',
+      'task_suspended', 'verification_warning']
     const handler = (raw: MessageEvent) => {
       try {
         const event = JSON.parse(raw.data) as A3Event
@@ -574,6 +575,10 @@ export function AgentWorkbench({ docked = false, onApprovalCount, onWorkspace }:
       </div>
     }
     if (event.type === 'approval_decided') return <div key={event.seq} className="wb-note">{l('审批', 'Approval')}：{payload.expired ? l('已过期', 'expired') : payload.approved ? l('已允许', 'allowed') : l('已拒绝', 'denied')}</div>
+    if (event.type === 'verification_warning') {
+      const warnings = Array.isArray(payload.warnings) ? payload.warnings.map(String).filter(Boolean) : []
+      return warnings.length ? <div key={event.seq} className="wb-note wb-warning">{l('验证提示：', 'Verification warning: ')}{warnings.join(l('；', '; '))}</div> : null
+    }
     if (event.type === 'error') return <div key={event.seq} className="wb-error">{payload.message}</div>
     if (event.type === 'run_state' && payload.status === 'cancelled') return <div key={event.seq} className="wb-note">{l('本轮已停止，已完成的记录保留。', 'Stopped; finished records are kept.')}</div>
     return null

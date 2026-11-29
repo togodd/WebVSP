@@ -146,3 +146,19 @@ def test_fixed_provider_ignores_persisted_settings_and_never_tests_a_draft(tmp_p
         assert not seen
         assert client.post(path + '/test', json={'api_key': 'ignored-draft-key'}).json()['ok']
         assert seen == [('deepseek-v4.1-flash', 'https://opencode.ai/inference/openai/v1', 'fixed-key-for-test')]
+
+
+def test_switch_provider_persists_a_compatible_model_catalog(tmp_path):
+    with TestClient(create_app(_settings(tmp_path))) as client:
+        client.put("/api/agent3/provider", json={
+            "base_url": "https://example.test/v1", "model": "m-1",
+            "api_key": "sk-switch-12345678",
+            "models": [{"id": "m-1", "label": "First"}, {"id": "m-2", "label": "Second"}]})
+        switched = client.post("/api/agent3/provider/switch", json={"model": "m-2"})
+        assert switched.status_code == 200, switched.text
+        assert switched.json()["model"] == "m-2"
+        body = client.get("/api/agent3/provider").json()
+        assert [item["id"] for item in body["models"]] == ["m-2", "m-1"]
+        assert [item["label"] for item in body["models"]] == ["Second", "First"]
+        assert body["models"][0]["default"] is True
+        assert client.app.state.agent.llm.config.model == "m-2"

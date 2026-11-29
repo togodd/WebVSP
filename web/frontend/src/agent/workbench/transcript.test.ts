@@ -48,6 +48,17 @@ describe('Agent transcript', () => {
     expect(transcript[1]).toMatchObject({ kind: 'reply', parts: [{ event: { type: 'question_requested' } }] })
   })
 
+  it('shows one visible surface for the runtime verification caveat', () => {
+    const warning = event(3, 'verification_warning', { warnings: ['claim unverified'] })
+    const runtime = event(4, 'assistant_message', { content: 'Runtime verification: claim unverified',
+      source: 'runtime', reason: 'final_answer_claim_unverified' })
+    expect(replyParts([event(1, 'user_message'), event(2, 'assistant_message', { content: 'answer' }), warning, runtime]))
+      .toEqual([2, 3])
+    expect(replyParts([event(1, 'user_message'), event(2, 'assistant_message', { content: 'answer' }),
+      event(4, 'assistant_message', { content: 'Runtime verification: older', source: 'runtime' })]))
+      .toEqual([2, 4])
+  })
+
   it('keeps cancellation, approvals and errors in order without pairing across runs', () => {
     const events = [call(1, 'a'), event(2, 'approval_requested'), event(3, 'run_state', { status: 'cancelled' }),
       { ...result(4, 'a'), run_id: 'resumed' }, event(5, 'error', { message: 'Failed' }, 'resumed')]
