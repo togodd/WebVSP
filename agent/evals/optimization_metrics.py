@@ -5,6 +5,13 @@ import math
 import re
 
 
+def deterministic_score(report: dict) -> bool | None:
+    """A broken fixture is unscored, even when no Agent issue was observed."""
+    if report['harness_issues']:
+        return None
+    return not report['issues']
+
+
 def assess(case: dict, evidence: dict) -> dict:
     events = evidence.get('events', [])
     audit = evidence.get('audit', [])
@@ -109,5 +116,5 @@ def assess(case: dict, evidence: dict) -> dict:
                   'first_receipt_success_rate':sum(first)/len(first) if first else None,
                   'recovered_error_episodes':recovered,'unrecovered_tool_names':sorted(pending)},
         'trace': {'local_audit_recorded': bool(audit), 'remote_reconciliation': 'pending'},
-        'final': {'independent_checks': 'fail' if issues else 'incomplete' if harness_issues else 'pass', 'judge': 'not_run',
+        'final': {'independent_checks': 'fail' if issues else 'incomplete' if harness_issues else 'pass', 'judge': 'not_run', 'judge_score': None,
                   'manual_review_required': True}}

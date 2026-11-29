@@ -15,7 +15,7 @@ import time
 import urllib.request
 from uuid import uuid4
 
-from optimization_metrics import assess
+from optimization_metrics import assess, deterministic_score
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'agent/backend'))
@@ -92,7 +92,7 @@ def main():
                 rid=uuid4()
                 client.create_run(name=f"{args.variant}.{c['id']}.assessment",inputs={'case_id':c['id']},outputs=report,run_type='chain',id=rid,project_name=project_name,reference_example_id=examples[c['id']].id,extra={'metadata':{'variant':args.variant,'webvsp_run_ids':[t['run_id'] for t in evidence.get('turns',[])],'span_role':'independent_assessment'}})
                 client.update_run(rid,end_time=__import__('datetime').datetime.now(__import__('datetime').timezone.utc))
-                client.create_feedback(rid,'deterministic_pass',score=not report['issues'],comment='Independent checks only; manual and judge scores not inferred')
+                client.create_feedback(rid,'deterministic_pass',score=deterministic_score(report),session_id=remote['project_id'],comment='Independent checks only; fixture failures unscored; manual and judge scores not inferred')
                 report['langsmith_assessment_run_id']=str(rid)
             except Exception as error: report['publish_error_type']=type(error).__name__
         reports.append(report)

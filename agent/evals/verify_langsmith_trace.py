@@ -46,6 +46,8 @@ def reconcile(runs: list[dict], evidence: dict) -> dict:
         key=_meta(r).get('call_id')
         local=returned.get(key)
         remote=(r.get('outputs') or {}).get('ok')
+        if local and type(remote) is not bool:
+            issues.append('tool_outcome_missing:'+str(key))
         if local and type(remote) is bool and remote!=local.get('ok'):
             issues.append('tool_outcome_mismatch:'+str(key))
         if local and key in receipts and type(receipts[key].get('ok')) is bool and local.get('ok')!=receipts[key]['ok']:
@@ -75,7 +77,9 @@ def main():
     import os
     from pathlib import Path
     import sys
-    parser=argparse.ArgumentParser();parser.add_argument('directory',type=Path);args=parser.parse_args()
+    parser=argparse.ArgumentParser();parser.add_argument('directory',type=Path)
+    parser.add_argument('--cases',default='C1,C2,C3,C4,C5,C6,C7,C8')
+    args=parser.parse_args()
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'backend'))
     from app.config import load_env_file
     load_env_file()
@@ -86,22 +90,37 @@ def main():
     logging.disable(logging.CRITICAL)
     c=Client(timeout_ms=10000,retry_config=Retry(total=0))
     remote=json.loads((args.directory/'langsmith.json').read_text())
-    # Query once, then partition locally. Never read a deployment database.
-    all_runs=[r.model_dump(mode='json') for r in c.list_runs(project_name=remote['project_name'],
-        select=['id','name','run_type','parent_run_id','extra','prompt_tokens','completion_tokens'])]
-    outcomes={str(r.id):r.outputs for r in c.list_runs(project_name=remote['project_name'],
-        filter='eq(name,"webvsp.tool.dispatch")', select=['id','outputs'])}
-    for r in all_runs:
-        if str(r['id']) in outcomes:r['outputs']=outcomes[str(r['id'])]
-    report=[]
+    # Fetch small per-thread projections, checkpoint completed cases, and stop on
+    # a remote error. A quota error is not evidence of a correct or broken trace.
+    report_path=args.directory/'trace-reconciliation.json'
+    previous=json.loads(report_path.read_text()) if report_path.exists() else []
+    report={r['case_id']:r for r in previous}
     for path in sorted(args.directory.glob('C[1-8].json')):
+        if path.stem not in args.cases.split(','):continue
         evidence=json.loads(path.read_text())
         if not evidence.get('turns'):continue
         run_ids={t['run_id'] for t in evidence['turns']}
-        runs=[r for r in all_runs if _meta(r).get('webvsp_run_id') in run_ids]
-        report.append({'case_id':path.stem,**reconcile(runs,evidence)})
-    (args.directory/'trace-reconciliation.json').write_text(json.dumps(report,indent=2))
-    print(json.dumps(report,indent=2))
+        query='and(eq(metadata_key,"thread_id"),eq(metadata_value,'+json.dumps(evidence['thread_id'])+'))'
+        cache=args.directory/(path.stem+'-remote-spans.json')
+        try:
+            if cache.exists():all_runs=json.loads(cache.read_text())
+            else:
+                all_runs=[r.model_dump(mode='json') for r in c.list_runs(project_name=remote['project_name'],filter=query,
+                    limit=5000,select=['id','name','run_type','parent_run_id','extra','prompt_tokens','completion_tokens'])]
+                if len(all_runs)>=5000:raise ValueError('Trace projection limit reached')
+                outcomes={str(r.id):r.outputs for r in c.list_runs(project_name=remote['project_name'],
+                    filter='and('+query+',eq(name,"webvsp.tool.dispatch"))',limit=5000,select=['id','outputs'])}
+                for r in all_runs:
+                    if str(r['id']) in outcomes:r['outputs']=outcomes[str(r['id'])]
+                cache.write_text(json.dumps(all_runs))
+            runs=[r for r in all_runs if _meta(r).get('webvsp_run_id') in run_ids]
+            report[path.stem]={'case_id':path.stem,'query_status':'complete',**reconcile(runs,evidence)}
+        except Exception as error:
+            report[path.stem]={'case_id':path.stem,'query_status':'unavailable','error_type':type(error).__name__,'issues':None}
+            report_path.write_text(json.dumps(list(report.values()),indent=2))
+            break
+        report_path.write_text(json.dumps(list(report.values()),indent=2))
+    print(json.dumps(list(report.values()),indent=2))
 
 
 if __name__=='__main__':main()

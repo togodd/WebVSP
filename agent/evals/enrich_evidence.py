@@ -13,6 +13,7 @@ ROOT=Path(__file__).resolve().parents[2]
 
 
 def enrich(directory: Path) -> list[dict]:
+    previous={r['case_id']:r for r in json.loads((directory/'summary.json').read_text())} if (directory/'summary.json').exists() else {}
     manifest=json.loads((directory/'manifest.json').read_text())
     frozen=Path(manifest['frozen_source']).resolve()
     if not frozen.name.startswith('webvsp-eval-') or frozen.parent!=Path('/tmp'):
@@ -39,7 +40,11 @@ def enrich(directory: Path) -> list[dict]:
                 native['sweeps'].append({'artifact':json.loads(row['payload']),'record':json.loads(raw.read_text())})
             evidence['persisted_evidence_source']='read-only evaluation database; original turn status/events/audit retained'
             path.write_text(json.dumps(evidence,indent=2,ensure_ascii=False))
-            reports.append({'case_id':case['id'],**assess(case,evidence)})
+            report={'case_id':case['id'],**assess(case,evidence)}
+            # Preserve attribution while refreshing deterministic assessments.
+            for key in ('langsmith_assessment_run_id','publish_error_type'):
+                if key in previous.get(case['id'],{}):report[key]=previous[case['id']][key]
+            reports.append(report)
     finally:db.close()
     (directory/'summary.json').write_text(json.dumps(reports,indent=2,ensure_ascii=False))
     return reports

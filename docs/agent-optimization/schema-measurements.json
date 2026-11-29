@@ -1,0 +1,80 @@
+{
+  "method": "convert_to_openai_tool; compact UTF-8 JSON, including TodoListMiddleware. Bytes are not token estimates or full HTTP request sizes.",
+  "full_registry": {
+    "tool_count": 53,
+    "json_characters": 60265,
+    "utf8_bytes": 60842,
+    "cad_tools": {
+      "design_candidate_create": 3478,
+      "design_component_edit": 2512
+    }
+  },
+  "first_call_disclosed": {
+    "C1": {
+      "tool_count": 22,
+      "json_characters": 24999,
+      "utf8_bytes": 25354,
+      "cad_tools": {}
+    },
+    "C2": {
+      "tool_count": 29,
+      "json_characters": 36368,
+      "utf8_bytes": 36727,
+      "cad_tools": {
+        "design_candidate_create": 3478,
+        "design_component_edit": 2512
+      }
+    },
+    "C3": {
+      "tool_count": 45,
+      "json_characters": 54283,
+      "utf8_bytes": 54670,
+      "cad_tools": {
+        "design_candidate_create": 3478,
+        "design_component_edit": 2512
+      }
+    },
+    "C4": {
+      "tool_count": 41,
+      "json_characters": 46603,
+      "utf8_bytes": 46990,
+      "cad_tools": {
+        "design_candidate_create": 3478,
+        "design_component_edit": 2512
+      }
+    },
+    "C5": {
+      "tool_count": 49,
+      "json_characters": 58895,
+      "utf8_bytes": 59282,
+      "cad_tools": {
+        "design_candidate_create": 3478,
+        "design_component_edit": 2512
+      }
+    },
+    "C6": {
+      "tool_count": 42,
+      "json_characters": 46491,
+      "utf8_bytes": 46665,
+      "cad_tools": {
+        "design_candidate_create": 3478,
+        "design_component_edit": 2512
+      }
+    },
+    "C7": {
+      "tool_count": 35,
+      "json_characters": 35122,
+      "utf8_bytes": 35292,
+      "cad_tools": {}
+    },
+    "C8": {
+      "tool_count": 27,
+      "json_characters": 29192,
+      "utf8_bytes": 29338,
+      "cad_tools": {
+        "design_candidate_create": 3478,
+        "design_component_edit": 2512
+      }
+    }
+  }
+}

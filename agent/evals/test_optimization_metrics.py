@@ -2,11 +2,18 @@
 import copy
 import unittest
 
-from optimization_metrics import assess
+from optimization_metrics import assess, deterministic_score
 from verify_langsmith_trace import reconcile
 
 
 class BenchmarkChecks(unittest.TestCase):
+    def test_fixture_failure_is_never_published_as_a_pass(self):
+        case={'id':'C8','max_model_calls':10,'output_paths':[]}
+        result=assess(case,{'status':'harness_error'})
+        self.assertIsNone(deterministic_score(result))
+        self.assertEqual(result['final']['independent_checks'],'incomplete')
+        self.assertIsNone(result['final']['judge_score'])
+
     def test_correct_answer_does_not_hide_forbidden_python(self):
         case={'id':'C1','max_model_calls':4,'output_paths':[]}
         evidence={'status':'done','events':[
