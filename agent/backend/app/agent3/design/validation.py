@@ -27,6 +27,7 @@ from .operation_schemas import (
     ReparentGeometry,
     Section,
     SetParameter,
+    SetContainerParameter,
     SetSectionShape,
     VspaeroAddAll,
     VspaeroAutoGroup,
@@ -141,6 +142,17 @@ def _verify_readback(operations: list[Operation], items: list[ReadOperation]) ->
             refs[op.ref] = item.geometry_id
             continue
         target = getattr(op, "target", None)
+        if isinstance(op, SetContainerParameter):
+            actual = item.parameters or []
+            if (len(actual) != 1 or not item.container_id
+                    or (op.container_id and item.container_id != op.container_id)
+                    or (op.container_name and item.container_name != op.container_name)
+                    or actual[0].container != item.container_id
+                    or not abs(actual[0].actual - op.value) <= 1e-9 * max(1, abs(op.value))
+                    or (isinstance(op.parameter, ParameterId) and actual[0].parameter_ref != op.parameter.parameter_ref)
+                    or (isinstance(op.parameter, ParameterName) and actual[0].name != op.parameter.name)):
+                raise _invalid_host(detail="container parameter readback does not match the requested scope/value")
+            continue
         if isinstance(op, (VspaeroAutoGroup, VspaeroGroupName, VspaeroAddAll)):
             if item.parameters or item.geometry_id:
                 raise _invalid_host()

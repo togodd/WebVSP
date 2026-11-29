@@ -1,4 +1,5 @@
-import type { CompMassOptions,IsolatedCompMass,DesignInspection,DesignOperation,IsolatedBlankBase,IsolatedDesignInspection,IsolatedDesignPreview,IsolatedDesignResult,IsolatedJob,IsolatedResult,IsolatedSweepConditions,IsolatedSweepResult,Snapshot,SweepSettings,WorkerOptions,WorkerRequest,WorkerResponse } from './isolated/types'
+import { IsolatedEnginePool } from './isolated/pool'
+import type { CompMassOptions,IsolatedCompMass,DesignInspection,DesignOperation,IsolatedBlankBase,IsolatedDesignInspection,IsolatedDesignPreview,IsolatedDesignResult,IsolatedJob,IsolatedResult,IsolatedSweepConditions,IsolatedSweepResult,Snapshot,SweepSettings,WorkerOptions,WorkerRequest } from './isolated/types'
 export type * from './isolated/types'
 
 /** Run a steady alpha sweep in a disposable worker with its own engine, filesystem and ResultsMgr. */
@@ -71,41 +72,13 @@ function runIsolatedJob<T extends IsolatedResult>(snapshot: Snapshot, job: Isola
     }
 
     const assets = new URL(import.meta.env.BASE_URL, window.location.href).href
-    const worker = new Worker(new URL('./isolated/worker.ts', import.meta.url), { type: 'module', name: 'WebVSP isolated sweep' })
-    const finish = () => {
-      clearTimeout(timer)
-      signal?.removeEventListener('abort', abort)
-      worker.terminate()
-    }
-    const abort = () => {
-      finish()
-      reject(signal?.reason ?? new DOMException('VSPAERO cancelled', 'AbortError'))
-    }
-    const timer = setTimeout(() => {
-      finish()
-      reject(new Error('Isolated VSPAERO run timed out'))
-    }, timeoutMs)
-    signal?.addEventListener('abort', abort, { once: true })
-    worker.onmessage = ({ data }: MessageEvent<WorkerResponse>) => {
-      finish()
-      if ('error' in data) reject(new Error(data.error))
-      else resolve(data.result as T)
-    }
-    worker.onerror = (event) => {
-      finish()
-      reject(new Error(event.message || 'Isolated VSPAERO worker failed'))
-    }
-    worker.onmessageerror = () => {
-      finish()
-      reject(new Error('Could not read isolated VSPAERO results'))
-    }
-    try {
-      const bytes = new Uint8Array(snapshot.bytes)
-      const request: WorkerRequest = { ...job, bytes, name: snapshot.name, assets }
-      worker.postMessage(request, [bytes.buffer])
-    } catch (error) {
-      finish()
-      reject(error)
-    }
+    const bytes = new Uint8Array(snapshot.bytes)
+    const request: WorkerRequest = { ...job, bytes, name: snapshot.name, assets }
+    void pool.run(request, timeoutMs, signal).then(result => resolve(result as T), reject)
   })
 }
+
+const pool = new IsolatedEnginePool(() => new Worker(new URL('./isolated/worker.ts', import.meta.url), {
+  type: 'module', name: 'WebVSP isolated engine',
+}))
+export function disposeIsolatedEngines() { pool.dispose() }

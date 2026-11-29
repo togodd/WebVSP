@@ -32,7 +32,7 @@ COPY examples/ examples/
 COPY TestXSec.fxs LICENSE README.md CHANGELOG.md vspIcon.png ./
 RUN --mount=type=cache,target=/root/.cache/ccache \
     /bin/bash -c 'source /emsdk/emsdk_env.sh && pwsh -NoProfile -File web/wasm/build_wasm.ps1 -Stage vsp && cmake --build build/vsp-wasm --target vsp_wasm_smoke && node build/vsp-wasm/wasm_engine/vsp_wasm_smoke.js'
-RUN set -e; for f in vsp vspaero vsploads; do \
+RUN set -e; for f in vsp vsp_worker vspaero vsploads; do \
         test -s "web/frontend/public/wasm/$f.js" || exit 1; \
         test -s "web/frontend/public/wasm/$f.wasm" || exit 1; \
     done

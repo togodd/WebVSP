@@ -35,6 +35,8 @@ export interface VspModule {
     readFile(path: string): Uint8Array
     readFile(path: string, options: { encoding: 'utf8' }): string
     writeFile(path: string, data: Uint8Array): void
+    unlink(path: string): void
+    rmdir(path: string): void
   }
 }
 

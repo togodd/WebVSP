@@ -8,7 +8,7 @@ export function createDesignParameters(
   state: DesignBuildState,
   resolution: DesignResolution,
 ) {
-  const { call, getParm } = model
+  const { call, getParm, getParms } = model
   const { checks } = state
 
   /** Current value of one parameter, used to resolve a relative adjustment. */
@@ -25,7 +25,7 @@ export function createDesignParameters(
         return await call<string[]>('geomParmIDs', geometryOwner ?? owner)
       },
     )
-    const rows = await Promise.all(ids.map(getParm))
+    const rows = await getParms(ids)
     const found =
       'name' in selector
         ? rows.find(
@@ -71,7 +71,7 @@ export function createDesignParameters(
       | undefined
     if (p.name === 'Sweep_Location' || p.name === 'Sec_Sweep_Location') {
       const otherName = p.name === 'Sweep_Location' ? 'Sec_Sweep_Location' : 'Sweep_Location'
-      const peers = await Promise.all(paramIds.map(getParm))
+      const peers = await getParms(paramIds)
       const peer = peers.find((row) => row.name === otherName && row.container === p.container)
       if (peer && peer.value !== null && Math.abs(peer.value - value) < 0.001) {
         const partner = value >= 0.5 ? 0 : 1

@@ -139,6 +139,8 @@ class CandidateRef(Strict):
 
 
 class InspectCandidate(CandidateRef):
+    container_name: Identifier | None = None
+    container_id: Identifier | None = None
     geometry_ids: list[Identifier] | None = Field(
         default=None,
         min_length=1,
@@ -175,6 +177,11 @@ class InspectCandidate(CandidateRef):
 
     @model_validator(mode="after")
     def geometry_scope(self):
+        if self.container_id is not None or self.container_name is not None:
+            if ((self.container_id is not None and self.container_name is not None)
+                    or self.geometry_id is not None or self.geometry_ids is not None or self.section is not None):
+                raise ValueError("Use one native container selector without geometry/section selectors")
+            return self
         if self.geometry_ids is not None and (
             self.geometry_id is not None or self.section is not None
         ):

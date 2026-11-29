@@ -217,9 +217,30 @@ class LangChainRuntime(Runtime):
                 candidate = next(iter(live_sessions))
                 if isinstance(candidate, str):
                     session = candidate
-        return audited_browser_call(lambda: call_browser(
-            self.state, session, self._browser_project, self._browser_run, api, args, self.current_cancel(),
+        handles = self.__dict__.setdefault('_browser_snapshot_handles', set())
+        compact = dict(args)
+        if api.startswith('engineering_design_'):
+            if args.get('snapshot_sha256') in handles:
+                compact.pop('snapshot_base64', None)
+            base = args.get('base')
+            if isinstance(base, dict) and base.get('snapshot_sha256') in handles:
+                compact['base'] = {key: value for key, value in base.items() if key != 'snapshot_base64'}
+        result = audited_browser_call(lambda: call_browser(
+            self.state, session, self._browser_project, self._browser_run, api, compact, self.current_cancel(),
         ), api, routed=self.state.hosts.session(session) is not None)
+        if (compact != args and isinstance(result, dict) and result.get('code') == 'SNAPSHOT_MISS'
+                and result.get('effect_state') == 'no_change'):
+            # An explicit pre-dispatch cache miss is the only retryable write response.
+            handles.clear()
+            result = audited_browser_call(lambda: call_browser(
+                self.state, session, self._browser_project, self._browser_run, api, args, self.current_cancel(),
+            ), api, routed=self.state.hosts.session(session) is not None)
+        if isinstance(result, dict) and result.get('snapshot_cache_protocol') == 1:
+            result = dict(result)
+            result.pop('snapshot_cache_protocol')
+            if isinstance(result.get('snapshot_sha256'), str):
+                handles.add(result['snapshot_sha256'])
+        return result
 
     def _agent(self, thread: Any, project_id: str, token: Any = None) -> tuple[Any, Any]:
         self._thread_id = thread.id

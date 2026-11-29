@@ -3,7 +3,7 @@ import type { WorkerRequest } from './types'
 import { BASE, WORK } from './utils'
 export async function createEngine(request: WorkerRequest) {
   const { assets } = request
-  const wasmUrl = new URL('wasm/vsp.js', assets).href
+  const wasmUrl = new URL('wasm/vsp_worker.js', assets).href
   const { default: createVspModule } = (await import(/* @vite-ignore */ wasmUrl)) as {
     default: (options: {
       print: () => void
@@ -194,6 +194,28 @@ export async function createEngine(request: WorkerRequest) {
           rejectReady = reject
         }
       }),
+    async reset() {
+      if (active || pending.size) throw new Error('Cannot reset an active native engine')
+      launch = undefined
+      version = ''
+      logTail = ''
+      await call('newModel')
+      await call('liveDeleteAllResults')
+      fs.chdir('/')
+      const remove = (path: string) => {
+        if (fs.isFile(fs.stat(path).mode)) fs.unlink(path)
+        else {
+          for (const name of fs.readdir(path)) {
+            if (name !== '.' && name !== '..') remove(`${path}/${name}`)
+          }
+          fs.rmdir(path)
+        }
+      }
+      fs.mkdirTree(WORK)
+      for (const name of fs.readdir(WORK)) {
+        if (name !== '.' && name !== '..') remove(`${WORK}/${name}`)
+      }
+    },
     dispose() {
       clearInterval(timer)
       active?.terminate()

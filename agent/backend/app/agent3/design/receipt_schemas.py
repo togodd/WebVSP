@@ -76,6 +76,8 @@ class CatalogSurface(Strict):
 
 class InspectionReceipt(Strict):
     snapshot_sha256: str
+    container_id: Identifier | None = None
+    container_name: str | None = None
     parts: list[InspectPart] | None = Field(default=None, max_length=12)
     geometries: list[CatalogGeometry] | None = Field(default=None, max_length=50)
     geometry: CatalogGeometry | None = None
@@ -129,6 +131,7 @@ class ReadOperation(Strict):
     kind: Literal[
         "add_geometry",
         "set_parameter",
+        "set_container_parameter",
         "set_airfoil",
         "add_section",
         "delete_section",
@@ -142,6 +145,8 @@ class ReadOperation(Strict):
         "set_section_shape",
     ]
     geometry_id: Identifier | None = None
+    container_id: Identifier | None = None
+    container_name: str | None = None
     ref: _LocalRef | None = None
     type: Identifier | None = None
     name: str | None = None

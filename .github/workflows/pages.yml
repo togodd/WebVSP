@@ -100,7 +100,7 @@ jobs:
           pwsh -NoProfile -File web/wasm/build_wasm.ps1 -Stage vsp
           ccache --show-stats
           ls -l web/frontend/public/wasm
-          for f in vsp vspaero vsploads; do
+          for f in vsp vsp_worker vspaero vsploads; do
             for ext in js wasm; do
               test -s web/frontend/public/wasm/$f.$ext || { echo "::error::$f.$ext was not built"; exit 1; }
             done

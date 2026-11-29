@@ -6,7 +6,7 @@ export function createParameterSelector(
   resolution: DesignResolution,
   converted: string[],
 ) {
-  const { call, getParm } = model
+  const { call, getParms } = model
   const { recoverOwner } = resolution
   return async function selectParameter(
     owner: string,
@@ -38,7 +38,7 @@ export function createParameterSelector(
       'name' in selector &&
       /^(Ellipse_Width|Ellipse_Height|Circle_Diameter|Diameter)$/.test(selector.name)
     ) {
-      const present = await Promise.all(paramIds.map(getParm)).then((rows) =>
+      const present = await getParms(paramIds).then((rows) =>
         rows.some((row) => row.name === selector.name),
       )
       const shape = await call<number>('liveXSecShape', owner).catch(() => -1)
@@ -53,7 +53,7 @@ export function createParameterSelector(
     if ('parameter_ref' in selector) {
       if (paramIds.includes(selector.parameter_ref)) id = selector.parameter_ref
     } else {
-      const parms = await Promise.all(paramIds.map(getParm))
+      const parms = await getParms(paramIds)
       const group = selector.group
       const matches = parms.filter(
         (p) => p.name === selector.name && (!group || p.group === group || p.groupName === group),
@@ -102,8 +102,8 @@ export function createParameterSelector(
           })()
       const other =
         'name' in selector
-          ? (await Promise.all(otherIds.map(getParm))).find((p) => p.name === selector.name)
-          : (await Promise.all(otherIds.map(getParm))).find((p) => p.id === selector.parameter_ref)
+          ? (await getParms(otherIds)).find((p) => p.name === selector.name)
+          : (await getParms(otherIds)).find((p) => p.id === selector.parameter_ref)
       // geomParmIDs also lists parameters that belong to nested stations, so finding
       // the name there does not prove it is geometry-level: check the owner container.
       const geometryId = geometryOwner ?? owner
@@ -134,7 +134,7 @@ export function createParameterSelector(
       // Name what was asked for and where: an unnamed parameter cannot be fixed.
       const askedName = 'name' in selector ? selector.name : selector.parameter_ref
       const where = isSection ? 'this section' : 'this geometry'
-      const names = [...new Set((await Promise.all(paramIds.map(getParm))).map((p) => p.name))]
+      const names = [...new Set((await getParms(paramIds)).map((p) => p.name))]
       const sample = names.slice(0, 12)
       // A near miss is the usual reason a name does not exist: point at it.
       const distance = (left: string, right: string) => {

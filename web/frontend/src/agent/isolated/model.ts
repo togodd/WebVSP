@@ -5,6 +5,21 @@ export type Model = { geoms: DesignGeometry[] }
 
 export function createModelQueries(call: EngineCall) {
   const getParm = (parm: string) => call<DesignParameter>('liveParmInfo', parm)
+  async function getParms(ids: string[]) {
+    const rows: DesignParameter[] = []
+    for (let index = 0; index < ids.length; index += 256) {
+      rows.push(...await call<DesignParameter[]>('batchParmInfo', packet(...ids.slice(index, index + 256))))
+    }
+    return rows
+  }
+  const api = <T>(name: string, shape: string, ...args: (number | string)[]) =>
+    call<T>('liveApi', name, `${shape}\x1f${packet(...args)}`)
+  async function containerId(name: string) {
+    const ids = await api<string[]>('FindContainersWithName', 'Vs', name)
+    if (ids.length !== 1) throw new Error(`Container name ${name} matched ${ids.length} containers; inspect and use its exact ID`)
+    return ids[0]
+  }
+  const containerParms = async (id: string) => getParms(await api<string[]>('FindContainerParmIDs', 'Vs', id))
   async function geometryTree(): Promise<Model> {
     const { geoms } = await call<Model>('model')
     return {
@@ -73,6 +88,10 @@ export function createModelQueries(call: EngineCall) {
   return {
     call,
     getParm,
+    getParms,
+    api,
+    containerId,
+    containerParms,
     geometryTree,
     geometryTreeWithOrigins,
     getSurfaces,

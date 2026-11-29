@@ -9,7 +9,7 @@ import { driverPattern } from './utils'
 export function createInspector(model: ModelQueries, snapshotSha256: string) {
   const {
     call,
-    getParm,
+    getParms,
     getSurfaces,
     parameterIds,
     geometryTreeWithOrigins,
@@ -29,6 +29,17 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
         sweepConfigKeys.map((key) => settingParm(container, key)),
       )
     }
+    if (query.container_id || query.container_name) {
+      if (query.container_id && query.container_name) throw new Error('Use one native container selector')
+      const id = query.container_id ?? await model.containerId(query.container_name!)
+      const names = query.parameter_names?.map(name => name.toLowerCase())
+      const rows = (await model.containerParms(id)).filter(p =>
+        (!names || names.includes(p.name.toLowerCase())) && (!query.parameter_query ||
+          `${p.name} ${p.groupName}`.toLowerCase().includes(query.parameter_query.toLowerCase())))
+      return { snapshot_sha256: snapshotSha256, container_id: id,
+        container_name: await model.api<string>('GetContainerName', 'S', id),
+        parameters: page(rows), analysis_settings, total: rows.length, next_offset: next(rows.length) }
+    }
     if (query.geometry_ids?.length) {
       // One call for the whole aircraft: a caller checking every part should not pay a
       // round trip per part.
@@ -38,7 +49,7 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
         if (!geom) continue
         let drivers: DesignParameter[] | undefined
         try {
-          const rows = await Promise.all((await parameterIds(geom.id)).map(getParm))
+          const rows = await getParms((await parameterIds(geom.id)))
           const usable = rows.filter(
             (p) => p.active && p.value !== null && driverPattern.test(p.name),
           )
@@ -83,7 +94,7 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
         query.parameter_names?.map((name) => name.trim().toLowerCase()).filter(Boolean) ?? []
       for (const geom of page(geoms)) {
         try {
-          const rows = await Promise.all((await parameterIds(geom.id)).map(getParm))
+          const rows = await getParms((await parameterIds(geom.id)))
           const usable = rows.filter(
             (p) => p.active && p.value !== null && driverPattern.test(p.name),
           )
@@ -153,7 +164,7 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
       ]
       const catalogue: DesignParameter[] = []
       for (let i = 0; i < ids.length; i += 64)
-        catalogue.push(...(await Promise.all(ids.slice(i, i + 64).map(getParm))))
+        catalogue.push(...(await getParms(ids.slice(i, i + 64))))
       const byName = new Map<string, DesignParameter[]>()
       for (const parameter of catalogue) {
         const key = parameter.name.toLowerCase()
@@ -169,7 +180,7 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
       const matches: DesignParameter[] = []
       for (let i = 0; i < ids.length; i += 64) {
         matches.push(
-          ...(await Promise.all(ids.slice(i, i + 64).map(getParm))).filter((p) =>
+          ...(await getParms(ids.slice(i, i + 64))).filter((p) =>
             `${p.name} ${p.group} ${p.groupName}`.toLowerCase().includes(term),
           ),
         )
@@ -182,7 +193,7 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
       // can I set on this geometry?" without the caller guessing names.
       const catalogue: DesignParameter[] = []
       for (let i = 0; i < ids.length; i += 64)
-        catalogue.push(...(await Promise.all(ids.slice(i, i + 64).map(getParm))))
+        catalogue.push(...(await getParms(ids.slice(i, i + 64))))
       // Additive only: drivers first, then everything else (the previous behaviour),
       // so a geometry whose names the heuristic misses still lists its catalogue.
       const inputs = catalogue.filter(
@@ -227,7 +238,7 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
     for (const item of geoms.slice(0, 24)) {
       const totals: Record<string, number> = {}
       try {
-        const rows = await Promise.all((await parameterIds(item.id)).map(getParm))
+        const rows = await getParms((await parameterIds(item.id)))
         for (const row of rows) {
           if (
             row.value !== null &&

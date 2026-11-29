@@ -1,0 +1,77 @@
+import { afterEach, expect, test, vi } from 'vitest'
+import { IsolatedEnginePool } from './pool'
+import type { WorkerRequest } from './types'
+
+const request = (): WorkerRequest => ({ kind: 'blank', bytes: new Uint8Array(), name: '', assets: 'http://local/' })
+const result = { bytes: new Uint8Array([1]), snapshotSha256: 'hash', geometry_types: [], geometry_count: 0 }
+class FakeWorker {
+  onmessage: ((event: unknown) => void) | null = null
+  onerror: ((event: unknown) => void) | null = null
+  onmessageerror: (() => void) | null = null
+  postMessage = vi.fn()
+  terminate = vi.fn()
+  answer(value: unknown = { result }) { this.onmessage?.({ data: value }) }
+}
+afterEach(() => vi.useRealTimers())
+
+test('successful jobs reuse one worker and never overlap native requests', async () => {
+  vi.useFakeTimers()
+  const worker = new FakeWorker()
+  const create = vi.fn(() => worker as unknown as Worker)
+  const pool = new IsolatedEnginePool(create)
+  const a = pool.run(request(), 1000)
+  const b = pool.run(request(), 1000)
+  expect(worker.postMessage).toHaveBeenCalledTimes(1)
+  worker.answer()
+  await a
+  expect(worker.postMessage).toHaveBeenCalledTimes(2)
+  worker.answer()
+  await b
+  expect(create).toHaveBeenCalledTimes(1)
+  vi.advanceTimersByTime(60_000)
+  expect(worker.terminate).toHaveBeenCalledOnce()
+})
+
+test('queued abort preserves active work; native errors retire the engine', async () => {
+  vi.useFakeTimers()
+  const workers: FakeWorker[] = []
+  const pool = new IsolatedEnginePool(() => {
+    const worker = new FakeWorker(); workers.push(worker)
+    return worker as unknown as Worker
+  })
+  const a = pool.run(request(), 1000)
+  const controller = new AbortController()
+  const b = pool.run(request(), 1000, controller.signal)
+  const rejected = expect(b).rejects.toThrow('cancelled')
+  controller.abort(new Error('cancelled'))
+  await rejected
+  expect(workers[0].terminate).not.toHaveBeenCalled()
+  const failed = expect(a).rejects.toThrow('native failure')
+  workers[0].answer({ error: 'native failure' })
+  await failed
+  expect(workers[0].terminate).toHaveBeenCalledOnce()
+  const c = pool.run(request(), 1000)
+  expect(workers).toHaveLength(2)
+  workers[1].answer()
+  await c
+  pool.dispose()
+})
+
+test('active timeout destroys threads and permits queued work on a fresh worker', async () => {
+  vi.useFakeTimers()
+  const workers: FakeWorker[] = []
+  const pool = new IsolatedEnginePool(() => {
+    const worker = new FakeWorker(); workers.push(worker)
+    return worker as unknown as Worker
+  })
+  const a = pool.run(request(), 10)
+  const b = pool.run(request(), 100)
+  const expired = expect(a).rejects.toThrow('deadline')
+  vi.advanceTimersByTime(10)
+  await expired
+  expect(workers[0].terminate).toHaveBeenCalledOnce()
+  expect(workers[1].postMessage).toHaveBeenCalledOnce()
+  workers[1].answer()
+  await b
+  pool.dispose()
+})

@@ -12,7 +12,7 @@ export async function validateDesign(
   converted: string[],
   request: WorkerRequest,
 ) {
-  const { call, getParm, parameterIds } = model
+  const { call, getParm, getParms, parameterIds } = model
   const { collectMeshes, measurePlanform, measureTotals } = measurements
   const { ids, checks, airfoilChecks, readback, geometryNames } = state
   const { sectionId } = resolution
@@ -63,7 +63,7 @@ export async function validateDesign(
   for (const geom of (await call<Model>('model')).geoms) {
     if (!/fuselage/i.test(geom.type)) continue
     try {
-      const rows = await Promise.all((await parameterIds(geom.id)).map(getParm))
+      const rows = await getParms((await parameterIds(geom.id)))
       const length = rows.find((row) => row.name === 'Length')?.value ?? 0
       const surfaces = await call<DesignSurface[]>('geomXSecs', geom.id)
       let widest = 0

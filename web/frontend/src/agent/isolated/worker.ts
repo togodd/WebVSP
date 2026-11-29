@@ -11,29 +11,36 @@ const worker = self as unknown as {
   onmessage: ((event: MessageEvent<WorkerRequest>) => void) | null
   postMessage(response: WorkerResponse, transfer?: Transferable[]): void
 }
+let busy = false
+let session: ReturnType<typeof createEngine> | undefined
 worker.onmessage = ({ data }) => {
-  worker.onmessage = null
+  if (busy) {
+    worker.postMessage({ error: 'Concurrent jobs on one native engine are forbidden' })
+    return
+  }
+  busy = true
   void run(data).then(
     (result) =>
-      worker.postMessage(
+      { busy = false; worker.postMessage(
         { result },
         'bytes' in result ? [result.bytes.buffer] : 'meshes' in result ? result.meshes : [],
-      ),
+      ) },
     (error: unknown) =>
-      worker.postMessage({
+      { busy = false; worker.postMessage({
         error:
           error instanceof Error
             ? `${error.message}${error.stack ? ` | ${error.stack.split('\n').slice(0, 3).join(' <- ')}` : ''}`
             : String(error),
-      }),
+      }) },
   )
 }
 
 async function run(request: WorkerRequest): Promise<IsolatedResult> {
-  const engine = await createEngine(request)
+  const engine = await (session ??= createEngine(request))
   const { fs, call } = engine
   try {
     await engine.ready()
+    await engine.reset()
     fs.mkdirTree(WORK)
     fs.chdir(WORK)
     if (request.kind === 'blank') {
@@ -66,7 +73,9 @@ async function run(request: WorkerRequest): Promise<IsolatedResult> {
         meshes: await measurements.collectMeshes(),
       }
     return await runSweep(engine, model, request, hash)
-  } finally {
+  } catch (error) {
     engine.dispose()
+    session = undefined
+    throw error
   }
 }

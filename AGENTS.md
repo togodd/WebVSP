@@ -34,7 +34,7 @@ changes. VSPAERO/vsploads run in a fresh `program.worker.js` per invocation.
 | `mirror/widgets/childRenderer.tsx` | Recursive renderer context, avoiding container-to-dispatch runtime cycles |
 | `src/viewport/` | `Viewport.tsx` layout, `PaneCanvas`, `GeomMesh`, `GroundGrid`, `MoveGizmo`, `Overlay`, camera and transforms |
 | `src/workspace/` | File store, panel, `FileRow`, `Breadcrumbs`, `ContextMenu`, selection hook, preview and model association |
-| `src/agent/isolated/` | Disposable engine Worker, model queries, inspection, measurements, candidate construction and sweep validation |
+| `src/agent/isolated/` | Pooled non-GUI engine Worker, model queries, inspection, measurements, candidate construction and sweep validation |
 | `src/agent/workbench/` | Thread/SSE and project-resource controllers with separate chat/header/resources/activity views |
 | `src/styles/` and module CSS | Shared tokens/layout/motion followed by ordered mirror/view/console/workspace styles |
 | `agent/backend/app/bootstrap.py` | Resource construction and shutdown |
@@ -103,8 +103,8 @@ and `uv run pytest -q`. Frontend development: `npm --prefix web/frontend run dev
 production build: `npm --prefix web/frontend run build`. Engine artifacts must already exist.
 
 Native toolchain builds use PowerShell 7, emsdk and Ninja:
-`pwsh -File web/wasm/build_wasm.ps1` or `-Stage vsp -Targets vsp_wasm,vspaero,vsploads`.
-The script stages all six JS/WASM files into gitignored `web/frontend/public/wasm`.
+`pwsh -File web/wasm/build_wasm.ps1` or `-Stage vsp -Targets vsp_wasm,vsp_worker,vspaero,vsploads`.
+The script stages all eight JS/WASM files into gitignored `web/frontend/public/wasm`.
 Use `python3 web/wasm/engine/gen_live_api.py` to regenerate the bridge.
 
 Run the production guard matrix from a temporary working directory using an absolute path to

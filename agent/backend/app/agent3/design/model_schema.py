@@ -6,11 +6,12 @@ def operation_schema(edit: bool = False) -> dict:
     target={'type':'object','properties':{k:{'type':'string'} for k in ('geometry_id','ref','name')},'additionalProperties':False,
             'description':'Exactly one: observed geometry_id, earlier local ref, or case-insensitively unique exact name.'}
     section={'type':'object','properties':{'surface_index':{'type':'integer','minimum':0},'section_index':{'type':'integer','minimum':0}},'required':['surface_index','section_index'],'additionalProperties':False}
-    kinds=['add_geometry','set_parameter','set_airfoil','add_section','delete_section','rename_geometry','reparent_geometry','delete_geometry','vspaero_auto_group','vspaero_group_name','vspaero_add_all','vspaero_ref_wing','set_section_shape']
+    kinds=['add_geometry','set_parameter','set_container_parameter','set_airfoil','add_section','delete_section','rename_geometry','reparent_geometry','delete_geometry','vspaero_auto_group','vspaero_group_name','vspaero_add_all','vspaero_ref_wing','set_section_shape']
     props={
         'kind':{'type':'string','enum':kinds},'target':target,'section':section,
         'parameter':{'type':'object','properties':{'parameter_ref':{'type':'string'},'name':{'type':'string'},'group':{'type':'string'}},'additionalProperties':False,'description':'Exact scoped parameter_ref OR name+group. Panel group XSec needs a native station; read back after driver changes.'},
         'value':{'type':'number'},'delta':{'type':'number'},'delta_percent':{'type':'number','exclusiveMinimum':-100},
+        'container_id':{'type':'string'},'container_name':{'type':'string','description':'Exact native name such as VSPAEROSettings. set_container_parameter uses exactly one container_id/name, parameter, absolute value; stored in the candidate file.'},
         'naca4':{'type':'string','pattern':'^[0-9]{4}$','description':'Four-digit code only; e.g. 0012,2412. Five-digit and 6-series designation operations are not implemented.'},
         'note':{'type':'string','maxLength':200},
     }

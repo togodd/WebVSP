@@ -86,6 +86,15 @@ class InspectionTools:
         ):
             raise _invalid_host()
         expected_length = min(args.limit, max(reply.total - args.offset, 0))
+        if args.container_id is not None or args.container_name is not None:
+            if (not reply.container_id or reply.parameters is None or len(reply.parameters) != expected_length
+                    or (args.container_id and reply.container_id != args.container_id)
+                    or (args.container_name and reply.container_name != args.container_name)
+                    or any(p.container != reply.container_id for p in reply.parameters)):
+                raise _invalid_host(detail="Native container inspection scope mismatch")
+            return _result("Read isolated native container parameters", {
+                **reply.model_dump(exclude_none=True), "candidate_ref": item.id,
+                "parameters": [{**p.model_dump(), "parameter_ref": p.id} for p in reply.parameters]})
         if args.geometry_id is None:
             if (
                 reply.geometries is None

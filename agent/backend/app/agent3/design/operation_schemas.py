@@ -161,6 +161,20 @@ class SetParameter(Strict):
         return self
 
 
+class SetContainerParameter(Strict):
+    kind: Literal["set_container_parameter"]
+    container_name: Identifier | None = None
+    container_id: Identifier | None = None
+    parameter: ParameterId | ParameterName
+    value: Number
+
+    @model_validator(mode="after")
+    def exact_container(self):
+        if (self.container_name is None) == (self.container_id is None):
+            raise ValueError("Use exactly one container_name or inspected container_id")
+        return self
+
+
 class SetAirfoil(Strict):
     kind: Literal["set_airfoil"]
     note: str | None = Field(
@@ -269,6 +283,7 @@ class SetSectionShape(Strict):
 Operation = Annotated[
     AddGeometry
     | SetParameter
+    | SetContainerParameter
     | SetAirfoil
     | AddSection
     | DeleteSectionOp

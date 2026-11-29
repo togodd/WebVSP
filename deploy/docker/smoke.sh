@@ -18,7 +18,7 @@ curl --fail --silent --show-error "$base/api/health" > "$smoke_tmp/health.json"
 python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["status"] == "ok"' "$smoke_tmp/health.json"
 check / no-cache text/html
 check /coi-sw.js no-cache
-for program in vsp vspaero vsploads; do check "/wasm/$program.wasm" must-revalidate application/wasm; done
+for program in vsp vsp_worker vspaero vsploads; do check "/wasm/$program.wasm" must-revalidate application/wasm; done
 check /pyodide/pyodide.mjs must-revalidate application/javascript
 curl --fail --silent --show-error "$base/" > "$smoke_tmp/index.html"
 asset="$(python3 -c 'import re,sys; s=open(sys.argv[1]).read(); print(re.search(r"(?:src|href)=\"\.?(/assets/[^\"]+\.js)\"",s)[1])' "$smoke_tmp/index.html")"

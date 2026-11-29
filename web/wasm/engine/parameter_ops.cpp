@@ -6,9 +6,46 @@
 
 namespace webvsp
 {
+namespace {
+string ParmInfoJson( const string &id )
+{
+    return "{\"id\":" + Quote( id ) +
+            ",\"name\":" + Quote( vsp::GetParmName( id ) ) +
+            ",\"group\":" + Quote( vsp::GetParmDisplayGroupName( id ) ) +
+            ",\"groupName\":" + Quote( vsp::GetParmGroupName( id ) ) +
+            ",\"container\":" + Quote( vsp::GetParmContainer( id ) ) +
+            ",\"type\":" + std::to_string( vsp::GetParmType( id ) ) +
+            ",\"active\":" + ( vsp::GetParmActiveFlag( id ) ? "true" : "false" ) +
+            ",\"lower\":" + Num( vsp::GetParmLowerLimit( id ) ) +
+            ",\"upper\":" + Num( vsp::GetParmUpperLimit( id ) ) +
+            ",\"value\":" + Num( vsp::GetParmVal( id ) ) + "}";
+}
+}
+
 bool TryParameterOps( const Job &j )
 {
 
+    if ( j.op == "batchParmInfo" )
+    {
+        vector< string > ids;
+        if ( !LivePacket( j.a, ids ) || ids.size() > 256 )
+        {
+            Result( j.id, "Expected at most 256 parameter IDs", "" );
+            return true;
+        }
+        for ( const string &id : ids )
+        {
+            if ( id.empty() || id.size() > 160 || !ParmMgr.FindParm( id ) )
+            {
+                Result( j.id, "Unknown parameter in batch", "" );
+                return true;
+            }
+        }
+        string out = "[";
+        for ( size_t i = 0; i < ids.size(); ++i ) out += ( i ? "," : "" ) + ParmInfoJson( ids[i] );
+        Result( j.id, TakeParmErrors( true ), out + "]" );
+        return true;
+    }
     if ( j.op == "liveParmInfo" )
     {
         [&]() {
@@ -16,18 +53,7 @@ bool TryParameterOps( const Job &j )
         if ( j.a.empty() ) return Result( j.id, "Invalid parameter ID", "" );
         Parm *p = ParmMgr.FindParm( j.a );
         if ( !p ) return Result( j.id, "Unknown parameter", "" );
-        // `group` stays the display group for compatibility; `groupName` is the
-        // internal group FindParm/GetParmVal expect.
-        return Result( j.id, "", "{\"id\":" + Quote( j.a ) +
-            ",\"name\":" + Quote( vsp::GetParmName( j.a ) ) +
-            ",\"group\":" + Quote( vsp::GetParmDisplayGroupName( j.a ) ) +
-            ",\"groupName\":" + Quote( vsp::GetParmGroupName( j.a ) ) +
-            ",\"container\":" + Quote( vsp::GetParmContainer( j.a ) ) +
-            ",\"type\":" + std::to_string( vsp::GetParmType( j.a ) ) +
-            ",\"active\":" + ( vsp::GetParmActiveFlag( j.a ) ? "true" : "false" ) +
-            ",\"lower\":" + Num( vsp::GetParmLowerLimit( j.a ) ) +
-            ",\"upper\":" + Num( vsp::GetParmUpperLimit( j.a ) ) +
-            ",\"value\":" + Num( vsp::GetParmVal( j.a ) ) + "}" );
+        return Result( j.id, "", ParmInfoJson( j.a ) );
     }
         }();
         return true;

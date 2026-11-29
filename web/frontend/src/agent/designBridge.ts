@@ -3,10 +3,10 @@ import { createBrowserModelingService, ModelingError, type ModelIdentity } from 
 import { runAgentAnalysis, startIsolatedAnalysis } from './analysisBridge'
 import type { CompMassOptions, DesignInspection, DesignOperation, IsolatedSweepConditions, SweepSettings } from './isolatedSweep'
 import type { BrowserRunTarget } from './workspaceBridge'
+import { candidateSnapshots, SnapshotCacheMiss } from './snapshotStore'
 
 const MAX_BYTES = 3 * 1024 * 1024
 const MAX_OPERATIONS = 128 // Keep in sync with design_tools.py.
-const BASIC_TYPES = new Set(['wing', 'fuselage', 'pod', 'stack', 'ellipsoid', 'blank', 'bor', 'prop'])
 const fail = (code: string, message: string, effect_state: 'no_change' | 'unknown' = 'no_change') => ({
   ok: false, code, message, effect_state,
 })
@@ -23,15 +23,19 @@ async function encode(bytes: Uint8Array<ArrayBuffer>) {
   for (let index = 0; index < bytes.length; index += 8192) {
     binary += String.fromCharCode(...bytes.subarray(index, index + 8192))
   }
-  return { snapshot_base64: btoa(binary), snapshot_sha256: await sha256(bytes) }
+  return { snapshot_base64: btoa(binary), snapshot_sha256: await candidateSnapshots.put(bytes), snapshot_cache_protocol: 1 }
 }
 
 async function decode(args: Record<string, unknown>) {
   const { snapshot_base64, snapshot_sha256 } = args
+  if (typeof snapshot_sha256 === 'string' && /^[a-f0-9]{64}$/.test(snapshot_sha256) && snapshot_base64 === undefined) {
+    return candidateSnapshots.get(snapshot_sha256)
+  }
   if (typeof snapshot_base64 !== 'string' || !snapshot_base64 || snapshot_base64.length > 4 * Math.ceil(MAX_BYTES / 3) ||
       typeof snapshot_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(snapshot_sha256)) throw new Error('Invalid native snapshot')
   const bytes = Uint8Array.from(atob(snapshot_base64), char => char.charCodeAt(0))
   if (!bytes.byteLength || bytes.byteLength > MAX_BYTES || await sha256(bytes) !== snapshot_sha256) throw new Error('Snapshot failed integrity verification')
+  await candidateSnapshots.put(bytes, snapshot_sha256)
   return bytes
 }
 
@@ -48,7 +52,7 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
         // lossy round trip as a faithful candidate base or overwrite it on apply.
         return fail('UNSUPPORTED_GEOMETRY', 'A native NGon mesh cannot round-trip through .vsp3. Remove it yourself or use a model without it.')
       }
-      const geometry_types = (await service.geometry.listTypes(before.identity)).filter(type => BASIC_TYPES.has(type.toLowerCase()))
+      const geometry_types = await service.geometry.listTypes(before.identity)
       const snapshot = await captureAgentDesignSnapshot()
       const after = await service.model.getInfo(before.identity)
       if (before.context.engineRevision !== after.context.engineRevision || before.fileName !== after.fileName) {
@@ -131,6 +135,7 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
         args.conditions as IsolatedSweepConditions, args.analysis_settings as SweepSettings | undefined,
         { snapshot_sha256: args.snapshot_sha256, solver_build: args.solver_build })
     } catch (error) {
+      if (error instanceof SnapshotCacheMiss) return fail('SNAPSHOT_MISS', error.message)
       return fail(api === 'engineering_design_candidate_create' ? 'BUILD_FAILED' :
         api === 'engineering_design_candidate_inspect' ? 'INSPECTION_FAILED' :
         api === 'engineering_design_candidate_preview' ? 'PREVIEW_FAILED' : 'ANALYSIS_START_FAILED',
@@ -164,6 +169,7 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
       return { identity: after.identity, context: after.context, geometry_count: after.geometries.length,
         model_name: modelName, replaced_live_model: true }
     } catch (error) {
+      if (error instanceof SnapshotCacheMiss) return fail('SNAPSHOT_MISS', error.message)
       if (error instanceof WasmEngineError && error.outcome === 'not_written') {
         return fail(error.code ?? 'APPLY_UNAVAILABLE', error.message)
       }
@@ -195,6 +201,7 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
     useCandidateView.getState().clear()
     return { identity: after.identity, context: after.context, geometry_count: after.geometries.length }
   } catch (error) {
+    if (error instanceof SnapshotCacheMiss) return fail('SNAPSHOT_MISS', error.message)
     if (error instanceof WasmEngineError && error.outcome === 'not_written') {
       const code = error.code ?? 'APPLY_UNAVAILABLE'
       return fail(code, error.message)

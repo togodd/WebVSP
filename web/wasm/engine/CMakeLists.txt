@@ -52,7 +52,7 @@ OPTION( WEBVSP_LIVE_BINARY_TEST "Enable the isolated live binary integration fix
 IF( WEBVSP_LIVE_BINARY_TEST AND WEBVSP_PRODUCTION_BUILD )
     MESSAGE( FATAL_ERROR "WEBVSP_LIVE_BINARY_TEST cannot be enabled in a production build" )
 ENDIF()
-ADD_EXECUTABLE( vsp_wasm engine.cpp engine_state.cpp
+SET( VSP_ENGINE_SOURCES engine.cpp engine_state.cpp
     json.cpp
     model_serialization.cpp
     mesh_vspm.cpp
@@ -72,6 +72,20 @@ ADD_EXECUTABLE( vsp_wasm engine.cpp engine_state.cpp
     utility_ops.cpp
     model_edits.cpp
     model_files.cpp )
+ADD_EXECUTABLE( vsp_wasm ${VSP_ENGINE_SOURCES} )
+# Same job queue/ABI, linked to the non-GUI API library. No FLTK entry or GL stubs.
+ADD_EXECUTABLE( vsp_worker ${VSP_ENGINE_SOURCES} )
+SET_TARGET_PROPERTIES( vsp_worker PROPERTIES OUTPUT_NAME vsp_worker SUFFIX .js )
+TARGET_INCLUDE_DIRECTORIES( vsp_worker PRIVATE ${VSP_WASM_INCLUDES} )
+TARGET_LINK_LIBRARIES( vsp_worker Eigen3::Eigen ${VSP_LIBRARIES_API_FIRST} )
+IF( WEBVSP_PRODUCTION_BUILD )
+    TARGET_COMPILE_DEFINITIONS( vsp_worker PRIVATE WEBVSP_PRODUCTION_BUILD )
+ENDIF()
+TARGET_LINK_OPTIONS( vsp_worker PRIVATE
+    -lembind -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createVspModule
+    -sENVIRONMENT=worker -sPROXY_TO_PTHREAD=1 -sPTHREAD_POOL_SIZE=1
+    -sINITIAL_MEMORY=128MB -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=4GB -sSTACK_SIZE=8MB
+    -sEXPORTED_RUNTIME_METHODS=FS --profiling-funcs )
 IF( WEBVSP_LIVE_BINARY_TEST )
     TARGET_COMPILE_DEFINITIONS( vsp_wasm PRIVATE WEBVSP_LIVE_BINARY_TEST )
 ENDIF()

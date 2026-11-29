@@ -29,7 +29,7 @@ web\wasm\serve.ps1 -Open   # builds the page, serves http://localhost:4173/
 | `-Stage libs` | Third-party libraries only. |
 | `-Stage fltk` | FLTK only (with the headless platform). |
 | `-Stage vsp` | OpenVSP only: what you need after changing C++ in `src/`. |
-| `-Targets vsp_wasm,vspaero,vsploads` | Which programs to build (default all three). `vsp_wasm` is the page engine. |
+| `-Targets vsp_wasm,vsp_worker,vspaero,vsploads` | Which programs to build (default all four). `vsp_wasm` is the page engine. |
 
 The first full build takes a while; later ones are incremental. The output
 (`vsp.js/.wasm`, `vspaero.js/.wasm`, `vsploads.js/.wasm`) is gitignored.
@@ -130,3 +130,5 @@ block and reply.
 - Files are opened and saved inside the tab's `/work` in-memory workspace. The workspace is
   restored from IndexedDB across reloads; downloading a copy to the user's computer is an explicit
   action in the Workspace panel.
+
+The isolated Agent runtime uses `vsp_worker.js` / `vsp_worker.wasm`, linked to the non-GUI API with one prewarmed pthread and 128 MiB initial memory. The page continues to use the GUI `vsp` pair. Both use the same engine-thread queue ABI. Build and ship all four pairs (`vsp`, `vsp_worker`, `vspaero`, `vsploads`).

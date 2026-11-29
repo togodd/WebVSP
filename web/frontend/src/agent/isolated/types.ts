@@ -71,6 +71,7 @@ export interface IsolatedSweepResult {
 export type DesignTarget = { geometry_id: string } | { ref: string } | { name: string }
 export type DesignStation = { surface_index: number; section_index: number }
 export type DesignOperation =
+  | { kind: 'set_container_parameter'; container_id?: string; container_name?: string; parameter: { parameter_ref: string } | { name: string; group?: string }; value: number }
   | {
       kind: 'add_geometry'
       ref: string
@@ -124,6 +125,8 @@ export interface DesignReadback {
   kind: DesignOperation['kind']
   /** Absent for operations that touch no geometry (VSPAERO grouping). */
   geometry_id?: string
+  container_id?: string
+  container_name?: string
   ref?: string
   type?: string
   name?: string
@@ -171,6 +174,8 @@ export interface IsolatedDesignResult {
 }
 
 export interface DesignInspection {
+  container_id?: string
+  container_name?: string
   geometry_id?: string
   section?: DesignStation
   parameter_query?: string
@@ -206,6 +211,8 @@ export type DesignParameter = {
 export type DesignSurface = { id: string; xsecs: string[] }
 export interface IsolatedDesignInspection {
   snapshot_sha256: string
+  container_id?: string
+  container_name?: string
   /** Batch read: several parts in one call, each with its drivers and bounding box. */
   parts?: Array<{
     geometry: DesignGeometry
