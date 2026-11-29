@@ -43,6 +43,8 @@ class ConstraintInput(Input):
 
     @model_validator(mode='after')
     def climb_approximation(self):
+        if self.propulsion=='jet' and self.available_power_weight_w_n is not None:
+            raise ValueError('Jet constraints require available_thrust_weight; shaft power is a propeller quantity')
         if self.climb_rate_mps is not None and self.climb_rate_mps/(self.climb_speed_mps or self.cruise_speed_mps)>.2:
             raise ValueError('Small-angle climb approximation requires climb_rate/speed <= 0.2')
         if self.takeoff_cl is not None and self.takeoff_cl>self.cl_max:
@@ -145,9 +147,12 @@ def register_concept_tools(registry, runtime, project_id):
     ]
     for name,schema,handler,description in definitions:
         def execute(raw, schema=schema, handler=handler):
+            from app.agent3.engineering.contracts import ScopeError, _failure
             try:
                 data=handler(schema.model_validate(raw))
                 return ToolResult(call_id='',ok=True,summary=data.get('method','Concept calculation'),data=data)
+            except ScopeError as error:
+                return _failure(error)
             except (ValueError,ValidationError) as error:
                 return ToolResult(call_id='',ok=False,summary='Invalid concept inputs',error=str(error)[:800],data={'code':'INVALID_CONCEPT_INPUT'})
         registry.register(ToolSpec(name=name,family='engineering',description=description,effect='read',approval='auto',parameters=schema.model_json_schema()),execute)

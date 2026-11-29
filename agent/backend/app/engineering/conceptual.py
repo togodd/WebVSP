@@ -33,16 +33,16 @@ def constraints(a, rho: float) -> dict:
             needs['takeoff_roll']=vlof2/(2*G*a.takeoff_distance_m)+qavg*(a.cd0+k*cl_to**2)/ws+a.rolling_friction*(1-lift_ratio)
             speeds['takeoff_roll']=math.sqrt(vlof2)
         required_tw=max(needs.values())
-        powers={name:tw*speeds[name]/a.propeller_efficiency for name,tw in needs.items()}
+        powers={name:tw*speeds[name]/a.propeller_efficiency for name,tw in needs.items()} if a.propulsion=='propeller' else {}
         feasible=ws<=stall_ws*(1+1e-10) and flight_ok
         if a.available_thrust_weight is not None:feasible=feasible and required_tw<=a.available_thrust_weight
         if a.available_power_weight_w_n is not None:feasible=feasible and max(powers.values())<=a.available_power_weight_w_n
         row={'wing_loading_n_m2':ws,'thrust_weight_by_constraint':needs,'shaft_power_weight_w_n_by_constraint':powers,
-             'required_thrust_weight':required_tw,'required_shaft_power_weight_w_n':max(powers.values()),
-             'binding_thrust_constraint':max(needs,key=needs.get),'binding_power_constraint':max(powers,key=powers.get),
+             'required_thrust_weight':required_tw,'required_shaft_power_weight_w_n':max(powers.values()) if powers else None,
+             'binding_thrust_constraint':max(needs,key=needs.get),'binding_power_constraint':max(powers,key=powers.get) if powers else None,
              'lift_coefficients':cls,'screening_feasible':feasible}
         if a.mass_kg is not None:
-            row.update(wing_area_m2=a.mass_kg*G/ws,shaft_power_w=row['required_shaft_power_weight_w_n']*a.mass_kg*G)
+            row.update(wing_area_m2=a.mass_kg*G/ws,shaft_power_w=row['required_shaft_power_weight_w_n']*a.mass_kg*G if powers else None)
         rows.append(row)
     candidates=[r for r in rows if r['screening_feasible']]
     best=min(candidates,key=lambda r:r['required_shaft_power_weight_w_n'] if a.propulsion=='propeller' else r['required_thrust_weight']) if candidates else None

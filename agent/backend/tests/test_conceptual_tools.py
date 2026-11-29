@@ -31,6 +31,14 @@ def test_wing_loading_grid_and_insufficient_power_not_false_feasible():
     assert result['recommended_sample'] is None
 
 
+def test_jet_constraint_does_not_invent_propeller_shaft_power():
+    result=constraints(constraint_input(propulsion='jet',available_thrust_weight=.2),1.225)
+    assert result['recommended_sample']['required_thrust_weight']>0
+    assert all(p['shaft_power_w'] is None and p['required_shaft_power_weight_w_n'] is None for p in result['points'])
+    with pytest.raises(ValidationError,match='Jet constraints'):
+        constraint_input(propulsion='jet',available_power_weight_w_n=20)
+
+
 @pytest.mark.parametrize('field,value',[('mass_kg',float('nan')),('cl_max',0),('propeller_efficiency',2),('aspect_ratio',-1)])
 def test_invalid_constraint_inputs(field,value):
     data=constraint_input().model_dump();data[field]=value
@@ -78,3 +86,31 @@ def test_static_margin_units_axis_and_trim_coverage():
     assert fitted['cm_alpha_per_rad']==pytest.approx(-.5)
     assert fitted['trim_within_sampled_alpha'] is False
     with pytest.raises(ValueError):stability(a.model_copy(update={'cl_alpha':0}))
+
+
+def test_run_bound_stability_rejects_bad_convergence_and_reference(monkeypatch):
+    from types import SimpleNamespace
+    from app.agent3.concept_tools import register_concept_tools
+    from app.agent3.engineering.tools import EngineeringTools
+    from app.agent3.models import ToolCall
+    from app.agent3.tools import Registry
+    record={'cases':[{'alpha':x,'cl':.2+.08*x,'cd':.02,'cmy':.01-.01*x,'converged':True} for x in [-2,0,2,4]],
+            'reference':{'cref':.5,'xcg':1.2},'inputs':{'snapshot_sha256':'a'*64}}
+    monkeypatch.setattr(EngineeringTools,'sweep_task',lambda self,ref:SimpleNamespace(id=ref))
+    monkeypatch.setattr(EngineeringTools,'exact_result',lambda self,task:(SimpleNamespace(id='artifact'),record))
+    monkeypatch.setattr(EngineeringTools,'isolated_record',lambda *args:True)
+    monkeypatch.setattr(EngineeringTools,'effective_config_verified',lambda *args:True)
+    registry=Registry();register_concept_tools(registry,SimpleNamespace(state=SimpleNamespace()),'project')
+    def execute(**kwargs):
+        return registry.execute(ToolCall(name='stability_trim',arguments={'run_id':'run','length_unit':'native','x_axis':'aft_positive',**kwargs}),'thread')
+    good=execute()
+    assert good.ok and good.data['static_margin_fraction']==pytest.approx(.125)
+    assert not execute(x_cg=1.5).ok
+    assert not execute(reference_chord=2).ok
+    assert not execute(length_unit='m').ok
+    record['cases'][0]['converged']=False
+    bad=execute()
+    assert not bad.ok and 'converged' in bad.error
+    monkeypatch.setattr(EngineeringTools,'effective_config_verified',lambda *args:False)
+    unverified=execute()
+    assert not unverified.ok and unverified.data['error']['code']=='UNVERIFIED_REFERENCE'
