@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocale } from '../../i18n'
 import { useAgent } from '../store'
+import { AgentHttpError } from '../httpClient'
+import { saveConnection, storedConnection } from '../connectionStorage'
+import { ensureThread } from './threadConnection'
 import {
   agent3,
   type A3Attachment,
@@ -84,7 +87,7 @@ export function useAgentThread({
   // previous thread's number would make the server skip every live event.
   const cursors = useRef(new Map<string, number>())
   const cursorFor = (threadId: string) => cursors.current.get(threadId) ?? 0
-  const bootRef = useRef<{ project: string | null }>({ project: null })
+  const [connectionRevision, setConnectionRevision] = useState(0)
   const merge = useCallback((threadId: string, fresh: A3Event[]) => {
     if (activeThreadId.current !== threadId) return
     setEvents((current) => {
@@ -161,46 +164,26 @@ export function useAgentThread({
     if (open && !connected) void connect()
   }, [open, connected, connect])
   useEffect(() => {
-    if (!open || !projectId) return
-    // One bootstrap per project: connect() sets projectId after the first render, and
-    // StrictMode re-runs effects; a shared promise keeps both from racing.
-    if (bootRef.current.project === projectId) return
-    bootRef.current.project = projectId
-    const ensure = async () => {
-      try {
-        const stored = localStorage.getItem(THREAD_KEY)
-        if (stored) {
-          try {
-            const loaded = await agent3.thread(stored)
-            if (loaded.thread.project_id === projectId) {
-              selectThread(loaded.thread, loaded.events)
-              setThreads(await agent3.threads(projectId).catch(() => []))
-              return
-            }
-          } catch {
-            /* stale thread from another project */
-          }
-        }
-        // Reuse the project's latest thread instead of piling up empty ones.
-        const existing = await agent3.threads(projectId).catch(() => [])
-        if (existing.length) {
-          localStorage.setItem(THREAD_KEY, existing[0].id)
-          const loaded = await agent3.thread(existing[0].id)
-          selectThread(loaded.thread, loaded.events)
-          setThreads(existing)
-          return
-        }
-        const created = await agent3.createThread(projectId, '工程会话')
-        localStorage.setItem(THREAD_KEY, created.id)
-        selectThread(created)
-        setThreads(await agent3.threads(projectId).catch(() => []))
-      } catch (caught) {
-        bootRef.current.project = null
-        setError(caught instanceof Error ? caught.message : String(caught))
-      }
-    }
-    void ensure()
-  }, [open, projectId])
+    if (!open || !connected || !projectId) return
+    let cancelled = false
+    activeThreadId.current = null
+    threadGeneration.current++
+    void Promise.resolve().then(async () => {
+      if (cancelled) return
+      setThread(null)
+      setEvents([])
+      setTask(null)
+      setRunActive(false)
+      const loaded = await ensureThread(projectId)
+      if (cancelled) return
+      selectThread(loaded.thread, loaded.events)
+      setThreads(loaded.threads)
+      setError('')
+    }).catch((caught) => {
+      if (!cancelled) setError(caught instanceof Error ? caught.message : String(caught))
+    })
+    return () => { cancelled = true }
+  }, [open, connected, projectId, connectionRevision])
   useEffect(() => {
     const threadId = thread?.id
     if (!open || !threadId) return
@@ -321,7 +304,21 @@ export function useAgentThread({
         if (stream.readyState === EventSource.OPEN || !active()) return
         stream.close()
         window.clearTimeout(retry)
-        retry = window.setTimeout(subscribe, 1500)
+        // EventSource hides HTTP status. Check the record before reconnecting so
+        // a server reset cannot leave this page polling a deleted thread forever.
+        void agent3.thread(threadId).catch(async (caught) => {
+          if (!active() || !(caught instanceof AgentHttpError) || caught.status !== 404) return
+          if (storedConnection(THREAD_KEY) === threadId) saveConnection(THREAD_KEY, null)
+          activeThreadId.current = null
+          setThread(null)
+          setEvents([])
+          setTask(null)
+          setRunActive(false)
+          await useAgent.getState().refresh()
+          if (!closed) setConnectionRevision((current) => current + 1)
+        }).finally(() => {
+          if (active()) retry = window.setTimeout(subscribe, 1500)
+        })
       }
     }
     subscribe()

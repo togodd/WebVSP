@@ -380,3 +380,17 @@ def test_usage_reports_tokens_latency_and_failures():
         assert body["errors"] == 1
         assert body["latency_p50_ms"] in (100.0, 300.0)
         assert body["by_kind"]["chat"]["calls"] == 2
+
+
+def test_event_stream_rejects_missing_and_deleted_threads():
+    with _client() as client:
+        for suffix in ("", "?once=true"):
+            response = client.get("/api/agent3/threads/missing/events" + suffix)
+            assert response.status_code == 404
+            assert response.json()["detail"] == "thread not found"
+        _, tid = _thread(client)
+        response = client.get(f"/api/agent3/threads/{tid}/events?once=true")
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/event-stream")
+        assert client.delete(f"/api/agent3/threads/{tid}").status_code == 200
+        assert client.get(f"/api/agent3/threads/{tid}/events?once=true").status_code == 404

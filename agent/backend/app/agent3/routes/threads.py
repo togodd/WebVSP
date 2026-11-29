@@ -80,6 +80,8 @@ def build_router() -> APIRouter:
         thread_id: str, request: Request, after: int = 0, once: bool = False
     ) -> StreamingResponse:
         _, store = ctx(request)
+        if store.get_thread(thread_id) is None:
+            raise HTTPException(status_code=404, detail="thread not found")
 
         async def generator() -> AsyncIterator[bytes]:
             cursor = after

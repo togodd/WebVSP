@@ -1,12 +1,8 @@
 /** Shared agent project connection state. */
 import { create } from 'zustand'
 import { agentApi, type ModelInfo, type ProjectState } from './api'
-
-const PROJECT_KEY = 'webvsp.agent.project'
-
-function stored(key: string): string | null {
-  try { return localStorage.getItem(key) } catch { return null }
-}
+import { AgentHttpError } from './httpClient'
+import { PROJECT_KEY, THREAD_KEY, storedConnection, saveConnection } from './connectionStorage'
 
 interface AgentState {
   connected: boolean
@@ -23,7 +19,7 @@ let connecting: Promise<void> | null = null
 export const useAgent = create<AgentState>((set, get) => ({
   connected: false,
   model: null,
-  projectId: stored(PROJECT_KEY),
+  projectId: storedConnection(PROJECT_KEY),
   project: null,
   error: '',
 
@@ -35,14 +31,28 @@ export const useAgent = create<AgentState>((set, get) => ({
       try {
         await agentApi.health()
         let projectId = get().projectId
+        let project: ProjectState | null = null
+        if (projectId) {
+          try {
+            project = await agentApi.getProject(projectId)
+          } catch (error) {
+            if (!(error instanceof AgentHttpError) || error.status !== 404) throw error
+            saveConnection(PROJECT_KEY, null)
+            saveConnection(THREAD_KEY, null)
+            projectId = null
+            set({ connected: false, projectId: null, project: null })
+          }
+        }
         if (!projectId) {
-          const project = await agentApi.createProject('未命名飞机设计')
-          projectId = project.id
-          localStorage.setItem(PROJECT_KEY, projectId)
+          const created = await agentApi.createProject('未命名飞机设计')
+          projectId = created.id
+          saveConnection(PROJECT_KEY, projectId)
+          // Retain the new ID if a subsequent read fails, so retries reuse it.
+          set({ projectId })
+          project = await agentApi.getProject(projectId)
         }
         const model = await agentApi.model().catch(() => null)
-        set({ connected: true, projectId, model })
-        await get().refresh()
+        set({ connected: true, projectId, project, model, error: '' })
       } catch (error) {
         set({ connected: false, error: error instanceof Error ? error.message : String(error) })
       } finally {
@@ -56,8 +66,15 @@ export const useAgent = create<AgentState>((set, get) => ({
     const projectId = get().projectId
     if (!projectId) return
     try {
-      set({ project: await agentApi.getProject(projectId) })
+      set({ project: await agentApi.getProject(projectId), error: '' })
     } catch (error) {
+      if (error instanceof AgentHttpError && error.status === 404) {
+        saveConnection(PROJECT_KEY, null)
+        saveConnection(THREAD_KEY, null)
+        set({ connected: false, projectId: null, project: null })
+        await get().connect()
+        return
+      }
       set({ error: error instanceof Error ? error.message : String(error) })
     }
   },

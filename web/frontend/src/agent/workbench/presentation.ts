@@ -1,4 +1,4 @@
-export const THREAD_KEY = 'webvsp.agent3.thread'
+export { THREAD_KEY } from '../connectionStorage'
 
 export type TurnDelivery = {
   id: string
