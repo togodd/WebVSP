@@ -15,6 +15,7 @@ import { runAgentDesign } from './designBridge'
 import { runAgentWorkspace, type BrowserRunTarget } from './workspaceBridge'
 import { useAgent } from './store'
 import { agentBase } from './api'
+import { BridgeScheduler, bridgeLane } from './bridgeScheduler'
 
 export interface BridgeOptions {
   url?: string
@@ -46,12 +47,8 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
   let socket: WebSocket | null = null
   let retry: ReturnType<typeof setTimeout> | undefined
 
-  let queue: Promise<void> = Promise.resolve()
-  const serial = <T,>(task: () => Promise<T>): Promise<T> => {
-    const next = queue.then(task, task)
-    queue = next.then(() => undefined, () => undefined)
-    return next
-  }
+  const scheduler = new BridgeScheduler()
+  const controllers = new Set<AbortController>()
 
   const open = () => {
     if (closed) return
@@ -60,9 +57,9 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
     connection.onopen = () => {
       connection.send(JSON.stringify({ type: 'hello', session_id: getEngineSessionId(), runtime: { engine: 'webvsp' } }))
     }
-    // A cancel applies only to a request queued on this exact socket. Once a
-    // handler starts, this protocol never claims it stopped or made no changes.
-    const queued = new Map<string, { cancelled: boolean }>()
+    // Live writes cannot be rolled back by cancelling their transport. Isolated
+    // operations can be terminated because they never own the page model.
+    const queued = new Map<string, { cancelled: boolean; controller: AbortController; isolated: boolean }>()
     connection.onmessage = async (event) => {
       const receivedAt = performance.now()
       let message: { type?: string; id?: string; api?: string; expires_at_ms?: number; measure_bridge?: boolean; args?: Record<string, unknown> }
@@ -75,7 +72,10 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
       if (typeof message.id !== 'string' || !message.id) return
       if (message.type === 'cancel') {
         const request = queued.get(message.id)
-        if (request) request.cancelled = true
+        if (request) {
+          request.cancelled = true
+          if (request.isolated) request.controller.abort()
+        }
         return
       }
       if (typeof message.api !== 'string' || !message.api || queued.has(message.id)) return
@@ -83,7 +83,8 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
       // Convert the wire timestamp once; subsequent queue time uses a monotonic clock.
       const deadline = typeof expires_at_ms === 'number' && Number.isSafeInteger(expires_at_ms)
         ? performance.now() + (expires_at_ms - Date.now()) : undefined
-      const request = { cancelled: false }
+      const request = { cancelled: false, controller: new AbortController(), isolated: bridgeLane(api) === 'isolated' }
+      controllers.add(request.controller)
       queued.set(id, request)
       const measured = message.measure_bridge === true
       let startedAt: number | undefined, finishedAt: number | undefined
@@ -100,7 +101,7 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
       }
       const scoped = api.startsWith('agent_workspace_') || api === 'agent_operation_get_receipt' || api.startsWith('engineering_')
       try {
-        const value = await serial(async () => {
+        const value = await scheduler.run(api, async () => {
           if (closed || socket !== connection || connection.readyState !== WebSocket.OPEN) throw new Error('Browser connection closed')
           if (request.cancelled || (deadline !== undefined && performance.now() >= deadline)) {
             return {
@@ -115,7 +116,7 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
           if (!target || target.session_id !== getEngineSessionId() || target.project_id !== useAgent.getState().projectId || !/^run_[a-f0-9]{16}$/.test(target.run_id)) {
             return { ok: false, code: 'WORKSPACE_MISMATCH', message: 'Run is not bound to this browser project.' }
           }
-          if (api.startsWith('engineering_design_')) return runAgentDesign(api, target, args)
+          if (api.startsWith('engineering_design_')) return runAgentDesign(api, target, args, request.controller.signal)
           if (api.startsWith('engineering_analysis_')) return runAgentAnalysis(api, target, args)
           return api.startsWith('engineering_') ? runEngineeringRead(api, target, args, native) : runAgentWorkspace(api, target, args)
         })
@@ -137,9 +138,11 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
         } else send({ id, ok: false, error: message })
       } finally {
         queued.delete(id)
+        controllers.delete(request.controller)
       }
     }
     connection.onclose = () => {
+      for (const request of queued.values()) if (request.isolated) request.controller.abort()
       if (socket !== connection) return
       socket = null
       if (!closed) retry = setTimeout(open, 2000)
@@ -151,6 +154,7 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
   return () => {
     closed = true
     if (retry) clearTimeout(retry)
+    for (const controller of controllers) controller.abort()
     socket?.close()
   }
 }

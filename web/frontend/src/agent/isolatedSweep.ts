@@ -74,11 +74,13 @@ function runIsolatedJob<T extends IsolatedResult>(snapshot: Snapshot, job: Isola
     const assets = new URL(import.meta.env.BASE_URL, window.location.href).href
     const bytes = new Uint8Array(snapshot.bytes)
     const request: WorkerRequest = { ...job, bytes, name: snapshot.name, assets }
-    void pool.run(request, timeoutMs, signal).then(result => resolve(result as T), reject)
+    void (job.kind === 'sweep' || job.kind === 'comp_mass' ? solverPool : designPool).run(request, timeoutMs, signal).then(result => resolve(result as T), reject)
   })
 }
 
-const pool = new IsolatedEnginePool(() => new Worker(new URL('./isolated/worker.ts', import.meta.url), {
+const createWorker = () => new Worker(new URL('./isolated/worker.ts', import.meta.url), {
   type: 'module', name: 'WebVSP isolated engine',
-}))
-export function disposeIsolatedEngines() { pool.dispose() }
+})
+const designPool = new IsolatedEnginePool(createWorker)
+const solverPool = new IsolatedEnginePool(createWorker)
+export function disposeIsolatedEngines() { designPool.dispose(); solverPool.dispose() }

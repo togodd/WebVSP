@@ -68,7 +68,7 @@ async function decode(args: Record<string, unknown>, target: BrowserRunTarget) {
 }
 
 /** These routes are called only by the browser bridge after it checks the run target. */
-export async function runAgentDesign(api: string, target: BrowserRunTarget, args: Record<string, unknown>) {
+export async function runAgentDesign(api: string, target: BrowserRunTarget, args: Record<string, unknown>, signal?: AbortSignal) {
   if (api === 'engineering_design_solver_build') return runAgentAnalysis('engineering_analysis_build', target, {})
   if (api === 'engineering_design_snapshot_read') {
     const digest = args.snapshot_sha256, offset = args.offset, length = args.length
@@ -113,7 +113,7 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
   if (api === 'engineering_design_blank_base') {
     try {
       const { captureBlankDesignBase } = await import('./isolatedSweep')
-      const blank = await captureBlankDesignBase()
+      const blank = await captureBlankDesignBase({ signal })
       if (blank.geometry_count !== 0) throw new Error('A new isolated model unexpectedly contains geometry')
       return { geometry_count: 0, geometry_types: blank.geometry_types, ...await encode(blank.bytes) }
     } catch (error) {
@@ -127,7 +127,7 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
       const name = typeof args.model_name === 'string' ? args.model_name : ''
       if (api === 'engineering_design_comp_mass') {
         const { inspectCompMass } = await import('./isolatedSweep')
-        return await inspectCompMass({ bytes, name }, args.options as CompMassOptions)
+        return await inspectCompMass({ bytes, name }, args.options as CompMassOptions, { signal })
       }
       if (api === 'engineering_design_candidate_create') {
         if (!Array.isArray(args.operations) || args.operations.length < 1 || args.operations.length > MAX_OPERATIONS) {
@@ -147,7 +147,7 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
     const { buildIsolatedDesign } = await import('./isolatedSweep')
         // Ask for the native tessellation in the same worker run so the viewport can
         // show every candidate as it is built, without a second job.
-        const result = await buildIsolatedDesign({ bytes, name }, args.operations as DesignOperation[], { display: true })
+        const result = await buildIsolatedDesign({ bytes, name }, args.operations as DesignOperation[], { display: true, signal })
         const snapshot = await encode(result.bytes)
         if (snapshot.snapshot_sha256 !== result.snapshotSha256) throw new Error('Candidate bytes failed integrity verification')
         if (result.meshes) {
@@ -168,13 +168,13 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
         // The worker is the source of truth for exact-name resolution, station
         // scope and optional fields; don't synthesize a partial cache receipt.
         const { inspectIsolatedDesign } = await import('./isolatedSweep')
-        return await inspectIsolatedDesign({ bytes, name }, query)
+        return await inspectIsolatedDesign({ bytes, name }, query, { signal })
       }
       if (api === 'engineering_design_candidate_preview') {
         const [{ previewIsolatedDesign }, { showCandidatePreview }] = await Promise.all([
           import('./isolatedSweep'), import('./designPreview'),
         ])
-        const preview = await previewIsolatedDesign({ bytes, name })
+        const preview = await previewIsolatedDesign({ bytes, name }, { signal })
         if (preview.snapshotSha256 !== args.snapshot_sha256) throw new Error('Preview did not match the requested candidate')
         const displayed = showCandidatePreview(preview.meshes, name, preview.snapshotSha256)
         return { shown: true, snapshot_sha256: preview.snapshotSha256, ...displayed }

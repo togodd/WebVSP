@@ -7,9 +7,10 @@ type Lease = {
   signal?: AbortSignal
   abort(): void
   timer: ReturnType<typeof setTimeout>
+  timeoutMs: number
 }
 
-/** One warm native engine per tab. Queue deadlines include wait time.
+/** One warm native engine per lane. Execution deadlines start only after dispatch; queue waits are separately bounded.
  * Aborting an active operation kills the whole Worker and its native threads.
  * A failed native job never returns a potentially dirty engine to the pool.
  */
@@ -34,7 +35,7 @@ export class IsolatedEnginePool {
       const lease: Lease = {
         request, resolve, reject, signal,
         abort: () => this.cancel(lease, signal?.reason ?? new DOMException('Isolated job cancelled', 'AbortError')),
-        timer: setTimeout(() => this.cancel(lease, new Error('Isolated job deadline exceeded')), timeoutMs),
+        timeoutMs, timer: setTimeout(() => this.cancel(lease, new Error('Isolated engine queue deadline exceeded')), 240_000),
       }
       signal?.addEventListener('abort', lease.abort, { once: true })
       this.queue.push(lease)
@@ -100,6 +101,8 @@ export class IsolatedEnginePool {
       return
     }
     this.active = lease
+    clearTimeout(lease.timer)
+    lease.timer = setTimeout(() => this.cancel(lease, new Error('Isolated job deadline exceeded')), lease.timeoutMs)
     try {
       const worker = this.worker ??= this.create()
       worker.onmessage = ({ data }: MessageEvent<WorkerResponse>) => {

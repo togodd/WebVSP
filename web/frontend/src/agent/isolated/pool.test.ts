@@ -75,3 +75,34 @@ test('active timeout destroys threads and permits queued work on a fresh worker'
   await b
   pool.dispose()
 })
+
+test('a queued job receives its full execution budget after its predecessor', async () => {
+  vi.useFakeTimers()
+  const worker = new FakeWorker()
+  const pool = new IsolatedEnginePool(() => worker as unknown as Worker)
+  const a = pool.run(request(), 1000)
+  const b = pool.run(request(), 100)
+  vi.advanceTimersByTime(900)
+  worker.answer()
+  await a
+  vi.advanceTimersByTime(99)
+  expect(worker.terminate).not.toHaveBeenCalled()
+  worker.answer()
+  await b
+  pool.dispose()
+})
+
+test('queue wait has its own bound and does not kill the active engine', async () => {
+  vi.useFakeTimers()
+  const worker = new FakeWorker()
+  const pool = new IsolatedEnginePool(() => worker as unknown as Worker)
+  const a = pool.run(request(), 300_000)
+  const b = pool.run(request(), 100)
+  const expired = expect(b).rejects.toThrow('queue deadline')
+  vi.advanceTimersByTime(240_000)
+  await expired
+  expect(worker.terminate).not.toHaveBeenCalled()
+  worker.answer()
+  await a
+  pool.dispose()
+})

@@ -32,3 +32,7 @@ Lint 返回成功，既有 React 与正则警告仍存在，不宣称零警告�
 当前仍为持久化候选，不宣称所有中间候选已惰性落盘；32 MiB 上限前后端一致。
 升级前数据备份在 `/home/togo/.local/state/webvsp/backups/m0-20261129T164636Z/data`，未删除。
 后续以 [M0–M5 规范](AGENT_V2_MILESTONES.md) 的顺序执行。
+
+M1 调度切片：独立 design/solver 池，队列等待上限 240 秒，执行预算出队后开始；
+桥接按 live/isolated/control 调度，保持 live 捕获/写入/回读串行，取消可终止隔离任务。
+类型检查与 17 项调度/缓存协议定向测试通过；Python 同源沙箱尚待实现，M1 不标为完成。
