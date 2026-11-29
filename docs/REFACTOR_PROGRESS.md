@@ -86,11 +86,11 @@
 
 | 检查 | 结果 |
 | --- | --- |
-| `cd agent/backend && uv run --locked --extra dev pytest -q` | 644 passed |
+| `cd agent/backend && uv run --locked --extra dev pytest -q` | 646 passed（含第二轮复查） |
 | `uv run --locked --extra dev ruff check app tests` | 通过 |
 | `python3 scripts/check-python-cycles.py` | 99 模块，0 循环 |
-| `cd web/frontend && npm test` | 649 Vitest + 12 Node passed |
-| `npm run typecheck` / `check:cycles` / `lint` / `build` | 通过；162 个生产模块无运行时循环，lint 仍有现存 React/hooks 警告 |
+| `cd web/frontend && npm test` | 656 Vitest + 12 Node passed（含第二轮复查） |
+| `npm run typecheck` / `check:cycles` / `lint` / `build` | 通过；164 个生产模块无运行时循环，lint 仍有现存 React/hooks 警告 |
 | `npm run test:python-live` | 全部主机测试通过 |
 | `audit_live_api.py` | 780 functions / 122 shapes / 0 problems |
 | `check-native-modules.mjs` | vendored 模块和 Constants 与上游源码一致 |
@@ -113,7 +113,7 @@
 
 - 备份：`/home/togo/.local/state/webvsp/backups/refactor-20261129T084803Z/data`。
   包含整个原数据目录；备份时服务未运行，两个 SQLite 文件加载 vec0 后均通过 quick_check。
-  历史 UI 草稿保存在同级 `ui-drafts`。该备份早于本轮收尾清库，未在本轮删除。
+  历史 UI 草稿保存在同级 `ui-drafts`。该备份早于本轮收尾清库，第二轮复查后已按用户确认删除。
 - 部署后曾只读核对原始主键：projects 192、threads 277、runs 206、events 21,024、
   artifacts 1,050、checkpoints 58,348，全部保留；domain DB 的 quick_check 通过。
 - 2026-11-29 收尾按用户要求清空全部数据库且不保留新备份：删除 `agent.db`（148M）、
@@ -129,10 +129,10 @@
 - 停机、备份、升级和回滚步骤见 [Docker 运维指南](../deploy/docker/README.md)。
   用户数据库、真实 `.env` 和凭据均未纳入镜像或版本控制。
 
-最终运行镜像的 config ID：
+第二轮复查后的运行镜像 ID（容器 Image 与本地标签一致）：
 
-- Web：`sha256:9f779c13413eaa2c52666cf4647764cd8fefb8c3c133eae2dd95a08b56ebc8eb`
-- Agent：`sha256:5d818926fa23b3dce1da70cb0f1666282c600bdf5a3cd3cf9da3a1e8a0f51760`
+- Web：`sha256:76d0aad7b5586c7ea4c078efaefa393587880a277636e5c1e6052313e4d56fe5`
+- Agent：`sha256:5acc10eec1313885e94827d32a763edd8954c500a713ee5afecab564a49dba69`
 
 已核对容器实际 Image 与上述标签一致，两个服务均 healthy，最终启动后的日志无
 `ERROR:` / traceback。复查修复后重新构建镜像，并再次通过 HTTP、浏览器工作区和候选
@@ -160,3 +160,25 @@ VSPAERO 验收。
 - 浏览器实测补充：SSE 恢复时必须先刷新项目，再一起重置线程与触发初始化；否则 effect
   提前清理会跳过初始化。新增真实页面回归覆盖缓存失效、在线删除、短暂断网、刷新复用和
   单次创建；Docker CI 在临时数据目录上执行该检查。
+
+## 第二轮部署与数据收尾（2026-11-29）
+
+- P2：重建 `webvsp:refactor`、`webvsp-agent:refactor` 并重新创建容器，修复 Web 容器
+  仍引用旧镜像的漂移。两个服务 healthy，容器 Image 与当前镜像标签逐一一致；生产
+  HTTP smoke 通过，启动日志没有 ERROR/traceback。源码引擎层沿用未变更的构建缓存。
+- 用户明确确认清理旧产物与指定备份。停止生产 Agent，扫描两个 SQLite 数据库全部
+  表的文本/字节字段中的 SHA-256 引用，仅删除没有引用的内容寻址文件：1,138 个，
+  156,970,980 字节。`artifacts/` 保留为空目录（4 KiB）；数据库 quick_check 通过。
+- 删除指定旧备份 `~/.local/state/webvsp/backups/refactor-20261129T084803Z`，共
+  6,703,042,331 字节；删除过时的本地 `webvsp_agent.egg-info/`。`uploads/`（60 KiB）
+  和 `reference/`（81 MiB）保留，未自动重新注册或导入参考资料。恢复 Agent 后核实
+  projects / threads / artifacts 均为 0，9 个内置技能保留；本次生产 smoke 创建的空项目
+  已按确切主键、名称、创建时间及无任务/产物条件删除，没有遗留测试会话。
+- 全量验证：后端 646 passed、ruff 通过；前端 656 Vitest + 12 Node passed，
+  typecheck、循环检查通过；lint 无 error，现存 76 条 warning 保留。Python live 全部
+  通过；API audit 780 functions / 122 shapes / 0 problems；58 篇文档无失效本地链接。
+- 真实浏览器检查在独立 Compose 项目、临时数据目录和浏览器 profile 上完成：旧
+  project/thread 恢复、在线线程删除、短暂断网、刷新复用、无重复创建全部通过；
+  候选 Wing/Fuselage、参数和 NACA2412 编辑、VSPAERO、stale/字节守卫和原子应用通过。
+  原生产 browser smoke（引擎、Python、工作区、host/线程）也通过；测试 Compose 服务
+  已关闭。所有代码和记录均本地提交，未推送或触发远端 CI。
