@@ -87,3 +87,18 @@ Ollama 而文件里没有地址，请补上
 Nginx 在所有路径发送 COOP/COEP/CORP；哈希 assets 长期 immutable，WASM/Pyodide 一小时
 后重新验证，HTML 与 service worker 不缓存。WebSocket 代理超时 960 秒，日志轮转
 10 MB × 3，Compose 停机宽限 20 秒。用 `docker compose logs --tail=100` 查看最近日志。
+
+### Agent 观测与概念设计评估
+
+生产仅在 `LANGSMITH_TRACING=true` 时发送追踪，显式 `false` 优先于历史
+`LANGCHAIN_TRACING_V2`。密钥放在 `agent/.env`；不要放入镜像或 Git。
+`WEBVSP_AGENT_TRACE_AUDIT=1` 保留本地操作审计，独立于远端追踪。
+追踪包含 thread/session、WebVSP run、模型/版本与批次元数据；客户端对大附件、二进制和
+凭据字段脱敏/限长。追踪故障不会重试原生写入。
+
+新内置工具包括 `constraint_analysis`、`sizing_estimate_general`、`stability_trim` 与
+`geometry_comp_mass`。这些是带显式假设的工程筛选或隔离原生计算，不自动证明任务可行、
+实际质量重心或动态稳定。实时应用、覆盖/删除及任意 Python 仍使用既有审批。
+
+八用例评估必须使用临时 home、独立端口和浏览器上下文；参见
+[评估说明](../../agent/evals/README.md)、[执行计划](../../docs/AGENT_OPTIMIZATION_PLAN.md)。

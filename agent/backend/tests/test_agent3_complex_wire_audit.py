@@ -23,6 +23,7 @@ from app.agent3.langchain_engine import LangChainRuntime
 from app.agent3.store import AgentStore
 from app.agent3.task_state import EngineeringTaskStore
 from app.agent3.task_middleware import _PHASE_TOOLS
+from app.agent3.tool_disclosure import CORE
 from app.agent3.tools_impl import build_registry
 from app.compute.registry import HostRegistry
 from app.models.client import LLMConfig
@@ -151,7 +152,7 @@ def _check_declared_tools(definitions, expected_names, registry_digest, bound):
         assert set(item["function"]) == {"name", "description", "parameters"}
     required = {"skill_load": {"name"}, "skill_run": {"skill", "script"}, "write_todos": {"todos"},
                 "task_budget": {"task_id", "reason"}, "ask_user": {"question", "options"}}
-    if bound:
+    if bound and "geometry_inspect" in functions:
         required.update(geometry_inspect={"model_ref", "geometry_id", "include"},
                         analysis_submit={"model_ref", "kind", "conditions"},
                         workspace_save_candidate={"candidate_ref", "path"})
@@ -163,11 +164,14 @@ def _check_declared_tools(definitions, expected_names, registry_digest, bound):
         assert set(conditions["required"]) == {"alpha_start_deg", "alpha_end_deg", "alpha_points"}
         assert not set(_PHASE_TOOLS) & functions.keys()
         assert not {"design_candidate_build", "design_candidate_edit", "agent_workspace_write_bytes"} & functions.keys()
-    else:
+    elif not bound:
         required.update(analysis_status={"task_id"}, workspace_write={"path", "text"})
         assert {"analysis_submit", "geometry_build"}.isdisjoint(functions)
         assert "geometry_inspect" not in functions
     for name, fields in required.items():
+        if name not in functions:
+            assert bound and name == "skill_run"
+            continue
         parameters = functions[name]["parameters"]
         assert set(parameters["required"]) == fields, name
         assert fields <= parameters["properties"].keys(), name
@@ -202,7 +206,7 @@ def _wire_system_text(request):
 def test_agent3_complex_skill_and_audit_at_chat_openai_wire(isolated_wire, monkeypatch, bound):
     state, store, digest, skill_dir = isolated_wire
     expected_names, registry_digest, registered_count, definitions = _registry_reference(state, store, bound)
-    visible_names = expected_names if not bound else expected_names - set(_PHASE_TOOLS)
+    visible_names = expected_names if not bound else expected_names & CORE
     visible_definitions = [item for item in definitions if item["function"]["name"] in visible_names]
     visible_digest = _fingerprint(visible_definitions)
     captured, offered = [], []
@@ -247,8 +251,8 @@ def test_agent3_complex_skill_and_audit_at_chat_openai_wire(isolated_wire, monke
             assert wire.count(BODY_MARKER) == 1
         if index == 3:
             preview = json.loads(observations[2]["content"])
-            assert preview["ok"] and preview["truncated"] and "data" not in preview
-            assert "Synthetic task receipt prefix." in preview["data_preview"]
+            assert preview["ok"] and preview["truncated"] and isinstance(preview["data"], dict)
+            assert "Synthetic task receipt prefix." in preview["data"]["task"]["checkpoint"]["large"]
             offered.append([])
             return _reply(index, {"role": "assistant", "content": ANSWER}, "stop")
         if index == 0:

@@ -146,9 +146,12 @@ def collect_isolated_sweep(state: Any, context: TaskContext) -> dict[str, Any]:
         "webvsp_run_id": data.get("agent_run_id"), "span_role": "isolated_solver",
         "snapshot_sha256": (data.get("inputs") or {}).get("snapshot_sha256"),
     }) as active:
+        started = time.monotonic()
         result = _collect_audited(state, context)
         if active:
-            annotate(active, outputs={k: v for k, v in result.items() if k in {"artifact_id", "cases", "grade"}})
+            annotate(active, meta={"solver_duration_ms": round((time.monotonic()-started)*1000,1),
+                                   **{k:v for k,v in result.items() if k in {"cases", "grade", "converged_count", "alpha_points"}}},
+                     outputs=result)
         return result
 
 
@@ -197,8 +200,9 @@ def _collect(state: Any, context: TaskContext, counts: dict[str, int]) -> dict[s
 
     def page(api: str) -> dict:
         counts["status_checks" if api == "engineering_analysis_status" else "cancel_requests"] += 1
-        reply = call_browser(state, data["browser_session_id"], task.project_id, data["agent_run_id"],
-                             api, {"job_ref": data["job_ref"]})
+        from app.agent3.run_audit import audited_browser_call
+        reply = audited_browser_call(lambda: call_browser(state, data["browser_session_id"], task.project_id, data["agent_run_id"],
+                             api, {"job_ref": data["job_ref"]}), api, routed=True)
         if not isinstance(reply, dict) or reply.get("ok") is False:
             raise ValueError("The originating browser could not provide this isolated job")
         return reply
@@ -233,4 +237,8 @@ def _collect(state: Any, context: TaskContext, counts: dict[str, int]) -> dict[s
                                       metadata={"mode": "sweep", "task_id": task.id, "provenance": PROVENANCE})
     state.database.save_artifact(artifact)
     context.progress(1, "result_saved")
-    return {"artifact_id": artifact.id, "cases": len(record["cases"])}
+    from app.agent3.engineering.contracts import sweep_quality, _case
+    quality = sweep_quality([_case(c) for c in record["cases"]], snapshot_bound=True)
+    return {"artifact_id": artifact.id, "cases": len(record["cases"]), "grade": quality["grade"],
+            "converged_count": sum(c["converged"] for c in record["cases"]),
+            "alpha_points": [c["alpha"] for c in record["cases"]]}

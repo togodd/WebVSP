@@ -103,7 +103,7 @@ def test_candidate_save_guidance_distinguishes_live_read_and_unknown(bench):
     assert "durability is unconfirmed" in save and "Do not retry automatically" in save
     assert "does not verify browser persistence" in read
     # The operation-specific result vocabulary belongs to the tool, not the global instructions.
-    assert "若副作用未知，不自动再写" in AGENT_PROMPT
+    assert "副作用未知时先核对回执，不自动重写" in AGENT_PROMPT
     assert "durability_status" not in AGENT_PROMPT
 
 

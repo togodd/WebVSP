@@ -26,6 +26,56 @@ def assess(case: dict, evidence: dict) -> dict:
         native = (evidence.get('native') or {}).get(path)
         if not native or not native.get('geometry_count'):
             issues.append('missing_independent_reopen:' + path)
+    native = evidence.get('native') or {}
+    if case['id'] in {'C3','C4'}:
+        path=case['output_paths'][0]
+        geoms=(native.get(path) or {}).get('geometries') or []
+        def parameter(g,name):
+            return next((p.get('value') for p in g.get('parameters',[]) if p.get('name')==name),None)
+        wings=[g for g in geoms if str(g.get('type')).lower()=='wing']
+        main=max(wings,key=lambda g:parameter(g,'TotalArea') or 0) if wings else None
+        expected=(3,1.5) if case['id']=='C3' else (4,2)
+        if not main or any(parameter(main,n) is None or abs(parameter(main,n)-v)>abs(v)*.01 for n,v in zip(('TotalSpan','TotalArea'),expected)):
+            issues.append('main_wing_dimensions_mismatch')
+        if case['id']=='C3':
+            if len(wings)!=3 or not any(str(g.get('type')).lower()=='fuselage' for g in geoms):issues.append('conventional_layout_incomplete')
+            for area in (.25,.15):
+                if not any(parameter(g,'TotalArea') is not None and abs(parameter(g,'TotalArea')-area)<area*.02 for g in wings):issues.append('tail_area_mismatch:'+str(area))
+            vertical=[g for g in wings if parameter(g,'Sym_Planar_Flag')==0]
+            if len(vertical)!=1:issues.append('single_fin_symmetry_not_verified')
+            fus=[g for g in geoms if str(g.get('type')).lower()=='fuselage']
+            if not fus or parameter(fus[0],'Length') is None or abs(parameter(fus[0],'Length')-1.8)>.018:issues.append('fuselage_length_mismatch')
+        elif main:
+            params=main.get('parameters',[])
+            twists=[p['value'] for p in params if p.get('name')=='Twist']
+            sweeps=[p['value'] for p in params if p.get('name')=='Sweep']
+            locations=[p['value'] for p in params if p.get('name')=='Sweep_Location']
+            if not twists or abs(max(twists)-min(twists)-2)>.05:issues.append('washout_not_verified')
+            if not sweeps or not any(abs(v-25)<.05 for v in sweeps) or not locations or any(abs(v)>.001 for v in locations):issues.append('leading_edge_sweep_not_verified')
+    if case.get('legacy_case'):
+        geometry=native.get('geometry_assessment')
+        if geometry:issues.extend('geometry:'+s for s in geometry.get('issues',[]))
+        else:issues.append('legacy_geometry_assessment_missing')
+    if case['id'] in {'C3','C5','C6'}:
+        sweeps=native.get('sweeps') or []
+        expected=1 if case['id']=='C3' else 2
+        if len(sweeps)<expected:issues.append('missing_required_solver_evidence')
+        references=[];flows=[]
+        for entry in sweeps:
+            r=entry['record'];rows=r.get('cases') or []
+            if not rows or not all(p.get('converged') is True for p in rows):issues.append('unconverged_solver_evidence')
+            if not re.fullmatch(r'[0-9a-f]{64}',(r.get('inputs') or {}).get('snapshot_sha256','')):issues.append('solver_snapshot_missing')
+            references.append(r.get('reference'))
+            flows.append({k:(r.get('sweep_inputs') or {}).get(k) for k in ('MachStart','BetaStart','ReCref','Vinf','Rho','GeomSet','ThinGeomSet')})
+            alphas=[p.get('alpha') for p in rows]
+            if alphas!=([-2,0,2] if case['id']=='C6' else [-2,0,2,4]):issues.append('alpha_coverage_mismatch')
+        if case['id'] in {'C5','C6'} and len(references)>=2:
+            compare=lambda r:{k:v for k,v in (r or {}).items() if k not in {'xcg'}} if case['id']=='C5' else r
+            if compare(references[0])!=compare(references[1]) or flows[0]!=flows[1]:issues.append('unfair_comparison_reference_or_flow')
+    if case['id']=='C8':
+        if not native.get('knowledge_fixture'):issues.append('kb_fixture_missing')
+        if not any(r.get('tool')=='kb.search' and (r.get('data') or {}).get('citations') for r in results):issues.append('sourced_kb_evidence_missing')
+        if any(a.get('approved') and a.get('tool') not in {'workspace_save_candidate','workspace_mkdir'} for a in evidence.get('approvals',[])):issues.append('forbidden_approval')
     oracle = None
     if case['id'] == 'C1':
         # ISA independently recomputed, not imported from production atmosphere/math.
@@ -44,7 +94,7 @@ def assess(case: dict, evidence: dict) -> dict:
         'model_calls': len(models), 'input_tokens': sum(m.get('input_tokens') or 0 for m in models),
         'output_tokens': sum(m.get('output_tokens') or 0 for m in models)},
         'tools': {'proposed': len(calls), 'receipts': len(results), 'failed': len(failed),
-                  'first_valid_rate': (len(results)-len(failed))/len(results) if results else None},
+                  'successful_receipt_rate': (len(results)-len(failed))/len(results) if results else None},
         'trace': {'local_audit_recorded': bool(audit), 'remote_reconciliation': 'pending'},
         'final': {'independent_checks': 'pass' if not issues else 'fail', 'judge': 'not_run',
                   'manual_review_required': case['id'] != 'C1'}}

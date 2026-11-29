@@ -305,9 +305,9 @@ class LangChainRuntime(Runtime):
                                                    retry_on=retryable))
         # Native LangChain guards bound each batch; unfinished plans may continue
         # across batches under the persisted task budget.
-        middleware.append(ModelCallLimitMiddleware(run_limit=int(os.environ.get("WEBVSP_AGENT_BATCH_MODEL_CALLS", "500")), exit_behavior="end"))
-        middleware.append(ToolCallLimitMiddleware(run_limit=int(os.environ.get("WEBVSP_AGENT_BATCH_TOOL_CALLS", "500")), exit_behavior="continue"))
-        middleware.append(ToolCallLimitMiddleware(tool_name=exposed_name("python.run"), run_limit=int(os.environ.get("WEBVSP_AGENT_BATCH_PYTHON_CALLS", "500")), exit_behavior="continue"))
+        middleware.append(ModelCallLimitMiddleware(run_limit=int(os.environ.get("WEBVSP_AGENT_BATCH_MODEL_CALLS", "32")), exit_behavior="end"))
+        middleware.append(ToolCallLimitMiddleware(run_limit=int(os.environ.get("WEBVSP_AGENT_BATCH_TOOL_CALLS", "80")), exit_behavior="continue"))
+        middleware.append(ToolCallLimitMiddleware(tool_name=exposed_name("python.run"), run_limit=int(os.environ.get("WEBVSP_AGENT_BATCH_PYTHON_CALLS", "4")), exit_behavior="continue"))
         # Compaction is LangChain's own middleware: it summarizes older messages when
         # the thread nears the token budget and keeps the recent tail intact.
 

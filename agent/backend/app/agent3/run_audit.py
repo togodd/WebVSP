@@ -121,6 +121,8 @@ def _browser_call(call, api: str, *, routed: bool, trace_run=None):
     try:
         reply = call()
     except Exception as error:
+        annotate(trace_run, meta={"rpc_id": id, "duration_ms": _ms(started), "ok": False,
+                                 **_error(error), **result_markers(getattr(error, "data", None)), **metrics.copy()})
         tool_event("browser_finished", rpc_id=id, ok=False, duration_ms=_ms(started),
                    **_error(error), **result_markers(getattr(error, "data", None)), **metrics.copy())
         raise
@@ -129,7 +131,9 @@ def _browser_call(call, api: str, *, routed: bool, trace_run=None):
     tool_event("browser_finished", rpc_id=id, ok=not isinstance(reply, dict) or reply.get("ok") is not False,
                duration_ms=_ms(started), **result_markers(reply), **metrics.copy())
     if trace_run:
-        annotate(trace_run, meta={"rpc_id": id, "duration_ms": _ms(started), **result_markers(reply), **metrics.copy()})
+        annotate(trace_run, meta={"rpc_id": id, "duration_ms": _ms(started),
+                                 "ok": not isinstance(reply, dict) or reply.get("ok") is not False,
+                                 **result_markers(reply), **metrics.copy()})
     return reply
 
 

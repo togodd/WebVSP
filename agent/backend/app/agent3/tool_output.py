@@ -42,4 +42,14 @@ def project_output(payload: dict, limit: int = 16000) -> tuple[str,bool]:
             result['data']={k:compact(v,k) for k,v in data.items() if k in _PROTECTED or isinstance(v,(int,float,bool,type(None)))}
         result['projection']['omitted_fields'].append('data (large fields; retrieve pages)')
         content=dump(result)
+    if len(content)>limit:
+        def minimum(value, depth=0):
+            if depth>3:return "[details retained in artifact]"
+            if isinstance(value,dict):return {k:minimum(v,depth+1) for k,v in list(value.items())[:20]}
+            if isinstance(value,list):return [minimum(v,depth+1) for v in value[:2]]+[{'omitted_items':len(value)-2}] if len(value)>2 else [minimum(v,depth+1) for v in value]
+            if isinstance(value,str) and len(value)>250:return value[:250]+" [omitted]"
+            return value
+        result=minimum(result)
+        result['truncated']=True
+        content=dump(result)
     return content,True

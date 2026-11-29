@@ -131,17 +131,19 @@ class EngineeringContextMiddleware(AgentMiddleware):
         messages = state.get("messages") if isinstance(state, dict) else getattr(state, "messages", None)
         loaded: set[str] = set()
         for message in messages or []:
-            if not isinstance(message, ToolMessage) or message.name != "skill_load":
+            if not isinstance(message, ToolMessage) or message.name != "skill_load" or getattr(message, "status", None) == "error":
                 continue
             candidates: list[Any] = []
             artifact = getattr(message, "artifact", None)
+            if isinstance(artifact, dict) and artifact.get("ok") is False:
+                continue
             if isinstance(artifact, dict):
                 candidates.append(artifact.get("data"))
             try:
                 content = json.loads(message.content) if isinstance(message.content, str) else None
             except (TypeError, ValueError):
                 content = None
-            if isinstance(content, dict):
+            if isinstance(content, dict) and content.get("ok") is not False:
                 candidates.append(content.get("data"))
             for data in candidates:
                 name = data.get("name") if isinstance(data, dict) else None

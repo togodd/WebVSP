@@ -33,7 +33,7 @@ def question(tasks, **overrides):
 def test_lazy_schema_and_reopen(tasks):
     assert not tasks.store.path.exists()
     created = task(tasks)
-    assert created["budget"] == {"analysis_limit": 12, "analysis_used": 0, "model_limit": 500, "model_used": 0}
+    assert created["budget"] == {"analysis_limit": 12, "analysis_used": 0, "model_limit": 96, "model_used": 0}
     assert created["version"] == 1 and created["status"] == "active"
     assert EngineeringTaskStore(tasks.store).current("thread") == created
 

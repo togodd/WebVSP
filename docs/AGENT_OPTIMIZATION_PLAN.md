@@ -79,7 +79,7 @@ flowchart TD
 3. **动态上下文注入改造（`@dynamic_prompt` / 稳定前缀分离）**：
    - 保持 `SystemMessage` 第一段完全静态不变（最大化 OpenAI/Anthropic/DeepSeek 等 Provider 的前缀缓存命中率）；
    - 将会随轮次变化的动态状态（浏览器连接态、当前模型概览摘要、进行中任务进度/预算、已加载技能清单）放入尾部动态 block 或独立注入。
-4. **修复 [ProgressGuard:85-88](/home/togo/WebVSP/agent/backend/app/agent3/progress_guard.py:85-88) 的 SystemMessage 损坏 Bug**：
+4. **修复 [ProgressGuard](../agent/backend/app/agent3/progress_guard.py) 的 SystemMessage 损坏 Bug**：
    - 当 `request.system_message.content` 是 `list[dict]` content blocks 时，追加一个新的 `{"type": "text", "text": guidance}` block，而不是 `str(base) + guidance`。
 
 #### B. 上下文工程与 LangChain 1.5 Middleware 架构升级（V1）

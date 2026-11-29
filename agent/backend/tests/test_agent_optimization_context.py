@@ -33,3 +33,16 @@ def test_projection_remains_parseable_and_keeps_identity_and_quality():
     assert data['data']['candidate_ref']=='candidate-a' and data['data']['quality']['grade']=='unusable'
     assert data['data']['parameters'][-1]['omitted_items']==994
     assert len(payload['data']['parameters'])==1000
+
+
+def test_projection_bounds_pathological_protected_lists():
+    payload={'ok':True,'summary':'ok','data':{'candidate_ref':'candidate','warnings':['w'*10000]*1000,'planform':[{'many':'x'*10000}]*1000}}
+    content,truncated=project_output(payload)
+    assert truncated and len(content)<16000
+    assert json.loads(content)['data']['candidate_ref']=='candidate'
+
+
+def test_failed_skill_load_cannot_satisfy_method_precondition():
+    from app.agent3.task_middleware import EngineeringContextMiddleware
+    result=ToolMessage(name='skill_load',tool_call_id='failed',content=json.dumps({'ok':False,'data':{'name':'vsp-parameters'}}),artifact={'ok':False,'data':{'name':'vsp-parameters'}})
+    assert not EngineeringContextMiddleware._loaded_skill_names({'messages':[result]})

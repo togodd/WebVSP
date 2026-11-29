@@ -26,7 +26,7 @@ def bounded(value: Any, depth: int = 0) -> Any:
     if depth > 12:
         return "[depth limit]"
     if isinstance(value, dict):
-        return {str(k): ("[redacted]" if str(k).lower() in _PRIVATE else bounded(v, depth + 1))
+        return {str(k): ("[redacted]" if (str(k).lower() in _PRIVATE or "base64" in str(k).lower()) else bounded(v, depth + 1))
                 for k, v in list(value.items())[:100]}
     if isinstance(value, (list, tuple)):
         rows = [bounded(v, depth + 1) for v in value[:40]]
@@ -34,6 +34,12 @@ def bounded(value: Any, depth: int = 0) -> Any:
             rows.append({"omitted_items": len(value) - 40})
         return rows
     if isinstance(value, str):
+        if value.startswith("{\""):
+            try:
+                import json
+                return bounded(json.loads(value), depth + 1)
+            except ValueError:
+                pass
         if value.startswith("data:"):
             return "[attachment omitted]"
         return value if len(value) <= 6000 else value[:6000] + " [text omitted]"
@@ -51,7 +57,7 @@ def client() -> Client:
 
 def metadata(owner, thread, run) -> dict:
     config = getattr(getattr(owner.state, "llm", None), "config", None)
-    variant = os.getenv("WEBVSP_AGENT_VARIANT", "v1")
+    variant = os.getenv("WEBVSP_AGENT_VARIANT", "v2")
     return {"session_id": thread.id, "thread_id": thread.id, "project_id": thread.project_id,
             "webvsp_run_id": run.id, "prompt_version": variant, "toolset_version": variant,
             "model": getattr(config, "model", "unknown"),
@@ -140,5 +146,13 @@ class TraceMiddleware(AgentMiddleware):
             if active:
                 fields = {k: v for k, v in (data.items() if isinstance(data, dict) else [])
                           if k in {"name", "version", "section", "loaded_sections", "artifact_id", "run_id", "snapshot_sha256"}}
+                if call.get("name") == "kb_search" and isinstance(data, dict):
+                    hits = data.get("results") or []
+                    scores = [(h.get("metadata") or {}).get("score") for h in hits if isinstance(h, dict)]
+                    scores = [n for n in scores if isinstance(n, (int, float))]
+                    fields.update(retrieved_count=len(hits), retrieval_backend=os.getenv("WEBVSP_EMBED_PROVIDER", "configured"),
+                                  min_score=min(scores) if scores else None, max_score=max(scores) if scores else None)
+                if call.get("name") == "skill_load" and isinstance(data, dict):
+                    fields.update(digest=data.get("digest"), section=data.get("section"), body_chars=len(data.get("body") or ""))
                 annotate(active, meta=fields, outputs={"ok": artifact.get("ok")})
             return result

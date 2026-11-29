@@ -48,3 +48,14 @@ def test_runtime_appends_a_visible_warning_for_an_unverified_claim():
     runtime._audit_final_answer(type("Thread", (), {"id": "t"})(), type("Run", (), {"id": "r"})())
     assert [event.type for event in runtime.store.events[-2:]] == ["verification_warning", "assistant_message"]
     assert runtime.store.events[-1].payload["source"] == "runtime"
+
+
+def test_aerodynamic_claim_requires_verified_quality_and_reference():
+    from app.agent3.final_verify import audit_final_answer
+    assert audit_final_answer('已验证气动升阻比。', [])
+    assert not audit_final_answer('尚未验证气动升阻比。', [])
+    assert not audit_final_answer('收敛尚未证实，不能声称已收敛。', [])
+    receipt={'tool':'analysis_get_run','ok':True,'data':{'quality':{'grade':'verified'},'metrics':{'reference_is_verified_effective_config':True}}}
+    assert not audit_final_answer('已验证气动升阻比。', [receipt])
+    receipt['data']['quality']['grade']='unusable'
+    assert audit_final_answer('已验证气动升阻比。', [receipt])

@@ -37,7 +37,7 @@ def test_skill_permissions_only_name_registered_tools(tmp_path):
         "design_candidate_analyze", "design_candidate_preview", "design_candidate_apply",
         "workspace_save_candidate", "workspace_mkdir", "workspace_list", "workspace_read",
         "workspace_plan_change", "workspace_apply_change", "workspace_restore",
-        "workspace_write_text", "operation_get_receipt", "capability_find", "context_get",
+        "workspace_write_text", "operation_get_receipt", "capability_find", "context_get", "geometry_comp_mass", "tool_group_activate",
     }
     assert shared <= browser_only, f"Skill permissions mention unknown tools: {sorted(shared - browser_only)}"
 

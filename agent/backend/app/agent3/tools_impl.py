@@ -177,6 +177,10 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         # Models often write `skill@1.2.3`; the version is metadata, not part of the name.
         name = str(args["name"]).split("@", 1)[0].strip()
         pins = getattr(runtime, "_skill_pins", None)
+        if pins is not None and name not in pins and name in skills.BUILTIN_ALIASES:
+            canonical = skills.BUILTIN_ALIASES[name]
+            if canonical in pins:
+                name = canonical
         if pins is not None and name not in pins:
             raise RuntimeError("Skill is not available in the current run. "
                                f"Available: {', '.join(sorted(pins)) or 'none'}")
