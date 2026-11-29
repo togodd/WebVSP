@@ -46,8 +46,8 @@ libraries, takes much longer.
   callback, menu picks, or replayed mouse events for trees and canvases), so every screen's own
   logic runs unchanged.
 - **Prompts** (`fl_choice`/`fl_alert`/`fl_message`, file choosers) go through `VspDialogs.*` /
-  `ScreenMgr::FileChooser` and are answered by the page; file choosers use the browser's file
-  pickers.
+  `ScreenMgr::FileChooser` and are answered by the page. File choosers list or upload into the
+  tab's `/work` workspace; downloads are an explicit Workspace-panel action.
 - **Threading.** OpenVSP runs on its own thread in the module; the page talks to it through a
   thread-safe request queue (`web/wasm/engine/engine.cpp`, `frontend/src/api/wasmEngine.ts`).
 - **3D view.** Meshes come from the same u/w tessellation the FLTK GUI draws, sent as a compact

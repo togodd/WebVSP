@@ -106,7 +106,7 @@ Omit that variable only when testing the original two-macro observation build.
 | Piece | Where | What |
 |---|---|---|
 | Engine | `engine/engine.cpp` | OpenVSP runs `main()` on its own thread (`PROXY_TO_PTHREAD`), pumps the GUI and watches the model for changes. The page queues requests (`call`) and collects results, model events and GUI output (`take`). The request list is in its header comment. |
-| Page side | `web/frontend/src/api/wasmEngine.ts` | Loads the module, sends requests, delivers events; GUI file choosers use the browser's file pickers (files live in the module's in-memory file system). |
+| Page side | `web/frontend/src/api/wasmEngine.ts` | Loads the module, sends requests, delivers events; GUI file choosers list or upload into the module's `/work` in-memory workspace; downloads are explicit. |
 | Threads | `web/frontend/public/coi-sw.js`, `main.tsx` | Threads need a cross-origin isolated page; static hosts can't send the headers, so a service worker adds them (one automatic reload). |
 | FLTK | `fltk/` | A "headless" FLTK platform: windows exist and lay out but are never displayed; the event loop never blocks; text is measured with the browser's canvas. `patch_fltk.py` adds it to FLTK's sources at build time. |
 | Plots | `src/gui_and_draw/WebMirror.cpp` | Plot widgets are captured as SVG (FLTK's SVG surface). |
@@ -126,6 +126,6 @@ Omit that variable only when testing the original two-macro observation build.
 - **Parallel mesh threading** works (each thread is a Web Worker) but is off by default:
   starting the workers costs more than a typical model repays. The FEA Structure and CFD
   Mesh screens still have the toggle, and a model saved with it on keeps it.
-- Files are opened and saved through the browser. In Chrome and Edge, File > Save writes back to
-  the file you opened or saved (after asking once for permission to edit it) and the pickers
-  remember the folder; other browsers download the saved file.
+- Files are opened and saved inside the tab's `/work` in-memory workspace. The workspace is
+  restored from IndexedDB across reloads; downloading a copy to the user's computer is an explicit
+  action in the Workspace panel.

@@ -36,6 +36,11 @@ history is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Files
 
+> Historical section. The disk-linked file workflow and browser folder persistence described here
+> were superseded by the `/work` in-memory workspace with IndexedDB checkpointing and explicit
+> downloads (see [AGENTS.md](AGENTS.md) and [web/README.md](web/README.md)). Treat these entries as
+> history, not current operating instructions.
+
 - File choosers use the browser's file pickers, and accept several files at once (a model together
   with its results). File > Preferences (only a choice of file chooser) is left out of the menu.
 - Every model you open or save is linked to the file on your disk: File > Save (and Ctrl+S) writes

@@ -39,9 +39,9 @@ Nothing to install. OpenVSP and all of its functionality, compiled to WebAssembl
   and show, Z / Shift+Z for wireframe or shaded, X / Delete to delete (it asks first). The
   keyboard button by the 3D view's toolbar lists them all.
 - The desktop's selection boxes, cross sections, outlines, CG and other drawings.
-- Files are opened and saved through the browser; in Chrome and Edge, Save overwrites the file,
-  and VSPAERO's results can be saved next to the model.
-  Each tab is its own window with its own model.
+- Files are copied into the tab's in-memory `/work` workspace; that workspace is restored from
+  IndexedDB, and downloads are explicit. Tabs share the stored revision, so a second tab can turn
+  read-only rather than overwrite another tab's committed files.
 
 Not available yet: STEP export, multithreaded VSPAERO.
 
@@ -49,7 +49,9 @@ See [CHANGES.md](CHANGES.md) for everything WebVSP adds.
 
 ## Build and develop
 
-- [Docker Desktop trial deployment](deploy/docker/README.md): build and run locally at `http://localhost:8090`.
+- [Docker deployment](deploy/docker/README.md): build and run the web app with the Agent service
+  at `http://localhost:8090`.
+- [agent/backend/README.md](agent/backend/README.md): run the Agent service directly for development.
 - [web/README.md](web/README.md): building, running and deploying the web app.
 - [web/wasm/README.md](web/wasm/README.md): the WebAssembly build of OpenVSP.
 - [AGENTS.md](AGENTS.md): how the code fits together, for contributors and coding agents.
@@ -60,5 +62,6 @@ To build desktop OpenVSP itself, see the
 ## Source and license
 
 WebVSP is a fork of OpenVSP 3.55.0 ([CHANGELOG.md](CHANGELOG.md) is OpenVSP's history).
-Everything outside `web/` is OpenVSP, with small changes for the web app. OpenVSP is available
+The upstream OpenVSP base is primarily in `src/` and `Libraries/`, with small browser changes;
+`web/`, `agent/` and `deploy/` are WebVSP's own application, service and packaging layers. OpenVSP is available
 under the NASA Open Source Agreement (NOSA) version 1.3; see [LICENSE](LICENSE).

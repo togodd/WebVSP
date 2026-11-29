@@ -1,8 +1,10 @@
-# GUI XML 保存观察协议 v1（设计草案，未实现、未接入生产）
+# GUI XML 保存观察协议 v1（历史设计草案，未接入生产）
+
+> 状态：未实现。当前工作区以 `/work` + IndexedDB 为准；本文仅记录未采用的观察协议。下文提到的旧 watcher 已随磁盘写回路径移除。
 
 ## 1. 目的与边界
 
-本文补充 [文件写回设计](FILE_WRITEBACK_DESIGN.md)，只规定观察 OpenVSP GUI 发起的 `.vsp3` XML 虚拟文件写入；不是磁盘保存协议，不改变当前实现，不授权接入生产。事件是可丢失的观察信息，不是写回触发器、持久日志、事务提交或保存成功 UI 的依据。现有 watcher 的 mtime/size 判稳无法证明内容完整；本协议也不修复它。将来要安全写回仍须实现该设计中的绑定世代、目标身份、不可变快照、单目标串行、权限与失败处理等全部前提。
+本文补充 [文件写回设计](FILE_WRITEBACK_DESIGN.md)，只规定观察 OpenVSP GUI 发起的 `.vsp3` XML 虚拟文件写入；不是磁盘保存协议，不改变当前实现，不授权接入生产。事件是可丢失的观察信息，不是写回触发器、持久日志、事务提交或保存成功 UI 的依据。旧 watcher（已移除）的 mtime/size 判稳无法证明内容完整；本协议也不修复它。将来要安全写回仍须实现该设计中的绑定世代、目标身份、不可变快照、单目标串行、权限与失败处理等全部前提。
 
 代码现状供实现者核查：`MainVSPScreen::NewModel` 的保存、`ExitVSP` 的保存以及 `ActionCB` 中 Save、Save As、Save Set 调用 `Vehicle::WriteXMLFile`；前三个菜单分支有的忽略 bool，Exit 随后直接退出。`Vehicle::WriteXMLFile` 经 `EncodeXml`、`xmlSaveFormatFile` 后返回 bool；成功仅表示当前函数所见的序列化/虚拟 FS 调用成功，具体 libxml 关闭和错误传播需实测，不能擅自升级为持久化保证。WASM 文件位于模块的虚拟文件系统，路径不是磁盘身份。API `WriteVSPFile` 和其它导出不在 v1 覆盖范围内，即使调用相同函数也不可伪装成 GUI 保存。
 
