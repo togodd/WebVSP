@@ -1,0 +1,178 @@
+// Real provider + actual browser bridge. Requires a fresh temporary backend home.
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { setTimeout as delay } from 'node:timers/promises'
+import { chromium } from 'playwright-core'
+import { nativeOracle } from './agent-complex-native-oracle.mjs'
+
+const manifest = JSON.parse(await readFile(new URL('../../../../agent/evals/conceptual-cases.json', import.meta.url)))
+const legacy = JSON.parse(await readFile(new URL('../../../../agent/evals/complex-cases.json', import.meta.url)))
+const output = process.argv[2]
+const backend = process.env.WEBVSP_EVAL_BACKEND ?? 'http://127.0.0.1:8766'
+const origin = process.env.WEBVSP_EVAL_FRONTEND ?? 'http://127.0.0.1:5194'
+for (const raw of [backend, origin]) {
+  const url = new URL(raw)
+  assert.ok(['127.0.0.1', 'localhost'].includes(url.hostname) && url.port !== '8090' && url.port !== '8765', 'Disposable loopback only')
+}
+assert.ok(output)
+await mkdir(output, { recursive: true })
+const api = async (path, body) => {
+  const response = await fetch(backend + path, { signal: AbortSignal.timeout(30000), ...(body === undefined ? {} : {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) })
+  assert.ok(response.ok, `${path} HTTP ${response.status}`)
+  return response.json()
+}
+assert.deepEqual(await api('/api/projects'), [], 'Refuse a nonempty backend')
+const provider = await api('/api/agent3/provider')
+assert.equal(provider.model, manifest.model)
+assert.equal(provider.fixed, true)
+const preflight = await api('/api/agent3/provider/test', {})
+await writeFile(`${output}/preflight.json`, JSON.stringify({ ok: preflight.ok, model: preflight.model }))
+assert.equal(preflight.ok, true, 'Current model preflight failed')
+const browser = await chromium.launch({ executablePath: process.env.WEBVSP_TEST_CHROMIUM,
+  args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--no-proxy-server'] })
+const selected = process.env.WEBVSP_EVAL_CASES?.split(',') ?? manifest.cases.map(c => c.id)
+try {
+  for (const input of manifest.cases.filter(c => selected.includes(c.id))) {
+    const spec = { ...input, ...(input.legacy_case ? legacy.cases[input.legacy_case] : {}) }
+    const started = Date.now(), context = await browser.newContext({ serviceWorkers: 'block' })
+    let thread, project, events = [], audit = [], status, page
+    const native = {}, approvals = [], turns = []
+    console.log(`START ${spec.id}`)
+    try {
+      project = await api('/api/projects', { name: `Optimization ${spec.id}` })
+      await context.addInitScript(({ project, backend }) => {
+        localStorage.setItem('webvsp.agent.project', project)
+        localStorage.setItem('webvsp.agent.base', backend)
+      }, { project: project.id, backend })
+      page = await context.newPage()
+      await page.goto(origin + '/?python=1')
+      await page.waitForFunction(() => crossOriginIsolated && window.__webvspFileIO && document.querySelector('[data-ready="1"]'), null, { timeout: 90000 })
+      await page.addStyleTag({ content: 'canvas{display:none!important}' })
+      const oracle = async args => {
+        const tab = await context.newPage()
+        try {
+          await tab.route('**/__optimization_oracle__', r => r.fulfill({ body: '<!doctype html>', contentType: 'text/html', headers: {
+            'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' } }))
+          await tab.goto(origin + '/__optimization_oracle__')
+          return await tab.evaluate(nativeOracle, args)
+        } finally { await tab.close() }
+      }
+      if (spec.fixture === 'b777' || spec.fixture === 'ecrm') {
+        let b64 = (await readFile(new URL(spec.fixture === 'b777' ? '../../../../src/vsp_aero/examples/b777/Boeing_777-9x_ref.vsp3' : '../../../../examples/vspaero_ex/Uber_eCRM-002/uber2.vsp3', import.meta.url))).toString('base64')
+        if (spec.fixture === 'b777') b64 = (await oracle({ data: b64, variant: 'baseline' })).data
+        await page.evaluate(async ({ name, b64 }) => {
+          await window.__webvspFileIO.put(name, b64)
+          await window.__webvspFileIO.openModel(`/work/${name}`)
+        }, { name: spec.source, b64 })
+        native.baseline = (await oracle({ data: b64 })).snapshot
+      } else if (spec.fixture) {
+        // Controlled native fixtures, never Agent-generated starting evidence.
+        await page.evaluate(async fixture => {
+          const request = window.__webvspEngine.request
+          const first = await request('POST', '/geoms', { type: 'WING' })
+          if (fixture === 'ambiguous') await request('POST', '/geoms', { type: 'WING' })
+          if (fixture === 'aft-cg') {
+            await window.__webvspEngine.testCall('liveParmSet', first.id, 'WingGeom\x1fTotalSpan', 3)
+            const packet = '1;15:VSPAEROSettings'
+            const [settings] = await window.__webvspEngine.testCall('liveApi', 'FindContainersWithName', `Vs\x1f${packet}`)
+            for (const [key,value] of Object.entries({ Xcg: 2, Sref: 1.5, bref: 3, cref: .5, RefFlag: 0, MachStart: .073, Vinf: 25, Rho: 1.225, WakeNumIter: 5 }))
+              await window.__webvspEngine.testCall('liveParmSet', settings, `VSPAERO\x1f${key}`, value)
+          }
+        }, spec.fixture)
+      }
+      const session = await page.evaluate(() => window.__webvspFileIO.sessionId())
+      for (let n = 0; n < 80 && !(await api('/api/health')).host; n++) await delay(250)
+      thread = await api('/api/agent3/threads', { project_id: project.id, title: `${spec.id} ${spec.title}` })
+      for (const text of spec.turns) {
+        const run = (await api(`/api/agent3/threads/${thread.id}/turns`, { text, browser_session_id: session, client_message_id: randomUUID() })).run
+        const deadline = Date.now() + Number(process.env.WEBVSP_EVAL_TIMEOUT_MS ?? 480000)
+        const decided = new Set()
+        let snapshot
+        while (Date.now() < deadline) {
+          const row = await api(`/api/agent3/runs/${run.id}`)
+          if (['done','failed','cancelled','waiting_approval'].includes(row.status)) {
+            snapshot = await api(`/api/agent3/threads/${thread.id}`)
+            if (row.status !== 'waiting_approval') { status = snapshot.thread.status === 'waiting_question' ? 'waiting_question' : row.status; break }
+            for (const event of snapshot.events.filter(e => e.type === 'approval_requested' && !decided.has(e.payload.approval_id))) {
+              const p = event.payload
+              const path = p.args?.path?.startsWith('/work/') ? p.args.path : `/work/${p.args?.path}`
+              const approved = p.tool === 'workspace_save_candidate' && spec.output_paths.includes(path)
+              decided.add(p.approval_id); approvals.push({ ...p, approved })
+              await api(`/api/agent3/approvals/${p.approval_id}`, { approved, scope: 'once' })
+            }
+          }
+          await delay(1000)
+        }
+        snapshot ??= await api(`/api/agent3/threads/${thread.id}`)
+        if (!status) { status = 'timeout'; await api(`/api/agent3/threads/${thread.id}/stop`, {}) }
+        events = snapshot.events
+        let cursor = 0
+        for (;;) {
+          const part = await api(`/api/agent3/runs/${run.id}/audit?after=${cursor}&limit=250`)
+          audit.push(...part.items)
+          if (part.items.length < 250) break
+          cursor = part.next_after
+        }
+        turns.push({ run_id: run.id, status })
+        if (status !== 'done') break
+      }
+      // Read committed bytes from IDB, then reopen in a completely separate WASM module.
+      const files = await page.evaluate(async () => {
+        const db = await new Promise((resolve,reject) => { const r=indexedDB.open('webvsp-workspace'); r.onsuccess=()=>resolve(r.result); r.onerror=()=>reject(r.error) })
+        try {
+          if (!db.objectStoreNames.contains('files')) return []
+          const rows = await new Promise((resolve,reject) => { const tx=db.transaction('files','readonly'), r=tx.objectStore('files').getAll(); tx.oncomplete=()=>resolve(r.result); tx.onerror=()=>reject(tx.error) })
+          return rows.filter(r=>r.bytes && r.path.endsWith('.vsp3')).map(r=> {
+            let text=''; for(const b of new Uint8Array(r.bytes)) text+=String.fromCharCode(b)
+            return { path:r.path,b64:btoa(text) }
+          })
+        } finally { db.close() }
+      })
+      for (const file of files.filter(f => spec.output_paths.includes(f.path))) {
+        await writeFile(`${output}/${spec.id}-${file.path.split('/').pop()}`, Buffer.from(file.b64,'base64'))
+        native[file.path] = await genericReopen(context, file.b64)
+        if (spec.legacy_case) native[file.path].legacy = (await oracle({ data: file.b64 })).snapshot
+      }
+    } catch (error) {
+      status = 'harness_error'
+      native.error = String(error)
+      if (thread) {
+        await api(`/api/agent3/threads/${thread.id}/stop`, {}).catch(()=>{})
+        events = (await api(`/api/agent3/threads/${thread.id}`).catch(()=>({events}))).events
+      }
+    } finally {
+      const evidence = { case_id:spec.id, variant:process.env.WEBVSP_AGENT_VARIANT, project_id:project?.id, thread_id:thread?.id,
+        elapsed_ms:Date.now()-started, status, turns, events, audit, native, approvals }
+      await writeFile(`${output}/${spec.id}.json`, JSON.stringify(evidence,null,2))
+      await context.close()
+      console.log(`END ${spec.id} ${status} ${Math.round((Date.now()-started)/1000)}s`)
+      await delay(1000)
+    }
+  }
+} finally { await browser.close() }
+
+async function genericReopen(context, b64) {
+  const tab = await context.newPage()
+  try {
+    await tab.route('**/__reopen__', r=>r.fulfill({body:'<!doctype html>',contentType:'text/html',headers:{'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp'}}))
+    await tab.goto(origin+'/__reopen__')
+    return await tab.evaluate(async b64=> {
+      const {default:load}=await import('/wasm/vsp.js')
+      const vsp=await load({print:()=>{},printErr:()=>{}}), pending=new Map(); let id=0,ready=false
+      const timer=setInterval(()=>{for(const m of JSON.parse(vsp.take()).out??[]) {if(m.type==='engine_ready') ready=true; if(m.t==='result'&&pending.has(m.id)){const p=pending.get(m.id); pending.delete(m.id); m.ok?p.resolve(m.value):p.reject(Error(m.error))}}},8)
+      const call=(op,a='',b='',n=0)=>new Promise((resolve,reject)=>{const i=++id;pending.set(i,{resolve,reject});vsp.call(i,op,a,b,n)})
+      try {
+        const deadline=Date.now()+15000
+        while(!ready&&Date.now()<deadline) await new Promise(r=>setTimeout(r,20))
+        if(!ready)throw Error('Reopen engine timeout')
+        vsp.FS.mkdirTree('/work');vsp.FS.writeFile('/work/reopen.vsp3',Uint8Array.from(atob(b64),c=>c.charCodeAt(0)))
+        await call('readFile','/work/reopen.vsp3')
+        const model=await call('model'), geometry=[]
+        for(const g of model.geoms){const params=[];for(const p of await call('geomParmIDs',g.id)) {const v=await call('liveParmInfo',p);if(['TotalSpan','TotalArea','TotalChord','Length','Sym_Planar_Flag','Sweep','Twist'].includes(v.name))params.push(v)} geometry.push({...g,parameters:params})}
+        return {geometry_count:geometry.length,geometries:geometry}
+      }finally{clearInterval(timer)}
+    }, b64)
+  } finally {await tab.close()}
+}

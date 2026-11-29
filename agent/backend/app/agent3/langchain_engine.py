@@ -27,6 +27,7 @@ from langchain.agents.middleware import ToolRetryMiddleware, ToolErrorMiddleware
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
+from app.agent3.observability import TraceMiddleware, traced_turn
 from app.agent3.agent_context import AGENT_PROMPT, AgentContextMiddleware
 from app.agent3.browser_target import READ_ONLY_CALLS, call_browser
 from app.agent3.models import Run, ToolCall
@@ -323,6 +324,7 @@ class LangChainRuntime(Runtime):
         # handler dispatch. Model attempts are observed inside LangChain model retry.
         if audit is not None:
             middleware.append(AuditMiddleware(audit))
+        middleware.append(TraceMiddleware())
         agent = create_agent(
             model,
             tools=tools,
@@ -446,6 +448,7 @@ class LangChainRuntime(Runtime):
         self.store.mark_execution_phase(thread.id, run.id, "waiting_question")
         self.publish_task()
 
+    @traced_turn
     def _stream_agent(self, agent: Any, thread: Any, run: Any, inputs: Any, config: dict) -> None:
         from langchain_core.messages import SystemMessage
 
@@ -469,6 +472,7 @@ class LangChainRuntime(Runtime):
             return call_limit_hit, interrupts
 
         for batch in range(8):
+            config = {**config, "metadata": {**config.get("metadata", {}), "batch_index": batch}}
             call_limit_hit, interrupts = consume(inputs)
             guard = getattr(self, "_workspace_save_guard", None)
             if interrupts and guard is not None and guard.receipt is not None:

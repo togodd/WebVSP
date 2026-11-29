@@ -17,6 +17,7 @@ from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import AIMessage, ToolMessage
 
 from app.agent3.models import new_id
+from app.agent3.observability import span, enabled, trace_origin, annotate
 from app.compute.bridge_metrics import bridge_measurement
 
 _VERSION = 1
@@ -97,15 +98,20 @@ def solver_audit_origin() -> dict[str, str]:
     """Carry the submitting tool's identity across the task-queue boundary, only if audited."""
     active = _TOOL_CONTEXT.get()
     if active is None:
-        return {}
+        return {"trace_origin": trace_origin()} if enabled() else {}
     _, call_id, _, attempt_id = active
     if call_id is None:
         return {}
-    return {"call_id": call_id, "attempt_id": attempt_id}
+    return {"call_id": call_id, "attempt_id": attempt_id, "trace_origin": trace_origin()}
 
 
 def audited_browser_call(call, api: str, *, routed: bool):
-    if _TOOL_CONTEXT.get() is None:
+    with span("browser.rpc", meta={"operation": safe_id(api), "target_connected": routed}) as active:
+        return _browser_call(call, api, routed=routed, trace_run=active)
+
+
+def _browser_call(call, api: str, *, routed: bool, trace_run=None):
+    if _TOOL_CONTEXT.get() is None and trace_run is None:
         return call()
     id = new_id("rpc_")
     started = time.perf_counter()
@@ -122,6 +128,8 @@ def audited_browser_call(call, api: str, *, routed: bool):
         bridge_measurement.reset(token)
     tool_event("browser_finished", rpc_id=id, ok=not isinstance(reply, dict) or reply.get("ok") is not False,
                duration_ms=_ms(started), **result_markers(reply), **metrics.copy())
+    if trace_run:
+        annotate(trace_run, meta={"rpc_id": id, "duration_ms": _ms(started), **result_markers(reply), **metrics.copy()})
     return reply
 
 

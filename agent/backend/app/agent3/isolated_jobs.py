@@ -137,6 +137,22 @@ def sweep_record(result: Any, inputs: dict[str, Any]) -> dict[str, Any]:
 
 
 def collect_isolated_sweep(state: Any, context: TaskContext) -> dict[str, Any]:
+    from app.agent3.observability import span, annotate
+
+    data = context.task.payload
+    origin = (data.get("audit_origin") or {}).get("trace_origin") or {}
+    with span("vspaero.isolated_sweep", parent=origin.get("headers"), meta={
+        "task_id": context.task.id, "project_id": context.task.project_id,
+        "webvsp_run_id": data.get("agent_run_id"), "span_role": "isolated_solver",
+        "snapshot_sha256": (data.get("inputs") or {}).get("snapshot_sha256"),
+    }) as active:
+        result = _collect_audited(state, context)
+        if active:
+            annotate(active, outputs={k: v for k, v in result.items() if k in {"artifact_id", "cases", "grade"}})
+        return result
+
+
+def _collect_audited(state: Any, context: TaskContext) -> dict[str, Any]:
     task = context.task
     data = task.payload
     audit = None
