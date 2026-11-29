@@ -40,3 +40,12 @@ def test_skill_permissions_only_name_registered_tools(tmp_path):
         "workspace_write_text", "operation_get_receipt", "capability_find", "context_get",
     }
     assert shared <= browser_only, f"Skill permissions mention unknown tools: {sorted(shared - browser_only)}"
+
+
+def test_retired_task_submitters_are_not_exposed(tmp_path):
+    names = {spec.name for spec in _registry(tmp_path).specs()}
+    retired = {"analysis.submit", "geometry.build"}
+    assert names.isdisjoint(retired)
+    assert KNOWN_PERMISSIONS.isdisjoint(retired)
+    # Keep the read tools for persisted evidence available.
+    assert {"analysis.status", "performance.evaluate"} <= names

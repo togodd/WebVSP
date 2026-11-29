@@ -50,10 +50,10 @@ def validate_package(skill_dir: Path) -> None:
 # tools that will fail.
 KNOWN_PERMISSIONS = {
     # shared / legacy backend
-    "model.inspect", "model.read_params", "analysis.submit", "analysis.status",
+    "model.inspect", "model.read_params", "analysis.status",
     "kb.search", "asset.list", "skill.list", "skill.load", "skill.run",
     "workspace.read", "workspace.write", "python.run", "memory.propose",
-    "sizing.estimate", "geometry.build", "performance.evaluate", "report.build",
+    "sizing.estimate", "performance.evaluate", "report.build",
     "verifier.run", "capability_find", "context_get",
     # task and numeric helpers
     "calculate", "atmosphere", "tail_sizing", "ask_user",

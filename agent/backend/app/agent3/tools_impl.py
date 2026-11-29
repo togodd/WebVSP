@@ -90,13 +90,6 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                           summary=f"{geom.get('name')}：{len(selected)} 个参数",
                           data={"geom": geom.get("name"), "params": selected})
 
-    def analysis_submit(args: dict[str, Any]) -> ToolResult:
-        task = state.runner.submit(project_id=project_id,
-                                   task_type=state.task_type_for("vspaero") if hasattr(state, "task_type_for") else __import__("app.domain.schemas", fromlist=["TaskType"]).TaskType.vspaero,
-                                   payload={"mode": "sweep", **args, "agent_run_id": getattr(runtime, "_run_id", None)})
-        return ToolResult(call_id="", ok=True, summary=f"已提交扫描 {task.id}",
-                          data={"task_id": task.id, "status": task.status})
-
     def analysis_status(args: dict[str, Any]) -> ToolResult:
         task_id = str(args["task_id"])
         task = state.database.get_task(task_id)
@@ -404,13 +397,6 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                           data={**sizing, "mass_total_kg": sizing["mass"]["total_kg"],
                                 "requirements": requirements.model_dump(mode="json")})
 
-    def geometry_build(args: dict[str, Any]) -> ToolResult:
-        task = state.runner.submit(project_id=project_id,
-                                   task_type=__import__("app.domain.schemas", fromlist=["TaskType"]).TaskType.geometry_build,
-                                   payload={**args, "agent_run_id": getattr(runtime, "_run_id", None)})
-        return ToolResult(call_id="", ok=True, summary=f"已提交几何构建 {task.id}",
-                          data={"task_id": task.id, "status": task.status})
-
     def performance_evaluate(args: dict[str, Any]) -> ToolResult:
         from app.domain.schemas import Requirements, TaskStatus
         from app.engineering.performance import compute_performance
@@ -459,11 +445,6 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                  effect="read", parameters=_schema({})),
         ToolSpec(name="model.read_params", description="读取指定几何的参数值（带几何名过滤）", family="model",
                  effect="read", parameters=_schema({"geom": {"type": "string"}, "name": {"type": "string"}})),
-        ToolSpec(name="analysis.submit", description="提交一次 VSPAERO 扫描作业，立即返回 task_id", family="analysis",
-                 effect="execute", cost="expensive", max_per_run=1,
-                 parameters=_schema({"alpha_start": {"type": "number"}, "alpha_end": {"type": "number"},
-                                     "alpha_npts": {"type": "integer"}}),
-                 requires_approval=False),
         ToolSpec(name="analysis.status", description="读取扫描作业状态与结果摘要", family="analysis",
                  effect="read", parameters=_schema({"task_id": {"type": "string"}}, ["task_id"])),
         ToolSpec(name="workspace.read", description="读取 /work 下的文本文件", family="workspace",
@@ -517,8 +498,6 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                      "mission_model": {"type": "string", "enum": ["steady_cruise_no_wind"]},
                      "study_masses_kg": {"type": "array", "items": {"type": "number", "exclusiveMinimum": 0}, "minItems": 1, "maxItems": 8},
                  })),
-        ToolSpec(name="geometry.build", description="按当前概念提交一次 OpenVSP 几何构建作业", family="engineering",
-                 effect="execute", parameters=_schema({}), requires_approval=False),
         ToolSpec(name="performance.evaluate", description="用指定扫描作业做巡航证据检查；未能绑定 SI 参考面积/模型/工况时仅返回所需 CL，不外推性能。", family="engineering",
                  effect="read", parameters=_schema({"run_id": {"type": "string"}, "task_id": {"type": "string"},
                                                      "requirements": {"type": "object"}, "sizing": {"type": "object"},
@@ -529,11 +508,10 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
     ]
     use_bound_tools = getattr(runtime, "_browser_binding", False)
     replaced = {"workspace.read", "workspace.write", "model.inspect", "model.read_params",
-                "analysis.submit", "analysis.status", "report.build", "verifier.run",
-                "geometry.build"}
-    for spec, handler in zip(specs, [inspect, read_params, analysis_submit, analysis_status, workspace_read,
+                "analysis.status", "report.build", "verifier.run"}
+    for spec, handler in zip(specs, [inspect, read_params, analysis_status, workspace_read,
                                      workspace_write, python_run, kb_search, skill_list, skill_load,
-                                     skill_run, verifier_run, report_build, asset_list, memory_propose, sizing_estimate, geometry_build,
+                                     skill_run, verifier_run, report_build, asset_list, memory_propose, sizing_estimate,
                                      performance_evaluate]):
         if use_bound_tools and spec.name in replaced:
             continue
