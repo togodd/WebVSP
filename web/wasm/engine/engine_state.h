@@ -269,6 +269,7 @@ bool InspectInputText( const string &text );
 bool InspectDimensionName( const string &name );
 XSec *InspectOwnedXSec( const string &id, const string &surface_id );
 void AgentGeometryInspect( const Job &j );
+void NativeControlOutlines( const Job &j );
 #ifdef WEBVSP_SCRIPT_GUARD_TEST
 void ScriptModuleCacheGuardCheck( int id, int fault );
 #endif

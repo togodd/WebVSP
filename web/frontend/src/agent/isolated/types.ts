@@ -276,6 +276,7 @@ export interface IsolatedDesignInspection {
 export interface IsolatedDesignPreview {
   snapshotSha256: string
   meshes: ArrayBuffer[]
+  control_outlines: { geometry_id: string; subsurface_id: string; name: string; segments: [number,number,number][] }[]
 }
 
 export interface IsolatedBlankBase {

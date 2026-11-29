@@ -12,7 +12,8 @@
 | M0 架构纠偏 | 已验收 | 拆除 8091 双端口沙箱；`vsp_worker` PTHREAD_POOL_SIZE=2；非 GUI Mirror 边界与条件变量唤醒；`workspace_restore` 强制审批；快照句柄迁到 HostRegistry 并支持 32 MiB 分块读取 |
 | M1 隔离运行时 | 已验收 | 双池、三车道、同源温热 Python、路径 CSP 与开发/一次性 Docker e2e 通过 |
 | M2 原生建模与分析 | 实现并实测，独立真值门禁待补 | 批量写、参数联动、控制面、六类新增翼型、双模式质量、六分量/展向载荷、β/M/δ 扫描、-stab 与原生分析/导出 |
-| M3–M5 | 待执行 | 视觉、工程闭环、工具收敛与评估部署 |
+| M3 工程视图 | 已实现并定向实测 | 四视图 PNG、原生控制面边界/铰链/对称副本、图片与图表、ADB 查看入口、审批前后图与参数 diff |
+| M4–M5 | 待执行 | 工程闭环、工具收敛与评估部署 |
 
 独立裁判保持 null；当前 deepseek-v4.1-flash 不切换。测试使用临时目录，不写生产数据。
 历史 API/Skills 的持久化引用保留到替代迁移通过，不能仅凭新 UI 没有调用就删除。
@@ -59,3 +60,10 @@ lint 通过并保留既有警告。生产数据未被测试修改，生产部署
 几何检查无 cases 明确拒绝。原生 API audit 780 names/0 problems、queue turn 通过；前端 668 项+eval 12 项通过，新增后端定向测试 102 项通过。
 [实测摘要](agent-v2/m2-analyses.json) 包含真实导数、坐标/载荷和产物 hash；烟测仅用 3 次 wake 迭代，不作为收敛证明。
 M2 的独立 CLI/解析真值逐类对照仍待补，当前不标完整验收。
+
+M2 完整后端回归 693 项通过。M3：新增原生只读 `nativeControlOutlines` 从真实 SubSurface DrawObj 获取边界/铰链/对称副本；Docker engine 重建与 native smoke 通过。
+离屏 renderer 生成 1024×1024 四视图 PNG，尺寸网格、显式 CG/NP 与真实控制线高亮；[浏览器证据](agent-v2/m3-views.json)、[实测四视图](agent-v2/m3-four-views.png)。
+图片由 `vsp_render_views` 存为项目归属且 hash 验证的 PNG；仅 `WEBVSP_AGENT_VISION=1` 才送图像块，默认文本模型只收到结构化回执。
+工作台支持四视图展示、原生 CL/alpha 图和 ADB/Cp/尾迹查看入口；审批展示冻结 base/candidate 图与原生参数差值。
+实时模型探查暴露选中项和连续读取间的 revision/拓扑变化，不能把所有变化都归因于人工。
+后端 116 项定向回归通过；前端类型、构建、cycles 与 lint 通过（既有警告保留）。ADB 入口与审批 UI 仍需全链路浏览器验收，指标 diff/动态模态尚未交付。

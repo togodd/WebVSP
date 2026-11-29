@@ -27,7 +27,7 @@ def build_router() -> APIRouter:
                 "artifact": artifact.model_dump(mode="json"),
                 "data": json.loads(data),
             }
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, UnicodeDecodeError):
             return {
                 "artifact": artifact.model_dump(mode="json"),
                 "data": None,
@@ -60,6 +60,13 @@ def build_router() -> APIRouter:
             },
         )
 
+    @router.get("/api/projects/{project_id}/artifacts/{artifact_id}")
+    def project_artifact_metadata(project_id: str, artifact_id: str, request: Request):
+        artifact = agent(request).database.get_artifact(artifact_id)
+        if artifact is None or artifact.project_id != project_id:
+            raise HTTPException(status_code=404, detail="artifact not found")
+        return artifact.model_dump(mode="json")
+
     @router.get("/api/projects/{project_id}/artifacts/{artifact_id}/raw")
     def project_artifact_raw(project_id: str, artifact_id: str, request: Request):
         from fastapi.responses import FileResponse
@@ -71,7 +78,7 @@ def build_router() -> APIRouter:
         path = current.artifacts.path_for(artifact.content_hash)
         if not path.is_file() or path.stat().st_size != artifact.size_bytes:
             raise HTTPException(status_code=404, detail="artifact bytes unavailable")
-        return FileResponse(path, media_type="application/octet-stream",
+        return FileResponse(path, media_type="image/png" if artifact.type == "engineering_views_png" else "application/octet-stream",
                             headers={"Cache-Control": "no-store", "X-Content-SHA256": artifact.content_hash})
 
     @router.get("/api/projects/{project_id}/artifacts")

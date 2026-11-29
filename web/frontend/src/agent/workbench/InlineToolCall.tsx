@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { restoreAgentWorkspaceBatch } from '../workspaceBridge'
 import type { ToolRecord } from './transcript'
+import { EngineeringEvidence } from './EngineeringEvidence'
 
 type Localize = (chinese: string, english: string) => string
 
@@ -72,6 +73,7 @@ export function InlineToolCall({ record, ended, l, onOpen, projectId, onWorkspac
       </div>}
       {summary && <div>{summary}</div>}
       {error && error !== summary && <div className="wb-tool-error">{error}</div>}
+      {projectId && data && <EngineeringEvidence data={data} projectId={projectId} />}
       {result?.data != null && <div>
         <span>{l('结果', 'Result')}</span>
         <pre tabIndex={0}>{JSON.stringify(result.data, null, 2)}</pre>

@@ -121,10 +121,17 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
     }
   }
   if (api === 'engineering_design_candidate_create' || api === 'engineering_design_candidate_analyze' ||
-      api === 'engineering_design_candidate_inspect' || api === 'engineering_design_candidate_preview' || api === 'engineering_design_comp_mass' || api === 'engineering_design_python' || api === 'engineering_design_native_analysis') {
+      api === 'engineering_design_candidate_inspect' || api === 'engineering_design_candidate_preview' || api === 'engineering_design_comp_mass' || api === 'engineering_design_python' || api === 'engineering_design_native_analysis' || api === 'engineering_design_render_views') {
     try {
       const bytes = await decode(args, target)
       const name = typeof args.model_name === 'string' ? args.model_name : ''
+      if (api === 'engineering_design_render_views') {
+        const { renderIsolatedViews } = await import('./isolatedSweep')
+        const { bytes: png, ...view } = await renderIsolatedViews({ bytes, name }, args.annotations as import('../viewport/renderEngineeringViews').ViewAnnotations, { signal })
+        const encoded = await encode(png)
+        return { ...view, image: { name: 'engineering-views.png',
+          snapshot_sha256: encoded.snapshot_sha256, snapshot_base64: encoded.snapshot_base64, snapshot_size: encoded.snapshot_size } }
+      }
       if (api === 'engineering_design_native_analysis') {
         const { runIsolatedNativeAnalysis } = await import('./isolatedSweep')
         const result = await runIsolatedNativeAnalysis({ bytes, name }, args.options as import('./isolated/types').NativeAnalysisOptions, { signal })

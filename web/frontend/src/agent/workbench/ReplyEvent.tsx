@@ -3,6 +3,7 @@ import { MarkdownMessage } from './MarkdownMessage'
 import { fmtArgs } from './presentation'
 import { QuestionCarousel } from './QuestionCarousel'
 import { TaskProgress } from './TaskProgress'
+import { CandidateApproval } from './CandidateApproval'
 import type { AgentThreadController } from './useAgentThread'
 export function ReplyEvent({
   event,
@@ -156,6 +157,8 @@ export function ReplyEvent({
           <b>{l('需要确认', 'Approval')}</b>
           <span> {payload.tool}</span>
           <p className="wb-note">{fmtArgs(payload.args ?? {})}</p>
+          {controller.projectId && ['design_candidate_apply', 'vsp_apply'].includes(payload.tool ?? '') && typeof payload.args?.candidate_ref === 'string' &&
+            <CandidateApproval projectId={controller.projectId} candidateRef={payload.args.candidate_ref} />}
         </div>
         <div className="wb-actions">
           <select

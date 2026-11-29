@@ -145,7 +145,7 @@ def cancel_run(state: Any, run_id: str) -> bool:
 
 
 def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, active: Any = None,
-                    save_guard: WorkspaceSaveGuard | None = None) -> StructuredTool:
+                    save_guard: WorkspaceSaveGuard | None = None, image_block: Any = None) -> StructuredTool:
     """Expose one registry tool to LangChain; the registry still enforces effects."""
 
     def dispatch(call: ToolCall) -> Any:
@@ -172,7 +172,7 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                 return dispatch(call)
         return dispatch(call)
 
-    def run(**kwargs: Any) -> tuple[str, dict[str, Any]]:
+    def run(**kwargs: Any) -> tuple[Any, dict[str, Any]]:
         call = ToolCall(name=spec.name, arguments=kwargs)
         result = execute(call)
         # The model must see the result, not only the summary: skill scripts and
@@ -186,6 +186,12 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
         artifact = {"tool": spec.name, "call_id": call.id, "data": result.data,
                     "duration_ms": result.duration_ms, "evidence_id": result.evidence_id, "ok": result.ok,
                     "model_output_truncated": truncated}
+        if spec.name == "vsp_render_views" and result.ok and image_block is not None and os.environ.get("WEBVSP_AGENT_VISION") == "1":
+            # Vision remains opt-in; the authorized text model continues to get
+            # attributable metadata when no vision capability was configured.
+            data = result.data or {}
+            image = image_block(data["view_image"])
+            return [{"type": "text", "text": content}, image], artifact
         return content, artifact
 
     return StructuredTool.from_function(
@@ -271,8 +277,10 @@ class LangChainRuntime(Runtime):
             audit.emit("runtime_ready", tool_count=len(specs), browser_bound=bool(getattr(self, "_browser_binding", False)))
         receipts = self.store.run_tool_results(thread.id, run_id, SAVE_TOOL) if run_id else ()
         self._workspace_save_guard = WorkspaceSaveGuard(getattr(self, "_request_text", ""), receipts)
+        from app.agent3.media import engineering_image_block
         tools = [_tool_from_spec(spec, self.registry, thread.id, self._mutation_lock, active,
-                                 self._workspace_save_guard) for spec in specs]
+                                 self._workspace_save_guard,
+                                 lambda descriptor: engineering_image_block(self.state, project_id, descriptor)) for spec in specs]
         # Events and receipts keep the readable registry spelling.
         self._display_names = {exposed_name(spec.name): spec.name for spec in specs}
         # A tool the user already allowed for this thread (or project) is not gated again.

@@ -81,20 +81,24 @@ def execute(tools, args: AnalyzeInput):
         raise _invalid_host(detail="Native analysis did not bind to the requested frozen model")
     if sum(product.snapshot_size for product in receipt.products) > 32 * 1024 * 1024:
         raise _invalid_host(detail="Native products exceed the transport bound")
+    if len({product.name for product in receipt.products}) != len(receipt.products):
+        raise _invalid_host(detail="Native products have duplicate names")
+    decoded = [(product, tools._snapshot_bytes(product)) for product in receipt.products]
+    if any(len(data) != product.snapshot_size for product, data in decoded):
+        raise _invalid_host(detail="Native product size differs")
+    evidence = receipt.model_dump(exclude={"products"})
+    try:
+        evidence_bytes = json.dumps(evidence, allow_nan=False, ensure_ascii=False).encode()
+    except (ValueError, TypeError) as error:
+        raise _invalid_host(detail="Native analysis returned invalid JSON values") from error
     products = []
-    for product in receipt.products:
-        data = tools._snapshot_bytes(product)
+    for product, data in decoded:
         item = tools.save("native_analysis_product", data, {
             "name": product.name, "analysis": receipt.analysis,
             "source_ref": source.id, "snapshot_sha256": source.content_hash,
         }, source.id)
-        products.append(_descriptor(item))
-    evidence = receipt.model_dump(exclude={"products"})
-    try:
-        data = json.dumps(evidence, allow_nan=False, ensure_ascii=False).encode()
-    except (ValueError, TypeError) as error:
-        raise _invalid_host(detail="Native analysis returned invalid JSON values") from error
-    artifact = tools.save("native_analysis_json", data, {
+        products.append({**_descriptor(item), "name": product.name})
+    artifact = tools.save("native_analysis_json", evidence_bytes, {
         "source_ref": source.id, "snapshot_sha256": source.content_hash, "analysis": receipt.analysis,
     }, source.id)
     return _result("Completed native analysis on the frozen model", {

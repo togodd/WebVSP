@@ -7,6 +7,45 @@
 namespace webvsp
 {
 
+void NativeControlOutlines( const Job &j )
+{
+    Vehicle *vehicle = VehicleMgr.GetVehicle();
+    const vector<string> ids = vsp::FindGeoms();
+    if ( !vehicle || ids.size() > 64 ) return Result( j.id, "Control outlines require at most 64 geometries", "" );
+    string json = "[";
+    size_t total = 0, count = 0;
+    for ( const auto &id : ids )
+    {
+        Geom *geom = vehicle->FindGeom( id );
+        if ( !geom ) continue;
+        for ( SubSurface *surface : geom->GetSubSurfVec() )
+        {
+            if ( !surface || surface->GetType() != vsp::SS_CONTROL ) continue;
+            // Draw the native control boundary, hinge and arrows, including all
+            // symmetric copies, rather than approximating a chord-fraction box.
+            surface->UpdateDrawObjs();
+            vector<DrawObj*> objects;
+            surface->LoadDrawObjs( objects );
+            string points = "[";
+            size_t n = 0;
+            for ( DrawObj *object : objects )
+            {
+                if ( !object || object->m_Type != DrawObj::VSP_LINES ) continue;
+                if ( object->m_PntVec.size() % 2 ) return Result( j.id, "Invalid native line segments", "" );
+                for ( const auto &point : object->m_PntVec )
+                {
+                    if ( ++total > 100000 || !std::isfinite( point.x() ) || !std::isfinite( point.y() ) || !std::isfinite( point.z() ) )
+                        return Result( j.id, "Invalid or oversized control outline", "" );
+                    points += ( n++ ? "," : "" ) + string( "[" ) + Num( point.x() ) + "," + Num( point.y() ) + "," + Num( point.z() ) + "]";
+                }
+            }
+            json += ( count++ ? "," : "" ) + string( "{\"geometry_id\":" ) + Quote( id ) + ",\"subsurface_id\":" + Quote( surface->GetID() ) +
+                ",\"name\":" + Quote( surface->GetName() ) + ",\"segments\":" + points + "]}";
+        }
+    }
+    Result( j.id, TakeParmErrors( false ), json + "]" );
+}
+
   // both surfaces and stations per surface in the response
 
 

@@ -83,6 +83,7 @@ async function run(request: WorkerRequest): Promise<IsolatedResult> {
       return {
         snapshotSha256: hash,
         meshes: await measurements.collectMeshes(),
+        control_outlines: await call('nativeControlOutlines'),
       }
     return await runSweep(engine, model, request, hash)
   } catch (error) {

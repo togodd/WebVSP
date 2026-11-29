@@ -5,7 +5,7 @@ import { BASE, finite, near, sha256 } from './utils'
 export async function solverProducts(engine: IsolatedEngine): Promise<NonNullable<IsolatedSweepResult['products']>> {
   const products: NonNullable<IsolatedSweepResult['products']> = []
   let total = 0
-  for (const suffix of ['.lod','.adb','.adb.cases','.stab']) {
+  for (const suffix of ['.lod','.adb','.adb.cases','.polar','.stab']) {
     let bytes: Uint8Array<ArrayBuffer>
     try { bytes = new Uint8Array(engine.fs.readFile(BASE + suffix)) } catch { continue }
     if (!bytes.byteLength) continue

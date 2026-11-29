@@ -1345,3 +1345,44 @@ def test_chunked_snapshot_rejects_inconsistent_receipts(fixture, field, value):
     result = registry.execute(ToolCall(id='bad-chunk', name='design_snapshot', arguments={'model_ref': _bind_model('p', BrowserIdentity.model_validate(IDENTITY))}), 'thread')
     assert not result.ok
     assert not runtime.state.database.list_artifacts('p')
+
+
+def test_native_analysis_product_transport_is_hash_checked_before_persistence(fixture):
+    runtime, browser, _ = fixture
+    registry = tools(runtime)
+    base = base_capture(registry)
+    browser.override['engineering_design_native_analysis'] = {
+        'snapshot_sha256': encoded(b'base')['snapshot_sha256'], 'analysis': 'export_cad', 'native_analysis': 'DegenGeom',
+        'effective_inputs': {'Set': 0}, 'results': None, 'products': [
+            {'name': 'model.stl', **encoded(b'native-stl'), 'snapshot_size': 10}], 'warnings': []}
+    args = {'snapshot_ref': base['base_ref'], 'options': {'analysis': 'export_cad', 'export_format': 'stl'}}
+    result = checked(registry.execute(ToolCall(name='vsp_analyze', arguments=args), 'thread'))
+    product = result['products'][0]
+    stored = runtime.state.database.get_artifact(product['artifact_ref'])
+    assert product['name'] == 'model.stl'
+    assert stored.metadata['source_ref'] == base['base_ref']
+    assert runtime.state.artifacts.read_bytes(stored.content_hash) == b'native-stl'
+    browser.override['engineering_design_native_analysis']['products'][0]['snapshot_sha256'] = 'c'*64
+    result = registry.execute(ToolCall(name='vsp_analyze', arguments=args), 'thread')
+    assert not result.ok
+
+
+def test_render_views_refuses_forged_image_dimensions(fixture):
+    import struct
+    import zlib
+    runtime, browser, _ = fixture
+    registry = tools(runtime)
+    base = base_capture(registry)
+    def chunk(kind, data):
+        return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind+data) & 0xffffffff)
+    width = height = 512
+    png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width,height,8,2,0,0,0)) + chunk(b'IDAT', zlib.compress((b'\0'+b'\xff\xff\xff'*width)*height)) + chunk(b'IEND', b'')
+    browser.override['engineering_design_render_views'] = {
+        'snapshot_sha256': encoded(b'base')['snapshot_sha256'], 'width': width, 'height': height,
+        'bounds': {'min': [0,0,0], 'max': [1,2,3]}, 'grid_spacing': 1, 'length_unit': 'm',
+        'image': {'name': 'engineering-views.png', **encoded(png), 'snapshot_size': len(png)}}
+    args = {'snapshot_ref': base['base_ref'], 'annotations': {'length_unit': 'm'}}
+    result = checked(registry.execute(ToolCall(name='vsp_render_views', arguments=args), 'thread'))
+    assert result['width'] == 512
+    browser.override['engineering_design_render_views']['width'] = 1024
+    assert not registry.execute(ToolCall(name='vsp_render_views', arguments=args), 'thread').ok

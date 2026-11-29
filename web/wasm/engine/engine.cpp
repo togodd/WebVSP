@@ -115,6 +115,7 @@ void RunImpl( const Job &j )
             "\"fuselageLength\",\"guardedEpochV1\"]}" );
     TakeErrors();
     if ( j.op == "agentGeometryInspectV1" ) return AgentGeometryInspect( j );
+    if ( j.op == "nativeControlOutlines" ) return NativeControlOutlines( j );
 #ifdef WEBVSP_SCRIPT_GUARD_TEST
     if ( j.op == "protocolErrorStackProbe" )
     {

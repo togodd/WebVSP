@@ -14,7 +14,7 @@ GROUPS = {
     'inspect_live': {'geometry_inspect','workspace_list','workspace_read','model_open'},
     'sizing_trade': {'sizing_estimate','sizing_estimate_general','performance_evaluate','tail_sizing',
                      'constraint_analysis','stability_trim','geometry_comp_mass'},
-    'design_cad': {'vsp_python','design_snapshot','design_new_base','design_candidate_create','design_component_edit',
+    'design_cad': {'vsp_render_views','vsp_python','design_snapshot','design_new_base','design_candidate_create','design_component_edit',
                    'design_candidate_inspect','design_candidate_list','design_candidate_preview','design_candidate_apply'},
     'aero_eval': {'vsp_analyze','design_candidate_analyze','design_candidate_compare','analysis_submit','analysis_get_run',
                   'analysis_list','analysis_cancel','analysis_status','evidence_verify','artifact_build_report'},

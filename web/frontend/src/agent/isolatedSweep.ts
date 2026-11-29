@@ -35,6 +35,13 @@ export function previewIsolatedDesign(snapshot: Snapshot, options: WorkerOptions
   return runIsolatedJob<IsolatedDesignPreview>(snapshot, { kind: 'preview' }, options)
 }
 
+export async function renderIsolatedViews(snapshot: Snapshot, annotations: import('../viewport/renderEngineeringViews').ViewAnnotations, options: WorkerOptions = {}) {
+  const preview = await previewIsolatedDesign(snapshot, options)
+  options.signal?.throwIfAborted()
+  const { renderEngineeringViews } = await import('../viewport/renderEngineeringViews')
+  return { ...await renderEngineeringViews(preview.meshes, annotations, 512, preview.control_outlines), snapshot_sha256: preview.snapshotSha256 }
+}
+
 /**
  * Serialize a genuinely empty native vehicle, for forward design that must not
  * inherit the model currently open in the tab.

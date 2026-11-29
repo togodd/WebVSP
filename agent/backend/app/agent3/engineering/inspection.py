@@ -156,6 +156,17 @@ class InspectionTools:
 
     def inspect_model(self, args: ModelInspect) -> ToolResult:
         snapshot, ref = self.current_model()
+        current = {"session_id": snapshot.identity.sessionId, "model_epoch": snapshot.identity.modelEpoch,
+                   "engine_revision": snapshot.context.engineRevision, "geometry_ids": [item.id for item in snapshot.geometries]}
+        previous = getattr(self, "_last_model_inspection", None)
+        self._last_model_inspection = current
+        delta = None if previous is None else {
+            "previous": previous, "current": current,
+            "changed": current != previous,
+            "added_ids": sorted(set(current["geometry_ids"]) - set(previous["geometry_ids"])),
+            "removed_ids": sorted(set(previous["geometry_ids"]) - set(current["geometry_ids"])),
+            "scope": "Native model changes since this run's previous inspection, including manual GUI edits; origin is not inferred.",
+        }
         filt = args.geometry_filter or GeometryFilter()
         selected = set(snapshot.selectedGeometryIds)
         geoms = [
@@ -171,6 +182,7 @@ class InspectionTools:
             f"{len(geoms)} matching geometries",
             {
                 "model_ref": ref,
+                "changes_since_last_inspection": delta,
                 "file_name": snapshot.fileName,
                 "engine_context": snapshot.context.model_dump(),
                 "model_ref_scope": "current browser model instance; not a revision or frozen snapshot",

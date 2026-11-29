@@ -106,6 +106,10 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
         )
 
     def register_all(self):
+        from .render_tool import RenderInput, execute as render_views
+        self.register("vsp_render_views", RenderInput, lambda a: render_views(self, a),
+            "Render a frozen snapshot as native top/side/front/isometric orthographic PNG with a dimension grid. Explicit length units required. Optional CG/NP are supplied native coordinates, not inferred physics. Returns an image artifact for human review; does not edit the live model.",
+            host="page", effect="artifact", approval="auto", timeout_s=180)
         from .analysis_tool import AnalyzeInput, execute as analyze_native
         self.register("vsp_analyze", AnalyzeInput, lambda a: analyze_native(self, a),
             "Run hash-bound native VSPAERO sweep/stability (-stab), CompGeom/MassProps, ParasiteDrag, WaveDrag, BladeElement, GeometryAnalysis, SurfaceIntersection, "

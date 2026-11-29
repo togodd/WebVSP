@@ -9,6 +9,7 @@ export function bridgeLane(api: string): 'live' | 'isolated' | 'control' {
     'engineering_design_candidate_analyze', 'engineering_design_comp_mass',
     'engineering_design_python',
     'engineering_design_native_analysis',
+    'engineering_design_render_views',
   ]).has(api)) return 'isolated'
   if (new Set([
     'engineering_analysis_cancel', 'engineering_analysis_stop_run',
