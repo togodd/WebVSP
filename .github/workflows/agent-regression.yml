@@ -5,12 +5,14 @@ on:
     paths:
       - 'agent/**'
       - 'web/frontend/**'
+      - 'docs/trace-observability/complex-cases.json'
       - '.github/workflows/agent-regression.yml'
   push:
     branches: [main]
     paths:
       - 'agent/**'
       - 'web/frontend/**'
+      - 'docs/trace-observability/complex-cases.json'
       - '.github/workflows/agent-regression.yml'
   workflow_dispatch:
 
@@ -47,5 +49,5 @@ jobs:
           cache: npm
           cache-dependency-path: web/frontend/package-lock.json
       - run: npm ci
-      - run: npx vitest run
-      - run: npx tsc -b --pretty false
+      - run: npm test
+      - run: npm run typecheck

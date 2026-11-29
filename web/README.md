@@ -21,7 +21,9 @@ web\wasm\build_wasm.ps1               # -> web\frontend\public\wasm\ (after C++ 
 cd web\frontend; npm ci; npm run dev   # http://localhost:5173/ with hot reload
 ```
 
-- `npx tsc -b` type-checks the page; `npm run build` writes `web/frontend/dist`.
+- From `web/frontend`, run `npm test` for the application and Node script suites and
+  `npm run typecheck` for TypeScript. CI runs these same commands. `npm run build`
+  writes `web/frontend/dist`.
 - `web\wasm\serve.ps1 -Open` builds the page and serves the production build at
   http://localhost:4173/.
 - Hard-refresh after rebuilding the engine: the browser caches the module.

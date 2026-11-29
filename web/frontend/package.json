@@ -8,6 +8,8 @@
     "dev": "vite",
     "prebuild": "node scripts/check-native-modules.mjs && node scripts/copy-pyodide.mjs",
     "build": "tsc -b && vite build",
+    "test": "vitest run src && node --test scripts/*.test.mjs",
+    "typecheck": "tsc -b --pretty false",
     "lint": "oxlint",
     "preview": "vite preview"
   },
