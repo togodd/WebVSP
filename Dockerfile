@@ -43,7 +43,8 @@ COPY --from=engine /src/src/geom_api/VSP_Geom_API.h /src/src/geom_api/APIDefines
 COPY --from=engine /src/src/python_api/packages/openvsp/openvsp/ /python-source/openvsp/openvsp/
 COPY --from=engine /src/src/python_api/packages/degen_geom/degen_geom/ /python-source/degen_geom/degen_geom/
 COPY --from=engine /src/src/python_api/packages/utilities/utilities/ /python-source/utilities/utilities/
-ENV VSP_API_DIR=/api-source VSP_PYTHON_PACKAGES_DIR=/python-source
+COPY --from=engine /src/examples/scripts/python_scripts/Constants.py /python-source/examples/scripts/python_scripts/Constants.py
+ENV VSP_API_DIR=/api-source VSP_PYTHON_PACKAGES_DIR=/python-source VSP_EXAMPLES_DIR=/python-source/examples
 COPY --from=engine /src/web/frontend/public/wasm/ public/wasm/
 RUN VITE_WEBVSP_AGENT_SAME_ORIGIN=1 npm run build
 

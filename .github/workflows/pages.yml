@@ -124,6 +124,7 @@ jobs:
             src/python_api/packages/openvsp/openvsp
             src/python_api/packages/degen_geom/degen_geom
             src/python_api/packages/utilities/utilities
+            examples/scripts/python_scripts/Constants.py
 
       - uses: actions/setup-node@v4
         with:

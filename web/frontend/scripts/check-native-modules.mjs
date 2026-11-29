@@ -27,17 +27,22 @@ for (const file of [
   if (!a.equals(b)) throw new Error(`Original Python module drift: ${file}`)
 }
 // Example scripts import Constants at the top level, so it ships with the console.
-// The Docker frontend stage only copies web/frontend, so the comparison is skipped
-// there; a source checkout always has the original.
+// Both release frontends stage the original; a missing input must fail rather than
+// silently disabling the comparison.
 const constantsSource = resolve(process.env.VSP_EXAMPLES_DIR ?? resolve(frontend, '../../examples'),
   'scripts/python_scripts/Constants.py')
 const constantsBundled = resolve(frontend, 'src/dualWasmProbe/python/Constants.py')
+let constantsOriginal
 try {
-  if (!(await readFile(constantsSource)).equals(await readFile(constantsBundled))) {
-    throw new Error('Bundled example Constants.py drifted from examples/scripts/python_scripts/Constants.py')
-  }
+  constantsOriginal = await readFile(constantsSource)
 } catch (error) {
-  if (error.code !== 'ENOENT') throw error
+  if (error.code === 'ENOENT') {
+    throw new Error(`Missing example Constants.py at ${constantsSource}; stage examples/scripts/python_scripts or set VSP_EXAMPLES_DIR`)
+  }
+  throw error
+}
+if (!constantsOriginal.equals(await readFile(constantsBundled))) {
+  throw new Error('Bundled example Constants.py drifted from examples/scripts/python_scripts/Constants.py')
 }
 const apiDir = process.env.VSP_API_DIR ?? resolve(frontend, '../../src/geom_api')
 const defines = await readFile(resolve(apiDir, 'APIDefines.h'), 'utf8')
