@@ -183,6 +183,9 @@ request, and records the exact tool sequence.
   Agent could not see `design_candidate_create`; after keeping that tool discoverable, the
   same flow created a one-wing candidate `ef749dc7…` (geometry_count=1) from the blank
   base without reading or editing the live model.
+- **Component edit:** a real Agent created the 18° candidate, edited the same station to
+  20° with `design_component_edit` (previous 18.0, actual 20.0, recomputed=false), and
+  independently inspected 20.0. Totals stayed 78/40/2.2; only the outer LE sweep changed.
 - **Candidate settings:** a real candidate read with `include_analysis_settings=true`
   returned all 13 native VSPAERO settings (MachStart=0, BetaStart=0, ReCref=1e7, ...,
   RefFlag=0) after the validator stopped comparing them to the 15-field override schema.
