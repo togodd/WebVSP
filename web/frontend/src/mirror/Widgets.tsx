@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { api } from '../api/client'
 import { useStore } from '../store'
 import { GeomContextMenu, type GeomMenuAnchor } from './GeomContextMenu'
@@ -8,14 +8,7 @@ import { ALIGN, BUTTON_TYPE, boxStyle, browserCell, isGray, labelText, modsOf, p
 import { GlBody, ImageBody } from './Custom'
 import { childKey, sendMirror, useMirror } from './store'
 import type { MenuItem, MWidget, TreeItem } from './types'
-
-/** Window being rendered: its id, and a function mapping client coords to FLTK window coords. */
-export interface WinCtx {
-  win: number
-  geomBrowser?: { tree: number; middle: number; left: number; right: number; width: number; offsetX: number }
-  toWin: (clientX: number, clientY: number) => [number, number]
-}
-export const WindowContext = createContext<WinCtx>({ win: 0, toWin: () => [0, 0] })
+import { WindowContext } from './windowContext'
 
 const NO_CHILDREN: number[] = []
 

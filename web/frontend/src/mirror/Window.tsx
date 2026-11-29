@@ -9,7 +9,8 @@ import { MENU, labelText, shortcutOf, shortcutText } from './fltk'
 import { geomBrowserLayout, geomCommandsAvailable, isTextOrUtility } from './geomBrowserActions'
 import { sendMirror, useMirror } from './store'
 import type { MenuItem, MWidget, MWindow } from './types'
-import { Children, WindowContext } from './Widgets'
+import { Children } from './Widgets'
+import { WindowContext } from './windowContext'
 
 /** One mirrored FLTK window drawn at its native layout, scaled by `scale`. */
 export function MirrorWindow({ win, scale = 1 }: { win: MWindow; scale?: number }) {

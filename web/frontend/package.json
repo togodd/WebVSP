@@ -10,6 +10,7 @@
     "build": "tsc -b && vite build",
     "test": "vitest run src && node --test scripts/*.test.mjs",
     "typecheck": "tsc -b --pretty false",
+    "check:cycles": "node scripts/check-module-cycles.mjs",
     "lint": "oxlint",
     "preview": "vite preview"
   },

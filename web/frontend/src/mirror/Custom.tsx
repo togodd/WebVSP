@@ -3,7 +3,7 @@ import { t, useLocale } from '../i18n'
 import { modsOf } from './fltk'
 import { sendMirror } from './store'
 import type { GlDraw, MWidget } from './types'
-import { WindowContext } from './Widgets'
+import { WindowContext } from './windowContext'
 
 /** Forward pointer/wheel input on a custom-drawn widget to the real FLTK widget. */
 function useRawInput() {

@@ -51,4 +51,5 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run typecheck
+      - run: npm run check:cycles
       - run: npm run lint
