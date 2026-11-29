@@ -87,8 +87,10 @@ request, and records the exact tool sequence.
   `XSec_2 Sweep=15.0` in native units; `evidence_verify` returned `pass`.
 - **Build totals:** a create receipt was sufficient to report
   `TotalSpan=40`, `TotalArea=78`, `TotalChord=2.2`, `TotalAR=20.4738` with no inspect call.
-- **Large model:** `uber2.vsp3` first read timed out, the retry succeeded with 24
-  geometries and the correct parent hierarchy.
+- **Large model:** an earlier 24-geometry public model read succeeded after a retry.
+  A later `uber2.vsp3` (879 KB) attempt did **not** return within a 300 s page timeout in
+  the headless harness, even after retries; that remains an open environment limitation,
+  not a claimed success.
 - **Skill precondition:** a create task first received `SKILL_REQUIRED`, loaded
   `vsp-parameters` (including sections), then built the candidate.
 - **Saved-object binding:** a save task returned the exact durable SHA-256 and
