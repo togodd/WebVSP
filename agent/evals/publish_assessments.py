@@ -16,7 +16,8 @@ from optimization_metrics import deterministic_score
 
 
 def main():
-    parser=argparse.ArgumentParser();parser.add_argument('directory',type=Path);args=parser.parse_args()
+    parser=argparse.ArgumentParser();parser.add_argument('directory',type=Path)
+    parser.add_argument('--cases',default='C1,C2,C3,C4,C5,C6,C7,C8');args=parser.parse_args()
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'backend'))
     from app.config import load_env_file
     load_env_file()
@@ -32,6 +33,7 @@ def main():
     try:
         examples={e.inputs['case_id']:e for e in client.list_examples(dataset_id=remote['dataset_id'])}
         for report in reports:
+            if report['case_id'] not in args.cases.split(','):continue
             cid=report['case_id'];evidence=json.loads((args.directory/(cid+'.json')).read_text())
             rid=uuid4()
             client.create_run(name=f"{manifest['variant']}.{cid}.assessment.reviewed",id=rid,run_type='chain',

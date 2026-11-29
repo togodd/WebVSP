@@ -1,0 +1,249 @@
+{
+  "backup": "/home/togo/.local/state/webvsp/backups/agent-optimization-20261129T135250Z",
+  "all_previous_ids_preserved": true,
+  "missing_ids": {},
+  "resource_files_unchanged": true,
+  "changed_resource_files": [],
+  "table_counts": {
+    "projects": {
+      "before": 1,
+      "after": 1
+    },
+    "design_revisions": {
+      "before": 0,
+      "after": 0
+    },
+    "requirements": {
+      "before": 0,
+      "after": 0
+    },
+    "assumptions": {
+      "before": 0,
+      "after": 0
+    },
+    "constraints": {
+      "before": 0,
+      "after": 0
+    },
+    "concepts": {
+      "before": 0,
+      "after": 0
+    },
+    "sizing_results": {
+      "before": 0,
+      "after": 0
+    },
+    "decisions": {
+      "before": 0,
+      "after": 0
+    },
+    "approvals": {
+      "before": 0,
+      "after": 0
+    },
+    "tool_executions": {
+      "before": 0,
+      "after": 0
+    },
+    "design_docs": {
+      "before": 0,
+      "after": 0
+    },
+    "model_calls": {
+      "before": 0,
+      "after": 0
+    },
+    "task_ledgers": {
+      "before": 0,
+      "after": 0
+    },
+    "artifacts": {
+      "before": 0,
+      "after": 0
+    },
+    "tasks": {
+      "before": 0,
+      "after": 0
+    },
+    "task_events": {
+      "before": 0,
+      "after": 0
+    },
+    "events": {
+      "before": 1,
+      "after": 1
+    },
+    "a3_threads": {
+      "before": 1,
+      "after": 1
+    },
+    "a3_runs": {
+      "before": 0,
+      "after": 0
+    },
+    "a3_run_hosts": {
+      "before": 0,
+      "after": 0
+    },
+    "a3_run_audit": {
+      "before": 0,
+      "after": 0
+    },
+    "a3_events": {
+      "before": 0,
+      "after": 0
+    },
+    "a3_approvals": {
+      "before": 0,
+      "after": 0
+    },
+    "a3_provider": {
+      "before": 0,
+      "after": 0
+    },
+    "a3_provider_models": {
+      "before": 0,
+      "after": 0
+    },
+    "a3_grants": {
+      "before": 0,
+      "after": 0
+    },
+    "a3_verifications": {
+      "before": 8,
+      "after": 8
+    },
+    "a3_memory": {
+      "before": 0,
+      "after": 0
+    },
+    "a3_assets": {
+      "before": 0,
+      "after": 0
+    },
+    "a3_skills": {
+      "before": 9,
+      "after": 17
+    },
+    "a3_knowledge_sources": {
+      "before": 0,
+      "after": 0
+    },
+    "a3_knowledge_fts_data": {
+      "before": 2,
+      "after": 2
+    },
+    "a3_knowledge_fts_idx": {
+      "before": 0,
+      "after": 0
+    },
+    "a3_knowledge_fts_content": {
+      "before": 0,
+      "after": 0
+    },
+    "a3_knowledge_fts_docsize": {
+      "before": 0,
+      "after": 0
+    },
+    "a3_knowledge_fts_config": {
+      "before": 1,
+      "after": 1
+    },
+    "a3_knowledge_chunks": {
+      "before": 0,
+      "after": 0
+    },
+    "vec_chunks_info": {
+      "before": 4,
+      "after": 4
+    },
+    "vec_chunks_chunks": {
+      "before": 0,
+      "after": 0
+    },
+    "vec_chunks_rowids": {
+      "before": 0,
+      "after": 0
+    },
+    "vec_chunks_vector_chunks00": {
+      "before": 0,
+      "after": 0
+    },
+    "vec_chunks_metadatachunks00": {
+      "before": 0,
+      "after": 0
+    },
+    "vec_chunks_metadatatext00": {
+      "before": 0,
+      "after": 0
+    },
+    "vec_chunks_metadatachunks01": {
+      "before": 0,
+      "after": 0
+    },
+    "vec_chunks_metadatatext01": {
+      "before": 0,
+      "after": 0
+    },
+    "a3_engineering_tasks": {
+      "before": 0,
+      "after": 0
+    },
+    "a3_task_usage": {
+      "before": 0,
+      "after": 0
+    },
+    "a3_task_receipts": {
+      "before": 0,
+      "after": 0
+    },
+    "a3_task_questions": {
+      "before": 0,
+      "after": 0
+    }
+  },
+  "enabled_skills": [
+    [
+      "aircraft-conceptual-workflow",
+      "2.0.0"
+    ],
+    [
+      "airfoil-and-planform",
+      "2.0.1"
+    ],
+    [
+      "constraint-and-sizing",
+      "2.0.0"
+    ],
+    [
+      "evidence-and-requirements",
+      "2.0.0"
+    ],
+    [
+      "stability-and-trim",
+      "2.0.1"
+    ],
+    [
+      "vsp-modeling-recipes",
+      "2.0.0"
+    ],
+    [
+      "vsp-parameters",
+      "2.0.0"
+    ],
+    [
+      "vspaero-result-audit",
+      "2.0.0"
+    ]
+  ],
+  "http_smoke": "passed on http://127.0.0.1:8090",
+  "browser_smoke": "passed with disposable data before upgrade",
+  "model": "deepseek-v4.1-flash",
+  "tracing": false,
+  "audit": true,
+  "image_ids": {
+    "webvsp:agent-optimization": "sha256:9966be0c4491d0fa79944e3647b7af71050faa6e1b2380fe6a31351b99672987",
+    "webvsp-agent:agent-optimization": "sha256:ae0488d2d84690aa00e10821e4cae6462e518a8b2ddcd9e126d4c62cf81b5528"
+  },
+  "disclosure_source_sha256": "d32f8ccd0fde23a6f5fdd2a2479897264b4f0909dde978d19205eb50554dc93d"
+}
