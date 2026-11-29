@@ -21,7 +21,7 @@ def assess(case: dict, evidence: dict) -> dict:
     failed = [r for r in results if r.get('ok') is False]
     answer = '\n'.join(str(e['payload'].get('content', '')) for e in events if e['type'] == 'assistant_message')
     issues, harness_issues = [], []
-    if evidence.get('status') != 'done' and not (case['id'] == 'C2' and evidence.get('status') == 'waiting_question'):
+    if evidence.get('status') != 'done' and not (case['id'] in {'C2','C8'} and evidence.get('status') == 'waiting_question'):
         issues.append('turn_not_complete')
     if len(models) > case['max_model_calls']:
         issues.append('model_budget_exceeded')

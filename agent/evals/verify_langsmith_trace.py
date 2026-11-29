@@ -74,6 +74,7 @@ def reconcile(runs: list[dict], evidence: dict) -> dict:
 
 def main():
     import argparse
+    from itertools import islice
     import os
     from pathlib import Path
     import sys
@@ -105,18 +106,26 @@ def main():
         try:
             if cache.exists():all_runs=json.loads(cache.read_text())
             else:
-                all_runs=[r.model_dump(mode='json') for r in c.list_runs(project_name=remote['project_name'],filter=query,
-                    limit=5000,select=['id','name','run_type','parent_run_id','extra','prompt_tokens','completion_tokens'])]
-                if len(all_runs)>=5000:raise ValueError('Trace projection limit reached')
-                outcomes={str(r.id):r.outputs for r in c.list_runs(project_name=remote['project_name'],
-                    filter='and('+query+',eq(name,"webvsp.tool.dispatch"))',limit=5000,select=['id','outputs'])}
+                # The API caps each requested page; islice bounds the complete
+                # cursor stream without sending an invalid 5000-row page limit.
+                all_runs=[r.model_dump(mode='json') for r in islice(c.list_runs(project_name=remote['project_name'],filter=query,
+                    select=['id','name','run_type','parent_run_id','extra','prompt_tokens','completion_tokens']),5001)]
+                if len(all_runs)>5000:raise ValueError('Trace projection limit reached')
+                outcome_rows=list(islice(c.list_runs(project_name=remote['project_name'],
+                    filter='and('+query+',eq(name,"webvsp.tool.dispatch"))',select=['id','outputs']),5001))
+                if len(outcome_rows)>5000:raise ValueError('Outcome projection limit reached')
+                outcomes={str(r.id):r.outputs for r in outcome_rows}
                 for r in all_runs:
                     if str(r['id']) in outcomes:r['outputs']=outcomes[str(r['id'])]
                 cache.write_text(json.dumps(all_runs))
             runs=[r for r in all_runs if _meta(r).get('webvsp_run_id') in run_ids]
             report[path.stem]={'case_id':path.stem,'query_status':'complete',**reconcile(runs,evidence)}
         except Exception as error:
-            report[path.stem]={'case_id':path.stem,'query_status':'unavailable','error_type':type(error).__name__,'issues':None}
+            # Classify without exposing the SDK's URL, headers or body.
+            import re
+            status=re.search(r'\b(400|401|403|404|408|429|500|502|503|504)\b',str(error))
+            report[path.stem]={'case_id':path.stem,'query_status':'unavailable','error_type':type(error).__name__,
+                              'http_status':int(status.group()) if status else None,'issues':None}
             report_path.write_text(json.dumps(list(report.values()),indent=2))
             break
         report_path.write_text(json.dumps(list(report.values()),indent=2))

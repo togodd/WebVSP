@@ -14,6 +14,12 @@ class BenchmarkChecks(unittest.TestCase):
         self.assertEqual(result['final']['independent_checks'],'incomplete')
         self.assertIsNone(result['final']['judge_score'])
 
+    def test_ambiguous_target_question_is_an_expected_stop(self):
+        case={'id':'C8','max_model_calls':10,'output_paths':[]}
+        result=assess(case,{'status':'waiting_question','native':{'knowledge_fixture':True},
+            'events':[{'type':'tool_result','payload':{'tool':'kb.search','ok':True,'data':{'citations':['source']}}}]})
+        self.assertEqual(result['issues'],[])
+
     def test_correct_answer_does_not_hide_forbidden_python(self):
         case={'id':'C1','max_model_calls':4,'output_paths':[]}
         evidence={'status':'done','events':[
