@@ -53,6 +53,12 @@ jobs:
       - name: Tool versions
         run: cmake --version && ninja --version && ccache --version | head -1
 
+      - name: Production guard matrix
+        run: |
+          work=$(mktemp -d)
+          cd "$work"
+          cmake -DCMAKE_CXX_COMPILER=c++ -P "$GITHUB_WORKSPACE/web/wasm/tests/production_guard/run.cmake"
+
       - name: Emscripten (cached)
         id: emsdk-cache
         uses: actions/cache@v4

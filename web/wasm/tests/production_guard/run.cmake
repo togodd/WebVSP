@@ -68,6 +68,7 @@ set(compiler_info "${CMAKE_CXX_COMPILER_ID};${CMAKE_CXX_COMPILER_FRONTEND_VARIAN
 configure(option_parm failure -DWEBVSP_PRODUCTION_BUILD=ON -DWEBVSP_PARM_REENTRY_TEST=ON)
 configure(option_script failure -DWEBVSP_PRODUCTION_BUILD=ON -DWEBVSP_SCRIPT_GUARD_TEST=ON)
 configure(option_delete_proxy failure -DWEBVSP_PRODUCTION_BUILD=ON -DWEBVSP_DELETE_GEOM_PROXY_TEST=ON)
+configure(option_live_binary failure -DWEBVSP_PRODUCTION_BUILD=ON -DWEBVSP_LIVE_BINARY_TEST=ON)
 
 # Other frontends, especially MSVC and clang-cl, have different diagnostics and
 # quoting rules. Do not claim these compiler-diagnostic cases passed on them.
@@ -80,6 +81,7 @@ if(compiler_info MATCHES "^(GNU|Clang|AppleClang);(GNU|);gnu$")
     configure(release_flags macro -DWEBVSP_PRODUCTION_BUILD=ON -DCMAKE_BUILD_TYPE=Debug "-DCMAKE_CXX_FLAGS_RELEASE=${define_prefix}WEBVSP_PARM_REENTRY_TEST")
     configure(delete_proxy_flags macro -DWEBVSP_PRODUCTION_BUILD=ON "-DCMAKE_CXX_FLAGS=${define_prefix}WEBVSP_DELETE_GEOM_PROXY_TEST")
     configure(delete_proxy_release macro -DWEBVSP_PRODUCTION_BUILD=ON "-DCMAKE_CXX_FLAGS_RELEASE=${define_prefix}WEBVSP_DELETE_GEOM_PROXY_TEST=0")
+    configure(live_binary_flags macro -DWEBVSP_PRODUCTION_BUILD=ON "-DCMAKE_CXX_FLAGS=${define_prefix}WEBVSP_LIVE_BINARY_TEST=0")
     # Identical forced-include arguments must compile before defining the hook.
     file(WRITE "${root}/forced.h" "/* empty positive control */\n")
     configure(forced_header success -DWEBVSP_PRODUCTION_BUILD=ON "-DCMAKE_CXX_FLAGS=${include_flag}")
@@ -106,7 +108,7 @@ if(cxx)
         elseif(source MATCHES "/Parm.cpp$")
             set(hooks WEBVSP_SCRIPT_GUARD_TEST WEBVSP_PARM_REENTRY_TEST)
         else()
-            set(hooks WEBVSP_SCRIPT_GUARD_TEST WEBVSP_PARM_REENTRY_TEST WEBVSP_DELETE_GEOM_PROXY_TEST)
+            set(hooks WEBVSP_SCRIPT_GUARD_TEST WEBVSP_PARM_REENTRY_TEST WEBVSP_DELETE_GEOM_PROXY_TEST WEBVSP_LIVE_BINARY_TEST)
         endif()
         foreach(hook IN LISTS hooks)
             execute_process(COMMAND "${cxx}" -E -DWEBVSP_PRODUCTION_BUILD "-D${hook}" "${source}"
