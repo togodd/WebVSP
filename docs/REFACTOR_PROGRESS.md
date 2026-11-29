@@ -155,3 +155,5 @@ VSPAERO 验收。
 - P2：Docker CI 的 pull_request/push 过滤器加入 `src/**`、`Libraries/**`，并对照
   Dockerfile 补入 examples、TestXSec、许可证、CHANGELOG、图标等构建输入；普通目录内
   Markdown 仍跳过完整构建。路径匹配检查覆盖两种事件、原生源码、三方库和文档例外。
+- 全量回归发现 wire-audit 的 unbound 测试仍断言已退役 `analysis_submit` 的旧 schema；
+  改为断言两个退役工具不会进入模型工具列表，浏览器绑定工具的 schema 检查保留。

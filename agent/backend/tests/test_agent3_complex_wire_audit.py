@@ -165,7 +165,7 @@ def _check_declared_tools(definitions, expected_names, registry_digest, bound):
         assert not {"design_candidate_build", "design_candidate_edit", "agent_workspace_write_bytes"} & functions.keys()
     else:
         required.update(analysis_status={"task_id"}, workspace_write={"path", "text"})
-        assert set(functions["analysis_submit"]["parameters"]["properties"]) == {"alpha_start", "alpha_end", "alpha_npts"}
+        assert {"analysis_submit", "geometry_build"}.isdisjoint(functions)
         assert "geometry_inspect" not in functions
     for name, fields in required.items():
         parameters = functions[name]["parameters"]
