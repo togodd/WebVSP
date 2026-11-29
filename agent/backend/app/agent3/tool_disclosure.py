@@ -28,6 +28,10 @@ HINTS = {
     'aero_eval': r'求解|扫描|气动|比较|收敛|分析|VSPAERO|sweep|aerodynamic|solver|analyse|analyz|compar',
     'workspace_ops': r'保存|文件|另存|目录|Python|save|file|workspace|folder',
 }
+EXPLICIT_TOOLS = {
+    'python_run': r'python|pyodide',
+    'design_candidate_apply': r'应用|替换实时|apply|replace\s+(?:the\s+)?live',
+}
 
 
 def group_for(name):
@@ -37,7 +41,7 @@ def group_for(name):
 def intent_text(text: str) -> str:
     # A prohibition is not a request to expose that capability. This only ranks
     # tools; the registry and HITL remain the authority for effects/permissions.
-    return re.sub(r'(?:不要|不必|无需|禁止|不得|不允许|不运行|不调用|不建模)[^，。；;,\n]*|\b(?:do not|don\x27t|without)\b[^,.;\n]*', '', text, flags=re.I)
+    return re.sub(r'(?:不要|不必|无需|禁止|不得|不允许|不运行|不调用|不建模|不替换|不应用)[^，。；;,\n]*|\b(?:do not|don\x27t|without)\b[^,.;\n]*', '', text, flags=re.I)
 
 
 class ToolDisclosureMiddleware(AgentMiddleware):
@@ -47,6 +51,7 @@ class ToolDisclosureMiddleware(AgentMiddleware):
         text = intent_text(str(last.content)) if last else ''
         groups = {g for g,p in HINTS.items() if re.search(p,text,re.I)}
         selected = set(CORE)
+        discovered = set()
         for message in messages:
             if not isinstance(message, ToolMessage) or getattr(message,'status',None) == 'error':
                 continue
@@ -59,10 +64,16 @@ class ToolDisclosureMiddleware(AgentMiddleware):
             if not isinstance(data,dict): continue
             if message.name == 'tool_group_activate' and data.get('group') in GROUPS:
                 groups.add(data['group'])
+                discovered.update(GROUPS[data['group']])
             if message.name == 'capability_find':
-                selected.update(t['name'] for t in data.get('tools',[]) if isinstance(t,dict) and isinstance(t.get('name'),str))
+                discovered.update(t['name'] for t in data.get('tools',[]) if isinstance(t,dict) and isinstance(t.get('name'),str))
             # Keep tools already used in this conversation available for readback/recovery.
             if message.name: selected.add(message.name)
         for group in groups: selected.update(GROUPS[group])
+        # CAD/file intent alone does not request live replacement or arbitrary
+        # Python. Explicit discovery can still expose them; HITL remains in force.
+        for name, pattern in EXPLICIT_TOOLS.items():
+            if name not in discovered and not re.search(pattern,text,re.I):selected.discard(name)
+        selected.update(discovered)
         tools = [t for t in request.tools if getattr(t,'name',None) in selected]
         return handler(request.override(tools=tools))

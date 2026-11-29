@@ -34,6 +34,18 @@ def test_prohibited_operations_do_not_activate_groups_but_requested_save_does():
     assert 'workspace_save_candidate' in ToolDisclosureMiddleware().wrap_model_call(request,apply)
 
 
+def test_isolated_creation_and_save_do_not_offer_live_apply_or_python():
+    names=['design_new_base','workspace_save_candidate','design_candidate_apply','python_run']
+    request=Request(messages=[HumanMessage(content='创建飞翼，保存文件，不替换实时模型，不运行Python。')],tools=[SimpleNamespace(name=n) for n in names])
+    offered=lambda r:[t.name for t in r.tools]
+    middleware=ToolDisclosureMiddleware()
+    assert middleware.wrap_model_call(request,offered)==names[:2]
+    request.messages=[HumanMessage(content='应用候选并运行Python检查。')]
+    assert set(names[2:])<=set(middleware.wrap_model_call(request,offered))
+    request.messages=[HumanMessage(content='创建飞翼'),ToolMessage(name='tool_group_activate',tool_call_id='discovery',content=json.dumps({'ok':True,'data':{'group':'workspace_ops'}}))]
+    assert 'python_run' in middleware.wrap_model_call(request,offered)
+
+
 def test_projection_remains_parseable_and_keeps_identity_and_quality():
     payload={'ok':True,'summary':'inspection','data':{'candidate_ref':'candidate-a','snapshot_sha256':'a'*64,
              'quality':{'grade':'unusable'},'parameters':[{'name':f'parm{i}','value':i,'detail':'x'*200} for i in range(1000)]}}
