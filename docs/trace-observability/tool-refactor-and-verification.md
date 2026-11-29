@@ -186,6 +186,10 @@ request, and records the exact tool sequence.
 - **Component edit:** a real Agent created the 18° candidate, edited the same station to
   20° with `design_component_edit` (previous 18.0, actual 20.0, recomputed=false), and
   independently inspected 20.0. Totals stayed 78/40/2.2; only the outer LE sweep changed.
+- **Candidate save:** a real Agent saved the 18° candidate to `saves/candidate18.vsp3`
+  with `overwrite=false`; the receipt reported 103901 bytes, durability `verified`, and
+  `file_version == durable_sha256`. The live model stayed unchanged and the Agent
+  distinguished the save target from the automatic `candidates/` archive.
 - **Candidate settings:** a real candidate read with `include_analysis_settings=true`
   returned all 13 native VSPAERO settings (MachStart=0, BetaStart=0, ReCref=1e7, ...,
   RefFlag=0) after the validator stopped comparing them to the 15-field override schema.
