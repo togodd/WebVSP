@@ -1,14 +1,15 @@
 import { readSweepResults } from './solverResults'
 import type { IsolatedEngine } from './engine'
 import type { ModelQueries } from './model'
-import type { IsolatedSweepResult, WorkerRequest } from './types'
+import type { IsolatedSweepResult, IsolatedStabilityResult, WorkerRequest } from './types'
+import { readStability, solverProducts } from './stability'
 import { BASE, DOUBLE, finite, INT, MESH, packet, sha256, STRING, SWEEP } from './utils'
 export async function runSweep(
   engine: IsolatedEngine,
   model: ModelQueries,
   request: Extract<WorkerRequest, { kind: 'sweep' }>,
   snapshotSha256: string,
-): Promise<IsolatedSweepResult> {
+): Promise<IsolatedSweepResult | IsolatedStabilityResult> {
   const { call, sweepSettingContainer, sweepConfigKeys, settingParm } = model
   const { fs } = engine
   const analysisType = {
@@ -84,7 +85,7 @@ export async function runSweep(
     if (inputs.UseModeFlag !== 0 || inputs.CGUseModeFlag !== 0) {
       throw new Error('Isolated alpha sweeps require VSPAERO geometry and CG sets instead of modes')
     }
-    if (inputs.PropBladesMode !== 0 || inputs.UnsteadyType !== 0 || inputs.NoiseCalcFlag !== 0) {
+    if (inputs.PropBladesMode !== 0 || !request.stability && inputs.UnsteadyType !== 0 || inputs.NoiseCalcFlag !== 0) {
       throw new Error(
         'Isolated alpha sweeps require the captured steady, static-blade VSPAERO configuration',
       )
@@ -102,6 +103,7 @@ export async function runSweep(
     }
     return {
       ...sweepSettings,
+      UnsteadyType: request.stability ? 1 : 0,
       NCPU: 1,
       UseModeFlag: 0,
       StopBeforeRun: 0,
@@ -139,7 +141,8 @@ export async function runSweep(
     throw new Error('VSPAERO did not finish with a verifiable solver result')
   if ((await call('liveResultName', rootId)) !== 'VSPAERO_Wrapper')
     throw new Error('Unexpected VSPAERO result root')
-  return readSweepResults(
+  if (request.stability) return readStability(engine, request, snapshotSha256, rootId, meshSha256, sweepInputs, geometryInputs)
+  const result = await readSweepResults(
     engine,
     model,
     request,
@@ -149,4 +152,6 @@ export async function runSweep(
     sweepInputs,
     geometryInputs,
   )
+  if (request.products) result.products = await solverProducts(engine)
+  return result
 }

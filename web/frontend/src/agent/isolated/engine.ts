@@ -50,10 +50,10 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
       request.t !== 'spawn' ||
       !/^vspaero(?:\.exe)?$/i.test(request.cmd?.split('/').pop() ?? '') ||
       cwd !== WORK ||
-      args?.length !== 3 ||
+      !args || (args.length !== 3 && args.length !== 4) ||
       args[0] !== '-omp' ||
       args[1] !== '1' ||
-      args[2] !== BASE
+      args[args.length - 1] !== BASE || (args.length === 4 && args[2] !== '-stab')
     ) {
       vsp.processExit(id, 127)
       throw new Error('Unexpected external process during isolated VSPAERO sweep')
@@ -97,16 +97,17 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
           vsp.processOutput(id, data.text)
         } else if (data.type === 'exit') {
           if (data.code === 0) {
-            const required = new Set([`${BASE}.history`, `${BASE}.polar`])
-            // Native result readers only need these files for steady analysis. The
-            // program worker also returns large viewer products which we discard.
+            const required = new Set([`${BASE}.history`, `${BASE}${args.includes('-stab') ? '.stab' : '.polar'}`])
+            let outputSize = 0
             for (const output of data.files) {
               if (!output.data.byteLength) continue
-              if (required.delete(output.path) || output.path === `${BASE}.lod`)
+              outputSize += output.data.byteLength
+              if (outputSize > 128 * 1024 * 1024) throw new Error('VSPAERO output exceeds 128 MiB')
+              if (required.delete(output.path) || ['.lod','.adb','.adb.cases'].some(suffix => output.path === BASE + suffix))
                 fs.writeFile(output.path, output.data)
             }
             if (required.size)
-              throw new Error('VSPAERO did not produce nonempty history and polar files')
+              throw new Error('VSPAERO did not produce the required nonempty history and polar/stability files')
           }
           exit(data.code)
         }

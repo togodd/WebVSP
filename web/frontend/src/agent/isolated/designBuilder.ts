@@ -39,7 +39,7 @@ export function createDesignBuilder(
     const resolution = createDesignResolution(model, state)
     const parameters = createDesignParameters(model, state, resolution)
     const { unchanged, converted } = parameters
-    await applyDesignOperations(operations, model, state, resolution, parameters)
+    await applyDesignOperations(operations, model, state, resolution, parameters, fs)
     const { path, drifted, airfoilDrift, displayMeshes, warnings, planform, totals } =
       await validateDesign(model, measurements, state, resolution, converted, request)
     const candidate = new Uint8Array(fs.readFile(path))

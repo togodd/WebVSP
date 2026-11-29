@@ -4,12 +4,16 @@ import type { DesignOperation, DesignSurface } from './types'
 import type { DesignBuildState } from './designState'
 import type { DesignResolution } from './designResolution'
 import type { DesignParameters } from './designParameters'
+import { isNativeOperation, applyNativeOperation } from './nativeOperations'
+import { applyAirfoilProfile } from './airfoilOperation'
+import type { VspModule } from './engineTypes'
 export async function applyDesignOperations(
   operations: DesignOperation[],
   model: ModelQueries,
   state: DesignBuildState,
   resolution: DesignResolution,
   parameters: DesignParameters,
+  fs: VspModule['FS'],
 ) {
   const { call } = model
   const { refs, ids, types, airfoilChecks, readback, geometryNames } = state
@@ -18,7 +22,11 @@ export async function applyDesignOperations(
   const resolutionErrors: string[] = []
   for (const [operationIndex, op] of operations.entries()) {
     try {
-      if (op.kind === 'set_container_parameter') {
+      if (op.kind === 'set_airfoil_profile') {
+        await applyAirfoilProfile(op, model, state, resolution, parameters, fs)
+      } else if (isNativeOperation(op)) {
+        await applyNativeOperation(op, model, state, resolution)
+      } else if (op.kind === 'set_container_parameter') {
         if ((op.container_id === undefined) === (op.container_name === undefined) || !Number.isFinite(op.value))
           throw new Error('A finite value and exactly one container selector are required')
         const id = op.container_id ?? await model.containerId(op.container_name!)

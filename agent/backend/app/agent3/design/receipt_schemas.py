@@ -136,6 +136,7 @@ class ReadParameter(Strict):
 
 class ReadOperation(Strict):
     kind: Literal[
+        "set_airfoil_profile", "batch_set_parameters", "set_geom_set", "set_mass_props", "transform_geometry", "add_parm_link", "add_control_surface",
         "add_geometry",
         "set_parameter",
         "set_container_parameter",
@@ -164,7 +165,8 @@ class ReadOperation(Strict):
         | None
     ) = None
     naca4: str | None = None
-    parameters: list[ReadParameter] | None = Field(default=None, max_length=4)
+    details: dict | None = None
+    parameters: list[ReadParameter] | None = Field(default=None, max_length=128)
 
     @field_validator("geometry_id", "ref", "section_id", "naca4", mode="before")
     @classmethod

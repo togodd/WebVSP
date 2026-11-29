@@ -121,10 +121,19 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
     }
   }
   if (api === 'engineering_design_candidate_create' || api === 'engineering_design_candidate_analyze' ||
-      api === 'engineering_design_candidate_inspect' || api === 'engineering_design_candidate_preview' || api === 'engineering_design_comp_mass' || api === 'engineering_design_python') {
+      api === 'engineering_design_candidate_inspect' || api === 'engineering_design_candidate_preview' || api === 'engineering_design_comp_mass' || api === 'engineering_design_python' || api === 'engineering_design_native_analysis') {
     try {
       const bytes = await decode(args, target)
       const name = typeof args.model_name === 'string' ? args.model_name : ''
+      if (api === 'engineering_design_native_analysis') {
+        const { runIsolatedNativeAnalysis } = await import('./isolatedSweep')
+        const result = await runIsolatedNativeAnalysis({ bytes, name }, args.options as import('./isolated/types').NativeAnalysisOptions, { signal })
+        return { ...result, products: await Promise.all(result.products.map(async product => {
+          const encoded = await encode(product.bytes)
+          return { name: product.name, snapshot_sha256: encoded.snapshot_sha256,
+            snapshot_size: encoded.snapshot_size, snapshot_base64: encoded.snapshot_base64 }
+        })) }
+      }
       if (api === 'engineering_design_python') {
         const { runIsolatedPython } = await import('./isolatedSweep')
         const result = await runIsolatedPython({ bytes, name }, args.code as string,

@@ -120,7 +120,11 @@ def sweep_record(result: Any, inputs: dict[str, Any]) -> dict[str, Any]:
         cmy = row.get("cmy")
         if cmy is not None and (type(cmy) not in {int, float} or not math.isfinite(cmy)):
             raise ValueError("The isolated solver returned an invalid pitching moment")
+        forces = {key: row[key] for key in ("cfx", "cfy", "cfz", "cmx", "cmz") if key in row}
+        if any(type(value) not in {int, float} or not math.isfinite(value) for value in forces.values()):
+            raise ValueError("The isolated solver returned invalid force/moment components")
         cases.append({"alpha": row["alpha_deg"], "cl": row["cl"], "cd": row["cd"], "ld": row["ld"], "cmy": cmy,
+                      **forces,
                       "mach": row["mach"], "beta": row["beta_deg"], "reynolds": row["reynolds"],
                       "residual": row["log10_max_residual"], "history_id": history,
                       "converged": row["log10_max_residual"] <= MAX_LOG10_RESIDUAL})
@@ -135,7 +139,8 @@ def sweep_record(result: Any, inputs: dict[str, Any]) -> dict[str, Any]:
     return {"mode": "sweep", "provenance": PROVENANCE, "inputs": inputs,
             "solver": solver, "geometry_inputs": result.get("geometryInputs"),
             "sweep_inputs": result.get("sweepInputs"), "reference": result.get("reference"),
-            "convergence_threshold": MAX_LOG10_RESIDUAL, "cases": cases}
+            "convergence_threshold": MAX_LOG10_RESIDUAL, "cases": cases,
+            "spanwise_loads": result.get("spanwise_loads", [])}
 
 
 def collect_isolated_sweep(state: Any, context: TaskContext) -> dict[str, Any]:

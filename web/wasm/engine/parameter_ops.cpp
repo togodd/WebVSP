@@ -3,6 +3,7 @@
 #endif
 
 #include "engine_state.h"
+#include "LinkMgr.h"
 
 namespace webvsp
 {
@@ -24,7 +25,83 @@ string ParmInfoJson( const string &id )
 
 bool TryParameterOps( const Job &j )
 {
-
+    if ( j.op == "batchSetParms" || j.op == "addParmLink" )
+    {
+#ifdef VSP_WASM_GUI
+        Result( j.id, "Batch/link writes require an isolated engine", "" );
+#else
+        vector<string> items;
+        if ( !LivePacket( j.a, items ) || items.empty() || items.size() > 256 || items.size() % 2 )
+        {
+            Result( j.id, "Expected parameter/value pairs", "" );
+            return true;
+        }
+        if ( j.op == "addParmLink" )
+        {
+            // Packet: source, target, scale, offset. This is an ordinary native
+            // Parm Link; no generated AngelScript or hidden expression language.
+            if ( items.size() != 4 || items[0] == items[1] || !ParmMgr.FindParm( items[0] ) || !ParmMgr.FindParm( items[1] ) )
+            {
+                Result( j.id, "Invalid parameter link endpoints", "" );
+                return true;
+            }
+            double values[2];
+            for ( int i = 0; i < 2; ++i )
+            {
+                char *end = nullptr;
+                values[i] = std::strtod( items[i + 2].c_str(), &end );
+                if ( items[i + 2].empty() || end != items[i + 2].c_str() + items[i + 2].size() || !std::isfinite( values[i] ) )
+                {
+                    Result( j.id, "Invalid link scale/offset", "" );
+                    return true;
+                }
+            }
+            const int index = LinkMgr.GetNumLinks();
+            if ( !LinkMgr.AddLink( items[0], items[1], false ) )
+            {
+                Result( j.id, "Native parameter link was refused", "" );
+                return true;
+            }
+            Link *link = LinkMgr.GetLink( index );
+            if ( !link ) { Result( j.id, "Native link readback failed", "" ); return true; }
+            link->SetScaleFlag( true ); link->SetOffsetFlag( true );
+            link->m_Scale.Set( values[0] ); link->m_Offset.Set( values[1] );
+            LinkMgr.ParmChanged( items[0], true );
+            vsp::Update();
+            Result( j.id, TakeParmErrors( true ), "{\"source\":" + Quote( link->GetParmA() ) + ",\"target\":" + Quote( link->GetParmB() ) +
+                ",\"scale\":" + Num( link->m_Scale() ) + ",\"offset\":" + Num( link->m_Offset() ) + ",\"actual\":" + Num( vsp::GetParmVal( items[1] ) ) + "}" );
+            return true;
+        }
+        vector<double> values, previous;
+        std::set<string> seen;
+        for ( size_t i = 0; i < items.size(); i += 2 )
+        {
+            Parm *parm = ParmMgr.FindParm( items[i] );
+            char *end = nullptr;
+            const double value = std::strtod( items[i + 1].c_str(), &end );
+            if ( !parm || !seen.insert( items[i] ).second || items[i + 1].empty() || end != items[i + 1].c_str() + items[i + 1].size() ||
+                 !std::isfinite( value ) || !parm->GetActiveFlag() || value < parm->GetLowerLimit() || value > parm->GetUpperLimit() )
+            {
+                Result( j.id, "Invalid, inactive, duplicate or out-of-range batch parameter", "" );
+                return true;
+            }
+            values.push_back( value ); previous.push_back( parm->Get() );
+        }
+        // Validate every input before the first mutation. Native driver/link
+        // recomputation is preserved and reported after a single final Update.
+        // This is not rollback: a native exception discards the isolated job.
+        for ( size_t i = 0; i < values.size(); ++i ) vsp::SetParmVal( items[2 * i], values[i] );
+        vsp::Update();
+        string out = "[";
+        for ( size_t i = 0; i < values.size(); ++i )
+            out += ( i ? "," : "" ) + string( "{\"parameter_ref\":" ) + Quote( items[2 * i] ) +
+                ",\"name\":" + Quote( vsp::GetParmName( items[2 * i] ) ) + ",\"previous\":" + Num( previous[i] ) +
+                ",\"requested\":" + Num( values[i] ) + ",\"actual\":" + Num( vsp::GetParmVal( items[2 * i] ) ) + "}";
+        Watch( "Batch parameter update", true );
+        Result( j.id, TakeParmErrors( true ), out + "]" );
+#endif
+        return true;
+    }
     if ( j.op == "batchParmInfo" )
     {
         vector< string > ids;

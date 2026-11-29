@@ -52,7 +52,9 @@ export async function computeCompMass(
     warnings: ['Native tessellation/CSG approximation; intersections, open surfaces and slice resolution can affect results. Theoretical surface area is not projected wing planform area.',
       'Density and units are user assumptions. Geometry volume alone is not physical aircraft mass.'],
   }
-  if (options.densities_kg_m3) {
+  if (options.mass_mode === 'stored' && (options.densities_kg_m3 || options.length_unit === 'native' || !['kg','lbm'].includes(options.stored_mass_unit ?? ''))) throw new Error('Stored mass requires explicit m/ft and native kg/lbm mass units, without density overrides')
+  if (options.densities_kg_m3 || options.mass_mode === 'stored') {
+    if (options.densities_kg_m3) {
     const source = geoms.filter(g => g.type.toLowerCase() !== 'blank')
     const keys = Object.keys(options.densities_kg_m3)
     if (options.length_unit === 'native' || keys.length !== source.length || source.some(g => !keys.includes(g.id)))
@@ -67,17 +69,21 @@ export async function computeCompMass(
         if (!finite(actual) || Math.abs(actual - value) > 1e-8 * Math.max(1, value)) throw new Error('Native density assumption did not read back')
       }
     }
+    }
     await call('liveUpdate')
     const massMesh = await api<string>('ComputeMassProps', 'iiiS', 0, options.slices ?? 40, 0)
     if (!massMesh) throw new Error('Native MassProps returned no mesh')
     const massId = await resultId('Mass_Properties')
-    const mass = (await numbers(massId, 'Total_Mass'))[0]
+    const massScale = options.mass_mode === 'stored' && options.stored_mass_unit === 'lbm' ? .45359237 : 1
+    const mass = (await numbers(massId, 'Total_Mass'))[0] * massScale
     const cg = (await values<number[]>(massId, 'Total_CG'))[0]
     if (!finite(mass) || mass <= 0 || cg.length !== 3 || !cg.every(finite)) throw new Error('Invalid native mass/CG')
-    const inertia = Object.fromEntries(await Promise.all(['Ixx','Iyy','Izz','Ixy','Ixz','Iyz'].map(async k => [k, (await numbers(massId, `Total_${k}`))[0]])))
+    const inertia = Object.fromEntries(await Promise.all(['Ixx','Iyy','Izz','Ixy','Ixz','Iyz'].map(async k => [k, (await numbers(massId, `Total_${k}`))[0] * massScale])))
     output.mass_properties = { mass_kg: mass, cg, inertia_kg_length2: inertia,
-      component_masses_kg: await numbers(massId, 'Comp_Mass'),
-      approximation: 'Effective homogeneous solid densities override stored shell/material settings in this Worker only. Stored point masses are excluded. No equipment, fuel or payload budget is inferred.' }
+      component_masses_kg: (await numbers(massId, 'Comp_Mass')).map(value => value * massScale),
+      approximation: options.mass_mode === 'stored'
+        ? `Native stored solid/shell and point mass properties, interpreting model mass units as ${options.stored_mass_unit}. No equipment, fuel or payload budget is inferred.`
+        : 'Effective homogeneous solid densities override stored shell/material settings in this Worker only. Stored point masses are excluded. No equipment, fuel or payload budget is inferred.' }
   }
   return output
 }

@@ -280,7 +280,106 @@ class SetSectionShape(Strict):
     note: str | None = Field(default=None, max_length=200)
 
 
+class BatchValue(Strict):
+    parameter_ref: Identifier
+    value: Number
+
+
+class FiveDigitProfile(Strict):
+    family: Literal["naca5"]
+    code: str = Field(pattern=r"^[1-6][1-5]0(?:0[1-9]|[1-9][0-9])$", description="Native non-reflex five-digit NACA code. Reflex sections require CST/coordinate input.")
+
+
+class SixSeriesProfile(Strict):
+    family: Literal["six_series"]
+    series: Literal["63", "64", "65", "66", "67", "63A", "64A", "65A"]
+    thickness_ratio: Number = Field(gt=0, le=.5)
+    ideal_cl: Number = Field(ge=0, le=2)
+    a: Number = Field(default=1, ge=0, le=1, description="A-series fixes this to 0.8 natively.")
+
+
+class CstProfile(Strict):
+    family: Literal["cst"]
+    upper: list[Number] = Field(min_length=2, max_length=32)
+    lower: list[Number] = Field(min_length=2, max_length=32)
+
+
+class AnalyticProfile(Strict):
+    family: Literal["biconvex", "wedge"]
+    thickness_ratio: Number = Field(gt=0, le=.5)
+
+
+class CoordinateProfile(Strict):
+    family: Literal["coordinates"]
+    data: str = Field(min_length=1, max_length=256_000, description="Selig/Lednicer .dat file contents, parsed by native OpenVSP.")
+
+
+class SetAirfoilProfile(Strict):
+    kind: Literal["set_airfoil_profile"]
+    target: Target
+    section: Section
+    profile: Annotated[FiveDigitProfile | SixSeriesProfile | CstProfile | AnalyticProfile | CoordinateProfile, Field(discriminator="family")]
+
+
+class BatchSetParameters(Strict):
+    kind: Literal["batch_set_parameters"]
+    target: Target
+    values: list[BatchValue] = Field(min_length=1, max_length=128)
+
+
+class SetGeomSet(Strict):
+    kind: Literal["set_geom_set"]
+    target: Target
+    set_index: int = Field(ge=3, le=999)
+    enabled: bool
+
+
+class SetMassProps(Strict):
+    kind: Literal["set_mass_props"]
+    target: Target
+    properties: dict[Literal["Density", "Mass_Area", "Shell_Flag", "PointMass", "CGx", "CGy", "CGz", "Ixx", "Iyy", "Izz", "Ixy", "Ixz", "Iyz"], Number] = Field(min_length=1, max_length=13,
+        description="Native model mass/length units. Stored solid/shell/point-mass properties; no aircraft equipment assumptions inferred.")
+
+
+class TransformGeometry(Strict):
+    kind: Literal["transform_geometry"]
+    target: Target
+    translation: tuple[Number, Number, Number] | None = None
+    rotation_deg: tuple[Number, Number, Number] | None = None
+
+    @model_validator(mode="after")
+    def has_transform(self):
+        if self.translation is None and self.rotation_deg is None:
+            raise ValueError("A translation or rotation vector is required")
+        return self
+
+
+class AddParmLink(Strict):
+    kind: Literal["add_parm_link"]
+    source: Identifier
+    destination: Identifier
+    scale: Number = 1
+    offset: Number = 0
+
+
+class AddControlSurface(Strict):
+    kind: Literal["add_control_surface"]
+    target: Target
+    name: _Name
+    surface_index: int = Field(default=0, ge=0, le=31)
+    u_start: Number = Field(ge=0, lt=1)
+    u_end: Number = Field(gt=0, le=1)
+    chord_fraction: Number = Field(gt=0, lt=1)
+
+    @model_validator(mode="after")
+    def ordered_span(self):
+        if self.u_start >= self.u_end:
+            raise ValueError("Control surface u_start must precede u_end")
+        return self
+
+
 Operation = Annotated[
+    SetAirfoilProfile | BatchSetParameters | SetGeomSet | SetMassProps | TransformGeometry | AddParmLink | AddControlSurface |
     AddGeometry
     | SetParameter
     | SetContainerParameter

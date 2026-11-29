@@ -11,7 +11,8 @@
 | Stage 1B | 部分实现 | 批量参数读取、全局容器写入与严格回读已通过；隔离 Python 同源沙箱与完整原生分析仍待 M1/M2 |
 | M0 架构纠偏 | 已验收 | 拆除 8091 双端口沙箱；`vsp_worker` PTHREAD_POOL_SIZE=2；非 GUI Mirror 边界与条件变量唤醒；`workspace_restore` 强制审批；快照句柄迁到 HostRegistry 并支持 32 MiB 分块读取 |
 | M1 隔离运行时 | 已验收 | 双池、三车道、同源温热 Python、路径 CSP 与开发/一次性 Docker e2e 通过 |
-| M2–M5 | 待执行 | 收敛工具、视觉、工程闭环与评估部署 |
+| M2 原生建模与分析 | 实现并实测，独立真值门禁待补 | 批量写、参数联动、控制面、六类新增翼型、双模式质量、六分量/展向载荷、β/M/δ 扫描、-stab 与原生分析/导出 |
+| M3–M5 | 待执行 | 视觉、工程闭环、工具收敛与评估部署 |
 
 独立裁判保持 null；当前 deepseek-v4.1-flash 不切换。测试使用临时目录，不写生产数据。
 历史 API/Skills 的持久化引用保留到替代迁移通过，不能仅凭新 UI 没有调用就删除。
@@ -50,3 +51,11 @@ SciPy 求根、780 个生成公开函数名可调用、原生候选重开、网�
 [实测记录](agent-v2/m1-runtime.json)：Docker 冷启动约 3.9 秒、温热约 64 毫秒。
 前端 58 文件/667 测试及 eval 12 项全绿，后端 686 项全绿，ruff/类型检查/构建通过；
 lint 通过并保留既有警告。生产数据未被测试修改，生产部署仍为 M0，M5 再统一升级。
+
+2026-11-30 M2 原生切片：隔离 Worker 实测六种扩展翼型保存重开，普通参数 link 保存后仍随 source 联动；批量写全部预检后一次 Update，保留原生驱动重算，不声称事务回滚。
+统一 `vsp_analyze` 接入项目归属、冻结源 hash、结果回执与二进制产物；修复嵌套产物混入快照协议字段的问题。
+真实 ParasiteDrag、WaveDrag、BladeElement、SurfaceIntersection、FeaMeshAnalysis、四类 CAD 导出、六分量 sweep/展向载荷及 `-stab` 均运行成功。
+8 点 β/M/控制偏角网格每点重开原始模型；存储 mass 比显式 solid 密度 mass 多 4 kg，lbm→kg 比例核验通过。
+几何检查无 cases 明确拒绝。原生 API audit 780 names/0 problems、queue turn 通过；前端 668 项+eval 12 项通过，新增后端定向测试 102 项通过。
+[实测摘要](agent-v2/m2-analyses.json) 包含真实导数、坐标/载荷和产物 hash；烟测仅用 3 次 wake 迭代，不作为收敛证明。
+M2 的独立 CLI/解析真值逐类对照仍待补，当前不标完整验收。

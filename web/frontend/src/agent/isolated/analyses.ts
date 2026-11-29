@@ -1,0 +1,144 @@
+import type { IsolatedEngine } from './engine'
+import type { IsolatedNativeAnalysis, NativeAnalysisOptions } from './types'
+import { BASE, packet, finite, sha256 } from './utils'
+import { runSweep } from './solver'
+import { computeCompMass } from './compMass'
+import { createModelQueries } from './model'
+
+const analyses = { parasite_drag: 'ParasiteDrag', wave_drag: 'WaveDrag', blade_element: 'BladeElement',
+  geometry_check: 'GeometryAnalysis', surface_intersection: 'SurfaceIntersection', fea_mesh: 'FeaMeshAnalysis', export_cad: 'DegenGeom' } as const
+
+export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, options: NativeAnalysisOptions): Promise<IsolatedNativeAnalysis> {
+  const { call, fs } = engine
+  if (options.flight_grid) {
+    if (!['vspaero_sweep', 'vspaero_stability'].includes(options.analysis)) throw new Error('Flight grids require VSPAERO')
+    const grid = options.flight_grid
+    const betas = grid.beta_deg ?? [options.settings?.BetaStart]
+    const machs = grid.mach ?? [options.settings?.MachStart]
+    const deltas = grid.control?.deflection_deg ?? [undefined]
+    if (!betas.length || !machs.length || !deltas.length || betas.length * machs.length * deltas.length * (options.conditions?.alpha_points ?? 1) > 41 ||
+        betas.some(value => value !== undefined && (!finite(value) || Math.abs(value) > 90)) ||
+        machs.some(value => value !== undefined && (!finite(value) || value < 0 || value > 5)) ||
+        deltas.some(value => value !== undefined && (!finite(value) || Math.abs(value) > 90))) throw new Error('Invalid or oversized alpha/beta/Mach/control grid (41 cases maximum)')
+    const bytes = new Uint8Array(fs.readFile(`${BASE}.vsp3`))
+    const runs: unknown[] = [], products: IsolatedNativeAnalysis['products'] = []
+    let size = 0
+    for (const beta of betas) for (const mach of machs) for (const delta of deltas) {
+      await engine.reset()
+      fs.chdir('/work')
+      fs.writeFile(`${BASE}.vsp3`, bytes)
+      const opened = await call<{ ok: boolean }>('readFile', `${BASE}.vsp3`)
+      if (!opened.ok) throw new Error('Cannot reopen flight-grid source')
+      if (grid.control) {
+        const model = createModelQueries(call)
+        const groups = await model.api<string[]>('GetControlSurfaceGroupIDVec', 'V0')
+        const id = groups[grid.control.group_index]
+        if (!id || !Number.isInteger(grid.control.group_index) || delta === undefined) throw new Error('Unknown control surface group index')
+        const parms = await model.containerParms(id)
+        const angle = parms.filter(parm => parm.name === 'DeflectionAngle')
+        const active = parms.find(parm => parm.name === 'ActiveFlag')
+        if (angle.length !== 1 || active?.value !== 1) throw new Error('Control group must have one angle and be active')
+        const actual = await call<number>('liveParmSetUpdate', angle[0].id, '', delta)
+        if (actual !== delta) throw new Error('Control deflection did not read back')
+      }
+      const single = { ...options, flight_grid: undefined }
+      const result = await runNativeAnalysis(engine, digest, { ...single, settings: { ...single.settings,
+        ...(beta === undefined ? {} : { BetaStart: beta }), ...(mach === undefined ? {} : { MachStart: mach }) } })
+      runs.push({ beta_deg: beta, mach, control: grid.control ? { group_index: grid.control.group_index, deflection_deg: delta } : null,
+        data: result.data, effective_inputs: result.effective_inputs, warnings: result.warnings })
+      for (const product of result.products) {
+        size += product.bytes.byteLength
+        if (size > 32 * 1024 * 1024) throw new Error('Flight-grid products exceed 32 MiB')
+        products.push({ ...product, name: `c${runs.length}-${product.name}` })
+      }
+    }
+    return { snapshot_sha256: digest, analysis: options.analysis, native_analysis: 'VSPAEROSweep', effective_inputs: { flight_grid: grid },
+      results: null, data: { runs }, products, warnings: ['Each grid point reopens the frozen model and verifies its native flow, reference and result coverage.'] }
+  }
+  const warnings = ['Raw native results in the configured model and analysis units. This receipt does not certify mesh quality, convergence, aircraft performance or structural strength.']
+  if (options.analysis === 'vspaero_sweep' || options.analysis === 'vspaero_stability') {
+    const grid = options.conditions
+    if (!grid || !finite(grid.alpha_start_deg) || !finite(grid.alpha_end_deg) || grid.alpha_start_deg < -180 || grid.alpha_end_deg > 180 || !Number.isInteger(grid.alpha_points) || grid.alpha_points < 1 || grid.alpha_points > 41 ||
+        (grid.alpha_points === 1 ? grid.alpha_start_deg !== grid.alpha_end_deg : grid.alpha_start_deg >= grid.alpha_end_deg)) throw new Error('Invalid VSPAERO alpha grid')
+    const result = await runSweep(engine, createModelQueries(call), { kind: 'sweep', bytes: new Uint8Array(), name: '', assets: '',
+      conditions: grid, settings: options.settings, stability: options.analysis === 'vspaero_stability', products: true }, digest)
+    const { products = [], ...data } = result
+    return { analysis: options.analysis, native_analysis: 'VSPAEROSweep', snapshot_sha256: digest,
+      effective_inputs: 'sweepInputs' in result ? { geometry: result.geometryInputs, sweep: result.sweepInputs } : { geometry: result.geometry_inputs, sweep: result.sweep_inputs },
+      results: null, data, products, warnings }
+  }
+  if (options.analysis === 'comp_mass') {
+    if (!options.mass || !['m','ft','native'].includes(options.mass.length_unit)) throw new Error('Explicit mass/length options are required')
+    const data = await computeCompMass(engine, createModelQueries(call), digest, options.mass)
+    return { analysis: options.analysis, native_analysis: 'CompGeom+MassProp', snapshot_sha256: digest, effective_inputs: { ...options.mass }, results: null, data, products: [], warnings }
+  }
+  const analysis = analyses[options.analysis]
+  if (!analysis || options.inputs && Object.keys(options.inputs).length > 64) throw new Error('Invalid native analysis options')
+  const inventory = await call<string[]>('liveListAnalysis')
+  if (!inventory.includes(analysis)) throw new Error(`This native build does not register ${analysis}`)
+  if (options.analysis === 'fea_mesh') {
+    if (!options.fea_structure_id) throw new Error('FEA meshing requires an explicit native structure ID from the frozen snapshot')
+    const api = createModelQueries(call).api
+    await api('SetFeaMeshStructID', 's', options.fea_structure_id)
+    if (await api<string>('GetFeaMeshStructID', 'S0') !== options.fea_structure_id) throw new Error('FEA structure binding failed')
+  }
+  await call('setVspFileName', `${BASE}.vsp3`)
+  let results: IsolatedNativeAnalysis['results'] = null
+  const inputs: Record<string, unknown> = {}
+  const before = new Set(fs.readdir('/work'))
+  if (options.analysis === 'export_cad' && options.export_format !== 'degen_geom') {
+    const format = options.export_format ?? 'stl'
+    const type = { iges: 14, stl: 2, obj: 20 }[format]
+    if (type === undefined || !Number.isInteger(options.set ?? 0) || (options.set ?? 0) < 0) throw new Error('Invalid export format or set')
+    await call('exportFile', `/work/model.${format}`, String(type), options.set ?? 0)
+    inputs.Set = options.set ?? 0
+  } else {
+    await call('liveAnalysisDefaults', analysis)
+    const names = await call<string[]>('liveAnalysisInputNames', analysis)
+    const override = { ...options.inputs }
+    if (options.analysis === 'export_cad') {
+      override.WriteCSVFlag = { type: 'int', values: [1] }
+      override.WriteMFileFlag = { type: 'int', values: [0] }
+      if (options.set !== undefined) override.Set = { type: 'int', values: [options.set] }
+    }
+    for (const [name, binding] of Object.entries(override)) {
+      if (!names.includes(name) || !['int','double','string'].includes(binding.type) || !Array.isArray(binding.values) || binding.values.length < 1 || binding.values.length > 1024) throw new Error(`Unknown or invalid native input ${name}`)
+      const type = { int: 1, double: 2, string: 3 }[binding.type]
+      if (await call<number>('liveAnalysisInputType', analysis, name) !== type) throw new Error(`Native type mismatch for ${name}`)
+      for (const value of binding.values) {
+        if (binding.type === 'string' ? typeof value !== 'string' || value.length > 256 || value.includes('\0') : !finite(value) || binding.type === 'int' && !Number.isSafeInteger(value)) throw new Error(`Invalid native value for ${name}`)
+        if (binding.type === 'string' && /(?:FileName|File|Path)$/i.test(name) && value !== '' && !(typeof value === 'string' && /^\/work\/[\w.-]+$/.test(value))) throw new Error('Analysis output paths must be files in the isolated workspace')
+      }
+      const suffix = { int: 'Int', double: 'Double', string: 'String' }[binding.type]
+      await call(`liveAnalysisSet${suffix}`, analysis, packet(name, ...binding.values))
+    }
+    const root = await call<string>('liveAnalysisRun', analysis)
+    if (!root) throw new Error('Native analysis returned no result')
+    // Record every effective native input after native execution policy applied;
+    // do not label only the overrides as
+    // the complete analysis configuration.
+    for (const name of names) {
+      const type = await call<number>('liveAnalysisInputType', analysis, name)
+      const suffix = { 1: 'Int', 2: 'Double', 3: 'String' }[type]
+      if (suffix) inputs[name] = await call(`liveAnalysisGet${suffix}`, analysis, name)
+    }
+    results = await call<NonNullable<IsolatedNativeAnalysis['results']>>('liveResultTree', root)
+    if (results.root !== root || !results.objects.length || results.objects.every(item => !item.fields.length)) throw new Error('Native analysis returned no inspectable fields')
+    if (options.analysis === 'geometry_check' && results.objects.some(item => item.fields.some(field => field.name === 'ResultsVec' && Array.isArray(field.value) && !field.value.length))) {
+      throw new Error('GeometryAnalysis has no configured interference cases; no geometry checks were performed. Configure native check cases before retrying.')
+    }
+  }
+  const products: IsolatedNativeAnalysis['products'] = []
+  let size = 0
+  for (const name of fs.readdir('/work')) {
+    if (before.has(name) || !fs.isFile(fs.stat(`/work/${name}`).mode)) continue
+    const bytes = new Uint8Array(fs.readFile(`/work/${name}`))
+    if (!bytes.byteLength) continue
+    size += bytes.byteLength
+    if (size > 32 * 1024 * 1024) throw new Error('Native products exceed the 32 MiB transport bound')
+    products.push({ name, bytes, sha256: await sha256(bytes) })
+  }
+  if (options.analysis === 'export_cad' && !products.length) throw new Error('Native export did not produce a nonempty file')
+  return { snapshot_sha256: digest, analysis: options.analysis, native_analysis: analysis, effective_inputs: inputs,
+    results, products, warnings }
+}

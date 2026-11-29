@@ -8,6 +8,7 @@ from app.compute.host import CallError, Cancelled, HostError
 # A whole-aircraft build with many sections and parameters can take minutes in WASM, so
 # design calls get their own budget; the short default is for workspace and editor calls.
 DESIGN_TIMEOUTS = {
+    "engineering_design_native_analysis": 300,
     "engineering_design_python": 300,
     # Opening and reading a large public model can spend most of a minute in the
     # engine's request queue; a 45 s default turns a slow load into a false tool error.
@@ -27,6 +28,7 @@ DEFAULT_TIMEOUT = 45
 # Unknown routes and reads with a page effect (such as preview) are treated
 # conservatively. A lost reply is not proof of an unmodified tab or workspace.
 READ_ONLY_CALLS = frozenset({
+    "engineering_design_native_analysis",
     "engineering_design_python",
     "engineering_model_inspect", "engineering_geometry_inspect", "engineering_geometry_inspect_v1",
     "engineering_design_candidate_inspect", "engineering_design_comp_mass", "engineering_design_snapshot_read",

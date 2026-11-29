@@ -106,6 +106,13 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
         )
 
     def register_all(self):
+        from .analysis_tool import AnalyzeInput, execute as analyze_native
+        self.register("vsp_analyze", AnalyzeInput, lambda a: analyze_native(self, a),
+            "Run hash-bound native VSPAERO sweep/stability (-stab), CompGeom/MassProps, ParasiteDrag, WaveDrag, BladeElement, GeometryAnalysis, SurfaceIntersection, "
+            "FeaMeshAnalysis or CAD export on a frozen snapshot_ref. Supply exact typed native inputs discovered via OpenVSP; "
+            "preserves geometry sets and returns effective inputs, native fields and export artifacts. "
+            "Geometry/FEA output does not certify structural strength; native outputs require engineering interpretation.",
+            host="page", effect="artifact", approval="auto", timeout_s=300)
         from .python_tool import PythonInput, execute
         self.register("vsp_python", PythonInput, lambda a: execute(self, a),
             "Run Python with openvsp, numpy and scipy on an exact frozen snapshot_ref in an isolated engine. "
@@ -115,7 +122,7 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
             host="page", effect="artifact", approval="auto", timeout_s=300)
         from .comp_mass import CompMassInput, calculate
         self.register("geometry_comp_mass", CompMassInput, lambda a: calculate(self, a),
-            "Compute native CompGeom wetted/theoretical surface area and volume in an isolated Worker on an exact frozen base/candidate. Optional MassProps requires explicit m/ft units and effective solid density for every nonblank geometry. Returns hash-bound native approximation, not actual aircraft mass or projected wing area. Never changes the live model.",
+            "Compute native CompGeom area/volume and optional MassProps on a frozen model. For mass, use stored mode with explicit m/ft and kg/lbm model units to preserve shell/solid/point masses, or effective_solid with explicit kg/m3 densities for every nonblank geometry. No equipment/fuel/payload mass is inferred. Returns native approximation and assumptions.",
             host="page", effect="read", approval="auto", timeout_s=180)
 
         self.register(

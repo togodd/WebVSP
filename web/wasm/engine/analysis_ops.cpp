@@ -135,7 +135,8 @@ return Result( j.id, "", LiveStringArray( vsp::ListAnalysis() ) );
                    // nothing, so only the set/mode/file inputs need forcing.
                    parasite = j.a == "ParasiteDrag", wave = j.a == "WaveDrag", planar = j.a == "PlanarSlice",
                    projection = j.a == "Projection", bem = j.a == "BladeElement",
-                   dgMesh = j.a == "DegenGeomMesh";
+                   dgMesh = j.a == "DegenGeomMesh", intersection = j.a == "SurfaceIntersection",
+                   fea = j.a == "FeaMeshAnalysis", check = j.a == "GeometryAnalysis";
         // EmintonLord is registered but hangs on its default (empty) area curve,
         // so it stays refused until a caller can supply the curve.
         auto &errors = vsp::ErrorMgrSingleton::getInstance();
@@ -146,7 +147,7 @@ return Result( j.id, "", LiveStringArray( vsp::ListAnalysis() ) );
             return Result( j.id, TakeParmErrors( true ), "null" );
         }
         if ( !degen && !patches && !mass && !comp && !aeroGeom && !aero &&
-             !parasite && !wave && !planar && !projection && !bem && !dgMesh )
+             !parasite && !wave && !planar && !projection && !bem && !dgMesh && !intersection && !fea && !check )
             return Result( j.id, "Unknown analysis", "" );
         if ( aeroGeom || aero )
         {
@@ -194,15 +195,13 @@ return Result( j.id, "", LiveStringArray( vsp::ListAnalysis() ) );
         }
         else if ( parasite )
         {
-            // Whole model, no modes, and never write a sub-component file.
-            setIntIfPresent( "GeomSet", vsp::SET_ALL );
+            // Preserve caller geometry sets; suppress optional side-product files.
             setIntIfPresent( "UseModeFlag", 0 );
             setIntIfPresent( "ExportSubCompFlag", 0 );
             setStringIfPresent( "FileName", "" );
         }
         else if ( wave || planar )
         {
-            setIntIfPresent( "Set", vsp::SET_ALL );
             setIntIfPresent( "UseModeFlag", 0 );
         }
         else if ( bem )
@@ -213,7 +212,6 @@ return Result( j.id, "", LiveStringArray( vsp::ListAnalysis() ) );
         }
         else if ( dgMesh )
         {
-            setIntIfPresent( "Set", vsp::SET_ALL );
         }
         else if ( comp )
         {
@@ -224,10 +222,11 @@ return Result( j.id, "", LiveStringArray( vsp::ListAnalysis() ) );
         }
         else
         {
-            // The helpers always run on the whole model, never write files, never use modes.
-            setIntIfPresent( "Set", vsp::SET_ALL );
+            // Preserve the native set selection for bounded in-process helpers.
+#ifdef VSP_WASM_GUI
             if ( degen ) setIntIfPresent( "WriteCSVFlag", 0 );
             if ( degen ) setIntIfPresent( "WriteMFileFlag", 0 );
+#endif
             setIntIfPresent( "UseModeFlag", 0 );
         }
         if ( errors.GetNumTotalErrors() ) return Result( j.id, errors.PopLastError().GetErrorString(), "" );

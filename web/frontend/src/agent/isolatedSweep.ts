@@ -11,7 +11,13 @@ export function runIsolatedSweep(
       !Number.isInteger(points) || points < 1 || points > 41 || (points === 1 ? start !== end : start >= end)) {
     return Promise.reject(new Error('Invalid alpha sweep grid'))
   }
-  return runIsolatedJob<IsolatedSweepResult>(snapshot, { kind: 'sweep', conditions: { ...conditions }, settings: options.settings }, options)
+  return runIsolatedJob<IsolatedSweepResult>(snapshot, { kind: 'sweep', conditions: { ...conditions }, settings: options.settings, products: options.products }, options)
+}
+
+export function runIsolatedStability(snapshot: Snapshot, conditions: IsolatedSweepConditions, options: WorkerOptions & { settings?: SweepSettings } = {}) {
+  const { alpha_start_deg: start, alpha_end_deg: end, alpha_points: points } = conditions
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < -180 || end > 180 || !Number.isInteger(points) || points < 1 || points > 41 || (points === 1 ? start !== end : start >= end)) return Promise.reject(new Error('Invalid stability alpha grid'))
+  return runIsolatedJob<import('./isolated/types').IsolatedStabilityResult>(snapshot, { kind: 'sweep', conditions, settings: options.settings, stability: true }, { timeoutMs: 240_000, ...options })
 }
 
 /** Build and serialize a candidate without accessing the live engine or running a solver. */
@@ -74,7 +80,7 @@ function runIsolatedJob<T extends IsolatedResult>(snapshot: Snapshot, job: Isola
     const assets = new URL(import.meta.env.BASE_URL, window.location.href).href
     const bytes = new Uint8Array(snapshot.bytes)
     const request: WorkerRequest = { ...job, bytes, name: snapshot.name, assets }
-    void (job.kind === 'sweep' || job.kind === 'comp_mass' ? solverPool : designPool).run(request, timeoutMs, signal).then(result => resolve(result as T), reject)
+    void (['sweep', 'comp_mass', 'native_analysis'].includes(job.kind) ? solverPool : designPool).run(request, timeoutMs, signal).then(result => resolve(result as T), reject)
   })
 }
 
@@ -85,6 +91,10 @@ const createWorker = () => new Worker(new URL('./isolated/worker.ts', import.met
 export function runIsolatedPython(snapshot: Snapshot, code: string, owner: string, options: WorkerOptions = {}) {
   if (typeof code !== 'string' || !code.trim() || code.length > 64_000 || !owner) return Promise.reject(new Error('Invalid isolated Python request'))
   return runIsolatedJob<import('./isolated/types').IsolatedPythonResult>(snapshot, { kind: 'python', code, owner }, { timeoutMs: 120_000, ...options })
+}
+
+export function runIsolatedNativeAnalysis(snapshot: Snapshot, analysis: import('./isolated/types').NativeAnalysisOptions, options: WorkerOptions = {}) {
+  return runIsolatedJob<import('./isolated/types').IsolatedNativeAnalysis>(snapshot, { kind: 'native_analysis', options: analysis }, { timeoutMs: 180_000, ...options })
 }
 const createChild = (kind: 'python' | 'program') => kind === 'python'
   ? new Worker(new URL('./isolated/sandbox.worker.ts', import.meta.url), { type: 'module', name: 'WebVSP Python sandbox' })

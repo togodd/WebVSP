@@ -127,6 +127,7 @@ export async function readSweepResults(
     'CLtot',
     'CDtot',
     'CMytot',
+    'CFxtot', 'CFytot', 'CFztot', 'CMxtot', 'CMztot',
     'L_D',
   ])
   if (Object.values(polar).some((column) => column.length !== count))
@@ -152,6 +153,7 @@ export async function readSweepResults(
           'CLtot',
           'CDtot',
           'CMytot',
+          'CFxtot', 'CFytot', 'CFztot', 'CMxtot', 'CMztot',
           'L/D',
           'log10( L2Residual )',
           'log10( MaxResidual )',
@@ -168,6 +170,7 @@ export async function readSweepResults(
           cl: NaN,
           cd: NaN,
           cmy: NaN,
+          cfx: NaN, cfy: NaN, cfz: NaN, cmx: NaN, cmz: NaN,
           ld: NaN,
           log10_l2_residual: NaN,
           log10_max_residual: NaN,
@@ -178,7 +181,7 @@ export async function readSweepResults(
       }
       const index = h.WakeIter.length - 1
       if (
-        ['CLtot', 'CDtot', 'CMytot', 'L/D', 'log10( L2Residual )', 'log10( MaxResidual )'].some(
+        ['CLtot', 'CDtot', 'CMytot', 'CFxtot', 'CFytot', 'CFztot', 'CMxtot', 'CMztot', 'L/D', 'log10( L2Residual )', 'log10( MaxResidual )'].some(
           (key) => h[key].length !== index + 1,
         ) ||
         h.WakeIter.some(
@@ -229,6 +232,7 @@ export async function readSweepResults(
         cl: h.CLtot[index],
         cd: h.CDtot[index],
         cmy: h.CMytot[index],
+        cfx: h.CFxtot[index], cfy: h.CFytot[index], cfz: h.CFztot[index], cmx: h.CMxtot[index], cmz: h.CMztot[index],
         ld: h['L/D'][index],
         log10_l2_residual: h['log10( L2Residual )'][index],
         log10_max_residual: h['log10( MaxResidual )'][index],
@@ -258,12 +262,28 @@ export async function readSweepResults(
     if (Number.isFinite(rows[i].cmy) && !near(rows[i].cmy, polar.CMytot[index], 1e-10)) {
       throw new Error('VSPAERO final history pitching moment differs from the polar')
     }
+    for (const [column, key] of [['CFxtot','cfx'],['CFytot','cfy'],['CFztot','cfz'],['CMxtot','cmx'],['CMztot','cmz']] as const) {
+      if (Number.isFinite(rows[i][key]) && !near(rows[i][key], polar[column][index], 1e-10)) throw new Error(`VSPAERO final ${column} differs between history and polar`)
+    }
   }
   return {
     snapshotSha256,
     modelName: name,
     rootId,
     cases: rows,
+    spanwise_loads: await Promise.all(childNames.filter(child => child.name === 'VSPAERO_Load').map(async ({ id }) => {
+      // Rotor-only efficiency fields can be undefined on a fixed wing. Read the
+      // native dimensional coordinates and sectional coefficients explicitly.
+      const available = await call<string[]>('liveResultNames', id)
+      const names = ['FC_AoA_', 'FC_Beta_', 'FC_Mach_', 'VortexSheet', 'TrailVort', 'Xavg', 'Yavg', 'Zavg', 'dSpan', 'Chord', 'dArea', 'cl', 'cd', 'cs', 'cx', 'cy', 'cz', 'cmx', 'cmy', 'cmz'].filter(name => available.includes(name))
+      const entries = await Promise.all(names.map(async name => {
+        const { value } = await call<{ value: unknown[] }>('liveResultValues', id, name)
+        if (!Array.isArray(value) || value.some(item => typeof item === 'number' && !finite(item))) throw new Error(`Invalid spanwise load ${name}`)
+        return [name, value] as const
+      }))
+      if (!names.includes('Yavg') || !names.includes('cl')) throw new Error('Missing sectional load coordinates or lift')
+      return { id, fields: Object.fromEntries(entries) }
+    })),
     reference: setupReference,
     solver: {
       exitCode: 0,

@@ -129,6 +129,12 @@ def _verify_readback(operations: list[Operation], items: list[ReadOperation]) ->
     for op, item in zip(operations, items):
         if op.kind != item.kind:
             raise _invalid_host(detail=f"operation {op.kind} reported as {item.kind}")
+        if op.kind == "add_parm_link":
+            details = item.details or {}
+            if (details.get("source") != op.source or details.get("target") != op.destination
+                    or details.get("scale") != op.scale or details.get("offset") != op.offset):
+                raise _invalid_host(detail="Native link endpoints or coefficients differ")
+            continue
         if isinstance(op, AddGeometry):
             if (
                 item.ref != op.ref
@@ -233,6 +239,54 @@ def _verify_readback(operations: list[Operation], items: list[ReadOperation]) ->
         ) or wants_section != bool(item.section_id):
             raise _invalid_host()
         actual = item.parameters or []
+        if op.kind == "set_airfoil_profile":
+            details = item.details or {}
+            shapes = {"naca5": 16, "six_series": 8, "cst": 13, "biconvex": 9, "wedge": 10, "coordinates": 12}
+            if details.get("family") != op.profile.family or details.get("shape") != shapes[op.profile.family]:
+                raise _invalid_host(detail="Native airfoil family/shape differs")
+            if op.profile.family == "cst" and (details.get("upper") != op.profile.upper or details.get("lower") != op.profile.lower):
+                raise _invalid_host(detail="Native CST coefficients differ")
+            expected = {}
+            if op.profile.family == "naca5":
+                expected = {"IdealCl": int(op.profile.code[0]) * .15, "CamberLoc": int(op.profile.code[1]) * .05, "ThickChord": int(op.profile.code[3:]) / 100}
+            elif op.profile.family == "six_series":
+                series = ["63", "64", "65", "66", "67", "63A", "64A", "65A"].index(op.profile.series)
+                expected = {"Series": series, "IdealCl": op.profile.ideal_cl, "ThickChord": op.profile.thickness_ratio, **({"A": op.profile.a} if series < 5 else {})}
+                if details.get("effective_a") != (op.profile.a if series < 5 else .8):
+                    raise _invalid_host(detail="Native six-series A differs")
+            elif op.profile.family in {"wedge", "biconvex"}:
+                expected = {"ThickChord": op.profile.thickness_ratio}
+            observed = {value.name: value.actual for value in actual}
+            if any(key not in observed or abs(observed[key] - value) > 1e-9 * max(1, abs(value)) for key, value in expected.items()):
+                raise _invalid_host(detail="Native airfoil numeric parameters differ")
+            continue
+        if op.kind in {"batch_set_parameters", "set_geom_set", "set_mass_props", "transform_geometry", "add_control_surface"}:
+            details = item.details or {}
+            if op.kind == "set_geom_set":
+                if details.get("set_index") != op.set_index or details.get("enabled") is not op.enabled:
+                    raise _invalid_host(detail="Native geometry set differs")
+            elif op.kind == "add_control_surface":
+                if not details.get("subsurface_id") or details.get("name") != op.name or not details.get("groups"):
+                    raise _invalid_host(detail="Native control surface has no verified solver groups")
+                expected = {"UStart": op.u_start, "UEnd": op.u_end, "Length_C_Start": op.chord_fraction}
+                observed = {value.name: value.actual for value in actual}
+                if any(key not in observed or abs(observed[key] - value) > 1e-9 for key, value in expected.items()):
+                    raise _invalid_host(detail="Native control surface bounds differ")
+            else:
+                if not actual:
+                    raise _invalid_host(detail="Native property write has no readback")
+                expected = ({value.parameter_ref: value.value for value in op.values} if op.kind == "batch_set_parameters"
+                    else dict(op.properties) if op.kind == "set_mass_props" else {
+                        **({f"{axis}_Rel_Location": value for axis, value in zip("XYZ", op.translation)} if op.translation is not None else {}),
+                        **({f"{axis}_Rel_Rotation": value for axis, value in zip("XYZ", op.rotation_deg)} if op.rotation_deg is not None else {}),
+                    })
+                observed = {value.parameter_ref if op.kind == "batch_set_parameters" else value.name: value for value in actual}
+                if expected.keys() != observed.keys() or any(
+                    abs(observed[key].actual - value) > 1e-9 * max(1, abs(value)) and not observed[key].recomputed
+                    for key, value in expected.items()
+                ):
+                    raise _invalid_host(detail="Native batch property readback differs")
+            continue
         if isinstance(op, SetParameter):
             # A sweep-reference write may also move its partner, because OpenVSP requires
             # Sweep_Location != Sec_Sweep_Location. That is one operation, two values.

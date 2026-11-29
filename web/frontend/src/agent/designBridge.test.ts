@@ -4,7 +4,7 @@ import { candidateSnapshots } from './snapshotStore'
 import { useCandidateView } from './candidateView'
 
 const mocks = vi.hoisted(() => ({ getInfo: vi.fn(), listTypes: vi.fn(), close: vi.fn(), capture: vi.fn(),
-  apply: vi.fn(), build: vi.fn(), analyze: vi.fn(), inspect: vi.fn(), open: vi.fn(), write: vi.fn(), read: vi.fn() }))
+  apply: vi.fn(), build: vi.fn(), analyze: vi.fn(), native: vi.fn(), inspect: vi.fn(), open: vi.fn(), write: vi.fn(), read: vi.fn() }))
 vi.mock('../api/wasmEngine', () => ({
   captureAgentDesignSnapshot: mocks.capture,
   applyAgentDesignSnapshot: mocks.apply,
@@ -18,7 +18,7 @@ vi.mock('../modeling', () => ({
   ModelingError: class extends Error {},
 }))
 vi.mock('./analysisBridge', () => ({ startIsolatedAnalysis: mocks.analyze }))
-vi.mock('./isolatedSweep', () => ({ buildIsolatedDesign: mocks.build, inspectIsolatedDesign: mocks.inspect }))
+vi.mock('./isolatedSweep', () => ({ buildIsolatedDesign: mocks.build, inspectIsolatedDesign: mocks.inspect, runIsolatedNativeAnalysis: mocks.native }))
 
 const target = { session_id: 'session', project_id: 'project', run_id: 'run' }
 const identity = { sessionId: 'session', modelEpoch: '1' }
@@ -42,6 +42,12 @@ beforeEach(() => {
 })
 
 describe('Agent design bridge', () => {
+  it('encodes binary analysis products without leaking cache protocol fields into strict receipts', async () => {
+    mocks.native.mockResolvedValue({ snapshot_sha256: snapshot.snapshot_sha256, products: [{ name: 'model.stl', bytes }] })
+    const result = await runAgentDesign('engineering_design_native_analysis', target, { ...snapshot, options: { analysis: 'export_cad' } })
+    expect(result).toMatchObject({ products: [{ name: 'model.stl', snapshot_sha256: snapshot.snapshot_sha256, snapshot_size: 4, snapshot_base64: 'YmFzZQ==' }] })
+    expect((result as { products: object[] }).products[0]).not.toHaveProperty('snapshot_cache_protocol')
+  })
   it('captures a stable native base and reports the engine geometry type list', async () => {
     expect(await runAgentDesign('engineering_design_snapshot', target, {})).toEqual({
       ...snapshot, snapshot_size: 4, snapshot_cache_protocol: 1, identity, context, model_name: current.fileName,

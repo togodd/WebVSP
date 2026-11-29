@@ -9,6 +9,7 @@ import type { IsolatedResult, WorkerRequest, WorkerResponse } from './types'
 import { BASE, WORK, sha256 } from './utils'
 import { createChildBroker, type ChildCommand, type ChildReply } from './childWorkers'
 import { createIsolatedPython } from './python'
+import { runNativeAnalysis } from './analyses'
 const worker = self as unknown as {
   onmessage: ((event: MessageEvent<WorkerRequest | ChildReply>) => void) | null
   postMessage(response: WorkerResponse | ChildCommand, transfer?: Transferable[]): void
@@ -69,6 +70,7 @@ async function run(request: WorkerRequest): Promise<IsolatedResult> {
     const hash = await sha256(request.bytes)
     const model = createModelQueries(call)
     const measurements = createMeasurements(model)
+    if (request.kind === 'native_analysis') return await runNativeAnalysis(engine, hash, request.options)
     if (request.kind === 'python') {
       python ??= createIsolatedPython(engine, kind => children.create(kind))
       return await python.run(request)

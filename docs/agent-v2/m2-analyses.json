@@ -1,0 +1,2212 @@
+{
+  "executed_at": "2026-11-30",
+  "environment": "disposable Chromium/Vite 5197, native WASM Docker webvsp-engine:m2",
+  "judge_score": null,
+  "analyses": {
+    "parasite_drag": {
+      "elapsed_ms": 837.015000000596,
+      "native_analysis": "ParasiteDrag",
+      "effective_inputs": {
+        "AltLengthUnit": [
+          0
+        ],
+        "Altitude": [
+          20000
+        ],
+        "DeltaTemp": [
+          0
+        ],
+        "Density": [
+          0.0012664125903328308
+        ],
+        "DynaVisc": [
+          3.3239423819211517e-07
+        ],
+        "ExportSubCompFlag": [
+          0
+        ],
+        "FileName": [
+          ""
+        ],
+        "FreestreamPropChoice": [
+          0
+        ],
+        "GeomSet": [
+          1
+        ],
+        "KineVisc": [
+          0.00026246915162518825
+        ],
+        "LamCfEqnChoice": [
+          0
+        ],
+        "LengthUnit": [
+          2
+        ],
+        "Mach": [
+          0.4822255386125844
+        ],
+        "ModeID": [
+          ""
+        ],
+        "PresUnit": [
+          0
+        ],
+        "Pressure": [
+          972.4938058607042
+        ],
+        "Re_L": [
+          1904985.7741530368
+        ],
+        "RecomputeGeom": [
+          1
+        ],
+        "RefFlag": [
+          0
+        ],
+        "SpecificHeatRatio": [
+          1.4
+        ],
+        "Sref": [
+          45
+        ],
+        "TempUnit": [
+          2
+        ],
+        "Temperature": [
+          -12.323200000000043
+        ],
+        "TurbCfEqnChoice": [
+          10
+        ],
+        "UseModeFlag": [
+          0
+        ],
+        "VelocityUnit": [
+          1
+        ],
+        "Vinf": [
+          50
+        ],
+        "WingID": [
+          ""
+        ]
+      },
+      "warnings": [
+        "Raw native results in the configured model and analysis units. This receipt does not certify mesh quality, convergence, aircraft performance or structural strength."
+      ],
+      "products": [
+        {
+          "name": "case_CompGeom.txt",
+          "bytes": 472,
+          "sha256": "a12cf6dd7d2bcbc46032c7863783781a35791cdd9ee26d6b4e4b53d786de5641"
+        },
+        {
+          "name": "case_CompGeom.csv",
+          "bytes": 238,
+          "sha256": "1e8be56dd711ca5cc178a9ebcb4d2535473569c5814da19a2bd9693a1e19dedb"
+        },
+        {
+          "name": "case_ParasiteBuildUp.csv",
+          "bytes": 759,
+          "sha256": "293ce09824ba2fb44c13b8f516474723b2d65d7ac796f89f0e423eaad39d5c7e"
+        }
+      ],
+      "result_objects": [
+        {
+          "name": "Parasite_Drag",
+          "field_names": [
+            "Alt_Label",
+            "Analysis_Duration_Sec",
+            "Comp_CD",
+            "Comp_Cf",
+            "Comp_FFEqn",
+            "Comp_FFEqnName",
+            "Comp_FFIn",
+            "Comp_FFOut",
+            "Comp_FineRat",
+            "Comp_ID",
+            "Comp_Label",
+            "Comp_Lref",
+            "Comp_PercLam",
+            "Comp_PercTotalCD",
+            "Comp_Q",
+            "Comp_Re",
+            "Comp_Roughness",
+            "Comp_SurfNum",
+            "Comp_Swet",
+            "Comp_TawTwRatio",
+            "Comp_TeTwRatio",
+            "Comp_f",
+            "Excres_Amount",
+            "Excres_CD_Total",
+            "Excres_Input",
+            "Excres_Label",
+            "Excres_PercTotalCD",
+            "Excres_Perc_Total",
+            "Excres_Type",
+            "Excres_f",
+            "Excres_f_Total",
+            "FC_Alt",
+            "FC_Mach",
+            "FC_Pres",
+            "FC_Rho",
+            "FC_Sref",
+            "FC_Temp",
+            "FC_Vinf",
+            "FC_dTemp",
+            "FreestreamPropChoice",
+            "Geom_CD_Total",
+            "Geom_Perc_Total",
+            "Geom_f_Total",
+            "LamCfEqnName",
+            "Lref_Label",
+            "Num_Comp",
+            "Num_Excres",
+            "Pres_Label",
+            "Re_L",
+            "Rho_Label",
+            "SpecificHeatRatio",
+            "Sref_Label",
+            "Swet_Label",
+            "Temp_Label",
+            "Total_CD_Total",
+            "Total_Perc_Total",
+            "Total_f_Total",
+            "TurbCfEqnName",
+            "Vinf_Label",
+            "f_Label"
+          ]
+        }
+      ]
+    },
+    "wave_drag": {
+      "elapsed_ms": 271.714999999851,
+      "native_analysis": "WaveDrag",
+      "effective_inputs": {
+        "Mach": [
+          1.5
+        ],
+        "ModeID": [
+          ""
+        ],
+        "NumRotSects": [
+          4
+        ],
+        "NumSlices": [
+          20
+        ],
+        "SSFlow_vec": [],
+        "Set": [
+          1
+        ],
+        "SymmFlag": [
+          1
+        ],
+        "UseModeFlag": [
+          0
+        ]
+      },
+      "warnings": [
+        "Raw native results in the configured model and analysis units. This receipt does not certify mesh quality, convergence, aircraft performance or structural strength."
+      ],
+      "products": [
+        {
+          "name": "case_WaveDrag_M1.500000_Shown.txt",
+          "bytes": 3589,
+          "sha256": "ea0b06968c99e4a54e6063503c35d584a99913a242b82a171991c5c9904a8568"
+        }
+      ],
+      "result_objects": [
+        {
+          "name": "WaveDrag",
+          "field_names": [
+            "Ambiguous_Subsurf_Flag",
+            "Analysis_Duration_Sec",
+            "CDWave",
+            "End_X",
+            "Exit_Area",
+            "Inlet_Area",
+            "Length",
+            "Mach",
+            "MaxArea",
+            "Mesh_GeomID",
+            "Num_Cone_Sections",
+            "Num_Slices",
+            "Set_Name",
+            "Slice_Area",
+            "Slice_Area",
+            "Slice_Area",
+            "Slice_Area",
+            "Start_X",
+            "Theta",
+            "Volume",
+            "X_Norm"
+          ]
+        }
+      ]
+    },
+    "blade_element": {
+      "elapsed_ms": 199.7199999988079,
+      "native_analysis": "BladeElement",
+      "effective_inputs": {
+        "BEMFileName": [
+          ""
+        ],
+        "ExportBEMFlag": [
+          0
+        ],
+        "PropID": [
+          "AFEIOAAGOU"
+        ]
+      },
+      "warnings": [
+        "Raw native results in the configured model and analysis units. This receipt does not certify mesh quality, convergence, aircraft performance or structural strength."
+      ],
+      "result_objects": [
+        {
+          "name": "PropBEM",
+          "field_names": [
+            "Analysis_Duration_Sec",
+            "Axial",
+            "Beta34",
+            "CLi",
+            "Center",
+            "Chord",
+            "Diameter",
+            "Feather",
+            "Normal",
+            "Num_Blade",
+            "Num_Sections",
+            "Pre_Cone",
+            "Radius",
+            "Rake",
+            "Skew",
+            "Sweep",
+            "Tangential",
+            "Thick",
+            "Twist",
+            "XSection_000",
+            "XSection_001",
+            "XSection_002",
+            "XSection_003",
+            "XSection_004",
+            "XSection_005",
+            "XSection_006",
+            "XSection_007",
+            "XSection_008",
+            "XSection_009",
+            "XSection_010",
+            "XSection_011",
+            "YSection_000",
+            "YSection_001",
+            "YSection_002",
+            "YSection_003",
+            "YSection_004",
+            "YSection_005",
+            "YSection_006",
+            "YSection_007",
+            "YSection_008",
+            "YSection_009",
+            "YSection_010",
+            "YSection_011"
+          ]
+        }
+      ]
+    },
+    "surface_intersection": {
+      "elapsed_ms": 356.48000000044703,
+      "native_analysis": "SurfaceIntersection",
+      "effective_inputs": {
+        "CADLabelDelim": [
+          0
+        ],
+        "CADLabelID": [
+          1
+        ],
+        "CADLabelName": [
+          1
+        ],
+        "CADLabelSplitNo": [
+          1
+        ],
+        "CADLabelSurfNo": [
+          1
+        ],
+        "CADLenUnit": [
+          4
+        ],
+        "IGESFileFlag": [
+          1
+        ],
+        "IGESFileName": [
+          "/work/case.igs"
+        ],
+        "IntersectSubSurfs": [
+          1
+        ],
+        "ModeID": [
+          ""
+        ],
+        "STEPFileFlag": [
+          1
+        ],
+        "STEPFileName": [
+          "/work/case.stp"
+        ],
+        "STEPRepresentation": [
+          1
+        ],
+        "STEPTol": [
+          1e-06
+        ],
+        "SelectedDegenSetIndex": [
+          -1
+        ],
+        "SelectedSetIndex": [
+          1
+        ],
+        "UseMode": [
+          0
+        ]
+      },
+      "warnings": [
+        "Raw native results in the configured model and analysis units. This receipt does not certify mesh quality, convergence, aircraft performance or structural strength."
+      ],
+      "products": [
+        {
+          "name": "case.igs",
+          "bytes": 44793,
+          "sha256": "9c5ff240e7184063ab4ba050dd7f6c09961ccc9e66291dca981c48f3db3d4abd"
+        }
+      ],
+      "result_objects": [
+        {
+          "name": "SurfaceIntersection",
+          "field_names": [
+            "Analysis_Duration_Sec",
+            "Curve_Num_Pnts",
+            "Curve_Pnts",
+            "Num_Chains",
+            "Num_Curve_Pnts",
+            "Num_Surfs"
+          ]
+        }
+      ]
+    },
+    "export_stl": {
+      "elapsed_ms": 75.97500000149012,
+      "native_analysis": "DegenGeom",
+      "effective_inputs": {
+        "Set": 0
+      },
+      "warnings": [
+        "Raw native results in the configured model and analysis units. This receipt does not certify mesh quality, convergence, aircraft performance or structural strength."
+      ],
+      "products": [
+        {
+          "name": "model.stl",
+          "bytes": 258745,
+          "sha256": "ccbb76b7e68ca86aa9d0e44b010334adaf468f62f172f2798289b7671ed2afc4"
+        }
+      ]
+    },
+    "export_obj": {
+      "elapsed_ms": 57.565000001341105,
+      "native_analysis": "DegenGeom",
+      "effective_inputs": {
+        "Set": 0
+      },
+      "warnings": [
+        "Raw native results in the configured model and analysis units. This receipt does not certify mesh quality, convergence, aircraft performance or structural strength."
+      ],
+      "products": [
+        {
+          "name": "model.obj",
+          "bytes": 35111,
+          "sha256": "df8b2a3d5d9e4bb5a99cf70b8bb988fdba3461746e6afb7be298b896d156e48a"
+        }
+      ]
+    },
+    "export_iges": {
+      "elapsed_ms": 66.63499999791384,
+      "native_analysis": "DegenGeom",
+      "effective_inputs": {
+        "Set": 0
+      },
+      "warnings": [
+        "Raw native results in the configured model and analysis units. This receipt does not certify mesh quality, convergence, aircraft performance or structural strength."
+      ],
+      "products": [
+        {
+          "name": "model.iges",
+          "bytes": 133488,
+          "sha256": "37bef2b6a51308510546b04b6d0d7b64067b03b9231a5718308e7c4d20a59033"
+        }
+      ]
+    },
+    "export_degen_geom": {
+      "elapsed_ms": 243.86499999836087,
+      "native_analysis": "DegenGeom",
+      "effective_inputs": {
+        "ModeID": [
+          ""
+        ],
+        "Set": [
+          0
+        ],
+        "UseModeFlag": [
+          0
+        ],
+        "WriteCSVFlag": [
+          1
+        ],
+        "WriteMFileFlag": [
+          0
+        ]
+      },
+      "warnings": [
+        "Raw native results in the configured model and analysis units. This receipt does not certify mesh quality, convergence, aircraft performance or structural strength."
+      ],
+      "products": [
+        {
+          "name": "case_DegenGeom.csv",
+          "bytes": 186273,
+          "sha256": "b437e13682f6990d835955c2ed3fe2dd2a1b94de7d95251947162d79d70d0da4"
+        }
+      ],
+      "result_objects": [
+        {
+          "name": "DegenGeom",
+          "field_names": [
+            "Analysis_Duration_Sec",
+            "Degen_BlankGeoms",
+            "Degen_DegenGeoms"
+          ]
+        },
+        {
+          "name": "Degen_DegenGeom",
+          "field_names": [
+            "flip_normal",
+            "geom_id",
+            "hinges",
+            "main_surf_index",
+            "name",
+            "plates",
+            "point",
+            "sticks",
+            "subsurfs",
+            "surf",
+            "surf_index",
+            "sym_copy_index",
+            "transmat",
+            "type"
+          ]
+        },
+        {
+          "name": "Degen_plate",
+          "field_names": [
+            "n",
+            "nCamber_x",
+            "nCamber_y",
+            "nCamber_z",
+            "num_pnts",
+            "nxsecs",
+            "t",
+            "u",
+            "wBot",
+            "wTop",
+            "x",
+            "xCamberx",
+            "xCambery",
+            "xCamberz",
+            "y",
+            "z",
+            "zCamber"
+          ]
+        },
+        {
+          "name": "point",
+          "field_names": [
+            "Ishell",
+            "Isolid",
+            "area",
+            "areaWet",
+            "cgShell",
+            "cgSolid",
+            "vol",
+            "volWet"
+          ]
+        },
+        {
+          "name": "Degen_stick",
+          "field_names": [
+            "Ishell",
+            "Isolid",
+            "anglele",
+            "anglete",
+            "areaBot",
+            "areaTop",
+            "cgShell",
+            "cgSolid",
+            "chord",
+            "invtransmat",
+            "le",
+            "nxsecs",
+            "perimBot",
+            "perimTop",
+            "radleBot",
+            "radleTop",
+            "sectArea",
+            "sectNormal",
+            "sweeple",
+            "sweepte",
+            "tLoc",
+            "tLoc2",
+            "te",
+            "toc",
+            "toc2",
+            "transmat",
+            "u"
+          ]
+        },
+        {
+          "name": "Degen_surf",
+          "field_names": [
+            "area",
+            "num_pnts",
+            "nx",
+            "nxsecs",
+            "ny",
+            "nz",
+            "u",
+            "w",
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "name": "Degen_DegenGeom",
+          "field_names": [
+            "flip_normal",
+            "geom_id",
+            "hinges",
+            "main_surf_index",
+            "name",
+            "plates",
+            "point",
+            "sticks",
+            "subsurfs",
+            "surf",
+            "surf_index",
+            "sym_copy_index",
+            "transmat",
+            "type"
+          ]
+        },
+        {
+          "name": "Degen_plate",
+          "field_names": [
+            "n",
+            "nCamber_x",
+            "nCamber_y",
+            "nCamber_z",
+            "num_pnts",
+            "nxsecs",
+            "t",
+            "u",
+            "wBot",
+            "wTop",
+            "x",
+            "xCamberx",
+            "xCambery",
+            "xCamberz",
+            "y",
+            "z",
+            "zCamber"
+          ]
+        },
+        {
+          "name": "point",
+          "field_names": [
+            "Ishell",
+            "Isolid",
+            "area",
+            "areaWet",
+            "cgShell",
+            "cgSolid",
+            "vol",
+            "volWet"
+          ]
+        },
+        {
+          "name": "Degen_stick",
+          "field_names": [
+            "Ishell",
+            "Isolid",
+            "anglele",
+            "anglete",
+            "areaBot",
+            "areaTop",
+            "cgShell",
+            "cgSolid",
+            "chord",
+            "invtransmat",
+            "le",
+            "nxsecs",
+            "perimBot",
+            "perimTop",
+            "radleBot",
+            "radleTop",
+            "sectArea",
+            "sectNormal",
+            "sweeple",
+            "sweepte",
+            "tLoc",
+            "tLoc2",
+            "te",
+            "toc",
+            "toc2",
+            "transmat",
+            "u"
+          ]
+        },
+        {
+          "name": "Degen_surf",
+          "field_names": [
+            "area",
+            "num_pnts",
+            "nx",
+            "nxsecs",
+            "ny",
+            "nz",
+            "u",
+            "w",
+            "x",
+            "y",
+            "z"
+          ]
+        }
+      ]
+    },
+    "sweep": {
+      "cases": [
+        {
+          "alpha_deg": 2,
+          "beta_deg": 0,
+          "mach": 0.001,
+          "reynolds": 10000000,
+          "cl": 0.070565994109,
+          "cd": 0.004375797313,
+          "cmy": -0.204967356839,
+          "cfx": 0.001910414017,
+          "cfy": 0,
+          "cfz": 0.070675720336,
+          "cmx": 0,
+          "cmz": 0,
+          "ld": 16.157585660378,
+          "log10_l2_residual": -2.012212435265,
+          "log10_max_residual": -1.287174370019,
+          "wake_iteration": 3,
+          "history_id": "MMOKGHR"
+        }
+      ],
+      "reference": {
+        "sref": 100,
+        "bref": 1,
+        "cref": 1,
+        "xcg": 0,
+        "ycg": 0,
+        "zcg": 0
+      },
+      "spanwise_loads": [
+        {
+          "id": "VQTKBVP",
+          "fields": {
+            "FC_AoA_": [
+              2
+            ],
+            "FC_Beta_": [
+              0
+            ],
+            "FC_Mach_": [
+              0.001
+            ],
+            "VortexSheet": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "TrailVort": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10
+            ],
+            "Xavg": [
+              5.97654,
+              5.53731,
+              5.09808,
+              4.65885,
+              4.21962,
+              4.21962,
+              4.65885,
+              5.09808,
+              5.53731,
+              5.97654
+            ],
+            "Yavg": [
+              8.1,
+              6.3,
+              4.5,
+              2.7,
+              0.9,
+              -0.9,
+              -2.7,
+              -4.5,
+              -6.3,
+              -8.1
+            ],
+            "Zavg": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "dSpan": [
+              1.8,
+              1.8,
+              1.8,
+              1.8,
+              1.8,
+              1.8,
+              1.8,
+              1.8,
+              1.8,
+              1.8
+            ],
+            "Chord": [
+              1.3,
+              1.9,
+              2.5,
+              3.1,
+              3.7,
+              3.7,
+              3.1,
+              2.5,
+              1.9,
+              1.3
+            ],
+            "dArea": [
+              2.34,
+              3.42,
+              4.5,
+              5.58,
+              6.66,
+              6.66,
+              5.58,
+              4.5,
+              3.42,
+              2.34
+            ],
+            "cl": [
+              0.18563,
+              0.18043,
+              0.16677,
+              0.15092,
+              0.13277,
+              0.13277,
+              0.15092,
+              0.16677,
+              0.18043,
+              0.18563
+            ],
+            "cd": [
+              0.00983,
+              0.00957,
+              0.0096,
+              0.00963,
+              0.00993,
+              0.00993,
+              0.00963,
+              0.0096,
+              0.00957,
+              0.00983
+            ],
+            "cs": [
+              0.00713,
+              0.00355,
+              0.00294,
+              0.00238,
+              0.00168,
+              -0.00168,
+              -0.00238,
+              -0.00294,
+              -0.00355,
+              -0.00713
+            ],
+            "cx": [
+              0.00335,
+              0.00326,
+              0.00377,
+              0.00435,
+              0.00529,
+              0.00529,
+              0.00435,
+              0.00377,
+              0.00326,
+              0.00335
+            ],
+            "cy": [
+              0.00713,
+              0.00355,
+              0.00294,
+              0.00238,
+              0.00168,
+              -0.00168,
+              -0.00238,
+              -0.00294,
+              -0.00355,
+              -0.00713
+            ],
+            "cz": [
+              0.18586,
+              0.18065,
+              0.16701,
+              0.15116,
+              0.13304,
+              0.13304,
+              0.15116,
+              0.16701,
+              0.18065,
+              0.18586
+            ],
+            "cmx": [
+              1.15802,
+              0.599,
+              0.30061,
+              0.13166,
+              0.03236,
+              -0.03236,
+              -0.13166,
+              -0.30061,
+              -0.599,
+              -1.15802
+            ],
+            "cmy": [
+              -0.71101,
+              -0.38763,
+              -0.2122,
+              -0.11117,
+              -0.05099,
+              -0.05099,
+              -0.11117,
+              -0.2122,
+              -0.38763,
+              -0.71101
+            ],
+            "cmz": [
+              0.00732,
+              -0.00396,
+              -0.00372,
+              -0.00259,
+              -0.00105,
+              0.00105,
+              0.00259,
+              0.00372,
+              0.00396,
+              -0.00732
+            ]
+          }
+        }
+      ],
+      "products": [
+        {
+          "name": "case.lod",
+          "bytes": 8896,
+          "sha256": "0bd294acb5a9c2f3511f77c23ba6d2064f60c7cd61dd8d001b5b9945e0c4eb90"
+        },
+        {
+          "name": "case.adb",
+          "bytes": 62312,
+          "sha256": "9f9f66c4fab08d32a46fa9cc5b41007b2dd7e74d97e92f593ac35d5004ee4a9a"
+        },
+        {
+          "name": "case.adb.cases",
+          "bytes": 238,
+          "sha256": "1d3e48332a46ead0aff1fc2642a6d949f93cd9c3f10a548eddd5bbc6bbf22e1c"
+        }
+      ]
+    },
+    "stored_mass": {
+      "effective": {
+        "snapshot_sha256": "d2a94c9cdea022230679d8658d41b02e87e9f5be741a8d673f152de9d82c8f89",
+        "length_unit": "m",
+        "components": [
+          {
+            "name": "Pod",
+            "wet_area": 29.924157546856733,
+            "theoretical_area": 29.924157546856733,
+            "wet_volume": 7.647160648941053,
+            "theoretical_volume": 7.647160648941053
+          }
+        ],
+        "totals": {
+          "wet_area": 29.924157546856733,
+          "theoretical_area": 29.924157546856733,
+          "wet_volume": 7.647160648941053,
+          "theoretical_volume": 7.647160648941053
+        },
+        "mass_properties": {
+          "mass_kg": 15.290239511110189,
+          "cg": [
+            4.279210638018941,
+            -3.1292848439090306e-18,
+            -1.8072984643320004e-18
+          ],
+          "inertia_kg_length2": {
+            "Ixx": 2.4658082502859107,
+            "Iyy": 65.68128407766403,
+            "Izz": 65.68128407766403,
+            "Ixy": 1.9308267468106185e-17,
+            "Ixz": 1.1727955357499405e-17,
+            "Iyz": -6.665956327952381e-18
+          },
+          "component_masses_kg": [
+            15.290239511110324
+          ],
+          "approximation": "Effective homogeneous solid densities override stored shell/material settings in this Worker only. Stored point masses are excluded. No equipment, fuel or payload budget is inferred."
+        },
+        "density_assumptions": {
+          "BQFLCPZGNI": 2
+        },
+        "wetted_reference_ratio": null,
+        "warnings": [
+          "Native tessellation/CSG approximation; intersections, open surfaces and slice resolution can affect results. Theoretical surface area is not projected wing planform area.",
+          "Density and units are user assumptions. Geometry volume alone is not physical aircraft mass."
+        ]
+      },
+      "native": {
+        "snapshot_sha256": "d2a94c9cdea022230679d8658d41b02e87e9f5be741a8d673f152de9d82c8f89",
+        "length_unit": "m",
+        "components": [
+          {
+            "name": "Pod",
+            "wet_area": 29.924157546856733,
+            "theoretical_area": 29.924157546856733,
+            "wet_volume": 7.647160648941053,
+            "theoretical_volume": 7.647160648941053
+          }
+        ],
+        "totals": {
+          "wet_area": 29.924157546856733,
+          "theoretical_area": 29.924157546856733,
+          "wet_volume": 7.647160648941053,
+          "theoretical_volume": 7.647160648941053
+        },
+        "mass_properties": {
+          "mass_kg": 19.29023951111019,
+          "cg": [
+            3.391878858534433,
+            -2.480400242531899e-18,
+            -1.432539309415113e-18
+          ],
+          "inertia_kg_length2": {
+            "Ixx": 2.4658082502859107,
+            "Iyy": 123.73954045491239,
+            "Izz": 123.73954045491239,
+            "Ixy": -6.315395206454417e-17,
+            "Ixz": -4.8615721747055015e-17,
+            "Iyz": -6.644121628659834e-18
+          },
+          "component_masses_kg": [
+            15.290239511110324,
+            4
+          ],
+          "approximation": "Native stored solid/shell and point mass properties, interpreting model mass units as kg. No equipment, fuel or payload budget is inferred."
+        },
+        "density_assumptions": {},
+        "wetted_reference_ratio": null,
+        "warnings": [
+          "Native tessellation/CSG approximation; intersections, open surfaces and slice resolution can affect results. Theoretical surface area is not projected wing planform area.",
+          "Density and units are user assumptions. Geometry volume alone is not physical aircraft mass."
+        ]
+      },
+      "pounds": {
+        "snapshot_sha256": "d2a94c9cdea022230679d8658d41b02e87e9f5be741a8d673f152de9d82c8f89",
+        "length_unit": "m",
+        "components": [
+          {
+            "name": "Pod",
+            "wet_area": 29.924157546856733,
+            "theoretical_area": 29.924157546856733,
+            "wet_volume": 7.647160648941053,
+            "theoretical_volume": 7.647160648941053
+          }
+        ],
+        "totals": {
+          "wet_area": 29.924157546856733,
+          "theoretical_area": 29.924157546856733,
+          "wet_volume": 7.647160648941053,
+          "theoretical_volume": 7.647160648941053
+        },
+        "mass_properties": {
+          "mass_kg": 8.749905457712114,
+          "cg": [
+            3.391878858534433,
+            -2.480400242531899e-18,
+            -1.432539309415113e-18
+          ],
+          "inertia_kg_length2": {
+            "Ixx": 1.1184718082127394,
+            "Iyy": 56.12731141765459,
+            "Izz": 56.12731141765459,
+            "Ixy": -2.864615079182299e-17,
+            "Ixz": -2.2051720446507226e-17,
+            "Iyz": -3.013722876112074e-18
+          },
+          "component_masses_kg": [
+            6.935535977712173,
+            1.81436948
+          ],
+          "approximation": "Native stored solid/shell and point mass properties, interpreting model mass units as lbm. No equipment, fuel or payload budget is inferred."
+        },
+        "density_assumptions": {},
+        "wetted_reference_ratio": null,
+        "warnings": [
+          "Native tessellation/CSG approximation; intersections, open surfaces and slice resolution can affect results. Theoretical surface area is not projected wing planform area.",
+          "Density and units are user assumptions. Geometry volume alone is not physical aircraft mass."
+        ]
+      }
+    },
+    "flight_grid": {
+      "elapsed_ms": 17094.820000000298,
+      "native_analysis": "VSPAEROSweep",
+      "effective_inputs": {
+        "flight_grid": {
+          "beta_deg": [
+            0,
+            2
+          ],
+          "mach": [
+            0.1,
+            0.2
+          ],
+          "control": {
+            "group_index": 0,
+            "deflection_deg": [
+              0,
+              5
+            ]
+          }
+        }
+      },
+      "warnings": [
+        "Each grid point reopens the frozen model and verifies its native flow, reference and result coverage."
+      ],
+      "products": [
+        {
+          "name": "c1-case.lod",
+          "bytes": 8896,
+          "sha256": "e1dcb106ca36d190c16d795c41083cfae137f61944b149e55646839b08f3708c"
+        },
+        {
+          "name": "c1-case.adb",
+          "bytes": 66412,
+          "sha256": "e6bd692383deec0c121013bdce0a53124d234fd3462d52d5ae3030e9a1cf8834"
+        },
+        {
+          "name": "c1-case.adb.cases",
+          "bytes": 238,
+          "sha256": "6d310266cbe9a702bd6509203ce3f0071a6d1d381b471da005bad5f25fcd66fa"
+        },
+        {
+          "name": "c2-case.lod",
+          "bytes": 8896,
+          "sha256": "1fc314bc3112f35f46b9b4068c8083e1dcde356d772ab6d0e279edc81e8cedd0"
+        },
+        {
+          "name": "c2-case.adb",
+          "bytes": 66412,
+          "sha256": "03a09a02cbaf6896a8feef4e491a549b5b86df9d453b67a326f6278cc9743574"
+        },
+        {
+          "name": "c2-case.adb.cases",
+          "bytes": 238,
+          "sha256": "6d310266cbe9a702bd6509203ce3f0071a6d1d381b471da005bad5f25fcd66fa"
+        },
+        {
+          "name": "c3-case.lod",
+          "bytes": 8896,
+          "sha256": "c5ed5af7fe36592aa008eb2826502c77f60e3033b19442df6d21594d4d7c30d4"
+        },
+        {
+          "name": "c3-case.adb",
+          "bytes": 66412,
+          "sha256": "6b74ef5a4a3ccacbd91777fdafb6d774c23392109d58c5f710462b4f95beaf06"
+        },
+        {
+          "name": "c3-case.adb.cases",
+          "bytes": 238,
+          "sha256": "efbd57709b0407f1d888938a5131346c88f8b27bf5d5745f583ac2ef231d0c31"
+        },
+        {
+          "name": "c4-case.lod",
+          "bytes": 8896,
+          "sha256": "106ea03dff489bd57d5505af1467f0b053dc3c0e04cdc1f2510a7dc325b6e3cb"
+        },
+        {
+          "name": "c4-case.adb",
+          "bytes": 66412,
+          "sha256": "ac7840b0df8b2de7cfd3a44201cdcc00ba125a0b1c8e8b0cbcfdc6ef1a6a7f6a"
+        },
+        {
+          "name": "c4-case.adb.cases",
+          "bytes": 238,
+          "sha256": "efbd57709b0407f1d888938a5131346c88f8b27bf5d5745f583ac2ef231d0c31"
+        },
+        {
+          "name": "c5-case.lod",
+          "bytes": 8896,
+          "sha256": "d3464a38ec4a10058a78f589623c0d15c12124e7b45ab85f54db543f5b86e400"
+        },
+        {
+          "name": "c5-case.adb",
+          "bytes": 66412,
+          "sha256": "a32488a032ade7c9c48c3ab4f1bcfac357ba4ea31c24150ae564d232d599e4ad"
+        },
+        {
+          "name": "c5-case.adb.cases",
+          "bytes": 238,
+          "sha256": "c8d2a66f882128fe8cf7631c8771fbbaa88b23b6b9e3420902db2c7ece9ef15c"
+        },
+        {
+          "name": "c6-case.lod",
+          "bytes": 8896,
+          "sha256": "01244d3c515f7b626fa918bd550f298594acfc6dc58efa29ea2aaa01ef1ac6ea"
+        },
+        {
+          "name": "c6-case.adb",
+          "bytes": 66412,
+          "sha256": "51c202d107366137d3e70c41d6a72fceb59171687c9b47854596b7a81eb036f1"
+        },
+        {
+          "name": "c6-case.adb.cases",
+          "bytes": 238,
+          "sha256": "c8d2a66f882128fe8cf7631c8771fbbaa88b23b6b9e3420902db2c7ece9ef15c"
+        },
+        {
+          "name": "c7-case.lod",
+          "bytes": 8896,
+          "sha256": "b9521c98eac602e0784ff1141ec84e772be8fe55af81f200fc5cc0cc4b0f28ce"
+        },
+        {
+          "name": "c7-case.adb",
+          "bytes": 66412,
+          "sha256": "aff1714ed6e9763f63c6f7990b253ef46991c222703f9a1ebf5bcce1973ecc20"
+        },
+        {
+          "name": "c7-case.adb.cases",
+          "bytes": 238,
+          "sha256": "529b5fb1aa28328ef0b5bca75d3ca96aa450f8ab3dd5f89c1817b171dce774ba"
+        },
+        {
+          "name": "c8-case.lod",
+          "bytes": 8896,
+          "sha256": "9002fff2381310efcc3c1f1175df15e6615fe2372fdc16399c4b8a739a635096"
+        },
+        {
+          "name": "c8-case.adb",
+          "bytes": 66412,
+          "sha256": "21b161d9edf42abad79ce43f94db5a1d6926c78814c47805fd18e96a391da55a"
+        },
+        {
+          "name": "c8-case.adb.cases",
+          "bytes": 238,
+          "sha256": "529b5fb1aa28328ef0b5bca75d3ca96aa450f8ab3dd5f89c1817b171dce774ba"
+        }
+      ],
+      "runs": [
+        {
+          "beta_deg": 0,
+          "mach": 0.1,
+          "control": {
+            "group_index": 0,
+            "deflection_deg": 0
+          },
+          "cases": [
+            {
+              "alpha_deg": 2,
+              "beta_deg": 0,
+              "mach": 0.1,
+              "reynolds": 10000000,
+              "cl": 0.070993421803,
+              "cd": 0.004378061541,
+              "cmy": -0.206485755676,
+              "cfx": 0.001897759854,
+              "cfy": 0,
+              "cfz": 0.071102966673,
+              "cmx": 0,
+              "cmz": 0,
+              "ld": 16.246865926283,
+              "log10_l2_residual": -2.016289153389,
+              "log10_max_residual": -1.287129530847,
+              "wake_iteration": 3,
+              "history_id": "QJYOSDM"
+            }
+          ]
+        },
+        {
+          "beta_deg": 0,
+          "mach": 0.1,
+          "control": {
+            "group_index": 0,
+            "deflection_deg": 5
+          },
+          "cases": [
+            {
+              "alpha_deg": 2,
+              "beta_deg": 0,
+              "mach": 0.1,
+              "reynolds": 10000000,
+              "cl": 0.070887016554,
+              "cd": 0.005394806439,
+              "cmy": -0.206138772311,
+              "cfx": 0.002917598868,
+              "cfy": 0.001077555737,
+              "cfz": 0.071032110128,
+              "cmx": 0.308344102489,
+              "cmz": 0.009808883981,
+              "ld": 13.166097231446,
+              "log10_l2_residual": -1.68408212812,
+              "log10_max_residual": -0.822092927918,
+              "wake_iteration": 3,
+              "history_id": "OWSKKMX"
+            }
+          ]
+        },
+        {
+          "beta_deg": 0,
+          "mach": 0.2,
+          "control": {
+            "group_index": 0,
+            "deflection_deg": 0
+          },
+          "cases": [
+            {
+              "alpha_deg": 2,
+              "beta_deg": 0,
+              "mach": 0.2,
+              "reynolds": 10000000,
+              "cl": 0.071708449403,
+              "cd": 0.004389017613,
+              "cmy": -0.208693921629,
+              "cfx": 0.001883755148,
+              "cfy": 0,
+              "cfz": 0.071817941059,
+              "cmx": 0,
+              "cmz": 0,
+              "ld": 16.369234262543,
+              "log10_l2_residual": -2.014542817043,
+              "log10_max_residual": -1.286136789799,
+              "wake_iteration": 3,
+              "history_id": "WEVFRXL"
+            }
+          ]
+        },
+        {
+          "beta_deg": 0,
+          "mach": 0.2,
+          "control": {
+            "group_index": 0,
+            "deflection_deg": 5
+          },
+          "cases": [
+            {
+              "alpha_deg": 2,
+              "beta_deg": 0,
+              "mach": 0.2,
+              "reynolds": 10000000,
+              "cl": 0.071599958422,
+              "cd": 0.005423225747,
+              "cmy": -0.208341947996,
+              "cfx": 0.002921119551,
+              "cfy": 0.001084000937,
+              "cfz": 0.071745609511,
+              "cmx": 0.311214216543,
+              "cmz": 0.009852128593,
+              "ld": 13.228591370761,
+              "log10_l2_residual": -1.682397064106,
+              "log10_max_residual": -0.820283183082,
+              "wake_iteration": 3,
+              "history_id": "APAMCQU"
+            }
+          ]
+        },
+        {
+          "beta_deg": 2,
+          "mach": 0.1,
+          "control": {
+            "group_index": 0,
+            "deflection_deg": 0
+          },
+          "cases": [
+            {
+              "alpha_deg": 2,
+              "beta_deg": 2,
+              "mach": 0.1,
+              "reynolds": 10000000,
+              "cl": 0.070900198111,
+              "cd": 0.004374566121,
+              "cmy": -0.206211085227,
+              "cfx": 0.001899943831,
+              "cfy": -6.907243e-06,
+              "cfz": 0.071009762423,
+              "cmx": 0.00613317037,
+              "cmz": -8.4123376e-05,
+              "ld": 16.238536560808,
+              "log10_l2_residual": -2.016378856189,
+              "log10_max_residual": -1.287368968076,
+              "wake_iteration": 3,
+              "history_id": "TSOYIVX"
+            }
+          ]
+        },
+        {
+          "beta_deg": 2,
+          "mach": 0.1,
+          "control": {
+            "group_index": 0,
+            "deflection_deg": 5
+          },
+          "cases": [
+            {
+              "alpha_deg": 2,
+              "beta_deg": 2,
+              "mach": 0.1,
+              "reynolds": 10000000,
+              "cl": 0.072498349225,
+              "cd": 0.005394375751,
+              "cmy": -0.212615012261,
+              "cfx": 0.002901692295,
+              "cfy": 0.001073724479,
+              "cfz": 0.072643869509,
+              "cmx": 0.314134284392,
+              "cmz": 0.009603755846,
+              "ld": 13.465870291017,
+              "log10_l2_residual": -1.684742734749,
+              "log10_max_residual": -0.821349562746,
+              "wake_iteration": 3,
+              "history_id": "VVILCZL"
+            }
+          ]
+        },
+        {
+          "beta_deg": 2,
+          "mach": 0.2,
+          "control": {
+            "group_index": 0,
+            "deflection_deg": 0
+          },
+          "cases": [
+            {
+              "alpha_deg": 2,
+              "beta_deg": 2,
+              "mach": 0.2,
+              "reynolds": 10000000,
+              "cl": 0.071614449302,
+              "cd": 0.004385495694,
+              "cmy": -0.208416810245,
+              "cfx": 0.001885947855,
+              "cfy": -6.865471e-06,
+              "cfz": 0.071723960232,
+              "cmx": 0.006211262901,
+              "cmz": -8.3496913e-05,
+              "ld": 16.360945042693,
+              "log10_l2_residual": -2.014635716771,
+              "log10_max_residual": -1.286378577822,
+              "wake_iteration": 3,
+              "history_id": "KHQAFLJ"
+            }
+          ]
+        },
+        {
+          "beta_deg": 2,
+          "mach": 0.2,
+          "control": {
+            "group_index": 0,
+            "deflection_deg": 5
+          },
+          "cases": [
+            {
+              "alpha_deg": 2,
+              "beta_deg": 2,
+              "mach": 0.2,
+              "reynolds": 10000000,
+              "cl": 0.073223919669,
+              "cd": 0.005422958089,
+              "cmy": -0.214881419187,
+              "cfx": 0.002905176679,
+              "cfy": 0.001080145482,
+              "cfz": 0.073370003897,
+              "cmx": 0.317080349911,
+              "cmz": 0.009645745976,
+              "ld": 13.528720812457,
+              "log10_l2_residual": -1.683062464506,
+              "log10_max_residual": -0.819535469587,
+              "wake_iteration": 3,
+              "history_id": "ZUCXDEU"
+            }
+          ]
+        }
+      ]
+    },
+    "stability": {
+      "native_analysis": "VSPAEROSweep",
+      "products": [
+        {
+          "name": "case.lod",
+          "bytes": 62272,
+          "sha256": "4b5bab547a5df55fb2500c73e4b8c8abfa86c5117d42464698083f2f24c43787"
+        },
+        {
+          "name": "case.adb",
+          "bytes": 434528,
+          "sha256": "aad012bdb24c0aadc55375eac7c0526ba49c14e581f77ae26d09db7aedd2dc72"
+        },
+        {
+          "name": "case.adb.cases",
+          "bytes": 1666,
+          "sha256": "28868168fb885cdbbfa45976972ca9a4d3b69ef8baf21991a719dcb3606a1b7e"
+        },
+        {
+          "name": "case.stab",
+          "bytes": 4683,
+          "sha256": "e58c718e5c74c30b174c1d4f7b6dc14773b22a641a2873f30624cdca48402895"
+        }
+      ],
+      "derivatives": [
+        {
+          "id": "IVJWMFI",
+          "fields": {
+            "Alpha_CD": [
+              0.004334
+            ],
+            "Alpha_CFx": [
+              0.0018438
+            ],
+            "Alpha_CFy": [
+              0
+            ],
+            "Alpha_CFz": [
+              0.0710309
+            ],
+            "Alpha_CL": [
+              0.0709226
+            ],
+            "Alpha_CMl": [
+              0
+            ],
+            "Alpha_CMm": [
+              -0.2059908
+            ],
+            "Alpha_CMn": [
+              0
+            ],
+            "Alpha_CMx": [
+              0
+            ],
+            "Alpha_CMy": [
+              -0.2059908
+            ],
+            "Alpha_CMz": [
+              0
+            ],
+            "Alpha_CS": [
+              0
+            ],
+            "Alpha_Delta": [
+              0.01
+            ],
+            "Alpha_Units": [
+              "deg"
+            ],
+            "Base_Aero_CD": [
+              0.0043291
+            ],
+            "Base_Aero_CFx": [
+              0.0018636
+            ],
+            "Base_Aero_CFy": [
+              0
+            ],
+            "Base_Aero_CFz": [
+              0.070678
+            ],
+            "Base_Aero_CL": [
+              0.0705699
+            ],
+            "Base_Aero_CMl": [
+              0
+            ],
+            "Base_Aero_CMm": [
+              -0.2049674
+            ],
+            "Base_Aero_CMn": [
+              0
+            ],
+            "Base_Aero_CMx": [
+              0
+            ],
+            "Base_Aero_CMy": [
+              -0.2049674
+            ],
+            "Base_Aero_CMz": [
+              0
+            ],
+            "Base_Aero_CS": [
+              0
+            ],
+            "Base_Aero_Delta": [
+              0
+            ],
+            "Base_Aero_Units": [
+              "n/a"
+            ],
+            "Beta_CD": [
+              0.0043291
+            ],
+            "Beta_CFx": [
+              0.0018636
+            ],
+            "Beta_CFy": [
+              0
+            ],
+            "Beta_CFz": [
+              0.070678
+            ],
+            "Beta_CL": [
+              0.0705699
+            ],
+            "Beta_CMl": [
+              -3.05e-05
+            ],
+            "Beta_CMm": [
+              -0.2049674
+            ],
+            "Beta_CMn": [
+              4e-07
+            ],
+            "Beta_CMx": [
+              3.05e-05
+            ],
+            "Beta_CMy": [
+              -0.2049674
+            ],
+            "Beta_CMz": [
+              -4e-07
+            ],
+            "Beta_CS": [
+              7e-07
+            ],
+            "Beta_Delta": [
+              0.01
+            ],
+            "Beta_Units": [
+              "deg"
+            ],
+            "CD_Alpha": [
+              0.0283252
+            ],
+            "CD_Beta": [
+              -4e-07
+            ],
+            "CD_Mach": [
+              3.15e-05
+            ],
+            "CD_Total": [
+              0.0043291
+            ],
+            "CD_U": [
+              0
+            ],
+            "CD_p": [
+              -0.0046217
+            ],
+            "CD_q": [
+              -0.4681648
+            ],
+            "CD_r": [
+              1.75e-05
+            ],
+            "CFx_Alpha": [
+              -0.1132392
+            ],
+            "CFx_Beta": [
+              4e-07
+            ],
+            "CFx_Mach": [
+              -4.96e-05
+            ],
+            "CFx_Total": [
+              0.0018636
+            ],
+            "CFx_U": [
+              0
+            ],
+            "CFx_p": [
+              -0.0046301
+            ],
+            "CFx_q": [
+              -1.0617506
+            ],
+            "CFx_r": [
+              1.7e-05
+            ],
+            "CFy_Alpha": [
+              0
+            ],
+            "CFy_Beta": [
+              -0.0001381
+            ],
+            "CFy_Mach": [
+              0
+            ],
+            "CFy_Total": [
+              0
+            ],
+            "CFy_U": [
+              0
+            ],
+            "CFy_p": [
+              0.184693
+            ],
+            "CFy_q": [
+              0
+            ],
+            "CFy_r": [
+              0.0018692
+            ],
+            "CFz_Alpha": [
+              2.0221622
+            ],
+            "CFz_Beta": [
+              -1.33e-05
+            ],
+            "CFz_Mach": [
+              0.0023221
+            ],
+            "CFz_Total": [
+              0.070678
+            ],
+            "CFz_U": [
+              0
+            ],
+            "CFz_p": [
+              0.0001591
+            ],
+            "CFz_q": [
+              16.9899008
+            ],
+            "CFz_r": [
+              1.59e-05
+            ],
+            "CL_Alpha": [
+              2.0205545
+            ],
+            "CL_Beta": [
+              -1.33e-05
+            ],
+            "CL_Mach": [
+              0.0023224
+            ],
+            "CL_Total": [
+              0.0705699
+            ],
+            "CL_U": [
+              0
+            ],
+            "CL_p": [
+              0.0003206
+            ],
+            "CL_q": [
+              17.0166056
+            ],
+            "CL_r": [
+              1.53e-05
+            ],
+            "CMl_Alpha": [
+              0
+            ],
+            "CMl_Beta": [
+              -0.1746339
+            ],
+            "CMl_Mach": [
+              0
+            ],
+            "CMl_Total": [
+              0
+            ],
+            "CMl_U": [
+              0
+            ],
+            "CMl_p": [
+              -65.579901
+            ],
+            "CMl_q": [
+              0
+            ],
+            "CMl_r": [
+              4.2301891
+            ],
+            "CMm_Alpha": [
+              -5.8640341
+            ],
+            "CMm_Beta": [
+              3.91e-05
+            ],
+            "CMm_Mach": [
+              -0.0071567
+            ],
+            "CMm_Total": [
+              -0.2049674
+            ],
+            "CMm_U": [
+              0
+            ],
+            "CMm_p": [
+              -0.0003857
+            ],
+            "CMm_q": [
+              -54.5613127
+            ],
+            "CMm_r": [
+              -1.41e-05
+            ],
+            "CMn_Alpha": [
+              0
+            ],
+            "CMn_Beta": [
+              0.002251
+            ],
+            "CMn_Mach": [
+              0
+            ],
+            "CMn_Total": [
+              0
+            ],
+            "CMn_U": [
+              0
+            ],
+            "CMn_p": [
+              -6.2701119
+            ],
+            "CMn_q": [
+              0
+            ],
+            "CMn_r": [
+              -0.3140729
+            ],
+            "CMx_Alpha": [
+              0
+            ],
+            "CMx_Beta": [
+              0.1746339
+            ],
+            "CMx_Mach": [
+              0
+            ],
+            "CMx_Total": [
+              0
+            ],
+            "CMx_U": [
+              0
+            ],
+            "CMx_p": [
+              65.579901
+            ],
+            "CMx_q": [
+              0
+            ],
+            "CMx_r": [
+              -4.2301891
+            ],
+            "CMy_Alpha": [
+              -5.8640341
+            ],
+            "CMy_Beta": [
+              3.91e-05
+            ],
+            "CMy_Mach": [
+              -0.0071567
+            ],
+            "CMy_Total": [
+              -0.2049674
+            ],
+            "CMy_U": [
+              0
+            ],
+            "CMy_p": [
+              -0.0003857
+            ],
+            "CMy_q": [
+              -54.5613127
+            ],
+            "CMy_r": [
+              -1.41e-05
+            ],
+            "CMz_Alpha": [
+              0
+            ],
+            "CMz_Beta": [
+              -0.002251
+            ],
+            "CMz_Mach": [
+              0
+            ],
+            "CMz_Total": [
+              0
+            ],
+            "CMz_U": [
+              0
+            ],
+            "CMz_p": [
+              6.2701119
+            ],
+            "CMz_q": [
+              0
+            ],
+            "CMz_r": [
+              0.3140729
+            ],
+            "CS_Alpha": [
+              0
+            ],
+            "CS_Beta": [
+              0.004191
+            ],
+            "CS_Mach": [
+              0
+            ],
+            "CS_Total": [
+              0
+            ],
+            "CS_U": [
+              0
+            ],
+            "CS_p": [
+              0.184693
+            ],
+            "CS_q": [
+              0
+            ],
+            "CS_r": [
+              0.0018692
+            ],
+            "FC_AoA_": [
+              2
+            ],
+            "FC_Beta_": [
+              0
+            ],
+            "FC_Bref_": [
+              1
+            ],
+            "FC_Cref_": [
+              1
+            ],
+            "FC_Mach_": [
+              0
+            ],
+            "FC_Pitch_Rate": [
+              0
+            ],
+            "FC_Rho_": [
+              0.002377
+            ],
+            "FC_Roll__Rate": [
+              0
+            ],
+            "FC_Sref_": [
+              100
+            ],
+            "FC_Vinf_": [
+              100
+            ],
+            "FC_Xcg_": [
+              0
+            ],
+            "FC_Yaw___Rate": [
+              0
+            ],
+            "FC_Ycg_": [
+              0
+            ],
+            "FC_Zcg_": [
+              0
+            ],
+            "Mach_CD": [
+              0.0043322
+            ],
+            "Mach_CFx": [
+              0.0018586
+            ],
+            "Mach_CFy": [
+              0
+            ],
+            "Mach_CFz": [
+              0.0709102
+            ],
+            "Mach_CL": [
+              0.0708021
+            ],
+            "Mach_CMl": [
+              0
+            ],
+            "Mach_CMm": [
+              -0.205683
+            ],
+            "Mach_CMn": [
+              0
+            ],
+            "Mach_CMx": [
+              0
+            ],
+            "Mach_CMy": [
+              -0.205683
+            ],
+            "Mach_CMz": [
+              0
+            ],
+            "Mach_CS": [
+              0
+            ],
+            "Mach_Delta": [
+              0.1
+            ],
+            "Mach_Units": [
+              "no_unit"
+            ],
+            "Pitch_Rate_CD": [
+              0.0043057
+            ],
+            "Pitch_Rate_CFx": [
+              0.0018105
+            ],
+            "Pitch_Rate_CFy": [
+              0
+            ],
+            "Pitch_Rate_CFz": [
+              0.0715275
+            ],
+            "Pitch_Rate_CL": [
+              0.0714207
+            ],
+            "Pitch_Rate_CMl": [
+              0
+            ],
+            "Pitch_Rate_CMm": [
+              -0.2076954
+            ],
+            "Pitch_Rate_CMn": [
+              0
+            ],
+            "Pitch_Rate_CMx": [
+              0
+            ],
+            "Pitch_Rate_CMy": [
+              -0.2076954
+            ],
+            "Pitch_Rate_CMz": [
+              0
+            ],
+            "Pitch_Rate_CS": [
+              0
+            ],
+            "Pitch_Rate_Delta": [
+              0.01
+            ],
+            "Pitch_Rate_Units": [
+              "rad/Tunit"
+            ],
+            "Roll__Rate_CD": [
+              0.0043289
+            ],
+            "Roll__Rate_CFx": [
+              0.0018634
+            ],
+            "Roll__Rate_CFy": [
+              9.2e-06
+            ],
+            "Roll__Rate_CFz": [
+              0.070678
+            ],
+            "Roll__Rate_CL": [
+              0.0705699
+            ],
+            "Roll__Rate_CMl": [
+              -0.003279
+            ],
+            "Roll__Rate_CMm": [
+              -0.2049674
+            ],
+            "Roll__Rate_CMn": [
+              -0.0003135
+            ],
+            "Roll__Rate_CMx": [
+              0.003279
+            ],
+            "Roll__Rate_CMy": [
+              -0.2049674
+            ],
+            "Roll__Rate_CMz": [
+              0.0003135
+            ],
+            "Roll__Rate_CS": [
+              9.2e-06
+            ],
+            "Roll__Rate_Delta": [
+              0.01
+            ],
+            "Roll__Rate_Units": [
+              "rad/Tunit"
+            ],
+            "SM": [
+              2.9021905
+            ],
+            "StabilityType": [
+              1
+            ],
+            "X_np": [
+              2.9021905
+            ],
+            "Yaw___Rate_CD": [
+              0.0043291
+            ],
+            "Yaw___Rate_CFx": [
+              0.0018636
+            ],
+            "Yaw___Rate_CFy": [
+              1e-07
+            ],
+            "Yaw___Rate_CFz": [
+              0.070678
+            ],
+            "Yaw___Rate_CL": [
+              0.0705699
+            ],
+            "Yaw___Rate_CMl": [
+              0.0002115
+            ],
+            "Yaw___Rate_CMm": [
+              -0.2049674
+            ],
+            "Yaw___Rate_CMn": [
+              -1.57e-05
+            ],
+            "Yaw___Rate_CMx": [
+              -0.0002115
+            ],
+            "Yaw___Rate_CMy": [
+              -0.2049674
+            ],
+            "Yaw___Rate_CMz": [
+              1.57e-05
+            ],
+            "Yaw___Rate_CS": [
+              1e-07
+            ],
+            "Yaw___Rate_Delta": [
+              0.01
+            ],
+            "Yaw___Rate_Units": [
+              "rad/Tunit"
+            ]
+          }
+        }
+      ],
+      "solver": {
+        "exitCode": 0,
+        "args": [
+          "-omp",
+          "1",
+          "-stab",
+          "/work/case"
+        ],
+        "setup": "Sref = 100 \nCref = 1 \nBref = 1 \nX_cg = 0 \nY_cg = 0 \nZ_cg = 0 \nMach = 0 \nAoA = 2 \nBeta = 0 \nReCref = 10000000 \nVinf = 100 \nRho = 0.0023770000000000002 \nStallModel = 0 \nClo2D = 0 \nCLMax2D = 1 \nSymmetry = 0 \nFreezeMultiPoleAtIteration = 10000 \nFreezeWakeAtIteration = 10000 \nFreezeWakeRootVortices = 0 \nImplicitWake = 0 \nImplicitWakeStartIteration = 0 \nFarDist = -1 \nNumWakeNodes = 8 \nWakeIters = 3 \nWakeRelax = 1 \nForwardGMRESConvergenceFactor = 1 \nAdjointGMRESConvergenceFactor = 1 \nNonLinearConvergenceFactor = 1 \nCoreSizeFactor = 1 \nFarAway = 5 \nUpdateMatrixPreconditioner = 0 \nUseWakeNodeMatrixPreconditioner = 0 \nWrite2DFEMFile = 0 \nWriteTecplotFile = 0 \nNumberOfControlGroups = 0 \nNumberofSurveyPoints = 0 \nNumberOfInlets = 0 \nNumberOfNozzles = 0 \nVSP_StabilityType = 1 \n",
+        "version": "7.2.2",
+        "meshSha256": "50d5fa7bbabc3eb31d7b0893be11b3c13a383ba1fc60ffa05ad3ba1f8599a3b4"
+      }
+    },
+    "fea_mesh": {
+      "elapsed_ms": 398.64000000059605,
+      "native_analysis": "FeaMeshAnalysis",
+      "effective_inputs": {
+        "BaseLen": [
+          3
+        ],
+        "GrowthRatio": [
+          1.3
+        ],
+        "HalfMeshFlag": [
+          0
+        ],
+        "MaxGap": [
+          0.005
+        ],
+        "MinLen": [
+          1
+        ],
+        "NCircSeg": [
+          16
+        ],
+        "RigorLimit": [
+          0
+        ]
+      },
+      "warnings": [
+        "Raw native results in the configured model and analysis units. This receipt does not certify mesh quality, convergence, aircraft performance or structural strength."
+      ],
+      "result_objects": [
+        {
+          "name": "FEAMesh",
+          "field_names": [
+            "Analysis_Duration_Sec",
+            "Num_Beams",
+            "Num_Els",
+            "Num_Free_Edges",
+            "Num_Nodes",
+            "Num_Quads",
+            "Num_Tris"
+          ]
+        }
+      ]
+    }
+  },
+  "limitations": [
+    "Eight types execute in real native WASM; independent CLI/analytic comparison is still pending.",
+    "Three wake iterations in the smoke fixture do not establish engineering convergence.",
+    "Geometry check without configured cases is rejected.",
+    "FEA mesh is not structural strength analysis."
+  ]
+}
