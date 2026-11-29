@@ -18,10 +18,6 @@ export function agentBase(): string {
   }
 }
 
-export function setAgentBase(base: string) {
-  try { localStorage.setItem(BASE_KEY, base) } catch { /* storage can be unavailable */ }
-}
-
 export interface Quantity {
   value: number
   unit: string
@@ -57,21 +53,6 @@ export interface Requirements {
   }
 }
 
-export interface Question {
-  id: string
-  field: string
-  priority: 'P0' | 'P1' | 'P2'
-  text: string
-  options: string[]
-}
-
-export interface Concern {
-  severity: 'low' | 'medium' | 'high'
-  reason: string
-  field?: string | null
-  requires_user_decision: boolean
-}
-
 export interface Concept {
   id: string
   name: string
@@ -87,18 +68,6 @@ export interface Concept {
     cruise_power_w?: number | null
     endurance_h?: number | null
   }
-}
-
-export interface Analysis {
-  requirements: Requirements
-  inferred: string[]
-  notes: string[]
-  questions: Question[]
-  concerns: Concern[]
-  ambiguities: string[]
-  source: 'rules' | 'rules+llm'
-  ready: boolean
-  applied?: boolean
 }
 
 export interface Project {
@@ -239,160 +208,6 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>
 }
 
-export interface DesignParam {
-  name: string
-  label: string
-  value: number | null
-  value_text: string | null
-  kind: 'number' | 'enum'
-  options: string[]
-  labels: Record<string, string>
-  unit: string
-  source: string
-  locked: boolean
-  min: number | null
-  max: number | null
-  step: number | null
-}
-
-export interface DesignDoc {
-  project_id: string
-  revision_id: string | null
-  params: DesignParam[]
-  assumptions: Record<string, number>
-  constraints: ConstraintRow[]
-  patches: { id: string; reason: string; changes: { name: string; old: number | null; new: number | null; unit: string | null }[]; applied: boolean; created_at: string }[]
-  updated_at: string
-}
-
-export interface DeltaRow {
-  metric: string
-  label: string
-  before: number | null
-  after: number | null
-  delta: number | null
-  unit: string
-  direction: 'better' | 'worse' | 'same'
-}
-
-export interface PlanActionInfo {
-  intent: 'answer' | 'patch' | 'whatif' | 'analysis' | 'design' | 'freeze' | 'script'
-  changes: { name: string; old: number | string | null; new: number | string | null; unit: string | null }[]
-  overrides: Record<string, number>
-  reason: string
-  confidence: number
-  requires_confirmation: boolean
-  source: 'rules' | 'llm'
-  risk: 'auto' | 'inline' | 'modal'
-  risk_reason: string
-}
-
-export interface AgentTurn {
-  action: PlanActionInfo
-  route?: {
-    mode: string
-    confidence: number
-    reason: string
-    requires_approval: boolean
-    suggested_tools: string[]
-  }
-  delta?: DeltaRow[]
-  summary?: string
-  changes?: { name: string; old: number | null; new: number | null; unit: string | null }[]
-  doc?: DesignDoc
-  revision?: { id: string; status: string; reason: string }
-  pending?: { kind: string; text: string; changes: { name: string; new: number | null }[] }
-  requirements?: Requirements
-  whatif?: { delta: DeltaRow[]; summary: string; overrides: Record<string, number> }
-  freeze?: { frozen: boolean; summary: string; revision?: { id: string; status: string } }
-  answer?: {
-    answer: string
-    data: Record<string, unknown>
-    warnings: string[]
-    trace: { tool: string; api_calls: string[]; duration_ms: number | null; error: string | null }[]
-  }
-  plan?: { ledger_id: string; steps: string[]; requires_approval: boolean; next: string }
-  script?: { requires_approval: boolean; next: string; hint: string }
-}
-
-export interface LedgerTask {
-  id: string
-  name: string
-  status: string
-  depends_on: string[]
-  note: string
-}
-
-export interface TaskLedger {
-  id: string
-  project_id: string
-  goal: string
-  status: string
-  tasks: LedgerTask[]
-}
-
-export interface ProgressLedger {
-  project_id: string
-  facts: string[]
-  verified: { name: string; status: string; detail: string }[]
-  risks: string[]
-  next_steps: string[]
-  ready_to_freeze: boolean
-}
-
-export interface Repair {
-  id: string
-  action: string
-  label: string
-  parameter: string | null
-  change: string | null
-  expected_effect: string
-  side_effects: string[]
-  requires_approval: boolean
-}
-
-export interface Diagnosis {
-  summary: string
-  failed: string[]
-  causes: { text: string; evidence: string | null }[]
-  repairs: Repair[]
-  source: 'rules' | 'rules+llm'
-}
-
-export interface Memory {
-  facts: { kind: string; text: string; source: string }[]
-  decisions: { kind: string; text: string; source: string }[]
-  rejected: { kind: string; text: string; source: string }[]
-  assumptions: { kind: string; text: string; source: string }[]
-  risks: { kind: string; text: string; source: string }[]
-}
-
-export interface ScriptRun {
-  effects: { kind: 'read' | 'analysis' | 'write'; apis: string[]; reason: string }
-  result?: { ok: boolean; stdout: string; value: unknown; error?: string }
-  execution_id?: string
-}
-
-export interface PlanStep {
-  id: string
-  tool: 'inspect' | 'query_param' | 'optimize' | 'apply_best' | 'analysis'
-  args: Record<string, unknown>
-  description: string
-  requires_confirmation: boolean
-  status: 'pending' | 'running' | 'done' | 'failed' | 'skipped' | 'blocked'
-  result: Record<string, unknown> | null
-  error: string | null
-}
-
-export interface TaskPlan {
-  id: string
-  project_id: string
-  goal: string
-  steps: PlanStep[]
-  reason: string
-  source: 'rules' | 'llm'
-}
-
 export interface ModelInfo {
   configured: boolean
   base_url: string
@@ -406,16 +221,4 @@ export const agentApi = {
   createProject: (name: string) =>
     request<Project>('/api/projects', { method: 'POST', body: JSON.stringify({ name }) }),
   getProject: (id: string) => request<ProjectState>(`/api/projects/${id}`),
-  analyze: (id: string, text: string, apply: boolean) =>
-    request<Analysis>(`/api/projects/${id}/requirements/analyze`, {
-      method: 'POST', body: JSON.stringify({ text, apply, use_llm: true }),
-    }),
-  startDesign: (id: string) =>
-    request<Task>(`/api/projects/${id}/design/start`, { method: 'POST' }),
-  decide: (approvalId: string, decision: 'approved' | 'rejected', conceptId?: string) =>
-    request<{ approval: Approval }>(`/api/approvals/${approvalId}/decide`, {
-      method: 'POST', body: JSON.stringify({ decision, concept_id: conceptId ?? null }),
-    }),
-  getTask: (taskId: string) =>
-    request<{ task: Task }>(`/api/tasks/${taskId}`),
 }

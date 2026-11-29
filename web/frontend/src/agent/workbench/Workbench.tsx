@@ -45,8 +45,7 @@ const fmtArgs = (args: Record<string, unknown>) =>
     .join(' · ')
 
 export function AgentWorkbench({ docked = false, onApprovalCount, onWorkspace }: { docked?: boolean; onApprovalCount?: (count: number) => void; onWorkspace?: () => void }) {
-  const drawerOpen = useAgent((s) => s.open)
-  const open = docked || drawerOpen
+  const open = docked
   const connected = useAgent((s) => s.connected)
   const model = useAgent((s) => s.model)
   const projectId = useAgent((s) => s.projectId)

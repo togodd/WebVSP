@@ -17,7 +17,6 @@ import { agentBase } from './api'
 
 export interface BridgeOptions {
   url?: string
-  onStatus?: (connected: boolean) => void
 }
 
 const PRELUDE = [
@@ -189,7 +188,6 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
         return
       }
       if (!message || typeof message !== 'object' || Array.isArray(message)) return
-      if (message.type === 'welcome') options.onStatus?.(true)
       if (typeof message.id !== 'string' || !message.id) return
       if (message.type === 'cancel') {
         const request = queued.get(message.id)
@@ -260,7 +258,6 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
     connection.onclose = () => {
       if (socket !== connection) return
       socket = null
-      options.onStatus?.(false)
       if (!closed) retry = setTimeout(open, 2000)
     }
     connection.onerror = () => connection.close()

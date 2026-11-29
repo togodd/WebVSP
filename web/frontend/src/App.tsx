@@ -17,7 +17,6 @@ import { ResultsViewer } from './viewer/ResultsViewer'
 import { useModelAssociation } from './workspace/modelAssociation'
 import { useConsole } from './console/consoleStore'
 import { WasmToolbar } from './WasmToolbar'
-import { useAgent } from './agent/store'
 import { startAgentBridge } from './agent/bridge'
 import { RightToolDock } from './RightToolDock'
 
@@ -104,10 +103,7 @@ export default function App() {
   // The page is the agent's compute host: it serves API calls while it is open.
   useEffect(() => {
     if (!connected) return
-    const stop = startAgentBridge({
-      onStatus: (up) => useAgent.getState().setHostConnected(up),
-    })
-    return stop
+    return startAgentBridge()
   }, [connected])
 
   const all = Object.values(windows).sort((a, b) => a.id - b.id)
