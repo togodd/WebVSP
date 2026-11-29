@@ -154,4 +154,3 @@ export interface ProjectState {
   events: { at: string; stage: string; message: string }[]
   tool_executions: { execution_id: string; tool_name: string; api_calls: string[] }[]
 }
-

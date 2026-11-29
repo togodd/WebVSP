@@ -24,4 +24,3 @@
 .modal-foot button.danger:hover { background: #a64848; }
 .modal-head { padding: 10px 12px; font-weight: 600; border-bottom: 1px solid var(--line); }
 .modal-foot { display: flex; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--line); align-items: center; }
-

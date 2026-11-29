@@ -194,4 +194,3 @@
   position: absolute; inset: 0; display: grid; place-items: center;
   background: var(--bg-0); border: 1px dashed var(--line-strong); color: var(--fg-3); font-size: 11px;
 }
-

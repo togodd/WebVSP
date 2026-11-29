@@ -39,4 +39,3 @@ export class WasmEngineError extends Error {
     this.code = code
   }
 }
-

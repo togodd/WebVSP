@@ -21,4 +21,3 @@
 .menu-list hr { border: none; border-top: 1px solid var(--line-strong); margin: 4px 2px; }
 .menu-sub { position: absolute; left: 100%; top: -5px; }
 .menu-sub > .menu-list { position: static; }
-

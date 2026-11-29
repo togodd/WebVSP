@@ -42,60 +42,9 @@ def __bridge_call(api, args):
                 if pid:
                     out['XSec.' + name + '#' + str(index)] = {'value': vsp.GetParmVal(pid), 'group': 'XSec', 'name': name, 'index': index}
         return out
-    if api == 'set_geom_parm':
-        key = args['key']
-        value = args['value']
-        geom_id = args['geom_id']
-        pid = ''
-        if key.startswith('XSec.'):
-            name, index = key[5:].split('#')
-            sections = vsp.GetXSecIDVec(vsp.GetXSecSurf(geom_id, 0))
-            pid = vsp.FindParm(sections[int(index)], name, 'XSec')
-        else:
-            group, name = key.split('.', 1)
-            pid = vsp.FindParm(geom_id, name, group)
-        if pid:
-            vsp.SetParmValByID(pid, value)
-            vsp.Update()
-        return vsp.GetParmVal(pid) if pid else None
     if api == 'read_work_file':
         with open(_resolve_path(args['path']), 'rb') as handle:
             return base64.b64encode(handle.read()).decode()
-    if api == 'set_wing_sections':
-        surf = vsp.GetXSecSurf(args['geom_id'], 0)
-        sections = vsp.GetXSecIDVec(surf)
-        for section in sections:
-            for name in ('Root_Chord', 'Tip_Chord'):
-                pid = vsp.FindParm(section, name, 'XSec')
-                if pid: vsp.SetParmValByID(pid, args['chord'])
-        for section in sections:
-            pid = vsp.FindParm(section, 'Span', 'XSec')
-            if pid: vsp.SetParmValByID(pid, args['span'] / 2.0)
-            if 'sweep' in args:
-                sweep = vsp.FindParm(section, 'Sweep', 'XSec')
-                if sweep: vsp.SetParmValByID(sweep, args['sweep'])
-        return len(sections)
-    if api == 'set_xsec_size':
-        try:
-            surf = vsp.GetXSecSurf(args['geom_id'], 0)
-            sections = vsp.GetXSecIDVec(surf) if surf else []
-        except Exception:
-            return 0
-        for section in sections:
-            vsp.SetXSecWidthHeight(section, args['width'], args['height'])
-        return len(sections)
-    if api == 'set_named_parm':
-        pid = vsp.FindParm(args['container'], args['name'], args['group'])
-        if not pid:
-            raise LookupError(args['group'] + '/' + args['name'] + ' not found')
-        return vsp.SetParmValByID(pid, args['value'])
-    if api == 'parm_index':
-        return [[pid, vsp.GetParmName(pid), vsp.GetParmGroupName(pid)]
-                for pid in vsp.GetGeomParmIDs(args['geom_id'])]
-    if api == 'set_parms_by_id':
-        for item in args['items']:
-            vsp.SetParmValByID(item['parm_id'], item['value'])
-        return len(args['items'])
     if api == 'write_work_file':
         with open(_resolve_path(args['path']), 'wb') as handle:
             handle.write(base64.b64decode(args['base64'], validate=True))

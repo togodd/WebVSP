@@ -26,4 +26,3 @@
 }
 .solver-timer.running { color: #8fc97a; }
 .solver-timer.failed { color: var(--danger); }
-
