@@ -35,7 +35,6 @@ changes. VSPAERO/vsploads run in a fresh `program.worker.js` per invocation.
 | `src/viewport/` | `Viewport.tsx` layout, `PaneCanvas`, `GeomMesh`, `GroundGrid`, `MoveGizmo`, `Overlay`, camera and transforms |
 | `src/workspace/` | File store, panel, `FileRow`, `Breadcrumbs`, `ContextMenu`, selection hook, preview and model association |
 | `src/agent/isolated/` | Pooled non-GUI engine Worker, model queries, inspection, measurements, candidate construction and sweep validation |
-| `src/agent/sandbox/` | Dedicated-origin iframe client/frame; model-supplied Python cannot reach the live page, its storage or `/work` |
 | `src/agent/workbench/` | Thread/SSE and project-resource controllers with separate chat/header/resources/activity views |
 | `src/styles/` and module CSS | Shared tokens/layout/motion followed by ordered mirror/view/console/workspace styles |
 | `agent/backend/app/bootstrap.py` | Resource construction and shutdown |

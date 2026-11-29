@@ -22,11 +22,6 @@ HTTPS 反向代理，因为 SharedArrayBuffer 需要安全上下文和跨源隔�
 无需宿主机安装 Emscripten、PowerShell、Node 或 Python 来构建镜像；HTTP 冒烟脚本需要
 curl 和 Python 3。浏览器冒烟入口是 [browser-smoke.mjs](browser-smoke.mjs)。
 
-隔离 Python 使用第二个源 `http://127.0.0.1:8091`（容器内 81）：它只提供
-`sandbox.html`、`/assets/`、`/pyodide/` 和 `/wasm/`，不代理 `/api/` 或 `/ws/host`。
-`sandbox.html` 在缺少专用源时拒绝运行；同源部署不会执行模型生成的 Python。若反向代理
-使用非默认端口，构建时通过 `VITE_WEBVSP_SANDBOX_ORIGIN` 指定完整源。
-
 ## 配置来源
 
 | 文件 / 变量 | 用途 |
@@ -34,7 +29,6 @@ curl 和 Python 3。浏览器冒烟入口是 [browser-smoke.mjs](browser-smoke.m
 | [根 `.env.example`](../../.env.example) → `.env` | Compose 端口、镜像、UID/GID、数据目录和 env 文件位置 |
 | [Agent `.env.example`](../../agent/.env.example) → `agent/.env` | 模型服务地址、模型、API key、嵌入配置与 CORS |
 | `WEBVSP_PORT` | HTTP 端口，默认 8090 |
-| `WEBVSP_SANDBOX_PORT` | 隔离 Python 源端口，默认 8091；独立源只提供沙箱页面和静态 runtime，不代理 API |
 | `WEBVSP_BUILD_JOBS` | 引擎并行编译数，默认 4；按内存调整 |
 | `WEBVSP_UID` / `WEBVSP_GID` | 容器运行用户，默认 1000:1000 |
 | `WEBVSP_AGENT_DATA_DIR` | 持久数据，默认 `./agent/.data` |
@@ -91,10 +85,8 @@ Ollama 而文件里没有地址，请补上
 旧镜像，再启动；不要用旧程序打开升级后的数据库，也不要让两套 Agent 写同一个目录。
 
 Nginx 在所有路径发送 COOP/COEP/CORP；哈希 assets 长期 immutable，WASM/Pyodide 一小时
-后重新验证，HTML 与 service worker 不缓存。隔离 Python 源对生成的 `sandbox.worker-*`
-chunk 额外发送限制性 CSP（只允许同源 assets/Pyodide、禁止嵌套 Worker），其余路径返回 404。
-WebSocket 代理超时 960 秒，日志轮转 10 MB × 3，Compose 停机宽限 20 秒。用
-`docker compose logs --tail=100` 查看最近日志。
+后重新验证，HTML 与 service worker 不缓存。WebSocket 代理超时 960 秒，日志轮转
+10 MB × 3，Compose 停机宽限 20 秒。用 `docker compose logs --tail=100` 查看最近日志。
 
 ### Agent 观测与概念设计评估
 

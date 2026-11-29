@@ -173,10 +173,6 @@ export interface IsolatedDesignResult {
   meshes?: ArrayBuffer[]
 }
 
-export interface IsolatedPythonResult extends IsolatedDesignResult {
-  python: { stdout: string; value: string }
-}
-
 export interface DesignInspection {
   container_id?: string
   container_name?: string
@@ -277,7 +273,6 @@ export interface IsolatedCompMass {
 }
 
 export type IsolatedResult =
-  | IsolatedPythonResult
   | IsolatedCompMass
   | IsolatedSweepResult
   | IsolatedDesignResult
@@ -285,7 +280,6 @@ export type IsolatedResult =
   | IsolatedDesignPreview
   | IsolatedBlankBase
 export type IsolatedJob =
-  | { kind: 'python'; script: string }
   | { kind: 'comp_mass'; options: CompMassOptions }
   | {
       kind: 'sweep'
