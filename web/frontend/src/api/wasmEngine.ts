@@ -442,20 +442,6 @@ export function onEngineEvent(listener: (event: SocketMessage) => void): () => v
   }
 }
 
-/** Fixed scratch-file experiment, not a general file API. Never accesses user or linked files. */
-export async function syncProbeFileExperiment(input: string): Promise<string> {
-  if (input !== 'python-to-openvsp\n') throw new Error('Unexpected diagnostic input')
-  const vsp = await load()
-  const path = `/tmp/webvsp-sync-probe-${crypto.randomUUID().replaceAll('-', '')}.txt`
-  try {
-    vsp.FS.writeFile(path, new TextEncoder().encode(input))
-    await call('syncProbeFile', path)
-    return new TextDecoder('utf-8', { fatal: true }).decode(vsp.FS.readFile(path))
-  } finally {
-    if (vsp.FS.analyzePath(path).exists) vsp.FS.unlink(path)
-  }
-}
-
 // Scratch paths in the module's file system for autosave copies; not user files.
 const SNAPSHOT_PATH = '/tmp/webvsp-autosave.vsp3'
 const RESTORE_PATH = '/tmp/webvsp-restore.vsp3'
@@ -533,7 +519,7 @@ export function filterExts(filter?: string): string[] {
   return exts.filter((e) => e && e !== '*')
 }
 
-/** Engine file-system helpers used by the Python workspace (see pythonWorkspace.ts). */
+/** Engine file-system helpers used by the Python console and Agent workspace bridge. */
 export async function engineWriteFile(path: string, bytes: Uint8Array): Promise<void> {
   const vsp = await load()
   assertWorkspaceWritable()

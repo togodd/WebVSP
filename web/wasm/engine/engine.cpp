@@ -47,7 +47,6 @@
 //     not every parm in the model. XSecs must be reachable from a current geom's XSec surfaces.
 //     Page-side routes are defined in wasmEngine.ts; this is not a remote API.
 //   guardedUpdate                        explicit Update(true), epoch-guarded and write-preflighted
-//   syncProbeFile(a=random scratch path) fixed diagnostic: read and replace a bounded sentinel
 //   liveXSecSurfXForm(a=surf id)   four rows of four numbers; liveSetXSecSurfXForm(a=surf id,
 //     b=packet of the four rows) sets it
 //   liveVecProjPnt01, liveVecAxisProjPnt01, liveVecFindRST, liveVecConvertRSTtoLMN,
@@ -999,34 +998,6 @@ void Result( int id, const string &error, const string &value_json, bool binary 
     }
 }
 
-// The fixed results diagnostic owns a short-lived ResultsMgr object on the engine
-// thread.  The token is deliberately opaque: the native ResultsMgr ID never crosses
-// the bridge, and only the fixed fields below can be queried.  The expiry is also the
-// cleanup path when a Pyodide worker dies without running Python finally blocks.
-struct SyncResultsFixtureState
-{
-    string token;
-    string result_id;
-    uint64_t serial = 0;
-    std::chrono::steady_clock::time_point expires;
-};
-SyncResultsFixtureState g_SyncResultsFixture;
-
-void ClearSyncResultsFixture()
-{
-    if ( !g_SyncResultsFixture.result_id.empty() )
-        ResultsMgrSingleton::getInstance().DeleteResult( g_SyncResultsFixture.result_id );
-    g_SyncResultsFixture.token.clear();
-    g_SyncResultsFixture.result_id.clear();
-    g_SyncResultsFixture.expires = std::chrono::steady_clock::time_point();
-}
-
-void ExpireSyncResultsFixture()
-{
-    if ( !g_SyncResultsFixture.token.empty() && std::chrono::steady_clock::now() >= g_SyncResultsFixture.expires )
-        ClearSyncResultsFixture();
-}
-
 string IntArrayJson( const vector< int > &values )
 {
     string out = "[";
@@ -1035,107 +1006,7 @@ string IntArrayJson( const vector< int > &values )
     return out + "]";
 }
 
-string DoubleArrayJson( const vector< double > &values )
-{
-    string out = "[";
-    if ( values.size() > 64 ) return string();
-    for ( size_t i = 0; i < values.size(); ++i )
-    {
-        if ( !std::isfinite( values[i] ) ) return string();
-        out += ( i ? "," : "" ) + Num( values[i] );
-    }
-    return out + "]";
-}
-
-string DoubleMatrixJson( const vector< vector< double > > &values )
-{
-    if ( values.size() > 16 ) return string();
-    string out = "[";
-    for ( size_t r = 0; r < values.size(); ++r )
-    {
-        if ( values[r].size() > 16 ) return string();
-        string row = DoubleArrayJson( values[r] );
-        if ( row.empty() ) return string();
-        out += ( r ? "," : "" ) + row;
-    }
-    return out + "]";
-}
-
-string Vec3dArrayJson( const vector< vec3d > &values )
-{
-    if ( values.size() > 64 ) return string();
-    string out = "[";
-    for ( size_t i = 0; i < values.size(); ++i )
-    {
-        if ( !std::isfinite( values[i].x() ) || !std::isfinite( values[i].y() ) || !std::isfinite( values[i].z() ) ) return string();
-        out += ( i ? "," : "" ) + string( "[" ) + Num( values[i].x() ) + "," + Num( values[i].y() ) + "," + Num( values[i].z() ) + "]";
-    }
-    return out + "]";
-}
-
-bool SyncFixtureField( const string &name )
-{
-    return name == "Int_Value" || name == "String_Value" || name == "Double_Value" ||
-           name == "Double_Matrix" || name == "Vec3d_Value";
-}
-
-bool SyncFixtureToken( const string &token, string &result_id )
-{
-    ExpireSyncResultsFixture();
-    if ( token.empty() || token != g_SyncResultsFixture.token ) return false;
-    result_id = g_SyncResultsFixture.result_id;
-    return !result_id.empty();
-}
-
-vector< string > SplitFixtureCommand( const string &command )
-{
-    vector< string > parts;
-    size_t start = 0;
-    while ( start <= command.size() )
-    {
-        size_t end = command.find( ':', start );
-        parts.push_back( command.substr( start, end == string::npos ? string::npos : end - start ) );
-        if ( end == string::npos ) break;
-        start = end + 1;
-    }
-    return parts;
-}
-
-bool SyncFixtureData( const string &token, string &result_id, string &err )
-{
-    if ( !SyncFixtureToken( token, result_id ) )
-    {
-        err = "Results fixture is missing or expired";
-        return false;
-    }
-    if ( !ResultsMgrSingleton::getInstance().ValidResultsID( result_id ) )
-    {
-        err = "Results fixture was deleted";
-        ClearSyncResultsFixture();
-        return false;
-    }
-    return true;
-}
-
-bool SyncFixtureFieldName( const string &name )
-{
-    return SyncFixtureField( name ) && name.size() <= 64;
-}
-
-bool SyncFixtureError( string &err )
-{
-    err = TakeErrors();
-    return !err.empty();
-}
-
-string SyncFixtureStringArray( const vector< string > &values )
-{
-    if ( values.size() > 8 ) return string();
-    for ( const string &value : values ) if ( value.size() > 64 ) return string();
-    return StrArray( values );
-}
-
-// Live result reads have no fixture-sized limits; the transport caps the whole
+// Live result reads have no diagnostic-sized limits; the transport caps the whole
 // response instead. They still fail closed on absurd sizes and non-finite values.
 constexpr size_t LIVE_MAX_VALUES = 400000;
 constexpr size_t LIVE_MAX_CHARS = 6 * 1024 * 1024;
@@ -3143,81 +3014,9 @@ void RunImpl( const Job &j )
         if ( !( err = TakeParmErrors( true ) ).empty() ) return Result( j.id, err, "" );
         return Result( j.id, "", std::to_string( value ) );
     }
-    if ( j.op == "results_fixture_open" )
-    {
-        ExpireSyncResultsFixture();
-        if ( !g_SyncResultsFixture.token.empty() ) return Result( j.id, "A results fixture is already active", "" );
-        ResultsMgrSingleton &mgr = ResultsMgrSingleton::getInstance();
-        Results *results = mgr.CreateResults( "WebVSP_ResultsFixture", "Fixed diagnostic ResultsMgr fixture" );
-        if ( !results ) return Result( j.id, "Could not create results fixture", "" );
-        const string result_id = results->GetID();
-        results->Add( new NameValData( "Int_Value", vector< int >( 1, 42 ), "fixture integer" ) );
-        results->Add( new NameValData( "String_Value", vector< string >( 1, "fixture" ), "fixture string" ) );
-        results->Add( new NameValData( "Double_Value", vector< double >( 1, 3.25 ), "fixture double" ) );
-        results->Add( new NameValData( "Double_Matrix", vector< vector< double > >{ { 1.0, 2.0, 3.0 }, { 4.0, 5.0, 6.0 } }, "fixture matrix" ) );
-        results->Add( new NameValData( "Vec3d_Value", vector< vec3d >( 1, vec3d( 1.0, 2.0, 3.0 ) ), "fixture vector" ) );
-        ++g_SyncResultsFixture.serial;
-        g_SyncResultsFixture.token = "fixture-" + std::to_string( g_SyncResultsFixture.serial );
-        g_SyncResultsFixture.result_id = result_id;
-        g_SyncResultsFixture.expires = std::chrono::steady_clock::now() + std::chrono::seconds( 30 );
-        return Result( j.id, "", Quote( g_SyncResultsFixture.token ) );
-    }
-    if ( j.op == "results_fixture_close" )
-    {
-        string result_id, err;
-        if ( !SyncFixtureData( j.a, result_id, err ) ) return Result( j.id, err, "" );
-        ClearSyncResultsFixture();
-        return Result( j.id, "", "null" );
-    }
-    if ( j.op == "results_fixture_data_names" || j.op == "results_fixture_name" || j.op == "results_fixture_type" ||
-         j.op == "results_fixture_int" || j.op == "results_fixture_double" || j.op == "results_fixture_string" ||
-         j.op == "results_fixture_matrix" || j.op == "results_fixture_vec3d" )
-    {
-        string result_id, err;
-        if ( !SyncFixtureData( j.a, result_id, err ) ) return Result( j.id, err, "" );
-        ResultsMgrSingleton &mgr = ResultsMgrSingleton::getInstance();
-        if ( j.op == "results_fixture_name" ) return Result( j.id, "", Quote( vsp::GetResultsName( result_id ) ) );
-        if ( j.op == "results_fixture_data_names" ) return Result( j.id, "", SyncFixtureStringArray( vsp::GetAllDataNames( result_id ) ) );
-        if ( j.b.empty() || !SyncFixtureFieldName( j.b ) ) return Result( j.id, "Unknown results fixture field", "" );
-        if ( j.op == "results_fixture_type" )
-        {
-            int type = vsp::GetResultsType( result_id, j.b );
-            if ( !TakeParmErrors( true ).empty() ) return Result( j.id, "Unknown results fixture field", "" );
-            return Result( j.id, "", std::to_string( type ) );
-        }
-        int index = static_cast< int >( j.value );
-        if ( index < 0 || index > 3 ) return Result( j.id, "Results fixture index out of range", "" );
-        if ( j.op == "results_fixture_int" )
-        {
-            vector< int > values = vsp::GetIntResults( result_id, j.b, index );
-            if ( !TakeParmErrors( true ).empty() ) return Result( j.id, "Invalid integer result field or index", "" );
-            return Result( j.id, "", IntArrayJson( values ) );
-        }
-        if ( j.op == "results_fixture_double" )
-        {
-            vector< double > values = vsp::GetDoubleResults( result_id, j.b, index );
-            if ( !TakeParmErrors( true ).empty() ) return Result( j.id, "Invalid double result field or index", "" );
-            return Result( j.id, "", DoubleArrayJson( values ) );
-        }
-        if ( j.op == "results_fixture_string" )
-        {
-            vector< string > values = vsp::GetStringResults( result_id, j.b, index );
-            if ( !TakeParmErrors( true ).empty() ) return Result( j.id, "Invalid string result field or index", "" );
-            return Result( j.id, "", SyncFixtureStringArray( values ) );
-        }
-        if ( j.op == "results_fixture_matrix" )
-        {
-            vector< vector< double > > values = vsp::GetDoubleMatResults( result_id, j.b, index );
-            if ( !TakeParmErrors( true ).empty() ) return Result( j.id, "Invalid matrix result field or index", "" );
-            return Result( j.id, "", DoubleMatrixJson( values ) );
-        }
-        vector< vec3d > values = vsp::GetVec3dResults( result_id, j.b, index );
-        if ( !TakeParmErrors( true ).empty() ) return Result( j.id, "Invalid vec3d result field or index", "" );
-        return Result( j.id, "", Vec3dArrayJson( values ) );
-    }
     // ---- Native-like in-process analysis and results access ------------------
-    // Unlike the P1 diagnostic these run on the page's own model: a crash takes
-    // the session with it, and analysis results stay in the page's ResultsMgr.
+    // These run on the page's own model: a crash takes the session with it, and
+    // analysis results stay in the page's ResultsMgr.
     if ( j.op == "liveListAnalysis" )
         return Result( j.id, "", LiveStringArray( vsp::ListAnalysis() ) );
     if ( j.op == "liveAnalysisInputNames" )
@@ -6787,30 +6586,6 @@ void RunImpl( const Job &j )
         g_Dirty = false;
         return Result( j.id, "", "{\"ok\":true}" );
     }
-    if ( j.op == "syncProbeFile" )
-    {
-        // Fixed diagnostic only: never accept a user path or touch a linked/model file.
-        const string prefix = "/tmp/webvsp-sync-probe-";
-        const string suffix = ".txt";
-        if ( j.a.size() != prefix.size() + 32 + suffix.size() || j.a.compare( 0, prefix.size(), prefix ) ||
-             j.a.compare( j.a.size() - suffix.size(), suffix.size(), suffix ) ||
-             !std::all_of( j.a.begin() + prefix.size(), j.a.end() - suffix.size(), []( char c ) { return ( c >= '0' && c <= '9' ) || ( c >= 'a' && c <= 'f' ); } ) )
-            return Result( j.id, "Invalid diagnostic scratch path", "" );
-        FILE *in = fopen( j.a.c_str(), "rb" );
-        if ( !in ) return Result( j.id, "Diagnostic scratch file not found", "" );
-        char buf[128];
-        size_t count = fread( buf, 1, sizeof( buf ), in );
-        const bool read_failed = ferror( in ) || !feof( in );
-        fclose( in );
-        if ( read_failed || string( buf, count ) != "python-to-openvsp\n" ) return Result( j.id, "Diagnostic input mismatch", "" );
-        FILE *out = fopen( j.a.c_str(), "wb" );
-        if ( !out ) return Result( j.id, "Diagnostic output open failed", "" );
-        const string response = "openvsp-to-python\n";
-        bool ok = fwrite( response.data(), 1, response.size(), out ) == response.size();
-        if ( fclose( out ) != 0 ) ok = false;
-        if ( !ok ) return Result( j.id, "Diagnostic output write failed", "" );
-        return Result( j.id, "", "{\"matched\":true}" );
-    }
     if ( j.op == "readFile" )
     {
         vsp::ClearVSPModel();
@@ -7474,7 +7249,6 @@ int main()
         // DrainJobTurn preserves FIFO, never abandons a queued job, and yields after a
         // small count/time budget so GUI/watch work cannot starve under a request flood.
         DrainJobTurn< std::chrono::steady_clock >();
-        ExpireSyncResultsFixture();
         if ( g_Gui )
         {
             vsp::MirrorPump( 0.005 );

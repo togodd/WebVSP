@@ -63,7 +63,7 @@ function getBridgeStats(reset = false): BridgeStats {
 }
 
 function request(op: string, args: string): string | Uint8Array {
-  const capacity = op.startsWith('live_result') || op.startsWith('results_') ? RESULTS_BYTES : MAX_BYTES
+  const capacity = op.startsWith('live_result') ? RESULTS_BYTES : MAX_BYTES
   const buffer = responseBuffers.get(capacity) ?? new SharedArrayBuffer(RESPONSE_HEADER_BYTES + capacity)
   responseBuffers.delete(capacity) // This request owns it until a valid response arrives.
   const control = new Int32Array(buffer, 0, 2)

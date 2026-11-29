@@ -13,7 +13,7 @@ vi.mock('../api/wasmEngine', () => ({
   },
   syncProbeEngineCall: engine.call,
   beginPythonWorkspaceUse: () => () => {},
-  callGuarded: vi.fn(), wasmRequest: vi.fn(), syncProbeFileExperiment: vi.fn(),
+  callGuarded: vi.fn(), wasmRequest: vi.fn(),
 }))
 import { runSyncScript } from './syncProbe'
 
