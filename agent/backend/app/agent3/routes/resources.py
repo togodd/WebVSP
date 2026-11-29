@@ -221,7 +221,7 @@ def build_router() -> APIRouter:
     @router.post("/knowledge/search")
     def search(body: SearchIn, request: Request) -> dict[str, Any]:
         _, store = ctx(request)
-        chunks = knowledge.search(store, body.project_id, body.query, body.limit)
+        chunks = knowledge.search(store, body.project_id, body.query, body.limit, collection=body.collection)
         return {
             "results": [chunk.model_dump(mode="json") for chunk in chunks],
             "citations": [

@@ -53,6 +53,7 @@ class IngestIn(BaseModel):
 
 
 class SearchIn(BaseModel):
+    collection: str | None = None
     project_id: str
     query: str = Field(min_length=1)
     limit: int = 6

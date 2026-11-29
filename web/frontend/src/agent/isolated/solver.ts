@@ -91,9 +91,9 @@ export async function runSweep(
     }
     if (
       (settings.Sref !== undefined || settings.bref !== undefined || settings.cref !== undefined) &&
-      inputs.RefFlag !== 0
+      (settings.RefFlag ?? inputs.RefFlag) !== 0
     ) {
-      throw new Error('Explicit reference dimensions require captured manual reference mode')
+      throw new Error('Explicit reference dimensions require manual reference mode (RefFlag=0)')
     }
     if (settings.WakeNumIter !== undefined && inputs.FixedWakeFlag !== 0) {
       throw new Error(

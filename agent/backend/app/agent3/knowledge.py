@@ -49,10 +49,10 @@ def _vector_bytes(values: list[float]) -> bytes:
 # ------------------------------------------------------------------ extraction
 
 
-def _split_text(text: str) -> list[tuple[int | None, str]]:
+def _split_sections(text: str) -> list[tuple[str, str]]:
     """(page, chunk) with page=None for non-paginated sources."""
     blocks = re.split(r"\n(?=#{1,6} )", text)
-    out: list[tuple[int | None, str]] = []
+    out: list[tuple[str, str]] = []
     for block in blocks:
         heading = ""
         match = re.match(r"(#{1,6})\s+(.*)", block)
@@ -65,13 +65,18 @@ def _split_text(text: str) -> list[tuple[int | None, str]]:
                 continue
             body = f"{heading}\n{para}" if heading else para
             if len(body) <= CHUNK_SIZE:
-                out.append((None, body))
+                out.append((heading, body))
                 continue
             start = 0
             while start < len(body):
-                out.append((None, body[start:start + CHUNK_SIZE]))
+                out.append((heading, body[start:start + CHUNK_SIZE]))
                 start += CHUNK_SIZE - CHUNK_OVERLAP
     return out
+
+
+def _split_text(text: str) -> list[tuple[int | None, str]]:
+    """Compatibility text extractor used by media attachments."""
+    return [(None, body) for _, body in _split_sections(text)]
 
 
 def _split_pdf(path: Path) -> list[tuple[int | None, str]]:
@@ -111,7 +116,11 @@ def _next_generation(store: AgentStore, project_id: str, collection: str) -> int
 
 def ingest(store: AgentStore, project_id: str, collection: str, path: Path) -> dict[str, Any]:
     path = path.resolve()
-    chunks = extract(path)
+    if path.suffix.lower() in TEXT_SUFFIXES:
+        chunks = [(None, heading, body) for heading, body in
+                  _split_sections(path.read_text(encoding="utf-8", errors="replace"))]
+    else:
+        chunks = [(page, "", body) for page, body in extract(path)]
     if not chunks:
         raise ValueError("文件没有可索引的文本（扫描版 PDF 需要先 OCR）")
     digest = hashlib.sha256(path.read_bytes()).hexdigest()[:32]
@@ -124,16 +133,16 @@ def ingest(store: AgentStore, project_id: str, collection: str, path: Path) -> d
             " VALUES (?, ?, ?, ?, ?, 1, 'building', datetime('now'), ?)",
             (source_id, project_id, collection, str(path), digest, generation))
         inserted = 0
-        for ordinal, (page, text) in enumerate(chunks, start=1):
+        for ordinal, (page, heading, text) in enumerate(chunks, start=1):
             chunk_id = new_id("kc_")
             connection.execute(
                 "INSERT INTO a3_knowledge_chunks (id, source_id, project_id, path, page,"
-                " heading, text, generation, ordinal) VALUES (?, ?, ?, ?, ?, '', ?, ?, ?)",
-                (chunk_id, source_id, project_id, str(path), page, text, generation, ordinal))
+                " heading, text, generation, ordinal) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (chunk_id, source_id, project_id, str(path), page, heading, text, generation, ordinal))
             connection.execute(
                 "INSERT INTO a3_knowledge_fts (chunk_id, source_id, project_id, path, heading,"
-                " text, generation) VALUES (?, ?, ?, ?, '', ?, ?)",
-                (chunk_id, source_id, project_id, str(path), text, generation))
+                " text, generation) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (chunk_id, source_id, project_id, str(path), heading, text, generation))
             inserted += 1
         if inserted != len(chunks):
             connection.execute("DELETE FROM a3_knowledge_sources WHERE id = ?", (source_id,))
@@ -211,21 +220,21 @@ def remove(store: AgentStore, source_id: str) -> None:
 # --------------------------------------------------------------------- search
 
 
-def _fts(connection: sqlite3.Connection, project_id: str, query: str, limit: int) -> list[tuple[str, int]]:
+def _fts(connection: sqlite3.Connection, project_id: str, query: str, limit: int, collection: str | None = None) -> list[tuple[str, int]]:
     terms = [term for term in re.split(r"\s+", query.strip()) if term]
     if not terms:
         return []
-    match = " OR ".join(f'"{term}"' for term in terms)
+    match = " OR ".join('"' + term.replace('"', '""') + '"' for term in terms)
     rows = connection.execute(
         "SELECT f.chunk_id FROM a3_knowledge_fts f"
         " JOIN a3_knowledge_sources s ON s.id = f.source_id"
         " WHERE a3_knowledge_fts MATCH ? AND f.project_id IN (?, ?) AND s.status = 'active'"
-        " ORDER BY bm25(a3_knowledge_fts) LIMIT ?",
-        (match, project_id, REFERENCE_PROJECT, limit)).fetchall()
+        " AND (? IS NULL OR s.collection = ?) ORDER BY bm25(a3_knowledge_fts) LIMIT ?",
+        (match, project_id, REFERENCE_PROJECT, collection, collection, limit)).fetchall()
     return [(row["chunk_id"], index) for index, row in enumerate(rows, start=1)]
 
 
-def _dense(connection: sqlite3.Connection, project_id: str, query: str, limit: int) -> list[tuple[str, int]]:
+def _dense(connection: sqlite3.Connection, project_id: str, query: str, limit: int, collection: str | None = None) -> list[tuple[str, int]]:
     vector = _vector_bytes(embed(query))
     # Filter inside the vec0 KNN query: private and shared chunks compete by
     # distance, and superseded vectors cannot take slots from active sources.
@@ -233,28 +242,33 @@ def _dense(connection: sqlite3.Connection, project_id: str, query: str, limit: i
     rows = connection.execute(
         "SELECT chunk_id FROM vec_chunks WHERE embedding MATCH ? AND k = ?"
         " AND project_id IN (?, ?) AND source_id IN ("
-        " SELECT id FROM a3_knowledge_sources WHERE project_id IN (?, ?) AND status = 'active')"
+        " SELECT id FROM a3_knowledge_sources WHERE project_id IN (?, ?) AND status = 'active'"
+        " AND (? IS NULL OR collection = ?))"
         " ORDER BY distance",
-        (vector, limit, *scopes, *scopes)).fetchall()
+        (vector, limit, *scopes, *scopes, collection, collection)).fetchall()
     return [(row["chunk_id"], index) for index, row in enumerate(rows, start=1)]
 
 
-def _fuse(rankings: list[list[tuple[str, int]]], k: int = 60) -> list[str]:
+def _fuse_scores(rankings: list[list[tuple[str, int]]], k: int = 60) -> dict[str, float]:
     scores: dict[str, float] = {}
     for ranking in rankings:
         for chunk_id, rank in ranking:
             scores[chunk_id] = scores.get(chunk_id, 0.0) + 1.0 / (k + rank)
-    return [chunk_id for chunk_id, _ in sorted(scores.items(), key=lambda item: item[1], reverse=True)]
+    return dict(sorted(scores.items(), key=lambda item: item[1], reverse=True))
 
 
-def search(store: AgentStore, project_id: str, query: str, limit: int = 6) -> list[KnowledgeChunk]:
+def _fuse(rankings: list[list[tuple[str, int]]], k: int = 60) -> list[str]:
+    return list(_fuse_scores(rankings, k))
+
+
+def search(store: AgentStore, project_id: str, query: str, limit: int = 6, collection: str | None = None) -> list[KnowledgeChunk]:
     with store._connect() as connection:
-        fused = _fuse([_fts(connection, project_id, query, limit * 3),
-                       _dense(connection, project_id, query, limit * 3)])
+        fused = _fuse_scores([_fts(connection, project_id, query, limit * 3, collection),
+                       _dense(connection, project_id, query, limit * 3, collection)])
         if not fused:
-            return _substring(store, connection, project_id, query, limit)
+            return _substring(store, connection, project_id, query, limit, collection)
         out: list[KnowledgeChunk] = []
-        for chunk_id in fused[:limit]:
+        for chunk_id in list(fused)[:limit]:
             row = connection.execute(
                 "SELECT c.id, c.source_id, c.path, c.page, c.heading, c.text, c.generation,"
                 " c.ordinal, s.status FROM a3_knowledge_chunks c"
@@ -266,7 +280,7 @@ def search(store: AgentStore, project_id: str, query: str, limit: int = 6) -> li
                 id=row["id"], source_id=row["source_id"],
                 source_path=_current_path(store, row["path"]),
                 page=row["page"], heading=row["heading"] or "", text=row["text"],
-                score=0.0, generation=row["generation"], status=row["status"]))
+                score=fused[chunk_id], generation=row["generation"], status=row["status"]))
         return out
 
 
@@ -276,15 +290,16 @@ def _current_path(store: AgentStore, stored: str) -> str:
 
 
 def _substring(store: AgentStore, connection: sqlite3.Connection, project_id: str,
-               query: str, limit: int) -> list[KnowledgeChunk]:
+               query: str, limit: int, collection: str | None = None) -> list[KnowledgeChunk]:
     for term in re.split(r"\s+", query.strip()):
         if len(term) < 2:
             continue
         rows = connection.execute(
             "SELECT c.id, c.source_id, c.path, c.page, c.heading, c.text, c.generation, s.status"
             " FROM a3_knowledge_chunks c JOIN a3_knowledge_sources s ON s.id = c.source_id"
-            " WHERE c.project_id IN (?, ?) AND s.status = 'active' AND c.text LIKE ? LIMIT ?",
-            (project_id, REFERENCE_PROJECT, f"%{term}%", limit)).fetchall()
+            " WHERE c.project_id IN (?, ?) AND s.status = 'active' AND c.text LIKE ?"
+            " AND (? IS NULL OR s.collection = ?) LIMIT ?",
+            (project_id, REFERENCE_PROJECT, f"%{term}%", collection, collection, limit)).fetchall()
         if rows:
             return [KnowledgeChunk(id=row["id"], source_id=row["source_id"],
                                    source_path=_current_path(store, row["path"]), page=row["page"],

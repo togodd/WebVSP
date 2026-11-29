@@ -71,9 +71,8 @@ def test_high_impact_tools_stay_hidden_until_their_skill_is_loaded(context):
                                override=lambda **kwargs: SimpleNamespace(tools=kwargs["tools"]))
 
     initial = context.middleware._phase_request(model_request(()))
-    # Creation stays discoverable (the forward-design entry point) but its own gate
-    # refuses the call until vsp-parameters is loaded; edit/apply remain omitted.
-    assert {tool.name for tool in initial.tools} == {"design_candidate_create", "model_inspect"}
+    # Every tool with a method precondition is hidden until the method is loaded.
+    assert {tool.name for tool in initial.tools} == {"model_inspect"}
     parameters = context.middleware._phase_request(model_request(("vsp-parameters",)))
     assert {tool.name for tool in parameters.tools} == {"design_candidate_create", "design_candidate_apply", "model_inspect"}
     both = context.middleware._phase_request(model_request(("vsp-parameters", "vspaero-result-audit")))

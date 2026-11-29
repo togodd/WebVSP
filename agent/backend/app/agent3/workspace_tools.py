@@ -216,14 +216,14 @@ def register_workspace_tools(registry: Registry, browser_call: Any,
              "Report verified delivery only for the requested path with durability_status=verified and matching expected/durable SHA-256. "
              "On unknown, say durability is unconfirmed, not that the file was saved or missing. Do not retry automatically, "
              "fall back to Python, or use a live workspace read as verification. Ask the user to reopen the workspace and check the target before another write.",
-             SaveCandidate, "write", "auto", handler=save_candidate)
+             SaveCandidate, "write", "once", handler=save_candidate)
     register("workspace_mkdir", "Create a folder and any missing parents in the browser workspace. On a partial failure, created_paths shows what already exists and effect_state is unknown; verify before retrying. Use it to keep intermediate models, notes and results in a named project folder.", MakeDir, "write", "auto")
 
     register("workspace_list", "List files and folders in the current browser workspace. Use recursive=true to check all subfolders. Returns file_count, folder_count, entry_count, workspace_revision, and a cursor for more results; returned_count describes the current page only.", ListFiles)
     register("workspace_read", "Read a bounded slice of a UTF-8 file in the current tab's live workspace and obtain its live file version. "
              "Paths are workspace-relative. This tool does not verify browser persistence or that the file survives a reload.", ReadFile)
     register("workspace_plan_change", "Prepare a reversible cleanup. Use all_files to remove ordinary files recursively while keeping folders and the associated live model file; explicit paths are honored as given. Pass the revision returned by workspace_list. Returns a plan_id and affected counts without modifying files.", Plan)
-    register("workspace_apply_change", "Apply a reversible cleanup using the plan_id returned in this run. Inspect remaining_count and the durable receipt before reporting completion. On uncertain effect call operation_get_receipt with the plan_id.", Apply, "write")
+    register("workspace_apply_change", "Apply a reversible cleanup using the plan_id returned in this run. Inspect remaining_count and the durable receipt before reporting completion. On uncertain effect call operation_get_receipt with the plan_id.", Apply, "write", "once")
     register("workspace_restore", "Restore one batch from its receipt_id. If an original path is occupied, report the conflict and preserve both versions.", Restore, "write")
     register("workspace_write_text", "Create or overwrite a text file. Overwrite requires a current file_version obtained from workspace_read. Use cleanup tools to remove files.", WriteText, "write", "once")
     register("operation_get_receipt", "Check whether a workspace operation committed after a timeout or reconnect. Use the original plan ID or receipt ID as operation_ref.", Receipt)

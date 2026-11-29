@@ -167,6 +167,7 @@ class EngineeringTools(InspectionTools, AnalysisTools, ReportsTools):
             RunRef,
             self.cancel,
             effect="execute",
+            approval="auto",
         )
 
         self.register(

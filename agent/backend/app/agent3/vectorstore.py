@@ -33,7 +33,7 @@ class WebVSPVectorStore(VectorStore):
         return None
 
     def similarity_search(self, query: str, k: int = 4, **kwargs: Any) -> List[Document]:
-        chunks = knowledge.search(self.store, self.project_id, query, k)
+        chunks = knowledge.search(self.store, self.project_id, query, k, collection=self.collection)
         return [Document(
             id=chunk.id,
             page_content=chunk.text,

@@ -42,7 +42,7 @@ class AuditRepo:
         number and one insert dies. BEGIN IMMEDIATE serialises them.
         """
         for attempt in range(5):
-            connection = self._connect()
+            connection = self._connect(load_vec=False)
             try:
                 connection.execute("BEGIN IMMEDIATE")
                 event = self._append_event(connection, thread_id, type, payload, run_id)

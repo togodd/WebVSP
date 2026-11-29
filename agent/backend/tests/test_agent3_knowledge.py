@@ -35,6 +35,20 @@ def test_ingest_assigns_a_generation_and_citations_carry_a_locator():
         assert citation["generation"] == 1
         assert citation["source_path"] == str(path.resolve())
         assert "Sref" in citation["quote"]
+        assert citation["heading"] == "参考面积"
+        assert hits["results"][0]["score"] > 0
+
+
+def test_collection_filter_applies_before_hybrid_ranking():
+    with _client() as client:
+        pid = client.post("/api/projects", json={"name": "kb"}).json()["id"]
+        for collection in ("a", "b"):
+            path = _doc(f"# Collection {collection}\n\nSref definition {collection}.", f"{collection}.md")
+            client.post("/api/agent3/knowledge/ingest", json={
+                "project_id": pid, "collection": collection, "path": str(path)})
+        hits = client.post("/api/agent3/knowledge/search", json={
+            "project_id": pid, "collection": "b", "query": "Sref"}).json()["results"]
+        assert hits and all(hit["heading"] == "Collection b" for hit in hits)
 
 
 def test_reingesting_supersedes_the_old_generation():

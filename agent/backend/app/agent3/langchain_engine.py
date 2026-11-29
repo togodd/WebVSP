@@ -259,7 +259,8 @@ class LangChainRuntime(Runtime):
         # approval policy; otherwise "remember" would silently keep asking forever.
         # Grants are stored under the registry spelling (see _display_names), so compare
         # that spelling rather than the exposed one.
-        gated = {exposed_name(spec.name): {"allowed_decisions": ["approve", "reject"]} for spec in specs
+        gated = {exposed_name(spec.name): {"allowed_decisions": ["approve", "reject"],
+                 "when": lambda request, spec=spec: self.registry.needs_approval(spec, request.tool_call.get("args") or {})} for spec in specs
                  if self.registry.needs_approval(spec) and spec.name not in granted}
         def valid_question(request):
             try:

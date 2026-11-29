@@ -152,7 +152,7 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
     def kb_search(args: dict[str, Any]) -> ToolResult:
         from app.agent3.vectorstore import WebVSPVectorStore
 
-        documents = WebVSPVectorStore(store, project_id).similarity_search(
+        documents = WebVSPVectorStore(store, project_id, collection=args.get("collection")).similarity_search(
             str(args["query"]), int(args.get("limit", 5)))
         return ToolResult(call_id="", ok=True, summary=f"找到 {len(documents)} 段资料",
                           data={"results": [{"id": doc.id, "text": doc.page_content,

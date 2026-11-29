@@ -72,7 +72,7 @@ class EditComponent(Strict):
     operations: list[Operation] = Field(
         min_length=1,
         max_length=_MAX_OPERATIONS,
-        description="Only set_parameter and set_airfoil: geometry must already exist. "
+        description="Native operations against a frozen candidate, including topology edits. "
         "Every target is a geometry_id (or a local ref declared earlier in this list).",
     )
     label: _Name | None = Field(
