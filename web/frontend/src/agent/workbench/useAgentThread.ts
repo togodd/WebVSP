@@ -309,13 +309,14 @@ export function useAgentThread({
         void agent3.thread(threadId).catch(async (caught) => {
           if (!active() || !(caught instanceof AgentHttpError) || caught.status !== 404) return
           if (storedConnection(THREAD_KEY) === threadId) saveConnection(THREAD_KEY, null)
+          await useAgent.getState().refresh()
+          if (!active()) return
           activeThreadId.current = null
           setThread(null)
           setEvents([])
           setTask(null)
           setRunActive(false)
-          await useAgent.getState().refresh()
-          if (!closed) setConnectionRevision((current) => current + 1)
+          setConnectionRevision((current) => current + 1)
         }).finally(() => {
           if (active()) retry = window.setTimeout(subscribe, 1500)
         })
