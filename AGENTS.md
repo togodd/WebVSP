@@ -29,12 +29,13 @@ changes. VSPAERO/vsploads run in a fresh `program.worker.js` per invocation.
 | `web/frontend/src/api/wasmEngine.ts` | Page engine lifetime, request submission and result polling |
 | `api/engineTypes.ts`, `api/programRunner.ts` | ABI/error types and injected process effects; no import back into engine assembly |
 | `web/frontend/src/api/{moduleLoader,requestBridge,workspaceFs,programRunner}.ts` | Engine loading, route conversion, workspace files and child programs |
-| `src/python/` | Pyodide runtime: `pythonBridge.ts`, `pythonWorker.ts`, shared FS and native facades |
+| `src/python/` | Pyodide runtime: `pythonBridge.ts`, `pythonSession.ts`, `pythonWorker.ts`, shared FS and native facades |
 | `src/mirror/Widgets.tsx`, `mirror/widgets/` | Widget dispatch, layout, input, selectors and list/table rendering |
 | `mirror/widgets/childRenderer.tsx` | Recursive renderer context, avoiding container-to-dispatch runtime cycles |
 | `src/viewport/` | `Viewport.tsx` layout, `PaneCanvas`, `GeomMesh`, `GroundGrid`, `MoveGizmo`, `Overlay`, camera and transforms |
 | `src/workspace/` | File store, panel, `FileRow`, `Breadcrumbs`, `ContextMenu`, selection hook, preview and model association |
 | `src/agent/isolated/` | Pooled non-GUI engine Worker, model queries, inspection, measurements, candidate construction and sweep validation |
+| `src/agent/sandbox/` | Dedicated-origin iframe client/frame; model-supplied Python cannot reach the live page, its storage or `/work` |
 | `src/agent/workbench/` | Thread/SSE and project-resource controllers with separate chat/header/resources/activity views |
 | `src/styles/` and module CSS | Shared tokens/layout/motion followed by ordered mirror/view/console/workspace styles |
 | `agent/backend/app/bootstrap.py` | Resource construction and shutdown |

@@ -5,6 +5,7 @@ import { createInspector } from './inspection'
 import { createMeasurements } from './measurements'
 import { createModelQueries } from './model'
 import { runSweep } from './solver'
+import { runPythonCandidate } from './python'
 import type { IsolatedResult, WorkerRequest, WorkerResponse } from './types'
 import { BASE, WORK, sha256 } from './utils'
 const worker = self as unknown as {
@@ -57,12 +58,13 @@ async function run(request: WorkerRequest): Promise<IsolatedResult> {
         geometry_count: geoms.length,
       }
     }
-    fs.writeFile(`${BASE}.vsp3`, request.bytes)
-    const opened = await call<{ ok: boolean }>('readFile', `${BASE}.vsp3`)
+    if (request.bytes.byteLength) fs.writeFile(`${BASE}.vsp3`, request.bytes)
+    const opened = request.bytes.byteLength ? await call<{ ok: boolean }>('readFile', `${BASE}.vsp3`) : { ok: request.kind === 'python' }
     if (!opened?.ok) throw new Error('OpenVSP could not open the frozen snapshot')
     const hash = await sha256(request.bytes)
     const model = createModelQueries(call)
     const measurements = createMeasurements(model)
+    if (request.kind === 'python') return await runPythonCandidate(engine, model, measurements, request)
     if (request.kind === 'comp_mass') return await computeCompMass(engine, model, hash, request.options)
     if (request.kind === 'design')
       return await createDesignBuilder(model, measurements, fs, request)(request.operations)

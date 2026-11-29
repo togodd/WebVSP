@@ -74,8 +74,11 @@ libraries, takes much longer.
 Docker Compose is the primary local deployment path; see [Docker operations](../deploy/docker/README.md).
 The production Pyodide runtime is in `frontend/src/python/`; `pythonBridge.ts` coordinates its
 worker and shared filesystem. The isolated Agent worker uses normal module imports from
-`frontend/src/agent/isolated/`. GUI widgets and viewport drawing are split by responsibility;
-the main `Viewport.tsx` and `Widgets.tsx` remain composition/dispatch points.
+`frontend/src/agent/isolated/`. Model-supplied Python runs through
+`frontend/src/agent/sandbox/` on a dedicated static origin, without the live page's API,
+storage or `/work`; the browser check is `scripts/e2e/agent-python-sandbox.mjs`. GUI widgets
+and viewport drawing are split by responsibility; the main `Viewport.tsx` and `Widgets.tsx`
+remain composition/dispatch points.
 
 ```sh
 npm --prefix web/frontend run typecheck

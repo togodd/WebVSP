@@ -50,4 +50,13 @@ with connection:
     for header in ('cross-origin-opener-policy: same-origin', 'cross-origin-embedder-policy: require-corp', 'cross-origin-resource-policy: same-origin'):
         assert header in text, header
 PYWS
+# The isolated Python origin is a separate static server: no API proxy, no host socket.
+sandbox="${WEBVSP_SANDBOX_URL:-http://127.0.0.1:8091}"
+[ "$(curl --fail --silent --show-error "$sandbox/sandbox-role")" = webvsp-static-sandbox-v1 ]
+curl --fail --silent --show-error --head "$sandbox/sandbox.html" > "$smoke_tmp/sandbox-headers"
+for header in 'Cross-Origin-Opener-Policy: same-origin' 'Cross-Origin-Embedder-Policy: require-corp' 'Cross-Origin-Resource-Policy: cross-origin'; do
+  grep -Fiq "$header" "$smoke_tmp/sandbox-headers"
+done
+[ "$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$sandbox/api/health")" = 404 ]
+[ "$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$sandbox/")" = 404 ]
 printf 'HTTP smoke passed: %s\n' "$base"

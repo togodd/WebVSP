@@ -10,6 +10,7 @@ services:
         BUILD_JOBS: ${WEBVSP_BUILD_JOBS:-4}
     ports:
       - "127.0.0.1:${WEBVSP_PORT:-8090}:80"
+      - "127.0.0.1:${WEBVSP_SANDBOX_PORT:-8091}:81"
     depends_on:
       agent:
         condition: service_healthy
