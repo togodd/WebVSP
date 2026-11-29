@@ -800,16 +800,18 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
             result = runtime.browser_call("engineering_design_" + api, args)
         except Cancelled:
             raise
+        except ToolError as error:
+            data = error.data
+            state = data.get("effect_state", effect)
+            code = data.get("code", "BROWSER_TOOL_FAILED")
+            action = data.get("next_action", "inspect_original_tab" if state == "unknown" else "reconnect_browser")
+            raise ScopeError(code, str(error)[:400], action, effect=state,
+                             retryable=state == "no_change" and code in {"HOST_OFFLINE", "HOST_TIMEOUT"}) from error
         except Exception as error:
-            offline = isinstance(error, ToolError) and error.data.get("code") == "HOST_OFFLINE"
-            code = "OUTCOME_UNKNOWN" if mutates else "HOST_OFFLINE" if offline else "BROWSER_TOOL_FAILED"
-            # Keep the underlying reason: "no confirmed response" alone hides whether the
-            # tab closed, the session changed, or the page refused the call.
             detail = str(error)[:300] if str(error) else "No confirmed browser response."
-            raise ScopeError(code, detail,
+            raise ScopeError("OUTCOME_UNKNOWN" if mutates else "BROWSER_TOOL_FAILED", detail,
                              "Inspect the live model before retrying." if mutates
-                             else "Reopen this conversation in the WebVSP tab, then retry.",
-                             retryable=not mutates and offline, effect=effect) from error
+                             else "Reopen this conversation in the WebVSP tab, then retry.", effect=effect) from error
         if isinstance(result, dict) and result.get("ok") is False:
             code = str(result.get("code", "BROWSER_TOOL_FAILED"))[:64]
             if result.get("effect_state") == "no_change":

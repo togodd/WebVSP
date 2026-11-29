@@ -25,7 +25,12 @@ class Cancelled(RuntimeError):
 
 
 class HostError(RuntimeError):
-    """The host could not run the call; nothing is known about side effects."""
+    """A transport failure. Assume dispatch was possible unless proved otherwise."""
+
+    def __init__(self, message: str, *, code: str | None = None, possibly_dispatched: bool = True):
+        super().__init__(message)
+        self.code = code
+        self.possibly_dispatched = possibly_dispatched
 
 
 class CallError(RuntimeError):

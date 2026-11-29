@@ -3,7 +3,7 @@ import pytest
 
 from app.agent3 import browser_target
 from app.agent3.tools import ToolError
-from app.compute.host import CallError, HostError
+from app.compute.host import CallError, Cancelled, HostError
 
 
 class Connection:
@@ -66,6 +66,41 @@ def test_unconfirmed_byte_write_never_claims_no_change_or_retries(error, code):
         "expected_sha256": args["sha256"], "durable_sha256": None, "next_action": "reload_workspace",
     }
     assert "may already have been written" in str(caught.value)
+
+
+@pytest.mark.parametrize("api", ["engineering_model_open", "engineering_design_candidate_apply",
+                                 "engineering_design_candidate_create", "agent_workspace_mkdir",
+                                 "engineering_unknown_future_operation"])
+def test_mutation_timeout_is_unknown_without_a_pre_execution_receipt(api):
+    connection = Connection(HostError("send deadline", code="HOST_TIMEOUT"))
+    with pytest.raises(ToolError) as caught:
+        browser_target.call_browser(state_with(connection), "s", "p", "r", api, {})
+    assert caught.value.data["code"] == "OUTCOME_UNKNOWN"
+    assert caught.value.data["effect_state"] == "unknown"
+    assert caught.value.data["next_action"] == "inspect_original_tab"
+    assert connection.calls == 1
+
+
+def test_timeout_before_dispatch_is_not_an_unconfirmed_write():
+    connection = Connection(HostError("expired", code="HOST_TIMEOUT", possibly_dispatched=False))
+    with pytest.raises(ToolError) as caught:
+        browser_target.call_browser(state_with(connection), "s", "p", "r", "agent_workspace_write_bytes", {})
+    assert caught.value.data["code"] == "HOST_TIMEOUT"
+    assert caught.value.data["effect_state"] == "no_change"
+    assert "durability_status" not in caught.value.data
+
+
+def test_preexecution_rejection_keeps_cancelled_and_expired_distinct():
+    def outcome(code):
+        connection = Connection()
+        connection.call = lambda *args, **kwargs: {"ok": False, "code": code, "effect_state": "no_change"}
+        return browser_target.call_browser(state_with(connection), "s", "p", "r", "engineering_model_open", {})
+
+    with pytest.raises(ToolError) as caught:
+        outcome("HOST_TIMEOUT")
+    assert caught.value.data["effect_state"] == "no_change"
+    with pytest.raises(Cancelled):
+        outcome("CANCELLED")
 
 
 def test_byte_write_offline_before_dispatch_cannot_have_changed_workspace():

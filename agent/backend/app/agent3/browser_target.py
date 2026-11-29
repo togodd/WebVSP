@@ -22,6 +22,14 @@ DESIGN_TIMEOUTS = {
 }
 DEFAULT_TIMEOUT = 45
 
+# Unknown routes and reads with a page effect (such as preview) are treated
+# conservatively. A lost reply is not proof of an unmodified tab or workspace.
+READ_ONLY_CALLS = frozenset({
+    "engineering_model_inspect", "engineering_geometry_inspect", "engineering_design_candidate_inspect",
+    "engineering_design_solver_build", "engineering_analysis_build", "engineering_analysis_status",
+    "agent_workspace_list", "agent_workspace_read", "agent_operation_get_receipt",
+})
+
 
 def _unconfirmed_byte_write(args: dict, message: str, *, code: str) -> ToolError:
     return ToolError(
@@ -37,6 +45,8 @@ def timeout_for(api: str) -> int:
 
 def call_browser(state: Any, session_id: str | None, project_id: str, run_id: str,
                  api: str, args: dict, cancel: Any = None) -> Any:
+    if cancel is not None and cancel.is_set():
+        raise Cancelled(f"{api} cancelled before dispatch")
     connection = state.hosts.session(session_id)
     if connection is None:
         raise ToolError("Open WebVSP in the target tab and send the request there.", code="HOST_OFFLINE",
@@ -45,46 +55,37 @@ def call_browser(state: Any, session_id: str | None, project_id: str, run_id: st
         response = connection.call(api, {**args, "__target": {
             "session_id": session_id, "project_id": project_id, "run_id": run_id,
         }}, cancel=cancel, timeout_s=timeout_for(api))
-    except CallError as e:
-        if api == "agent_workspace_write_bytes":
-            raise _unconfirmed_byte_write(args, str(e), code="BROWSER_TOOL_FAILED") from e
-        raise ToolError(str(e), code="BROWSER_TOOL_FAILED") from e
     except Cancelled:
         raise
-
-    except HostError as e:
-        timed_out = "timeout" in str(e).lower() or "timed out" in str(e).lower()
-        if api == "agent_workspace_write_bytes":
-            if timed_out:
-                raise _unconfirmed_byte_write(
-                    args, f"The browser did not answer within {timeout_for(api)} s.", code="HOST_TIMEOUT",
-                ) from e
-            raise _unconfirmed_byte_write(
-                args, "The browser stopped answering during the save.", code="OUTCOME_UNKNOWN",
-            ) from e
+    except (HostError, CallError) as error:
+        # String matching is for older ComputeHost adapters only.
+        timed_out = isinstance(error, HostError) and (error.code == "HOST_TIMEOUT" or (
+            error.code is None and any(pattern in str(error).lower() for pattern in ("timeout", "timed out"))))
+        transport_code = ("HOST_TIMEOUT" if timed_out else "BROWSER_TOOL_FAILED"
+                          if isinstance(error, CallError) else "HOST_OFFLINE")
+        possibly_dispatched = not isinstance(error, HostError) or error.possibly_dispatched
+        if possibly_dispatched and api not in READ_ONLY_CALLS:
+            if api == "agent_workspace_write_bytes":
+                code = "OUTCOME_UNKNOWN" if transport_code == "HOST_OFFLINE" else transport_code
+                raise _unconfirmed_byte_write(args, "The browser did not confirm the write.", code=code) from error
+            ref = args.get("plan_id") or args.get("receipt_id")
+            if api == "agent_workspace_restore" and ref:
+                ref = "restore_" + ref
+            raise ToolError("The browser may already have started this operation. Check its receipt or inspect the "
+                            "original tab before deciding whether to retry; do not retry automatically.",
+                            code="OUTCOME_UNKNOWN", transport_code=transport_code, effect_state="unknown",
+                            next_action="check_receipt" if ref else "inspect_original_tab", operation_ref=ref) from error
         if timed_out:
-            if api == "engineering_geometry_inspect":
-                guidance = "Narrow the read (fewer parameter_names) or retry once; do not repeat the identical broad read."
-            elif api == "engineering_model_inspect":
-                guidance = "The tab may still be opening the model. Wait for it to finish, then retry once."
-            else:
-                guidance = "A large candidate can exceed that; retry once, and if it repeats, split the operations into smaller batches."
-            raise ToolError(
-                f"The browser did not answer within {timeout_for(api)} s. {guidance}",
-                code="HOST_TIMEOUT", effect_state="no_change", next_action="retry_browser_call") from e
-        mutating_calls = {
-            "agent_workspace_apply_change", "agent_workspace_restore", "agent_workspace_write_text",
-            "engineering_analysis_start", "engineering_analysis_cancel", "engineering_model_open",
-            "engineering_design_candidate_apply", "engineering_design_candidate_create", "engineering_design_candidate_analyze",
-        }
-        effect = "unknown" if api in mutating_calls else "no_change"
-        ref = args.get("plan_id") or args.get("receipt_id")
-        if api == "agent_workspace_restore" and ref:
-            ref = "restore_" + ref
-        raise ToolError(
-            "The page stopped answering (a long python_run blocks its main thread, and a reload or "
-            "closed tab does the same). Reload WebVSP, then retry; finished work is kept.",
-            code="OUTCOME_UNKNOWN" if effect == "unknown" else "HOST_OFFLINE",
-                        effect_state=effect, next_action="check_receipt" if ref else "reconnect_browser",
-                        operation_ref=ref) from e
+            guidance = ("Narrow the read or wait for the page to become ready before retrying."
+                        if possibly_dispatched else "The operation was not dispatched; wait for the page before retrying.")
+            raise ToolError(f"The browser call exceeded its {timeout_for(api)} s budget. {guidance}",
+                            code="HOST_TIMEOUT", effect_state="no_change", next_action="retry_browser_call") from error
+        raise ToolError(str(error), code=transport_code, effect_state="no_change",
+                        next_action="reconnect_browser" if transport_code == "HOST_OFFLINE" else "inspect_original_tab") from error
+    if isinstance(response, dict) and response.get("ok") is False and response.get("effect_state") == "no_change":
+        if response.get("code") == "CANCELLED":
+            raise Cancelled(f"{api} cancelled before browser execution")
+        if response.get("code") == "HOST_TIMEOUT":
+            raise ToolError("The request expired in the browser queue before execution.", code="HOST_TIMEOUT",
+                            effect_state="no_change", next_action="retry_browser_call")
     return response

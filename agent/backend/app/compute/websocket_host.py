@@ -1,106 +1,168 @@
-"""A ComputeHost backed by the page's WebSocket connection.
-
-The page owns the engine and the Python bridge; the backend sends one API call and
-waits for its result. Calls arrive from worker threads, so the socket is owned by
-the event loop and results are handed back through futures.
-"""
+"""Send engine requests from Agent threads through the page's WebSocket."""
 from __future__ import annotations
 
 import asyncio
 import concurrent.futures
 import json
+import math
 import threading
+import time
 import uuid
+from dataclasses import dataclass, field
 from typing import Any
 
 from app.compute.bridge_metrics import bridge_measurement, merge_page_metrics
 from app.compute.host import CallError, Cancelled, ComputeHost, HostError
 
-CALL_TIMEOUT_S = 120.0  # default when the caller does not specify one
+CALL_TIMEOUT_S = 120.0
+CANCEL_CHECK_S = 0.1
+
+
+@dataclass
+class _Request:
+    measurement: dict[str, int | float] | None
+    future: concurrent.futures.Future[Any] = field(default_factory=concurrent.futures.Future)
+    possibly_dispatched: bool = False  # Access only under host lock.
 
 
 class WebSocketHost(ComputeHost):
     def __init__(self, send: Any, loop: asyncio.AbstractEventLoop):
-        """`send` is an async callable taking one JSON string."""
         self._send = send
         self._loop = loop
-        self._pending: dict[str, concurrent.futures.Future[Any]] = {}
-        self._measurements: dict[str, dict[str, int | float]] = {}
+        self._pending: dict[str, _Request] = {}
         self._lock = threading.Lock()
         self._closed = False
         self.session_id: str | None = None
 
     def call(self, api: str, arguments: dict[str, Any], cancel: Any = None,
              timeout_s: float | None = None) -> Any:
-        limit = float(timeout_s or CALL_TIMEOUT_S)
-        if self._closed:
-            raise HostError("host disconnected")
-        call_id = uuid.uuid4().hex[:12]
-        future: concurrent.futures.Future[Any] = concurrent.futures.Future()
+        limit = float(CALL_TIMEOUT_S if timeout_s is None else timeout_s)
+        if not math.isfinite(limit) or limit <= 0:
+            raise ValueError("Browser call timeout must be finite and positive")
+        deadline = time.monotonic() + limit
+        if cancel is not None and cancel.is_set():
+            raise Cancelled(f"{api} cancelled before dispatch")
         measurement = bridge_measurement.get()
-        request = {"id": call_id, "api": api, "args": arguments}
+        call_id = uuid.uuid4().hex[:12]
+        wire: dict[str, Any] = {"id": call_id, "api": api, "args": arguments,
+                                "expires_at_ms": math.ceil((time.time() + limit) * 1000)}
         if measurement is not None:
-            request["measure_bridge"] = True
-        payload = json.dumps(request)
+            wire["measure_bridge"] = True
+        payload = json.dumps(wire)
+        request = _Request(measurement)
         with self._lock:
-            self._pending[call_id] = future
+            if self._closed:
+                raise HostError("host disconnected", code="HOST_OFFLINE", possibly_dispatched=False)
+            self._pending[call_id] = request
             if measurement is not None:
                 measurement["transport_request_bytes"] = len(payload.encode("utf-8"))
-                self._measurements[call_id] = measurement
+        send_job = self._send_request(call_id, request, payload, deadline, cancel, api)
         try:
-            asyncio.run_coroutine_threadsafe(self._send(payload), self._loop).result(30)
-            if cancel is None:
-                return future.result(limit)
-            # Poll in short slices so a stop request abandons the wait immediately;
-            # the page may still answer, and that late answer is discarded.
-            waited = 0.0
-            while waited < limit:
-                if cancel.is_set():
-                    raise Cancelled(f"{api} cancelled")
+            asyncio.run_coroutine_threadsafe(send_job, self._loop)
+        except RuntimeError as error:
+            send_job.close()
+            self._forget(call_id)
+            raise HostError("host cannot dispatch the call", code="HOST_OFFLINE", possibly_dispatched=False) from error
+        try:
+            while True:
+                if request.future.done():
+                    return request.future.result()
+                if cancel is not None and cancel.is_set():
+                    if self._forget(call_id, notify=True):
+                        return request.future.result()
+                    raise Cancelled(f"{api} cancelled; the browser may already be executing it")
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    if self._forget(call_id, notify=True):
+                        return request.future.result()
+                    raise HostError(f"{api} timed out after {limit:g}s", code="HOST_TIMEOUT",
+                                    possibly_dispatched=request.possibly_dispatched)
                 try:
-                    return future.result(0.1)
+                    return request.future.result(remaining if cancel is None else min(remaining, CANCEL_CHECK_S))
                 except concurrent.futures.TimeoutError:
-                    waited += 0.1
-            raise HostError(f"{api} timed out after {CALL_TIMEOUT_S:.0f}s")
-        except concurrent.futures.TimeoutError as error:
-            raise HostError(f"{api} timed out after {limit:.0f}s") from error
-        except CallError:
-            raise
-        except Exception as error:  # noqa: BLE001 - transport failure
-            raise HostError(f"{api}: {error}") from error
+                    # Finer slices only for an interruptible wait. The total budget includes send.
+                    continue
         finally:
+            self._forget(call_id)
+
+    async def _send_request(self, call_id: str, request: _Request, payload: str,
+                            deadline: float, cancel: Any, api: str) -> None:
+        error: Exception | None = None
+        with self._lock:
+            if self._pending.get(call_id) is not request or self._closed:
+                return
+            if cancel is not None and cancel.is_set():
+                error = Cancelled(f"{api} cancelled before dispatch")
+            elif time.monotonic() >= deadline:
+                error = HostError(f"{api} expired before dispatch", code="HOST_TIMEOUT", possibly_dispatched=False)
+            if error is not None:
+                request.future.set_exception(error)
+                return
+            request.possibly_dispatched = True
+        try:
+            # A timed-out send may have already reached the peer. Do not claim no change.
+            async with asyncio.timeout(max(0, deadline - time.monotonic())):
+                await self._send(payload)
+        except Exception as error:
+            timed_out = isinstance(error, TimeoutError)
             with self._lock:
-                self._pending.pop(call_id, None)
-                self._measurements.pop(call_id, None)
+                waiting = self._pending.get(call_id) is request and not request.future.done()
+                if waiting:
+                    request.future.set_exception(HostError(f"{api}: browser send {'timed out' if timed_out else 'failed'}",
+                                                           code="HOST_TIMEOUT" if timed_out else "HOST_OFFLINE"))
+            if waiting:
+                await self._cancel_page(call_id)
+
+    def _forget(self, call_id: str, *, notify: bool = False) -> bool:
+        with self._lock:
+            request = self._pending.pop(call_id, None)
+            if request is None:
+                return False
+            done = request.future.done()
+            wake_page = notify and request.possibly_dispatched and not done and not self._closed
+        if wake_page:
+            job = self._cancel_page(call_id)
+            try:
+                asyncio.run_coroutine_threadsafe(job, self._loop)
+            except RuntimeError:
+                job.close()
+        return done
+
+    async def _cancel_page(self, call_id: str) -> None:
+        try:
+            async with asyncio.timeout(1.0):
+                await self._send(json.dumps({"type": "cancel", "id": call_id}))
+        except Exception:
+            # A lost socket or an old page cannot confirm whether the action started.
+            pass
 
     def is_measured_reply(self, call_id: Any) -> bool:
         with self._lock:
-            return isinstance(call_id, str) and call_id in self._measurements
+            request = self._pending.get(call_id) if isinstance(call_id, str) else None
+            return request is not None and request.measurement is not None and not request.future.done()
 
     def resolve(self, message: dict[str, Any], *, wire_bytes: int | None = None) -> None:
         call_id = message.get("id")
-        if not isinstance(call_id, str):
+        if not isinstance(call_id, str) or type(message.get("ok")) is not bool:
             return
         with self._lock:
-            future = self._pending.get(call_id)
-            if future is None or future.done():
+            request = self._pending.get(call_id)
+            if request is None or request.future.done() or not request.possibly_dispatched:
                 return
-            measurement = self._measurements.get(call_id)
-            if measurement is not None:
+            if request.measurement is not None:
                 if wire_bytes is not None:
-                    measurement["transport_response_bytes"] = wire_bytes
-                merge_page_metrics(measurement, message.get("bridge_metrics"))
-            if message.get("ok"):
-                future.set_result(message.get("value"))
+                    request.measurement["transport_response_bytes"] = wire_bytes
+                merge_page_metrics(request.measurement, message.get("bridge_metrics"))
+            if message["ok"]:
+                request.future.set_result(message.get("value"))
             else:
-                # The page answered: this is an engine/tool error, not a lost host.
-                future.set_exception(CallError(str(message.get("error") or "call failed")))
+                request.future.set_exception(CallError(str(message.get("error") or "call failed")))
 
     def close(self) -> None:
-        self._closed = True
         with self._lock:
-            for future in self._pending.values():
-                if not future.done():
-                    future.set_exception(HostError("host disconnected"))
+            self._closed = True
+            for request in self._pending.values():
+                if not request.future.done():
+                    request.future.set_exception(HostError("host disconnected", code="HOST_OFFLINE",
+                                                           possibly_dispatched=request.possibly_dispatched))
             self._pending.clear()
-            self._measurements.clear()

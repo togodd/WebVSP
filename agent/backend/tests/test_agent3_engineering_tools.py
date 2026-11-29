@@ -360,6 +360,22 @@ def test_model_open_requires_a_vsp3_and_reports_the_new_model(scope):
     assert spec is not None and spec.approval == "once" and spec.effect == "write"
 
 
+@pytest.mark.parametrize("during_open", [True, False])
+def test_open_after_possible_model_replacement_is_not_a_safe_retry(scope, during_open):
+    calls = []
+
+    def call(api, args):
+        calls.append(api)
+        if api == "engineering_model_open":
+            return {"ok": False, "code": "OUTCOME_UNKNOWN", "effect_state": "unknown"} if during_open else {}
+        return {"ok": False, "code": "HOST_TIMEOUT"}
+
+    result = invoke(registry_for(scope, browser_call=call), "model_open", path="demo.vsp3")
+    check_error(result, "OUTCOME_UNKNOWN")
+    assert result.data["effect_state"] == "unknown" and not result.data["error"]["retryable"]
+    assert calls == (["engineering_model_open"] if during_open else ["engineering_model_open", "engineering_model_inspect"])
+
+
 def test_schema_is_nested_and_analysis_does_not_submit_without_frozen_config(scope):
     registry = registry_for(scope)
     spec = registry.get("analysis_submit")

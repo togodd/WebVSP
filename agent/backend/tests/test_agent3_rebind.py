@@ -1,8 +1,11 @@
-"""A page reload gives the tab a new engine session; the run must follow it."""
+"""Read rediscovery on reconnect must not silently redirect writes."""
 from types import SimpleNamespace
+
+import pytest
 
 from app.agent3.langchain_engine import LangChainRuntime
 from app.agent3.store import AgentStore
+from app.agent3.tools import ToolError
 
 
 class Host:
@@ -40,14 +43,16 @@ def _runtime(tmp_path, live):
     return runtime, store, run
 
 
-def test_stale_session_rebinds_to_the_single_live_tab(tmp_path):
+def test_read_can_rediscover_single_tab_without_redirecting_writes(tmp_path):
     live = Host("new-session")
     runtime, store, run = _runtime(tmp_path, live)
-    assert runtime.browser_call("engineering_design_candidate_analyze", {})["ok"] is True
-    assert runtime._browser_session == "new-session"
-    assert store.run_host(run.id) == "new-session"
-    # The page receives the id it actually owns, not the stale one.
+    assert runtime.browser_call("engineering_model_inspect", {})["ok"] is True
     assert live.calls[0][1]["__target"]["session_id"] == "new-session"
+    assert runtime._browser_session == store.run_host(run.id) == "old-session"
+    with pytest.raises(ToolError) as error:
+        runtime.browser_call("engineering_design_candidate_analyze", {})
+    assert error.value.data["code"] == "HOST_OFFLINE"
+    assert len(live.calls) == 1
 
 
 def test_fresh_session_is_used_without_rebinding(tmp_path):
@@ -68,8 +73,6 @@ def test_two_live_sessions_are_never_guessed(tmp_path):
             return {live.session_id: live, other.session_id: other}
 
     runtime.state.hosts = Two(live)
-    from app.agent3.tools import ToolError
-    import pytest
     with pytest.raises(ToolError) as error:
         runtime.browser_call("engineering_model_inspect", {})
     assert error.value.data["code"] == "HOST_OFFLINE"

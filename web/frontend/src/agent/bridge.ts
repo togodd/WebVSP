@@ -176,17 +176,32 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
     connection.onopen = () => {
       connection.send(JSON.stringify({ type: 'hello', session_id: getEngineSessionId(), runtime: { engine: 'webvsp' } }))
     }
+    // A cancel applies only to a request queued on this exact socket. Once a
+    // handler starts, this protocol never claims it stopped or made no changes.
+    const queued = new Map<string, { cancelled: boolean }>()
     connection.onmessage = async (event) => {
       const receivedAt = performance.now()
-      let message: { id?: string; api?: string; measure_bridge?: boolean; args?: Record<string, unknown> }
+      let message: { type?: string; id?: string; api?: string; expires_at_ms?: number; measure_bridge?: boolean; args?: Record<string, unknown> }
       try {
         message = JSON.parse(String(event.data))
       } catch {
         return
       }
-      if ((message as { type?: string }).type === 'welcome') options.onStatus?.(true)
-      if (!message.id || !message.api) return
-      const { api, id } = message
+      if (!message || typeof message !== 'object' || Array.isArray(message)) return
+      if (message.type === 'welcome') options.onStatus?.(true)
+      if (typeof message.id !== 'string' || !message.id) return
+      if (message.type === 'cancel') {
+        const request = queued.get(message.id)
+        if (request) request.cancelled = true
+        return
+      }
+      if (typeof message.api !== 'string' || !message.api || queued.has(message.id)) return
+      const { api, id, expires_at_ms } = message
+      // Convert the wire timestamp once; subsequent queue time uses a monotonic clock.
+      const deadline = typeof expires_at_ms === 'number' && Number.isSafeInteger(expires_at_ms)
+        ? performance.now() + (expires_at_ms - Date.now()) : undefined
+      const request = { cancelled: false }
+      queued.set(id, request)
       const measured = message.measure_bridge === true
       let startedAt: number | undefined, finishedAt: number | undefined
       const directRead = /^(?:engineering_model_inspect|engineering_geometry_inspect)$/.test(api)
@@ -203,8 +218,14 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
       const scoped = api.startsWith('agent_workspace_') || api === 'agent_operation_get_receipt' || api.startsWith('engineering_')
       try {
         const value = await serial(async () => {
+          if (closed || socket !== connection || connection.readyState !== WebSocket.OPEN) throw new Error('Browser connection closed')
+          if (request.cancelled || (deadline !== undefined && performance.now() >= deadline)) {
+            return {
+              ok: false, code: request.cancelled ? 'CANCELLED' : 'HOST_TIMEOUT', effect_state: 'no_change',
+              message: request.cancelled ? 'The browser call was cancelled before execution.' : 'The browser call expired before execution.',
+            }
+          }
           startedAt = performance.now()
-          if (closed || connection.readyState !== WebSocket.OPEN) throw new Error('Browser connection closed')
           const { __target, ...args } = message.args ?? {}
           if (!scoped) return runBridgeCall(api, args)
           const target = __target as BrowserRunTarget | undefined
@@ -216,7 +237,11 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
           return api.startsWith('engineering_') ? runEngineeringRead(api, args, native) : runAgentWorkspace(api, target, args)
         })
         finishedAt = performance.now()
-        send({ id, ok: true, value })
+        // Legacy callers expect a scalar or a transport error, not a scoped receipt.
+        if (!scoped && startedAt === undefined) {
+          const rejected = value as { message: string }
+          send({ id, ok: false, error: rejected.message })
+        } else send({ id, ok: true, value })
       } catch (error) {
         finishedAt = performance.now()
         // A thrown plain object must not reach the agent as "[object Object]".
@@ -227,13 +252,17 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
           const code = (error as { code?: string } | null)?.code ?? 'BROWSER_TOOL_FAILED'
           send({ id, ok: true, value: { ok: false, code, message, operation_ref: (error as { operation_ref?: string } | null)?.operation_ref } })
         } else send({ id, ok: false, error: message })
+      } finally {
+        queued.delete(id)
       }
     }
     connection.onclose = () => {
+      if (socket !== connection) return
+      socket = null
       options.onStatus?.(false)
       if (!closed) retry = setTimeout(open, 2000)
     }
-    socket.onerror = () => socket?.close()
+    connection.onerror = () => connection.close()
   }
 
   open()

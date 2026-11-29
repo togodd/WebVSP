@@ -445,10 +445,20 @@ def register_engineering_tools(registry: Registry, runtime: Any, project_id: str
         reply = browser_call("engineering_model_open", {"path": args.path})
         if isinstance(reply, dict) and reply.get("ok") is False:
             code = reply.get("code")
-            raise ScopeError(code if isinstance(code, str) else "OPEN_FAILED",
+            # Legacy adapters may not say whether the native open was attempted.
+            unknown = reply.get("effect_state") != "no_change"
+            raise ScopeError("OUTCOME_UNKNOWN" if unknown else code if isinstance(code, str) else "OPEN_FAILED",
                              str(reply.get("message") or "The model could not be opened.")[:400],
-                             "List the workspace and retry with an existing .vsp3 path.")
-        model, ref = current_model()
+                             "Inspect the original tab before considering another open." if unknown else
+                             "List the workspace and use an existing .vsp3 path.",
+                             effect="unknown" if unknown else "no_change")
+        try:
+            model, ref = current_model()
+        except Cancelled:
+            raise
+        except ScopeError as error:
+            raise ScopeError("OUTCOME_UNKNOWN", "The browser completed the open but the replacement model could not be verified.",
+                             "Inspect the original tab before considering another open.", effect="unknown") from error
         return _result(f"Opened {args.path}", {"model_ref": ref, "file_name": model.fileName,
                        "geometry_count": len(model.geometries),
                        "next": "Call model_inspect if you need the geometry list or selection."})

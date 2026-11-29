@@ -28,7 +28,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
 from app.agent3.agent_context import AGENT_PROMPT, AgentContextMiddleware
-from app.agent3.browser_target import call_browser
+from app.agent3.browser_target import READ_ONLY_CALLS, call_browser
 from app.agent3.models import Run, ToolCall
 from app.agent3.runtime import Runtime
 from app.agent3.tools import exposed_name
@@ -214,21 +214,19 @@ class LangChainRuntime(Runtime):
         self._browser_run = run_id
 
     def browser_call(self, api: str, args: dict) -> Any:
-        # A page reload gives the tab a new engine session. The run keeps the old id,
-        # so re-bind to the single live host instead of failing every later call with
-        # HOST_OFFLINE. With two tabs connected there is no safe guess.
-        if self.state.hosts.session(self._browser_session) is None:
-            # Only follow the tab when it is unambiguous: one live session.
+        session = self._browser_session
+        # A sole live session is not necessarily the originating tab after a
+        # reload. Let a read rediscover it, but do not persist that guess and
+        # thereby redirect a later write or resume a previously dispatched write.
+        if api in READ_ONLY_CALLS and self.state.hosts.session(session) is None:
             live_sessions = self.state.hosts.sessions() if hasattr(self.state.hosts, "sessions") else {}
-            host = next(iter(live_sessions.values())) if len(live_sessions) == 1 else None
-            live = getattr(host, "session_id", None) if host is not None else None
-            if host is not None and isinstance(live, str) and live != self._browser_session:
-                self._browser_session = live
-                if getattr(self, "_browser_run", None):
-                    self.store.set_run_host(self._browser_run, live)
+            if len(live_sessions) == 1:
+                candidate = next(iter(live_sessions))
+                if isinstance(candidate, str):
+                    session = candidate
         return audited_browser_call(lambda: call_browser(
-            self.state, self._browser_session, self._browser_project, self._browser_run, api, args, self.current_cancel(),
-        ), api, routed=self.state.hosts.session(self._browser_session) is not None)
+            self.state, session, self._browser_project, self._browser_run, api, args, self.current_cancel(),
+        ), api, routed=self.state.hosts.session(session) is not None)
 
     def _agent(self, thread: Any, project_id: str, token: Any = None) -> tuple[Any, Any]:
         self._thread_id = thread.id

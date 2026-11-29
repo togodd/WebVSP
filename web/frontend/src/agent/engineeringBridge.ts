@@ -13,10 +13,23 @@ export async function runEngineeringRead(api: string, args: Record<string, unkno
     if (api === 'engineering_model_open') {
       // Replacing the live model discards unsaved edits, so the tool that reaches
       // this asks for explicit approval and the path must be an existing /work file.
-      const target = checkedWorkspacePath(await workspaceEngineFs(), workspacePath(String(args.path ?? '')),
-        { allowRoot: false })
-      await openWorkspaceModel(target)
-      return await service.model.getInfo()
+      let target: string
+      try {
+        target = checkedWorkspacePath(await workspaceEngineFs(), workspacePath(String(args.path ?? '')),
+          { allowRoot: false })
+      } catch (error) {
+        return { ok: false, code: 'OPEN_FAILED', effect_state: 'no_change',
+          message: error instanceof Error ? error.message : 'Could not resolve the workspace path.' }
+      }
+      try {
+        await openWorkspaceModel(target)
+        return await service.model.getInfo()
+      } catch (error) {
+        // OpenVSP may clear the old model before a read fails; a failed refresh
+        // can also hide a successfully loaded model. Neither proves no change.
+        return { ok: false, code: 'OUTCOME_UNKNOWN', effect_state: 'unknown',
+          message: error instanceof Error ? error.message : 'Model open could not be confirmed.' }
+      }
     }
     if (api !== 'engineering_geometry_inspect') throw new Error('Unknown engineering operation')
     const identity = args.identity as ModelIdentity

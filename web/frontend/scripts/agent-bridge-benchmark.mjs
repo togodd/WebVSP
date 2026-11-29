@@ -24,6 +24,7 @@ const HELP = `Usage: node scripts/agent-bridge-benchmark.mjs [options]  (from we
   --iterations N             Timed warm requests per operation (default: 20)
   --warmup N                 Extra discarded requests per operation after the first (default: 2)
   --timeout-ms N             Per-step timeout (default: 90000)
+  --verify-lifecycle         Exercise queued write cancellation/expiry in this disposable tab
   --json                     Print machine-readable timings and counts
   --help                     Show this help
 Set WEBVSP_TEST_CHROMIUM if Chromium is not in Playwright's local browser cache. No browser or WASM is downloaded.
@@ -34,7 +35,7 @@ function options(argv) {
     page: { type: 'string' }, model: { type: 'string' }, geometry: { type: 'string' },
     parameters: { type: 'string' }, station: { type: 'boolean' }, 'station-id': { type: 'string' },
     iterations: { type: 'string' }, warmup: { type: 'string' }, 'timeout-ms': { type: 'string' },
-    json: { type: 'boolean' }, help: { type: 'boolean' },
+    json: { type: 'boolean' }, help: { type: 'boolean' }, 'verify-lifecycle': { type: 'boolean' },
   } })
   if (values.help) return { help: true }
   const page = new URL(values.page ?? process.env.WEBVSP_TEST_PAGE ?? 'http://127.0.0.1:5173/')
@@ -57,7 +58,7 @@ function options(argv) {
   return {
     page, model, geometryName: values.geometry, parameters, station: values.station || !!values['station-id'],
     stationId: values['station-id'], iterations: integer('iterations', 20, 1), warmup: integer('warmup', 2, 0),
-    timeout: integer('timeout-ms', 90_000, 1), json: values.json,
+    timeout: integer('timeout-ms', 90_000, 1), json: values.json, lifecycle: values['verify-lifecycle'],
   }
 }
 
@@ -95,10 +96,11 @@ async function fakeHost(page, timeout) {
   })
   return {
     ready: () => within(bound, timeout, 'Browser bridge hello'),
-    async call(api, args = {}, targetOverride = {}) {
+    async call(api, args = {}, targetOverride = {}, { expiresAt, cancel = false } = {}) {
       assert.ok(connection && session, 'Browser bridge is not connected')
       const id = `bench-${++serial}`
-      const request = JSON.stringify({ id, api: `engineering_${api}`, measure_bridge: true, args: { ...args,
+      const request = JSON.stringify({ id, api: api.startsWith('agent_') ? api : `engineering_${api}`,
+        measure_bridge: true, expires_at_ms: expiresAt, args: { ...args,
         __target: { session_id: session, project_id: PROJECT, run_id: RUN, ...targetOverride },
       } })
       let start
@@ -106,6 +108,7 @@ async function fakeHost(page, timeout) {
         pending.set(id, resolve)
         start = performance.now()
         connection.send(request)
+        if (cancel) connection.send(JSON.stringify({ type: 'cancel', id }))
       })
       try {
         const { reply, received, responseBytes } = await within(response, timeout, api)
@@ -299,7 +302,32 @@ async function benchmark(config) {
     assert.equal(stale.value.ok, false)
     assert.equal(stale.value.code, 'STALE_MODEL')
 
+    if (config.lifecycle) {
+      const blocker = host.call('geometry_inspect', geometryArgs)
+      const expiredPath = 'bridge-expired.txt', cancelledPath = 'bridge-cancelled.txt'
+      const [read, expired, cancelled] = await Promise.all([
+        blocker,
+        host.call('agent_workspace_write_text', { path: expiredPath, text: 'must not write', mode: 'create' }, {},
+          { expiresAt: Date.now() - 1000 }),
+        host.call('agent_workspace_write_text', { path: cancelledPath, text: 'must not write', mode: 'create' }, {},
+          { cancel: true }),
+      ])
+      checkGeometry(read.value, model, geometry, names)
+      for (const [result, code] of [[expired, 'HOST_TIMEOUT'], [cancelled, 'CANCELLED']]) {
+        assert.equal(result.value.code, code)
+        assert.equal(result.value.effect_state, 'no_change')
+        assert.equal(result.metrics.browser_execute_ms, undefined, 'Rejected handler must not start')
+      }
+      const leftovers = await page.evaluate(async ({ base, paths }) => {
+        const { workspaceEngineFs } = await import(new URL('/src/api/wasmEngine.ts', base).href)
+        const fs = await workspaceEngineFs()
+        return paths.filter(path => fs.analyzePath(`/work/${path}`).exists)
+      }, { base: url.href, paths: [expiredPath, cancelledPath] })
+      assert.deepEqual(leftovers, [], 'Rejected writes must not create files in the disposable workspace')
+    }
+
     return {
+      ...(config.lifecycle ? { lifecycle: { expired_write: 'HOST_TIMEOUT', cancelled_write: 'CANCELLED', files_created: 0 } } : {}),
       page: url.href, browser: browser.version(), engine: model.context.engineVersion,
       model: config.model, model_bytes: modelFile.size, geometry_count: model.geometries.length, geometry: geometry.name,
       station_id: stationId, parameter_values: geometryValues, station_values: stationValues,
@@ -312,7 +340,7 @@ async function benchmark(config) {
 
 function print(report) {
   const fixed = value => value == null ? 'n/a' : value.toFixed(2)
-  console.log(`${report.model} (${report.model_bytes} bytes, ${report.geometry_count} geometries) | ${report.geometry} | OpenVSP ${report.engine} | Chromium ${report.browser}`)
+  console.log(`${report.model} (${report.model_bytes} bytes, ${report.geometry_count} geometries) | ${report.geometry} | ${report.engine} | Chromium ${report.browser}`)
   console.log(`${report.page} | ${Object.entries(report.startup_ms).map(([key, ms]) => `${key}: ${fixed(ms)} ms`).join(' | ')}`)
   console.log(`Geometry parameters: ${report.parameter_values.map(({ name, value }) => `${name}=${value}`).join(', ')}`)
   if (report.station_id) console.log(`Station ${report.station_id}: ${report.station_values.map(({ name, value }) => `${name}=${value}`).join(', ')}`)
@@ -322,6 +350,7 @@ function print(report) {
       warm_median: fixed(warm[metric].median), warm_p95: fixed(warm[metric].p95) })))
   }
   console.log('PASS: bound model, geometry, and requested values validated; wrong project/stale model rejected.')
+  if (report.lifecycle) console.log('PASS: expired and cancelled queued writes never started and created no workspace files.')
 }
 
 try {
