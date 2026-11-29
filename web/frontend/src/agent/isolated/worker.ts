@@ -7,13 +7,19 @@ import { createModelQueries } from './model'
 import { runSweep } from './solver'
 import type { IsolatedResult, WorkerRequest, WorkerResponse } from './types'
 import { BASE, WORK, sha256 } from './utils'
+import { createChildBroker, type ChildCommand, type ChildReply } from './childWorkers'
+import { createIsolatedPython } from './python'
 const worker = self as unknown as {
-  onmessage: ((event: MessageEvent<WorkerRequest>) => void) | null
-  postMessage(response: WorkerResponse, transfer?: Transferable[]): void
+  onmessage: ((event: MessageEvent<WorkerRequest | ChildReply>) => void) | null
+  postMessage(response: WorkerResponse | ChildCommand, transfer?: Transferable[]): void
 }
+const children = createChildBroker((message, transfer) => worker.postMessage(message, transfer))
 let busy = false
 let session: ReturnType<typeof createEngine> | undefined
+let python: ReturnType<typeof createIsolatedPython> | undefined
 worker.onmessage = ({ data }) => {
+  if ('channel' in data && data.channel === 'child') { children.receive(data); return }
+  if (!('kind' in data)) return
   if (busy) {
     worker.postMessage({ error: 'Concurrent jobs on one native engine are forbidden' })
     return
@@ -36,7 +42,7 @@ worker.onmessage = ({ data }) => {
 }
 
 async function run(request: WorkerRequest): Promise<IsolatedResult> {
-  const engine = await (session ??= createEngine(request))
+  const engine = await (session ??= createEngine(request, kind => children.create(kind)))
   const { fs, call } = engine
   try {
     await engine.ready()
@@ -63,6 +69,10 @@ async function run(request: WorkerRequest): Promise<IsolatedResult> {
     const hash = await sha256(request.bytes)
     const model = createModelQueries(call)
     const measurements = createMeasurements(model)
+    if (request.kind === 'python') {
+      python ??= createIsolatedPython(engine, kind => children.create(kind))
+      return await python.run(request)
+    }
     if (request.kind === 'comp_mass') return await computeCompMass(engine, model, hash, request.options)
     if (request.kind === 'design')
       return await createDesignBuilder(model, measurements, fs, request)(request.operations)
@@ -75,6 +85,8 @@ async function run(request: WorkerRequest): Promise<IsolatedResult> {
     return await runSweep(engine, model, request, hash)
   } catch (error) {
     engine.dispose()
+    python?.close()
+    python = undefined
     session = undefined
     throw error
   }

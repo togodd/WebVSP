@@ -1,4 +1,5 @@
 import type { IsolatedResult, WorkerRequest, WorkerResponse } from './types'
+import type { ChildCommand, ChildKind, ChildReply } from './childWorkers'
 
 type Lease = {
   request: WorkerRequest
@@ -20,12 +21,15 @@ export class IsolatedEnginePool {
   private queue: Lease[] = []
   private idle?: ReturnType<typeof setTimeout>
   private jobs = 0
+  private children = new Map<number, Worker>()
 
   private readonly create: () => Worker
   private readonly idleMs: number
-  constructor(create: () => Worker, idleMs = 60_000) {
+  private readonly createChild?: (kind: ChildKind) => Worker
+  constructor(create: () => Worker, idleMs = 60_000, createChild?: (kind: ChildKind) => Worker) {
     this.create = create
     this.idleMs = idleMs
+    this.createChild = createChild
   }
 
   run(request: WorkerRequest, timeoutMs: number, signal?: AbortSignal): Promise<IsolatedResult> {
@@ -61,6 +65,8 @@ export class IsolatedEnginePool {
   private retire() {
     clearTimeout(this.idle)
     this.worker?.terminate()
+    for (const child of this.children.values()) child.terminate()
+    this.children.clear()
     this.worker = undefined
     this.jobs = 0
   }
@@ -105,10 +111,15 @@ export class IsolatedEnginePool {
     lease.timer = setTimeout(() => this.cancel(lease, new Error('Isolated job deadline exceeded')), lease.timeoutMs)
     try {
       const worker = this.worker ??= this.create()
-      worker.onmessage = ({ data }: MessageEvent<WorkerResponse>) => {
+      worker.onmessage = ({ data }: MessageEvent<WorkerResponse | ChildCommand>) => {
         if (worker !== this.worker) return
+        if ('channel' in data && data.channel === 'child') {
+          try { this.childCommand(worker, data) }
+          catch (error) { this.finish(undefined, error); this.pump() }
+          return
+        }
         if ('error' in data) this.finish(undefined, new Error(data.error))
-        else this.finish(data.result)
+        else if ('result' in data) this.finish(data.result)
         this.pump()
       }
       worker.onerror = event => {
@@ -125,6 +136,27 @@ export class IsolatedEnginePool {
     } catch (error) {
       this.finish(undefined, error)
       this.pump()
+    }
+  }
+
+  private childCommand(owner: Worker, command: ChildCommand) {
+    if (!Number.isSafeInteger(command.id) || command.id < 1) throw new Error('Invalid child worker identity')
+    if (command.type === 'open') {
+      if (!this.active || !this.createChild || this.children.has(command.id) || this.children.size >= 2 ||
+          !['python', 'program'].includes(command.kind)) throw new Error('Invalid child worker creation')
+      const child = this.createChild(command.kind)
+      this.children.set(command.id, child)
+      const reply = (message: ChildReply) => { if (this.worker === owner) owner.postMessage(message) }
+      child.onmessage = event => reply({ channel: 'child', id: command.id, type: 'message', data: event.data })
+      child.onerror = event => reply({ channel: 'child', id: command.id, type: 'error', message: event.message || 'Child worker failed' })
+      child.onmessageerror = () => reply({ channel: 'child', id: command.id, type: 'error', message: 'Invalid child worker message' })
+    } else if (command.type === 'close') {
+      this.children.get(command.id)?.terminate()
+      this.children.delete(command.id)
+    } else {
+      const child = this.children.get(command.id)
+      if (!child || !this.active) throw new Error('Child worker is unavailable')
+      child.postMessage(command.data)
     }
   }
 }

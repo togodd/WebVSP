@@ -210,6 +210,7 @@ async function runConsole(pyodide: PyodideInterface, message: ConsoleMessage): P
   const out: string[] = []
   const started = performance.now()
   if (message.profile) resetBridgeStats()
+  const globals = sandbox ? pyodide.runPython("{'__name__': '__main__', '__file__': '/work/candidate.py'}") : undefined
   try {
     await ensureImportedPackages(pyodide, message.code ?? '')
     // Scripts commonly derive paths from __file__; give console code one under
@@ -218,34 +219,22 @@ async function runConsole(pyodide: PyodideInterface, message: ConsoleMessage): P
     pyodide.globals.set('__name__', '__main__')
     pyodide.setStdout({ batched: (text) => { if (out.join('\n').length < 64_000) out.push(text.slice(0, 16_000)) } })
     pyodide.setStderr({ batched: (text) => { if (out.join('\n').length < 64_000) out.push(text.slice(0, 16_000)) } })
-    const value = await pyodide.runPythonAsync(message.code ?? '')
+    const value = await pyodide.runPythonAsync(message.code ?? '', globals ? { globals } : undefined)
     let text: string
-    try { text = value === undefined || value === null ? '' : String(value) } catch { text = '' }
+    try { text = value === undefined || value === null ? '' : String(value).slice(0, 64_000) } catch { text = '' }
     try { value?.destroy?.() } catch { /* best effort */ }
     const profile: RunProfile | undefined = message.profile ? { ...getBridgeStats(), elapsedMs: performance.now() - started } : undefined
     scope.postMessage({ type: 'result', id, ok: true, value: text, stdout: out.join('\n'), profile })
   } catch (error) {
     const profile: RunProfile | undefined = message.profile ? { ...getBridgeStats(), elapsedMs: performance.now() - started } : undefined
     let text = error instanceof Error ? error.message : String(error)
-    // A dynamic or indirect import bypassed the static scan. Install the package
-    // and run the code once more, so the user does not have to retry by hand.
+    // A dynamic import can fail after native/file writes. Never replay a script
+    // to repair an import; the caller must inspect those effects first.
     const missing = missingOptionalPackage(text)
-    if (missing && !sandbox) {
-      try {
-        await ensureOptional(pyodide, missing.pkg)
-        const retry = await pyodide.runPythonAsync(message.code ?? '')
-        let value = ''
-        try { value = retry === undefined || retry === null ? '' : String(retry) } catch { value = '' }
-        try { retry?.destroy?.() } catch { /* best effort */ }
-        const profile: RunProfile | undefined = message.profile ? { ...getBridgeStats(), elapsedMs: performance.now() - started } : undefined
-        scope.postMessage({ type: 'result', id, ok: true, value, stdout: out.join('\n'), profile })
-        return
-      } catch (retryError) {
-        text = retryError instanceof Error ? retryError.message : String(retryError)
-      }
-      text += `\n(${missing.pkg} (${missing.size}) was installed for this run.)`
-    }
+    if (missing) text += `\nDeclare an explicit import for ${missing.pkg} (${missing.size}) before execution. The script was not retried; inspect earlier effects.`
     scope.postMessage({ type: 'result', id, ok: false, error: text, stdout: out.join('\n'), profile })
+  } finally {
+    globals?.destroy()
   }
 }
 
@@ -268,6 +257,7 @@ export function handlePythonMessage(event: MessageEvent<ConsoleMessage>) {
     pyodide.registerJsModule('sync_bridge', { request })
     if (event.data.mode === 'console') {
       await setupLive(pyodide)
+      if (sandbox) await ensureOptional(pyodide, 'scipy')
       mountSharedWorkspace(pyodide.FS, scope)
       const lines: string[] = []
       pyodide.setStdout({ batched: (text) => { if (lines.length < 2000) lines.push(text) } })

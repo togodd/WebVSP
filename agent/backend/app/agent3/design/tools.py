@@ -106,6 +106,13 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
         )
 
     def register_all(self):
+        from .python_tool import PythonInput, execute
+        self.register("vsp_python", PythonInput, lambda a: execute(self, a),
+            "Run Python with openvsp, numpy and scipy on an exact frozen snapshot_ref in an isolated engine. "
+            "Returns stdout, native geometry readback and a new candidate_ref. No live model or user workspace access. "
+            "Use full OpenVSP APIs for scripts or algorithms; inspect native readbacks and analyse before promoting. "
+            "Network and persistent storage are blocked. Globals are fresh; imported package state persists within this run.",
+            host="page", effect="artifact", approval="auto", timeout_s=300)
         from .comp_mass import CompMassInput, calculate
         self.register("geometry_comp_mass", CompMassInput, lambda a: calculate(self, a),
             "Compute native CompGeom wetted/theoretical surface area and volume in an isolated Worker on an exact frozen base/candidate. Optional MassProps requires explicit m/ft units and effective solid density for every nonblank geometry. Returns hash-bound native approximation, not actual aircraft mass or projected wing area. Never changes the live model.",

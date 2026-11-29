@@ -81,6 +81,14 @@ function runIsolatedJob<T extends IsolatedResult>(snapshot: Snapshot, job: Isola
 const createWorker = () => new Worker(new URL('./isolated/worker.ts', import.meta.url), {
   type: 'module', name: 'WebVSP isolated engine',
 })
-const designPool = new IsolatedEnginePool(createWorker)
-const solverPool = new IsolatedEnginePool(createWorker)
+
+export function runIsolatedPython(snapshot: Snapshot, code: string, owner: string, options: WorkerOptions = {}) {
+  if (typeof code !== 'string' || !code.trim() || code.length > 64_000 || !owner) return Promise.reject(new Error('Invalid isolated Python request'))
+  return runIsolatedJob<import('./isolated/types').IsolatedPythonResult>(snapshot, { kind: 'python', code, owner }, { timeoutMs: 120_000, ...options })
+}
+const createChild = (kind: 'python' | 'program') => kind === 'python'
+  ? new Worker(new URL('./isolated/sandbox.worker.ts', import.meta.url), { type: 'module', name: 'WebVSP Python sandbox' })
+  : new Worker(new URL(`${import.meta.env.BASE_URL}program.worker.js`, window.location.href), { type: 'module' })
+const designPool = new IsolatedEnginePool(createWorker, 60_000, createChild)
+const solverPool = new IsolatedEnginePool(createWorker, 60_000, createChild)
 export function disposeIsolatedEngines() { designPool.dispose(); solverPool.dispose() }

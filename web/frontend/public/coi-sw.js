@@ -16,6 +16,11 @@ self.addEventListener('fetch', (event) => {
       headers.set('Cross-Origin-Opener-Policy', 'same-origin')
       headers.set('Cross-Origin-Embedder-Policy', 'require-corp')
       headers.set('Cross-Origin-Resource-Policy', 'same-origin')
+      const url = new URL(request.url)
+      if (/\/assets\/sandbox\.worker-[\w-]+\.js$/.test(url.pathname)) {
+        const base = new URL('../', url)
+        headers.set('Content-Security-Policy', `default-src 'none'; script-src 'unsafe-eval' 'wasm-unsafe-eval' ${new URL('assets/', base).href} ${new URL('pyodide/', base).href}; connect-src ${new URL('pyodide/', base).href}; worker-src 'none'; base-uri 'none'; form-action 'none'`)
+      }
       return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
     }),
   )

@@ -121,10 +121,17 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
     }
   }
   if (api === 'engineering_design_candidate_create' || api === 'engineering_design_candidate_analyze' ||
-      api === 'engineering_design_candidate_inspect' || api === 'engineering_design_candidate_preview' || api === 'engineering_design_comp_mass') {
+      api === 'engineering_design_candidate_inspect' || api === 'engineering_design_candidate_preview' || api === 'engineering_design_comp_mass' || api === 'engineering_design_python') {
     try {
       const bytes = await decode(args, target)
       const name = typeof args.model_name === 'string' ? args.model_name : ''
+      if (api === 'engineering_design_python') {
+        const { runIsolatedPython } = await import('./isolatedSweep')
+        const result = await runIsolatedPython({ bytes, name }, args.code as string,
+          `${target.project_id}:${target.run_id}`, { signal })
+        return { ...await encode(result.bytes), geometry_count: result.geometry_count, geometry_types: result.geometry_types,
+          geometries: result.geometries, stdout: result.stdout, value: result.value, profile: result.profile }
+      }
       if (api === 'engineering_design_comp_mass') {
         const { inspectCompMass } = await import('./isolatedSweep')
         return await inspectCompMass({ bytes, name }, args.options as CompMassOptions, { signal })

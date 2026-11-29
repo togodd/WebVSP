@@ -254,6 +254,13 @@ export interface IsolatedBlankBase {
   geometry_types: string[]
 }
 
+export interface IsolatedPythonResult extends IsolatedBlankBase {
+  stdout: string
+  value: string
+  profile?: import('../../python/pythonSession').ConsoleProfile
+  geometries: DesignGeometry[]
+}
+
 export interface CompMassOptions {
   length_unit: 'm' | 'ft' | 'native'
   /** Native squared length units; supplied explicitly, never guessed from tessellation. */
@@ -273,6 +280,7 @@ export interface IsolatedCompMass {
 }
 
 export type IsolatedResult =
+  | IsolatedPythonResult
   | IsolatedCompMass
   | IsolatedSweepResult
   | IsolatedDesignResult
@@ -280,6 +288,7 @@ export type IsolatedResult =
   | IsolatedDesignPreview
   | IsolatedBlankBase
 export type IsolatedJob =
+  | { kind: 'python'; code: string; owner: string }
   | { kind: 'comp_mass'; options: CompMassOptions }
   | {
       kind: 'sweep'

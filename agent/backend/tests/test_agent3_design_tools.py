@@ -130,6 +130,45 @@ def base_capture(registry):
     return checked(run(registry, "snapshot", model_ref=_bind_model("p", BrowserIdentity.model_validate(IDENTITY))))
 
 
+def test_isolated_python_candidate_preserves_native_lineage_and_never_applies(fixture):
+    runtime, browser, _ = fixture
+    registry = tools(runtime)
+    base = base_capture(registry)
+    browser.override["engineering_design_python"] = {
+        **encoded(b"python-candidate"), "geometry_count": 1, "geometry_types": ["WING"],
+        "geometries": [{"id": "g", "name": "Script wing", "type": "WING"}],
+        "stdout": "native result", "value": "", "profile": {"calls": 2},
+    }
+    result = registry.execute(ToolCall(name="vsp_python", arguments={
+        "snapshot_ref": base["base_ref"], "code": "import openvsp; openvsp.AddGeom('WING')",
+    }), "thread")
+    data = checked(result)
+    stored = runtime.state.database.get_artifact(data["candidate_ref"])
+    assert stored.metadata["base_ref"] == base["base_ref"]
+    assert stored.metadata["derived_from"] == base["base_ref"]
+    assert data["geometry_count"] == 1
+    assert data["stdout"] == "native result"
+    assert not any("apply" in api or api.startswith("agent_workspace") for api, _ in browser.calls)
+    spec = registry.get("vsp_python")
+    assert spec.approval == "auto"
+
+
+def test_isolated_python_rejects_cross_project_and_corrupt_native_snapshot(fixture):
+    runtime, browser, _ = fixture
+    registry = tools(runtime)
+    base = base_capture(registry)
+    other = tools(runtime, "other")
+    invalid = other.execute(ToolCall(name="vsp_python", arguments={"snapshot_ref": base["base_ref"], "code": "pass"}), "thread")
+    assert not invalid.ok
+    assert not any(api == "engineering_design_python" for api, _ in browser.calls)
+    browser.override["engineering_design_python"] = {
+        **encoded(b"python-candidate"), "snapshot_sha256": "a" * 64,
+        "geometry_count": 0, "geometry_types": [], "geometries": [], "stdout": "", "value": "",
+    }
+    invalid = registry.execute(ToolCall(name="vsp_python", arguments={"snapshot_ref": base["base_ref"], "code": "pass"}), "thread")
+    assert not invalid.ok
+
+
 def make_candidate(registry):
     base = base_capture(registry)
     return checked(run(registry, "candidate_create", base_ref=base["base_ref"], operations=OPS, label="Trial"))

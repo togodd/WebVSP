@@ -1,0 +1,36 @@
+import { runPythonSession, type ConsoleSession } from '../../python/pythonSession'
+import type { IsolatedEngine } from './engine'
+import type { ChildKind } from './childWorkers'
+import type { IsolatedPythonResult, WorkerRequest } from './types'
+import { sha256 } from './utils'
+import { createModelQueries } from './model'
+
+/** The interpreter is warm only within one owning Agent run. Each execution has
+ * fresh Python globals and a freshly loaded native snapshot. Imported package
+ * state persists within that run; it is not an independent interpreter per call.
+ */
+export function createIsolatedPython(engine: IsolatedEngine, create: (kind: ChildKind) => Worker) {
+  let session: ConsoleSession | undefined
+  let owner = ''
+  return {
+    close() { session?.close(); session = undefined },
+    async run(request: WorkerRequest & { kind: 'python' }): Promise<IsolatedPythonResult> {
+      if (owner !== request.owner) { session?.close(); session = undefined; owner = request.owner }
+      session ??= await runPythonSession({
+        call: engine.call, workspace: async () => engine.fs,
+        begin: () => () => {}, persist: async () => {},
+        createWorker: () => create('python'), assets: new URL('pyodide/', request.assets).href, sandbox: true,
+      }, 'console') as ConsoleSession
+      const result = await session.run(request.code, true)
+      if (!result.ok) throw new Error(`${result.error ?? 'Python failed'}${result.stdout ? `\n${result.stdout}` : ''}`)
+      await engine.call('liveUpdate')
+      const path = '/work/python-candidate.vsp3'
+      await engine.call('snapshot', path)
+      const bytes = new Uint8Array(engine.fs.readFile(path))
+      if (!bytes.byteLength || bytes.byteLength > 32 * 1024 * 1024) throw new Error('Python candidate is empty or exceeds 32 MiB')
+      const { geoms } = await createModelQueries(engine.call).geometryTreeWithOrigins()
+      return { bytes, snapshotSha256: await sha256(bytes), geometry_count: geoms.length, geometries: geoms,
+        geometry_types: await engine.call<string[]>('geomTypes'), stdout: result.stdout, value: result.value, profile: result.profile }
+    },
+  }
+}

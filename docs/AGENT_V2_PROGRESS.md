@@ -10,7 +10,8 @@
 | Stage 1A | 已实现并实测 | 单实例温热池、有界队列、取消/异常回收、128 MiB 快照 LRU；Docker 无 GUI Worker 构建与原生往返通过 |
 | Stage 1B | 部分实现 | 批量参数读取、全局容器写入与严格回读已通过；隔离 Python 同源沙箱与完整原生分析仍待 M1/M2 |
 | M0 架构纠偏 | 已验收 | 拆除 8091 双端口沙箱；`vsp_worker` PTHREAD_POOL_SIZE=2；非 GUI Mirror 边界与条件变量唤醒；`workspace_restore` 强制审批；快照句柄迁到 HostRegistry 并支持 32 MiB 分块读取 |
-| Stage 2–4 | 待执行 | 收敛工具、视觉、工程闭环与评估部署 |
+| M1 隔离运行时 | 已验收 | 双池、三车道、同源温热 Python、路径 CSP 与开发/一次性 Docker e2e 通过 |
+| M2–M5 | 待执行 | 收敛工具、视觉、工程闭环与评估部署 |
 
 独立裁判保持 null；当前 deepseek-v4.1-flash 不切换。测试使用临时目录，不写生产数据。
 历史 API/Skills 的持久化引用保留到替代迁移通过，不能仅凭新 UI 没有调用就删除。
@@ -36,3 +37,16 @@ Lint 返回成功，既有 React 与正则警告仍存在，不宣称零警告�
 M1 调度切片：独立 design/solver 池，队列等待上限 240 秒，执行预算出队后开始；
 桥接按 live/isolated/control 调度，保持 live 捕获/写入/回读串行，取消可终止隔离任务。
 类型检查与 17 项调度/缓存协议定向测试通过；Python 同源沙箱尚待实现，M1 不标为完成。
+
+2026-11-30 M1 验收：双池与三车道调度已交付；同源 Python Worker 由页面 broker 持有，
+取消/超时/池回收会一并终止 Python 与求解器子 Worker。`vsp_python` 接入后端候选存储与谱系，
+不接触 live 模型/用户 workspace；单次 Python globals 全新，同一 Agent run 内复用导入模块，
+切换 run 会关闭解释器，不能声称每次执行都有独立解释器。科学包先加载，失败后不重放脚本。
+Vite、nginx、Pages service worker 对沙箱响应设置路径级 CSP，禁用存储/广播/嵌套 Worker，
+缺少 CSP 时拒绝执行。开发 5197 与一次性 Docker 单端口 5198 的真实浏览器验证均通过：
+SciPy 求根、780 个生成公开函数名可调用、原生候选重开、网络与原型存储访问拒绝、
+伪造 broker RPC 拒绝、缺失 CSP 拒绝、无限循环超时/取消回收、真实求解与设计查询并行。
+绑定总数 1,013 与公开名称数 780 口径不同；没有逐个 API 的工程语义验证，不作该承诺。
+[实测记录](agent-v2/m1-runtime.json)：Docker 冷启动约 3.9 秒、温热约 64 毫秒。
+前端 58 文件/667 测试及 eval 12 项全绿，后端 686 项全绿，ruff/类型检查/构建通过；
+lint 通过并保留既有警告。生产数据未被测试修改，生产部署仍为 M0，M5 再统一升级。

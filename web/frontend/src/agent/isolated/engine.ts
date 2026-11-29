@@ -1,7 +1,8 @@
 import type { EngineMessage, FileCopy, ProcessRequest, VspModule } from './engineTypes'
 import type { WorkerRequest } from './types'
 import { BASE, WORK } from './utils'
-export async function createEngine(request: WorkerRequest) {
+import type { ChildKind } from './childWorkers'
+export async function createEngine(request: WorkerRequest, createChild?: (kind: ChildKind) => Worker) {
   const { assets } = request
   const wasmUrl = new URL('wasm/vsp_worker.js', assets).href
   const { default: createVspModule } = (await import(/* @vite-ignore */ wasmUrl)) as {
@@ -63,7 +64,7 @@ export async function createEngine(request: WorkerRequest) {
       code: undefined as number | undefined,
     }
     launch = process
-    const program = new Worker(new URL('program.worker.js', assets), {
+    const program = createChild?.('program') ?? new Worker(new URL('program.worker.js', assets), {
       type: 'module',
     })
     active = program

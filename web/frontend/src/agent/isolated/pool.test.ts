@@ -106,3 +106,25 @@ test('queue wait has its own bound and does not kill the active engine', async (
   await a
   pool.dispose()
 })
+
+test('cancellation kills brokered children; their messages cannot create other children', async () => {
+  vi.useFakeTimers()
+  const worker = new FakeWorker()
+  const child = new FakeWorker()
+  const createChild = vi.fn(() => child as unknown as Worker)
+  const pool = new IsolatedEnginePool(() => worker as unknown as Worker, 60_000, createChild)
+  const controller = new AbortController()
+  const pending = pool.run(request(), 1000, controller.signal)
+  worker.answer({ channel: 'child', id: 1, type: 'open', kind: 'python' })
+  child.answer({ channel: 'child', id: 2, type: 'open', kind: 'program' })
+  expect(createChild).toHaveBeenCalledOnce()
+  expect(worker.postMessage).toHaveBeenLastCalledWith({ channel: 'child', id: 1, type: 'message', data: {
+    channel: 'child', id: 2, type: 'open', kind: 'program',
+  } })
+  const failed = expect(pending).rejects.toThrow()
+  controller.abort()
+  await failed
+  expect(worker.terminate).toHaveBeenCalledOnce()
+  expect(child.terminate).toHaveBeenCalledOnce()
+  pool.dispose()
+})

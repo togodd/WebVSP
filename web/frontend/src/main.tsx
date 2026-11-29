@@ -11,6 +11,9 @@ installBrowserReadApi()
 // Explicitly opted-in entry point for the browser tests in web/frontend/scripts:
 // user Python against the live page model. There is no product UI here.
 if (['python', 'dualWasmProbe'].some(key => new URLSearchParams(window.location.search).get(key) === '1')) {
+  void import('./agent/isolatedSweep').then(api => {
+    ;(window as unknown as Record<string, unknown>).__webvspIsolated = api
+  })
   void import('./python/pythonBridge').then(({ runSyncScript }) => {
     ;(window as unknown as Record<string, unknown>).__runPython = runSyncScript
   })
