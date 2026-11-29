@@ -37,7 +37,6 @@ _REQUIRED_SKILLS = {
 # model's tool list. The skill catalogue and prompt tell it how to reveal them;
 # the wrap_tool_call gate still protects a direct/replayed call.
 _PHASE_TOOLS = {
-    "design_candidate_create": "vsp-parameters",
     "design_component_edit": "vsp-parameters",
     "design_candidate_apply": "vsp-parameters",
 }
