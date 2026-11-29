@@ -177,7 +177,8 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
       connection.send(JSON.stringify({ type: 'hello', session_id: getEngineSessionId(), runtime: { engine: 'webvsp' } }))
     }
     connection.onmessage = async (event) => {
-      let message: { id?: string; api?: string; args?: Record<string, unknown> }
+      const receivedAt = performance.now()
+      let message: { id?: string; api?: string; measure_bridge?: boolean; args?: Record<string, unknown> }
       try {
         message = JSON.parse(String(event.data))
       } catch {
@@ -186,12 +187,23 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
       if ((message as { type?: string }).type === 'welcome') options.onStatus?.(true)
       if (!message.id || !message.api) return
       const { api, id } = message
-      const send = (value: unknown) => {
-        if (connection.readyState === WebSocket.OPEN) connection.send(JSON.stringify(value))
+      const measured = message.measure_bridge === true
+      let startedAt: number | undefined, finishedAt: number | undefined
+      const directRead = /^(?:engineering_model_inspect|engineering_geometry_inspect)$/.test(api)
+      const native = measured && directRead ? { native_jobs: 0, native_wait_ms: 0 } : undefined
+      const send = (value: Record<string, unknown>) => {
+        if (connection.readyState !== WebSocket.OPEN) return
+        if (measured) value.bridge_metrics = {
+          browser_queue_ms: (startedAt ?? performance.now()) - receivedAt,
+          ...(startedAt !== undefined ? { browser_execute_ms: (finishedAt ?? performance.now()) - startedAt } : {}),
+          ...native,
+        }
+        connection.send(JSON.stringify(value))
       }
       const scoped = api.startsWith('agent_workspace_') || api === 'agent_operation_get_receipt' || api.startsWith('engineering_')
       try {
         const value = await serial(async () => {
+          startedAt = performance.now()
           if (closed || connection.readyState !== WebSocket.OPEN) throw new Error('Browser connection closed')
           const { __target, ...args } = message.args ?? {}
           if (!scoped) return runBridgeCall(api, args)
@@ -201,10 +213,12 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
           }
           if (api.startsWith('engineering_design_')) return runAgentDesign(api, target, args)
           if (api.startsWith('engineering_analysis_')) return runAgentAnalysis(api, target, args)
-          return api.startsWith('engineering_') ? runEngineeringRead(api, args) : runAgentWorkspace(api, target, args)
+          return api.startsWith('engineering_') ? runEngineeringRead(api, args, native) : runAgentWorkspace(api, target, args)
         })
+        finishedAt = performance.now()
         send({ id, ok: true, value })
       } catch (error) {
+        finishedAt = performance.now()
         // A thrown plain object must not reach the agent as "[object Object]".
         const message = error instanceof Error ? error.message
           : typeof error === 'string' ? error

@@ -3,6 +3,7 @@ import { runAgentWorkspace } from './workspaceBridge'
 
 const mocks = vi.hoisted(() => ({ exists: vi.fn(), write: vi.fn(), read: vi.fn(), refresh: vi.fn() }))
 vi.mock('../api/wasmEngine', () => ({
+  wasmConnect: () => () => {},
   agentWorkspaceChanges: async () => ({ workspaceId: 'workspace', revision: 'work_rev_0' }),
   getEngineSessionId: () => 'session',
   workspaceEngineFs: async () => ({ analyzePath: (path: string) => ({ exists: mocks.exists(path) }) }),

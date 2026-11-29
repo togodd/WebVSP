@@ -16,6 +16,7 @@ import type { SocketMessage } from './client'
 import { useViewer } from '../viewer/store'
 import { solverExited, solverSpawned } from './solverRun'
 import { submitPending } from './pendingCall'
+import { measureNativeJob, type NativeJobMeasurement } from './bridgeMeasurement'
 import { settleBridgeResult } from './settleBridgeResult'
 import { emitListeners } from './emitListeners'
 import { createSerialQueue } from './mutationQueue'
@@ -297,11 +298,11 @@ function scheduleFastDrain(): void {
 }
 
 /** Internal discovery snapshot: no epoch required, but serializer errors are fatal. */
-export async function discoverModel<T = unknown>(signal: AbortSignal): Promise<T> {
-  return facadeSubmit(signal, load, readyPromise, (vsp) => {
+export async function discoverModel<T = unknown>(signal: AbortSignal, measurement?: NativeJobMeasurement): Promise<T> {
+  return facadeSubmit(signal, load, readyPromise, (vsp) => measureNativeJob(measurement, () => {
     const id = nextId++
     return submitPending(pending, id, () => vsp.call(id, 'modelDiscovery', '', '', 0)) as Promise<T>
-  })
+  }))
 }
 
 /** Fetch the engine's declaration without requiring a model identity or guarded export. */
@@ -323,35 +324,28 @@ export const GUARDED_OPS = ['model', 'geomTypes', 'bbox', 'origin', 'move', 'add
 export type GuardedOp = (typeof GUARDED_OPS)[number]
 
 /** Submit against the engine's model identity, checked atomically on its owning thread. */
-export async function callGuarded<T = unknown>(op: GuardedOp, a: string, b: string, value: number, expectedEpoch: string, signal?: AbortSignal): Promise<T> {
+export async function callGuarded<T = unknown>(op: GuardedOp, a: string, b: string, value: number, expectedEpoch: string, signal?: AbortSignal, measurement?: NativeJobMeasurement): Promise<T> {
   if (!(GUARDED_OPS as readonly string[]).includes(op)) {
     throw new WasmEngineError(400, 'Operation is not permitted by the guarded bridge', 'not_written')
   }
   if (typeof expectedEpoch !== 'string' || expectedEpoch.length === 0) {
     throw new WasmEngineError(400, 'expectedEpoch is required', 'not_written')
   }
-  if (signal) return facadeSubmit(signal, load, readyPromise, (vsp) => submitGuardedTo<T>(vsp, op, a, b, value, expectedEpoch))
-  return submitGuarded<T>(op, a, b, value, expectedEpoch)
+  if (signal) return facadeSubmit(signal, load, readyPromise, (vsp) => submitGuardedTo<T>(vsp, op, a, b, value, expectedEpoch, measurement))
+  return submitGuarded<T>(op, a, b, value, expectedEpoch, measurement)
 }
 
 // The dev-only hook bypasses bridge validation so browser tests exercise engine parsing itself.
-async function submitGuarded<T = unknown>(op: string, a: string, b: string, value: number, expectedEpoch: string): Promise<T> {
+async function submitGuarded<T = unknown>(op: string, a: string, b: string, value: number, expectedEpoch: string, measurement?: NativeJobMeasurement): Promise<T> {
   const vsp = await load()
   await readyPromise
-  return submitGuardedTo(vsp, op, a, b, value, expectedEpoch)
+  return submitGuardedTo(vsp, op, a, b, value, expectedEpoch, measurement)
 }
 
-function submitGuardedTo<T>(vsp: VspModule, op: string, a: string, b: string, value: number, expectedEpoch: string): Promise<T> {
+function submitGuardedTo<T>(vsp: VspModule, op: string, a: string, b: string, value: number, expectedEpoch: string, measurement?: NativeJobMeasurement): Promise<T> {
   const id = nextId++
-  return new Promise<T>((resolve, reject) => {
-    pending.set(id, { resolve: (result) => resolve(result as T), reject })
-    try {
-      vsp.callGuarded(id, op, a, b, value, expectedEpoch)
-    } catch (error) {
-      pending.delete(id)
-      reject(error)
-    }
-  })
+  return measureNativeJob(measurement,
+    () => submitPending(pending, id, () => vsp.callGuarded(id, op, a, b, value, expectedEpoch)) as Promise<T>)
 }
 
 /** Same contract as the HTTP request(): JSON results as objects, meshes as ArrayBuffers. */

@@ -17,6 +17,7 @@ from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import AIMessage, ToolMessage
 
 from app.agent3.models import new_id
+from app.compute.bridge_metrics import bridge_measurement
 
 _VERSION = 1
 _SAFE = re.compile(r"[A-Za-z0-9_.:-]{1,160}\Z")
@@ -109,14 +110,18 @@ def audited_browser_call(call, api: str, *, routed: bool):
     id = new_id("rpc_")
     started = time.perf_counter()
     tool_event("browser_started", rpc_id=id, operation=safe_id(api), target_connected=routed)
+    metrics: dict[str, int | float] = {}
+    token = bridge_measurement.set(metrics)
     try:
         reply = call()
     except Exception as error:
         tool_event("browser_finished", rpc_id=id, ok=False, duration_ms=_ms(started),
-                   **_error(error), **result_markers(getattr(error, "data", None)))
+                   **_error(error), **result_markers(getattr(error, "data", None)), **metrics.copy())
         raise
+    finally:
+        bridge_measurement.reset(token)
     tool_event("browser_finished", rpc_id=id, ok=not isinstance(reply, dict) or reply.get("ok") is not False,
-               duration_ms=_ms(started), **result_markers(reply))
+               duration_ms=_ms(started), **result_markers(reply), **metrics.copy())
     return reply
 
 

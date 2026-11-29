@@ -1,0 +1,23 @@
+# Agent3 browser bridge baseline
+
+Run this against a disposable local Vite server with the existing WebVSP WASM assets. No backend or model provider is needed for this benchmark: Playwright stands in for the WebSocket peer, but the page dispatcher and OpenVSP WASM are real.
+
+```sh
+# In web/frontend, start Vite on a free loopback port (not a deployed service):
+node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5197 --strictPort
+# From the repository root, in another shell:
+WEBVSP_TEST_CHROMIUM=/path/to/chromium node web/frontend/scripts/agent-bridge-benchmark.mjs \
+  --page http://127.0.0.1:5197/ --iterations 20 --station --json
+```
+
+The benchmark separates page startup, fixture staging/open (including the normal view refresh), the first request per operation, and warm requests. It checks native parameter values, station ownership and model identity on every applicable response, and verifies wrong-project and stale-model rejection. `--help` lists fixture and scope overrides. The warm measurements below use the checked-in `wing.vsp3` (74,182 bytes) on Chromium 159 / OpenVSP 3.55.0, one request in flight, 20 samples per operation after two discarded warm-up iterations. These numbers are a comparison point, not a latency SLA.
+
+| Browser RPC | Caller median / P95 | Median browser queue | Median browser execution | Native jobs | Median native wait |
+|---|---:|---:|---:|---:|---:|
+| `model_inspect` | 69.5 / 91.8 ms | 0.020 ms | 33.7 ms | 1 | 33.6 ms |
+| `geometry_inspect` (five wing totals + sections) | 3,113 / 3,156 ms | 0.025 ms | 3,078 ms | 46 | 3,074 ms |
+| `geometry_inspect` (outer station by ID; Sweep and Sweep_Location) | 2,354 / 2,440 ms | 0.025 ms | 2,320 ms | 35 | 2,318 ms |
+
+The fixture returned TotalArea=78, TotalSpan=40, TotalChord=2.2 and outer station Sweep=15°, Sweep_Location=0. `native_wait_ms` is a **sum of per-job submit-to-result elapsed times**, including engine queue and page result polling. It is not C++ CPU time and can exceed wall time if jobs overlap. `native_jobs` counts submission attempts on the instrumented model/geometry inspection path only; other routes omit both native fields rather than claiming zero work. The fake peer measures serialized UTF-8 request and response bytes and caller wall time, not TCP bytes or backend/model latency.
+
+With the optional Agent3 audit enabled, the same browser timing fields arrive on `browser_finished` together with backend round-trip `duration_ms` and UTF-8 request/response bytes. These measurements are outside the tool receipt, and the audit stores only bounded numeric timing/counter fields, not request arguments or result bodies. For the real Agent run `run_ba7deaa9e8e94613`, the three named wing totals were read with no misses and no mutation. Its `geometry_inspect` used two browser RPCs: the model guard (one native job, 127.5 ms backend time) and the geometry read (46 native jobs, 2,700.6 ms backend time, 0.04 ms page queue, 2,606.65 ms aggregate native wait). This supports prioritizing a native read batch rather than increasing the timeout on this fixture. It does not establish the cause of large-model load timeouts.

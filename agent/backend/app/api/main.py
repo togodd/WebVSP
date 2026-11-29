@@ -715,7 +715,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         host = WebSocketHost(send, loop)
         try:
             while True:
-                message = json.loads(await websocket.receive_text())
+                wire = await websocket.receive_text()
+                message = json.loads(wire)
                 if message.get("type") == "hello":
                     session_id = message.get("session_id")
                     if not isinstance(session_id, str) or not re.fullmatch(r"[0-9a-f-]{36}", session_id):
@@ -725,7 +726,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         current.hosts.connect(host, session_id)
                     await websocket.send_text(json.dumps({"type": "welcome", "host": "webvsp"}))
                     continue
-                host.resolve(message)
+                host.resolve(message, wire_bytes=len(wire.encode("utf-8")) if host.is_measured_reply(message.get("id")) else None)
         except WebSocketDisconnect:
             pass
         finally:

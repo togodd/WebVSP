@@ -1,5 +1,6 @@
 import { api } from '../api/client'
 import type { ModelTree } from '../api/types'
+import type { NativeJobMeasurement } from '../api/bridgeMeasurement'
 import { callGuarded, discoverModel, discoverModelingProtocol, getEngineSessionId, WasmEngineError } from '../api/wasmEngine'
 import { ModelingError, type ModelIdentity } from './contracts'
 import { createReadService, raceClose } from './readService'
@@ -23,14 +24,17 @@ export type { ParameterOwner, ParameterWriteAdapter, ParameterWriteInput } from 
 export type { CrossSectionShapeSurface, CrossSectionSurface, EngineParameter, ParameterReadAdapter } from './parameterService'
 
 /** Identity guarding detects replacement at each engine job, not concurrent edits or reentrancy. */
-export function createBrowserModelingService() {
+export function createBrowserModelingService(measurement?: NativeJobMeasurement) {
   const sessionId = getEngineSessionId()
   const controller = new AbortController()
+  const measurementArgs: [NativeJobMeasurement] | [] = measurement ? [measurement] : []
   const presentModel = (tree: ModelTree) => {
     const name = tree.fileName
     return { ...tree, fileName: name === 'Unnamed.vsp3' ? '' : name.startsWith('/home/web_user/') ? name.slice('/home/web_user/'.length) : name.replace(/^\//, '') }
   }
-  const read = createReadService({ model: async () => presentModel(await discoverModel<ModelTree>(controller.signal)), bbox: api.bbox }, sessionId)
+  const read = createReadService({
+    model: async () => presentModel(await discoverModel<ModelTree>(controller.signal, ...measurementArgs)), bbox: api.bbox,
+  }, sessionId)
   function identity(value: ModelIdentity): ModelIdentity {
     if (controller.signal.aborted) throw new ModelingError('SESSION_CLOSED', 'Modeling session is closed')
     if (!value) throw new ModelingError('INVALID_ARGUMENT', 'A valid model identity is required')
@@ -49,7 +53,8 @@ export function createBrowserModelingService() {
     return Object.freeze({ sessionId: tokenSessionId, modelEpoch })
   }
   function scoped(token: ModelIdentity) {
-    const call = <T>(op: Parameters<typeof callGuarded>[0], a = '', b = '', value = 0) => callGuarded<T>(op, a, b, value, token.modelEpoch, controller.signal)
+    const call = <T>(op: Parameters<typeof callGuarded>[0], a = '', b = '', value = 0) =>
+      callGuarded<T>(op, a, b, value, token.modelEpoch, controller.signal, ...measurementArgs)
     const model = async () => {
       const tree = await call<ModelTree>('model')
       return presentModel(tree)

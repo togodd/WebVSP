@@ -4,9 +4,10 @@ import { workspacePath } from '../api/workspacePersistence'
 import { checkedWorkspacePath } from '../api/pythonSharedFs'
 import { createBrowserModelingService, type ModelIdentity } from '../modeling'
 import type { EngineParameter } from '../modeling/parameterService'
+import type { NativeJobMeasurement } from '../api/bridgeMeasurement'
 
-export async function runEngineeringRead(api: string, args: Record<string, unknown>) {
-  const service = createBrowserModelingService()
+export async function runEngineeringRead(api: string, args: Record<string, unknown>, measurement?: NativeJobMeasurement) {
+  const service = createBrowserModelingService(measurement)
   try {
     if (api === 'engineering_model_inspect') return await service.model.getInfo()
     if (api === 'engineering_model_open') {
