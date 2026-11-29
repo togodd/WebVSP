@@ -263,22 +263,23 @@ request, and records the exact tool sequence.
   characterized audit gaps now pass their desired-behavior tests.
 - Frontend: `npx tsc -b`; `designBridge.test.ts` 9/9; judge/audit Node tests are
   unchanged by these tool edits.
-- Real VSPAERO sweep validation on a full model was blocked by this headless
-  environment: the wing-only fixture fails VSPAERO meshing (“meshed twice: Wing_iso”),
-  and the 1.3–1.4 MB 777/eCRM tabs timed out or disconnected during load. The solver
-  path itself is covered by the existing complex audit and isolated-job tests; the
-  `analysis_get_run` binding/effective-config changes have unit coverage.
+- The wing-only VSPAERO path now completes (`succeeded`, `quality=consistent` for
+  four points; `sampled` for one point) with `ThinGeomSet=-1`, matched references and
+  actionable overlap errors. The full 777/eCRM tab still does not load reliably in this
+  headless harness, and convergence remains above the `log10(MaxResidual) <= -3` gate.
 
 ## Still open
 
-- Bound registry is still 47 tools / ~79.8 KB of JSON schema. Phase-scoped exposure is
-  the next structural improvement; it was not attempted here because hiding a tool by a
-  guessed task phase is riskier than the current explicit catalog.
-- A4's final answer can still contradict a correct receipt, although save receipts now
-  carry the saved bytes' identity/totals and the prompt requires quoting them. There is
-  still no hard final-answer verifier.
-- B's “recommend the largest compliant lift” still depends on the model reading the
-  constraint; the skills now state the evidence semantics but do not add a constraint
-  solver.
+- The bound registry is still a large catalog. Candidate creation stays visible for
+  forward design; edit/apply remain skill-phase scoped; analysis stays visible so its
+  `SKILL_REQUIRED` gate can fire. Further phase inference is deferred because guessing
+  a task phase is riskier than the explicit catalog.
+- The final-answer verifier covers explicit saved/applied completion claims, not every
+  semantic overclaim. It adds a visible `verification_warning`; it is not a hard gate.
+- Large public model loading (`uber2.vsp3`) remains blocked in this headless
+  environment even after retries; this is an engine/harness limitation, not a verified
+  tool success.
+- VSPAERO residuals on the wing fixture remain above -3 even with `WakeNumIter=20`
+  (roughly -1.0 vs -0.35…-0.94 at the default), so solver results are trend-only.
 - The live `:8090` image was not rebuilt; these commits are source changes. The
   disposable source backend on `:8765` was used for the Agent runs above.
