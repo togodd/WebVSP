@@ -94,7 +94,7 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
         const result = await buildIsolatedDesign({ bytes, name }, args.operations as DesignOperation[], { display: true })
         const snapshot = await encode(result.bytes)
         if (snapshot.snapshot_sha256 !== result.snapshotSha256) throw new Error('Candidate bytes failed integrity verification')
-        if (result.meshes?.length) {
+        if (result.meshes) {
           const { useCandidateView } = await import('./candidateView')
           useCandidateView.getState().show({
             label: typeof args.label === 'string' && args.label ? args.label : name || 'candidate',

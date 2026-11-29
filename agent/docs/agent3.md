@@ -152,7 +152,7 @@ Steady alpha sweep samples do not independently establish stall speed.
 
 The Agent CI runs the backend suite and frontend tests/type checking on Agent changes.
 To also check the production worker in a real local browser, build the frontend with
-native WASM assets and run `node scripts/agent-candidate-regression.mjs` from the
+native WASM assets and run `node scripts/e2e/agent-candidate-regression.mjs` from the
 frontend directory (set `WEBVSP_TEST_CHROMIUM` for a custom Chromium binary).
 This script does not require provider credentials, an existing WebVSP server, or
 access to an existing user workspace.
@@ -481,3 +481,21 @@ comes from the verifier.
   candidate set.
 - Image providers are not assumed to support vision. A provider rejection is reported
   truthfully; no text or geometry is fabricated from an image.
+
+## Source organization and maintenance
+
+`api.py` assembles routers from `routes/`. `design_tools.py` and `engineering_tools.py` preserve
+import compatibility while delegating to `design/` and `engineering/` contracts and services.
+`store.py` owns connections and schema setup; `persistence/` contains thread, resource and audit
+queries. API composition and shutdown live in `app/bootstrap.py` and `app/api/main.py`.
+The supported project/Inspector evidence view lives in `app/agent3/evidence.py`; shared sizing,
+units and performance math live under `app/engineering/`.
+
+The browser workbench uses `useAgentThread` with separate chat, header, resource and activity
+components. `eventTypes.ts` is checked against the backend EventType literal. HTTP clients share
+`agent/httpClient.ts`; multipart uploads let the browser supply the boundary.
+The isolated engine has a static Worker entry under `agent/isolated/`; requests and results use
+shared types, and build/inspection/sweep validation do not access the live editor.
+
+Maintained evaluations: [agent/evals](../evals/README.md). Historical audit snapshots are indexed
+in [the history note](../../docs/trace-observability/README.md).

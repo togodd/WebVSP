@@ -1,0 +1,281 @@
+"""Context operations for design tools."""
+
+from __future__ import annotations
+
+import base64
+
+
+import hashlib
+
+
+from typing import Any
+
+from uuid import uuid4
+
+from pydantic import BaseModel, ValidationError
+
+from app.agent3.engineering_tools import (
+    BrowserModel,
+    ScopeError,
+)
+
+
+from app.agent3.tools import ToolError
+
+
+from app.compute.host import Cancelled
+
+from app.domain.schemas import Artifact
+
+
+from app.agent3.design.contracts import (
+    _BASE_TYPE,
+    _CANDIDATE_TYPE,
+    _MAX_BYTES,
+    _SHA256,
+    _invalid_host,
+)
+
+
+class ContextTools:
+    def browser(
+        self,
+        api: str,
+        args: dict[str, Any],
+        schema: type[BaseModel],
+        *,
+        mutates: bool = False,
+    ):
+        if not getattr(self.runtime, "_browser_session", None) or not getattr(
+            self.runtime, "_browser_run", None
+        ):
+            raise ScopeError(
+                "HOST_OFFLINE",
+                "A WebVSP browser bound to this run is required.",
+                "Send the request from the project tab with the model open.",
+            )
+        effect = "unknown" if mutates else "no_change"
+        try:
+            result = self.runtime.browser_call("engineering_design_" + api, args)
+        except Cancelled:
+            raise
+        except ToolError as error:
+            data = error.data
+            state = data.get("effect_state", effect)
+            code = data.get("code", "BROWSER_TOOL_FAILED")
+            action = data.get(
+                "next_action",
+                "inspect_original_tab" if state == "unknown" else "reconnect_browser",
+            )
+            raise ScopeError(
+                code,
+                str(error)[:400],
+                action,
+                effect=state,
+                retryable=state == "no_change"
+                and code in {"HOST_OFFLINE", "HOST_TIMEOUT"},
+            ) from error
+        except Exception as error:
+            detail = (
+                str(error)[:300] if str(error) else "No confirmed browser response."
+            )
+            raise ScopeError(
+                "OUTCOME_UNKNOWN" if mutates else "BROWSER_TOOL_FAILED",
+                detail,
+                "Inspect the live model before retrying."
+                if mutates
+                else "Reopen this conversation in the WebVSP tab, then retry.",
+                effect=effect,
+            ) from error
+        if isinstance(result, dict) and result.get("ok") is False:
+            code = str(result.get("code", "BROWSER_TOOL_FAILED"))[:64]
+            if result.get("effect_state") == "no_change":
+                effect = "no_change"
+            message = str(
+                result.get("message", "The browser could not complete the request.")
+            )[:400]
+            if (
+                "Sweep_Location equal to Sec_Sweep_Location" in message
+                or "PARAMETER_CONSTRAINT" in message
+            ):
+                raise ScopeError(
+                    "PARAMETER_CONSTRAINT",
+                    message,
+                    "Sweep_Location and Sec_Sweep_Location must differ (0=leading edge, 1=trailing edge). "
+                    "Inspect both current values; change the conflicting input. A new snapshot or identical retry will not fix this.",
+                    effect=effect,
+                )
+            raise ScopeError(
+                code,
+                message,
+                "Inspect the live model; do not retry an uncertain apply."
+                if effect == "unknown"
+                else "Verify the target and inputs; take a fresh snapshot if the base is stale.",
+                effect=effect,
+            )
+        try:
+            return schema.model_validate(result)
+        except ValidationError as error:
+            # Name the offending fields: "not a valid receipt" alone hides whether the
+            # page or the request is wrong, and the caller cannot fix what it cannot see.
+            detail = "; ".join(
+                f"{'.'.join(map(str, item['loc'])) or 'receipt'}: {item['msg']}"
+                for item in error.errors(include_input=False, include_url=False)[:4]
+            )
+            raise _invalid_host(effect, detail=detail) from error
+
+    def project_artifact(self, ref: str, kind: str) -> Artifact:
+        item = self.state.database.get_artifact(ref)
+        if item is None or item.project_id != self.project_id or item.type != kind:
+            # A label such as "v1_baseline" is not a reference. Resolve it when it is
+            # unambiguous instead of failing with a message the caller cannot act on.
+            wanted = kind == _CANDIDATE_TYPE and str(ref).strip().casefold()
+            if wanted:
+                matches = [
+                    candidate
+                    for candidate in self.state.database.list_artifacts(self.project_id)
+                    if candidate.project_id == self.project_id
+                    and candidate.type == kind
+                    and str((candidate.metadata or {}).get("label") or "").casefold()
+                    == wanted
+                ]
+                if len(matches) == 1:
+                    return matches[0]
+                if len(matches) > 1:
+                    raise ScopeError(
+                        "AMBIGUOUS_REFERENCE",
+                        f"Several candidates are labelled {ref}.",
+                        "Pass the candidate_ref from design_candidate_list, not the label.",
+                    )
+            raise ScopeError(
+                "DESIGN_NOT_FOUND",
+                "That snapshot or candidate is not in this project.",
+                "Use the base_ref from design_snapshot or a candidate_ref from design_candidate_list.",
+            )
+        return item
+
+    def project_snapshot(self, ref: str) -> Artifact:
+        """A base or candidate snapshot: both are frozen .vsp3 bytes and read-only."""
+        item = self.state.database.get_artifact(str(ref))
+        if (
+            item is not None
+            and item.project_id == self.project_id
+            and item.type in {_BASE_TYPE, _CANDIDATE_TYPE}
+        ):
+            return item
+        try:
+            return self.project_artifact(ref, _CANDIDATE_TYPE)
+        except ScopeError as error:
+            if error.code == "AMBIGUOUS_REFERENCE":
+                raise
+            raise ScopeError(
+                "DESIGN_NOT_FOUND",
+                "That snapshot or candidate is not in this project.",
+                "Use the base_ref from design_snapshot or a candidate_ref from design_candidate_list.",
+            ) from error
+
+    def snapshot_label(self, item: Artifact) -> str:
+        return str(
+            item.metadata.get("label") or item.metadata.get("model_name") or item.id[:8]
+        )
+
+    def candidate_role(self, item: Artifact) -> str:
+        """The frozen base is the baseline; a built candidate is a variant of it.
+
+        A candidate with no `derived_from` is still derived from its `base_ref` by its
+        operations, so it is not the original baseline merely because its lineage field
+        is empty. Only an explicit `role: baseline` can override this.
+        """
+        explicit = (item.metadata or {}).get("role")
+        if explicit in {"baseline", "improvement"}:
+            return explicit
+        return "baseline" if item.type == _BASE_TYPE else "improvement"
+
+    def candidate_summary(self, item: Artifact) -> dict[str, Any]:
+        metadata = item.metadata or {}
+        return {
+            "candidate_ref": item.id,
+            "label": self.snapshot_label(item),
+            "role": self.candidate_role(item),
+            "derived_from": metadata.get("derived_from"),
+            "snapshot_sha256": item.content_hash,
+            **({"totals": metadata["totals"]} if metadata.get("totals") else {}),
+        }
+
+    def lineage_root(self, item: Artifact) -> str:
+        seen: set[str] = set()
+        current = item
+        while True:
+            seen.add(current.id)
+            parent = (current.metadata or {}).get("derived_from")
+            if not isinstance(parent, str) or parent in seen:
+                return current.id
+            nxt = self.state.database.get_artifact(parent)
+            if nxt is None or nxt.project_id != self.project_id:
+                return current.id
+            current = nxt
+
+    def payload(self, item: Artifact) -> dict[str, str]:
+        if (
+            not _SHA256.fullmatch(item.content_hash)
+            or not 0 < item.size_bytes <= _MAX_BYTES
+        ):
+            raise ScopeError(
+                "SNAPSHOT_UNAVAILABLE",
+                "Invalid snapshot artifact.",
+                "Capture a fresh model snapshot.",
+            )
+        try:
+            data = self.state.artifacts.read_bytes(item.content_hash)
+        except OSError as error:
+            raise ScopeError(
+                "SNAPSHOT_UNAVAILABLE",
+                "Snapshot bytes are unavailable.",
+                "Capture a fresh model snapshot.",
+            ) from error
+        if (
+            len(data) != item.size_bytes
+            or hashlib.sha256(data).hexdigest() != item.content_hash
+        ):
+            raise ScopeError(
+                "SNAPSHOT_UNAVAILABLE",
+                "Snapshot bytes failed integrity verification.",
+                "Capture a fresh model snapshot.",
+            )
+        return {
+            "snapshot_sha256": item.content_hash,
+            "snapshot_base64": base64.b64encode(data).decode("ascii"),
+        }
+
+    def live_model(self):
+        if not getattr(self.runtime, "_browser_session", None) or not getattr(
+            self.runtime, "_browser_run", None
+        ):
+            raise ScopeError(
+                "HOST_OFFLINE",
+                "A WebVSP browser bound to this run is required.",
+                "Send the request from the project tab with the model open.",
+            )
+        result = self.runtime.browser_call("engineering_model_inspect", {})
+        try:
+            return BrowserModel.model_validate(result)
+        except ValidationError as error:
+            raise ScopeError(
+                "INVALID_HOST_RESPONSE",
+                "The browser returned an invalid model hierarchy.",
+                "Reconnect WebVSP and inspect the model again.",
+            ) from error
+
+    def save(
+        self, kind: str, data: bytes, meta: dict[str, Any], parent: str | None = None
+    ) -> Artifact:
+        ref = ("base_" if kind == _BASE_TYPE else "") + uuid4().hex
+        artifact = self.state.artifacts.create(
+            artifact_id=ref,
+            project_id=self.project_id,
+            artifact_type=kind,
+            data=data,
+            metadata=meta,
+            parent_artifact_id=parent,
+        )
+        return self.state.database.save_artifact(artifact)

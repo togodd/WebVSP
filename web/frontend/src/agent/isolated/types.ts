@@ -1,0 +1,277 @@
+import type { WingPlanform } from '../wingPlanform'
+
+export interface IsolatedSweepConditions {
+  alpha_start_deg: number
+  alpha_end_deg: number
+  alpha_points: number
+}
+
+export type SweepSettings = Partial<
+  Record<
+    | 'MachStart'
+    | 'BetaStart'
+    | 'ReCref'
+    | 'Vinf'
+    | 'Rho'
+    | 'Sref'
+    | 'bref'
+    | 'cref'
+    | 'Xcg'
+    | 'Ycg'
+    | 'Zcg'
+    | 'WakeNumIter'
+    | 'RefFlag'
+    | 'GeomSet'
+    | 'ThinGeomSet',
+    number
+  >
+>
+
+export interface IsolatedSweepResult {
+  snapshotSha256: string
+  modelName: string
+  solver: {
+    exitCode: 0
+    args: string[]
+    setup: string
+    version: string
+    meshSha256: string
+  }
+  /** Solver reference dimensions and moment center in OpenVSP model units. */
+  reference: {
+    sref: number
+    bref: number
+    cref: number
+    xcg: number
+    ycg: number
+    zcg: number
+  }
+  cases: {
+    alpha_deg: number
+    beta_deg: number
+    mach: number
+    reynolds: number
+    cl: number
+    cd: number
+    /** Native CMytot about the reference center, positive nose-up and normalized by q*Sref*Cref. */
+    cmy: number
+    ld: number
+    log10_l2_residual: number
+    log10_max_residual: number
+    /** Present when this case diverged: the coefficients are not usable. */
+    invalid?: string
+    wake_iteration: number
+    history_id: string
+  }[]
+  rootId: string
+  geometryInputs: Record<string, number | string>
+  sweepInputs: Record<string, number | string>
+}
+
+export type DesignTarget = { geometry_id: string } | { ref: string } | { name: string }
+export type DesignStation = { surface_index: number; section_index: number }
+export type DesignOperation =
+  | {
+      kind: 'add_geometry'
+      ref: string
+      type: string
+      name?: string
+      parent?: DesignTarget
+    }
+  | {
+      kind: 'set_parameter'
+      target: DesignTarget
+      section?: DesignStation
+      parameter: { parameter_ref: string } | { name: string; group?: string }
+      value: number
+      /** Resolved by the page against the current value; exactly one of these is given. */
+      delta?: number
+      delta_percent?: number
+    }
+  | {
+      kind: 'set_airfoil'
+      target: DesignTarget
+      section: DesignStation
+      naca4: string
+    }
+  | {
+      kind: 'add_section'
+      target: DesignTarget
+      section?: { surface_index: number }
+      shape?: number
+      index?: number
+    }
+  | { kind: 'rename_geometry'; target: DesignTarget; name: string }
+  | {
+      kind: 'reparent_geometry'
+      target: DesignTarget
+      parent: DesignTarget | null
+    }
+  | { kind: 'delete_geometry'; target: DesignTarget }
+  | { kind: 'vspaero_auto_group' }
+  | { kind: 'vspaero_group_name'; index: number; name: string }
+  | { kind: 'vspaero_add_all'; index: number }
+  | { kind: 'vspaero_ref_wing'; target: DesignTarget }
+  | { kind: 'delete_section'; target: DesignTarget; section: DesignStation }
+  | {
+      kind: 'set_section_shape'
+      target: DesignTarget
+      section: DesignStation
+      shape: number
+    }
+
+export interface DesignReadback {
+  kind: DesignOperation['kind']
+  /** Absent for operations that touch no geometry (VSPAERO grouping). */
+  geometry_id?: string
+  ref?: string
+  type?: string
+  name?: string
+  section_id?: string
+  /** Exact station used, including conservative inference for a single-panel WING. */
+  resolved_section?: DesignStation
+  section_resolution?: 'explicit' | 'group_suffix' | 'single_wing_panel' | 'ghost_panel_redirect'
+  naca4?: string
+  parameters?: {
+    parameter_ref: string
+    name: string
+    previous: number
+    actual: number
+    requested?: number
+    recomputed?: boolean
+  }[]
+}
+
+export interface IsolatedDesignResult {
+  bytes: Uint8Array<ArrayBuffer>
+  snapshotSha256: string
+  readback: DesignReadback[]
+  geometryCount: number
+  /** Parameters whose requested value already matched: a retry cannot change anything. */
+  already_at_value?: string[]
+  /** Engineering sanity notes: shapes that are probably not what was intended. */
+  warnings?: string[]
+  /** Projected wing measurements from the native tessellation, not a requirement check. */
+  planform?: Array<{ id: string; name: string } & WingPlanform>
+  /** Final whole-wing native totals, read by exact name after all operations. */
+  totals?: Array<{ id: string; name: string; totals: Record<string, number> }>
+  /** Values a later operation or driver rewrote after they were set. */
+  changed_after_write?: {
+    name: string
+    requested: number
+    effective: number | null
+  }[]
+  changed_after_write_airfoil?: {
+    geometry_id: string
+    section_index: number
+    effective_shape: number
+  }[]
+  /** Native tessellation, when the caller asked to display the candidate. */
+  meshes?: ArrayBuffer[]
+}
+
+export interface DesignInspection {
+  geometry_id?: string
+  section?: DesignStation
+  parameter_query?: string
+  parameter_names?: string[]
+  /** Read several parts in one call; the answer is `parts`. */
+  geometry_ids?: string[]
+  include?: string[]
+  include_analysis_settings?: boolean
+  offset: number
+  limit: number
+}
+
+export type DesignGeometry = {
+  id: string
+  type: string
+  name: string
+  parent: string | null
+  /** Model-space origin, so a caller can check where a part actually sits. */
+  origin?: [number, number, number]
+}
+export type DesignParameter = {
+  id: string
+  name: string
+  groupName: string
+  group: string
+  container: string
+  active: boolean
+  lower: number | null
+  upper: number | null
+  value: number | null
+  type: number
+}
+export type DesignSurface = { id: string; xsecs: string[] }
+export interface IsolatedDesignInspection {
+  snapshot_sha256: string
+  /** Batch read: several parts in one call, each with its drivers and bounding box. */
+  parts?: Array<{
+    geometry: DesignGeometry
+    surfaces: DesignSurface[]
+    drivers?: DesignParameter[]
+    bbox?: { min: number[]; max: number[] }
+    bbox_missing?: boolean
+  }>
+  geometries?: DesignGeometry[]
+  surfaces?: DesignSurface[]
+  geometry?: DesignGeometry
+  section_id?: string
+  parameters?: DesignParameter[]
+  /** Names that matched more than one parameter (for example one Sweep per panel). */
+  ambiguous_parameter_names?: string[]
+  /** Requested names that the native catalogue does not contain. */
+  unmatched_parameter_names?: string[]
+  analysis_settings?: DesignParameter[]
+  fleet?: Array<{
+    id: string
+    name: string
+    type: string
+    origin?: number[]
+    totals?: Record<string, number>
+  }>
+  total: number
+  next_offset: number | null
+}
+
+export interface IsolatedDesignPreview {
+  snapshotSha256: string
+  meshes: ArrayBuffer[]
+}
+
+export interface IsolatedBlankBase {
+  bytes: Uint8Array<ArrayBuffer>
+  snapshotSha256: string
+  geometry_count: number
+  geometry_types: string[]
+}
+
+export type IsolatedResult =
+  | IsolatedSweepResult
+  | IsolatedDesignResult
+  | IsolatedDesignInspection
+  | IsolatedDesignPreview
+  | IsolatedBlankBase
+export type IsolatedJob =
+  | {
+      kind: 'sweep'
+      conditions: IsolatedSweepConditions
+      settings?: SweepSettings
+    }
+  | { kind: 'design'; operations: DesignOperation[]; display?: boolean }
+  | { kind: 'inspect'; query: DesignInspection }
+  | { kind: 'preview' }
+  | { kind: 'blank' }
+export type WorkerRequest = {
+  bytes: Uint8Array<ArrayBuffer>
+  name: string
+  assets: string
+} & IsolatedJob
+export type WorkerResponse = { result: IsolatedResult } | { error: string }
+export type WorkerOptions = {
+  signal?: AbortSignal
+  timeoutMs?: number
+  display?: boolean
+}
+export type Snapshot = { bytes: Uint8Array; name: string }

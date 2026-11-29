@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { FS_ERRNO } from '../dualWasmProbe/sharedFsProtocol'
+import { FS_ERRNO } from '../python/sharedFsProtocol'
 import { usePartialImportNotice } from './partialImportNotice'
 
 const DIR = 0o040000

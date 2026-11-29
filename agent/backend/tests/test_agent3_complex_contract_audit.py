@@ -12,7 +12,8 @@ import pytest
 from app.agent3.isolated_jobs import sweep_record
 from app.agent3.sweep_comparison import compare_sweeps
 from app.domain.schemas import Task, TaskStatus, TaskType
-from tests.test_agent3_engineering_tools import PROJECT, invoke, registry_for, scope
+from tests.test_agent3_engineering_tools import PROJECT, invoke, registry_for
+from tests.test_agent3_engineering_tools import scope as scope
 from tests.test_agent3_isolated_jobs import INPUTS, row, solver
 
 
@@ -75,5 +76,3 @@ def test_sweep_compare_does_not_rank_different_control_settings():
     if comparison and comparison["ld_change_percent"] == 100:
         raise _KnownAuditGap("The comparator ranked different control deflections as a 100% gain.")
     assert comparison is None and any(term in note.lower() for term in ("control", "setup", "settings"))
-
-

@@ -5,6 +5,10 @@
 > 本文说明网页内部的建模接口：能调用什么、怎么调用、出错怎么办，以及**它不保证什么**。
 > 它**不是** MCP 服务，**不是**远程接口，也**不是**安全沙箱。
 
+本文拥有浏览器内部建模服务的整体契约。仅查询的全局包装器见
+[browserReadApi.md](frontend/src/modeling/browserReadApi.md)，可注入 adapter 的独立查询服务见
+[readService.md](frontend/src/modeling/readService.md)；它们说明各自表面差异，不另维护整体接口清单。
+
 ## 一、先看这几条
 
 1. 接口运行在用户打开的网页里，操作的是网页中 OpenVSP 引擎的**内存模型**。

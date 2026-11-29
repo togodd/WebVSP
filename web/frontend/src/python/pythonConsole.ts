@@ -1,0 +1,25 @@
+// Console store helper: one persistent Python session created through the same
+// bridge as script mode, so Python calls reach the page engine identically.
+import { startConsoleSession, type ConsoleResult, type ConsoleSession } from '../python/pythonBridge'
+
+let session: ConsoleSession | null = null
+let starting: Promise<ConsoleSession> | null = null
+
+async function ensureSession(): Promise<ConsoleSession> {
+  if (session) return session
+  if (!starting) starting = startConsoleSession().then((s) => { session = s; return s })
+  return starting
+}
+
+export function resetSession(): void {
+  session?.close()
+  session = null
+  starting = null
+}
+
+export type ConsoleRun = ConsoleResult
+
+export async function runInConsole(code: string, profile = false): Promise<ConsoleRun> {
+  const active = await ensureSession()
+  return active.run(code, profile)
+}

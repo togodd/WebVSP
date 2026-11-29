@@ -1,0 +1,434 @@
+"""Agent threads endpoints."""
+
+from __future__ import annotations
+import asyncio
+import json
+from typing import Any, AsyncIterator
+import threading
+from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
+from fastapi.responses import StreamingResponse
+from app.agent3.store import RunEnqueueConflict
+
+from app.agent3.routes.schemas import (
+    ThreadCreate,
+    BrowserTargetIn,
+    TurnIn,
+    TaskBudgetIn,
+    QuestionAnswerIn,
+    ApprovalIn,
+    ThreadUpdate,
+    _APPROVAL_WAIT_SECONDS,
+)
+from app.agent3.routes.context import ctx, service
+
+
+def build_router() -> APIRouter:
+    router = APIRouter()
+
+    @router.post("/threads")
+    def create_thread(body: ThreadCreate, request: Request) -> dict[str, Any]:
+        state, store = ctx(request)
+        if state.database.get_project(body.project_id) is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        return store.create_thread(body.project_id, body.title).model_dump(mode="json")
+
+    @router.get("/threads")
+    def list_threads(project_id: str, request: Request) -> list[dict[str, Any]]:
+        _, store = ctx(request)
+        return [
+            thread.model_dump(mode="json") for thread in store.list_threads(project_id)
+        ]
+
+    @router.get("/threads/{thread_id}")
+    def get_thread(thread_id: str, request: Request) -> dict[str, Any]:
+        _, store = ctx(request)
+        thread = store.get_thread(thread_id)
+        if thread is None:
+            raise HTTPException(status_code=404, detail="thread not found")
+        return {
+            "thread": thread.model_dump(mode="json"),
+            "events": [
+                event.model_dump(mode="json") for event in store.list_events(thread_id)
+            ],
+        }
+
+    @router.patch("/threads/{thread_id}")
+    def rename_thread(
+        thread_id: str, body: ThreadUpdate, request: Request
+    ) -> dict[str, Any]:
+        _, store = ctx(request)
+        thread = store.rename_thread(thread_id, body.title.strip())
+        if thread is None:
+            raise HTTPException(status_code=404, detail="thread not found")
+        return thread.model_dump(mode="json")
+
+    @router.delete("/threads/{thread_id}")
+    def delete_thread(thread_id: str, request: Request) -> dict[str, Any]:
+        _, store = ctx(request)
+        try:
+            store.delete_thread(thread_id)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail="thread not found") from error
+        except RunEnqueueConflict as error:
+            raise HTTPException(
+                status_code=409, detail={"code": error.code, "message": str(error)}
+            ) from error
+        return {"deleted": thread_id}
+
+    @router.get("/threads/{thread_id}/events")
+    async def stream_events(
+        thread_id: str, request: Request, after: int = 0, once: bool = False
+    ) -> StreamingResponse:
+        _, store = ctx(request)
+
+        async def generator() -> AsyncIterator[bytes]:
+            cursor = after
+            idle = 0
+            while idle < 60:
+                if once:
+                    for event in store.list_events(thread_id, cursor, 100):
+                        yield f"id: {event.seq}\nevent: {event.type}\ndata: {json.dumps(event.model_dump(mode='json'), ensure_ascii=False)}\n\n".encode(
+                            "utf-8"
+                        )
+                    return  # 30s of silence ends the stream; the client reconnects with after=seq
+                if await request.is_disconnected():
+                    return
+                events = store.list_events(thread_id, cursor, 100)
+                for event in events:
+                    cursor = event.seq
+                    yield f"id: {event.seq}\nevent: {event.type}\ndata: {json.dumps(event.model_dump(mode='json'), ensure_ascii=False)}\n\n".encode(
+                        "utf-8"
+                    )
+                if events:
+                    idle = 0
+                else:
+                    idle += 1
+                    yield b": keep-alive\n\n"
+                await asyncio.sleep(0.5)
+
+        return StreamingResponse(
+            generator(),
+            media_type="text/event-stream",
+            headers={"cache-control": "no-cache", "x-accel-buffering": "no"},
+        )
+
+    @router.post("/threads/{thread_id}/turns", status_code=202)
+    def run_turn(thread_id: str, body: TurnIn, request: Request) -> dict[str, Any]:
+        """Queue a turn; the client follows the thread's event stream."""
+        _, store = ctx(request)
+        attachment_error = None
+        if body.attachment_ids:
+            from app.agent3.media import get_thread_attachments, AttachmentError
+
+            try:
+                get_thread_attachments(store, thread_id, body.attachment_ids)
+            except AttachmentError as error:
+                attachment_error = HTTPException(
+                    status_code=error.status_code, detail=error.as_detail()
+                )
+
+        def validate_new_message() -> None:
+            # The media store may initialize its own schema, so validate outside the
+            # write lock but apply the result only to a new, otherwise eligible turn.
+            if attachment_error is not None:
+                raise attachment_error
+
+        payload = {"text": body.text, "attachment_ids": body.attachment_ids}
+        if body.client_message_id is not None:
+            payload["client_message_id"] = body.client_message_id
+        try:
+            run, message, created = store.enqueue_run(
+                thread_id,
+                body.browser_session_id,
+                message=payload,
+                validate=validate_new_message,
+            )
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail="thread not found") from error
+        except RunEnqueueConflict as error:
+            raise HTTPException(
+                status_code=409, detail={"code": error.code, "message": str(error)}
+            ) from error
+        if created:
+            service(request).submit(thread_id, run.id)
+        assert message is not None
+        return {
+            "run": run.model_dump(mode="json"),
+            "thread_id": thread_id,
+            "status": run.status,
+            "message": message.model_dump(mode="json"),
+        }
+
+    @router.get("/runs/{run_id}")
+    def get_run(run_id: str, request: Request) -> dict[str, Any]:
+        _, store = ctx(request)
+        run = store.get_run(run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="run not found")
+        return run.model_dump(mode="json")
+
+    @router.get("/runs/{run_id}/audit")
+    def run_audit(
+        run_id: str,
+        request: Request,
+        after: int = Query(0, ge=0),
+        limit: int = Query(100, ge=1, le=250),
+    ) -> dict[str, Any]:
+        _, store = ctx(request)
+        if store.get_run(run_id) is None:
+            raise HTTPException(status_code=404, detail="run not found")
+        recorded, items, cursor = store.read_audit(run_id, after, limit)
+        return {
+            "run_id": run_id,
+            "schema_version": 1,
+            "recorded": recorded,
+            "items": items,
+            "next_after": cursor,
+        }
+
+    @router.get("/threads/{thread_id}/engineering-task")
+    def engineering_task(thread_id: str, request: Request) -> dict[str, Any]:
+        _, store = ctx(request)
+        if store.get_thread(thread_id) is None:
+            raise HTTPException(status_code=404, detail="thread not found")
+        from app.agent3.task_state import EngineeringTaskStore
+
+        return {"task": EngineeringTaskStore(store).current(thread_id)}
+
+    @router.patch("/threads/{thread_id}/engineering-task/budget")
+    def update_task_budget(
+        thread_id: str, body: TaskBudgetIn, request: Request
+    ) -> dict[str, Any]:
+        _, store = ctx(request)
+        from app.agent3.task_state import EngineeringTaskStore, TaskStateError
+
+        tasks = EngineeringTaskStore(store)
+        task = tasks.current(thread_id)
+        if task is None:
+            raise HTTPException(status_code=404, detail="task not found")
+        budget = task["budget"]
+        if (
+            body.analysis_limit < budget["analysis_used"]
+            or body.model_limit < budget["model_used"]
+        ):
+            raise HTTPException(
+                status_code=422, detail="Budget cannot be below already consumed usage"
+            )
+        try:
+            task = tasks.update(
+                task["id"],
+                budget={
+                    **budget,
+                    "analysis_limit": body.analysis_limit,
+                    "model_limit": body.model_limit,
+                },
+                expected_version=body.expected_version,
+            )
+        except TaskStateError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        store.append_event(thread_id, "task_progress", {"task": task})
+        return {"task": task}
+
+    @router.post("/questions/{question_id}/answer", status_code=202)
+    def answer_question(
+        question_id: str, body: QuestionAnswerIn, request: Request
+    ) -> dict[str, Any]:
+        _, store = ctx(request)
+        from app.agent3.task_state import EngineeringTaskStore, TaskStateError
+
+        tasks = EngineeringTaskStore(store)
+        question = tasks.get_question(question_id)
+        if question is None:
+            raise HTTPException(status_code=404, detail="question not found")
+        try:
+            answered = tasks.answer_question(
+                question_id,
+                body.selected,
+                body.custom,
+                publish=True,
+                browser_session_id=body.browser_session_id,
+            )
+        except TaskStateError as error:
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "QUESTION_CONFLICT", "message": str(error)},
+            ) from error
+        # Identical, unclaimed retries may nudge the queue again (e.g. the first
+        # process stopped just after commit). The worker claims at most once.
+        if answered["status"] == "answered":
+            service(request).queue.submit(
+                answered["thread_id"], "question:" + question_id
+            )
+        return {
+            "status": "resumed",
+            "question_id": question_id,
+            "answer": answered["answer"],
+        }
+
+    @router.post("/threads/{thread_id}/resume", status_code=202)
+    def resume_thread(
+        thread_id: str, request: Request, body: BrowserTargetIn | None = None
+    ) -> dict[str, Any]:
+        """Continue a paused thread: a new run over the existing event history."""
+        _, store = ctx(request)
+        try:
+            run, _, _ = store.enqueue_run(
+                thread_id, body.browser_session_id if body else None
+            )
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail="thread not found") from error
+        except RunEnqueueConflict as error:
+            raise HTTPException(
+                status_code=409, detail={"code": error.code, "message": str(error)}
+            ) from error
+        service(request).submit(thread_id, run.id)
+        return {
+            "run": run.model_dump(mode="json"),
+            "thread_id": thread_id,
+            "status": "resumed",
+        }
+
+    @router.post("/threads/{thread_id}/stop")
+    def stop_thread(
+        thread_id: str, request: Request, mode: str = "stop"
+    ) -> dict[str, Any]:
+        """Abort the in-flight model call and stop taking new steps."""
+        state, store = ctx(request)
+        thread = store.get_thread(thread_id)
+        if thread is None:
+            raise HTTPException(status_code=404, detail="thread not found")
+        if mode not in {"pause", "stop"}:
+            raise HTTPException(status_code=422, detail="mode must be pause or stop")
+        from app.agent3.langchain_engine import cancel_run
+        from app.agent3.runtime import Runtime
+
+        cancelled = store.stop_runs(
+            thread_id,
+            "用户停止",
+            task_status="paused" if mode == "pause" else "stopped",
+        )
+        runtime = Runtime(state, store)
+        for run_id in cancelled:
+            runtime._cancel_token(run_id).set()
+            cancel_run(state, run_id)
+        for run_id in cancelled:
+            run = store.get_run(run_id)
+            if run:
+                runtime.cancel_owned_jobs(thread, run)
+        return {"thread_id": thread_id, "status": "stopping", "cancelled": cancelled}
+
+    @router.post("/approvals/{approval_id}")
+    def decide(approval_id: str, body: ApprovalIn, request: Request) -> dict[str, Any]:
+        state, store = ctx(request)
+        approval = store.get_approval(approval_id)
+        if approval is None:
+            raise HTTPException(status_code=404, detail="approval not found")
+        # Claim synchronously so a repeated POST can never dispatch twice. The graph
+        # turn itself may take minutes (solver, model), so do not hold this request
+        # open for it; return as soon as the claim is durable.
+        claimed = store.claim_approval(approval.id, body.approved)
+        if claimed is None:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "APPROVAL_ALREADY_DECIDED",
+                    "message": "这个批准已经用过；不会再次执行工具",
+                },
+            )
+        runs = service(request)
+        outcome: dict[str, Any] = {}
+        completed = threading.Event()
+
+        def resume_once() -> None:
+            try:
+                with runs.graph_lock(claimed.thread_id):
+                    outcome["resumed"] = runs.runtime_factory(claimed.thread_id).resume(
+                        claimed, body.approved, claimed=True
+                    )
+            except BaseException as error:  # noqa: BLE001 - surfaced after the wait
+                outcome["error"] = error
+            finally:
+                completed.set()
+
+        threading.Thread(
+            target=resume_once, name=f"approval-{claimed.id}", daemon=True
+        ).start()
+        completed.wait(_APPROVAL_WAIT_SECONDS)
+        if "error" in outcome:
+            raise HTTPException(
+                status_code=500,
+                detail={
+                    "code": "APPROVAL_RESUME_FAILED",
+                    "message": "The approval was recorded but the turn could not resume.",
+                },
+            )
+        if completed.is_set() and not outcome.get("resumed"):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "APPROVAL_NOT_RESUMABLE",
+                    "message": "这个批准已不可恢复；请检查运行状态。",
+                },
+            )
+        grant = None
+        decided_run = store.get_run(claimed.run_id)
+        if (
+            body.approved
+            and body.scope in ("thread", "project")
+            and decided_run
+            and decided_run.status not in {"cancelled", "failed"}
+        ):
+            project_id = claimed.project_id or (
+                store.get_thread(claimed.thread_id).project_id
+                if store.get_thread(claimed.thread_id)
+                else ""
+            )
+            grant = store.add_grant(
+                project_id, claimed.thread_id, claimed.call.name, body.scope
+            )
+        return {
+            "approval": store.get_approval(claimed.id).model_dump(mode="json"),
+            "status": "resumed" if completed.is_set() else "accepted",
+            "grant": grant,
+        }
+
+    @router.post("/threads/{thread_id}/attachments")
+    async def attach_file(
+        thread_id: str, request: Request, file: UploadFile = File(...)
+    ) -> dict[str, Any]:
+        state, store = ctx(request)
+        thread = store.get_thread(thread_id)
+        if thread is None:
+            raise HTTPException(status_code=404, detail="thread not found")
+        from app.agent3.media import (
+            ingest_thread_attachment,
+            build_attachment_content_blocks,
+            AttachmentError,
+        )
+
+        data = await file.read(20 * 1024 * 1024 + 1)
+        try:
+            descriptor = ingest_thread_attachment(
+                state,
+                store,
+                thread_id,
+                file.filename or "attachment",
+                data,
+                file.content_type,
+            )
+            if descriptor["kind"] == "document":
+                blocks = build_attachment_content_blocks(
+                    store, thread_id, [descriptor["attachment_id"]]
+                )
+                descriptor["text"] = "\n\n".join(
+                    block.get("text", "")
+                    for block in blocks
+                    if block.get("type") == "text"
+                )
+            return descriptor
+        except AttachmentError as error:
+            raise HTTPException(
+                status_code=error.status_code, detail=error.as_detail()
+            ) from error
+
+    return router

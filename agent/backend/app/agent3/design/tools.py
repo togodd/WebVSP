@@ -1,0 +1,210 @@
+"""Compose design tool handlers around one run context."""
+
+from __future__ import annotations
+
+
+from typing import Any, Callable
+
+
+from pydantic import BaseModel, ValidationError
+
+from app.agent3.engineering_tools import (
+    ScopeError,
+    _failure,
+)
+
+
+from app.agent3.models import ToolResult, ToolSpec
+
+
+from app.agent3.tools import Registry
+
+
+from app.agent3.design.contracts import (
+    Snapshot,
+    CreateCandidate,
+    EditComponent,
+    ListCandidates,
+    CompareCandidates,
+    CandidateRef,
+    InspectCandidate,
+    AnalyzeCandidate,
+    NewBase,
+)
+
+from .context import ContextTools
+from .operations import OperationsTools
+from .comparison import ComparisonTools
+from .inspection import InspectionTools
+
+
+class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTools):
+    def __init__(self, registry, runtime, project_id, browser_call=None):
+        self.registry = registry
+        self.runtime = runtime
+        self.project_id = project_id
+        self.state = runtime.state
+        self.browser_call = browser_call
+
+    def register(
+        self,
+        name: str,
+        schema: type[BaseModel],
+        handler: Callable,
+        description: str,
+        **kwargs,
+    ):
+        def run(raw: dict[str, Any]) -> ToolResult:
+            if not self.project_id:
+                return _failure(
+                    ScopeError(
+                        "PROJECT_REQUIRED",
+                        "No project is bound.",
+                        "Open a project in WebVSP.",
+                    )
+                )
+            if schema is CreateCandidate:
+                ref = raw.get("base_ref")
+                if isinstance(ref, str) and ref.strip().startswith("model_"):
+                    return _failure(
+                        ScopeError(
+                            "BASE_REF_REQUIRED",
+                            "A live model_ref is not a frozen base_ref.",
+                            "Call design_snapshot(model_ref), then pass its returned base_ref to design_candidate_create.",
+                        )
+                    )
+            try:
+                return handler(schema.model_validate(raw))
+            except ValidationError as error:
+                detail = "; ".join(
+                    f"{'.'.join(map(str, item['loc'])) or 'arguments'}: {item['msg']}"
+                    for item in error.errors(include_input=False, include_url=False)[:4]
+                )
+                return _failure(
+                    ScopeError(
+                        "INVALID_ARGUMENT",
+                        detail,
+                        "Correct the arguments using the tool schema.",
+                    )
+                )
+            except ScopeError as error:
+                return _failure(error)
+
+        self.registry.register(
+            ToolSpec(
+                name=name,
+                family="design",
+                description=description,
+                parameters=schema.model_json_schema(),
+                **kwargs,
+            ),
+            run,
+        )
+
+    def register_all(self):
+        self.register(
+            "design_snapshot",
+            Snapshot,
+            self.snapshot,
+            "Freeze the model currently open in the tab (even when empty) without changing it. Use this only when the user wants to modify or analyse that open model; for a brand-new design from requirements use design_new_base instead. Pass model_ref from model_inspect.",
+            host="page",
+            effect="artifact",
+        )
+
+        self.register(
+            "design_new_base",
+            NewBase,
+            self.new_base,
+            "Start a brand-new design from an EMPTY isolated vehicle. Use this for forward design from requirements so the currently open tab model is neither read nor treated as the baseline; then create candidates from the returned base_ref and promote one with design_candidate_apply.",
+            host="page",
+            effect="artifact",
+        )
+
+        self.register(
+            "design_candidate_create",
+            CreateCandidate,
+            self.create,
+            "Build an isolated .vsp3 variant using ordered native operations. No live model edit or solver; displays the candidate and attempts an intermediate workspace archive. Read back the exact requested part, station, parameter, previous and actual value before saving. A recomputed value can differ from the request; an archive is not delivery to the user's path.",
+            host="page",
+            effect="artifact",
+        )
+
+        self.register(
+            "design_component_edit",
+            EditComponent,
+            self.edit,
+            "Edit an existing candidate in place and get a NEW version: batch up to 32 set_parameter / set_airfoil / "
+            "add_section / delete_section operations "
+            "against the geometries that already exist, in one isolated build with per-value readback. Use design_candidate_inspect "
+            "first to read the exact parameter names, groups, active flags and limits; a failure names the offending parameter and "
+            "its native limits. The result keeps lineage (derived_from) and is archived to the workspace.",
+            host="page",
+            effect="artifact",
+        )
+
+        for alias, target in (
+            ("design_candidate_edit", "design_component_edit"),
+            ("design_candidate_build", "design_candidate_create"),
+            ("design_edit", "design_component_edit"),
+            ("design_candidate_inspect_geometry", "design_candidate_inspect"),
+        ):
+            self.registry.alias(alias, target)
+
+        self.register(
+            "design_candidate_list",
+            ListCandidates,
+            self.list_candidates,
+            "List stored candidates in the current project; candidates have no implicit scores.",
+            effect="read",
+        )
+
+        self.register(
+            "design_candidate_compare",
+            CompareCandidates,
+            self.compare,
+            "Diff two stored candidates, or a base snapshot against a candidate, numerically. Parts are matched by native geometry identity and hierarchy path, never by display name; geometry_seen and geometry_complete report the coverage. Pass explicit run_a and run_b for aerodynamic deltas at an equal angle or required CL. The tool checks common solver, flow and reference quantities, and reports raw evidence and no deltas if incompatible.",
+            effect="read",
+        )
+
+        self.register(
+            "design_candidate_inspect",
+            InspectCandidate,
+            self.inspect,
+            "Read a frozen candidate or base snapshot's native geometry tree, cross-section indices and numeric parameter catalogue. To learn what a geometry type accepts, call this ONCE with parameter_names listing the 6–16 names you need (for a wing: TotalSpan, TotalArea, Root_Chord, Tip_Chord, Taper, Sweep, X_Rel_Location, Z_Rel_Location) instead of probing them one by one; a name that does not exist is reported in unmatched_parameter_names, and a name shared by several panels returns every match plus ambiguous_parameter_names. Use section or parameter_ref to disambiguate. Request 1-16 exact parameter_names together to reduce round trips, or use parameter_query for substring search. After creating a default shape, inspect it before editing. When rebuilding new geometry from the original base, use discovered names/groups with local refs rather than prior candidate IDs.",
+            host="page",
+            effect="read",
+        )
+
+        self.register(
+            "design_candidate_analyze",
+            AnalyzeCandidate,
+            self.analyze,
+            "Run an isolated VSPAERO alpha sweep on a built candidate or a frozen base snapshot (use base_ref for the true baseline), optionally with explicit native solver settings. Wait for any earlier sweep to complete, then read actual evidence using analysis_get_run. Does not derive speed from Mach or vice versa, or edit either stored or live geometry.",
+            host="page",
+            effect="execute",
+            approval="auto",
+            cost="expensive",
+        )
+
+        self.register(
+            "design_candidate_preview",
+            CandidateRef,
+            self.preview,
+            "Show a read-only 3D view of the exact stored candidate in the connected browser. No solver or live model edit. Use when the user wants to see the candidate before deciding whether to apply it.",
+            host="page",
+            effect="read",
+        )
+
+        self.register(
+            "design_candidate_apply",
+            CandidateRef,
+            self.apply,
+            "Apply the exact stored candidate to the live model only after approval and only if its original live base still matches. Replaces the live model as an unsaved edit; does not write a workspace file.",
+            host="page",
+            effect="write",
+            approval="once",
+        )
+
+
+def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> None:
+    DesignTools(registry, runtime, project_id).register_all()

@@ -46,3 +46,7 @@ deploy/docker/agent-local-ollama.env
 
 # OpenVSP test output written beside its tests
 examples/scripts/python_scripts/*_files/*
+
+# Local test caches and frontend build logs
+**/.vitest-cache/
+web/frontend/*.log

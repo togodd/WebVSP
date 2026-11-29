@@ -1,16 +1,20 @@
+# syntax=docker/dockerfile:1
+FROM ghcr.io/astral-sh/uv:0.11.10 AS uv
 FROM python:3.12-slim
-# Optional mirror for flaky networks; unset keeps the default PyPI index.
-ARG PIP_INDEX_URL=
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_PROGRESS_BAR=off PIP_DISABLE_PIP_VERSION_CHECK=1
+COPY --from=uv /uv /usr/local/bin/uv
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never PATH="/app/.venv/bin:$PATH" WEBVSP_AGENT_HOME=/data
 WORKDIR /app
-COPY agent/backend/pyproject.toml ./
-COPY agent/backend/app/ ./app/
-COPY agent/skills/ /app/skills/
-# Repo files can be owner-only; the runtime user must still be able to read them.
-RUN chmod -R a+rX /app && pip install --no-cache-dir --retries 10 --timeout 120 ${PIP_INDEX_URL:+--index-url $PIP_INDEX_URL} .
+COPY agent/backend/pyproject.toml agent/backend/uv.lock ./
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-extra dev --no-install-project \
+    && groupadd --gid 1000 webvsp && useradd --uid 1000 --gid webvsp --create-home webvsp \
+    && mkdir /data && chown webvsp:webvsp /data
+COPY --chown=webvsp:webvsp agent/backend/app/ ./app/
+COPY --chown=webvsp:webvsp agent/skills/ /app/skills/
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-extra dev \
+    && chmod -R a+rX /app/app /app/skills
+USER webvsp
 EXPOSE 8765
 HEALTHCHECK --interval=15s --timeout=5s --start-period=15s --retries=4 \
   CMD ["python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8765/api/health', timeout=3)"]
-# The page runs Pyodide on its main thread; a long python_run can block it past the
-# default websocket ping timeout, which used to look like "host disconnected".
 CMD ["uvicorn", "app.api.entry:app", "--host", "0.0.0.0", "--port", "8765", "--ws-ping-interval", "120", "--ws-ping-timeout", "900"]

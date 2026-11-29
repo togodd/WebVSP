@@ -1,0 +1,232 @@
+import type { VspModule } from './engineTypes'
+import { WasmEngineError } from './engineTypes'
+import { dirname } from './programRunner'
+import { deleteWorkspacePath } from './workspaceDelete'
+import {
+  WORKSPACE_ROOT,
+  workspacePath,
+  type createWorkspacePersistence,
+} from './workspacePersistence'
+import { checkedWorkspacePath } from './pythonSharedFs'
+export interface EngineFileInfo {
+  path: string
+  name: string
+  size: number
+  mtime: number
+}
+export interface EngineEntryInfo extends EngineFileInfo {
+  isDir: boolean
+}
+export function createWorkspaceFs(dependencies: {
+  load: () => Promise<VspModule>
+  call: (op: string, a?: string, b?: string, value?: number) => Promise<unknown>
+  workspaceEngineFs: () => Promise<VspModule['FS']>
+  persistWorkspaceNow: () => Promise<void>
+  mutationActive: () => boolean
+  persistence: () => Awaited<ReturnType<typeof createWorkspacePersistence>> | undefined
+}) {
+  const { load, call, workspaceEngineFs, persistWorkspaceNow } = dependencies
+  /** Extensions in an FLTK filter like "*.vsp3", "*.{af,dat}" or "Images (*.{jpg,png})". */
+  function filterExts(filter?: string): string[] {
+    const exts: string[] = []
+    for (const m of (filter ?? '').matchAll(/\*\.(\{[^}]*\}|[\w]+)/g)) {
+      exts.push(
+        ...m[1]
+          .replace(/[{}]/g, '')
+          .split(',')
+          .map((e) => e.trim()),
+      )
+    }
+    return exts.filter((e) => e && e !== '*')
+  }
+
+  /** Engine file-system helpers used by the Python console and Agent workspace bridge. */
+  async function engineWriteFile(path: string, bytes: Uint8Array): Promise<void> {
+    const vsp = await load()
+    assertWorkspaceWritable()
+    path = workspacePath(path)
+    const dir = dirname(path)
+    const segments = dir
+      .slice(WORKSPACE_ROOT.length + 1)
+      .split('/')
+      .filter(Boolean)
+    let parent = WORKSPACE_ROOT
+    for (const part of segments) {
+      parent = checkedWorkspacePath(vsp.FS, `${parent}/${part}`, { missingLeaf: true })
+      vsp.FS.mkdirTree(parent)
+    }
+    vsp.FS.writeFile(
+      checkedWorkspacePath(vsp.FS, path, { missingLeaf: true }),
+      new Uint8Array(bytes),
+    )
+    await persistWorkspaceNow()
+  }
+
+  /** List ordinary files below a directory of the engine file system. */
+  async function engineListFiles(root: string): Promise<EngineFileInfo[]> {
+    const vsp = await load()
+    const out: EngineFileInfo[] = []
+    const walk = (dir: string) => {
+      if (!vsp.FS.analyzePath(dir).exists) return
+      checkedWorkspacePath(vsp.FS, dir)
+      for (const name of vsp.FS.readdir(dir)) {
+        if (name === '.' || name === '..') continue
+        const path = `${dir === '/' ? '' : dir}/${name}`
+        const st = (vsp.FS.lstat ?? vsp.FS.stat).call(vsp.FS, path)
+        if (vsp.FS.isFile(st.mode))
+          out.push({ path, name, size: st.size, mtime: st.mtime.getTime() })
+        else if ((st.mode & 0o170000) === 0o040000) walk(path)
+      }
+    }
+    walk(root)
+    return out
+  }
+
+  /** Files and folders below a directory of the engine file system. */
+  async function engineListEntries(root: string): Promise<EngineEntryInfo[]> {
+    const vsp = await load()
+    const out: EngineEntryInfo[] = []
+    const walk = (dir: string) => {
+      if (!vsp.FS.analyzePath(dir).exists) return
+      checkedWorkspacePath(vsp.FS, dir)
+      for (const name of vsp.FS.readdir(dir)) {
+        if (name === '.' || name === '..') continue
+        const path = `${dir === '/' ? '' : dir}/${name}`
+        const st = (vsp.FS.lstat ?? vsp.FS.stat).call(vsp.FS, path)
+        if (vsp.FS.isFile(st.mode))
+          out.push({ path, name, size: st.size, mtime: st.mtime.getTime(), isDir: false })
+        else if ((st.mode & 0o170000) === 0o040000) {
+          out.push({ path, name, size: 0, mtime: st.mtime.getTime(), isDir: true })
+          walk(path)
+        }
+      }
+    }
+    walk(root)
+    return out
+  }
+
+  /** Remove a file, or a folder and everything under it, from the workspace. */
+  async function engineDeletePath(path: string): Promise<void> {
+    const vsp = await load()
+    assertWorkspaceWritable()
+    await deleteWorkspacePath(vsp.FS, path, persistWorkspaceNow)
+  }
+
+  /** Rename a file or folder inside the workspace. */
+  async function engineRenamePath(from: string, to: string): Promise<string> {
+    const vsp = await load()
+    assertWorkspaceWritable()
+    const source = checkedWorkspacePath(vsp.FS, workspacePath(from), { allowRoot: false })
+    const target = checkedWorkspacePath(vsp.FS, workspacePath(to), {
+      missingLeaf: true,
+      allowRoot: false,
+    })
+    if (vsp.FS.analyzePath(source).exists === false) throw new Error(`File not found: ${from}`)
+    if (vsp.FS.analyzePath(target).exists) throw new Error(`Already exists: ${to}`)
+    if (!vsp.FS.analyzePath(dirname(target)).exists)
+      throw new Error(`Folder not found: ${dirname(target)}`)
+    vsp.FS.rename(source, target)
+    await persistWorkspaceNow()
+    return target
+  }
+
+  /** Create one folder inside the workspace; its parent must already exist. */
+  async function engineMakeDir(path: string): Promise<string> {
+    const vsp = await load()
+    assertWorkspaceWritable()
+    const target = checkedWorkspacePath(vsp.FS, workspacePath(path), {
+      missingLeaf: true,
+      allowRoot: false,
+    })
+    if (vsp.FS.analyzePath(target).exists) throw new Error(`Already exists: ${path}`)
+    if (!vsp.FS.analyzePath(dirname(target)).exists)
+      throw new Error(`Folder not found: ${dirname(target)}`)
+    vsp.FS.mkdir(target)
+    await persistWorkspaceNow()
+    return target
+  }
+
+  /** Point the live model at a new workspace path without writing anything. */
+  async function setEngineModelFileName(path: string): Promise<void> {
+    await load()
+    assertWorkspaceWritable()
+    await call('setVspFileName', workspacePath(path))
+  }
+
+  async function engineStatFile(path: string): Promise<{ size: number; mtime: number } | null> {
+    const vsp = await load()
+    const target = checkedWorkspacePath(vsp.FS, workspacePath(path), {
+      missingLeaf: true,
+      allowRoot: false,
+    })
+    if (!vsp.FS.analyzePath(target).exists) return null
+    const st = vsp.FS.stat(target)
+    return { size: st.size, mtime: st.mtime.getTime() }
+  }
+
+  /** Browser-test fixture helper. */
+  async function putEngineFile(name: string, bytes: Uint8Array): Promise<string> {
+    const path = workspacePath(name)
+    await engineWriteFile(path, bytes)
+    return path
+  }
+
+  async function openEngineModel(path: string): Promise<void> {
+    await call('readFile', await resolveWorkspaceDialogPath(path, false))
+  }
+
+  async function readEngineFile(path: string): Promise<Uint8Array<ArrayBuffer>> {
+    const fs = await workspaceEngineFs()
+    path = await resolveWorkspaceDialogPath(path, false)
+    return new Uint8Array(fs.readFile(path))
+  }
+
+  async function saveWorkspaceModel(path: string): Promise<void> {
+    path = await resolveWorkspaceDialogPath(path, true)
+    await call('writeFile', path)
+    await dependencies.persistence()?.save(true)
+  }
+
+  function assertWorkspaceWritable() {
+    if (dependencies.mutationActive())
+      throw new WasmEngineError(
+        409,
+        'A workspace update is in progress.',
+        'not_written',
+        null,
+        'WORKSPACE_BUSY',
+      )
+    if (dependencies.persistence()?.blocked)
+      throw new Error('Workspace storage is unavailable or another tab has changed it.')
+  }
+
+  async function resolveWorkspaceDialogPath(path: string, writing: boolean) {
+    const fs = await workspaceEngineFs()
+    if (writing) assertWorkspaceWritable()
+    const target = checkedWorkspacePath(fs, workspacePath(path), {
+      missingLeaf: writing,
+      allowRoot: false,
+    })
+    if ((!writing || fs.analyzePath(target).exists) && !fs.isFile(fs.stat(target).mode))
+      throw new Error('Expected a regular file')
+    return target
+  }
+
+  return {
+    filterExts,
+    engineWriteFile,
+    engineListFiles,
+    engineListEntries,
+    engineDeletePath,
+    engineRenamePath,
+    engineMakeDir,
+    setEngineModelFileName,
+    engineStatFile,
+    putEngineFile,
+    openEngineModel,
+    readEngineFile,
+    saveWorkspaceModel,
+    assertWorkspaceWritable,
+    resolveWorkspaceDialogPath,
+  }
+}

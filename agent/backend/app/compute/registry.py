@@ -66,5 +66,16 @@ class HostRegistry:
     def on_connect(self, callback: Callable[[ComputeHost], None]) -> None:
         self._on_connect.append(callback)
 
+    def close(self) -> None:
+        with self._lock:
+            hosts = list(self._sessions.values())
+            if self._host is not None:
+                hosts.append(self._host)
+        for host in {id(host): host for host in hosts}.values():
+            close = getattr(host, "close", None)
+            if close is not None:
+                close()
+        self.disconnect()
+
     def on_disconnect(self, callback: Callable[[], None]) -> None:
         self._on_disconnect.append(callback)

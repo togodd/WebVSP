@@ -48,6 +48,21 @@ Not available yet: STEP export, multithreaded VSPAERO.
 
 See [CHANGES.md](CHANGES.md) for everything WebVSP adds.
 
+## Run locally with Docker
+
+```sh
+cp .env.example .env
+cp agent/.env.example agent/.env
+# Configure the provider in agent/.env; preserve any existing files and data.
+mkdir -p agent/.data
+docker compose up -d --build --wait
+./deploy/docker/smoke.sh
+```
+
+Open `http://127.0.0.1:8090`. Set UID/GID in `.env` when the data directory owner differs from
+1000:1000. Existing deployments should back up the complete Agent data directory before upgrading;
+see the deployment guide below. GitHub Pages continues to support the standalone browser app.
+
 ## Build and develop
 
 - [Docker deployment](deploy/docker/README.md): build and run the web app with the Agent service

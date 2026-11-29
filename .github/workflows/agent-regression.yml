@@ -5,14 +5,24 @@ on:
     paths:
       - 'agent/**'
       - 'web/frontend/**'
-      - 'docs/trace-observability/complex-cases.json'
+      - 'web/wasm/**'
+      - 'scripts/**'
+      - '**/*.md'
+      - 'deploy/**'
+      - 'Dockerfile'
+      - 'compose.yaml'
       - '.github/workflows/agent-regression.yml'
   push:
     branches: [main]
     paths:
       - 'agent/**'
       - 'web/frontend/**'
-      - 'docs/trace-observability/complex-cases.json'
+      - 'web/wasm/**'
+      - 'scripts/**'
+      - '**/*.md'
+      - 'deploy/**'
+      - 'Dockerfile'
+      - 'compose.yaml'
       - '.github/workflows/agent-regression.yml'
   workflow_dispatch:
 
@@ -33,6 +43,8 @@ jobs:
           python-version: '3.12'
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --locked --extra dev
+      - run: uv run --locked --extra dev ruff check app tests
+      - run: python ../../scripts/check-python-cycles.py
       - run: uv run --locked --extra dev pytest -q
 
   frontend:
@@ -53,3 +65,11 @@ jobs:
       - run: npm run typecheck
       - run: npm run check:cycles
       - run: npm run lint
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm run test:python-live
+      - run: python ../../web/wasm/engine/audit_live_api.py
+      - run: node scripts/build/check-native-modules.mjs
+      - run: python ../../scripts/check-doc-links.py
+      - run: docker compose -f ../../compose.yaml config -q

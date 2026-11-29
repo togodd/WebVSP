@@ -1233,8 +1233,8 @@ def test_a_sweep_reference_write_may_move_its_partner(fixture):
 def test_the_analysis_names_the_comparison_that_advances_the_round():
     """A finished sweep must point at the lineage comparison, or a round stalls."""
     import inspect as pyinspect
-    from app.agent3 import engineering_tools
-    source = pyinspect.getsource(engineering_tools.register_engineering_tools)
+    from app.agent3.engineering.analysis import AnalysisTools
+    source = pyinspect.getsource(AnalysisTools.get_run)
     assert "compare_with" in source and "derived_from" in source
     assert "design_candidate_compare(candidate_a=" in source
 

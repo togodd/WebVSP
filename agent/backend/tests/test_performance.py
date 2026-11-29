@@ -3,15 +3,19 @@ from __future__ import annotations
 
 import pytest
 
-from app.domain.schemas import Concept, Layout, Propulsion, Requirements
-from app.skills.performance.performance import compute_performance
-from app.skills.requirements.analyze import analyze
-from app.skills.sizing.sizing import size_concept
-
-BENCHMARK_A = (
-    "设计一架 10 kg、巡航速度 50 km/h、续航 2 小时的电动固定翼无人机，"
-    "常规布局，载荷 1 kg，最大翼展 3 米。"
+from app.domain.schemas import (
+    AircraftRequirements,
+    Concept,
+    Layout,
+    MissionRequirements,
+    Propulsion,
+    PropulsionRequirements,
+    Quantity,
+    Requirements,
 )
+from app.engineering.performance import compute_performance
+from app.engineering.sizing import size_concept
+
 CASES = [
     {"converged": True, "alpha": -2.0, "cl": -0.1355, "cd": 9.58e-3, "ld": -14.17},
     {"converged": True, "alpha": 0.0, "cl": 0.0, "cd": 8.90e-3, "ld": None},
@@ -22,9 +26,27 @@ CASES = [
 
 
 def _sizing():
-    requirements = analyze(BENCHMARK_A).requirements
-    requirements.aircraft.sizing_profile = "small_prop_fixed_wing_v1"
-    concept = Concept(id="c", name="A", layout=Layout.conventional, propulsion=Propulsion.electric)
+    requirements = Requirements(
+        mission=MissionRequirements(
+            cruise_speed=Quantity(
+                value=50, unit="km/h", normalized_value=50 / 3.6, normalized_unit="m/s"
+            ),
+            endurance=Quantity(
+                value=2, unit="h", normalized_value=7200, normalized_unit="s"
+            ),
+        ),
+        aircraft=AircraftRequirements(
+            mtow=Quantity(
+                value=10, unit="kg", normalized_value=10, normalized_unit="kg"
+            ),
+            layout=Layout.conventional,
+            sizing_profile="small_prop_fixed_wing_v1",
+        ),
+        propulsion=PropulsionRequirements(type=Propulsion.electric),
+    )
+    concept = Concept(
+        id="c", name="A", layout=Layout.conventional, propulsion=Propulsion.electric
+    )
     return requirements, size_concept(requirements, concept)
 
 

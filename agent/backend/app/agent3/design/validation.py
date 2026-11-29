@@ -1,0 +1,342 @@
+"""Design validation."""
+
+from __future__ import annotations
+import base64
+import binascii
+import hashlib
+import re
+from typing import Any
+from app.agent3.engineering_tools import (
+    ScopeError,
+)
+from app.agent3.workspace_tools import write_workspace_bytes
+from app.domain.schemas import Artifact
+
+from .limits import _MAX_BYTES, _SHA256
+from .operation_schemas import (
+    AddGeometry,
+    AddSection,
+    DeleteGeometry,
+    DeleteSectionOp,
+    ExistingTarget,
+    NewTarget,
+    Operation,
+    ParameterId,
+    ParameterName,
+    RenameGeometry,
+    ReparentGeometry,
+    Section,
+    SetParameter,
+    SetSectionShape,
+    VspaeroAddAll,
+    VspaeroAutoGroup,
+    VspaeroGroupName,
+    VspaeroRefWing,
+)
+from .receipt_schemas import ReadOperation
+
+
+def reference_check(item: Artifact, overrides: dict[str, Any]) -> dict[str, Any] | None:
+    """Compare explicit VSPAERO references with the candidate's stored native totals."""
+    requested = {
+        key: overrides[key] for key in ("Sref", "bref", "cref") if key in overrides
+    }
+    if not requested:
+        return None
+    rows = []
+    matched = None
+    for entry in (item.metadata or {}).get("totals") or []:
+        values = entry.get("totals") if isinstance(entry, dict) else None
+        if not isinstance(values, dict):
+            continue
+        row = {
+            "geometry_id": entry.get("id"),
+            "name": entry.get("name"),
+            "TotalArea": values.get("TotalArea"),
+            "TotalSpan": values.get("TotalSpan"),
+            "TotalChord": values.get("TotalChord"),
+        }
+        rows.append(row)
+        if (
+            (requested.get("Sref") is None or row["TotalArea"] == requested["Sref"])
+            and (requested.get("bref") is None or row["TotalSpan"] == requested["bref"])
+            and (
+                requested.get("cref") is None or row["TotalChord"] == requested["cref"]
+            )
+        ):
+            matched = matched or row
+    fields = {"Sref": "TotalArea", "bref": "TotalSpan", "cref": "TotalChord"}
+    missing = [
+        key
+        for key in requested
+        if not any(row[fields[key]] is not None for row in rows)
+    ]
+    status = (
+        "insufficient"
+        if missing
+        else "matched"
+        if matched is not None
+        else "mismatched"
+    )
+    return {
+        "requested": requested,
+        "candidate_totals": rows[:24],
+        "matches": None if missing else matched is not None,
+        "status": status,
+        "missing_fields": missing,
+        "matched_geometry": matched,
+        "note": "Candidate totals are native stored values; a missing field makes the check insufficient, and a differing explicit reference is reported rather than silently normalized.",
+    }
+
+
+def _invalid_host(effect: str = "no_change", detail: str = "") -> ScopeError:
+    """A receipt the page produced that does not describe what we asked for.
+
+    `detail` names the check that failed: without it the model (and we) can only guess.
+    """
+    message = "The browser did not provide a valid native design receipt."
+    if detail:
+        message = f"{message} ({detail})"
+    return ScopeError(
+        "INVALID_HOST_RESPONSE",
+        message,
+        "Inspect the originating browser and do not retry an uncertain write.",
+        effect=effect,
+    )
+
+
+def _decode(encoded: str, digest: str) -> bytes:
+    if (
+        not _SHA256.fullmatch(digest)
+        or not encoded
+        or len(encoded) > 4 * ((_MAX_BYTES + 2) // 3)
+    ):
+        raise _invalid_host()
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except (ValueError, binascii.Error) as error:
+        raise _invalid_host() from error
+    if not data or len(data) > _MAX_BYTES or hashlib.sha256(data).hexdigest() != digest:
+        raise _invalid_host()
+    return data
+
+
+def _verify_readback(operations: list[Operation], items: list[ReadOperation]) -> None:
+    if len(operations) != len(items):
+        raise _invalid_host()
+    refs = {}
+    for op, item in zip(operations, items):
+        if op.kind != item.kind:
+            raise _invalid_host(detail=f"operation {op.kind} reported as {item.kind}")
+        if isinstance(op, AddGeometry):
+            if (
+                item.ref != op.ref
+                or not item.type
+                or item.type.casefold() != op.type.casefold()
+                or (op.name is not None and item.name != op.name)
+            ):
+                raise _invalid_host(
+                    detail=f"geometry {op.ref} came back as {item.type}/{item.name}"
+                )
+            refs[op.ref] = item.geometry_id
+            continue
+        target = getattr(op, "target", None)
+        if isinstance(op, (VspaeroAutoGroup, VspaeroGroupName, VspaeroAddAll)):
+            if item.parameters or item.geometry_id:
+                raise _invalid_host()
+            continue
+        expected_id = (
+            target.geometry_id
+            if isinstance(target, ExistingTarget)
+            else refs[target.ref]
+            if isinstance(target, NewTarget)
+            else None
+        )
+        # add_section reports the NEW section id even though the operation names none.
+        if isinstance(op, RenameGeometry) and item.name != op.name:
+            raise _invalid_host()
+        if (
+            isinstance(
+                op, (DeleteGeometry, ReparentGeometry, RenameGeometry, VspaeroRefWing)
+            )
+            and not item.geometry_id
+        ):
+            raise _invalid_host()
+        # A section parameter can also be named by its group (XSec, XSec_1, WingSect_2):
+        # the page resolves the station from that spelling, so expect a section back.
+        group = getattr(getattr(op, "parameter", None), "group", None) or ""
+        by_group = bool(
+            re.match(r"^(?:XSec|XSecCurve|WingSect|Section)_\d+$", str(group))
+        )
+        inferred = item.section_resolution == "single_wing_panel"
+        if inferred:
+            panel_names = {
+                "Taper",
+                "Sweep",
+                "Sweep_Location",
+                "Sec_Sweep",
+                "Sec_Sweep_Location",
+                "Dihedral",
+                "Root_Chord",
+                "Tip_Chord",
+                "Avg_Chord",
+                "Span",
+                "Area",
+                "Aspect",
+                "Twist",
+                "Twist_Location",
+            }
+            if (
+                not isinstance(op, SetParameter)
+                or not isinstance(op.parameter, ParameterName)
+                or op.parameter.name not in panel_names
+                or op.section is not None
+                or group not in ("", "XSec")
+                or item.resolved_section != Section(surface_index=0, section_index=1)
+            ):
+                raise _invalid_host(detail="invalid implicit wing-panel resolution")
+        if item.section_resolution == "explicit" and item.resolved_section != getattr(
+            op, "section", None
+        ):
+            raise _invalid_host(detail="explicit section changed during resolution")
+        if item.section_resolution == "ghost_panel_redirect":
+            if (
+                not isinstance(op, SetParameter)
+                or not isinstance(op.parameter, ParameterName)
+                or op.section is None
+            ):
+                raise _invalid_host(detail="invalid ghost-panel redirect")
+            if op.section != Section(
+                surface_index=0, section_index=0
+            ) or item.resolved_section != Section(surface_index=0, section_index=1):
+                raise _invalid_host(detail="ghost-panel redirect must resolve 0 to 1")
+        wants_section = (
+            (getattr(op, "section", None) is not None)
+            or isinstance(op, AddSection)
+            or by_group
+            or inferred
+        )
+        if (
+            expected_id is not None and item.geometry_id != expected_id
+        ) or wants_section != bool(item.section_id):
+            raise _invalid_host()
+        actual = item.parameters or []
+        if isinstance(op, SetParameter):
+            # A sweep-reference write may also move its partner, because OpenVSP requires
+            # Sweep_Location != Sec_Sweep_Location. That is one operation, two values.
+            partners = {
+                "Sweep_Location": "Sec_Sweep_Location",
+                "Sec_Sweep_Location": "Sweep_Location",
+            }
+            expected_name = getattr(getattr(op, "parameter", None), "name", None)
+            allowed = 2 if expected_name in partners else 1
+            if not 1 <= len(actual) <= allowed:
+                raise _invalid_host()
+            if (
+                isinstance(op.parameter, ParameterId)
+                and actual[0].parameter_ref != op.parameter.parameter_ref
+                or isinstance(op.parameter, ParameterName)
+                and actual[0].name != op.parameter.name
+            ):
+                raise _invalid_host()
+            if len(actual) == 2 and actual[1].name != partners[expected_name]:
+                raise _invalid_host(
+                    detail=f"unexpected co-adjusted parameter {actual[1].name}"
+                )
+            # Equal values are the normal case. A different value is accepted only when
+            # the host says VSP recomputed it, and it is surfaced to the caller below.
+            # Same tolerance as the page: a round-trip through VSP can turn 1.6 into
+            # 1.5999999999999994, which is not a different value.
+            # A delta was resolved against a value the backend has not seen, so only
+            # an absolute request can be checked exactly; both are reported back.
+            if op.value is not None:
+                tolerance = 1e-9 * max(1.0, abs(op.value))
+                if (
+                    abs(op.value - actual[0].actual) > tolerance
+                    and not actual[0].recomputed
+                ):
+                    raise _invalid_host(
+                        detail=f"{actual[0].name} read back {actual[0].actual}, asked {op.value}"
+                    )
+        elif isinstance(op, SetSectionShape):
+            if not item.section_id or item.parameters:
+                raise _invalid_host(detail="set_section_shape reported no station")
+        elif isinstance(
+            op,
+            (
+                AddSection,
+                DeleteSectionOp,
+                RenameGeometry,
+                ReparentGeometry,
+                DeleteGeometry,
+                VspaeroAutoGroup,
+                VspaeroGroupName,
+                VspaeroAddAll,
+                VspaeroRefWing,
+            ),
+        ):
+            if item.parameters:
+                raise _invalid_host()
+        elif isinstance(op, VspaeroRefWing):
+            if item.geometry_id != expected_id or item.parameters:
+                raise _invalid_host()
+            if item.parameters:
+                raise _invalid_host()
+        else:
+            observed = {p.name: p.actual for p in actual}
+            expected = {
+                "CamberInputFlag": 0,
+                "Camber": int(op.naca4[0]) / 100,
+                "CamberLoc": int(op.naca4[1]) / 10 or 0.2,
+                "ThickChord": int(op.naca4[2:]) / 100,
+            }
+            if item.naca4 != op.naca4 or observed != expected:
+                raise _invalid_host()
+
+
+def _archive_candidate(
+    runtime: Any, item: Any, data: bytes, label: str | None
+) -> dict[str, Any]:
+    """Write every candidate into the workspace.
+
+    Keeping intermediate designs is the default. Report the archived path only if the
+    browser verifies it; an unconfirmed archive does not fail the build.
+    """
+    if not getattr(runtime, "_browser_session", None) or not getattr(
+        runtime, "_browser_run", None
+    ):
+        return {}
+    safe = (
+        re.sub(r"[^A-Za-z0-9._-]+", "_", label or "candidate").strip("._")[:60]
+        or "candidate"
+    )
+    path = f"candidates/{safe}-{item.id[:8]}.vsp3"
+    try:
+        result = write_workspace_bytes(
+            runtime.browser_call,
+            path=path,
+            data=data,
+            sha256=item.content_hash,
+            overwrite=False,
+        )
+    except Exception as error:  # noqa: BLE001 - archiving must not lose the build
+        return {
+            "archive_error": str(error)[:300],
+            "archive_hint": "Reload the project tab and check the workspace before saving with workspace_save_candidate.",
+        }
+    if result.ok:
+        return {
+            "archived_path": path,
+            "archive_note": "Archived in the workspace; mention this path in the final answer.",
+        }
+    if result.data.get("code") == "FILE_EXISTS":
+        hint = "This path is occupied; choose a different path with workspace_save_candidate."
+    elif result.data.get("effect_state") == "no_change":
+        hint = "Save it with workspace_save_candidate."
+    else:
+        hint = "Reload the project tab and check the workspace before saving with workspace_save_candidate."
+    return {
+        "archive_error": str(result.error)[:300],
+        "archive_hint": hint,
+        "archive_failure": result.data,
+    }

@@ -4,7 +4,6 @@ import {
   downloadEngineFile,
   engineDeletePath,
   engineListEntries,
-  persistWorkspaceNow,
   readEngineFile,
 } from './wasmEngine'
 import type { EngineEntryInfo } from './wasmEngine'
@@ -115,10 +114,6 @@ export async function downloadWorkspaceFile(file: WorkspaceFile): Promise<void> 
 
 export async function deleteWorkspaceFile(file: WorkspaceFile): Promise<void> {
   await engineDeletePath(file.path)
-  // The deletion already succeeded in the live workspace. Keep the listing and
-  // current-model marker accurate even if persistence fails; its store reports
-  // that failure separately.
-  void persistWorkspaceNow().catch(() => {})
 }
 
 export function formatSize(bytes: number): string {

@@ -14,6 +14,12 @@ services:
       agent:
         condition: service_healthy
     restart: unless-stopped
+    stop_grace_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   agent:
     image: ${WEBVSP_AGENT_IMAGE:-webvsp-agent:local}
@@ -28,14 +34,16 @@ services:
         required: false
     environment:
       WEBVSP_AGENT_HOME: ${WEBVSP_AGENT_CONTAINER_HOME:-/data}
-      WEBVSP_EMBED_BASE_URL: ${WEBVSP_DOCKER_EMBED_BASE_URL:-http://host.docker.internal:11434}
-      # "none" turns reasoning off; "low" keeps a little. Override to trade latency for depth.
-      WEBVSP_AGENT_REASONING_EFFORT: ${WEBVSP_AGENT_REASONING_EFFORT:-none}
-      # OpenCode Go covers its own models; other models bill pay-as-you-go and 402 when
-      # the balance is empty, so the default stays on the Go route.
-      WEBVSP_AGENT_LLM_BASE_URL: ${WEBVSP_AGENT_LLM_BASE_URL:-https://opencode.ai/inference/go/openai/v1}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - type: bind
         source: ${WEBVSP_AGENT_DATA_DIR:-./agent/.data}
         target: ${WEBVSP_AGENT_CONTAINER_HOME:-/data}
     restart: unless-stopped
+    stop_grace_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

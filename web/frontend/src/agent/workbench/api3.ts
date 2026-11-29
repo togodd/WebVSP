@@ -1,6 +1,6 @@
 /** Agent 3.0 client: durable threads, event stream, approvals and resources. */
 import { getEngineSessionId } from '../../api/wasmEngine'
-import { agentBase } from '../api'
+import { agentBase, request, upload } from '../httpClient'
 
 export interface A3Event {
   thread_id: string
@@ -79,35 +79,6 @@ export interface A3Attachment {
   width?: number
   height?: number
   text?: string
-}
-
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${agentBase()}${path}`, {
-    ...init,
-    headers: { 'content-type': 'application/json', ...(init?.headers ?? {}) },
-  })
-  if (!response.ok) {
-    let detail: unknown = response.statusText
-    try { detail = (await response.json()).detail ?? detail } catch { /* not json */ }
-    const message = typeof detail === 'string' ? detail : (detail as { message?: unknown })?.message
-    throw new Error(typeof message === 'string' ? message : JSON.stringify(detail))
-  }
-  return response.json() as Promise<T>
-}
-
-async function upload<T>(path: string, file: File, params: Record<string, string> = {}): Promise<T> {
-  const query = new URLSearchParams(params).toString()
-  const body = new FormData()
-  body.append('file', file)
-  const response = await fetch(`${agentBase()}${path}${query ? `?${query}` : ''}`, { method: 'POST', body })
-  if (!response.ok) {
-    let detail: unknown = response.statusText
-    try { const payload = await response.json(); detail = payload.detail ?? detail } catch { /* not json */ }
-    const message = typeof detail === 'string' ? detail
-      : (detail as { message?: string })?.message ?? JSON.stringify(detail)
-    throw new Error(message)
-  }
-  return response.json() as Promise<T>
 }
 
 export interface ProviderModel { id: string; label: string; default: boolean }
@@ -219,14 +190,14 @@ export const agent3 = {
     request<{ chunks: number }>(`/api/agent3/knowledge/reindex${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ''}`,
       { method: 'POST' }),
   sources: (projectId: string) =>
-    request<{ id: string; collection: string; path: string; status: string; generation: number }[]>(
+    request<{ id: string; project_id?: string; collection: string; path: string; status: string; generation: number }[]>(
       `/api/agent3/knowledge/sources?project_id=${encodeURIComponent(projectId)}&include_reference=true`),
   removeSource: (sourceId: string) =>
     request<{ status: string }>(`/api/agent3/knowledge/remove?source_id=${encodeURIComponent(sourceId)}`,
       { method: 'POST' }),
   skills: (projectId: string) =>
     request<{ id: string; name: string; enabled: number; version: string; path: string;
-              state: string; digest: string; permissions: string[] }[]>(
+              state: string; digest: string; permissions: string[]; shared?: boolean }[]>(
       `/api/agent3/skills?project_id=${encodeURIComponent(projectId)}`),
   installSkill: (projectId: string, path: string) =>
     request<{ id: string; name: string; enabled: boolean; state: string; allowed_tools: string[] }>(

@@ -62,7 +62,8 @@ class BridgeHost:
         self._send = send
         self._seq = 0
 
-    def call(self, api: str, arguments: dict[str, Any]) -> Any:
+    def call(self, api: str, arguments: dict[str, Any], cancel: Any = None,
+             timeout_s: float | None = None) -> Any:
         self._seq += 1
         request = {"id": f"call-{self._seq}", "api": api, "args": arguments}
         try:

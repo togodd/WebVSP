@@ -1,0 +1,91 @@
+# Builds the production images and runs the HTTP/browser smoke against them.
+# Kept apart from agent-regression.yml so docs-only changes run the light checks
+# without paying for a full Emscripten OpenVSP build.
+name: Docker smoke
+
+on:
+  pull_request:
+    paths:
+      - 'agent/**'
+      - '!agent/**/*.md'
+      - 'web/**'
+      - '!web/**/*.md'
+      - 'scripts/**'
+      - '!scripts/**/*.md'
+      - 'deploy/**'
+      - '!deploy/**/*.md'
+      - '.dockerignore'
+      - 'Dockerfile'
+      - 'compose.yaml'
+      - '.github/workflows/docker-smoke.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'agent/**'
+      - '!agent/**/*.md'
+      - 'web/**'
+      - '!web/**/*.md'
+      - 'scripts/**'
+      - '!scripts/**/*.md'
+      - 'deploy/**'
+      - '!deploy/**/*.md'
+      - '.dockerignore'
+      - 'Dockerfile'
+      - 'compose.yaml'
+      - '.github/workflows/docker-smoke.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/docker/agent.Dockerfile
+          tags: webvsp-agent:ci
+          push: false
+          load: true
+          cache-from: type=gha,scope=agent
+          cache-to: type=gha,mode=max,scope=agent
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: runtime
+          push: false
+          load: true
+          tags: webvsp:ci
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/frontend/package-lock.json
+      - run: npm ci --prefix web/frontend
+      - run: npx playwright-core install --with-deps chromium
+        working-directory: web/frontend
+      - name: Production HTTP and browser smoke
+        env:
+          WEBVSP_WEB_IMAGE: webvsp:ci
+          WEBVSP_AGENT_IMAGE: webvsp-agent:ci
+          WEBVSP_PORT: '8090'
+        run: |
+          export WEBVSP_AGENT_DATA_DIR="$RUNNER_TEMP/webvsp-data"
+          export WEBVSP_AGENT_ENV_FILE="$RUNNER_TEMP/webvsp-agent.env"
+          export WEBVSP_UID="$(id -u)" WEBVSP_GID="$(id -g)"
+          mkdir -p "$WEBVSP_AGENT_DATA_DIR"
+          printf 'WEBVSP_EMBED_PROVIDER=lexical\n' > "$WEBVSP_AGENT_ENV_FILE"
+          docker compose -p webvsp-ci up -d --wait --no-build
+          ./deploy/docker/smoke.sh
+          node deploy/docker/browser-smoke.mjs
+          WEBVSP_TEST_PAGE=http://127.0.0.1:8090 WEBVSP_TEST_PROD=1 WEBVSP_EXPECT_NATIVE_APPLY=1 node web/frontend/scripts/e2e/design-browser-check.mjs
+      - name: Stop smoke services
+        if: always()
+        run: docker compose -p webvsp-ci down

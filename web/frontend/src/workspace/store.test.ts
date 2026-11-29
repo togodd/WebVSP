@@ -190,7 +190,7 @@ describe('workspace store', () => {
     await useWorkspaceFiles.getState().remove(file('gone.txt'))
 
     expect(engineDeletePath).toHaveBeenCalledWith('/work/gone.txt')
-    expect(persistWorkspaceNow).toHaveBeenCalledTimes(1)
+    expect(persistWorkspaceNow).not.toHaveBeenCalled()
     expect(useWorkspaceFiles.getState().files.map((f) => f.rel)).toEqual(['keep.txt'])
     expect(useWorkspaceFiles.getState().message).toMatchObject({ key: 'deleted' })
   })
@@ -208,10 +208,9 @@ describe('workspace store', () => {
     expect(useWorkspaceFiles.getState()).toMatchObject({ files: [target], message: { key: 'downloaded' }, busy: false })
   })
 
-  it('reflects live deletion even when browser storage rejects the checkpoint', async () => {
+  it('reflects deletion when the engine reports live success', async () => {
     vi.mocked(engineListEntries).mockResolvedValueOnce([])
     vi.mocked(engineDeletePath).mockResolvedValueOnce()
-    vi.mocked(persistWorkspaceNow).mockRejectedValueOnce(new Error('Quota exceeded'))
 
     await useWorkspaceFiles.getState().remove(file('gone.txt'))
 

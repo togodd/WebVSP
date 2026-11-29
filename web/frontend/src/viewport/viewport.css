@@ -1,0 +1,69 @@
+/* ------------------------------------------------------- viewer view tools */
+.statusbar { display: flex; align-items: center; gap: 4px; min-height: 30px; padding: 0 40px 0 7px; background: var(--bg-2); border-top: 1px solid var(--line); position: relative; z-index: 30; }
+#status-view-tools { display: flex; align-items: center; min-width: 0; }
+.status-view-tools { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.status-pane, .status-ready { color: var(--fg-2); font-size: 11px; white-space: nowrap; }
+.status-pane { padding: 0 5px 0 2px; }
+.status-view-tools .view-tools { position: static; animation: none; background: transparent; border: 0; padding: 0; }
+.status-view-tools .view-tools button { padding: 2px 6px; font-size: 11px; }
+.status-view-tools .view-tools .proj { width: 26px; height: 24px; }
+.status-view-tools .keys-help > button { width: 26px; height: 24px; background: transparent; border-color: transparent; }
+.statusbar > .status-ready { margin-left: auto; padding-left: 8px; }
+
+.view-tools {
+  position: absolute; top: 10px; left: 10px; z-index: 3;
+  display: flex; gap: 2px; padding: 3px;
+  background: rgba(32, 40, 51, 0.94); border: 1px solid var(--line-strong); border-radius: 5px;
+  animation: fade-in 180ms ease-out;
+}
+.view-tools button { padding: 3px 9px; font-size: 12px; background: transparent; border-color: transparent; color: var(--fg-1); }
+.view-tools button:hover:not(:disabled) { background: var(--bg-4); color: var(--fg-0); }
+.view-tools .sep { width: 1px; height: 16px; background: var(--line-strong); margin: 0 4px; align-self: center; }
+.view-tools .proj { width: 30px; padding: 0; display: grid; place-items: center; color: var(--fg-0); }
+.view-tools .proj.off { color: var(--fg-3); }
+.compact-tools { display: flex; align-items: center; }
+.compact-tools > button { min-width: 25px; }
+.compact-tools .status-overflow { position: relative; }
+.compact-tools .status-overflow summary { cursor: pointer; list-style: none; padding: 2px 7px; font-size: 17px; line-height: 20px; border-radius: 3px; }
+.compact-tools .status-overflow summary::-webkit-details-marker { display: none; }
+.compact-tools .status-overflow summary:hover { background: var(--bg-4); }
+.status-overflow-menu { position: absolute; right: 0; bottom: calc(100% + 4px); z-index: 40; display: flex; align-items: center; gap: 2px; padding: 5px; min-width: max-content; background: var(--bg-2); border: 1px solid var(--line-strong); border-radius: 4px; box-shadow: 0 8px 24px rgba(0, 0, 0, .55); }
+
+/* The 3D view's toolbar with the keyboard shortcuts button floating to its right */
+.keys-help { position: relative; display: flex; animation: fade-in 180ms ease-out; }
+.keys-help > button {
+  width: 32px; height: 30px; padding: 0; display: grid; place-items: center; color: var(--fg-1);
+  background: rgba(38, 38, 38, 0.85); border: 1px solid var(--line-strong); border-radius: 4px;
+}
+.keys-help > button:hover, .keys-help > button.on { background: var(--bg-4); color: var(--fg-0); }
+.keys-popup {
+  position: absolute; top: calc(100% + 8px); left: 0; z-index: 20;
+  width: 400px; max-width: calc(100vw - 32px); max-height: min(70vh, 640px); overflow: auto;
+  padding: 10px 14px 12px; display: grid; gap: 10px;
+  background: rgba(38, 38, 38, 0.97); border: 1px solid var(--line-strong); border-radius: 6px;
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.55);
+  animation: drop-in 140ms ease-out;
+}
+.keys-popup h4 { margin: 0 0 4px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--fg-2); }
+.keys-popup dl { margin: 0; display: grid; gap: 3px; }
+.keys-popup dl > div { display: grid; grid-template-columns: 150px 1fr; align-items: center; gap: 10px; font-size: 12px; }
+.keys-popup dt { color: var(--fg-2); white-space: nowrap; }
+.keys-popup dd { margin: 0; color: var(--fg-1); }
+.keys-popup kbd {
+  display: inline-block; min-width: 18px; padding: 0 5px; text-align: center;
+  font: 11px/17px var(--font); color: var(--fg-0);
+  background: var(--bg-3); border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 3px;
+}
+
+/* G / R: what's being done, over the top of the 3D view */
+.transform-hud {
+  position: absolute; top: 52px; left: 50%; transform: translateX(-50%); z-index: 4;
+  display: flex; align-items: baseline; gap: 8px; max-width: calc(100% - 32px);
+  padding: 6px 13px; font-size: 12px; color: var(--fg-0); white-space: nowrap; overflow: hidden;
+  background: rgba(32, 40, 51, 0.96); border: 1px solid var(--accent); border-radius: 5px;
+  pointer-events: none; animation: fade-in 120ms ease-out;
+}
+.transform-hud b { font-weight: 600; }
+.transform-hud .hint { color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; }
+
+.m-sym { display: inline-block; line-height: 1; font-size: 0.85em; letter-spacing: -0.2em; padding-right: 0.2em; }

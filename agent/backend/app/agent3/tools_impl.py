@@ -120,7 +120,7 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
 
     def workspace_read(args: dict[str, Any]) -> ToolResult:
         path = str(args["path"])
-        if not path.startswith("/work/"):
+        if not path.startswith("/work/") or any(part in {".", "..", ""} for part in path[6:].split("/")):
             raise RuntimeError("只能读取 /work 下的文件")
         encoded = host().call("read_work_file", {"path": path})
         import base64
@@ -132,12 +132,12 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
     def workspace_write(args: dict[str, Any]) -> ToolResult:
         import base64
         path = str(args["path"])
-        if not path.startswith("/work/"):
+        if not path.startswith("/work/") or any(part in {".", "..", ""} for part in path[6:].split("/")):
             raise RuntimeError("只能写入 /work 下的文件")
         payload = base64.b64encode(str(args["text"]).encode("utf-8")).decode("ascii")
-        host().call("write_work_file", {"path": path, "data": payload})
+        host().call("write_work_file", {"path": path, "base64": payload})
         return ToolResult(call_id="", ok=True, summary=f"已写入 {path}",
-                          data={"path": path, "bytes": len(str(args["text"]))})
+                          data={"path": path, "bytes": len(str(args["text"]).encode("utf-8"))})
 
     def python_run(args: dict[str, Any]) -> ToolResult:
         result = host(float(args.get("timeout_s") or 300)).call(
@@ -332,8 +332,8 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         """Read-only sizing of a specific layout/propulsion with a named method."""
         import math
         from app.domain.schemas import Concept, Layout, Propulsion, Requirements
-        from app.skills.requirements.units import normalize_number, quantity as quantity_from
-        from app.skills.sizing.sizing import PROFILE, SizingInputError, size_concept
+        from app.engineering.units import normalize_number, quantity as quantity_from
+        from app.engineering.sizing import PROFILE, SizingInputError, size_concept
 
         payload = state.database.get_requirements(project_id)
         requirements = Requirements.model_validate(payload) if payload is not None else Requirements()
@@ -413,8 +413,8 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
 
     def performance_evaluate(args: dict[str, Any]) -> ToolResult:
         from app.domain.schemas import Requirements, TaskStatus
-        from app.skills.performance.performance import compute_performance
-        from app.skills.sizing.sizing import RHO_SL, SizingResult
+        from app.engineering.performance import compute_performance
+        from app.engineering.sizing import RHO_SL, SizingResult
 
         requirements_payload = args.get("requirements") or state.database.get_requirements(project_id)
         sizing_payload = args.get("sizing") or state.database.get_sizing(project_id)

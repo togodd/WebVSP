@@ -1,0 +1,119 @@
+"""Agent HTTP request schemas and validation helpers."""
+
+from __future__ import annotations
+
+
+from pydantic import BaseModel, Field
+
+
+# A decision is acknowledged quickly; the graph turn continues on a worker.
+_APPROVAL_WAIT_SECONDS = 2.0
+
+
+class ThreadCreate(BaseModel):
+    project_id: str = Field(min_length=1)
+    title: str = "新会话"
+
+
+def _key_hint(key: str) -> str:
+    """Last four characters only, so a stored key can be recognised, not reused."""
+    return f"…{key[-4:]}" if len(key) >= 8 else ""
+
+
+class BrowserTargetIn(BaseModel):
+    browser_session_id: str | None = Field(default=None, pattern=r"^[0-9a-f-]{36}$")
+
+
+class TurnIn(BrowserTargetIn):
+    text: str = Field(min_length=1)
+    client_message_id: str | None = Field(default=None, pattern=r"^[0-9a-f-]{36}$")
+    attachment_ids: list[str] = Field(default_factory=list, max_length=8)
+
+
+class TaskBudgetIn(BaseModel):
+    expected_version: int = Field(ge=1)
+    analysis_limit: int = Field(ge=0, le=50)
+    model_limit: int = Field(ge=0, le=500)
+
+
+class QuestionAnswerIn(BrowserTargetIn):
+    selected: list[str] = Field(default_factory=list, max_length=3)
+    custom: str | None = Field(default=None, max_length=4000)
+
+
+class ApprovalIn(BaseModel):
+    approved: bool
+    scope: str = "once"  # once | thread | project
+
+
+class IngestIn(BaseModel):
+    project_id: str
+    collection: str = "default"
+    path: str
+
+
+class SearchIn(BaseModel):
+    project_id: str
+    query: str = Field(min_length=1)
+    limit: int = 6
+
+
+class SkillInstallIn(BaseModel):
+    project_id: str
+    path: str
+    enable: bool = False
+
+
+class ThreadUpdate(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+
+
+class SkillActionIn(BaseModel):
+    project_id: str
+    name: str
+
+
+class AssetIn(BaseModel):
+    project_id: str
+    name: str
+    artifact_id: str
+    revision: int = 1
+    parent_revision: int | None = None
+    units: str = "m"
+
+
+class AssetFromProjectIn(BaseModel):
+    project_id: str
+    name: str = ""
+
+
+class ModelSwitchIn(BaseModel):
+    model: str | None = None
+    base_url: str | None = None
+    api_key: str | None = None
+
+
+class TestModelIn(BaseModel):
+    prompt: str = "Reply with exactly: pong"
+    base_url: str | None = None
+    model: str | None = None
+    api_key: str | None = None
+
+
+class ProviderModelIn(BaseModel):
+    id: str = Field(min_length=1, max_length=120)
+    label: str = Field(default="", max_length=120)
+
+
+class ProviderIn(BaseModel):
+    base_url: str = Field(min_length=1, max_length=500)
+    model: str = Field(min_length=1, max_length=120)
+    api_key: str | None = None
+    retry: str = "default"
+    models: list[ProviderModelIn] = Field(default_factory=list)
+
+
+class MemoryIn(BaseModel):
+    project_id: str
+    text: str = Field(min_length=1)
+    kind: str = "preference"

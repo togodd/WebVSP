@@ -1,0 +1,62 @@
+import { useState } from 'react'
+import { useCandidateView } from '../agent/candidateView'
+import { useLocale } from '../i18n'
+
+/** The Agent's candidate: open it as the tab's own model, or save it as a file. */
+export function CandidateBanner() {
+  const label = useCandidateView((state) => state.label)
+  const revision = useCandidateView((state) => state.revision)
+  const opened = useCandidateView((state) => state.opened)
+  const openedPath = useCandidateView((state) => state.openedPath)
+  const clear = useCandidateView((state) => state.clear)
+  const [busy, setBusy] = useState<'open' | 'save' | null>(null)
+  const [note, setNote] = useState('')
+  const [failure, setFailure] = useState('')
+  const zh = useLocale((state) => state.locale) === 'zh'
+  const l = (cn: string, en: string) => (zh ? cn : en)
+  if (!label) return null
+
+  const open = async () => {
+    if (!window.confirm(l('把候选作为工作区里的新文件打开？当前模型未保存的改动会丢失。',
+                          'Open this candidate as a new workspace file? Unsaved changes will be lost.'))) return
+    setBusy('open'); setFailure(''); setNote('')
+    try {
+      const { openCandidateAsModel } = await import('../agent/designBridge')
+      const result = await openCandidateAsModel()
+      if (!result.ok) setFailure(result.message ?? l('打开失败', 'Could not open the candidate'))
+      else setNote(l(`已打开 ${result.path}；可直接编辑，Ctrl+S 或下方按钮保存。`,
+                     `Opened ${result.path}; edit it and save with Ctrl+S or the button below.`))
+    } finally { setBusy(null) }
+  }
+
+  const save = async () => {
+    setBusy('save'); setFailure(''); setNote('')
+    try {
+      const { saveCandidateModel } = await import('../agent/designBridge')
+      const result = await saveCandidateModel(openedPath ?? '')
+      if (result.ok) setNote(l(`已保存到 ${result.path}`, `Saved to ${result.path}`))
+      else setFailure(result.message ?? l('保存失败', 'Save failed'))
+    } finally { setBusy(null) }
+  }
+
+  return <div className="candidate-banner" role="status" data-testid="candidate-banner">
+    <span className={`candidate-banner-dot${opened ? ' is-open' : ''}`} aria-hidden="true" />
+    <span className="candidate-banner-text">
+      {opened ? l('已打开为可编辑模型', 'Open as an editable model') : l('候选预览（未应用）', 'Candidate preview (not applied)')}
+      {' · '}{label}
+      {revision > 1 && !opened && <span className="candidate-banner-rev"> · {l(`第 ${revision} 次更新`, `update ${revision}`)}</span>}
+      {(note || failure) && <span className={failure ? 'candidate-banner-error' : 'candidate-banner-note'}>
+        {' · '}{failure || note}
+      </span>}
+    </span>
+    {!opened && <button type="button" className="candidate-banner-action" data-testid="candidate-open"
+      disabled={busy !== null} onClick={() => void open()}>
+      {busy === 'open' ? l('打开中…', 'Opening…') : l('在 WebVSP 中打开', 'Open in WebVSP')}
+    </button>}
+    {opened && <button type="button" className="candidate-banner-action" data-testid="candidate-save"
+      disabled={busy !== null} onClick={() => void save()}>
+      {busy === 'save' ? l('保存中…', 'Saving…') : l('保存到工作区', 'Save to workspace')}
+    </button>}
+    <button type="button" className="candidate-banner-close" onClick={clear} aria-label={l('关闭候选预览', 'Dismiss candidate preview')}>×</button>
+  </div>
+}

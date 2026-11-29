@@ -1,0 +1,270 @@
+import type { ModelQueries } from './model'
+import type {
+  DesignInspection,
+  DesignParameter,
+  DesignSurface,
+  IsolatedDesignInspection,
+} from './types'
+import { driverPattern } from './utils'
+export function createInspector(model: ModelQueries, snapshotSha256: string) {
+  const {
+    call,
+    getParm,
+    getSurfaces,
+    parameterIds,
+    geometryTreeWithOrigins,
+    sweepSettingContainer,
+    settingParm,
+    sweepConfigKeys,
+  } = model
+  async function inspect(query: DesignInspection): Promise<IsolatedDesignInspection> {
+    const { geoms } = await geometryTreeWithOrigins()
+    const page = <T>(items: T[]) => items.slice(query.offset, query.offset + query.limit)
+    const next = (total: number) =>
+      query.offset + query.limit < total ? query.offset + query.limit : null
+    let analysis_settings: DesignParameter[] | undefined
+    if (query.include_analysis_settings) {
+      const container = await sweepSettingContainer()
+      analysis_settings = await Promise.all(
+        sweepConfigKeys.map((key) => settingParm(container, key)),
+      )
+    }
+    if (query.geometry_ids?.length) {
+      // One call for the whole aircraft: a caller checking every part should not pay a
+      // round trip per part.
+      const parts = []
+      for (const id of query.geometry_ids.slice(0, 12)) {
+        const geom = geoms.find((item) => item.id === id)
+        if (!geom) continue
+        let drivers: DesignParameter[] | undefined
+        try {
+          const rows = await Promise.all((await parameterIds(geom.id)).map(getParm))
+          const usable = rows.filter(
+            (p) => p.active && p.value !== null && driverPattern.test(p.name),
+          )
+          if (usable.length) drivers = usable.slice(0, 10)
+        } catch {
+          /* no catalogue for this part */
+        }
+        const surfaces = await call<DesignSurface[]>('geomXSecs', geom.id)
+        let bbox: { min: number[]; max: number[] } | undefined
+        let bboxMissing = false
+        try {
+          const [min, max] = await Promise.all([
+            call<[number, number, number]>('liveGeomBBoxMin', geom.id, '1', 0),
+            call<[number, number, number]>('liveGeomBBoxMax', geom.id, '1', 0),
+          ])
+          if (Array.isArray(min) && Array.isArray(max)) bbox = { min, max }
+          else bboxMissing = true
+        } catch {
+          bboxMissing = true
+        }
+        if (bboxMissing) {
+          // Never let a missing box look like "checked and fine": say the check did not run.
+          parts.push({ geometry: geom, surfaces, drivers, bbox_missing: true })
+          continue
+        }
+        parts.push({ geometry: geom, surfaces, drivers, bbox })
+      }
+      return {
+        snapshot_sha256: snapshotSha256,
+        parts,
+        total: parts.length,
+        next_offset: null,
+      }
+    }
+    if (!query.geometry_id) {
+      // Listing the tree is the moment to answer "what can I set here?": probe each part
+      // once and return its strongest drivers, so callers stop hunting names one by one.
+      const drivers = new Map<string, DesignParameter[]>()
+      const boxes = new Map<string, { min: number[]; max: number[] }>()
+      const detached = new Set<string>()
+      const requestedNames =
+        query.parameter_names?.map((name) => name.trim().toLowerCase()).filter(Boolean) ?? []
+      for (const geom of page(geoms)) {
+        try {
+          const rows = await Promise.all((await parameterIds(geom.id)).map(getParm))
+          const usable = rows.filter(
+            (p) => p.active && p.value !== null && driverPattern.test(p.name),
+          )
+          let selected: DesignParameter[] = usable.slice(0, 10)
+          if (requestedNames.length) {
+            const byName = new Map<string, DesignParameter[]>()
+            for (const row of rows) {
+              const key = row.name.toLowerCase()
+              byName.set(key, [...(byName.get(key) ?? []), row])
+            }
+            const exact = requestedNames.flatMap((name) => (byName.get(name) ?? []).slice(0, 8))
+            selected = [...exact, ...selected.filter((item) => !exact.includes(item))].slice(0, 64)
+          }
+          if (selected.length) drivers.set(geom.id, selected)
+        } catch {
+          /* a part without a readable catalogue simply has no drivers */
+        }
+        try {
+          const [min, max] = await Promise.all([
+            call<[number, number, number]>('liveGeomBBoxMin', geom.id, '1', 0),
+            call<[number, number, number]>('liveGeomBBoxMax', geom.id, '1', 0),
+          ])
+          if (Array.isArray(min) && Array.isArray(max)) boxes.set(geom.id, { min, max })
+        } catch {
+          /* no bbox available for this part */
+        }
+      }
+      // Parts are placed by transform, never welded: a gap means the numbers do not
+      // overlap. Flag it so a detached wing or tail is visible without eyeballing.
+      for (const geom of page(geoms)) {
+        const own = boxes.get(geom.id)
+        const parent = geom.parent ? boxes.get(geom.parent) : undefined
+        if (!own || !parent) continue
+        const overlap = [0, 1, 2].every(
+          (axis) => own.min[axis] <= parent.max[axis] && own.max[axis] >= parent.min[axis],
+        )
+        if (!overlap) detached.add(geom.id)
+      }
+      return {
+        snapshot_sha256: snapshotSha256,
+        geometries: page(geoms).map((geom) => ({
+          ...geom,
+          ...(drivers.has(geom.id) ? { drivers: drivers.get(geom.id) } : {}),
+          ...(detached.has(geom.id) ? { detached: true } : {}),
+        })),
+        analysis_settings,
+        total: geoms.length,
+        next_offset: next(geoms.length),
+      }
+    }
+    const geometry = geoms.find((item) => item.id === query.geometry_id)
+    if (!geometry) throw new Error('Geometry does not exist in the frozen candidate')
+    const surfaces = await getSurfaces(geometry.id)
+    const station = query.section
+    const section_id = station && surfaces[station.surface_index]?.xsecs[station.section_index]
+    if (station && !section_id)
+      throw new Error('Cross-section does not exist at those native indices')
+    const ids = await parameterIds(geometry.id, section_id)
+    const term = query.parameter_query?.trim().toLowerCase()
+    let selected: DesignParameter[]
+    let total: number
+    let ambiguousNames: string[] | undefined
+    let unmatchedNames: string[] | undefined
+    if (query.parameter_names) {
+      const requested = [
+        ...new Set(query.parameter_names.map((name) => name.trim()).filter(Boolean)),
+      ]
+      const catalogue: DesignParameter[] = []
+      for (let i = 0; i < ids.length; i += 64)
+        catalogue.push(...(await Promise.all(ids.slice(i, i + 64).map(getParm))))
+      const byName = new Map<string, DesignParameter[]>()
+      for (const parameter of catalogue) {
+        const key = parameter.name.toLowerCase()
+        byName.set(key, [...(byName.get(key) ?? []), parameter])
+      }
+      // Never silently keep the last duplicate: one name can exist on every panel.
+      selected = requested.flatMap((name) => (byName.get(name.toLowerCase()) ?? []).slice(0, 8))
+      ambiguousNames = requested.filter((name) => (byName.get(name.toLowerCase())?.length ?? 0) > 1)
+      unmatchedNames = requested.filter((name) => !byName.get(name.toLowerCase())?.length)
+      total = selected.length
+      selected = page(selected)
+    } else if (term) {
+      const matches: DesignParameter[] = []
+      for (let i = 0; i < ids.length; i += 64) {
+        matches.push(
+          ...(await Promise.all(ids.slice(i, i + 64).map(getParm))).filter((p) =>
+            `${p.name} ${p.group} ${p.groupName}`.toLowerCase().includes(term),
+          ),
+        )
+      }
+      total = matches.length
+      selected = page(matches)
+    } else {
+      // No query: return the parameters that are actually usable inputs, not the first
+      // page of a few hundred derived values. This is the one call that answers "what
+      // can I set on this geometry?" without the caller guessing names.
+      const catalogue: DesignParameter[] = []
+      for (let i = 0; i < ids.length; i += 64)
+        catalogue.push(...(await Promise.all(ids.slice(i, i + 64).map(getParm))))
+      // Additive only: drivers first, then everything else (the previous behaviour),
+      // so a geometry whose names the heuristic misses still lists its catalogue.
+      const inputs = catalogue.filter(
+        (parameter) =>
+          parameter.active && parameter.value !== null && driverPattern.test(parameter.name),
+      )
+      const rest = catalogue.filter((parameter) => !inputs.includes(parameter))
+      const list = [...inputs, ...rest]
+      total = list.length
+      selected = page(list)
+    }
+    const parms = selected
+    let bbox: { min: [number, number, number]; max: [number, number, number] } | undefined
+    let children: string[] | undefined
+    if (query.include?.length) {
+      try {
+        if (query.include.includes('bbox')) {
+          const [min, max] = await Promise.all([
+            call<[number, number, number]>('liveGeomBBoxMin', geometry.id, '1', 0),
+            call<[number, number, number]>('liveGeomBBoxMax', geometry.id, '1', 0),
+          ])
+          if (Array.isArray(min) && Array.isArray(max)) bbox = { min, max }
+        }
+        if (query.include.includes('children')) {
+          const value = await call<unknown>('liveGeomChildren', geometry.id)
+          if (Array.isArray(value))
+            children = value.filter((item): item is string => typeof item === 'string')
+        }
+      } catch {
+        /* optional extras: never fail the catalogue read for them */
+      }
+    }
+    // One inspect should be enough to understand the aircraft: report every part's
+    // name, origin and headline totals next to the part that was asked about.
+    const fleet = [] as Array<{
+      id: string
+      name: string
+      type: string
+      origin?: number[]
+      totals?: Record<string, number>
+    }>
+    for (const item of geoms.slice(0, 24)) {
+      const totals: Record<string, number> = {}
+      try {
+        const rows = await Promise.all((await parameterIds(item.id)).map(getParm))
+        for (const row of rows) {
+          if (
+            row.value !== null &&
+            /^(TotalSpan|TotalArea|TotalLength|TotalChord|TotalAR|TotalProjectedSpan)$/.test(
+              row.name,
+            )
+          ) {
+            totals[row.name] = row.value
+          }
+        }
+      } catch {
+        /* no catalogue for this part */
+      }
+      fleet.push({
+        id: item.id,
+        name: item.name,
+        type: item.type,
+        ...(item.origin ? { origin: item.origin } : {}),
+        ...(Object.keys(totals).length ? { totals } : {}),
+      })
+    }
+    return {
+      snapshot_sha256: snapshotSha256,
+      geometry,
+      surfaces,
+      section_id,
+      parameters: parms,
+      analysis_settings,
+      ...(ambiguousNames?.length ? { ambiguous_parameter_names: ambiguousNames } : {}),
+      ...(unmatchedNames?.length ? { unmatched_parameter_names: unmatchedNames } : {}),
+      ...(bbox ? { bbox } : {}),
+      ...(children ? { children } : {}),
+      fleet,
+      total,
+      next_offset: next(total),
+    }
+  }
+
+  return inspect
+}

@@ -202,25 +202,14 @@ class Database:
         self.path = Path(path)
 
     def connect(self) -> sqlite3.Connection:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        connection = sqlite3.connect(self.path, timeout=10)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA foreign_keys = ON")
-        return connection
+        from app.store.connection import connect
+        return connect(self.path)
 
     SCHEMA_VERSION = 3
 
     def init(self) -> None:
-        with self.connect() as connection:
-            version = connection.execute("PRAGMA user_version").fetchone()[0]
-            if version < self.SCHEMA_VERSION:
-                # Phase 0/1 data is local scratch: rebuild rather than migrate.
-                for table in ("events", "task_events", "tasks", "artifacts", "approvals",
-                              "decisions", "concepts", "constraints", "assumptions",
-                              "sizing_results", "tool_executions", "task_ledgers", "design_docs", "model_calls", "requirements", "design_revisions", "projects"):
-                    connection.execute(f"DROP TABLE IF EXISTS {table}")
-            connection.executescript(SCHEMA)
-            connection.execute(f"PRAGMA user_version = {self.SCHEMA_VERSION}")
+        from app.store.migrations import initialize
+        initialize(self.path, SCHEMA, self.SCHEMA_VERSION)
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:

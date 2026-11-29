@@ -262,19 +262,6 @@ class DesignRevision(BaseModel):
     status: Literal["draft", "proposed", "approved", "rejected", "superseded", "frozen"] = "draft"
 
 
-class Decision(BaseModel):
-    id: str
-    project_id: str
-    revision_id: str
-    title: str
-    decision: str
-    alternatives: list[str] = Field(default_factory=list)
-    rationale: str = ""
-    stage: DesignStage
-    created_by: Literal["user", "agent", "system"] = "agent"
-    approval_status: Literal["proposed", "approved", "rejected"] = "proposed"
-
-
 # ----------------------------------------------------------------- artifacts
 
 

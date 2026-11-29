@@ -1,0 +1,203 @@
+import type { EngineMessage, FileCopy, ProcessRequest, VspModule } from './engineTypes'
+import type { WorkerRequest } from './types'
+import { BASE, WORK } from './utils'
+export async function createEngine(request: WorkerRequest) {
+  const { assets } = request
+  const wasmUrl = new URL('wasm/vsp.js', assets).href
+  const { default: createVspModule } = (await import(/* @vite-ignore */ wasmUrl)) as {
+    default: (options: {
+      print: () => void
+      printErr: () => void
+      onAbort: (reason: unknown) => void
+    }) => Promise<VspModule>
+  }
+  let failure: Error | undefined
+  const vsp = await createVspModule({
+    print: () => {},
+    printErr: () => {},
+    onAbort: (reason) => {
+      failure = new Error(`OpenVSP aborted: ${String(reason)}`)
+    },
+  })
+  const fs = vsp.FS
+  let active: Worker | undefined
+  let ready = false,
+    nextId = 1
+  let launch: { args: string[]; setup: string; code?: number } | undefined
+  let version = ''
+  let logTail = ''
+  const pending = new Map<
+    number,
+    { resolve(value: unknown): void; reject(error: Error): void; op: string }
+  >()
+  let wakeReady: (() => void) | undefined
+  let rejectReady: ((error: Error) => void) | undefined
+
+  function fail(error: unknown) {
+    failure = error instanceof Error ? error : new Error(String(error))
+    rejectReady?.(failure)
+    for (const request of pending.values()) request.reject(failure)
+    pending.clear()
+  }
+
+  function spawn(request: ProcessRequest) {
+    const { id, args, cwd } = request
+    // A steady sweep with Cp slicing disabled launches exactly one child with
+    // the native -omp and model arguments. Check before transferring any files.
+    if (
+      launch ||
+      request.t !== 'spawn' ||
+      !/^vspaero(?:\.exe)?$/i.test(request.cmd?.split('/').pop() ?? '') ||
+      cwd !== WORK ||
+      args?.length !== 3 ||
+      args[0] !== '-omp' ||
+      args[1] !== '1' ||
+      args[2] !== BASE
+    ) {
+      vsp.processExit(id, 127)
+      throw new Error('Unexpected external process during isolated VSPAERO sweep')
+    }
+    const process = {
+      args,
+      setup: fs.readFile(`${BASE}.vspaero`, { encoding: 'utf8' }),
+      code: undefined as number | undefined,
+    }
+    launch = process
+    const program = new Worker(new URL('program.worker.js', assets), {
+      type: 'module',
+    })
+    active = program
+    const files: FileCopy[] = []
+    for (const filename of fs.readdir(WORK)) {
+      if (filename === '.' || filename === '..') continue
+      const path = `${WORK}/${filename}`
+      if (path === `${BASE}.vsp3` || !fs.isFile(fs.stat(path).mode)) continue
+      files.push({ path, data: new Uint8Array(fs.readFile(path)) })
+    }
+    const exit = (code: number) => {
+      process.code = code
+      program.terminate()
+      active = undefined
+      vsp.processExit(id, code)
+      if (code !== 0)
+        fail(new Error(`VSPAERO exited ${code}${logTail.trim() ? `: ${logTail.trim()}` : ''}`))
+    }
+    program.onerror = (event) => fail(new Error(event.message || 'VSPAERO program worker failed'))
+    program.onmessageerror = () => fail(new Error('Could not read VSPAERO program output'))
+    program.onmessage = ({
+      data,
+    }: MessageEvent<
+      { type: 'out'; text: string } | { type: 'exit'; code: number; files: FileCopy[] }
+    >) => {
+      try {
+        if (data.type === 'out') {
+          version ||= /VSPAERO v\.([^\s]+)/.exec(data.text)?.[1] ?? ''
+          logTail = (logTail + data.text).slice(-2000)
+          vsp.processOutput(id, data.text)
+        } else if (data.type === 'exit') {
+          if (data.code === 0) {
+            const required = new Set([`${BASE}.history`, `${BASE}.polar`])
+            // Native result readers only need these files for steady analysis. The
+            // program worker also returns large viewer products which we discard.
+            for (const output of data.files) {
+              if (!output.data.byteLength) continue
+              if (required.delete(output.path) || output.path === `${BASE}.lod`)
+                fs.writeFile(output.path, output.data)
+            }
+            if (required.size)
+              throw new Error('VSPAERO did not produce nonempty history and polar files')
+          }
+          exit(data.code)
+        }
+      } catch (error) {
+        fail(error)
+      }
+    }
+    program.postMessage(
+      { cmd: 'vspaero', args, cwd: WORK, dirs: [WORK], files },
+      files.map((file) => file.data.buffer),
+    )
+  }
+
+  function drain() {
+    try {
+      if (failure) throw failure
+      const batch = JSON.parse(vsp.take()) as {
+        out: EngineMessage[]
+        proc: ProcessRequest[]
+      }
+      for (const request of batch.proc) spawn(request)
+      for (const message of batch.out) {
+        if (message.type === 'engine_ready') {
+          ready = true
+          wakeReady?.()
+        }
+        if (message.t !== 'result' || message.id === undefined) continue
+        const request = pending.get(message.id)
+        if (!request) continue
+        pending.delete(message.id)
+        if (message.ok && message.bin) {
+          try {
+            const bytes = vsp.takeBinary(message.id)
+            if (!bytes || bytes.byteLength < 8)
+              throw new Error('OpenVSP did not return a native mesh')
+            request.resolve(bytes)
+          } catch (error) {
+            request.reject(error instanceof Error ? error : new Error(String(error)))
+          }
+        } else if (message.ok) request.resolve(message.value)
+        else {
+          // A guarded native write reports why it refused. `different` carries the
+          // effective value, which the caller can treat as VSP recomputing a derived
+          // parameter instead of a failed build.
+          const error = new Error(
+            `${request.op}: ${message.error ?? 'OpenVSP request failed'}`,
+          ) as Error & {
+            outcome?: string
+            actual?: unknown
+          }
+          error.outcome = typeof message.outcome === 'string' ? message.outcome : undefined
+          error.actual = message.actual
+          request.reject(error)
+        }
+      }
+    } catch (error) {
+      fail(error)
+    }
+  }
+  const timer = setInterval(drain, 8)
+
+  function call<T>(op: string, a = '', b = '', value = 0) {
+    return new Promise<T>((resolve, reject) => {
+      if (failure) return reject(failure)
+      const id = nextId++
+      pending.set(id, { resolve: (result) => resolve(result as T), reject, op })
+      vsp.call(id, op, a, b, value)
+    })
+  }
+
+  return {
+    fs,
+    call,
+    get launch() {
+      return launch
+    },
+    get version() {
+      return version
+    },
+    ready: () =>
+      new Promise<void>((resolve, reject) => {
+        if (failure) reject(failure)
+        else if (ready) resolve()
+        else {
+          wakeReady = resolve
+          rejectReady = reject
+        }
+      }),
+    dispose() {
+      clearInterval(timer)
+      active?.terminate()
+    },
+  }
+}
+export type IsolatedEngine = Awaited<ReturnType<typeof createEngine>>

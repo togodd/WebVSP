@@ -7,7 +7,7 @@
  */
 import { useEffect } from 'react'
 import { useAgent } from './store'
-import type { SizingResult } from './api'
+import type { SizingResult } from './projectTypes'
 import { useLocale } from '../i18n'
 import './agent.css'
 

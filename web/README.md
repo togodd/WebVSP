@@ -68,3 +68,23 @@ libraries, takes much longer.
   included) and popups are floating windows.
 
 [AGENTS.md](../AGENTS.md) has the full architecture.
+
+## Refactored runtime and checks
+
+Docker Compose is the primary local deployment path; see [Docker operations](../deploy/docker/README.md).
+The production Pyodide runtime is in `frontend/src/python/`; `pythonBridge.ts` coordinates its
+worker and shared filesystem. The isolated Agent worker uses normal module imports from
+`frontend/src/agent/isolated/`. GUI widgets and viewport drawing are split by responsibility;
+the main `Viewport.tsx` and `Widgets.tsx` remain composition/dispatch points.
+
+```sh
+npm --prefix web/frontend run typecheck
+npm --prefix web/frontend run check:cycles
+npm --prefix web/frontend test
+npm --prefix web/frontend run test:python-live
+python3 web/wasm/engine/audit_live_api.py
+```
+
+Commands above run from the repository root. Build scripts are under `frontend/scripts/build/`,
+browser checks under `frontend/scripts/e2e/`, Python host tests under `frontend/tests/python-live/`.
+Shared and module styles are imported in order from `frontend/src/index.css`.

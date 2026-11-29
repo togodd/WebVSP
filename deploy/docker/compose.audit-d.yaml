@@ -1,7 +1,0 @@
-# Add after compose.yaml and compose.audit.yaml for the isolated-sweep provenance suite.
-services:
-  agent:
-    environment:
-      WEBVSP_AGENT_LLM_MODEL: webvsp-d-control
-  audit-provider:
-    command: [python, agent_d_provider.py, --port, '8766']

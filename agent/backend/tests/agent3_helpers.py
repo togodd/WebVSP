@@ -8,7 +8,7 @@ TERMINAL = ("assistant_message", "error", "approval_requested", "run_state")
 
 
 def wait_for_events(client, thread_id: str, kind: str | None = None,
-                    timeout: float = 10.0, settle: float = 0.3) -> list[dict]:
+                    timeout: float = 10.0, settle: float = 0.3, after: int = 0) -> list[dict]:
     """Wait until the run produced a terminal event.
 
     The thread is idle before the worker starts, so status alone is not a signal; wait
@@ -19,7 +19,7 @@ def wait_for_events(client, thread_id: str, kind: str | None = None,
     while time.time() < deadline:
         payload = client.get(f"/api/agent3/threads/{thread_id}").json()
         last = payload["events"]
-        types = [event["type"] for event in last]
+        types = [event["type"] for event in last if event["seq"] > after]
         if kind and kind in types:
             return last
         if "assistant_message" in types or "error" in types or "approval_requested" in types:
@@ -34,7 +34,7 @@ def run_turn(client, thread_id: str, text: str, timeout: float = 10.0) -> list[d
     before = client.get(f"/api/agent3/threads/{thread_id}").json()["thread"]["last_seq"]
     response = client.post(f"/api/agent3/threads/{thread_id}/turns", json={"text": text})
     assert response.status_code == 202, response.text
-    events = wait_for_events(client, thread_id, timeout=timeout)
+    events = wait_for_events(client, thread_id, timeout=timeout, after=before)
     return [event for event in events if event["seq"] > before]
 
 

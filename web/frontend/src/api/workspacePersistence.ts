@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { FS_ERRNO } from '../dualWasmProbe/sharedFsProtocol'
+import { FS_ERRNO } from '../python/sharedFsProtocol'
 
 export const WORKSPACE_ROOT = '/work'
 

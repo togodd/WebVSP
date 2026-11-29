@@ -24,9 +24,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 HEADER = ROOT / 'src/geom_api/VSP_Geom_API.h'
-TABLE = ROOT / 'web/frontend/src/dualWasmProbe/python/live_api_table.py'
+TABLE = ROOT / 'web/frontend/src/python/python/live_api_table.py'
 CPP = ROOT / 'web/wasm/engine/live_api_table.inc'
-FACADE = ROOT / 'web/frontend/src/dualWasmProbe/python/openvsp_live.py'
+FACADE = ROOT / 'web/frontend/src/python/python/openvsp_live.py'
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gen_live_api as gen  # noqa: E402

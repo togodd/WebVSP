@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Generate the signature-driven Python bridge for the OpenVSP geometry API.
 
-The hand-written bridge in engine.cpp / syncProbe.ts / openvsp_live.py covers the
+The hand-written bridge in engine.cpp / pythonBridge.ts / openvsp_live.py covers the
 geometry work that needs argument packing or result decoding. Everything that is
 a plain "string in, value out" call is covered here instead: this script reads
 the native declarations, keeps the ones with simple input-only parameters, and
 emits
 
   web/wasm/engine/live_api_table.inc                  C++ dispatch table
-  web/frontend/src/dualWasmProbe/python/live_api_table.py   Python facade table
+  web/frontend/src/python/python/live_api_table.py   Python facade table
 
 Both files are generated together, so the argument shapes cannot drift. Run it
 from the repository root:
@@ -22,9 +22,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 HEADER = ROOT / 'src/geom_api/VSP_Geom_API.h'
-FACADE = ROOT / 'web/frontend/src/dualWasmProbe/python/openvsp_live.py'
+FACADE = ROOT / 'web/frontend/src/python/python/openvsp_live.py'
 CPP_OUT = ROOT / 'web/wasm/engine/live_api_table.inc'
-PY_OUT = ROOT / 'web/frontend/src/dualWasmProbe/python/live_api_table.py'
+PY_OUT = ROOT / 'web/frontend/src/python/python/live_api_table.py'
 
 # Input shapes the generic bridge understands. The key is the Python signature
 # the facade exposes; the value lists the C++ parameter types.

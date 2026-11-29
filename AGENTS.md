@@ -1,465 +1,128 @@
-# AGENTS.md: how WebVSP is put together
+# AGENTS.md — WebVSP contributor guide
 
-A guide for coding agents and contributors. Read this before changing anything; it explains
-where things live, how data moves, and the traps that are easy to fall into.
+WebVSP forks OpenVSP 3.55.0. OpenVSP, its FLTK GUI and VSPAERO run in the browser as
+WebAssembly. The page mirrors real FLTK widgets; it never reimplements an OpenVSP screen.
+Fix GUI discrepancies in the mirror, keeping desktop/native OpenVSP behavior intact.
 
-WebVSP is a fork of OpenVSP 3.55.0 that runs OpenVSP **entirely in the browser**, with OpenVSP's
-**own GUI**. OpenVSP, its FLTK GUI and VSPAERO are compiled to WebAssembly and run in the tab.
-Nothing in the page reimplements an OpenVSP screen: the FLTK GUI runs with its windows never
-displayed, and a mirror serializes every window's widget tree to the page and applies the
-page's input back to the real widgets. The page adds its own 3D view (three.js) and a VSPAERO
-results viewer.
+User setup: [README](README.md), [web](web/README.md), [WASM](web/wasm/README.md),
+[Docker](deploy/docker/README.md). Module ownership and decisions:
+[architecture](docs/architecture/README.md). Refactor scope and evidence:
+[plan](docs/REFACTOR_PLAN.md), [progress](docs/REFACTOR_PROGRESS.md).
 
-What changed and when: [CHANGES.md](CHANGES.md). User-facing docs: [README.md](README.md),
-[web/README.md](web/README.md), [web/wasm/README.md](web/wasm/README.md).
-For module ownership, architectural decisions and active cleanup batches, see the
-[architecture governance index](docs/architecture/README.md).
+## Runtime and ownership
 
----
+The main page owns React, the three.js view, GUI mirror and results viewer. The engine owns
+the model and GUI on its `PROXY_TO_PTHREAD` thread. Browser calls queue jobs; only the engine
+thread invokes model operations. `take()` and `takeBinary()` return results, events and GUI
+changes. VSPAERO/vsploads run in a fresh `program.worker.js` per invocation.
 
-## 1. The big picture
+| Path | Responsibility |
+| --- | --- |
+| `src/`, `Libraries/` | Upstream model, GUI, solvers and native build; targeted browser adaptations only |
+| `web/wasm/engine/engine.cpp` | Engine entry, request preflight/dispatch, bounded queue turn, exported bindings |
+| `web/wasm/engine/engine_state.h`, `engine_state.cpp` | Internal shared declarations, queues, result mutex and state |
+| `mesh_vspm.cpp`, `model_serialization.cpp`, `model_watcher.cpp` | Native tessellation, JSON model, fingerprints and change events |
+| `write_guard.cpp`, `write_preflight.cpp`, `modeling_ops.cpp` | Scoped writes, script-reentry guard lifetime, ownership validation |
+| `geometry_inspection.cpp` | Bounded native geometry/parameter inspection |
+| `live_api_bridge.cpp`, `live_results.cpp`, `*_ops.cpp`, `model_*.cpp` | Native API, results codecs and request families |
+| `test_hooks.cpp` | Fixed diagnostic fixtures, compiled only behind test macros |
+| `web/frontend/src/api/wasmEngine.ts` | Page engine lifetime, request submission and result polling |
+| `api/engineTypes.ts`, `api/programRunner.ts` | ABI/error types and injected process effects; no import back into engine assembly |
+| `web/frontend/src/api/{moduleLoader,requestBridge,workspaceFs,programRunner}.ts` | Engine loading, route conversion, workspace files and child programs |
+| `src/python/` | Pyodide runtime: `pythonBridge.ts`, `pythonWorker.ts`, shared FS and native facades |
+| `src/mirror/Widgets.tsx`, `mirror/widgets/` | Widget dispatch, layout, input, selectors and list/table rendering |
+| `mirror/widgets/childRenderer.tsx` | Recursive renderer context, avoiding container-to-dispatch runtime cycles |
+| `src/viewport/` | `Viewport.tsx` layout, `PaneCanvas`, `GeomMesh`, `GroundGrid`, `MoveGizmo`, `Overlay`, camera and transforms |
+| `src/workspace/` | File store, panel, `FileRow`, `Breadcrumbs`, `ContextMenu`, selection hook, preview and model association |
+| `src/agent/isolated/` | Disposable engine Worker, model queries, inspection, measurements, candidate construction and sweep validation |
+| `src/agent/workbench/` | Thread/SSE and project-resource controllers with separate chat/header/resources/activity views |
+| `src/styles/` and module CSS | Shared tokens/layout/motion followed by ordered mirror/view/console/workspace styles |
+| `agent/backend/app/bootstrap.py` | Resource construction and shutdown |
+| `app/api/routers/`, `app/agent3/routes/` | Project/compatibility endpoints and durable Agent endpoints |
+| `app/agent3/design/`, `engineering/`, `persistence/` | Tool contracts and services, thread/resource/audit repositories |
+| `app/agent3/evidence.py`, `app/engineering/` | Read-only project evidence plus shared units, sizing and performance math |
+| `agent/evals/`, `web/frontend/scripts/e2e/` | Maintained evaluation tools and browser checks |
 
+## Contracts to preserve
+
+- **Mirror, never replace screens.** `WebMirror.cpp` walks FLTK windows, emits diffs and applies
+  widget input. `Widgets.tsx` renders original rectangles. Dock resizing resizes real FLTK
+  windows. Plot SVG background and the CSS image filter must stay consistent.
+- **Thread ownership.** Never invoke OpenVSP from the page/main thread; queue jobs. The queue
+  turn is bounded between requests; individual native operations still run to completion.
+  Preserve script guard preflight → mutation → readback → Watch → final guard check ordering.
+- **Model updates.** The watcher fingerprints geoms including parents. `model_changed` bumps
+  mesh revisions; native selection remains the authority. Mirror picks update the Geom Browser.
+- **Meshes.** VSPM is written by `MeshBytes` in `mesh_vspm.cpp` and decoded by `api/mesh.ts`.
+  Change both ends together. Preserve grids/triangles, feature lines, tag colors/edges, disk
+  flags and symmetric-copy transforms. Results binary formats likewise require paired changes.
+- **Workspace.** Files live under `/work`; uploads are copies, downloads explicit. IndexedDB
+  checkpoints use a revision transaction. A conflicting tab becomes read-only. Live deletion
+  and durable checkpoint failure are distinct: refresh the live listing and retain the error
+  banner. Resolve canonical paths with `checkedWorkspacePath`; reject traversal/symlinks.
+- **Python FS.** `python/sharedFsMount.ts` and `api/pythonSharedFs.ts` mount engine files into
+  Pyodide during a run. Ordinary Python file access and native API paths refer to the same FS.
+- **Python generation.** After changing `VSP_Geom_API.h`, run the generator and audit below.
+  Never hand edit `live_api_table.inc` or `src/python/python/live_api_table.py`. Four engine-only
+  Mirror/clone functions remain unbound. Handwritten overload/out-param facades live in
+  `openvsp_live.py`. File argument resolution is part of that contract.
+- **Upstream Python.** Vendored native modules must remain byte-identical to
+  `src/python_api/packages`; `scripts/build/check-native-modules.mjs` checks them and Constants.
+- **Isolated jobs.** Import actual modules from the static Worker entry. Do not stringify
+  functions with hidden closure dependencies. Validate solver outputs, reference dimensions,
+  alpha coverage and native readbacks; successful exit alone is insufficient.
+- **Persistence.** Back up before migration, preserve existing records, reject future schemas.
+  Do not delete public project/evidence APIs based only on the current UI. Tests use temporary
+  homes, never deployment data. Shut down workers before closing their checkpointer connection.
+- **Events.** The canonical frontend event list must match backend EventType. Preserve per-thread
+  cursor, deduplication, send idempotency and reconnect/history behavior.
+- **Production guards.** Test macros are forbidden in production at configure and source levels.
+  Any new engine translation unit must carry the same early guard and join the source matrix.
+
+## Build and checks
+
+Run from repository root unless noted. Docker is the portable build/deployment path:
+
+```sh
+docker compose build
+docker compose up -d --wait
+./deploy/docker/smoke.sh
+npm --prefix web/frontend ci
+npm --prefix web/frontend run typecheck
+npm --prefix web/frontend run check:cycles
+npm --prefix web/frontend run lint
+npm --prefix web/frontend test
+npm --prefix web/frontend run test:python-live
+python3 web/wasm/engine/audit_live_api.py
+python3 scripts/check-doc-links.py
+python3 scripts/check-python-cycles.py
 ```
-┌──────────────────────────────── the page (web/frontend, main thread) ────────────────────────────────┐
-│  mirror/      OpenVSP's windows, drawn from widget JSON; input → mirror events                        │
-│  viewport/    three.js 3D view: meshes, outlines, overlay, move gizmo, selection                      │
-│  viewer/      VSPAERO results viewer (.adb)                                                           │
-│  api/client.ts ── api.* calls ──► api/wasmEngine.ts  (loads the module, queues requests, polls take()) │
-└──────────────────────────────────────────────┬────────────────────────────────────────────────────────┘
-                                               │  call / take / takeBinary / mirrorEvent (thread-safe)
-┌──────────────────────────────── vsp.wasm (web/wasm/engine/engine.cpp) ───────────────────────────────┐
-│  OpenVSP's thread (PROXY_TO_PTHREAD): runs requests, pumps the FLTK GUI, watches the model            │
-│      ▼                                                                                                │
-│  OpenVSP (src/): geom_core (the model) · geom_api (VSP_Geom_API + Mirror* calls)                      │
-│                  gui_and_draw (FLTK screens + WebMirror) · util (ProcessUtil → WebProcess)            │
-└──────────────────────────────────────────────┬────────────────────────────────────────────────────────┘
-                                               │  spawn requests (VSPAERO)
-                              program.worker.js: vspaero.wasm / vsploads.wasm, one worker per run
-```
 
----
+Backend: from `agent/backend`, `uv sync --locked --extra dev`, then `uv run ruff check app tests`
+and `uv run pytest -q`. Frontend development: `npm --prefix web/frontend run dev` on :5173;
+production build: `npm --prefix web/frontend run build`. Engine artifacts must already exist.
 
-## 2. Repository map
+Native toolchain builds use PowerShell 7, emsdk and Ninja:
+`pwsh -File web/wasm/build_wasm.ps1` or `-Stage vsp -Targets vsp_wasm,vspaero,vsploads`.
+The script stages all six JS/WASM files into gitignored `web/frontend/public/wasm`.
+Use `python3 web/wasm/engine/gen_live_api.py` to regenerate the bridge.
 
-The upstream OpenVSP base lives primarily in `src/` and `Libraries/`, with targeted browser
-changes. `web/` contains the browser port, `agent/` its companion Agent service and skills,
-and `deploy/` the local deployment setup.
+Run the production guard matrix from a temporary working directory using an absolute path to
+`web/wasm/tests/production_guard/run.cmake`. It deliberately preserves its generated evidence.
+`web/wasm/tests/queue_turn_test.py` exercises bounded queue turns. Docker engine builds also run
+`vsp_wasm_smoke`, a model/tessellation/file round-trip test.
 
-### `web/` (browser application and engine)
+Browser console entry: `window.__webvspEngine.request('GET', '/model')`. Explicit browser test
+hooks use `?python=1`; `?dualWasmProbe=1` remains a compatibility alias. Keep test contexts and
+workspaces disposable. Production endpoints should be checked through the same-origin proxy.
 
-| Path | What |
-|---|---|
-| `web/frontend/` | The page: Vite + React 19 + TypeScript, three.js via @react-three/fiber and drei, zustand stores. |
-| `web/wasm/` | The engine: OpenVSP compiled to WebAssembly, headless FLTK, build scripts. |
-| `.github/workflows/pages.yml` | On every push to `main`: builds the engine, then the page with it, and deploys to GitHub Pages. |
+## Release and changes
 
-### The engine: `web/wasm/`
+`.github/workflows/pages.yml` preserves standalone GitHub Pages publishing from `main`.
+It pins Emscripten/CMake, caches libraries/FLTK and requires each JS/WASM pair. Docker ships the
+web app and Agent together, preserving `agent/.data`. See the deployment guide for backup,
+provider settings, rollback and host Ollama connectivity.
 
-| Path | Role |
-|---|---|
-| `build_wasm.ps1` | `-Stage libs|fltk|vsp|all`, `-Targets vsp_wasm,vspaero,vsploads`. Output → `web/frontend/public/wasm/` (gitignored). |
-| `toolchain.cmake` | Emscripten flags: everything with `-pthread -fwasm-exceptions`. OpenMP is disabled. |
-| `fltk/` + `patch_fltk.py` | A "headless" FLTK platform added to FLTK's sources: windows lay out but are never shown; non-blocking wait; text measured with canvas `measureText`. |
-| `engine/engine.cpp` | `main()` on a pthread (`PROXY_TO_PTHREAD`): request queue, change watcher, GUI pump, meshes. Exports `call`, `take`, `takeBinary`, `mirrorEvent`, `requestFull`, `processOutput`, `processExit`. The request list is in its header comment. |
-| `engine/gl_stub.c` | Do-nothing OpenGL, generated by `gen_gl_stub.py` from `gl_symbols.txt`. The GUI never draws with GL here. |
-| `engine/CMakeLists.txt` | Include paths (geom_core's, since the engine reads draw objects) and link options for `vsp_wasm` and the `vspaero`/`vsploads` worker programs. |
-| `engine/smoke.cpp` | Smoke test of the core build: builds a model, tessellates it, round-trips a .vsp3 (run with node). |
-| `serve.ps1` | Builds the page and serves the production build (with isolation headers) on :4173. |
-
-### The page: `web/frontend/`
-
-| Path | Role |
-|---|---|
-| `public/coi-sw.js` | Service worker adding the cross-origin isolation headers (SharedArrayBuffer needs them; GitHub Pages can't send them). |
-| `public/program.worker.js` | Runs one vspaero/vsploads per run, with copies of the working files. |
-| `vite.config.ts` | Relative base path (works under `/WebVSP/`), isolation headers for dev/preview. |
-| `src/main.tsx` | Makes the page cross-origin isolated (registers the service worker, reloads once), mounts `App`. |
-| `src/App.tsx` | Layout: top bar (mirrored menu, model name and save state, language switch, loading hint, errors), 3D view, the right tool dock, floating windows, results viewer. `isDocked()` decides docked vs floating. |
-| `src/store.ts` | Model store (zustand): tree, `geomsById`, `meshRev` (bumped per geom on change → mesh refetch), `valuesRev`, view requests, ortho. |
-| `src/api/client.ts` | `api.*` (model, geomTypes, bbox, mesh, pick, geomOrigin, moveGeoms, rotateGeoms, duplicateGeoms, setDrawType) and `connectEvents`. |
-| `src/api/wasmEngine.ts` | The engine's page side: loads the module, `wasmRequest(method, path)` → `call`, a polling loop over `take()` delivering results/events/mirror output, workspace file dialogs (`mirror/Dialogs.tsx`), `runProgram` for VSPAERO, `openViewer` for the results viewer. `window.__webvspEngine.request(...)` is exposed for the console. |
-| `src/api/mesh.ts` | Decoder for the `VSPM` mesh payload; the format is documented at its top. |
-| `src/api/types.ts` | Model tree, events, bbox. |
-| `src/mirror/` | The GUI mirror client: `types.ts` (message shapes), `store.ts` (windows, widgets, overlay, dialogs), `Window.tsx` (floating windows, menus, keyboard shortcuts, z-order), `ViewerOverlay.tsx` (fullscreen toggle), `Widgets.tsx` (one component per FLTK widget kind), `Custom.tsx` (GL sub-views and images), `Dialogs.tsx` (choice/alert/message prompts), `DeleteConfirm.tsx` (X / Delete's "are you sure"), `blenderKeys.ts` (Blender's keys), `fltk.ts` (FLTK constants, symbol labels, shortcuts). |
-| `src/viewport/Viewport.tsx` | Main 3D view: `GeomMesh` (surfaces, wireframe, outline), `Overlay` (mirrored draw objects), `BlankMarkers`, `MoveGizmo`, click selection. Tunables at the top (`BBOX_ALPHA`, `SECTION_BOX_ALPHA`, `OUTLINE_COLOR/WIDTH`, `MOVE_SNAP`, `GIZMO_AXIS_RADIUS`). |
-| `src/viewport/camera.tsx` | Camera shared with the results viewer: perspective/ortho with pose carry-over, orbit/pan/zoom-to-cursor, fit, view keys (Blender numpad), view toolbar. |
-| `src/viewport/transform.tsx` | Blender's G / R: the run's state, mouse driver, axis line, status bar, and the preview (`usePreview`) shared with the move gizmo. |
-| `src/viewport/KeysHelp.tsx` | The keyboard button beside the view toolbar and its list of the 3D view's keys. |
-| `src/viewer/` | VSPAERO results viewer: `adb.ts` (binary `.adb` reader, `.adb.cases`, `.polar`), `store.ts`, `ResultsViewer.tsx` (floating window, colour legend, case/coefficients panel), VSPAERO runs keep their results in `/work`. |
-| `src/WasmToolbar.tsx` | "Loading OpenVSP in your browser…" until the engine is ready. |
-
-### OpenVSP (C++) pieces WebVSP added or changed
-
-| File | Why |
-|---|---|
-| `src/gui_and_draw/WebMirror.{h,cpp}` | **The mirror.** Widget-tree JSON diffs, input events, GL-view draw objects, main-view overlay, prompts, `PickGeom`. ~2k lines; the heart of the GUI side. |
-| `src/gui_and_draw/VspDialogs.{h,cpp}` | `fl_choice`/`fl_alert`/`fl_message` and modal waits routed to the page in mirror mode. Screens call these instead of FLTK directly (many small edits in `*Screen.cpp`). |
-| `src/gui_and_draw/MirrorGL.{h,cpp}` | A hidden GL window/context for incidental GL work (backed by the stubs in WebAssembly); excluded from the mirror. |
-| `src/gui_and_draw/CrashTrace.{h,cpp}` | Stack traces on crashes in mirror mode. |
-| `src/gui_and_draw/MainGLWindow`, `SubGLWindow`, `VSPWindow`, `ScreenMgr`, `ManageGeomScreen`, `TreeIconWidget` | Hooks the mirror needs (camera/view state for GL views, hidden windows, `ManageGeomScreen::Toggle` for multi-select). |
-| `src/geom_api/VSP_Geom_API.{h,cpp}`, `GuiInterface.{h,cpp}` | API used by the engine: `Mirror*` (enable, pump, post event, take output, request full, pick), `MirrorGeomOrigin`, `MirrorMoveGeoms`, `MirrorRotateGeoms`, `MirrorDuplicateGeoms`, `MirrorFeatureLines`, `GetMeshGeomTriPnts`, `GetActiveGeoms`, `GetParmActiveFlag`. |
-| `src/geom_core/Vehicle.{h,cpp}` | `DuplicateGeomVec` for Shift+D: copies in place under the originals' parents, clipboard untouched. |
-| `src/geom_core/Geom.h` | `GetFeatureTessVec`: each surface's outline, so the mesh payload can split it by symmetric copy. |
-| `src/geom_core/ParmMgr.{h,cpp}`, `ParmUndo.h` | Undo groups (`BeginUndoGroup`/`EndUndoGroup`): changes in a group are one `UnDo()` step. |
-| `src/geom_core/MeshGeom`, `NGonMeshGeom` | Triangles for drawing Mesh / NGon Mesh geoms (`GetDrawTriPnts`). |
-| `src/geom_core/ScriptCall.h`, `ScriptMgr.cpp` | AngelScript registrations through calling-convention macros (generic wrappers in WebAssembly). |
-| `src/util/WebProcess.{h,cpp}`, `ProcessUtil.cpp` | Under Emscripten, external programs (vspaero, vsploads) are run by the page in workers. |
-| `src/external/sixseries/NACA_6_series.c`, `Airfoil.h` | Signature fixes that trap in WebAssembly. |
-| `src/vsp_aero/Solver/VSP_Solver.C`, `src/vsp_aero/CMakeLists.txt` | OpenMP guard; the desktop viewer is skipped in WebAssembly builds. |
-| `src/geom_core/MeshCommonSettings.cpp`, `src/cfd_mesh/SimpleMeshSettings.cpp` | `ParallelMeshFlag` defaults to off in WebAssembly builds: each mesher thread is a Web Worker, and starting them costs more than a typical model repays (a two-section wing: 9.5 s with one thread, 12.3 s with ten workers). The screens still show the flag, and a saved file keeps its own value. |
-| `VSP_NO_STEP` (CMake) | Builds without STEPcode. |
-
----
-
-## 3. How the GUI mirror works
-
-The core idea: **never reimplement a screen.** If something in an OpenVSP window looks or
-behaves wrong in the page, fix how it is mirrored (WebMirror.cpp / `mirror/*.tsx`), not the
-screen.
-
-### Engine → page
-
-`WebMirror::Pump(timeout)` runs on OpenVSP's thread between requests: it applies queued page
-events, runs the FLTK loop briefly, then `Diff()` walks every shown top-level window and emits
-messages, which the page collects with `take()`:
-
-- `{"t":"diff", full, windows, closed, widgets, removed}`: windows (`role` = `main`, `browser`
-  for the Geom Browser, `geom` for geom editors, `screen` for other screens, `dialog`; plus
-  designed size `dw/dh` and `rs` when FLTK lets it be resized) and widgets (id, parent, kind, rect, label, colours, value, state,
-  bound parm, kind-specific fields like menu items, tree items, browser lines, table cells,
-  GL draw objects, SVG for plots). Only changes are sent unless `full`.
-- Plots (`Vsp_Canvas`) and their axes (`Ca_Axis_`, kind `canvas` too) are captured as SVG. A
-  plot carries `plot: 1` (and `pcb: 1` if it handles clicks itself) and its axes' value-to-pixel
-  maps (`px`, `py`, `py2` from `AxisMap`: the hover readout's coordinates); the page's `plot` event
-  (`PlotImage` in `mirror/Custom.tsx`) pans, zooms or resets it. `PlotEvent` / `ApplyPlotView` in
-  WebMirror.cpp keep a window per plot as fractions of the ranges its screen sets, reapplied
-  before each capture (screens set their axis ranges again whenever they update). Axes have no
-  box of their own; they're captured on `AXIS_BACKGROUND`, the gray the page's `.m-image`
-  filter turns into the window background (keep the two in step).
-- `{"t":"dialog", seq, kind, ...}`: a prompt (`choice`, `alert`, `message`, `file`). Choices and
-  file choosers block OpenVSP's thread (still pumping) until the page answers. File choosers
-  are drawn by the page (`Dialogs.tsx`) and answered with a `/work` path; the engine receives
-  that answer through the normal `dialog` event.
-- `{"t":"overlay", objs}`: what the main 3D view shows besides the model (§5). At most every
-  200 ms, only when changed.
-
-`wasmEngine.ts` wraps them as `{type: 'mirror', msgs}` events for `App.tsx`; a full snapshot is
-requested when the page connects (`requestFull`).
-
-### Page → engine
-
-`sendMirror(event)` (`mirror/store.ts`) posts flat JSON events (numbers and strings) through
-`mirrorEvent`, applied by `ApplyEvent()` in WebMirror.cpp. Ops: `set` (value + callback),
-`click`, `check`, `pick` (menu item), `tab`, `browser`, `tree_icon`, `text`, `key`, `mouse`
-(replayed mouse events, for trees/canvases/GL views), `plot` (pan, zoom or reset a plot),
-`resize`, `close`, `dialog` (prompt answers), `full`.
-
-### Page side
-
-`mirror/store.ts` holds windows and widgets by id and children by `win:parent`.
-`Widgets.tsx` draws each widget at its exact FLTK position with a component per `kind`.
-`Window.tsx` draws floating windows (with resize grips when `rs`: resizing sends `resize`, and
-the real window re-lays itself out, never below `dw/dh`) and handles menu shortcuts.
-`RightToolDock.tsx` is the single resizable right dock: its rail opens Geometry, Workspace,
-Python, Agent and Inspector panels. The Geometry panel shows the `browser` window and the first
-docked editor (`isDocked` in `App.tsx`: `geom` windows except Group Modifications, and the Vehicle
-screen). Resizing the dock resizes the real FLTK windows so they re-lay out.
-
----
-
-## 4. Requests, events and model changes
-
-The page calls `api.*` (`client.ts`) → `wasmRequest(method, path, body)` (`wasmEngine.ts`), which
-maps routes to engine ops (`call(id, op, a, b, value)`); results come back through `take()`
-(JSON) or `takeBinary(id)` (meshes). Engine ops: `model`, `geomTypes`, `bbox`, `mesh`,
-`addGeom`, `deleteGeoms`, `setParm`, `move`, `rotate`, `drawType`, `duplicate`, `origin`, `newModel`, `readFile`, `writeFile`,
-`pick`. Most editing happens through the mirrored GUI, not the API.
-
-Model changes:
-
-1. The user edits through a mirrored widget, or the page calls an op.
-2. OpenVSP updates.
-3. The engine's watcher polls `GetAndResetUpdateCount()` and a tree signature, fingerprints each
-   geom's parm values (a child includes its parent's, since it moves with it), and emits
-   `{"type":"model_changed", rev, tree, changed, removed}`.
-4. `store.handleEvent` bumps `meshRev[id]` for changed geoms and reloads the tree if needed.
-5. `GeomMesh` refetches its mesh when its `meshRev` changes.
-
-Selection is OpenVSP's: the tree's `active` list comes from `GetActiveGeoms()`. Clicking in the 3D
-view calls `api.pick(id, toggle)` → `MirrorPickGeom` → `ManageGeomScreen::Set` / `Toggle`, so the
-Geom Browser and editors follow.
-
-### Files
-
-The module's in-memory file system is the whole workspace: the user's files live under `/work`
-and nothing is linked back to the user's disk. GUI file choosers are drawn by the page
-(`mirror/Dialogs.tsx`): opening lists or uploads files into `/work`, saving names a path inside
-it, and the answer goes back as a workspace path. Uploads are one-shot copies (`stageImport`);
-OpenVSP's writes stay in `/work`. Downloading a copy is an explicit Workspace-panel action.
-
-`/work` is restored from IndexedDB on every load (`api/workspacePersistence.ts`): files, folders
-and mtimes are committed atomically with a monotonically increasing revision, so a second tab
-cannot overwrite what another has committed (it turns read-only and asks the user to download).
-`wasmEngine.ts` checkpoints changes every 500 ms and after every save, solver write-back and
-Python run. Model autosave still restores only the model, as an unsaved draft.
-
-The Workspace panel (`workspace/WorkspacePanel.tsx`) behaves like a file manager and never shows
-the `/work` prefix: rows are names relative to the folder being shown (the breadcrumb walks up),
-and clicking one selects it and moves the keyboard there (Ctrl/Command-click toggles, Shift-click
-extends, arrows move, Ctrl/Command+A selects all, Ctrl/Command+C copies the relative paths, F2
-renames, Enter opens a file or enters a folder, Backspace or Alt+Up goes up, Delete deletes).
-The breadcrumb's current folder is plain text; only what can be clicked is a button. The context
-menu carries icons,
-sections and the shortcut hints, and its actions apply to the whole selection. Selecting several
-entries and choosing Download/Delete acts on all of them; a folder deletes recursively after its
-own confirmation. "New folder" (the toolbar button, the menu, or Ctrl/Command+Shift+N) creates a
-folder in the current one and starts renaming it. Renaming the open model's file also points the
-live model at the new name, so Save keeps writing there. A healthy workspace shows no status
-banner; the panel only reports a failed or read-only workspace.
-
-Python sees the same `/work`: `dualWasmProbe/sharedFsMount.ts` mounts a bridge-backed file system
-into Pyodide, and `api/pythonSharedFs.ts` performs each operation against the engine's own FS, so
-ordinary `open()` / `pathlib` and `vsp.ReadVSPFile()` share files during one run. All paths are
-resolved with `checkedWorkspacePath` (canonical, no `..`, no symlinks); program working folders
-and write-backs are confined to `/work` too.
-
-The generic `liveApi` bridge (the signature-driven table in `gen_live_api.py`) guards its file
-arguments the same way: the generator emits `FILE_ARGUMENTS` (function -> parameter positions,
-detected from parameters named `file_name`/`filename`/`fname`) into
-`python/live_api_table.py`, and `openvsp_live.py` resolves those arguments inside `/work` before
-dispatch. `SetBackground3DRelativePath` is exempt: it stores a path resolved later against the
-model file, not one opened now. `scripts/test-live-files.py` fails if a hand-written facade
-function takes a file name without calling `_resolve_path`.
-
-### Python API (`dualWasmProbe/python/`)
-
-OpenVSP's Python API runs in Pyodide and reaches the same engine. Two halves:
-
-- **Generated**: `gen_live_api.py` reads `VSP_Geom_API.h`, keeps every function whose
-  parameters are plain inputs and whose return is a scalar, `vec3d` or a simple vector, and
-  writes `engine/live_api_table.inc` (C++ dispatch) and `python/live_api_table.py`
-  (`SHAPES`, `FUNCTIONS`, `DEFAULTS`, `ALIASES`, `FILE_ARGUMENTS`). **Run it after touching the
-  header**, from the repository root: `python3 web/wasm/engine/gen_live_api.py`. Never edit
-  either generated file by hand.
-- **Hand-written** (`openvsp_live.py`): everything the table cannot express -- overloads
-  (`ComputeFeaMesh`), C++ out-parameters returned as tuples (`GetBBoxSet`, `CalcAtmosphere`,
-  the `*Vec*` surface queries), `Matrix4d`, and the analysis/VSPAERO/result-tree calls.
-
-`python3 web/wasm/engine/audit_live_api.py` re-checks the bridge against the header: every
-bridged name exists with matching parameter and return types, drops only defaulted parameters,
-passes no out-parameter as an input, has a C++ table entry, and that shapes, aliases and file
-arguments all resolve. Run it with the generator; it prints one line per problem and exits 1.
-
-File-name arguments are resolved inside `/work` before dispatch (see §4). Four `Mirror*`
-functions (`MirrorMoveGeoms`, `MirrorRotateGeoms`, `MirrorDuplicateGeoms`, `FindGeomClones`)
-stay unbound: they are the engine's own entry points behind `api.moveGeoms` and friends, and a
-second Python spelling would only confuse.
-
-Host tests for this layer are `web/frontend/scripts/test-live-*.py` (plain `unittest`, no browser);
-they check argument packing and the `/work` rules. The live behaviour is checked in the browser
-through `?dualWasmProbe=1` and `window.__runPython(code)`.
-
-### Mesh payload (`VSPM`)
-
-Written by `MeshBytes` (`engine.cpp`), read by `decodeMesh` (`api/mesh.ts`, which documents the
-format): surfaces as u/w grids (or a triangle list for Mesh Geoms), then the outline (feature
-line segments from `MirrorFeatureLines`), then per-surface parts for Mesh / NGon Mesh geoms.
-Those come from the geom's own wire/shade draw objects (`TagSurfaces` in `engine.cpp`, which
-includes geom_core headers directly): one surface per tag, its colour-wheel colour when the
-desktop colours it (always for NGon meshes; Mesh geoms drawn by tag), and the tag's polygon
-edges for NGon meshes. Then a flag per surface (bit 0: a disk, `DISK_SURF`, drawn at
-`DISK_ALPHA` when shaded). Last, per OpenVSP surface (symmetric copies included): which written
-surface it is, the surface it is a copy of, its share of the outline points, and its transform
-(`Geom::GetTransMatVec`); `copyMaps` in `Viewport.tsx` turns these into each copy's map from
-its original, so a move or rotation preview is drawn mirrored on the copies (S·P·S⁻¹).
-**Change the writer and the reader together.**
-
----
-
-## 5. The 3D view (`viewport/`)
-
-- **Surfaces**: per geom, shaded mesh + u/w grid lines + outline (drei `Line`). Draw type per
-  geom from the Geom Browser (wire / hidden / shade / none). Mesh / NGon Mesh tags get their own
-  materials: shaded in a tint of the tag colour, edges in the colour (NGon meshes draw their
-  polygon edges, not the triangles').
-- **VSPAERO's geometry**: Launch Solver leaves an NGon mesh (`MeshGeom_NGon`) of what it solved
-  on, shown, as the desktop does; control surfaces in a used group are tags of their own.
-- **Overlay**: `MainOverlayJson()` in WebMirror.cpp sends draw objects the page doesn't get
-  from meshes:
-  - the screens' own draw objects (main GL window's objects minus the vehicle's), such as the
-    Mass Properties CG;
-  - from the vehicle's geoms: anything whose `m_GeomID` starts with `BBOXHEADER` (selection
-    and wing-section boxes, tagged `box: 1|2`) or `XSECHEADER` (cross sections, skinning and
-    blending vectors), hinge geoms whole, and **blank geoms as `{"t":"blank", id, sel, p}`
-    markers** (drawn as clickable HTML circles).
-  Visibility follows OpenVSP's own `m_Visible`, so the page shows what the desktop shows.
-  Overlay items are drawn on top (no depth test).
-- **Move gizmo** (`MoveGizmo`): drei `TransformControls` on an empty object at the mean of the
-  selected origins (`api.geomOrigin`). Dragging only offsets the drawn meshes
-  (`usePreview`); on release `api.moveGeoms(ids, delta)` → `MirrorMoveGeoms`, which
-  converts the world delta into each geom's abs/rel location frame, skips geoms that follow a
-  selected ancestor, and sets the parms inside one undo group. `keepArrowsOutward` patches the
-  gizmo so arrows always point +X/+Y/+Z and thickens its axis lines.
-- **Clicks**: a click on a mesh picks it; Shift/Ctrl/Cmd toggles; a click on nothing (not a
-  drag, not on the gizmo) deselects.
-- **Blender keys** (`mirror/blenderKeys.ts`): A, Alt+A, H, Shift+H, Alt+H press the Geom
-  Browser's own buttons (Sel All, NoShow, Show Only, Show) or pick nothing, so they act on the
-  whole selection exactly as the buttons do; Alt+H first adds the hidden geoms to the selection,
-  then presses Show. Z / Shift+Z set draw types through `api.setDrawType` (engine `drawType`).
-  Shift+D: `api.duplicateGeoms` (engine `duplicate` → `MirrorDuplicateGeoms` →
-  `Vehicle::DuplicateGeomVec`, which copies with `CopyGeomVec` and puts each copy under its
-  original's parent; the clipboard is untouched), then `startTransform('move', copies)`.
-  X / Delete: `askDelete` (`mirror/DeleteConfirm.tsx`, an "are you sure" prompt that holds the
-  keyboard while open), then the Geom Browser's Delete (OpenVSP's own delete and clone prompt).
-  The listener runs in the capture phase so that while G / R runs, its keys (X, digits, R...)
-  never reach the view keys or OpenVSP's menu shortcuts; plain R replaces OpenVSP's
-  View > Set Rotation Center shortcut. `viewport/KeysHelp.tsx` lists the keys (the floating
-  keyboard button by the toolbar); keep it in step.
-- **G / R** (`viewport/transform.tsx`): `useTransform` holds the run (mode, ids, their origins,
-  locked axis, typed value, mouse result); `TransformDriver` in the active pane turns mouse moves
-  into a move (in the view plane through the selection, or along the locked axis as drawn on
-  screen) or an angle (around the selection on screen); `TransformAxisLine` draws the locked
-  axis; `TransformHud` shows the value. The preview (`usePreview`, shared with the move gizmo)
-  only moves the drawn meshes (`previewMatrix`), until each geom's new mesh arrives. Applying calls
-  `api.moveGeoms` or `api.rotateGeoms` → `MirrorRotateGeoms`, which turns each model matrix about
-  the geom's own origin and converts it back to its abs/rel location and rotation as
-  `GeomXForm::ComposeModelMatrix` does, in one undo group.
-- **Camera**: `camera.tsx`, shared with the results viewer. View requests wait until the orbit
-  controls are bound to the current camera, the camera is of the requested projection and the
-  view has a size; a new camera only inherits the pose of one that was framed. Moves to a view
-  are animated (`go`, `blendDirection`: elevation and azimuth separately, `VIEW_MOVE_MS`); the
-  first framing snaps, and a mouse drag stops a move. Fitting (`fit`, F) puts the model's
-  bounding sphere across `FIT_SCALE` of the view's shorter side; `center` (C, View > Center and
-  Center All through `VIEW_ITEMS` in `mirror/Window.tsx`) only pans to the model, keeping the
-  zoom. Numpad 4 / 6 / 8 / 2 turn `ORBIT_STEP` (30°); 8 / 2 step the elevation, held within
-  `MAX_ELEVATION` (Z stays up, so the view can't go over a pole). `StableOrbitControls` keeps
-  one set of orbit controls for the life of a pane and hands it the new camera on a projection
-  switch, so a drag carries on across it. An orthographic camera keeps its framing when the view
-  resizes.
-- **Auto perspective**: each pane's `autoOrtho` (`withView` in `Viewport.tsx`): axis views
-  (`AXIS_VIEWS`) switch to orthographic, turning away (`OFF_AXIS_VIEWS`, or `RotateWatch` as soon
-  as the mouse turns the view) goes back to perspective only if it switched automatically; 5 or
-  the projection button clears it. The orientation gizmo's balls go through `onAxisView` (our
-  views, not drei's animation).
-- **Panes**: `Viewport` splits into one, two or four panes (`layout` in the store, remembered),
-  each its own `<Canvas>` with its own camera and `Scene`. View choices (toolbar, keys, the View
-  menu through `viewRequest`) go to the active pane; `refitAll` (a model loaded or replaced)
-  frames the model in every pane from its own view. Meshes are fetched once for panes asking
-  together (`fetchMesh`); per-pane frame state goes through `PaneViewContext`. Changing the
-  layout fades the panes out and in (`changeLayout`, `LAYOUT_FADE_MS`, `LAYOUT_SETTLE_MS`), with
-  no input meanwhile.
-- **Grid**: `GroundGrid`, plain line segments rebuilt when the zoom level changes: the finest
-  round spacing at least `GRID_MIN_PIXELS` apart plus the next (10x) brighter, the finer fading
-  out; red X / green Y axes; fades out from the model's footprint to `GRID_FADE_END` times it.
-  The footprint is every geom's, hidden ones too (`api.bboxAll`, engine `bbox` with a="all").
-- **Menus**: `buildMenu` (`mirror/Window.tsx`) leaves out `HIDDEN_ITEMS` (File > Preferences).
-  File > Open, Save and Save As go through the workspace dialogs; a model already in `/work`
-  saves in place without a dialog.
-
----
-
-## 6. VSPAERO
-
-- `vspaero` and `vsploads` are separate WebAssembly programs (built with `-Targets
-  vspaero,vsploads`). `ProcessUtil` (under `__EMSCRIPTEN__`) asks the page through
-  `WebProcess`; `wasmEngine.ts` `runProgram` starts a `program.worker.js` per run, copies the
-  working files in, streams output back (`processOutput`), copies written files back and reports
-  the exit (`processExit`). The engine creates placeholder files `/bin/vspaero` etc. and calls
-  `SetVSPAEROPath("/bin")` so OpenVSP finds them. Single-threaded (no OpenMP).
-- **Run timer**: `api/solverRun.ts`. A run lasts while the VSPAERO window's Kill Solver button
-  is active (watched in `mirror/Window.tsx`, `setSolverRunning`) and counts only if `vspaero` was
-  launched during it (the button flickers on as the window appears); `vspaero`'s exit code says
-  how it ended. `SolverTimer` shows it in that window's title bar.
-- **Results**: a run's files stay in `/work`, beside the model (`vspaero`'s last argument names
-  the model; the worker copies everything it wrote back before the engine sees the exit). The
-  periodic workspace checkpoint and an explicit save after write-back keep them across reloads;
-  the user downloads copies from the Workspace panel.
-
-- **Results viewer**: `vspviewer` launches are intercepted by `openViewer` in `wasmEngine.ts`,
-  which reads `<base>.adb`, `.adb.cases` and `.polar` and opens `viewer/ResultsViewer.tsx`. Its
-  wakes are drawn past their end and faded out (`WAKE_FADE_LENGTH`, `WAKE_FADE_STEPS` in
-  `buildWakes`) instead of the desktop viewer's infinite wakes. The
-  `.adb` layout is checked against the writers in `src/vsp_aero/Solver/VSP_Solver.C` (magic
-  `-123789456`, +3 for v3).
-
----
-
-## 7. Building, running, testing
-
-Windows, PowerShell. Paths relative to the repo root.
-
-| Task | Command |
-|---|---|
-| Build the engine (first time) | `web\wasm\build_wasm.ps1` |
-| Rebuild after C++ changes in `src/` | `web\wasm\build_wasm.ps1 -Stage vsp -Targets vsp_wasm` (add `vspaero,vsploads` if the solver changed) |
-| Dev server | `cd web\frontend; npm run dev` → http://localhost:5173/ |
-| Test the page | `cd web\frontend; npm test` |
-| Type-check the page | `cd web\frontend; npm run typecheck` |
-| Check runtime import cycles | `cd web\frontend; npm run check:cycles` |
-| Production build + preview | `web\wasm\serve.ps1 -Open` → http://localhost:4173/ |
-| Regenerate the Python bridge | `python3 web/wasm/engine/gen_live_api.py` (after a header change) |
-| Audit the Python bridge | `python3 web/wasm/engine/audit_live_api.py` |
-| Python bridge host tests | `cd web/frontend; for f in scripts/test-live-*.py; do python3 "$f"; done` |
-
-Toolchain on the maintainer's machine: emsdk at `..\emsdk`, ninja at `..\tools\ninja\bin`,
-Node at `C:\Program Files\nodejs`. Hard-refresh the page after rebuilding the engine (the
-module is cached). The browser console has `__webvspEngine.request('GET', '/model')` for poking
-the engine directly.
-
-### Releasing
-
-A push to `main` that touches `src/`, `Libraries/`, `web/` or the workflow is the whole release
-where GitHub Pages is enabled for that repository: `pages.yml` builds the engine (Linux;
-Emscripten and CMake pinned in `EMSDK_VERSION` and `CMAKE_VERSION`; `build_wasm.ps1` under
-PowerShell 7), then the page with that engine in it, then deploys to GitHub Pages. Nothing is
-built or uploaded by hand, but a fork still needs Pages and the workflow environment configured.
-
-- The libraries and FLTK are cached (keyed on `Libraries/`, `src/cmake/VSP_Version.cmake`,
-  `web/wasm/fltk/`, the toolchain and the build script); OpenVSP compiles through ccache. A
-  first or library-changing run rebuilds everything (about 10 minutes); an ordinary push
-  rebuilds only what changed.
-- Building on Linux turned up library quirks the Windows build never hit, now handled for
-  WebAssembly builds: delabella adds `-mfma` on x86-64 hosts (so it also gets `-msimd128`), and
-  Eigen builds a Fortran LAPACK when a Fortran compiler is around (so only its headers are
-  installed). Older CMake versions read FLTK's type-size checks wrongly, hence the pinned CMake.
-- `workflow_dispatch` runs it on any branch (builds everything; only `main` deploys).
-- Changing the Emscripten version: update `EMSDK_VERSION` (and `CCACHE_COMPILERCHECK`) in the
-  workflow, and the version in `build_wasm.ps1`'s comment.
-
----
-
-## 8. Conventions and traps
-
-- **Repos and branches.** Work on `main`, tracking `origin/main`; this checkout's origin is the
-  fork shown by `git remote -v`. Pushing `main` deploys only where Pages is configured for that
-  repository. If an `upstream` remote points at OpenVSP, use it only for pulling releases and
-  **never push to it**.
-- **Commits**: only when asked; no AI co-author or "Generated with" lines.
-- **Threading.** All OpenVSP calls happen on OpenVSP's pthread in the module. The page reaches
-  it only through the exported, thread-safe functions; WebMirror's `PostEvent` and
-  `TakeOutput` are its thread-safe entry points.
-- **Adding an operation**: the API function (C++, `VSP_Geom_API.{h,cpp}` with a doc comment), an
-  `op` in `engine.cpp` `Run()` and its header comment, a route in `wasmRequest`
-  (`wasmEngine.ts`), and `api.*` in `client.ts`. Rebuild the engine. A new native function that
-  fits the bridge needs only a rerun of `gen_live_api.py` and the audit.
-- **Undo.** The page's undo is OpenVSP's parm undo (Edit > Undo, through the mirrored menu).
-  Parms set with `Set()` are not recorded; use `SetFromDevice()` like the GUI does, inside
-  `BeginUndoGroup`/`EndUndoGroup` when one user action changes several parms.
-- **zustand selectors** must return stable values: use shared empty constants (`NO_GEOMS`,
-  `NO_IDS`) instead of `?? []`, or the component re-renders forever.
-- **Line endings.** Some files are CRLF and some LF. Edit tools handle it; scripted edits must
-  preserve the file's existing endings.
-- **Shell.** Bash heredocs mangle backslashes: write files containing `\t`, `\n`, `\\` with an
-  editor tool, not a heredoc.
-- **WebGL lines are 1 px.** For thicker lines use drei `Line` (Line2) or meshes.
-
-## 9. Not supported yet, and known OpenVSP issues
-
-- STEP export (`VSP_NO_STEP`), multithreaded VSPAERO, CalculiX, the desktop VSPAERO viewer (the
-  page's viewer replaces it).
-- The page's results viewer: control surfaces, rotors, cut planes, coarse mesh levels, surface
-  selection, export.
-- OpenVSP (desktop too) doesn't save NGon mesh data to `.vsp3` files (`NGonMeshGeom::EncodeXml`
-  writes an empty node), and Mesh > Other > Convert to NGon Mesh on a Mesh loaded from a file
-  crashes; in the browser that crash stops the engine. Converting a Mesh made in the session
-  works.
+Use `rg` to find callers, including string registries, scripts, generated/build edges and public
+hooks, before deletion. Keep changes reviewable; preserve behavior with appropriate regression
+checks. Do not commit, push, publish or alter unrelated user data unless the user requests it.

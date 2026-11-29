@@ -7,6 +7,7 @@ disk that a restarted process can tell what was running.
 from __future__ import annotations
 
 import threading
+import time
 import traceback
 import uuid
 from dataclasses import dataclass, field
@@ -87,6 +88,7 @@ class TaskRunner:
         self._cancel_flags: dict[str, threading.Event] = {}
         self._slots = threading.Semaphore(workers)
         self._lock = threading.Lock()
+        self._closing = False
         self.hosts.on_connect(lambda _host: self.resume_waiting())
         self.hosts.on_disconnect(self.pause_for_host_loss)
 
@@ -106,6 +108,9 @@ class TaskRunner:
         payload: dict[str, Any] | None = None,
         requires_host: bool = False,
     ) -> Task:
+        with self._lock:
+            if self._closing:
+                raise RuntimeError("Task runner is shutting down")
         task = Task(
             id=new_id(),
             project_id=project_id,
@@ -132,14 +137,25 @@ class TaskRunner:
         thread = threading.Thread(target=self._run, args=(task.id, payload or {}), daemon=True,
                                   name=f"task-{task.id}")
         with self._lock:
+            if self._closing:
+                self._finish(task, TaskStatus.cancelled, {"message": "service shutting down"})
+                return task
             self._threads[task.id] = thread
             self._cancel_flags[task.id] = threading.Event()
-        thread.start()
+            thread.start()
         return task
 
     # ---------------------------------------------------------------- run
 
     def _run(self, task_id: str, payload: dict[str, Any]) -> None:
+        try:
+            self._execute(task_id, payload)
+        finally:
+            with self._lock:
+                self._threads.pop(task_id, None)
+                self._cancel_flags.pop(task_id, None)
+
+    def _execute(self, task_id: str, payload: dict[str, Any]) -> None:
         with self._slots:
             task = self.database.get_task(task_id)
             if task is None or task.status in TERMINAL_TASK_STATUSES:
@@ -202,6 +218,8 @@ class TaskRunner:
 
     def resume_waiting(self) -> list[Task]:
         """Dispatch the tasks that were waiting for a host."""
+        if self._closing:
+            return []
         resumed: list[Task] = []
         for task in self.database.list_tasks_by_status(TaskStatus.waiting_for_host):
             self._dispatch(task)
@@ -225,6 +243,8 @@ class TaskRunner:
 
     def _dispatch(self, task: Task) -> None:
         with self._lock:
+            if self._closing:
+                return
             current = self.database.get_task(task.id)
             prior = self._threads.get(task.id)
             if (current is None or current.status in TERMINAL_TASK_STATUSES or current.cancellation_requested
@@ -240,6 +260,18 @@ class TaskRunner:
             thread.start()
 
     # -------------------------------------------------------------- control
+
+    def close(self, timeout: float = 5.0) -> bool:
+        with self._lock:
+            self._closing = True
+            for flag in self._cancel_flags.values():
+                flag.set()
+            threads = list(self._threads.values())
+        deadline = time.monotonic() + timeout
+        for thread in threads:
+            if thread is not threading.current_thread():
+                thread.join(max(0, deadline - time.monotonic()))
+        return all(not thread.is_alive() for thread in threads)
 
     def cancel(self, task_id: str) -> Task | None:
         with self._lock:

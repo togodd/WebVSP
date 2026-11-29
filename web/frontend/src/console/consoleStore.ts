@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { resetSession, runInConsole, type ConsoleRun } from '../dualWasmProbe/pythonConsole'
+import { resetSession, runInConsole, type ConsoleRun } from '../python/pythonConsole'
 
 export interface ConsoleEntry {
   id: number

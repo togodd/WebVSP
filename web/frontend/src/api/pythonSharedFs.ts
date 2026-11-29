@@ -1,6 +1,6 @@
 // Page side of the Pyodide mount. Engine MEMFS operations and the guards
 // preceding them run in the same page turn as Emscripten's proxied FS calls.
-import { WORK_ROOT, FS_CHUNK, FS_HEADER, FS_ERRNO as E, type FsRequest } from '../dualWasmProbe/sharedFsProtocol'
+import { WORK_ROOT, FS_CHUNK, FS_HEADER, FS_ERRNO as E, type FsRequest } from '../python/sharedFsProtocol'
 
 interface Stat { mode: number; size: number; atime: Date; mtime: Date; ctime: Date }
 interface Stream { fd: number | null }

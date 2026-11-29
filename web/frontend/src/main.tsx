@@ -10,8 +10,8 @@ installBrowserReadApi()
 
 // Explicitly opted-in entry point for the browser tests in web/frontend/scripts:
 // user Python against the live page model. There is no product UI here.
-if (new URLSearchParams(window.location.search).get('dualWasmProbe') === '1') {
-  void import('./dualWasmProbe/syncProbe').then(({ runSyncScript }) => {
+if (['python', 'dualWasmProbe'].some(key => new URLSearchParams(window.location.search).get(key) === '1')) {
+  void import('./python/pythonBridge').then(({ runSyncScript }) => {
     ;(window as unknown as Record<string, unknown>).__runPython = runSyncScript
   })
   // Test seam for the Python file-I/O prototype: bytes cross the page boundary as

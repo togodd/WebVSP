@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import queue
 import threading
+import time
 from typing import Any, Callable
 
 
@@ -34,12 +35,21 @@ class RunQueue:
             for thread in self._threads:
                 thread.start()
 
-    def stop(self) -> None:
+    def stop(self, timeout: float = 5.0) -> bool:
         self._stop.set()
-        self._queue.put(("", ""))  # wake the loop
+        for _ in self._threads:
+            self._queue.put(("", ""))
+        deadline = time.monotonic() + timeout
+        for thread in self._threads:
+            if thread is not threading.current_thread():
+                thread.join(max(0, deadline - time.monotonic()))
+        return all(not thread.is_alive() for thread in self._threads)
 
     def submit(self, thread_id: str, run_id: str) -> None:
-        self._queue.put((thread_id, run_id))
+        with self._lock:
+            if self._stop.is_set():
+                raise RuntimeError("Agent queue is shutting down")
+            self._queue.put((thread_id, run_id))
 
     def busy(self) -> bool:
         return not self._queue.empty()
@@ -74,7 +84,9 @@ class RunService:
         self._graph_locks_guard = threading.Lock()
         self.queue = RunQueue(self._execute)
         self.queue.start()
-        threading.Thread(target=self._watch, name="agent3-watchdog", daemon=True).start()
+        self._stop = threading.Event()
+        self._watchdog = threading.Thread(target=self._watch, name="agent3-watchdog", daemon=True)
+        self._watchdog.start()
         # Reaping belongs to process start, not to a request that may already own a
         # run; calling it here would mark the caller's own run as interrupted.
 
@@ -83,7 +95,21 @@ class RunService:
         self._reap()
 
     def submit(self, thread_id: str, run_id: str) -> None:
+        if self._stop.is_set():
+            raise RuntimeError("Agent service is shutting down")
         self.queue.submit(thread_id, run_id)
+
+    def close(self, state: Any, timeout: float = 5.0) -> bool:
+        from app.agent3.langchain_engine import cancel_run
+
+        self._stop.set()
+        for run in self.store.list_runs_by_status("running"):
+            thread = self.store.get_thread(run.thread_id)
+            if thread and thread.status == "running":
+                cancel_run(state, run.id)
+        stopped = self.queue.stop(timeout)
+        self._watchdog.join(timeout=1)
+        return stopped and not self._watchdog.is_alive()
 
     def graph_lock(self, thread_id: str):
         with self._graph_locks_guard:
@@ -106,10 +132,7 @@ class RunService:
 
     def _watch(self) -> None:
         """A run whose thread died must not block the queue or claim to be running."""
-        import time
-
-        while True:
-            time.sleep(120)
+        while not self._stop.wait(120):
             try:
                 self._reap_stale()
             except Exception:

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { FS_ERRNO } from '../dualWasmProbe/sharedFsProtocol'
+import { FS_ERRNO } from '../python/sharedFsProtocol'
 import { createWorkspaceChanges, type WorkspaceChangeOptions, type WorkspaceChangeOwner } from './workspaceChanges'
 import {
   WorkspaceRevisionConflict, workspaceRevision,

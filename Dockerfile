@@ -19,16 +19,19 @@ ENV CMAKE_BUILD_PARALLEL_LEVEL=${BUILD_JOBS} \
     CCACHE_COMPILERCHECK=content
 WORKDIR /src
 COPY Libraries/ Libraries/
-COPY src/ src/
-COPY web/wasm/ web/wasm/
+COPY src/cmake/VSP_Version.cmake src/cmake/
+COPY web/wasm/toolchain.cmake web/wasm/build_wasm.ps1 web/wasm/
+COPY web/wasm/fltk/ web/wasm/fltk/
 RUN --mount=type=cache,target=/root/.cache/ccache \
     /bin/bash -c 'source /emsdk/emsdk_env.sh && pwsh -NoProfile -File web/wasm/build_wasm.ps1 -Stage libs'
 RUN --mount=type=cache,target=/root/.cache/ccache \
     /bin/bash -c 'source /emsdk/emsdk_env.sh && pwsh -NoProfile -File web/wasm/build_wasm.ps1 -Stage fltk'
+COPY src/ src/
+COPY web/wasm/engine/ web/wasm/engine/
 COPY examples/ examples/
 COPY TestXSec.fxs LICENSE README.md CHANGELOG.md vspIcon.png ./
 RUN --mount=type=cache,target=/root/.cache/ccache \
-    /bin/bash -c 'source /emsdk/emsdk_env.sh && pwsh -NoProfile -File web/wasm/build_wasm.ps1 -Stage vsp'
+    /bin/bash -c 'source /emsdk/emsdk_env.sh && pwsh -NoProfile -File web/wasm/build_wasm.ps1 -Stage vsp && cmake --build build/vsp-wasm --target vsp_wasm_smoke && node build/vsp-wasm/wasm_engine/vsp_wasm_smoke.js'
 RUN set -e; for f in vsp vspaero vsploads; do \
         test -s "web/frontend/public/wasm/$f.js" || exit 1; \
         test -s "web/frontend/public/wasm/$f.wasm" || exit 1; \
@@ -48,12 +51,14 @@ ENV VSP_API_DIR=/api-source VSP_PYTHON_PACKAGES_DIR=/python-source VSP_EXAMPLES_
 COPY --from=engine /src/web/frontend/public/wasm/ public/wasm/
 RUN VITE_WEBVSP_AGENT_SAME_ORIGIN=1 npm run build
 
-FROM nginx:1.27-alpine AS runtime
+FROM nginx:1.27-alpine AS runtime-base
 COPY deploy/docker/nginx.conf /etc/nginx/conf.d/default.conf
-COPY --from=frontend /app/dist/ /usr/share/nginx/html/
 # Keep the upstream license and source URL available with the distributed build.
 COPY LICENSE /usr/share/nginx/html/LICENSE
 COPY deploy/docker/SOURCE.txt /usr/share/nginx/html/SOURCE.txt
 EXPOSE 80
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
     CMD wget -q -O /dev/null http://127.0.0.1/healthz || exit 1
+
+FROM runtime-base AS runtime
+COPY --from=frontend /app/dist/ /usr/share/nginx/html/

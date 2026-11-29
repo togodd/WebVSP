@@ -102,7 +102,30 @@ endif()
 find_program(cxx NAMES c++ g++ clang++)
 if(cxx)
     get_filename_component(repo "${fixture}/../../../.." ABSOLUTE)
-    foreach(source IN ITEMS "${repo}/src/geom_core/Parm.cpp" "${repo}/web/wasm/engine/engine.cpp" "${repo}/src/geom_core/ScriptMgr.cpp")
+    set(engine_sources
+        "${repo}/web/wasm/engine/engine_state.cpp"
+        "${repo}/web/wasm/engine/analysis_ops.cpp"
+        "${repo}/web/wasm/engine/engine.cpp"
+        "${repo}/web/wasm/engine/geometry_inspection.cpp"
+        "${repo}/web/wasm/engine/json.cpp"
+        "${repo}/web/wasm/engine/live_api_bridge.cpp"
+        "${repo}/web/wasm/engine/live_results.cpp"
+        "${repo}/web/wasm/engine/mesh_vspm.cpp"
+        "${repo}/web/wasm/engine/model_edits.cpp"
+        "${repo}/web/wasm/engine/model_files.cpp"
+        "${repo}/web/wasm/engine/model_queries.cpp"
+        "${repo}/web/wasm/engine/model_serialization.cpp"
+        "${repo}/web/wasm/engine/model_watcher.cpp"
+        "${repo}/web/wasm/engine/modeling_ops.cpp"
+        "${repo}/web/wasm/engine/parameter_ops.cpp"
+        "${repo}/web/wasm/engine/section_ops.cpp"
+        "${repo}/web/wasm/engine/surface_ops.cpp"
+        "${repo}/web/wasm/engine/test_hooks.cpp"
+        "${repo}/web/wasm/engine/utility_ops.cpp"
+        "${repo}/web/wasm/engine/write_guard.cpp"
+        "${repo}/web/wasm/engine/write_preflight.cpp"
+    )
+    foreach(source IN ITEMS "${repo}/src/geom_core/Parm.cpp" ${engine_sources} "${repo}/src/geom_core/ScriptMgr.cpp")
         if(source MATCHES "/ScriptMgr.cpp$")
             set(hooks WEBVSP_DELETE_GEOM_PROXY_TEST)
         elseif(source MATCHES "/Parm.cpp$")

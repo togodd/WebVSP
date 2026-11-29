@@ -1,4 +1,4 @@
-import { FS_ERRNO } from '../dualWasmProbe/sharedFsProtocol'
+import { FS_ERRNO } from '../python/sharedFsProtocol'
 import {
   WORKSPACE_ROOT, WorkspaceRevisionConflict, workspaceFileStamp, workspaceOpaqueId, workspacePath, workspaceRevision,
   type WorkspaceChangeOwner, type WorkspaceChangeStorage, type WorkspaceFs, type WorkspacePersistence,

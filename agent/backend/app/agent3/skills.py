@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -71,10 +72,58 @@ KNOWN_PERMISSIONS = {
 }
 
 
+def _builtin_candidates(store: AgentStore, raw: str) -> list[Path]:
+    """Every plausible on-disk location for a stored path (host ↔ container)."""
+    value = str(raw)
+    home = store.path.parent
+    candidates = [Path(value), store.resolve_data_path(value)]
+    if value.startswith("/data/"):
+        candidates.append(home / value[len("/data/"):])
+    marker = value.rfind("/.data/")
+    if marker >= 0:
+        candidates.append(home / value[marker + len("/.data/"):])
+    return candidates
+
+
+def _is_under(root: Path, path: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+    except ValueError:
+        return False
+    return True
+
+
+def _is_builtin_path(store: AgentStore, target_root: Path, raw: str) -> bool:
+    return any(_is_under(target_root, path) for path in _builtin_candidates(store, raw))
+
+
+def _prune_builtin_history(store: AgentStore, target_root: Path) -> None:
+    """Keep only the enabled version of each bundled skill.
+
+    Bundled packages are republished by digest; older rows have no rollback path,
+    so their registrations are reclaimed. The orphan pass below then removes the
+    matching generated directories. Custom projects and reference packages outside
+    ``builtin-skills`` are never touched.
+    """
+    with store._connect() as connection:
+        rows = connection.execute(
+            "SELECT rowid, id, name, path, enabled FROM a3_skills"
+            " WHERE project_id = 'reference' ORDER BY rowid"
+        ).fetchall()
+        enabled_at = {row["name"]: row["rowid"] for row in rows if row["enabled"]}
+        stale = [
+            row["id"]
+            for row in rows
+            if row["name"] in enabled_at
+            and row["rowid"] < enabled_at[row["name"]]
+            and _is_builtin_path(store, target_root, row["path"])
+        ]
+        for skill_id in stale:
+            connection.execute("DELETE FROM a3_skills WHERE id = ?", (skill_id,))
+
+
 def ensure_builtin_skills(store: AgentStore) -> None:
     """Publish trusted, method-only packages bundled with this installation."""
-    import shutil
-
     module = Path(__file__).resolve()
     sources = (module.parents[3] / "skills", module.parents[2] / "skills")
     source = next((path for path in sources if (path / "engineering-methods" / "SKILL.md").is_file()), sources[0])
@@ -97,6 +146,22 @@ def ensure_builtin_skills(store: AgentStore) -> None:
             connection.execute("UPDATE a3_skills SET enabled=0 WHERE project_id='reference' AND name=?", (name,))
             connection.execute("INSERT INTO a3_skills(id,project_id,name,version,path,enabled,digest,permissions,created_at,state) VALUES(?, 'reference', ?, ?, ?, 1, ?, '[]', datetime('now'), 'enabled')",
                                (new_id("sk_"), name, manifest["version"], str(target), manifest["digest"]))
+    _prune_builtin_history(store, target_root)
+    # Orphaned generated directories (including packages just pruned) are reclaimed;
+    # custom paths and symlinks are never candidates.
+    with store._connect() as connection:
+        stored = [row[0] for row in connection.execute("SELECT path FROM a3_skills")]
+    referenced = {
+        path.resolve()
+        for raw in stored
+        for path in _builtin_candidates(store, raw)
+        if _is_under(target_root, path)
+    }
+    for directory in target_root.iterdir():
+        if (directory.is_dir() and not directory.is_symlink()
+                and re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-f]{16}", directory.name)
+                and directory.resolve() not in referenced):
+            shutil.rmtree(directory)
 
 
 def _parse_frontmatter(front: str) -> dict[str, str]:

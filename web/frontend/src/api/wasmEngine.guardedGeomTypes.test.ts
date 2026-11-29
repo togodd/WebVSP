@@ -10,7 +10,7 @@ beforeAll(async () => {
 
 describe('internal guarded geomTypes', () => {
   it('keeps the engine and TypeScript operation allowlists in sync', () => {
-    const source = readFileSync(new URL('../../../wasm/engine/engine.cpp', import.meta.url), 'utf8')
+    const source = readFileSync(new URL('../../../wasm/engine/write_preflight.cpp', import.meta.url), 'utf8')
     const body = source.match(/bool GuardedOpAllowed\( const string &op \)\s*\{([\s\S]*?)\n\}/)?.[1]
     expect(body).toBeDefined()
     const engineOps = [...body!.matchAll(/op == "([^"]+)"/g)].map(match => match[1])

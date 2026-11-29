@@ -18,3 +18,7 @@ agent/.data
 **/.venv
 **/__pycache__
 **/.pytest_cache
+
+# Local test caches and frontend build logs
+**/.vitest-cache/
+web/frontend/*.log

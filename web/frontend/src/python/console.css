@@ -1,0 +1,8 @@
+/* ------------------------------------------------------------ Python console */
+.py-console-workspace {
+  flex: none; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 4px 8px;
+  background: var(--bg-2); border-bottom: 1px solid var(--line); font-size: 11px;
+}
+.py-console-workspace button { height: 20px; padding: 0 6px; font-size: 11px; }
+
+

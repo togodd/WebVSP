@@ -4,15 +4,16 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "predev": "node scripts/check-native-modules.mjs && node scripts/copy-pyodide.mjs",
+    "predev": "node scripts/build/check-native-modules.mjs && node scripts/build/copy-pyodide.mjs",
     "dev": "vite",
-    "prebuild": "node scripts/check-native-modules.mjs && node scripts/copy-pyodide.mjs",
+    "prebuild": "node scripts/build/check-native-modules.mjs && node scripts/build/copy-pyodide.mjs",
     "build": "npm run check:cycles && tsc -b && vite build",
-    "test": "vitest run src && node --test scripts/*.test.mjs",
+    "test": "vitest run src && node --test ../../agent/evals/*.test.mjs",
     "typecheck": "tsc -b --pretty false",
-    "check:cycles": "node scripts/check-module-cycles.mjs",
+    "check:cycles": "node scripts/build/check-module-cycles.mjs",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:python-live": "python3 tests/python-live/run.py"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",

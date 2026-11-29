@@ -18,6 +18,13 @@ class Settings:
     home: Path
 
     @property
+    def cors_origins(self) -> list[str]:
+        default = ",".join(f"http://{host}:{port}" for port in (5173, 4173, 8090)
+                           for host in ("127.0.0.1", "localhost"))
+        return [origin.strip() for origin in os.environ.get(
+            "WEBVSP_AGENT_CORS_ORIGINS", default).split(",") if origin.strip()]
+
+    @property
     def database_path(self) -> Path:
         return self.home / "agent.db"
 
