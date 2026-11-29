@@ -279,7 +279,7 @@ class LangChainRuntime(Runtime):
         middleware.append(ModelRetryMiddleware(max_retries=1, retry_on=lambda error: isinstance(error, (httpx.TimeoutException, httpx.NetworkError, APIConnectionError, APITimeoutError)), on_failure="error", initial_delay=1))
         from app.agent3.tool_disclosure import ToolDisclosureMiddleware
         middleware.append(EngineeringContextMiddleware(self))
-        if getattr(self, "_browser_binding", False):
+        if getattr(self, "_browser_binding", False) and os.getenv("WEBVSP_AGENT_TOOL_DISCLOSURE", "1") != "0":
             middleware.append(ToolDisclosureMiddleware())
         # Let LangChain handle transient tool errors and call budgets. The internal
         # registry still classifies STALE_BASE/UNKNOWN_EFFECT and those exceptions are

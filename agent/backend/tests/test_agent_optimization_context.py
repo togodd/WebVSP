@@ -24,6 +24,16 @@ def test_simple_numeric_task_hides_cad_but_explicit_discovery_recovers_it():
     assert 'python_run' not in middleware.wrap_model_call(request,handler)
 
 
+def test_prohibited_operations_do_not_activate_groups_but_requested_save_does():
+    names=['calculate','constraint_analysis','design_new_base','workspace_save_candidate','python_run']
+    request=Request(messages=[HumanMessage(content='估算失速翼载，不建模，不调用Python。')], tools=[SimpleNamespace(name=n) for n in names])
+    apply=lambda r:[t.name for t in r.tools]
+    assert ToolDisclosureMiddleware().wrap_model_call(request,apply)==names[:2]
+    request.messages=[HumanMessage(content='创建飞翼，不运行Python；保存为wing.vsp3。')]
+    assert 'design_new_base' in ToolDisclosureMiddleware().wrap_model_call(request,apply)
+    assert 'workspace_save_candidate' in ToolDisclosureMiddleware().wrap_model_call(request,apply)
+
+
 def test_projection_remains_parseable_and_keeps_identity_and_quality():
     payload={'ok':True,'summary':'inspection','data':{'candidate_ref':'candidate-a','snapshot_sha256':'a'*64,
              'quality':{'grade':'unusable'},'parameters':[{'name':f'parm{i}','value':i,'detail':'x'*200} for i in range(1000)]}}

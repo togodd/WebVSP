@@ -34,11 +34,17 @@ def group_for(name):
     return next((group for group,names in GROUPS.items() if name in names), 'core' if name in CORE else 'extension')
 
 
+def intent_text(text: str) -> str:
+    # A prohibition is not a request to expose that capability. This only ranks
+    # tools; the registry and HITL remain the authority for effects/permissions.
+    return re.sub(r'(?:不要|不必|无需|禁止|不得|不允许|不运行|不调用|不建模)[^，。；;,\n]*|\b(?:do not|don\x27t|without)\b[^,.;\n]*', '', text, flags=re.I)
+
+
 class ToolDisclosureMiddleware(AgentMiddleware):
     def wrap_model_call(self, request, handler):
         messages = request.messages
         last = next((m for m in reversed(messages) if isinstance(m,HumanMessage)), None)
-        text = str(last.content) if last else ''
+        text = intent_text(str(last.content)) if last else ''
         groups = {g for g,p in HINTS.items() if re.search(p,text,re.I)}
         selected = set(CORE)
         for message in messages:
