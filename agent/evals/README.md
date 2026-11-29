@@ -24,7 +24,9 @@ Start the compiled frontend preview on disposable port 5194, then run with the b
 ```sh
 npm --prefix web/frontend run preview -- --host 127.0.0.1 --port 5194 --strictPort
 agent/backend/.venv/bin/python agent/evals/run_optimization.py --variant v2 --output /tmp/webvsp-eval-new
+agent/backend/.venv/bin/python agent/evals/enrich_evidence.py /tmp/webvsp-eval-new
 agent/backend/.venv/bin/python agent/evals/verify_langsmith_trace.py /tmp/webvsp-eval-new
+agent/backend/.venv/bin/python agent/evals/publish_assessments.py /tmp/webvsp-eval-new
 ```
 
 Set `WEBVSP_TEST_CHROMIUM` if Chromium is installed elsewhere. `--source` accepts a frozen
@@ -40,7 +42,25 @@ reference and fixture checks are separate. Missing checks fail explicitly.
 The supplied model is not its own independent judge; unconfigured judge/manual grading is
 reported as pending. Single samples and overlapping experiment traffic do not establish a
 statistically significant latency gain. Raw prompts/traces/files belong in the temporary
-output, while reviewed, bounded reports belong in `docs/agent-optimization/`.
+output, while reviewed, bounded reports belong in `docs/agent-optimization/`. Archive raw
+evaluation outputs and their frozen homes outside the checkout before removing `/tmp`.
+The user has explicitly left the independent judge unconfigured: `judge_score` stays null.
+Native numeric/dimension checks do not validate every engineering sentence. A fixture
+failure is unscored rather than published as a pass. Trace queries checkpoint per case;
+`--cases C1,C3` bounds remote queries, and a quota/query failure leaves reconciliation
+unavailable. Existing complete results are preserved.
+
+The browser driver checks authoritative thread state for approval interrupts, since a run
+may remain running while the thread waits for approval. Each case starts fresh Chromium.
+Original results from the earlier driver must retain their fixture/approval limitations.
+Experiments with an approval-recovery sidecar record each intervention separately and cannot
+be used for unqualified latency comparisons.
+
+Measure the actual LangChain tool-schema JSON offline (temporary databases only):
+
+```sh
+agent/backend/.venv/bin/python agent/evals/measure_tool_schemas.py --output /tmp/schema.json
+```
 
 The native CompGeom/MassProps integration has a separate analytical sphere oracle:
 

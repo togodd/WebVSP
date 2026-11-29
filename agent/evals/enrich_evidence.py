@@ -42,7 +42,7 @@ def enrich(directory: Path) -> list[dict]:
             path.write_text(json.dumps(evidence,indent=2,ensure_ascii=False))
             report={'case_id':case['id'],**assess(case,evidence)}
             # Preserve attribution while refreshing deterministic assessments.
-            for key in ('langsmith_assessment_run_id','publish_error_type'):
+            for key in ('langsmith_assessment_run_id','langsmith_reviewed_assessment_run_id','publish_error_type'):
                 if key in previous.get(case['id'],{}):report[key]=previous[case['id']][key]
             reports.append(report)
     finally:db.close()

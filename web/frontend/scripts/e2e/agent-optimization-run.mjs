@@ -109,13 +109,14 @@ try {
         while (Date.now() < deadline) {
           const row = await api(`/api/agent3/runs/${run.id}`)
           const task = (await api(`/api/agent3/threads/${thread.id}/engineering-task`)).task
-          if (task?.status === 'waiting_question') {
+          const currentThread=(await api(`/api/agent3/threads?project_id=${project.id}`)).find(t=>t.id===thread.id)
+          if (task?.status === 'waiting_question' || currentThread?.status === 'waiting_question') {
             snapshot = await api(`/api/agent3/threads/${thread.id}`)
             status = 'waiting_question'; break
           }
-          if (['done','failed','cancelled','waiting_approval'].includes(row.status)) {
+          if (['done','failed','cancelled','waiting_approval'].includes(row.status) || currentThread?.status === 'waiting_approval') {
             snapshot = await api(`/api/agent3/threads/${thread.id}`)
-            if (row.status !== 'waiting_approval') { status = snapshot.thread.status === 'waiting_question' ? 'waiting_question' : row.status; break }
+            if (row.status !== 'waiting_approval' && currentThread?.status !== 'waiting_approval') { status = snapshot.thread.status === 'waiting_question' ? 'waiting_question' : row.status; break }
             for (const event of snapshot.events.filter(e => e.type === 'approval_requested' && !decided.has(e.payload.approval_id))) {
               const p = event.payload
               const path = p.args?.path?.startsWith('/work/') ? p.args.path : `/work/${p.args?.path}`
@@ -126,7 +127,7 @@ try {
           }
           await delay(1000)
         }
-        snapshot ??= await api(`/api/agent3/threads/${thread.id}`)
+        snapshot = await api(`/api/agent3/threads/${thread.id}`)
         if (!status) { status = 'timeout'; await api(`/api/agent3/threads/${thread.id}/stop`, {}) }
         events = snapshot.events
         let cursor = 0

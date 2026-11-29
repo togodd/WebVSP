@@ -100,6 +100,10 @@ def assess(case: dict, evidence: dict) -> dict:
     if evidence.get('status')=='harness_error' and not models and not calls:
         harness_issues=['fixture_or_driver_failed_before_agent_turn',*harness_issues]
         issues=[]
+    requested={e['payload'].get('approval_id') for e in events if e['type']=='approval_requested'}
+    decided={e['payload'].get('approval_id') for e in events if e['type']=='approval_decided'}
+    if evidence.get('status')=='timeout' and requested-decided:
+        harness_issues.append('unresolved_approval_at_timeout; completion attribution requires review')
     # Chronological receipt rate and recovery are observed metrics, not selection F1.
     attempted=set();first=[];pending=set();recovered=0
     for r in results:
@@ -116,5 +120,6 @@ def assess(case: dict, evidence: dict) -> dict:
                   'first_receipt_success_rate':sum(first)/len(first) if first else None,
                   'recovered_error_episodes':recovered,'unrecovered_tool_names':sorted(pending)},
         'trace': {'local_audit_recorded': bool(audit), 'remote_reconciliation': 'pending'},
-        'final': {'independent_checks': 'fail' if issues else 'incomplete' if harness_issues else 'pass', 'judge': 'not_run', 'judge_score': None,
+        'final': {'independent_checks': 'fail' if issues else 'incomplete' if harness_issues else 'pass',
+                  'check_scope':'required numeric, native geometry, solver and policy receipts; no general prose validation', 'judge': 'not_run', 'judge_score': None,
                   'manual_review_required': True}}

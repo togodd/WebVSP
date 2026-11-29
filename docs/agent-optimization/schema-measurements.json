@@ -1,5 +1,5 @@
 {
-  "method": "convert_to_openai_tool; compact UTF-8 JSON, including TodoListMiddleware. Bytes are not token estimates or full HTTP request sizes.",
+  "method": "convert_to_openai_tool; compact UTF-8 JSON, including TodoListMiddleware and empty-history engineering phase gate. Bytes are not token estimates or full HTTP request sizes.",
   "full_registry": {
     "tool_count": 53,
     "json_characters": 60265,
@@ -9,7 +9,7 @@
       "design_component_edit": 2512
     }
   },
-  "first_call_disclosed": {
+  "first_call_after_middlewares": {
     "C1": {
       "tool_count": 22,
       "json_characters": 24999,
@@ -17,63 +17,57 @@
       "cad_tools": {}
     },
     "C2": {
-      "tool_count": 29,
-      "json_characters": 36368,
-      "utf8_bytes": 36727,
+      "tool_count": 28,
+      "json_characters": 33855,
+      "utf8_bytes": 34214,
       "cad_tools": {
-        "design_candidate_create": 3478,
-        "design_component_edit": 2512
+        "design_candidate_create": 3478
       }
     },
     "C3": {
-      "tool_count": 45,
-      "json_characters": 54283,
-      "utf8_bytes": 54670,
+      "tool_count": 42,
+      "json_characters": 46135,
+      "utf8_bytes": 46522,
       "cad_tools": {
-        "design_candidate_create": 3478,
-        "design_component_edit": 2512
+        "design_candidate_create": 3478
       }
     },
     "C4": {
-      "tool_count": 41,
-      "json_characters": 46603,
-      "utf8_bytes": 46990,
+      "tool_count": 40,
+      "json_characters": 44090,
+      "utf8_bytes": 44477,
       "cad_tools": {
-        "design_candidate_create": 3478,
-        "design_component_edit": 2512
+        "design_candidate_create": 3478
       }
     },
     "C5": {
-      "tool_count": 49,
-      "json_characters": 58895,
-      "utf8_bytes": 59282,
+      "tool_count": 46,
+      "json_characters": 50747,
+      "utf8_bytes": 51134,
       "cad_tools": {
-        "design_candidate_create": 3478,
-        "design_component_edit": 2512
+        "design_candidate_create": 3478
       }
     },
     "C6": {
-      "tool_count": 42,
-      "json_characters": 46491,
-      "utf8_bytes": 46665,
+      "tool_count": 39,
+      "json_characters": 38343,
+      "utf8_bytes": 38517,
       "cad_tools": {
-        "design_candidate_create": 3478,
-        "design_component_edit": 2512
+        "design_candidate_create": 3478
       }
     },
     "C7": {
-      "tool_count": 35,
-      "json_characters": 35122,
-      "utf8_bytes": 35292,
+      "tool_count": 33,
+      "json_characters": 29487,
+      "utf8_bytes": 29657,
       "cad_tools": {}
     },
     "C8": {
-      "tool_count": 27,
-      "json_characters": 29192,
-      "utf8_bytes": 29338,
+      "tool_count": 25,
+      "json_characters": 26063,
+      "utf8_bytes": 26209,
       "cad_tools": {
-        "design_candidate_create": 3478,
-        "design_component_edit": 2512
+        "design_candidate_create": 3478
       }
     }
   }

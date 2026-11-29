@@ -1,0 +1,23 @@
+{
+  "method": "convert_to_openai_tool; compact UTF-8 JSON, including TodoListMiddleware and empty-history engineering phase gate. Bytes are not token estimates or full HTTP request sizes.",
+  "full_registry": {
+    "tool_count": 48,
+    "json_characters": 79504,
+    "utf8_bytes": 80082,
+    "cad_tools": {
+      "design_candidate_create": 16718,
+      "design_component_edit": 16880
+    }
+  },
+  "first_call_after_middlewares": {
+    "all": {
+      "tool_count": 46,
+      "json_characters": 62007,
+      "utf8_bytes": 62585,
+      "cad_tools": {
+        "design_candidate_create": 16718
+      }
+    }
+  },
+  "disclosure": "not_implemented_in_source"
+}
