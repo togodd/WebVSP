@@ -36,9 +36,10 @@ beforeEach(() => {
 })
 
 describe('Agent design bridge', () => {
-  it('captures a stable native base and reports only supported built-in types', async () => {
+  it('captures a stable native base and reports the engine geometry type list', async () => {
     expect(await runAgentDesign('engineering_design_snapshot', target, {})).toEqual({
-      ...snapshot, identity, context, model_name: current.fileName, geometry_count: 0, geometry_types: ['FUSELAGE', 'WING'],
+      ...snapshot, snapshot_cache_protocol: 1, identity, context, model_name: current.fileName,
+      geometry_count: 0, geometry_types: ['FUSELAGE', 'WING', 'CUSTOM'],
     })
     expect(mocks.apply).not.toHaveBeenCalled()
     expect(mocks.close).toHaveBeenCalledOnce()
