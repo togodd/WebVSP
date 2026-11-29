@@ -43,7 +43,7 @@ interface WorkspaceState {
   remove: (file: WorkspaceFile) => Promise<void>
 }
 
-const useModelAssociationPath = () => useModelAssociation.getState().path
+const modelAssociationPath = () => useModelAssociation.getState().path
 
 let seq = 0
 let operation = 0
@@ -176,7 +176,7 @@ export const useWorkspaceFiles = create<WorkspaceState>((set, get) => ({
     set({ busy: true })
     try {
       await deleteWorkspaceFile(file)
-      const associated = useModelAssociationPath()
+      const associated = modelAssociationPath()
       if (associated && (associated === file.path || (file.isDir && associated.startsWith(`${file.path}/`)))) {
         markWorkspaceModelDeleted(associated)
       }
