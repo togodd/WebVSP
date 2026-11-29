@@ -7,7 +7,7 @@
     "predev": "node scripts/check-native-modules.mjs && node scripts/copy-pyodide.mjs",
     "dev": "vite",
     "prebuild": "node scripts/check-native-modules.mjs && node scripts/copy-pyodide.mjs",
-    "build": "tsc -b && vite build",
+    "build": "npm run check:cycles && tsc -b && vite build",
     "test": "vitest run src && node --test scripts/*.test.mjs",
     "typecheck": "tsc -b --pretty false",
     "check:cycles": "node scripts/check-module-cycles.mjs",

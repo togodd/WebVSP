@@ -30,8 +30,8 @@ COPY TestXSec.fxs LICENSE README.md CHANGELOG.md vspIcon.png ./
 RUN --mount=type=cache,target=/root/.cache/ccache \
     /bin/bash -c 'source /emsdk/emsdk_env.sh && pwsh -NoProfile -File web/wasm/build_wasm.ps1 -Stage vsp'
 RUN set -e; for f in vsp vspaero vsploads; do \
-        test -s "web/frontend/public/wasm/$f.js" \
-        && test -s "web/frontend/public/wasm/$f.wasm"; \
+        test -s "web/frontend/public/wasm/$f.js" || exit 1; \
+        test -s "web/frontend/public/wasm/$f.wasm" || exit 1; \
     done
 
 FROM node:22-alpine AS frontend

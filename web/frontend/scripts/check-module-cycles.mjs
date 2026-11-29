@@ -1,5 +1,6 @@
-// Fail when production modules import each other in a cycle. Test files and type-only
-// imports are excluded: they do not create the runtime initialization order this checks.
+// Fail when production modules statically import each other in a cycle. Test files,
+// type-only imports and lazy dynamic imports are excluded: they do not create the module
+// initialization order this guard protects.
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import ts from 'typescript'
@@ -13,13 +14,15 @@ function collect(path) {
     for (const name of readdirSync(path)) collect(join(path, name))
     return
   }
-  if (/\.(ts|tsx)$/.test(path) && !/\.test\.(ts|tsx)$/.test(path)) files.push(path)
+  if (/\.(ts|tsx)$/.test(path) && !/\.(test|spec)\.(ts|tsx)$/.test(path)) files.push(path)
 }
 
 function resolveImport(from, specifier) {
   if (!specifier.startsWith('.')) return null
   const base = resolve(dirname(from), specifier)
-  for (const candidate of [base, `${base}.ts`, `${base}.tsx`, join(base, 'index.ts'), join(base, 'index.tsx')]) {
+  const withoutJs = base.replace(/\.js$/, '')
+  for (const candidate of [base, `${base}.ts`, `${base}.tsx`, `${withoutJs}.ts`, `${withoutJs}.tsx`,
+    join(base, 'index.ts'), join(base, 'index.tsx')]) {
     if (files.includes(candidate)) return candidate
   }
   return null
@@ -37,15 +40,18 @@ function runtimeImports(path) {
     if (ts.isImportDeclaration(node)) {
       if (!node.importClause?.isTypeOnly) {
         const bindings = node.importClause?.namedBindings
-        const onlyTypes = bindings && ts.isNamedImports(bindings) &&
+        const onlyTypes = bindings && ts.isNamedImports(bindings) && bindings.elements.length > 0 &&
           bindings.elements.every((element) => element.isTypeOnly)
         if (!onlyTypes) add(node.moduleSpecifier)
       }
     } else if (ts.isExportDeclaration(node)) {
-      if (!node.isTypeOnly) add(node.moduleSpecifier)
-    } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-      add(node.arguments[0])
+      const bindings = node.exportClause
+      const onlyTypes = node.isTypeOnly || (bindings && ts.isNamedExports(bindings) &&
+        bindings.elements.length > 0 && bindings.elements.every((element) => element.isTypeOnly))
+      if (!onlyTypes) add(node.moduleSpecifier)
     }
+    // Dynamic imports are lazy: they do not create the module-initialization order
+    // this guard protects. A future async cycle needs a separate check.
     ts.forEachChild(node, visit)
   }
   visit(source)
