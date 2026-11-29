@@ -73,7 +73,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/libs-wasm
-          key: libs-wasm-${{ env.EMSDK_VERSION }}-cmake${{ env.CMAKE_VERSION }}-${{ hashFiles('Libraries/**', 'web/wasm/fltk/**', 'web/wasm/toolchain.cmake', 'web/wasm/build_wasm.ps1') }}
+          key: libs-wasm-${{ env.EMSDK_VERSION }}-cmake${{ env.CMAKE_VERSION }}-${{ hashFiles('Libraries/**', 'src/cmake/VSP_Version.cmake', 'web/wasm/fltk/**', 'web/wasm/toolchain.cmake', 'web/wasm/build_wasm.ps1') }}
 
       - name: Compiler cache
         uses: actions/cache@v4
@@ -95,7 +95,9 @@ jobs:
           ccache --show-stats
           ls -l web/frontend/public/wasm
           for f in vsp vspaero vsploads; do
-            test -s web/frontend/public/wasm/$f.wasm || { echo "::error::$f.wasm was not built"; exit 1; }
+            for ext in js wasm; do
+              test -s web/frontend/public/wasm/$f.$ext || { echo "::error::$f.$ext was not built"; exit 1; }
+            done
           done
 
       - uses: actions/upload-artifact@v4
