@@ -599,16 +599,6 @@ export async function engineDeletePath(path: string): Promise<void> {
   await persistWorkspaceNow()
 }
 
-/** Remove a file from the engine file system (the workspace's delete). */
-export async function engineDeleteFile(path: string): Promise<void> {
-  const vsp = await load()
-  assertWorkspaceWritable()
-  const target = checkedWorkspacePath(vsp.FS, workspacePath(path), { allowRoot: false })
-  if (!vsp.FS.isFile(vsp.FS.stat(target).mode)) throw new Error(`File not found: ${path}`)
-  vsp.FS.unlink(target)
-  await persistWorkspaceNow()
-}
-
 /** Rename a file or folder inside the workspace. */
 export async function engineRenamePath(from: string, to: string): Promise<string> {
   const vsp = await load()
