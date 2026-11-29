@@ -19,8 +19,8 @@ history is in [CHANGELOG.md](CHANGELOG.md).
   runs unchanged.
 - A headless FLTK platform: windows lay out but are never displayed, the event loop never blocks,
   text is measured with the browser's canvas.
-- The Geom Browser docked on the left and the geom editor on the right, in resizable side panels
-  that re-lay out the real FLTK windows (the 3D view follows them smoothly). Other screens,
+- The Geom Browser and geom editor in a resizable right tool dock, beside tabs for Workspace,
+  Python, Agent and the Inspector; the dock re-lays out the real FLTK windows. Other screens,
   Group Modifications among them, and popups are floating windows, resizable like the desktop's
   and never below their designed size.
 - The top bar: OpenVSP's menus, then any error, the OpenVSP version and a link to WebVSP's GitHub

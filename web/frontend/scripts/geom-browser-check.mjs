@@ -13,7 +13,7 @@ try {
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
   await page.goto(url.href)
-  const dock = page.locator('.side-panel.left')
+  const dock = page.locator('[data-testid="right-tool-dock"]')
   const tree = dock.locator('.geom-tree')
   const menu = page.locator('.geom-context-menu')
   const action = name => menu.getByRole('menuitem', { name })
@@ -77,7 +77,8 @@ try {
   await until(m => m.geoms.find(g => g.id === childId).shown)
 
   const branch = parent.getByRole('button', { name: /children of PodGeom/ })
-  const toggle = dock.locator('.side-panel-toggle')
+  const toggle = page.locator('[data-testid="dock-collapse"]')
+  const content = page.locator('.right-dock-content')
   for (const [width, height] of [[1440, 900], [1000, 620]]) {
     await page.setViewportSize({ width, height })
     const gap = await parent.evaluate(row => row.querySelector('.m-tlabel').getBoundingClientRect().left - row.querySelector('.geom-branch').getBoundingClientRect().right)
@@ -88,14 +89,14 @@ try {
     assert.equal(await branch.getAttribute('aria-expanded'), 'false')
     await branch.press('Enter')
     await nacelle.waitFor()
-    const before = await dock.boundingBox()
+    const before = await content.boundingBox()
     const viewer = page.locator('.viewer')
     const beforeView = await viewer.boundingBox()
-    await toggle.click()
-    await page.waitForFunction(() => document.querySelector('.side-panel.left').getBoundingClientRect().width < 0.5)
-    assert.ok((await viewer.boundingBox()).width >= beforeView.width + before.width - 1)
     await toggle.press('Enter')
-    await page.waitForFunction(w => Math.abs(document.querySelector('.side-panel.left').getBoundingClientRect().width - w) < 1, before.width)
+    await page.waitForFunction(() => document.querySelector('.right-dock-content')?.getBoundingClientRect().width === 0)
+    assert.ok((await viewer.boundingBox()).width >= beforeView.width + before.width - 1)
+    await page.click('[data-testid="geometry-open"]')
+    await page.waitForFunction(w => Math.abs(document.querySelector('.right-dock-content').getBoundingClientRect().width - w) < 1, before.width)
     await dock.locator('.geom-browser-footer').waitFor()
     if (process.env.WEBVSP_TEST_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.WEBVSP_TEST_SCREENSHOT_DIR}/geom-browser-${width}.png` })
   }

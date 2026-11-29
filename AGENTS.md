@@ -74,13 +74,13 @@ and `deploy/` the local deployment setup.
 | `public/program.worker.js` | Runs one vspaero/vsploads per run, with copies of the working files. |
 | `vite.config.ts` | Relative base path (works under `/WebVSP/`), isolation headers for dev/preview. |
 | `src/main.tsx` | Makes the page cross-origin isolated (registers the service worker, reloads once), mounts `App`. |
-| `src/App.tsx` | Layout: top bar (mirrored menu, loading hint, errors, OpenVSP version, GitHub link), left panel (Geom Browser), 3D view (with the file name), right panel (geom editor), floating windows, results viewer. `isDocked()` decides docked vs floating. |
+| `src/App.tsx` | Layout: top bar (mirrored menu, loading hint, errors, OpenVSP version, GitHub link), 3D view (with the file name), the right tool dock, floating windows, results viewer. `isDocked()` decides docked vs floating. |
 | `src/store.ts` | Model store (zustand): tree, `geomsById`, `meshRev` (bumped per geom on change → mesh refetch), `valuesRev`, view requests, ortho. |
 | `src/api/client.ts` | `api.*` (model, geomTypes, bbox, mesh, pick, geomOrigin, moveGeoms, rotateGeoms, duplicateGeoms, setDrawType) and `connectEvents`. |
 | `src/api/wasmEngine.ts` | The engine's page side: loads the module, `wasmRequest(method, path)` → `call`, a polling loop over `take()` delivering results/events/mirror output, workspace file dialogs (`mirror/Dialogs.tsx`), `runProgram` for VSPAERO, `openViewer` for the results viewer. `window.__webvspEngine.request(...)` is exposed for the console. |
 | `src/api/mesh.ts` | Decoder for the `VSPM` mesh payload; the format is documented at its top. |
 | `src/api/types.ts` | Model tree, events, bbox. |
-| `src/mirror/` | The GUI mirror client: `types.ts` (message shapes), `store.ts` (windows, widgets, overlay, dialogs), `Window.tsx` (floating windows, menus, keyboard shortcuts, z-order), `Dock.tsx` (side panels), `Widgets.tsx` (one component per FLTK widget kind), `Custom.tsx` (GL sub-views and images), `Dialogs.tsx` (choice/alert/message prompts), `DeleteConfirm.tsx` (X / Delete's "are you sure"), `blenderKeys.ts` (Blender's keys), `fltk.ts` (FLTK constants, symbol labels, shortcuts). |
+| `src/mirror/` | The GUI mirror client: `types.ts` (message shapes), `store.ts` (windows, widgets, overlay, dialogs), `Window.tsx` (floating windows, menus, keyboard shortcuts, z-order), `ViewerOverlay.tsx` (fullscreen toggle), `Widgets.tsx` (one component per FLTK widget kind), `Custom.tsx` (GL sub-views and images), `Dialogs.tsx` (choice/alert/message prompts), `DeleteConfirm.tsx` (X / Delete's "are you sure"), `blenderKeys.ts` (Blender's keys), `fltk.ts` (FLTK constants, symbol labels, shortcuts). |
 | `src/viewport/Viewport.tsx` | Main 3D view: `GeomMesh` (surfaces, wireframe, outline), `Overlay` (mirrored draw objects), `BlankMarkers`, `MoveGizmo`, click selection. Tunables at the top (`BBOX_ALPHA`, `SECTION_BOX_ALPHA`, `OUTLINE_COLOR/WIDTH`, `MOVE_SNAP`, `GIZMO_AXIS_RADIUS`). |
 | `src/viewport/camera.tsx` | Camera shared with the results viewer: perspective/ortho with pose carry-over, orbit/pan/zoom-to-cursor, fit, view keys (Blender numpad), view toolbar. |
 | `src/viewport/transform.tsx` | Blender's G / R: the run's state, mouse driver, axis line, status bar, and the preview (`usePreview`) shared with the move gizmo. |
@@ -159,11 +159,11 @@ requested when the page connects (`requestFull`).
 `mirror/store.ts` holds windows and widgets by id and children by `win:parent`.
 `Widgets.tsx` draws each widget at its exact FLTK position with a component per `kind`.
 `Window.tsx` draws floating windows (with resize grips when `rs`: resizing sends `resize`, and
-the real window re-lays itself out, never below `dw/dh`) and handles menu shortcuts;
-`Dock.tsx` the side panels. The
-left panel shows the `browser` window and the right one the first docked editor (`isDocked` in
-`App.tsx`: `geom` windows except Group Modifications, and the Vehicle screen). Resizing a panel
-resizes the real FLTK window so it re-lays out.
+the real window re-lays itself out, never below `dw/dh`) and handles menu shortcuts.
+`RightToolDock.tsx` is the single resizable right dock: its rail opens Geometry, Workspace,
+Python, Agent and Inspector panels. The Geometry panel shows the `browser` window and the first
+docked editor (`isDocked` in `App.tsx`: `geom` windows except Group Modifications, and the Vehicle
+screen). Resizing the dock resizes the real FLTK windows so they re-lay out.
 
 ---
 

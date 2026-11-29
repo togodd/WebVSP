@@ -107,9 +107,9 @@ try {
   assert.ok(aligned.every((delta) => delta < 1), `misaligned columns: ${aligned}`)
   console.log('PASS aligns table header and rows')
 
-  // Dragging adjusts the docked width and persists it only after release.
+  // Dragging adjusts the docked width; the final width is persisted in the dock preference.
   const panel = page.locator('[data-testid="workspace-panel"]')
-  const handle = panel.locator('.ws-resize')
+  const handle = page.locator('.right-dock-handle')
   const beforeWidth = (await panel.boundingBox()).width
   const handleBox = await handle.boundingBox()
   await page.mouse.move(handleBox.x + 4, handleBox.y + 40)
@@ -118,7 +118,8 @@ try {
   await page.mouse.up()
   const afterWidth = (await panel.boundingBox()).width
   assert.ok(afterWidth > beforeWidth + 50, `resize failed: ${beforeWidth} -> ${afterWidth}`)
-  assert.ok(Math.abs(Number(await page.evaluate(() => localStorage.getItem('webvsp.workspace.width'))) - afterWidth) < 2)
+  const savedWidth = await page.evaluate(() => JSON.parse(localStorage.getItem('webvsp.rightDock') ?? '{}').width)
+  assert.ok(Math.abs(Number(savedWidth) - afterWidth) < 2)
   console.log('PASS drags and persists sidebar width')
 
   // Preview shows file contents.
@@ -287,9 +288,9 @@ try {
   await failure.getByRole('button', { name: '关闭' }).click()
   console.log('PASS reports a failed model read')
 
-  // Close, mutate the engine, then reopen: the initial listing must not be stale.
-  await page.locator('[data-testid="workspace-panel"] button[title="关闭"]').click()
-  await page.waitForSelector('[data-testid="workspace-panel"]', { state: 'detached' })
+  // Collapse, mutate the engine, then reopen: the initial listing must not be stale.
+  await page.click('[data-testid="workspace-open"]')
+  await page.locator('[data-testid="workspace-panel"]').waitFor({ state: 'hidden' })
   await page.evaluate(async () => {
     const { engineWriteFile } = await import('/src/api/wasmEngine.ts')
     await engineWriteFile('/work/demo/reopened.txt', new TextEncoder().encode('new'))

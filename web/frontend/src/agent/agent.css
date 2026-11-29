@@ -56,18 +56,6 @@
   .agent-body { grid-template-columns: 1fr; overflow: auto; }
 }
 
-/* Side-panel tabs (engineering inspector beside the geometry editor) */
-.side-tabs {
-  display: flex; flex: none; gap: 2px; padding: 2px 4px;
-  background: var(--bg-3); border-bottom: 1px solid var(--line-strong);
-  height: 27px; box-sizing: border-box;
-}
-.side-tab {
-  font-size: 11px; padding: 2px 9px; border: 1px solid transparent;
-  border-radius: 3px; background: transparent; color: var(--fg-3);
-}
-.side-tab.active { background: var(--bg-1); border-color: var(--line-strong); color: var(--fg-0); }
-.side-tab-body { overflow: auto; }
 .inspector { flex: 1; min-height: 0; overflow: auto; padding: 12px var(--dock-gutter, 12px); display: flex; flex-direction: column; gap: 12px; font-size: var(--text-body); }
 .inspector-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; color: var(--fg-2); }
 .inspector-stage, .inspector-gate { font-size: var(--text-meta); color: var(--fg-1); border: 1px solid var(--line-strong); border-radius: 4px; padding: 2px 6px; overflow-wrap: anywhere; }
