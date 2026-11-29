@@ -103,15 +103,17 @@ def main():
         run_ids={t['run_id'] for t in evidence['turns']}
         query='and(eq(metadata_key,"thread_id"),eq(metadata_value,'+json.dumps(evidence['thread_id'])+'))'
         cache=args.directory/(path.stem+'-remote-spans.json')
+        projection=args.directory/(path.stem+'-remote-projection.json')
         try:
             if cache.exists():all_runs=json.loads(cache.read_text())
             else:
                 # The API caps each requested page; islice bounds the complete
                 # cursor stream without sending an invalid 5000-row page limit.
-                all_runs=[r.model_dump(mode='json') for r in islice(c.list_runs(project_name=remote['project_name'],filter=query,
+                all_runs=json.loads(projection.read_text()) if projection.exists() else [r.model_dump(mode='json') for r in islice(c.list_runs(project_id=remote['project_id'],filter=query,
                     select=['id','name','run_type','parent_run_id','extra','prompt_tokens','completion_tokens']),5001)]
                 if len(all_runs)>5000:raise ValueError('Trace projection limit reached')
-                outcome_rows=list(islice(c.list_runs(project_name=remote['project_name'],
+                projection.write_text(json.dumps(all_runs))
+                outcome_rows=list(islice(c.list_runs(project_id=remote['project_id'],
                     filter='and('+query+',eq(name,"webvsp.tool.dispatch"))',select=['id','outputs']),5001))
                 if len(outcome_rows)>5000:raise ValueError('Outcome projection limit reached')
                 outcomes={str(r.id):r.outputs for r in outcome_rows}
