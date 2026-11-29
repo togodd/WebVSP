@@ -147,9 +147,14 @@ def test_background_collection_audit_matches_its_origin(monkeypatch, mode):
     if mode in {'not_audited', 'wrong_project', 'audit_unavailable'}:
         assert not audits
         return
-    assert [(thread, run, kind) for thread, run, kind, _ in audits] == [
+    collections=[r for r in audits if r[2].startswith('solver_collection_')]
+    assert [(thread, run, kind) for thread, run, kind, _ in collections] == [
         ('th', 'run', 'solver_collection_started'), ('th', 'run', 'solver_collection_finished')]
-    start, end = (item[3] for item in audits)
+    start, end = (item[3] for item in collections)
+    browser=[r for r in audits if r[2].startswith('browser_')]
+    assert [r[2] for r in browser]==['browser_started','browser_finished']
+    assert browser[0][3]['rpc_id']==browser[1][3]['rpc_id']
+    assert all(r[3]['call_id']=='my-call' and r[3]['attempt_id']=='my-attempt' for r in browser)
     for key, expected in {'task_id': 'task', 'call_id': 'my-call', 'attempt_id': 'my-attempt'}.items():
         assert start[key] == end[key] == expected
     assert start['collection_id'] == end['collection_id']

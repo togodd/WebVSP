@@ -11,6 +11,7 @@ import logging
 import re
 import time
 from collections.abc import Mapping
+from contextlib import contextmanager
 from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware
@@ -86,6 +87,14 @@ class RunAudit:
     def tool_context(self, call_id: str | None, tool: str | None, attempt_id: str):
         return _TOOL_CONTEXT.set((self, call_id, tool, attempt_id))
 
+    @contextmanager
+    def bound_tool(self, call_id: str, tool: str | None, attempt_id: str):
+        token = self.tool_context(call_id, tool, attempt_id)
+        try:
+            yield
+        finally:
+            _TOOL_CONTEXT.reset(token)
+
 
 def tool_event(kind: str, **metadata: Any) -> None:
     active = _TOOL_CONTEXT.get()
@@ -99,10 +108,10 @@ def solver_audit_origin() -> dict[str, str]:
     active = _TOOL_CONTEXT.get()
     if active is None:
         return {"trace_origin": trace_origin()} if enabled() else {}
-    _, call_id, _, attempt_id = active
+    _, call_id, tool, attempt_id = active
     if call_id is None:
         return {}
-    return {"call_id": call_id, "attempt_id": attempt_id, "trace_origin": trace_origin()}
+    return {"call_id": call_id, "tool": tool, "attempt_id": attempt_id, "trace_origin": trace_origin()}
 
 
 def audited_browser_call(call, api: str, *, routed: bool):

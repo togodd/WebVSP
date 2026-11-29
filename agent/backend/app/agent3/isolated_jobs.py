@@ -1,6 +1,8 @@
 """Collect results from a snapshot-bound browser solver job."""
 from __future__ import annotations
 
+from contextlib import nullcontext
+
 import hashlib
 import json
 import math
@@ -181,7 +183,10 @@ def _collect_audited(state: Any, context: TaskContext) -> dict[str, Any]:
     started = time.monotonic()
     counts = {"status_checks": 0, "cancel_requests": 0}
     try:
-        result = _collect(state, context, counts)
+        # The task worker has its own contextvars. Join both audit streams to the
+        # submitting tool, including each background browser status RPC.
+        with audit.bound_tool(meta['call_id'], safe_id((data.get('audit_origin') or {}).get('tool')), meta['attempt_id']) if audit else nullcontext():
+            result = _collect(state, context, counts)
     except TaskCancelled:
         emit("solver_collection_finished", outcome="cancelled", duration_ms=round((time.monotonic() - started) * 1000, 1), **counts)
         raise
