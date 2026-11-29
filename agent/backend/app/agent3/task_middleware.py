@@ -39,6 +39,8 @@ _REQUIRED_SKILLS = {
 _PHASE_TOOLS = {
     "design_component_edit": "vsp-parameters",
     "design_candidate_apply": "vsp-parameters",
+    "design_candidate_analyze": "vspaero-result-audit",
+    "analysis_submit": "vspaero-result-audit",
 }
 
 
@@ -76,7 +78,7 @@ class EngineeringContextMiddleware(AgentMiddleware):
         if not getattr(self.owner, "_browser_binding", False):
             return request
         state = getattr(request, "state", None)
-        loaded = self._loaded_skill_names(state)
+        loaded = self._successful_skills(state)
         blocked = {name for name, skill in _PHASE_TOOLS.items() if skill not in loaded}
         tools = getattr(request, "tools", None)
         if not blocked or not tools:
@@ -151,10 +153,24 @@ class EngineeringContextMiddleware(AgentMiddleware):
                     loaded.add(name)
         return loaded
 
+    def _successful_skills(self, state: Any) -> set[str]:
+        # Summarization can remove ToolMessages. A completed method load is a
+        # durable thread fact, not a permission, and must survive compaction/resume.
+        loaded = getattr(self.owner, '_successful_skill_names', None)
+        if loaded is None:
+            loaded=set()
+            store=getattr(self.owner,'store',None)
+            thread=getattr(self.owner,'_thread_id',None)
+            if store is not None and thread:
+                loaded.update(store.successful_skill_names(thread))
+            self.owner._successful_skill_names=loaded
+        loaded.update(self._loaded_skill_names(state))
+        return loaded
+
     def wrap_tool_call(self, request, handler):
         name = request.tool_call["name"]
         required = _REQUIRED_SKILLS.get(name)
-        if required and required not in self._loaded_skill_names(getattr(request, "state", None)):
+        if required and required not in self._successful_skills(getattr(request, "state", None)):
             return ToolMessage(
                 content=json.dumps({"ok": False, "code": "SKILL_REQUIRED", "skill": required,
                                     "message": f"Load the {required} skill with skill_load before the first {name}; "

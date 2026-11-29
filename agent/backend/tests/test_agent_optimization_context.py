@@ -56,3 +56,14 @@ def test_failed_skill_load_cannot_satisfy_method_precondition():
     from app.agent3.task_middleware import EngineeringContextMiddleware
     result=ToolMessage(name='skill_load',tool_call_id='failed',content=json.dumps({'ok':False,'data':{'name':'vsp-parameters'}}),artifact={'ok':False,'data':{'name':'vsp-parameters'}})
     assert not EngineeringContextMiddleware._loaded_skill_names({'messages':[result]})
+
+
+def test_successful_method_load_survives_summary_and_runtime_resume():
+    from app.agent3.task_middleware import EngineeringContextMiddleware
+    owner=SimpleNamespace(store=SimpleNamespace(successful_skill_names=lambda thread:{'vspaero-result-audit'}),_thread_id='thread')
+    guard=EngineeringContextMiddleware(owner)
+    # Empty compacted messages still retain the successful durable method load.
+    assert guard._successful_skills({'messages':[]})=={'vspaero-result-audit'}
+    success=ToolMessage(name='skill_load',tool_call_id='new',content='{}',artifact={'ok':True,'data':{'name':'vsp-parameters'}})
+    assert 'vsp-parameters' in guard._successful_skills({'messages':[success]})
+    assert 'vsp-parameters' in guard._successful_skills({'messages':[]})

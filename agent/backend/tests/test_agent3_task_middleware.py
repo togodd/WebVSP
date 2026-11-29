@@ -15,6 +15,9 @@ def context(tmp_path):
     store = AgentStore.__new__(AgentStore)
     store.path = tmp_path / "agent.sqlite3"
     store.vec_enabled = False
+    from app.agent3.persistence.schema import SCHEMA
+    with store._connect(load_vec=False) as connection:
+        connection.executescript(SCHEMA)
     tasks = EngineeringTaskStore(store)
     task = tasks.ensure_task("thread", "project", "Analyze wing")
     published = []
@@ -70,9 +73,9 @@ def test_high_impact_tools_stay_hidden_until_their_skill_is_loaded(context):
     initial = context.middleware._phase_request(model_request(()))
     # Creation stays discoverable (the forward-design entry point) but its own gate
     # refuses the call until vsp-parameters is loaded; edit/apply remain omitted.
-    assert {tool.name for tool in initial.tools} == {"design_candidate_create", "model_inspect", "analysis_submit"}
+    assert {tool.name for tool in initial.tools} == {"design_candidate_create", "model_inspect"}
     parameters = context.middleware._phase_request(model_request(("vsp-parameters",)))
-    assert {tool.name for tool in parameters.tools} == {"design_candidate_create", "design_candidate_apply", "analysis_submit", "model_inspect"}
+    assert {tool.name for tool in parameters.tools} == {"design_candidate_create", "design_candidate_apply", "model_inspect"}
     both = context.middleware._phase_request(model_request(("vsp-parameters", "vspaero-result-audit")))
     assert {tool.name for tool in both.tools} == {"design_candidate_create", "design_candidate_apply", "analysis_submit", "model_inspect"}
 
