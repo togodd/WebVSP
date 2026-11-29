@@ -32,6 +32,21 @@ def enrich(directory: Path) -> list[dict]:
             if not path.exists():continue
             evidence=json.loads(path.read_text())
             project=evidence.get('project_id')
+            thread=evidence.get('thread_id')
+            if thread:
+                # A driver/network failure can happen after real model/tool work
+                # but before the driver fetches audit or appends its turn record.
+                # Recover persisted facts without replacing the original status.
+                recovered_audit=[{**dict(r),'metadata':json.loads(r['metadata'])} for r in db.execute('SELECT * FROM a3_run_audit WHERE thread_id=? ORDER BY seq',(thread,))]
+                recovered_events=[{**dict(r),'payload':json.loads(r['payload'])} for r in db.execute('SELECT * FROM a3_events WHERE thread_id=? ORDER BY seq',(thread,))]
+                for key,recovered in (('audit',recovered_audit),('events',recovered_events)):
+                    if len(recovered)>len(evidence.get(key,[])):
+                        evidence.setdefault('harness_original_'+key,evidence.get(key,[]))
+                        evidence[key]=recovered
+                        evidence['persisted_'+key+'_recovered']=True
+                if not evidence.get('turns'):
+                    evidence.setdefault('harness_original_turns',[])
+                    evidence['turns']=[{'run_id':r['id'],'status':r['status'],'source':'persisted evaluation database; elapsed time unavailable'} for r in db.execute('SELECT id,status FROM a3_runs WHERE thread_id=? ORDER BY started_at',(thread,))]
             evidence['model_calls']=[dict(r) for r in db.execute('SELECT id,kind,model,prompt_tokens,completion_tokens,ok FROM model_calls WHERE project_id=? ORDER BY at',(project,))]
             native=evidence.setdefault('native',{})
             native['sweeps']=[]
@@ -39,7 +54,7 @@ def enrich(directory: Path) -> list[dict]:
                 raw=Path(row['path']).resolve()
                 if not raw.is_relative_to(home/'artifacts'):raise ValueError('Artifact outside isolated evaluation home')
                 native['sweeps'].append({'artifact':json.loads(row['payload']),'record':json.loads(raw.read_text())})
-            evidence['persisted_evidence_source']='read-only evaluation database; original turn status/events/audit retained'
+            evidence['persisted_evidence_source']='read-only evaluation database; original status retained, missing audit/events/turn identities recovered with original fields preserved'
             path.write_text(json.dumps(evidence,indent=2,ensure_ascii=False))
             report={'case_id':case['id'],**assess(case,evidence)}
             remote=remote_traces.get(case['id'])
