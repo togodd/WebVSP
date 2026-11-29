@@ -195,6 +195,11 @@ request, and records the exact tool sequence.
   returned `STALE_FILE` with `effect_state=no_change`; the Agent read the file back and
   confirmed it still had candidate A's version. Before the fix the same refusal was
   reported as an unknown persistence outcome.
+- **Wake iterations:** a four-point sweep with `WakeNumIter=20` improved residuals only
+  from roughly −0.35…−0.94 to −0.98…−1.05, still two orders of magnitude above −3, and
+  took substantially longer. The Agent kept `quality=consistent`, reported trend slopes
+  with the residual caveat, and said the remaining error looked like mesh/discretization,
+  not a setting to keep increasing.
 - **Candidate settings:** a real candidate read with `include_analysis_settings=true`
   returned all 13 native VSPAERO settings (MachStart=0, BetaStart=0, ReCref=1e7, ...,
   RefFlag=0) after the validator stopped comparing them to the 15-field override schema.
