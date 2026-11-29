@@ -152,3 +152,6 @@ VSPAERO 验收。
 - P2：全仓库检索确认无调用后，删除 `legacyBridge.py` 的六个旧参数写入/索引分支；
   保留五个现用桥接入口与原生 API 转发。架构任务池与 WP-03 同步说明旧写路由退役，
   基线提交说明更新；修正基线新增文件的尾部空行和文档行尾空格。
+- P2：Docker CI 的 pull_request/push 过滤器加入 `src/**`、`Libraries/**`，并对照
+  Dockerfile 补入 examples、TestXSec、许可证、CHANGELOG、图标等构建输入；普通目录内
+  Markdown 仍跳过完整构建。路径匹配检查覆盖两种事件、原生源码、三方库和文档例外。
