@@ -14,6 +14,7 @@ ROOT=Path(__file__).resolve().parents[2]
 
 def enrich(directory: Path) -> list[dict]:
     previous={r['case_id']:r for r in json.loads((directory/'summary.json').read_text())} if (directory/'summary.json').exists() else {}
+    remote_traces={r['case_id']:r for r in json.loads((directory/'trace-reconciliation.json').read_text())} if (directory/'trace-reconciliation.json').exists() else {}
     manifest=json.loads((directory/'manifest.json').read_text())
     frozen=Path(manifest['frozen_source']).resolve()
     if not frozen.name.startswith('webvsp-eval-') or frozen.parent!=Path('/tmp'):
@@ -41,6 +42,10 @@ def enrich(directory: Path) -> list[dict]:
             evidence['persisted_evidence_source']='read-only evaluation database; original turn status/events/audit retained'
             path.write_text(json.dumps(evidence,indent=2,ensure_ascii=False))
             report={'case_id':case['id'],**assess(case,evidence)}
+            remote=remote_traces.get(case['id'])
+            if remote:
+                checked=remote.get('query_status')=='complete'
+                report['trace'].update(remote_reconciliation=('fail' if remote['issues'] else 'pass') if checked else 'unavailable',remote=remote)
             interruption=directory/'harness-resource-interruption.json'
             if interruption.exists() and case['id'] in json.loads(interruption.read_text()).get('case_ids',[]):
                 report['harness_issues'].append('documented_environment_or_harness_interruption; see harness-resource-interruption.json')

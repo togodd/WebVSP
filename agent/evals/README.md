@@ -56,6 +56,12 @@ Original results from the earlier driver must retain their fixture/approval limi
 Experiments with an approval-recovery sidecar record each intervention separately and cannot
 be used for unqualified latency comparisons.
 
+After recording any resource/driver interruptions, rerun enrichment before publishing.
+`summarize_optimization.py --output /tmp/report.json /tmp/webvsp-eval-new` builds a bounded
+index; it never aggregates incompatible runs into a headline success rate. Published
+feedback separates deterministic checks, observed tool receipt rate and reconciled traces;
+`independent_engineering_judge` remains unscored by user decision.
+
 Measure the actual LangChain tool-schema JSON offline (temporary databases only):
 
 ```sh
