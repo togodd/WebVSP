@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from 'playwright-core'
 import { assessGeometryA, assessGeometryB } from '../../../../agent/evals/agent-complex-judge.mjs'
 import { nativeOracle } from './agent-complex-native-oracle.mjs'
+import { nativeReopen } from './agent-concept-native-reopen.mjs'
 
 const manifest = JSON.parse(await readFile(new URL('../../../../agent/evals/conceptual-cases.json', import.meta.url)))
 const legacy = JSON.parse(await readFile(new URL('../../../../agent/evals/complex-cases.json', import.meta.url)))
@@ -209,21 +210,6 @@ async function genericReopen(context, b64) {
   try {
     await tab.route('**/__reopen__', r=>r.fulfill({body:'<!doctype html>',contentType:'text/html',headers:{'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp'}}))
     await tab.goto(origin+'/__reopen__')
-    return await tab.evaluate(async b64=> {
-      const {default:load}=await import('/wasm/vsp.js')
-      const vsp=await load({print:()=>{},printErr:()=>{}}), pending=new Map(); let id=0,ready=false
-      const timer=setInterval(()=>{for(const m of JSON.parse(vsp.take()).out??[]) {if(m.type==='engine_ready') ready=true; if(m.t==='result'&&pending.has(m.id)){const p=pending.get(m.id); pending.delete(m.id); m.ok?p.resolve(m.value):p.reject(Error(m.error))}}},8)
-      const call=(op,a='',b='',n=0)=>new Promise((resolve,reject)=>{const i=++id;pending.set(i,{resolve,reject});vsp.call(i,op,a,b,n)})
-      try {
-        const deadline=Date.now()+15000
-        while(!ready&&Date.now()<deadline) await new Promise(r=>setTimeout(r,20))
-        if(!ready)throw Error('Reopen engine timeout')
-        vsp.FS.mkdirTree('/work');vsp.FS.writeFile('/work/reopen.vsp3',Uint8Array.from(atob(b64),c=>c.charCodeAt(0)))
-        await call('readFile','/work/reopen.vsp3')
-        const model=await call('model'), geometry=[]
-        for(const g of model.geoms){const params=[];for(const p of await call('geomParmIDs',g.id)) {const v=await call('liveParmInfo',p);if(['TotalSpan','TotalArea','TotalChord','Length','Sym_Planar_Flag','Sweep','Sweep_Location','Twist','X_Rel_Rotation','Y_Rel_Rotation','Z_Rel_Rotation'].includes(v.name))params.push(v)} geometry.push({...g,parameters:params})}
-        return {geometry_count:geometry.length,geometries:geometry}
-      }finally{clearInterval(timer)}
-    }, b64)
+    return await tab.evaluate(nativeReopen, b64)
   } finally {await tab.close()}
 }

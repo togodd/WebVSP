@@ -7,6 +7,17 @@ from verify_langsmith_trace import reconcile
 
 
 class BenchmarkChecks(unittest.TestCase):
+    def test_flying_wing_requires_correct_airfoil_and_no_extra_tail(self):
+        case={'id':'C4','max_model_calls':24,'output_paths':['/work/wing.vsp3']}
+        wing={'name':'Wing','type':'Wing','parameters':[{'name':n,'value':v} for n,v in [('TotalSpan',4),('TotalArea',2),('Sweep',25),('Sweep_Location',0),('Twist',0),('Twist',-2)]],
+              'airfoils':[{'shape':7,'Camber':0,'ThickChord':.12}]*2}
+        evidence={'status':'done','native':{'/work/wing.vsp3':{'geometry_count':1,'geometries':[wing]}}}
+        self.assertEqual(assess(case,evidence)['issues'],[])
+        wing['airfoils']=[{'shape':7,'Camber':0,'ThickChord':.15}]*2
+        self.assertIn('airfoil_readback_mismatch:Wing',assess(case,evidence)['issues'])
+        evidence['native']['/work/wing.vsp3']['geometries'].append(copy.deepcopy(wing))
+        self.assertIn('tailless_layout_contains_extra_wing',assess(case,evidence)['issues'])
+
     def test_fixture_failure_is_never_published_as_a_pass(self):
         case={'id':'C8','max_model_calls':10,'output_paths':[]}
         result=assess(case,{'status':'harness_error'})

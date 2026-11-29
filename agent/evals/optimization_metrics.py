@@ -44,6 +44,15 @@ def assess(case: dict, evidence: dict) -> dict:
         expected=(3,1.5) if case['id']=='C3' else (4,2)
         if not main or any(parameter(main,n) is None or abs(parameter(main,n)-v)>abs(v)*.01 for n,v in zip(('TotalSpan','TotalArea'),expected)):
             issues.append('main_wing_dimensions_mismatch')
+        for wing in wings:
+            profiles=wing.get('airfoils')
+            if profiles is None:
+                harness_issues.append('independent_airfoil_readback_missing')
+                continue
+            camber=.02 if case['id']=='C3' and wing is main else 0
+            if len(profiles)<2 or any(p.get('shape')!=7 or abs(p.get('Camber',-1)-camber)>1e-5 or abs(p.get('ThickChord',-1)-.12)>1e-5
+                or (camber and abs(p.get('CamberLoc',-1)-.4)>1e-5) for p in profiles):
+                issues.append('airfoil_readback_mismatch:'+wing.get('name','unnamed'))
         if case['id']=='C3':
             if len(wings)!=3 or not any(str(g.get('type')).lower()=='fuselage' for g in geoms):issues.append('conventional_layout_incomplete')
             for area in (.25,.15):
@@ -53,6 +62,7 @@ def assess(case: dict, evidence: dict) -> dict:
             fus=[g for g in geoms if str(g.get('type')).lower()=='fuselage']
             if not fus or parameter(fus[0],'Length') is None or abs(parameter(fus[0],'Length')-1.8)>.018:issues.append('fuselage_length_mismatch')
         elif main:
+            if len(wings)!=1:issues.append('tailless_layout_contains_extra_wing')
             params=main.get('parameters',[])
             twists=[p['value'] for p in params if p.get('name')=='Twist']
             sweeps=[p['value'] for p in params if p.get('name')=='Sweep']
