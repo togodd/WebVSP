@@ -2,16 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const engine = vi.hoisted(() => ({ call: vi.fn() }))
 vi.mock('../api/wasmEngine', () => ({
-  WasmEngineError: class extends Error {
-    status: number
-    outcome?: string
-    actual?: number
-    code?: string
-    constructor(status: number, message: string, outcome?: string, actual?: number, code?: string) {
-      super(message); this.status = status; this.outcome = outcome; this.actual = actual; this.code = code
-    }
-  },
   pythonEngineCall: engine.call,
+  workspaceEngineFs: vi.fn(), persistWorkspaceNow: vi.fn(),
   beginPythonWorkspaceUse: () => () => {},
   callGuarded: vi.fn(), wasmRequest: vi.fn(),
 }))
@@ -51,7 +43,7 @@ describe('live write bridge', () => {
     expect(engine.call).not.toHaveBeenCalled()
     engine.call.mockRejectedValueOnce(new Error('lost'))
     expect((await worker.request('live_parm_set', { geom_id: 'g', key: 'k', value: 1 })).error.outcome).toBe('unknown')
-    const { WasmEngineError } = await import('../api/wasmEngine')
+    const { WasmEngineError } = await import('../api/engineTypes')
     engine.call.mockRejectedValueOnce(new WasmEngineError(400, 'rejected', 'not_written', 4, 'GUARD'))
     expect((await worker.request('live_parm_set', { geom_id: 'g', key: 'k', value: 1 })).error).toMatchObject({ outcome: 'not_written', actual: 4, code: 'GUARD' })
     worker.onmessage({ data: { type: 'done', value: 'null' } } as MessageEvent)

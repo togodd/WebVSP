@@ -216,8 +216,8 @@ async function runConsole(pyodide: PyodideInterface, message: ConsoleMessage): P
     // the workspace and keep __name__ as __main__ so `if __name__ == ...` runs.
     pyodide.globals.set('__file__', '/work/console.py')
     pyodide.globals.set('__name__', '__main__')
-    pyodide.setStdout({ batched: (text) => out.push(text) })
-    pyodide.setStderr({ batched: (text) => out.push(text) })
+    pyodide.setStdout({ batched: (text) => { if (out.join('\n').length < 64_000) out.push(text.slice(0, 16_000)) } })
+    pyodide.setStderr({ batched: (text) => { if (out.join('\n').length < 64_000) out.push(text.slice(0, 16_000)) } })
     const value = await pyodide.runPythonAsync(message.code ?? '')
     let text: string
     try { text = value === undefined || value === null ? '' : String(value) } catch { text = '' }
@@ -230,7 +230,7 @@ async function runConsole(pyodide: PyodideInterface, message: ConsoleMessage): P
     // A dynamic or indirect import bypassed the static scan. Install the package
     // and run the code once more, so the user does not have to retry by hand.
     const missing = missingOptionalPackage(text)
-    if (missing) {
+    if (missing && !sandbox) {
       try {
         await ensureOptional(pyodide, missing.pkg)
         const retry = await pyodide.runPythonAsync(message.code ?? '')
@@ -249,15 +249,17 @@ async function runConsole(pyodide: PyodideInterface, message: ConsoleMessage): P
   }
 }
 
-type ConsoleMessage = { assets?: string; mode?: 'script' | 'console'; script?: string; type?: string; id?: number; code?: string; profile?: boolean; value?: unknown; error?: string }
+type ConsoleMessage = { assets?: string; mode?: 'script' | 'console'; sandbox?: boolean; script?: string; type?: string; id?: number; code?: string; profile?: boolean; value?: unknown; error?: string }
 let consoleReady: PyodideInterface | null = null
+let sandbox = false
 
-scope.onmessage = (event: MessageEvent<ConsoleMessage>) => {
+export function handlePythonMessage(event: MessageEvent<ConsoleMessage>) {
   if (event.data.type === 'run' && consoleReady) {
     void runConsole(consoleReady, event.data)
     return
   }
   void (async () => {
+    sandbox = event.data.sandbox === true
     const base = event.data.assets
     if (!base) throw new Error('Missing Pyodide asset base')
     const url = new URL('pyodide.mjs', base).href
@@ -292,3 +294,4 @@ scope.onmessage = (event: MessageEvent<ConsoleMessage>) => {
     throw new Error('Unsupported Python worker mode')
   })().catch((error: unknown) => scope.postMessage({ type: 'failed', error: error instanceof Error ? error.message : String(error) }))
 }
+scope.onmessage = handlePythonMessage
