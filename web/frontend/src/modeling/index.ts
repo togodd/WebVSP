@@ -17,9 +17,7 @@ import { createFuselageService } from './fuselageService'
 
 export * from './contracts'
 export type { ModelingReadAdapter } from './readService'
-export { createReadService } from './readService'
 export { createParameterService } from './parameterService'
-export { createParameterWriteService } from './parameterWriteService'
 export type { ParameterOwner, ParameterWriteAdapter, ParameterWriteInput } from './parameterWriteService'
 export type { CrossSectionShapeSurface, CrossSectionSurface, EngineParameter, ParameterReadAdapter } from './parameterService'
 

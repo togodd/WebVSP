@@ -4,9 +4,10 @@ export const ALIGN = { TOP: 1, BOTTOM: 2, LEFT: 4, RIGHT: 8, INSIDE: 16, WRAP: 1
 
 export const MENU = { INACTIVE: 1, TOGGLE: 2, VALUE: 4, RADIO: 8, INVISIBLE: 0x10, SUBMENU: 0x40, DIVIDER: 0x80 }
 
-export const KEY = { SHIFT: 0x10000, CTRL: 0x40000, ALT: 0x80000, F: 0xffbd }
-
 export const BUTTON_TYPE = { NORMAL: 0, TOGGLE: 1, RADIO: 102 }
+
+// FLTK event/key modifier bits, used to decode mirrored shortcuts.
+const KEY = { SHIFT: 0x10000, CTRL: 0x40000, ALT: 0x80000, F: 0xffbd }
 
 // FLTK box types that draw only a frame (no fill).
 const FRAMES = new Set([4, 5, 8, 9, 12, 13, 16])

@@ -1,4 +1,5 @@
-// Uses the existing deployed WASM bytes in fresh ephemeral browser pages. No app backend,
+// Uses existing deployed WASM bytes in fresh ephemeral browser pages (set
+// WEBVSP_TEST_DEPLOYED_ORIGIN to use a disposable deployment). No app backend,
 // WebSockets, editor state or real browser profile. All model operations are file-isolated.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -9,7 +10,7 @@ import { nativeOracle } from './agent-complex-native-oracle.mjs'
 
 const out = process.argv[2]
 assert.ok(out && process.env.WEBVSP_TEST_CHROMIUM, 'Specify a NEW output directory and WEBVSP_TEST_CHROMIUM')
-const origin = 'http://127.0.0.1:8090'
+const origin = process.env.WEBVSP_TEST_DEPLOYED_ORIGIN ?? 'http://127.0.0.1:8090'
 const cases = [
   { id: 'b777', path: 'src/vsp_aero/examples/b777/Boeing_777-9x_ref.vsp3', sha: '38b6c94ce2e854ea4e13b73470df3f2b0c1c35826b1449be9d83ad9829caa8f8', count: 15, variants: ['baseline', 'span8'], solver: true },
   { id: 'ecrm', path: 'examples/vspaero_ex/Uber_eCRM-002/uber2.vsp3', sha: '2a8c3895a87b4ad3c60001b9ddbea0a4755cc19787c4e3c229286b607e6086eb', count: 24, variants: ['z04', 'z08', 'z06'] },

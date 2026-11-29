@@ -23,8 +23,8 @@ history is in [CHANGELOG.md](CHANGELOG.md).
   Python, Agent and the Inspector; the dock re-lays out the real FLTK windows. Other screens,
   Group Modifications among them, and popups are floating windows, resizable like the desktop's
   and never below their designed size.
-- The top bar: OpenVSP's menus, then any error, the OpenVSP version and a link to WebVSP's GitHub
-  repository. The model's file name is at the bottom left of the 3D view.
+- The top bar: OpenVSP's menus, the model's file name and save state, the language switch, and
+  the last error.
 - Prompts (`fl_choice`, `fl_alert`, `fl_message`) shown as page dialogs.
 - Plot widgets captured as SVG, axes and their numbers included; VSPAERO's solver consoles and
   result plots mirrored.

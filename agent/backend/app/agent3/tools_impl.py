@@ -157,9 +157,6 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         return ToolResult(call_id="", ok=True, summary="Python 执行完成", data=payload)
 
     def kb_search(args: dict[str, Any]) -> ToolResult:
-        from app.agent3.knowledge import search
-
-        from app.agent3.knowledge import cite
         from app.agent3.vectorstore import WebVSPVectorStore
 
         documents = WebVSPVectorStore(store, project_id).similarity_search(

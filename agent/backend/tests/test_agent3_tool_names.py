@@ -4,7 +4,7 @@ from pathlib import Path
 
 from app.agent3.langchain_engine import _tool_from_spec
 from app.agent3.store import AgentStore
-from app.agent3.tools import Registry, exposed_name
+from app.agent3.tools import exposed_name
 from app.agent3.tools_impl import build_registry
 from app.domain.schemas import Project
 from app.store.sqlite_store import Database
@@ -15,7 +15,6 @@ def test_exposed_names_use_only_provider_safe_characters():
     assert exposed_name("python.run") == "python_run"
     assert exposed_name("analysis.status") == "analysis_status"
     assert exposed_name("already_ok-1") == "already_ok-1"
-    registry = Registry()
     tmp = Path(tempfile.mkdtemp())
     db = Database(tmp / "t.db")
     db.init()

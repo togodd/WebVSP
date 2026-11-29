@@ -1,7 +1,6 @@
 /** English strings for WebVSP's own page chrome (not OpenVSP's mirrored labels). */
 export const EN: Record<string, string> = {
   'app.mirrorUnavailable': 'GUI mirror unavailable (engine built without the GUI)',
-  'app.github': 'WebVSP on GitHub',
 
   'toolbar.loading': 'Loading OpenVSP in your browser…',
 
@@ -16,7 +15,6 @@ export const EN: Record<string, string> = {
   'dialog.message': 'Message',
   'dialog.title': 'WebVSP',
   'dialog.ok': 'OK',
-
 
   'viewer.title': 'VSPAERO Viewer · {name}',
   'viewer.colours': 'What the surface colours show',
@@ -76,9 +74,6 @@ export const EN: Record<string, string> = {
   'view.toOne': '{label} — click for one view',
   'view.showPanels': 'Show panels',
   'view.hidePanels': 'Hide panels (fullscreen view)',
-  'view.collapseGeomBrowser': 'Collapse model tree',
-  'view.showGeomBrowser': 'Show model tree',
-  'view.modelPanel': 'Model',
   'geomBrowser.tree': 'Geometry tree',
   'geomBrowser.collapseBranch': 'Collapse children of {name}',
   'geomBrowser.expandBranch': 'Expand children of {name}',
@@ -126,7 +121,6 @@ export const EN: Record<string, string> = {
   'geomBrowser.setHide': 'Hide this set',
   'geomBrowser.setSelect': 'Select this set',
   'geomBrowser.targetChanged': 'The selection changed before the command could run.',
-  'view.resizeHint': 'Drag to resize · double-click to reset',
   'view.plotHint': 'Scroll to zoom, drag to pan, double-click to reset',
 
   'keys.title': 'Keyboard shortcuts',
@@ -176,21 +170,6 @@ export const EN: Record<string, string> = {
   'solver.failed': 'Failed after {time}',
   'solver.unknown': 'Outcome unknown after {time}',
 
-
-  'workspace.open': 'Workspace',
-  'workspace.title': 'Workspace: browse the files in /work',
   'workspace.saveModel': 'Save model to the workspace',
-  'console.title': 'Python console',
-  'console.open': 'Python',
-  'console.close': 'Close',
-  'console.clear': 'Clear output',
-  'console.restart': 'Restart interpreter',
-  'console.run': 'Run',
-  'console.running': 'Running…',
-  'console.snippets': 'Insert:',
-  'console.help': 'Python runs against the live model. Ctrl+Enter runs; ↑/↓ browse history. Results stay in the page.',
-  'console.placeholder': '# openvsp is imported for you\nvsp.AddGeom("WING")',
-  'console.hint': 'Ctrl+Enter · ↑ history',
 
-  'lang.label': 'Language',
 }

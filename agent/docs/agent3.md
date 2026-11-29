@@ -100,7 +100,7 @@ marked interrupted on startup instead of disappearing.
 Long work uses the model's native todo plan and a separate durable task record rather
 than a fixed mission flow. Task state and usage reservations are stored in SQLite beside
 the thread/event tables. A task starts with an analysis budget of 12 and model-call budget
-of 120; an approved `task_budget` update may raise these up to 50 analyses and 500 model
+of 500; an approved `task_budget` update may raise these up to 50 analyses and 500 model
 calls, but never below already consumed usage.
 
 - **Usage reserves before work.** Active-task model calls and analysis submissions reserve
@@ -340,14 +340,15 @@ Standards and handbooks live in a `reference` scope, separate from any one proje
 
 ## Bundled method skills
 
-The backend seeds four trusted, tool-free method skills into the shared `reference`
-scope at startup: `engineering-methods`, `capability-discovery`, `requirements-shaping`,
-and `evidence-validation`. They are available to every project and follow the same
-metadata-first, digest-pinned lifecycle as other shared skills. These methods help the
-agent discover actual run capabilities, shape measurable requirements, and validate
-sources, units, quality, and readback. They do not encode a mission-specific flow, grant
-permissions, guarantee an optimum, or replace tool evidence. Existing aircraft-design
-and WebVSP API skills remain separate packages.
+The backend seeds every bundled, tool-free skill into the shared `reference` scope at
+startup (currently nine: `engineering-methods`, `capability-discovery`,
+`requirements-shaping`, `evidence-validation`, `aircraft-layout`, `vsp-parameters`,
+`wing-sizing-check`, `mass-budget-check`, and `vspaero-result-audit`). They are available
+to every project and follow the same metadata-first, digest-pinned lifecycle as other
+shared skills. These methods help the agent discover actual run capabilities, shape
+measurable requirements, and validate sources, units, quality, and readback. They do not
+encode a mission-specific flow, grant permissions, guarantee an optimum, or replace tool
+evidence.
 
 ## Project identity
 

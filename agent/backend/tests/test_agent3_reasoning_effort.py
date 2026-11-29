@@ -1,6 +1,4 @@
 """Reasoning tokens cost latency; the effort must be configurable, including off."""
-import os
-
 from app.agent3 import langchain_engine
 
 
@@ -21,14 +19,14 @@ def _effort(monkeypatch, value):
 
 
 def test_reasoning_can_be_turned_off(monkeypatch):
-    assert _effort(monkeypatch, "none")["model_kwargs"] == {"reasoning_effort": "none"}
+    assert _effort(monkeypatch, "none")["reasoning_effort"] == "none"
 
 
 def test_reasoning_effort_is_passed_through(monkeypatch):
-    assert _effort(monkeypatch, "low")["model_kwargs"] == {"reasoning_effort": "low"}
+    assert _effort(monkeypatch, "low")["reasoning_effort"] == "low"
 
 
 def test_an_empty_value_sends_no_reasoning_field(monkeypatch):
     monkeypatch.setenv("WEBVSP_AGENT_REASONING_EFFORT", "")
     captured = _effort(monkeypatch, "")
-    assert "model_kwargs" not in captured
+    assert "reasoning_effort" in captured and captured["reasoning_effort"] is None

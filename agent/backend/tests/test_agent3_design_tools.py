@@ -977,7 +977,7 @@ def test_comparison_labels_duplicate_parameter_matches(fixture):
         digest = args["snapshot_sha256"]
         values = (10.0, 12.0) if digest == a["snapshot_sha256"] else (12.0, 14.0)
         drivers = [{"id": f"p{index}", "name": "Sweep", "group": f"XSec_{index}", "groupName": "XSec",
-                    "container": f"w", "active": True, "type": 0, "lower": -180, "upper": 180, "value": value}
+                    "container": "w", "active": True, "type": 0, "lower": -180, "upper": 180, "value": value}
                    for index, value in enumerate(values, 1)]
         return {"snapshot_sha256": digest,
                 "geometries": [{"id": "w", "type": "WING", "name": "Wing", "drivers": drivers}],

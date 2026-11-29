@@ -131,31 +131,16 @@ button.danger:hover:not(:disabled),
   color: var(--danger); font-size: 11px; max-width: 40%; padding: 0 8px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
 }
-.topbar .version { color: var(--fg-3); font-size: 11px; padding: 0 6px 0 10px; white-space: nowrap; }
-.topbar .repo-link {
-  display: grid; place-items: center; width: 26px; height: 26px; margin-right: 2px; border-radius: 4px;
-  color: var(--fg-3); transition: color 120ms, background 120ms, filter 120ms;
-}
-.topbar .repo-link:hover { color: #fff; background: var(--bg-4); filter: drop-shadow(0 0 4px rgba(255, 255, 255, 0.35)); }
 /* Compact top-bar controls: text remains visible, icons improve recognition and tooltips carry full labels. */
 .chrome-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; height: 28px; padding: 2px 7px; background: transparent; border-color: transparent; color: var(--fg-1); border-radius: 4px; }
 .chrome-button:hover:not(:disabled), .chrome-button[aria-pressed='true'], .chrome-button[aria-expanded='true'] { background: var(--accent-soft); color: var(--fg-0); }
 .chrome-button[aria-pressed='true'] svg, .chrome-button[aria-expanded='true'] svg { color: var(--accent-hover); }
 .chrome-button svg { flex: none; }
-.chrome-label { font-size: 11px; }
 .language-menu { position: relative; flex: none; margin: 0 4px 0 2px; }
 .language-trigger { min-width: 64px; }
 .chrome-menu { position: absolute; top: calc(100% + 4px); right: 0; z-index: 80; min-width: 148px; padding: 3px; background: var(--bg-1); border: 1px solid var(--line-strong); border-radius: 4px; box-shadow: 0 8px 24px rgba(0, 0, 0, .5); }
 .chrome-menu button { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 5px 8px; border: 0; background: transparent; text-align: left; font-size: 12px; }
 .chrome-menu button:hover { background: var(--bg-4); }
-
-/* The model's file name, bottom-left over the 3D view. */
-.viewer-file {
-  position: absolute; left: 10px; bottom: 8px; z-index: 3; max-width: 50%;
-  font-size: 11px; color: var(--fg-2); pointer-events: none;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
-}
 
 .main { position: relative; display: flex; min-height: 0; overflow: hidden; }
 .viewer { position: relative; flex: 1; min-width: 0; display: flex; }
@@ -198,13 +183,7 @@ button.danger:hover:not(:disabled),
 .geom-footer-popup > button { text-align: left; }
 
 
-.viewer-fullscreen {
-  position: absolute; top: 10px; right: 10px; z-index: 3;
-  width: 30px; height: 30px; padding: 0; display: grid; place-items: center;
-  background: rgba(38, 38, 38, 0.85); border: 1px solid var(--line-strong); border-radius: 4px; color: var(--fg-1);
-  transition: background 120ms, color 120ms;
-}
-.viewer-fullscreen:hover:not(:disabled), .status-panel-toggle:hover:not(:disabled) { background: var(--bg-4); color: var(--fg-0); }
+.status-panel-toggle:hover:not(:disabled) { background: var(--bg-4); color: var(--fg-0); }
 .status-panel-toggle { position: absolute; right: 10px; bottom: 5px; z-index: 4; width: 28px; height: 24px; padding: 0; display: grid; place-items: center; background: transparent; border: 1px solid transparent; color: var(--fg-2); }
 .status-panel-toggle[aria-pressed='true'] { background: var(--bg-4); color: var(--fg-0); }
 
@@ -219,15 +198,6 @@ button.danger:hover:not(:disabled),
   *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; }
 }
 
-.dock { display: flex; background: var(--bg-2); border-left: 1px solid var(--line); overflow: hidden; }
-.dock-slot { display: flex; flex-direction: column; border-right: 1px solid var(--line); }
-.dock-slot:last-child { border-right: none; }
-.dock-title {
-  height: 22px; flex: none; padding: 3px 8px;
-  font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em;
-  color: var(--fg-2); border-bottom: 1px solid var(--line);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
 
 
 /* ------------------------------------------------------------------ menus */
@@ -511,7 +481,7 @@ button.danger:hover:not(:disabled),
 .statusbar { display: flex; align-items: center; gap: 4px; min-height: 30px; padding: 0 40px 0 7px; background: var(--bg-2); border-top: 1px solid var(--line); position: relative; z-index: 30; }
 #status-view-tools { display: flex; align-items: center; min-width: 0; }
 .status-view-tools { display: flex; align-items: center; gap: 2px; min-width: 0; }
-.status-pane, .tool-group-label, .status-ready { color: var(--fg-2); font-size: 11px; white-space: nowrap; }
+.status-pane, .status-ready { color: var(--fg-2); font-size: 11px; white-space: nowrap; }
 .status-pane { padding: 0 5px 0 2px; }
 .status-view-tools .view-tools { position: static; animation: none; background: transparent; border: 0; padding: 0; }
 .status-view-tools .view-tools button { padding: 2px 6px; font-size: 11px; }
@@ -537,11 +507,8 @@ button.danger:hover:not(:disabled),
 .compact-tools .status-overflow summary::-webkit-details-marker { display: none; }
 .compact-tools .status-overflow summary:hover { background: var(--bg-4); }
 .status-overflow-menu { position: absolute; right: 0; bottom: calc(100% + 4px); z-index: 40; display: flex; align-items: center; gap: 2px; padding: 5px; min-width: max-content; background: var(--bg-2); border: 1px solid var(--line-strong); border-radius: 4px; box-shadow: 0 8px 24px rgba(0, 0, 0, .55); }
-.status-overflow-menu .tool-group-label { display: inline; }
 
 /* The 3D view's toolbar with the keyboard shortcuts button floating to its right */
-.view-tools-row { position: absolute; top: 10px; left: 10px; z-index: 3; display: flex; align-items: flex-start; gap: 6px; }
-.view-tools-row .view-tools { position: static; }
 .keys-help { position: relative; display: flex; animation: fade-in 180ms ease-out; }
 .keys-help > button {
   width: 32px; height: 30px; padding: 0; display: grid; place-items: center; color: var(--fg-1);
@@ -671,10 +638,6 @@ button.danger:hover:not(:disabled),
   border-color: #6e0000;
 }
 
-/* ------------------------------------------------------------ top-bar actions */
-.console-open {
-  flex: none; height: 24px; padding: 0 10px; font-size: 12px;
-}
 /* ------------------------------------------------------------ Python console */
 .py-console-workspace {
   flex: none; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 4px 8px;
@@ -682,42 +645,6 @@ button.danger:hover:not(:disabled),
 }
 .py-console-workspace button { height: 20px; padding: 0 6px; font-size: 11px; }
 
-.py-console {
-  position: absolute; left: 0; top: 0; z-index: 45; display: flex; flex-direction: column;
-  background: var(--bg-1); border: 1px solid var(--line-strong); border-radius: 6px;
-  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.55); overflow: hidden;
-}
-.py-console-title { flex: none; cursor: move; }
-.py-console-snippets {
-  flex: none; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 4px 8px;
-  background: var(--bg-2); border-bottom: 1px solid var(--line); font-size: 11px;
-}
-.py-console-snippets button { height: 20px; padding: 0 6px; font-size: 11px; }
-.py-console-hint { color: var(--fg-3); }
-.py-console-output {
-  flex: 1; min-height: 0; overflow: auto; padding: 6px 8px;
-  font-family: var(--mono); font-size: 11.5px; line-height: 1.45; color: var(--fg-1);
-}
-.py-console-empty { color: var(--fg-3); white-space: pre-wrap; }
-.py-console-entry { margin-bottom: 8px; }
-.py-console-code { margin: 0; color: var(--fg-0); white-space: pre-wrap; word-break: break-word; }
-.py-console-stdout { margin: 2px 0 0; color: var(--fg-2); white-space: pre-wrap; }
-.py-console-value { margin: 2px 0 0; color: #9ad49a; white-space: pre-wrap; word-break: break-word; }
-.py-console-error { margin: 2px 0 0; color: #e08a8a; white-space: pre-wrap; word-break: break-word; }
-.py-console-meta { color: var(--fg-3); font-size: 10px; }
-.py-console-busy { color: var(--fg-2); }
-.py-console-input {
-  flex: none; height: 84px; resize: none; border: 0; border-top: 1px solid var(--line);
-  padding: 6px 8px; font-family: var(--mono); font-size: 11.5px; line-height: 1.45;
-  background: var(--bg-0); color: var(--fg-0); outline: none;
-}
-.py-console-bar {
-  flex: none; display: flex; align-items: center; gap: 8px; padding: 4px 8px;
-  border-top: 1px solid var(--line); background: var(--bg-2);
-}
-.py-console-resize {
-  position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; cursor: nwse-resize;
-}
 
 /* ------------------------------------------------------------ Workspace panel */
 .ws-panel {

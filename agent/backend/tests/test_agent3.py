@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from app.api.main import create_app
 from app.config import Settings
 from app.models.client import ChatClient, LLMConfig
-from tests.agent3_helpers import answer_model, run_turn, tool_then_answer_model, wait_for_events
+from tests.agent3_helpers import answer_model, run_turn, tool_then_answer_model
 
 
 def _client() -> TestClient:
@@ -108,7 +108,6 @@ def test_asset_and_memory_lifecycle():
 def test_asset_can_be_registered_from_the_projects_geometry():
     with _client() as client:
         pid = _project(client)
-        thread = client.post("/api/agent3/threads", json={"project_id": pid})
         state = client.app.state.agent
         state.database.save_artifact(state.artifacts.create(
             artifact_id="geo-1", project_id=pid, artifact_type="geometry_vsp3",

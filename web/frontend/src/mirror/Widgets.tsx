@@ -115,7 +115,7 @@ function InnerLabel({ w, children }: { w: MWidget; children?: ReactNode }) {
   )
 }
 
-export function WidgetView({ id, px, py }: { id: number; px: number; py: number }) {
+function WidgetView({ id, px, py }: { id: number; px: number; py: number }) {
   useLocale((s) => s.locale)
   const w = useMirror((s) => s.widgets[id])
   const { geomBrowser } = useContext(WindowContext)

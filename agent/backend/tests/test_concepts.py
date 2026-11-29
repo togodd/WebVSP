@@ -1,6 +1,6 @@
 """Phase 2 comparison tests."""
 from app.domain.schemas import Layout, Propulsion
-from app.skills.concepts.comparison import ConceptCandidate, compare_concepts, default_candidates
+from app.skills.concepts.comparison import compare_concepts, default_candidates
 from app.skills.requirements.analyze import analyze
 
 

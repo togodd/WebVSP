@@ -1,5 +1,5 @@
 # Ported from examples/scripts/Wing.vspscript
-# Adapted: SetDriverGroup (overloaded) is reported instead of called.
+# Adapted: SetDriverGroup is bridged now; a failure is recorded instead of aborting.
 import openvsp as vsp
 
 wid = vsp.AddGeom('WING', '')

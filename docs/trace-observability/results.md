@@ -3,7 +3,7 @@
 **12 次受控运行：3 次实际完成，9 次未完成；原生 trace 的业务证据只有一种。** 真正不同的是文件持久化后的状态，而不是 Agent 的计划、审批、执行回执或终态。该结论只适用于本实验的 `python.run → WriteVSPFile → IndexedDB` 路径，不是对所有 WebVSP 工具、所有真实工作区故障或模型能力的判断。
 
 - 运行环境：2026-11-28（Asia/Shanghai）；WebVSP 提交 `f291c8714e0f5d92093c5094e15f1da01410f48b`；Node 24.22.2、Chrome for Testing 159.0.8154.6、LangChain 1.5.2。WASM 使用本机已有构建，`vsp.wasm` SHA-256 `247013442f527c1d425008f613fc6589013505cfdce3632fb8310a8664272786`，未把它宣称为从该提交重新编译的二进制。
-- 案例使用[固定版本的上游教学机翼](https://raw.githubusercontent.com/OpenVSP/OpenVSP/5240ef210f41c5d6aeed0ba7687f6fab0ca0cafb/src/test/py/tests/wing.vsp3)，见[模型预检](models.md)。文献依据见[证据矩阵](literature.md)，完整复现与真值判据见[试点说明](README.md)。另外三张[案例卡](cases.md)尚未执行。
+- 案例使用[固定版本的上游教学机翼](https://raw.githubusercontent.com/OpenVSP/OpenVSP/5240ef210f41c5d6aeed0ba7687f6fab0ca0cafb/src/test/py/tests/wing.vsp3)，见[模型预检](models.md)。文献依据见[证据矩阵](literature.md)，完整复现与真值判据见[试点说明](README.md)。另外三张[案例卡](cases.md)后来已分别运行（C、D 见各自的案例文档）。
 
 ## 真值与原生证据
 

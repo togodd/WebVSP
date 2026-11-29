@@ -35,7 +35,7 @@ async function api(path, body) {
 }
 const provider = await api('/api/agent/model')
 assert.equal(provider.model, real ? realModel : 'webvsp-candidate-save-audit')
-if (real) assert.equal(provider.base_url, 'https://opencode.ai/inference/openai/v1')
+if (real) assert.match(provider.base_url, /^https:\/\/opencode\.ai\/inference\/(?:go\/)?openai\/v1$/)
 else assert.match(provider.base_url, /^http:\/\/127\.0\.0\.1:\d+\/v1$/)
 assert.equal((await api('/api/health')).host, false, 'Use a dedicated test backend with no live host')
 

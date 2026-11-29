@@ -1,6 +1,6 @@
 """OpenCode Go chat client (OpenAI-compatible), cancellable while streaming.
 
-The Go endpoint is `https://opencode.ai/inference/go/v1`; it needs the API key, a
+The Go chat-completions endpoint is `https://opencode.ai/inference/go/openai/v1`; it needs the API key, a
 client user-agent and a stable `x-opencode-session` per conversation. Requests use
 the chat-completions shape, and DeepSeek models return `reasoning_content` next to
 `content`.
@@ -24,7 +24,7 @@ import httpx
 
 from app.models.provider_failure import ProviderFailure, classify, http_failure
 
-DEFAULT_BASE_URL = "https://opencode.ai/inference/go/v1"
+DEFAULT_BASE_URL = "https://opencode.ai/inference/go/openai/v1"
 DEFAULT_MODEL = "deepseek-v4.1-flash"
 USER_AGENT = "webvsp-agent/0.1"
 

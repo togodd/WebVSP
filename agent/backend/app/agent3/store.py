@@ -505,11 +505,6 @@ class AgentStore:
                         self._append_event(connection, thread_id, "task_progress", {"task": task}, ids[-1])
             return ids
 
-    def set_run_host(self, run_id: str, session_id: str) -> None:
-        """Rebind a run after its tab reconnected under a new engine session."""
-        with self._connect() as connection:
-            self._set_run_host(connection, run_id, session_id)
-
     @staticmethod
     def _set_run_host(connection: sqlite3.Connection, run_id: str, session_id: str) -> None:
         connection.execute(
@@ -607,14 +602,6 @@ class AgentStore:
             row = connection.execute("SELECT created_at FROM a3_events WHERE thread_id=? AND run_id=? ORDER BY seq DESC LIMIT 1",
                                      (thread_id, run_id)).fetchone()
         return row["created_at"] if row else None
-
-    def last_event_at(self, thread_id: str) -> str | None:
-        """Timestamp of the newest event: inactivity is what tells a stuck run apart."""
-        with self._connect() as connection:
-            row = connection.execute(
-                "SELECT created_at FROM a3_events WHERE thread_id = ? ORDER BY seq DESC LIMIT 1",
-                (thread_id,)).fetchone()
-        return row["created_at"] if row is not None else None
 
     def run_tool_results(self, thread_id: str, run_id: str, tool: str) -> list[Event]:
         """Read one tool's receipts without scanning/paging unrelated thread history."""
@@ -770,18 +757,6 @@ class AgentStore:
             )
             if cursor.rowcount != 1:
                 return None
-        return approval
-
-    def decide_approval(self, approval_id: str, approved: bool) -> Approval | None:
-        approval = self.get_approval(approval_id)
-        if approval is None:
-            return None
-        approval.status = "approved" if approved else "denied"
-        approval.decided_at = utcnow()
-        with self._connect() as connection:
-            connection.execute("UPDATE a3_approvals SET status = ?, decided_at = ?, payload = ? WHERE id = ?",
-                               (approval.status, approval.decided_at.isoformat(),
-                                _json(approval.model_dump(mode="json")), approval_id))
         return approval
 
     # ----------------------------------------------------------------- memory

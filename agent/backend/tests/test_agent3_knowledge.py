@@ -6,7 +6,6 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from app.agent3 import knowledge
 from app.api.main import create_app
 from app.config import Settings
 

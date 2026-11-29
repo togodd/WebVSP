@@ -32,7 +32,7 @@ export function DeleteConfirm() {
       if (e.key === 'Escape') {
         e.preventDefault()
         close()
-      } else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement && e.target.dataset.cancel)) {
+      } else if ((e.key === 'Enter' || e.key === 'Delete') && !(e.target instanceof HTMLButtonElement && e.target.dataset.cancel)) {
         e.preventDefault()
         onDelete?.()
         close()

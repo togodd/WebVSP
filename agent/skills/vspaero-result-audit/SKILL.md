@@ -17,7 +17,7 @@ version: 1.3.0
 | `quality.grade` | `verified` / `consistent` / `sampled` / `unverified` / `unusable`，含义见下 |
 | `metrics.reference_is_verified_effective_config` | 只有实际求解设置、几何输入和完整参考量都存在且自洽才为 `true` |
 | `metrics.recorded_reference` | `sref`、`bref`、`cref`、`xcg`… 系数归一化基准 |
-| `cases[]` | `alpha`、`cl`、`cd`、`ld`、`cmy`、`residual`、`converged`；不是旧的 `cl_by_alpha[]` |
+| `cases[]` | `alpha`、`cl`、`cd`、`ld`、`cmy`、`residual`、`recorded_converged`；不是旧的 `cl_by_alpha[]` |
 | `metrics.recorded_converged_count` | 收敛点计数；`quality.all_cases_converged` 是三态，不一定是布尔 |
 
 ## 审计项（逐条给结论）

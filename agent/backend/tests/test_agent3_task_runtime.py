@@ -1,7 +1,6 @@
 """Exercise LangChain-native planning and HITL response through the real API."""
 import json
 import time
-from pathlib import Path
 from typing import Any
 
 from fastapi.testclient import TestClient

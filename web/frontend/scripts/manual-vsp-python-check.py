@@ -1,6 +1,6 @@
 """WebVSP Python 控制台手测脚本。
 
-用法：打开 http://localhost:8090/ → 顶栏「Python Console」→ 把本文件全部粘贴进去 → 回车。
+用法：打开 http://localhost:8090/ → 右侧工具坞的「Python」面板→ 把本文件全部粘贴进去 → 回车。
 
 脚本会清空当前内存模型，**运行前请先保存你的模型**。
 每一项打印一行 PASS/FAIL，最后给出汇总。
@@ -10,7 +10,6 @@
 RUN_VSPAERO = False
 
 import io
-import json
 import math
 
 import openvsp as vsp
@@ -195,7 +194,7 @@ def file_roundtrip_check():
 # ---------------------------------------------------------------- 4. 可选：VSPAERO
 def vspaero_check():
     fresh()
-    wing = vsp.AddGeom('WING')
+    vsp.AddGeom('WING')
     vsp.Update()
     vsp.SetVSP3FileName('/work/manual-check/thin.vsp3')
 

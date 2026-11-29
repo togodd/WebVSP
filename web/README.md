@@ -4,7 +4,8 @@ OpenVSP in a web browser. OpenVSP and its FLTK GUI are compiled to WebAssembly a
 tab; every OpenVSP window, tab, button and prompt is mirrored into a TypeScript + React page
 (Vite) in a dark theme, next to the page's own three.js 3D view.
 
-Live at **https://mohammadadib.github.io/WebVSP/**.
+Upstream demo: **https://mohammadadib.github.io/WebVSP/** (this fork deploys to its own Pages URL
+once Pages and the `github-pages` environment are configured).
 
 ```
 web/
@@ -30,10 +31,12 @@ cd web\frontend; npm ci; npm run dev   # http://localhost:5173/ with hot reload
 
 ## Deploy
 
-Push to `main`; that's all. `.github/workflows/pages.yml` builds the engine (OpenVSP for
+Push to `main` (after enabling Pages and the `github-pages` environment); that's all.
+`.github/workflows/pages.yml` builds the engine (OpenVSP for
 WebAssembly, on Linux), builds the page with it, and deploys both to GitHub Pages, on every push
 that touches `src/`, `Libraries/`, `web/` or the workflow. Nothing needs building or uploading
-by hand, so it works from any clone. The libraries are cached and OpenVSP compiles through
+by hand, so it works from any clone after Pages and the `github-pages` environment are enabled
+(see [AGENTS.md](../AGENTS.md)). The libraries are cached and OpenVSP compiles through
 ccache, so ordinary pushes rebuild only what changed; the first run, or one that changes the
 libraries, takes much longer.
 
@@ -60,7 +63,8 @@ libraries, takes much longer.
   selection through the Geom Browser's own buttons or a few engine calls (move, rotate,
   duplicate, draw type), each one undo step where OpenVSP has undo; while G or R runs, only the
   drawn meshes move, and the model changes once, when it's applied.
-- **Docking.** The Geom Browser sits on the left and the active geom editor on the right; all
-  other screens (Group Modifications included) and popups are floating windows.
+- **Docking.** The Geom Browser and the active geom editor share the single right tool dock,
+  beside Workspace, Python, Agent and Inspector panels; all other screens (Group Modifications
+  included) and popups are floating windows.
 
 [AGENTS.md](../AGENTS.md) has the full architecture.

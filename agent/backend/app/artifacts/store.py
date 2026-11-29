@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
 from pathlib import Path
 from typing import Any
 
@@ -82,24 +81,3 @@ class ArtifactStore:
             parent_artifact_id=parent_artifact_id,
             metadata=metadata or {},
         )
-
-    def copy_in(self, source: Path, *, artifact_id: str, project_id: str, artifact_type: str,
-                revision_id: str | None = None, created_by: str = "agent",
-                metadata: dict[str, Any] | None = None) -> Artifact:
-        data = Path(source).read_bytes()
-        return self.create(
-            artifact_id=artifact_id,
-            project_id=project_id,
-            artifact_type=artifact_type,
-            data=data,
-            revision_id=revision_id,
-            created_by=created_by,
-            metadata=metadata,
-        )
-
-    def materialize(self, artifact: Artifact, destination: Path) -> Path:
-        """Put an artifact's bytes at a path a tool expects (a working copy)."""
-        destination = Path(destination)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(self.path_for(artifact.content_hash), destination)
-        return destination

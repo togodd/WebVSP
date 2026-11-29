@@ -1,4 +1,6 @@
 // Probe the actual LangChain failure path on an empty fixed-provider deployment.
+// Historical (2026-11-28): this probe targets the pay-as-you-go route and expects HTTP 402.
+// The current fixed route is .../inference/go/openai/v1, where it may succeed instead.
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 

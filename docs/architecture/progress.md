@@ -24,4 +24,4 @@
 
 ## Next
 
-- G-07/G-08 are the next characterization batches. Keep archived evidence, upstream changes and user data out of destructive cleanup until separately characterized.
+- G-08, G-12, G-14 and G-17 are the next characterization batches. Keep archived evidence, upstream changes and user data out of destructive cleanup until separately characterized.

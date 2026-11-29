@@ -5,7 +5,7 @@ import pytest
 
 from app.compute.host import RecordingHost
 from app.domain.schemas import Concept, Layout, Propulsion
-from app.skills.geometry.build import GeometryBuildError, build_geometry
+from app.skills.geometry.build import build_geometry
 from app.skills.geometry.plan import plan_geometry
 from app.skills.requirements.analyze import analyze
 from app.skills.sizing.sizing import size_concept
@@ -61,8 +61,6 @@ def test_build_calls_the_api_in_order():
             if api in ("set_wing_sections", "set_named_parm", "set_parms_by_id", "AddSubSurf", "Update"):
                 return None
             if api == "GetParmVal":
-                key = "TotalSpan" if arguments["name"] == "TotalSpan" else (
-                    "TotalArea" if arguments["name"] == "TotalArea" else "Length")
                 expected = plan.expected.get(
                     f"{ { 'id-wing': 'wing', 'id-htail': 'htail', 'id-vtail': 'vtail', 'id-fuselage': 'fuselage'}[arguments['geom_id']] }.{ {'TotalSpan':'span','TotalArea':'area','Length':'length'}[arguments['name']] }"
                 )

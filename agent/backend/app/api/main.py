@@ -20,7 +20,7 @@ from app.artifacts.store import ArtifactStore
 from app.compute.registry import HostRegistry
 from app.compute.websocket_host import WebSocketHost
 from app.config import Settings, load_env_file, load_settings
-from app.models.client import ChatClient, LLMError, load_llm_config
+from app.models.client import ChatClient, load_llm_config
 from app.domain.schemas import (
     Approval,
     Concept,
@@ -297,9 +297,6 @@ class AppState:
         self.database.save_project(project)
         self.database.add_event(project.id, "aerodynamics", "analysis",
                                 f"VSPAERO 扫描完成：{len(cases)} 个工况")
-        self.mark_ledger_task(project.id, "task-aero",
-                              "done" if all(case["converged"] for case in cases) else "blocked",
-                              artifact.id)
         return {"artifact_id": artifact.id, "cases": len(cases)}
 
     def _run_compute_geometry(self, host: Any, tool_context: ToolContext) -> None:
@@ -593,27 +590,10 @@ class AppState:
     def set_model_project(self, project_id: str | None) -> None:
         self._model_project = project_id
 
-    def _sweep_cases(self, project_id: str) -> list[dict[str, Any]]:
-        sweep = self._latest_sweep(project_id)
-        return (sweep or {}).get("cases") or []
-
-    def _current_performance(self, project_id: str) -> dict[str, Any] | None:
-        return self._latest_artifact(project_id, "performance")
-
     def _latest_geometry(self, project_id: str) -> dict[str, Any] | None:
         for artifact in reversed(self.database.list_artifacts(project_id)):
             if artifact.type == "geometry_vsp3":
                 return {"metadata": artifact.metadata, "id": artifact.id}
-        return None
-
-    def _latest_artifact(self, project_id: str, artifact_type: str) -> dict[str, Any] | None:
-        for artifact in reversed(self.database.list_artifacts(project_id)):
-            if artifact.type != artifact_type:
-                continue
-            try:
-                return json.loads(self.artifacts.read_bytes(artifact.content_hash))
-            except Exception:  # noqa: BLE001 - binary artifacts are not queryable
-                return None
         return None
 
     def _latest_sweep(self, project_id: str) -> dict[str, Any] | None:

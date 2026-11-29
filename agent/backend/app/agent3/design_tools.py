@@ -9,7 +9,7 @@ import re
 from typing import Annotated, Any, Callable, Literal
 from uuid import uuid4
 
-from pydantic import (AliasChoices, BaseModel, Field, StringConstraints, ValidationError,
+from pydantic import (BaseModel, Field, StringConstraints, ValidationError,
                       field_validator, model_validator)
 
 from app.agent3.engineering_tools import (
@@ -245,25 +245,6 @@ Operation = Annotated[AddGeometry | SetParameter | SetAirfoil | AddSection | Del
                      | VspaeroAutoGroup | VspaeroGroupName | VspaeroAddAll | VspaeroRefWing | SetSectionShape,
                      Field(discriminator="kind")]
 
-
-def _validate_sweep_locations(operations: list[Operation]) -> None:
-    """Reject an impossible final pair before dispatching a disposable browser build."""
-    pairs: dict[str, dict[str, float]] = {}
-    for op in operations:
-        if (not isinstance(op, SetParameter) or not isinstance(op.parameter, ParameterName)
-                or op.parameter.name not in {"Sweep_Location", "Sec_Sweep_Location"}):
-            continue
-        key = str((op.target.model_dump(), op.section.model_dump() if op.section else None))
-        pairs.setdefault(key, {})[op.parameter.name] = op.value
-    for pair in pairs.values():
-        if (len(pair) == 2 and abs(pair["Sweep_Location"] - pair["Sec_Sweep_Location"]) < 0.001):
-            requested = pair["Sweep_Location"]
-            other = 0.0 if requested >= 0.5 else 1.0
-            raise ScopeError("PARAMETER_CONSTRAINT", "Sweep_Location and Sec_Sweep_Location must be different; "
-                             f"both were requested as {requested}.",
-                             f"Use Sweep_Location={requested} together with Sec_Sweep_Location={other} "
-                             f"(0 is leading edge, 1 is trailing edge); never set both to {requested}. "
-                             "Repeating this pair cannot succeed.")
 
 
 class CreateCandidate(Strict):
@@ -1416,7 +1397,6 @@ def register_design_tools(registry: Registry, runtime: Any, project_id: str) -> 
             raise _invalid_host()
         data = _decode(built.snapshot_base64, built.snapshot_sha256)
         if built.snapshot_sha256 == item.content_hash:
-            same = ", ".join(built.already_at_value or []) or "every requested parameter"
             # Say what this means, not what was skipped: the candidate already IS the
             # requested state, so the next step is analysis or saving, not another edit.
             return _result(

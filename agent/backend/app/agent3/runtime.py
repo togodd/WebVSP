@@ -13,7 +13,7 @@ import json
 import threading
 from typing import Any
 
-from app.agent3.models import Run, Thread, ToolCall
+from app.agent3.models import Run, Thread
 from app.agent3.tools import Registry
 
 SYSTEM = """You are the WebVSP engineering agent.
@@ -158,11 +158,3 @@ class Runtime:
                 messages.append({"role": "user", "content": (
                     f"工具 {payload.get('tool')} 结果：{outcome} {detail}").strip()})
         return messages
-
-    def _emit_result(self, thread: Thread, run_id: str, call: ToolCall, result: Any) -> None:
-        self.store.append_event(thread.id, "tool_result", {
-            "call_id": call.id, "tool": call.name, "ok": result.ok,
-            "summary": result.summary, "data": result.data,
-            "error": result.error, "duration_ms": result.duration_ms,
-        }, run_id)
-

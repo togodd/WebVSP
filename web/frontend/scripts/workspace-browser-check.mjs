@@ -2,7 +2,7 @@
 //   WEBVSP_TEST_PAGE=http://127.0.0.1:5191/ WEBVSP_TEST_CHROMIUM=... \
 //   WEBVSP_TEST_WASM_DIR=../../build/vsp-wasm/wasm_engine node scripts/workspace-browser-check.mjs
 import assert from 'node:assert/strict'
-import { readFile, stat } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 import { chromium } from 'playwright-core'
@@ -13,7 +13,7 @@ const url = new URL(base)
 if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) throw Error('A disposable loopback server is required')
 const files = Object.fromEntries(await Promise.all(['vsp.js', 'vsp.wasm'].map(async name => {
   const path = resolve(dir, name)
-  const [body, info] = await Promise.all([readFile(path), stat(path)])
+  const body = await readFile(path)
   return [name, { path, body, hash: createHash('sha256').update(body).digest('hex') }]
 })))
 // A real .vsp3 from the repository: opening it must replace the live model, which a

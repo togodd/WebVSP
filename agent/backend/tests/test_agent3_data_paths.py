@@ -1,7 +1,6 @@
 """Stored paths survive moving the data directory (host ↔ Docker mount)."""
 from __future__ import annotations
 
-from pathlib import Path
 
 import pytest
 

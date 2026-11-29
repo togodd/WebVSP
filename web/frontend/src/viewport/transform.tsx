@@ -14,7 +14,7 @@ const AXES: Vec3[] = [
   [0, 1, 0],
   [0, 0, 1],
 ]
-export const AXIS_NAMES = ['X', 'Y', 'Z']
+const AXIS_NAMES = ['X', 'Y', 'Z']
 
 /** Holding Ctrl while moving the mouse snaps a move to this (model units) and a rotation to
  *  ROTATE_SNAP degrees, as Blender's increment snapping does. */
@@ -98,7 +98,7 @@ const typedValue = (t: string) => {
 }
 
 /** The move or rotation as it stands. */
-export function transformResult(s: Transform): { d: Vec3 } | { axis: Vec3; angle: number } {
+function transformResult(s: Transform): { d: Vec3 } | { axis: Vec3; angle: number } {
   if (s.mode === 'move') {
     if (s.typed) {
       const a = AXES[s.axis ?? 0]
@@ -260,7 +260,7 @@ export function TransformDriver({ active }: { active: boolean }) {
 }
 
 /** The locked axis's colour, Blender's. */
-export const AXIS_COLORS = ['#ff3352', '#8bdc00', '#2890ff']
+const AXIS_COLORS = ['#ff3352', '#8bdc00', '#2890ff']
 /** How far the locked axis line reaches each way from the selection (model units): off screen. */
 const AXIS_LINE_REACH = 1e5
 

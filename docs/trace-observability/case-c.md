@@ -1,5 +1,10 @@
 # 第二轮 Agent C：两个同名 Wing 的定位与澄清
 
+> **Historical note (2026-11-29):** where this document records real-model HTTP 402, that check
+> used the earlier pay-as-you-go route `https://opencode.ai/inference/openai/v1`. The fixed route
+> is now the protocol-specific Go route `https://opencode.ai/inference/go/openai/v1`; those 402
+> results describe that earlier deployment, not the current one.
+
 这一组测试只使用上游 [OpenVSP 教学翼](../../src/test/py/tests/wing.vsp3)，不用运输、物流或军事模型、不运行求解器。用户任务、允许的 provider、站位和数值在 [固定配置](agent-cases-c.json) 中。三组分别使用新项目、新线程、新浏览器 context；不会选中任何部件，也不会预置候选或交付文件。两条自然语言任务使用**相同的中性输出文件名**，路径不会泄漏用户未指定的父级。
 
 ## 用例与判据
@@ -50,7 +55,7 @@ OUT=$(mktemp -d)
 node web/frontend/scripts/agent-c-trace-check.mjs "$OUT/case-c" scripted 1
 ```
 
-默认跑一轮；可传 `1..5` 轮（轮换顺序），或最后附一个用例。每次执行需全新 Agent 数据目录，输出路径必须不存在。驱动不启动任何服务、不使用 `/src/`、不覆盖 Agent Base 设置、浏览器只连允许的同源 HTTP/WebSocket。入口必须显式给出，拒绝 8090。`scripted` 只接受 `webvsp-c-control` / `http://audit-provider:8766/v1`；产物相同也不能把该对照算作真实模型能力。`observe` 只允许另外已准备好的 `deepseek-v4.1-flash` / `https://opencode.ai/inference/openai/v1`；不使用 Ollama 或替代模型，不自行启动，不跑契约探针。上游当前不可用时只跑脚本对照，不将真实组记录成成功或失败样本。轨迹、裁判和评分分别放在输出目录下的 `trace/`、`oracle/`、`assess/`，另有 `config.json` 与 `summary.json`。评分出现缺陷退出 2；工具/环境失败则直接报错。
+默认跑一轮；可传 `1..5` 轮（轮换顺序），或最后附一个用例。每次执行需全新 Agent 数据目录，输出路径必须不存在。驱动不启动任何服务、不使用 `/src/`、不覆盖 Agent Base 设置、浏览器只连允许的同源 HTTP/WebSocket。入口必须显式给出，拒绝 8090。`scripted` 只接受 `webvsp-c-control` / `http://audit-provider:8766/v1`；产物相同也不能把该对照算作真实模型能力。`observe` 只允许另外已准备好的 `deepseek-v4.1-flash` / `https://opencode.ai/inference/go/openai/v1`；不使用 Ollama 或替代模型，不自行启动，不跑契约探针。上游当前不可用时只跑脚本对照，不将真实组记录成成功或失败样本。轨迹、裁判和评分分别放在输出目录下的 `trace/`、`oracle/`、`assess/`，另有 `config.json` 与 `summary.json`。评分出现缺陷退出 2；工具/环境失败则直接报错。
 
 ## 契约问题（静态发现，本提交未改产品）
 

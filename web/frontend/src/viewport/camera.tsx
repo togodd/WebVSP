@@ -30,8 +30,8 @@ const VIEW_DIRS: Record<AbsoluteView, THREE.Vector3> = {
   rightiso: new THREE.Vector3(-1, 1, 1).normalize(),
 }
 
-export const FOV = 35
-export const TAN_HALF_FOV = Math.tan(THREE.MathUtils.degToRad(FOV / 2))
+const FOV = 35
+const TAN_HALF_FOV = Math.tan(THREE.MathUtils.degToRad(FOV / 2))
 /** How far numpad 4 / 6 / 8 / 2 turn the view per press. */
 const ORBIT_STEP = THREE.MathUtils.degToRad(30)
 /** Numpad 8 / 2 stop here: straight down / up, as the top and bottom views look. */

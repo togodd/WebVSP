@@ -16,7 +16,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.agent3 import knowledge, skills
-from app.agent3.models import MemoryItem, ToolCall, new_id
+from app.agent3.models import MemoryItem, new_id
 from app.agent3.runs import RunService
 from app.agent3.store import RunEnqueueConflict
 

@@ -1,10 +1,10 @@
 // End-to-end: a SHORT prompt, no parameter recipes — the system must get the shape right.
 import assert from 'node:assert/strict'
-import { chromium } from '/home/togo/WebVSP/web/frontend/node_modules/playwright-core/index.mjs'
+import { chromium } from 'playwright-core'
 
 const PROMPT = '设计一架三角翼无尾无人机：起飞质量 40 kg、翼展 2.5 m、翼面积 1.6 m²、巡航 40 m/s、海平面 ISA。不要尾翼。完成后保存到 tailless_delta/ 并给出主要气动结果。'
 
-const browser = await chromium.launch({ executablePath: '/home/togo/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome', args: ['--no-sandbox', '--enable-unsafe-swiftshader'] })
+const browser = await chromium.launch({ executablePath: process.env.WEBVSP_TEST_CHROMIUM, args: ['--no-sandbox', '--enable-unsafe-swiftshader'] })
 const page = await browser.newPage({ viewport: { width: 1500, height: 950 }, locale: 'zh-CN' })
 page.setDefaultTimeout(900000)
 try {

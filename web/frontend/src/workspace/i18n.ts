@@ -43,7 +43,7 @@ export type WorkspaceParams = Record<string, string | number>
 export type WorkspaceMessage = string | { key: WorkspaceKey; params?: WorkspaceParams }
 /** Store keys and raw parameters, never a translated sentence. */
 export function workspaceMessage(key: WorkspaceKey, params?: WorkspaceParams): WorkspaceMessage { return { key, params } }
-export function wt(key: WorkspaceKey, params?: WorkspaceParams, locale: Locale = useLocale.getState().locale): string {
+function wt(key: WorkspaceKey, params?: WorkspaceParams, locale: Locale = useLocale.getState().locale): string {
   let text: string = messages[key][locale === 'zh' ? 0 : 1]
   for (const [name, value] of Object.entries(params ?? {})) text = text.replaceAll(`{${name}}`, String(value))
   return text

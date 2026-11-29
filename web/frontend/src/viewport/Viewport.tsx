@@ -19,8 +19,8 @@ import { ownGizmo } from './guardGizmoMouse'
 import { previewMatrix, revsOf, TransformAxisLine, TransformDriver, TransformHud, usePreview, useTransform } from './transform'
 
 /** Opacity of the selected geom's bounding box (red) and of the active wing section's box (green). */
-export const BBOX_ALPHA = 0.5
-export const SECTION_BOX_ALPHA = 0.5
+const BBOX_ALPHA = 0.5
+const SECTION_BOX_ALPHA = 0.5
 /** The move gizmo snaps a geom's origin to this grid (model units). */
 const MOVE_SNAP = 1
 /** Radius of the move gizmo's axis lines, in gizmo units (its cones are 0.05 at the base). */
@@ -44,8 +44,8 @@ const LINE_ON_SHADE = new THREE.Color('#202020')
 const LINE_WIRE = new THREE.Color('#8f8f8f')
 const LINE_SEL = new THREE.Color('#f2f2f2')
 /** The outline (OpenVSP's feature lines): black and 1 px, like the desktop's. */
-export const OUTLINE_COLOR = '#000000'
-export const OUTLINE_WIDTH = 1
+const OUTLINE_COLOR = '#000000'
+const OUTLINE_WIDTH = 1
 
 /** Per-frame view state of one pane, written by its camera rig, read by its meshes (avoids
  *  React re-renders). */

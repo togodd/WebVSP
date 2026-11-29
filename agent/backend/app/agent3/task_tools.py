@@ -5,7 +5,7 @@ from typing import Any, Literal
 
 from pydantic import Field, model_validator
 
-from app.agent3.calculator import calculate, calculate_all
+from app.agent3.calculator import calculate_all
 from app.agent3.tail_sizing import SizingError, size_tail
 from app.agent3.models import ToolResult, ToolSpec
 from app.agent3.task_state import EngineeringTaskStore, QuestionArgs, Schema, TaskStateError

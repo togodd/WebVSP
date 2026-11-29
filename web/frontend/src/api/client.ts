@@ -1,7 +1,7 @@
 import type { BBox, ModelTree, ServerEvent } from './types'
 import { wasmConnect, wasmRequest, WasmEngineError } from './wasmEngine'
 
-export class ApiError extends Error {
+class ApiError extends Error {
   status: number
   constructor(status: number, message: string) {
     super(message)

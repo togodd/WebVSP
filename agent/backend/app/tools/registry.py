@@ -15,7 +15,7 @@ from typing import Any, Callable
 
 from pydantic import BaseModel, Field
 
-from app.compute.host import ComputeHost, HostError
+from app.compute.host import ComputeHost
 from app.domain.schemas import RuntimeVersion
 
 

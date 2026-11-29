@@ -13,7 +13,6 @@ from app.domain.schemas import (
     Concept,
     ConceptScreening,
     Layout,
-    Propulsion,
     Requirements,
 )
 from app.skills.concepts.comparison import compare_concepts
@@ -49,20 +48,6 @@ CONCEPT_SEEDS: dict[Layout, dict[str, Any]] = {
 
 CONCEPT_SUMMARY = "请选择一个设计概念"
 
-
-def feasibility_concerns(requirements: Requirements) -> list[dict[str, Any]]:
-    concerns: list[dict[str, Any]] = []
-    if requirements.aircraft.mtow and requirements.mission.cruise_speed:
-        speed = requirements.mission.cruise_speed.normalized_value
-        if speed < 8.0:
-            concerns.append({"severity": "high",
-                             "reason": "巡航速度很低，翼载和翼面积可能超出合理范围",
-                             "field": "mission.cruise_speed"})
-    if requirements.mission.endurance and requirements.propulsion.type is Propulsion.unknown:
-        concerns.append({"severity": "medium",
-                         "reason": "续航目标需要推进方式和能源形式才能闭合",
-                         "field": "propulsion.type"})
-    return concerns
 
 
 def generate_concepts(requirements: Requirements) -> dict[str, Any]:

@@ -1,7 +1,6 @@
 /** WebVSP 页面自有文案的简体中文翻译。Key 与 strings_en.ts 一一对应，缺 key 自动回落英文。 */
 export const ZH: Record<string, string> = {
   'app.mirrorUnavailable': '图形镜像不可用（引擎构建时未包含图形界面）',
-  'app.github': 'GitHub 上的 WebVSP',
 
   'toolbar.loading': '正在浏览器中加载 OpenVSP…',
 
@@ -16,7 +15,6 @@ export const ZH: Record<string, string> = {
   'dialog.message': '消息',
   'dialog.title': 'WebVSP',
   'dialog.ok': '确定',
-
 
   'viewer.title': 'VSPAERO 查看器 · {name}',
   'viewer.colours': '表面颜色表示的量',
@@ -76,9 +74,6 @@ export const ZH: Record<string, string> = {
   'view.toOne': '{label} — 点击回到单视图',
   'view.showPanels': '显示面板',
   'view.hidePanels': '隐藏面板（全屏视图）',
-  'view.collapseGeomBrowser': '收起模型树',
-  'view.showGeomBrowser': '显示模型树',
-  'view.modelPanel': '模型',
   'geomBrowser.tree': '组件树',
   'geomBrowser.collapseBranch': '折叠 {name} 的子项',
   'geomBrowser.expandBranch': '展开 {name} 的子项',
@@ -126,7 +121,6 @@ export const ZH: Record<string, string> = {
   'geomBrowser.setHide': '隐藏此集合',
   'geomBrowser.setSelect': '选中此集合',
   'geomBrowser.targetChanged': '命令执行前选区已发生变化。',
-  'view.resizeHint': '拖动调整大小 · 双击重置',
   'view.plotHint': '滚轮缩放，拖动平移，双击重置',
 
   'keys.title': '键盘快捷键',
@@ -176,21 +170,6 @@ export const ZH: Record<string, string> = {
   'solver.failed': '失败（已运行 {time}）',
   'solver.unknown': '结果未知（已运行 {time}）',
 
-
-  'workspace.open': '工作区',
-  'workspace.title': '工作区 · 浏览 /work 里的文件',
   'workspace.saveModel': '将模型保存到工作区',
-  'console.title': 'Python 控制台',
-  'console.open': 'Python',
-  'console.close': '关闭',
-  'console.clear': '清空输出',
-  'console.restart': '重启解释器',
-  'console.run': '运行',
-  'console.running': '运行中…',
-  'console.snippets': '插入：',
-  'console.help': 'Python 直接运行在活动模型上。Ctrl+Enter 运行，↑/↓ 翻历史。结果留在页面里。',
-  'console.placeholder': '# openvsp 已自动导入\nvsp.AddGeom("WING")',
-  'console.hint': 'Ctrl+Enter · ↑ 历史',
 
-  'lang.label': '语言',
 }

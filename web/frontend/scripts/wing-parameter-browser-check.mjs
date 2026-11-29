@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { chromium } from 'playwright-core'
-const browser = await chromium.launch({executablePath: process.env.WEBVSP_TEST_CHROMIUM ?? '/home/togo/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome',args:['--no-sandbox','--enable-unsafe-swiftshader']})
+const browser = await chromium.launch({executablePath: process.env.WEBVSP_TEST_CHROMIUM,args:['--no-sandbox','--enable-unsafe-swiftshader']})
 try {
  const page=await browser.newPage(); page.setDefaultTimeout(90000)
  await page.addInitScript(()=>localStorage.setItem('webvsp.agent.project','scope-test'))
@@ -13,7 +13,7 @@ try {
    const m=JSON.parse(String(message))
    if(m.type==='hello') {socket.send(JSON.stringify({type:'welcome'})); bindResolve((api,args={})=>new Promise((resolve,reject)=>{
     const id=`scope-${++serial}`;const timer=setTimeout(()=>{pending.delete(id);reject(Error('timeout '+api))},90000)
-    pending.set(id,reply=>{clearTimeout(timer);reply.ok?resolve(reply.value):reject(Error(reply.error))})
+    pending.set(id,reply=>{clearTimeout(timer);if(reply.ok)resolve(reply.value);else reject(Error(reply.error))})
     socket.send(JSON.stringify({id,api:'engineering_design_'+api,args:{...args,__target:{session_id:m.session_id,project_id:'scope-test',run_id:'run_1234567890abcdef'}}}))
    }))} else if(m.id&&pending.has(m.id)) {const fn=pending.get(m.id);pending.delete(m.id);fn(m)}
   })

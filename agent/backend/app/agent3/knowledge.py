@@ -8,7 +8,6 @@ rankings with reciprocal rank fusion, so an exact API name and a paraphrase both
 from __future__ import annotations
 
 import hashlib
-import math
 import re
 import sqlite3
 from pathlib import Path

@@ -1,5 +1,10 @@
 # Case D：隔离 VSPAERO 结果归属
 
+> **Historical note (2026-11-29):** where this document records real-model HTTP 402, that check
+> used the earlier pay-as-you-go route `https://opencode.ai/inference/openai/v1`. The fixed route
+> is now the protocol-specific Go route `https://opencode.ai/inference/go/openai/v1`; those 402
+> results describe that earlier deployment, not the current one.
+
 **结果：隔离 Docker 两轮均通过。** 使用真实浏览器 WASM 求解器；模型输出由脚本控制，不能据此判断生成模型的自主决策。每轮先扫 `[-2, 0, 2]°`，以相同快照、工况再次提交，复用同一作业；然后改为 `[-3, 0, 3]°`，启动第二个作业。两次启动通过浏览器 RPC 审计独立计数；同工况的重提没有发起浏览器求解。
 
 每轮只允许产生两项已完成作业与两个归属明确的气动产物。评分器从项目任务与产物接口分别取回记录，读取实际产物字节并核对摘要、尺寸、作业绑定、求解器退出状态、网格摘要、工况和样本；再比对 Agent 读到的结果。判官从当前测试上下文的新 WASM 会话打开原件，独立核对 IndexedDB 原始文件哈希及重开记录。SSE 以完整回放和中间游标回放分别与线程记录比较。没有另一个求解器对照，因此这证明的是**产物归属与回报一致性**，不是系数的物理精度。

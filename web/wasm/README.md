@@ -83,9 +83,10 @@ The fixed `scriptSetterGcProbe` engine operation additionally requires
 `WEBVSP_SCRIPT_GUARD_TEST` (for example in the isolated tree's C++ flags) as well
 as `WEBVSP_PARM_REENTRY_TEST=ON`. It runs a single guarded fixed parameter write
 and forces script-cycle GC inside the real setter; its target and destructor's
-victim are different geoms. It is not available in production. Drive it from the
-page against a separately served test WASM, with `WEBVSP_TEST_CHROMIUM` and
-optionally `WEBVSP_TEST_PAGE` set. Use a fresh disposable
+victim are different geoms. It is not available in production. This repository
+ships no driver for it: drive it from a disposable page (for example a small
+Playwright script using the same page module) against a separately served test
+WASM, with `WEBVSP_TEST_CHROMIUM` and optionally `WEBVSP_TEST_PAGE` set. Use a fresh disposable
 browser context/worker per run and discard it afterward, even on failure. The
 probe reports actual destructor, victim and guard observations; it does not
 establish that GC is normally triggered by a setter or that all writes are safe.
@@ -96,10 +97,10 @@ for `DeleteGeom` alone then marks every live script guard and returns without ca
 `vsp::DeleteGeom`; without a guard it forwards unchanged. This does **not** guard
 GUI or C++ calls, other script APIs, or establish general reentry safety. The third
 macro is forbidden in production even by itself. Never deploy this build. Run the
-same browser check twice with `WEBVSP_DELETE_PROXY_CASE=control` and `setter`, each
-in a fresh disposable browser context/worker: the first checks the unguarded positive
-control and two nested guard markers, the second checks the setter GC block and reply.
-Omit that variable only when testing the original two-macro observation build.
+same disposable browser check twice, once as the unguarded control and once with the
+setter/GC case, each in a fresh disposable browser context/worker: the first checks the
+unguarded positive control and two nested guard markers, the second checks the setter GC
+block and reply.
 
 ## How it works
 

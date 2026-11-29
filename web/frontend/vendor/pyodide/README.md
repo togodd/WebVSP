@@ -1,6 +1,6 @@
 # Vendored Pyodide wheels
 
-These are unmodified wheels from the Pyodide 314.0.8 release at `https://cdn.jsdelivr.net/pyodide/v314.0.8/full/`. They match the npm `pyodide@314.0.8` lock metadata and are distributed here so the fixed diagnostic loads them same-origin without runtime access to a CDN. `scripts/copy-pyodide.mjs` checks each wheel's SHA-256 and the Pyodide lock before staging; builds fail on mismatch.
+These are unmodified wheels from the Pyodide 314.0.8 release at `https://cdn.jsdelivr.net/pyodide/v314.0.8/full/`. They match the npm `pyodide@314.0.8` lock metadata and are distributed here so the live Python console loads them same-origin without runtime access to a CDN. `scripts/copy-pyodide.mjs` checks each wheel's SHA-256 and the Pyodide lock before staging; builds fail on mismatch.
 
 | Wheel | SHA-256 |
 | --- | --- |

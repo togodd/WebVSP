@@ -7,8 +7,9 @@ OpenVSP/VSPAERO operations never start a second native runtime: they are sent to
 the WebVSP page over its API bridge. If the page closes, host-bound work pauses;
 pure-Python work can continue.
 
-Implemented baseline: state model, artifact store, durable task runner, LangGraph
-workflow, requirements analysis, concept sizing, page bridge, and geometry build.
+Implemented baseline: state model, artifact store, durable task runner, Agent 3.0
+(LangChain agent with a LangGraph checkpointer), requirements analysis, concept sizing,
+page bridge, and geometry build. The Agent contract is in [../docs/agent3.md](../docs/agent3.md).
 
 ## Run
 

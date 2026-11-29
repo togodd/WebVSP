@@ -162,7 +162,6 @@ def test_enabled_skill_history_is_metadata_only_until_skill_load():
         system = runtime._history(thread["id"])[0]["content"]
         assert "aero-review" in system
         assert "Private procedure detail" not in system
-        loaded = client.app.state.agent.a3store
         assert runtime._skills_block(runtime.store.get_thread(thread["id"]))
 
 
@@ -246,8 +245,8 @@ def test_every_declared_permission_names_a_registered_tool(tmp_path):
     bound_prefixes = ("design_", "workspace_", "analysis_", "artifact_", "engineering_")
     missing = sorted(name for name in skills.KNOWN_PERMISSIONS
                      if name not in registered and not name.startswith(bound_prefixes)
-                     and name not in {"model_open", "geometry_inspect", "evidence_verify", "capability_find",
-                                      "context_get", "write_todos"})
+                     and name not in {"model_open", "model_inspect", "geometry_inspect", "evidence_verify",
+                                      "operation_get_receipt", "capability_find", "context_get", "write_todos"})
     assert missing == [], f"allowed-tools names not registered anywhere: {missing}"
     assert "shell.run" not in skills.KNOWN_PERMISSIONS and "model.capture" not in skills.KNOWN_PERMISSIONS
 

@@ -60,16 +60,6 @@ class Registry:
     def get(self, name: str) -> ToolSpec | None:
         return self._specs.get(name)
 
-    def schema_for_model(self) -> list[dict[str, Any]]:
-        return [{
-            "type": "function",
-            "function": {
-                "name": spec.name,
-                "description": spec.description,
-                "parameters": spec.parameters or {"type": "object", "properties": {}},
-            },
-        } for spec in self._specs.values()]
-
     def needs_approval(self, spec: ToolSpec) -> bool:
         if spec.approval != "default":
             return spec.approval == "once"

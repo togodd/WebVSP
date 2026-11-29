@@ -11,8 +11,6 @@ import queue
 import threading
 from typing import Any, Callable
 
-from app.agent3.models import Run
-
 
 class RunQueue:
     # One slow run must not hide every later turn: the page shows "nothing happened"
@@ -165,10 +163,3 @@ class RunService:
             if task and task["status"] == "active":
                 task = tasks.update(task["id"], status="paused")
                 self.store.append_event(run.thread_id, "task_progress", {"task":task}, run.id)
-
-
-def run_or_enqueue(store: Any, service: RunService, thread_id: str, text: str | None = None) -> Run:
-    run, _, created = store.enqueue_run(thread_id, message={"text": text} if text is not None else None)
-    if created:
-        service.submit(thread_id, run.id)
-    return run

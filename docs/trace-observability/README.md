@@ -16,7 +16,7 @@
 
 ## 测试对象
 
-这里的 run 是 **WebVSP Agent 3.0 的一次用户轮次**。WebVSP 自身已有事件存储及 SSE 导出，因此它比当前聊天平台的日志更适合回答执行诊断的问题。V1 使用 [`GET` run 状态和 thread 快照](../../agent/backend/app/agent3/api.py#L156-L195)，以 `run_id` 筛事件；[SSE 单次与游标回放](../../agent/backend/app/agent3/api.py#L184-L209)用于验证消费侧没有漏读本案例的事件。
+这里的 run 是 **WebVSP Agent 3.0 的一次用户轮次**。WebVSP 自身已有事件存储及 SSE 导出，因此它比当前聊天平台的日志更适合回答执行诊断的问题。V1 使用 [`GET` thread 快照](../../agent/backend/app/agent3/api.py#L160-L186)和 [`GET` run 状态](../../agent/backend/app/agent3/api.py#L250-L256)，以 `run_id` 筛事件；[SSE 单次与游标回放](../../agent/backend/app/agent3/api.py#L188-L215)用于验证消费侧没有漏读本案例的事件。
 
 | 观测面 | 目前能证明 | 不能替代的证据 |
 |---|---|---|

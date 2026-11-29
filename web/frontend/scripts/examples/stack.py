@@ -1,6 +1,6 @@
 # Ported from examples/scripts/Stack.vspscript
-# Adapted: SetDriverGroup is overloaded in the native API and is not bridged;
-# the calls are recorded as a known gap instead of aborting the script.
+# Adapted: SetDriverGroup is bridged now; failures are recorded instead of
+# aborting the script.
 import openvsp as vsp
 
 sid = vsp.AddGeom('STACK', '')

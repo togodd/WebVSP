@@ -15,7 +15,7 @@ type Group = 'main' | 'visibility' | 'order'
 const orderActions = ['up', 'down', 'top', 'bottom', 'promote', 'demote'] as const
 const visibilityActions = ['show', 'hide', 'only'] as const
 const apple = () => /Mac|iPhone|iPad/i.test(navigator.platform)
-export const geomShortcut = () => {
+const geomShortcut = () => {
   const mod = apple() ? '⌘' : 'Ctrl+'
   return { copy: `${mod}C`, cut: `${mod}X`, paste: `${mod}V`, all: `${mod}A`, delete: 'Delete / X', rename: 'F2', duplicate: 'Shift+D', hide: 'H', only: 'Shift+H', showAll: 'Alt+H' } as Partial<Record<GeomAction, string>>
 }

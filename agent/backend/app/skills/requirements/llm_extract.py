@@ -7,7 +7,6 @@ invent a mass or a speed.
 """
 from __future__ import annotations
 
-import json
 from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError

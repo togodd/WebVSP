@@ -66,7 +66,7 @@ export interface WorkspaceChangeOptions {
 type ErrorCode = 'INVALID_ARGUMENT' | 'UNSAFE_PATH' | 'STALE_PLAN' | 'WORKSPACE_MISMATCH'
   | 'PERSISTENCE_UNAVAILABLE' | 'PERSISTENCE_FAILED' | 'RECEIPT_NOT_FOUND'
 
-export class WorkspaceChangeError extends Error {
+class WorkspaceChangeError extends Error {
   readonly code: ErrorCode
   readonly operation_ref?: string
   constructor(code: ErrorCode, message: string, operationRef?: string) {

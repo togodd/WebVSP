@@ -23,8 +23,6 @@ from pydantic import BaseModel, Field
 
 from app.domain.schemas import (
     Concept,
-    Constraint,
-    ConstraintCategory,
     Layout,
     Propulsion,
     Requirements,
@@ -312,27 +310,3 @@ def size_concept(requirements: Requirements, concept: Concept) -> SizingResult:
         profile=PROFILE,
         mission_basis=mission.model or "specified_duration_single_cruise_segment",
     )
-
-
-def constraints_as_domain(result: SizingResult) -> list[Constraint]:
-    """The sizing constraints in the domain shape the API and reports use."""
-    category = {
-        "stall_speed": ConstraintCategory.speed,
-        "wingspan": ConstraintCategory.geometry,
-        "endurance": ConstraintCategory.endurance,
-        "mass_closure": ConstraintCategory.mass,
-    }
-    return [
-        Constraint(
-            id=f"{result.concept_id}-{item.name}",
-            name=item.name,
-            expression=item.expression,
-            category=category.get(item.name, ConstraintCategory.mission),
-            severity=item.severity,
-            target=item.limit,
-            unit=item.unit,
-            status=item.status,
-            measured_value=item.measured,
-        )
-        for item in result.constraints
-    ]

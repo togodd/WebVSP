@@ -21,6 +21,12 @@ def test_normalizes_mass_speed_and_duration():
     assert normalize_number("30", "min").normalized_value == 1800
 
 
+def test_thousands_separators_and_decimal_commas():
+    assert normalize_number("1,200", "m").normalized_value == 1200
+    assert normalize_number("1,200.5", "m").normalized_value == 1200.5
+    assert normalize_number("12,5", "m").normalized_value == 12.5
+
+
 def test_unknown_unit_is_rejected():
     assert normalize_number("3", "furlong") is None
 

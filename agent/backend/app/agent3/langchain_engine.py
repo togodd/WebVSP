@@ -109,9 +109,6 @@ def _to_langchain_model(state: Any, token: Any = None, run_id: str | None = None
     # Reasoning tokens are pure latency here: every turn already spends them parsing
     # geometry the tools describe precisely. Keep a low effort and let callers raise it.
     effort = os.environ.get("WEBVSP_AGENT_REASONING_EFFORT", "low").strip().lower() or None
-    extra = {"reasoning_effort": effort} if effort and effort != "none" else {}
-    if effort == "none":
-        extra = {"reasoning_effort": "none"}
     return ChatOpenAI(
         model=config.model,
         base_url=config.base_url,
@@ -123,7 +120,7 @@ def _to_langchain_model(state: Any, token: Any = None, run_id: str | None = None
         max_retries=1,
         default_headers={"x-opencode-session": config.session, "user-agent": "webvsp-agent/0.1"},
         temperature=0.1,
-        **({"model_kwargs": extra} if extra else {}),
+        reasoning_effort=effort,
     )
 
 

@@ -20,7 +20,7 @@ interface MirrorState {
 }
 
 /** How long a closed window stays on screen to animate out (keep in sync with CSS). */
-export const CLOSE_MS = 180
+const CLOSE_MS = 180
 
 export const childKey = (win: number, parent: number) => `${win}:${parent}`
 

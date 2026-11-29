@@ -1,8 +1,6 @@
 """The merged constraint table is the design-freeze gate."""
 from __future__ import annotations
 
-import json
-
 from app.api.main import AppState
 from app.config import Settings
 from app.domain.schemas import Project

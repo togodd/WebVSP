@@ -165,16 +165,3 @@ def save(store: Any, report: VerificationReport) -> None:
                 "INSERT INTO a3_verifications (project_id, name, status, detail, evidence,"
                 " checked_at) VALUES (?, ?, ?, ?, ?, datetime('now'))",
                 (report.project_id, item.name, item.status, item.detail, item.evidence))
-
-
-def latest(store: Any, project_id: str) -> VerificationReport | None:
-    with store._connect() as connection:
-        rows = connection.execute(
-            "SELECT name, status, detail, evidence FROM a3_verifications"
-            " WHERE project_id = ? ORDER BY rowid", (project_id,)).fetchall()
-    if not rows:
-        return None
-    items = [Verification(name=row["name"], status=row["status"], detail=row["detail"],
-                          evidence=row["evidence"]) for row in rows]
-    return VerificationReport(project_id=project_id, items=items,
-                              ready=all(item.status == "pass" for item in items))

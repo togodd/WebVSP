@@ -96,12 +96,6 @@ export function displayLabel(raw: string | undefined): string {
   return translated === undefined ? plain : `${match[1]}${translated}${match[3] ?? ''}${match[4]}`
 }
 
-/** Hook version for mirrored labels: subscribes to language changes. */
-export function useDisplayLabel(raw: string | undefined): string {
-  useLocale((s) => s.locale)
-  return displayLabel(raw)
-}
-
 /** A full-sentence prompt message for display; unknown sentences stay in English. */
 export function displayMessage(msg: string | undefined): string {
   if (!msg) return ''

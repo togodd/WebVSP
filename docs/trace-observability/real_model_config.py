@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 
-BASE_URL = 'https://opencode.ai/inference/openai/v1'
+BASE_URL = 'https://opencode.ai/inference/go/openai/v1'
 MODEL = 'deepseek-v4.1-flash'
 
 

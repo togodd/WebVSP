@@ -40,7 +40,7 @@ The two browser connections have different purposes: SSE reports Agent run event
 
 ## Dependency observations
 
-A static audit of 74 tracked backend Python modules found no strongly connected component among resolved application imports, including nested imports. A TS AST inventory of 110 tracked production modules identified a runtime cycle between [Widgets](../../web/frontend/src/mirror/Widgets.tsx) and [Custom](../../web/frontend/src/mirror/Custom.tsx); the apparent `client`/`wasmEngine` back edge is type-only. Static imports do not cover dynamic routes, registries or resource loading. Treat these numbers as initial audit evidence; add a baseline-aware graph check when breaking a real cycle, rather than an allow-all or unverified zero-cycle rule.
+A static audit of 72 tracked backend Python modules found no strongly connected component among resolved application imports, including nested imports. A TS AST inventory of 109 tracked production modules found the mirror `Widgets`/`Custom` runtime cycle, which G-07 removed; `check:cycles` now guards the production graph (type-only edges excluded). Static imports do not cover dynamic routes, registries or resource loading. Treat these numbers as initial audit evidence; add a baseline-aware graph check when breaking a real cycle, rather than an allow-all or unverified zero-cycle rule.
 
 ## Documentation authority
 

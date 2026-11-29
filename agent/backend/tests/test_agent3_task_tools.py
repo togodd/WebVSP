@@ -139,7 +139,7 @@ def test_task_scope_rejects_other_threads_projects_and_history(setup):
 
 def test_budget_preserves_usage_enforces_caps_and_compares_version(setup):
     task = create(setup)
-    reserved = setup.tasks.reserve_usage(task["id"], "analysis", "call")
+    setup.tasks.reserve_usage(task["id"], "analysis", "call")
     # Content changes advance CAS version; metering a model/tool call does not.
     version = setup.tasks.update(task["id"], constraints=["Updated scope"])["version"]
     for patch in ({"analysis_limit": 0}, {"analysis_limit": 51}, {"model_limit": 501}, {}, {"analysis_limit": 20, "reason": " "}):

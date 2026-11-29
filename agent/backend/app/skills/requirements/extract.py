@@ -18,7 +18,6 @@ from app.domain.schemas import (
     PropulsionRequirements,
     QuantityStatus,
     Requirements,
-    Source,
 )
 from app.skills.requirements.units import UNIT_PATTERN, find_number, normalize_number, quantity
 

@@ -8,7 +8,6 @@ from fastapi.testclient import TestClient
 
 from app.compute.host import RecordingHost
 from app.config import Settings
-from app.domain.schemas import Project, TaskStatus
 
 
 @pytest.fixture()

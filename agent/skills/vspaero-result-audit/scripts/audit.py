@@ -7,9 +7,15 @@ def finite(value):
     return type(value) in (int, float) and math.isfinite(value)
 
 
+def _recorded_converged(case):
+    """Accept analysis_get_run's field and the older plain `converged` spelling."""
+    return case.get("recorded_converged", case.get("converged")) is True
+
+
 def audit(data):
     cases = data.get("cases") or []
-    reference = data.get("reference") or {}
+    reference = (data.get("reference")
+                 or (data.get("metrics") or {}).get("recorded_reference") or {})
     required_cl = data.get("required_cl")
     findings = []
 
@@ -21,7 +27,7 @@ def audit(data):
     if not all(isinstance(case, dict) for case in cases):
         return {"verdict": "unusable", "converged": 0, "total": len(cases),
                 "cl_range": None, "required_cl": required_cl, "findings": ["工况记录无效"]}
-    converged = sum(1 for case in cases if case.get("converged") is True)
+    converged = sum(1 for case in cases if _recorded_converged(case))
     if converged < len(cases):
         findings.append(f"{len(cases) - converged} 个工况未收敛")
 
@@ -30,7 +36,7 @@ def audit(data):
     if not valid_area:
         findings.append("没有记录有效参考面积，升力系数不可比")
 
-    cls = [case["cl"] for case in cases if case.get("converged") is True and finite(case.get("cl"))]
+    cls = [case["cl"] for case in cases if _recorded_converged(case) and finite(case.get("cl"))]
     complete_lift = all(finite(case.get("cl")) for case in cases)
     cl_range = (min(cls), max(cls)) if cls else None
     if not complete_lift:

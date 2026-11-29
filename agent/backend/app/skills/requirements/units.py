@@ -79,8 +79,15 @@ def normalize_number(text: str, unit: str) -> ParsedNumber | None:
     if alias is None:
         return None
     _, factor, normalized_unit = alias
+    raw = text.strip()
+    # "1,200" is a thousands separator; "12,5" is a decimal comma. Reject neither
+    # silently: only a comma group of exactly three digits is read as thousands.
+    if re.fullmatch(r"[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?", raw):
+        raw = raw.replace(",", "")
+    else:
+        raw = raw.replace(",", ".")
     try:
-        value = float(text.replace(",", "."))
+        value = float(raw)
     except ValueError:
         return None
     return ParsedNumber(value, unit.strip(), value * factor, normalized_unit)

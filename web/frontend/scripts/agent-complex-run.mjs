@@ -162,7 +162,7 @@ async function oneCase(browser, id, name, spec, bytes) {
         const audit = await collectOperationalAudit(api, run.id)
         await save(`trace/${id}-turn${index + 1}-audit.json`, audit)
         tools.push(auditCoverage(seen, audit))
-      } catch (error) {
+      } catch {
         observations.push(`turn${index + 1}:audit-collection-failed`)
         tools.push({ recorded: false, issues: [] })
       }

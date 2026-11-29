@@ -1,5 +1,7 @@
 # OpenVSP 示例移植报告（WebVSP / Python 桥）
 
+> **历史快照（2026-11-20 左右）。** 下表是移植时的结果；`SetDriverGroup` 与 `SetFeaMeshVal` 后来已进入生成桥接，`Wing`/`Stack` 的注释仍保留当时的降级处理。需要当前结果时重新运行 `node scripts/run-examples.mjs`，不要以本表判断现值。
+
 日期：2026-11-17（第 2 版：便捷层、自定义组件、FEA 形状已补）
 范围：`examples/scripts/*.vspscript`（AngelScript）代表性取样 13 个，逐个人工移植成 Python，在真实浏览器 + Pyodide + WASM 引擎里运行。
 移植代码：[`scripts/examples/`](.) ｜ 运行器：[`scripts/run-examples.mjs`](../run-examples.mjs)

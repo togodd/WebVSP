@@ -46,7 +46,7 @@ async function runBrowserMatrix() {
   }
   const provider = await api('/api/agent/model')
   if (mode === 'real') {
-    assert.equal(provider.base_url, 'https://opencode.ai/inference/openai/v1', 'Real testing must not fall back to another endpoint')
+    assert.match(provider.base_url, /^https:\/\/opencode\.ai\/inference\/(?:go\/)?openai\/v1$/, 'Real testing must not fall back to another endpoint')
     assert.equal(provider.model, 'deepseek-v4.1-flash', 'Real testing uses the fixed OpenCode Go model')
   } else {
     assert.equal(provider.model, 'webvsp-ab-control')

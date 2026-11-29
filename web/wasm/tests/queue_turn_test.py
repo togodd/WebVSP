@@ -2,7 +2,7 @@
 """Compile and exercise the actual engine queue-turn implementation with a fake clock.
 
 Run from any directory: python3 web/wasm/tests/queue_turn_test.py
-Requires a C++11 compiler. This is not a browser/FLTK integration test.
+Requires a C++14 compiler. This is not a browser/FLTK integration test.
 """
 from pathlib import Path
 import subprocess

@@ -1,5 +1,10 @@
 # WebVSP Agent 第二轮改造与验收
 
+> **Historical note (2026-11-29):** where this document records real-model HTTP 402, that check
+> used the earlier pay-as-you-go route `https://opencode.ai/inference/openai/v1`. The fixed route
+> is now the protocol-specific Go route `https://opencode.ai/inference/go/openai/v1`; those 402
+> results describe that earlier deployment, not the current one.
+
 已有 [A/B 报告](agent-ab.md) 证明文件持久化和用户几何目标是不同真值。本轮保留其验收，不把工具数量、最终文字或额外日志当作正确性的替代品。改造通过独立 Docker 项目验证，不复用用户数据库，不重启当前使用的实例。
 
 ## 固定模型与证据等级

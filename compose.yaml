@@ -33,7 +33,7 @@ services:
       WEBVSP_AGENT_REASONING_EFFORT: ${WEBVSP_AGENT_REASONING_EFFORT:-none}
       # OpenCode Go covers its own models; other models bill pay-as-you-go and 402 when
       # the balance is empty, so the default stays on the Go route.
-      WEBVSP_AGENT_LLM_BASE_URL: ${WEBVSP_AGENT_LLM_BASE_URL:-https://opencode.ai/inference/go/v1}
+      WEBVSP_AGENT_LLM_BASE_URL: ${WEBVSP_AGENT_LLM_BASE_URL:-https://opencode.ai/inference/go/openai/v1}
     volumes:
       - type: bind
         source: ${WEBVSP_AGENT_DATA_DIR:-./agent/.data}

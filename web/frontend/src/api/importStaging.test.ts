@@ -1,31 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { busyImportPath, normalizeImportName, stageImport } from './importStaging'
-
-describe('busy import targets', () => {
-  it('checks all exact paths for pending or writing without mutation', () => {
-    const linked = new Map([
-      ['/home/a', { pending: false, writing: false }],
-      ['/home/b', { pending: true, writing: false }],
-      ['/home/c', { pending: false, writing: true }],
-    ])
-    expect(busyImportPath(['/home/missing', '/home/a'], linked)).toBeUndefined()
-    expect(busyImportPath(['/home/a', '/home/b', '/home/c'], linked)).toBe('/home/b')
-    expect(busyImportPath(['/home/c'], linked)).toBe('/home/c')
-    expect(linked.get('/home/b')?.pending).toBe(true)
-    expect(linked.get('/home/c')?.writing).toBe(true)
-  })
-
-  it('uses only the current exact path binding, not aliases or detached bindings', () => {
-    const detached = { pending: false, writing: true }
-    const linked = new Map([['/home/A', detached]])
-    expect(busyImportPath(['/home/a'], linked)).toBeUndefined()
-    linked.set('/home/A', { pending: false, writing: false })
-    expect(busyImportPath(['/home/A'], linked)).toBeUndefined()
-    expect(detached.writing).toBe(true)
-    linked.get('/home/A')!.pending = true
-    expect(busyImportPath(['/home/A'], linked)).toBe('/home/A')
-  })
-})
+import { normalizeImportName, stageImport } from './importStaging'
 
 describe('import staging', () => {
   it.each(['', '.', '..', './a', '../a', 'a/b', 'a\\b', '\0a', 'a:b', 'a\nb'])(

@@ -100,14 +100,14 @@ export function targetMatches(model: ModelTree, target: GeomTarget) {
   return model.vehicleId === target.vehicleId && model.modelEpochValid !== false && model.modelEpoch === target.epoch && sameSelection(model.active, target.ids)
 }
 
-export async function showAllGeoms() {
+async function showAllGeoms() {
   const model = await api.model()
   const active = new Set(model.active)
   for (const geom of model.geoms) if (!geom.shown && !active.has(geom.id)) await api.pick(geom.id, true)
   clickGeomAction('show')
 }
 
-export async function runGeomAction(action: GeomAction, target?: GeomTarget) {
+async function runGeomAction(action: GeomAction, target?: GeomTarget) {
   if (!geomCommandsAvailable()) return
   if (action === 'all') return clickGeomAction('all')
   if (action === 'showAll') return showAllGeoms()

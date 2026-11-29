@@ -29,7 +29,8 @@ def test_skill_permissions_only_name_registered_tools(tmp_path):
     # Browser-bound design tools are registered by the engineering/design registrars,
     # not by this unbound registry; everything else must exist.
     browser_only = {
-        "model_open", "geometry_inspect", "analysis_get_run", "analysis_list", "analysis_cancel",
+        "model_open", "model_inspect", "geometry_inspect", "analysis_submit",
+        "analysis_get_run", "analysis_list", "analysis_cancel",
         "evidence_verify", "artifact_build_report", "artifact_get", "design_snapshot",
         "design_new_base", "design_candidate_create", "design_component_edit",
         "design_candidate_list", "design_candidate_compare", "design_candidate_inspect",

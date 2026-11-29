@@ -5,7 +5,7 @@ import { startConsoleSession, type ConsoleResult, type ConsoleSession } from '..
 let session: ConsoleSession | null = null
 let starting: Promise<ConsoleSession> | null = null
 
-export async function ensureSession(): Promise<ConsoleSession> {
+async function ensureSession(): Promise<ConsoleSession> {
   if (session) return session
   if (!starting) starting = startConsoleSession().then((s) => { session = s; return s })
   return starting

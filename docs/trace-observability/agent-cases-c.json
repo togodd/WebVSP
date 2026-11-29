@@ -17,6 +17,6 @@
   },
   "providers": {
     "scripted": { "model": "webvsp-c-control", "base_url": "http://audit-provider:8766/v1" },
-    "observe": { "model": "deepseek-v4.1-flash", "base_url": "https://opencode.ai/inference/openai/v1" }
+    "observe": { "model": "deepseek-v4.1-flash", "base_url": "https://opencode.ai/inference/go/openai/v1" }
   }
 }

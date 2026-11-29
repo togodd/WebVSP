@@ -1,5 +1,10 @@
 # Agent3 复杂设计审计：未改动版本的基线
 
+> **Historical note (2026-11-29):** where this document records real-model HTTP 402, that check
+> used the earlier pay-as-you-go route `https://opencode.ai/inference/openai/v1`. The fixed route
+> is now the protocol-specific Go route `https://opencode.ai/inference/go/openai/v1`; those 402
+> results describe that earlier deployment, not the current one.
+
 范围：WebVSP Agent3，不含宿主 DSH；仅使用公开模型。当前 `127.0.0.1:8090` 的前端与 Agent 镜像指纹分别为 `sha256:0131bf34953d2be5cd0b1c9bd351a351904396191b335dcc7c0a057ea9eacb63`、`sha256:20d5ccdb4462a481604cdc1ac19c06c94655649c3d5ce986aeb733bd5c760010`，Git HEAD `f291c87` 外已有工作树改动。按字节核对容器与工作树的 Agent 构建、审计、技能、运行时、求解与设计等 13 个模块，均一致。运行审计已开启。产品代码、Skill 正文、现有部署配置、项目和用户工作区未修改；本次只新增审计脚本、案例及测试。以下不把已有报告的样本算成本次新增样本。
 
 **真实模型：未开始。** 当前固定的 `deepseek-v4.1-flash` 最小连接预检外层 HTTP 502、结构化错误 `PROVIDER_PAYMENT_REQUIRED`、上游 HTTP 402。这个请求不是 LangChain 工程 run，也不是一次 Agent 任务失败；不为预检失败创建项目或算作零分，不换模型。已完成的结果是本地契约、可观察请求及直接引擎真值。脚本化请求不能回答「真实模型会不会正确选工具」。

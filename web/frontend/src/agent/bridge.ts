@@ -139,7 +139,7 @@ const PRELUDE = [
 ].join('\n')
 
 /** Execute one API call in the page's Python session and return its value. */
-export async function runBridgeCall(api: string, args: Record<string, unknown>): Promise<unknown> {
+async function runBridgeCall(api: string, args: Record<string, unknown>): Promise<unknown> {
   const literal = JSON.stringify(args).replace(/'''/g, "\\'\\'\\'")
   const code = [
     PRELUDE,

@@ -9,10 +9,12 @@ docs
 **/.vite
 **/*.log
 web/frontend/public/wasm
+web/frontend/public/pyodide
 .smyw
+demo-video
 .env
 **/.env
 agent/.data
-agent/.venv
+**/.venv
 **/__pycache__
 **/.pytest_cache

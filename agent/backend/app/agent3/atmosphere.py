@@ -7,14 +7,12 @@ this module does the standard-atmosphere arithmetic explicitly.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
 
 G0 = 9.80665
 R_AIR = 287.05287
 GAMMA = 1.4
 T0 = 288.15
 P0 = 101325.0
-RHO0 = 1.225
 LAPSE = 0.0065
 TROPOPAUSE_M = 11000.0
 T_TROPOPAUSE = T0 - LAPSE * TROPOPAUSE_M
@@ -38,11 +36,10 @@ def standard_atmosphere(altitude_m: float) -> dict[str, float]:
     """Temperature, pressure, density and speed of sound at an ISA altitude."""
     if not math.isfinite(altitude_m) or altitude_m < -500 or altitude_m > 20000:
         raise AtmosphereError("altitude_m must be between -500 and 20000 m")
+    temperature = _temperature(altitude_m)
     if altitude_m <= TROPOPAUSE_M:
-        temperature = T0 - LAPSE * altitude_m
         pressure = P0 * (temperature / T0) ** (G0 / (R_AIR * LAPSE))
     else:
-        temperature = T_TROPOPAUSE
         pressure = P_TROPOPAUSE * math.exp(-G0 * (altitude_m - TROPOPAUSE_M) / (R_AIR * T_TROPOPAUSE))
     density = pressure / (R_AIR * temperature)
     sound = math.sqrt(GAMMA * R_AIR * temperature)

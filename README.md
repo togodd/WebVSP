@@ -9,9 +9,10 @@
 
 [OpenVSP](https://openvsp.org), NASA's parametric aircraft geometry tool, in a web browser.
 
-**Open it: https://mohammadadib.github.io/WebVSP/**
+**Open the upstream demo: https://mohammadadib.github.io/WebVSP/**
 
-Nothing to install. OpenVSP and all of its functionality, compiled to WebAssembly, runs in the browser tab on any device that can access the webpage!
+Nothing to install. OpenVSP and most of its functionality, compiled to WebAssembly, runs in a
+browser tab that has WebGL2, WebAssembly and cross-origin isolation (see the limits below).
 
 </td>
 </tr>

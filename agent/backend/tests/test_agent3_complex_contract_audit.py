@@ -12,7 +12,6 @@ import pytest
 from app.agent3.isolated_jobs import sweep_record
 from app.agent3.sweep_comparison import compare_sweeps
 from app.domain.schemas import Task, TaskStatus, TaskType
-from tests.test_agent3_design_tools import encoded, fixture, make_candidate, run, tools
 from tests.test_agent3_engineering_tools import PROJECT, invoke, registry_for, scope
 from tests.test_agent3_isolated_jobs import INPUTS, row, solver
 

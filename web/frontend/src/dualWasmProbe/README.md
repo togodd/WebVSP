@@ -1,7 +1,7 @@
 # 浏览器内 Python 控制台
 
-本目录只保留一条可在页面上使用的 Python 路径：**Python 控制台（live）**，包括顶栏 **Python Console**
-按钮、`window.__runPython` 和脚本模式。Python 运行在持久 Pyodide worker 中，`openvsp` 调用经同步桥交给
+本目录只保留一条可在页面上使用的 Python 路径：**Python 控制台（live）**，入口是右侧工具坞的
+**Python** 标签，另含测试入口 `window.__runPython` 和脚本模式。Python 运行在持久 Pyodide worker 中，`openvsp` 调用经同步桥交给
 页面的 OpenVSP 引擎线程，直接读写**当前页面模型**。
 
 文件都在引擎文件系统的 `/work` 里，没有挂载、同步或设备目录关联：上传是往 `/work` 的一次性复制，
@@ -129,7 +129,7 @@ python3 web/wasm/engine/gen_live_api.py
 ```
 
 它同时写出引擎侧的 `live_api_table.inc` 和门面侧的 `live_api_table.py`，两边形状不会漂移。
-当前覆盖 894 个原生函数名（占 `VSP_Geom_API.h` 1017 个不同函数名的 88%）；其中 678 个由签名表自动桥接，其余按功能手写。
+`VSP_Geom_API.h` 有 1017 个不同函数名；其中 780 个由签名表自动桥接（122 种形状），其余的重载、引用出参与 `Matrix4d` 由手写门面覆盖。
 
 通道路径：门面包装函数 → `live_api` / `live_api_write` → `liveApi` 引擎分发（按形状解析
 长度前缀参数包）→ 直接调用 `vsp::`。写操作按动词判定：返回 `void`，或名字以 `Add`、`Set`、
@@ -510,10 +510,10 @@ vsp.DeleteAllResults()                      # 清空
 | 标量/索引/表类 API | `python3 scripts/test-live-misc.py` |
 | 引用出参返回值 | `python3 scripts/test-live-outparams.py` |
 | 向量曲面查询、椭球/VKT、矩阵 | `python3 scripts/test-live-vectors.py` |
-| 桥接表与头文件一致 | `python3 ../../web/wasm/engine/audit_live_api.py`（仓库根运行） |
+| 桥接表与头文件一致 | `python3 ../../web/wasm/engine/audit_live_api.py` |
 | 上游模块数值 | `python3 scripts/test-native-atmosphere.py`、`test-native-uberlogging.py`、`test-native-wt-util.py` |
 | 源码一致性 | `node scripts/check-native-modules.mjs` |
-`?dualWasmProbe=1` 只注册测试入口 `__runPython`；产品入口是顶栏 **Python Console** 按钮。
+`?dualWasmProbe=1` 只注册测试入口 `__runPython`；产品入口是右侧工具坞的 **Python** 标签。
 
 测试证据窄于“完整包兼容”：模块安装成功不代表其中每个函数都在浏览器验证过，未标 ✅ 的接口按“可能失败”对待。
 

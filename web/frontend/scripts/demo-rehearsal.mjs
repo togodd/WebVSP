@@ -14,7 +14,7 @@ const budgetMs = Number(process.env.WEBVSP_DEMO_BUDGET_MS ?? 3600000)
 const prompt = readFileSync(promptPath, 'utf8').trim()
 
 const browser = await chromium.launch({
-  executablePath: '/home/togo/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome',
+  executablePath: process.env.WEBVSP_TEST_CHROMIUM,
   args: ['--no-sandbox', '--enable-unsafe-swiftshader'],
 })
 const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, locale: 'zh-CN' })

@@ -80,7 +80,7 @@
 | `verifier_run` ← `verifier.run` | 后/R | **改契约再合并**成显式证据校验/独立写回；会 `verifier.save` 持久化但标签为 R，不是严格纯读，也不走写锁。项目总体 ready 不代表指定路径或几何通过。 |
 | `report_build` ← `report.build` | 后/A | **合并报告数据层，保留格式差异**；项目全量收集，写 HTML 和可选 PDF；不同于 scoped 指定证据 HTML，另有 [HTTP 直接调用](../../agent/backend/app/agent3/api.py#L526-L539)不属于模型目录。 |
 | `geometry_build` ← `geometry.build` | 后/E! | **暂缓/迁移**；后台任务按项目概念构建，非 scoped 冻结候选、不许用于只改一个外段。 |
-| `candidate_promote` ← `candidate.promote` | 后/W! | **暂缓/迁移**；遗留全局 host 逐项写 live/readback、尝试回滚，不是事务；`get(candidate_id)` 未显式以 project 查询，回滚 originals 仅按 key 记录。保持审批，不用它做 B 另存。[查询](../../agent/backend/app/agent3/candidates.py#L82-L93)。 |
+| `candidate_promote` ← `candidate.promote` | 后/W! | **暂缓/迁移**；遗留全局 host 逐项写 live/readback、尝试回滚，不是事务；`get(candidate_id)` 未显式以 project 查询，回滚 originals 仅按 key 记录。保持审批，不用它做 B 另存。（原 `app/agent3/candidates.py`，已移除）。 |
 
 ### 仅绑定（31）
 
@@ -147,7 +147,7 @@
 
 ## 5. 本次注册快照的复现
 
-从仓库根运行；没有写临时脚本或用户数据。`CandidateStore` 构造会 `CREATE TABLE IF NOT EXISTS`（[源码](../../agent/backend/app/agent3/candidates.py#L62-L68)），因此不能把 `build_registry` 指向用户 AgentStore；此处 `_connect` 只连 `:memory:`。记录 `pwd`、`git rev-parse --short HEAD`、`git status --short` 的工作树基线，非干净 `HEAD` 复现要用同一源码状态。依赖实测 LangChain 1.5.2 / langchain-core 1.8.4 / LangGraph 1.2.24 / Pydantic 2.14.4。
+从仓库根运行；没有写临时脚本或用户数据。`CandidateStore` 构造会 `CREATE TABLE IF NOT EXISTS`（原 `app/agent3/candidates.py`，已移除），因此不能把 `build_registry` 指向用户 AgentStore；此处 `_connect` 只连 `:memory:`。记录 `pwd`、`git rev-parse --short HEAD`、`git status --short` 的工作树基线，非干净 `HEAD` 复现要用同一源码状态。依赖实测 LangChain 1.5.2 / langchain-core 1.8.4 / LangGraph 1.2.24 / Pydantic 2.14.4。
 
 ```sh
 env -i PATH=/usr/bin:/bin PYTHONPATH=agent/backend LANGSMITH_TRACING=false agent/backend/.venv/bin/python -B - <<'PY'

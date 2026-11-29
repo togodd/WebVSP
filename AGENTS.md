@@ -74,7 +74,7 @@ and `deploy/` the local deployment setup.
 | `public/program.worker.js` | Runs one vspaero/vsploads per run, with copies of the working files. |
 | `vite.config.ts` | Relative base path (works under `/WebVSP/`), isolation headers for dev/preview. |
 | `src/main.tsx` | Makes the page cross-origin isolated (registers the service worker, reloads once), mounts `App`. |
-| `src/App.tsx` | Layout: top bar (mirrored menu, loading hint, errors, OpenVSP version, GitHub link), 3D view (with the file name), the right tool dock, floating windows, results viewer. `isDocked()` decides docked vs floating. |
+| `src/App.tsx` | Layout: top bar (mirrored menu, model name and save state, language switch, loading hint, errors), 3D view, the right tool dock, floating windows, results viewer. `isDocked()` decides docked vs floating. |
 | `src/store.ts` | Model store (zustand): tree, `geomsById`, `meshRev` (bumped per geom on change → mesh refetch), `valuesRev`, view requests, ortho. |
 | `src/api/client.ts` | `api.*` (model, geomTypes, bbox, mesh, pick, geomOrigin, moveGeoms, rotateGeoms, duplicateGeoms, setDrawType) and `connectEvents`. |
 | `src/api/wasmEngine.ts` | The engine's page side: loads the module, `wasmRequest(method, path)` → `call`, a polling loop over `take()` delivering results/events/mirror output, workspace file dialogs (`mirror/Dialogs.tsx`), `runProgram` for VSPAERO, `openViewer` for the results viewer. `window.__webvspEngine.request(...)` is exposed for the console. |
@@ -92,7 +92,7 @@ and `deploy/` the local deployment setup.
 
 | File | Why |
 |---|---|
-| `src/gui_and_draw/WebMirror.{h,cpp}` | **The mirror.** Widget-tree JSON diffs, input events, GL-view draw objects, main-view overlay, prompts, `PickGeom`. ~1.7k lines; the heart of the GUI side. |
+| `src/gui_and_draw/WebMirror.{h,cpp}` | **The mirror.** Widget-tree JSON diffs, input events, GL-view draw objects, main-view overlay, prompts, `PickGeom`. ~2k lines; the heart of the GUI side. |
 | `src/gui_and_draw/VspDialogs.{h,cpp}` | `fl_choice`/`fl_alert`/`fl_message` and modal waits routed to the page in mirror mode. Screens call these instead of FLTK directly (many small edits in `*Screen.cpp`). |
 | `src/gui_and_draw/MirrorGL.{h,cpp}` | A hidden GL window/context for incidental GL work (backed by the stubs in WebAssembly); excluded from the mirror. |
 | `src/gui_and_draw/CrashTrace.{h,cpp}` | Stack traces on crashes in mirror mode. |

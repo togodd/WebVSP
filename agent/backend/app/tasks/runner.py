@@ -167,8 +167,10 @@ class TaskRunner:
             except TaskCancelled:
                 task.cancellation_requested = True
                 self._finish(task, TaskStatus.cancelled, {"message": "cancelled"})
-            except CallError:
-                raise
+            except CallError as error:
+                # The page answered but the tool call failed. This used to re-raise and
+                # kill the worker thread, leaving the row "running" forever.
+                self._finish(task, TaskStatus.failed, {"message": str(error)})
             except HostError as error:
                 if cancel.is_set():
                     task.cancellation_requested = True

@@ -58,8 +58,9 @@ KNOWN_PERMISSIONS = {
     "calculate", "atmosphere", "tail_sizing", "ask_user",
     "task_context", "task_update", "task_budget",
     # browser-bound engineering
-    "model_open", "geometry_inspect", "analysis_get_run", "analysis_list",
-    "analysis_cancel", "evidence_verify", "artifact_build_report", "artifact_get",
+    "model_open", "model_inspect", "geometry_inspect", "analysis_submit",
+    "analysis_get_run", "analysis_list", "analysis_cancel", "operation_get_receipt",
+    "evidence_verify", "artifact_build_report", "artifact_get",
     # browser-bound design and workspace
     "design_snapshot", "design_new_base", "design_candidate_create",
     "design_component_edit", "design_candidate_list", "design_candidate_compare",
