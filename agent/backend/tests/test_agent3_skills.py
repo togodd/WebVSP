@@ -213,8 +213,8 @@ def test_pinned_builtin_skill_section_is_consumable_without_the_remaining_body(t
     skills.ensure_builtin_skills(store)
     project = "eval-project"
     catalogue = skills.list_skills(store, project)
-    digest = next(skill["digest"] for skill in catalogue if skill["name"] == "aircraft-layout")
-    loaded = skills.load(store, project, "aircraft-layout", digest=digest)
+    digest = next(skill["digest"] for skill in catalogue if skill["name"] == "vsp-modeling-recipes")
+    loaded = skills.load(store, project, "vsp-modeling-recipes", digest=digest)
     assert loaded is not None and loaded["digest"] == digest
     full = skills.model_sections(loaded["body"])
     target = next(entry["index"] for entry in full["sections"]
@@ -225,7 +225,7 @@ def test_pinned_builtin_skill_section_is_consumable_without_the_remaining_body(t
     assert "readback entry" in partial["body"]
     assert "Keep each iteration" not in partial["body"]
     assert len(partial["body"]) < len(full["body"]) / 4
-    print(f"aircraft-layout section {target}: {len(full['body'])} → {len(partial['body'])} body chars")
+    print(f"vsp-modeling-recipes section {target}: {len(full['body'])} → {len(partial['body'])} body chars")
 
 
 def test_every_declared_permission_names_a_registered_tool(tmp_path):
@@ -246,7 +246,7 @@ def test_every_declared_permission_names_a_registered_tool(tmp_path):
     missing = sorted(name for name in skills.KNOWN_PERMISSIONS
                      if name not in registered and not name.startswith(bound_prefixes)
                      and name not in {"model_open", "model_inspect", "geometry_inspect", "evidence_verify",
-                                      "operation_get_receipt", "capability_find", "context_get", "write_todos"})
+                                      "operation_get_receipt", "capability_find", "context_get", "write_todos", "tool_group_activate", "geometry_comp_mass"})
     assert missing == [], f"allowed-tools names not registered anywhere: {missing}"
     assert "shell.run" not in skills.KNOWN_PERMISSIONS and "model.capture" not in skills.KNOWN_PERMISSIONS
 

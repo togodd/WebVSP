@@ -1,7 +1,7 @@
 ---
 name: vspaero-result-audit
 description: 审计一次 VSPAERO 扫描结果，判断能不能引用它的 L/D 与 CM。按 analysis_get_run 的真实字段检查收敛、参考量、CL 覆盖与脏数据（非正阻力、CL 异常），给出 verified / consistent / sampled / unverified / unusable，并标出它绑定的是候选还是实时模型。
-version: 1.3.0
+version: 2.0.0
 ---
 
 # VSPAERO 结果审计
@@ -34,7 +34,7 @@ version: 1.3.0
    迭代次数无效时（例如 5→20 结果不变），问题通常在网格、参考量或几何，不在收敛。
 7. CL 范围是否包住巡航所需 CL：`CL = 2W/(ρV²S)`。不在范围内只能算外推。
 8. 脏数据检查：`cd ≤ 0`、`cl` 与攻角反向、`cl` 全程不变 → 直接 `unusable`，不要解释。
-9. 参考量一致性：`sref` 与几何 `TotalArea` 对不上时，CL/CD 不可比，必须说明。
+9. 参考量一致性：固定共同参考量可以比较不同面积改型；说明 Sref 与各几何面积的关系。缺少或变更参考量时先统一归一化，不能声称直接公平。
 
 ## 等级怎么读
 
@@ -44,32 +44,6 @@ version: 1.3.0
 - `unverified`：缺少有效配置、参考量或来源绑定；不能当成本次几何的验证结果。
 - `unusable`：物理筛查失败；不报告性能数值。
 
-## 一次算完（粘进 calculate 或 python_run）
-
-```python
-cases = [{"alpha": -4, "cl": -0.135, "cd": 0.0139},
-         {"alpha": -2, "cl": -0.068, "cd": 0.0111},
-         {"alpha": 0,  "cl": 0.0,    "cd": 0.0102},
-         {"alpha": 2,  "cl": 0.068,  "cd": 0.0111},
-         {"alpha": 4,  "cl": 0.135,  "cd": 0.0139}]
-residuals = [-1.21, -1.36, -12.35, -1.36, -1.21]   # 来自 cases[].residual
-sref = 1.625
-required_cl = 0.25
-
-ordered = sorted(cases, key=lambda c: c["alpha"])
-monotonic = all(b["cl"] > a["cl"] for a, b in zip(ordered, ordered[1:]))
-positive_drag = all(c["cd"] > 0 for c in cases)
-cls = [c["cl"] for c in cases]
-covered = min(cls) <= required_cl <= max(cls)
-converged = sum(r <= -3 for r in residuals)
-grade = ("unusable" if not (monotonic and positive_drag) or not sref
-         else "verified" if converged == len(cases)
-         else "consistent")  # 仅作本地复核；最终以 analysis_get_run.quality.grade 为准
-print(dict(grade=grade, converged=converged, total=len(cases),
-           monotonic=monotonic, positive_drag=positive_drag,
-           cl_range=(min(cls), max(cls)), covered=covered,
-           mean_residual=sum(residuals)/len(residuals)))
-```
 
 ## 结论怎么写
 
@@ -80,3 +54,7 @@ print(dict(grade=grade, converged=converged, total=len(cases),
 - `unverified` 只能当历史数据引用，不能与本次几何绑定；缺有效配置时不要用 `evidence_verify` 的 `best_ld` 洗白。
 
 `unusable` / `unverified` 需要一次新的、绑定候选且配置完整的运行；`consistent` 先检查几何与参考量是否有问题，再决定是否加密网格。
+
+## 确定性纵向判读
+
+需要静稳定/配平时使用 stability_trim 消费同一个已验证 run_id；报告假设 CG 和参考弦。收敛采样不等于粘性失速、结构、任务性能或动态稳定验证。

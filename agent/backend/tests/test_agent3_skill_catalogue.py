@@ -16,8 +16,8 @@ PACKAGES = sorted(path for path in SKILL_DIR.iterdir() if (path / "SKILL.md").is
 
 def test_at_least_the_expected_packages_exist():
     names = {path.name for path in PACKAGES}
-    assert {"aircraft-layout", "vsp-parameters", "wing-sizing-check",
-            "mass-budget-check", "vspaero-result-audit"} <= names
+    assert names == {"aircraft-conceptual-workflow", "constraint-and-sizing", "vsp-modeling-recipes",
+                     "vsp-parameters", "airfoil-and-planform", "stability-and-trim", "vspaero-result-audit", "evidence-and-requirements"}
 
 
 @pytest.mark.parametrize("package", PACKAGES, ids=lambda path: path.name)

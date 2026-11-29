@@ -32,7 +32,7 @@ def test_builtin_cleanup_preserves_registered_custom_and_symlink_paths(tmp_path)
         )
 
 
-def test_builtin_cleanup_reclaims_disabled_history(tmp_path):
+def test_builtin_cleanup_archives_disabled_history_for_digest_pins(tmp_path):
     store = AgentStore(tmp_path / "agent.db")
     root = tmp_path / "builtin-skills"
     old = root / ("vsp-parameters-" + "0" * 16)
@@ -46,12 +46,35 @@ def test_builtin_cleanup_reclaims_disabled_history(tmp_path):
             (str(old),),
         )
     ensure_builtin_skills(store)
-    assert not old.exists()
+    assert old.exists()
     with store._connect() as conn:
         assert conn.execute(
-            "SELECT count(*) FROM a3_skills WHERE id='sk_old'"
-        ).fetchone()[0] == 0
+            "SELECT count(*) FROM a3_skills WHERE id='sk_old' AND enabled=0 AND state='archived'"
+        ).fetchone()[0] == 1
         assert conn.execute(
             "SELECT count(*) FROM a3_skills WHERE project_id='reference'"
             " AND name='vsp-parameters' AND enabled=1"
         ).fetchone()[0] == 1
+
+
+def test_upgrade_keeps_old_generated_digest_loadable_and_custom_alias_intact(tmp_path):
+    from pathlib import Path
+    import shutil
+    from app.agent3 import skills
+    store=AgentStore(tmp_path/'agent.db')
+    root=tmp_path/'builtin-skills';root.mkdir()
+    source=Path(__file__).resolve().parents[2]/'skills/compatibility/aircraft-layout'
+    manifest=skills.parse_skill(source/'SKILL.md')
+    old=root/f"aircraft-layout-{manifest['digest']}";shutil.copytree(source,old)
+    with store._connect() as c:
+        c.execute("INSERT INTO a3_skills(id,project_id,name,version,path,enabled,digest,permissions,created_at,state) VALUES('old','reference',?,?,?,?,?,'[]',datetime('now'),'enabled')",('aircraft-layout',manifest['version'],str(old),1,manifest['digest']))
+    ensure_builtin_skills(store)
+    pinned=skills.load(store,'project','aircraft-layout',digest=manifest['digest'])
+    assert pinned and pinned['digest']==manifest['digest']
+    alias=skills.load(store,'project','aircraft-layout')
+    assert alias['name']=='vsp-modeling-recipes'
+    # User-managed package with the same legacy name still takes precedence.
+    custom=tmp_path/'custom';shutil.copytree(source,custom)
+    skills.install(store,'project',custom);skills.trial(store,'project','aircraft-layout');skills.enable(store,'project','aircraft-layout')
+    ensure_builtin_skills(store)
+    assert skills.load(store,'project','aircraft-layout')['name']=='aircraft-layout'

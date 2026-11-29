@@ -7,8 +7,7 @@ from app.agent3 import skills
 from app.agent3.store import AgentStore
 
 SKILL_DIR = Path(__file__).resolve().parents[2] / "skills"
-GENERIC_SKILLS = ("engineering-methods", "capability-discovery",
-                  "requirements-shaping", "evidence-validation")
+GENERIC_SKILLS = ("evidence-and-requirements",)
 
 
 def test_generic_reference_skills_install_trial_enable_and_load(tmp_path):
@@ -57,15 +56,15 @@ def test_vsp_parameter_reference_documents_drivers_and_computed_totals(tmp_path)
 
 
 def test_aircraft_layout_skill_covers_positions_and_verification(tmp_path):
-    source = SKILL_DIR / "aircraft-layout"
+    source = SKILL_DIR / "vsp-modeling-recipes"
     manifest = skills.parse_skill(source / "SKILL.md")
-    assert manifest["name"] == "aircraft-layout" and manifest["allowed_tools"] == []
+    assert manifest["name"] == "vsp-modeling-recipes" and manifest["allowed_tools"] == []
     body = (source / "SKILL.md").read_text(encoding="utf-8")
     for fact in ("X_Rel_Location", "Z_Rel_Location", "Abs_Or_Relitive_flag", "quarter chord",
                  "V_H", "V_V", "origin", "TotalArea"):
         assert fact in body, fact
     store = AgentStore(tmp_path / "agent.db")
     skills.ensure_builtin_skills(store)
-    assert "aircraft-layout" in {item["name"] for item in skills.list_skills(store, "reference")}
-    loaded = skills.load(store, "reference", "aircraft-layout")
+    assert "vsp-modeling-recipes" in {item["name"] for item in skills.list_skills(store, "reference")}
+    loaded = skills.load(store, "reference", "vsp-modeling-recipes")
     assert loaded is not None and "fuselage" in loaded["body"].lower()

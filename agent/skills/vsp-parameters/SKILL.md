@@ -1,7 +1,7 @@
 ---
 name: vsp-parameters
 description: Use to read or change exact OpenVSP parameters on an open model or isolated candidate. Covers locating a wing panel, reading Sweep in degrees at its chord reference, and checking a targeted edit before saving a copy.
-version: 1.2.0
+version: 2.0.0
 allowed-tools: []
 ---
 
@@ -134,8 +134,8 @@ assumption, and list it as an assumption.
 
 ## Address parts by name, parameters by name + group
 
-Identifiers belong to one build. `geometry_id`, `parameter_ref` and section ids are new every
-time a candidate is rebuilt, so a stored id goes stale the moment you edit again:
+Identifiers must be checked against the current candidate. Some native IDs survive a file round trip,
+but do not assume parameter/section IDs remain usable after topology edits. Prefer stable scoped names:
 
 - part → `{"name": "Wing"}` (stable across builds);
 - station → `surface_index` / `section_index` (stable indices);

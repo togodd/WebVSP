@@ -56,6 +56,7 @@ KNOWN_PERMISSIONS = {
     "sizing.estimate", "performance.evaluate", "report.build",
     "verifier.run", "capability_find", "context_get",
     # task and numeric helpers
+    "constraint_analysis", "sizing_estimate_general", "stability_trim", "geometry_comp_mass",
     "calculate", "atmosphere", "tail_sizing", "ask_user", "tool_group_activate",
     "task_context", "task_update", "task_budget",
     # browser-bound engineering
@@ -97,36 +98,35 @@ def _is_builtin_path(store: AgentStore, target_root: Path, raw: str) -> bool:
     return any(_is_under(target_root, path) for path in _builtin_candidates(store, raw))
 
 
-def _prune_builtin_history(store: AgentStore, target_root: Path) -> None:
-    """Keep only the enabled version of each bundled skill.
+# Legacy names remain loadable, but the active catalogue has eight orthogonal methods.
+BUILTIN_ALIASES = {
+    "aircraft-layout": "vsp-modeling-recipes", "wing-sizing-check": "constraint-and-sizing",
+    "mass-budget-check": "constraint-and-sizing", "engineering-methods": "evidence-and-requirements",
+    "capability-discovery": "evidence-and-requirements", "requirements-shaping": "evidence-and-requirements",
+    "evidence-validation": "evidence-and-requirements",
+}
 
-    Bundled packages are republished by digest; older rows have no rollback path,
-    so their registrations are reclaimed. The orphan pass below then removes the
-    matching generated directories. Custom projects and reference packages outside
-    ``builtin-skills`` are never touched.
+
+def _prune_builtin_history(store: AgentStore, target_root: Path) -> None:
+    """Archive generated versions so existing digest pins remain reviewable/loadable.
+
+    Custom registrations, revoked packages and user-managed paths are never changed.
+    Archived packages are omitted from the enabled model catalogue.
     """
     with store._connect() as connection:
-        rows = connection.execute(
-            "SELECT rowid, id, name, path, enabled FROM a3_skills"
-            " WHERE project_id = 'reference' ORDER BY rowid"
-        ).fetchall()
-        enabled_at = {row["name"]: row["rowid"] for row in rows if row["enabled"]}
-        stale = [
-            row["id"]
-            for row in rows
-            if row["name"] in enabled_at
-            and row["rowid"] < enabled_at[row["name"]]
-            and _is_builtin_path(store, target_root, row["path"])
-        ]
-        for skill_id in stale:
-            connection.execute("DELETE FROM a3_skills WHERE id = ?", (skill_id,))
+        rows = connection.execute("SELECT rowid,id,name,path,enabled,state FROM a3_skills WHERE project_id='reference' ORDER BY rowid").fetchall()
+        enabled_at = {row["name"]:row["rowid"] for row in rows if row["enabled"]}
+        for row in rows:
+            if (row["state"] != "revoked" and _is_builtin_path(store,target_root,row["path"])
+                    and (row["name"] in BUILTIN_ALIASES or row["rowid"] < enabled_at.get(row["name"],0))):
+                connection.execute("UPDATE a3_skills SET enabled=0,state='archived' WHERE id=?",(row["id"],))
 
 
 def ensure_builtin_skills(store: AgentStore) -> None:
     """Publish trusted, method-only packages bundled with this installation."""
     module = Path(__file__).resolve()
     sources = (module.parents[3] / "skills", module.parents[2] / "skills")
-    source = next((path for path in sources if (path / "engineering-methods" / "SKILL.md").is_file()), sources[0])
+    source = next((path for path in sources if (path / "vsp-parameters" / "SKILL.md").is_file()), sources[0])
     target_root = store.path.parent / "builtin-skills"
     target_root.mkdir(exist_ok=True)
     # Publish every bundled package: a hardcoded list silently drops new skills.
@@ -432,7 +432,7 @@ def load(store: AgentStore, project_id: str, name: str,
         if digest:
             row = connection.execute(
                 "SELECT * FROM a3_skills WHERE project_id IN (?, 'reference') AND name = ? AND digest = ?"
-                " AND enabled = 1 AND state != 'revoked' ORDER BY project_id = ? DESC, rowid DESC LIMIT 1",
+                " AND (enabled = 1 OR state = 'archived') AND state != 'revoked' ORDER BY project_id = ? DESC, rowid DESC LIMIT 1",
                 (project_id, name, digest, project_id)).fetchone()
         else:
             row = connection.execute(
@@ -440,6 +440,12 @@ def load(store: AgentStore, project_id: str, name: str,
                 " AND enabled = 1 AND state != 'revoked' ORDER BY project_id = ? DESC, rowid DESC LIMIT 1",
                 (project_id, name, project_id)).fetchone()
     if row is None:
+        if digest is None and name in BUILTIN_ALIASES:
+            loaded = load(store,project_id,BUILTIN_ALIASES[name])
+            return {**loaded,"requested_alias":name} if loaded else None
+        return None
+    if not row["enabled"] and not (digest and row["state"] == "archived" and
+            _is_builtin_path(store,store.path.parent / "builtin-skills",row["path"])):
         return None
     directory = store.resolve_data_path(row["path"])
     try:

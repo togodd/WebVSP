@@ -32,7 +32,7 @@ def test_long_skill_exposes_directory_then_provider_can_read_complete_section(tm
         runtime = LangChainRuntime(state, state.a3store)
         registry = build_registry(runtime, project)
         def load(**arguments):
-            return registry.execute(ToolCall(name='skill.load', arguments={'name': 'aircraft-layout', **arguments}), thread)
+            return registry.execute(ToolCall(name='skill.load', arguments={'name': 'vsp-parameters', **arguments}), thread)
         catalogue = load()
         assert catalogue.ok and catalogue.data['body'] is None and catalogue.data['digest']
         section = next(item['index'] for item in catalogue.data['sections'] if 'single' in (item['heading'] or '').lower())
@@ -94,11 +94,11 @@ class SkillExchange(ToolThenAnswer):
         import json
         tools = [message for message in messages if isinstance(message, ToolMessage)]
         if len(tools) == 0:
-            args, key = {'name': 'aircraft-layout'}, 'fixture-catalogue'
+            args, key = {'name': 'vsp-parameters'}, 'fixture-catalogue'
         elif len(tools) == 1:
             data = json.loads(tools[-1].content)['data']
             target = next(item['index'] for item in data['sections'] if 'single' in (item['heading'] or '').lower())
-            args, key = {'name': 'aircraft-layout', 'section': target}, 'fixture-section'
+            args, key = {'name': 'vsp-parameters', 'section': target}, 'fixture-section'
         else:
             data = json.loads(tools[-1].content)['data']
             assert 'section_resolution' in data['body']
