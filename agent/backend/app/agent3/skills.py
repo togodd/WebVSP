@@ -56,7 +56,7 @@ KNOWN_PERMISSIONS = {
     "sizing.estimate", "performance.evaluate", "report.build",
     "verifier.run", "capability_find", "context_get",
     # task and numeric helpers
-    "calculate", "atmosphere", "tail_sizing", "ask_user",
+    "calculate", "atmosphere", "tail_sizing", "ask_user", "tool_group_activate",
     "task_context", "task_update", "task_budget",
     # browser-bound engineering
     "model_open", "model_inspect", "geometry_inspect", "analysis_submit",

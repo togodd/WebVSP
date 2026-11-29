@@ -36,3 +36,16 @@ def test_four_consecutive_invalid_geometry_batches_stop_without_another_model_ca
     assert owner._stopped_without_progress
     assert '没有取得新证据' in response.content and 'GEOMETRY_NOT_FOUND' in response.content
     handler.assert_not_called()
+
+
+def test_advisory_preserves_system_content_blocks_and_metadata():
+    class Request(SimpleNamespace):
+        def override(self, **kwargs):
+            return Request(**{**vars(self), **kwargs})
+    current = SystemMessage(content=[{'type':'text','text':'stable prefix'}, {'type':'text','text':'todo rules'}], name='system-name')
+    request = Request(system_message=current, messages=[HumanMessage(content='read'), *exchange('GEOMETRY_NOT_FOUND') * 2])
+    seen = []
+    ProgressGuard(SimpleNamespace()).wrap_model_call(request, lambda r: seen.append(r.system_message))
+    assert seen[0].content[:2] == current.content and seen[0].name == 'system-name'
+    assert seen[0].content[-1]['type'] == 'text'
+    assert not seen[0].content[-1]['text'].startswith("[{'type'")

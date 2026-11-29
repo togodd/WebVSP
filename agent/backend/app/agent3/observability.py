@@ -51,7 +51,7 @@ def client() -> Client:
 
 def metadata(owner, thread, run) -> dict:
     config = getattr(getattr(owner.state, "llm", None), "config", None)
-    variant = os.getenv("WEBVSP_AGENT_VARIANT", "v0")
+    variant = os.getenv("WEBVSP_AGENT_VARIANT", "v1")
     return {"session_id": thread.id, "thread_id": thread.id, "project_id": thread.project_id,
             "webvsp_run_id": run.id, "prompt_version": variant, "toolset_version": variant,
             "model": getattr(config, "model", "unknown"),

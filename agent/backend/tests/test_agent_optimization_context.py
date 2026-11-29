@@ -1,0 +1,35 @@
+import json
+from types import SimpleNamespace
+
+from langchain_core.messages import HumanMessage, ToolMessage
+
+from app.agent3.tool_disclosure import ToolDisclosureMiddleware
+from app.agent3.tool_output import project_output
+
+
+class Request(SimpleNamespace):
+    def override(self, **kwargs):
+        return Request(**{**vars(self), **kwargs})
+
+
+def test_simple_numeric_task_hides_cad_but_explicit_discovery_recovers_it():
+    names = ['calculate','skill_load','capability_find','tool_group_activate','design_candidate_create','python_run','atmosphere']
+    request = Request(messages=[HumanMessage(content='估算失速翼载')], tools=[SimpleNamespace(name=n) for n in names])
+    handler = lambda r:[t.name for t in r.tools]
+    middleware = ToolDisclosureMiddleware()
+    assert middleware.wrap_model_call(request,handler) == names[:4]+['atmosphere']
+    discovered = ToolMessage(content=json.dumps({'ok':True,'data':{'tools':[{'name':'design_candidate_create'}]}}),name='capability_find',tool_call_id='find')
+    request.messages.append(discovered)
+    assert 'design_candidate_create' in middleware.wrap_model_call(request,handler)
+    assert 'python_run' not in middleware.wrap_model_call(request,handler)
+
+
+def test_projection_remains_parseable_and_keeps_identity_and_quality():
+    payload={'ok':True,'summary':'inspection','data':{'candidate_ref':'candidate-a','snapshot_sha256':'a'*64,
+             'quality':{'grade':'unusable'},'parameters':[{'name':f'parm{i}','value':i,'detail':'x'*200} for i in range(1000)]}}
+    projected,truncated=project_output(payload)
+    data=json.loads(projected)
+    assert truncated and len(projected)<16000
+    assert data['data']['candidate_ref']=='candidate-a' and data['data']['quality']['grade']=='unusable'
+    assert data['data']['parameters'][-1]['omitted_items']==994
+    assert len(payload['data']['parameters'])==1000

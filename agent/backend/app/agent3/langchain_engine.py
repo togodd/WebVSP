@@ -181,13 +181,8 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
         payload: dict[str, Any] = {"ok": result.ok, "summary": result.summary or result.error, "warnings": result.error}
         if result.data is not None:
             payload["data"] = result.data
-        content = json.dumps(payload, ensure_ascii=False, default=str)
-        truncated = len(content) > 16000
-        if truncated:
-            payload.pop("data", None)
-            payload["data_preview"] = content[:11000]
-            payload["truncated"] = True
-            content = json.dumps(payload, ensure_ascii=False)
+        from app.agent3.tool_output import project_output
+        content, truncated = project_output(payload)
         artifact = {"tool": spec.name, "call_id": call.id, "data": result.data,
                     "duration_ms": result.duration_ms, "evidence_id": result.evidence_id, "ok": result.ok,
                     "model_output_truncated": truncated}
@@ -282,7 +277,10 @@ class LangChainRuntime(Runtime):
             middleware.append(HumanInTheLoopMiddleware(interrupt_on=gated, interrupt_mode="per_call"))
         from openai import APIConnectionError, APITimeoutError
         middleware.append(ModelRetryMiddleware(max_retries=1, retry_on=lambda error: isinstance(error, (httpx.TimeoutException, httpx.NetworkError, APIConnectionError, APITimeoutError)), on_failure="error", initial_delay=1))
+        from app.agent3.tool_disclosure import ToolDisclosureMiddleware
         middleware.append(EngineeringContextMiddleware(self))
+        if getattr(self, "_browser_binding", False):
+            middleware.append(ToolDisclosureMiddleware())
         # Let LangChain handle transient tool errors and call budgets. The internal
         # registry still classifies STALE_BASE/UNKNOWN_EFFECT and those exceptions are
         # never retried by the selected tool list.
@@ -315,6 +313,14 @@ class LangChainRuntime(Runtime):
 
         trigger_tokens = int(os.environ.get("WEBVSP_CONTEXT_TOKENS", "60000"))
         keep_messages = int(os.environ.get("WEBVSP_CONTEXT_KEEP", "12"))
+        from langchain.agents.middleware import ContextEditingMiddleware, ClearToolUsesEdit
+        middleware.append(ContextEditingMiddleware(edits=[ClearToolUsesEdit(
+            trigger=28000, keep=4, clear_tool_inputs=False,
+            exclude_tools=["skill_load", "workspace_save_candidate", "design_candidate_apply", "analysis_get_run",
+                           "design_candidate_create", "design_component_edit", "design_snapshot", "design_new_base",
+                           "task_update", "ask_user", "tool_group_activate"],
+            placeholder="[Earlier observation cleared; retrieve a bounded page for the same reference if needed.]",
+        )]))
         middleware.append(SummarizationMiddleware(
             model=model,
             trigger=("tokens", trigger_tokens),

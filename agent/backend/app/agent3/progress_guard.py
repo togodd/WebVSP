@@ -82,8 +82,11 @@ class ProgressGuard(AgentMiddleware):
                 "webvsp_runtime_notice": {"reason": "repeated_no_progress"},
             })
         if len(reasons) >= _ADVISORY_LIMIT:
-            base = request.system_message.content if request.system_message else ""
+            current = request.system_message
+            blocks = list(current.content_blocks) if current is not None else []
             guidance = ("\nRepeated identical or invalid work produced no evidence. Use a different, evidence-based repair "
                         "or report the blocker and existing evidence. Do not retry by changing labels or repeat the same inputs.")
-            return handler(request.override(system_message=SystemMessage(content=str(base) + guidance)))
+            blocks.append({"type": "text", "text": guidance})
+            message = current.model_copy(update={"content": blocks}) if current is not None else SystemMessage(content=blocks)
+            return handler(request.override(system_message=message))
         return handler(request)

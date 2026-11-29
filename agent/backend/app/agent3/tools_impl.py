@@ -551,6 +551,8 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                 "frozen_analysis_submit": connected,
             })
 
+        from app.agent3.tool_disclosure import group_for
+
         def capability_find(args: dict) -> ToolResult:
             terms = str(args.get("query", "")).casefold().split()[:8]
             connected = state.hosts.session(runtime._browser_session) is not None
@@ -558,6 +560,7 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                 term in (item.name + " " + item.family + " " + item.description).casefold() for term in terms)]
             return ToolResult(call_id="", ok=True, summary=f"{len(matches)} matching tools", data={
                 "tools": [{"name": exposed_name(item.name), "description": item.description,
+                           "group": group_for(exposed_name(item.name)),
                            "host": item.host or "backend",
                            "requires_page": item.host == "page",
                            # Only a page-hosted tool's availability follows from this run's
@@ -566,6 +569,18 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                            "approval_required": registry.needs_approval(item)} for item in matches[:12]],
             })
 
+        from app.agent3.tool_disclosure import GROUPS
+
+        def activate_group(args):
+            group = args.get("group")
+            if group not in GROUPS:
+                raise ValueError("Unknown tool group")
+            return ToolResult(call_id="", ok=True, summary=f"Activated {group}",
+                              data={"group": group, "tools": sorted(GROUPS[group]), "permission_change": False})
+
+        registry.register(ToolSpec(name="tool_group_activate", family="context", effect="read",
+            description="Show a tool group for later model calls; grants no permissions. Groups: inspect_live, sizing_trade, design_cad, aero_eval, workspace_ops. capability_find searches every registered tool even when hidden.",
+            parameters=_schema({"group": {"type": "string", "enum": list(GROUPS)}}, ["group"])), activate_group)
         registry.register(ToolSpec(name="context_get", description="Read this run's browser connection and available operation modes.",
                                    family="context", effect="read", parameters=_schema({})), context_get)
         registry.register(ToolSpec(name="capability_find", description="Search registered WebVSP tools by keyword. Each hit reports its host; availability is only known for page-hosted tools (this run's browser), and a backend tool may still need a connected page.",
