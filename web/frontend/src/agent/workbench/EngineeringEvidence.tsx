@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { agentBase } from '../api'
 import { engineeringPlots, type EvidencePlot } from './engineeringPlots'
+import { bestLdCase, parseCases, parsePolar, polarRow } from '../../viewer/adb'
 import {
   analysisProducts,
   analysisReceipts,
@@ -37,6 +38,7 @@ export function EngineeringEvidence({ data, projectId }: { data: Record<string, 
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [selected, setSelected] = useState('lift')
+  const [viewerSummary, setViewerSummary] = useState('')
   const [loaded, setLoaded] = useState<Record<string, Record<string, unknown>>>({})
   const image = record(data.view_image)
   const products = analysisProducts(data)
@@ -78,9 +80,16 @@ export function EngineeringEvidence({ data, projectId }: { data: Record<string, 
       }
       const base = product.name.slice(0,-4)
       const [adb, cases, polar] = await Promise.all([load(product), load(products.find(p => p.name === `${base}.adb.cases`)), load(products.find(p => p.name === `${base}.polar`))])
+      const casesText = new TextDecoder().decode(cases), polarText = new TextDecoder().decode(polar)
+      const parsedCases = parseCases(casesText), parsedPolar = parsePolar(polarText)
+      const best = bestLdCase(parsedCases, parsedPolar)
       const { useViewer } = await import('../../viewer/store')
-      useViewer.getState().show(product.name, adb.buffer, new TextDecoder().decode(cases), new TextDecoder().decode(polar))
+      useViewer.getState().show(product.name, adb.buffer, casesText, polarText, undefined, best)
       if (useViewer.getState().error) throw new Error(useViewer.getState().error!)
+      const row = parsedCases[best] && parsedPolar ? polarRow(parsedPolar, parsedCases[best].mach, parsedCases[best].alpha, parsedCases[best].beta) : null
+      setViewerSummary(row
+        ? `已定位最佳 L/D 工况：α ${parsedCases[best].alpha}° · CL ${row.CL?.toFixed(4) ?? '—'} · CD ${row.CD?.toFixed(4) ?? '—'} · L/D ${row['L/D']?.toFixed(2) ?? '—'}`
+        : `已打开 ${product.name}（无可用极曲线，默认首个工况）`)
     } catch (caught) { setError(caught instanceof Error ? caught.message : String(caught)) }
     finally { setBusy(false) }
   }
@@ -91,6 +100,7 @@ export function EngineeringEvidence({ data, projectId }: { data: Record<string, 
     {plot && <><div role="tablist" aria-label="Native engineering plots">{plots.map(p => <button key={p.id} type="button" role="tab" aria-selected={plot.id===p.id} onClick={() => setSelected(p.id)}>{p.title}</button>)}</div>
       <div role="tabpanel" aria-label={plot.title}><ReceiptPlot plot={plot} /></div></>}
     {adbs.map(product => <button type="button" key={product.artifact_ref} className="wb-link" disabled={busy} onClick={() => void view(product)}>3D Cp / wake · {product.name}</button>)}
+    {viewerSummary && <p className="wb-note" data-testid="viewer-summary">{viewerSummary}</p>}
     {error && <p role="alert">{error}</p>}
   </div>
 }

@@ -11,8 +11,10 @@ interface ViewerState {
   polar: Polar | null
   error: string | null
   onClose: (() => void) | null
+  /** Initial case selected when the viewer opens (for example the best-L/D point). */
+  initialCase: number
   /** Show results: the .adb bytes, and the .adb.cases and .polar text. */
-  show: (name: string, adb: ArrayBuffer, casesText: string, polarText: string, onClose?: () => void) => void
+  show: (name: string, adb: ArrayBuffer, casesText: string, polarText: string, onClose?: () => void, initialCase?: number) => void
   close: () => void
 }
 
@@ -24,16 +26,19 @@ export const useViewer = create<ViewerState>((set, get) => ({
   polar: null,
   error: null,
   onClose: null,
-  show: (name, adb, casesText, polarText, onClose) => {
+  initialCase: 0,
+  show: (name, adb, casesText, polarText, onClose, initialCase = 0) => {
     get().onClose?.()
     try {
-      set({ open: true, name, adb: new AdbFile(adb), cases: parseCases(casesText), polar: parsePolar(polarText), error: null, onClose: onClose ?? null })
+      const cases = parseCases(casesText)
+      const index = Math.max(0, Math.min(Math.trunc(initialCase), Math.max(0, cases.length - 1)))
+      set({ open: true, name, adb: new AdbFile(adb), cases, polar: parsePolar(polarText), initialCase: index, error: null, onClose: onClose ?? null })
     } catch (err) {
-      set({ open: true, name, adb: null, cases: [], polar: null, error: err instanceof Error ? err.message : String(err), onClose: onClose ?? null })
+      set({ open: true, name, adb: null, cases: [], polar: null, initialCase: 0, error: err instanceof Error ? err.message : String(err), onClose: onClose ?? null })
     }
   },
   close: () => {
     get().onClose?.()
-    set({ open: false, adb: null, cases: [], polar: null, error: null, onClose: null })
+    set({ open: false, adb: null, cases: [], polar: null, initialCase: 0, error: null, onClose: null })
   },
 }))

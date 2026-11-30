@@ -316,6 +316,22 @@ export function parsePolar(text: string): Polar | null {
   return { columns, rows }
 }
 
+/** Pick the case with the largest finite L/D; fall back to the first case. */
+export function bestLdCase(cases: AdbCaseInfo[], polar: Polar | null): number {
+  if (!polar) return 0
+  let best = 0
+  let bestLd = -Infinity
+  for (const [index, item] of cases.entries()) {
+    const row = polarRow(polar, item.mach, item.alpha, item.beta)
+    const ld = row?.['L/D']
+    if (typeof ld === 'number' && Number.isFinite(ld) && ld > bestLd) {
+      best = index
+      bestLd = ld
+    }
+  }
+  return best
+}
+
 /** The polar row for a case: same Mach, angle of attack and sideslip (degrees). */
 export function polarRow(polar: Polar, mach: number, alpha: number, beta: number): Record<string, number> | null {
   const col = (name: string) => polar.columns.indexOf(name)

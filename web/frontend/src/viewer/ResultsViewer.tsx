@@ -316,8 +316,8 @@ const COEFFS: [string, string][] = [
 const usefulComment = (s?: string) => !!s && !/^(no comment|case:?\s*\d+\b.*)$/i.test(s.trim())
 
 export function ResultsViewer() {
-  const { open, name, adb, cases, polar, error, close } = useViewer()
-  const [caseIdx, setCaseIdx] = useState(0)
+  const { open, name, adb, cases, polar, error, close, initialCase } = useViewer()
+  const [caseIdx, setCaseIdx] = useState(initialCase)
   const [quantity, setQuantity] = useState<Quantity>('cp')
   const [smooth, setSmooth] = useState(true)
   const [wireframe, setWireframe] = useState(false)
@@ -336,11 +336,11 @@ export function ResultsViewer() {
   useViewKeys(requestView, toggleOrtho, keysActive)
 
   useEffect(() => {
-    setCaseIdx(0)
+    setCaseIdx(initialCase)
     setManual(null)
     setMirror(!!adb?.header.symmetry)
     setRequest((r) => ({ name: 'leftiso', n: r.n + 1 }))
-  }, [adb])
+  }, [adb, initialCase])
 
   const count = useMemo(() => {
     try {
