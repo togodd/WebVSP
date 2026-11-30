@@ -4,10 +4,14 @@ import { candidateSnapshots } from './snapshotStore'
 import { useCandidateView } from './candidateView'
 
 const mocks = vi.hoisted(() => ({ python: vi.fn(), getInfo: vi.fn(), listTypes: vi.fn(), close: vi.fn(), capture: vi.fn(),
-  apply: vi.fn(), preview: vi.fn(), build: vi.fn(), analyze: vi.fn(), native: vi.fn(), inspect: vi.fn(), open: vi.fn(), write: vi.fn(), read: vi.fn() }))
+  apply: vi.fn(), preview: vi.fn(), build: vi.fn(), analyze: vi.fn(), native: vi.fn(), inspect: vi.fn(), open: vi.fn(), write: vi.fn(), read: vi.fn(),
+  applyCapture: vi.fn() }))
 vi.mock('../api/wasmEngine', () => ({
   captureAgentDesignSnapshot: mocks.capture,
   applyAgentDesignSnapshot: mocks.apply,
+  captureCandidateApplySnapshot: mocks.applyCapture,
+  wasmConnect: vi.fn(),
+  wasmRequest: vi.fn(),
   WasmEngineError: class extends Error {},
   engineWriteFile: mocks.write,
   readEngineFile: mocks.read,

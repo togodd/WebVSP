@@ -7,7 +7,11 @@ const DIMENSION_KEYS = new Set([
   'X_Rel_Location', 'Y_Rel_Location', 'Z_Rel_Location',
 ])
 
-async function geometryDimensions(geometryId: string) {
+const dimensionCache = new Map<string, { revision: number; dimensions: Record<string, number> }>()
+
+async function geometryDimensions(geometryId: string, revision: number) {
+  const cached = dimensionCache.get(geometryId)
+  if (cached?.revision === revision) return cached.dimensions
   const dimensions: Record<string, number> = {}
   try {
     const ids = await api.geomParmIds(geometryId)
@@ -19,6 +23,7 @@ async function geometryDimensions(geometryId: string) {
   } catch {
     /* Context enrichment is optional; native tools remain authoritative. */
   }
+  dimensionCache.set(geometryId, { revision, dimensions })
   return dimensions
 }
 
@@ -28,7 +33,7 @@ export async function captureBrowserContext() {
   if (!state.tree) return undefined
   const ids = [...new Set([...(state.tree.active ?? []), ...(state.selectedId ? [state.selectedId] : [])])]
   const selectedId = state.selectedId
-  const selectedDimensions = selectedId ? await geometryDimensions(selectedId) : {}
+  const selectedDimensions = selectedId ? await geometryDimensions(selectedId, state.valuesRev) : {}
   return {
     model_revision: state.tree.rev,
     model_epoch: state.tree.modelEpoch?.slice(0, 128),
