@@ -50,6 +50,9 @@ def test_a_full_context_is_summarised_before_the_next_call(monkeypatch):
     agent.invoke({"messages": [{"role": "user", "content": "第二轮的问题 " * 20}]}, config=config)
     prompts = [" ".join(call) for call in RecordingModel.calls]
     assert any("Context Extraction Assistant" in prompt for prompt in prompts)
+    from app.agent3.task_state import EngineeringTaskStore
+    task = EngineeringTaskStore(runtime.store).current(thread.id)
+    assert task["budget"]["model_used"] == len(RecordingModel.calls)
 
 
 def test_a_small_context_is_not_summarised(monkeypatch):

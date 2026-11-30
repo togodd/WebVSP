@@ -35,9 +35,10 @@ from app.agent3.runtime import Runtime
 from app.agent3.tools import exposed_name
 from app.agent3.model_tools import ACTIONS, model_specs, resolve_call, action_schema, needs_approval as action_needs_approval
 from app.agent3.task_state import EngineeringTaskStore, QuestionArgs
-from app.agent3.task_middleware import EngineeringContextMiddleware, TaskBudgetExceeded, WaitingForBrowser
+from app.agent3.task_middleware import EngineeringContextMiddleware, TaskBudgetExceeded, WaitingForBrowser, BudgetedSummarization
 from app.agent3.workspace_save_guard import SAVE_TOOL, WorkspaceSaveGuard
-from app.agent3.final_verify import audit_final_answer
+from app.agent3.final_verify import audit_final_answer, review_final_answer
+from app.agent3.final_review import FinalReviewMiddleware
 from app.agent3.run_audit import AuditMiddleware, RunAudit, audited_browser_call, result_markers, tool_event
 
 
@@ -110,7 +111,7 @@ def _to_langchain_model(state: Any, token: Any = None, run_id: str | None = None
     _register_client(state, http_client, run_id)
     # Reasoning tokens are pure latency here: every turn already spends them parsing
     # geometry the tools describe precisely. Keep a low effort and let callers raise it.
-    effort = os.environ.get("WEBVSP_AGENT_REASONING_EFFORT", "low").strip().lower() or None
+    effort = os.environ.get("WEBVSP_AGENT_REASONING_EFFORT", "").strip().lower() or None
     return ChatOpenAI(
         model=config.model,
         base_url=config.base_url,
@@ -119,7 +120,7 @@ def _to_langchain_model(state: Any, token: Any = None, run_id: str | None = None
         timeout=180.0,
         # A single slow response must not end a long design run; one retry is cheap
         # next to losing the whole task.
-        max_retries=1,
+        max_retries=0,
         default_headers={"x-opencode-session": config.session, "user-agent": "webvsp-agent/0.1"},
         temperature=0.1,
         reasoning_effort=effort,
@@ -334,6 +335,7 @@ class LangChainRuntime(Runtime):
         from openai import APIConnectionError, APITimeoutError
         middleware.append(ModelRetryMiddleware(max_retries=1, retry_on=lambda error: isinstance(error, (httpx.TimeoutException, httpx.NetworkError, APIConnectionError, APITimeoutError)), on_failure="error", initial_delay=1))
         middleware.append(EngineeringContextMiddleware(self))
+        middleware.append(FinalReviewMiddleware(self))
         # Let LangChain handle transient tool errors and call budgets. The internal
         # registry still classifies STALE_BASE/UNKNOWN_EFFECT and those exceptions are
         # never retried by the selected tool list.
@@ -373,8 +375,9 @@ class LangChainRuntime(Runtime):
                            "vsp_design", "vsp_base", "vsp_analyze", "vsp_job_control", "knowledge_skill"],
             placeholder="[Earlier observation cleared; retrieve a bounded page for the same reference if needed.]",
         )]))
+        from langchain_core.runnables import RunnableLambda
         middleware.append(SummarizationMiddleware(
-            model=model,
+            model=model, summarizer=RunnableLambda(BudgetedSummarization(self, model)),
             trigger=("tokens", trigger_tokens),
             keep=("messages", keep_messages),
         ))
@@ -567,11 +570,13 @@ class LangChainRuntime(Runtime):
             # A successful stopped/paused task must never be auto-restarted just
             # because the graph still holds an older todo list.
             if task and task["status"] in {"stopped", "paused", "waiting_browser", "blocked"}:
+                self._review_pending_answer(agent, thread, run, consume)
                 return
             if call_limit_hit and task and task["status"] in {"active", "completed"}:
                 inputs = {"messages": [SystemMessage(content="本批模型调用额度已用完；已完成的动作、证据与计划保持不变。现在先用已取得的真实证据给用户输出当前结果。若尚未完成且有预算，继续下一可执行阶段。不要重复建模或求解。不得以调用额度提示替代用户答案。保留已完成任务状态。") ]}
                 continue
             if not task or task["status"] != "active" or not any(stage["status"] != "completed" for stage in task["stages"]):
+                self._review_pending_answer(agent, thread, run, consume)
                 return
             if self.current_cancel().is_set():
                 raise RuntimeError("cancelled")
@@ -668,7 +673,11 @@ class LangChainRuntime(Runtime):
                                 and notice.get("reason") == "repeated_no_progress")
                         ):
                             payload.update(source="runtime", **notice)
-                        self.store.append_event(thread.id, "assistant_message", payload, run.id)
+                        if payload.get("source") == "runtime" or getattr(message, "tool_calls", None):
+                            self.store.append_event(thread.id, "assistant_message", payload, run.id)
+                        else:
+                            # Final prose stays private until deterministic review passes.
+                            self._pending_answer = payload
                 elif kind == "tool":
                     content = str(message.content)
                     summary, data, warning = content, None, None
@@ -724,6 +733,47 @@ class LangChainRuntime(Runtime):
         approval.interrupt_id = interrupt_id
         self.store.publish_approval(approval)
 
+    def _review_pending_answer(self, agent, thread, run, consume):
+        pending = getattr(self, "_pending_answer", None)
+        if not pending:
+            return
+        def results():
+            return [event.payload for event in self.store.list_events(thread.id)
+                    if event.run_id == run.id and event.type == "tool_result"]
+        findings = review_final_answer(pending["content"], results())
+        previous = any(event.run_id == run.id and event.type == "verification_warning" and
+                       event.payload.get("reason") == "final_repair_requested"
+                       for event in self.store.list_events(thread.id))
+        if findings and not previous:
+            self.store.append_event(thread.id, "verification_warning", {
+                "reason":"final_repair_requested", "attempt":1,
+                "findings":[item.as_dict() for item in findings]}, run.id)
+            from langchain_core.messages import SystemMessage
+            self._final_repair_active = True
+            self._final_repair_calls = 0
+            try:
+                # Preserve the checkpointed draft as evidence; only its corrected
+                # replacement is published. One model attempt, no side effects.
+                consume({"messages":[SystemMessage(content="交付前确定性审校发现硬冲突。仅修正最终文字一次，不调用工具、不编造新证据，不改任务或模型。无回执的结论标记未验证。冲突："+
+                    json.dumps([item.as_dict() for item in findings], ensure_ascii=False))]})
+            except Exception:
+                # Provider failures during text-only repair must not erase the
+                # usable draft/evidence or trigger another repair attempt.
+                self._pending_answer = pending
+            finally:
+                self._final_repair_active = False
+            pending = self._pending_answer
+            findings = review_final_answer(pending["content"], results())
+        if findings:
+            warnings = [item.detail for item in findings]
+            self.store.append_event(thread.id, "verification_warning", {
+                "reason":"final_repair_unresolved", "warnings":warnings,
+                "findings":[item.as_dict() for item in findings]}, run.id)
+            pending = {**pending, "content":pending["content"]+"\n\n工程审校告警："+" ".join(warnings)}
+        if self.store.can_dispatch(thread.id, run.id) and not self.current_cancel().is_set():
+            self.store.append_event(thread.id, "assistant_message", pending, run.id)
+        self._pending_answer = None
+
     def _audit_final_answer(self, thread: Any, run: Any) -> None:
         events = [event for event in self.store.list_events(thread.id) if getattr(event, "run_id", None) == run.id]
         answers = [event.payload.get("content") for event in events
@@ -748,7 +798,6 @@ class LangChainRuntime(Runtime):
     def _finish_if_done(self, thread: Any, run: Any) -> None:
         if not self.store.can_dispatch(thread.id, run.id):
             return
-        self._audit_final_answer(thread, run)
         status = self.store.get_thread(thread.id).status
         if status in ("waiting_approval", "waiting_question"):
             self.store.append_event(thread.id, "run_state", {"status": status}, run.id)

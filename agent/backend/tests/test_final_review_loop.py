@@ -1,0 +1,56 @@
+"""Final draft repair runs through create_agent/checkpoint/API, without a provider."""
+import time
+from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage
+
+from app.api.main import create_app
+from app.config import Settings
+from tests.test_agent3_save_guard import ScriptedModel
+
+
+def execute(tmp_path, replies):
+    with TestClient(create_app(Settings(tmp_path).ensure())) as client:
+        state=client.app.state.agent
+        model=state.a3llm_override=ScriptedModel(replies=replies)
+        pid=client.post('/api/projects',json={'name':'final review'}).json()['id']
+        tid=client.post('/api/agent3/threads',json={'project_id':pid}).json()['id']
+        rid=client.post(f'/api/agent3/threads/{tid}/turns',json={'text':'核对并给出翼载。'}).json()['run']['id']
+        deadline=time.monotonic()+8
+        while time.monotonic()<deadline and state.a3store.get_run(rid).status in {'queued','running'}:
+            time.sleep(.02)
+        events=state.a3store.list_events(tid)
+        run=state.a3store.get_run(rid)
+        assert run.status=='done',run.error
+        from app.agent3.task_state import EngineeringTaskStore
+        task=EngineeringTaskStore(state.a3store).current(tid)
+        return events,model,task
+
+
+def test_bad_draft_is_private_and_one_clean_repair_is_published(tmp_path):
+    bad='翼载91.64 N/m² = 934 Pa。'
+    good='翼载91.64 N/m² = 91.64 Pa。'
+    events,model,task=execute(tmp_path,[AIMessage(content=bad),AIMessage(content=good)])
+    answers=[e.payload['content'] for e in events if e.type=='assistant_message']
+    assert answers==[good]
+    assert len(model.requests)==task['budget']['model_used']==2
+    assert sum(e.type=='verification_warning' and e.payload.get('reason')=='final_repair_requested' for e in events)==1
+    assert bad in str(model.requests[1])
+
+
+def test_repeated_error_is_published_with_explicit_warning_without_third_call(tmp_path):
+    bad='翼载91.64 N/m² = 934 Pa。'
+    events,model,_=execute(tmp_path,[AIMessage(content=bad),AIMessage(content=bad)])
+    answers=[e.payload['content'] for e in events if e.type=='assistant_message']
+    assert len(answers)==1 and '工程审校告警' in answers[0]
+    assert len(model.requests)==2
+
+
+def test_repair_cannot_dispatch_tools_or_write_memory(tmp_path):
+    bad='已保存到 a.vsp3。'
+    events,model,task=execute(tmp_path,[AIMessage(content=bad),AIMessage(content='',tool_calls=[{
+        'id':'forbidden','name':'knowledge_skill','args':{'action':'propose_memory','arguments':{'text':'bogus'}}}])])
+    assert len(model.requests)==2
+    assert not any(e.type in {'tool_call','approval_requested','tool_result'} for e in events)
+    assert task['budget']['tool_used']==0
+    answers=[e.payload['content'] for e in events if e.type=='assistant_message']
+    assert len(answers)==1 and '工程审校告警' in answers[0]
