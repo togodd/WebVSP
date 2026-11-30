@@ -465,7 +465,8 @@ class AnalysisTools:
             and task.payload.get("mode") == "sweep"
         ]
         tasks.sort(key=lambda task: task.created_at, reverse=True)
-        if args.model_ref is not None and tasks:
+        capture = None
+        if args.model_ref is not None:
             model, _ = self.current_model(args.model_ref)
             capture = self.call_browser(
                 "engineering_analysis_snapshot",
@@ -482,6 +483,7 @@ class AnalysisTools:
                 )
             ]
         rows = []
+        timestamps = {task.id: task.created_at for task in tasks}
         for task in tasks:
             try:
                 _, record = (
@@ -524,27 +526,20 @@ class AnalysisTools:
                     ),
                 }
             )
-            if len(rows) >= args.limit:
-                break
         if args.required_metric is None:
             from app.agent3.run_index import RunIndex
             index = RunIndex(self.state.database,self.project_id)
             native = index.list()
-            if args.model_ref is not None and native:
-                model, _ = self.current_model(args.model_ref)
-                capture = self.call_browser(
-                    "engineering_analysis_snapshot",
-                    {"identity": model.identity.model_dump()},
-                    AnalysisCapture,
-                )
+            if capture is not None:
                 native = [
                     artifact for artifact in native
                     if (artifact.metadata or {}).get("snapshot_sha256") == capture.snapshot_sha256
                 ]
             for artifact in native:
-                if len(rows) >= args.limit:
-                    break
+                timestamps[artifact.id] = artifact.created_at
                 rows.append(index.describe(artifact))
+        rows.sort(key=lambda row: timestamps[row['run_id']], reverse=True)
+        rows = rows[:args.limit]
         return _result(
             f"{len(rows)} matching sweep/native runs",
             {
