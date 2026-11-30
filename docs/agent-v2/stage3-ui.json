@@ -1,7 +1,7 @@
 {
   "fixture": {
-    "base_sha256": "37176a25bb5eec3997bd739499d416c2a7c0363768dd7deb1da91b312ff16db2",
-    "candidate_sha256": "09a737c106ddb973845af72b5782bb7693077256aa6a19eaf72b15dbd7918315",
+    "base_sha256": "9fdbb689b6cad71b89cb3eb3ae937e5e4bc2522b7f6e86dde60811028e1f3f55",
+    "candidate_sha256": "ff18ffb951e00314441c2bd6fdc19a7c4822691e3783275d570483937e1b75e4",
     "product_names": [
       "case.lod",
       "case.adb",
@@ -23,7 +23,7 @@
     "length_unit": "native",
     "active_selection": [
       {
-        "id": "JSBOWHNJGH",
+        "id": "ESLMSDIVCT",
         "name": "Wing",
         "type": "Wing",
         "dimensions": {
@@ -55,5 +55,8 @@
   "apply_undo": true,
   "workspace_reload": true,
   "recommended_question_explicit_submit": true,
+  "browser_page_errors": [],
+  "browser_console_errors": [],
+  "optional_agent_backend_offline_events": 33,
   "scope": "Real native model, VSPAERO and four-view products with disposable artifact routes."
 }

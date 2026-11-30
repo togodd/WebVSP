@@ -20,6 +20,12 @@ const waitForPage = async (page, predicate, timeout = 30000) => {
 }
 try {
   const page = await browser.newPage()
+  const pageErrors = []
+  const consoleErrors = []
+  page.on('pageerror', error => pageErrors.push(error.message))
+  page.on('console', message => {
+    if (message.type() === 'error') consoleErrors.push(message.text())
+  })
   await page.goto(`${origin}/?python=1`)
   await page.waitForFunction(() => !!window.__webvspIsolated)
   const fixtureCache = process.env.WEBVSP_E2E_FIXTURE_CACHE
@@ -342,6 +348,11 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   assert.equal(await page.evaluate(() => window.__questionAnswers.length), 0)
   await question.getByTestId('wb-question-submit').click()
   assert.deepEqual(await page.evaluate(() => window.__questionAnswers[0][0].answer.selected), ['small'])
+  assert.deepEqual(pageErrors, [], 'Browser page errors must stay empty')
+  const fatalConsoleErrors = consoleErrors.filter(message =>
+    !message.includes("ws://127.0.0.1:8765/ws/host") &&
+    !message.includes('Failed to load resource: net::ERR_CONNECTION_REFUSED'))
+  assert.deepEqual(fatalConsoleErrors, [], 'Unexpected browser console errors')
 
   await page.screenshot({ path: '/tmp/webvsp-stage3-engineering-ui.png', fullPage: false })
   const evidence = {
@@ -359,6 +370,9 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
     apply_undo: true,
     workspace_reload: true,
     recommended_question_explicit_submit: true,
+    browser_page_errors: pageErrors,
+    browser_console_errors: fatalConsoleErrors,
+    optional_agent_backend_offline_events: consoleErrors.length - fatalConsoleErrors.length,
     scope: 'Real native model, VSPAERO and four-view products with disposable artifact routes.',
   }
   await writeFile(process.env.WEBVSP_EVIDENCE_PATH ?? '/tmp/webvsp-stage3-engineering-ui.json',
