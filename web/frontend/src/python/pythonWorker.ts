@@ -136,6 +136,7 @@ import numpy as _webvsp_numpy
 import openvsp as _webvsp_openvsp
 import vspkit as _webvsp_vspkit
 sys.modules.setdefault('vsp', _webvsp_openvsp)
+sys.modules.setdefault('vk', _webvsp_vspkit)
 if not hasattr(_webvsp_numpy, 'trapz') and hasattr(_webvsp_numpy, 'trapezoid'):
     _webvsp_numpy.trapz = _webvsp_numpy.trapezoid
 _webvsp_vspkit.install_compat()
