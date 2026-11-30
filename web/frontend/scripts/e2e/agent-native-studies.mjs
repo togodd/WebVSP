@@ -24,12 +24,12 @@ try {
 import openvsp as vsp
 container=vsp.FindContainer('VSPAEROSettings',0)
 vsp.SetParmValUpdate(vsp.FindParm(container,'Xcg','VSPAERO'),2.6)
-# Mirrored hinge orientations require opposite gains for symmetric elevons.
+# Declarative symmetric mixing must already survive the frozen native round trip.
 group=vsp.GetControlSurfaceGroupIDVec()[0]
 gains=[p for p in vsp.FindContainerParmIDs(group) if vsp.GetParmName(p).endswith('_Gain')]
 assert len(gains)==2
 for p in gains:
-    vsp.SetParmValUpdate(p,-1 if vsp.GetParmName(p).endswith('_1_Gain') else 1)
+    assert vsp.GetParmVal(p)==(-1 if vsp.GetParmName(p).endswith('_1_Gain') else 1)
 wing=vsp.FindGeomsWithName('Wing')[0]
 print(vsp.FindParm(wing,'Sweep','XSec_1'))
 `, 'studies')

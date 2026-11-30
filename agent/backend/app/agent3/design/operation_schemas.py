@@ -24,7 +24,7 @@ def _naca_code(value: str) -> str:
     if re.fullmatch(r"\d{5}", text):
         raise ValueError(
             f"NACA {text} is a five-digit section, which this build does not implement. "
-            "Use a four-digit code (e.g. 0012, 2412, 4415) or model the section in python_run."
+            "Use profile={family:'naca5', code:'23015'} for native five-digit sections, or coordinates/CST for reflex sections."
         )
     if re.fullmatch(r"\d", text) or len(text) > 5:
         raise ValueError(
@@ -184,14 +184,21 @@ class SetAirfoil(Strict):
     )
     target: Target
     section: Section
-    naca4: str = Field(
-        description="Four-digit designation, e.g. '0012' or '2412'. Five-digit and 6-series are not implemented."
+    naca4: str | None = Field(default=None,
+        description="Compatibility four-digit shorthand. Use profile for all native airfoil families."
     )
+    profile: 'AirfoilProfile | None' = None
 
     @field_validator("naca4")
     @classmethod
-    def four_digit_only(cls, value: str) -> str:
-        return _naca_code(value)
+    def four_digit_only(cls, value: str | None) -> str | None:
+        return _naca_code(value) if value is not None else None
+
+    @model_validator(mode='after')
+    def one_profile(self):
+        if (self.naca4 is None) == (self.profile is None):
+            raise ValueError('Give exactly one profile or compatibility naca4')
+        return self
 
 
 class AddSection(Strict):
@@ -290,6 +297,16 @@ class FiveDigitProfile(Strict):
     code: str = Field(pattern=r"^[1-6][1-5]0(?:0[1-9]|[1-9][0-9])$", description="Native non-reflex five-digit NACA code. Reflex sections require CST/coordinate input.")
 
 
+class FourDigitProfile(Strict):
+    family: Literal['naca4']
+    code: str
+
+    @field_validator('code')
+    @classmethod
+    def valid_code(cls, value):
+        return _naca_code(value)
+
+
 class SixSeriesProfile(Strict):
     family: Literal["six_series"]
     series: Literal["63", "64", "65", "66", "67", "63A", "64A", "65A"]
@@ -314,11 +331,15 @@ class CoordinateProfile(Strict):
     data: str = Field(min_length=1, max_length=256_000, description="Selig/Lednicer .dat file contents, parsed by native OpenVSP.")
 
 
+AirfoilProfile = Annotated[FourDigitProfile | FiveDigitProfile | SixSeriesProfile | CstProfile | AnalyticProfile | CoordinateProfile, Field(discriminator='family')]
+SetAirfoil.model_rebuild()
+
+
 class SetAirfoilProfile(Strict):
     kind: Literal["set_airfoil_profile"]
     target: Target
     section: Section
-    profile: Annotated[FiveDigitProfile | SixSeriesProfile | CstProfile | AnalyticProfile | CoordinateProfile, Field(discriminator="family")]
+    profile: AirfoilProfile
 
 
 class BatchSetParameters(Strict):
@@ -370,9 +391,13 @@ class AddControlSurface(Strict):
     u_start: Number = Field(ge=0, lt=1)
     u_end: Number = Field(gt=0, le=1)
     chord_fraction: Number = Field(gt=0, lt=1)
+    deflection_mode: Literal['symmetric', 'antisymmetric', 'custom'] = 'symmetric'
+    gains: list[Number] | None = Field(default=None, min_length=1, max_length=32)
 
     @model_validator(mode="after")
     def ordered_span(self):
+        if (self.deflection_mode == 'custom') != (self.gains is not None):
+            raise ValueError('Supply gains only for custom deflection mode')
         if self.u_start >= self.u_end:
             raise ValueError("Control surface u_start must precede u_end")
         return self

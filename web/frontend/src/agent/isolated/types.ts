@@ -91,6 +91,7 @@ export interface IsolatedStabilityResult {
 export type DesignTarget = { geometry_id: string } | { ref: string } | { name: string }
 export type DesignStation = { surface_index: number; section_index: number }
 export type AirfoilProfile =
+  | { family: 'naca4'; code: string }
   | { family: 'naca5'; code: string }
   | { family: 'six_series'; series: '63' | '64' | '65' | '66' | '67' | '63A' | '64A' | '65A'; thickness_ratio: number; ideal_cl: number; a: number }
   | { family: 'cst'; upper: number[]; lower: number[] }
@@ -103,7 +104,7 @@ export type DesignOperation =
   | { kind: 'set_mass_props'; target: DesignTarget; properties: Partial<Record<'Density' | 'Mass_Area' | 'Shell_Flag' | 'PointMass' | 'CGx' | 'CGy' | 'CGz' | 'Ixx' | 'Iyy' | 'Izz' | 'Ixy' | 'Ixz' | 'Iyz', number>> }
   | { kind: 'transform_geometry'; target: DesignTarget; translation?: [number, number, number]; rotation_deg?: [number, number, number] }
   | { kind: 'add_parm_link'; source: string; destination: string; scale: number; offset: number }
-  | { kind: 'add_control_surface'; target: DesignTarget; name: string; surface_index: number; u_start: number; u_end: number; chord_fraction: number }
+  | { kind: 'add_control_surface'; target: DesignTarget; name: string; surface_index: number; u_start: number; u_end: number; chord_fraction: number; deflection_mode?: 'symmetric' | 'antisymmetric' | 'custom'; gains?: number[] }
   | { kind: 'set_container_parameter'; container_id?: string; container_name?: string; parameter: { parameter_ref: string } | { name: string; group?: string }; value: number }
   | {
       kind: 'add_geometry'
@@ -126,7 +127,8 @@ export type DesignOperation =
       kind: 'set_airfoil'
       target: DesignTarget
       section: DesignStation
-      naca4: string
+      naca4?: string
+      profile?: AirfoilProfile
     }
   | {
       kind: 'add_section'

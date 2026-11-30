@@ -16,13 +16,13 @@ export async function applyDesignOperations(
   fs: VspModule['FS'],
 ) {
   const { call } = model
-  const { refs, ids, types, airfoilChecks, readback, geometryNames } = state
+  const { refs, ids, types, readback, geometryNames } = state
   const { targetId, sectionId } = resolution
   const { setParameter } = parameters
   const resolutionErrors: string[] = []
   for (const [operationIndex, op] of operations.entries()) {
     try {
-      if (op.kind === 'set_airfoil_profile') {
+      if (op.kind === 'set_airfoil_profile' || op.kind === 'set_airfoil') {
         await applyAirfoilProfile(op, model, state, resolution, parameters, fs)
       } else if (isNativeOperation(op)) {
         await applyNativeOperation(op, model, state, resolution)
@@ -234,38 +234,6 @@ export async function applyDesignOperations(
             geometry_id: id,
             section_id: section,
             parameters: [],
-          })
-        } else if (op.kind === 'set_airfoil' && section) {
-          if (!/^(?:00|[1-9][1-9])(?:0[1-9]|[1-9][0-9])$/.test(op.naca4))
-            throw new Error('Invalid NACA 4-digit designation')
-          const fourSeries = 7 // OpenVSP XS_FOUR_SERIES, from the native XSEC_CRV_TYPE enum.
-          if ((await call<number>('liveXSecShape', section)) !== fourSeries) {
-            await call('liveChangeXSecShape', section, String(fourSeries))
-            await call('liveUpdate')
-          }
-          const station = await sectionId(id, op.section)
-          if ((await call<number>('liveXSecShape', station)) !== fourSeries)
-            throw new Error('OpenVSP did not adopt the four-series shape')
-          const parameters = []
-          for (const [name, value] of [
-            ['CamberInputFlag', 0],
-            ['Camber', Number(op.naca4[0]) / 100],
-            ['CamberLoc', Number(op.naca4[1]) / 10 || 0.2],
-            ['ThickChord', Number(op.naca4.slice(2)) / 100],
-          ] as const)
-            parameters.push(...(await setParameter(station, true, { name }, value)))
-          // The airfoil shape is verified after all operations, like any other drift.
-          airfoilChecks.push({
-            geometry: id,
-            section: op.section,
-            shape: fourSeries,
-          })
-          readback.push({
-            kind: op.kind,
-            geometry_id: id,
-            section_id: station,
-            naca4: op.naca4,
-            parameters,
           })
         } else throw new Error('Unsupported design operation')
       }

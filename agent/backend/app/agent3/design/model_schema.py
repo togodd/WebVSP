@@ -17,10 +17,10 @@ def operation_schema(edit: bool = False) -> dict:
     }
     props.update(ref={'type':'string'},type={'type':'string','description':'Native geometry type from base geometry_types; WING/FUSELAGE/POD/STACK/PROP.'},
                      name={'type':'string'},parent={'anyOf':[target,{'type':'null'}]},shape={'type':'integer','minimum':0,'maximum':30},index={'type':'integer','minimum':0})
-    kinds.extend(['set_airfoil_profile','batch_set_parameters','set_geom_set','set_mass_props','transform_geometry','add_parm_link','add_control_surface'])
+    kinds.extend(['batch_set_parameters','set_geom_set','set_mass_props','transform_geometry','add_parm_link','add_control_surface'])
     props.update(
         profile={'type':'object','properties':{
-            'family':{'type':'string','enum':['naca5','six_series','cst','biconvex','wedge','coordinates']},
+            'family':{'type':'string','enum':['naca4','naca5','six_series','cst','biconvex','wedge','coordinates']},
             'code':{'type':'string','description':'Non-reflex NACA five digit, e.g. 23012'},
             'series':{'type':'string','enum':['63','64','65','66','67','63A','64A','65A']},
             'thickness_ratio':{'type':'number','exclusiveMinimum':0,'maximum':.5},
@@ -37,6 +37,8 @@ def operation_schema(edit: bool = False) -> dict:
         source={'type':'string'}, destination={'type':'string'}, scale={'type':'number'}, offset={'type':'number'},
         surface_index={'type':'integer','minimum':0}, u_start={'type':'number','minimum':0,'exclusiveMaximum':1},
         u_end={'type':'number','exclusiveMinimum':0,'maximum':1}, chord_fraction={'type':'number','exclusiveMinimum':0,'exclusiveMaximum':1},
+        deflection_mode={'type':'string','enum':['symmetric','antisymmetric','custom']},
+        gains={'type':'array','items':{'type':'number'},'description':'Custom gain per native symmetric copy; inspect readback.'},
     )
     return {'type':'array','minItems':1,'maxItems':128,'items':{'type':'object','properties':props,'required':['kind'],'additionalProperties':False},
             'description':'Ordered native operations. set_parameter: target, parameter, value/delta/delta_percent. '+'add_geometry: ref+type; section edits: target+section. Local refs declared first.'}

@@ -3,6 +3,7 @@ import type { DesignBuildState } from './designState'
 import type { DesignResolution } from './designResolution'
 import type { DesignOperation, DesignReadback } from './types'
 import { finite, packet } from './utils'
+import { configureControlMixing } from './controlMixing'
 
 type NativeOperation = Extract<DesignOperation, { kind: 'batch_set_parameters' | 'set_geom_set' | 'set_mass_props' | 'transform_geometry' | 'add_parm_link' | 'add_control_surface' }>
 const nativeKinds = new Set(['batch_set_parameters', 'set_geom_set', 'set_mass_props', 'transform_geometry', 'add_parm_link', 'add_control_surface'])
@@ -84,6 +85,8 @@ export async function applyNativeOperation(op: NativeOperation, model: ModelQuer
     const count = await model.api<number>('GetNumControlSurfaceGroups', 'I0')
     if (!Number.isInteger(count) || count < 1) throw new Error('OpenVSP did not bind control surfaces to VSPAERO groups')
     details.groups = await Promise.all(Array.from({ length: count }, (_, index) => call<string>('liveVSPAEROGetCSName', '', '', index)))
+    details.deflection_mode = op.deflection_mode ?? 'symmetric'
+    details.mixing = await configureControlMixing(model, owner, op.deflection_mode ?? 'symmetric', op.gains)
   }
   state.readback.push({ kind: op.kind, geometry_id: id, parameters, details })
 }

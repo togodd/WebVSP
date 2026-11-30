@@ -6,12 +6,13 @@ import type { VspModule } from './engineTypes'
 import type { DesignOperation, DesignReadback } from './types'
 import { finite } from './utils'
 
-export async function applyAirfoilProfile(op: Extract<DesignOperation, { kind: 'set_airfoil_profile' }>, model: ModelQueries,
+export async function applyAirfoilProfile(op: Extract<DesignOperation, { kind: 'set_airfoil_profile' | 'set_airfoil' }>, model: ModelQueries,
   state: DesignBuildState, resolution: DesignResolution, parameters: DesignParameters, fs: VspModule['FS']) {
   const id = resolution.targetId(op.target)
   const section = await resolution.sectionId(id, op.section)
-  const profile = op.profile
-  const shapes = { naca5: 16, six_series: 8, cst: 13, biconvex: 9, wedge: 10, coordinates: 12 }
+  const profile = op.profile ?? (op.kind === 'set_airfoil' && op.naca4 ? { family: 'naca4' as const, code: op.naca4 } : undefined)
+  if (!profile) throw new Error('An explicit airfoil profile is required')
+  const shapes = { naca4: 7, naca5: 16, six_series: 8, cst: 13, biconvex: 9, wedge: 10, coordinates: 12 }
   const shape = shapes[profile.family]
   if (shape === undefined) throw new Error('Unknown native airfoil family')
   await model.call('liveChangeXSecShape', section, String(shape))
@@ -21,7 +22,12 @@ export async function applyAirfoilProfile(op: Extract<DesignOperation, { kind: '
   const requested: Record<string, number> = {}
   const details: Record<string, unknown> = { family: profile.family, shape }
   const read: NonNullable<DesignReadback['parameters']> = []
-  if (profile.family === 'naca5') {
+  if (profile.family === 'naca4') {
+    if (!/^(?:00|[1-9][1-9])(?:0[1-9]|[1-9][0-9])$/.test(profile.code)) throw new Error('Invalid NACA four-digit code')
+    Object.assign(requested, { CamberInputFlag: 0, Camber: Number(profile.code[0])/100,
+      CamberLoc: Number(profile.code[1])/10 || .2, ThickChord: Number(profile.code.slice(2))/100 })
+    details.code = profile.code
+  } else if (profile.family === 'naca5') {
     if (!/^[1-6][1-5]0(?:0[1-9]|[1-9][0-9])$/.test(profile.code)) throw new Error('Native five-digit family supports non-reflex codes; supply reflex sections as coordinates or CST')
     Object.assign(requested, { IdealCl: Number(profile.code[0]) * .15, CamberLoc: Number(profile.code[1]) * .05, ThickChord: Number(profile.code.slice(3)) / 100 })
     details.code = profile.code
@@ -53,5 +59,6 @@ export async function applyAirfoilProfile(op: Extract<DesignOperation, { kind: '
   }
   await model.call('liveUpdate')
   state.airfoilChecks.push({ geometry: id, section: op.section, shape })
-  state.readback.push({ kind: op.kind, geometry_id: id, section_id: station, parameters: read, details })
+  state.readback.push({ kind: op.kind, geometry_id: id, section_id: station, parameters: read, details,
+    ...(profile.family === 'naca4' ? { naca4: profile.code } : {}) })
 }
