@@ -155,6 +155,10 @@ try {
         } finally { db.close() }
       })
       native.hashes_after = await recordHashes()
+      // eCRM's production viewport is intentionally expensive to tessellate. C7
+      // needs no further main-page calls, so stop that WebGL loop before opening
+      // isolated evidence tabs and competing for the GPU process.
+      if (spec.id === 'C7' && !page.isClosed()) await page.close()
       for (const file of files.filter(f => spec.output_paths.includes(f.path))) {
         await writeFile(`${output}/${spec.id}-${file.path.split('/').pop()}`, Buffer.from(file.b64,'base64'))
         native[file.path] = await genericReopen(context, file.b64)
