@@ -12,6 +12,68 @@ _PROTECTED = {'ok','summary','code','effect_state','durability_status','candidat
 _LARGE = {'parameters','geometries','parts','results','cases','readback','fleet','analysis_settings','body','stdout'}
 
 
+def _compact_model_summary(summary: dict) -> dict:
+    """Keep the IDs and dimensions the model needs without duplicated full receipts."""
+    geometries = []
+    for item in summary.get('geometries') or []:
+        if not isinstance(item, dict):
+            continue
+        row = {key: item[key] for key in ('id', 'name', 'type', 'parent', 'parent_id') if item.get(key) not in (None, '', 'NONE')}
+        if item.get('children') or item.get('child_ids'):
+            row['children'] = item.get('children') or item.get('child_ids')
+        if item.get('instances') is not None:
+            row['instances'] = item['instances']
+        if item.get('origin'):
+            row['origin'] = item['origin']
+        geometries.append(row)
+    main = summary.get('wing')
+    if isinstance(main, dict):
+        main = {key: main.get(key) for key in ('id', 'name', 'span', 'area', 'ar', 'mac')}
+    wings = []
+    for item in summary.get('wings') or []:
+        if not isinstance(item, dict):
+            continue
+        row = {key: item.get(key) for key in ('id', 'name', 'span', 'area', 'ar', 'mac')}
+        profiles = []
+        for profile in (item.get('airfoils') or [])[:8]:
+            if not isinstance(profile, dict):
+                continue
+            parameters = profile.get('parameters') if isinstance(profile.get('parameters'), dict) else {}
+            profiles.append({
+                'station': profile.get('station'),
+                'shape': profile.get('shape'),
+                'shape_name': profile.get('shape_name'),
+                **{key: parameters[key] for key in ('ThickChord', 'Camber', 'CamberLoc') if key in parameters},
+            })
+        row['airfoils'] = profiles
+        wings.append(row)
+    controls = [
+        {key: item.get(key) for key in ('geom_id', 'subsurface_id', 'type', 'name') if item.get(key) is not None}
+        for item in (summary.get('control_surfaces') or [])[:24] if isinstance(item, dict)
+    ]
+    groups = [
+        {key: item.get(key) for key in ('id', 'name', 'parameters') if item.get(key) is not None}
+        for item in (summary.get('control_groups') or [])[:12] if isinstance(item, dict)
+    ]
+    compact = {
+        'geometry_count': len(geometries),
+        'geometries': geometries,
+        'wing': main,
+        'wings': wings,
+        'control_surfaces': controls,
+        'control_groups': groups,
+        'vspaero': summary.get('vspaero') or {},
+        'actuator_disks': (summary.get('actuator_disks') or [])[:12],
+        'warnings': (summary.get('warnings') or [])[:8],
+        'scope': 'Bounded live-model readback; omit bbox/parameters when not needed and use vsp_inspect for targeted values.',
+    }
+    while len(json.dumps(compact, ensure_ascii=False, default=str).encode()) > 3800 and compact['wings']:
+        compact['wings'].pop()
+    while len(json.dumps(compact, ensure_ascii=False, default=str).encode()) > 3800 and compact['geometries']:
+        compact['geometries'].pop()
+    return compact
+
+
 def project_output(payload: dict, limit: int = 16000) -> tuple[str,bool]:
     def dump(value):return json.dumps(value,ensure_ascii=False,default=str)
     if len(dump(payload)) <= limit:return dump(payload),False
@@ -34,6 +96,13 @@ def project_output(payload: dict, limit: int = 16000) -> tuple[str,bool]:
     result=compact(payload)
     result['truncated']=True
     result['projection']={'omitted_fields':omitted,'full_receipt':'Retained in the tool artifact; use bounded inspection pages or artifact_get with its returned artifact_ref.'}
+    original = payload.get('data')
+    if isinstance(original, dict) and isinstance(original.get('model_summary'), dict):
+        summary = original['model_summary']
+        projected_data = result.setdefault('data', {})
+        projected_data['model_summary'] = (
+            summary if len(dump(summary).encode()) <= 4000 else _compact_model_summary(summary)
+        )
     content=dump(result)
     if len(content)>limit:
         data=payload.get('data')
@@ -60,8 +129,10 @@ def project_output(payload: dict, limit: int = 16000) -> tuple[str,bool]:
         if isinstance(payload.get('digest'),dict) and len(dump(payload['digest']).encode()) <= 4000:
             result['digest'] = payload['digest']
         if isinstance(original,dict) and isinstance(original.get('model_summary'),dict):
-            if len(dump(original['model_summary']).encode()) <= 4000:
-                result.setdefault('data',{})['model_summary'] = original['model_summary']
+            summary = original['model_summary']
+            result.setdefault('data',{})['model_summary'] = (
+                summary if len(dump(summary).encode()) <= 4000 else _compact_model_summary(summary)
+            )
         result['truncated']=True
         content=dump(result)
     return content,True

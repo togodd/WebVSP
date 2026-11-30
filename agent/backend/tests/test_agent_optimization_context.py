@@ -23,6 +23,37 @@ def test_projection_bounds_pathological_protected_lists():
     assert json.loads(content)['data']['candidate_ref']=='candidate'
 
 
+def test_large_model_summary_keeps_compact_ids_and_dimensions():
+    summary = {
+        'geometries': [
+            {'id': f'g{i}', 'name': f'Geometry {i} ' + 'x' * 200, 'type': 'Wing',
+             'parent': None, 'children': [], 'origin': [0, 0, 0], 'instances': 2,
+             'bbox': {'min': [-1e9] * 3, 'max': [1e9] * 3}}
+            for i in range(40)
+        ],
+        'wing': {'id': 'g0', 'name': 'Wing', 'span': 4, 'area': 2, 'ar': 8, 'mac': .5,
+                 'airfoils': [{'station': 0, 'shape': 7, 'shape_name': 'four_series',
+                               'parameters': {'ThickChord': .12, 'Camber': .02}}]},
+        'wings': [{'id': f'g{i}', 'name': 'Wing', 'span': 4, 'area': 2, 'ar': 8, 'mac': .5,
+                   'airfoils': [{'station': 0, 'shape': 7, 'shape_name': 'four_series',
+                                 'parameters': {'ThickChord': .12, 'Camber': .02}}]}
+                  for i in range(20)],
+        'control_surfaces': [{'geom_id': f'g{i}', 'subsurface_id': f's{i}', 'type': 3, 'name': 'Elevator'} for i in range(40)],
+        'control_groups': [{'id': f'c{i}', 'name': 'Pitch', 'parameters': {'ActiveFlag': 1, 'Surf_s_0_Gain': 1}} for i in range(20)],
+        'vspaero': {'Sref': 2}, 'actuator_disks': [], 'warnings': [],
+    }
+    payload = {'ok': True, 'summary': 'candidate', 'data': {
+        'candidate_ref': 'candidate', 'snapshot_sha256': 'a' * 64,
+        'model_summary': summary, 'geometries': summary['geometries'] * 20,
+    }}
+    content, truncated = project_output(payload)
+    compact = json.loads(content)['data']['model_summary']
+    assert truncated
+    assert compact['geometry_count'] and compact['geometries'][0]['id'] == 'g0'
+    assert compact['wing']['area'] == 2
+    assert len(json.dumps(compact, ensure_ascii=False).encode()) <= 4000
+
+
 def test_failed_skill_load_cannot_satisfy_method_precondition():
     from app.agent3.task_middleware import EngineeringContextMiddleware
     result=ToolMessage(name='skill_load',tool_call_id='failed',content=json.dumps({'ok':False,'data':{'name':'vsp-parameters'}}),artifact={'ok':False,'data':{'name':'vsp-parameters'}})
