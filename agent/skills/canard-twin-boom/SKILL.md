@@ -5,7 +5,7 @@ version: 1.0.0
 allowed-tools: []
 ---
 
-The example combines two layout options; omit components not requested. Verify lever arms from native bounds and quarter-chord positions. Canard stall sequencing needs viscous evidence beyond VSPAERO. Booms are independent bodies here; native parenting must be explicit if required. Analyse interference and trim, not just tail-volume estimates.
+The example combines two layout options; omit components not requested. Verify lever arms from native bounds and quarter-chord positions. Canard stall sequencing needs viscous evidence beyond VSPAERO. Booms are independent bodies here; native parenting must be explicit if required. To share a yaw group across mirrored rudders, keep the first returned `group_id` and pass it as `cs_group` to the second surface; do not scan container APIs or create/delete duplicate groups. Analyse interference and trim, not just tail-volume estimates.
 
 ```python
 w = vk.add_wing('Main', 4, 2, x=1)
