@@ -1,7 +1,7 @@
 ---
 name: vsp-parameters
 description: Use to read or change exact OpenVSP parameters on an open model or isolated candidate. Covers locating a wing panel, reading Sweep in degrees at its chord reference, and checking a targeted edit before saving a copy.
-version: 2.0.0
+version: 3.0.0
 allowed-tools: []
 ---
 
@@ -12,8 +12,8 @@ values; a wing section's `Sweep` and `Sec_Sweep` are angles in **degrees**.
 
 ## Current model: read a wing panel, or edit it and save a copy
 
-1. Use `model_inspect` to locate the exact current geometry and obtain `model_ref` and its
-   ID. Read `geometry_inspect` with `include: ["sections"]`: `sections[].id` is the **surface**;
+1. Use `vsp_inspect(action="live", arguments={...})` to locate the exact current geometry and obtain `model_ref` and its
+   ID. Read `vsp_inspect(action="geometry", arguments={...})` with `include: ["sections"]`: `sections[].id` is the **surface**;
    `sections[].xsecs` contains the ordered station IDs. Station 0 is the root airfoil,
    not a panel. On the intended surface, `outer_section_id` locates its last real panel.
 2. Use `section: {surface_index, section_index}` from that topology, or pass the
@@ -26,15 +26,15 @@ values; a wing section's `Sweep` and `Sec_Sweep` are angles in **degrees**.
    When `include: ["sections"]` returns a wing, use `section_semantics.panels`: station 0
    is the root airfoil, and panel `i` runs from station `i-1` to station `i`.
 3. To change just this panel's leading-edge angle when its reference is 0, freeze the
-   current model with `design_snapshot(model_ref)` and use its **returned `base_ref`**
-   in `design_candidate_create`. A base snapshot is also valid input to
-   `design_candidate_inspect` and `design_candidate_compare`; it is not a candidate and
+   current model with `vsp_base(action="live", arguments={"model_ref": model_ref})` and use its **returned `base_ref`**
+   in `vsp_design(action="create", arguments={...})`. A base snapshot is also valid input to
+   `vsp_inspect(action="candidate", arguments={...})` and `vsp_compare(action="candidates", arguments={...})`; it is not a candidate and
    does not need to be rebuilt just to read it. Send one `set_parameter` operation on the chosen
    `section: {surface_index, section_index}`, `parameter: {name: "Sweep", group: "XSec"}`.
    Do not substitute whole-wing span or recompute a different parameter. Verify the
    candidate readback identifies this part and station and matches the expected previous
    and actual angles, with no later drift for that field.
-4. For a requested copy, save that candidate with `workspace_save_candidate` at the
+4. For a requested copy, save that candidate with `workspace_io(action="save", arguments={...})` at the
    requested workspace-relative path, without applying it to the live model. The tool's
    verified receipt for that path is the delivery evidence, not the automatic archive,
    preview or same-tab filesystem. Do not overwrite an existing file without authorization.
@@ -146,7 +146,7 @@ the candidate or switch to the name-based form above.
 
 ## Which native group is which
 
-`design_candidate_inspect` reports two group fields: `group` is the station-scoped
+`vsp_inspect(action="candidate", arguments={...})` reports two group fields: `group` is the station-scoped
 native group (`XSec_0`, `XSec_1`, …) and `groupName` is the family (`XSec`). The write
 schema wants the **family** plus an explicit `section`; do not copy a scoped
 `group` such as `XSec_2` into `parameter.group` as if it were the family. When you write
@@ -164,7 +164,7 @@ a parameter, pass the native family:
 `XSec_0` / `XSec_1` are not parameter families: they name stations. Use
 `section: {surface_index, section_index}` instead.
 
-## python_run recipe: change a section shape safely
+## vsp_python recipe: change a section shape safely
 
 OpenVSP does not raise when `ChangeXSecShape` fails; the parameters of the new shape simply
 do not exist yet, and a later `SetParmVal` fails with "Can't Find Parm". Always
@@ -234,7 +234,7 @@ Rules this encodes:
 ## Probe budget
 
 Two controlled writes per geometry family are enough to tell a driver from a derived value.
-After that, stop guessing: read the names you need in one `design_candidate_inspect`
+After that, stop guessing: read the names you need in one `vsp_inspect(action="candidate", arguments={...})`
 call with `parameter_names` (up to 32, case-insensitive) and pick from what exists.
 Twenty substring probes are a symptom of not reading the catalogue, not of a hard model.
 

@@ -1,7 +1,7 @@
 ---
 name: stability-and-trim
 description: 从同快照收敛扫描或明确气动导数估算纵向静裕度、中性点与线性零力矩根；核对参考CG、弦长、坐标轴和单位，区别稳定与可控配平。
-version: 2.0.1
+version: 3.0.0
 allowed-tools: []
 ---
 
@@ -9,7 +9,7 @@ allowed-tools: []
 
 ## 选择证据
 
-stability_trim 消费 completed、参考量核验、全点收敛且物理筛查通过的孤立 run_id；也可使用用户给定 CLalpha、Cmalpha、CL0、Cm0 与 derivative_source。两种来源不能混用。run_id 分支使用 length_unit=native、x_axis=aft_positive；模型长度没有元数据证明时不要转成米。
+vsp_analyze(action="static", arguments={...}) 消费 completed、参考量核验、全点收敛且物理筛查通过的孤立 run_id；也可使用用户给定 CLalpha、Cmalpha、CL0、Cm0 与 derivative_source。两种来源不能混用。run_id 分支使用 length_unit=native、x_axis=aft_positive；模型长度没有元数据证明时不要转成米。
 
 力矩 Cm 必须是关于指定 CG/reference_chord 的正抬头系数。Xcg/Ycg/Zcg 是求解参考点，不是原生质量计算重心。参考点改变后重新求解或采用明确的力矩转换，不用旧 Cmalpha 证明新CG的稳定性。
 
@@ -35,10 +35,12 @@ Cm=0 的线性根 alpha=-Cm0/Cmalpha；只有落在采样范围内才不属于�
 
 ## 原生控制面配平与模态
 
-用 vsp_trim_solve 同时求 CL=任务所需值、CMy=0，输入冻结 snapshot_ref、真实 active control_group_index、alpha/deflection 上下界与求解预算。每个评估都重新打开源并实际执行 VSPAERO；收敛残差门禁通过后才返回候选。镜像控制面默认增益未必产生对称俯仰响应：先读取每个 Surf_*_Gain，验证小幅正负偏转的实际 ΔCL/ΔCm/ΔCl；不要仅凭组名称其为升降舵。工具不擅自改混控增益。原生 DeflectionAngle 与正升降舵方向必须用实际导数描述。
+用 vsp_trim_solve 同时求 CL=任务所需值、CMy=0，输入冻结 snapshot_ref、真实 active control_group_index、alpha/deflection 上下界与求解预算。每个评估都重新打开源并实际执行 VSPAERO；收敛残差门禁通过后才返回候选。声明式 add_control_surface 可指定 deflection_mode；历史模型的镜像控制面增益未必产生对称俯仰响应：先读取每个 Surf_*_Gain，验证小幅正负偏转的实际 ΔCL/ΔCm/ΔCl；不要仅凭组名称其为升降舵。工具不擅自改混控增益。原生 DeflectionAngle 与正升降舵方向必须用实际导数描述。
 
 vsp_design_study 支持最多两变量网格、一变量有界最小/最大及有括区的目标反解。用 inspect 得到的有效 parameter_ref 和 native limits。每次取冻结源，避免累积漂移；缓存等价采样点并执行原生回读。目标未达容差、预算不足、残差未通过时报告失败，不能把最后一次迭代称为最优。
 
-vsp_dynamic_modes 必须使用同一冻结模型的 native_analysis_json MassProps 与 -stab 证据，且所有基准/扰动工况收敛。显式给定模型 m/ft、求解密度单位、声速、机体坐标推力。MassProps CG 必须等于气动力矩参考点；不满足需重算。原生正惯性积先组成负非对角惯性张量，再旋转到前/右/下机体轴。CFx/CFz 需反号；CMl/CMm/CMn 已是机体轴，p/q/r 导数也已按机体轴定义，不再反号。Alpha/Beta 是每弧度，p/r 按 b/(2V)、q 按 c/(2V) 无量纲化。只采用 Mach 导数，避免与 U 导数重复计入。
+vsp_analyze(action="dynamic_modes", arguments={...}) 必须使用同一冻结模型的 native_analysis_json MassProps 与 -stab 证据，且所有基准/扰动工况收敛。显式给定模型 m/ft、求解密度单位、声速、机体坐标推力。MassProps CG 必须等于气动力矩参考点；不满足需重算。原生正惯性积先组成负非对角惯性张量，再旋转到前/右/下机体轴。CFx/CFz 需反号；CMl/CMm/CMn 已是机体轴，p/q/r 导数也已按机体轴定义，不再反号。Alpha/Beta 是每弧度，p/r 按 b/(2V)、q 按 c/(2V) 无量纲化。只采用 Mach 导数，避免与 U 导数重复计入。
 
 输出九状态 u/v/w/p/q/r/phi/theta/psi 矩阵、特征值、阻尼、周期与无量纲状态参与度。位置积分器省略，保留中性 yaw。-stab 没有提供 alpha-dot 时显式置零；通用内核允许有来源的 alpha-dot。未包含控制律、气动弹性、推进动态，不把局部线性模态扩展为全包线稳定证明。
+
+flight settings 可显式覆盖 MachStart/Vinf/Rho/Xcg/Ycg/Zcg 与参考尺寸，须统一速度、密度及长度单位；显式 Sref/bref/cref 要 RefFlag=0。求解器验证实际 history 值，不只信输入。普通研究的几何变更仍逐次重开和重建，不能承诺跨几何缓存或任意有约束全局最优。

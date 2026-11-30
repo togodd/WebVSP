@@ -1,14 +1,14 @@
 ---
 name: vspaero-result-audit
-description: 审计一次 VSPAERO 扫描结果，判断能不能引用它的 L/D 与 CM。按 analysis_get_run 的真实字段检查收敛、参考量、CL 覆盖与脏数据（非正阻力、CL 异常），给出 verified / consistent / sampled / unverified / unusable，并标出它绑定的是候选还是实时模型。
-version: 2.0.0
+description: 审计一次 VSPAERO 扫描结果，判断能不能引用它的 L/D 与 CM。按 vsp_job_control(action="get", arguments={...}) 的真实字段检查收敛、参考量、CL 覆盖与脏数据（非正阻力、CL 异常），给出 verified / consistent / sampled / unverified / unusable，并标出它绑定的是候选还是实时模型。
+version: 3.0.0
 ---
 
 # VSPAERO 结果审计
 
 用途：在说“L/D 是多少”之前，先判断这份扫描能不能用。数据不合格时，结论只能是趋势或需要重扫。
 
-## 读哪些字段（`analysis_get_run` 的真实返回）
+## 读哪些字段（`vsp_job_control(action="get", arguments={...})` 的真实返回）
 
 | 字段 | 含义 |
 |---|---|
@@ -51,10 +51,10 @@ version: 2.0.0
 - `consistent` → **照常给出 CL/CD/L/D 与 Cma**，同时标注残差；可用于趋势、比较和初步选型，
   不可用于定型或认证级结论。
 - `unusable` → 不给数值结论，列出触发项（负阻力、升力反向、没有 sref、参考量不符）。
-- `unverified` 只能当历史数据引用，不能与本次几何绑定；缺有效配置时不要用 `evidence_verify` 的 `best_ld` 洗白。
+- `unverified` 只能当历史数据引用，不能与本次几何绑定；缺有效配置时不要用 `task_workbench(action="verify", arguments={...})` 的 `best_ld` 洗白。
 
 `unusable` / `unverified` 需要一次新的、绑定候选且配置完整的运行；`consistent` 先检查几何与参考量是否有问题，再决定是否加密网格。
 
 ## 确定性纵向判读
 
-需要静稳定/配平时使用 stability_trim 消费同一个已验证 run_id；报告假设 CG 和参考弦。收敛采样不等于粘性失速、结构、任务性能或动态稳定验证。
+需要静稳定/配平时使用 vsp_analyze(action="static", arguments={...}) 消费同一个已验证 run_id；报告假设 CG 和参考弦。收敛采样不等于粘性失速、结构、任务性能或动态稳定验证。

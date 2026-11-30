@@ -1,7 +1,7 @@
 ---
 name: airfoil-and-planform
 description: 翼型、雷诺数、后掠/展弦比/梢根比/洗出权衡与可实现接口。用于选型和机翼几何设计，不能用翼型代码宣称失速或低阻已验证。
-version: 2.0.1
+version: 3.0.0
 allowed-tools: []
 ---
 
@@ -13,7 +13,9 @@ allowed-tools: []
 
 ## 原生可实现边界
 
-set_airfoil 只接受四位 designation（0012、2412 等），同时处理根站位0和尖站位。五位/六系 code 接口未实现；set_section_shape 只选择原生曲线类型，后续参数须 inspection 确认。不能把“当前可以变截面类型”写成“已支持所有 NACA 系列代码”。需要超出范围的定制翼型时先说明接口/审批限制。
+`vsp_design` create/edit 的 `set_airfoil` 支持 profile：naca4、naca5、six_series、cst、biconvex、wedge、coordinates。先取完整 schema，使用精确字段和指定根/尖站位，检查原生形状、参数及坐标回读。普通五位中弧线已支持；`XS_FIVE_DIGIT_MOD` 是厚度分布修改，不等于反弯中弧线。不要把它冒充 NACA23112。反弯需有来源的坐标或 CST，并核对原生几何与 Cm。
+
+自定义 `.dat` 可用 `vsp_python` 在隔离 `/work` 写 Lednicer/Selig 坐标，调用 `ReadFileAirfoil`，Update 后核对形状与保存重开。上下表面顺序、闭合、归一化和点数必须检查；带小数翼型参数不能四舍五入成另一代码。
 
 ## 几何权衡
 
