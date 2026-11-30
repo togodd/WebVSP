@@ -58,7 +58,11 @@ export async function nativeReopen(b64) {
             const p = await call('liveParmInfo', id)
             if (['Width','Height'].includes(p.name)) values[p.name] = p.value
           }
-          xsecs.push({ shape: await call('liveXSecShape', section), ...values })
+          // OpenVSP exposes the same physical dimensions directly even when the
+          // section parameters are named Ellipse_Width / Ellipse_Height.
+          const width = await call('liveXSecWidth', section).catch(() => null)
+          const height = await call('liveXSecHeight', section).catch(() => null)
+          xsecs.push({ shape: await call('liveXSecShape', section), Width: width, Height: height, ...values })
         }
       }
       const mainSurfaces = await call('liveNumMainSurfs', g.id)

@@ -69,7 +69,7 @@ def test_evaluation_context_warns_before_the_model_call_budget_is_exhausted(monk
     assert evaluation_delivery_mode(task) is None
     task['budget']['model_used'] = 15
     assert evaluation_delivery_mode(task) == 'deliver'
-    task['budget']['model_used'] = 17
+    task['budget']['model_used'] = 16
     assert evaluation_delivery_mode(task) == 'save'
     task['budget']['model_used'] = 17
     assert evaluation_delivery_mode(task) == 'save'
