@@ -49,6 +49,13 @@ def _find_container(name):
     return found[0]
 
 
+def _parm(container, name, group):
+    parm = _api("FindParm")(container, name, group)
+    if not parm:
+        raise ValueError("native parameter not found: %s/%s" % (group, name))
+    return parm
+
+
 def _section(geom_id, index):
     surf = _api("GetXSecSurf")(geom_id, 0)
     return _api("GetXSec")(surf, index)
@@ -263,9 +270,8 @@ def add_control_surface(geom_id, name, u_start=0.2, u_end=0.8, chord_frac=0.25,
     if mode not in ('pitch','roll','yaw','elevon','flap','symmetric','antisymmetric'):
         raise ValueError('Unknown control mode')
     vsp.SetSubSurfName(ss, name)
-    rows = {vsp.GetParmName(p): p for p in vsp.FindContainerParmIDs(ss)}
-    for key,value in {'UStart':u_start,'UEnd':u_end,'Length_C_Start':chord_frac}.items():
-        _write_parm(rows.get(key), value)
+    for key, value in {'UStart': u_start, 'UEnd': u_end, 'Length_C_Start': chord_frac}.items():
+        _write_parm(_parm(ss, key, 'SS_Control'), value)
     group = cs_group or _api("AddVSPAEROControlSurfaceGroup")()
     copies = vsp.GetTotalNumSurfs(geom_id)//vsp.GetNumMainSurfs(geom_id)
     if copies > 2: raise ValueError('Multiple symmetry planes need explicit native per-copy gains')
@@ -274,11 +280,10 @@ def add_control_surface(geom_id, name, u_start=0.2, u_end=0.8, chord_frac=0.25,
     label = group_name or name
     _api("SetVSPAEROControlGroupNameByID")(label, group)
     vsp.Update()
-    rows = {vsp.GetParmName(p): p for p in vsp.FindContainerParmIDs(group)}
     gains = []
     for copy in range(copies):
         gain = -1 if copy == 1 and mode not in ('roll','antisymmetric') else 1
-        _write_parm(rows.get('Surf_%s_%d_Gain' % (ss,copy)), gain)
+        _write_parm(_parm(group, 'Surf_%s_%d_Gain' % (ss, copy), 'ControlSurfaceGroup'), gain)
         gains.append(gain)
     _api("Update")()
     return {"geom_id": geom_id, "subsurface_id": ss, "group_id": group,
@@ -321,8 +326,7 @@ def set_control_deflections(angles):
         if isinstance(value,bool) or not isinstance(value,(float,int)) or not math.isfinite(value) or abs(value) > 90:
             raise ValueError('Control command must be finite degrees within +/-90')
     for group, value in resolved.items():
-        parms = {vsp.GetParmName(p):p for p in vsp.FindContainerParmIDs(group)}
-        _write_parm(parms.get('DeflectionAngle'),value)
+        _write_parm(_parm(group, 'DeflectionAngle', 'ControlSurfaceGroup'), value)
     vsp.Update()
     return resolved
 
@@ -330,6 +334,7 @@ def set_control_deflections(angles):
 def model_summary():
     """Native geometry and key dimensions; no aerodynamic claims."""
     result = {"geometries": [], "wing": None, "wings": [], "control_surfaces": [], "vspaero": {}, 'warnings': []}
+    surfaces = []
     for geom in _api("FindGeoms")():
         item = {"id": geom, "name": _api("GetGeomName")(geom), "type": _api("GetGeomTypeName")(geom)}
         try:
@@ -358,11 +363,22 @@ def model_summary():
             result["control_surfaces"].append({"geom_id": geom, "subsurface_id": sub,
                                                 "type": _api("GetSubSurfType")(sub),
                                                 "name": _api("GetSubSurfName")(sub)})
+            surfaces.append((sub, item['instances']))
     result['control_groups'] = []
     for group in vsp.GetControlSurfaceGroupIDVec():
-        result['control_groups'].append({'id':group,'name':vsp.GetVSPAEROControlGroupNameByID(group),
-            'parameters':{vsp.GetParmName(p):vsp.GetParmVal(p) for p in vsp.FindContainerParmIDs(group)
-                          if vsp.GetParmName(p).endswith('_Gain') or vsp.GetParmName(p)=='DeflectionAngle'}})
+        parameters = {}
+        for name in ('DeflectionAngle', 'ActiveFlag'):
+            parm = _api("FindParm")(group, name, 'ControlSurfaceGroup')
+            if parm:
+                parameters[name] = _api("GetParmVal")(parm)
+        for sub, copies in surfaces:
+            for copy in range(copies):
+                name = 'Surf_%s_%d_Gain' % (sub, copy)
+                parm = _api("FindParm")(group, name, 'ControlSurfaceGroup')
+                if parm:
+                    parameters[name] = _api("GetParmVal")(parm)
+        result['control_groups'].append({'id': group, 'name': vsp.GetVSPAEROControlGroupNameByID(group),
+                                         'parameters': parameters})
     try:
         container = _find_container("VSPAEROSettings")
         for key in ("Sref", "bref", "cref", "Xcg", "Ycg", "Zcg", "Vinf", "MachStart", "ReCref", "RefFlag"):
