@@ -63,6 +63,8 @@ def test_evaluation_context_warns_before_the_model_call_budget_is_exhausted(monk
             'budget': {'analysis_used': 0, 'analysis_limit': 12, 'model_used': 15, 'model_limit': 96}}
     brief = json.loads(task_brief(task))
     assert brief['delivery_window'].startswith('Evaluation limit leaves 3 model calls')
+    assert brief['required_outputs'] == ['/work/deliverable.vsp3']
+    assert 'workspace_save_candidate' in brief['delivery_action']
     task['budget']['model_used'] = 14
     assert evaluation_delivery_mode(task) is None
     task['budget']['model_used'] = 15
@@ -75,6 +77,15 @@ def test_evaluation_context_warns_before_the_model_call_budget_is_exhausted(monk
     assert evaluation_delivery_mode(task) == 'final'
     task['budget']['model_used'] = 10
     assert 'delivery_window' not in json.loads(task_brief(task))
+
+
+def test_evaluation_output_paths_are_restricted_to_workspace(monkeypatch):
+    from app.agent3.agent_context import evaluation_output_paths
+
+    monkeypatch.setenv("WEBVSP_EVAL_OUTPUT_PATHS", json.dumps([
+        "/work/required.vsp3", "../escape.vsp3", 7, "/tmp/not-workspace.vsp3",
+    ]))
+    assert evaluation_output_paths() == ["/work/required.vsp3"]
 
 
 def test_failed_skill_load_cannot_satisfy_method_precondition():

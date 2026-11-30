@@ -28,7 +28,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
 from app.agent3.observability import TraceMiddleware, traced_turn
-from app.agent3.agent_context import AGENT_PROMPT, AgentContextMiddleware
+from app.agent3.agent_context import AGENT_PROMPT, AgentContextMiddleware, evaluation_model_calls_remaining
 from app.agent3.browser_target import READ_ONLY_CALLS, call_browser
 from app.agent3.models import Run, ToolCall
 from app.agent3.runtime import Runtime
@@ -766,7 +766,10 @@ class LangChainRuntime(Runtime):
         previous = any(event.run_id == run.id and event.type == "verification_warning" and
                        event.payload.get("reason") == "final_repair_requested"
                        for event in self.store.list_events(thread.id))
-        if findings and not previous:
+        task = self.tasks.current(thread.id) if hasattr(self, "tasks") else None
+        remaining = evaluation_model_calls_remaining(task)
+        repair_budget_available = remaining is None or remaining > 0
+        if findings and not previous and repair_budget_available:
             self.store.append_event(thread.id, "verification_warning", {
                 "reason":"final_repair_requested", "attempt":1,
                 "findings":[item.as_dict() for item in findings]}, run.id)
@@ -786,6 +789,11 @@ class LangChainRuntime(Runtime):
                 self._final_repair_active = False
             pending = self._pending_answer
             findings = review_final_answer(pending["content"], results())
+        elif findings and not previous:
+            self.store.append_event(thread.id, "verification_warning", {
+                "reason":"final_repair_skipped",
+                "warnings":["The evaluation model-call limit is exhausted; the draft was not repaired by another model call."],
+                "findings":[item.as_dict() for item in findings]}, run.id)
         if findings:
             warnings = [item.detail for item in findings]
             self.store.append_event(thread.id, "verification_warning", {

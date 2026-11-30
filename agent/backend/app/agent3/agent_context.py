@@ -45,29 +45,47 @@ def task_brief(task: dict[str, Any] | None) -> str:
     if isinstance(budget, dict):
         result["budget"] = {key: budget[key] for key in ("analysis_used", "analysis_limit", "model_used", "model_limit")
                             if type(budget.get(key)) is int}
-        configured_limit = os.getenv("WEBVSP_EVAL_MAX_MODEL_CALLS")
-        if configured_limit and configured_limit.isdigit():
-            remaining = int(configured_limit) - int(budget.get("model_used") or 0)
-            if remaining <= 3:
-                result["delivery_window"] = (
-                    f"Evaluation limit leaves {max(0, remaining)} model calls. Do not start another solver "
-                    "or low-level API probe; save the required artifact now and finish with verified evidence."
+        remaining = evaluation_model_calls_remaining(task)
+        if remaining is not None and remaining <= 3:
+            result["delivery_window"] = (
+                f"Evaluation limit leaves {max(0, remaining)} model calls. Do not start another solver "
+                "or low-level API probe; save the required artifact now and finish with verified evidence."
+            )
+            output_paths = evaluation_output_paths()
+            if output_paths:
+                result["required_outputs"] = output_paths[:8]
+                result["delivery_action"] = (
+                    "Call workspace_save_candidate with the latest verified candidate_ref and the exact "
+                    "required path before any optional analysis. After its verified receipt, stop tool use "
+                    "and answer with the path, SHA-256 and actual native dimensions. Do not preview PNG or "
+                    "binary products with artifact_get."
                 )
     return json.dumps(result, ensure_ascii=False)
 
 
-def evaluation_delivery_mode(task: dict[str, Any] | None) -> str | None:
-    """Return save/final only when the evaluation model-call budget is nearly spent."""
-    if not task or not isinstance(task.get('budget'), dict):
+def evaluation_output_paths() -> list[str]:
+    try:
+        paths = json.loads(os.getenv("WEBVSP_EVAL_OUTPUT_PATHS", "[]"))
+    except (TypeError, ValueError):
+        return []
+    return [path for path in paths[:8] if isinstance(path, str) and path.startswith("/work/")] if isinstance(paths, list) else []
+
+
+def evaluation_model_calls_remaining(task: dict[str, Any] | None) -> int | None:
+    if not task or not isinstance(task.get("budget"), dict):
         return None
-    configured = os.getenv('WEBVSP_EVAL_MAX_MODEL_CALLS')
+    configured = os.getenv("WEBVSP_EVAL_MAX_MODEL_CALLS")
     if not configured or not configured.isdigit():
         return None
-    remaining = int(configured) - int(task['budget'].get('model_used') or 0)
-    try:
-        output_paths = json.loads(os.getenv('WEBVSP_EVAL_OUTPUT_PATHS', '[]'))
-    except (TypeError, ValueError):
-        output_paths = []
+    return int(configured) - int(task["budget"].get("model_used") or 0)
+
+
+def evaluation_delivery_mode(task: dict[str, Any] | None) -> str | None:
+    """Return save/final only when the evaluation model-call budget is nearly spent."""
+    remaining = evaluation_model_calls_remaining(task)
+    if remaining is None:
+        return None
+    output_paths = evaluation_output_paths()
     if output_paths:
         if remaining <= 0:
             return 'final'
