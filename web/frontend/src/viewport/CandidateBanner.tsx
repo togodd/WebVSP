@@ -66,7 +66,8 @@ export function CandidateBanner() {
     } finally { setBusy(null) }
   }
 
-  return <div className="candidate-banner" role="status" data-testid="candidate-banner">
+  return <div className={`candidate-banner${undo ? ' is-applied' : opened ? ' is-opened' : ''}`}
+    role="status" data-testid="candidate-banner" data-state={undo ? 'applied' : opened ? 'opened' : 'preview'}>
     <span className={`candidate-banner-dot${opened || undo ? ' is-open' : ''}`} aria-hidden="true" />
     <span className="candidate-banner-text">
       {undo ? l('已应用到实时模型（可撤回）', 'Applied to the live model (undo available)')
@@ -87,7 +88,7 @@ export function CandidateBanner() {
       disabled={busy !== null} onClick={() => void apply()}>
       {busy === 'apply' ? l('应用中…', 'Applying…') : l('应用到当前模型', 'Apply to live model')}
     </button>}
-    {undo && <button type="button" className="candidate-banner-action" data-testid="candidate-undo"
+    {undo && <button type="button" className="candidate-banner-action is-undo" data-testid="candidate-undo"
       disabled={busy !== null} onClick={() => void undoApply()}>
       {busy === 'undo' ? l('撤回中…', 'Undoing…') : l('撤回本次应用', 'Undo apply')}
     </button>}

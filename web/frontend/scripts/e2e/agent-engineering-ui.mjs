@@ -127,7 +127,7 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   assert.ok(Math.abs(selection.dimensions.TotalSpan - 4) < 1e-8)
   assert.ok(Math.abs(selection.dimensions.TotalArea - 2) < 1e-8)
 
-  await page.getByTestId('agent-selected').click()
+  await page.getByTestId('selection-hud-ai').click()
   const input = page.getByTestId('agent-input')
   await input.waitFor({ timeout: 15000 })
   await page.waitForFunction(selectedName => document.querySelector('[data-testid="agent-input"]')?.value.includes(selectedName),

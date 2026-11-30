@@ -66,4 +66,28 @@
 .transform-hud b { font-weight: 600; }
 .transform-hud .hint { color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; }
 
+.viewport-selection-hud {
+  position: absolute; top: 45px; left: 10px; z-index: 4; width: min(255px, calc(100% - 20px));
+  display: grid; gap: 7px; padding: 8px 9px; color: var(--fg-1);
+  background: color-mix(in srgb, var(--bg-2) 94%, transparent);
+  border: 1px solid var(--line-strong); border-radius: 6px; box-shadow: 0 8px 24px #0007;
+  font-size: var(--text-meta); pointer-events: auto;
+}
+.selection-hud-head { display: flex; align-items: flex-start; gap: 7px; min-width: 0; }
+.selection-hud-head > div { display: grid; min-width: 0; }
+.selection-hud-head b, .selection-hud-head span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.selection-hud-head b { color: var(--fg-0); font-size: var(--text-body); }
+.selection-hud-head span { color: var(--fg-2); }
+.selection-hud-dot { flex: none; width: 7px; height: 7px; margin-top: 5px; border-radius: 50%; background: var(--cad-amber); box-shadow: 0 0 0 2px var(--cad-amber-soft); }
+.selection-hud-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; margin: 0; }
+.selection-hud-metrics > div { min-width: 0; padding: 4px 5px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg-1); }
+.selection-hud-metrics dt { min-height: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-3); font-size: 10px; }
+.selection-hud-metrics dd { margin: 1px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-0); font: 600 11px/1.35 var(--mono); font-variant-numeric: tabular-nums; }
+.selection-hud-ai { display: flex; align-items: center; justify-content: center; gap: 5px; min-height: 26px; padding: 3px 7px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--bg-1); color: var(--fg-1); font-size: var(--text-meta); }
+.selection-hud-ai:hover { border-color: var(--cad-blue-border); color: var(--cad-blue-fg); background: var(--cad-blue-soft); }
+.selection-hud-ai svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+@media (max-width: 900px) {
+  .viewport-selection-hud { width: min(220px, calc(100% - 20px)); }
+}
+
 .m-sym { display: inline-block; line-height: 1; font-size: 0.85em; letter-spacing: -0.2em; padding-right: 0.2em; }

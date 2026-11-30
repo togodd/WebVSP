@@ -5,7 +5,6 @@ import { api } from '../api/client'
 import { useLocale } from '../i18n'
 import { useStore,type Layout,type ViewName } from '../store'
 import { useViewer } from '../viewer/store'
-import { useAgentLauncher } from '../agent/workbench/launcher'
 import { useViewKeys,ViewTools } from './camera'
 import { CandidateBanner } from './CandidateBanner'
 import { useGridPlace } from './GroundGrid'
@@ -13,6 +12,7 @@ import { KeysHelp } from './KeysHelp'
 import { Scene } from './PaneCanvas'
 import { gizmoInteraction,isToggleClick } from './paneContext'
 import { TransformHud } from './transform'
+import { SelectionHud } from './SelectionHud'
 
 /** Each pane: its camera's view requests and projection. */
 export interface Pane {
@@ -76,8 +76,6 @@ export function Viewport() {
   const fitAll = useStore((s) => s.fitAll)
   const grid = useStore((s) => s.grid)
   const toggleGrid = useStore((s) => s.toggleGrid)
-  const selectedId = useStore((s) => s.selectedId)
-  const selected = useStore((s) => s.tree?.geoms.find((geom) => geom.id === s.selectedId) ?? null)
   const gridPlace = useGridPlace()
   const count = LAYOUT_VIEWS[layout].length
 
@@ -181,15 +179,10 @@ export function Viewport() {
           compact
           currentView={current?.view}
         />
-        {selectedId && selected && <button type="button" className="proj" data-testid="agent-selected"
-          aria-label={zh ? '让 Agent 诊断当前选中部件' : 'Ask the Agent about the selected part'}
-          title={zh ? '让 Agent 诊断/优化当前选中部件' : 'Ask the Agent to diagnose or improve the selected part'}
-          onClick={() => useAgentLauncher.getState().launch(zh
-            ? `请诊断当前选中的部件「${selected.name}」（${selected.type}）：先读取原生几何与参数，核对它与整机目标/约束的关系和风险，给出可执行的下一步；不要直接修改模型。`
-            : `Diagnose the selected part "${selected.name}" (${selected.type}): read its native geometry and parameters, check it against the aircraft objective and constraints, and propose next steps. Do not modify the model directly.`)}>AI</button>}
         <KeysHelp />
       </div>, toolsHost)}
       <TransformHud />
+      <SelectionHud />
       <CandidateBanner />
       <div className={`viewport-panes ${layout}` + (swapping ? ' swapping' : '')} aria-busy={swapping}>
         {panes.slice(0, count).map((pane, i) => (

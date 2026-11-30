@@ -353,22 +353,30 @@
 
 /* The viewport surface may be showing the Agent's candidate, never the live model. */
 .candidate-banner { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 30;
-  display: flex; align-items: center; gap: 8px; max-width: min(720px, 88%); padding: 4px 8px 4px 10px;
-  border: 1px solid var(--accent); border-radius: 999px; background: color-mix(in srgb, var(--bg-2, #1d2430) 92%, transparent);
+  display: flex; align-items: center; gap: 7px; max-width: min(760px, calc(100% - 24px)); padding: 4px 8px 4px 10px;
+  border: 1px solid var(--cad-blue-border); border-radius: 999px; background: color-mix(in srgb, var(--bg-2, #1d2430) 94%, transparent);
   color: var(--fg-0); font-size: var(--text-meta); box-shadow: 0 2px 10px rgba(0,0,0,.35); }
-.candidate-banner-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--accent); }
-.candidate-banner-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.candidate-banner.is-opened, .candidate-banner.is-applied { border-color: var(--success-border); }
+.candidate-banner-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--cad-blue); }
+.candidate-banner-text { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .candidate-banner-rev { color: var(--fg-2); }
 .candidate-banner-close { border: 0; background: transparent; color: var(--fg-2); cursor: pointer; font: inherit;
   font-size: 14px; line-height: 1; padding: 2px 4px; }
 .candidate-banner-close:hover { color: var(--fg-0); }
-.candidate-banner-dot.is-open { background: var(--success, #8fc97a); }
+.candidate-banner-dot.is-open { background: var(--success); }
 .candidate-banner-note { color: var(--success, #8fc97a); }
 .candidate-banner-error { color: var(--danger, #e3796f); }
-.candidate-banner-action { border: 1px solid var(--accent); border-radius: 999px; background: transparent;
-  color: var(--accent); cursor: pointer; font: inherit; font-size: var(--text-meta); padding: 2px 9px; flex: none; }
-.candidate-banner-action:hover:not(:disabled) { background: var(--accent); color: var(--bg-0, #11151c); }
+.candidate-banner-action { border: 1px solid var(--cad-blue-border); border-radius: 999px; background: transparent;
+  color: var(--cad-blue-fg); cursor: pointer; font: inherit; font-size: var(--text-meta); padding: 2px 9px; flex: none; white-space: nowrap; }
+.candidate-banner-action:hover:not(:disabled) { background: var(--cad-blue-soft); color: var(--fg-0); }
+.candidate-banner-action.is-undo { border-color: var(--cad-amber-border); color: var(--cad-amber); background: var(--cad-amber-soft); }
 .candidate-banner-action:disabled { opacity: .6; cursor: default; }
+.candidate-mode { flex: none; white-space: nowrap; }
+@media (max-width: 900px) {
+  .candidate-banner { left: 8px; right: 8px; transform: none; max-width: none; overflow-x: auto; scrollbar-width: none; }
+  .candidate-banner::-webkit-scrollbar { display: none; }
+  .candidate-banner-text { flex-basis: 90px; }
+}
 
 .wb-answer-note { display: grid; gap: 2px; padding: 6px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg-1); color: var(--fg-2); font-size: var(--text-meta); }
 .wb-answer-note p { margin: 0; }

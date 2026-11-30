@@ -23,7 +23,7 @@ const encoder = new TextEncoder()
 const packet = (fields: string[]) =>
   `${fields.length};${fields.map(field => `${encoder.encode(field).length}:${field}`).join('')}`
 
-async function geometryDimensions(geometryId: string, revision: number, epoch: string) {
+export async function readGeometryDimensions(geometryId: string, revision: number, epoch: string) {
   const key = `${epoch}:${revision}:${geometryId}`
   const cached = dimensionCache.get(key)
   if (cached?.revision === revision && cached.epoch === epoch) return cached.dimensions
@@ -57,7 +57,7 @@ export async function captureBrowserContext() {
   const selectedId = state.selectedId
   const epoch = state.tree.modelEpoch ?? ''
   const selectedDimensions = selectedId
-    ? await geometryDimensions(selectedId, state.valuesRev, epoch)
+    ? await readGeometryDimensions(selectedId, state.valuesRev, epoch)
     : {}
   const symmetry = selectedDimensions.Sym_Planar_Flag
   return {
