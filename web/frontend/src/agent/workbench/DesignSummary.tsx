@@ -9,16 +9,24 @@ import { useCandidateView } from '../candidateView'
 import { agentBase } from '../api'
 
 /** Show only measured receipt values; absent measurements stay absent. */
-export function DesignSummary({ data, projectId, embedded = false }: {
-  data: Record<string, unknown>; projectId: string; embedded?: boolean
+export function DesignSummary({ data, projectId, embedded = false, showMetrics = true,
+  showActions = true, showEvidence = true }: {
+  data: Record<string, unknown>
+  projectId: string
+  embedded?: boolean
+  showMetrics?: boolean
+  showActions?: boolean
+  showEvidence?: boolean
 }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState('')
   const zh = useLocale(state => state.locale) === 'zh'
   const l = (cn: string, en: string) => zh ? cn : en
   const model = record(data.model_summary), wing = record(model.wing), digest = record(data.digest)
-  const metrics = engineeringMetrics(data).slice(0, 8)
+  const highlighted = useCandidateView(state => state.highlightGeomId)
+  const liveSelected = useStore(state => state.selectedId)
+  const metrics = showMetrics ? engineeringMetrics(data).slice(0, 8) : []
   const unit = typeof data.length_unit === 'string' ? data.length_unit : 'native'
-  for (const [key, value] of [[l('翼展', 'Span') + ` (${unit})`, wing.span],
+  if (showMetrics) for (const [key, value] of [[l('翼展', 'Span') + ` (${unit})`, wing.span],
     [l('面积', 'Area') + ` (${unit}²)`, wing.area], ['AR', wing.ar],
     ['MAC' + ` (${unit})`, wing.mac]] as const) {
     if (typeof value === 'number' && Number.isFinite(value)) metrics.push({ key, value, context: 'native geometry readback' })
@@ -50,20 +58,22 @@ export function DesignSummary({ data, projectId, embedded = false }: {
     {metrics.length > 0 && <dl className="wb-metrics">{metrics.map((metric, i) => <div key={metric.key+i} title={metric.context}>
       <dt>{metricLabel(metric.key, l)}</dt><dd>{metric.value.toPrecision(4)}</dd>
     </div>)}</dl>}
-    {geometry.length > 0 && <div className="wb-geometry-links">{geometry.map(geom => {
+    {geometry.length > 0 && <div className="wb-part-chips">{geometry.map(geom => {
       const id = String(geom.id), live = useStore.getState().geomsById[id]
-      return <button type="button" className="wb-link" key={id} disabled={(!live && !candidate) || busy}
+      return <button type="button" className={`wb-part-chip${highlighted === id || liveSelected === id ? ' is-focused' : ''}`}
+        key={id} disabled={(!live && !candidate) || busy} aria-pressed={highlighted === id || liveSelected === id}
         title={candidate ? l('在候选/叠加视图中高亮并聚焦此部件', 'Highlight and focus this part in candidate/overlay view')
           : l('选中实时模型中的部件', 'Select component in live model')}
-        onClick={() => inspectGeom(id)}>{String(geom.name)}</button>
+        onClick={() => inspectGeom(id)}>{String(geom.name)}
+        {typeof geom.instances === 'number' ? <small>×{geom.instances}</small> : null}</button>
     })}</div>}
-    {candidate && <div className="wb-summary-actions">
+    {showActions && candidate && <div className="wb-summary-actions">
       <button type="button" className="wb-link" disabled={busy} onClick={() => void preview()}>
         {busy ? l('准备预览…', 'Preparing preview…') : l('在 3D 视口对比', 'Compare in 3D viewport')}
       </button>
       <a className="wb-link" href={`${agentBase()}/api/projects/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(candidate)}/raw`} download="candidate.vsp3">{l('下载 .vsp3', 'Download .vsp3')}</a>
     </div>}
-    <EngineeringEvidence data={data} projectId={projectId} />
+    {showEvidence && <EngineeringEvidence data={data} projectId={projectId} />}
     {error && <p role="alert">{error}</p>}
   </section>
 }

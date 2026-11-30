@@ -1,0 +1,68 @@
+import { agentBase } from '../api'
+import { bestLdCase, parseCases, parsePolar, polarRow } from '../../viewer/adb'
+import { analysisProducts, type AnalysisProduct } from './analysisViews'
+
+export type AeroBest = {
+  alpha: number
+  cl?: number
+  cd?: number
+  cdTotal?: number
+  cm?: number
+  ld?: number
+}
+
+export function aeroBestSummary(casesText: string, polarText: string): AeroBest | undefined {
+  const cases = parseCases(casesText)
+  const polar = parsePolar(polarText)
+  if (!cases.length || !polar) return undefined
+  const best = bestLdCase(cases, polar)
+  const item = cases[best]
+  const row = item ? polarRow(polar, item.mach, item.alpha, item.beta) : null
+  return {
+    alpha: item?.alpha ?? 0,
+    cl: row?.CL ?? row?.CLtot,
+    cd: row?.CD ?? row?.CDtot,
+    cdTotal: row?.CDtot ?? row?.CD,
+    cm: row?.Cm ?? row?.CMytot ?? row?.CMy,
+    ld: row?.['L/D'],
+  }
+}
+
+const rawUrl = (projectId: string, id: string) =>
+  `${agentBase()}/api/projects/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(id)}/raw`
+
+async function loadText(projectId: string, product?: AnalysisProduct) {
+  if (!product) return ''
+  const response = await fetch(rawUrl(projectId, product.artifact_ref), { cache: 'no-store', redirect: 'error' })
+  if (!response.ok) throw new Error(`Artifact HTTP ${response.status}`)
+  return response.text()
+}
+
+export async function loadAeroMetadata(projectId: string, product: AnalysisProduct, products: AnalysisProduct[]) {
+  const base = product.name.slice(0, -4)
+  const [casesText, polarText] = await Promise.all([
+    loadText(projectId, products.find((item) => item.name === `${base}.adb.cases`)),
+    loadText(projectId, products.find((item) => item.name === `${base}.polar`)),
+  ])
+  return { casesText, polarText, best: aeroBestSummary(casesText, polarText) }
+}
+
+export async function openAeroProduct(projectId: string, product: AnalysisProduct, products: AnalysisProduct[]) {
+  const response = await fetch(rawUrl(projectId, product.artifact_ref), { cache: 'no-store', redirect: 'error' })
+  if (!response.ok) throw new Error(`Artifact HTTP ${response.status}`)
+  const bytes = new Uint8Array(await response.arrayBuffer())
+  if (!bytes.byteLength || bytes.byteLength > 32 * 1024 * 1024) throw new Error('Viewer artifact exceeds 32 MiB')
+  const metadata = await loadAeroMetadata(projectId, product, products)
+  const cases = parseCases(metadata.casesText), polar = parsePolar(metadata.polarText)
+  const best = bestLdCase(cases, polar)
+  const { useWorkspaceFiles } = await import('../../workspace/store')
+  const { useViewer } = await import('../../viewer/store')
+  useWorkspaceFiles.getState().close()
+  useViewer.getState().show(product.name, bytes.buffer, metadata.casesText, metadata.polarText, undefined, best)
+  if (useViewer.getState().error) throw new Error(useViewer.getState().error!)
+  return { best, cases, polar, summary: metadata.best }
+}
+
+export function firstAeroProduct(payload: Record<string, unknown>) {
+  return analysisProducts(payload).find((product) => product.name.endsWith('.adb'))
+}

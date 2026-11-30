@@ -45,4 +45,13 @@ describe('engineering receipt charts',()=>{
    rows:[{alpha_deg:2,beta_deg:0,CL_alpha:.5,CMy_alpha:-.1,Cl_beta:-.05,Cn_beta:.08,X_np:1.2}]}}]})
   expect(metrics.map(m=>m.key)).toEqual(expect.arrayContaining(['vspaero_stability · CL_alpha','vspaero_stability · CMy_alpha','vspaero_stability · X_np']))
  })
+ it('names baseline and candidate curves instead of duplicating anonymous series',()=>{
+  const record={analysis:'vspaero_sweep',data:{cases:[{alpha_deg:2,cl:.3,cd:.02,cmy:-.01,log10_max_residual:-3,mach:.1}],
+    spanwise_loads:[{fields:{FC_AoA_:[2],VortexSheet:[1,1],Yavg:[0,1],cl:[.1,.2]}}]}}
+  const plots=engineeringPlots({batch:[{...record,delivery_role:'base'},{...record,delivery_role:'candidate'}]})
+  expect(plots.find(p=>p.id==='lift')?.series.map(s=>s.label)).toEqual(expect.arrayContaining([
+    expect.stringContaining('Base'),expect.stringContaining('Candidate')]))
+  expect(plots.find(p=>p.id==='spanwise')?.series.map(s=>s.label)).toEqual(expect.arrayContaining([
+    expect.stringContaining('Base'),expect.stringContaining('Candidate')]))
+ })
 })

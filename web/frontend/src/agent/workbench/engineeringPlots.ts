@@ -21,6 +21,8 @@ export function engineeringPlots(
   }
   for (const receipt of receipts) {
     const native = record(receipt.data)
+    const role = receipt.delivery_role === 'base' ? 'Base'
+      : receipt.delivery_role === 'candidate' ? 'Candidate' : ''
     const cases = rows(native.cases)
     for (const [id, title, x, y, xlabel, ylabel] of [
       ['lift', 'CL–α', 'alpha_deg', 'cl', 'α (deg)', 'CL'],
@@ -31,11 +33,12 @@ export function engineeringPlots(
       for (const row of cases) {
         if (!numeric(row[x]) || !numeric(row[y]) || row.invalid) continue
         if (numeric(row.log10_max_residual) && !acceptableConvergence(row.log10_max_residual)) continue
-        const label = `Mach ${row.mach ?? 'native'} · β ${row.beta_deg ?? 0} · δ ${row.deflection_deg ?? 'native'}`
+        const label = `${role ? `${role} · ` : ''}Mach ${row.mach ?? 'native'} · β ${row.beta_deg ?? 0} · δ ${row.deflection_deg ?? 'native'}`
         const series = groups.get(label) ?? { label, points: [] }
         series.points.push({ x: row[x], y: row[y] }); groups.set(label, series)
       }
-      if (groups.size) add({ id, title, x: xlabel, y: ylabel, series: [...groups.values()].map(s => ({ ...s, points: s.points.sort((a,b) => a.x-b.x) })) }, receipt.analysis)
+      if (groups.size) add({ id, title, x: xlabel, y: ylabel, series: [...groups.values()].map(s => ({ ...s, points: s.points.sort((a,b) => a.x-b.x) })) },
+        role || receipt.analysis)
     }
     const spanwise: PlotSeries[] = []
     for (const load of rows(native.spanwise_loads)) {
@@ -46,12 +49,16 @@ export function engineeringPlots(
         const x: unknown = f.Yavg[i], y: unknown = f.cl[i]
         if (!numeric(x) || !numeric(y)) continue
         const sheet = String(Array.isArray(f.VortexSheet) ? f.VortexSheet[i] : 'native')
-        const series = sheets.get(sheet) ?? { label: `α ${Array.isArray(f.FC_AoA_) ? f.FC_AoA_[0] : '?'} · sheet ${sheet}`, points: [] }
+        const series = sheets.get(sheet) ?? {
+          label: `${role ? `${role} · ` : ''}α ${Array.isArray(f.FC_AoA_) ? f.FC_AoA_[0] : '?'} · sheet ${sheet}`,
+          points: [],
+        }
         series.points.push({ x, y }); sheets.set(sheet, series)
       }
       spanwise.push(...[...sheets.values()].map(s => ({ ...s, points: s.points.sort((a,b) => a.x-b.x) })))
     }
-    if (spanwise.length) add({ id: 'spanwise', title: 'Cl(y)', x: 'y (native length)', y: 'section cl', series: spanwise }, receipt.analysis)
+    if (spanwise.length) add({ id: 'spanwise', title: 'Cl(y)', x: 'y (native length)', y: 'section cl', series: spanwise },
+      role || receipt.analysis)
   }
   const mission = Array.isArray(payload.segments) ? payload : record(receipts[0]?.data)
   const masses: [string, unknown][] = [['Empty', mission.empty_mass_kg], ['Battery', mission.battery_mass_kg], ['Fuel burn', mission.fuel_burn_kg], ['Reserve fuel', mission.reserve_fuel_kg]]

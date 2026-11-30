@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { A3Event } from './api3'
-import { collectTurnDeliverable } from './delivery'
+import { collectTurnDeliverable, deliverableKpis } from './delivery'
 import type { ToolRecord } from './transcript'
 
 const result = (seq: number, data: Record<string, unknown>): ToolRecord => ({
@@ -46,5 +46,21 @@ describe('turn deliverable aggregation', () => {
       result(4, { analysis: 'vspaero_sweep', products: [{ artifact_ref: 'candidate-adb', name: 'case.adb' }] }),
     ])
     expect(deliverable?.payload.products).toEqual([{ artifact_ref: 'candidate-adb', name: 'case.adb' }])
+  })
+
+  it('builds native and flight KPI groups from measured receipts only', () => {
+    const kpis = deliverableKpis({
+      length_unit: 'm', model_summary: { wing: { span: 3, area: 1.5, ar: 6, mac: .5 } },
+      batch: [
+        { analysis: 'comp_mass', digest: { analysis: 'comp_mass', mass_properties: { mass_kg: 12 } } },
+        { analysis: 'vspaero_sweep', digest: { analysis: 'vspaero_sweep', reference: { MachStart: .07, BetaStart: 0, ReCref: 600000 },
+          cases: [{ alpha_deg: 4, ld: 24.75, cmy: -.001 }] } },
+        { analysis: 'vspaero_stability', digest: { analysis: 'vspaero_stability', rows: [{ SM: 11.4 }] } },
+        { report: { deflection_deg: -3.2 } },
+      ],
+    })
+    expect(kpis.native.map((item) => item.value)).toEqual(['3.00', '1.50', '6.00 / 0.500', '12.000'])
+    expect(kpis.flight.map((item) => item.value)).toEqual(['24.75', '11.40', '-3.20', '-0.0010'])
+    expect(kpis.conditions).toContain('M=0.07')
   })
 })

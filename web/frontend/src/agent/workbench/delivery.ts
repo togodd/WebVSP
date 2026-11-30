@@ -23,8 +23,73 @@ export type TurnDeliverable = {
 const isAnalysis = (data: Record<string, unknown>) =>
   typeof data.analysis === 'string' || Object.keys(record(data.digest)).length > 0 ||
   Object.keys(record(data.convergence)).length > 0 ||
+  Object.keys(record(data.report)).length > 0 ||
   Array.isArray(data.cases) || Array.isArray(data.stability) ||
   Array.isArray(data.components) || Object.keys(record(data.totals)).length > 0
+
+export type DeliverableKpi = {
+  label: string
+  value: string
+  unit?: string
+  note?: string
+  tone?: 'accent' | 'good'
+}
+
+export type DeliverableKpis = {
+  native: DeliverableKpi[]
+  flight: DeliverableKpi[]
+  conditions: string
+}
+
+const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
+const numberText = (value: unknown, digits: number, fallback = '—') =>
+  finite(value) ? value.toFixed(digits) : fallback
+
+/** Read only measured values; unknown units remain native rather than inferred. */
+export function deliverableKpis(payload: Record<string, unknown>): DeliverableKpis {
+  const summary = record(payload.model_summary)
+  const wing = record(summary.wing)
+  const receipts = analysisReceipts(payload).map((receipt) => {
+    const native = record(receipt.data)
+    return Object.keys(native).length ? receipt : { ...receipt, data: record(receipt.digest) }
+  })
+  const massReceipt = receipts.find((receipt) => receipt.analysis === 'comp_mass')
+  const mass = record(record(massReceipt?.data).mass_properties)
+  const lengthUnit = typeof payload.length_unit === 'string' ? payload.length_unit : 'native'
+  const native: DeliverableKpi[] = [
+    { label: 'Span', value: numberText(wing.span, 2), unit: lengthUnit },
+    { label: 'Area', value: numberText(wing.area, 2), unit: lengthUnit === 'native' ? 'native²' : `${lengthUnit}²` },
+    { label: 'AR / MAC', value: `${numberText(wing.ar, 2)} / ${numberText(wing.mac, 3)}` },
+    { label: 'Mass', value: numberText(mass.mass_kg ?? mass.mass, 3), unit: 'kg' },
+  ]
+  const aero = receipts.find((receipt) => receipt.analysis === 'vspaero_sweep')
+  const aeroData = record(aero?.data)
+  const cases = Array.isArray(aeroData.cases) ? aeroData.cases.map(record) : []
+  const bestCase = cases.filter((row) => finite(row.ld)).sort((a, b) => Number(b.ld) - Number(a.ld))[0]
+  const stability = receipts.find((receipt) => receipt.analysis === 'vspaero_stability')
+  const stabilityData = record(stability?.data)
+  const rows = Array.isArray(stabilityData.rows) ? stabilityData.rows.map(record) : []
+  const staticMargin = rows.map((row) => row.SM).find(finite)
+  const trim = receipts.find((receipt) => record(receipt.data).report || receipt.report)
+  const trimReport = record(record(trim?.data).report ?? trim?.report)
+  const firstCase = cases[0]
+  const reference = record(aeroData.reference)
+  const conditions = [
+    finite(reference.MachStart) ? `M=${reference.MachStart}` : '',
+    finite(reference.BetaStart) ? `β=${reference.BetaStart}°` : '',
+    finite(reference.ReCref) ? `Re=${reference.ReCref}` : '',
+  ].filter(Boolean).join(' · ') || 'flight conditions recorded in native receipts'
+  return {
+    native,
+    flight: [
+      { label: 'Max L/D', value: numberText(bestCase?.ld, 2), note: finite(bestCase?.alpha_deg) ? `@${bestCase.alpha_deg}°` : undefined, tone: 'accent' },
+      { label: 'Static margin', value: finite(staticMargin) ? staticMargin.toFixed(2) : '—', unit: finite(staticMargin) ? '%' : undefined, tone: 'good' },
+      { label: 'Trim δ', value: numberText(trimReport.deflection_deg, 2), unit: finite(trimReport.deflection_deg) ? '°' : undefined },
+      { label: 'Cm @ α', value: numberText(firstCase?.cmy, 4), note: finite(firstCase?.alpha_deg) ? `@${firstCase.alpha_deg}°` : undefined },
+    ],
+    conditions,
+  }
+}
 
 function worstResidual(receipt: AnalysisReceipt): number | undefined {
   const data = record(receipt.data)
@@ -56,13 +121,23 @@ export function collectTurnDeliverable(parts: ToolRecord[]): TurnDeliverable | u
     Boolean(part.result && part.result.payload.ok === true))
   const data = tools.map((part) => record(part.result!.payload.data))
   const candidate = [...data].reverse().find((item) => typeof item.candidate_ref === 'string')
+  const saved = [...data].reverse().find((item) => typeof item.path === 'string' && /\.vsp3$/i.test(item.path))
+  const candidateHash = typeof candidate?.snapshot_sha256 === 'string'
+    ? candidate.snapshot_sha256
+    : typeof candidate?.content_hash === 'string' ? candidate.content_hash : undefined
   const receipts = data.flatMap((item) => isAnalysis(item) ? analysisReceipts(item) : []).map((receipt) => {
     const native = record(receipt.data)
     const digest = record(receipt.digest)
-    return Object.keys(native).length ? receipt : {
+    const normalized = Object.keys(native).length ? receipt : {
       ...receipt,
       data: Object.keys(digest).length ? digest : record(receipt),
     }
+    const hash = typeof normalized.snapshot_sha256 === 'string'
+      ? normalized.snapshot_sha256 : typeof record(normalized.data).snapshot_sha256 === 'string'
+        ? String(record(normalized.data).snapshot_sha256) : undefined
+    return candidateHash && hash
+      ? { ...normalized, delivery_role: hash === candidateHash ? 'candidate' : 'base' }
+      : normalized
   })
   const products = data.flatMap((item) => {
     const digest = record(item.digest)
@@ -88,6 +163,9 @@ export function collectTurnDeliverable(parts: ToolRecord[]): TurnDeliverable | u
   return {
     payload: {
       ...(candidate ?? {}),
+      ...(saved ? { file_name: String(saved.path).split('/').pop() } : {}),
+      ...(candidate && !candidate.snapshot_sha256 && typeof candidate.content_hash === 'string'
+        ? { snapshot_sha256: candidate.content_hash } : {}),
       ...(receipts.length ? { batch: receipts } : {}),
       ...(uniqueProducts.length ? { products: uniqueProducts } : {}),
       ...(viewImage ? { view_image: viewImage } : {}),
