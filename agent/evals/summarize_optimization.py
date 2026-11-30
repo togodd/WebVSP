@@ -30,7 +30,8 @@ def main():
         recoveries=json.loads((directory/'harness-approval-recovery.json').read_text()) if (directory/'harness-approval-recovery.json').exists() else []
         interruption=json.loads((directory/'harness-resource-interruption.json').read_text()) if (directory/'harness-resource-interruption.json').exists() else None
         result['experiments'].append({'name':directory.name,'source_commit':manifest['source_commit'],
-            'timeout_ms':manifest['timeout_ms'],'frontend':manifest['frontend'],'tool_disclosure':manifest['tool_disclosure'],
+            'timeout_ms':manifest['timeout_ms'],'frontend':manifest['frontend'],
+            'tool_surface':manifest.get('tool_surface',manifest.get('tool_disclosure','unknown')),
             'langsmith':remote,'approval_recovery':recoveries,'resource_interruption':interruption,
             'cases':rows,'unrecorded_cases':sorted(set(manifest['cases'].split(','))-{r['case_id'] for r in reports})})
     args.output.write_text(json.dumps(result,indent=2,ensure_ascii=False))
