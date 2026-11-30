@@ -131,7 +131,7 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
             host="page", effect="artifact", approval="auto", timeout_s=300)
         from .python_tool import PythonInput, execute
         self.register("vsp_python", PythonInput, lambda a: execute(self, a),
-            "Run openvsp/numpy/scipy Python on frozen snapshot_ref in an isolated engine; returns stdout, readback and candidate_ref. No live model/workspace. vk is pre-imported: "
+            "FAST PATH: use vk.translate_geometry once for rigid translation; trust its followed/unfollowed receipt and do not probe attachment APIs. Run openvsp/numpy/scipy Python on frozen snapshot_ref in an isolated engine; returns stdout, readback and candidate_ref. No live model/workspace. vk is pre-imported: "
             "vk.add_wing(name,span,area,taper=1,sweep_le_deg=0,dihedral_deg=0,twist_tip_deg=0,airfoil='2412',sym='xz',x=0,y=0,z=0,rotate_x=0)->dict; "
             "vk.add_wing_panels(name,[{span,root_chord,tip_chord,...}],sym)->dict; "
             "vk.add_fuselage(name,length,sections=[{x,width,height,shape}],...)->dict; sections:2..64; "

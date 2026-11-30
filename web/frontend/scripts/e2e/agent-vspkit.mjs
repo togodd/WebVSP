@@ -31,6 +31,8 @@ assert vsp.FindGeom(wing['geom_id']) == wing['geom_id']
 assert vsp.GetNumGeoms() == len(vsp.FindGeoms())
 assert len(vsp.GetGeomBBox(wing['geom_id'])) == 2
 assert len(vsp.GetBoundingBox(wing['geom_id'])) == 6
+assert len(vsp.GetGeomXform(wing['geom_id'])) == 6
+assert isinstance(vsp.GetAttachFlag(wing['geom_id']), dict)
 assert vsp.GetParm('not-a-parameter', '') == ''
 assert 'vk.translate_geometry' in vk.find_api('translat')
 vk.set_mass_props(wing['geom_id'],mass_kg=12,cg=(.2,0,0))

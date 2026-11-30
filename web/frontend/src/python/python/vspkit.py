@@ -32,6 +32,23 @@ def install_compat():
     vsp.GetBoundingBox = lambda geom_id: [
         value for row in vsp.GetGeomBBox(geom_id) for value in row
     ]
+    vsp.GetGeomXform = lambda geom_id: [
+        vsp.GetParmVal(vsp.FindParm(geom_id, name, 'XForm'))
+        for name in (
+            'X_Rel_Location', 'Y_Rel_Location', 'Z_Rel_Location',
+            'X_Rel_Rotation', 'Y_Rel_Rotation', 'Z_Rel_Rotation',
+        )
+    ]
+
+    def geom_attachments(geom_id):
+        return {
+            vsp.GetParmName(parm): vsp.GetParmVal(parm)
+            for parm in vsp.GetGeomParmIDs(geom_id)
+            if vsp.GetParmGroupName(parm) == 'Attach'
+        }
+
+    vsp.GetAttachFlag = geom_attachments
+    vsp.GetGeomAttachmentType = geom_attachments
     original_get_parm = vsp.GetParm
 
     def compat_get_parm(*args):
