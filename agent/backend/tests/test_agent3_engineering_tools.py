@@ -771,6 +771,23 @@ def test_json_artifact_supports_a_bounded_path_query(scope):
                        query="data.stability[9]"), "INVALID_QUERY")
 
 
+def test_binary_artifact_preview_returns_metadata_instead_of_a_failure_loop(scope):
+    state, _ = scope
+    registry = registry_for(scope)
+    artifact = state.artifacts.create(
+        artifact_id="native-image", project_id=PROJECT, artifact_type="native_analysis_product",
+        data=b"\x89PNG\r\n\x1a\nbinary", metadata={"name": "views.png"},
+    )
+    state.database.save_artifact(artifact)
+    read = invoke(
+        registry, "artifact_get", artifact_ref="native-image",
+        query="data.evidence", range={"length": 3000},
+    )
+    assert read.ok and read.data["preview_available"] is False
+    assert read.data["ignored_preview_request"] == {"query": "data.evidence", "range": {"start": 0, "length": 3000}}
+    assert "Binary, oversized or non-text artifacts" in read.data["warnings"][0]
+
+
 def test_scoped_report_previews_and_lists_missing_evidence_without_substitution(scope):
     state, _ = scope
     registry = registry_for(scope)

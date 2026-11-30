@@ -340,17 +340,21 @@ class ReportsTools:
         data = _descriptor(artifact)
         text_types = {"report_html", "aero_result", "native_analysis_json", "native_study_json", "mission_analysis_json"}
         if artifact.type not in text_types or artifact.size_bytes > _MAX_TEXT_BYTES:
-            if args.range is not None or args.query is not None:
-                raise ScopeError(
-                    "UNSUPPORTED_PREVIEW",
-                    "This artifact cannot be read as a bounded text preview.",
-                    "Use the project's artifact interface to open the full file.",
-                )
+            ignored_preview_request: dict[str, Any] = {}
+            if args.query is not None:
+                ignored_preview_request["query"] = args.query
+            if args.range is not None:
+                ignored_preview_request["range"] = args.range.model_dump()
             return _result(
                 "Artifact metadata only; no bounded text preview is available",
                 {
                     **data,
                     "preview_available": False,
+                    **({"ignored_preview_request": ignored_preview_request} if ignored_preview_request else {}),
+                    "warnings": [
+                        "Binary, oversized or non-text artifacts expose metadata without content. "
+                        "Use the project artifact interface to open the full file."
+                    ],
                     "next_action": "Use the project's download or artifact-open interface for the full file.",
                 },
             )
