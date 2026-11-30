@@ -179,11 +179,86 @@ def add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0,
     return {"geom_id": g, "name": name, "span": actual_span, "area": actual_area}
 
 
+def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0):
+    """Create a multi-panel wing from contiguous trapezoids and verify its planform.
+
+    ``panels`` is ordered root to tip. Every panel needs ``span``,
+    ``root_chord`` and ``tip_chord``; ``sweep_le_deg``, ``dihedral_deg``,
+    ``twist_deg`` and ``airfoil`` are optional. Adjacent chord values must
+    match so the shared native station has one physical chord. Panel spans are
+    full-aircraft dimensions; the native half-span is applied for symmetry.
+    """
+    if not isinstance(panels, (list, tuple)) or not 1 <= len(panels) <= 16:
+        raise ValueError('panels must contain 1..16 trapezoids')
+    masks = {'none': 0, 'xz': vsp.SYM_XZ, 'xy': vsp.SYM_XY, 'yz': vsp.SYM_YZ}
+    if sym not in masks:
+        raise ValueError('sym must be none, xz, xy or yz')
+    rows = []
+    for index, panel in enumerate(panels):
+        if not isinstance(panel, dict):
+            raise ValueError('panel %d must be an object' % index)
+        try:
+            span, root, tip = (float(panel[key]) for key in ('span', 'root_chord', 'tip_chord'))
+        except (KeyError, TypeError, ValueError):
+            raise ValueError('panel %d needs numeric span, root_chord and tip_chord' % index)
+        if min(span, root, tip) <= 0 or not all(math.isfinite(v) for v in (span, root, tip)):
+            raise ValueError('panel %d dimensions must be finite and positive' % index)
+        values = {
+            'span': span, 'root_chord': root, 'tip_chord': tip,
+            'sweep_le_deg': float(panel.get('sweep_le_deg', 0.0)),
+            'dihedral_deg': float(panel.get('dihedral_deg', 0.0)),
+            'twist_deg': float(panel.get('twist_deg', 0.0)),
+            'airfoil': panel.get('airfoil', '2412'),
+        }
+        if not all(math.isfinite(values[key]) for key in ('sweep_le_deg', 'dihedral_deg', 'twist_deg')):
+            raise ValueError('panel %d angles must be finite' % index)
+        if rows and not math.isclose(rows[-1]['tip_chord'], root, rel_tol=1e-6, abs_tol=1e-8):
+            raise ValueError('panel %d root_chord %s does not match previous tip_chord %s'
+                             % (index, root, rows[-1]['tip_chord']))
+        rows.append(values)
+    span = sum(row['span'] for row in rows)
+    area = sum(row['span'] * (row['root_chord'] + row['tip_chord']) / 2.0 for row in rows)
+    g = _api("AddGeom")("WING", "")
+    _api("SetGeomName")(g, name)
+    _set(g, 'Sym_Planar_Flag', 'Sym', masks[sym])
+    surf = _api("GetXSecSurf")(g, 0)
+    while _api("GetNumXSec")(surf) < len(rows) + 1:
+        _api("InsertXSec")(g, 1, vsp.XS_FOUR_SERIES)
+        surf = _api("GetXSecSurf")(g, 0)
+    for index, row in enumerate(rows):
+        section = index + 1
+        _api("SetDriverGroup")(g, section, vsp.SPAN_WSECT_DRIVER,
+                               vsp.ROOTC_WSECT_DRIVER, vsp.TIPC_WSECT_DRIVER)
+        values = {
+            'Span': row['span'] / (2 if sym != 'none' else 1),
+            'Root_Chord': row['root_chord'], 'Tip_Chord': row['tip_chord'],
+            'Sweep_Location': 0, 'Sweep': row['sweep_le_deg'],
+            'Dihedral': row['dihedral_deg'], 'Twist': row['twist_deg'],
+        }
+        for key, value in values.items():
+            _set(g, key, 'XSec_%d' % section, value)
+    for index, row in enumerate(rows + [rows[-1]]):
+        if row['airfoil']:
+            set_airfoil(g, row['airfoil'], stations=[index])
+    for key, value in (("X_Rel_Location", x), ("Y_Rel_Location", y), ("Z_Rel_Location", z),
+                       ("X_Rel_Rotation", rotate_x)):
+        _set(g, key, "XForm", float(value))
+    _api("Update")()
+    actual_span = _get(g, "TotalSpan", "WingGeom")
+    actual_area = _get(g, "TotalArea", "WingGeom")
+    if actual_span is None or abs(actual_span - span) > 1e-6 * max(1.0, span):
+        raise ValueError("multi-panel span readback %s != requested %s" % (actual_span, span))
+    if actual_area is None or abs(actual_area - area) > 1e-6 * max(1.0, area):
+        raise ValueError("multi-panel area readback %s != requested %s" % (actual_area, area))
+    return {"geom_id": g, "name": name, "span": actual_span, "area": actual_area,
+            "panels": len(rows)}
+
+
 def add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=0.0,
-                 nose_type='point', tail_type='point'):
+                 nose_type='point', tail_type='point', sections=None):
     if nose_type != 'point' or tail_type != 'point':
         raise ValueError('Use native station editing for non-point nose/tail shapes')
-    if length <= 0 or (max_width is None) != (max_height is None) or any(
+    if length <= 0 or (sections is None and (max_width is None) != (max_height is None)) or any(
         v is not None and (not math.isfinite(v) or v <= 0) for v in (length,max_width,max_height)
     ):
         raise ValueError('Fuselage dimensions must be positive; supply both width and height')
@@ -191,6 +266,31 @@ def add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=
     _api("SetGeomName")(g, name)
     _set(g, "Length", "Design", float(length))
     surf = _api("GetXSecSurf")(g, 0)
+    if sections is not None:
+        rows = _fuselage_sections(length, sections)
+        while _api("GetNumXSec")(surf) > len(rows):
+            _api("CutXSec")(g, _api("GetNumXSec")(surf) - 1)
+            surf = _api("GetXSecSurf")(g, 0)
+        while _api("GetNumXSec")(surf) < len(rows):
+            _api("InsertXSec")(g, _api("GetNumXSec")(surf) - 1, vsp.XS_ELLIPSE)
+            surf = _api("GetXSecSurf")(g, 0)
+        shapes = {'point': vsp.XS_POINT, 'circle': vsp.XS_CIRCLE, 'ellipse': vsp.XS_ELLIPSE,
+                  'super_ellipse': vsp.XS_SUPER_ELLIPSE, 'rounded_rect': vsp.XS_ROUNDED_RECTANGLE}
+        for index, row in enumerate(rows):
+            section = _api("GetXSec")(surf, index)
+            _api("ChangeXSecShape")(surf, index, shapes[row['shape']])
+            section = _api("GetXSec")(surf, index)
+            _write_parm(_parm(section, 'XLocPercent', 'XSec'), row['x'] / length)
+            if row['shape'] != 'point':
+                _api("SetXSecWidthHeight")(section, row['width'], row['height'])
+                if not math.isclose(vsp.GetXSecWidth(section), row['width']) or not math.isclose(vsp.GetXSecHeight(section), row['height']):
+                    raise ValueError('Fuselage section readback mismatch')
+        for key, value in (("X_Rel_Location", x), ("Y_Rel_Location", y), ("Z_Rel_Location", z)):
+            if value:
+                _set(g, key, "XForm", float(value))
+        _api("Update")()
+        return {"geom_id": g, "name": name, "length": _get(g, "Length", "Design"),
+                "sections": len(rows)}
     count = _api("GetNumXSec")(surf)
     for index in range(1, count - 1):
         section = _api("GetXSec")(surf, index)
@@ -203,6 +303,35 @@ def add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=
             _set(g, key, "XForm", float(value))
     _api("Update")()
     return {"geom_id": g, "name": name, "length": _get(g, "Length", "Design")}
+
+
+def _fuselage_sections(length, sections):
+    if not isinstance(sections, (list, tuple)) or not 2 <= len(sections) <= 64:
+        raise ValueError('sections must contain 2..64 control stations')
+    shapes = {'point', 'circle', 'ellipse', 'super_ellipse', 'rounded_rect'}
+    rows = []
+    for index, section in enumerate(sections):
+        if not isinstance(section, dict):
+            raise ValueError('section %d must be an object' % index)
+        shape = str(section.get('shape', 'ellipse')).lower()
+        if shape not in shapes:
+            raise ValueError('Unknown fuselage section shape %r' % shape)
+        try:
+            x = float(section['x'])
+            width = float(section.get('width', 0.0))
+            height = float(section.get('height', 0.0))
+        except (KeyError, TypeError, ValueError):
+            raise ValueError('section %d needs numeric x and optional width/height' % index)
+        if not math.isfinite(x) or x < 0 or x > length:
+            raise ValueError('section %d x must be within 0..length' % index)
+        if shape != 'point' and (width <= 0 or height <= 0 or not math.isfinite(width) or not math.isfinite(height)):
+            raise ValueError('section %d needs positive finite width and height' % index)
+        if rows and x <= rows[-1]['x']:
+            raise ValueError('fuselage sections must have increasing x')
+        rows.append({'x': x, 'width': width, 'height': height, 'shape': shape})
+    if rows[0]['x'] != 0 or not math.isclose(rows[-1]['x'], length, rel_tol=0, abs_tol=1e-9):
+        raise ValueError('fuselage sections must start at x=0 and end at x=length')
+    return rows
 
 
 def add_prop(name, diameter, blades=2, x=0.0, y=0.0, z=0.0, normal=(1,0,0),
@@ -243,10 +372,16 @@ def configure_actuator_disk(geom_id, rpm, ct, cp):
     disk = vsp.FindActuatorDiskByGeom(geom_id, 0)
     if not disk or vsp.GetActuatorDiskGeomID(disk) != geom_id:
         raise ValueError('Native actuator disk was not created in the active geometry sets')
-    values = {'RotorRPM':rpm,'RotorCT':ct,'RotorCP':cp}
+    diameter = _get(geom_id, 'Diameter', 'Design')
+    if diameter is None or not math.isfinite(diameter) or diameter <= 0:
+        raise ValueError('Propeller geometry has no positive native diameter')
+    values = {'RotorDiameter': diameter, 'RotorRPM':rpm,'RotorCT':ct,'RotorCP':cp}
+    actual = {}
     for name,value in values.items():
-        _set(disk, name, 'Rotor', value)
-    return {'disk_id':disk, **values}
+        actual[name] = _write_parm(_parm(disk, name, 'Rotor'), value)
+    if not math.isclose(actual['RotorDiameter'], diameter, rel_tol=1e-6, abs_tol=1e-9):
+        raise ValueError('Actuator disk diameter did not match its propeller geometry')
+    return {'disk_id':disk, **actual}
 
 
 def add_pod(name, length, max_width, x=0.0, y=0.0, z=0.0):
@@ -263,32 +398,47 @@ def add_pod(name, length, max_width, x=0.0, y=0.0, z=0.0):
 
 def add_control_surface(geom_id, name, u_start=0.2, u_end=0.8, chord_frac=0.25,
                         mode="pitch", group_name=None, cs_group=None):
-    """Create a control SubSurf and bind it to a VSPAERO control group."""
+    """Create a control SubSurf and bind it to one or two VSPAERO groups.
+
+    ``mode='elevon'`` creates a symmetric pitch group and an antisymmetric roll
+    group that both drive the same surface, so a flying wing can be trimmed and
+    rolled without ambiguous gain signs.
+    """
     ss = _api("AddSubSurf")(geom_id, vsp.SS_CONTROL, 0)
     if not 0 <= u_start < u_end <= 1 or not 0 < chord_frac < 1:
         raise ValueError('Invalid control surface bounds')
     if mode not in ('pitch','roll','yaw','elevon','flap','symmetric','antisymmetric'):
         raise ValueError('Unknown control mode')
+    if mode == 'elevon' and cs_group is not None:
+        raise ValueError('An elevon needs two new groups; do not pass cs_group')
     vsp.SetSubSurfName(ss, name)
     for key, value in {'UStart': u_start, 'UEnd': u_end, 'Length_C_Start': chord_frac}.items():
         _write_parm(_parm(ss, key, 'SS_Control'), value)
-    group = cs_group or _api("AddVSPAEROControlSurfaceGroup")()
     copies = vsp.GetTotalNumSurfs(geom_id)//vsp.GetNumMainSurfs(geom_id)
     if copies > 2: raise ValueError('Multiple symmetry planes need explicit native per-copy gains')
-    for copy in range(copies):
-        _api("AddSubSurfToCSGroup")(group, ss, copy)
     label = group_name or name
-    _api("SetVSPAEROControlGroupNameByID")(label, group)
-    vsp.Update()
-    gains = []
-    for copy in range(copies):
-        gain = -1 if copy == 1 and mode not in ('roll','antisymmetric') else 1
-        _write_parm(_parm(group, 'Surf_%s_%d_Gain' % (ss, copy), 'ControlSurfaceGroup'), gain)
-        gains.append(gain)
+    if mode == 'elevon':
+        definitions = [('pitch', label), ('roll', label + '_Roll')]
+    else:
+        definitions = [(mode, label)]
+    groups = []
+    for role, group_label in definitions:
+        group = cs_group or _api("AddVSPAEROControlSurfaceGroup")()
+        for copy in range(copies):
+            _api("AddSubSurfToCSGroup")(group, ss, copy)
+        _api("SetVSPAEROControlGroupNameByID")(group_label, group)
+        vsp.Update()
+        gains = []
+        for copy in range(copies):
+            gain = -1 if copy == 1 and role not in ('roll','antisymmetric') else 1
+            _write_parm(_parm(group, 'Surf_%s_%d_Gain' % (ss, copy), 'ControlSurfaceGroup'), gain)
+            gains.append(gain)
+        groups.append({'group_id': group, 'group_name': group_label, 'role': role, 'gains': gains})
     _api("Update")()
-    return {"geom_id": geom_id, "subsurface_id": ss, "group_id": group,
-            "group_name": label, "mode": mode, "gains": gains,
-            "u_start": u_start, "u_end": u_end, "chord_frac": chord_frac}
+    first = groups[0]
+    return {"geom_id": geom_id, "subsurface_id": ss, "group_id": first['group_id'],
+            "group_name": first['group_name'], "mode": mode, "gains": first['gains'],
+            "groups": groups, "u_start": u_start, "u_end": u_end, "chord_frac": chord_frac}
 
 
 def configure_vspaero(**values):

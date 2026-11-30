@@ -1807,36 +1807,41 @@ def AutoGroupVSPAEROControlSurfaces():
     return _call('live_vspaero_auto_group')
 
 
+def _control_group_index(value):
+    """Accept a zero-based index, a group ID, or an existing group name."""
+    groups = list(GetControlSurfaceGroupIDVec())
+    if type(value) is int and 0 <= value < len(groups):
+        return value
+    if isinstance(value, str):
+        if value in groups:
+            return groups.index(value)
+        matches = [index for index, group in enumerate(groups)
+                   if GetVSPAEROControlGroupName(index) == value]
+        if len(matches) == 1:
+            return matches[0]
+    raise ValueError('A control surface group index, ID, or unique name is required')
+
+
 def DeleteVSPAEROControlSurfaceGroup(index):
-    if type(index) is not int or index < 0:
-        raise ValueError('A control surface group index is required')
-    return _call('live_vspaero_delete_cs_group', index=index)
+    return _call('live_vspaero_delete_cs_group', index=_control_group_index(index))
 
 
 def AddAllToVSPAEROControlSurfaceGroup(index):
-    if type(index) is not int or index < 0:
-        raise ValueError('A control surface group index is required')
-    return _call('live_vspaero_add_all_cs_group', index=index)
+    return _call('live_vspaero_add_all_cs_group', index=_control_group_index(index))
 
 
 def RemoveAllFromVSPAEROControlSurfaceGroup(index):
-    if type(index) is not int or index < 0:
-        raise ValueError('A control surface group index is required')
-    return _call('live_vspaero_remove_all_cs_group', index=index)
+    return _call('live_vspaero_remove_all_cs_group', index=_control_group_index(index))
 
 
 def GetVSPAEROControlGroupName(index):
-    if type(index) is not int or index < 0:
-        raise ValueError('A control surface group index is required')
-    return _call('live_vspaero_get_cs_name', index=index)
+    return _call('live_vspaero_get_cs_name', index=_control_group_index(index))
 
 
 def SetVSPAEROControlGroupName(name, index):
     if not isinstance(name, str) or not name:
         raise ValueError('A control surface group name is required')
-    if type(index) is not int or index < 0:
-        raise ValueError('A control surface group index is required')
-    return _call('live_vspaero_set_cs_name', name=name, index=index)
+    return _call('live_vspaero_set_cs_name', name=name, index=_control_group_index(index))
 
 
 def GetVSPAEROOutput():

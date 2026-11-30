@@ -50,7 +50,13 @@ private:
     
     double VinfMag_;
 
-    double Rotor_JRatio(void) { return ABS(VinfMag_) / ( 2. * ABS(RotorRPM_) * RotorRadius_ /60. ); };
+    double Rotor_JRatio(void)
+    {
+        const double tipSpeed = 2. * ABS( RotorRPM_ ) * RotorRadius_ / 60.;
+        // A stopped or zero-thrust disk has no advance ratio; returning zero keeps
+        // the remaining zero-thrust terms finite instead of producing 0/0.
+        return tipSpeed > 1e-12 ? ABS( VinfMag_ ) / tipSpeed : 0.;
+    };
 
     double RotorArea(void) { return PI*RotorRadius_*RotorRadius_; };
     

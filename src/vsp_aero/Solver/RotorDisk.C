@@ -568,7 +568,11 @@ void ROTOR_DISK::Velocity(double xyz_p[3], double q[5])
     
     CP_h = RotorPower() / ( Density_ * RotorArea() * pow(Omega*RotorRadius_,3.) );
 
-    Vo = Vh/sqrt(1. + CT_h * log(0.5*CT_h) + 0.5*CT_h); 
+    // CT = 0 is the physically meaningful "disk off" case, but CT*log(CT) is
+    // 0 * -inf there. Treat the vanishing term as zero rather than poisoning the
+    // whole induced-velocity field with NaN.
+    const double ctLog = CT_h > 0. ? CT_h * log( 0.5 * CT_h ) : 0.;
+    Vo = Vh/sqrt(1. + ctLog + 0.5*CT_h); 
     
     // Estimate local airfoil characteristics
     
@@ -584,7 +588,7 @@ void ROTOR_DISK::Velocity(double xyz_p[3], double q[5])
      
        Velocity_T = 2. * ( VinfMag_ + Vo ) * Vo * Omega * r / ( pow(Omega*r,2.) + pow(VinfMag_+Vo,2.) );
        
-       Velocity_T += 2. * Sigma_Cd / Sigma_Cl * Vo; // Page 45 in Johnson's book
+       if ( Sigma_Cl > 1e-12 ) Velocity_T += 2. * Sigma_Cd / Sigma_Cl * Vo; // Page 45 in Johnson's book
        
        Velocity_T *= SGN(RotorRPM_);
        
@@ -596,13 +600,15 @@ void ROTOR_DISK::Velocity(double xyz_p[3], double q[5])
 
     if ( z >= 0. && r <= RotorRadius_ ) Delta_Cp = 2. * Density_ * ( VinfMag_ + VxR0 ) * VxR0;
 
-    Delta_Cp /= (0.5*Density_*VinfMag_*VinfMag_);
+    const double dynamicPressure = 0.5 * Density_ * VinfMag_ * VinfMag_;
+    Delta_Cp = dynamicPressure > 1e-12 ? Delta_Cp / dynamicPressure : 0.;
     
-    // Correct for propeller efficiency
-    
+    // Correct for propeller efficiency. A zero-thrust or zero-power disk has no
+    // propulsive efficiency to apply; the 0/0 product must stay zero.
     eta_mom = 2./(1. + sqrt(1. + Rotor_CT_));
     
-    eta_prop = Rotor_JRatio() * Rotor_CT_ / Rotor_CP_;
+    eta_prop = ( ABS(Rotor_CT_) > 1e-12 && ABS(Rotor_CP_) > 1e-12 )
+        ? Rotor_JRatio() * Rotor_CT_ / Rotor_CP_ : 0.;
     
     Delta_Cp *= eta_prop / eta_mom;
 

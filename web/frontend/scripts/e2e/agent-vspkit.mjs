@@ -74,11 +74,33 @@ vk.add_control_surface(w['geom_id'],'Pitch',mode='pitch')
 vk.add_control_surface(w['geom_id'],'Roll',mode='roll')
 vk.set_control_deflections({'Pitch':-2,'Roll':3})
 `, 'skill-recipes')
+    const advanced = await api.runIsolatedPython({bytes:blank.bytes,name:'advanced'}, `
+w=vk.add_wing_panels('Multi',[
+ dict(span=1.0,root_chord=.7,tip_chord=.5,sweep_le_deg=5,dihedral_deg=2,airfoil='2412'),
+ dict(span=1.0,root_chord=.5,tip_chord=.3,sweep_le_deg=20,dihedral_deg=3,airfoil='0012'),
+],sym='xz')
+body=vk.add_fuselage('Body',3,sections=[
+ dict(x=0,shape='point'),dict(x=.6,width=.35,height=.4,shape='ellipse'),
+ dict(x=1.8,width=.5,height=.45,shape='rounded_rect'),dict(x=3,shape='point'),
+])
+vk.add_control_surface(w['geom_id'],'Elevon',mode='elevon')
+cs=vk.model_summary()['control_groups']
+vsp.SetVSPAEROControlGroupName('Elevon_Roll_Renamed',vsp.GetControlSurfaceGroupIDVec()[1])
+print(vsp.GetNumXSec(vsp.GetXSecSurf(body['geom_id'],0)))
+print(vsp.GetVSPAEROControlGroupName('Elevon_Roll_Renamed'))
+`, 'skill-recipes')
     api.disposeIsolatedEngines()
-    return {results, combinations:combinations.model_summary}
+    return {results, combinations:combinations.model_summary, advanced:advanced.model_summary, sections:advanced.stdout.trim().split('\n')}
   }, recipes)
   assert.equal(recipeResults.results.length,6)
   assert.deepEqual(recipeResults.combinations.control_groups.map(g=>g.parameters.DeflectionAngle),[-2,3])
+  assert.equal(recipeResults.advanced.wing.span, 2)
+  assert.equal(recipeResults.advanced.wing.area, 1)
+  assert.deepEqual(recipeResults.sections, ['4','Elevon_Roll_Renamed'])
+  assert.deepEqual(recipeResults.advanced.control_groups.map(g=>g.name), ['Elevon','Elevon_Roll_Renamed'])
+  assert.deepEqual(recipeResults.advanced.control_groups.map(g =>
+    Object.entries(g.parameters).filter(([key]) => key.endsWith('_Gain')).map(([, value]) => value)
+  ), [[1,-1],[1,1]])
   const evidence = { summary: result.summary, native, recipes: recipeResults, profiles: result.profiles.map(p => p.spec), api_hint: true }
   if (process.env.WEBVSP_EVIDENCE_PATH) await writeFile(process.env.WEBVSP_EVIDENCE_PATH, JSON.stringify(evidence, null, 2))
   console.log(JSON.stringify(evidence))
