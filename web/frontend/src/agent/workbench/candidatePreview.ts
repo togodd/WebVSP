@@ -31,7 +31,8 @@ export async function previewCandidate(projectId: string, candidateRef: string) 
   const label = typeof metadata.label === 'string' ? metadata.label : 'Candidate'
   const preview = await previewIsolatedDesign({ bytes, name: label })
   const { useCandidateView } = await import('../candidateView')
-  useCandidateView.getState().show({ label, digest, meshes: preview.meshes, snapshot: { snapshot_sha256: digest } })
+  useCandidateView.getState().show({ label, digest, meshes: preview.meshes,
+    geometryMeshes: preview.geometry_meshes, snapshot: { snapshot_sha256: digest } })
   useCandidateView.getState().setMode('overlay')
   const { useStore } = await import('../../store')
   useStore.getState().refitAll()

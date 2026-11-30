@@ -187,6 +187,7 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
             digest: result.snapshotSha256,
             meshes: result.meshes,
             baseMeshes: base.meshes,
+            geometryMeshes: result.geometry_meshes,
             snapshot: { snapshot_sha256: result.snapshotSha256, ...(snapshot.snapshot_base64 ? { snapshot_base64: snapshot.snapshot_base64 } : {}) },
           })
         }

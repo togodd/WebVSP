@@ -207,6 +207,8 @@ export interface IsolatedDesignResult {
   }[]
   /** Native tessellation, when the caller asked to display the candidate. */
   meshes?: ArrayBuffer[]
+  /** Per-geom mapping for the tessellation above. */
+  geometry_meshes?: IsolatedGeometryMesh[]
 }
 
 export interface DesignInspection {
@@ -278,9 +280,17 @@ export interface IsolatedDesignInspection {
   next_offset: number | null
 }
 
+export interface IsolatedGeometryMesh {
+  geom_id: string
+  name: string
+  type: string
+  mesh_index: number
+}
+
 export interface IsolatedDesignPreview {
   snapshotSha256: string
   meshes: ArrayBuffer[]
+  geometry_meshes: IsolatedGeometryMesh[]
   control_outlines: { geometry_id: string; subsurface_id: string; name: string; segments: [number,number,number][] }[]
 }
 

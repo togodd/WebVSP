@@ -13,7 +13,7 @@ export async function validateDesign(
   request: WorkerRequest,
 ) {
   const { call, getParm, getParms, parameterIds } = model
-  const { collectMeshes, measurePlanform, measureTotals } = measurements
+  const { collectGeometryMeshes, measurePlanform, measureTotals } = measurements
   const { ids, checks, airfoilChecks, readback, geometryNames } = state
   const { sectionId } = resolution
   // A later operation or a driver may legitimately rewrite an earlier write.
@@ -55,7 +55,7 @@ export async function validateDesign(
         effective_shape: shape,
       })
   }
-  const displayMeshes = 'display' in request && request.display ? await collectMeshes(true) : undefined
+  const display = 'display' in request && request.display ? await collectGeometryMeshes(true) : undefined
   const path = '/work/candidate.vsp3'
   await call('snapshot', path)
   // These are measured geometry diagnostics, not shape or size requirements.
@@ -182,5 +182,5 @@ export async function validateDesign(
     )
   }
 
-  return { path, drifted, airfoilDrift, displayMeshes, warnings, planform, totals }
+  return { path, drifted, airfoilDrift, display, warnings, planform, totals }
 }

@@ -40,7 +40,7 @@ export function createDesignBuilder(
     const parameters = createDesignParameters(model, state, resolution)
     const { unchanged, converted } = parameters
     await applyDesignOperations(operations, model, state, resolution, parameters, fs)
-    const { path, drifted, airfoilDrift, displayMeshes, warnings, planform, totals } =
+    const { path, drifted, airfoilDrift, display, warnings, planform, totals } =
       await validateDesign(model, measurements, state, resolution, converted, request)
     const candidate = new Uint8Array(fs.readFile(path))
     if (!candidate.byteLength) throw new Error('OpenVSP produced an empty candidate')
@@ -55,7 +55,7 @@ export function createDesignBuilder(
       ...(totals.length ? { totals } : {}),
       ...(drifted.length ? { changed_after_write: drifted } : {}),
       ...(airfoilDrift.length ? { changed_after_write_airfoil: airfoilDrift } : {}),
-      ...(displayMeshes ? { meshes: displayMeshes } : {}),
+      ...(display ? { meshes: display.meshes, geometry_meshes: display.geometry_meshes } : {}),
     }
   }
 

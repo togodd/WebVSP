@@ -4,10 +4,11 @@ import type { IsolatedDesignResult } from './types'
 import { finite } from './utils'
 export function createMeasurements(model: ModelQueries) {
   const { call, geometryTree, getSurfaces } = model
-  async function collectMeshes(allowEmpty = false): Promise<ArrayBuffer[]> {
+  async function collectGeometryMeshes(allowEmpty = false) {
     const { geoms } = await geometryTree()
     if (geoms.length > 64) throw new Error('Candidate preview supports at most 64 geometries')
     const meshes: ArrayBuffer[] = []
+    const geometry_meshes: import('./types').IsolatedGeometryMesh[] = []
     let size = 0
     for (const geom of geoms) {
       const mesh = await call<Uint8Array<ArrayBuffer>>('mesh', geom.id)
@@ -24,9 +25,14 @@ export function createMeasurements(model: ModelQueries) {
           ? mesh.buffer
           : mesh.slice().buffer,
       )
+      geometry_meshes.push({ geom_id: geom.id, name: geom.name, type: geom.type, mesh_index: meshes.length - 1 })
     }
     if (!allowEmpty && !meshes.length) throw new Error('The candidate contains no previewable native surfaces')
-    return meshes
+    return { meshes, geometry_meshes }
+  }
+
+  async function collectMeshes(allowEmpty = false): Promise<ArrayBuffer[]> {
+    return (await collectGeometryMeshes(allowEmpty)).meshes
   }
 
   /** Cross-section and cap parameters identify U rows; chord/sweep come from the mesh. */
@@ -91,6 +97,6 @@ export function createMeasurements(model: ModelQueries) {
     return measured
   }
 
-  return { collectMeshes, measurePlanform, measureTotals }
+  return { collectMeshes, collectGeometryMeshes, measurePlanform, measureTotals }
 }
 export type Measurements = ReturnType<typeof createMeasurements>

@@ -92,12 +92,15 @@ async function run(request: WorkerRequest): Promise<IsolatedResult> {
     if (request.kind === 'design')
       return await createDesignBuilder(model, measurements, fs, request)(request.operations)
     if (request.kind === 'inspect') return await createInspector(model, hash)(request.query)
-    if (request.kind === 'preview')
+    if (request.kind === 'preview') {
+      const preview = await measurements.collectGeometryMeshes()
       return {
         snapshotSha256: hash,
-        meshes: await measurements.collectMeshes(),
+        meshes: preview.meshes,
+        geometry_meshes: preview.geometry_meshes,
         control_outlines: await call('nativeControlOutlines'),
       }
+    }
     return await runSweep(engine, model, request, hash)
   } catch (error) {
     if (request.kind === 'python' && resetComplete && error instanceof Error) {

@@ -5,6 +5,7 @@ import { record } from './engineeringPlots'
 import { engineeringMetrics } from './engineeringMetrics'
 import { EngineeringEvidence } from './EngineeringEvidence'
 import { previewCandidate } from './candidatePreview'
+import { useCandidateView } from '../candidateView'
 import { agentBase } from '../api'
 
 /** Show only measured receipt values; absent measurements stay absent. */
@@ -21,12 +22,23 @@ export function DesignSummary({ data, projectId }: { data: Record<string, unknow
   const geometry = Array.isArray(model.geometries) ? model.geometries.map(record) : []
   const hasEvidence = data.view_image || Array.isArray(data.products) && data.products.length || Array.isArray(data.batch) && data.batch.length || metrics.length || Object.keys(digest).length
   if (!candidate && !hasEvidence) return null
-  async function preview() {
+  async function preview(focusId?: string) {
     if (!candidate) return
     setBusy(true); setError('')
-    try { await previewCandidate(projectId, candidate) }
-    catch (caught) { setError(String(caught instanceof Error ? caught.message : caught)) }
+    try {
+      await previewCandidate(projectId, candidate)
+      if (focusId && useCandidateView.getState().focusGeom(focusId)) useStore.getState().refitAll()
+    } catch (caught) { setError(String(caught instanceof Error ? caught.message : caught)) }
     finally { setBusy(false) }
+  }
+  function inspectGeom(id: string) {
+    if (useCandidateView.getState().focusGeom(id)) {
+      useStore.getState().refitAll()
+      return
+    }
+    if (candidate) { void preview(id); return }
+    const live = useStore.getState().geomsById[id]
+    if (live) { useStore.getState().select(id); useStore.getState().requestView('center') }
   }
   return <section className="wb-design-summary" aria-label={l('工程结果', 'Engineering result')}>
     <b>{l('工程结果', 'Engineering result')}</b>
@@ -35,9 +47,10 @@ export function DesignSummary({ data, projectId }: { data: Record<string, unknow
     </div>)}</dl>}
     {geometry.length > 0 && <div className="wb-geometry-links">{geometry.map(geom => {
       const id = String(geom.id), live = useStore.getState().geomsById[id]
-      return <button type="button" className="wb-link" key={id} disabled={!live}
-        title={live ? l('选中实时模型中的部件', 'Select component in live model') : l('隔离候选部件', 'Isolated candidate component')}
-        onClick={() => { useStore.getState().select(id); useStore.getState().requestView('center') }}>{String(geom.name)}</button>
+      return <button type="button" className="wb-link" key={id} disabled={(!live && !candidate) || busy}
+        title={candidate ? l('在候选/叠加视图中高亮并聚焦此部件', 'Highlight and focus this part in candidate/overlay view')
+          : l('选中实时模型中的部件', 'Select component in live model')}
+        onClick={() => inspectGeom(id)}>{String(geom.name)}</button>
     })}</div>}
     {candidate && <div className="wb-summary-actions">
       <button type="button" className="wb-link" disabled={busy} onClick={() => void preview()}>

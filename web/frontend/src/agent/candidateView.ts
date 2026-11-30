@@ -8,6 +8,13 @@ export interface CandidateSnapshot {
   snapshot_base64?: string
 }
 
+export interface CandidateGeometry {
+  geom_id: string
+  name: string
+  type: string
+  mesh_index: number
+}
+
 export interface CandidateViewState {
   bounds: BBox | null
   mode: 'current' | 'candidate' | 'overlay'
@@ -19,11 +26,17 @@ export interface CandidateViewState {
   revision: number
   meshes: ArrayBuffer[]
   baseMeshes: ArrayBuffer[]
+  /** Per-geom mapping for candidate meshes, used by part chips and highlighting. */
+  geometryMeshes: CandidateGeometry[]
+  highlightGeomId: string | null
+  /** When set, camera fitting targets this part instead of the whole candidate. */
+  focusBounds: BBox | null
   /** The candidate bytes, so the user can open it as a real model or save it. */
   snapshot: CandidateSnapshot | null
   /** True once the candidate became the tab's live (unsaved) model. */
   opened: boolean
-  show: (item: { label: string; digest: string; meshes: ArrayBuffer[]; baseMeshes?: ArrayBuffer[]; snapshot: CandidateSnapshot }) => void
+  show: (item: { label: string; digest: string; meshes: ArrayBuffer[]; baseMeshes?: ArrayBuffer[]; geometryMeshes?: CandidateGeometry[]; snapshot: CandidateSnapshot }) => void
+  focusGeom: (geomId: string) => boolean
   /** Remember the workspace path the candidate was opened from. */
   openedPath: string | null
   markOpened: (path: string) => void
@@ -35,7 +48,7 @@ export interface CandidateViewState {
  * Keeping it in a store (rather than the engine) is deliberate: the tab's own model
  * is never replaced until an approved apply.
  */
-export const useCandidateView = create<CandidateViewState>((set) => ({
+export const useCandidateView = create<CandidateViewState>((set, get) => ({
   bounds: null,
   mode: 'overlay',
   setMode: mode => set({ mode }),
@@ -44,13 +57,25 @@ export const useCandidateView = create<CandidateViewState>((set) => ({
   revision: 0,
   meshes: [],
   baseMeshes: [],
+  geometryMeshes: [],
+  highlightGeomId: null,
+  focusBounds: null,
   snapshot: null,
   opened: false,
   openedPath: null,
-  show: ({ label, digest, meshes, baseMeshes = [], snapshot }) =>
-    set((state) => ({ label, digest, meshes, baseMeshes, snapshot, bounds: meshBounds(meshes), mode: 'overlay', opened: false, openedPath: null, revision: state.revision + 1 })),
-  markOpened: (path) => set({ opened: true, openedPath: path, meshes: [], baseMeshes: [], bounds: null }),
-  clear: () => set({ label: null, digest: null, meshes: [], baseMeshes: [], bounds: null, snapshot: null, opened: false, openedPath: null, revision: 0 }),
+  show: ({ label, digest, meshes, baseMeshes = [], geometryMeshes = [], snapshot }) =>
+    set((state) => ({ label, digest, meshes, baseMeshes, geometryMeshes, highlightGeomId: null, focusBounds: null, snapshot,
+      bounds: meshBounds(meshes), mode: 'overlay', opened: false, openedPath: null, revision: state.revision + 1 })),
+  focusGeom: (geomId) => {
+    const state = get()
+    const geometry = state.geometryMeshes.find(item => item.geom_id === geomId)
+    if (!geometry || !state.meshes[geometry.mesh_index]) return false
+    set({ highlightGeomId: geomId, focusBounds: meshBounds([state.meshes[geometry.mesh_index]]),
+      mode: state.baseMeshes.length ? 'overlay' : 'candidate' })
+    return true
+  },
+  markOpened: (path) => set({ opened: true, openedPath: path, meshes: [], baseMeshes: [], geometryMeshes: [], highlightGeomId: null, focusBounds: null, bounds: null }),
+  clear: () => set({ label: null, digest: null, meshes: [], baseMeshes: [], geometryMeshes: [], highlightGeomId: null, focusBounds: null, bounds: null, snapshot: null, opened: false, openedPath: null, revision: 0 }),
 }))
 
 function meshBounds(meshes: ArrayBuffer[]): BBox | null {

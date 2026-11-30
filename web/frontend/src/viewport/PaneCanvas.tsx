@@ -47,6 +47,7 @@ export function Scene({
         onAxisView={onAxisView}
         getBounds={async () => {
           const preview = useCandidateView.getState()
+          if (preview.focusBounds) return preview.focusBounds
           if (preview.mode === 'candidate' && preview.bounds) return preview.bounds
           const live = await api.bbox()
           if (preview.mode !== 'overlay' || !preview.bounds) return live
