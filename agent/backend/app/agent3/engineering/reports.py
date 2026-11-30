@@ -375,7 +375,24 @@ class ReportsTools:
                     "The selected artifact is not JSON.",
                     "Read it with a character range instead.",
                 ) from error
-            value = _json_path(document, args.query)
+            try:
+                value = _json_path(document, args.query)
+            except ScopeError as error:
+                keys = list(document)[:40] if isinstance(document, dict) else []
+                preview = text[:2000]
+                return _result(
+                    "Queried JSON path was not found; returned metadata and a bounded preview",
+                    {
+                        **data,
+                        "query": args.query,
+                        "query_available": False,
+                        "query_error": error.code,
+                        "available_top_level_keys": keys,
+                        "content": preview,
+                        "truncated": len(text) > len(preview),
+                        "next_action": "Retry with one of available_top_level_keys or read a character range.",
+                    },
+                )
             text = json.dumps(value, ensure_ascii=False, default=str)
             data = {**data, "query": args.query, "query_type": type(value).__name__}
         limits = args.range or ArtifactRange(length=8000 if args.query is not None else 2000)

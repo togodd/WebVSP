@@ -348,8 +348,8 @@ def add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0,
     """Create one wing and verify total span/area after the native update."""
     g = _api("AddGeom")("WING", "")
     _api("SetGeomName")(g, name)
-    if min(span, area, taper) <= 0 or not all(math.isfinite(v) for v in (span, area, taper)):
-        raise ValueError('Wing span, area and taper must be finite and positive')
+    if span <= 0 or area <= 0 or taper < 0 or not all(math.isfinite(v) for v in (span, area, taper)):
+        raise ValueError('Wing span and area must be positive; taper must be finite and nonnegative')
     if aspect is not None and not math.isclose(aspect, span*span/area, rel_tol=1e-6):
         raise ValueError('aspect conflicts with span squared / area')
     masks = {'none': 0, 'xz': vsp.SYM_XZ, 'xy': vsp.SYM_XY, 'yz': vsp.SYM_YZ}

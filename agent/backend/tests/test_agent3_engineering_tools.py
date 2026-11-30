@@ -767,8 +767,11 @@ def test_json_artifact_supports_a_bounded_path_query(scope):
     dotted = invoke(registry, "artifact_get", artifact_ref="native-json",
                     query="data.stability.0.fields.X_np")
     assert dotted.ok and json.loads(dotted.data["content"]) == [0.7]
-    check_error(invoke(registry, "artifact_get", artifact_ref="native-json",
-                       query="data.stability[9]"), "INVALID_QUERY")
+    missing = invoke(registry, "artifact_get", artifact_ref="native-json",
+                     query="data.stability[9]")
+    assert missing.ok and missing.data["query_available"] is False
+    assert missing.data["available_top_level_keys"] == ["data"]
+    assert missing.data["query_error"] == "INVALID_QUERY"
 
 
 def test_binary_artifact_preview_returns_metadata_instead_of_a_failure_loop(scope):

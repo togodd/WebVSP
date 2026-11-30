@@ -61,6 +61,11 @@ vk.configure_vspaero(mode='vlm',sref=2.2,bref=4,cref=.55,xcg=1.1,vinf=30,mach=.0
 vk.configure_vspaero(MachStart=.1, WakeNumIter=24, SREF=2.2, BREF=4, CREF=.55)
 assert abs(vsp.GetParmVal(wing['geom_id'],'Twist','XSec_1')+2) < 1e-8
 `, 'vspkit-regression')
+    const pointedBuilt = await api.runIsolatedPython({ bytes: blank.bytes, name: 'pointed-wing' }, `
+pointed = vk.add_wing('Pointed', 3, 3, taper=0, x=5)
+assert pointed['id'] == pointed['geom_id']
+assert pointed['span'] == 3 and pointed['area'] == 3
+`, 'vspkit-regression')
     const massBuilt = await api.runIsolatedPython({ bytes: blank.bytes, name: 'mass-helper' }, `
 import json
 w = vk.add_wing('Mass wing',4,2)
@@ -92,7 +97,7 @@ print(json.dumps(vk.vspaero_settings()))
     try { await api.runIsolatedPython({ bytes: built.bytes, name: 'error' }, 'vsp.DefinitelyMissingBrowserApi()', 'vspkit-regression') }
     catch (error) { hint = error.message }
     api.disposeIsolatedEngines()
-    return { summary: built.model_summary, mass: mass.mass_properties,
+    return { summary: built.model_summary, pointed: pointedBuilt.model_summary.wing, mass: mass.mass_properties,
       normalized: JSON.parse(normalized.stdout.trim().split('\n').pop()),
       alias_settings: aliasSolve.data.sweepInputs,
       mass_helper: JSON.parse(massBuilt.stdout.trim().split('\n').pop()), profiles, hint,
@@ -103,6 +108,8 @@ print(json.dumps(vk.vspaero_settings()))
   assert.equal(result.summary.geometries.length, 5)
   assert.equal(result.summary.actuator_disks.length, 1)
   assert.equal(result.summary.actuator_disks[0].RotorRPM, 4200)
+  assert.equal(result.pointed.span, 3)
+  assert.ok(Math.abs(result.pointed.area - 3) < 1e-8)
   assert.ok(Math.abs(result.mass.mass_kg - 12) < 1e-6, JSON.stringify(result.mass))
   assert.equal(result.mass_helper.copies, 2)
   assert.equal(result.mass_helper.point_mass_per_copy, 6)
