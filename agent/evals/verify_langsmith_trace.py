@@ -10,6 +10,29 @@ def _meta(run):
     return (run.get('extra') or {}).get('metadata') or {}
 
 
+def _usage(run: dict, issues: list[str]) -> tuple[int, int]:
+    """Use recorded usage when LangSmith has not populated aggregate counters.
+
+    Server projections can contain zero aggregate counters while the callback's
+    exact usage is already in extra.metadata.usage_metadata. Nonzero conflicting
+    sources remain a reconciliation failure; they must not be hidden by fallback.
+    """
+    values = []
+    for aggregate, key in [('prompt_tokens', 'input_tokens'),
+                           ('completion_tokens', 'output_tokens')]:
+        candidates = [run.get(aggregate),
+                      (run.get('usage_metadata') or {}).get(key),
+                      (_meta(run).get('usage_metadata') or {}).get(key)]
+        valid = [value for value in candidates if type(value) is int and value >= 0]
+        positive = {value for value in valid if value > 0}
+        if len(positive) > 1:
+            issues.append('remote_usage_conflict:' + str(run['id']) + ':' + key)
+        if not valid:
+            issues.append('remote_usage_missing:' + str(run['id']) + ':' + key)
+        values.append(next((value for value in valid if value > 0), 0))
+    return values[0], values[1]
+
+
 def reconcile(runs: list[dict], evidence: dict) -> dict:
     issues = []
     ids = {str(r['id']):r for r in runs}
@@ -56,10 +79,11 @@ def reconcile(runs: list[dict], evidence: dict) -> dict:
     browser_runs=[r for r in runs if r.get('name')=='browser.rpc']
     if Counter(r.get('rpc_id') for r in browser_rows)!=Counter(_meta(r).get('rpc_id') for r in browser_runs):
         issues.append('browser_rpc_mismatch')
+    remote_usage = [_usage(r, issues) for r in llms]
     totals = {'local_input':sum(r.get('input_tokens') or 0 for r in model_rows),
               'local_output':sum(r.get('output_tokens') or 0 for r in model_rows),
-              'remote_input':sum(r.get('prompt_tokens') or ((r.get('usage_metadata') or {}).get('input_tokens') or 0) for r in llms),
-              'remote_output':sum(r.get('completion_tokens') or ((r.get('usage_metadata') or {}).get('output_tokens') or 0) for r in llms)}
+              'remote_input':sum(value[0] for value in remote_usage),
+              'remote_output':sum(value[1] for value in remote_usage)}
     if totals['local_input'] != totals['remote_input'] or totals['local_output'] != totals['remote_output']:
         issues.append('token_mismatch')
     persisted=evidence.get('model_calls')

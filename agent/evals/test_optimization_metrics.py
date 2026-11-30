@@ -3,10 +3,30 @@ import copy
 import unittest
 
 from optimization_metrics import assess, deterministic_score
-from verify_langsmith_trace import reconcile
+from verify_langsmith_trace import _usage, reconcile
 
 
 class BenchmarkChecks(unittest.TestCase):
+    def test_trace_uses_recorded_usage_when_aggregate_counters_are_zero(self):
+        issues = []
+        run = {'id': 'llm', 'prompt_tokens': 0, 'completion_tokens': 0,
+               'extra': {'metadata': {'usage_metadata': {
+                   'input_tokens': 12652, 'output_tokens': 2622}}}}
+        self.assertEqual(_usage(run, issues), (12652, 2622))
+        self.assertEqual(issues, [])
+        run['prompt_tokens'] = 12000
+        _usage(run, issues)
+        self.assertEqual(issues, ['remote_usage_conflict:llm:input_tokens'])
+
+    def test_trace_missing_usage_is_distinct_from_a_recorded_zero(self):
+        issues = []
+        self.assertEqual(_usage({'id': 'empty'}, issues), (0, 0))
+        self.assertEqual(len(issues), 2)
+        issues.clear()
+        self.assertEqual(_usage({'id': 'zero', 'usage_metadata': {
+            'input_tokens': 0, 'output_tokens': 0}}, issues), (0, 0))
+        self.assertEqual(issues, [])
+
     def test_flying_wing_requires_correct_airfoil_and_no_extra_tail(self):
         case={'id':'C4','max_model_calls':24,'output_paths':['/work/wing.vsp3']}
         wing={'name':'Wing','type':'Wing','parameters':[{'name':n,'value':v} for n,v in [('TotalSpan',4),('TotalArea',2),('Sweep',25),('Sweep_Location',0),('Twist',0),('Twist',-2)]],
