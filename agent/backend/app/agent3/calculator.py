@@ -18,6 +18,9 @@ _FUNCTIONS = {name: getattr(math, name) for name in (
     "exp", "degrees", "radians", "floor", "ceil", "hypot", "trunc")}
 _FUNCTIONS["pow"] = pow
 _FUNCTIONS.update(abs=abs, min=min, max=max)
+# Accept the common `pi()` spelling as well as the constant `pi`; a model/script
+# that writes a zero-argument call should not lose a turn to a schema retry.
+_FUNCTIONS.update(pi=lambda: math.pi, e=lambda: math.e, tau=lambda: math.tau)
 _CONSTANTS = {"pi": math.pi, "e": math.e, "tau": math.tau}
 
 # Text pasted from documents, papers and chat uses typographic symbols.
@@ -110,7 +113,7 @@ def _evaluate(expression: str, variables: dict[str, float] | None = None) -> tup
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id not in _FUNCTIONS and not node.keywords:
                 raise ValueError(f"unknown function {node.func.id!r}; available: "
                                  + ", ".join(sorted(_FUNCTIONS)))
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _FUNCTIONS and not node.keywords and 1 <= len(node.args) <= 4:
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _FUNCTIONS and not node.keywords and 0 <= len(node.args) <= 4:
                 return finite(_FUNCTIONS[node.func.id](*(visit(arg) for arg in node.args)))
             if isinstance(node, (ast.List, ast.Tuple, ast.Set, ast.Dict)):
                 raise ValueError("lists are not supported here; write the aggregation directly, e.g. max(a, b) or sum(a, b) or (a + b) / 2")

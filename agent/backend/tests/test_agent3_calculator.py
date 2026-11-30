@@ -19,6 +19,12 @@ def test_arithmetic_and_named_math(expression, variables, expected):
     assert calculate(expression, variables) == pytest.approx(expected)
 
 
+def test_constant_call_spellings_do_not_cost_a_retry():
+    assert calculate("pi()") == pytest.approx(math.pi)
+    assert calculate("e()") == pytest.approx(math.e)
+    assert calculate("tau()") == pytest.approx(math.tau)
+
+
 @pytest.mark.parametrize("expression", [
     "__import__('os').system('id')", "(1).__class__", "open('file')", "sqrt.__globals__",
     "[1, 2][0]", "[x for x in [1]]", "lambda: 1", "obj.value = 1", "True", "'text'",

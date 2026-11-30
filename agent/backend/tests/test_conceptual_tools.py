@@ -63,6 +63,14 @@ def test_envelope_preserves_initial_weight_normalization_across_altitudes():
     assert result['operating_points'][1]['density_kg_m3']<result['operating_points'][0]['density_kg_m3']
 
 
+def test_legacy_operating_point_speed_alias_and_default_weight_fraction():
+    parsed = constraint_input(operating_points=[
+        dict(name='cruise', altitude_m=3000., speed_mps=25.)])
+    point = parsed.operating_points[0]
+    assert point.cruise_speed_mps == 25.
+    assert point.weight_fraction == 1.
+
+
 def test_rotor_oei_oracle_and_transition_power_chain():
     rotor=dict(altitude_m=0.,weight_fraction=1.,disk_area_m2=4.,rotor_count=4,figure_of_merit=.75,
                available_shaft_power_w=5000.,oei_power_factor=1.,wing_area_m2=2.,source='explicit test rotor',

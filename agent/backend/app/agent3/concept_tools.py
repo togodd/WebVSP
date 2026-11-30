@@ -20,10 +20,19 @@ class Input(BaseModel):
 class ConstraintPoint(Input):
     name: str = Field(min_length=1,max_length=80)
     altitude_m: float = Field(ge=-500,le=20000)
-    weight_fraction: float = Field(gt=0,le=1)
+    weight_fraction: float = Field(default=1.0, gt=0, le=1)
     cruise_speed_mps: Positive | None = None
     available_thrust_weight: Positive | None = None
     available_power_weight_w_n: Positive | None = None
+
+    @model_validator(mode='before')
+    @classmethod
+    def speed_alias(cls, value):
+        # Older prompts and the legacy constraint_analysis route used `speed_mps`.
+        if isinstance(value, dict) and 'speed_mps' in value and 'cruise_speed_mps' not in value:
+            value = {**value, 'cruise_speed_mps': value['speed_mps']}
+            value.pop('speed_mps')
+        return value
 
 
 class TransitionPoint(Input):
