@@ -166,8 +166,11 @@ class EngineeringContextMiddleware(AgentMiddleware):
             if receipt.get('receipt_format')=='tool_message_v1':
                 return ToolMessage(content=receipt['content'],artifact=receipt.get('artifact'),status=receipt.get('status','success'),tool_call_id=proposed['id'],name=proposed['name'])
         costs={'tool':1}
+        analyses = None
+        if name in {'vsp_analyze'} and isinstance(args.get('analyses'), list):
+            analyses = [item for item in args['analyses'] if isinstance(item, str)]
         if name in {'analysis_submit','design_candidate_analyze','vsp_analyze','vsp_dynamic_modes','vsp_trim_solve','vsp_design_study'}:
-            costs['analysis']=1
+            costs['analysis'] = max(1, len(analyses)) if analyses else 1
         if name in {'python.run','vsp_python','vsp_trim_solve','vsp_design_study'}:
             costs['python']=1
         if name in {'vsp_trim_solve','vsp_design_study','vsp_python'}:
@@ -176,9 +179,11 @@ class EngineeringContextMiddleware(AgentMiddleware):
                 costs['solver']=0
         if name in {'vsp_analyze','analysis_submit','design_candidate_analyze'}:
             options=args.get('options',{})
-            if options.get('analysis','vspaero_sweep').startswith('vspaero'):
+            solver_analyses = len([item for item in (analyses or []) if item.startswith('vspaero')]) if analyses else None
+            if solver_analyses or (analyses is None and options.get('analysis','vspaero_sweep').startswith('vspaero')):
                 grid=options.get('flight_grid') or {}
-                costs['solver']=len(grid.get('beta_deg') or [0])*len(grid.get('mach') or [0])*len((grid.get('control') or {}).get('deflection_deg') or [0])
+                cases=len(grid.get('beta_deg') or [0])*len(grid.get('mach') or [0])*len((grid.get('control') or {}).get('deflection_deg') or [0])
+                costs['solver']=cases*(solver_analyses or 1)
         try:
             reservation=self.tasks.reserve_bundle(task['id'],costs,key)
         except UsageLimitError as error:

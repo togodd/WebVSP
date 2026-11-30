@@ -130,3 +130,53 @@ def test_identical_native_solve_reuses_hash_verified_artifact():
     blobs[records[0].content_hash] = b'tampered'
     execute(tools,args)
     assert calls.count('native_analysis') == 2
+
+
+def test_batch_analyses_share_one_frozen_source_and_return_one_compact_result():
+    import hashlib
+    from types import SimpleNamespace
+    from app.agent3.design.analysis_tool import AnalyzeInput, NativeReceipt, execute
+    from app.domain.schemas import Artifact
+    records, blobs, calls, snapshots = [], {}, [], []
+
+    def save(kind, data, metadata, parent):
+        digest = hashlib.sha256(data).hexdigest()
+        blobs[digest] = data
+        item = Artifact(id='r' + str(len(records)), project_id='project', type=kind,
+                        content_hash=digest, size_bytes=len(data), path='unused', metadata=metadata)
+        records.append(item)
+        return item
+
+    def browser(api, args, schema):
+        calls.append(api)
+        if api == 'solver_build':
+            return SimpleNamespace(solver_build='b' * 64)
+        analysis = args['options']['analysis']
+        data = (_stability_evidence()['data'] if analysis == 'vspaero_stability'
+                else {'totals': {'wet_area': 1.0}, 'mass_properties': {'mass': 2.0}, 'components': []})
+        return NativeReceipt(snapshot_sha256='a' * 64, analysis=analysis, native_analysis='Native',
+                             effective_inputs={}, results=None, products=[], warnings=[], solver_launches=1,
+                             data=data)
+
+    source = SimpleNamespace(id='source', content_hash='a' * 64)
+    tools = SimpleNamespace(
+        project_id='project',
+        project_snapshot=lambda ref: snapshots.append(ref) or source,
+        browser=browser, payload=lambda _: {}, snapshot_label=lambda _: 'Wing',
+        _snapshot_bytes=lambda _: b'', save=save,
+        state=SimpleNamespace(
+            database=SimpleNamespace(list_artifacts=lambda _: records, get_artifact=lambda _: None),
+            artifacts=SimpleNamespace(read_bytes=lambda digest: blobs[digest]),
+        ),
+    )
+    args = AnalyzeInput(snapshot_ref='source', options={'analysis': 'vspaero_stability'},
+                        analyses=['vspaero_stability', 'comp_mass'])
+    result = execute(tools, args)
+    assert snapshots == ['source']
+    assert result.data['analysis_count'] == 2
+    assert [item['analysis'] for item in result.data['batch']] == ['vspaero_stability', 'comp_mass']
+    assert result.data['solver_launches'] == 2
+    assert all(item['digest']['snapshot_sha256'] == 'a' * 64 for item in result.data['batch'])
+    assert calls.count('native_analysis') == 2
+    assert {record.type for record in records} == {'native_analysis_json'}
+

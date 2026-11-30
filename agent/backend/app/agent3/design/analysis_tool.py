@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import hashlib
 import math
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 from pydantic import Field, model_validator
 from app.agent3.engineering_tools import Identifier, Strict, _descriptor, _result
 from app.agent3.engineering.contracts import AlphaSweep
@@ -49,9 +49,29 @@ class NativeOptions(Strict):
     flight_grid: FlightGrid | None = None
 
 
+ANALYSES = tuple(get_args(NativeOptions.model_fields["analysis"].annotation))
+
+
 class AnalyzeInput(Strict):
     snapshot_ref: Identifier
     options: NativeOptions
+    analyses: list[str] | None = Field(default=None, min_length=1, max_length=4)
+
+    @model_validator(mode="after")
+    def known_analyses(self):
+        if self.analyses is None:
+            return self
+        if len(set(self.analyses)) != len(self.analyses):
+            raise ValueError("analyses must not repeat an analysis")
+        unknown = [name for name in self.analyses if name not in ANALYSES]
+        if unknown:
+            raise ValueError("Unknown analyses: " + ", ".join(unknown))
+        return self
+
+    def resolved(self) -> list[NativeOptions]:
+        if self.analyses is None:
+            return [self.options]
+        return [self.options.model_copy(update={"analysis": name}) for name in self.analyses]
 
 
 class NativeProduct(Strict):
@@ -193,14 +213,13 @@ def analysis_digest(evidence: dict[str, Any], products: list[dict[str, Any]]) ->
     return digest
 
 
-def execute(tools, args: AnalyzeInput):
+def _analyze_one(tools, source, options: NativeOptions):
     from .validation import _invalid_host
     from .receipt_schemas import SolverBuild
-    source = tools.project_snapshot(args.snapshot_ref)
     build = (tools.browser("solver_build", {}, SolverBuild).solver_build
-             if args.options.analysis in {"vspaero_sweep", "vspaero_stability"} else None)
+             if options.analysis in {"vspaero_sweep", "vspaero_stability"} else None)
     cache_key = hashlib.sha256(json.dumps({'snapshot':source.content_hash,'build':build,
-        'options':args.options.model_dump(mode='json')},sort_keys=True).encode()).hexdigest()
+        'options':options.model_dump(mode='json')},sort_keys=True).encode()).hexdigest()
     if build is not None:
         for item in tools.state.database.list_artifacts(tools.project_id):
             if item.type != 'native_analysis_json' or item.metadata.get('cache_key') != cache_key:
@@ -213,15 +232,16 @@ def execute(tools, args: AnalyzeInput):
             if any(tools.state.database.get_artifact(p['artifact_ref']) is None for p in products):
                 continue
             descriptor = _descriptor(item)
-            return _result('Reused the identical frozen-model native analysis', {
-                **cached,'evidence':descriptor,'products':products,'solver_launches':0,'cache_hit':True,
-                'digest':analysis_digest({**cached,'evidence':descriptor},products),
-            })
+            payload = {
+                **cached, 'evidence': descriptor, 'products': products, 'solver_launches': 0, 'cache_hit': True,
+                'digest': analysis_digest({**cached, 'evidence': descriptor}, products),
+            }
+            return 'Reused the identical frozen-model native analysis', payload, 'no_change'
     receipt = tools.browser("native_analysis", {
         **tools.payload(source), "model_name": tools.snapshot_label(source),
-        "options": args.options.model_dump(exclude_none=True),
+        "options": options.model_dump(exclude_none=True),
     }, NativeReceipt)
-    if receipt.snapshot_sha256 != source.content_hash or receipt.analysis != args.options.analysis:
+    if receipt.snapshot_sha256 != source.content_hash or receipt.analysis != options.analysis:
         raise _invalid_host(detail="Native analysis did not bind to the requested frozen model")
     if sum(product.snapshot_size for product in receipt.products) > 32 * 1024 * 1024:
         raise _invalid_host(detail="Native products exceed the transport bound")
@@ -250,6 +270,28 @@ def execute(tools, args: AnalyzeInput):
     }, source.id)
     evidence_descriptor = _descriptor(artifact)
     digest = analysis_digest({**evidence, "evidence": evidence_descriptor}, products)
-    return _result("Completed native analysis on the frozen model", {
+    return 'Completed native analysis on the frozen model', {
         **evidence, "digest": digest, "evidence": evidence_descriptor, "products": products,
-    }, effect="committed")
+    }, 'committed'
+
+
+def execute(tools, args: AnalyzeInput):
+    source = tools.project_snapshot(args.snapshot_ref)
+    options_list = args.resolved()
+    if args.analyses is None:
+        summary, payload, effect = _analyze_one(tools, source, options_list[0])
+        return _result(summary, payload, effect=effect)
+    items = []
+    committed = False
+    launches = 0
+    for options in options_list:
+        summary, payload, effect = _analyze_one(tools, source, options)
+        committed = committed or effect == 'committed'
+        launches += payload.get('solver_launches') or 0
+        items.append({'summary': summary, 'effect': effect, **payload})
+    return _result(
+        'Completed a native analysis batch on one frozen model',
+        {'batch': items, 'analysis_count': len(items), 'solver_launches': launches},
+        effect='committed' if committed else 'no_change',
+    )
+
