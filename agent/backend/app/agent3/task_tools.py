@@ -13,7 +13,7 @@ from app.agent3.tools import Registry, ToolError
 
 
 class Calculate(Schema):
-    expression: str = Field(min_length=1, max_length=1000)
+    expression: str = Field(min_length=1, max_length=8000)
     variables: dict[str, float] = Field(default_factory=dict)
 
 

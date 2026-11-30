@@ -470,7 +470,7 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                  effect="read", parameters=_schema({"query": {"type": "string"}, "limit": {"type": "integer"}}, ["query"])),
         ToolSpec(name="skill.list", description="列出本项目可用的 Skills", family="skills",
                  effect="read", parameters=_schema({})),
-        ToolSpec(name="skill.load", description="载入已启用 Skill；正文较长时先返回分节目录，再用 section 编号或唯一标题获取所需节。", family="skills",
+        ToolSpec(name="skill.load", description="载入已启用 Skill；正文较长时先返回分节目录，再用 section 编号或唯一标题获取所需节。构型布局是独立 Skill（如 conventional-uav、flying-wing、canard），请先用 skill.list 查名称，section 只用于同一 Skill 内部。", family="skills",
                  effect="read", parameters=_schema({"name": {"type": "string"},
                      "section": {"oneOf": [{"type": "integer", "minimum": 1},
                                            {"type": "string", "minLength": 1}],

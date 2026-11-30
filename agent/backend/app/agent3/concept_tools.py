@@ -57,7 +57,7 @@ class ConstraintInput(Input):
     operating_points: list[ConstraintPoint] | None = Field(default=None,min_length=1,max_length=16)
     rotor: RotorConstraint | None = None
     mass_kg: Positive | None = None
-    altitude_m: float = Field(ge=-500, le=20000)
+    altitude_m: float = Field(default=0.0, ge=-500, le=20000)
     cruise_speed_mps: Positive
     stall_speed_mps: Positive
     cl_max: Positive

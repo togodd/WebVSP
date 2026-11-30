@@ -154,6 +154,11 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
     if choices is None:
         return call
     args = call.arguments
+    # A single named skill is an unambiguous knowledge_skill.load call.
+    if call.name == 'knowledge_skill' and 'arguments' not in args and 'action' not in args and isinstance(args.get('name'), str):
+        target = 'skill.load'
+        allowed = set((registry.get(target).parameters.get('properties', {}) if registry.get(target) else {}))
+        return call.model_copy(update={'name': target, 'arguments': {key: deepcopy(value) for key, value in args.items() if key in allowed}})
     # Flattened high-frequency inspect: action and fields are top-level.
     if call.name in {'vsp_inspect','aircraft_sizing','vsp_compare','vsp_base'} and 'arguments' not in args and isinstance(args.get('action'), str):
         action = args['action']
