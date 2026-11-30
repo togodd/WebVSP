@@ -5,7 +5,7 @@ import base64
 import re
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator, model_validator
 
 from app.agent3.coerce import FlexBool, FlexInt
 from app.agent3.models import ToolResult, ToolSpec
@@ -17,6 +17,36 @@ Ref = Annotated[str, StringConstraints(min_length=1, max_length=160)]
 
 class Input(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
+
+    @staticmethod
+    def _relative_path(value: Any) -> Any:
+        """Accept the native /work spelling while persisting only relative paths."""
+        if not isinstance(value, str):
+            return value
+        if value in {"/work", "work", ".", "./"}:
+            return ""
+        if value.startswith("/work/"):
+            value = value[len("/work/"):]
+        elif value.startswith("work/"):
+            value = value[len("work/"):]
+        while value.startswith("./"):
+            value = value[2:]
+        if value.startswith("/"):
+            raise ValueError("Only paths inside /work are supported.")
+        return value
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalise_workspace_paths(cls, value: Any) -> Any:
+        if not isinstance(value, dict):
+            return value
+        data = dict(value)
+        if "path" in data:
+            data["path"] = cls._relative_path(data["path"])
+        for field in ("paths", "exclude_paths"):
+            if isinstance(data.get(field), list):
+                data[field] = [cls._relative_path(item) for item in data[field]]
+        return data
 
 
 class ListFiles(Input):
