@@ -48,6 +48,11 @@ def test_flattened_action_fields_resolve_without_a_nested_arguments_object(regis
     legacy = resolve_call(registry, ToolCall(name='knowledge_skill', arguments={
         'action': 'load', 'arguments': {'name': 'vsp-parameters'}}))
     assert legacy.name == 'skill.load' and legacy.arguments == {'name': 'vsp-parameters'}
+    overwrite = ToolCall(name='workspace_io', arguments={
+        'action': 'save', 'candidate_ref': 'candidate', 'path': '/work/model.vsp3', 'overwrite': True})
+    assert needs_approval(registry, overwrite) is True
+    assert needs_approval(registry, ToolCall(name='workspace_io', arguments={
+        'action': 'save', 'candidate_ref': 'candidate', 'path': '/work/model.vsp3', 'overwrite': False})) is False
 
 
 def test_skill_layout_sections_route_to_standalone_methods():
