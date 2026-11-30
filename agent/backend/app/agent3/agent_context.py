@@ -189,6 +189,13 @@ class AgentContextMiddleware(AgentMiddleware):
             owner._skills_block(thread),
             owner._memory_block(thread.project_id),
             task_brief(task),
+            (
+                "评测必做项尚未全部成功，禁止重复可选分析或更新任务元数据。"
+                f"缺失工具：{', '.join(missing['tools']) or '无'}；"
+                f"缺失分析：{', '.join(missing['analyses']) or '无'}。"
+                "若多个兼容调用可并行，应在一次回复中一起发出，并严格使用缺失分析类型。"
+                if missing['tools'] or missing['analyses'] else ""
+            ),
         ]))
         current = request.system_message
         blocks = list(current.content_blocks) if current is not None else [{"type": "text", "text": AGENT_PROMPT}]
