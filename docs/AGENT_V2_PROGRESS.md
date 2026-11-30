@@ -19,9 +19,9 @@
 | M3 工程视图 | 已实现并有浏览器证据 | 四视图、基线叠加、五类图表、审批工程差值与真实 ADB 数据验证；UI fixture 未覆盖生产数据库 artifact 路由 |
 | M4 多学科闭环 | 已实现并有原生/教材证据 | 真实舵面配平、几何/静裕度/约束寻优、任务积分、B747 纵横向矩阵/特征值；不宣称跨构型飞行验证 |
 | P1 | 已实现并定向验收 | 解析真值、寻优与工程 UI 证据见下文 |
-| P2 | 已实现并回归 | 22 工具 / 25,936 B，单一预算、8 个技能；原生/任务回执比较已补齐 |
+| P2 | 已实现并回归 | 22 工具 / 31,827 B，单一预算、8 个技能；原生/任务回执比较已补齐 |
 | P3 | 已实现并回归 | 一次无副作用文字自修；新增同设计点 CL/CD 审校。非全文语义认证 |
-| P4 / M5 | 进行中 | 12 例串行基准、关键重复、Trace 对账；生产仍为 M0，待验收部署 |
+| P4 / M5 | 未达标（Stage 5） | C1/C8 通过，C2 超预算，C3 480 s 超时，C4–C7/C9–C12 未跑完；当前源码 Docker 已部署 |
 
 独立裁判保持 null；当前 deepseek-v4.1-flash 不切换。测试使用临时目录，不写生产数据。
 下文为按时间追加的实施日志；较早条目中的“待补/尚未”以顶部当前状态和后续证据为准。
@@ -93,7 +93,7 @@ P1 补充：显式舵面混控、统一翼型 profile、配平工况覆盖/历�
 真实配平重跑及后端任务/模态核算通过；五位 MOD 是厚度修改而非反弯，未伪造反弯支持。反弯仍用来源坐标/CST。
 
 P2 工具与预算切片：绑定浏览器的模型固定获得19个入口，全部动作可通过 schema 查询完整契约；历史处理器、公开 API 与事件解码保留。
-实际 OpenAI JSON 为25,936 B（含默认 JSON 空格，不是 token 数），见 [tool-schemas.json](agent-v2/tool-schemas.json)。
+实际 OpenAI JSON 为31,827 B（含默认 JSON 空格，不是 token 数），见 [tool-schemas.json](agent-v2/tool-schemas.json)。
 删除正则工具披露、TodoList 及重复调用次数上限；五种 RunBudget 统一持久计费，工具/分析/Python/solver 原子预留，未知或失败不退款、不重放。
 真实 solver 回执只退未用预留量；旧回执缺字段不视为零。隔离 Python 统一进入 solver 池，避免脚本占设计池执行重求解。
 审批/锁/预算以所选真实动作判定，运行记录工具接口以保持 HITL 恢复一致；保存结果不确定仍暂停并发布明确回执。
@@ -133,3 +133,13 @@ API 审计 780/122/0，文档 71/0，Python cycles 121/0，vendored Python 模�
 Docker 单端口镜像 `webvsp:agent-optimization`/`webvsp-agent:agent-optimization` 已重建并启动，
 升级前数据备份在 `~/.local/state/webvsp/backups/p4-20261130T030829Z/data`；HTTP 和浏览器 smoke 通过。
 最终报告见 [FINAL_REPORT.md](agent-v2/FINAL_REPORT.md)。
+
+2026-11-30 Stage 1–4 交付、Stage 5 未达标：阶段 1 高频直接 schema/分析 digest/JSON 路径/统一 RunIndex；
+阶段 2 `vspkit` 预注入与回读；阶段 3 五步工作流与布局技能；阶段 4 选区上下文、候选叠加和工程卡片。
+门禁：后端 806 项、前端 678 + eval 12 项、ruff/typecheck/185 模块 cycles/lint/Python-live/queue 通过；
+API 审计 780/122/0，文档 79/0，Python cycles 122/0；22 个模型入口 / 31,827 B。
+真实评测：C1 4 calls 通过、C8 6 calls 通过；C2 6 calls 因 4 次上限未达标；C3 480 s 超时，
+未保存目标文件或完成 comp_mass/parasite/stability/sweep/render/trim；C4–C7/C9–C12 未在当前源码跑完。
+Docker 镜像 `a93242cd...`/`6b1069dd...` 已部署，升级前备份
+`~/.local/state/webvsp/backups/stage5-20261130T090159Z/data`，HTTP 与浏览器 smoke 通过。
+LangSmith 间歇 429；未完成用例不记为通过。详见 [FINAL_REPORT.md](agent-v2/FINAL_REPORT.md)。
