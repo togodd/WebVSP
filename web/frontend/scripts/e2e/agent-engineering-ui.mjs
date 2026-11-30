@@ -126,6 +126,24 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   assert.equal(selection.symmetry_copies, 2)
   assert.ok(Math.abs(selection.dimensions.TotalSpan - 4) < 1e-8)
   assert.ok(Math.abs(selection.dimensions.TotalArea - 2) < 1e-8)
+  const hud = page.getByTestId('selection-hud')
+  await hud.waitFor()
+  assert.match(await hud.textContent(), /Wing/)
+  assert.match(await hud.textContent(), /4\.00/)
+  const fuselageId = await page.evaluate(async () => {
+    const { useStore } = await import('/src/store.ts')
+    const id = useStore.getState().tree.geoms.find(geometry => geometry.type === 'Fuselage').id
+    useStore.getState().select(id)
+    return id
+  })
+  await page.waitForFunction(() => document.querySelector('[data-testid="selection-hud"]')?.textContent?.includes('Body'))
+  const liveContextSync = await page.evaluate(async fuselageId => {
+    const { useStore } = await import('/src/store.ts')
+    const wing = useStore.getState().tree.geoms.find(geometry => geometry.type === 'Wing')
+    useStore.getState().select(wing.id)
+    return { fuselageId, wingId: wing.id }
+  }, fuselageId)
+  await page.waitForFunction(() => document.querySelector('[data-testid="selection-hud"]')?.textContent?.includes('Wing'))
 
   await page.getByTestId('selection-hud-ai').click()
   const input = page.getByTestId('agent-input')
@@ -135,6 +153,7 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   assert.equal(await page.locator('.wb-msg.user').count(), 0, 'AI launcher must only prefill')
   await page.getByTestId('live-context-strip').waitFor()
   assert.match(await page.getByTestId('live-context-strip').textContent(), new RegExp(selected.name))
+  await page.screenshot({ path: '/tmp/webvsp-r5-viewport-hud.png', fullPage: false })
   const firstStarter = page.locator('.wb-starters button').first()
   await firstStarter.waitFor()
   assert.match(await firstStarter.textContent(), /Optimize selection|优化选中部件/)
@@ -197,7 +216,14 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   assert.equal(await ui.getByTestId('turn-deliverable').count(), 1)
   assert.equal(await ui.locator('.wb-design-summary').count(), 1, 'Only the turn card may render engineering summary')
   assert.match(await delivery.locator('.wb-convergence').textContent(), /Tight|Standard|Concept|未记录残差/)
+  assert.match(await delivery.locator('.wb-deliverable-head').textContent(), /candidate\.vsp3|Engineering deliverable|工程交付/)
   assert.ok(await delivery.getByRole('row').count() >= 2)
+  assert.equal(await delivery.getByTestId('delivery-actions').count(), 1)
+  const kpiText = await delivery.getByTestId('delivery-kpis').textContent()
+  const expectedMaxLd = Math.max(...fixture.analysis.data.cases.map(row => row.ld)).toFixed(2)
+  assert.match(kpiText, /Max L\/D/)
+  assert.match(kpiText, new RegExp(expectedMaxLd.replace('.', '\\.')))
+  assert.match(kpiText, /M=0\.0735/)
   await delivery.getByAltText('Native top, side, front and isometric engineering views').waitFor({ timeout: 30000 })
   await delivery.locator('.wb-evidence-image').click()
   await page.getByRole('dialog', { name: 'Native engineering views' }).waitFor()
@@ -206,8 +232,18 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
     await delivery.getByRole('tab', { name: label, exact: true }).click()
     assert.equal(await delivery.getByRole('tabpanel').getAttribute('aria-label'), label)
   }
+  const polarBest = delivery.locator('.wb-polar-best-bar')
+  await polarBest.waitFor()
+  const polarText = await polarBest.textContent()
+  assert.match(polarText, /Best L\/D|最佳 L\/D/)
+  assert.doesNotMatch(polarText, /CL —|CDtot —|L\/D —/)
+  const legend = await delivery.locator('.wb-receipt-plot figcaption span').allTextContents()
+  assert.ok(legend.some(text => text.startsWith('Base')))
+  assert.ok(legend.some(text => text.startsWith('Candidate')))
+  assert.equal(legend.some(text => /Candidate · Candidate/.test(text)), false)
+  assert.equal(new Set(legend).size, legend.length, 'Cl(y) legend contains duplicate series')
 
-  const wingChip = delivery.getByRole('button', { name: selected.name, exact: true })
+  const wingChip = delivery.locator('.wb-part-chip').filter({ hasText: selected.name }).first()
   await wingChip.click()
   await waitForPage(page, async () => {
     const { useCandidateView } = await import('/src/agent/candidateView.ts')
@@ -231,7 +267,7 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   assert.deepEqual(afterPreview.geoms, beforeModel.before.geoms)
 
   await page.evaluate(async () => (await import('/src/workspace/store.ts')).useWorkspaceFiles.getState().setOpen(true))
-  await delivery.getByRole('button', { name: /3D Cp \/ wake/ }).first().click()
+  await delivery.getByTestId('delivery-actions').getByRole('button', { name: /3D Cp \/ wake/ }).click()
   await waitForPage(page, async () => {
     const { useViewer } = await import('/src/viewer/store.ts')
     return useViewer.getState().open
@@ -248,6 +284,7 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   assert.equal(viewer.initialCase, viewer.best)
   assert.equal(await page.evaluate(async () => (await import('/src/workspace/store.ts')).useWorkspaceFiles.getState().open), false)
   await page.evaluate(async () => (await import('/src/viewer/store.ts')).useViewer.getState().close())
+  await page.screenshot({ path: '/tmp/webvsp-r5-workbench.png', fullPage: false })
   await delivery.screenshot({ path: '/tmp/webvsp-stage3-deliverable.png' })
 
   page.once('dialog', dialog => dialog.accept())
@@ -312,19 +349,20 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   await page.waitForFunction(() => !!window.__webvspFileIO && document.querySelector('[data-ready="1"]'))
   const persistedAfter = await page.evaluate(async () => {
     const stat = await window.__webvspFileIO.stat('/work/stage3-applied.vsp3')
-    await window.__webvspFileIO.openModel('/work/stage3-applied.vsp3')
-    const model = await window.__webvspEngine.request('GET', '/model')
-    const saved = Uint8Array.from(atob(await window.__webvspFileIO.read('/work/stage3-applied.vsp3')), char => char.charCodeAt(0))
+    const encoded = await window.__webvspFileIO.read('/work/stage3-applied.vsp3')
+    const saved = Uint8Array.from(atob(encoded), char => char.charCodeAt(0))
     const savedDigest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', saved)),
       value => value.toString(16).padStart(2, '0')).join('')
-    return { stat, model, savedDigest }
+    const reopened = await window.__webvspIsolated.runIsolatedPython(
+      { bytes: saved, name: 'persisted-workspace' }, 'pass', 'workspace-reopen')
+    window.__webvspIsolated.disposeIsolatedEngines()
+    return { stat, savedDigest, geometryCount: reopened.geometry_count }
   })
   assert.ok(persistedAfter.stat?.size > 0)
   assert.equal(persistedAfter.savedDigest, persisted.digest, JSON.stringify({
     before: persisted, after: persistedAfter,
   }))
-  await waitForPage(page, async () => (await window.__webvspEngine.request('GET', '/model')).geoms.length === 3)
-  assert.equal(persistedAfter.model.geoms.length, 3)
+  assert.equal(persistedAfter.geometryCount, 3)
 
   await page.evaluate(async () => {
     const { default: React } = await import('/node_modules/.vite/deps/react.js')
@@ -368,9 +406,11 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
     candidate_focus: true,
     preview_no_live_mutation: true,
     browser_context: context,
+    live_selection_sync: liveContextSync,
     viewer,
     apply_undo: true,
     workspace_reload: true,
+    persisted_native_geometry_count: persistedAfter.geometryCount,
     recommended_question_explicit_submit: true,
     browser_page_errors: pageErrors,
     browser_console_errors: fatalConsoleErrors,

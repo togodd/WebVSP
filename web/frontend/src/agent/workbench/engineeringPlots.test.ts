@@ -53,5 +53,6 @@ describe('engineering receipt charts',()=>{
     expect.stringContaining('Base'),expect.stringContaining('Candidate')]))
   expect(plots.find(p=>p.id==='spanwise')?.series.map(s=>s.label)).toEqual(expect.arrayContaining([
     expect.stringContaining('Base'),expect.stringContaining('Candidate')]))
+  expect(plots.flatMap(p=>p.series.map(s=>s.label)).some(label => /Candidate · Candidate/.test(label))).toBe(false)
  })
 })

@@ -53,7 +53,10 @@ export function deliverableKpis(payload: Record<string, unknown>): DeliverableKp
     const native = record(receipt.data)
     return Object.keys(native).length ? receipt : { ...receipt, data: record(receipt.digest) }
   })
-  const massReceipt = receipts.find((receipt) => receipt.analysis === 'comp_mass')
+  const preferred = (analysis: string) => receipts.find((receipt) =>
+    receipt.delivery_role === 'candidate' && receipt.analysis === analysis) ??
+    [...receipts].reverse().find((receipt) => receipt.analysis === analysis)
+  const massReceipt = preferred('comp_mass')
   const mass = record(record(massReceipt?.data).mass_properties)
   const lengthUnit = typeof payload.length_unit === 'string' ? payload.length_unit : 'native'
   const native: DeliverableKpi[] = [
@@ -62,18 +65,23 @@ export function deliverableKpis(payload: Record<string, unknown>): DeliverableKp
     { label: 'AR / MAC', value: `${numberText(wing.ar, 2)} / ${numberText(wing.mac, 3)}` },
     { label: 'Mass', value: numberText(mass.mass_kg ?? mass.mass, 3), unit: 'kg' },
   ]
-  const aero = receipts.find((receipt) => receipt.analysis === 'vspaero_sweep')
+  const aero = preferred('vspaero_sweep')
   const aeroData = record(aero?.data)
   const cases = Array.isArray(aeroData.cases) ? aeroData.cases.map(record) : []
   const bestCase = cases.filter((row) => finite(row.ld)).sort((a, b) => Number(b.ld) - Number(a.ld))[0]
-  const stability = receipts.find((receipt) => receipt.analysis === 'vspaero_stability')
+  const stability = preferred('vspaero_stability')
   const stabilityData = record(stability?.data)
   const rows = Array.isArray(stabilityData.rows) ? stabilityData.rows.map(record) : []
   const staticMargin = rows.map((row) => row.SM).find(finite)
-  const trim = receipts.find((receipt) => record(receipt.data).report || receipt.report)
+  const trim = receipts.find((receipt) => receipt.delivery_role === 'candidate' && (record(receipt.data).report || receipt.report)) ??
+    [...receipts].reverse().find((receipt) => record(receipt.data).report || receipt.report)
   const trimReport = record(record(trim?.data).report ?? trim?.report)
   const firstCase = cases[0]
-  const reference = record(aeroData.reference)
+  const reference = {
+    ...record(aeroData.reference),
+    ...record(aeroData.sweep_inputs),
+    ...record(aeroData.sweepInputs),
+  }
   const conditions = [
     finite(reference.MachStart) ? `M=${reference.MachStart}` : '',
     finite(reference.BetaStart) ? `β=${reference.BetaStart}°` : '',

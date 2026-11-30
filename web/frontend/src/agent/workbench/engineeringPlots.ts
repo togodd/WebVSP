@@ -17,7 +17,10 @@ export function engineeringPlots(
     const existing = plots.find((item) => item.id === plot.id)
     if (!existing) return plots.push(plot)
     const prefix = String(analysis ?? 'analysis')
-    existing.series.push(...plot.series.map((series) => ({ ...series, label: `${prefix} · ${series.label}` })))
+    existing.series.push(...plot.series.map((series) => ({
+      ...series,
+      label: series.label.startsWith(`${prefix} · `) ? series.label : `${prefix} · ${series.label}`,
+    })))
   }
   for (const receipt of receipts) {
     const native = record(receipt.data)
