@@ -64,10 +64,17 @@ def evaluation_delivery_mode(task: dict[str, Any] | None) -> str | None:
     if not configured or not configured.isdigit():
         return None
     remaining = int(configured) - int(task['budget'].get('model_used') or 0)
-    if remaining <= 0:
+    try:
+        output_paths = json.loads(os.getenv('WEBVSP_EVAL_OUTPUT_PATHS', '[]'))
+    except (TypeError, ValueError):
+        output_paths = []
+    if output_paths:
+        if remaining <= 0:
+            return 'final'
+        if remaining <= 3:
+            return 'save'
+    elif remaining <= 1:
         return 'final'
-    if remaining == 1:
-        return 'save'
     return None
 
 

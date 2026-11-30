@@ -58,11 +58,15 @@ def test_evaluation_context_warns_before_the_model_call_budget_is_exhausted(monk
     from app.agent3.agent_context import evaluation_delivery_mode, task_brief
 
     monkeypatch.setenv('WEBVSP_EVAL_MAX_MODEL_CALLS', '18')
+    monkeypatch.setenv('WEBVSP_EVAL_OUTPUT_PATHS', '["/work/deliverable.vsp3"]')
     task = {'status': 'active', 'objective': 'Build', 'stages': [], 'constraints': [], 'evidence_refs': [],
             'budget': {'analysis_used': 0, 'analysis_limit': 12, 'model_used': 15, 'model_limit': 96}}
     brief = json.loads(task_brief(task))
     assert brief['delivery_window'].startswith('Evaluation limit leaves 3 model calls')
+    task['budget']['model_used'] = 14
     assert evaluation_delivery_mode(task) is None
+    task['budget']['model_used'] = 15
+    assert evaluation_delivery_mode(task) == 'save'
     task['budget']['model_used'] = 17
     assert evaluation_delivery_mode(task) == 'save'
     task['budget']['model_used'] = 18
