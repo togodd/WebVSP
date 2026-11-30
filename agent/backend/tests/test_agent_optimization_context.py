@@ -59,13 +59,21 @@ def test_evaluation_context_warns_before_the_model_call_budget_is_exhausted(monk
 
     monkeypatch.setenv('WEBVSP_EVAL_MAX_MODEL_CALLS', '18')
     monkeypatch.setenv('WEBVSP_EVAL_OUTPUT_PATHS', '["/work/deliverable.vsp3"]')
+    monkeypatch.setenv('WEBVSP_EVAL_REQUIRED_TOOLS', '["vsp_analyze","vsp_mission"]')
+    monkeypatch.setenv('WEBVSP_EVAL_REQUIRED_ANALYSES', '["wave_drag"]')
     task = {'status': 'active', 'objective': 'Build', 'stages': [], 'constraints': [], 'evidence_refs': [],
             'budget': {'analysis_used': 0, 'analysis_limit': 12, 'model_used': 15, 'model_limit': 96}}
     brief = json.loads(task_brief(task))
     assert brief['delivery_window'].startswith('Evaluation limit leaves 3 model calls')
     assert brief['required_outputs'] == ['/work/deliverable.vsp3']
     assert 'workspace_save_candidate' in brief['delivery_action']
+    assert brief['required_tools'] == ['vsp_analyze', 'vsp_mission']
+    assert brief['required_analyses'] == ['wave_drag']
     task['budget']['model_used'] = 14
+    assert evaluation_delivery_mode(task) == 'requirements'
+    deliver_brief = json.loads(task_brief(task))
+    assert 'missing required_tools' in deliver_brief['delivery_action']
+    task['budget']['model_used'] = 12
     assert evaluation_delivery_mode(task) is None
     task['budget']['model_used'] = 15
     assert evaluation_delivery_mode(task) == 'deliver'

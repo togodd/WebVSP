@@ -43,6 +43,12 @@ def task_brief(task: dict[str, Any] | None) -> str:
             result[key] = [str(item)[:160] for item in value[:8]]
     budget = task.get("budget")
     if isinstance(budget, dict):
+        required_tools = evaluation_list("WEBVSP_EVAL_REQUIRED_TOOLS")
+        required_analyses = evaluation_list("WEBVSP_EVAL_REQUIRED_ANALYSES")
+        if required_tools:
+            result["required_tools"] = required_tools
+        if required_analyses:
+            result["required_analyses"] = required_analyses
         result["budget"] = {key: budget[key] for key in ("analysis_used", "analysis_limit", "model_used", "model_limit")
                             if type(budget.get(key)) is int}
         remaining = evaluation_model_calls_remaining(task)
@@ -60,7 +66,21 @@ def task_brief(task: dict[str, Any] | None) -> str:
                     "and answer with the path, SHA-256 and actual native dimensions. Do not preview PNG or "
                     "binary products with artifact_get."
                 )
+        elif remaining is not None and remaining <= 5 and (required_tools or required_analyses):
+            result["delivery_action"] = (
+                "The evaluation budget is nearing its limit. Complete only the missing required_tools "
+                "and required_analyses from the conversation receipts, save each required output, then answer. "
+                "Do not spend calls on optional API probes or duplicate analysis."
+            )
     return json.dumps(result, ensure_ascii=False)
+
+
+def evaluation_list(variable: str) -> list[str]:
+    try:
+        values = json.loads(os.getenv(variable, "[]"))
+    except (TypeError, ValueError):
+        return []
+    return [value for value in values[:12] if isinstance(value, str) and value] if isinstance(values, list) else []
 
 
 def evaluation_output_paths() -> list[str]:
@@ -93,6 +113,8 @@ def evaluation_delivery_mode(task: dict[str, Any] | None) -> str | None:
             return 'save'
         if remaining <= 3:
             return 'deliver'
+        if remaining <= 5 and (evaluation_list("WEBVSP_EVAL_REQUIRED_TOOLS") or evaluation_list("WEBVSP_EVAL_REQUIRED_ANALYSES")):
+            return 'requirements'
     elif remaining <= 1:
         return 'final'
     return None
@@ -116,6 +138,12 @@ class AgentContextMiddleware(AgentMiddleware):
                 request = request.override(tools=[])
             elif delivery_mode == 'save':
                 allowed = {'workspace_save_candidate', 'task_workbench'}
+                request = request.override(tools=[tool for tool in tools if getattr(tool, 'name', '') in allowed])
+            elif delivery_mode == 'requirements':
+                allowed = {
+                    *evaluation_list('WEBVSP_EVAL_REQUIRED_TOOLS'),
+                    'workspace_save_candidate', 'task_workbench',
+                }
                 request = request.override(tools=[tool for tool in tools if getattr(tool, 'name', '') in allowed])
             else:
                 allowed = {
