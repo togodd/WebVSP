@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { AgentWorkbench } from './agent/workbench/Workbench'
+import { useAgentLauncher } from './agent/workbench/launcher'
 import { EngineeringInspector } from './agent/EngineeringInspector'
 import { PythonConsole } from './console/PythonConsole'
 import { useConsole } from './console/consoleStore'
@@ -121,7 +122,18 @@ export function RightToolDock({ browser, editor, fullscreen }: { browser?: MWind
   const [approvalCount, setApprovalCount] = useState(0)
   const [widthLimit, setWidthLimit] = useState(760)
   const [dragging, setDragging] = useState(false)
+  const launch = useAgentLauncher(state => state.pending)
   const host = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!launch) return
+    setVisited(old => new Set([...old, 'agent']))
+    setDock(current => {
+      if (current.tool === 'agent' && current.open) return current
+      const next = { ...current, tool: 'agent' as Tool, open: true }
+      try { localStorage.setItem(KEY, JSON.stringify(next)) } catch { /* Storage is optional. */ }
+      return next
+    })
+  }, [launch])
   const buttons = useRef<(HTMLButtonElement | null)[]>([])
   const drag = useRef<{ x: number; width: number } | null>(null)
   const restoreWidth = useRef<number | null>(null)

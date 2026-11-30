@@ -29,6 +29,7 @@ class SelectionIn(BaseModel):
     id: str = Field(min_length=1, max_length=128)
     name: str = Field(max_length=160)
     type: str = Field(max_length=80)
+    dimensions: dict[str, float] = Field(default_factory=dict, max_length=16)
 
 
 class BrowserContextIn(BaseModel):
@@ -37,6 +38,8 @@ class BrowserContextIn(BaseModel):
     model_epoch: str | None = Field(default=None, max_length=128)
     values_revision: int = Field(ge=0)
     last_action: str | None = Field(default=None, max_length=240)
+    geometry_count: int = Field(default=0, ge=0, le=10_000)
+    length_unit: str = Field(default='native', max_length=16)
     active_selection: list[SelectionIn] = Field(default_factory=list, max_length=16)
 
 

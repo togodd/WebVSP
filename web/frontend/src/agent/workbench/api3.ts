@@ -120,10 +120,10 @@ export const agent3 = {
     request<{ task: A3Task }>(`/api/agent3/threads/${threadId}/engineering-task/budget`, {
       method: 'PATCH', body: JSON.stringify(budget),
     }),
-  turn: (threadId: string, text: string, clientMessageId?: string, attachmentIds: string[] = []) =>
+  turn: async (threadId: string, text: string, clientMessageId?: string, attachmentIds: string[] = []) =>
     request<{ run: { id: string }; thread_id: string; status: string; message?: A3Event }>(
       `/api/agent3/threads/${threadId}/turns`,
-      { method: 'POST', body: JSON.stringify({ text, browser_session_id: getEngineSessionId(), client_message_id: clientMessageId, attachment_ids: attachmentIds, browser_context: captureBrowserContext() }) },
+      { method: 'POST', body: JSON.stringify({ text, browser_session_id: getEngineSessionId(), client_message_id: clientMessageId, attachment_ids: attachmentIds, browser_context: await captureBrowserContext() }) },
     ),
   run: (runId: string) =>
     request<{ id: string; status: string }>(`/api/agent3/runs/${runId}`),

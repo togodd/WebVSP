@@ -28,6 +28,9 @@ export const api = {
   /** Every geom's bounding box, hidden ones too. */
   bboxAll: () => request<BBox | null>('GET', '/bbox/all'),
   mesh: (id: string) => request<ArrayBuffer>('GET', `/geoms/${enc(id)}/mesh`),
+  /** Native geometry parameter IDs, then one metadata read per ID. */
+  geomParmIds: (id: string) => request<string[]>('GET', `/geoms/${enc(id)}/parms`),
+  geomParm: (id: string, parm: string) => request<{ name: string; value: number; group: string; groupName?: string }>('GET', `/geoms/${enc(id)}/parms/${enc(parm)}`),
   /** Select a geom as a click in the 3D view does; toggle (a shift click) adds it or takes it out */
   pick: (id: string, toggle = false) => request('POST', '/pick', { id, toggle }),
   /** A geom's origin in the 3D view, and moving geoms by an offset (the move gizmo; one undo) */

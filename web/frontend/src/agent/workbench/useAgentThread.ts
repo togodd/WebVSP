@@ -16,6 +16,7 @@ import {
 import { AGENT_EVENT_TYPES } from './eventTypes'
 import { THREAD_KEY, type TurnDelivery } from './presentation'
 import { buildTranscript } from './transcript'
+import { useAgentLauncher } from './launcher'
 import { useAgentResources } from './useAgentResources'
 
 export function useAgentThread({
@@ -82,6 +83,13 @@ export function useAgentThread({
   useEffect(() => {
     onApprovalCount?.(pendingCount)
   }, [onApprovalCount, pendingCount])
+  const launch = useAgentLauncher(state => state.pending)
+  useEffect(() => {
+    if (!launch) return
+    setView('chat')
+    setDraft(current => current.trim() ? current : launch.text)
+    useAgentLauncher.getState().consume(launch.seq)
+  }, [launch])
 
   // Cursors are per thread: a new thread starts at sequence 1, so carrying the
   // previous thread's number would make the server skip every live event.
