@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from app.agent3.design.analysis_tool import analysis_digest
 from app.agent3.tool_output import project_output
 
@@ -285,4 +287,48 @@ def test_batch_mass_and_manual_reference_are_validated_before_browser_dispatch()
             'conditions': {'alpha_start_deg': 0, 'alpha_end_deg': 2, 'alpha_points': 2},
             'settings': {'Sref': 1.5, 'RefFlag': 1},
         })
+
+
+def test_accepted_analysis_is_reused_instead_of_relaunching_for_wake_tuning():
+    from types import SimpleNamespace
+    from app.agent3.design.analysis_tool import AnalyzeInput, execute
+
+    digest = 'a' * 64
+    source = SimpleNamespace(id='source', content_hash=digest)
+    prior = {
+        'ok': True,
+        'data': {
+            'analysis': 'vspaero_stability',
+            'digest': {
+                'analysis': 'vspaero_stability',
+                'snapshot_sha256': digest,
+                'reference': {
+                    'AlphaStart': 2.0, 'AlphaEnd': 2.0, 'AlphaNpts': 1,
+                    'MachStart': 0.088, 'Rho': 1.0,
+                },
+                'convergence': {'acceptable': True, 'grade': 'coarse'},
+            },
+            'evidence': {'artifact_ref': 'prior'},
+            'products': [],
+        },
+    }
+    store = SimpleNamespace(run_tool_results=lambda *_: [SimpleNamespace(payload=prior)])
+    tools = SimpleNamespace(
+        project_snapshot=lambda _: source,
+        runtime=SimpleNamespace(_thread_id='thread', _run_id='run', store=store),
+        browser=lambda *_: pytest.fail('accepted analysis must not launch again'),
+    )
+    args = AnalyzeInput(snapshot_ref='source', options={
+        'analysis': 'vspaero_stability',
+        'conditions': {'alpha_start_deg': 2, 'alpha_end_deg': 2, 'alpha_points': 1},
+        'settings': {
+            'MachStart': 0.088, 'Rho': 1.0,
+            'WakeNumIter': 32, 'NumWakeNodes': 80,
+        },
+    })
+    result = execute(tools, args)
+    assert result.ok
+    assert result.data['reused'] is True
+    assert result.data['solver_launches'] == 0
+    assert result.data['digest']['convergence']['acceptable'] is True
 

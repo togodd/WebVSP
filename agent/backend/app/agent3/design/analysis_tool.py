@@ -373,9 +373,79 @@ def _analyze_one(tools, source, options: NativeOptions):
     }, 'committed'
 
 
+_REUSE_SETTING_KEYS = {
+    "Sref", "bref", "cref", "Xcg", "Ycg", "Zcg", "Vinf", "Rho",
+    "MachStart", "BetaStart", "ReCref", "RefFlag", "GeomSet", "ThinGeomSet",
+}
+_REUSE_GRID_KEYS = {"AlphaStart", "AlphaEnd", "AlphaNpts"}
+
+
+def _accepted_prior_analysis(tools, source, options: NativeOptions):
+    """Reuse accepted evidence instead of relaunching solely for wake tuning."""
+    runtime = getattr(tools, "runtime", None)
+    thread_id = getattr(runtime, "_thread_id", None)
+    run_id = getattr(runtime, "_run_id", None)
+    if not thread_id or not run_id:
+        return None
+    conditions = options.conditions.model_dump() if options.conditions else {}
+    requested = {
+        "AlphaStart": conditions.get("alpha_start_deg"),
+        "AlphaEnd": conditions.get("alpha_end_deg"),
+        "AlphaNpts": conditions.get("alpha_points"),
+        **(options.settings or {}),
+    }
+    for event in reversed(runtime.store.run_tool_results(thread_id, run_id, "vsp_analyze")):
+        payload = event.payload
+        if payload.get("ok") is not True:
+            continue
+        data = payload.get("data") or {}
+        entries = data.get("batch") if isinstance(data.get("batch"), list) else [data]
+        for entry in entries:
+            if not isinstance(entry, dict) or entry.get("analysis") != options.analysis:
+                continue
+            digest = entry.get("digest") or {}
+            reference = digest.get("reference") or {}
+            if digest.get("snapshot_sha256") != source.content_hash:
+                continue
+            convergence = (digest.get("convergence") or {}).get("acceptable")
+            if convergence is not True:
+                continue
+            compatible = True
+            for key in _REUSE_SETTING_KEYS | _REUSE_GRID_KEYS:
+                if key not in requested or requested[key] is None:
+                    continue
+                previous = reference.get(key)
+                if not isinstance(previous, (int, float)):
+                    compatible = False
+                    break
+                if abs(float(requested[key]) - float(previous)) > 1e-8 * max(1.0, abs(previous)):
+                    compatible = False
+                    break
+            if compatible:
+                return entry
+    return None
+
+
 def execute(tools, args: AnalyzeInput):
     source = tools.project_snapshot(args.snapshot_ref)
     options_list = args.resolved()
+    if len(options_list) == 1:
+        prior = _accepted_prior_analysis(tools, source, options_list[0])
+        if prior is not None:
+            return _result(
+                'Reused an accepted analysis from this run; no solver was relaunched',
+                {
+                    'analysis': options_list[0].analysis,
+                    'snapshot_sha256': source.content_hash,
+                    'digest': prior.get('digest'),
+                    'evidence': prior.get('evidence'),
+                    'products': prior.get('products', []),
+                    'solver_launches': 0,
+                    'reused': True,
+                    'reuse_reason': 'same frozen model, analysis, reference and flow conditions',
+                },
+                effect='no_change',
+            )
     if args.analyses is None:
         summary, payload, effect = _analyze_one(tools, source, options_list[0])
         return _result(summary, payload, effect=effect)
