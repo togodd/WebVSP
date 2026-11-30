@@ -13,9 +13,29 @@
   --accent: #aab6c4;
   --accent-hover: #d3dce6;
   --accent-soft: rgba(210, 220, 232, 0.10);
+
+  /* Precision CAD semantics layered over the neutral Graphite ramp. */
+  --cad-blue: #5ca4e6;
+  --cad-blue-hi: #74b4ee;
+  --cad-blue-ink: #09111a;
+  --cad-blue-fg: #d5eaff;
+  --cad-blue-soft: rgba(92, 164, 230, 0.13);
+  --cad-blue-border: rgba(92, 164, 230, 0.40);
+  --cad-amber: #f0b45a;
+  --cad-amber-deep: #c9842c;
+  --cad-amber-soft: rgba(240, 180, 90, 0.13);
+  --cad-amber-border: rgba(240, 180, 90, 0.44);
+  --ctrl-orange: #f59e42;
+  --ctrl-orange-fill: rgba(245, 158, 66, 0.40);
   --success: #6fbf8f;
+  --success-soft: rgba(111, 191, 143, 0.13);
+  --success-border: rgba(111, 191, 143, 0.42);
   --warning: #d7b26a;
+  --warning-soft: rgba(215, 178, 106, 0.14);
+  --warning-border: rgba(215, 178, 106, 0.42);
   --danger: #d97d7d;
+  --danger-soft: rgba(217, 125, 125, 0.14);
+  --danger-border: rgba(217, 125, 125, 0.44);
   --fg-0: #e7edf4;
   --fg-1: #bac5d1;
   --fg-2: #8d99a7;
