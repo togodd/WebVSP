@@ -27,6 +27,9 @@ import numpy as np
 assert vsp_short is vsp
 assert abs(np.trapz([0, 1], [0, 1]) - .5) < 1e-12
 wing = vk.add_wing('Wing', 4, 2.2, taper=.45, sweep_le_deg=20, dihedral_deg=3, twist_tip_deg=-2)
+assert vsp.FindGeom(wing['geom_id']) == wing['geom_id']
+assert vsp.GetNumGeoms() == len(vsp.FindGeoms())
+assert len(vsp.GetGeomBBox(wing['geom_id'])) == 2
 vk.set_mass_props(wing['geom_id'],mass_kg=12,cg=(.2,0,0))
 vk.add_control_surface(wing['geom_id'], 'Elevon', .2, .8, .25, mode='pitch')
 vk.add_fuselage('Body', 3, .25, .3)
@@ -89,6 +92,8 @@ print(json.dumps(vk.set_mass_props(w['geom_id'],mass_kg=12,cg=(.2,0,0))))
   assert.equal(result.summary.vspaero.WakeNumIter, 24)
   assert.ok(result.summary.wing.mac > 0)
   assert.equal(result.summary.wing.airfoils.length, 2)
+  assert.equal(result.summary.geometries[0].parent, null)
+  assert.deepEqual(result.summary.geometries[0].origin, [0,0,0])
   assert.deepEqual(result.profiles.map(profile =>
     profile.profile.stations.map(station => station.shape_name)
   ), [
@@ -164,12 +169,12 @@ import json
 summary = vk.model_summary()
 wing = next(item for item in summary['geometries'] if item['name'] == 'Wing')
 moved = vk.translate_geometry(wing['id'], dz=.01)
-print(json.dumps({'summary': summary, 'moved': moved}, allow_nan=False))
+print(json.dumps({'wing': wing, 'moved': moved}, allow_nan=False))
 `, 'vspkit-attachment', { timeoutMs: 120000 })
     api.disposeIsolatedEngines()
     return JSON.parse(run.stdout.trim().split('\n').pop())
   }, ecrm)
-  const attachedWing = attachment.summary.geometries.find(item => item.name === 'Wing')
+  const attachedWing = attachment.wing
   assert.equal(attachment.moved.geom_id, attachedWing.id)
   assert.equal(attachment.moved.topology_preserved, true)
   assert.ok(attachment.moved.followed_count >= 4)

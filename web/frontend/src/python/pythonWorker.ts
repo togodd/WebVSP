@@ -134,9 +134,11 @@ async function setupLive(pyodide: PyodideInterface): Promise<void> {
 import sys
 import numpy as _webvsp_numpy
 import openvsp as _webvsp_openvsp
+import vspkit as _webvsp_vspkit
 sys.modules.setdefault('vsp', _webvsp_openvsp)
 if not hasattr(_webvsp_numpy, 'trapz') and hasattr(_webvsp_numpy, 'trapezoid'):
     _webvsp_numpy.trapz = _webvsp_numpy.trapezoid
+_webvsp_vspkit.install_compat()
 `)
 }
 

@@ -15,6 +15,27 @@ import re
 import openvsp as vsp
 
 
+def install_compat():
+    """Install small, read-only aliases used by legacy browser Python snippets.
+
+    These do not change OpenVSP behavior. They map common object-style probes
+    onto the supported string-ID facade so an Agent does not spend model calls
+    rediscovering the same ID contract.
+    """
+    vsp.GetNumGeoms = lambda: len(vsp.FindGeoms())
+    vsp.GetGeomID = lambda index: vsp.FindGeoms()[index]
+    vsp.FindGeom = lambda geom_id: geom_id if geom_id in vsp.FindGeoms() else None
+    vsp.GetGeomBBox = lambda geom_id: (
+        [float(value) for value in vsp.GetGeomBBoxMin(geom_id, 0, True)],
+        [float(value) for value in vsp.GetGeomBBoxMax(geom_id, 0, True)],
+    )
+    for axis in ('X', 'Y', 'Z'):
+        name = 'GetGeom%sPosParm' % axis
+        setattr(vsp, name, lambda geom_id, axis=axis: vsp.FindParm(
+            geom_id, '%s_Rel_Location' % axis, 'XForm'))
+    return vsp
+
+
 def _api(name):
     fn = getattr(vsp, name, None)
     if fn is None:
@@ -894,10 +915,18 @@ def model_summary():
         children = _direct_children(geom)
         if children:
             item['child_ids'] = children
+            item['children'] = children
+        item['children'] = item.get('children', [])
         xform = {name: value for name, value in _xform_readback(geom).items()
                  if value is not None and abs(value) > 1e-12}
         if xform:
             item['xform'] = xform
+        item['origin'] = [
+            _get(geom, 'X_Rel_Location', 'XForm') or 0.0,
+            _get(geom, 'Y_Rel_Location', 'XForm') or 0.0,
+            _get(geom, 'Z_Rel_Location', 'XForm') or 0.0,
+        ]
+        item['parent'] = item.get('parent_id')
         result["geometries"].append(item)
         if item["type"].lower() == "wing":
             dimensions = {
