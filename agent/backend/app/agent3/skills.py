@@ -116,12 +116,17 @@ LAYOUT_SECTIONS = {
     "conventional": "conventional-aircraft",
     "tube-and-wing": "conventional-aircraft",
     "flying-wing": "flying-wing-bwb",
+    "flying wing": "flying-wing-bwb",
     "bwb": "flying-wing-bwb",
+    "blended wing": "flying-wing-bwb",
     "canard": "canard-twin-boom",
     "twin-boom": "canard-twin-boom",
+    "twin boom": "canard-twin-boom",
     "supersonic": "supersonic-concept",
     "evtol": "evtol-propulsion",
+    "compound wing": "evtol-propulsion",
     "rotor": "evtol-propulsion",
+    "tube and wing": "conventional-aircraft",
     "redesign": "existing-model-redesign",
     "existing": "existing-model-redesign",
 }
@@ -136,7 +141,20 @@ def route_section(name: str, section: Any, available: set[str] | None = None):
     """
     if not isinstance(section, str):
         return name, section, None
-    routed = LAYOUT_SECTIONS.get(section.strip().lower())
+    normalized = section.strip().lower()
+    routed = LAYOUT_SECTIONS.get(normalized)
+    if routed is None:
+        # Models often append a translated category to a layout word. Route only
+        # unambiguous domain tokens; arbitrary headings remain real sections.
+        for token in (
+            'evtol', 'electric vertical', 'compound wing', 'rotor',
+            'flying wing', 'blended wing', 'bwb', 'twin boom', 'canard',
+            'supersonic', 'tube and wing', 'conventional', 'redesign',
+        ):
+            if token in normalized:
+                routed = LAYOUT_SECTIONS.get(token, LAYOUT_SECTIONS.get(token.replace(' ', '-')))
+                if routed:
+                    break
     if not routed or routed == name or (available is not None and routed not in available):
         return name, section, None
     return routed, None, section

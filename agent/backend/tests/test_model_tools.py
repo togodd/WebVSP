@@ -67,6 +67,8 @@ def test_skill_layout_sections_route_to_standalone_methods():
     assert route_section('vsp-modeling-recipes', 'conventional')[0] == 'conventional-aircraft'
     assert route_section('vsp-modeling-recipes', 'BWB')[0] == 'flying-wing-bwb'
     assert route_section('vsp-modeling-recipes', 'Review')[1] == 'Review'
+    assert route_section('vsp-modeling-recipes', 'compound wing / eVTOL') == (
+        'evtol-propulsion', None, 'compound wing / eVTOL')
     assert route_section('conventional-aircraft', 'conventional') == ('conventional-aircraft', 'conventional', None)
     assert route_section('vsp-modeling-recipes', 'bwb', {'vsp-modeling-recipes'}) == (
         'vsp-modeling-recipes', 'bwb', None)
