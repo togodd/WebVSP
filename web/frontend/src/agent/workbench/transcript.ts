@@ -2,7 +2,7 @@ import type { A3Event } from './api3'
 
 export type ToolRecord = ({ kind: 'tool'; call: A3Event; result?: A3Event }
   | { kind: 'tool'; call?: undefined; result: A3Event }) & { progress?: A3Event }
-type ReplyPart = ToolRecord | { kind: 'event'; event: A3Event }
+export type ReplyPart = ToolRecord | { kind: 'event'; event: A3Event }
 type RawReply = { kind: 'reply'; key: string; runId: string | null; events: A3Event[] }
 type UserMessage = { kind: 'user'; key: string; event: A3Event }
 

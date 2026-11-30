@@ -4,6 +4,8 @@ import { formatTokens, statusText } from './presentation'
 import { ReplyEvent } from './ReplyEvent'
 import { TaskProgress } from './TaskProgress'
 import { collectTurnDeliverable } from './delivery'
+import { CollapsedToolGroup } from './CollapsedToolGroup'
+import { groupReplyParts } from './toolTrail'
 import { TurnDeliverableCard } from './TurnDeliverableCard'
 import type { AgentThreadController } from './useAgentThread'
 export function ChatPanel({
@@ -90,17 +92,32 @@ export function ChatPanel({
             )
           }
           const deliverable = collectTurnDeliverable(entry.parts.filter(part => part.kind === 'tool'))
+          const displayParts = groupReplyParts(entry.parts)
           return (
             <article
               key={entry.key}
               className="wb-reply"
               aria-label={l('Agent 回复', 'Agent reply')}
             >
-              {entry.parts.map((part) =>
-                part.kind === 'tool' ? (
+              {displayParts.map((part) =>
+                part.kind === 'light' ? (
+                  <CollapsedToolGroup
+                    key={`light-${part.records[0]?.call?.seq ?? part.records[0]?.result?.seq}`}
+                    records={part.records}
+                    ended={
+                      entry.ended ||
+                      (thread?.status === 'idle' &&
+                        thread.last_seq === cursorFor(thread.id))
+                    }
+                    l={l}
+                    projectId={projectId}
+                    onWorkspace={onWorkspace}
+                    onOpen={() => setView('activity')}
+                  />
+                ) : part.kind === 'tool' ? (
                   <InlineToolCall
-                    key={part.call?.seq ?? part.result?.seq}
-                    record={part}
+                    key={part.record.call?.seq ?? part.record.result?.seq}
+                    record={part.record}
                     ended={
                       entry.ended ||
                       (thread?.status === 'idle' &&

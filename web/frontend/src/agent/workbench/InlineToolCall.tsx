@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { restoreAgentWorkspaceBatch } from '../workspaceBridge'
 import type { ToolRecord } from './transcript'
+import { parseSolverProgress, solverProgressText } from './solverProgress'
 
 type Localize = (chinese: string, english: string) => string
 
@@ -79,6 +80,8 @@ export function InlineToolCall({ record, ended, l, onOpen, projectId, onWorkspac
   const workspaceId = text(data?.workspace_id)
   const canUndo = tool === 'workspace_apply_change' && result?.ok === true && data?.effect_state === 'committed' && data?.receipt_state === 'trashed' && projectId && receiptId && workspaceId
   const stage = text(record.progress?.payload.stage)
+  const solverProgress = parseSolverProgress(record.progress?.payload.detail)
+  const solverText = solverProgressText(solverProgress)
   const stageLabels: Record<string, string> = { loading: l('加载原生引擎', 'Loading native engine'), model: l('模型已载入', 'Model loaded'), solver: l('求解器运行中', 'Solver running'), solver_output: l('求解器输出', 'Solver output') }
   async function restore() {
     if (!projectId || undo.busy) return
@@ -114,8 +117,11 @@ export function InlineToolCall({ record, ended, l, onOpen, projectId, onWorkspac
     </div>}
   </details>
   {!result && !ended && stage && <div className="wb-native-progress" role="status">
-    {stageLabels[stage] ?? stage}{typeof record.progress?.payload.solver_launches === 'number' ? ` · ${l('求解次数', 'Solves')} ${record.progress.payload.solver_launches}` : ''}
-    {typeof record.progress?.payload.detail === 'string' && <small>{record.progress.payload.detail}</small>}
+    {stage === 'solver_output' && solverText
+      ? `${l('VSPAERO 求解中', 'VSPAERO solving')} · ${solverText}`
+      : stageLabels[stage] ?? stage}
+    {typeof record.progress?.payload.solver_launches === 'number' ? ` · ${l('求解次数', 'Solves')} ${record.progress.payload.solver_launches}` : ''}
+    {typeof record.progress?.payload.detail === 'string' && !solverText && <small>{record.progress.payload.detail}</small>}
   </div>}
   {canUndo && <div className="wb-tool-body wb-receipt-actions">
     {!undo.restored && <button type="button" className="wb-link" disabled={undo.busy} onClick={() => void restore()}>{l('撤销清理', 'Undo cleanup')}</button>}
