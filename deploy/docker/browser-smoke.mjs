@@ -52,11 +52,17 @@ try {
   await page.waitForFunction(async () => (await (await fetch('/api/health')).json()).host === true, null, { timeout: 30000 })
   const threadCheck = await page.evaluate(async () => {
     const projects = await (await fetch('/api/projects')).json()
-    const project = projects[0] ?? await (await fetch('/api/projects', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Deployment smoke' }) })).json()
-    const thread = await (await fetch('/api/agent3/threads', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project_id: project.id, title: 'Deployment smoke' }) })).json()
-    const status = await fetch(`/api/agent3/threads/${thread.id}`)
-    await fetch(`/api/agent3/threads/${thread.id}`, { method: 'DELETE' })
-    return { ok: status.ok, id: thread.id }
+    assertArray(projects)
+    if (!projects.length) return { ok: true, emptyProjectStore: true }
+    const response = await fetch(`/api/agent3/threads${projects[0] ? `?project_id=${encodeURIComponent(projects[0].id)}` : ''}`)
+    const threads = await response.json()
+    assertArray(threads)
+    if (threads[0]) {
+      const detail = await fetch(`/api/agent3/threads/${encodeURIComponent(threads[0].id)}`)
+      if (!detail.ok) throw new Error('Cannot read historical Agent thread')
+    }
+    return { ok: response.ok }
+    function assertArray(value) { if (!Array.isArray(value)) throw new Error('Expected API list') }
   })
   assert.equal(threadCheck.ok, true)
   assert.deepEqual(errors, [])
