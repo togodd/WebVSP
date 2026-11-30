@@ -59,6 +59,13 @@ class AnalyzeInput(Strict):
 
     @model_validator(mode="after")
     def known_analyses(self):
+        requested = self.analyses or [self.options.analysis]
+        aerodynamic = {"vspaero_sweep", "vspaero_stability"}
+        if aerodynamic.intersection(requested) and self.options.conditions is None:
+            raise ValueError(
+                "analyses containing vspaero_sweep or vspaero_stability require "
+                "options.conditions with a valid alpha grid"
+            )
         if self.analyses is None:
             return self
         if len(set(self.analyses)) != len(self.analyses):
@@ -134,6 +141,80 @@ def _reference(data):
     return data.get("reference")
 
 
+def _convergence_hint(analysis: str, data: dict[str, Any], reference: dict[str, Any]) -> dict[str, Any] | None:
+    """Turn failed native convergence into bounded, actionable diagnostics."""
+    residuals: list[float | None] = []
+    failed_cases = negative_drag_cases = 0
+    if analysis == "vspaero_stability":
+        histories = data.get("convergence") or []
+        residuals = [row.get("max_log10_residual") if isinstance(row, dict) else None
+                     for row in histories]
+        for case in data.get("stability") or []:
+            fields = case.get("fields") if isinstance(case, dict) else None
+            values = (fields or {}).get("CD_Total")
+            if isinstance(values, list) and values and isinstance(values[0], (int, float)) and values[0] < 0:
+                negative_drag_cases += 1
+        failed_cases = max(
+            sum(not isinstance(value, (int, float)) or not math.isfinite(value) or value > -2
+                for value in residuals),
+            negative_drag_cases,
+        )
+    elif analysis == "vspaero_sweep":
+        cases = data.get("cases") or []
+        residuals = [row.get("log10_max_residual") if isinstance(row, dict) else None
+                     for row in cases]
+        negative_drag_cases = sum(
+            isinstance(row, dict) and isinstance(row.get("cd"), (int, float)) and row["cd"] < 0
+            for row in cases
+        )
+        failed_cases = sum(
+            not isinstance(row, dict)
+            or bool(row.get("invalid"))
+            or row.get("converged") is False
+            or not isinstance(row.get("log10_max_residual"), (int, float))
+            or not math.isfinite(row.get("log10_max_residual"))
+            or row["log10_max_residual"] > -2
+            or isinstance(row.get("cd"), (int, float)) and row["cd"] < 0
+            for row in cases
+        )
+    else:
+        return None
+
+    numeric = [value for value in residuals if isinstance(value, (int, float)) and math.isfinite(value)]
+    missing = len(numeric) != len(residuals)
+    max_residual = max(numeric) if numeric else None
+    unconverged = missing or not residuals or (max_residual is not None and max_residual > -2)
+    if not unconverged and failed_cases == 0:
+        return None
+
+    sweep_inputs = data.get("sweep_inputs") or {}
+    merged = {**reference, **sweep_inputs}
+    geom_set = merged.get("GeomSet")
+    wake = merged.get("WakeNumIter")
+    actions = []
+    if isinstance(geom_set, (int, float)) and geom_set >= 0:
+        actions.append(
+            "Use VLM for uncut lifting surfaces: configure_vspaero(mode='vlm') "
+            "(GeomSet=-1, ThinGeomSet=0), then rerun the same frozen snapshot."
+        )
+    if isinstance(wake, (int, float)) and wake < 15:
+        actions.append("Increase WakeNumIter to 20-32 while keeping other flow settings equal.")
+    if negative_drag_cases:
+        actions.append(
+            "Do not use negative-drag evidence; inspect geometry-set selection and intersections before rerunning."
+        )
+    if not actions:
+        actions.append("Rerun this exact snapshot with higher wake iterations and verify the native setup/readback.")
+    return {
+        "status": "invalid_nonphysical" if negative_drag_cases else "unconverged",
+        "max_log10_residual": max_residual,
+        "failed_cases": failed_cases,
+        "negative_drag_cases": negative_drag_cases,
+        "actions": actions,
+        "evidence_scope": "Diagnostic suggestions only; the returned coefficients remain unusable until a converged rerun.",
+    }
+
+
 def analysis_digest(evidence: dict[str, Any], products: list[dict[str, Any]]) -> dict[str, Any]:
     """A stable, <4 KiB engineering view; the full receipt stays in the artifact."""
     data = evidence.get("data") or {}
@@ -149,6 +230,10 @@ def analysis_digest(evidence: dict[str, Any], products: list[dict[str, Any]]) ->
         "artifact_ref": (evidence.get("evidence") or {}).get("artifact_ref"),
     }
     analysis = evidence.get("analysis")
+    reference = digest["reference"]
+    hint = _convergence_hint(analysis, data, reference if isinstance(reference, dict) else {})
+    if hint:
+        digest["convergence_hint"] = hint
     if analysis == "vspaero_stability":
         rows = []
         for item in (data.get("stability") or [])[:12]:

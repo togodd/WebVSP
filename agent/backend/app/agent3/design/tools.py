@@ -127,7 +127,7 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
             host="page", effect="artifact", approval="auto", timeout_s=180)
         from .analysis_tool import AnalyzeInput, execute as analyze_native
         self.register("vsp_analyze", AnalyzeInput, lambda a: analyze_native(self, a),
-            "Analyze a frozen snapshot_ref. options.analysis selects VSPAERO sweep/stability (-stab), mass, parasite/wave drag, blade elements, geometry/intersection/FEA or CAD export; analyses=['comp_mass','vspaero_stability'] runs several on that snapshot with shared options. Returns bounded digests and artifact refs; read artifact_get instead of rerunning. Exact model/flow/reference binding; identical solves reuse artifacts. Raw results do not certify flight performance.",
+            "Analyze a frozen snapshot_ref. options.analysis selects VSPAERO sweep/stability (-stab), mass, parasite/wave drag, blade elements, geometry/intersection/FEA or CAD export; analyses=['comp_mass','vspaero_stability'] runs several on that snapshot with shared options and requires conditions for VSPAERO. Returns bounded digests, convergence_hint and artifact refs; apply the hint then rerun the same frozen snapshot. Read artifact_get instead of repeatedly solving. Exact model/flow/reference binding; identical solves reuse artifacts. Raw results do not certify flight performance.",
             host="page", effect="artifact", approval="auto", timeout_s=300)
         from .python_tool import PythonInput, execute
         self.register("vsp_python", PythonInput, lambda a: execute(self, a),

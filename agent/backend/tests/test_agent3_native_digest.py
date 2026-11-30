@@ -43,6 +43,39 @@ def test_stability_digest_keeps_coefficients_and_stays_small():
     assert len(json.dumps(digest, ensure_ascii=False)) < 4000
 
 
+def test_unconverged_stability_digest_suggests_vlm_and_more_wake_iterations():
+    evidence = _stability_evidence()
+    evidence["data"]["sweep_inputs"].update(GeomSet=0, ThinGeomSet=-1, WakeNumIter=5)
+    evidence["data"]["convergence"] = [{"max_log10_residual": -1.2}]
+    evidence["data"]["stability"][0]["fields"]["CD_Total"] = [-0.002]
+    hint = analysis_digest(evidence, [])["convergence_hint"]
+    assert hint["status"] == "invalid_nonphysical"
+    assert hint["max_log10_residual"] == -1.2
+    assert hint["negative_drag_cases"] == 1
+    assert "mode='vlm'" in hint["actions"][0]
+    assert "20-32" in hint["actions"][1]
+
+
+def test_sweep_digest_flags_invalid_cases_and_has_no_hint_when_converged():
+    evidence = _stability_evidence()
+    evidence["analysis"] = "vspaero_sweep"
+    evidence["data"] = {
+        "cases": [
+            {"alpha_deg": 0, "cl": .4, "cd": .03, "log10_max_residual": -3, "converged": True},
+            {"alpha_deg": 2, "cl": float("nan"), "cd": -0.1, "log10_max_residual": 0, "converged": False,
+             "invalid": "non-finite"},
+        ],
+        "sweep_inputs": {"GeomSet": 0, "ThinGeomSet": -1, "WakeNumIter": 8},
+    }
+    hint = analysis_digest(evidence, [])["convergence_hint"]
+    assert hint["failed_cases"] == 1
+    assert hint["negative_drag_cases"] == 1
+    evidence["data"]["cases"] = [
+        {"alpha_deg": 0, "cl": .4, "cd": .03, "log10_max_residual": -3, "converged": True}]
+    evidence["data"]["sweep_inputs"].update(GeomSet=-1, ThinGeomSet=0, WakeNumIter=24)
+    assert "convergence_hint" not in analysis_digest(evidence, [])
+
+
 def test_sweep_digest_summarises_cases_without_spanwise_arrays():
     evidence = _stability_evidence()
     evidence["analysis"] = "vspaero_sweep"
@@ -122,7 +155,9 @@ def test_identical_native_solve_reuses_hash_verified_artifact():
         payload=lambda _: {},snapshot_label=lambda _:'Wing',_snapshot_bytes=lambda _:b'',save=save,
         state=SimpleNamespace(database=SimpleNamespace(list_artifacts=lambda _:records,get_artifact=lambda _:None),
                               artifacts=SimpleNamespace(read_bytes=lambda digest:blobs[digest])))
-    args = AnalyzeInput(snapshot_ref='source',options={'analysis':'vspaero_stability'})
+    args = AnalyzeInput(snapshot_ref='source',options={
+        'analysis':'vspaero_stability',
+        'conditions':{'alpha_start_deg':0,'alpha_end_deg':0,'alpha_points':1}})
     first,second = execute(tools,args),execute(tools,args)
     assert first.data['solver_launches'] == 1
     assert second.data['cache_hit'] is True and second.data['solver_launches'] == 0
@@ -169,7 +204,9 @@ def test_batch_analyses_share_one_frozen_source_and_return_one_compact_result():
             artifacts=SimpleNamespace(read_bytes=lambda digest: blobs[digest]),
         ),
     )
-    args = AnalyzeInput(snapshot_ref='source', options={'analysis': 'vspaero_stability'},
+    args = AnalyzeInput(snapshot_ref='source', options={
+                            'analysis': 'vspaero_stability',
+                            'conditions': {'alpha_start_deg': 0, 'alpha_end_deg': 0, 'alpha_points': 1}},
                         analyses=['vspaero_stability', 'comp_mass'])
     result = execute(tools, args)
     assert snapshots == ['source']
@@ -180,4 +217,21 @@ def test_batch_analyses_share_one_frozen_source_and_return_one_compact_result():
     assert all('data' not in item and 'results' not in item for item in result.data['batch'])
     assert calls.count('native_analysis') == 2
     assert {record.type for record in records} == {'native_analysis_json'}
+
+
+def test_batch_vspaero_requires_an_alpha_grid_before_browser_dispatch():
+    import pytest
+    from pydantic import ValidationError
+    from app.agent3.design.analysis_tool import AnalyzeInput
+
+    with pytest.raises(ValidationError, match="require options.conditions"):
+        AnalyzeInput(snapshot_ref='source', options={'analysis': 'comp_mass'},
+                     analyses=['comp_mass', 'vspaero_stability'])
+    with pytest.raises(ValidationError, match="require options.conditions"):
+        AnalyzeInput(snapshot_ref='source', options={'analysis': 'vspaero_sweep'})
+    valid = AnalyzeInput(snapshot_ref='source', options={
+        'analysis': 'comp_mass',
+        'conditions': {'alpha_start_deg': -2, 'alpha_end_deg': 4, 'alpha_points': 4}},
+        analyses=['comp_mass', 'vspaero_sweep'])
+    assert [item.analysis for item in valid.resolved()] == ['comp_mass', 'vspaero_sweep']
 
