@@ -1022,7 +1022,13 @@ def api_hint(error):
 
 def find_api(keyword=""):
     text = str(keyword).lower()
-    return sorted(name for name in dir(vsp) if not name.startswith("_") and (not text or text in name.lower()))
+    native = {name for name in dir(vsp) if not name.startswith("_") and text in name.lower()}
+    helpers = {
+        'vk.' + name for name, value in globals().items()
+        if callable(value) and not name.startswith('_')
+        and getattr(value, '__module__', '') == __name__ and text in name.lower()
+    }
+    return sorted(native | helpers)
 
 
 def find_parms(geom_id, keyword=""):
