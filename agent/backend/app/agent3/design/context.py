@@ -46,6 +46,7 @@ class ContextTools:
         *,
         mutates: bool = False,
     ):
+        from .error_detail import bounded_error_detail
         if not getattr(self.runtime, "_browser_session", None) or not getattr(
             self.runtime, "_browser_run", None
         ):
@@ -69,7 +70,7 @@ class ContextTools:
             )
             raise ScopeError(
                 code,
-                str(error)[:400],
+                bounded_error_detail(error),
                 action,
                 effect=state,
                 retryable=state == "no_change"
@@ -77,7 +78,7 @@ class ContextTools:
             ) from error
         except Exception as error:
             detail = (
-                str(error)[:300] if str(error) else "No confirmed browser response."
+                bounded_error_detail(error, 300) if str(error) else "No confirmed browser response."
             )
             raise ScopeError(
                 "OUTCOME_UNKNOWN" if mutates else "BROWSER_TOOL_FAILED",
@@ -91,9 +92,9 @@ class ContextTools:
             code = str(result.get("code", "BROWSER_TOOL_FAILED"))[:64]
             if result.get("effect_state") == "no_change":
                 effect = "no_change"
-            message = str(
+            message = bounded_error_detail(
                 result.get("message", "The browser could not complete the request.")
-            )[:400]
+            )
             if (
                 "Sweep_Location equal to Sec_Sweep_Location" in message
                 or "PARAMETER_CONSTRAINT" in message
