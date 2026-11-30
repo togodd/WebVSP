@@ -235,12 +235,13 @@ _ATX_HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*)|$)")
 _CODE_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 
 
-def model_sections(body: str, section: int | None = None) -> dict[str, Any]:
+def model_sections(body: str, section: int | str | None = None) -> dict[str, Any]:
     """Outline a verified skill body; a 1-based selector returns only that section.
 
     Each ATX heading starts a section, including subheadings. A nonempty preface
     (or a headingless body) is a section with no heading and level 0. The
     indices identify text only within this version/digest, not across versions.
+    A string selector may be a numeric index or an unambiguous heading.
     """
     sections: list[dict[str, Any]] = []
     starts: list[int] = []
@@ -281,6 +282,22 @@ def model_sections(body: str, section: int | None = None) -> dict[str, Any]:
 
     if section is None:
         return {"body": body, "sections": sections, "section": None}
+    if isinstance(section, str):
+        requested = section.strip()
+        if requested.isdigit():
+            section = int(requested)
+        else:
+            matches = [entry for entry in sections
+                       if entry["heading"] and entry["heading"].casefold() == requested.casefold()]
+            if not matches:
+                matches = [entry for entry in sections
+                           if entry["heading"] and requested.casefold() in entry["heading"].casefold()]
+            if len(matches) != 1:
+                headings = [entry["heading"] for entry in sections if entry["heading"]]
+                detail = "匹配多个分节：" + ", ".join(item["heading"] for item in matches) if matches \
+                    else "可用标题：" + (", ".join(headings) if headings else "无")
+                raise ValueError(f"无效的 Skill 分节：{section}（{detail}）")
+            section = matches[0]["index"]
     if type(section) is not int or not 1 <= section <= len(starts):
         raise ValueError(f"无效的 Skill 分段编号：{section}（可用分段数：{len(starts)}）")
     end = starts[section] if section < len(starts) else len(body)

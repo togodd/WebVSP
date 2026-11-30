@@ -138,6 +138,8 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
             "Returns stdout, native geometry readback and a new candidate_ref. No live model or user workspace access. "
             "API handles are strings, not objects: GetNumXSec(GetXSecSurf(g,0)), not surf.GetNumXSec(). "
             "AddGeom(type,parent='') takes a parent, not a label; use SetGeomName. "
+            "Control surfaces use AddSubSurf(wing_id, SS_CONTROL), not AddControlSurface; "
+            "Taper/Root_Chord/Twist are XSec station parameters, not WingGeom. "
             "Use full OpenVSP APIs for scripts or algorithms; inspect native readbacks and analyse before promoting. "
             "Network and persistent storage are blocked. Globals are fresh; imported package state persists within this run.",
             host="page", effect="artifact", approval="auto", timeout_s=300)

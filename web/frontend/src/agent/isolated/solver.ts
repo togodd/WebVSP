@@ -56,10 +56,13 @@ export async function runSweep(
   }
 
   const { conditions, settings = {} } = request
+  const aliases: Record<string, string> = { WakeIters: 'WakeNumIter' }
+  const normalized = Object.fromEntries(Object.entries(settings).map(([key, value]) => [aliases[key] ?? key, value]))
   await call('setVspFileName', `${BASE}.vsp3`)
   const container = await sweepSettingContainer()
-  const { GeomSet: geomSetOverride, ThinGeomSet: thinSetOverride, ...sweepSettings } = settings
+  const { GeomSet: geomSetOverride, ThinGeomSet: thinSetOverride, ...sweepSettings } = normalized
   for (const [key, value] of Object.entries(sweepSettings)) {
+    if (key === 'Stability') throw new Error("Select the 'stability' analysis mode; do not pass a VSPAERO override named Stability")
     if (!sweepConfigKeys.includes(key) || !finite(value))
       throw new Error(`Unsupported VSPAERO override ${key}`)
     const parm = await settingParm(container, key)

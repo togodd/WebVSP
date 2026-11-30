@@ -198,7 +198,18 @@ def test_model_sections_handles_a_skill_without_markdown_headings():
     assert skills.model_sections("") == {"body": "", "section": None, "sections": []}
 
 
-@pytest.mark.parametrize("selector", [0, -1, 2, False, True, "1", 1.0])
+def test_model_sections_accepts_numeric_and_unambiguous_heading_selectors():
+    body = "# Review\n\nCite the run ID.\n\n## 收敛校核\n\nUse the fine mesh.\n\n## 结果\n\nReport."
+    assert skills.model_sections(body, "1")["section"] == 1
+    assert skills.model_sections(body, "Review")["section"] == 1
+    assert skills.model_sections(body, "结果")["body"] == "## 结果\n\nReport."
+    with pytest.raises(ValueError, match="匹配多个分节"):
+        skills.model_sections(body + "\n\n## 结果\n\nDuplicate.", "结果")
+    with pytest.raises(ValueError, match="可用标题"):
+        skills.model_sections(body, "missing")
+
+
+@pytest.mark.parametrize("selector", [0, -1, 2, False, True, 1.0])
 def test_model_sections_rejects_out_of_range_and_noninteger_selectors(selector):
     with pytest.raises(ValueError, match="可用分段数：1"):
         skills.model_sections("# Review\n\nCite the run ID.", selector)

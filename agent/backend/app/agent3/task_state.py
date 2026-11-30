@@ -39,7 +39,7 @@ class RunBudget(Schema):
     model_used: int = Field(default=0, ge=0)
     tool_limit: int = Field(default=160, ge=0)
     tool_used: int = Field(default=0, ge=0)
-    python_limit: int = Field(default=12, ge=0)
+    python_limit: int = Field(default=24, ge=0)
     python_used: int = Field(default=0, ge=0)
     solver_limit: int = Field(default=160, ge=0)
     solver_used: int = Field(default=0, ge=0)
