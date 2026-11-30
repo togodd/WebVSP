@@ -127,7 +127,7 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
             host="page", effect="artifact", approval="auto", timeout_s=180)
         from .analysis_tool import AnalyzeInput, execute as analyze_native
         self.register("vsp_analyze", AnalyzeInput, lambda a: analyze_native(self, a),
-            "Analyze a frozen snapshot_ref. options.analysis selects VSPAERO sweep/stability (-stab), mass, parasite/wave drag, blade elements, geometry/intersection/FEA or CAD export; analyses=['comp_mass','vspaero_stability'] runs several on that snapshot with shared options and requires conditions for VSPAERO. settings: WakeNumIter, NumWakeNodes (RootWakeNodes alias). Returns bounded digests, convergence_hint and artifact refs; apply the hint and rerun that snapshot. Use artifact_get to avoid re-solves. Exact model/flow/reference binding; identical solves reuse artifacts. Raw results do not certify flight.",
+            "Analyze a frozen snapshot_ref. options.analysis selects VSPAERO sweep/stability (-stab), mass, parasite/wave drag, blade elements, geometry/intersection/FEA or CAD export; analyses=['comp_mass','vspaero_stability'] runs several on that snapshot with shared options and requires conditions for VSPAERO. comp_mass requires options.mass; explicit Sref/bref/cref imply RefFlag=0. settings: WakeNumIter, NumWakeNodes. Use returned convergence_hint and artifact_get instead of re-solving. Model/flow/reference bind; identical solves reuse artifacts. Raw results do not certify flight.",
             host="page", effect="artifact", approval="auto", timeout_s=300)
         from .python_tool import PythonInput, execute
         self.register("vsp_python", PythonInput, lambda a: execute(self, a),
