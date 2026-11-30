@@ -131,14 +131,14 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
             host="page", effect="artifact", approval="auto", timeout_s=300)
         from .python_tool import PythonInput, execute
         self.register("vsp_python", PythonInput, lambda a: execute(self, a),
-            "Run Python with openvsp/numpy/scipy on frozen snapshot_ref in an isolated engine; returns stdout, native readback and candidate_ref. No live model/workspace. vk is pre-imported: "
-            "vk.add_wing(name,span,area,**opts)->dict; vk.add_wing_panels(name,[{span,root_chord,tip_chord,...}],sym)->dict; "
+            "Run openvsp/numpy/scipy Python on frozen snapshot_ref in an isolated engine; returns stdout, readback and candidate_ref. No live model/workspace. vk is pre-imported: "
+            "vk.add_wing(name,span,area,taper=1,sweep_le_deg=0,dihedral_deg=0,twist_tip_deg=0,airfoil='2412',sym='xz',x=0,y=0,z=0,rotate_x=0)->dict; "
+            "vk.add_wing_panels(name,[{span,root_chord,tip_chord,...}],sym)->dict; "
             "vk.add_fuselage(name,length,sections=[{x,width,height,shape}],...)->dict; sections:2..64; "
             "vk.add_prop(name,diameter,blades,x,y,z,normal,rpm,ct,cp); "
-            "vk.add_control_surface(geom_id,name,u_start,u_end,chord_frac,mode,group_name); mode='elevon' creates pitch+roll groups; "
-            "vk.set_airfoil(geom_id,spec) supports NACA/CST/points/six_series; "
-            "vk.vspaero_settings() reads Sref/bref/cref/Xcg/...; vk.configure_vspaero(sref=,bref=,cref=,xcg=,vinf=,mach=,rho=,geom_set=,...); vk.model_summary(); vk.find_api(keyword); vk.find_parms(geom_id,keyword). "
-            "add_* uses geom_id. Every write is read back. Globals are fresh; imported packages persist. Network/storage are blocked.",
+            "vk.add_control_surface(geom_id,name,u_start,u_end,chord_frac,mode,group_name); mode='elevon' creates pitch+roll; "
+            "vk.set_airfoil(geom_id,spec); vk.vspaero_settings(); vk.configure_vspaero(sref=,xcg=,...); vk.model_summary(); vk.find_api(k); "
+            "add_* uses geom_id. Every write is read back. Globals fresh; packages persist. Network/storage blocked.",
             host="page", effect="artifact", approval="auto", timeout_s=300)
         from .comp_mass import CompMassInput, calculate
         self.register("geometry_comp_mass", CompMassInput, lambda a: calculate(self, a),
