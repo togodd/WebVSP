@@ -97,6 +97,14 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
     await call('liveAnalysisDefaults', analysis)
     const names = await call<string[]>('liveAnalysisInputNames', analysis)
     const override = { ...options.inputs }
+    if (options.analysis === 'blade_element') {
+      if (override.PropID?.type !== 'string' || override.PropID.values.length !== 1 ||
+          typeof override.PropID.values[0] !== 'string' || !override.PropID.values[0]) {
+        throw new Error('BladeElement requires PropID as one native geometry ID string')
+      }
+      override.ExportBEMFlag = { type: 'int', values: [1] }
+      override.BEMFileName ??= { type: 'string', values: ['/work/blade_element.bem'] }
+    }
     if (options.analysis === 'export_cad') {
       override.WriteCSVFlag = { type: 'int', values: [1] }
       override.WriteMFileFlag = { type: 'int', values: [0] }

@@ -151,6 +151,26 @@ class NativeReceipt(Strict):
     data: dict[str, Any] | None = None
 
 
+def _normalize_native_options(options: NativeOptions) -> NativeOptions:
+    """Apply the root-producing native BladeElement export contract."""
+    if options.analysis != "blade_element":
+        return options
+    inputs = dict(options.inputs)
+    prop = inputs.get("PropID")
+    if prop is None or prop.type != "string" or len(prop.values) != 1 or not isinstance(prop.values[0], str) or not prop.values[0]:
+        raise ValueError(
+            "blade_element requires inputs.PropID={type:'string',values:[native geometry ID]}. "
+            "The tool supplies ExportBEMFlag=1 and a /work output path."
+        )
+    file_input = inputs.get("BEMFileName")
+    if file_input is None:
+        inputs["BEMFileName"] = NativeInput(type="string", values=["/work/blade_element.bem"])
+    elif file_input.type != "string" or len(file_input.values) != 1:
+        raise ValueError("blade_element BEMFileName must contain one string path")
+    inputs["ExportBEMFlag"] = NativeInput(type="int", values=[1])
+    return options.model_copy(update={"inputs": inputs})
+
+
 def _one(value):
     if isinstance(value, list) and len(value) == 1:
         return value[0]
@@ -347,6 +367,7 @@ def analysis_digest(evidence: dict[str, Any], products: list[dict[str, Any]]) ->
 
 
 def _analyze_one(tools, source, options: NativeOptions):
+    options = _normalize_native_options(options)
     from .validation import _invalid_host
     from .receipt_schemas import SolverBuild
     build = (tools.browser("solver_build", {}, SolverBuild).solver_build
