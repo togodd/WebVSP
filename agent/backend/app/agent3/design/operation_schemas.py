@@ -369,6 +369,13 @@ class TransformGeometry(Strict):
     translation: tuple[Number, Number, Number] | None = None
     rotation_deg: tuple[Number, Number, Number] | None = None
 
+    @field_validator("translation", "rotation_deg", mode="before")
+    @classmethod
+    def json_array_to_vector(cls, value):
+        # Strict models do not coerce JSON arrays to tuples, while the model-facing
+        # schema correctly advertises a three-number array.
+        return tuple(value) if isinstance(value, list) else value
+
     @model_validator(mode="after")
     def has_transform(self):
         if self.translation is None and self.rotation_deg is None:

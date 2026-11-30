@@ -28,3 +28,20 @@ def test_all_native_topology_edits_have_a_model_facing_schema():
     EditComponent.model_validate({"candidate_ref": "candidate", "operations": operations})
     kinds = operation_schema(edit=True)["items"]["properties"]["kind"]["enum"]
     assert all(op["kind"] in kinds for op in operations)
+
+
+def test_transform_operation_accepts_the_json_array_shape_it_advertises():
+    from app.agent3.design.request_schemas import EditComponent
+
+    parsed = EditComponent.model_validate({
+        "candidate_ref": "candidate",
+        "operations": [{
+            "kind": "transform_geometry",
+            "target": {"geometry_id": "wing"},
+            "translation": [1, 2, 3],
+            "rotation_deg": [0, 0, 90],
+        }],
+    })
+    operation = parsed.operations[0]
+    assert operation.translation == (1, 2, 3)
+    assert operation.rotation_deg == (0, 0, 90)
