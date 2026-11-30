@@ -176,11 +176,29 @@ def assess(case: dict, evidence: dict) -> dict:
         if tool not in attempted:first.append(r.get('ok') is True);attempted.add(tool)
         if r.get('ok') is False:pending.add(tool)
         elif tool in pending:recovered+=1;pending.remove(tool)
-    return {'issues': issues, 'harness_issues':harness_issues, 'oracle': oracle, 'efficiency': {'elapsed_ms': evidence.get('elapsed_ms'),
+    turn_ms = sum(t['elapsed_ms'] for t in evidence.get('turns',[])) if evidence.get('turns') and all('elapsed_ms' in t for t in evidence['turns']) else None
+    schema_queries = [c for c in calls if c.get('tool') == 'knowledge_skill' and (c.get('args') or {}).get('action') == 'schema']
+    python_results = [r for r in results if r.get('tool') == 'vsp_python']
+    python_failure_rate = sum(r.get('ok') is False for r in python_results)/len(python_results) if python_results else None
+    sla_issues = []
+    if len(models) > case['max_model_calls']:
+        sla_issues.append('model_calls_exceeded')
+    if case.get('max_wall_time_s') is not None and (turn_ms is None or turn_ms >= case['max_wall_time_s']*1000):
+        sla_issues.append('wall_time_exceeded_or_missing')
+    if python_failure_rate is not None and python_failure_rate >= .1:
+        sla_issues.append('python_failure_rate_at_least_10_percent')
+    high_frequency = {'vsp_inspect','vsp_python','vsp_analyze','vsp_render_views','vsp_trim_solve','vsp_design_study','aircraft_sizing','workspace_save_candidate','ask_user'}
+    if any(((c.get('args') or {}).get('arguments') or {}).get('tool') in high_frequency for c in schema_queries):
+        sla_issues.append('high_frequency_schema_query')
+    return {'issues': issues, 'harness_issues':harness_issues, 'oracle': oracle,
+        'sla': {'passed':not sla_issues and bool(models) and not harness_issues, 'issues':sla_issues,
+                'max_model_calls':case['max_model_calls'], 'max_wall_time_s':case.get('max_wall_time_s')},
+        'efficiency': {'elapsed_ms': evidence.get('elapsed_ms'),
         'agent_turn_elapsed_ms':sum(t['elapsed_ms'] for t in evidence.get('turns',[])) if evidence.get('turns') and all('elapsed_ms' in t for t in evidence['turns']) else None,
         'model_calls': len(models), 'input_tokens': sum(m.get('input_tokens') or 0 for m in models),
         'output_tokens': sum(m.get('output_tokens') or 0 for m in models)},
         'tools': {'proposed': len(calls), 'receipts': len(results), 'failed': len(failed),
+                  'schema_queries':len(schema_queries), 'python_receipts':len(python_results), 'python_failure_rate':python_failure_rate,
                   'successful_receipt_rate': (len(results)-len(failed))/len(results) if results else None,
                   'first_receipt_success_rate':sum(first)/len(first) if first else None,
                   'recovered_error_episodes':recovered,'unrecovered_tool_names':sorted(pending)},

@@ -1,7 +1,7 @@
 ---
 name: aircraft-conceptual-workflow
 description: 飞行器从需求到概念交付的阶段选择：电动/活塞/涡桨/喷气，常规/鸭式/无尾/飞翼。用于多学科设计任务，不用于单次参数读写。
-version: 3.0.0
+version: 4.0.0
 allowed-tools: []
 ---
 
@@ -21,7 +21,7 @@ allowed-tools: []
 
 ## 布局、迭代与分析
 
-全新任务用 vsp_base(action="blank", arguments={...})；改现有模型先 vsp_inspect(action="live", arguments={...}) 与 vsp_base(action="live", arguments={...})。先加载 vsp-parameters；用 vsp-modeling-recipes 选择布局，分批建立可检查的候选，复用最新 candidate_ref，避免从空白重复建模。
+全新任务用 vsp_base(action="blank")；改现有模型先 vsp_inspect(action="live") 与 vsp_base(action="live")。复杂构型优先 vsp_python + 内置 vk 一次建立可检查候选，自动返回原生摘要；按需加载对应构型短技能。小改用 vsp_design；只有需要低层参数/站位时才查 vsp-parameters。复用最新 candidate_ref，避免从空白重复建模。
 
 几何约束是原生读回，性能与稳定另有证据。需要气动时加载 vspaero-result-audit，用 atmosphere 生成一致流动条件，固定参考量后分析。静稳定/配平用 stability-and-trim；只有密度与单位明确才讨论质量重心。每个学科结果标出能力限制。
 
@@ -29,10 +29,10 @@ allowed-tools: []
 
 先检查重量/能量闭合、几何和工况，再比较性能。相同参考量和目标点的 A/B 才能比较系数；改型不是自动的有效基线。保留用户保护对象、历史文件和授权范围。
 
-另存文件引用 workspace_io(action="save", arguments={...}) 当次已验证回执的路径、durable SHA-256、候选摘要；给出满足/不满足/证据不足的需求表及下一步。未完成求解、质量或操稳校核应如实交付阶段结果。
+另存文件使用 workspace_save_candidate，引用当次已验证回执的路径、durable SHA-256、候选摘要；给出满足/不满足/证据不足的需求表及下一步。未完成求解、质量或操稳校核应如实交付阶段结果。
 
 ## 深度原生闭环
 
-使用 `vsp_analyze(action="native", arguments={snapshot_ref, options:{analysis:...}})` 选择 vspaero_sweep/vspaero_stability、comp_mass、parasite_drag、wave_drag、blade_element、surface_intersection、fea_mesh 或 export_cad（具体枚举以 schema 为准）。多航段 mission 与 dynamic_modes 消费同快照证据。稳定配平先读控制增益，再 `vsp_trim_solve`，不能用线性零矩根取代可控配平。`vsp_design_study` 用读回参数 ID、边界和目标迭代；仅按实际通过的残差/容差称成功。
+使用 `vsp_analyze(snapshot_ref, options={analysis:...})` 选择 vspaero_sweep/vspaero_stability、comp_mass、parasite_drag、wave_drag、blade_element、surface_intersection、fea_mesh 或 export_cad。直接消费 digest；完整数据按 artifact_get query 取回，不因截断重复求解。多航段 mission 与 vsp_dynamic_modes 消费同快照证据。稳定配平先读控制增益，再 `vsp_trim_solve`，不能用线性零矩根取代可控配平。`vsp_design_study` 用读回参数 ID、边界和目标迭代；仅按实际通过的残差/容差称成功。
 
 旋翼/复合翼/eVTOL 先做显式悬停、OEI和过渡筛选与多航段能源账本；WaveDrag 仅用于适用的超声速面积律范围，不验证跨声速 drag rise。交付同时给四视图、原生尺寸、气动力参考量、质量来源、任务闭合及未覆盖的操稳/结构问题。

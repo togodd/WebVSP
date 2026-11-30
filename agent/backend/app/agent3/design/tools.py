@@ -139,6 +139,7 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
             "add_control_surface/configure_vspaero/model_summary/find_api/find_parms. Prefer it "
             "for multi-part or custom builds; each write is read back. The result includes a "
             "compact model_summary. "
+            "vk.add_wing(name,span,area,taper=1,sweep_le_deg=0,twist_tip_deg=0,sym='xz',x=0); "
             "Use full OpenVSP APIs for scripts or algorithms; inspect native readbacks and analyse before promoting. "
             "Network and persistent storage are blocked. Globals are fresh; imported package state persists within this run.",
             host="page", effect="artifact", approval="auto", timeout_s=300)
