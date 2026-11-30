@@ -106,6 +106,17 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
         )
 
     def register_all(self):
+        from .multidisciplinary import NativeModesInput, modes
+        self.register("vsp_dynamic_modes", NativeModesInput, lambda a: modes(self,a),
+            "Compute local rigid-body 6-DOF modes from project-owned, identical-snapshot native MassProps and VSPAERO -stab evidence. Requires SI interpretation, actual mass CG equal to moment reference, all perturbations converged and force/moment trim. Returns state matrix and modal participation; refuses untrimmed/ambiguous data. No flight-control/aeroelastic or certification claim.",
+            effect="artifact", approval="auto")
+        from .study_tool import StudyInput, TrimInput, execute as study
+        self.register("vsp_design_study", StudyInput, lambda a: study(self, a),
+            "Run one bounded native parameter study: grid (up to two variables), bracketed inverse target, or one-variable bounded min/max. Each sample reopens the source, checks native parameter limits/readback, solves VSPAERO and requires convergence. Returns actual samples and selected candidate, never applies live.",
+            host="page", effect="artifact", approval="auto", timeout_s=300)
+        self.register("vsp_trim_solve", TrimInput, lambda a: study(self, a),
+            "Solve CL=required_cl and CMy=0 by varying alpha and a real active native control-group deflection inside explicit bounds. Every evaluation is an actual isolated VSPAERO solve with convergence checks. Returns trim candidate, residuals and remaining deflection margin; no live mutation or stall guarantee.",
+            host="page", effect="artifact", approval="auto", timeout_s=300)
         from .render_tool import RenderInput, execute as render_views
         self.register("vsp_render_views", RenderInput, lambda a: render_views(self, a),
             "Render a frozen snapshot as native top/side/front/isometric orthographic PNG with a dimension grid. Explicit length units required. Optional CG/NP are supplied native coordinates, not inferred physics. Returns an image artifact for human review; does not edit the live model.",

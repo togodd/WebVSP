@@ -122,6 +122,11 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
       const suffix = { 1: 'Int', 2: 'Double', 3: 'String' }[type]
       if (suffix) inputs[name] = await call(`liveAnalysisGet${suffix}`, analysis, name)
     }
+    if (options.analysis === 'wave_drag') {
+      const api = createModelQueries(call).api
+      const settings = await api<string>('FindContainer', 'siS', 'WaveDragSettings', 0)
+      inputs.NativeReferenceArea = [await call<number>('liveParmGet', settings, 'WaveDrag\x1fSref')]
+    }
     results = await call<NonNullable<IsolatedNativeAnalysis['results']>>('liveResultTree', root)
     if (results.root !== root || !results.objects.length || results.objects.every(item => !item.fields.length)) throw new Error('Native analysis returned no inspectable fields')
     if (options.analysis === 'geometry_check' && results.objects.some(item => item.fields.some(field => field.name === 'ResultsVec' && Array.isArray(field.value) && !field.value.length))) {

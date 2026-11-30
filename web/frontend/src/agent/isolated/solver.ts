@@ -103,6 +103,8 @@ export async function runSweep(
     }
     return {
       ...sweepSettings,
+      GeomSet: geomSetOverride ?? inputs.GeomSet,
+      ThinGeomSet: thinSetOverride ?? inputs.ThinGeomSet,
       UnsteadyType: request.stability ? 1 : 0,
       NCPU: 1,
       UseModeFlag: 0,

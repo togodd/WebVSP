@@ -4,6 +4,7 @@ import { BASE, WORK } from './utils'
 import type { ChildKind } from './childWorkers'
 export async function createEngine(request: WorkerRequest, createChild?: (kind: ChildKind) => Worker) {
   const { assets } = request
+  let pythonStudy = false
   const wasmUrl = new URL('wasm/vsp_worker.js', assets).href
   const { default: createVspModule } = (await import(/* @vite-ignore */ wasmUrl)) as {
     default: (options: {
@@ -27,6 +28,7 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
   let launch: { args: string[]; setup: string; code?: number } | undefined
   let version = ''
   let logTail = ''
+  let launches = 0
   const pending = new Map<
     number,
     { resolve(value: unknown): void; reject(error: Error): void; op: string }
@@ -43,24 +45,26 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
 
   function spawn(request: ProcessRequest) {
     const { id, args, cwd } = request
-    // A steady sweep with Cp slicing disabled launches exactly one child with
-    // the native -omp and model arguments. Check before transferring any files.
+    // Python studies may launch sequential bounded solves. Never allow two
+    // simultaneous children or arbitrary program paths/arguments.
+    const base = args?.[args.length - 1]
     if (
-      launch ||
+      active || (launch && !pythonStudy) ||
       request.t !== 'spawn' ||
       !/^vspaero(?:\.exe)?$/i.test(request.cmd?.split('/').pop() ?? '') ||
       cwd !== WORK ||
       !args || (args.length !== 3 && args.length !== 4) ||
       args[0] !== '-omp' ||
       args[1] !== '1' ||
-      args[args.length - 1] !== BASE || (args.length === 4 && args[2] !== '-stab')
+      !base || (pythonStudy ? !/^\/work\/[\w-]+$/.test(base) : base !== BASE) || (args.length === 4 && args[2] !== '-stab') ||
+      ++launches > 40
     ) {
       vsp.processExit(id, 127)
-      throw new Error('Unexpected external process during isolated VSPAERO sweep')
+      throw new Error(`Unexpected external process during isolated VSPAERO sweep: ${JSON.stringify({ cmd: request.cmd, args, cwd, active: !!active, pythonStudy })}`)
     }
     const process = {
       args,
-      setup: fs.readFile(`${BASE}.vspaero`, { encoding: 'utf8' }),
+      setup: fs.readFile(`${base}.vspaero`, { encoding: 'utf8' }),
       code: undefined as number | undefined,
     }
     launch = process
@@ -72,7 +76,9 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
     for (const filename of fs.readdir(WORK)) {
       if (filename === '.' || filename === '..') continue
       const path = `${WORK}/${filename}`
-      if (path === `${BASE}.vsp3` || !fs.isFile(fs.stat(path).mode)) continue
+      if (path.endsWith('.vsp3') || !fs.isFile(fs.stat(path).mode)) continue
+      // Old result files must never satisfy a subsequent solve's output gate.
+      if (['.history', '.polar', '.stab', '.lod', '.adb', '.adb.cases'].some(suffix => path === base + suffix)) continue
       files.push({ path, data: new Uint8Array(fs.readFile(path)) })
     }
     const exit = (code: number) => {
@@ -97,13 +103,13 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
           vsp.processOutput(id, data.text)
         } else if (data.type === 'exit') {
           if (data.code === 0) {
-            const required = new Set([`${BASE}.history`, `${BASE}${args.includes('-stab') ? '.stab' : '.polar'}`])
+            const required = new Set([`${base}.history`, `${base}${args.includes('-stab') ? '.stab' : '.polar'}`])
             let outputSize = 0
             for (const output of data.files) {
               if (!output.data.byteLength) continue
               outputSize += output.data.byteLength
               if (outputSize > 128 * 1024 * 1024) throw new Error('VSPAERO output exceeds 128 MiB')
-              if (required.delete(output.path) || ['.lod','.adb','.adb.cases'].some(suffix => output.path === BASE + suffix))
+              if (required.delete(output.path) || ['.lod','.adb','.adb.cases'].some(suffix => output.path === base + suffix))
                 fs.writeFile(output.path, output.data)
             }
             if (required.size)
@@ -196,9 +202,11 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
           rejectReady = reject
         }
       }),
-    async reset() {
+    async reset(python = false) {
       if (active || pending.size) throw new Error('Cannot reset an active native engine')
+      pythonStudy = python
       launch = undefined
+      launches = 0
       version = ''
       logTail = ''
       await call('newModel')

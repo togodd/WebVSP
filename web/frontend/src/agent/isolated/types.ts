@@ -53,6 +53,8 @@ export interface IsolatedSweepResult {
     reynolds: number
     cl: number
     cd: number
+    cdi?: number
+    cdi_wake?: number
     /** Native CMytot about the reference center, positive nose-up and normalized by q*Sref*Cref. */
     cmy: number
     cfx?: number
@@ -76,6 +78,7 @@ export interface IsolatedSweepResult {
 }
 
 export interface IsolatedStabilityResult {
+  convergence: { history_id: string; max_log10_residual: number }[]
   snapshot_sha256: string
   native_analysis: 'VSPAEROSweep'
   stability: { id: string; fields: Record<string, unknown> }[]
@@ -325,7 +328,7 @@ export type IsolatedResult =
   | IsolatedBlankBase
 export type IsolatedJob =
   | { kind: 'native_analysis'; options: NativeAnalysisOptions }
-  | { kind: 'python'; code: string; owner: string }
+  | { kind: 'python'; code: string; owner: string; solver?: boolean }
   | { kind: 'comp_mass'; options: CompMassOptions }
   | {
       kind: 'sweep'

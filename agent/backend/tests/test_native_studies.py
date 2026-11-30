@@ -1,0 +1,17 @@
+import pytest
+from pydantic import ValidationError
+from app.agent3.design.study_tool import StudyInput, TrimInput, study_code
+
+
+def test_study_enforces_bounded_native_budget_and_unique_parameters():
+    data=dict(snapshot_ref='s',method='grid',variables=[dict(parameter_ref='p',lower=0.,upper=10.,points=12)],metric='cl',alpha_deg=2.)
+    a=StudyInput.model_validate(data); compile(study_code(a),'<study>','exec')
+    with pytest.raises(ValidationError,match='budget'):StudyInput.model_validate({**data,'max_evaluations':3})
+    with pytest.raises(ValidationError,match='Duplicate'):StudyInput.model_validate({**data,'variables':data['variables']*2})
+    with pytest.raises(ValidationError,match='one variable'):StudyInput.model_validate({**data,'method':'minimize','variables':[data['variables'][0],{**data['variables'][0],'parameter_ref':'q'}]})
+
+
+def test_trim_bounds_are_json_arrays_and_cannot_leave_declared_domain():
+    a=TrimInput.model_validate(dict(snapshot_ref='s',control_group_index=0,required_cl=.25,alpha_bounds_deg=[-5.,15.],deflection_bounds_deg=[-25.,25.]))
+    compile(study_code(a),'<trim>','exec')
+    with pytest.raises(ValidationError,match='within ordered'):TrimInput.model_validate({**a.model_dump(),'initial_alpha_deg':20.})

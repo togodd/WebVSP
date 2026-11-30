@@ -28,3 +28,11 @@ sizing_estimate_general 的三个明确方法：electric_energy 按电输入功�
 ## 判读
 
 账本总质量超过 MTOW 是该组假设不闭合，不是任务必然不可能。若 MTOW、CLmax、储能参数缺失，先给参数化界限或问决定性问题。避免用未经来源支持的“合理区间”判运输机、飞翼或长航时机不合格。报告假设、翼面积/展弦比、功率、能源质量、余量和未覆盖任务段。
+
+## 多航段任务与显式先验
+
+vsp_mission 按 SI 积分 wing、hover 和 prescribed 三种航段并迭代 MTOW。常规、飞翼、鸭式、BWB、旋翼/eVTOL 仅是上下文标签，不会选择隐藏参数。推进模型需给出效率、额定功率/推力、密度指数/Mach衰减、BSFC 或 TSFC 及来源。燃油质量随航段衰减；电池质量保留到结束；储备作为额外能量/燃油比例。过渡段须显式轴功率；不可将悬停或匀速巡航公式冒充过渡动力学。
+
+空重可选显式 kg、fraction，或有精确出处的 A*W0^C 回归，三者互斥。回归需说明来源版本/页码、kg/lbm、空重定义、标定质量范围、不确定度和修正因子；超范围拒绝外推。文献空重若包含不应包含的电池/载荷，不能直接套入当前账本。engineering_prior_catalog 返回可选方法契约，不提供未经核验的文献表格数值。
+
+航段 aero_evidence 可绑定项目中的 native_analysis_json：要求同快照、同物理 Sref/TAS/Mach/密度，所有极曲线样点收敛。vspaero_total 直接消费总 CD；若采用 parasite_plus_wake_induced_plus_wave，只把原生 CDiw 尾迹诱导阻力与 ParasiteDrag、WaveDrag 相加，不能再加入 VSPAERO 总 CD。寄生阻力输出必须显式 SI 标签；WaveDrag Sref 与原生模型配置一致且 Mach≥1.2。该线性超声速面积律近似不解决跨声速激波阻力上升，跨声速需有来源的总极曲线/高保真数据。不同高度或速度拆分航段并重新求解；禁止 CL 范围外插。

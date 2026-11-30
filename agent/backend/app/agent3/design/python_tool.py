@@ -26,9 +26,9 @@ class PythonReceipt(Strict):
     profile: dict | None = None
 
 
-def execute(tools, args: PythonInput):
+def execute(tools, args: PythonInput, *, api: str = "python"):
     source = tools.project_snapshot(args.snapshot_ref)
-    receipt = tools.browser("python", {
+    receipt = tools.browser(api, {
         **tools.payload(source), "code": args.code,
         "model_name": tools.snapshot_label(source),
     }, PythonReceipt)

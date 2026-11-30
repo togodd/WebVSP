@@ -8,6 +8,7 @@ export function bridgeLane(api: string): 'live' | 'isolated' | 'control' {
     'engineering_design_candidate_inspect', 'engineering_design_candidate_preview',
     'engineering_design_candidate_analyze', 'engineering_design_comp_mass',
     'engineering_design_python',
+    'engineering_design_study',
     'engineering_design_native_analysis',
     'engineering_design_render_views',
   ]).has(api)) return 'isolated'

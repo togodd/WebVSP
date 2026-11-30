@@ -47,7 +47,7 @@ async function run(request: WorkerRequest): Promise<IsolatedResult> {
   const { fs, call } = engine
   try {
     await engine.ready()
-    await engine.reset()
+    await engine.reset(request.kind === 'python')
     fs.mkdirTree(WORK)
     fs.chdir(WORK)
     if (request.kind === 'blank') {

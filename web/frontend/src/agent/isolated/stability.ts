@@ -27,8 +27,15 @@ export async function readStability(engine: IsolatedEngine, request: Extract<Wor
   }
   const { value: ids } = await engine.call<{ value: string[] }>('liveResultValues', root, 'ResultsVec')
   const stability: IsolatedStabilityResult['stability'] = []
+  const convergence: IsolatedStabilityResult['convergence'] = []
   for (const id of ids) {
-    if (await engine.call<string>('liveResultName', id) !== 'VSPAERO_Stab') continue
+    const name = await engine.call<string>('liveResultName', id)
+    if (name === 'VSPAERO_History') {
+      const { value } = await engine.call<{ value: number[] }>('liveResultValues', id, 'log10( MaxResidual )')
+      if (!value.length || !value.every(finite)) throw new Error('Missing finite stability convergence history')
+      convergence.push({ history_id: id, max_log10_residual: value[value.length - 1] })
+    }
+    if (name !== 'VSPAERO_Stab') continue
     const names = await engine.call<string[]>('liveResultNames', id)
     const fields: Record<string, unknown> = {}
     for (const name of names) fields[name] = (await engine.call<{ value: unknown }>('liveResultValues', id, name)).value
@@ -52,7 +59,7 @@ export async function readStability(engine: IsolatedEngine, request: Extract<Wor
     const alpha = request.conditions.alpha_start_deg + (request.conditions.alpha_points === 1 ? 0 : i * (request.conditions.alpha_end_deg - request.conditions.alpha_start_deg) / (request.conditions.alpha_points - 1))
     if (!near((row.fields.FC_AoA_ as number[])[0], alpha, 2e-5)) throw new Error('Stability alpha coverage mismatch')
   }
-  return { snapshot_sha256: digest, native_analysis: 'VSPAEROSweep', stability, geometry_inputs: geometry, sweep_inputs: sweep,
+  return { snapshot_sha256: digest, native_analysis: 'VSPAEROSweep', stability, convergence, geometry_inputs: geometry, sweep_inputs: sweep,
     solver: { exitCode: 0, args: engine.launch.args, setup: engine.launch.setup, version: engine.version, meshSha256 },
     products: await solverProducts(engine) }
 }

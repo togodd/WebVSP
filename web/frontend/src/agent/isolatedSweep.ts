@@ -87,7 +87,7 @@ function runIsolatedJob<T extends IsolatedResult>(snapshot: Snapshot, job: Isola
     const assets = new URL(import.meta.env.BASE_URL, window.location.href).href
     const bytes = new Uint8Array(snapshot.bytes)
     const request: WorkerRequest = { ...job, bytes, name: snapshot.name, assets }
-    void (['sweep', 'comp_mass', 'native_analysis'].includes(job.kind) ? solverPool : designPool).run(request, timeoutMs, signal).then(result => resolve(result as T), reject)
+    void (['sweep', 'comp_mass', 'native_analysis'].includes(job.kind) || job.kind === 'python' && job.solver ? solverPool : designPool).run(request, timeoutMs, signal).then(result => resolve(result as T), reject)
   })
 }
 
@@ -95,9 +95,9 @@ const createWorker = () => new Worker(new URL('./isolated/worker.ts', import.met
   type: 'module', name: 'WebVSP isolated engine',
 })
 
-export function runIsolatedPython(snapshot: Snapshot, code: string, owner: string, options: WorkerOptions = {}) {
+export function runIsolatedPython(snapshot: Snapshot, code: string, owner: string, options: WorkerOptions & { solver?: boolean } = {}) {
   if (typeof code !== 'string' || !code.trim() || code.length > 64_000 || !owner) return Promise.reject(new Error('Invalid isolated Python request'))
-  return runIsolatedJob<import('./isolated/types').IsolatedPythonResult>(snapshot, { kind: 'python', code, owner }, { timeoutMs: 120_000, ...options })
+  return runIsolatedJob<import('./isolated/types').IsolatedPythonResult>(snapshot, { kind: 'python', code, owner, solver: options.solver }, { timeoutMs: 120_000, ...options })
 }
 
 export function runIsolatedNativeAnalysis(snapshot: Snapshot, analysis: import('./isolated/types').NativeAnalysisOptions, options: WorkerOptions = {}) {

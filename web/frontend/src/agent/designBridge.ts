@@ -121,7 +121,7 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
     }
   }
   if (api === 'engineering_design_candidate_create' || api === 'engineering_design_candidate_analyze' ||
-      api === 'engineering_design_candidate_inspect' || api === 'engineering_design_candidate_preview' || api === 'engineering_design_comp_mass' || api === 'engineering_design_python' || api === 'engineering_design_native_analysis' || api === 'engineering_design_render_views') {
+      api === 'engineering_design_candidate_inspect' || api === 'engineering_design_candidate_preview' || api === 'engineering_design_comp_mass' || api === 'engineering_design_python' || api === 'engineering_design_study' || api === 'engineering_design_native_analysis' || api === 'engineering_design_render_views') {
     try {
       const bytes = await decode(args, target)
       const name = typeof args.model_name === 'string' ? args.model_name : ''
@@ -141,10 +141,10 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
             snapshot_size: encoded.snapshot_size, snapshot_base64: encoded.snapshot_base64 }
         })) }
       }
-      if (api === 'engineering_design_python') {
+      if (api === 'engineering_design_python' || api === 'engineering_design_study') {
         const { runIsolatedPython } = await import('./isolatedSweep')
         const result = await runIsolatedPython({ bytes, name }, args.code as string,
-          `${target.project_id}:${target.run_id}`, { signal })
+          `${target.project_id}:${target.run_id}`, { signal, solver: api === 'engineering_design_study', timeoutMs: api === 'engineering_design_study' ? 290_000 : 120_000 })
         return { ...await encode(result.bytes), geometry_count: result.geometry_count, geometry_types: result.geometry_types,
           geometries: result.geometries, stdout: result.stdout, value: result.value, profile: result.profile }
       }

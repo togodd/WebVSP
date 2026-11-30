@@ -112,6 +112,12 @@ class StabilityInput(Input):
 
 def register_concept_tools(registry, runtime, project_id):
     from app.agent3.atmosphere import standard_atmosphere
+    from app.engineering.mission import MissionInput
+
+    def mission_handler(a):
+        from app.agent3.design.tools import DesignTools
+        from app.agent3.design.multidisciplinary import mission
+        return mission(DesignTools(registry,runtime,project_id),a)
 
     def stability_handler(a):
         if not a.run_id:return stability(a)
@@ -137,7 +143,12 @@ def register_concept_tools(registry, runtime, project_id):
             raise ValueError('Need at least two finite CL and Cm alpha samples')
         return stability(a,cases,{'run_id':task.id,'artifact_ref':artifact.id,'snapshot_sha256':record['inputs']['snapshot_sha256'],'reference':ref})
 
+    from app.engineering.priors import PRIOR_METHODS
     definitions=[
+        ('engineering_prior_catalog',Input,lambda _: {'method':'explicit_engineering_priors','priors':PRIOR_METHODS},
+         'List explicit empirical method contracts and provenance requirements. No unverified literature table values or aircraft-class defaults. Empty-mass regression coefficients, calibration mass range, definition, units, uncertainty and exact source must be supplied explicitly and remain overridable.'),
+        ('vsp_mission',MissionInput,mission_handler,
+         'Integrate explicit wing/hover/prescribed-transition mission segments in SI and iterate MTOW closure. Requires installed empty mass/source, propulsion lapse/efficiency/consumption and aero or rotor assumptions. Preserves fuel mass decay, battery reserve and power/thrust feasibility. Rejects polar extrapolation; configuration names select no hidden priors.'),
         ('constraint_analysis',ConstraintInput,lambda a:constraints(a,standard_atmosphere(a.altitude_m)['density_kg_m3']),
          'Screen fixed-wing stall/cruise/climb/turn/takeoff constraints in SI with explicit CLmax/polar/AR assumptions. Returns sampled W/S, T/W, shaft P/W, binding constraints and minimum area. No geometry, no performance certification; propulsion available must be at constraint altitude/speed.'),
         ('sizing_estimate_general',GeneralSizingInput,lambda a:mass_energy(a,standard_atmosphere(a.altitude_m)['density_kg_m3']),

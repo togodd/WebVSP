@@ -17,7 +17,14 @@ export function createIsolatedPython(engine: IsolatedEngine, create: (kind: Chil
     async run(request: WorkerRequest & { kind: 'python' }): Promise<IsolatedPythonResult> {
       if (owner !== request.owner) { session?.close(); session = undefined; owner = request.owner }
       session ??= await runPythonSession({
-        call: engine.call, workspace: async () => engine.fs,
+        call: async <T,>(op: string, a?: string, b?: string, value?: number): Promise<T> => {
+          const result = await engine.call<T>(op, a, b, value)
+          // The Python synchronous protocol distinguishes binary replies by an
+          // ArrayBuffer, whereas native engine mesh consumers use Uint8Array.
+          if (['liveResultBinaryField', 'liveResultObject', 'liveResultObjects'].includes(op) && result instanceof Uint8Array)
+            return result.slice().buffer as T
+          return result
+        }, workspace: async () => engine.fs,
         begin: () => () => {}, persist: async () => {},
         createWorker: () => create('python'), assets: new URL('pyodide/', request.assets).href, sandbox: true,
       }, 'console') as ConsoleSession
