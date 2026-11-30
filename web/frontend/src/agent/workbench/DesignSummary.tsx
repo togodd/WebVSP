@@ -19,7 +19,7 @@ export function DesignSummary({ data, projectId }: { data: Record<string, unknow
   }
   const candidate = typeof data.candidate_ref === 'string' ? data.candidate_ref : undefined
   const geometry = Array.isArray(model.geometries) ? model.geometries.map(record) : []
-  const hasEvidence = data.view_image || Array.isArray(data.products) && data.products.length || metrics.length || Object.keys(digest).length
+  const hasEvidence = data.view_image || Array.isArray(data.products) && data.products.length || Array.isArray(data.batch) && data.batch.length || metrics.length || Object.keys(digest).length
   if (!candidate && !hasEvidence) return null
   async function preview() {
     if (!candidate) return

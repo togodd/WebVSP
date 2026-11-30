@@ -1,8 +1,18 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { agentBase } from '../api'
-import { engineeringPlots, record, type EvidencePlot } from './engineeringPlots'
+import { engineeringPlots, type EvidencePlot } from './engineeringPlots'
+import {
+  analysisProducts,
+  analysisReceipts,
+  evidenceArtifactId,
+  hydrateReceipt,
+  needsEvidenceArtifact,
+  record,
+} from './analysisViews'
 
 type Product = { artifact_ref: string; name: string }
+const rawUrl = (projectId: string, id: string) =>
+  `${agentBase()}/api/projects/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(id)}/raw`
 function ReceiptPlot({ plot }: { plot: EvidencePlot }) {
   const points = plot.series.flatMap(s => s.points)
   const minX = Math.min(...points.map(p => p.x)), maxX = Math.max(...points.map(p => p.x))
@@ -27,19 +37,40 @@ export function EngineeringEvidence({ data, projectId }: { data: Record<string, 
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [selected, setSelected] = useState('lift')
+  const [loaded, setLoaded] = useState<Record<string, Record<string, unknown>>>({})
   const image = record(data.view_image)
-  const products = Array.isArray(data.products) ? data.products.filter(value => {
-    const item = record(value)
-    return typeof item.artifact_ref === 'string' && typeof item.name === 'string'
-  }) as Product[] : []
-  const raw = (id: string) => `${agentBase()}/api/projects/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(id)}/raw`
+  const products = analysisProducts(data)
+  const receipts = useMemo(() => analysisReceipts(data), [data])
+  const pendingKey = useMemo(() => [...new Set(receipts
+    .filter(needsEvidenceArtifact)
+    .map(evidenceArtifactId)
+    .filter((id): id is string => Boolean(id)))].join('|'), [receipts])
+  const hydrated = receipts.map((receipt) => {
+    const id = evidenceArtifactId(receipt)
+    const evidence = id ? loaded[id] : undefined
+    return evidence ? hydrateReceipt(receipt, evidence) : receipt
+  })
   const adbs = products.filter(product => product.name.endsWith('.adb'))
+  useEffect(() => {
+    if (!pendingKey) return
+    let cancelled = false
+    void Promise.all(pendingKey.split('|').map(async (id) => {
+      const response = await fetch(rawUrl(projectId, id), { cache: 'no-store', redirect: 'error' })
+      if (!response.ok) throw new Error(`Evidence HTTP ${response.status}`)
+      return [id, record(await response.json())] as const
+    })).then((entries) => {
+      if (!cancelled) setLoaded((current) => ({ ...current, ...Object.fromEntries(entries) }))
+    }).catch((caught) => {
+      if (!cancelled) setError(caught instanceof Error ? caught.message : String(caught))
+    })
+    return () => { cancelled = true }
+  }, [pendingKey, projectId])
   async function view(product: Product) {
     setBusy(true); setError('')
     try {
       const load = async (item?: Product) => {
         if (!item) return new Uint8Array()
-        const response = await fetch(raw(item.artifact_ref), { cache: 'no-store', redirect: 'error' })
+        const response = await fetch(rawUrl(projectId, item.artifact_ref), { cache: 'no-store', redirect: 'error' })
         if (!response.ok) throw new Error(`Artifact HTTP ${response.status}`)
         const bytes = new Uint8Array(await response.arrayBuffer())
         if (bytes.byteLength > 32 * 1024 * 1024) throw new Error('Viewer artifact exceeds 32 MiB')
@@ -53,10 +84,10 @@ export function EngineeringEvidence({ data, projectId }: { data: Record<string, 
     } catch (caught) { setError(caught instanceof Error ? caught.message : String(caught)) }
     finally { setBusy(false) }
   }
-  const plots = engineeringPlots(data)
+  const plots = engineeringPlots(data, hydrated)
   const plot = plots.find(p => p.id === selected) ?? plots[0]
   return <div className="wb-engineering-evidence">
-    {typeof image.artifact_ref === 'string' && <a href={raw(image.artifact_ref)} target="_blank" rel="noreferrer"><img src={raw(image.artifact_ref)} alt="Native top, side, front and isometric engineering views" loading="lazy" style={{ width: '100%', maxWidth: 720 }} /></a>}
+    {typeof image.artifact_ref === 'string' && <a href={rawUrl(projectId, image.artifact_ref)} target="_blank" rel="noreferrer"><img src={rawUrl(projectId, image.artifact_ref)} alt="Native top, side, front and isometric engineering views" loading="lazy" style={{ width: '100%', maxWidth: 720 }} /></a>}
     {plot && <><div role="tablist" aria-label="Native engineering plots">{plots.map(p => <button key={p.id} type="button" role="tab" aria-selected={plot.id===p.id} onClick={() => setSelected(p.id)}>{p.title}</button>)}</div>
       <div role="tabpanel" aria-label={plot.title}><ReceiptPlot plot={plot} /></div></>}
     {adbs.map(product => <button type="button" key={product.artifact_ref} className="wb-link" disabled={busy} onClick={() => void view(product)}>3D Cp / wake · {product.name}</button>)}

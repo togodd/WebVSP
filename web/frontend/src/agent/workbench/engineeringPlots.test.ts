@@ -1,6 +1,7 @@
 import { describe,it,expect } from 'vitest'
 import { engineeringPlots } from './engineeringPlots'
 import { engineeringMetrics } from './engineeringMetrics'
+import { analysisProducts } from './analysisViews'
 
 describe('engineering receipt charts',()=>{
  it('splits flight conditions and native sheets instead of joining unrelated surfaces',()=>{
@@ -22,5 +23,23 @@ describe('engineering receipt charts',()=>{
   const a=engineeringMetrics(receipt),b=engineeringMetrics({...receipt,effective_inputs:{Mach:.5}})
   expect(a).toHaveLength(1)
   expect(a[0].context).not.toEqual(b[0].context)
+ })
+ it('consumes every batch digest instead of looking for a top-level data field',()=>{
+  const payload={batch:[
+   {analysis:'vspaero_sweep',digest:{analysis:'vspaero_sweep',cases:[{alpha_deg:2,cl:.3,cd:.02,cmy:-.01,log10_max_residual:-4,mach:.1}],
+    spanwise:{section_count:1},products:[{artifact_ref:'adb',name:'uav.adb'}]}},
+   {analysis:'comp_mass',digest:{analysis:'comp_mass',totals:{wet_area:4},mass_properties:{mass_kg:2}},products:[]},
+  ]}
+  expect(engineeringPlots(payload).map(p=>p.id)).toEqual(['lift','drag','moment'])
+  const keys=engineeringMetrics(payload).map(m=>m.key)
+  expect(keys).toContain('vspaero_sweep · cl @ α=2 β=0 M=0.1')
+  expect(keys).toContain('comp_mass · mass (kg)')
+  expect(keys).toContain('comp_mass · wet_area (native^2)')
+  expect(analysisProducts(payload)).toEqual([{artifact_ref:'adb',name:'uav.adb'}])
+ })
+ it('reads flat stability digest rows',()=>{
+  const metrics=engineeringMetrics({batch:[{analysis:'vspaero_stability',digest:{analysis:'vspaero_stability',
+   rows:[{alpha_deg:2,beta_deg:0,CL_alpha:.5,CMy_alpha:-.1,Cl_beta:-.05,Cn_beta:.08,X_np:1.2}]}}]})
+  expect(metrics.map(m=>m.key)).toEqual(expect.arrayContaining(['vspaero_stability · CL_alpha','vspaero_stability · CMy_alpha','vspaero_stability · X_np']))
  })
 })
