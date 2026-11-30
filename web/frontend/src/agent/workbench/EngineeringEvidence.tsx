@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { agentBase } from '../api'
+import { useLocale } from '../../i18n'
 import { engineeringPlots, type EvidencePlot } from './engineeringPlots'
 import { bestLdCase, parseCases, parsePolar, polarRow } from '../../viewer/adb'
 import {
@@ -35,6 +36,8 @@ function ReceiptPlot({ plot }: { plot: EvidencePlot }) {
 
 /** Render attributable images/plots and load native ADB into the existing viewer. */
 export function EngineeringEvidence({ data, projectId }: { data: Record<string, unknown>; projectId: string }) {
+  const zh = useLocale(state => state.locale) === 'zh'
+  const l = (cn: string, en: string) => zh ? cn : en
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [selected, setSelected] = useState('lift')
@@ -84,12 +87,16 @@ export function EngineeringEvidence({ data, projectId }: { data: Record<string, 
       const parsedCases = parseCases(casesText), parsedPolar = parsePolar(polarText)
       const best = bestLdCase(parsedCases, parsedPolar)
       const { useViewer } = await import('../../viewer/store')
+      const { useWorkspaceFiles } = await import('../../workspace/store')
+      useWorkspaceFiles.getState().close()
       useViewer.getState().show(product.name, adb.buffer, casesText, polarText, undefined, best)
       if (useViewer.getState().error) throw new Error(useViewer.getState().error!)
       const row = parsedCases[best] && parsedPolar ? polarRow(parsedPolar, parsedCases[best].mach, parsedCases[best].alpha, parsedCases[best].beta) : null
       setViewerSummary(row
-        ? `已定位最佳 L/D 工况：α ${parsedCases[best].alpha}° · CL ${row.CL?.toFixed(4) ?? '—'} · CD ${row.CD?.toFixed(4) ?? '—'} · L/D ${row['L/D']?.toFixed(2) ?? '—'}`
-        : `已打开 ${product.name}（无可用极曲线，默认首个工况）`)
+        ? l(`已定位最佳 L/D 工况：α ${parsedCases[best].alpha}° · CL ${row.CL?.toFixed(4) ?? '—'} · CD ${row.CD?.toFixed(4) ?? '—'} · L/D ${row['L/D']?.toFixed(2) ?? '—'}`,
+            `Best L/D case selected: α ${parsedCases[best].alpha}° · CL ${row.CL?.toFixed(4) ?? '—'} · CD ${row.CD?.toFixed(4) ?? '—'} · L/D ${row['L/D']?.toFixed(2) ?? '—'}`)
+        : l(`已打开 ${product.name}（无可用极曲线，默认首个工况）`,
+            `Opened ${product.name} (no polar available; first case selected)`))
     } catch (caught) { setError(caught instanceof Error ? caught.message : String(caught)) }
     finally { setBusy(false) }
   }
