@@ -175,7 +175,6 @@ class AgentContextMiddleware(AgentMiddleware):
                 allowed = {
                     *missing['tools'],
                     *({'vsp_analyze'} if missing['analyses'] else set()),
-                    'task_workbench',
                 }
                 request = request.override(tools=[tool for tool in tools if getattr(tool, 'name', '') in allowed])
             else:
