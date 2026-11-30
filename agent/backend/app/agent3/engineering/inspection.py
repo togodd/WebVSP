@@ -412,8 +412,9 @@ class InspectionTools:
             return entry
 
         missing = list(read.missing[:32])
+        model_ref = args.model_ref or _bind_model(self.project_id, read.identity)
         data: dict[str, Any] = {
-            "model_ref": args.model_ref,
+            "model_ref": model_ref,
             "geometry": read.geometry.model_dump(),
             "section_id": section_id,
             "engine_context": read.context.model_dump(),

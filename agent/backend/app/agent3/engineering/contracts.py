@@ -96,8 +96,9 @@ class StationAddress(Strict):
 
 
 class GeometryInspect(Strict):
-    model_ref: Identifier = Field(
-        description="The model_ref returned by model_inspect for the currently open model."
+    model_ref: Identifier | None = Field(
+        default=None,
+        description="Optional current model_ref; when omitted, resolve the live browser model and validate it.",
     )
     geometry_id: Identifier = Field(
         description="The target part's id from model_inspect.geometries."

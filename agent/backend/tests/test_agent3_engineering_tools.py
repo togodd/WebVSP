@@ -210,6 +210,15 @@ def test_geometry_scopes_rpc_does_not_infer_units_or_driver_constraints(scope):
     assert data["constraints"] is None and "not driver constraints" in data["missing"][-1]
 
 
+def test_geometry_inspect_defaults_to_the_current_live_model(scope):
+    registry = registry_for(scope)
+    result = invoke(registry, "geometry_inspect", geometry_id="wing", include=["dimensions"])
+    assert result.ok, result
+    assert result.data["model_ref"] == _bind_model(
+        PROJECT, BrowserIdentity.model_validate(IDENTITY)
+    )
+
+
 def test_wing_topology_distinguishes_surface_and_outer_panel_ids(scope):
     browser = scope[1]
     browser.geometry["sections"] = [{"id": "surface", "xsecs": ["root", "inner", {"id": "outer", "index": 2}]},
