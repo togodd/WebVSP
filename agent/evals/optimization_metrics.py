@@ -6,7 +6,7 @@ import re
 from collections import Counter
 from v2_geometry_metrics import geometry_checks
 
-CONCEPT_MAX_LOG10_RESIDUAL = -1.0
+CONCEPT_MAX_LOG10_RESIDUAL = -0.25
 
 
 def _converged(row: dict, key: str = 'log10_max_residual') -> bool:

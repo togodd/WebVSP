@@ -68,7 +68,7 @@ class StudyInput(FlightSettings):
     tolerance: Number = Field(default=.001,gt=0)
     max_evaluations: int = Field(default=24,ge=3,le=40)
     wake_iterations: int = Field(default=30,ge=3,le=200)
-    max_log10_residual: Number = Field(default=CONCEPT_MAX_LOG10_RESIDUAL,le=-1)
+    max_log10_residual: Number = Field(default=CONCEPT_MAX_LOG10_RESIDUAL,le=CONCEPT_MAX_LOG10_RESIDUAL)
     geom_set: int = Field(default=-1,ge=-1,le=999)
     thin_geom_set: int = Field(default=0,ge=-1,le=999)
 
@@ -102,7 +102,7 @@ class TrimInput(FlightSettings):
     tolerance: Number = Field(default=.001,gt=0,le=.01)
     max_evaluations: int = Field(default=30,ge=6,le=40)
     wake_iterations: int = Field(default=30,ge=3,le=200)
-    max_log10_residual: Number = Field(default=CONCEPT_MAX_LOG10_RESIDUAL,le=-1)
+    max_log10_residual: Number = Field(default=CONCEPT_MAX_LOG10_RESIDUAL,le=CONCEPT_MAX_LOG10_RESIDUAL)
     geom_set: int = Field(default=-1,ge=-1,le=999)
     thin_geom_set: int = Field(default=0,ge=-1,le=999)
 

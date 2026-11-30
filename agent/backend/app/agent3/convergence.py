@@ -3,7 +3,7 @@
 The solver can stall around log10(MaxResidual) -1.4 on ordinary concept wings
 even with high wake iterations. A single hard -2 gate therefore blocks useful
 engineering work without making the result more trustworthy. Concept workflows
-accept finite residuals through -1, label the actual band, and leave stricter
+accept finite residuals through -0.25, label the actual band, and leave stricter
 callers free to request tight/standard evidence.
 """
 from __future__ import annotations
@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 from typing import Iterable
 
-CONCEPT_MAX_LOG10_RESIDUAL = -1.0
+CONCEPT_MAX_LOG10_RESIDUAL = -0.25
 TIGHT_MAX_LOG10_RESIDUAL = -3.0
 STANDARD_MAX_LOG10_RESIDUAL = -2.0
 

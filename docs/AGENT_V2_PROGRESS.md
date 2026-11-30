@@ -192,7 +192,7 @@ Prompt 明确同一脚本内完成控制面、质量走 `comp_mass`、严格按�
 完整交付必须在阶段 3 的 C1–C12 矩阵中关闭，不能记作已通过。
 
 2026-11-30 Stage 1 收口：按优化后的速度优先计划，把收敛判定从单一 -2 硬门槛改为共享分级策略。
-新增 `agent3/convergence.py`：`tight <= -3`、`standard <= -2`、`coarse (-2,-1]`、`diverged > -1`；
+新增 `agent3/convergence.py`：`tight <= -3`、`standard <= -2`、`coarse (-2,-0.25]`、`diverged > -0.25`；
 仅 NaN/Inf、invalid、非零退出或残差 > -1 硬拒绝。分析 digest/提示、证据对比、任务耦合、最终审校、
 `vsp_design_study`/`vsp_trim_solve` 默认门槛、前端指标/曲线和 `optimization_metrics.py` 全部引用同一策略；
 digest 与指标上下文同时保留真实残差和 grade，避免把 coarse 冒充 tight。旧的隔离 alpha-sweep 队列仍保留
