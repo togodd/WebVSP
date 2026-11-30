@@ -85,6 +85,14 @@ def test_a_working_line_returns_every_assigned_name():
     assert outcome["assigned"]["AR"] == pytest.approx(3.90625)
 
 
+def test_engineering_comments_do_not_change_assignment_validation():
+    assert calculate("# b=1.2, AR=6; assumptions\nS = 1.2**2/6 # area=0.24; m²\nS") == pytest.approx(.24)
+    assert calculate("# ignored open('secret') = x = y\nx = 2; x+1") == 3
+    for expression in ("x = y = 2", "x.y = 2", "(a + b) = 2", "a == 2"):
+        with pytest.raises(ValueError):
+            calculate(expression)
+
+
 def test_the_tool_surfaces_the_intermediates(tmp_path):
     from types import SimpleNamespace
 

@@ -82,13 +82,10 @@ def _evaluate(expression: str, variables: dict[str, float] | None = None) -> tup
         names[name] = finite(value)
     try:
         source = normalise(expression)
-        # `V_H = 0.6` is an equation, not an assignment we can evaluate; say so clearly.
-        for line in source.replace("\n", ";").split(";"):
-            if line.count("=") - line.count("==") - line.count(">=") - line.count("<=") - line.count("!=") > 1:
-                raise ValueError("write one '=' per line as `name = expression`; "
-                                 "an equation with a computed left-hand side is not supported")
         # Engineers write working lines: `LH = ...; VH = ...; VH`. Accept a short
         # sequence of assignments plus a final value instead of one expression only.
+        # Let the AST distinguish comments from assignments. Counting '=' in raw
+        # lines incorrectly rejects engineering notes such as '# b=1.2, AR=6'.
         tree = ast.parse(source, mode="exec")
         body = [node for node in tree.body if not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
                                                    and isinstance(node.value.value, str))]
