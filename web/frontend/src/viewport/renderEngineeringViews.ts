@@ -17,13 +17,14 @@ export async function renderEngineeringViews(buffers: ArrayBuffer[], annotations
   const light = new THREE.DirectionalLight(0xffffff, 2)
   light.position.set(2, -3, 5)
   scene.add(light)
-  const material = new THREE.MeshStandardMaterial({ color: 0x527f9c, side: THREE.DoubleSide, roughness: .8 })
+  const palette = ['#527f9c', '#ad684d', '#62865a', '#8669a6', '#aa872f', '#487f80']
+  const materials = buffers.map((_, index) => new THREE.MeshStandardMaterial({ color: palette[index % palette.length], side: THREE.DoubleSide, roughness: .8 }))
   const geometries: THREE.BufferGeometry[] = []
   const controlMaterial = new THREE.LineBasicMaterial({ color: '#e87916', depthTest: false })
   let renderer: THREE.WebGLRenderer | undefined
   try {
     let vertices = 0
-    for (const buffer of buffers) for (const surface of decodeMesh(buffer)) {
+    for (const [part, buffer] of buffers.entries()) for (const surface of decodeMesh(buffer)) {
       if (!surface.positions.length) continue
       vertices += surface.positions.length / 3
       if (vertices > 500_000 || !surface.positions.every(Number.isFinite) || !surface.normals.every(Number.isFinite) || surface.indices.some(index => index >= surface.positions.length / 3)) throw new Error('Invalid or oversized native view mesh')
@@ -32,7 +33,7 @@ export async function renderEngineeringViews(buffers: ArrayBuffer[], annotations
       geometry.setAttribute('position', new THREE.BufferAttribute(surface.positions, 3))
       geometry.setAttribute('normal', new THREE.BufferAttribute(surface.normals, 3))
       if (surface.indices.length) geometry.setIndex(new THREE.BufferAttribute(surface.indices, 1))
-      scene.add(new THREE.Mesh(geometry, material))
+      scene.add(new THREE.Mesh(geometry, materials[part]))
     }
     const bounds = new THREE.Box3()
     for (const item of scene.children) if (item instanceof THREE.Mesh) bounds.expandByObject(item)
@@ -61,7 +62,7 @@ export async function renderEngineeringViews(buffers: ArrayBuffer[], annotations
     const half = radius * 1.22
     const camera = new THREE.OrthographicCamera(-half, half, half, -half, radius / 100, radius * 20)
     const views = [
-      { name: 'TOP · X/Y', dir: [0,0,1], up: [1,0,0] },
+      { name: 'TOP · X/Y · nose −X up', dir: [0,0,1], up: [-1,0,0] },
       { name: 'SIDE · X/Z', dir: [0,-1,0], up: [0,0,1] },
       { name: 'FRONT · Y/Z', dir: [-1,0,0], up: [0,0,1] },
       { name: 'ISOMETRIC', dir: [1,-1,1], up: [0,0,1] },
@@ -90,6 +91,7 @@ export async function renderEngineeringViews(buffers: ArrayBuffer[], annotations
       ctx.fillText(view.name, x + 16, y + 24)
       ctx.font = '12px sans-serif'
       ctx.fillText(`grid ${spacing.toPrecision(3)} ${annotations.length_unit}`, x + 16, y + tile - 16)
+      let annotationRow = 0
       for (const [label, point, color] of [['CG', annotations.cg, '#ca3c28'], ['NP', annotations.neutral_point, '#7c3aed']] as const) {
         if (!point) continue
         if (point.length !== 3 || !point.every(Number.isFinite)) throw new Error('View annotation must have three finite native coordinates')
@@ -97,7 +99,32 @@ export async function renderEngineeringViews(buffers: ArrayBuffer[], annotations
         const px = x + (projected.x + 1) * tile / 2, py = y + (1 - projected.y) * tile / 2
         ctx.fillStyle = color
         ctx.beginPath(); ctx.arc(px,py,5,0,2*Math.PI); ctx.fill()
-        ctx.fillText(`${label} (provided)`,px + 8,py - 8)
+        const lx = x + tile - 108, ly = y + 48 + annotationRow++ * 22
+        ctx.strokeStyle = color
+        ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(lx - 6, ly - 4); ctx.stroke()
+        ctx.fillStyle = '#f5f7fa'; ctx.fillRect(lx - 4, ly - 14, 108, 20)
+        ctx.fillStyle = color; ctx.fillText(`${label} (provided)`, lx, ly)
+      }
+      // Project the native axes with the same camera, including end-on directions.
+      const ox = x + tile - 70, oy = y + tile - 65
+      for (const [label, axis, color] of [['+X', [1,0,0], '#b93a36'], ['+Y', [0,1,0], '#39713c'], ['+Z', [0,0,1], '#295ea4']] as const) {
+        const direction = new THREE.Vector3(...axis).transformDirection(camera.matrixWorldInverse)
+        const dx = direction.x * 32, dy = -direction.y * 32
+        ctx.strokeStyle = color; ctx.fillStyle = color
+        if (Math.hypot(dx, dy) < 2) {
+          ctx.beginPath(); ctx.arc(ox, oy, 4, 0, Math.PI*2); ctx.stroke()
+          ctx.fillText(`${label} ${direction.z < 0 ? '⊗' : '⊙'}`, ox + 8, oy + 14)
+        } else {
+          const angle = Math.atan2(dy, dx)
+          ctx.beginPath(); ctx.moveTo(ox,oy); ctx.lineTo(ox+dx,oy+dy)
+          ctx.moveTo(ox+dx-7*Math.cos(angle-.5),oy+dy-7*Math.sin(angle-.5)); ctx.lineTo(ox+dx,oy+dy)
+          ctx.lineTo(ox+dx-7*Math.cos(angle+.5),oy+dy-7*Math.sin(angle+.5)); ctx.stroke()
+          ctx.fillText(label, ox+dx+4, oy+dy-4)
+        }
+      }
+      for (let part = 0; part < Math.min(buffers.length, 8); part++) {
+        ctx.fillStyle = palette[part % palette.length]; ctx.fillRect(x+16, y+44+part*17, 10, 10)
+        ctx.fillStyle = '#162333'; ctx.fillText(`Part ${part+1}`, x+32, y+53+part*17)
       }
       ctx.restore()
       ctx.strokeStyle = '#cbd5e1'; ctx.strokeRect(x + .5,y + .5,tile - 1,tile - 1)
@@ -107,7 +134,7 @@ export async function renderEngineeringViews(buffers: ArrayBuffer[], annotations
       bounds: { min: bounds.min.toArray(), max: bounds.max.toArray() }, grid_spacing: spacing, length_unit: annotations.length_unit }
   } finally {
     for (const geometry of geometries) geometry.dispose()
-    material.dispose()
+    for (const material of materials) material.dispose()
     controlMaterial.dispose()
     renderer?.dispose()
     renderer?.forceContextLoss()

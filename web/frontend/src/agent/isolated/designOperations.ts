@@ -18,7 +18,6 @@ export async function applyDesignOperations(
   const { call } = model
   const { refs, ids, types, readback, geometryNames } = state
   const { targetId, sectionId } = resolution
-  const { setParameter } = parameters
   const resolutionErrors: string[] = []
   for (const [operationIndex, op] of operations.entries()) {
     try {

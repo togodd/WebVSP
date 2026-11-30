@@ -239,15 +239,17 @@ def _verify_readback(operations: list[Operation], items: list[ReadOperation]) ->
         ) or wants_section != bool(item.section_id):
             raise _invalid_host()
         actual = item.parameters or []
-        if op.kind == "set_airfoil_profile":
+        if op.kind == "set_airfoil_profile" or op.kind == "set_airfoil" and op.profile is not None:
             details = item.details or {}
-            shapes = {"naca5": 16, "six_series": 8, "cst": 13, "biconvex": 9, "wedge": 10, "coordinates": 12}
+            shapes = {"naca4": 7, "naca5": 16, "six_series": 8, "cst": 13, "biconvex": 9, "wedge": 10, "coordinates": 12}
             if details.get("family") != op.profile.family or details.get("shape") != shapes[op.profile.family]:
                 raise _invalid_host(detail="Native airfoil family/shape differs")
             if op.profile.family == "cst" and (details.get("upper") != op.profile.upper or details.get("lower") != op.profile.lower):
                 raise _invalid_host(detail="Native CST coefficients differ")
             expected = {}
-            if op.profile.family == "naca5":
+            if op.profile.family == "naca4":
+                expected = {"CamberInputFlag":0,"Camber":int(op.profile.code[0])/100,"CamberLoc":int(op.profile.code[1])/10 or .2,"ThickChord":int(op.profile.code[2:])/100}
+            elif op.profile.family == "naca5":
                 expected = {"IdealCl": int(op.profile.code[0]) * .15, "CamberLoc": int(op.profile.code[1]) * .05, "ThickChord": int(op.profile.code[3:]) / 100}
             elif op.profile.family == "six_series":
                 series = ["63", "64", "65", "66", "67", "63A", "64A", "65A"].index(op.profile.series)
