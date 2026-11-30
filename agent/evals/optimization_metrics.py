@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import re
+from v2_geometry_metrics import geometry_checks
 
 
 def deterministic_score(report: dict) -> bool | None:
@@ -34,6 +35,8 @@ def assess(case: dict, evidence: dict) -> dict:
         if not native or not native.get('geometry_count'):
             issues.append('missing_independent_reopen:' + path)
     native = evidence.get('native') or {}
+    if case.get('native_geometry_checks'):
+        issues.extend(geometry_checks(case, native))
     if case['id'] in {'C3','C4'}:
         path=case['output_paths'][0]
         geoms=(native.get(path) or {}).get('geometries') or []
@@ -103,6 +106,19 @@ def assess(case: dict, evidence: dict) -> dict:
     if 'geometry_comp_mass' in available_tools:analyses.add('comp_mass')
     for analysis in case.get('required_analyses',[]):
         if analysis not in analyses:issues.append('missing_native_analysis:'+analysis)
+    for entry in native.get('sweeps', []):
+        record = entry['record']
+        if record.get('analysis') == 'vspaero_stability':
+            data = record.get('data') or {}
+            histories = data.get('convergence') or []
+            if not data.get('stability') or len(histories) < 7 or any(
+                type(row.get('max_log10_residual')) not in (int, float) or row['max_log10_residual'] > -2 for row in histories
+            ):
+                issues.append('unconverged_stability_evidence')
+    if case['id'] == 'C11' and case.get('native_geometry_checks'):
+        missions = [r.get('data') or {} for r in results if r.get('tool') == 'vsp_mission' and r.get('ok')]
+        if not any(r.get('status') == 'closed' and r.get('converged') is True for r in missions):
+            issues.append('native_mission_not_closed')
     if case.get('minimum_geometries'):
         for path in case['output_paths']:
             if native.get(path,{}).get('geometry_count',0)<case['minimum_geometries']:issues.append('layout_incomplete:'+path)
@@ -121,7 +137,7 @@ def assess(case: dict, evidence: dict) -> dict:
         if 'Xcg' not in final or final['Xcg']>=2:issues.append('improved_cg_not_persisted')
     if case['id'] in {'C10','C11','C12'}:
         geometries=native.get(case['output_paths'][0],{}).get('geometries',[])
-        if case['id']=='C11' and sum(str(g.get('type')).lower()=='prop' for g in geometries)<5:issues.append('native_prop_layout_incomplete')
+        if case['id']=='C11' and sum((g.get('instance_count') or 1) for g in geometries if str(g.get('type')).lower()=='prop')<5:issues.append('native_prop_layout_incomplete')
         if case['id'] in {'C10','C12'}:
             shapes=[p.get('shape') for g in geometries if str(g.get('type')).lower()=='wing' for p in g.get('airfoils',[])]
             required=9 if case['id']=='C10' else 12

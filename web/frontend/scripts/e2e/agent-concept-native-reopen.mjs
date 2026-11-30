@@ -24,13 +24,17 @@ export async function nativeReopen(b64) {
     if (!ready) throw Error('Reopen engine timeout')
     vsp.FS.mkdirTree('/work')
     vsp.FS.writeFile('/work/reopen.vsp3', Uint8Array.from(atob(b64), c => c.charCodeAt(0)))
-    await call('readFile', '/work/reopen.vsp3')
+    const opened = await call('readFile', '/work/reopen.vsp3')
+    if (!opened.ok) throw Error('Independent native reopen failed')
     const model = await call('model'), geometry = []
     for (const g of model.geoms) {
-      const parameters = [], airfoils = []
+      const parameters = [], airfoils = [], subsurfaces = [], xsecs = []
       for (const p of await call('geomParmIDs', g.id)) {
         const v = await call('liveParmInfo', p)
-        if (['TotalSpan','TotalArea','TotalChord','Length','Sym_Planar_Flag','Sweep','Sweep_Location','Twist','X_Rel_Rotation','Y_Rel_Rotation','Z_Rel_Rotation'].includes(v.name)) parameters.push(v)
+        if (['TotalSpan','TotalArea','TotalChord','Length','Diameter','Sym_Planar_Flag','Sweep','Sweep_Location','Twist','X_Rel_Location','Y_Rel_Location','Z_Rel_Location','X_Rel_Rotation','Y_Rel_Rotation','Z_Rel_Rotation'].includes(v.name)) parameters.push(v)
+      }
+      for (const id of await call('liveSubSurfs', g.id)) {
+        subsurfaces.push({ id, type: await call('liveSubSurfType', id), name: await call('liveSubSurfName', id) })
       }
       if (g.type.toLowerCase() === 'wing') {
         const surfaces = await call('geomXSecs', g.id)
@@ -43,7 +47,21 @@ export async function nativeReopen(b64) {
           airfoils.push({ surface_index, section_index, shape: await call('liveXSecShape', section), ...values })
         }
       }
-      geometry.push({ ...g, parameters, airfoils })
+      if (g.type.toLowerCase() === 'fuselage') {
+        const surfaces = await call('geomXSecs', g.id)
+        for (const surface of surfaces) for (const section of surface.xsecs) {
+          const values = {}
+          for (const id of await call('xsecParmIDs', section)) {
+            const p = await call('liveParmInfo', id)
+            if (['Width','Height'].includes(p.name)) values[p.name] = p.value
+          }
+          xsecs.push({ shape: await call('liveXSecShape', section), ...values })
+        }
+      }
+      const mainSurfaces = await call('liveNumMainSurfs', g.id)
+      const totalSurfaces = await call('liveApi', 'GetTotalNumSurfs', `I\x1f${g.id}`)
+      geometry.push({ ...g, parameters, airfoils, subsurfaces, xsecs,
+        instance_count: mainSurfaces > 0 && totalSurfaces % mainSurfaces === 0 ? totalSurfaces / mainSurfaces : null })
     }
     const settings = {}
     const containers = await call('liveApi','FindContainersWithName','Vs\x1fVSPAEROSettings')
@@ -51,7 +69,16 @@ export async function nativeReopen(b64) {
       const p=await call('liveParmInfo',id)
       if(['Sref','bref','cref','Xcg','Ycg','Zcg','RefFlag','Vinf','Rho','MachStart','BetaStart'].includes(p.name)) settings[p.name]=p.value
     }
-    return { vspaero_settings: settings, geometry_count: geometry.length, geometries: geometry, oracle_version: 'native-reopen-with-airfoils-v2' }
+    const controls = []
+    for (const id of await call('liveApi', 'GetControlSurfaceGroupIDVec', 'V0\x1f')) {
+      const parameters = []
+      for (const parm of await call('liveApi', 'FindContainerParmIDs', `Vs\x1f${id}`)) {
+        const value = await call('liveParmInfo', parm)
+        if (value.name === 'DeflectionAngle' || value.name === 'ActiveFlag' || /^Surf_.*_Gain$/.test(value.name)) parameters.push(value)
+      }
+      controls.push({ id, parameters })
+    }
+    return { control_groups: controls, vspaero_settings: settings, geometry_count: geometry.length, geometries: geometry, oracle_version: 'native-reopen-with-airfoils-controls-v3' }
   } finally {
     clearInterval(timer)
     for (const p of pending.values()) clearTimeout(p.timer)

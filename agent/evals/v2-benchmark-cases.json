@@ -121,7 +121,7 @@
         "vsp_analyze",
         "vsp_render_views"
       ],
-      "minimum_geometries": 5
+      "native_geometry_checks": true
     },
     {
       "id": "C10",
@@ -141,7 +141,8 @@
       "minimum_geometries": 2,
       "required_analyses": [
         "wave_drag"
-      ]
+      ],
+      "native_geometry_checks": true
     },
     {
       "id": "C11",
@@ -160,17 +161,17 @@
         "constraint_analysis",
         "vsp_render_views"
       ],
-      "minimum_geometries": 6,
       "required_analyses": [
         "blade_element"
-      ]
+      ],
+      "native_geometry_checks": true
     },
     {
       "id": "C12",
       "title": "自定义翼型与约束寻优导出",
       "fixture": null,
       "turns": [
-        "从空白创建米制4m展长、2m²机翼，自己生成闭合有序.dat翼型坐标，明确仅为NACA0012解析概念坐标而非外部试验数据。用隔离Python设置file airfoil并回读。用vsp_design_study对原生面积或展长做有界目标反解或约束寻优（如面积目标2.2m²），保留真实评估样本及最终尺寸。渲染四视图，用原生导出STL并核验非空产品；保存custom-airfoil.vsp3。禁止实时应用。"
+        "从空白创建米制4m展长、2m²机翼，自己生成闭合有序.dat翼型坐标，明确仅为NACA0012解析概念坐标而非外部试验数据。用隔离Python设置file airfoil并回读。用vsp_design_study保持总展长4m，对原生总面积做有界目标反解或约束寻优，目标总面积2.2m²，保留真实评估样本及最终尺寸。渲染四视图，用原生导出STL并核验非空产品；保存custom-airfoil.vsp3。禁止实时应用。"
       ],
       "output_paths": [
         "/work/custom-airfoil.vsp3"
@@ -183,7 +184,8 @@
       "minimum_geometries": 1,
       "required_analyses": [
         "export_cad"
-      ]
+      ],
+      "native_geometry_checks": true
     }
   ]
 }
