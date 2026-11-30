@@ -97,9 +97,11 @@ def test_native_residual_gate_and_durable_path_hash():
     from app.agent3.final_verify import review_final_answer
     native = {'tool':'vsp_analyze','ok':True,'data':{'analysis':'vspaero_sweep','data':{
         'reference':{'sref':10,'bref':5,'cref':2},'cases':[{'log10_max_residual':-1.9}]}}}
-    assert review_final_answer('已验证气动收敛。', [native])
-    native['data']['data']['cases'][0]['log10_max_residual']=-3
     assert not review_final_answer('已验证气动收敛。', [native])
+    native['data']['data']['cases'][0]['log10_max_residual']=-1
+    assert not review_final_answer('已验证气动收敛。', [native])
+    native['data']['data']['cases'][0]['log10_max_residual']=-0.5
+    assert review_final_answer('已验证气动收敛。', [native])
     saved={'tool':'workspace_save_candidate','ok':True,'data':{'durability_status':'verified',
         'effect_state':'committed','path':'a.vsp3','durable_sha256':'a'*64}}
     findings=review_final_answer('已保存到 b.vsp3。SHA-256: '+'b'*64, [saved])

@@ -17,8 +17,11 @@ describe('engineering receipt charts',()=>{
   expect(plot.series.map(s=>s.points[0].y)).toEqual([50,20])
   expect(engineeringPlots({data:{cases:[{alpha_deg:NaN,cl:1}]}})).toEqual([])
  })
- it('never presents unconverged metrics as comparable evidence',()=>{
-  expect(engineeringMetrics({analysis:'vspaero_sweep',data:{cases:[{alpha_deg:2,cl:.3,log10_max_residual:-1}]}})).toEqual([])
+ it('presents coarse-but-finite metrics with an explicit grade and rejects diverged data',()=>{
+  expect(engineeringMetrics({analysis:'vspaero_sweep',data:{cases:[{alpha_deg:2,cl:.3,log10_max_residual:-.5}]}})).toEqual([])
+  const coarse=engineeringMetrics({analysis:'vspaero_sweep',data:{cases:[{alpha_deg:2,cl:.3,log10_max_residual:-1}]}})
+  expect(coarse).toHaveLength(1)
+  expect(JSON.parse(coarse[0].context).convergence).toBe('coarse')
   const receipt={analysis:'vspaero_sweep',data:{reference:{sref:1},cases:[{alpha_deg:2,cl:.3,log10_max_residual:-3}]}}
   const a=engineeringMetrics(receipt),b=engineeringMetrics({...receipt,effective_inputs:{Mach:.5}})
   expect(a).toHaveLength(1)

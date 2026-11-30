@@ -45,5 +45,5 @@ def test_decomposition_uses_only_wake_induced_plus_parasite_not_native_total():
     with pytest.raises(ValueError,match='snapshots differ'):couple_mission(a,load)
     parasite['snapshot_sha256']=sweep['snapshot_sha256']
     values['unused']=[]
-    sweep['data']['cases'][0]['log10_max_residual']=-1.
+    sweep['data']['cases'][0]['log10_max_residual']=-0.5
     with pytest.raises(ValueError,match='converged'):couple_mission(a,load)

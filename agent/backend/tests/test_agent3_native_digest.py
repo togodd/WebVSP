@@ -38,6 +38,8 @@ def test_stability_digest_keeps_coefficients_and_stays_small():
     assert digest["rows"][0]["X_np"] == 0.52
     assert digest["rows"][0]["Cmq"] == -64.0
     assert digest["convergence"]["max_log10_residual"] == -4.0
+    assert digest["convergence"]["grade"] == "tight"
+    assert digest["convergence"]["acceptable"] is True
     assert digest["reference"]["Sref"] == 1.5
     assert digest["artifact_ref"] == "art-1"
     assert len(json.dumps(digest, ensure_ascii=False)) < 4000
@@ -54,6 +56,30 @@ def test_unconverged_stability_digest_suggests_vlm_and_more_wake_iterations():
     assert hint["negative_drag_cases"] == 1
     assert "mode='vlm'" in hint["actions"][0]
     assert "20-32" in hint["actions"][1]
+
+
+def test_coarse_stability_is_labelled_instead_of_blocked():
+    evidence = _stability_evidence()
+    evidence["data"]["convergence"] = [{"max_log10_residual": -1.2}]
+    digest = analysis_digest(evidence, [])
+    assert digest["convergence"]["grade"] == "coarse"
+    assert digest["convergence"]["acceptable"] is True
+    assert "convergence_hint" not in digest
+
+
+def test_coarse_sweep_keeps_useful_metrics_despite_the_native_strict_flag():
+    evidence = _stability_evidence()
+    evidence["analysis"] = "vspaero_sweep"
+    evidence["data"] = {
+        "cases": [{"alpha_deg": 2, "cl": .3, "cd": .02, "ld": 15, "log10_max_residual": -1.2,
+                   "converged": False}],
+        "sweep_inputs": {"GeomSet": -1, "ThinGeomSet": 0, "WakeNumIter": 20},
+    }
+    digest = analysis_digest(evidence, [])
+    assert digest["convergence"]["grade"] == "coarse"
+    assert digest["convergence"]["acceptable"] is True
+    assert digest["max_ld_case"]["ld"] == 15
+    assert "convergence_hint" not in digest
 
 
 def test_sweep_digest_flags_invalid_cases_and_has_no_hint_when_converged():

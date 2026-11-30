@@ -1,4 +1,5 @@
 import { analysisReceipts, record, type AnalysisReceipt } from './analysisViews'
+import { acceptableConvergence } from './convergence'
 export { record } from './analysisViews'
 
 /** Plot only finite receipt values. Keep native surfaces and flight conditions separate. */
@@ -28,7 +29,8 @@ export function engineeringPlots(
     ]) {
       const groups = new Map<string, PlotSeries>()
       for (const row of cases) {
-        if (!numeric(row[x]) || !numeric(row[y])) continue
+        if (!numeric(row[x]) || !numeric(row[y]) || row.invalid) continue
+        if (numeric(row.log10_max_residual) && !acceptableConvergence(row.log10_max_residual)) continue
         const label = `Mach ${row.mach ?? 'native'} · β ${row.beta_deg ?? 0} · δ ${row.deflection_deg ?? 'native'}`
         const series = groups.get(label) ?? { label, points: [] }
         series.points.push({ x: row[x], y: row[y] }); groups.set(label, series)

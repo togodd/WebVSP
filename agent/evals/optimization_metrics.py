@@ -6,6 +6,14 @@ import re
 from collections import Counter
 from v2_geometry_metrics import geometry_checks
 
+CONCEPT_MAX_LOG10_RESIDUAL = -1.0
+
+
+def _converged(row: dict, key: str = 'log10_max_residual') -> bool:
+    value = row.get(key)
+    return (not row.get('invalid') and type(value) in (int, float)
+            and math.isfinite(value) and value <= CONCEPT_MAX_LOG10_RESIDUAL)
+
 
 def deterministic_score(report: dict) -> bool | None:
     """A broken fixture is unscored, even when no Agent issue was observed."""
@@ -90,7 +98,7 @@ def assess(case: dict, evidence: dict) -> dict:
             rows=r.get('cases') or []
             if raw.get('analysis'):
                 r={**r,'inputs':{'snapshot_sha256':raw.get('snapshot_sha256')},'sweep_inputs':r.get('sweepInputs')}
-                rows=[{**row,'alpha':row.get('alpha_deg'),'converged':not row.get('invalid') and row.get('log10_max_residual',math.inf)<=-2} for row in rows]
+                rows=[{**row,'alpha':row.get('alpha_deg'),'converged':_converged(row)} for row in rows]
             if not rows or not all(p.get('converged') is True for p in rows):issues.append('unconverged_solver_evidence')
             if not re.fullmatch(r'[0-9a-f]{64}',(r.get('inputs') or {}).get('snapshot_sha256','')):issues.append('solver_snapshot_missing')
             references.append(r.get('reference'))
@@ -113,7 +121,7 @@ def assess(case: dict, evidence: dict) -> dict:
             data = record.get('data') or {}
             histories = data.get('convergence') or []
             if not data.get('stability') or len(histories) < 7 or any(
-                type(row.get('max_log10_residual')) not in (int, float) or row['max_log10_residual'] > -2 for row in histories
+                not _converged(row, 'max_log10_residual') for row in histories
             ):
                 issues.append('unconverged_stability_evidence')
     if case['id'] == 'C11' and case.get('native_geometry_checks'):
@@ -131,7 +139,7 @@ def assess(case: dict, evidence: dict) -> dict:
         repeated=truth.get('data',{}).get('cases',[])
         if not source or len(source['cases'])!=len(repeated):issues.append('independent_native_coverage_mismatch');continue
         for a,b in zip(source['cases'],repeated):
-            if b.get('invalid') or b.get('log10_max_residual',math.inf)>-2 or any(abs(a.get(k,math.inf)-b.get(k,-math.inf))>1e-5*max(1,abs(a.get(k,0))) for k in ('alpha_deg','cl','cd','cmy')):
+            if not _converged(b) or any(abs(a.get(k,math.inf)-b.get(k,-math.inf))>1e-5*max(1,abs(a.get(k,0))) for k in ('alpha_deg','cl','cd','cmy')):
                 issues.append('independent_native_coefficients_mismatch');break
     if case['id']=='C5' and case.get('required_analyses'):
         final=native.get(case['output_paths'][0],{}).get('vspaero_settings',{})

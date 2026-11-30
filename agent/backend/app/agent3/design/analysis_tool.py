@@ -6,6 +6,7 @@ import hashlib
 import math
 from typing import Any, Literal, get_args
 from pydantic import Field, model_validator
+from app.agent3.convergence import acceptable_convergence, convergence_summary
 from app.agent3.engineering_tools import Identifier, Strict, _descriptor, _result
 from app.agent3.engineering.contracts import AlphaSweep
 from .comp_mass import CompMassOptions
@@ -116,17 +117,10 @@ def _compact_scalar(value):
 
 
 def _convergence(rows):
-    values = []
-    for row in rows or []:
-        value = row.get("max_log10_residual") if isinstance(row, dict) else None
-        if isinstance(value, (int, float)):
-            values.append(value)
-    return {
-        "count": len(rows or []),
-        "max_log10_residual": max(values) if values else None,
-        "last_log10_residual": values[-1] if values else None,
-        "all_below_minus_3": bool(values) and max(values) < -3,
-    }
+    return convergence_summary(
+        row.get("max_log10_residual") if isinstance(row, dict) else None
+        for row in (rows or [])
+    )
 
 
 def _reference(data):
@@ -155,8 +149,7 @@ def _convergence_hint(analysis: str, data: dict[str, Any], reference: dict[str, 
             if isinstance(values, list) and values and isinstance(values[0], (int, float)) and values[0] < 0:
                 negative_drag_cases += 1
         failed_cases = max(
-            sum(not isinstance(value, (int, float)) or not math.isfinite(value) or value > -2
-                for value in residuals),
+            sum(not acceptable_convergence(value) for value in residuals),
             negative_drag_cases,
         )
     elif analysis == "vspaero_sweep":
@@ -170,10 +163,7 @@ def _convergence_hint(analysis: str, data: dict[str, Any], reference: dict[str, 
         failed_cases = sum(
             not isinstance(row, dict)
             or bool(row.get("invalid"))
-            or row.get("converged") is False
-            or not isinstance(row.get("log10_max_residual"), (int, float))
-            or not math.isfinite(row.get("log10_max_residual"))
-            or row["log10_max_residual"] > -2
+            or not acceptable_convergence(row.get("log10_max_residual"))
             or isinstance(row.get("cd"), (int, float)) and row["cd"] < 0
             for row in cases
         )
@@ -183,7 +173,7 @@ def _convergence_hint(analysis: str, data: dict[str, Any], reference: dict[str, 
     numeric = [value for value in residuals if isinstance(value, (int, float)) and math.isfinite(value)]
     missing = len(numeric) != len(residuals)
     max_residual = max(numeric) if numeric else None
-    unconverged = missing or not residuals or (max_residual is not None and max_residual > -2)
+    unconverged = missing or not residuals or not acceptable_convergence(max_residual)
     if not unconverged and failed_cases == 0:
         return None
 
@@ -262,7 +252,13 @@ def analysis_digest(evidence: dict[str, Any], products: list[dict[str, Any]]) ->
                 "cmy", "cmz", "ld", "log10_max_residual", "converged") if key in item})
         digest["cases"] = cases
         digest["case_count"] = len(data.get("cases") or [])
-        eligible = [r for r in data.get("cases", []) if r.get("converged") is True and isinstance(r.get("ld"), (int,float))]
+        digest["convergence"] = _convergence(
+            [{"max_log10_residual": row.get("log10_max_residual")}
+             for row in (data.get("cases") or [])]
+        )
+        eligible = [r for r in data.get("cases", [])
+                    if not r.get("invalid") and acceptable_convergence(r.get("log10_max_residual"))
+                    and isinstance(r.get("ld"), (int, float))]
         digest["max_ld_case"] = max(eligible, key=lambda r:r['ld']) if eligible else None
         sections = []
         for item in (data.get("spanwise_loads") or [])[:8]:

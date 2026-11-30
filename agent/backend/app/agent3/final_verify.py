@@ -10,6 +10,8 @@ import math
 import re
 from typing import Any
 
+from app.agent3.convergence import acceptable_convergence
+
 NUMBER = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
 _SAVE = re.compile(r"已保存|保存成功|saved\s+(?:to|as)|durability_status\s*=\s*verified", re.I)
 _APPLY = re.compile(r"已应用|应用成功|applied\s+to\s+the\s+live\s+model", re.I)
@@ -65,8 +67,9 @@ def _native_verified(data):
     body = data.get('data') or {}
     rows = _native_rows(data)
     if not rows or any(not isinstance(row, dict) or row.get('invalid') or
-                       not isinstance(row.get('log10_max_residual', row.get('max_log10_residual')), (int, float)) or
-                       row.get('log10_max_residual', row.get('max_log10_residual')) > -2 for row in rows):
+                       not acceptable_convergence(
+                           row.get('log10_max_residual', row.get('max_log10_residual')))
+                       for row in rows):
         return False
     ref = body.get('reference')
     if isinstance(ref, dict):

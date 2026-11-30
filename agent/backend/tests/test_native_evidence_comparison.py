@@ -19,7 +19,9 @@ def test_native_aerodynamics_persists_solver_binary_digest(fixture):
         'snapshot_sha256': candidate['snapshot_sha256'], 'analysis': 'vspaero_sweep', 'native_analysis': 'VSPAEROSweep',
         'effective_inputs': {}, 'results': None, 'products': [], 'warnings': [], 'data': {'cases': []}}
     result = checked(registry.execute(ToolCall(name='vsp_analyze', arguments={
-        'snapshot_ref': candidate['candidate_ref'], 'options': {'analysis': 'vspaero_sweep'}}), 'thread'))
+        'snapshot_ref': candidate['candidate_ref'],
+        'options': {'analysis': 'vspaero_sweep', 'conditions': {
+            'alpha_start_deg': 0, 'alpha_end_deg': 2, 'alpha_points': 2}}}), 'thread'))
     import json
     item = runtime.state.database.get_artifact(result['evidence']['artifact_ref'])
     saved = json.loads(runtime.state.artifacts.read_bytes(item.content_hash))
