@@ -241,6 +241,8 @@ def test_every_declared_permission_names_a_registered_tool(tmp_path):
     runtime = SimpleNamespace(state=SimpleNamespace(database=db), store=AgentStore(tmp_path / "agent.db"),
                                _browser_session=None, _browser_binding=False)
     registered = {spec.name for spec in build_registry(runtime, "p").specs()}
+    runtime._browser_binding = True
+    registered.update(spec.name for spec in build_registry(runtime, "p").specs())
     # Browser-bound families are only registered with a live page; their prefixes are stable.
     bound_prefixes = ("design_", "workspace_", "analysis_", "artifact_", "engineering_")
     missing = sorted(name for name in skills.KNOWN_PERMISSIONS
