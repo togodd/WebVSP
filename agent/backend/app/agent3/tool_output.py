@@ -8,7 +8,7 @@ from typing import Any
 _PROTECTED = {'ok','summary','code','effect_state','durability_status','candidate_ref','base_ref','run_id',
               'snapshot_sha256','durable_sha256','sha256','artifact_ref','artifact_id','path','quality',
               'warnings','reference','totals','planform','design_binding','conditions','units','assumptions',
-              'digest'}
+              'digest','model_summary','summary_error'}
 _LARGE = {'parameters','geometries','parts','results','cases','readback','fleet','analysis_settings','body','stdout'}
 
 
@@ -59,6 +59,9 @@ def project_output(payload: dict, limit: int = 16000) -> tuple[str,bool]:
                 result.setdefault('data',{})['digest'] = original['digest']
         if isinstance(payload.get('digest'),dict) and len(dump(payload['digest']).encode()) <= 4000:
             result['digest'] = payload['digest']
+        if isinstance(original,dict) and isinstance(original.get('model_summary'),dict):
+            if len(dump(original['model_summary']).encode()) <= 4000:
+                result.setdefault('data',{})['model_summary'] = original['model_summary']
         result['truncated']=True
         content=dump(result)
     return content,True

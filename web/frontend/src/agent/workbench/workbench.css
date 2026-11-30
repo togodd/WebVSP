@@ -1,6 +1,21 @@
 .wb { position: absolute; left: 0; right: 0; bottom: 0; z-index: 25; height: min(420px, 56vh); display: flex; flex-direction: column; background: var(--bg-2); border-top: 1px solid var(--line-strong); box-shadow: 0 -8px 24px rgba(0,0,0,.35); }
 .wb-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 3px 10px; background: var(--bg-3); border-bottom: 1px solid var(--line-strong); font-size: 12px; }
 .wb-title { font-weight: 600; color: var(--fg-0); }
+.wb-starters { max-width: 560px; padding: 12px 4px; color: var(--fg-1); }
+.wb-starters > b { color: var(--fg-0); font-size: 14px; }
+.wb-starters p { margin: 5px 0 14px; color: var(--fg-2); }
+.wb-starters button { display: flex; justify-content: space-between; gap: 12px; width: 100%; text-align: left; padding: 9px 10px; border: 1px solid var(--line); background: var(--bg-1); color: var(--fg-0); margin-top: 5px; border-radius: 3px; cursor: pointer; }
+.wb-starters button:hover { border-color: var(--accent); }
+.wb-starters button:focus-visible, .candidate-mode button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wb-design-summary { border-left: 2px solid var(--accent); margin: 7px 0 12px; padding: 8px 10px; background: var(--bg-2); min-width: 0; }
+.wb-metrics { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 6px 0; }
+.wb-metrics dt { color: var(--fg-2); font-size: 10px; }
+.wb-metrics dd { margin: 0; font-variant-numeric: tabular-nums; }
+.wb-summary-actions, .wb-geometry-links { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.wb-native-progress { border-left: 2px solid var(--accent); padding: 3px 8px; color: var(--fg-1); font-size: 11px; }
+.wb-native-progress small { display: block; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 44px; overflow: hidden; font-variant-numeric: tabular-nums; }
+.candidate-mode { display: flex; gap: 2px; }
+.candidate-mode button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
 .wb-badge { font-size: 10.5px; color: var(--fg-2); border: 1px solid var(--line-strong); border-radius: 3px; padding: 1px 5px; white-space: nowrap; }
 .wb-badge.ok { color: var(--success, #8fc97a); border-color: var(--success, #8fc97a); }
 .wb-badge.off { color: var(--danger, #e06c6c); border-color: var(--danger, #e06c6c); }

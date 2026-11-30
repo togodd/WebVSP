@@ -14,6 +14,7 @@ export function CandidateView() {
   const meshes = useCandidateView((state) => state.meshes)
   const baseMeshes = useCandidateView((state) => state.baseMeshes)
   const revision = useCandidateView((state) => state.revision)
+  const mode = useCandidateView((state) => state.mode)
   const preview = useMemo(() => {
     const geometries: THREE.BufferGeometry[] = []
     for (const buffer of [...meshes,...baseMeshes]) {
@@ -37,13 +38,14 @@ export function CandidateView() {
   }, [meshes, baseMeshes, revision])
   useEffect(() => () => { for (const geometry of preview) geometry.dispose() }, [preview])
 
-  if (!preview.length) return null
+  if (!preview.length || mode === 'current') return null
   return (
     <group renderOrder={2}>
-      {preview.map((geometry, index) => (
+      {preview.filter(geometry => mode === 'overlay' || !geometry.userData.isBase).map((geometry, index) => (
         <mesh key={index} geometry={geometry} renderOrder={2}>
           {geometry.userData.isBase ? <meshBasicMaterial color="#a6afb8" wireframe transparent opacity={.3} depthWrite={false} />
-            : <meshStandardMaterial color="#7aa4d9" side={THREE.DoubleSide} roughness={0.55} metalness={0.05} />}
+            : <meshStandardMaterial color="#7aa4d9" side={THREE.DoubleSide} roughness={0.55} metalness={0.05}
+                transparent={mode === 'overlay'} opacity={mode === 'overlay' ? .6 : 1} depthWrite={mode !== 'overlay'} />}
         </mesh>
       ))}
     </group>

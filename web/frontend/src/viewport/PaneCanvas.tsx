@@ -4,6 +4,7 @@ import { api } from '../api/client'
 import { NO_GEOMS,useStore,type ViewName } from '../store'
 import { Navigation } from './camera'
 import { CandidateView } from './CandidateView'
+import { useCandidateView } from '../agent/candidateView'
 import { GeomMesh } from './GeomMesh'
 import { type GridPlace,GroundGrid } from './GroundGrid'
 import { MoveGizmo } from './MoveGizmo'
@@ -32,6 +33,7 @@ export function Scene({
   const shown = geoms.filter((g) => g.shown)
   const setBounds = useStore((s) => s.setBounds)
   const showGrid = useStore((s) => s.grid)
+  const candidateOnly = useCandidateView(s => s.mode === 'candidate' && s.meshes.length > 0)
   const paneView = useMemo<PaneView>(() => ({ wireFade: 1 }), [])
   return (
     <PaneViewContext.Provider value={paneView}>
@@ -43,20 +45,30 @@ export function Scene({
         request={request}
         onRotate={onRotate}
         onAxisView={onAxisView}
-        getBounds={api.bbox}
+        getBounds={async () => {
+          const preview = useCandidateView.getState()
+          if (preview.mode === 'candidate' && preview.bounds) return preview.bounds
+          const live = await api.bbox()
+          if (preview.mode !== 'overlay' || !preview.bounds) return live
+          if (!live) return preview.bounds
+          return {
+            min: live.min.map((v,i) => Math.min(v,preview.bounds!.min[i])) as [number,number,number],
+            max: live.max.map((v,i) => Math.max(v,preview.bounds!.max[i])) as [number,number,number],
+          }
+        }}
         onBounds={setBounds}
         // Fade dense wireframe as the model gets small on screen.
         onFrame={(radii) => (paneView.wireFade = THREE.MathUtils.clamp((14 - radii) / 8, 0, 1))}
       />
       {showGrid && <GroundGrid center={gridPlace.center} size={gridPlace.size} />}
-      {shown.map((g) => (
+      {!candidateOnly && shown.map((g) => (
         <GeomMesh key={g.id} id={g.id} />
       ))}
-      <Overlay />
+      {!candidateOnly && <Overlay />}
       <CandidateView />
-      <MoveGizmo />
-      <TransformDriver active={active} />
-      <TransformAxisLine />
+      {!candidateOnly && <><MoveGizmo />
+        <TransformDriver active={active} />
+        <TransformAxisLine /></>}
     </PaneViewContext.Provider>
   )
 }

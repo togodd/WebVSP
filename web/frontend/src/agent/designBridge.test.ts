@@ -156,6 +156,7 @@ describe('Agent design bridge', () => {
   it('only replaces the active model after a separate explicit open, never on build or iteration', async () => {
     const operations = [{ kind: 'add_geometry', ref: 'wing', type: 'WING' }]
     const mesh = new ArrayBuffer(16)
+    new Uint8Array(mesh).set([86,83,80,77]) // empty, structurally valid VSPM
     mocks.build.mockResolvedValue({ bytes, snapshotSha256: snapshot.snapshot_sha256, geometryCount: 1,
       readback: [], meshes: [mesh] })
     mocks.read.mockRejectedValue(new Error('not found'))

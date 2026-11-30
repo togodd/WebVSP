@@ -91,6 +91,7 @@ export function QuestionCarousel({ questions, answered, l, busy, onSubmit }: {
     <div className="wb-carousel-card" role="tabpanel" aria-label={current.question}>
       <div className="wb-choice-question">
         <b>{current.question}</b>
+        {current.unit && <span className="wb-carousel-optional">{l('单位', 'Unit')}: {current.unit}</span>}
         {recorded && <span className="wb-choice-recorded">{l('已记录', 'Recorded')}</span>}
         {!recorded && !current.required && <span className="wb-carousel-optional">{l('可选', 'Optional')}</span>}
       </div>
@@ -104,9 +105,13 @@ export function QuestionCarousel({ questions, answered, l, busy, onSubmit }: {
                 ? (draft.selected.includes(option.id) ? draft.selected.filter(value => value !== option.id) : [...draft.selected, option.id])
                 : [option.id],
             })} />
-          <span><b>{option.label}</b>{option.description && <small>{option.description}</small>}</span>
+          <span><b>{option.label}{option.recommended ? ` · ${l('推荐', 'Recommended')}` : ''}</b>{option.description && <small>{option.description}</small>}</span>
         </label>)}
       </div>
+      {!recorded && current.options.some(option => option.recommended) && <button type="button" className="wb-link"
+        disabled={submitting || busy} onClick={() => write({ ...draft, selected: current.options.filter(option => option.recommended).map(option => option.id) })}>
+        {l('采用推荐值', 'Use recommended values')}
+      </button>}
       {current.allow_custom && <textarea className="wb-choice-custom" value={draft.custom ?? ''} disabled={recorded || submitting || busy}
         onChange={event => write({ ...draft, custom: event.target.value })}
         placeholder={l('补充说明（可选）', 'Add context (optional)')} aria-label={l('自定义回答', 'Custom answer')} />}

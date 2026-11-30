@@ -87,7 +87,7 @@ function runIsolatedJob<T extends IsolatedResult>(snapshot: Snapshot, job: Isola
     const assets = new URL(import.meta.env.BASE_URL, window.location.href).href
     const bytes = new Uint8Array(snapshot.bytes)
     const request: WorkerRequest = { ...job, bytes, name: snapshot.name, assets }
-    void (['sweep', 'comp_mass', 'native_analysis'].includes(job.kind) || job.kind === 'python' && job.solver ? solverPool : designPool).run(request, timeoutMs, signal).then(result => resolve(result as T), reject)
+    void (['sweep', 'comp_mass', 'native_analysis'].includes(job.kind) || job.kind === 'python' && job.solver ? solverPool : designPool).run(request, timeoutMs, signal, options.onProgress).then(result => resolve(result as T), reject)
   })
 }
 

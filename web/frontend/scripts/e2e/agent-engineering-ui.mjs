@@ -47,11 +47,11 @@ vsp.SetParmValUpdate(p,vsp.GetParmVal(p)+5)
   const {default:React}=await import('/node_modules/.vite/deps/react.js')
   const {default:{createRoot}}=await import('/node_modules/.vite/deps/react-dom_client.js')
   const {CandidateApproval}=await import('/src/agent/workbench/CandidateApproval.tsx')
-  const {EngineeringEvidence}=await import('/src/agent/workbench/EngineeringEvidence.tsx')
+  const {DesignSummary}=await import('/src/agent/workbench/DesignSummary.tsx')
   const root=document.createElement('div');root.id='engineering-ui-check';document.body.append(root)
   createRoot(root).render(React.createElement('section',{},
    React.createElement(CandidateApproval,{projectId:'ui-test',candidateRef:'candidate'}),
-   React.createElement(EngineeringEvidence,{projectId:'ui-test',data:evidence})))
+   React.createElement(DesignSummary,{projectId:'ui-test',data:{...evidence,candidate_ref:'candidate'}})))
  },fixture.evidence)
  const ui=page.locator('#engineering-ui-check')
  await ui.locator('summary').click({timeout:90000})
@@ -72,8 +72,33 @@ vsp.SetParmValUpdate(p,vsp.GetParmVal(p)+5)
   return {open:v.open,error:v.error,cases:v.cases.length,adb:!!v.adb,polar:!!v.polar}
  })
  assert.equal(viewer.error,null);assert.ok(viewer.adb&&viewer.cases>0&&viewer.polar)
+ // A durable card previews the actual frozen candidate in the main viewport.
+ const before = await page.evaluate(()=>window.__webvspEngine.request('GET','/model'))
+ await ui.getByRole('button',{name:/Compare in 3D viewport|在 3D 视口对比/}).click()
+ const banner = page.getByTestId('candidate-banner')
+ await banner.waitFor({timeout:90000})
+ for (const name of [/^Current$|^当前$/, /^Candidate$|^候选$/, /^Overlay$|^叠加$/]) {
+  const button=banner.getByRole('button',{name});await button.click();assert.equal(await button.getAttribute('aria-pressed'),'true')
+ }
+ const after = await page.evaluate(()=>window.__webvspEngine.request('GET','/model'))
+ assert.equal(after.rev,before.rev);assert.deepEqual(after.geoms,before.geoms)
+ await page.evaluate(()=>import('/src/viewer/store.ts').then(({useViewer})=>useViewer.getState().close()))
+ // Opening remains a separate user-confirmed action; it reaches the real workspace.
+ page.once('dialog', dialog=>dialog.accept())
+ await banner.getByTestId('candidate-open').click()
+ await page.waitForFunction(async()=>{const {useCandidateView}=await import('/src/agent/candidateView.ts');return useCandidateView.getState().opened})
+ const selected = await page.evaluate(async()=>{
+  const {useStore}=await import('/src/store.ts');await useStore.getState().loadTree()
+  const id=useStore.getState().tree.geoms.find(g=>g.type==='Wing').id
+  useStore.getState().select(id)
+  return id
+ })
+ await page.waitForFunction(async id=>{const {useStore}=await import('/src/store.ts');return useStore.getState().selectedId===id},selected)
+ const context = await page.evaluate(async()=>{const {captureBrowserContext}=await import('/src/agent/workbench/browserContext.ts');return captureBrowserContext()})
+ assert.ok(context.active_selection.some(g=>g.id===selected))
  await ui.screenshot({path:'/tmp/webvsp-m3-approval-ui.png'})
  await writeFile('/tmp/webvsp-m3-ui.json',JSON.stringify({approval_views:2,plot_tabs:4,viewer,
+  viewport_modes:3,preview_no_mutation:true,confirmed_open:true,selection_context:context,
   snapshot_sha256:fixture.candidateHash,scope:'Real native model/solver products, actual UI fetch and ADB parser, disposable artifact routes; no production data.'},null,2))
  console.log('Native approval overlay, four plot tabs and ADB viewer passed')
 }finally{await browser.close()}

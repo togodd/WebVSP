@@ -66,12 +66,17 @@ export function ChatPanel({
         }}
       >
         {events.length === 0 && !task && (
-          <p className="wb-empty">
-            {l(
-              '说一句话开始：查看翼展 / 跑一次气动扫描 / 检索资料',
-              'Say something to start.',
-            )}
-          </p>
+          <div className="wb-starters">
+            <b>{l('飞行器设计工作台', 'Aircraft design workbench')}</b>
+            <p>{l('选择一个起点，补充需求后发送。', 'Choose a starting point, add your requirements, then send.')}</p>
+            {[
+              ['从需求生成概念机', 'Design from requirements', '帮我从任务需求设计概念机，先检查重量、航程、速度和布局约束。', 'Help design an aircraft from mission requirements; first check mass, range, speed and layout constraints.'],
+              ['诊断当前构型', 'Diagnose current model', '检查当前模型及选中部件，诊断重心、静稳定和配平，先核对模型单位。', 'Inspect this model and selection; diagnose CG, static stability and trim. Verify model units first.'],
+              ['气动与阻力分解', 'Aerodynamics and drag', '为当前模型计算气动极曲线和阻力分解，说明工况、参考量和适用边界。', 'Compute a polar and drag breakdown for this model; state conditions, references and limits.'],
+              ['参数约束优化', 'Constrained optimization', '帮我优化当前构型，先确认目标、可变参数、约束和求解预算。', 'Optimize this design; first establish objective, variables, constraints and solve budget.'],
+              ['翼型与 CAD 导出', 'Airfoil and CAD export', '帮我替换翼型并导出 CAD，先确认翼型来源、目标部件和导出格式。', 'Replace an airfoil and export CAD; confirm the profile source, target component and format.'],
+            ].map(([cn,en,promptCn,promptEn]) => <button type="button" key={en} onClick={() => setDraft(l(promptCn,promptEn))}>{l(cn,en)}<span aria-hidden="true">↗</span></button>)}
+          </div>
         )}
         {transcript.map((entry) => {
           if (entry.kind === 'user') {

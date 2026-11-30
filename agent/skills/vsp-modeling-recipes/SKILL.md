@@ -5,6 +5,8 @@ version: 4.0.0
 allowed-tools: []
 ---
 
+## Native SDK
+
 Complex new layouts use vsp_python(snapshot_ref, code). vsp and vk are pre-imported; each execution starts from the frozen model, returns a candidate and native model_summary. Units belong to the source/task; a numeric length is not automatically metres.
 
 ```python
@@ -16,6 +18,12 @@ vk.configure_vspaero(sref=2, bref=4, cref=.5, xcg=.15, vinf=30)
 ```
 
 vk.add_wing uses total span and area, leading-edge sweep and a native driver group. A single fin needs sym='none'. SDK writes are read back. model_summary reports largest wing, all wing MACs, native per-main-surface bounds (scope is explicit), symmetry copies, control groups and settings. Render four views to check intersections and arrangement.
+
+## Single-panel wings resolve the station for you
+
+vsp_design resolves single-panel fields to station 1. Its readback entry includes section_resolution and resolved_section; inspect effective values when native drivers recompute a field. Root airfoil station 0 remains real.
+
+## Airfoils and controls
 
 set_airfoil supports NACA four/five digit (non-reflex), six_series, biconvex, wedge, CST, dat_file and normalized points. Five-digit camber is not reflex. CST/coordinates require a source; do not invent a validated profile. Use native station APIs for multiple panels, parenting or special sections; inspect exact IDs/groups once with vk.find_parms/find_api. Station 0 is root airfoil; panel 1 controls the first span.
 

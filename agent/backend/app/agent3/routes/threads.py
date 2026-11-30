@@ -136,6 +136,8 @@ def build_router() -> APIRouter:
                 raise attachment_error
 
         payload = {"text": body.text, "attachment_ids": body.attachment_ids}
+        if body.browser_context is not None:
+            payload['browser_context'] = body.browser_context.model_dump(mode='json')
         if body.client_message_id is not None:
             payload["client_message_id"] = body.client_message_id
         try:

@@ -1,10 +1,11 @@
 import type { EngineMessage, FileCopy, ProcessRequest, VspModule } from './engineTypes'
-import type { WorkerRequest } from './types'
+import type { WorkerRequest, NativeProgress } from './types'
 import { BASE, WORK } from './utils'
 import type { ChildKind } from './childWorkers'
 export async function createEngine(request: WorkerRequest, createChild?: (kind: ChildKind) => Worker) {
   const { assets } = request
   let pythonStudy = false
+  let onProgress: ((progress: NativeProgress) => void) | undefined
   const wasmUrl = new URL('wasm/vsp_worker.js', assets).href
   const { default: createVspModule } = (await import(/* @vite-ignore */ wasmUrl)) as {
     default: (options: {
@@ -72,6 +73,7 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
       type: 'module',
     })
     active = program
+    onProgress?.({ stage: 'solver', solver_launches: launches })
     const files: FileCopy[] = []
     for (const filename of fs.readdir(WORK)) {
       if (filename === '.' || filename === '..') continue
@@ -100,6 +102,7 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
         if (data.type === 'out') {
           version ||= /VSPAERO v\.([^\s]+)/.exec(data.text)?.[1] ?? ''
           logTail = (logTail + data.text).slice(-2000)
+          onProgress?.({ stage: 'solver_output', solver_launches: launches, detail: data.text.trim().slice(-240) })
           vsp.processOutput(id, data.text)
         } else if (data.type === 'exit') {
           if (data.code === 0) {
@@ -187,6 +190,7 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
   return {
     fs,
     call,
+    setProgress(callback: typeof onProgress) { onProgress = callback },
     get solverLaunches() { return launches },
     get launch() {
       return launch

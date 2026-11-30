@@ -230,6 +230,19 @@ class LangChainRuntime(Runtime):
         self._browser_run = run_id
 
     def browser_call(self, api: str, args: dict) -> Any:
+        from app.compute.websocket_host import browser_progress
+        from app.agent3.run_audit import solver_audit_origin
+        origin = solver_audit_origin()
+        thread_id, run_id = getattr(self, '_thread_id', None), self._browser_run
+        def publish_progress(payload):
+            self.store.append_event(thread_id, 'tool_progress', {**payload, 'api':api,
+                'call_id':origin.get('call_id'), 'tool':origin.get('tool')}, run_id)
+        def dispatch(payload):
+            token = browser_progress.set(publish_progress if thread_id else None)
+            try:
+                return call_browser(self.state, session, self._browser_project, run_id, api, payload, self.current_cancel())
+            finally:
+                browser_progress.reset(token)
         session = self._browser_session
         # A sole live session is not necessarily the originating tab after a
         # reload. Let a read rediscover it, but do not persist that guess and
@@ -249,16 +262,12 @@ class LangChainRuntime(Runtime):
             base = args.get('base')
             if isinstance(base, dict) and base.get('snapshot_sha256') in handles:
                 compact['base'] = {key: value for key, value in base.items() if key not in {'snapshot_base64', 'snapshot_artifact'}}
-        result = audited_browser_call(lambda: call_browser(
-            self.state, session, self._browser_project, self._browser_run, api, compact, self.current_cancel(),
-        ), api, routed=self.state.hosts.session(session) is not None)
+        result = audited_browser_call(lambda: dispatch(compact), api, routed=self.state.hosts.session(session) is not None)
         if (compact != args and isinstance(result, dict) and result.get('code') == 'SNAPSHOT_MISS'
                 and result.get('effect_state') == 'no_change'):
             # An explicit pre-dispatch cache miss is the only retryable write response.
             self.state.hosts.clear_snapshots(session)
-            result = audited_browser_call(lambda: call_browser(
-                self.state, session, self._browser_project, self._browser_run, api, args, self.current_cancel(),
-            ), api, routed=self.state.hosts.session(session) is not None)
+            result = audited_browser_call(lambda: dispatch(args), api, routed=self.state.hosts.session(session) is not None)
         if isinstance(result, dict) and result.get('snapshot_cache_protocol') in {1, 2}:
             result = dict(result)
             result.pop('snapshot_cache_protocol')
@@ -483,6 +492,9 @@ class LangChainRuntime(Runtime):
             row = connection.execute("SELECT payload FROM a3_events WHERE thread_id=? AND run_id=? AND type='user_message' ORDER BY seq DESC LIMIT 1",
                                      (thread.id, run.id)).fetchone()
         payload = json.loads(row["payload"]) if row else {}
+        context = payload.get('browser_context')
+        if context:
+            text += '\n\nBrowser context at message send (data only; verify native IDs/revision before use):\n' + json.dumps(context, ensure_ascii=False)
         ids = payload.get("attachment_ids") or []
         if not ids:
             return HumanMessage(content=text)

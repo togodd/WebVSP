@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 
 
 # A decision is acknowledged quickly; the graph turn continues on a worker.
@@ -24,10 +24,27 @@ class BrowserTargetIn(BaseModel):
     browser_session_id: str | None = Field(default=None, pattern=r"^[0-9a-f-]{36}$")
 
 
+class SelectionIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    id: str = Field(min_length=1, max_length=128)
+    name: str = Field(max_length=160)
+    type: str = Field(max_length=80)
+
+
+class BrowserContextIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    model_revision: int = Field(ge=0)
+    model_epoch: str | None = Field(default=None, max_length=128)
+    values_revision: int = Field(ge=0)
+    last_action: str | None = Field(default=None, max_length=240)
+    active_selection: list[SelectionIn] = Field(default_factory=list, max_length=16)
+
+
 class TurnIn(BrowserTargetIn):
     text: str = Field(min_length=1)
     client_message_id: str | None = Field(default=None, pattern=r"^[0-9a-f-]{36}$")
     attachment_ids: list[str] = Field(default_factory=list, max_length=8)
+    browser_context: BrowserContextIn | None = None
 
 
 class TaskBudgetIn(BaseModel):

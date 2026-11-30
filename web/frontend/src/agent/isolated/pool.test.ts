@@ -14,6 +14,22 @@ class FakeWorker {
 }
 afterEach(() => vi.useRealTimers())
 
+test('progress belongs to active lease and does not complete or dispatch queued work', async () => {
+  const worker = new FakeWorker(), progress = vi.fn(), next = vi.fn()
+  const pool = new IsolatedEnginePool(() => worker as unknown as Worker)
+  const first = pool.run(request(),1000,undefined,progress)
+  const second = pool.run(request(),1000,undefined,next)
+  worker.answer({progress:{stage:'solver',solver_launches:1}})
+  expect(progress).toHaveBeenCalledWith({stage:'solver',solver_launches:1})
+  expect(next).not.toHaveBeenCalled()
+  expect(worker.postMessage).toHaveBeenCalledTimes(1)
+  worker.answer(); await first
+  worker.answer({progress:{stage:'model'}})
+  expect(next).toHaveBeenCalledWith({stage:'model'})
+  worker.answer(); await second
+  pool.dispose()
+})
+
 test('completed worker failures preserve verified solver counts; transport failures do not invent zero', async () => {
   const workers: FakeWorker[] = []
   const pool = new IsolatedEnginePool(() => {

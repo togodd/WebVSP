@@ -1,6 +1,7 @@
 /** Agent 3.0 client: durable threads, event stream, approvals and resources. */
 import { getEngineSessionId } from '../../api/wasmEngine'
 import { agentBase, request, upload } from '../httpClient'
+import { captureBrowserContext } from './browserContext'
 
 export interface A3Event {
   thread_id: string
@@ -50,6 +51,7 @@ export interface A3QuestionOption {
   id: string
   label: string
   description?: string
+  recommended?: boolean
 }
 
 export interface A3Question {
@@ -59,6 +61,7 @@ export interface A3Question {
   multi_select?: boolean
   allow_custom: boolean
   required: boolean
+  unit?: string | null
   task_id?: string
   task_version?: string | number
   interrupt_id?: string
@@ -120,7 +123,7 @@ export const agent3 = {
   turn: (threadId: string, text: string, clientMessageId?: string, attachmentIds: string[] = []) =>
     request<{ run: { id: string }; thread_id: string; status: string; message?: A3Event }>(
       `/api/agent3/threads/${threadId}/turns`,
-      { method: 'POST', body: JSON.stringify({ text, browser_session_id: getEngineSessionId(), client_message_id: clientMessageId, attachment_ids: attachmentIds }) },
+      { method: 'POST', body: JSON.stringify({ text, browser_session_id: getEngineSessionId(), client_message_id: clientMessageId, attachment_ids: attachmentIds, browser_context: captureBrowserContext() }) },
     ),
   run: (runId: string) =>
     request<{ id: string; status: string }>(`/api/agent3/runs/${runId}`),

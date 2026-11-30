@@ -67,6 +67,7 @@ class QuestionOption(Schema):
     id: str = Field(min_length=1)
     label: str = Field(min_length=1)
     description: str | None = None
+    recommended: bool = False
 
 
 class QuestionArgs(Schema):
@@ -75,11 +76,14 @@ class QuestionArgs(Schema):
     required: bool = True
     allow_custom: bool = True
     multi_select: bool = False
+    unit: str | None = Field(default=None, max_length=40)
 
     @model_validator(mode="after")
     def unique_options(self):
         if len({option.id for option in self.options}) != len(self.options):
             raise ValueError("question option IDs must be unique")
+        if not self.multi_select and sum(option.recommended for option in self.options) > 1:
+            raise ValueError('A single-select question can recommend at most one option')
         return self
 
 

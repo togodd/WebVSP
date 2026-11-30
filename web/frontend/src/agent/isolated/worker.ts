@@ -44,7 +44,15 @@ worker.onmessage = ({ data }) => {
 }
 
 async function run(request: WorkerRequest): Promise<IsolatedResult> {
+  worker.postMessage({ progress: { stage: 'loading' } })
   const engine = await (session ??= createEngine(request, kind => children.create(kind)))
+  let lastProgress = 0
+  engine.setProgress(progress => {
+    const now = performance.now()
+    if (progress.stage === 'solver_output' && now-lastProgress < 1000) return
+    lastProgress = now
+    worker.postMessage({ progress })
+  })
   const { fs, call } = engine
   let resetComplete = false
   try {
@@ -70,6 +78,7 @@ async function run(request: WorkerRequest): Promise<IsolatedResult> {
     fs.writeFile(`${BASE}.vsp3`, request.bytes)
     const opened = await call<{ ok: boolean }>('readFile', `${BASE}.vsp3`)
     if (!opened?.ok) throw new Error('OpenVSP could not open the frozen snapshot')
+    worker.postMessage({ progress: { stage: 'model', detail: request.kind } })
     const hash = await sha256(request.bytes)
     const model = createModelQueries(call)
     const measurements = createMeasurements(model)

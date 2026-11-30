@@ -1,7 +1,7 @@
 import type { A3Event } from './api3'
 
-export type ToolRecord = { kind: 'tool'; call: A3Event; result?: A3Event }
-  | { kind: 'tool'; call?: undefined; result: A3Event }
+export type ToolRecord = ({ kind: 'tool'; call: A3Event; result?: A3Event }
+  | { kind: 'tool'; call?: undefined; result: A3Event }) & { progress?: A3Event }
 type ReplyPart = ToolRecord | { kind: 'event'; event: A3Event }
 type RawReply = { kind: 'reply'; key: string; runId: string | null; events: A3Event[] }
 type UserMessage = { kind: 'user'; key: string; event: A3Event }
@@ -10,6 +10,7 @@ const visibleReplies = new Set([
   'assistant_message', 'reasoning', 'plan', 'tool_call', 'tool_result',
   'approval_requested', 'approval_decided', 'error',
   'question_requested', 'question_answered', 'task_suspended', 'verification_warning',
+  'tool_progress',
 ])
 
 function callId(event: A3Event) {
@@ -55,7 +56,9 @@ function replyParts(events: A3Event[]): ReplyPart[] {
   const parts: ReplyPart[] = []
   for (const event of events) {
     if (replayedCalls.has(event.seq)) continue
-    if (event.type === 'tool_call') parts.push({ kind: 'tool', call: event, result: paired.get(event.seq) })
+    if (event.type === 'tool_progress') continue
+    if (event.type === 'tool_call') parts.push({ kind: 'tool', call: event, result: paired.get(event.seq),
+      progress: events.findLast(item => item.type === 'tool_progress' && item.seq > event.seq && callId(item) === callId(event) && !!callId(event)) })
     else if (event.type !== 'tool_result') parts.push({ kind: 'event', event })
     else if (!claimed.has(event.seq)) parts.push({ kind: 'tool', result: event })
   }

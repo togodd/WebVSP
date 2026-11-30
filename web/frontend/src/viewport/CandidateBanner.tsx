@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useCandidateView } from '../agent/candidateView'
 import { useLocale } from '../i18n'
+import { useStore } from '../store'
 
 /** The Agent's candidate: open it as the tab's own model, or save it as a file. */
 export function CandidateBanner() {
@@ -9,6 +10,8 @@ export function CandidateBanner() {
   const opened = useCandidateView((state) => state.opened)
   const openedPath = useCandidateView((state) => state.openedPath)
   const clear = useCandidateView((state) => state.clear)
+  const mode = useCandidateView(state => state.mode)
+  const setMode = useCandidateView(state => state.setMode)
   const [busy, setBusy] = useState<'open' | 'save' | null>(null)
   const [note, setNote] = useState('')
   const [failure, setFailure] = useState('')
@@ -49,6 +52,12 @@ export function CandidateBanner() {
         {' · '}{failure || note}
       </span>}
     </span>
+    {!opened && <div className="candidate-mode" role="group" aria-label={l('模型对比模式', 'Model comparison mode')}>
+      {(['current', 'candidate', 'overlay'] as const).map(value => <button key={value} type="button"
+        className="candidate-banner-action" aria-pressed={mode === value} onClick={() => { setMode(value); useStore.getState().refitAll() }}>
+        {value === 'current' ? l('当前', 'Current') : value === 'candidate' ? l('候选', 'Candidate') : l('叠加', 'Overlay')}
+      </button>)}
+    </div>}
     {!opened && <button type="button" className="candidate-banner-action" data-testid="candidate-open"
       disabled={busy !== null} onClick={() => void open()}>
       {busy === 'open' ? l('打开中…', 'Opening…') : l('在 WebVSP 中打开', 'Open in WebVSP')}

@@ -351,12 +351,14 @@ export type WorkerRequest = {
   name: string
   assets: string
 } & IsolatedJob
-export type WorkerResponse = { result: IsolatedResult } | { error: string; solver_launches?: number }
+export type NativeProgress = { stage: 'loading' | 'model' | 'solver' | 'solver_output' | 'completed'; detail?: string; solver_launches?: number }
+export type WorkerResponse = { result: IsolatedResult } | { error: string; solver_launches?: number } | { progress: NativeProgress }
 export type WorkerOptions = {
   signal?: AbortSignal
   timeoutMs?: number
   display?: boolean
   products?: boolean
+  onProgress?: (progress: NativeProgress) => void
 }
 export type Snapshot = { bytes: Uint8Array; name: string }
 

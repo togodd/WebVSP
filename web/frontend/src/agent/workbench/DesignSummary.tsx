@@ -1,0 +1,51 @@
+import { useState } from 'react'
+import { useLocale } from '../../i18n'
+import { useStore } from '../../store'
+import { record } from './engineeringPlots'
+import { engineeringMetrics } from './engineeringMetrics'
+import { EngineeringEvidence } from './EngineeringEvidence'
+import { previewCandidate } from './candidatePreview'
+import { agentBase } from '../api'
+
+/** Show only measured receipt values; absent measurements stay absent. */
+export function DesignSummary({ data, projectId }: { data: Record<string, unknown>; projectId: string }) {
+  const [busy, setBusy] = useState(false), [error, setError] = useState('')
+  const zh = useLocale(state => state.locale) === 'zh'
+  const l = (cn: string, en: string) => zh ? cn : en
+  const model = record(data.model_summary), wing = record(model.wing), digest = record(data.digest)
+  const metrics = engineeringMetrics(data).slice(0, 8)
+  for (const [key, value] of [['b (native)', wing.span], ['S (native²)', wing.area], ['AR', wing.ar], ['MAC (native)', wing.mac]] as const) {
+    if (typeof value === 'number' && Number.isFinite(value)) metrics.push({ key, value, context: 'native geometry readback' })
+  }
+  const candidate = typeof data.candidate_ref === 'string' ? data.candidate_ref : undefined
+  const geometry = Array.isArray(model.geometries) ? model.geometries.map(record) : []
+  const hasEvidence = data.view_image || Array.isArray(data.products) && data.products.length || metrics.length || Object.keys(digest).length
+  if (!candidate && !hasEvidence) return null
+  async function preview() {
+    if (!candidate) return
+    setBusy(true); setError('')
+    try { await previewCandidate(projectId, candidate) }
+    catch (caught) { setError(String(caught instanceof Error ? caught.message : caught)) }
+    finally { setBusy(false) }
+  }
+  return <section className="wb-design-summary" aria-label={l('工程结果', 'Engineering result')}>
+    <b>{l('工程结果', 'Engineering result')}</b>
+    {metrics.length > 0 && <dl className="wb-metrics">{metrics.map((metric, i) => <div key={metric.key+i} title={metric.context}>
+      <dt>{metric.key}</dt><dd>{metric.value.toPrecision(4)}</dd>
+    </div>)}</dl>}
+    {geometry.length > 0 && <div className="wb-geometry-links">{geometry.map(geom => {
+      const id = String(geom.id), live = useStore.getState().geomsById[id]
+      return <button type="button" className="wb-link" key={id} disabled={!live}
+        title={live ? l('选中实时模型中的部件', 'Select component in live model') : l('隔离候选部件', 'Isolated candidate component')}
+        onClick={() => { useStore.getState().select(id); useStore.getState().requestView('center') }}>{String(geom.name)}</button>
+    })}</div>}
+    {candidate && <div className="wb-summary-actions">
+      <button type="button" className="wb-link" disabled={busy} onClick={() => void preview()}>
+        {busy ? l('准备预览…', 'Preparing preview…') : l('在 3D 视口对比', 'Compare in 3D viewport')}
+      </button>
+      <a className="wb-link" href={`${agentBase()}/api/projects/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(candidate)}/raw`} download="candidate.vsp3">{l('下载 .vsp3', 'Download .vsp3')}</a>
+    </div>}
+    <EngineeringEvidence data={data} projectId={projectId} />
+    {error && <p role="alert">{error}</p>}
+  </section>
+}

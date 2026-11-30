@@ -68,7 +68,8 @@ async function decode(args: Record<string, unknown>, target: BrowserRunTarget) {
 }
 
 /** These routes are called only by the browser bridge after it checks the run target. */
-export async function runAgentDesign(api: string, target: BrowserRunTarget, args: Record<string, unknown>, signal?: AbortSignal) {
+export async function runAgentDesign(api: string, target: BrowserRunTarget, args: Record<string, unknown>, signal?: AbortSignal,
+  onProgress?: (progress: import('./isolated/types').NativeProgress) => void) {
   if (api === 'engineering_design_solver_build') return runAgentAnalysis('engineering_analysis_build', target, {})
   if (api === 'engineering_design_snapshot_read') {
     const digest = args.snapshot_sha256, offset = args.offset, length = args.length
@@ -134,7 +135,7 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
       }
       if (api === 'engineering_design_native_analysis') {
         const { runIsolatedNativeAnalysis } = await import('./isolatedSweep')
-        const result = await runIsolatedNativeAnalysis({ bytes, name }, args.options as import('./isolated/types').NativeAnalysisOptions, { signal })
+        const result = await runIsolatedNativeAnalysis({ bytes, name }, args.options as import('./isolated/types').NativeAnalysisOptions, { signal, onProgress })
         return { ...result, products: await Promise.all(result.products.map(async product => {
           const encoded = await encode(product.bytes)
           return { name: product.name, snapshot_sha256: encoded.snapshot_sha256,
@@ -144,7 +145,7 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
       if (api === 'engineering_design_python' || api === 'engineering_design_study') {
         const { runIsolatedPython } = await import('./isolatedSweep')
         const result = await runIsolatedPython({ bytes, name }, args.code as string,
-          `${target.project_id}:${target.run_id}`, { signal, solver: true, timeoutMs: api === 'engineering_design_study' ? 290_000 : 120_000 })
+          `${target.project_id}:${target.run_id}`, { signal, onProgress, solver: true, timeoutMs: api === 'engineering_design_study' ? 290_000 : 120_000 })
         return { ...await encode(result.bytes), geometry_count: result.geometry_count, geometry_types: result.geometry_types,
           geometries: result.geometries, stdout: result.stdout, value: result.value, profile: result.profile,
           model_summary: result.model_summary, summary_error: result.summary_error, solver_launches: result.solver_launches }

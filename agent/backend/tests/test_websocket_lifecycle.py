@@ -5,7 +5,33 @@ import threading
 import pytest
 
 from app.compute.host import Cancelled, HostError
-from app.compute.websocket_host import WebSocketHost
+from app.compute.websocket_host import WebSocketHost, browser_progress
+
+
+def test_progress_is_bound_to_pending_request_and_cannot_complete_it():
+    async def exercise():
+        sent, observed = asyncio.Queue(), []
+        async def send(payload):
+            await sent.put(json.loads(payload))
+        host = WebSocketHost(send, asyncio.get_running_loop())
+        token = browser_progress.set(observed.append)
+        try:
+            task = asyncio.create_task(asyncio.to_thread(host.call, 'engineering_design_native_analysis', {}, None, 5))
+            request = await asyncio.wait_for(sent.get(), 2)
+            host.resolve({'id':'unknown', 'type':'progress', 'progress':{'stage':'solver'}})
+            host.resolve({'id':request['id'], 'type':'progress', 'progress':{'stage':'invented'}})
+            assert observed == []
+            host.resolve({'id':request['id'], 'type':'progress', 'progress':{'stage':'solver', 'solver_launches':1, 'detail':'x'*500, 'thread_id':'other'}})
+            assert observed == [{'stage':'solver', 'solver_launches':1, 'detail':'x'*240}]
+            assert not task.done()
+            host.resolve({'id':request['id'], 'ok':True, 'value':'finished'})
+            assert await asyncio.wait_for(task, 2) == 'finished'
+            host.resolve({'id':request['id'], 'type':'progress', 'progress':{'stage':'completed'}})
+            assert len(observed) == 1
+        finally:
+            browser_progress.reset(token)
+            host.close()
+    asyncio.run(exercise())
 
 
 def test_pre_cancel_never_sends_and_preserves_cancellation_type():

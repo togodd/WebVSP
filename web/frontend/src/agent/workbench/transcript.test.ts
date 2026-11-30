@@ -16,6 +16,14 @@ function replyParts(events: A3Event[]) {
 }
 
 describe('Agent transcript', () => {
+  it('binds progress to the exact call and retains it across durable replay', () => {
+    const events = [call(1,'a'),call(2,'b'),event(3,'tool_progress',{call_id:'a',stage:'solver'}),event(4,'tool_progress',{call_id:'b',stage:'model'})]
+    const reply = buildTranscript(events)[0]
+    if (reply.kind !== 'reply') throw Error('Missing reply')
+    expect(reply.parts).toHaveLength(2)
+    expect(reply.parts[0]).toMatchObject({kind:'tool',progress:{seq:3}})
+    expect(reply.parts[1]).toMatchObject({kind:'tool',progress:{seq:4}})
+  })
   it('updates each call in place and preserves intervening reply text even when tools finish out of order', () => {
     const events = [event(1, 'user_message'), call(2, 'a'), event(3, 'assistant_message'), call(4, 'b')]
     const queued = buildTranscript(events)[1]

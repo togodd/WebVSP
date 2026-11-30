@@ -116,7 +116,10 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
           if (!target || target.session_id !== getEngineSessionId() || target.project_id !== useAgent.getState().projectId || !/^run_[a-f0-9]{16}$/.test(target.run_id)) {
             return { ok: false, code: 'WORKSPACE_MISMATCH', message: 'Run is not bound to this browser project.' }
           }
-          if (api.startsWith('engineering_design_')) return runAgentDesign(api, target, args, request.controller.signal)
+          if (api.startsWith('engineering_design_')) return runAgentDesign(api, target, args, request.controller.signal, progress => {
+            if (!request.cancelled && socket === connection && connection.readyState === WebSocket.OPEN)
+              connection.send(JSON.stringify({ type: 'progress', id, progress }))
+          })
           if (api.startsWith('engineering_analysis_')) return runAgentAnalysis(api, target, args)
           return api.startsWith('engineering_') ? runEngineeringRead(api, target, args, native) : runAgentWorkspace(api, target, args)
         })

@@ -9,7 +9,8 @@ export async function nativeReopen(b64) {
       if (m.type === 'engine_ready') ready = true
       if (m.t === 'result' && pending.has(m.id)) {
         const p = pending.get(m.id); pending.delete(m.id); clearTimeout(p.timer)
-        m.ok ? p.resolve(m.value) : p.reject(Error(`${p.op}: ${m.error}`))
+        if (m.ok) p.resolve(m.value)
+        else p.reject(Error(`${p.op}: ${m.error}`))
       }
     }
   }, 8)

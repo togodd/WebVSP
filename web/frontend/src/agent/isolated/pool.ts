@@ -1,4 +1,4 @@
-import type { IsolatedResult, WorkerRequest, WorkerResponse } from './types'
+import type { IsolatedResult, WorkerRequest, WorkerResponse, NativeProgress } from './types'
 import type { ChildCommand, ChildKind, ChildReply } from './childWorkers'
 
 type Lease = {
@@ -9,6 +9,7 @@ type Lease = {
   abort(): void
   timer: ReturnType<typeof setTimeout>
   timeoutMs: number
+  onProgress?: (progress: NativeProgress) => void
 }
 
 /** One warm native engine per lane. Execution deadlines start only after dispatch; queue waits are separately bounded.
@@ -32,12 +33,12 @@ export class IsolatedEnginePool {
     this.createChild = createChild
   }
 
-  run(request: WorkerRequest, timeoutMs: number, signal?: AbortSignal): Promise<IsolatedResult> {
+  run(request: WorkerRequest, timeoutMs: number, signal?: AbortSignal, onProgress?: (progress: NativeProgress) => void): Promise<IsolatedResult> {
     signal?.throwIfAborted()
     if (this.queue.length >= 16) return Promise.reject(new Error('Isolated engine queue is full'))
     return new Promise((resolve, reject) => {
       const lease: Lease = {
-        request, resolve, reject, signal,
+        request, resolve, reject, signal, onProgress,
         abort: () => this.cancel(lease, signal?.reason ?? new DOMException('Isolated job cancelled', 'AbortError')),
         timeoutMs, timer: setTimeout(() => this.cancel(lease, new Error('Isolated engine queue deadline exceeded')), 240_000),
       }
@@ -118,6 +119,7 @@ export class IsolatedEnginePool {
           catch (error) { this.finish(undefined, error); this.pump() }
           return
         }
+        if ('progress' in data) { lease.onProgress?.(data.progress); return }
         if ('error' in data) {
           const error = new Error(data.error)
           if (Number.isInteger(data.solver_launches) && data.solver_launches! >= 0 && data.solver_launches! <= 40) {

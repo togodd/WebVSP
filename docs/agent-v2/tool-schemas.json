@@ -1,7 +1,7 @@
 {
   "count": 22,
-  "bytes": 26297,
-  "sha256": "031e05e1d008169ddf0cbeb76bdd9a2e97531ff832ae0591187534297084ef43",
+  "bytes": 31746,
+  "sha256": "9e6504d24d6b208b1192e9ac73eaa9a9d17626faa772d58ce68f7d476b991dda",
   "encoding": "UTF-8; json.dumps ensure_ascii=False, default separators",
   "tools": [
     {
@@ -10,11 +10,11 @@
     },
     {
       "name": "vsp_compare",
-      "bytes": 547
+      "bytes": 1284
     },
     {
       "name": "vsp_base",
-      "bytes": 500
+      "bytes": 560
     },
     {
       "name": "vsp_design",
@@ -26,7 +26,7 @@
     },
     {
       "name": "aircraft_sizing",
-      "bytes": 2391
+      "bytes": 7303
     },
     {
       "name": "vsp_apply_live",
@@ -50,7 +50,7 @@
     },
     {
       "name": "vsp_analyze",
-      "bytes": 3872
+      "bytes": 3639
     },
     {
       "name": "vsp_render_views",
@@ -58,7 +58,7 @@
     },
     {
       "name": "vsp_python",
-      "bytes": 1142
+      "bytes": 1104
     },
     {
       "name": "vsp_design_study",
@@ -73,12 +73,12 @@
       "bytes": 790
     },
     {
-      "name": "analysis_get_run",
-      "bytes": 758
+      "name": "workspace_save_candidate",
+      "bytes": 1298
     },
     {
-      "name": "design_candidate_compare",
-      "bytes": 1432
+      "name": "vsp_dynamic_modes",
+      "bytes": 1149
     },
     {
       "name": "atmosphere",
@@ -86,11 +86,11 @@
     },
     {
       "name": "calculate",
-      "bytes": 948
+      "bytes": 590
     },
     {
       "name": "ask_user",
-      "bytes": 766
+      "bytes": 878
     }
   ],
   "unavailable_actions": []
