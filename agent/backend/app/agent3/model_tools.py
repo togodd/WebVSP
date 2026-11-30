@@ -140,7 +140,15 @@ def model_specs(registry):
     for name in DIRECT:
         spec = registry.get(name)
         if spec:
-            result.append(spec.model_copy(update={'parameters':compact_schema(spec.parameters),'description':spec.description[:1000]}))
+            parameters = compact_schema(spec.parameters)
+            if name == 'vsp_analyze':
+                # GeometryAnalysis only works with preconfigured interference cases.
+                # Keep legacy/REST support, but do not invite the conceptual agent to
+                # mistake its empty result for a general geometry-validity check.
+                analysis_enum = parameters.get('$defs', {}).get('NativeOptions', {}).get('properties', {}).get('analysis', {}).get('enum')
+                if isinstance(analysis_enum, list):
+                    analysis_enum[:] = [value for value in analysis_enum if value != 'geometry_check']
+            result.append(spec.model_copy(update={'parameters':parameters,'description':spec.description[:1000]}))
     return result
 
 

@@ -34,6 +34,8 @@ def test_stable_tool_surface_covers_every_native_engineering_action(registry):
             assert call.name==target
     definitions=[convert_to_openai_tool(_tool_from_spec(s,registry,'thread')) for s in specs]
     assert len(json.dumps(definitions,ensure_ascii=False).encode())<=32_000
+    analyze = next(spec for spec in specs if spec.name == 'vsp_analyze')
+    assert 'geometry_check' not in analyze.parameters['$defs']['NativeOptions']['properties']['analysis']['enum']
 
 
 def test_flattened_action_fields_resolve_without_a_nested_arguments_object(registry):
