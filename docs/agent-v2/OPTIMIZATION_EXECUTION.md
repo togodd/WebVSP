@@ -42,7 +42,8 @@
 ## 5. 真实评测与部署
 
 - deepseek-v4.1-flash 串行 C1–C12；独立裁判保持 null。
-- C1/C2/C8 ≤4 model calls 且 <30s；C5/C6/C7 ≤12 且 <150s；其余 ≤16 且 <240s。
+- C1/C2/C8 ≤4 model calls 且 <30s；C5/C6 ≤12 且 <150s；C7 两轮三修订 ≤16；
+  其余 ≤16 且 <240s。
 - 高频 schema 查询 0；Python 失败率 <15%；截断引发重求解 0；目标 12/12。
 - `acceptance` 只承载工程、轮次、Python、每个工具的成功率、schema 和本地工具时间硬门禁；
   `provider_observability` 独立记录 `llm_wait_s`、`local_tool_s`、墙钟和编排开销，

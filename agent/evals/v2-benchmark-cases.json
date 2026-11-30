@@ -106,7 +106,7 @@
       "title": "eCRM 多轮附着与历史",
       "legacy_case": "B",
       "fixture": "ecrm",
-      "max_model_calls": 12,
+      "max_model_calls": 16,
       "max_local_tool_s": 120,
       "max_wall_time_s": 150
     },
