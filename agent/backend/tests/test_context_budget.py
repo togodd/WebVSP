@@ -66,3 +66,22 @@ def test_a_small_context_is_not_summarised(monkeypatch):
     agent.invoke({"messages": [{"role": "user", "content": "另一个短问题"}]}, config=config)
     prompts = [" ".join(call) for call in RecordingModel.calls]
     assert not any("Context Extraction Assistant" in prompt for prompt in prompts)
+
+
+def test_summary_attempts_have_matching_audit_and_persisted_rows(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from app.agent3.task_middleware import BudgetedSummarization
+    from app.agent3.task_state import EngineeringTaskStore
+    monkeypatch.setenv('WEBVSP_AGENT_TRACE_AUDIT','1')
+    store=AgentStore(tmp_path/'summary.db')
+    thread=store.create_thread('p','summary')
+    run=store.create_run(thread.id)
+    rows=[]
+    owner=SimpleNamespace(store=store,_thread_id=thread.id,_project_id='p',_request_text='summary',_run_id=run.id,
+        state=SimpleNamespace(database=SimpleNamespace(save_model_call=lambda pid,row:rows.append(row))))
+    model=RecordingModel()
+    BudgetedSummarization(owner,model)([AIMessage(content='previous answer')])
+    _,audit,_=store.read_audit(run.id,0,100)
+    assert sum(r['kind']=='model_started' for r in audit)==sum(r['kind']=='model_finished' for r in audit)==len(rows)==1
+    assert rows[0]['kind']=='summary' and rows[0]['ok']
+    assert EngineeringTaskStore(store).current(thread.id)['budget']['model_used']==1

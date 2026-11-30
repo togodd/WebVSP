@@ -61,7 +61,7 @@ def metadata(owner, thread, run) -> dict:
     return {"session_id": thread.id, "thread_id": thread.id, "project_id": thread.project_id,
             "webvsp_run_id": run.id, "prompt_version": variant, "toolset_version": variant,
             "model": getattr(config, "model", "unknown"),
-            "reasoning_effort": os.getenv("WEBVSP_AGENT_REASONING_EFFORT", "low"),
+            "reasoning_effort": os.getenv("WEBVSP_AGENT_REASONING_EFFORT") or "provider_default",
             "case_id": os.getenv("WEBVSP_EVAL_CASE_ID", "") or (thread.title.split()[0] if os.getenv("WEBVSP_LANGSMITH_EVAL_RUN_ID") else ""),
             "eval_run_id": os.getenv("WEBVSP_LANGSMITH_EVAL_RUN_ID", "")}
 
@@ -142,17 +142,19 @@ class TraceMiddleware(AgentMiddleware):
                                                 "span_role": "tool_dispatch"}) as active:
             result = handler(request)
             artifact = getattr(result, "artifact", None) or {}
+            actual_tool = artifact.get("tool") or call.get("name")
             data = artifact.get("data")
             if active:
                 fields = {k: v for k, v in (data.items() if isinstance(data, dict) else [])
                           if k in {"name", "version", "section", "loaded_sections", "artifact_id", "run_id", "snapshot_sha256"}}
-                if call.get("name") == "kb_search" and isinstance(data, dict):
+                fields.update(model_tool=call.get("name"),actual_tool=actual_tool)
+                if actual_tool in {"kb_search","kb.search"} and isinstance(data, dict):
                     hits = data.get("results") or []
                     scores = [(h.get("metadata") or {}).get("score") for h in hits if isinstance(h, dict)]
                     scores = [n for n in scores if isinstance(n, (int, float))]
                     fields.update(retrieved_count=len(hits), retrieval_backend=os.getenv("WEBVSP_EMBED_PROVIDER", "configured"),
                                   min_score=min(scores) if scores else None, max_score=max(scores) if scores else None)
-                if call.get("name") == "skill_load" and isinstance(data, dict):
+                if actual_tool in {"skill_load","skill.load"} and isinstance(data, dict):
                     fields.update(digest=data.get("digest"), section=data.get("section"), body_chars=len(data.get("body") or ""))
                 annotate(active, meta=fields, outputs={"ok": artifact.get("ok")})
             return result
