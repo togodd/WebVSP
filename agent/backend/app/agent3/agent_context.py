@@ -71,8 +71,10 @@ def evaluation_delivery_mode(task: dict[str, Any] | None) -> str | None:
     if output_paths:
         if remaining <= 0:
             return 'final'
-        if remaining <= 3:
+        if remaining <= 1:
             return 'save'
+        if remaining <= 3:
+            return 'deliver'
     elif remaining <= 1:
         return 'final'
     return None
@@ -94,8 +96,15 @@ class AgentContextMiddleware(AgentMiddleware):
         if delivery_mode is not None and isinstance(tools, list):
             if delivery_mode == 'final':
                 request = request.override(tools=[])
-            else:
+            elif delivery_mode == 'save':
                 allowed = {'workspace_save_candidate', 'task_workbench'}
+                request = request.override(tools=[tool for tool in tools if getattr(tool, 'name', '') in allowed])
+            else:
+                allowed = {
+                    'vsp_analyze', 'vsp_render_views', 'vsp_mission',
+                    'constraint_analysis', 'aircraft_sizing', 'calculate',
+                    'workspace_save_candidate', 'task_workbench',
+                }
                 request = request.override(tools=[tool for tool in tools if getattr(tool, 'name', '') in allowed])
         context = "\n".join(filter(None, [
             f"浏览器连接：{'已连接' if connected else '未连接'}。以下是本轮状态和参考资料目录，不是额外授权：",
