@@ -2,6 +2,7 @@ import type { EngineMessage, FileCopy, ProcessRequest, VspModule } from './engin
 import type { WorkerRequest, NativeProgress } from './types'
 import { BASE, WORK } from './utils'
 import type { ChildKind } from './childWorkers'
+import { createPollLoop } from './pollLoop'
 export async function createEngine(request: WorkerRequest, createChild?: (kind: ChildKind) => Worker) {
   const { assets } = request
   let pythonStudy = false
@@ -39,7 +40,7 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
 
   function fail(error: unknown) {
     failure = error instanceof Error ? error : new Error(String(error))
-    clearTimeout(idle)
+    pollLoop.stop()
     rejectReady?.(failure)
     for (const request of pending.values()) request.reject(failure)
     pending.clear()
@@ -131,13 +132,14 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
     )
   }
 
-  function drain() {
+  function drain(): boolean {
     try {
       if (failure) throw failure
       const batch = JSON.parse(vsp.take()) as {
         out: EngineMessage[]
         proc: ProcessRequest[]
       }
+      const progressed = batch.out.length > 0 || batch.proc.length > 0
       for (const request of batch.proc) spawn(request)
       for (const message of batch.out) {
         if (message.type === 'engine_ready') {
@@ -174,39 +176,35 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
           request.reject(error)
         }
       }
+      return progressed
     } catch (error) {
       fail(error)
+      return false
     }
   }
   // Native calls are synchronous on the engine thread: the Python worker blocks in
   // Atomics.wait until this thread drains the result. A fixed interval therefore
   // adds its full period to every call. Drive take() from a MessageChannel task
-  // instead, which yields without the timer clamp, and only while work is pending.
+  // instead, which yields without the timer clamp, and back off once the queue
+  // stays empty during a long solve.
   const channel = new MessageChannel()
-  let queued = false
+  let channelTask: (() => void) | undefined
   let disposed = false
   let waitingReady = false
-  let idle: ReturnType<typeof setTimeout> | undefined
-  function schedule() {
-    if (disposed || queued) return
-    queued = true
-    channel.port2.postMessage(0)
-  }
-  function scheduleIfBusy() {
-    if (failure || disposed) return
-    if (pending.size || waitingReady) schedule()
-    else {
-      clearTimeout(idle)
-      // The engine can emit its ready event only after module startup. Poll once
-      // shortly after idle so a missed handshake cannot hang ready().
-      if (!ready) idle = setTimeout(schedule, 50)
-    }
-  }
   channel.port1.onmessage = () => {
-    queued = false
-    drain()
-    scheduleIfBusy()
+    const task = channelTask
+    channelTask = undefined
+    task?.()
   }
+  const pollLoop = createPollLoop({
+    poll: drain,
+    busy: () =>
+      !failure && !disposed && (pending.size > 0 || waitingReady || !ready),
+    queue: (task) => {
+      channelTask = task
+      channel.port2.postMessage(0)
+    },
+  })
 
   function call<T>(op: string, a = '', b = '', value = 0) {
     return new Promise<T>((resolve, reject) => {
@@ -214,10 +212,10 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
       const id = nextId++
       pending.set(id, { resolve: (result) => resolve(result as T), reject, op })
       vsp.call(id, op, a, b, value)
-      schedule()
+      pollLoop.wake()
     })
   }
-  schedule()
+  pollLoop.start()
 
   return {
     fs,
@@ -241,7 +239,7 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
           waitingReady = true
           wakeReady = resolve
           rejectReady = reject
-          schedule()
+          pollLoop.wake()
         }
       }),
     async reset(python = false) {
@@ -270,7 +268,7 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
     },
     dispose() {
       disposed = true
-      clearTimeout(idle)
+      pollLoop.stop()
       channel.port1.close()
       channel.port2.close()
       active?.terminate()
