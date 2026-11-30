@@ -3,6 +3,7 @@
 from __future__ import annotations
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -19,7 +20,10 @@ def main():
     parser.add_argument('--repetitions',type=int,default=3)
     parser.add_argument('--timeout-ms',default='900000')
     parser.add_argument('--source',type=Path,default=ROOT)
+    parser.add_argument('--reasoning-effort',choices=['none','minimal','low','medium','high','xhigh'])
     args=parser.parse_args()
+    if args.reasoning_effort is not None:
+        os.environ['WEBVSP_AGENT_REASONING_EFFORT'] = args.reasoning_effort
     args.output.mkdir(parents=True,exist_ok=False)
     source=freeze_source(args.source)
     (args.output/'source.json').write_text(json.dumps({'frozen_source':str(source),

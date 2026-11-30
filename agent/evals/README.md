@@ -14,6 +14,11 @@ the shared frontend must remain unchanged while the matrix runs. Remote reconcil
 errors are recorded without skipping later cases. `driver_exit=0` means the driver finished,
 not that engineering requirements passed. The independent judge remains null.
 
+Use `--reasoning-effort none` for an explicit same-model low-latency experiment;
+omitting it preserves the configured/provider default. Each case records requested
+global/phase effort. Actual provider usage, including reasoning tokens, remains the
+measurement: a requested setting alone does not prove the provider honored it.
+
 The current manifest separates engineering checks from efficiency acceptance: C1/C2/C8
 allow 4 model calls and less than 30 seconds; C5/C6/C7 allow 12 and less than 150 seconds;
 the other cases allow 16 and less than 240 seconds. The harness timeout is a collection

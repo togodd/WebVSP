@@ -53,7 +53,8 @@ def main():
             if c['id'] not in examples:
                 examples[c['id']] = client.create_example(inputs={'case_id':c['id'],'turns':c['turns']}, outputs={'output_paths':c.get('output_paths',[]),'max_model_calls':c['max_model_calls']}, dataset_id=dataset.id)
         project_name = f'webvsp-agent-eval-{args.variant}-{uuid4().hex[:8]}'
-        project = client.create_project(project_name, reference_dataset_id=dataset.id, metadata={'variant':args.variant,'benchmark_version':manifest['version']})
+        project = client.create_project(project_name, reference_dataset_id=dataset.id, metadata={'variant':args.variant,'benchmark_version':manifest['version'],
+            'reasoning_effort':os.environ.get('WEBVSP_AGENT_REASONING_EFFORT') or 'provider_default'})
         remote = {'status':'ready','dataset_id':str(dataset.id),'project_id':str(project.id),'project_name':project_name,'url':project.url}
     except Exception as error:
         remote = {'status':'unavailable','error_type':type(error).__name__}
@@ -69,7 +70,19 @@ def main():
            'LANGSMITH_PROJECT':project_name,'LANGSMITH_TRACING':'true' if remote['status']=='ready' else 'false',
            'WEBVSP_LANGSMITH_EVAL_RUN_ID':args.output.name,'WEBVSP_EVAL_CASES':args.cases,'WEBVSP_EVAL_TIMEOUT_MS':args.timeout_ms,'WEBVSP_EVAL_BACKEND':f'http://127.0.0.1:{args.port}',
            'WEBVSP_TEST_CHROMIUM':os.environ.get('WEBVSP_TEST_CHROMIUM','/home/togo/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome')}
-    (args.output/'manifest.json').write_text(json.dumps({'variant':args.variant,'source_commit':(args.source/'.eval-revision').read_text().strip() if (args.source/'.eval-revision').exists() else subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),'frozen_source':str(frozen),'backend_and_skills_sha256':source_digest(frozen),'benchmark_manifest':str(args.manifest.resolve()),'benchmark_version':manifest['version'],'model':manifest['model'],'cases':args.cases,'timeout_ms':int(args.timeout_ms),'judge':'not_configured','tool_surface':'consolidated_v2','frontend':os.environ.get('WEBVSP_EVAL_FRONTEND','http://127.0.0.1:5194')},indent=2))
+    (args.output/'manifest.json').write_text(json.dumps({
+        'variant':args.variant,
+        'source_commit':(args.source/'.eval-revision').read_text().strip() if (args.source/'.eval-revision').exists()
+                       else subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),
+        'frozen_source':str(frozen),'backend_and_skills_sha256':source_digest(frozen),
+        'benchmark_manifest':str(args.manifest.resolve()),'benchmark_version':manifest['version'],
+        'model':manifest['model'],'cases':args.cases,'timeout_ms':int(args.timeout_ms),
+        'reasoning_effort':os.environ.get('WEBVSP_AGENT_REASONING_EFFORT') or 'provider_default',
+        'phase_reasoning_effort':{phase:os.environ.get('WEBVSP_AGENT_REASONING_'+phase.upper())
+                                  for phase in ('design','analysis','delivery')},
+        'judge':'not_configured','tool_surface':'consolidated_v2',
+        'frontend':os.environ.get('WEBVSP_EVAL_FRONTEND','http://127.0.0.1:5194'),
+    },indent=2))
     with (args.output/'backend.log').open('w') as log:
         server = subprocess.Popen([sys.executable,'-m','uvicorn','app.api.entry:app','--host','127.0.0.1','--port',str(args.port),'--log-level','error'],cwd=frozen/'agent/backend',env=env,stdout=log,stderr=log)
         try:
