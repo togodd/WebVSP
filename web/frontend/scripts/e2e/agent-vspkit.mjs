@@ -38,6 +38,8 @@ assert isinstance(vsp.GetAttachFlag(wing['geom_id']), dict)
 assert vsp.GetParm('not-a-parameter', '') == ''
 assert vsp.GetGeom(wing['geom_id']).GetID() == wing['geom_id']
 assert len(vsp.GetGeom(wing['geom_id']).GetBBox()) == 2
+assert isinstance(vsp.GetSubSurfIDs(wing['geom_id']), list)
+assert isinstance(vsp.FindContainers('ignored-compat-selector'), list)
 assert 'vk.translate_geometry' in vk.find_api('translat')
 vk.set_mass_props(wing['geom_id'],mass_kg=12,cg=(.2,0,0))
 vk.add_control_surface(wing['geom_id'], 'Elevon', .2, .8, .25, mode='pitch')
@@ -63,6 +65,7 @@ print(json.dumps(vk.set_mass_props(w['geom_id'],mass_kg=12,cg=(.2,0,0))))
 `, 'vspkit-regression')
     const normalized = await api.runIsolatedPython({ bytes: blank.bytes, name: 'vspaero-normalize' }, `
 import json
+vk.add_fuselage('Sym body',1,.1,.1,sym='none')
 vk.add_wing('Lift',4,2)
 vk.configure_vspaero(mode='vlm', thin_geom_set=2)
 print(json.dumps(vk.vspaero_settings()))
@@ -83,7 +86,7 @@ print(json.dumps(vk.vspaero_settings()))
       profiles.push({ spec, summary: changed.model_summary, profile: JSON.parse(changed.stdout.trim().split('\n').pop()) })
     }
     let hint
-    try { await api.runIsolatedPython({ bytes: built.bytes, name: 'error' }, 'vsp.GetContainerParmIDs("x")', 'vspkit-regression') }
+    try { await api.runIsolatedPython({ bytes: built.bytes, name: 'error' }, 'vsp.DefinitelyMissingBrowserApi()', 'vspkit-regression') }
     catch (error) { hint = error.message }
     api.disposeIsolatedEngines()
     return { summary: built.model_summary, mass: mass.mass_properties,
@@ -124,7 +127,7 @@ print(json.dumps(vk.vspaero_settings()))
   assert.equal(result.profiles[2].profile.stations[0].cst_coefficients.upper.length, 3)
   assert.equal(result.profiles[3].profile.stations[0].coordinate_counts.upper, 3)
   assert.equal(result.profiles[3].profile.stations[0].coordinates.lower.length, 3)
-  assert.match(result.hint, /Native API hints:.*FindContainerParmIDs/)
+  assert.match(result.hint, /Native API hints:/)
   const native = await page.evaluate(nativeReopen, result.b64)
   assert.equal(native.geometry_count, 5)
   const wing = native.geometries.find(g => g.name === 'Wing')

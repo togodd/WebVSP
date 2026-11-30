@@ -49,6 +49,15 @@ def install_compat():
 
     vsp.GetAttachFlag = geom_attachments
     vsp.GetGeomAttachmentType = geom_attachments
+    vsp.GetSubSurfIDs = lambda geom_id: vsp.GetSubSurfIDVec(geom_id)
+    vsp.GetContainerParmIDs = lambda container_id: vsp.FindContainerParmIDs(container_id)
+    vsp.DeleteCSGroup = lambda group_id: vsp.DeleteVSPAEROControlSurfaceGroupByID(group_id)
+    original_find_containers = vsp.FindContainers
+    vsp.FindContainers = lambda *args: list(original_find_containers())
+    original_add_to_group = vsp.AddSubSurfToCSGroup
+    vsp.AddSubSurfToCSGroup = lambda group_id, sub_id, reflect_index=0: (
+        original_add_to_group(group_id, sub_id, reflect_index)
+    )
 
     class GeomHandle(str):
         def __new__(cls, geom_id):
@@ -431,7 +440,7 @@ def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0):
 
 
 def add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=0.0,
-                 nose_type='point', tail_type='point', sections=None):
+                 nose_type='point', tail_type='point', sections=None, sym='none'):
     if nose_type != 'point' or tail_type != 'point':
         raise ValueError('Use native station editing for non-point nose/tail shapes')
     if length <= 0 or (sections is None and (max_width is None) != (max_height is None)) or any(
@@ -440,6 +449,10 @@ def add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=
         raise ValueError('Fuselage dimensions must be positive; supply both width and height')
     g = _api("AddGeom")("FUSELAGE", "")
     _api("SetGeomName")(g, name)
+    masks = {'none': 0, 'xz': vsp.SYM_XZ, 'xy': vsp.SYM_XY, 'yz': vsp.SYM_YZ}
+    if sym not in masks:
+        raise ValueError('sym must be none, xz, xy or yz')
+    _set(g, 'Sym_Planar_Flag', 'Sym', masks[sym])
     _set(g, "Length", "Design", float(length))
     surf = _api("GetXSecSurf")(g, 0)
     if sections is not None:
