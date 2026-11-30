@@ -55,13 +55,18 @@ def test_large_model_summary_keeps_compact_ids_and_dimensions():
 
 
 def test_evaluation_context_warns_before_the_model_call_budget_is_exhausted(monkeypatch):
-    from app.agent3.agent_context import task_brief
+    from app.agent3.agent_context import evaluation_delivery_mode, task_brief
 
     monkeypatch.setenv('WEBVSP_EVAL_MAX_MODEL_CALLS', '18')
     task = {'status': 'active', 'objective': 'Build', 'stages': [], 'constraints': [], 'evidence_refs': [],
             'budget': {'analysis_used': 0, 'analysis_limit': 12, 'model_used': 15, 'model_limit': 96}}
     brief = json.loads(task_brief(task))
     assert brief['delivery_window'].startswith('Evaluation limit leaves 3 model calls')
+    assert evaluation_delivery_mode(task) is None
+    task['budget']['model_used'] = 17
+    assert evaluation_delivery_mode(task) == 'save'
+    task['budget']['model_used'] = 18
+    assert evaluation_delivery_mode(task) == 'final'
     task['budget']['model_used'] = 10
     assert 'delivery_window' not in json.loads(task_brief(task))
 

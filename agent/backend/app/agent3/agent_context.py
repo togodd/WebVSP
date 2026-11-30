@@ -56,6 +56,21 @@ def task_brief(task: dict[str, Any] | None) -> str:
     return json.dumps(result, ensure_ascii=False)
 
 
+def evaluation_delivery_mode(task: dict[str, Any] | None) -> str | None:
+    """Return save/final only when the evaluation model-call budget is nearly spent."""
+    if not task or not isinstance(task.get('budget'), dict):
+        return None
+    configured = os.getenv('WEBVSP_EVAL_MAX_MODEL_CALLS')
+    if not configured or not configured.isdigit():
+        return None
+    remaining = int(configured) - int(task['budget'].get('model_used') or 0)
+    if remaining <= 0:
+        return 'final'
+    if remaining == 1:
+        return 'save'
+    return None
+
+
 class AgentContextMiddleware(AgentMiddleware):
     """Preserve native middleware blocks and append only bounded per-turn data."""
 
@@ -66,11 +81,20 @@ class AgentContextMiddleware(AgentMiddleware):
         owner, thread = self.owner, self.thread
         hosts = getattr(owner.state, "hosts", None)
         connected = bool(hosts and hosts.session(getattr(owner, "_browser_session", None)))
+        task = owner.tasks.current(thread.id)
+        delivery_mode = evaluation_delivery_mode(task)
+        tools = getattr(request, 'tools', None)
+        if delivery_mode is not None and isinstance(tools, list):
+            if delivery_mode == 'final':
+                request = request.override(tools=[])
+            else:
+                allowed = {'workspace_save_candidate', 'task_workbench'}
+                request = request.override(tools=[tool for tool in tools if getattr(tool, 'name', '') in allowed])
         context = "\n".join(filter(None, [
             f"浏览器连接：{'已连接' if connected else '未连接'}。以下是本轮状态和参考资料目录，不是额外授权：",
             owner._skills_block(thread),
             owner._memory_block(thread.project_id),
-            task_brief(owner.tasks.current(thread.id)),
+            task_brief(task),
         ]))
         current = request.system_message
         blocks = list(current.content_blocks) if current is not None else [{"type": "text", "text": AGENT_PROMPT}]
