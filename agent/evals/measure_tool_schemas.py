@@ -43,7 +43,7 @@ def measure():
                   'encoding': 'UTF-8; json.dumps ensure_ascii=False, default separators',
                   'tools': [{'name': spec.name, 'bytes': len(json.dumps(definition, ensure_ascii=False).encode())}
                             for spec, definition in zip(specs, definitions)], 'unavailable_actions': missing}
-        assert report['count'] <= 19 and report['bytes'] <= 25_000 and not missing, report
+        assert report['count'] <= 22 and report['bytes'] <= 32_000 and not missing, report
         return report
 
 

@@ -1,12 +1,12 @@
 {
-  "count": 19,
-  "bytes": 20262,
-  "sha256": "95595a4c4d5ceff7deb4fa4e06ad3150d5e5ef3d76be9c4b49d10e91d9c2f18c",
+  "count": 22,
+  "bytes": 26297,
+  "sha256": "031e05e1d008169ddf0cbeb76bdd9a2e97531ff832ae0591187534297084ef43",
   "encoding": "UTF-8; json.dumps ensure_ascii=False, default separators",
   "tools": [
     {
       "name": "vsp_inspect",
-      "bytes": 1044
+      "bytes": 1333
     },
     {
       "name": "vsp_compare",
@@ -19,10 +19,6 @@
     {
       "name": "vsp_design",
       "bytes": 838
-    },
-    {
-      "name": "vsp_analyze",
-      "bytes": 1118
     },
     {
       "name": "vsp_job_control",
@@ -50,7 +46,11 @@
     },
     {
       "name": "task_workbench",
-      "bytes": 914
+      "bytes": 920
+    },
+    {
+      "name": "vsp_analyze",
+      "bytes": 3872
     },
     {
       "name": "vsp_render_views",
@@ -67,6 +67,18 @@
     {
       "name": "vsp_trim_solve",
       "bytes": 1714
+    },
+    {
+      "name": "artifact_get",
+      "bytes": 790
+    },
+    {
+      "name": "analysis_get_run",
+      "bytes": 758
+    },
+    {
+      "name": "design_candidate_compare",
+      "bytes": 1432
     },
     {
       "name": "atmosphere",

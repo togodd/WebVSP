@@ -7,7 +7,8 @@ from typing import Any
 # Identifiers, evidence status and small scalars are never replaced by malformed JSON.
 _PROTECTED = {'ok','summary','code','effect_state','durability_status','candidate_ref','base_ref','run_id',
               'snapshot_sha256','durable_sha256','sha256','artifact_ref','artifact_id','path','quality',
-              'warnings','reference','totals','planform','design_binding','conditions','units','assumptions'}
+              'warnings','reference','totals','planform','design_binding','conditions','units','assumptions',
+              'digest'}
 _LARGE = {'parameters','geometries','parts','results','cases','readback','fleet','analysis_settings','body','stdout'}
 
 

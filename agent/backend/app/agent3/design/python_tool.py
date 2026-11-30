@@ -1,6 +1,8 @@
 """Isolated Python produces a candidate, never edits the bound page model."""
 from __future__ import annotations
 
+from typing import Any
+
 from pydantic import Field
 
 from app.agent3.engineering_tools import Identifier, Strict, _descriptor, _result
@@ -25,6 +27,7 @@ class PythonReceipt(Strict):
     stdout: str = Field(max_length=80_000)
     value: str = Field(max_length=80_000)
     profile: dict | None = None
+    model_summary: dict[str, Any] | None = None
 
 
 def execute(tools, args: PythonInput, *, api: str = "python"):
@@ -54,6 +57,7 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
         "geometry_count": receipt.geometry_count, "geometries": metadata["geometries"],
         "stdout": receipt.stdout, "value": receipt.value, "profile": receipt.profile,
         "solver_launches": receipt.solver_launches,
+        "model_summary": receipt.model_summary,
         "artifact": _descriptor(candidate), "analysis_status": "not_run",
         "runtime_scope": "Fresh native snapshot and Python globals; imported modules persist within this Agent run.",
     }, effect="committed")

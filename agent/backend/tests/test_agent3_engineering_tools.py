@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -722,6 +723,40 @@ def test_evidence_distinguishes_native_values_and_recorded_solver_flags(scope):
     assert history.data["evidence_refs"] == ["a"]
     assert [check["verdict"] for check in history.data["checks"]] == ["pass", "insufficient", "fail", "insufficient", "insufficient"]
     assert history.data["all_checks_pass"] is False
+
+
+def test_native_analysis_artifact_is_indexed_and_readable(scope):
+    state, _ = scope
+    registry = registry_for(scope)
+    artifact = state.artifacts.create(
+        artifact_id="native-run", project_id=PROJECT, artifact_type="native_analysis_json",
+        json_payload={"analysis": "vspaero_stability", "data": {"stability": []}},
+        metadata={"analysis": "vspaero_stability", "snapshot_sha256": "a" * 64},
+    )
+    state.database.save_artifact(artifact)
+    listing = invoke(registry, "analysis_list", limit=5)
+    row = next(item for item in listing.data["runs"] if item["kind"] == "native_analysis")
+    assert row["artifact_ref"] == "native-run"
+    assert row["analysis"] == "vspaero_stability"
+    read = invoke(registry, "analysis_get_run", run_id="native-run")
+    assert read.data["kind"] == "native_analysis"
+    assert read.data["artifact_ref"] == "native-run"
+
+
+def test_json_artifact_supports_a_bounded_path_query(scope):
+    state, _ = scope
+    registry = registry_for(scope)
+    artifact = state.artifacts.create(
+        artifact_id="native-json", project_id=PROJECT, artifact_type="native_analysis_json",
+        json_payload={"data": {"stability": [{"fields": {"CL_Total": [0.42], "X_np": [0.7]}}]}},
+    )
+    state.database.save_artifact(artifact)
+    read = invoke(registry, "artifact_get", artifact_ref="native-json",
+                  query="data.stability[0].fields.CL_Total")
+    assert read.ok and read.data["query_type"] == "list"
+    assert json.loads(read.data["content"]) == [0.42]
+    check_error(invoke(registry, "artifact_get", artifact_ref="native-json",
+                       query="data.stability[9]"), "INVALID_QUERY")
 
 
 def test_scoped_report_previews_and_lists_missing_evidence_without_substitution(scope):

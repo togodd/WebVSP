@@ -7,6 +7,8 @@ import html
 
 import json
 
+import re
+
 
 from typing import Any
 
@@ -38,6 +40,31 @@ from app.agent3.engineering.contracts import (
     sweep_quality,
     _case,
 )
+
+_JSON_PATH = re.compile(r"[A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*|\[\d+\])*$")
+
+
+def _json_path(document: Any, query: str) -> Any:
+    """A deliberately small dotted path; no eval, filters or wildcards."""
+    if not _JSON_PATH.fullmatch(query):
+        raise ScopeError(
+            "INVALID_QUERY",
+            "Use a dotted JSON path with optional array indices.",
+            "Example: data.stability[0].fields.CL_Total",
+        )
+    value = document
+    for token in re.findall(r"([A-Za-z_][\w-]*)|\[(\d+)\]", query):
+        name, index = token
+        if name:
+            if not isinstance(value, dict) or name not in value:
+                raise ScopeError("INVALID_QUERY", f"JSON path not found: {name}", "Inspect the artifact's top-level keys first.")
+            value = value[name]
+        else:
+            position = int(index)
+            if not isinstance(value, list) or position >= len(value):
+                raise ScopeError("INVALID_QUERY", f"JSON array index not found: [{position}]", "Request an index inside the returned array.")
+            value = value[position]
+    return value
 
 
 class ReportsTools:
@@ -309,11 +336,9 @@ class ReportsTools:
     def open_artifact(self, args: ArtifactGet) -> ToolResult:
         artifact = self.get_artifact(args.artifact_ref)
         data = _descriptor(artifact)
-        if (
-            artifact.type not in {"report_html", "aero_result"}
-            or artifact.size_bytes > _MAX_TEXT_BYTES
-        ):
-            if args.range is not None:
+        text_types = {"report_html", "aero_result", "native_analysis_json", "mission_analysis_json"}
+        if artifact.type not in text_types or artifact.size_bytes > _MAX_TEXT_BYTES:
+            if args.range is not None or args.query is not None:
                 raise ScopeError(
                     "UNSUPPORTED_PREVIEW",
                     "This artifact cannot be read as a bounded text preview.",
@@ -335,7 +360,19 @@ class ReportsTools:
                 "The selected artifact is not UTF-8 text.",
                 "Use the project's artifact interface to open the full file.",
             ) from error
-        limits = args.range or ArtifactRange()
+        if args.query is not None:
+            try:
+                document = json.loads(text)
+            except json.JSONDecodeError as error:
+                raise ScopeError(
+                    "INVALID_QUERY",
+                    "The selected artifact is not JSON.",
+                    "Read it with a character range instead.",
+                ) from error
+            value = _json_path(document, args.query)
+            text = json.dumps(value, ensure_ascii=False, default=str)
+            data = {**data, "query": args.query, "query_type": type(value).__name__}
+        limits = args.range or ArtifactRange(length=8000 if args.query is not None else 2000)
         start = limits.start
         if start > len(text):
             raise ScopeError(
@@ -346,7 +383,7 @@ class ReportsTools:
             )
         end = min(start + limits.length, len(text))
         return _result(
-            "Read project artifact text",
+            "Read project artifact text" if args.query is None else "Read project artifact JSON path",
             {
                 **data,
                 "content": text[start:end],

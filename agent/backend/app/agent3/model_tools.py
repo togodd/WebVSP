@@ -24,7 +24,44 @@ ACTIONS = {
     'knowledge_skill': {'search':'kb.search','list':'skill.list','load':'skill.load','run':'skill.run','propose_memory':'memory.propose','schema':'__schema__'},
     'task_workbench': {'context':'task_context','update':'task_update','budget':'task_budget','verify':'evidence_verify','report':'artifact_build_report','artifact':'artifact_get'},
 }
-DIRECT = ('vsp_render_views','vsp_python','vsp_design_study','vsp_trim_solve','atmosphere','calculate','ask_user')
+DIRECT = ('vsp_analyze','vsp_render_views','vsp_python','vsp_design_study','vsp_trim_solve',
+          'artifact_get','analysis_get_run','design_candidate_compare',
+          'atmosphere','calculate','ask_user')
+
+
+def _inspect_spec(registry):
+    actions = [action for action, target in ACTIONS['vsp_inspect'].items() if target == '__schema__' or registry.get(target)]
+    return ToolSpec(
+        name='vsp_inspect',
+        description=(
+            'Read live, frozen-candidate or artifact evidence. Put action and fields at the top level. '
+            'Actions: live ({}), geometry(model_ref,geometry_id,include), candidate(candidate_ref,geometry_id,include,offset,limit,parameter_query,parameter_names), '
+            'candidates(offset,limit), assets, artifact(artifact_ref,range,query), context. '
+            'Use artifact with a dotted query for large native-analysis JSON instead of re-running solvers.'
+        ),
+        family='model', effect='read', approval='auto',
+        parameters={
+            'type': 'object',
+            'properties': {
+                'action': {'type': 'string', 'enum': actions},
+                'model_ref': {'type': 'string'},
+                'geometry_id': {'type': 'string'},
+                'candidate_ref': {'type': 'string'},
+                'include': {'type': 'array', 'maxItems': 4,
+                            'items': {'type': 'string', 'enum': ['dimensions', 'sections', 'parameters', 'constraints']},
+                            'description': 'For sections or parameters, also pass geometry_id.'},
+                'offset': {'type': 'integer', 'minimum': 0},
+                'limit': {'type': 'integer', 'minimum': 1, 'maximum': 50},
+                'parameter_query': {'type': 'string'},
+                'parameter_names': {'type': 'array', 'items': {'type': 'string'}},
+                'artifact_ref': {'type': 'string'},
+                'range': {'type': 'object'},
+                'query': {'type': 'string'},
+            },
+            'required': ['action'], 'additionalProperties': False,
+        },
+    )
+
 
 
 def _brief(schema):
@@ -40,8 +77,10 @@ def _brief(schema):
 
 
 def model_specs(registry):
-    result = []
+    result = [_inspect_spec(registry)]
     for name, choices in ACTIONS.items():
+        if name in DIRECT or name == 'vsp_inspect':
+            continue
         available = {action:target for action,target in choices.items() if target == '__schema__' or registry.get(target)}
         if not available:
             continue
@@ -74,10 +113,22 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
     choices = ACTIONS.get(call.name)
     if choices is None:
         return call
-    # Old persisted calls to the native vsp_analyze retain their original shape.
-    if call.name == 'vsp_analyze' and 'action' not in call.arguments:
-        return call
     args = call.arguments
+    # Flattened high-frequency inspect: action and fields are top-level.
+    if call.name == 'vsp_inspect' and 'arguments' not in args and isinstance(args.get('action'), str):
+        action = args['action']
+        if action not in choices:
+            raise ToolError('Use a declared vsp_inspect action.', code='INVALID_ACTION')
+        target = choices[action]
+        spec = registry.get(target)
+        if target != '__schema__' and spec is None:
+            raise ToolError('This action requires a browser-bound run.', code='ACTION_UNAVAILABLE')
+        allowed = set((spec.parameters.get('properties', {}) if spec else {}))
+        return call.model_copy(update={'name': target, 'arguments': {key: deepcopy(value) for key, value in args.items()
+                                                                   if key != 'action' and key in allowed}})
+    # Old persisted calls to the native vsp_analyze retain their original shape.
+    if call.name == 'vsp_analyze' and 'action' not in args:
+        return call
     action = args.get('action')
     if set(args) != {'action','arguments'} or action not in choices or not isinstance(args.get('arguments'),dict):
         raise ToolError('Use a declared action and an arguments object.',code='INVALID_ACTION')

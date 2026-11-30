@@ -7,6 +7,7 @@ import enumTable from './python/enum_table.py?raw'
 import exampleConstants from './python/Constants.py?raw'
 import liveImports from './python/live_imports.py?raw'
 import webvspFiles from './python/webvsp_files.py?raw'
+import vspkit from './python/vspkit.py?raw'
 // Bundled upstream files keep the src/python_api package layout so gaps stay visible.
 import openvspUtilities from './python/packages/openvsp/openvsp/utilities.py?raw'
 import openvspDegenParser from './python/packages/openvsp/openvsp/degen_geom_parse.py?raw'
@@ -109,6 +110,7 @@ async function setupLive(pyodide: PyodideInterface): Promise<void> {
     'enum_table.py': enumTable,
     // Example scripts do `import Constants`; keep it importable at top level.
     'Constants.py': exampleConstants,
+    'vspkit.py': vspkit,
     'openvsp/utilities.py': openvspUtilities,
     'openvsp/degen_geom_parse.py': openvspDegenParser,
     'openvsp/surface_patches.py': openvspPatches,

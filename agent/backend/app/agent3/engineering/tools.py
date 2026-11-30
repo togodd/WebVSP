@@ -146,7 +146,7 @@ class EngineeringTools(InspectionTools, AnalysisTools, ReportsTools):
 
         self.register(
             "analysis_get_run",
-            "Read one project-owned sweep by run_id. Returns design_binding (candidate vs live model), coefficient samples, reference values and metrics.pitch_slope (dCm/dalpha) directly.",
+            "Read one project-owned sweep by run_id, or a native-analysis receipt by artifact id. Returns design_binding, coefficient samples, reference values and metrics.pitch_slope directly.",
             "analysis",
             RunGet,
             self.get_run,
@@ -154,7 +154,7 @@ class EngineeringTools(InspectionTools, AnalysisTools, ReportsTools):
 
         self.register(
             "analysis_list",
-            "Find reusable sweeps. For the current model pass model_ref. For dCm/dalpha pass required_metric=pitch_slope. If none match, submit a new sweep.",
+            "Find reusable sweeps and native-analysis receipts. For the current model pass model_ref. For dCm/dalpha pass required_metric=pitch_slope. Native rows point to an artifact_ref for artifact_get. If none match, submit a new sweep.",
             "analysis",
             RunList,
             self.list_runs,
@@ -189,7 +189,7 @@ class EngineeringTools(InspectionTools, AnalysisTools, ReportsTools):
 
         self.register(
             "artifact_get",
-            "Read a project-owned artifact with an optional bounded Unicode-character range; some types only provide metadata.",
+            "Read a project-owned artifact with an optional bounded Unicode-character range; JSON artifacts also accept a dotted query such as data.stability[0].fields.CL_Total. Some binary types only provide metadata.",
             "report",
             ArtifactGet,
             self.open_artifact,

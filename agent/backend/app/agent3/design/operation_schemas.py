@@ -167,6 +167,7 @@ class SetContainerParameter(Strict):
     container_id: Identifier | None = None
     parameter: ParameterId | ParameterName
     value: Number
+    note: str | None = Field(default=None, max_length=200)
 
     @model_validator(mode="after")
     def exact_container(self):

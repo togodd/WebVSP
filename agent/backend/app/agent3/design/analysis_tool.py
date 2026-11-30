@@ -71,6 +71,116 @@ class NativeReceipt(Strict):
     data: dict[str, Any] | None = None
 
 
+def _one(value):
+    if isinstance(value, list) and len(value) == 1:
+        return value[0]
+    return value
+
+
+def _compact_scalar(value):
+    value = _one(value)
+    if isinstance(value, (int, float, str, bool)) or value is None:
+        return value
+    if isinstance(value, list):
+        return value[:4]
+    return value
+
+
+def _convergence(rows):
+    values = []
+    for row in rows or []:
+        value = row.get("max_log10_residual") if isinstance(row, dict) else None
+        if isinstance(value, (int, float)):
+            values.append(value)
+    return {
+        "count": len(rows or []),
+        "max_log10_residual": max(values) if values else None,
+        "last_log10_residual": values[-1] if values else None,
+        "all_below_minus_3": bool(values) and max(values) < -3,
+    }
+
+
+def _reference(data):
+    sweep = data.get("sweep_inputs") or {}
+    keys = ("AlphaStart", "AlphaEnd", "AlphaNpts", "BetaStart", "BetaEnd", "BetaNpts",
+            "MachStart", "MachEnd", "MachNpts", "ReCref", "ReCrefEnd", "ReCrefNpts",
+            "Sref", "bref", "cref", "Xcg", "Ycg", "Zcg", "Vinf", "Rho",
+            "WakeNumIter", "RefFlag", "GeomSet", "ThinGeomSet")
+    compact = {key: sweep[key] for key in keys if key in sweep}
+    if compact:
+        return compact
+    return data.get("reference")
+
+
+def analysis_digest(evidence: dict[str, Any], products: list[dict[str, Any]]) -> dict[str, Any]:
+    """A stable, <4 KiB engineering view; the full receipt stays in the artifact."""
+    data = evidence.get("data") or {}
+    digest: dict[str, Any] = {
+        "analysis": evidence.get("analysis"),
+        "native_analysis": evidence.get("native_analysis"),
+        "snapshot_sha256": evidence.get("snapshot_sha256"),
+        "solver_launches": evidence.get("solver_launches"),
+        "reference": _reference(data),
+        "warnings": [str(item)[:240] for item in (evidence.get("warnings") or [])[:8]],
+        "products": [{"name": item.get("name"), "sha256": item.get("sha256")}
+                     for item in products[:24]],
+        "artifact_ref": (evidence.get("evidence") or {}).get("artifact_ref"),
+    }
+    analysis = evidence.get("analysis")
+    if analysis == "vspaero_stability":
+        rows = []
+        for item in (data.get("stability") or [])[:12]:
+            fields = item.get("fields") or {}
+            def value(key):
+                return _compact_scalar(fields.get(key))
+            rows.append({
+                "alpha_deg": value("FC_AoA_"), "beta_deg": value("FC_Beta_"),
+                "CL": value("CL_Total"), "CD": value("CD_Total"), "CMy": value("CMy_Total"),
+                "CL_alpha": value("CL_Alpha"), "CMy_alpha": value("CMm_Alpha") or value("CMy_Alpha"),
+                "X_np": value("X_np"), "SM": value("SM"),
+                "Cl_beta": value("CMl_Beta"), "Cn_beta": value("CMn_Beta"),
+                "Cmq": value("CMm_q"), "Cnr": value("CMn_r"),
+            })
+        digest["rows"] = rows
+        digest["row_count"] = len(data.get("stability") or [])
+        digest["convergence"] = _convergence(data.get("convergence"))
+        digest["solver"] = {key: data["solver"].get(key) for key in ("exitCode", "version", "args") if isinstance(data.get("solver"), dict) and key in data["solver"]}
+    elif analysis == "vspaero_sweep":
+        cases = []
+        for item in (data.get("cases") or [])[:16]:
+            cases.append({key: item.get(key) for key in (
+                "alpha_deg", "beta_deg", "mach", "reynolds", "cl", "cd", "cdi", "cdi_wake",
+                "cmy", "cmz", "ld", "log10_max_residual", "converged") if key in item})
+        digest["cases"] = cases
+        digest["case_count"] = len(data.get("cases") or [])
+        sections = []
+        for item in (data.get("spanwise_loads") or [])[:8]:
+            fields = item.get("fields") or {}
+            cl = [value for value in (fields.get("cl") or []) if isinstance(value, (int, float))]
+            sections.append({"id": item.get("id"), "points": len(fields.get("cl") or []),
+                             "cl_min": min(cl) if cl else None, "cl_max": max(cl) if cl else None})
+        digest["spanwise"] = {"section_count": len(data.get("spanwise_loads") or []), "sections": sections}
+        digest["solver"] = {key: data["solver"].get(key) for key in ("exitCode", "version", "args") if isinstance(data.get("solver"), dict) and key in data["solver"]}
+    elif analysis == "comp_mass":
+        digest["totals"] = data.get("totals")
+        digest["mass_properties"] = data.get("mass_properties")
+        digest["wetted_reference_ratio"] = data.get("wetted_reference_ratio")
+        digest["components"] = [
+            {key: item.get(key) for key in ("name", "type", "wet_area", "theoretical_area", "volume", "mass") if key in item}
+            for item in (data.get("components") or [])[:12]
+        ]
+        digest["component_count"] = len(data.get("components") or [])
+    else:
+        scalar = {}
+        for key, value in data.items():
+            if isinstance(value, (int, float, str, bool)) or value is None:
+                scalar[key] = value
+            elif isinstance(value, list) and len(value) <= 8:
+                scalar[key] = value
+        digest["data"] = scalar
+    return digest
+
+
 def execute(tools, args: AnalyzeInput):
     from .validation import _invalid_host
     from .receipt_schemas import SolverBuild
@@ -107,6 +217,8 @@ def execute(tools, args: AnalyzeInput):
     artifact = tools.save("native_analysis_json", evidence_bytes, {
         "source_ref": source.id, "snapshot_sha256": source.content_hash, "analysis": receipt.analysis,
     }, source.id)
+    evidence_descriptor = _descriptor(artifact)
+    digest = analysis_digest({**evidence, "evidence": evidence_descriptor}, products)
     return _result("Completed native analysis on the frozen model", {
-        **evidence, "evidence": _descriptor(artifact), "products": products,
+        **evidence, "digest": digest, "evidence": evidence_descriptor, "products": products,
     }, effect="committed")

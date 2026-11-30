@@ -290,6 +290,8 @@ class ArtifactRange(Strict):
 class ArtifactGet(Strict):
     artifact_ref: Identifier
     range: ArtifactRange | None = None
+    query: str | None = Field(default=None, min_length=1, max_length=200,
+                              description="Optional dotted JSON path with array indices, e.g. data.stability[0].fields.CL_Total. The value is returned as bounded UTF-8 JSON.")
 
 
 class BrowserIdentity(Strict):

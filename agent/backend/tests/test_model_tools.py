@@ -22,7 +22,7 @@ def registry(tmp_path):
 
 def test_stable_tool_surface_covers_every_native_engineering_action(registry):
     specs=model_specs(registry)
-    assert len(specs)==19
+    assert len(specs)==22
     names={spec.name for spec in specs}
     assert {'vsp_analyze','vsp_trim_solve','vsp_design_study','aircraft_sizing','vsp_python'}<=names
     for tool,choices in ACTIONS.items():
@@ -32,7 +32,7 @@ def test_stable_tool_surface_covers_every_native_engineering_action(registry):
             call=resolve_call(registry,ToolCall(name=tool,arguments={'action':action,'arguments':{}}))
             assert call.name==target
     definitions=[convert_to_openai_tool(_tool_from_spec(s,registry,'thread')) for s in specs]
-    assert len(json.dumps(definitions,ensure_ascii=False).encode())<=25_000
+    assert len(json.dumps(definitions,ensure_ascii=False).encode())<=32_000
 
 
 @pytest.mark.parametrize('tool,action,args,gated',[
@@ -51,6 +51,20 @@ def test_action_specific_approval_cannot_be_bypassed_by_read_facade(registry,too
     assert needs_approval(registry,call)==gated
     actual=resolve_call(registry,call)
     assert needs_approval(registry,call,{actual.name}) is False
+
+
+def test_flattened_inspect_and_native_analyze_skip_schema_round_trips(registry):
+    inspect = resolve_call(registry, ToolCall(name='vsp_inspect', arguments={
+        'action': 'geometry', 'model_ref': 'm1', 'geometry_id': 'wing',
+        'include': ['dimensions', 'sections'],
+    }))
+    assert inspect.name == 'geometry_inspect'
+    assert inspect.arguments == {'model_ref': 'm1', 'geometry_id': 'wing', 'include': ['dimensions', 'sections']}
+    native = resolve_call(registry, ToolCall(name='vsp_analyze', arguments={
+        'snapshot_ref': 'base', 'options': {'analysis': 'comp_mass'},
+    }))
+    assert native.name == 'vsp_analyze'
+    assert native.arguments['options']['analysis'] == 'comp_mass'
 
 
 def test_schema_discovery_and_unknown_actions_dispatch_no_native_effect(registry):

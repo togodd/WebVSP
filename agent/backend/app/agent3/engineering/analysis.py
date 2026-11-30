@@ -526,8 +526,41 @@ class AnalysisTools:
             )
             if len(rows) >= args.limit:
                 break
+        if args.required_metric is None:
+            native = [
+                artifact for artifact in self.state.database.list_artifacts(self.project_id)
+                if artifact.type == "native_analysis_json"
+            ]
+            native.sort(key=lambda artifact: artifact.created_at, reverse=True)
+            if args.model_ref is not None and native:
+                model, _ = self.current_model(args.model_ref)
+                capture = self.call_browser(
+                    "engineering_analysis_snapshot",
+                    {"identity": model.identity.model_dump()},
+                    AnalysisCapture,
+                )
+                native = [
+                    artifact for artifact in native
+                    if (artifact.metadata or {}).get("snapshot_sha256") == capture.snapshot_sha256
+                ]
+            for artifact in native:
+                if len(rows) >= args.limit:
+                    break
+                metadata = artifact.metadata or {}
+                rows.append({
+                    "run_id": artifact.id,
+                    "kind": "native_analysis",
+                    "status": "succeeded",
+                    "analysis": metadata.get("analysis"),
+                    "snapshot_sha256": metadata.get("snapshot_sha256"),
+                    "artifact_ref": artifact.id,
+                    "quality": "native_analysis_receipt",
+                    "has_cases": False,
+                    "case_count": 0,
+                    "next_action": "Read the artifact with artifact_get and a dotted query; do not rerun the solver.",
+                })
         return _result(
-            f"{len(rows)} matching sweep runs",
+            f"{len(rows)} matching sweep/native runs",
             {
                 "runs": rows,
                 "next_action": "read_matching_run" if rows else "submit_new_sweep",
@@ -535,6 +568,21 @@ class AnalysisTools:
         )
 
     def get_run(self, args: RunGet) -> ToolResult:
+        artifact = self.state.database.get_artifact(args.run_id)
+        if artifact is not None and artifact.project_id == self.project_id and artifact.type == "native_analysis_json":
+            metadata = artifact.metadata or {}
+            return _result(
+                "Native analysis artifact",
+                {
+                    "run_id": artifact.id,
+                    "kind": "native_analysis",
+                    "analysis": metadata.get("analysis"),
+                    "snapshot_sha256": metadata.get("snapshot_sha256"),
+                    "artifact_ref": artifact.id,
+                    "quality": "native_analysis_receipt",
+                    "next_action": "Read the artifact with artifact_get and a dotted query; do not rerun the solver.",
+                },
+            )
         task = self.sweep_task(args.run_id)
         deadline = time.monotonic() + args.wait_seconds
         cancel = getattr(self.runtime, "current_cancel", lambda: None)()

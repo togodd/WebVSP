@@ -297,6 +297,7 @@ export interface IsolatedPythonResult extends IsolatedBlankBase {
   value: string
   profile?: import('../../python/pythonSession').ConsoleProfile
   geometries: DesignGeometry[]
+  model_summary?: unknown
 }
 
 export interface CompMassOptions {

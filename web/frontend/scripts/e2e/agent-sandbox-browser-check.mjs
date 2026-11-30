@@ -35,6 +35,12 @@ assert abs(root-np.sqrt(2)) < 1e-10
 local_marker = 42
 print(json.dumps({'api_inventory': len(FUNCTIONS), 'root': root, 'geometry': vsp.FindGeoms()}))
 `, 'test-owner'))
+    const kit = await timed(() => api.runIsolatedPython(snapshot, `
+import vspkit as vk
+wing = vk.add_wing('KitWing', span=3.0, area=1.5, airfoil='2412')
+vk.add_control_surface(wing['geom_id'], 'Elevator', mode='pitch')
+vk.configure_vspaero(Sref=1.5, bref=3, cref=0.5, Ycg=0)
+`, 'test-owner'))
     const native = await api.inspectIsolatedDesign({ bytes: first.result.bytes, name: 'python' }, { offset: 0, limit: 20 })
     const security = await timed(() => api.runIsolatedPython(snapshot, `
 import js, json
@@ -84,7 +90,8 @@ print(json.dumps(checks))
       await api.runIsolatedPython(snapshot, "import js; js.eval(\"postMessage({channel:'child', id:99, type:'open', kind:'program'})\")", 'test-owner')
     } catch (error) { invalidRpcRejected = /Invalid sync request/.test(error.message) }
     api.disposeIsolatedEngines()
-    return { failed_usage: failedUsage, first_ms: first.ms, warm_ms: security.ms, native, first: JSON.parse(first.result.stdout),
+    return { failed_usage: failedUsage, first_ms: first.ms, warm_ms: security.ms, kit_ms: kit.ms,
+      kit_summary: kit.result.model_summary, native, first: JSON.parse(first.result.stdout),
       security: JSON.parse(security.result.stdout), timedOut, cancelled,
       recovered_count: recovered.geometry_count, reset_count: afterCancel.geometry_count,
       design_before_solver: designBeforeSolver, concurrent_count: concurrent.total,
@@ -93,6 +100,9 @@ print(json.dumps(checks))
   assert.equal(evidence.first.api_inventory, 780) // Compiled overloads audited separately; this counts public names.
   assert.equal(evidence.native.total, 1)
   assert.equal(evidence.native.geometries[0].name, 'PythonWing')
+  assert.equal(evidence.kit_summary.wing.span, 3)
+  assert.equal(evidence.kit_summary.wing.area, 1.5)
+  assert.equal(evidence.kit_summary.control_surfaces.length, 1)
   assert.equal(evidence.recovered_count, 1)
   assert.equal(evidence.reset_count, 0)
   assert.equal(evidence.timedOut, true)

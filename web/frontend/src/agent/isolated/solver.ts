@@ -10,7 +10,7 @@ export async function runSweep(
   request: Extract<WorkerRequest, { kind: 'sweep' }>,
   snapshotSha256: string,
 ): Promise<IsolatedSweepResult | IsolatedStabilityResult> {
-  const { call, sweepSettingContainer, sweepConfigKeys, settingParm } = model
+  const { call, sweepSettingContainer, settingParm } = model
   const { fs } = engine
   const analysisType = {
     [INT]: 'Int',
@@ -63,8 +63,10 @@ export async function runSweep(
   const { GeomSet: geomSetOverride, ThinGeomSet: thinSetOverride, ...sweepSettings } = normalized
   for (const [key, value] of Object.entries(sweepSettings)) {
     if (key === 'Stability') throw new Error("Select the 'stability' analysis mode; do not pass a VSPAERO override named Stability")
-    if (!sweepConfigKeys.includes(key) || !finite(value))
+    if (!finite(value))
       throw new Error(`Unsupported VSPAERO override ${key}`)
+    // Resolve against the captured VSPAERO container instead of a hardcoded
+    // whitelist; native settings such as NumWakeNodes are valid overrides.
     const parm = await settingParm(container, key)
     if (
       (parm.lower !== null && value < parm.lower) ||

@@ -888,10 +888,18 @@ export async function runPythonSession(effects: PythonSessionEffects, mode: 'scr
       if (mode === 'console' && msg.type === 'result') {
         const entry = consoleRuns.get(msg.id ?? -1)
         if (!entry) return
+        const id = msg.id ?? -1
+        const settle = (result: ConsoleResult) => {
+          // Release the slot before resolving so the caller can start the next
+          // run immediately (vsp_python imports vspkit and then runs user code).
+          consoleRuns.delete(id)
+          entry.release()
+          entry.resolve(result)
+        }
         void flushWorkspace().then(
-          () => entry.resolve({ ok: !!msg.ok, value: msg.value ?? '', stdout: msg.stdout ?? '', error: msg.error, profile: msg.profile }),
-          error => entry.resolve({ ok: false, value: msg.value ?? '', stdout: msg.stdout ?? '', error: [msg.error, `Workspace persistence failed: ${String(error)}`].filter(Boolean).join('\n'), profile: msg.profile }),
-        ).finally(() => { consoleRuns.delete(msg.id ?? -1); entry.release() })
+          () => settle({ ok: !!msg.ok, value: msg.value ?? '', stdout: msg.stdout ?? '', error: msg.error, profile: msg.profile }),
+          error => settle({ ok: false, value: msg.value ?? '', stdout: msg.stdout ?? '', error: [msg.error, `Workspace persistence failed: ${String(error)}`].filter(Boolean).join('\n'), profile: msg.profile }),
+        )
         return
       }
       if (msg.type === 'done') {

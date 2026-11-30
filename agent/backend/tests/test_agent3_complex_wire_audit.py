@@ -140,10 +140,10 @@ def _check_declared_tools(definitions, expected_names, registry_digest, bound):
         assert set(item) == {"type", "function"} and item["type"] == "function"
         assert set(item["function"]) == {"name", "description", "parameters"}
     if bound:
-        assert len(functions)==19
+        assert len(functions)==22
         assert {'vsp_design','vsp_analyze','vsp_trim_solve','vsp_design_study','aircraft_sizing'}<=functions.keys()
         assert not {'write_todos','capability_find','tool_group_activate'} & functions.keys()
-        assert len(json.dumps(definitions,ensure_ascii=False).encode())<=25_000
+        assert len(json.dumps(definitions,ensure_ascii=False).encode())<=32_000
     else:
         assert 'write_todos' not in functions and 'skill_load' in functions
     assert _fingerprint(definitions) == registry_digest, "Wire definitions differ from the registered projection"

@@ -128,7 +128,10 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
         from .analysis_tool import AnalyzeInput, execute as analyze_native
         self.register("vsp_analyze", AnalyzeInput, lambda a: analyze_native(self, a),
             "Run hash-bound native VSPAERO sweep/stability (-stab), CompGeom/MassProps, ParasiteDrag, WaveDrag, BladeElement, GeometryAnalysis, SurfaceIntersection, "
-            "FeaMeshAnalysis or CAD export on a frozen snapshot_ref. Supply exact typed native inputs discovered via OpenVSP; "
+            "FeaMeshAnalysis or CAD export on a frozen snapshot_ref. Set options.analysis to "
+            "vspaero_sweep, vspaero_stability, comp_mass, parasite_drag, wave_drag, blade_element, "
+            "geometry_check, surface_intersection, fea_mesh or export_cad; do not put the analysis name in action. "
+            "Supply exact typed native inputs discovered via OpenVSP; "
             "preserves geometry sets and returns effective inputs, native fields and export artifacts. "
             "Geometry/FEA output does not certify structural strength; native outputs require engineering interpretation.",
             host="page", effect="artifact", approval="auto", timeout_s=300)
@@ -140,6 +143,10 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
             "AddGeom(type,parent='') takes a parent, not a label; use SetGeomName. "
             "Control surfaces use AddSubSurf(wing_id, SS_CONTROL), not AddControlSurface; "
             "Taper/Root_Chord/Twist are XSec station parameters, not WingGeom. "
+            "`vspkit` is pre-imported as `vk`: vk.add_wing/add_fuselage/add_prop/set_airfoil/"
+            "add_control_surface/configure_vspaero/model_summary/find_api/find_parms. Prefer it "
+            "for multi-part or custom builds; each write is read back. The result includes a "
+            "compact model_summary. "
             "Use full OpenVSP APIs for scripts or algorithms; inspect native readbacks and analyse before promoting. "
             "Network and persistent storage are blocked. Globals are fresh; imported package state persists within this run.",
             host="page", effect="artifact", approval="auto", timeout_s=300)

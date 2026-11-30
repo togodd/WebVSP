@@ -28,7 +28,7 @@
 | M2 | 原生分析、全翼型/控制面/容器参数、六分量与 `-stab`、导出 | [m2-analyses.json](m2-analyses.json)、[m2-truth.json](m2-truth.json) |
 | M3 | 四视图、基线叠加、工程图表、ADB/Cp 与审批差值 | [m3-views.json](m3-views.json)、[m3-ui.json](m3-ui.json)、[m3-four-views.png](m3-four-views.png) |
 | M4 | 配平、任务闭合、静裕度/约束寻优、6DOF 模态 | [m4-studies.json](m4-studies.json)、[m4-objectives.json](m4-objectives.json)、[m4-textbook-modes.json](m4-textbook-modes.json) |
-| P1–P3 | 19 工具、单一持久预算、8 技能、确定性审校与一次修正 | [tool-schemas.json](tool-schemas.json)、`docs/AGENT_V2_PROGRESS.md` P2/P3 段 |
+| P1–P3 | 22 工具、单一持久预算、8 技能、确定性审校与一次修正 | [tool-schemas.json](tool-schemas.json)、`docs/AGENT_V2_PROGRESS.md` P2/P3 段 |
 
 ## 全栈门禁
 
