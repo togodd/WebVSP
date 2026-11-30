@@ -14,8 +14,9 @@ the shared frontend must remain unchanged while the matrix runs. Remote reconcil
 errors are recorded without skipping later cases. `driver_exit=0` means the driver finished,
 not that engineering requirements passed. The independent judge remains null.
 
-Use `--reasoning-effort none` for an explicit same-model low-latency experiment;
-omitting it preserves the configured/provider default. Each case records requested
+The production Agent uses `temperature=0.0` and defaults to `reasoning_effort=low`.
+Use `--reasoning-effort none` for an explicit same-model no-reasoning experiment;
+omitting the flag preserves the configured/provider default. Each case records requested
 global/phase effort. Actual provider usage, including reasoning tokens, remains the
 measurement: a requested setting alone does not prove the provider honored it.
 

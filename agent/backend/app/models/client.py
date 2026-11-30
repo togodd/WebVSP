@@ -96,7 +96,7 @@ class ChatClient:
         self.recorder = recorder
         self.transport = transport
 
-    def chat(self, messages: list[dict[str, str]], *, temperature: float = 0.1,
+    def chat(self, messages: list[dict[str, str]], *, temperature: float = 0.0,
              max_tokens: int = 800, kind: str = "chat",
              reasoning_effort: str | None = "low",
              cancel: threading.Event | None = None) -> dict[str, Any]:

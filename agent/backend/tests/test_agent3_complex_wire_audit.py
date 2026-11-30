@@ -192,6 +192,7 @@ def test_agent3_complex_skill_and_audit_at_chat_openai_wire(isolated_wire, monke
         index = len(captured) - 1
         assert index <= len(CALL_IDS), "Unexpected request (or retry)"
         assert body["model"] == MODEL and not body.get("stream")
+        assert body["temperature"] == 0.0
         assert body["reasoning_effort"] == "low"
         _check_declared_tools(body["tools"], visible_names, visible_digest, bound)
         assert not {"artifact", "checkpoint", "thread_id", "run_id", "api_key"} & body.keys()

@@ -35,7 +35,7 @@ curl 和 Python 3。浏览器冒烟入口是 [browser-smoke.mjs](browser-smoke.m
 | `WEBVSP_AGENT_ENV_FILE` | Agent 配置文件，默认 `./agent/.env` |
 | `WEBVSP_WEB_IMAGE` / `WEBVSP_AGENT_IMAGE` | 可选择版本镜像以升级或回滚 |
 | `WEBVSP_AGENT_LLM_BASE_URL` / `LLM_MODEL` / `LLM_API_KEY` | 后两项同样带 `WEBVSP_AGENT_` 前缀；OpenAI-compatible provider |
-| `WEBVSP_AGENT_REASONING_EFFORT` | 由所选模型支持的 reasoning 档位；`none` 关闭 |
+| `WEBVSP_AGENT_REASONING_EFFORT` | 由所选模型支持的 reasoning 档位；默认 `low`，`none` 关闭 |
 | `WEBVSP_EMBED_PROVIDER` | `lexical` 不需要外部服务；其他实现见 Agent 配置 |
 | `WEBVSP_EMBED_BASE_URL` | Docker 中的本机 Ollama 地址可设为 `http://host.docker.internal:11434` |
 | `WEBVSP_AGENT_CORS_ORIGINS` | 逗号分隔来源；同源生产部署不依赖 CORS 放行 |

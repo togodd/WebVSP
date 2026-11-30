@@ -109,10 +109,10 @@ def _to_langchain_model(state: Any, token: Any = None, run_id: str | None = None
         trust_env=False,
     )
     _register_client(state, http_client, run_id)
-    # Reasoning tokens are pure latency here: every turn already spends them parsing
-    # geometry the tools describe precisely. Default to a bounded low effort; an
-    # explicit empty value still asks the provider to choose, and phase overrides
-    # remain available through the per-phase environment variables.
+    # Deterministic sampling reduces avoidable variation in tool selection and numeric
+    # reporting. Keep a bounded low reasoning budget for engineering planning; an
+    # explicit empty value asks the provider to choose, and phase overrides remain
+    # available through the per-phase environment variables.
     configured = os.environ.get("WEBVSP_AGENT_REASONING_EFFORT")
     effort = "low" if configured is None else configured.strip().lower() or None
     return ChatOpenAI(
@@ -125,7 +125,7 @@ def _to_langchain_model(state: Any, token: Any = None, run_id: str | None = None
         # next to losing the whole task.
         max_retries=0,
         default_headers={"x-opencode-session": config.session, "user-agent": "webvsp-agent/0.1"},
-        temperature=0.1,
+        temperature=0.0,
         reasoning_effort=effort,
     )
 

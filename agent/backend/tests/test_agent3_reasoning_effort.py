@@ -30,7 +30,9 @@ def test_reasoning_effort_is_passed_through(monkeypatch):
 
 
 def test_an_unset_value_defaults_to_low(monkeypatch):
-    assert _effort(monkeypatch, None)["reasoning_effort"] == "low"
+    captured = _effort(monkeypatch, None)
+    assert captured["reasoning_effort"] == "low"
+    assert captured["temperature"] == 0.0
 
 
 def test_an_empty_value_sends_no_reasoning_field(monkeypatch):
