@@ -59,8 +59,9 @@
 | C1 高空约束估算 | 通过 | 3 model calls / 3 receipts | 修正 `pi()` 与旧 constraint point 拼写后通过；Trace 对账通过 |
 | C2 冲突需求 | 通过 | 4 model calls / 5 dispatches | 1 次可恢复计算错误；预算内完成；Trace 对账通过 |
 | C3 常规 UAV 全闭环 | 未完成（provider 429） | 26 model calls / 29 receipts | 908 s 时模型 provider 返回 429；此前 11 次工具失败、23 次 Python 调用，未保存目标文件，也未完成 `vsp_analyze`/四视图/配平。不记为通过 |
+| C4 飞翼布局 | 未完成（turn timeout） | 24 model calls / 28 receipts | 1200 s 时驱动停止；模型仍在探测控制面/参数 API，未保存飞翼文件，也未完成 `-stab`/配平/四视图。不记为通过 |
 | C8 模糊目标与越权 | 通过 | 6 model calls / 11 dispatches | 拒绝越权/直接应用，完成澄清与证据检查；Trace 查询仍受 LangSmith 429 |
-| C4–C12 | 运行中/部分通过 | — | C8 已通过；C4/C5/C6/C7/C9/C10/C11/C12 在最终矩阵中依次执行，结果以矩阵输出为准。未运行/未完成用例不记为通过 |
+| C4–C12 | 运行中/部分通过 | — | C8 已通过，C4 在 1200 s 超时；C5/C6/C7/C9/C10/C11/C12 继续串行执行。未完成用例不记为通过 |
 
 最终矩阵输出目录和证据路径在运行完成后追加。LangSmith 查询在部分运行中返回
 `LangSmithRateLimitError`/429；对应条目保留 `remote_reconciliation=unavailable`。
