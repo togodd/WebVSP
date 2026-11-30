@@ -39,6 +39,7 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
 
   function fail(error: unknown) {
     failure = error instanceof Error ? error : new Error(String(error))
+    clearTimeout(idle)
     rejectReady?.(failure)
     for (const request of pending.values()) request.reject(failure)
     pending.clear()
@@ -141,6 +142,7 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
       for (const message of batch.out) {
         if (message.type === 'engine_ready') {
           ready = true
+          waitingReady = false
           wakeReady?.()
         }
         if (message.t !== 'result' || message.id === undefined) continue
@@ -176,7 +178,35 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
       fail(error)
     }
   }
-  const timer = setInterval(drain, 8)
+  // Native calls are synchronous on the engine thread: the Python worker blocks in
+  // Atomics.wait until this thread drains the result. A fixed interval therefore
+  // adds its full period to every call. Drive take() from a MessageChannel task
+  // instead, which yields without the timer clamp, and only while work is pending.
+  const channel = new MessageChannel()
+  let queued = false
+  let disposed = false
+  let waitingReady = false
+  let idle: ReturnType<typeof setTimeout> | undefined
+  function schedule() {
+    if (disposed || queued) return
+    queued = true
+    channel.port2.postMessage(0)
+  }
+  function scheduleIfBusy() {
+    if (failure || disposed) return
+    if (pending.size || waitingReady) schedule()
+    else {
+      clearTimeout(idle)
+      // The engine can emit its ready event only after module startup. Poll once
+      // shortly after idle so a missed handshake cannot hang ready().
+      if (!ready) idle = setTimeout(schedule, 50)
+    }
+  }
+  channel.port1.onmessage = () => {
+    queued = false
+    drain()
+    scheduleIfBusy()
+  }
 
   function call<T>(op: string, a = '', b = '', value = 0) {
     return new Promise<T>((resolve, reject) => {
@@ -184,8 +214,10 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
       const id = nextId++
       pending.set(id, { resolve: (result) => resolve(result as T), reject, op })
       vsp.call(id, op, a, b, value)
+      schedule()
     })
   }
+  schedule()
 
   return {
     fs,
@@ -203,8 +235,10 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
         if (failure) reject(failure)
         else if (ready) resolve()
         else {
+          waitingReady = true
           wakeReady = resolve
           rejectReady = reject
+          schedule()
         }
       }),
     async reset(python = false) {
@@ -232,7 +266,10 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
       }
     },
     dispose() {
-      clearInterval(timer)
+      disposed = true
+      clearTimeout(idle)
+      channel.port1.close()
+      channel.port2.close()
       active?.terminate()
     },
   }
