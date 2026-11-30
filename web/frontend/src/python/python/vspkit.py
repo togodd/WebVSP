@@ -23,8 +23,19 @@ def install_compat():
     rediscovering the same ID contract.
     """
     vsp.GetNumGeoms = lambda: len(vsp.FindGeoms())
-    vsp.GetGeomID = lambda index: vsp.FindGeoms()[index]
-    vsp.FindGeom = lambda geom_id: geom_id if geom_id in vsp.FindGeoms() else None
+    def compat_get_geom_id(value):
+        geoms = vsp.FindGeoms()
+        if isinstance(value, int):
+            return geoms[value]
+        if isinstance(value, str):
+            if value in geoms:
+                return value
+            matches = vsp.FindGeomsWithName(value)
+            return matches[0] if len(matches) == 1 else ''
+        raise TypeError('GetGeomID expects a zero-based index or a unique geometry name')
+
+    vsp.GetGeomID = compat_get_geom_id
+    vsp.FindGeom = lambda value: compat_get_geom_id(value) or None
     vsp.GetGeomBBox = lambda geom_id: (
         [float(value) for value in vsp.GetGeomBBoxMin(geom_id, 0, True)],
         [float(value) for value in vsp.GetGeomBBoxMax(geom_id, 0, True)],
