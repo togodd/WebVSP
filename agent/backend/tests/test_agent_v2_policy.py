@@ -45,3 +45,18 @@ def test_transform_operation_accepts_the_json_array_shape_it_advertises():
     operation = parsed.operations[0]
     assert operation.translation == (1, 2, 3)
     assert operation.rotation_deg == (0, 0, 90)
+
+
+def test_render_annotations_accept_the_json_array_shape_they_advertise():
+    from app.agent3.design.render_tool import RenderInput
+
+    parsed = RenderInput.model_validate({
+        "snapshot_ref": "base_" + "a" * 32,
+        "annotations": {
+            "length_unit": "m",
+            "cg": [0.8, 0, 0.02],
+            "neutral_point": [0.95, 0, 0.02],
+        },
+    })
+    assert parsed.annotations.cg == (0.8, 0, 0.02)
+    assert parsed.annotations.neutral_point == (0.95, 0, 0.02)

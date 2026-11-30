@@ -311,11 +311,12 @@ def _fuselage_sections(length, sections):
     if not isinstance(sections, (list, tuple)) or not 2 <= len(sections) <= 64:
         raise ValueError('sections must contain 2..64 control stations')
     shapes = {'point', 'circle', 'ellipse', 'super_ellipse', 'rounded_rect'}
+    aliases = {'round': 'rounded_rect', 'round_rect': 'rounded_rect', 'rect': 'rounded_rect'}
     rows = []
     for index, section in enumerate(sections):
         if not isinstance(section, dict):
             raise ValueError('section %d must be an object' % index)
-        shape = str(section.get('shape', 'ellipse')).lower()
+        shape = aliases.get(str(section.get('shape', 'ellipse')).lower(), str(section.get('shape', 'ellipse')).lower())
         if shape not in shapes:
             raise ValueError('Unknown fuselage section shape %r' % shape)
         try:

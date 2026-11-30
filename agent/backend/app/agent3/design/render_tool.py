@@ -1,5 +1,5 @@
 """Four engineering views rendered from frozen native tessellation."""
-from pydantic import Field
+from pydantic import Field, field_validator
 from app.agent3.engineering_tools import Identifier, Number, Strict, _descriptor, _result
 from .analysis_tool import NativeProduct
 
@@ -8,6 +8,11 @@ class Annotations(Strict):
     length_unit: str = Field(pattern=r'^(m|ft|native)$')
     cg: tuple[Number, Number, Number] | None = None
     neutral_point: tuple[Number, Number, Number] | None = None
+
+    @field_validator("cg", "neutral_point", mode="before")
+    @classmethod
+    def json_array_to_vector(cls, value):
+        return tuple(value) if isinstance(value, list) else value
 
 
 class RenderInput(Strict):
