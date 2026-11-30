@@ -242,6 +242,9 @@ def test_every_declared_permission_names_a_registered_tool(tmp_path):
                                _browser_session=None, _browser_binding=False)
     registered = {spec.name for spec in build_registry(runtime, "p").specs()}
     runtime._browser_binding = True
+    def unavailable_browser(*args, **kwargs):
+        raise AssertionError("Permission discovery must never dispatch browser work")
+    runtime.browser_call = unavailable_browser
     registered.update(spec.name for spec in build_registry(runtime, "p").specs())
     # Browser-bound families are only registered with a live page; their prefixes are stable.
     bound_prefixes = ("design_", "workspace_", "analysis_", "artifact_", "engineering_")
