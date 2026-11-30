@@ -35,7 +35,7 @@ Cm=0 的线性根 alpha=-Cm0/Cmalpha；只有落在采样范围内才不属于�
 
 ## 原生控制面配平与模态
 
-用 vsp_trim_solve 同时求 CL=任务所需值、CMy=0，输入冻结 snapshot_ref、真实 active control_group_index、alpha/deflection 上下界与求解预算。每个评估都重新打开源并实际执行 VSPAERO；收敛残差门禁通过后才返回候选。声明式 add_control_surface 可指定 deflection_mode；历史模型的镜像控制面增益未必产生对称俯仰响应：先读取每个 Surf_*_Gain，验证小幅正负偏转的实际 ΔCL/ΔCm/ΔCl；不要仅凭组名称其为升降舵。工具不擅自改混控增益。原生 DeflectionAngle 与正升降舵方向必须用实际导数描述。
+用 vsp_trim_solve 同时求 CL=任务所需值、CMy=0，输入冻结 snapshot_ref、真实 active control_group_index、alpha/deflection 上下界与求解预算。每个评估都重新打开源并实际执行 VSPAERO；收敛残差门禁通过后才返回候选。声明式 add_control_surface 可指定 deflection_mode；vsp_python 的 vk.add_control_surface 用 mode='elevon' 一次建立俯仰/滚转两组。历史模型的镜像控制面增益未必产生对称俯仰响应：先读取每个 Surf_*_Gain，验证小幅正负偏转的实际 ΔCL/ΔCm/ΔCl；不要仅凭组名称其为升降舵。工具不擅自改混控增益。原生 DeflectionAngle 与正升降舵方向必须用实际导数描述。
 
 vsp_design_study 支持最多两变量网格或带显式 constraints 的有界最小/最大，以及一变量有括区的目标反解。用 inspect 得到的有效 parameter_ref 和 native limits。改变几何/控制偏角时从冻结源重开，避免累积漂移；仅迎角变化复用几何。缓存等价采样点并执行原生回读。目标未达容差、预算不足、残差未通过时报告失败，不能把最后一次迭代称为最优。
 

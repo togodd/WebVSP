@@ -143,3 +143,24 @@ API 审计 780/122/0，文档 79/0，Python cycles 122/0；22 个模型入口 / 
 Docker 镜像 `a93242cd...`/`6b1069dd...` 已部署，升级前备份
 `~/.local/state/webvsp/backups/stage5-20261130T090159Z/data`，HTTP 与浏览器 smoke 通过。
 LangSmith 间歇 429；未完成用例不记为通过。详见 [FINAL_REPORT.md](agent-v2/FINAL_REPORT.md)。
+
+2026-11-30 Phase A 运行时攻坚：隔离引擎不再用固定 8 ms 定时器轮询 `take()`，
+改为仅在有待处理请求时用 MessageChannel 任务排空；同步原生调用不再平均空等一个轮询周期。
+用户 Python 异常或校验拒绝不再销毁暖 WASM/Pyodide；仅引擎级失败或超时才退休 Worker。
+实测一次故意 `ValueError` 后，下一次建模仍为暖态 0.32 s（首轮冷启动 2.77 s）。
+未设置推理档位时默认 `reasoning_effort=low`，显式空值仍交给 provider，阶段级覆盖不变。
+`vsp_analyze` 新增 `analyses=[...]`：同一冻结快照一次返回多份 bounded digest/artifact，
+预算按分析数与 VSPAERO 工况数预留。A1–A5 分五次提交（`50febefb`…`0f87e1b7`）。
+
+2026-11-30 Phase B 通用建模与契约：`vsp_python` 描述内嵌 `vk` 签名；
+`knowledge_skill`/`vsp_job_control`/`workspace_io` 接受顶层 action 字段且保留旧形参；
+`section='conventional'|'bwb'|…` 自动路由到独立构型技能。`vspkit` 新增多段折翼
+`add_wing_panels`、修形机身 `add_fuselage(sections=...)`、`mode='elevon'` 双组混控，
+控制组 setter 接受索引、组 ID 或唯一组名。原生 `RotorDisk` 修复 `CT=0` 时
+`CT*log(CT)`、`Sigma_Cd/Sigma_Cl` 与零功率效率的 0/0；真实 on/off 对比得到
+ΔCL=+0.08567、ΔCD=-0.00509、ΔCMy=-0.00237。计算器支持元组解包、重赋值、
+`isa_rho/isa_pressure/isa_temp`、`deg/rad` 与多变参 `sum`。
+浏览器 e2e 通过：`agent-vspkit.mjs`（6 配方 + 多段翼 + 4 站机身 + elevon + 组 ID 改名）、
+`agent-propulsion-coupling.mjs`（CT=0/CT>0 有限且存在真实气动差）。
+当前 22 个模型入口 schema 为 31,783 B（<32 KB，仍高于后续 24 KB 目标）。
+以上为 Phase A/B 范围实测，不等同 C1–C12 全矩阵重跑或最终性能验收。

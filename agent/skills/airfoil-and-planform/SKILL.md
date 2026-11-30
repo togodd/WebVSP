@@ -13,7 +13,7 @@ allowed-tools: []
 
 ## 原生可实现边界
 
-`vsp_design` create/edit 的 `set_airfoil` 支持 profile：naca4、naca5、six_series、cst、biconvex、wedge、coordinates。先取完整 schema，使用精确字段和指定根/尖站位，检查原生形状、参数及坐标回读。普通五位中弧线已支持；`XS_FIVE_DIGIT_MOD` 是厚度分布修改，不等于反弯中弧线。不要把它冒充 NACA23112。反弯需有来源的坐标或 CST，并核对原生几何与 Cm。
+`vsp_design` create/edit 的 `set_airfoil` 支持 profile：naca4、naca5、six_series、cst、biconvex、wedge、coordinates。先取完整 schema，使用精确字段和指定根/尖站位，检查原生形状、参数及坐标回读。`vk.add_wing_panels` 可在每个共享站位应用不同翼型；多面板弦长必须连续。普通五位中弧线已支持；`XS_FIVE_DIGIT_MOD` 是厚度分布修改，不等于反弯中弧线。不要把它冒充 NACA23112。反弯需有来源的坐标或 CST，并核对原生几何与 Cm。
 
 自定义 `.dat` 可用 `vsp_python` 在隔离 `/work` 写 Lednicer/Selig 坐标，调用 `ReadFileAirfoil`，Update 后核对形状与保存重开。上下表面顺序、闭合、归一化和点数必须检查；带小数翼型参数不能四舍五入成另一代码。
 

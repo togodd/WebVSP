@@ -5,7 +5,7 @@ version: 1.0.0
 allowed-tools: []
 ---
 
-RPM/CT/CP are illustrative inputs, not a predicted propeller map. Use BladeElement with actual blade data or a sourced map; steady actuator disks prescribe loading. Validate prop-on/off native solutions before claiming slipstream coupling. Mission closure needs MTOW, energy storage, efficiencies, reserves and OEI with sources. Hover estimates do not prove transition or controllability.
+RPM/CT/CP are illustrative inputs, not a predicted propeller map. Use BladeElement with actual blade data or a sourced map; steady actuator disks prescribe loading. `CT=0, CP=0` is a valid zero-thrust disk for native on/off comparison, not a promise that the airframe is trimmed. Validate prop-on/off native solutions before claiming slipstream coupling. Mission closure needs MTOW, energy storage, efficiencies, reserves and OEI with sources. Hover estimates do not prove transition or controllability.
 
 ```python
 vk.add_wing('Cruise wing', 4, 2)

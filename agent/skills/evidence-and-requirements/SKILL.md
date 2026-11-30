@@ -13,7 +13,7 @@ allowed-tools: []
 
 ## Capability 与契约发现
 
-浏览器绑定时22个工具可见。高频工具已直接提供强类型参数，不先查询 schema；仅低频管理动作使用 action/arguments。未绑定时仅后端计算可用，原生工作需要页面连接。用 list/load 按需获取方法，不授予权限。
+浏览器绑定时22个工具可见。高频工具已直接提供强类型参数，不先查询 schema；`knowledge_skill`、`vsp_job_control`、`workspace_io` 可把 action 和各字段放在顶层，旧 action/arguments 形参仍兼容。未绑定时仅后端计算可用，原生工作需要页面连接。用 list/load 按需获取方法，不授予权限。
 
 ## Evidence 与引用
 

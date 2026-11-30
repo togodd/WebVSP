@@ -33,6 +33,6 @@ allowed-tools: []
 
 ## 深度原生闭环
 
-使用 `vsp_analyze(snapshot_ref, options={analysis:...})` 选择 vspaero_sweep/vspaero_stability、comp_mass、parasite_drag、wave_drag、blade_element、surface_intersection、fea_mesh 或 export_cad。直接消费 digest；完整数据按 artifact_get query 取回，不因截断重复求解。多航段 mission 与 vsp_dynamic_modes 消费同快照证据。稳定配平先读控制增益，再 `vsp_trim_solve`，不能用线性零矩根取代可控配平。`vsp_design_study` 用读回参数 ID、边界和目标迭代；仅按实际通过的残差/容差称成功。
+使用 `vsp_analyze(snapshot_ref, options={analysis:...}, analyses=[...])` 选择 vspaero_sweep/vspaero_stability、comp_mass、parasite_drag、wave_drag、blade_element、surface_intersection、fea_mesh 或 export_cad；`analyses` 在同一冻结快照上批量运行多类分析并返回多份 digest。直接消费 digest；完整数据按 artifact_get query 取回，不因截断重复求解。多航段 mission 与 vsp_dynamic_modes 消费同快照证据。稳定配平先读控制增益，再 `vsp_trim_solve`，不能用线性零矩根取代可控配平。`vsp_design_study` 用读回参数 ID、边界和目标迭代；仅按实际通过的残差/容差称成功。
 
 旋翼/复合翼/eVTOL 先做显式悬停、OEI和过渡筛选与多航段能源账本；WaveDrag 仅用于适用的超声速面积律范围，不验证跨声速 drag rise。交付同时给四视图、原生尺寸、气动力参考量、质量来源、任务闭合及未覆盖的操稳/结构问题。
