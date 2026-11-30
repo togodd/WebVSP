@@ -65,7 +65,7 @@ def calculate_all(expression: str, variables: dict[str, float] | None = None) ->
 def _evaluate(expression: str, variables: dict[str, float] | None = None) -> tuple[float, dict[str, float]]:
     """Evaluate finite real arithmetic; variables and outputs carry no implicit units."""
     if not isinstance(expression, str) or not expression.strip() or len(expression) > 8000:
-        raise ValueError("expression must contain 1–1000 characters")
+        raise ValueError("expression must contain 1–8000 characters")
     names = dict(_CONSTANTS)
 
     def finite(value):
