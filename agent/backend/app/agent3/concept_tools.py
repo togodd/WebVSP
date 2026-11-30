@@ -79,6 +79,19 @@ class ConstraintInput(Input):
     available_thrust_weight: Positive | None = None
     available_power_weight_w_n: Positive | None = None
 
+    @model_validator(mode='before')
+    @classmethod
+    def normalize_wing_area_alias(cls, value):
+        if isinstance(value, dict) and 'wing_area' in value:
+            value = dict(value)
+            wing_area = value.pop('wing_area')
+            rotor = value.get('rotor')
+            if isinstance(rotor, dict):
+                rotor = dict(rotor)
+                rotor.setdefault('wing_area_m2', wing_area)
+                value['rotor'] = rotor
+        return value
+
     @model_validator(mode='after')
     def climb_approximation(self):
         if self.operating_points and len({point.name for point in self.operating_points}) != len(self.operating_points):

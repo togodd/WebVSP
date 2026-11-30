@@ -86,6 +86,17 @@ def test_rotor_oei_oracle_and_transition_power_chain():
     assert not constraints(constraint_input(rotor=rotor),rho)['rotor']['screening_feasible']
 
 
+def test_constraint_accepts_flat_wing_area_alias_from_rotor_calls():
+    rotor=dict(altitude_m=0.,weight_fraction=1.,disk_area_m2=4.,rotor_count=4,figure_of_merit=.75,
+               available_shaft_power_w=5000.,oei_power_factor=1.,source='explicit test rotor')
+    parsed=ConstraintInput.model_validate({
+        **constraint_input().model_dump(),
+        'wing_area': 2.,
+        'rotor': rotor,
+    })
+    assert parsed.rotor.wing_area_m2 == 2.
+
+
 def sizing_input(**kw):
     return GeneralSizingInput.model_validate(dict(method='electric_energy',aircraft_class='transport',mtow_kg=10000,payload_kg=1000,
         wing_area_m2=40,aspect_ratio=10,cd0=.03,oswald_efficiency=.8,altitude_m=3000,cruise_speed_mps=80,

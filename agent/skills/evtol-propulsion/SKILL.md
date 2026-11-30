@@ -9,6 +9,8 @@ RPM/CT/CP are illustrative inputs, not a predicted propeller map. Use BladeEleme
 
 For the native BladeElement export, pass `inputs.PropID={type:"string",values:[prop_geom_id]}`. Export and `/work` filename are normalized by `vsp_analyze`. Use `constraint_analysis` for hover/OEI screens and `vsp_mission` for explicit multi-segment mass closure; `calculate` is only a quick cross-check.
 
+`vsp_mission.propulsion` is an object map such as `{"lift": {...}, "cruise": {...}}`, not a JSON string. Every electric motor needs `rated_power_w`; every wing segment needs `speed_mps`, `wing_area_m2` and explicit polar terms. Include `aircraft_class`, `empty_mass_source` and the MTOW bounds.
+
 ```python
 vk.add_wing('Cruise wing', 4, 2)
 for x,y in [(0,-1),(0,1),(2,-1),(2,1)]:
