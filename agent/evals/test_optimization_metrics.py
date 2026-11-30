@@ -7,6 +7,20 @@ from verify_langsmith_trace import _usage, reconcile
 
 
 class BenchmarkChecks(unittest.TestCase):
+    def test_duplicate_solver_detection_does_not_count_cache_hits_or_guess_legacy_keys(self):
+        case={'id':'C8','max_model_calls':4,'output_paths':[]}
+        entry={'record':{'analysis':'vspaero_sweep'},'artifact':{'metadata':{'cache_key':'a'*64}}}
+        evidence={'status':'done','native':{'sweeps':[entry]},'events':[
+            {'type':'tool_result','payload':{'tool':'vsp_analyze','ok':True,'data':{'cache_hit':True}}}],
+            'audit':[{'kind':'tool_returned','metadata':{'tool':'vsp_analyze','truncated':True}}]}
+        result=assess(case,evidence)
+        self.assertEqual(result['tools']['identical_native_solver_relaunches'],0)
+        self.assertEqual(result['tools']['analysis_cache_hits'],1)
+        evidence['native']['sweeps'].append(copy.deepcopy(entry))
+        self.assertIn('duplicate_native_solve_with_truncation_requires_review',assess(case,evidence)['sla']['issues'])
+        del evidence['native']['sweeps'][1]['artifact']
+        self.assertIsNone(assess(case,evidence)['tools']['identical_native_solver_relaunches'])
+
     def test_trace_uses_recorded_usage_when_aggregate_counters_are_zero(self):
         issues = []
         run = {'id': 'llm', 'prompt_tokens': 0, 'completion_tokens': 0,

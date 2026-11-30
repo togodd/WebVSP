@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections import Counter
 from v2_geometry_metrics import geometry_checks
 
 
@@ -180,6 +181,16 @@ def assess(case: dict, evidence: dict) -> dict:
     schema_queries = [c for c in calls if c.get('tool') == 'knowledge_skill' and (c.get('args') or {}).get('action') == 'schema']
     python_results = [r for r in results if r.get('tool') == 'vsp_python']
     python_failure_rate = sum(r.get('ok') is False for r in python_results)/len(python_results) if python_results else None
+    # A saved native-analysis artifact is created only after a real invocation;
+    # cache reuse returns the original artifact instead. Identical cache keys bind
+    # snapshot, normalized options and solver build. Missing legacy keys are unknown.
+    solver_artifacts = [entry for entry in native.get('sweeps', [])
+                        if entry['record'].get('analysis') in {'vspaero_sweep', 'vspaero_stability'}]
+    solver_keys = [entry.get('artifact', {}).get('metadata', {}).get('cache_key') for entry in solver_artifacts]
+    tracked_keys = [key for key in solver_keys if isinstance(key, str) and re.fullmatch(r'[0-9a-f]{64}', key)]
+    duplicate_solves = sum(value-1 for value in Counter(tracked_keys).values()) if len(tracked_keys) == len(solver_keys) else None
+    truncated_native = sum(row['kind'] == 'tool_returned' and row['metadata'].get('tool') == 'vsp_analyze'
+                           and row['metadata'].get('truncated') is True for row in audit)
     sla_issues = []
     if len(models) > case['max_model_calls']:
         sla_issues.append('model_calls_exceeded')
@@ -190,6 +201,8 @@ def assess(case: dict, evidence: dict) -> dict:
     high_frequency = {'vsp_inspect','vsp_python','vsp_analyze','vsp_render_views','vsp_trim_solve','vsp_design_study','aircraft_sizing','workspace_save_candidate','ask_user'}
     if any(((c.get('args') or {}).get('arguments') or {}).get('tool') in high_frequency for c in schema_queries):
         sla_issues.append('high_frequency_schema_query')
+    if duplicate_solves and truncated_native:
+        sla_issues.append('duplicate_native_solve_with_truncation_requires_review')
     return {'issues': issues, 'harness_issues':harness_issues, 'oracle': oracle,
         'sla': {'passed':not sla_issues and bool(models) and not harness_issues, 'issues':sla_issues,
                 'max_model_calls':case['max_model_calls'], 'max_wall_time_s':case.get('max_wall_time_s')},
@@ -199,6 +212,10 @@ def assess(case: dict, evidence: dict) -> dict:
         'output_tokens': sum(m.get('output_tokens') or 0 for m in models)},
         'tools': {'proposed': len(calls), 'receipts': len(results), 'failed': len(failed),
                   'schema_queries':len(schema_queries), 'python_receipts':len(python_results), 'python_failure_rate':python_failure_rate,
+                  'native_analysis_truncated_receipts':truncated_native,
+                  'identical_native_solver_relaunches':duplicate_solves,
+                  'analysis_cache_hits':sum(r.get('tool') == 'vsp_analyze' and (r.get('data') or {}).get('cache_hit') is True for r in results),
+                  'relaunch_scope':'saved native sweep/stability artifacts; inline Python solves excluded; truncation causality requires review',
                   'successful_receipt_rate': (len(results)-len(failed))/len(results) if results else None,
                   'first_receipt_success_rate':sum(first)/len(first) if first else None,
                   'recovered_error_episodes':recovered,'unrecovered_tool_names':sorted(pending)},
