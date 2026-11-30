@@ -54,4 +54,11 @@ describe('batch analysis views', () => {
   it('aggregates native products across the batch', () => {
     expect(analysisProducts(payload)).toEqual([{ artifact_ref: 'adb', name: 'uav.adb' }])
   })
+
+  it('keeps only the latest artifact when baseline and candidate use the same filename', () => {
+    expect(analysisProducts({ batch: [
+      { analysis: 'vspaero_sweep', products: [{ artifact_ref: 'base-adb', name: 'case.adb' }] },
+      { analysis: 'vspaero_sweep', products: [{ artifact_ref: 'candidate-adb', name: 'case.adb' }] },
+    ] })).toEqual([{ artifact_ref: 'candidate-adb', name: 'case.adb' }])
+  })
 })

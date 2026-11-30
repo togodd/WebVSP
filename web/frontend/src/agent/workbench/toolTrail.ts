@@ -1,7 +1,8 @@
+import type { A3Event } from './api3'
 import type { ReplyPart, ToolRecord } from './transcript'
 
 export type DisplayReplyPart =
-  | Exclude<ReplyPart, ToolRecord>
+  | { kind: 'event'; event: A3Event }
   | { kind: 'tool'; record: ToolRecord }
   | { kind: 'light'; records: ToolRecord[] }
 

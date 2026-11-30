@@ -31,7 +31,7 @@ export function analysisReceipts(payload: Record<string, unknown>): AnalysisRece
 }
 
 export function analysisProducts(payload: Record<string, unknown>): AnalysisProduct[] {
-  return analysisReceipts(payload).flatMap((receipt) =>
+  const products = analysisReceipts(payload).flatMap((receipt) =>
     Array.isArray(receipt.products)
       ? receipt.products.filter((value): value is AnalysisProduct => {
           const item = record(value)
@@ -39,6 +39,7 @@ export function analysisProducts(payload: Record<string, unknown>): AnalysisProd
         })
       : [],
   )
+  return [...new Map(products.map((product) => [product.name, product])).values()]
 }
 
 export function evidenceArtifactId(receipt: AnalysisReceipt): string | undefined {

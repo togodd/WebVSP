@@ -39,4 +39,12 @@ describe('turn deliverable aggregation', () => {
       { key: 'cd', base: 0.02, candidate: 0.019, delta: undefined, comparable: false },
     ])
   })
+
+  it('keeps the latest artifact for duplicate native product names', () => {
+    const deliverable = collectTurnDeliverable([
+      result(2, { analysis: 'vspaero_sweep', products: [{ artifact_ref: 'base-adb', name: 'case.adb' }] }),
+      result(4, { analysis: 'vspaero_sweep', products: [{ artifact_ref: 'candidate-adb', name: 'case.adb' }] }),
+    ])
+    expect(deliverable?.payload.products).toEqual([{ artifact_ref: 'candidate-adb', name: 'case.adb' }])
+  })
 })

@@ -76,7 +76,9 @@ export function collectTurnDeliverable(parts: ToolRecord[]): TurnDeliverable | u
       ? [{ artifact_ref: product.artifact_ref, name: product.name }]
       : [])
   })
-  const uniqueProducts = [...new Map(products.map((item) => [`${item.artifact_ref}:${item.name}`, item])).values()]
+  // Baseline and candidate commonly emit the same viewer filenames; the latest
+  // successful receipt names the current candidate product.
+  const uniqueProducts = [...new Map(products.map((item) => [item.name, item])).values()]
   const viewImage = [...data].reverse().map((item) => record(item.view_image)).find((item) => typeof item.artifact_ref === 'string')
   const comparison = [...data].reverse().map((item) => comparisonRows(item.metrics)).find((rows) => rows.length) ?? []
   const residuals = receipts.map(worstResidual).filter((value): value is number => value !== undefined)

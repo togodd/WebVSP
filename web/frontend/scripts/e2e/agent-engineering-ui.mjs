@@ -1,104 +1,369 @@
-// Real native snapshots/results through the approval and ADB UI; disposable artifact routes.
+// Self-contained real native Agent workbench regression. All project state is disposable.
 import assert from 'node:assert/strict'
-import { readFile,writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
-const origin=process.env.WEBVSP_TEST_PAGE??'http://127.0.0.1:5197'
-const url=new URL(origin)
-assert.ok(['localhost','127.0.0.1'].includes(url.hostname)&&!['8090','8765'].includes(url.port))
-const studies=JSON.parse(await readFile(process.env.WEBVSP_STUDIES??'/tmp/webvsp-p1-cached-studies.json','utf8'))
-const browser=await chromium.launch({executablePath:process.env.WEBVSP_TEST_CHROMIUM,args:['--no-sandbox','--enable-unsafe-swiftshader']})
-try{
- const page=await browser.newPage()
- await page.goto(origin+'/?python=1')
- await page.waitForFunction(()=>!!window.__webvspIsolated)
- const fixture=await page.evaluate(async b64=>{
-  const api=window.__webvspIsolated,base=Uint8Array.from(atob(b64),c=>c.charCodeAt(0))
-  const changed=await api.runIsolatedPython({bytes:base,name:'base'},`
-import openvsp as vsp
-wing=vsp.FindGeomsWithName('Wing')[0]
-p=vsp.FindParm(wing,'Sweep','XSec_1')
-vsp.SetParmValUpdate(p,vsp.GetParmVal(p)+5)
-`,'ui-test')
-  const snapshot={bytes:changed.bytes,name:'candidate'}
-  const options={analysis:'vspaero_sweep',conditions:{alpha_start_deg:7,alpha_end_deg:11,alpha_points:3},settings:{WakeNumIter:40,GeomSet:-1,ThinGeomSet:0}}
-  const baseline=await api.runIsolatedNativeAnalysis({bytes:base,name:'base'},options)
-  const result=await api.runIsolatedNativeAnalysis(snapshot,options)
-  const encode=bytes=>{let s='';for(const b of bytes)s+=String.fromCharCode(b);return btoa(s)}
-  const hash=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('')
-  return {base:encode(base),candidate:encode(changed.bytes),baseHash:await hash(base),candidateHash:await hash(changed.bytes),
-   baseline:{...baseline,products:[]},
-   evidence:{...result,products:result.products.map((p,i)=>({artifact_ref:'product-'+i,name:p.name}))},
-   products:result.products.map((p,i)=>({id:'product-'+i,name:p.name,base64:encode(p.bytes)}))}
- },studies.native_model_base64)
- const prefix='/api/projects/ui-test/artifacts'
- const metadata={id:'candidate',project_id:'ui-test',type:'design_candidate_vsp3',content_hash:fixture.candidateHash,metadata:{base_ref:'base'}}
- await page.route('**/api/projects/ui-test/artifacts**',async route=>{
-  const path=new URL(route.request().url()).pathname
-  if(path===prefix+'/candidate')return route.fulfill({json:metadata})
-  if(path===prefix)return route.fulfill({json:[['base-result',fixture.baseHash],['candidate-result',fixture.candidateHash]].map(([id,hash])=>({id,type:'native_analysis_json',metadata:{snapshot_sha256:hash,analysis:'vspaero_sweep'}}))})
-  if(path===prefix+'/base-result/raw')return route.fulfill({json:fixture.baseline})
-  if(path===prefix+'/candidate-result/raw')return route.fulfill({json:fixture.evidence})
-  const id=path.slice(prefix.length+1).split('/')[0]
-  const data=id==='base'?fixture.base:id==='candidate'?fixture.candidate:fixture.products.find(p=>p.id===id)?.base64
-  assert.ok(data,'Unexpected artifact request '+path)
-  return route.fulfill({body:Buffer.from(data,'base64'),contentType:'application/octet-stream'})
- })
- await page.evaluate(async evidence=>{
-  const {default:React}=await import('/node_modules/.vite/deps/react.js')
-  const {default:{createRoot}}=await import('/node_modules/.vite/deps/react-dom_client.js')
-  const {CandidateApproval}=await import('/src/agent/workbench/CandidateApproval.tsx')
-  const {DesignSummary}=await import('/src/agent/workbench/DesignSummary.tsx')
-  const root=document.createElement('div');root.id='engineering-ui-check';document.body.append(root)
-  createRoot(root).render(React.createElement('section',{},
-   React.createElement(CandidateApproval,{projectId:'ui-test',candidateRef:'candidate'}),
-   React.createElement(DesignSummary,{projectId:'ui-test',data:{...evidence,candidate_ref:'candidate'}})))
- },fixture.evidence)
- const ui=page.locator('#engineering-ui-check')
- await ui.locator('summary').click({timeout:90000})
- await ui.getByAltText('Candidate engineering views').waitFor({timeout:90000})
- assert.equal(await ui.getByRole('alert').count(),0)
- assert.ok(await ui.getByRole('row').count()>10,'Native metric diff rows missing')
- for(const label of ['CL–α','CD–CL','Cm–α','Cl(y)']){
-  await ui.getByRole('tab',{name:label,exact:true}).click()
-  assert.equal(await ui.getByRole('tabpanel').getAttribute('aria-label'),label)
- }
- await ui.getByRole('button',{name:/3D Cp \/ wake/}).first().click()
- await page.waitForFunction(async()=>{
-  const {useViewer}=await import('/src/viewer/store.ts');const v=useViewer.getState()
-  return v.open&&(v.adb!==null||v.error!==null)
- })
- const viewer=await page.evaluate(async()=>{
-  const {useViewer}=await import('/src/viewer/store.ts');const v=useViewer.getState()
-  return {open:v.open,error:v.error,cases:v.cases.length,adb:!!v.adb,polar:!!v.polar}
- })
- assert.equal(viewer.error,null);assert.ok(viewer.adb&&viewer.cases>0&&viewer.polar)
- // A durable card previews the actual frozen candidate in the main viewport.
- const before = await page.evaluate(()=>window.__webvspEngine.request('GET','/model'))
- await ui.getByRole('button',{name:/Compare in 3D viewport|在 3D 视口对比/}).click()
- const banner = page.getByTestId('candidate-banner')
- await banner.waitFor({timeout:90000})
- for (const name of [/^Current$|^当前$/, /^Candidate$|^候选$/, /^Overlay$|^叠加$/]) {
-  const button=banner.getByRole('button',{name});await button.click();assert.equal(await button.getAttribute('aria-pressed'),'true')
- }
- const after = await page.evaluate(()=>window.__webvspEngine.request('GET','/model'))
- assert.equal(after.rev,before.rev);assert.deepEqual(after.geoms,before.geoms)
- await page.evaluate(()=>import('/src/viewer/store.ts').then(({useViewer})=>useViewer.getState().close()))
- // Opening remains a separate user-confirmed action; it reaches the real workspace.
- page.once('dialog', dialog=>dialog.accept())
- await banner.getByTestId('candidate-open').click()
- await page.waitForFunction(async()=>{const {useCandidateView}=await import('/src/agent/candidateView.ts');return useCandidateView.getState().opened})
- const selected = await page.evaluate(async()=>{
-  const {useStore}=await import('/src/store.ts');await useStore.getState().loadTree()
-  const id=useStore.getState().tree.geoms.find(g=>g.type==='Wing').id
-  useStore.getState().select(id)
-  return id
- })
- await page.waitForFunction(async id=>{const {useStore}=await import('/src/store.ts');return useStore.getState().selectedId===id},selected)
- const context = await page.evaluate(async()=>{const {captureBrowserContext}=await import('/src/agent/workbench/browserContext.ts');return captureBrowserContext()})
- assert.ok(context.active_selection.some(g=>g.id===selected))
- await ui.screenshot({path:'/tmp/webvsp-m3-approval-ui.png'})
- await writeFile('/tmp/webvsp-m3-ui.json',JSON.stringify({approval_views:2,plot_tabs:4,viewer,
-  viewport_modes:3,preview_no_mutation:true,confirmed_open:true,selection_context:context,
-  snapshot_sha256:fixture.candidateHash,scope:'Real native model/solver products, actual UI fetch and ADB parser, disposable artifact routes; no production data.'},null,2))
- console.log('Native approval overlay, four plot tabs and ADB viewer passed')
-}finally{await browser.close()}
+
+const origin = process.env.WEBVSP_TEST_PAGE ?? 'http://127.0.0.1:5197'
+const url = new URL(origin)
+assert.ok(['localhost', '127.0.0.1'].includes(url.hostname) && !['8090', '8765'].includes(url.port))
+const browser = await chromium.launch({
+  executablePath: process.env.WEBVSP_TEST_CHROMIUM,
+  args: ['--no-sandbox', '--enable-unsafe-swiftshader'],
+})
+const waitForPage = async (page, predicate, timeout = 30000) => {
+  const deadline = Date.now() + timeout
+  while (Date.now() < deadline) {
+    if (await page.evaluate(predicate)) return
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+  throw new Error(`Timed out waiting for browser state after ${timeout} ms`)
+}
+try {
+  const page = await browser.newPage()
+  await page.goto(`${origin}/?python=1`)
+  await page.waitForFunction(() => !!window.__webvspIsolated)
+  const fixtureCache = process.env.WEBVSP_E2E_FIXTURE_CACHE
+  let fixture = fixtureCache ? await readFile(fixtureCache, 'utf8').then(JSON.parse).catch(() => undefined) : undefined
+  fixture ??= await page.evaluate(async () => {
+    const api = window.__webvspIsolated
+    const blank = await api.captureBlankDesignBase()
+    const base = await api.runIsolatedPython({ bytes: blank.bytes, name: 'blank' }, `
+w = vk.add_wing('Wing', 4, 2, taper=.62, sweep_le_deg=8, dihedral_deg=2, airfoil='2412')
+vk.add_fuselage('Body', 3.2, .28, .32, x=.1)
+vk.set_mass_props(w['geom_id'], mass_kg=12, cg=(.2,0,0))
+vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach=.0735, wakenumiter=16)
+`, 'engineering-ui')
+    const candidate = await api.runIsolatedPython({ bytes: base.bytes, name: 'candidate' },
+      "p=vsp.FindParm(vsp.FindGeomsWithName('Wing')[0],'X_Rel_Location','XForm')\nvsp.SetParmValUpdate(p,0.5)\nvk.add_pod('Candidate pod',.5,.12,x=1.2,y=.35)",
+      'engineering-ui')
+    const options = { analysis: 'vspaero_sweep',
+      conditions: { alpha_start_deg: 0, alpha_end_deg: 4, alpha_points: 3 },
+      settings: { WakeNumIter: 16, RootWakeNodes: 16, GeomSet: -1, ThinGeomSet: 0 } }
+    const baseline = await api.runIsolatedNativeAnalysis({ bytes: base.bytes, name: 'baseline' }, options)
+    const analysis = await api.runIsolatedNativeAnalysis({ bytes: candidate.bytes, name: 'candidate' }, options)
+    const views = await api.renderIsolatedViews({ bytes: candidate.bytes, name: 'candidate' }, { length_unit: 'm' })
+    const encode = bytes => {
+      let text = ''
+      for (const byte of bytes) text += String.fromCharCode(byte)
+      return btoa(text)
+    }
+    const hash = async bytes => Array.from(
+      new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
+      byte => byte.toString(16).padStart(2, '0'),
+    ).join('')
+    const receipt = value => ({
+      ...value,
+      products: value.products.map((product, index) => ({
+        artifact_ref: `product-${index}`, name: product.name,
+      })),
+    })
+    api.disposeIsolatedEngines()
+    return {
+      base: encode(base.bytes), candidate: encode(candidate.bytes),
+      views: encode(views.bytes), baseHash: await hash(base.bytes), candidateHash: await hash(candidate.bytes),
+      candidateSummary: candidate.model_summary, candidateGeometries: candidate.geometries,
+      baseline: receipt(baseline), analysis: receipt(analysis), products: analysis.products.map((product, index) => ({
+        id: `product-${index}`, name: product.name, base64: encode(product.bytes),
+      })),
+    }
+  })
+  if (fixtureCache && !await readFile(fixtureCache, 'utf8').then(() => true).catch(() => false))
+    await writeFile(fixtureCache, JSON.stringify(fixture))
+  assert.notEqual(fixture.candidateHash, fixture.baseHash)
+  assert.ok(fixture.products.some(product => product.name.endsWith('.adb')))
+  assert.ok(fixture.products.some(product => product.name.endsWith('.adb.cases')))
+  assert.ok(fixture.products.some(product => product.name.endsWith('.polar')))
+  assert.ok(fixture.analysis.data.spanwise_loads.length > 0)
+
+  const prefix = '/api/projects/ui-test/artifacts'
+  await page.route('**/api/projects/ui-test/artifacts**', async route => {
+    const path = new URL(route.request().url()).pathname
+    if (path === `${prefix}/candidate`) return route.fulfill({ json: {
+      id: 'candidate', project_id: 'ui-test', type: 'design_candidate_vsp3',
+      content_hash: fixture.candidateHash, metadata: { derived_from: 'base', label: 'Sweep 12° candidate' },
+    } })
+    if (path === `${prefix}/candidate/raw`) return route.fulfill({
+      body: Buffer.from(fixture.candidate, 'base64'), contentType: 'application/octet-stream',
+    })
+    if (path === `${prefix}/candidate-analysis/raw`) return route.fulfill({ json: fixture.analysis })
+    if (path === `${prefix}/baseline-analysis/raw`) return route.fulfill({ json: fixture.baseline })
+    if (path === `${prefix}/views/raw`) return route.fulfill({
+      body: Buffer.from(fixture.views, 'base64'), contentType: 'image/png',
+    })
+    const product = fixture.products.find(item => path === `${prefix}/${item.id}/raw`)
+    if (product) return route.fulfill({
+      body: Buffer.from(product.base64, 'base64'), contentType: 'application/octet-stream',
+    })
+    assert.fail(`Unexpected artifact request ${path}`)
+  })
+
+  await page.evaluate(async ({ base }) => {
+    await window.__webvspFileIO.put('stage3-live.vsp3', base)
+    await window.__webvspFileIO.openModel('/work/stage3-live.vsp3')
+    const { useStore } = await import('/src/store.ts')
+    await useStore.getState().loadTree()
+    const wing = useStore.getState().tree.geoms.find(geometry => geometry.type === 'Wing')
+    useStore.getState().select(wing.id)
+  }, { base: fixture.base })
+  await waitForPage(page, async () => {
+    const { useStore } = await import('/src/store.ts')
+    return useStore.getState().selectedId && useStore.getState().geomsById[useStore.getState().selectedId]?.type === 'Wing'
+  })
+  const selected = await page.evaluate(async () => {
+    const { useStore } = await import('/src/store.ts')
+    return useStore.getState().geomsById[useStore.getState().selectedId]
+  })
+  const context = await page.evaluate(async () =>
+    (await import('/src/agent/workbench/browserContext.ts')).captureBrowserContext())
+  assert.equal(context.geometry_count, 2)
+  const selection = context.active_selection.find(item => item.id === selected.id)
+  assert.equal(selection.symmetry_copies, 2)
+  assert.ok(Math.abs(selection.dimensions.TotalSpan - 4) < 1e-8)
+  assert.ok(Math.abs(selection.dimensions.TotalArea - 2) < 1e-8)
+
+  await page.getByTestId('agent-selected').click()
+  const input = page.getByTestId('agent-input')
+  await input.waitFor({ timeout: 15000 })
+  await page.waitForFunction(selectedName => document.querySelector('[data-testid="agent-input"]')?.value.includes(selectedName),
+    selected.name)
+  assert.equal(await page.locator('.wb-msg.user').count(), 0, 'AI launcher must only prefill')
+  const firstStarter = page.locator('.wb-starters button').first()
+  await firstStarter.waitFor()
+  assert.match(await firstStarter.textContent(), /Optimize selection|优化选中部件/)
+
+  const beforeModel = await page.evaluate(async () => {
+    const before = await window.__webvspEngine.request('GET', '/model')
+    const bytes = (await (await import('/src/api/wasmEngine.ts')).captureAgentDesignSnapshot()).bytes
+    const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
+      value => value.toString(16).padStart(2, '0')).join('')
+    return { before, bytes: Array.from(bytes), digest }
+  })
+  await page.evaluate(async evidence => {
+    const { default: React } = await import('/node_modules/.vite/deps/react.js')
+    const { default: { createRoot } } = await import('/node_modules/.vite/deps/react-dom_client.js')
+    const { TurnDeliverableCard } = await import('/src/agent/workbench/TurnDeliverableCard.tsx')
+    const { InlineToolCall } = await import('/src/agent/workbench/InlineToolCall.tsx')
+    const { collectTurnDeliverable } = await import('/src/agent/workbench/delivery.ts')
+    const record = (seq, tool, data) => ({
+      kind: 'tool',
+      call: { seq, type: 'tool_call', payload: { tool, call_id: `call-${seq}` }, run_id: 'ui', thread_id: 'ui', created_at: new Date().toISOString() },
+      result: { seq: seq + 1, type: 'tool_result', payload: { tool, call_id: `call-${seq}`, ok: true, data }, run_id: 'ui', thread_id: 'ui', created_at: new Date().toISOString() },
+    })
+    const candidate = record(1, 'vsp_python', {
+      candidate_ref: 'candidate', snapshot_sha256: evidence.candidateHash,
+      model_summary: evidence.candidateSummary, geometries: evidence.candidateGeometries,
+    })
+    const baseline = record(3, 'vsp_analyze', { ...evidence.baseline, artifact_ref: 'baseline-analysis' })
+    const analysis = record(5, 'vsp_analyze', { ...evidence.analysis, artifact_ref: 'candidate-analysis' })
+    const views = record(7, 'vsp_render_views', {
+      view_image: { artifact_ref: 'views', name: 'engineering-views.png' },
+      products: [{ artifact_ref: 'views', name: 'engineering-views.png' }],
+    })
+    const deliverable = collectTurnDeliverable([candidate, baseline, analysis, views])
+    const baseCase = evidence.baseline.data.cases.find(row => row.alpha_deg === 2)
+    const candidateCase = evidence.analysis.data.cases.find(row => row.alpha_deg === 2)
+    deliverable.comparison = [{
+      key: 'CL @ α=2°', base: baseCase.cl, candidate: candidateCase.cl,
+      delta: candidateCase.cl-baseCase.cl, comparable: true,
+    }]
+    deliverable.payload.metrics = {
+      CL_at_alpha_2: { base: baseCase.cl, candidate: candidateCase.cl, delta: candidateCase.cl-baseCase.cl, comparable: true },
+    }
+    window.__engineeringRecords = { candidate, baseline, analysis, views, deliverable }
+    const root = document.createElement('div')
+    root.id = 'engineering-ui-check'
+    document.body.append(root)
+    createRoot(root).render(React.createElement('section', {},
+      React.createElement(InlineToolCall, {
+        record: { ...analysis, result: { ...analysis.result, payload: { ...analysis.result.payload,
+          data: { analysis: 'vspaero_sweep', digest: evidence.analysis.digest } } } },
+        ended: true, l: (_cn, en) => en, onOpen: () => {}, projectId: 'ui-test',
+      }),
+      React.createElement(TurnDeliverableCard, { deliverable, projectId: 'ui-test' }),
+    ))
+  }, fixture)
+
+  const ui = page.locator('#engineering-ui-check')
+  const delivery = ui.getByTestId('turn-deliverable')
+  await delivery.waitFor()
+  assert.equal(await ui.getByTestId('turn-deliverable').count(), 1)
+  assert.equal(await ui.locator('.wb-design-summary').count(), 1, 'Only the turn card may render engineering summary')
+  assert.match(await delivery.locator('.wb-convergence').textContent(), /Tight|Standard|Concept|未记录残差/)
+  assert.ok(await delivery.getByRole('row').count() >= 2)
+  await delivery.getByAltText('Native top, side, front and isometric engineering views').waitFor({ timeout: 30000 })
+  await delivery.locator('.wb-evidence-image').click()
+  await page.getByRole('dialog', { name: 'Native engineering views' }).waitFor()
+  await page.getByRole('dialog', { name: 'Native engineering views' }).getByRole('button', { name: 'Close' }).click()
+  for (const label of ['CL–α', 'CD–CL', 'Cm–α', 'Cl(y)']) {
+    await delivery.getByRole('tab', { name: label, exact: true }).click()
+    assert.equal(await delivery.getByRole('tabpanel').getAttribute('aria-label'), label)
+  }
+
+  const wingChip = delivery.getByRole('button', { name: selected.name, exact: true })
+  await wingChip.click()
+  await waitForPage(page, async () => {
+    const { useCandidateView } = await import('/src/agent/candidateView.ts')
+    const { useStore } = await import('/src/store.ts')
+    return useCandidateView.getState().snapshot && useCandidateView.getState().highlightGeomId === useStore.getState().selectedId
+  })
+  const candidatePreview = await page.evaluate(async () => {
+    const { useCandidateView } = await import('/src/agent/candidateView.ts')
+    const state = useCandidateView.getState()
+    return { digest: state.snapshot?.snapshot_sha256, geometries: state.geometryMeshes.map(item => item.name),
+      label: state.label, revision: state.revision, keys: Object.keys(state),
+      hasSnapshot: !!state.snapshot, highlightGeomId: state.highlightGeomId }
+  })
+  assert.equal(candidatePreview.digest, fixture.candidateHash, JSON.stringify(candidatePreview))
+  assert.equal(candidatePreview.geometries.length, 3)
+  assert.ok(candidatePreview.geometries.includes('Candidate pod'))
+  assert.ok(['candidate', 'overlay'].includes(await page.evaluate(async () =>
+    (await import('/src/agent/candidateView.ts')).useCandidateView.getState().mode)))
+  const afterPreview = await page.evaluate(() => window.__webvspEngine.request('GET', '/model'))
+  assert.equal(afterPreview.rev, beforeModel.before.rev)
+  assert.deepEqual(afterPreview.geoms, beforeModel.before.geoms)
+
+  await page.evaluate(async () => (await import('/src/workspace/store.ts')).useWorkspaceFiles.getState().setOpen(true))
+  await delivery.getByRole('button', { name: /3D Cp \/ wake/ }).first().click()
+  await waitForPage(page, async () => {
+    const { useViewer } = await import('/src/viewer/store.ts')
+    return useViewer.getState().open
+  })
+  const viewer = await page.evaluate(async () => {
+    const { useViewer } = await import('/src/viewer/store.ts')
+    const { bestLdCase } = await import('/src/viewer/adb.ts')
+    const state = useViewer.getState()
+    return { error: state.error, cases: state.cases.length, initialCase: state.initialCase,
+      best: bestLdCase(state.cases, state.polar), hasAdb: !!state.adb, hasPolar: !!state.polar }
+  })
+  assert.equal(viewer.error, null)
+  assert.ok(viewer.hasAdb && viewer.hasPolar && viewer.cases > 0)
+  assert.equal(viewer.initialCase, viewer.best)
+  assert.equal(await page.evaluate(async () => (await import('/src/workspace/store.ts')).useWorkspaceFiles.getState().open), false)
+  await page.evaluate(async () => (await import('/src/viewer/store.ts')).useViewer.getState().close())
+  await delivery.screenshot({ path: '/tmp/webvsp-stage3-deliverable.png' })
+
+  page.once('dialog', dialog => dialog.accept())
+  await delivery.getByTestId('delivery-apply').click()
+  await waitForPage(page, async () => {
+    const { useCandidateApply } = await import('/src/agent/candidateApply.ts')
+    const { useCandidateView } = await import('/src/agent/candidateView.ts')
+    return !!useCandidateApply.getState().undo && useCandidateView.getState().mode === 'current'
+  })
+  const applied = await page.evaluate(async () => {
+    const { captureAgentDesignSnapshot } = await import('/src/api/wasmEngine.ts')
+    const bytes = (await captureAgentDesignSnapshot()).bytes
+    const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
+      value => value.toString(16).padStart(2, '0')).join('')
+    return { digest, model: await window.__webvspEngine.request('GET', '/model') }
+  })
+  assert.equal(applied.model.geoms.length, 3, JSON.stringify(applied.model))
+  assert.notEqual(applied.digest, beforeModel.digest)
+  page.once('dialog', dialog => dialog.accept())
+  await delivery.getByTestId('delivery-undo').click()
+  await waitForPage(page, async () => {
+    const { useCandidateApply } = await import('/src/agent/candidateApply.ts')
+    const { useCandidateView } = await import('/src/agent/candidateView.ts')
+    return !useCandidateApply.getState().undo && useCandidateView.getState().mode === 'current'
+  })
+  const restored = await page.evaluate(async () => {
+    const { captureAgentDesignSnapshot } = await import('/src/api/wasmEngine.ts')
+    const bytes = (await captureAgentDesignSnapshot()).bytes
+    return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
+      value => value.toString(16).padStart(2, '0')).join('')
+  })
+  assert.equal(restored, beforeModel.digest)
+  const restoredModel = await page.evaluate(() => window.__webvspEngine.request('GET', '/model'))
+  assert.equal(restoredModel.geoms.length, 2)
+
+  page.once('dialog', dialog => dialog.accept())
+  await delivery.getByTestId('delivery-apply').click()
+  await waitForPage(page, async () => {
+    const { useCandidateApply } = await import('/src/agent/candidateApply.ts')
+    const { useCandidateView } = await import('/src/agent/candidateView.ts')
+    return !!useCandidateApply.getState().undo && useCandidateView.getState().mode === 'current'
+  })
+  await waitForPage(page, async () => (await window.__webvspEngine.request('GET', '/model')).geoms.length === 3)
+  const persisted = await page.evaluate(async () => {
+    const { captureAgentDesignSnapshot } = await import('/src/api/wasmEngine.ts')
+    const bytes = (await captureAgentDesignSnapshot()).bytes
+    const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
+      value => value.toString(16).padStart(2, '0')).join('')
+    let text = ''
+    for (const byte of bytes) text += String.fromCharCode(byte)
+    await window.__webvspFileIO.put('stage3-applied.vsp3', btoa(text))
+    const saved = Uint8Array.from(atob(await window.__webvspFileIO.read('/work/stage3-applied.vsp3')), char => char.charCodeAt(0))
+    const savedDigest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', saved)),
+      value => value.toString(16).padStart(2, '0')).join('')
+    return { beforeReload: await window.__webvspFileIO.stat('/work/stage3-applied.vsp3'),
+      model: await window.__webvspEngine.request('GET', '/model'), digest, savedDigest }
+  })
+  assert.ok(persisted.beforeReload?.size > 0)
+  assert.equal(persisted.model.geoms.length, 3)
+  assert.equal(persisted.savedDigest, persisted.digest)
+  await page.reload()
+  await page.waitForFunction(() => !!window.__webvspFileIO && document.querySelector('[data-ready="1"]'))
+  const persistedAfter = await page.evaluate(async () => {
+    const stat = await window.__webvspFileIO.stat('/work/stage3-applied.vsp3')
+    await window.__webvspFileIO.openModel('/work/stage3-applied.vsp3')
+    const model = await window.__webvspEngine.request('GET', '/model')
+    const saved = Uint8Array.from(atob(await window.__webvspFileIO.read('/work/stage3-applied.vsp3')), char => char.charCodeAt(0))
+    const savedDigest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', saved)),
+      value => value.toString(16).padStart(2, '0')).join('')
+    return { stat, model, savedDigest }
+  })
+  assert.ok(persistedAfter.stat?.size > 0)
+  assert.equal(persistedAfter.savedDigest, persisted.digest, JSON.stringify({
+    before: persisted, after: persistedAfter,
+  }))
+  await waitForPage(page, async () => (await window.__webvspEngine.request('GET', '/model')).geoms.length === 3)
+  assert.equal(persistedAfter.model.geoms.length, 3)
+
+  await page.evaluate(async () => {
+    const { default: React } = await import('/node_modules/.vite/deps/react.js')
+    const { default: { createRoot } } = await import('/node_modules/.vite/deps/react-dom_client.js')
+    const { QuestionCarousel } = await import('/src/agent/workbench/QuestionCarousel.tsx')
+    const root = document.createElement('div')
+    root.id = 'question-ui-check'
+    document.body.append(root)
+    window.__questionAnswers = []
+    createRoot(root).render(React.createElement(QuestionCarousel, {
+      questions: [{ question_id: 'mass', question: 'Design mass', unit: 'kg', required: true,
+        multi_select: false, allow_custom: true,
+        options: [{ id: 'small', label: '12', recommended: true }, { id: 'large', label: '20' }] }],
+      answered: {}, l: (_cn, en) => en,
+      onSubmit: answers => { window.__questionAnswers.push(answers) },
+    }))
+  })
+  const question = page.locator('#question-ui-check')
+  await question.getByText('Unit: kg').waitFor()
+  assert.equal(await question.getByRole('radio', { checked: true }).count(), 0)
+  await question.getByRole('button', { name: 'Use recommended values' }).click()
+  assert.equal(await question.getByRole('radio', { checked: true }).inputValue(), 'small')
+  assert.equal(await page.evaluate(() => window.__questionAnswers.length), 0)
+  await question.getByTestId('wb-question-submit').click()
+  assert.deepEqual(await page.evaluate(() => window.__questionAnswers[0][0].answer.selected), ['small'])
+
+  await page.screenshot({ path: '/tmp/webvsp-stage3-engineering-ui.png', fullPage: false })
+  const evidence = {
+    fixture: {
+      base_sha256: fixture.baseHash, candidate_sha256: fixture.candidateHash,
+      product_names: fixture.products.map(product => product.name),
+    },
+    single_deliverable_card: true,
+    plot_tabs: 4,
+    lightbox: true,
+    candidate_focus: true,
+    preview_no_live_mutation: true,
+    browser_context: context,
+    viewer,
+    apply_undo: true,
+    workspace_reload: true,
+    recommended_question_explicit_submit: true,
+    scope: 'Real native model, VSPAERO and four-view products with disposable artifact routes.',
+  }
+  await writeFile(process.env.WEBVSP_EVIDENCE_PATH ?? '/tmp/webvsp-stage3-engineering-ui.json',
+    JSON.stringify(evidence, null, 2))
+  console.log(JSON.stringify(evidence))
+} finally {
+  await browser.close()
+}
