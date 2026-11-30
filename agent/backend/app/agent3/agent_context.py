@@ -6,7 +6,7 @@ import os
 from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware
-from langchain_core.messages import SystemMessage
+from langchain_core.messages import SystemMessage, ToolMessage
 
 
 AGENT_PROMPT = """你是 WebVSP 的飞行器概念设计工程助手，支持常规、飞翼、鸭式、BWB、跨超声速及旋翼/复合翼/eVTOL 概念探索。覆盖范围不等于已验证所有构型。用用户语言回答。
@@ -61,10 +61,10 @@ def task_brief(task: dict[str, Any] | None) -> str:
             if output_paths:
                 result["required_outputs"] = output_paths[:8]
                 result["delivery_action"] = (
-                    "Call workspace_save_candidate with the latest verified candidate_ref and the exact "
-                    "required path before any optional analysis. After its verified receipt, stop tool use "
-                    "and answer with the path, SHA-256 and actual native dimensions. Do not preview PNG or "
-                    "binary products with artifact_get."
+                    "First finish any required_tools and required_analyses still missing from successful "
+                    "receipts. Then call workspace_save_candidate with the latest verified candidate_ref and "
+                    "the exact required path. After its verified receipt, stop tool use and answer with the "
+                    "path, SHA-256 and actual native dimensions. Do not preview binary products."
                 )
         elif remaining is not None and remaining <= 5 and (required_tools or required_analyses):
             result["delivery_action"] = (
@@ -81,6 +81,34 @@ def evaluation_list(variable: str) -> list[str]:
     except (TypeError, ValueError):
         return []
     return [value for value in values[:12] if isinstance(value, str) and value] if isinstance(values, list) else []
+
+
+def evaluation_missing_requirements(messages: list[Any] | None) -> dict[str, list[str]]:
+    completed_tools: set[str] = set()
+    completed_analyses: set[str] = set()
+    for message in messages or []:
+        if not isinstance(message, ToolMessage) or getattr(message, "status", None) == "error":
+            continue
+        artifact = getattr(message, "artifact", None)
+        if isinstance(artifact, dict) and artifact.get("ok") is False:
+            continue
+        tool = artifact.get("tool") if isinstance(artifact, dict) else None
+        tool = tool or getattr(message, "name", "") or ""
+        if tool:
+            completed_tools.add(tool)
+        if tool == "vsp_analyze" and isinstance(artifact, dict):
+            data = artifact.get("data") or {}
+            entries = data.get("batch") if isinstance(data, dict) and isinstance(data.get("batch"), list) else [data]
+            for entry in entries:
+                analysis = entry.get("analysis") if isinstance(entry, dict) else None
+                if isinstance(analysis, str) and analysis:
+                    completed_analyses.add(analysis)
+    required_tools = evaluation_list("WEBVSP_EVAL_REQUIRED_TOOLS")
+    required_analyses = evaluation_list("WEBVSP_EVAL_REQUIRED_ANALYSES")
+    return {
+        "tools": [name for name in required_tools if name not in completed_tools],
+        "analyses": [name for name in required_analyses if name not in completed_analyses],
+    }
 
 
 def evaluation_output_paths() -> list[str]:
@@ -133,6 +161,10 @@ class AgentContextMiddleware(AgentMiddleware):
         task = owner.tasks.current(thread.id)
         delivery_mode = evaluation_delivery_mode(task)
         tools = getattr(request, 'tools', None)
+        missing = evaluation_missing_requirements(getattr(request, 'messages', None))
+        remaining = evaluation_model_calls_remaining(task)
+        if remaining is not None and 0 < remaining <= 5 and (missing['tools'] or missing['analyses']):
+            delivery_mode = 'requirements'
         if delivery_mode is not None and isinstance(tools, list):
             if delivery_mode == 'final':
                 request = request.override(tools=[])
@@ -141,8 +173,9 @@ class AgentContextMiddleware(AgentMiddleware):
                 request = request.override(tools=[tool for tool in tools if getattr(tool, 'name', '') in allowed])
             elif delivery_mode == 'requirements':
                 allowed = {
-                    *evaluation_list('WEBVSP_EVAL_REQUIRED_TOOLS'),
-                    'workspace_save_candidate', 'task_workbench',
+                    *missing['tools'],
+                    *({'vsp_analyze'} if missing['analyses'] else set()),
+                    'task_workbench',
                 }
                 request = request.override(tools=[tool for tool in tools if getattr(tool, 'name', '') in allowed])
             else:

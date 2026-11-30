@@ -96,6 +96,29 @@ def test_evaluation_output_paths_are_restricted_to_workspace(monkeypatch):
     assert evaluation_output_paths() == ["/work/required.vsp3"]
 
 
+def test_evaluation_requirements_track_success_and_required_analyses(monkeypatch):
+    from app.agent3.agent_context import evaluation_missing_requirements
+
+    monkeypatch.setenv("WEBVSP_EVAL_REQUIRED_TOOLS", '["vsp_analyze","vsp_mission","vsp_render_views"]')
+    monkeypatch.setenv("WEBVSP_EVAL_REQUIRED_ANALYSES", '["blade_element","wave_drag"]')
+    messages = [
+        ToolMessage(
+            name="vsp_analyze", tool_call_id="ok", content="{}",
+            artifact={"ok": True, "tool": "vsp_analyze", "data": {"batch": [
+                {"analysis": "blade_element"},
+            ]}},
+        ),
+        ToolMessage(
+            name="vsp_mission", tool_call_id="failed", content="{}", status="error",
+            artifact={"ok": False, "tool": "vsp_mission"},
+        ),
+    ]
+    assert evaluation_missing_requirements(messages) == {
+        "tools": ["vsp_mission", "vsp_render_views"],
+        "analyses": ["wave_drag"],
+    }
+
+
 def test_failed_skill_load_cannot_satisfy_method_precondition():
     from app.agent3.task_middleware import EngineeringContextMiddleware
     result=ToolMessage(name='skill_load',tool_call_id='failed',content=json.dumps({'ok':False,'data':{'name':'vsp-parameters'}}),artifact={'ok':False,'data':{'name':'vsp-parameters'}})
