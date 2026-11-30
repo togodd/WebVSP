@@ -121,7 +121,7 @@ def _coefficient_ratio_findings(text, results):
     findings=[]
     for line in text.splitlines():
         if _NEGATIVE.search(line) or re.search(r'错误|incorrect|wrong',line,re.I):continue
-        cl_match=re.search(rf'(?<![A-Za-z_])C_?L(?:_cruise)?\s*=\s*(?:[^=。;|\n]{{1,60}}=\s*)?({NUMBER})(?![\d.])',line)
+        cl_match=re.search(rf'(?<![A-Za-z_])C_?L(?:_cruise)?\s*=\s*(?:(?![-+\d.])[^=。;；|，,\n]{{1,60}}=\s*)?({NUMBER})(?![\d.])',line)
         ld=_named(line,'L/D')
         if cl_match is None or ld is None:continue
         cl=float(cl_match[1]); expected=[ratio for known,ratio in pairs if _near(cl,known,.015)]

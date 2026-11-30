@@ -61,6 +61,8 @@ def test_coefficient_ratio_review_keeps_distinct_design_points_separate():
     results=[{'tool':'calculate','ok':True,'data':{'assigned':{'CL_min_area':.32256,'CD_min_area':.034139817,'CL_d':.211,'CD_d':.03173}}}]
     bad='最小面积处巡航升力系数 CL_cruise = W/(qS) = **0.323**；升阻比 L/D = **6.65**'
     assert [r.code for r in review_final_answer(bad,results)]==['COEFFICIENT_RATIO']
+    for separator in ('，','；',';'):
+        assert [r.code for r in review_final_answer(f'CL=0.323{separator}L/D=6.65',results)]==['COEFFICIENT_RATIO']
     assert review_final_answer('CL_cruise = 0.323；L/D = 9.45',results)==[]
     assert review_final_answer('另一个设计点 CL=0.211，L/D=6.65',results)==[]
     assert review_final_answer('错误示例 CL=0.323，L/D=6.65',results)==[]
