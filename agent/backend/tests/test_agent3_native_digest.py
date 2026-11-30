@@ -289,6 +289,26 @@ def test_batch_mass_and_manual_reference_are_validated_before_browser_dispatch()
         })
 
 
+def test_stability_is_single_point_while_sweep_keeps_requested_coverage():
+    import pytest
+    from pydantic import ValidationError
+    from app.agent3.design.analysis_tool import AnalyzeInput
+
+    with pytest.raises(ValidationError, match="alpha_points=1"):
+        AnalyzeInput(snapshot_ref='source', options={
+            'analysis': 'vspaero_stability',
+            'conditions': {'alpha_start_deg': -2, 'alpha_end_deg': 4, 'alpha_points': 4},
+        })
+    batch = AnalyzeInput(snapshot_ref='source', options={
+        'analysis': 'vspaero_sweep',
+        'conditions': {'alpha_start_deg': -2, 'alpha_end_deg': 4, 'alpha_points': 4},
+    }, analyses=['vspaero_sweep', 'vspaero_stability'])
+    sweep, stability = batch.resolved()
+    assert sweep.conditions.alpha_points == 4
+    assert stability.conditions.alpha_start_deg == stability.conditions.alpha_end_deg == 0
+    assert stability.conditions.alpha_points == 1
+
+
 def test_accepted_analysis_is_reused_instead_of_relaunching_for_wake_tuning():
     from types import SimpleNamespace
     from app.agent3.design.analysis_tool import AnalyzeInput, execute

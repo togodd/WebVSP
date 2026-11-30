@@ -77,6 +77,16 @@ class AnalyzeInput(Strict):
                 "analyses containing vspaero_sweep or vspaero_stability require "
                 "options.conditions with a valid alpha grid"
             )
+        if (
+            "vspaero_stability" in requested
+            and "vspaero_sweep" not in requested
+            and self.options.conditions is not None
+            and self.options.conditions.alpha_points != 1
+        ):
+            raise ValueError(
+                "vspaero_stability runs a native stiffness solve per alpha. "
+                "Use alpha_points=1 for stability and request vspaero_sweep separately for alpha coverage."
+            )
         if "comp_mass" in requested and self.options.mass is None:
             raise ValueError(
                 "comp_mass requires options.mass with length_unit, mass_mode and "
@@ -94,7 +104,23 @@ class AnalyzeInput(Strict):
     def resolved(self) -> list[NativeOptions]:
         if self.analyses is None:
             return [self.options]
-        return [self.options.model_copy(update={"analysis": name}) for name in self.analyses]
+        resolved = []
+        for name in self.analyses:
+            options = self.options.model_copy(update={"analysis": name})
+            if (
+                name == "vspaero_stability"
+                and "vspaero_sweep" in self.analyses
+                and options.conditions is not None
+            ):
+                options = options.model_copy(update={
+                    "conditions": AlphaSweep(
+                        alpha_start_deg=0.0,
+                        alpha_end_deg=0.0,
+                        alpha_points=1,
+                    )
+                })
+            resolved.append(options)
+        return resolved
 
 
 class NativeProduct(Strict):
