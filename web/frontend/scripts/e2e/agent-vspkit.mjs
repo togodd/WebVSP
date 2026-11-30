@@ -34,6 +34,8 @@ assert len(vsp.GetBoundingBox(wing['geom_id'])) == 6
 assert len(vsp.GetGeomXform(wing['geom_id'])) == 6
 assert isinstance(vsp.GetAttachFlag(wing['geom_id']), dict)
 assert vsp.GetParm('not-a-parameter', '') == ''
+assert vsp.GetGeom(wing['geom_id']).GetID() == wing['geom_id']
+assert len(vsp.GetGeom(wing['geom_id']).GetBBox()) == 2
 assert 'vk.translate_geometry' in vk.find_api('translat')
 vk.set_mass_props(wing['geom_id'],mass_kg=12,cg=(.2,0,0))
 vk.add_control_surface(wing['geom_id'], 'Elevon', .2, .8, .25, mode='pitch')

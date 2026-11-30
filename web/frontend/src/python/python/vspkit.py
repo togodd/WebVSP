@@ -49,6 +49,33 @@ def install_compat():
 
     vsp.GetAttachFlag = geom_attachments
     vsp.GetGeomAttachmentType = geom_attachments
+
+    class GeomHandle(str):
+        def __new__(cls, geom_id):
+            if geom_id not in vsp.FindGeoms():
+                raise ValueError('Unknown geometry ID %s' % geom_id)
+            return str.__new__(cls, geom_id)
+
+        def GetID(self):
+            return str(self)
+
+        def GetName(self):
+            return vsp.GetGeomName(str(self))
+
+        def GetParent(self):
+            parent = vsp.GetGeomParent(str(self))
+            return GeomHandle(parent) if parent and parent != 'NONE' else ''
+
+        def GetChildren(self):
+            return [GeomHandle(child) for child in (vsp.GetGeomChildren(str(self)) or [])]
+
+        def GetBBox(self):
+            return vsp.GetGeomBBox(str(self))
+
+        def GetXForm(self):
+            return vsp.GetGeomXform(str(self))
+
+    vsp.GetGeom = lambda geom_id: GeomHandle(geom_id)
     original_get_parm = vsp.GetParm
 
     def compat_get_parm(*args):
