@@ -82,6 +82,7 @@ export function InlineToolCall({ record, ended, l, onOpen, projectId, onWorkspac
   const stage = text(record.progress?.payload.stage)
   const solverProgress = parseSolverProgress(record.progress?.payload.detail)
   const solverText = solverProgressText(solverProgress)
+  const solving = !result && !ended && (stage === 'solver' || stage === 'solver_output')
   const stageLabels: Record<string, string> = { loading: l('加载原生引擎', 'Loading native engine'), model: l('模型已载入', 'Model loaded'), solver: l('求解器运行中', 'Solver running'), solver_output: l('求解器输出', 'Solver output') }
   async function restore() {
     if (!projectId || undo.busy) return
@@ -116,11 +117,16 @@ export function InlineToolCall({ record, ended, l, onOpen, projectId, onWorkspac
       <button type="button" className="wb-link" onClick={onOpen}>{l('查看执行凭据', 'View activity')}</button>
     </div>}
   </details>
-  {!result && !ended && stage && <div className="wb-native-progress" role="status">
-    {stage === 'solver_output' && solverText
-      ? `${l('VSPAERO 求解中', 'VSPAERO solving')} · ${solverText}`
-      : stageLabels[stage] ?? stage}
-    {typeof record.progress?.payload.solver_launches === 'number' ? ` · ${l('求解次数', 'Solves')} ${record.progress.payload.solver_launches}` : ''}
+  {!result && !ended && stage && <div className={solving ? 'wb-solver-stream' : 'wb-native-progress'} role="status">
+    {solving && <div className="wb-solver-stream-head"><b>{l('VSPAERO 求解中', 'VSPAERO solving')}</b>
+      <span>{typeof record.progress?.payload.solver_launches === 'number'
+        ? `${l('求解次数', 'Solves')} ${record.progress.payload.solver_launches}`
+        : l('原生实时输出', 'Live native output')}</span></div>}
+    <div className={solving ? 'wb-solver-stream-detail' : ''}>
+      {stage === 'solver_output' && solverText ? solverText : stageLabels[stage] ?? stage}
+      {!solving && typeof record.progress?.payload.solver_launches === 'number'
+        ? ` · ${l('求解次数', 'Solves')} ${record.progress.payload.solver_launches}` : ''}
+    </div>
     {typeof record.progress?.payload.detail === 'string' && !solverText && <small>{record.progress.payload.detail}</small>}
   </div>}
   {canUndo && <div className="wb-tool-body wb-receipt-actions">

@@ -9,6 +9,9 @@ import { groupReplyParts } from './toolTrail'
 import { TurnDeliverableCard } from './TurnDeliverableCard'
 import { useStore } from '../../store'
 import { workbenchStarters } from './starters'
+import { LiveContextStrip } from './LiveContextStrip'
+import { recoveryFromParts } from './recovery'
+import { ErrorRecoveryCard } from './ErrorRecoveryCard'
 import type { AgentThreadController } from './useAgentThread'
 export function ChatPanel({
   controller,
@@ -84,8 +87,10 @@ export function ChatPanel({
           <div className="wb-starters">
             <b>{l('飞行器设计工作台', 'Aircraft design workbench')}</b>
             <p>{l('选择一个起点，补充需求后发送。', 'Choose a starting point, add your requirements, then send.')}</p>
-            {starters.map(starter => <button type="button" key={starter.id}
-              onClick={() => setDraft(starter.prompt)}>{starter.label}<span aria-hidden="true">↗</span></button>)}
+            {starters.map((starter, index) => <button type="button" key={starter.id}
+              className={index === 0 ? 'is-priority' : ''} onClick={() => setDraft(starter.prompt)}>
+              <span><b>{starter.label}</b><small>{starter.prompt}</small></span><span aria-hidden="true">↗</span>
+            </button>)}
           </div>
         )}
         {transcript.map((entry) => {
@@ -99,6 +104,7 @@ export function ChatPanel({
           }
           const deliverable = collectTurnDeliverable(entry.parts.filter(part => part.kind === 'tool'))
           const displayParts = groupReplyParts(entry.parts)
+          const recovery = recoveryFromParts(entry.parts)
           return (
             <article
               key={entry.key}
@@ -141,6 +147,9 @@ export function ChatPanel({
                 ),
               )}
               {projectId && deliverable && <TurnDeliverableCard deliverable={deliverable} projectId={projectId} />}
+              {recovery && <ErrorRecoveryCard recovery={recovery} l={l}
+                onActivity={() => setView('activity')}
+                onSuggestion={(text) => setDraft(current => current.trim() ? current : text)} />}
             </article>
           )
         })}
@@ -176,6 +185,7 @@ export function ChatPanel({
         </div>
       )}
       <footer className="wb-composer">
+        <LiveContextStrip />
         <div className="wb-composer-card">
           {attachments.length > 0 && (
             <div className="wb-compose-attachment">

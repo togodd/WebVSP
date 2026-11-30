@@ -133,6 +133,8 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   await page.waitForFunction(selectedName => document.querySelector('[data-testid="agent-input"]')?.value.includes(selectedName),
     selected.name)
   assert.equal(await page.locator('.wb-msg.user').count(), 0, 'AI launcher must only prefill')
+  await page.getByTestId('live-context-strip').waitFor()
+  assert.match(await page.getByTestId('live-context-strip').textContent(), new RegExp(selected.name))
   const firstStarter = page.locator('.wb-starters button').first()
   await firstStarter.waitFor()
   assert.match(await firstStarter.textContent(), /Optimize selection|优化选中部件/)

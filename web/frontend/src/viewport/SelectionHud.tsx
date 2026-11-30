@@ -1,26 +1,12 @@
-import { useEffect, useState } from 'react'
 import { useLocale } from '../i18n'
-import { useStore } from '../store'
 import { useAgentLauncher } from '../agent/workbench/launcher'
-import { readGeometryDimensions } from '../agent/workbench/browserContext'
+import { useSelectedGeometry } from '../agent/workbench/useSelectedGeometry'
 import { selectionMetrics, symmetryCopies } from './selectionHud'
 
 export function SelectionHud() {
   const zh = useLocale(state => state.locale) === 'zh'
   const l = (cn: string, en: string) => zh ? cn : en
-  const selected = useStore(state => state.tree?.geoms.find(geom => geom.id === state.selectedId) ?? null)
-  const valuesRev = useStore(state => state.valuesRev)
-  const epoch = useStore(state => state.tree?.modelEpoch ?? '')
-  const [dimensions, setDimensions] = useState<Record<string, number>>({})
-  useEffect(() => {
-    if (!selected) { setDimensions({}); return }
-    let cancelled = false
-    setDimensions({})
-    void readGeometryDimensions(selected.id, valuesRev, epoch).then((next) => {
-      if (!cancelled) setDimensions(next)
-    })
-    return () => { cancelled = true }
-  }, [selected?.id, valuesRev, epoch])
+  const { selected, dimensions } = useSelectedGeometry()
   if (!selected) return null
   const copies = symmetryCopies(dimensions)
   return <aside className="viewport-selection-hud" data-testid="selection-hud" aria-label={l('当前选中部件', 'Selected component')}>

@@ -6,6 +6,10 @@
 .wb-starters p { margin: 5px 0 14px; color: var(--fg-2); }
 .wb-starters button { display: flex; justify-content: space-between; gap: 12px; width: 100%; text-align: left; padding: 9px 10px; border: 1px solid var(--line); background: var(--bg-1); color: var(--fg-0); margin-top: 5px; border-radius: 3px; cursor: pointer; }
 .wb-starters button:hover { border-color: var(--accent); }
+.wb-starters button > span:first-child { display: grid; gap: 2px; min-width: 0; }
+.wb-starters button b { color: var(--fg-0); font-size: var(--text-body); }
+.wb-starters button small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); font-size: var(--text-meta); }
+.wb-starters button.is-priority { border-color: var(--cad-blue-border); background: var(--cad-blue-soft); }
 .wb-starters button:focus-visible, .candidate-mode button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .wb-design-summary { border-left: 2px solid var(--accent); margin: 7px 0 12px; padding: 8px 10px; background: var(--bg-2); min-width: 0; }
 .wb-design-summary.is-embedded { border: 0; margin: 0; padding: 0; background: transparent; }
@@ -15,6 +19,19 @@
 .wb-summary-actions, .wb-geometry-links { display: flex; flex-wrap: wrap; gap: 6px 14px; }
 .wb-native-progress { border-left: 2px solid var(--accent); padding: 3px 8px; color: var(--fg-1); font-size: 11px; }
 .wb-native-progress small { display: block; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 44px; overflow: hidden; font-variant-numeric: tabular-nums; }
+.wb-solver-stream { display: grid; gap: 5px; margin: 4px 0; padding: 7px 9px; border: 1px solid var(--cad-blue-border); border-radius: 6px; background: var(--bg-2); color: var(--fg-1); font-size: var(--text-meta); }
+.wb-solver-stream-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.wb-solver-stream-head b { color: var(--cad-blue-fg); font-size: var(--text-body); }
+.wb-solver-stream-head span { color: var(--fg-2); font: 10.5px var(--mono); }
+.wb-solver-stream-detail { padding: 5px 7px; border-radius: 4px; background: var(--bg-1); color: var(--fg-0); font: 11px/1.5 var(--mono); font-variant-numeric: tabular-nums; }
+.wb-solver-stream small { display: block; max-height: 42px; overflow: hidden; color: var(--fg-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.wb-error-recovery-card { display: grid; gap: 7px; margin-top: 7px; padding: 9px 10px; border: 1px solid var(--danger-border); border-radius: 7px; background: var(--bg-2); color: var(--fg-1); font-size: var(--text-meta); }
+.wb-error-recovery-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.wb-error-recovery-head b { color: var(--danger); font-size: var(--text-body); }
+.wb-error-recovery-head span { padding: 1px 6px; border: 1px solid var(--danger-border); border-radius: 999px; color: var(--danger); font: 10px var(--mono); }
+.wb-error-recovery-card p { margin: 0; }
+.wb-error-recovery-card pre { max-height: 8em; overflow: auto; margin: 0; padding: 6px; border-radius: 4px; background: var(--bg-1); color: var(--fg-2); white-space: pre-wrap; font: var(--text-meta)/1.5 var(--mono); }
+.wb-error-recovery-card > div:last-child { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .wb-light-tools { border-left: 2px solid var(--line-strong); padding-left: 7px; }
 .wb-light-tools > summary { display: flex; align-items: center; gap: 5px; min-height: 25px; color: var(--fg-2); font-size: var(--text-meta); cursor: pointer; list-style: none; }
 .wb-light-tools > summary::-webkit-details-marker { display: none; }
@@ -254,6 +271,10 @@
 .wb-task-fold:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .wb-todo-dock .wb-task-title b:empty { display: none; }
 .wb-composer { flex: none; position: relative; padding: 8px var(--wb-pad) 10px; background: var(--bg-2); border-top: 1px solid var(--line); }
+.wb-live-context { display: flex; align-items: center; gap: 6px; min-width: 0; margin-bottom: 6px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg-1); color: var(--fg-2); font-size: var(--text-meta); }
+.wb-live-context b { flex: none; color: var(--cad-amber); font-weight: 600; }
+.wb-live-context code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-1); font: 10.5px var(--mono); }
+.wb-live-context-tag { margin-left: auto; flex: none; color: var(--cad-blue-fg); font-size: 10px; }
 .wb-composer-card { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--bg-1); transition: border-color 120ms, box-shadow 120ms; }
 .wb-composer-card:focus-within { border-color: var(--fg-3); box-shadow: 0 0 0 2px var(--accent-soft); }
 .wb-compose-input { width: 100%; min-height: 58px; max-height: 180px; padding: 10px 12px 4px; resize: none; field-sizing: content; border: 0; border-radius: 10px 10px 0 0; background: transparent; color: var(--fg-0); font: var(--text-body)/1.55 var(--font); }
@@ -364,11 +385,12 @@
 .wb-task-stages li.is-in_progress .wb-task-stage-icon { color: var(--warning); }
 .wb-task-stages li.is-completed .wb-task-stage-icon { color: var(--success, #8fc97a); }
 .wb-choice { border-color: var(--accent); }
+.wb-choice { border-color: var(--cad-blue-border); background: var(--bg-2); }
 .wb-choice-question { margin-bottom: 8px; }
 .wb-choice-recorded { flex: none; color: var(--success, #8fc97a); font-size: var(--text-meta); }
 .wb-choice-options { display: grid; gap: 5px; }
 .wb-choice-option { display: flex; gap: 8px; align-items: flex-start; padding: 7px 8px; border: 1px solid var(--line); border-radius: 5px; color: var(--fg-1); cursor: pointer; }
-.wb-choice-option.is-selected { border-color: var(--accent); background: var(--accent-soft); }
+.wb-choice-option.is-selected { border-color: var(--cad-blue-border); background: var(--cad-blue-soft); }
 .wb-choice-option input { margin-top: 3px; accent-color: var(--accent); }
 .wb-choice-option span { display: grid; gap: 2px; min-width: 0; }
 .wb-choice-option small { color: var(--fg-2); font-size: var(--text-meta); overflow-wrap: anywhere; }
@@ -394,6 +416,7 @@
 .wb-carousel-tab-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wb-carousel-card { display: grid; gap: 8px; }
 .wb-carousel-optional { color: var(--fg-3); font-size: var(--text-meta); }
+.wb-carousel-optional { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 3px; color: var(--cad-blue-fg); background: var(--cad-blue-soft); font-family: var(--mono); }
 .wb-carousel-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .wb-carousel-nav { display: flex; align-items: center; gap: 6px; }
 .wb-carousel-position { color: var(--fg-3); font-size: var(--text-meta); font-variant-numeric: tabular-nums; }
