@@ -394,8 +394,18 @@ def _analyze_one(tools, source, options: NativeOptions):
     }, source.id)
     evidence_descriptor = _descriptor(artifact)
     digest = analysis_digest({**evidence, "evidence": evidence_descriptor}, products)
+    convergence = digest.get("convergence")
+    guidance = (
+        "Accepted concept evidence. Do not rerun this analysis solely for wake tuning; "
+        "label its convergence grade and continue."
+        if isinstance(convergence, dict) and convergence.get("acceptable") is True
+        else "Follow convergence_hint before using coefficients; do not infer convergence from solver exit."
+        if convergence is not None
+        else "This analysis has no aerodynamic convergence grade."
+    )
     return 'Completed native analysis on the frozen model', {
-        **evidence, "digest": digest, "evidence": evidence_descriptor, "products": products,
+        **evidence, "digest": digest, "convergence": convergence, "next_action": guidance,
+        "evidence": evidence_descriptor, "products": products,
     }, 'committed'
 
 
@@ -486,6 +496,8 @@ def execute(tools, args: AnalyzeInput):
             'summary': summary, 'effect': effect, 'analysis': options.analysis,
             'digest': payload.get('digest'), 'evidence': payload.get('evidence'),
             'products': payload.get('products', []),
+            'convergence': (payload.get('digest') or {}).get('convergence'),
+            'next_action': payload.get('next_action'),
             'solver_launches': payload.get('solver_launches'),
             **({'cache_hit': True} if payload.get('cache_hit') else {}),
         })
