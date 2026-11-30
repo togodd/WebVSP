@@ -20,7 +20,9 @@ def test_trim_bounds_are_json_arrays_and_cannot_leave_declared_domain():
 def test_trim_rejects_nonphysical_or_ambiguous_flight_overrides():
     data=dict(snapshot_ref='s',control_group_index=0,required_cl=.25,alpha_bounds_deg=[-5.,15.],deflection_bounds_deg=[-25.,25.])
     with pytest.raises(ValidationError,match='positive'):TrimInput(**data,settings={'Rho':-1.})
-    with pytest.raises(ValidationError,match='RefFlag'):TrimInput(**data,settings={'Sref':100.})
+    manual=TrimInput(**data,settings={'Sref':100.})
+    assert manual.settings['RefFlag']==0
+    with pytest.raises(ValidationError,match='RefFlag'):TrimInput(**data,settings={'Sref':100.,'RefFlag':1.})
     code=study_code(TrimInput(**data,settings={'Vinf':30.,'Rho':1.225,'MachStart':.08816,'Xcg':2.6}))
     compile(code,'<flight-trim>','exec')
 

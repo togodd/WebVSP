@@ -30,8 +30,11 @@ class FlightSettings(Strict):
                 raise ValueError(f'{key} must be positive')
         if self.settings.get('MachStart', 0) < 0:
             raise ValueError('MachStart must be nonnegative')
-        if any(key in self.settings for key in ('Sref', 'bref', 'cref')) and self.settings.get('RefFlag') != 0:
-            raise ValueError('Explicit dimensions require RefFlag=0')
+        if any(key in self.settings for key in ('Sref', 'bref', 'cref')):
+            if 'RefFlag' not in self.settings:
+                self.settings['RefFlag'] = 0
+            elif self.settings['RefFlag'] != 0:
+                raise ValueError('Explicit dimensions require RefFlag=0')
         if 'RefFlag' in self.settings and self.settings['RefFlag'] not in (0, 1):
             raise ValueError('RefFlag must be 0 or 1')
         return self

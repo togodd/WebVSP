@@ -230,8 +230,10 @@ def test_batch_analyses_share_one_frozen_source_and_return_one_compact_result():
             artifacts=SimpleNamespace(read_bytes=lambda digest: blobs[digest]),
         ),
     )
+    mass = {'length_unit': 'm', 'mass_mode': 'effective_solid', 'densities_kg_m3': {'g': 1000}}
     args = AnalyzeInput(snapshot_ref='source', options={
                             'analysis': 'vspaero_stability',
+                            'mass': mass,
                             'conditions': {'alpha_start_deg': 0, 'alpha_end_deg': 0, 'alpha_points': 1}},
                         analyses=['vspaero_stability', 'comp_mass'])
     result = execute(tools, args)
@@ -250,14 +252,37 @@ def test_batch_vspaero_requires_an_alpha_grid_before_browser_dispatch():
     from pydantic import ValidationError
     from app.agent3.design.analysis_tool import AnalyzeInput
 
+    mass = {'length_unit': 'm', 'mass_mode': 'effective_solid', 'densities_kg_m3': {'g': 1000}}
     with pytest.raises(ValidationError, match="require options.conditions"):
-        AnalyzeInput(snapshot_ref='source', options={'analysis': 'comp_mass'},
+        AnalyzeInput(snapshot_ref='source', options={'analysis': 'comp_mass', 'mass': mass},
                      analyses=['comp_mass', 'vspaero_stability'])
     with pytest.raises(ValidationError, match="require options.conditions"):
         AnalyzeInput(snapshot_ref='source', options={'analysis': 'vspaero_sweep'})
     valid = AnalyzeInput(snapshot_ref='source', options={
         'analysis': 'comp_mass',
+        'mass': mass,
         'conditions': {'alpha_start_deg': -2, 'alpha_end_deg': 4, 'alpha_points': 4}},
         analyses=['comp_mass', 'vspaero_sweep'])
     assert [item.analysis for item in valid.resolved()] == ['comp_mass', 'vspaero_sweep']
+
+
+def test_batch_mass_and_manual_reference_are_validated_before_browser_dispatch():
+    import pytest
+    from pydantic import ValidationError
+    from app.agent3.design.analysis_tool import AnalyzeInput
+
+    with pytest.raises(ValidationError, match="requires options.mass"):
+        AnalyzeInput(snapshot_ref='source', options={'analysis': 'comp_mass'})
+    manual = AnalyzeInput(snapshot_ref='source', options={
+        'analysis': 'vspaero_sweep',
+        'conditions': {'alpha_start_deg': 0, 'alpha_end_deg': 2, 'alpha_points': 2},
+        'settings': {'Sref': 1.5, 'bref': 3.0, 'cref': 0.5},
+    })
+    assert manual.options.settings['RefFlag'] == 0
+    with pytest.raises(ValidationError, match="RefFlag=0"):
+        AnalyzeInput(snapshot_ref='source', options={
+            'analysis': 'vspaero_sweep',
+            'conditions': {'alpha_start_deg': 0, 'alpha_end_deg': 2, 'alpha_points': 2},
+            'settings': {'Sref': 1.5, 'RefFlag': 1},
+        })
 

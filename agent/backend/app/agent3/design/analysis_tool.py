@@ -49,6 +49,16 @@ class NativeOptions(Strict):
     set: int | None = Field(default=None, ge=0, le=999)
     flight_grid: FlightGrid | None = None
 
+    @model_validator(mode="after")
+    def manual_reference_dimensions(self):
+        if self.settings and any(key in self.settings for key in ("Sref", "bref", "cref")):
+            ref_flag = self.settings.get("RefFlag")
+            if ref_flag is None:
+                self.settings["RefFlag"] = 0
+            elif ref_flag != 0:
+                raise ValueError("Explicit Sref/bref/cref require RefFlag=0; omit RefFlag to select manual reference mode automatically")
+        return self
+
 
 ANALYSES = tuple(get_args(NativeOptions.model_fields["analysis"].annotation))
 
@@ -66,6 +76,11 @@ class AnalyzeInput(Strict):
             raise ValueError(
                 "analyses containing vspaero_sweep or vspaero_stability require "
                 "options.conditions with a valid alpha grid"
+            )
+        if "comp_mass" in requested and self.options.mass is None:
+            raise ValueError(
+                "comp_mass requires options.mass with length_unit, mass_mode and "
+                "an explicit densities_kg_m3 entry for every nonblank geometry"
             )
         if self.analyses is None:
             return self
