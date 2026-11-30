@@ -167,18 +167,24 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
       ...(result.changed_after_write ? { changed_after_write: result.changed_after_write } : {}),
       ...(result.changed_after_write_airfoil ? { changed_after_write_airfoil: result.changed_after_write_airfoil } : {}),
     })
-    const { buildIsolatedDesign } = await import('./isolatedSweep')
+    const { buildIsolatedDesign, previewIsolatedDesign } = await import('./isolatedSweep')
         // Ask for the native tessellation in the same worker run so the viewport can
         // show every candidate as it is built, without a second job.
         const result = await buildIsolatedDesign({ bytes, name }, args.operations as DesignOperation[], { display: true, signal })
         const snapshot = await encode(result.bytes)
         if (snapshot.snapshot_sha256 !== result.snapshotSha256) throw new Error('Candidate bytes failed integrity verification')
         if (result.meshes) {
+          // Capture the actual frozen source, independent of the tab's live model.
+          const base = await previewIsolatedDesign({ bytes, name }, { signal }).catch(error => {
+            if (/no previewable native surfaces/i.test(String(error))) return { meshes: [] }
+            throw error
+          })
           const { useCandidateView } = await import('./candidateView')
           useCandidateView.getState().show({
             label: typeof args.label === 'string' && args.label ? args.label : name || 'candidate',
             digest: result.snapshotSha256,
             meshes: result.meshes,
+            baseMeshes: base.meshes,
             snapshot: { snapshot_sha256: result.snapshotSha256, ...(snapshot.snapshot_base64 ? { snapshot_base64: snapshot.snapshot_base64 } : {}) },
           })
         }

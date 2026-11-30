@@ -52,7 +52,9 @@ class LLMConfig:
 
     def public(self) -> dict[str, Any]:
         """Safe to return from an API: never includes the key."""
+        from app.models.capabilities import capabilities
         return {
+            "capabilities": capabilities(self.model, self.base_url),
             "configured": self.configured,
             "base_url": self.base_url,
             "model": self.model,

@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import * as THREE from 'three'
 import { decodeMesh } from '../api/mesh'
 import { useCandidateView } from '../agent/candidateView'
@@ -12,10 +12,11 @@ import { useCandidateView } from '../agent/candidateView'
  */
 export function CandidateView() {
   const meshes = useCandidateView((state) => state.meshes)
+  const baseMeshes = useCandidateView((state) => state.baseMeshes)
   const revision = useCandidateView((state) => state.revision)
   const preview = useMemo(() => {
     const geometries: THREE.BufferGeometry[] = []
-    for (const buffer of meshes) {
+    for (const buffer of [...meshes,...baseMeshes]) {
       for (const surface of decodeMesh(buffer)) {
         if (!surface.positions.length) continue
         if (surface.nw !== 0 && !surface.indices.length) continue
@@ -27,20 +28,22 @@ export function CandidateView() {
         }
         if (surface.indices.length) geometry.setIndex(new THREE.BufferAttribute(surface.indices, 1))
         else geometry.computeVertexNormals()
+        geometry.userData.isBase = baseMeshes.includes(buffer)
         geometries.push(geometry)
       }
     }
     return geometries
     // revision changes whenever a new candidate is shown, even for equal bytes.
-  }, [meshes, revision])
+  }, [meshes, baseMeshes, revision])
+  useEffect(() => () => { for (const geometry of preview) geometry.dispose() }, [preview])
 
   if (!preview.length) return null
   return (
     <group renderOrder={2}>
       {preview.map((geometry, index) => (
         <mesh key={index} geometry={geometry} renderOrder={2}>
-          <meshStandardMaterial color="#7aa4d9" transparent opacity={0.55} side={THREE.DoubleSide}
-            roughness={0.55} metalness={0.05} depthWrite={false} />
+          {geometry.userData.isBase ? <meshBasicMaterial color="#a6afb8" wireframe transparent opacity={.3} depthWrite={false} />
+            : <meshStandardMaterial color="#7aa4d9" side={THREE.DoubleSide} roughness={0.55} metalness={0.05} />}
         </mesh>
       ))}
     </group>

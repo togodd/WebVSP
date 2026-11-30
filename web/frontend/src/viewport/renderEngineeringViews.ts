@@ -9,7 +9,7 @@ export interface ViewAnnotations {
 }
 
 export async function renderEngineeringViews(buffers: ArrayBuffer[], annotations: ViewAnnotations, tile = 512,
-  controls: { segments: [number,number,number][] }[] = []) {
+  controls: { segments: [number,number,number][] }[] = [], baseBuffers: ArrayBuffer[] = []) {
   if (!Number.isInteger(tile) || tile < 256 || tile > 1024) throw new Error('View tile must be 256–1024 pixels')
   const scene = new THREE.Scene()
   scene.background = new THREE.Color('#f5f7fa')
@@ -19,12 +19,13 @@ export async function renderEngineeringViews(buffers: ArrayBuffer[], annotations
   scene.add(light)
   const palette = ['#527f9c', '#ad684d', '#62865a', '#8669a6', '#aa872f', '#487f80']
   const materials = buffers.map((_, index) => new THREE.MeshStandardMaterial({ color: palette[index % palette.length], side: THREE.DoubleSide, roughness: .8 }))
+  const baseMaterial = new THREE.MeshBasicMaterial({ color: '#79838d', wireframe: true, transparent: true, opacity: .28, depthWrite: false })
   const geometries: THREE.BufferGeometry[] = []
   const controlMaterial = new THREE.LineBasicMaterial({ color: '#e87916', depthTest: false })
   let renderer: THREE.WebGLRenderer | undefined
   try {
     let vertices = 0
-    for (const [part, buffer] of buffers.entries()) for (const surface of decodeMesh(buffer)) {
+    for (const [part, buffer] of [...buffers,...baseBuffers].entries()) for (const surface of decodeMesh(buffer)) {
       if (!surface.positions.length) continue
       vertices += surface.positions.length / 3
       if (vertices > 500_000 || !surface.positions.every(Number.isFinite) || !surface.normals.every(Number.isFinite) || surface.indices.some(index => index >= surface.positions.length / 3)) throw new Error('Invalid or oversized native view mesh')
@@ -33,7 +34,7 @@ export async function renderEngineeringViews(buffers: ArrayBuffer[], annotations
       geometry.setAttribute('position', new THREE.BufferAttribute(surface.positions, 3))
       geometry.setAttribute('normal', new THREE.BufferAttribute(surface.normals, 3))
       if (surface.indices.length) geometry.setIndex(new THREE.BufferAttribute(surface.indices, 1))
-      scene.add(new THREE.Mesh(geometry, materials[part]))
+      scene.add(new THREE.Mesh(geometry, part < buffers.length ? materials[part] : baseMaterial))
     }
     const bounds = new THREE.Box3()
     for (const item of scene.children) if (item instanceof THREE.Mesh) bounds.expandByObject(item)
@@ -126,6 +127,7 @@ export async function renderEngineeringViews(buffers: ArrayBuffer[], annotations
         ctx.fillStyle = palette[part % palette.length]; ctx.fillRect(x+16, y+44+part*17, 10, 10)
         ctx.fillStyle = '#162333'; ctx.fillText(`Part ${part+1}`, x+32, y+53+part*17)
       }
+      if (baseBuffers.length) { ctx.fillStyle = '#536171'; ctx.fillText('Base: gray wireframe · Candidate: solid', x+16, y+tile-34) }
       ctx.restore()
       ctx.strokeStyle = '#cbd5e1'; ctx.strokeRect(x + .5,y + .5,tile - 1,tile - 1)
     }
@@ -136,6 +138,7 @@ export async function renderEngineeringViews(buffers: ArrayBuffer[], annotations
     for (const geometry of geometries) geometry.dispose()
     for (const material of materials) material.dispose()
     controlMaterial.dispose()
+    baseMaterial.dispose()
     renderer?.dispose()
     renderer?.forceContextLoss()
   }

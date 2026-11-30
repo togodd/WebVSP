@@ -104,3 +104,9 @@ P1 原生目标与真值补齐：新增 TotalArea/TotalSpan 目标、两收敛�
 见 [m2-truth.json](agent-v2/m2-truth.json) 和 [原始回执](agent-v2/m2-truth-raw.json)。波阻Mach1.5/41切片误差1.93%；81切片误差8.89%，保留切片敏感性告警，不能声称任意分辨率收敛。
 新增MIT 16.333公开Etkin/Reid B747数值的纵向/横向矩阵和特征值对照，两类最大特征值误差均<0.03%，见 [m4-textbook-modes.json](agent-v2/m4-textbook-modes.json)。
 以上为解析/公开系数对照，不等同独立CLI复跑或实际飞行验证。
+
+P1 工程界面：CL-α/CD-CL/Cm-α/Cl(y)/任务质量图按回执绘制，展向载荷不跨原生sheet连线。
+候选视口和审批四视图加入冻结Base灰色线框；审批按snapshot SHA选择原生质量/气动/操稳回执，仅相同单位、参考量和工况计算Δ。
+Provider公开capabilities.vision，显式模型目录或WEBVSP_AGENT_VISION覆盖才可发图，未知模型默认关闭。
+真实原生快照与求解产物的浏览器UI测试通过：审批两幅图、数值指标表、四个气动图tab以及ADB/Cp查看器解析3工况，见 [m3-ui.json](agent-v2/m3-ui.json) 和 [审批视图](agent-v2/m3-approval-ui.png)。
+测试使用一次性产物路由，不宣称该UI检查覆盖生产数据库或所有ADB文件。前端674项+eval12项、后端740项通过，类型/cycles/ruff/API审计/Python-live/queue通过；lint成功但保留既有警告。

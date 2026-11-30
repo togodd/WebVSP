@@ -13,11 +13,12 @@ export interface CandidateViewState {
   /** How many candidates this session has shown, so the banner can say "updated". */
   revision: number
   meshes: ArrayBuffer[]
+  baseMeshes: ArrayBuffer[]
   /** The candidate bytes, so the user can open it as a real model or save it. */
   snapshot: CandidateSnapshot | null
   /** True once the candidate became the tab's live (unsaved) model. */
   opened: boolean
-  show: (item: { label: string; digest: string; meshes: ArrayBuffer[]; snapshot: CandidateSnapshot }) => void
+  show: (item: { label: string; digest: string; meshes: ArrayBuffer[]; baseMeshes?: ArrayBuffer[]; snapshot: CandidateSnapshot }) => void
   /** Remember the workspace path the candidate was opened from. */
   openedPath: string | null
   markOpened: (path: string) => void
@@ -34,11 +35,12 @@ export const useCandidateView = create<CandidateViewState>((set) => ({
   digest: null,
   revision: 0,
   meshes: [],
+  baseMeshes: [],
   snapshot: null,
   opened: false,
   openedPath: null,
-  show: ({ label, digest, meshes, snapshot }) =>
-    set((state) => ({ label, digest, meshes, snapshot, opened: false, openedPath: null, revision: state.revision + 1 })),
-  markOpened: (path) => set({ opened: true, openedPath: path, meshes: [] }),
-  clear: () => set({ label: null, digest: null, meshes: [], snapshot: null, opened: false, openedPath: null, revision: 0 }),
+  show: ({ label, digest, meshes, baseMeshes = [], snapshot }) =>
+    set((state) => ({ label, digest, meshes, baseMeshes, snapshot, opened: false, openedPath: null, revision: state.revision + 1 })),
+  markOpened: (path) => set({ opened: true, openedPath: path, meshes: [], baseMeshes: [] }),
+  clear: () => set({ label: null, digest: null, meshes: [], baseMeshes: [], snapshot: null, opened: false, openedPath: null, revision: 0 }),
 }))

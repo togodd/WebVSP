@@ -4,7 +4,7 @@ import { candidateSnapshots } from './snapshotStore'
 import { useCandidateView } from './candidateView'
 
 const mocks = vi.hoisted(() => ({ getInfo: vi.fn(), listTypes: vi.fn(), close: vi.fn(), capture: vi.fn(),
-  apply: vi.fn(), build: vi.fn(), analyze: vi.fn(), native: vi.fn(), inspect: vi.fn(), open: vi.fn(), write: vi.fn(), read: vi.fn() }))
+  apply: vi.fn(), preview: vi.fn(), build: vi.fn(), analyze: vi.fn(), native: vi.fn(), inspect: vi.fn(), open: vi.fn(), write: vi.fn(), read: vi.fn() }))
 vi.mock('../api/wasmEngine', () => ({
   captureAgentDesignSnapshot: mocks.capture,
   applyAgentDesignSnapshot: mocks.apply,
@@ -18,7 +18,7 @@ vi.mock('../modeling', () => ({
   ModelingError: class extends Error {},
 }))
 vi.mock('./analysisBridge', () => ({ startIsolatedAnalysis: mocks.analyze }))
-vi.mock('./isolatedSweep', () => ({ buildIsolatedDesign: mocks.build, inspectIsolatedDesign: mocks.inspect, runIsolatedNativeAnalysis: mocks.native }))
+vi.mock('./isolatedSweep', () => ({ buildIsolatedDesign: mocks.build, previewIsolatedDesign: mocks.preview, inspectIsolatedDesign: mocks.inspect, runIsolatedNativeAnalysis: mocks.native }))
 
 const target = { session_id: 'session', project_id: 'project', run_id: 'run' }
 const identity = { sessionId: 'session', modelEpoch: '1' }
@@ -36,6 +36,7 @@ function assertChunk(result: unknown, size: number, eof: boolean) {
 beforeEach(() => {
   vi.resetAllMocks()
   useCandidateView.getState().clear()
+  mocks.preview.mockResolvedValue({ meshes: [] })
   mocks.getInfo.mockResolvedValue(current)
   mocks.listTypes.mockResolvedValue(['FUSELAGE', 'WING', 'CUSTOM'])
   mocks.capture.mockResolvedValue({ bytes, name: current.fileName })
