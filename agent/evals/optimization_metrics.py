@@ -197,6 +197,21 @@ def assess(case: dict, evidence: dict) -> dict:
     schema_queries = [c for c in calls if c.get('tool') == 'knowledge_skill' and (c.get('args') or {}).get('action') == 'schema']
     python_results = [r for r in results if r.get('tool') == 'vsp_python']
     python_failure_rate = sum(r.get('ok') is False for r in python_results)/len(python_results) if python_results else None
+    per_tool = {}
+    for result in results:
+        tool = result.get('tool')
+        if not isinstance(tool, str) or not tool:
+            continue
+        row = per_tool.setdefault(tool, {'calls': 0, 'successes': 0, 'failures': 0})
+        row['calls'] += 1
+        if result.get('ok') is True:
+            row['successes'] += 1
+        elif result.get('ok') is False:
+            row['failures'] += 1
+    for row in per_tool.values():
+        classified = row['successes'] + row['failures']
+        row['success_rate'] = row['successes'] / classified if classified else None
+        row['failure_rate'] = row['failures'] / classified if classified else None
     # A saved native-analysis artifact is created only after a real invocation;
     # cache reuse returns the original artifact instead. Identical cache keys bind
     # snapshot, normalized options and solver build. Missing legacy keys are unknown.
@@ -213,6 +228,16 @@ def assess(case: dict, evidence: dict) -> dict:
         efficiency_issues.append('model_calls_exceeded')
     if python_failure_rate is not None and python_failure_rate >= .15:
         efficiency_issues.append('python_failure_rate_at_least_15_percent')
+    overall_success_rate = (len(results) - len(failed)) / len(results) if results else None
+    if overall_success_rate is not None and overall_success_rate < .80:
+        efficiency_issues.append('tool_success_rate_below_80_percent')
+    if pending:
+        efficiency_issues.append('unrecovered_tool_failures')
+    efficiency_issues.extend(
+        f'tool_failure_rate_at_least_25_percent:{tool}'
+        for tool, row in sorted(per_tool.items())
+        if row['calls'] >= 3 and row['failure_rate'] is not None and row['failure_rate'] >= .25
+    )
     high_frequency = {'vsp_inspect','vsp_python','vsp_analyze','vsp_render_views','vsp_trim_solve','vsp_design_study','aircraft_sizing','workspace_save_candidate','ask_user'}
     if any(((c.get('args') or {}).get('arguments') or {}).get('tool') in high_frequency for c in schema_queries):
         efficiency_issues.append('high_frequency_schema_query')
@@ -239,7 +264,8 @@ def assess(case: dict, evidence: dict) -> dict:
         'wall_time_target_s_observational': case.get('max_wall_time_s'),
         'provider_wait_ratio': round(llm_wait_ms / turn_ms, 4) if turn_ms else None,
         'orchestration_overhead_ms': max(0, turn_ms - llm_wait_ms - local_tool_ms) if turn_ms is not None else None,
-        'scope': 'Provider latency is observed separately and never changes engineering acceptance.',
+        'acceptance_metric': False,
+        'scope': 'Provider latency is observation only and never changes acceptance.',
     }
     return {'issues': issues, 'harness_issues':harness_issues, 'oracle': oracle,
         'acceptance': acceptance,
@@ -259,7 +285,8 @@ def assess(case: dict, evidence: dict) -> dict:
                   'identical_native_solver_relaunches':duplicate_solves,
                   'analysis_cache_hits':sum(r.get('tool') == 'vsp_analyze' and (r.get('data') or {}).get('cache_hit') is True for r in results),
                   'relaunch_scope':'saved native sweep/stability artifacts; inline Python solves excluded; truncation causality requires review',
-                  'successful_receipt_rate': (len(results)-len(failed))/len(results) if results else None,
+                  'successful_receipt_rate': overall_success_rate,
+                  'per_tool': per_tool,
                   'first_receipt_success_rate':sum(first)/len(first) if first else None,
                   'recovered_error_episodes':recovered,'unrecovered_tool_names':sorted(pending)},
         'trace': {'local_audit_recorded': bool(audit), 'remote_reconciliation': 'pending'},

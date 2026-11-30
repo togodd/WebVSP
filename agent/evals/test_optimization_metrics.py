@@ -68,11 +68,30 @@ class BenchmarkChecks(unittest.TestCase):
         self.assertEqual(result['provider_observability']['llm_wait_s'],40)
         self.assertEqual(result['provider_observability']['local_tool_s'],5)
         self.assertGreater(result['provider_observability']['provider_wait_ratio'],.8)
+        self.assertFalse(result['provider_observability']['acceptance_metric'])
         evidence['audit'][0]['metadata']['duration_ms']=1000
         evidence['audit'][1]['metadata']['duration_ms']=10001
         result=assess(case,evidence)
         self.assertFalse(result['acceptance']['passed'])
         self.assertIn('local_tool_time_exceeded',result['acceptance']['issues'])
+
+    def test_each_tool_success_rate_is_reported_and_poor_reliability_is_hard_gated(self):
+        case={'id':'C8','max_model_calls':4,'output_paths':[],'max_local_tool_s':10}
+        results=[
+            {'type':'tool_result','payload':{'tool':'calculate','ok':True}},
+            {'type':'tool_result','payload':{'tool':'calculate','ok':True}},
+            {'type':'tool_result','payload':{'tool':'calculate','ok':False}},
+            {'type':'tool_result','payload':{'tool':'vsp_python','ok':False}},
+        ]
+        evidence={'status':'done','native':{'knowledge_fixture':True},'turns':[{'elapsed_ms':1}],
+            'events':results+[{'type':'tool_result','payload':{'tool':'kb.search','ok':True,'data':{'citations':['s']}}}],
+            'audit':[{'kind':'model_finished','metadata':{'input_tokens':1,'output_tokens':1,'duration_ms':1}},
+                     {'kind':'tool_returned','metadata':{'tool':'calculate','duration_ms':1}}]}
+        report=assess(case,evidence)
+        self.assertAlmostEqual(report['tools']['per_tool']['calculate']['success_rate'],.6666667)
+        self.assertIn('tool_failure_rate_at_least_25_percent:calculate',report['acceptance']['issues'])
+        self.assertIn('python_failure_rate_at_least_15_percent',report['acceptance']['issues'])
+        self.assertIn('unrecovered_tool_failures',report['acceptance']['issues'])
 
     def test_flying_wing_requires_correct_airfoil_and_no_extra_tail(self):
         case={'id':'C4','max_model_calls':24,'output_paths':['/work/wing.vsp3']}

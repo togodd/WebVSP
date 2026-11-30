@@ -28,10 +28,12 @@ without replaying a model or native operation. Missing LangSmith aggregate count
 back to recorded callback usage; conflicting nonzero usage sources remain failures.
 
 `acceptance` is the hard gate for deterministic engineering checks, model-call budget,
-Python failure rate below 15%, zero high-frequency schema lookups, bounded local tool
-time and no truncation-induced re-solves. `provider_observability` separately reports
-`llm_wait_s`, `local_tool_s`, wall time and orchestration overhead, so an upstream delay
-does not rewrite the engineering result. `sla` remains a compatibility alias.
+Python failure rate below 15%, per-tool reliability, zero high-frequency schema lookups,
+bounded local tool time and no truncation-induced re-solves. It reports every tool's
+call/success/failure rate and flags tools at or above 25% failure after at least three calls.
+`provider_observability` separately reports `llm_wait_s`, `local_tool_s`, wall time and
+orchestration overhead with `acceptance_metric: false`; upstream delay never changes the
+engineering result. `sla` remains a compatibility alias.
 
 `complex-cases.json` contains the maintained engineering cases. The evidence, preflight and
 judge modules use only Node built-ins; their contract tests run as part of `npm test` in
