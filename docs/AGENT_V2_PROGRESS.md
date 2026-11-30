@@ -190,3 +190,25 @@ Prompt 明确同一脚本内完成控制面、质量走 `comp_mass`、严格按�
 证据见 [phase0-spot.json](agent-v2/phase0-spot.json)；WSL 重启清除了 v1–v4 临时目录，文件保留崩溃前
 记录的有界指标，v5 原始输出仍在临时目录。阶段 0 的缺陷修补与摸底完成；C3/C5 的 SLA、收敛和
 完整交付必须在阶段 3 的 C1–C12 矩阵中关闭，不能记作已通过。
+
+2026-11-30 Stage 1 收口：按优化后的速度优先计划，把收敛判定从单一 -2 硬门槛改为共享分级策略。
+新增 `agent3/convergence.py`：`tight <= -3`、`standard <= -2`、`coarse (-2,-1]`、`diverged > -1`；
+仅 NaN/Inf、invalid、非零退出或残差 > -1 硬拒绝。分析 digest/提示、证据对比、任务耦合、最终审校、
+`vsp_design_study`/`vsp_trim_solve` 默认门槛、前端指标/曲线和 `optimization_metrics.py` 全部引用同一策略；
+digest 与指标上下文同时保留真实残差和 grade，避免把 coarse 冒充 tight。旧的隔离 alpha-sweep 队列仍保留
+独立严格认证。删除临时探测脚本 `agent-stage1-convergence.mjs`。提交 `a3a2256c`。
+
+2026-11-30 Stage 2 深度融合：候选 VSPM 网格带 `geom_id/name/type/mesh_index` 映射，候选芯片在未应用时
+也可点击，切到候选/叠加并高亮、居中该部件；声明式与 Python 候选都携带映射。发送消息时自动注入
+只读现场快照：几何数量、原生单位、选中部件 `TotalSpan/TotalArea/TotalAR/Length/Diameter` 等参数
+（按 `valuesRev` 缓存）和最近操作；3D 工具栏新增“AI”入口，展开 Agent 并预填选中部件诊断草稿，不自动发送。
+候选卡新增“应用到当前模型”和“撤回本次应用”：应用前缓存当前字节，应用走 `agentApplySnapshot` 的
+epoch/revision/base 三重守卫，成功后刷新 3D 与 FLTK 树；撤回用同一守卫恢复应用前字节。Results Viewer
+直连 `.adb/.polar` 后按最大 L/D 自动选工况，并显示 α/CL/CD/L/D 摘要。
+提交 `ea2d9e56`、`edd2cff8`、`98cd4162`、`33f5e4b9`、`4d28d781`。
+
+Stage 1/2 验证：前端 68 文件 / 698 项 + eval 12 项通过；后端 821 项通过；typecheck、190 模块 cycles、
+lint、构建通过；真实浏览器 `agent-vspkit.mjs` 通过（8 站位机身、VSPAERO 设置、控制组）。新增回归覆盖
+收敛分级、候选几何映射/聚焦、应用/撤回守卫、现场维度注入、启动器和最佳 L/D 选点。`agent-engineering-ui.mjs`
+仍是用户未提交修改且依赖外部 `/tmp/webvsp-p1-cached-studies.json`，本阶段未改动、未提交；其自包含修复
+留在 Stage 3。真实模型全矩阵和 Docker 发布仍属于 Stage 4，本阶段不宣称通过。
