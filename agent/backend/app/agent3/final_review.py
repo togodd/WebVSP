@@ -1,8 +1,8 @@
 """An output-only, single model attempt for deterministic final-draft repair."""
 from __future__ import annotations
 
-import os
 from langchain.agents.middleware import AgentMiddleware
+from app.models.reasoning import phase_reasoning_effort
 
 
 class FinalRepairRejected(RuntimeError):
@@ -21,10 +21,8 @@ class FinalReviewMiddleware(AgentMiddleware):
             self.owner._final_repair_calls = 1
             request = request.override(tools=[], tool_choice=None)
         phase = 'delivery' if repair else getattr(self.owner, '_engineering_phase', 'design')
-        effort = os.environ.get('WEBVSP_AGENT_REASONING_'+phase.upper())
+        effort = phase_reasoning_effort(phase)
         if effort:
-            if effort not in {'none', 'minimal', 'low', 'medium', 'high', 'xhigh'}:
-                raise ValueError('Invalid phase reasoning effort')
             request = request.override(model_settings={**request.model_settings, 'reasoning_effort':effort})
         response = handler(request)
         if repair and any(getattr(message, 'tool_calls', None) for message in response.result or []):

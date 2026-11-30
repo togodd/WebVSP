@@ -40,6 +40,7 @@ from app.agent3.workspace_save_guard import SAVE_TOOL, WorkspaceSaveGuard
 from app.agent3.final_verify import audit_final_answer, review_final_answer
 from app.agent3.final_review import FinalReviewMiddleware
 from app.agent3.run_audit import AuditMiddleware, RunAudit, audited_browser_call, result_markers, tool_event
+from app.models.reasoning import DEFAULT_TEMPERATURE, configured_reasoning_effort
 
 
 class _CancelStream(httpx.SyncByteStream):
@@ -113,8 +114,7 @@ def _to_langchain_model(state: Any, token: Any = None, run_id: str | None = None
     # reporting. Keep a bounded low reasoning budget for engineering planning; an
     # explicit empty value asks the provider to choose, and phase overrides remain
     # available through the per-phase environment variables.
-    configured = os.environ.get("WEBVSP_AGENT_REASONING_EFFORT")
-    effort = "low" if configured is None else configured.strip().lower() or None
+    effort = configured_reasoning_effort()
     return ChatOpenAI(
         model=config.model,
         base_url=config.base_url,
@@ -125,7 +125,7 @@ def _to_langchain_model(state: Any, token: Any = None, run_id: str | None = None
         # next to losing the whole task.
         max_retries=0,
         default_headers={"x-opencode-session": config.session, "user-agent": "webvsp-agent/0.1"},
-        temperature=0.0,
+        temperature=DEFAULT_TEMPERATURE,
         reasoning_effort=effort,
     )
 

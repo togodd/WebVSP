@@ -23,6 +23,7 @@ from typing import Any
 import httpx
 
 from app.models.provider_failure import ProviderFailure, classify, http_failure
+from app.models.reasoning import DEFAULT_REASONING_EFFORT, DEFAULT_TEMPERATURE, configured_reasoning_effort
 
 DEFAULT_BASE_URL = "https://opencode.ai/inference/go/openai/v1"
 DEFAULT_MODEL = "deepseek-v4.1-flash"
@@ -59,6 +60,8 @@ class LLMConfig:
             "base_url": self.base_url,
             "model": self.model,
             "session": self.session,
+            "temperature": DEFAULT_TEMPERATURE,
+            "reasoning_effort": configured_reasoning_effort() or "provider_default",
         }
 
 
@@ -96,9 +99,9 @@ class ChatClient:
         self.recorder = recorder
         self.transport = transport
 
-    def chat(self, messages: list[dict[str, str]], *, temperature: float = 0.0,
+    def chat(self, messages: list[dict[str, str]], *, temperature: float = DEFAULT_TEMPERATURE,
              max_tokens: int = 800, kind: str = "chat",
-             reasoning_effort: str | None = "low",
+             reasoning_effort: str | None = DEFAULT_REASONING_EFFORT,
              cancel: threading.Event | None = None) -> dict[str, Any]:
         if not self.config.configured:
             raise LLMError("no API key configured")
@@ -188,9 +191,9 @@ class ChatClient:
         answer (`finish_reason: length`), so an empty reply is retried once with a
         larger budget before giving up.
         """
-        result = self.chat(messages, temperature=0.0, max_tokens=max_tokens, cancel=cancel)
+        result = self.chat(messages, temperature=DEFAULT_TEMPERATURE, max_tokens=max_tokens, cancel=cancel)
         if not result["content"].strip() and result.get("finish_reason") == "length":
-            result = self.chat(messages, temperature=0.0,
+            result = self.chat(messages, temperature=DEFAULT_TEMPERATURE,
                                max_tokens=min(max_tokens * 3, 6000), cancel=cancel)
         text = result["content"].strip()
         if text.startswith("```"):

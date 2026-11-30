@@ -1,5 +1,7 @@
 """Reasoning tokens cost latency; the effort must be configurable, including off."""
 from app.agent3 import langchain_engine
+from app.models.client import LLMConfig
+from app.models.reasoning import configured_reasoning_effort
 
 
 def _effort(monkeypatch, value):
@@ -39,3 +41,21 @@ def test_an_empty_value_sends_no_reasoning_field(monkeypatch):
     monkeypatch.setenv("WEBVSP_AGENT_REASONING_EFFORT", "")
     captured = _effort(monkeypatch, "")
     assert "reasoning_effort" in captured and captured["reasoning_effort"] is None
+
+
+def test_public_config_reports_the_same_deterministic_defaults(monkeypatch):
+    monkeypatch.delenv("WEBVSP_AGENT_REASONING_EFFORT", raising=False)
+    public = LLMConfig("https://example.test/v1", "k", "model", "session").public()
+    assert public["temperature"] == 0.0
+    assert public["reasoning_effort"] == "low"
+    assert configured_reasoning_effort() == "low"
+
+
+def test_an_invalid_reasoning_effort_fails_before_provider_dispatch(monkeypatch):
+    monkeypatch.setenv("WEBVSP_AGENT_REASONING_EFFORT", "law")
+    try:
+        configured_reasoning_effort()
+    except ValueError as error:
+        assert "invalid reasoning effort" in str(error)
+    else:
+        raise AssertionError("invalid effort must be rejected")
