@@ -54,6 +54,10 @@ def test_flattened_action_fields_resolve_without_a_nested_arguments_object(regis
     assert needs_approval(registry, overwrite) is True
     assert needs_approval(registry, ToolCall(name='workspace_io', arguments={
         'action': 'save', 'candidate_ref': 'candidate', 'path': '/work/model.vsp3', 'overwrite': False})) is False
+    stringified = resolve_call(registry, ToolCall(name='vsp_base', arguments={
+        'action': 'blank', 'arguments': '{"name":"stringified"}'}))
+    assert stringified.name == 'design_new_base'
+    assert stringified.arguments == {'name': 'stringified'}
 
 
 def test_skill_layout_sections_route_to_standalone_methods():

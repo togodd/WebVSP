@@ -5,6 +5,7 @@ registry names remain readable in events and continue to decode old checkpoints.
 """
 from __future__ import annotations
 
+import json
 from copy import deepcopy
 from app.agent3.models import ToolCall, ToolSpec
 from app.agent3.tools import ToolError
@@ -184,6 +185,13 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
     if call.name == 'vsp_analyze' and 'action' not in args:
         return call
     action = args.get('action')
+    if isinstance(args.get('arguments'), str):
+        try:
+            parsed = json.loads(args['arguments'])
+        except (TypeError, ValueError) as error:
+            raise ToolError('arguments must be a JSON object, not a malformed string.', code='INVALID_ACTION') from error
+        if isinstance(parsed, dict):
+            args = {**args, 'arguments': parsed}
     if set(args) != {'action','arguments'} or action not in choices or not isinstance(args.get('arguments'),dict):
         raise ToolError('Use a declared action and an arguments object.',code='INVALID_ACTION')
     target = choices[action]

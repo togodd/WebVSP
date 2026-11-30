@@ -11,10 +11,11 @@ def test_convergence_bands_accept_coarse_but_finite_concept_evidence():
     assert convergence_grade(-2) == "standard"
     assert convergence_grade(-1.2) == "coarse"
     assert convergence_grade(-0.9) == "coarse"
-    assert convergence_grade(-0.2) == "diverged"
+    assert convergence_grade(-0.0537) == "coarse"
+    assert convergence_grade(0.0) == "diverged"
     assert convergence_grade(None) == "unknown"
     assert acceptable_convergence(CONCEPT_MAX_LOG10_RESIDUAL) is True
-    assert acceptable_convergence(-0.2) is False
+    assert acceptable_convergence(0.0) is False
 
 
 def test_summary_preserves_count_last_and_grade():

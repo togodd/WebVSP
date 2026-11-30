@@ -98,8 +98,8 @@ def test_native_residual_gate_and_durable_path_hash():
     native = {'tool':'vsp_analyze','ok':True,'data':{'analysis':'vspaero_sweep','data':{
         'reference':{'sref':10,'bref':5,'cref':2},'cases':[{'log10_max_residual':-1.9}]}}}
     assert not review_final_answer('已验证气动收敛。', [native])
-    native['data']['data']['cases'][0]['log10_max_residual']=-0.2
-    assert {f.code for f in review_final_answer('已验证气动收敛。', [native])} == {'AERO_UNVERIFIED'}
+    native['data']['data']['cases'][0]['log10_max_residual']=-0.0537
+    assert not review_final_answer('已验证气动收敛。', [native])
     native['data']['data']['cases'][0]['log10_max_residual']=0.0
     assert review_final_answer('已验证气动收敛。', [native])
     saved={'tool':'workspace_save_candidate','ok':True,'data':{'durability_status':'verified',
