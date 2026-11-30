@@ -73,7 +73,10 @@ class NativeReceipt(Strict):
 
 def execute(tools, args: AnalyzeInput):
     from .validation import _invalid_host
+    from .receipt_schemas import SolverBuild
     source = tools.project_snapshot(args.snapshot_ref)
+    build = (tools.browser("solver_build", {}, SolverBuild).solver_build
+             if args.options.analysis in {"vspaero_sweep", "vspaero_stability"} else None)
     receipt = tools.browser("native_analysis", {
         **tools.payload(source), "model_name": tools.snapshot_label(source),
         "options": args.options.model_dump(exclude_none=True),
@@ -88,6 +91,8 @@ def execute(tools, args: AnalyzeInput):
     if any(len(data) != product.snapshot_size for product, data in decoded):
         raise _invalid_host(detail="Native product size differs")
     evidence = receipt.model_dump(exclude={"products"})
+    if build is not None:
+        evidence["solver_build"] = build
     try:
         evidence_bytes = json.dumps(evidence, allow_nan=False, ensure_ascii=False).encode()
     except (ValueError, TypeError) as error:

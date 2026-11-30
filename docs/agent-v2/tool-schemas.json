@@ -1,7 +1,7 @@
 {
   "count": 19,
-  "bytes": 19700,
-  "sha256": "51f9feb82fc9f3ae026d5ba6bc85b0d07d3d627ab531783aa9c20cf643ebe481",
+  "bytes": 19722,
+  "sha256": "de0f70f54ba130125c6035af4f0af2817882f37a28f3302b0304911ef7e71f66",
   "encoding": "UTF-8; json.dumps ensure_ascii=False, default separators",
   "tools": [
     {
@@ -10,7 +10,7 @@
     },
     {
       "name": "vsp_compare",
-      "bytes": 525
+      "bytes": 547
     },
     {
       "name": "vsp_base",

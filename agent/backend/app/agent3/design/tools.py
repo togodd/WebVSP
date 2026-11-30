@@ -200,7 +200,7 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
             "design_candidate_compare",
             CompareCandidates,
             self.compare,
-            "Diff two stored candidates, or a base snapshot against a candidate, numerically. Parts are matched by native geometry identity and hierarchy path, never by display name; geometry_seen and geometry_complete report the coverage. Pass explicit run_a and run_b for aerodynamic deltas at an equal angle or required CL. The tool checks common solver, flow and reference quantities, and reports raw evidence and no deltas if incompatible.",
+            "Diff frozen models numerically by geometry identity and hierarchy path. geometry_seen/complete report coverage. Pair evidence_a/b for native comp_mass, sweep, stability or native-coupled mission receipts; legacy sweeps use run_a/b. Coefficient deltas require matching solver builds, flow, references and convergence; incompatible evidence returns values and a reason without deltas.",
             effect="read",
         )
 

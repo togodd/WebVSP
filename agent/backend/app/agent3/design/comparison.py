@@ -22,6 +22,7 @@ from app.agent3.models import ToolResult
 
 
 from app.agent3.sweep_comparison import compare_sweeps
+from app.agent3.design.evidence_comparison import compare_evidence
 
 
 from app.domain.schemas import Artifact, TaskStatus, TaskType
@@ -306,6 +307,8 @@ class ComparisonTools:
                 )
             ]
         roles = {"a": self.candidate_role(first), "b": self.candidate_role(second)}
+        engineering = (compare_evidence(self, first, second, args)
+                       if args.evidence_a is not None else None)
         baseline_ref = (
             first.id
             if roles["a"] == "baseline"
@@ -341,6 +344,7 @@ class ComparisonTools:
                 "aero": aero,
                 "aero_note": note,
                 "aero_sources": sources,
+                "engineering": engineering,
                 "save_hint": f"workspace_save_candidate(candidate_ref='{second.id}', path='<project>/v<n>.vsp3') "
                 "keeps the version you just compared.",
             },

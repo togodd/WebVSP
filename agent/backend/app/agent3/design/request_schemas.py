@@ -104,6 +104,8 @@ class CompareCandidates(Strict):
     run_b: Identifier | None = Field(
         default=None, description="Completed analysis run ID for candidate B."
     )
+    evidence_a: Identifier | None = Field(default=None, description="Native analysis or native-coupled mission artifact for A; pair with evidence_b.")
+    evidence_b: Identifier | None = Field(default=None, description="Same analysis type for B; incompatible conditions return no deltas.")
     alpha: Number | None = Field(
         default=None,
         description="Equal-angle comparison; with no target uses the common angle closest to zero.",
@@ -115,13 +117,17 @@ class CompareCandidates(Strict):
 
     @model_validator(mode="after")
     def common_target(self):
+        if (self.evidence_a is None) != (self.evidence_b is None):
+            raise ValueError("Provide both evidence_a and evidence_b.")
+        if self.evidence_a is not None and self.run_a is not None:
+            raise ValueError("Choose native evidence refs or legacy run IDs, not both.")
         if (self.run_a is None) != (self.run_b is None):
             raise ValueError(
                 "Provide both run_a and run_b, or neither for a geometry-only comparison."
             )
         if self.alpha is not None and self.required_cl is not None:
             raise ValueError("Compare at either equal alpha or required CL, not both.")
-        if self.run_a is None and (
+        if self.run_a is None and self.evidence_a is None and (
             self.alpha is not None or self.required_cl is not None
         ):
             raise ValueError("Provide both run IDs to compare aerodynamics.")
