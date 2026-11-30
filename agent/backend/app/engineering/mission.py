@@ -4,6 +4,7 @@ No aircraft-class coefficients: topology is context; aerodynamics, installed mas
 propulsion lapse and rotor figure of merit must be supplied with their provenance.
 """
 from __future__ import annotations
+import json
 import math
 from typing import Literal
 from pydantic import Field, model_validator
@@ -107,6 +108,23 @@ class MissionInput(Input):
     closure_tolerance_kg: Positive = .001
     maximum_mtow_kg: Positive
     empty_mass_source: str = Field(min_length=1, max_length=300)
+
+    @model_validator(mode='before')
+    @classmethod
+    def decode_json_objects(cls, value):
+        # Some OpenAI-compatible tool callers serialize nested objects as JSON text.
+        if isinstance(value, dict):
+            value = dict(value)
+            for key in ('propulsion', 'segments'):
+                if isinstance(value.get(key), str):
+                    try:
+                        parsed = json.loads(value[key])
+                    except json.JSONDecodeError as error:
+                        raise ValueError(f'{key} must be a JSON object or array') from error
+                    if not isinstance(parsed, (dict, list)):
+                        raise ValueError(f'{key} must decode to an object or array')
+                    value[key] = parsed
+        return value
 
     @model_validator(mode='after')
     def consistent(self):

@@ -1,4 +1,5 @@
 import math
+import json
 import pytest
 from pydantic import ValidationError
 from app.engineering.mission import MissionInput, close_mission, integrate_mission
@@ -22,6 +23,16 @@ def test_fixed_wing_energy_and_mass_closure_matches_analytic_constant_drag(confi
     assert result['energy_wh'] == pytest.approx(expected_wh, rel=1e-10)
     assert result['mtow_kg'] == pytest.approx(60+expected_wh/200, abs=.002)
     assert result['converged']
+
+
+def test_mission_accepts_json_text_for_nested_tool_arguments():
+    a = fixture()
+    raw = a.model_dump()
+    raw['propulsion'] = json.dumps(raw['propulsion'])
+    raw['segments'] = json.dumps(raw['segments'])
+    parsed = MissionInput.model_validate(raw)
+    assert parsed.propulsion['main'].kind == 'electric'
+    assert parsed.segments[0].name == 'cruise'
 
 
 def test_wave_drag_is_explicit_increment():
