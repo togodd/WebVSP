@@ -57,7 +57,7 @@ def _typed_actions(registry, name, choices):
     parameters = {'type':'object','properties':properties,'required':['action'],'additionalProperties':False}
     if definitions: parameters['$defs'] = definitions
     description = (' | '.join(action+'('+_brief(registry.get(target).parameters)+')' for action,target in choices.items())+
-                   '. Pass action and its fields at the top level. Fields belong only to the selected action.')
+                   '. Put action and fields at the top level; legacy nested arguments are accepted. Fields belong only to the selected action.')
     if name == 'aircraft_sizing':
         description = ('Explicit SI concept calculations: constraints (stall/cruise/climb/turn/takeoff, optional rotor/OEI); '
             'mission (installed empty mass/source, propulsion, segments and MTOW bounds); tail; priors. '
@@ -127,7 +127,7 @@ def model_specs(registry):
         signatures = []
         for action,target in available.items():
             signatures.append(f'{action}({_brief(registry.get(target).parameters)})' if target != '__schema__' else 'schema(tool, action): full validated input schema for any action')
-        description = ' | '.join(signatures)+'. Put action inputs in arguments. Use knowledge_skill schema when nested fields are unknown. Effects and approvals follow the selected action.'
+        description = ' | '.join(signatures)+'. Action fields go at the top level; legacy nested arguments are accepted. Effects and approvals follow the selected action.'
         if name == 'vsp_design':
             description += ' Ordered native operations: add_geometry, set_parameter, set_airfoil(profile), add_control_surface(deflection_mode), set_container_parameter, set_mass_props, transform_geometry, add_parm_link; inspect native parameter IDs first.'
         if name == 'vsp_job_control':
@@ -159,11 +159,13 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
         target = 'skill.load'
         allowed = set((registry.get(target).parameters.get('properties', {}) if registry.get(target) else {}))
         return call.model_copy(update={'name': target, 'arguments': {key: deepcopy(value) for key, value in args.items() if key in allowed}})
-    # Flattened high-frequency inspect: action and fields are top-level.
-    if call.name in {'vsp_inspect','aircraft_sizing','vsp_compare','vsp_base'} and 'arguments' not in args and isinstance(args.get('action'), str):
+    # Flattened high-frequency tools: action and fields are top-level, while the
+    # legacy {action, arguments} shape above remains accepted for old checkpoints.
+    if call.name in {'vsp_inspect','aircraft_sizing','vsp_compare','vsp_base',
+                     'knowledge_skill','vsp_job_control','workspace_io'} and 'arguments' not in args and isinstance(args.get('action'), str):
         action = args['action']
         if action not in choices:
-            raise ToolError('Use a declared vsp_inspect action.', code='INVALID_ACTION')
+            raise ToolError('Use a declared action.', code='INVALID_ACTION')
         target = choices[action]
         spec = registry.get(target)
         if target != '__schema__' and spec is None:

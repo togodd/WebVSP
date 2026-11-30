@@ -109,6 +109,39 @@ BUILTIN_ALIASES = {
 }
 
 
+# Models frequently ask for a layout as a section of the modeling guide. These
+# tokens are unambiguous built-in layout skills; keep them routed so a section
+# selector never turns a valid layout request into a missing-heading error.
+LAYOUT_SECTIONS = {
+    "conventional": "conventional-aircraft",
+    "tube-and-wing": "conventional-aircraft",
+    "flying-wing": "flying-wing-bwb",
+    "bwb": "flying-wing-bwb",
+    "canard": "canard-twin-boom",
+    "twin-boom": "canard-twin-boom",
+    "supersonic": "supersonic-concept",
+    "evtol": "evtol-propulsion",
+    "rotor": "evtol-propulsion",
+    "redesign": "existing-model-redesign",
+    "existing": "existing-model-redesign",
+}
+
+
+def route_section(name: str, section: Any, available: set[str] | None = None):
+    """Route a layout word used as a section to its standalone built-in skill.
+
+    Returns ``(name, section, routed_from)``. A real section title is never
+    reinterpreted, and an unavailable routed target leaves the original request
+    untouched so the caller can report the actual section error.
+    """
+    if not isinstance(section, str):
+        return name, section, None
+    routed = LAYOUT_SECTIONS.get(section.strip().lower())
+    if not routed or routed == name or (available is not None and routed not in available):
+        return name, section, None
+    return routed, None, section
+
+
 def _prune_builtin_history(store: AgentStore, target_root: Path) -> None:
     """Archive generated versions so existing digest pins remain reviewable/loadable.
 

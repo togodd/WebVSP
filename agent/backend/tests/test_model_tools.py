@@ -35,6 +35,32 @@ def test_stable_tool_surface_covers_every_native_engineering_action(registry):
     assert len(json.dumps(definitions,ensure_ascii=False).encode())<=32_000
 
 
+def test_flattened_action_fields_resolve_without_a_nested_arguments_object(registry):
+    flat = [
+        ('knowledge_skill', {'action': 'load', 'name': 'vsp-parameters', 'section': 'conventional'}, 'skill.load'),
+        ('vsp_job_control', {'action': 'get', 'run_id': 'run-1'}, 'analysis_get_run'),
+        ('workspace_io', {'action': 'read', 'path': '/work/a.txt'}, 'workspace_read'),
+    ]
+    for tool, arguments, target in flat:
+        resolved = resolve_call(registry, ToolCall(name=tool, arguments=arguments))
+        assert resolved.name == target
+        assert resolved.arguments == {key: value for key, value in arguments.items() if key != 'action'}
+    legacy = resolve_call(registry, ToolCall(name='knowledge_skill', arguments={
+        'action': 'load', 'arguments': {'name': 'vsp-parameters'}}))
+    assert legacy.name == 'skill.load' and legacy.arguments == {'name': 'vsp-parameters'}
+
+
+def test_skill_layout_sections_route_to_standalone_methods():
+    from app.agent3.skills import route_section
+    assert route_section('vsp-modeling-recipes', 'conventional')[0] == 'conventional-aircraft'
+    assert route_section('vsp-modeling-recipes', 'BWB')[0] == 'flying-wing-bwb'
+    assert route_section('vsp-modeling-recipes', 'Review')[1] == 'Review'
+    assert route_section('conventional-aircraft', 'conventional') == ('conventional-aircraft', 'conventional', None)
+    assert route_section('vsp-modeling-recipes', 'bwb', {'vsp-modeling-recipes'}) == (
+        'vsp-modeling-recipes', 'bwb', None)
+
+
+
 @pytest.mark.parametrize('tool,action,args,gated',[
     ('workspace_io','save',{'overwrite':False},False),
     ('workspace_io','save',{'overwrite':True},True),

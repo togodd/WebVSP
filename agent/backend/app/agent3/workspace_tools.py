@@ -209,13 +209,10 @@ def register_workspace_tools(registry: Registry, browser_call: Any,
             result.summary = f"已保存候选到 {parsed['path']}{detail}"
         return result
 
-    register("workspace_save_candidate", "Use this tool first when the user supplies a candidate ref and only asks to save it to a specified .vsp3 path. "
-             "Do not preview or inspect the candidate first unless the user asks for a geometry check. "
-             "Creates folders as needed and only replaces an existing file with overwrite=true. "
-             "The result's candidate block (label, derived_from, totals) describes the exact bytes just saved; quote those totals for the saved object, not an earlier candidate. "
-             "Report verified delivery only for the requested path with durability_status=verified and matching expected/durable SHA-256. "
-             "On unknown, say durability is unconfirmed, not that the file was saved or missing. Do not retry automatically, "
-             "fall back to Python, or use a live workspace read as verification. Ask the user to reopen the workspace and check the target before another write.",
+    register("workspace_save_candidate", "Save a candidate_ref to a .vsp3 path; create folders as needed and replace only with overwrite=true. "
+             "Do not preview first unless asked for a geometry check. Quote the returned candidate block (label, derived_from, totals) for the exact saved bytes. "
+             "Claim verified delivery only for the requested path with durability_status=verified and matching SHA-256; on unknown say durability is unconfirmed. "
+             "Never retry automatically or use Python/live read as verification.",
              SaveCandidate, "write", "once", handler=save_candidate)
     register("workspace_mkdir", "Create a folder and any missing parents in the browser workspace. On a partial failure, created_paths shows what already exists and effect_state is unknown; verify before retrying. Use it to keep intermediate models, notes and results in a named project folder.", MakeDir, "write", "auto")
 

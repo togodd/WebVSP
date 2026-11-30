@@ -177,10 +177,13 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         # Models often write `skill@1.2.3`; the version is metadata, not part of the name.
         name = str(args["name"]).split("@", 1)[0].strip()
         pins = getattr(runtime, "_skill_pins", None)
+        requested = args.get("section")
+        routed_from = None
         if pins is not None and name not in pins and name in skills.BUILTIN_ALIASES:
             canonical = skills.BUILTIN_ALIASES[name]
             if canonical in pins:
                 name = canonical
+        name, requested, routed_from = skills.route_section(name, requested, set(pins) if pins is not None else None)
         if pins is not None and name not in pins:
             raise RuntimeError("Skill is not available in the current run. "
                                f"Available: {', '.join(sorted(pins)) or 'none'}")
@@ -191,7 +194,6 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         # result, instead of letting the model imitate them.
         available = {spec.name for spec in registry.specs()}
         missing = [tool for tool in loaded.get("allowed_tools") or [] if tool not in available]
-        requested = args.get("section")
         try:
             index = skills.model_sections(loaded["body"], requested)
         except ValueError as error:
@@ -212,6 +214,7 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                             code="SKILL_SECTION_TOO_LARGE", section=requested)
         return ToolResult(call_id="", ok=True, summary=f"已载入 {loaded['name']}",
                           data={"name": loaded["name"], "version": loaded["version"], "digest": loaded["digest"],
+                                **( {"routed_from_section": routed_from} if routed_from else {} ),
                                 **index, "unavailable_tools": missing,
                                 "tool_precedence": "工具说明与系统规则优先于技能正文；技能里提到的操作若已有专用工具，用专用工具。"})
 

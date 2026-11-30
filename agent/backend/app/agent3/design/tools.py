@@ -131,15 +131,14 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
             host="page", effect="artifact", approval="auto", timeout_s=300)
         from .python_tool import PythonInput, execute
         self.register("vsp_python", PythonInput, lambda a: execute(self, a),
-            "Run Python with openvsp, numpy and scipy on an exact frozen snapshot_ref in an isolated engine. "
-            "Returns stdout, native geometry readback and a new candidate_ref. No live model or user workspace access. "
-            "`vspkit` is pre-imported as `vk`: vk.add_wing/add_fuselage/add_prop/set_airfoil/"
-            "add_control_surface/configure_vspaero/model_summary/find_api/find_parms. Prefer it "
-            "for multi-part or custom builds; each write is read back. The result includes a "
-            "compact model_summary. "
-            "vk.add_wing(name,span,area,taper=1,sweep_le_deg=0,twist_tip_deg=0,sym='xz',x=0); "
-            "Use full OpenVSP APIs for scripts or algorithms; inspect native readbacks and analyse before promoting. "
-            "Network and persistent storage are blocked. Globals are fresh; imported package state persists within this run.",
+            "Run Python with openvsp/numpy/scipy on frozen snapshot_ref in an isolated engine; returns stdout, native readback and candidate_ref. No live model/workspace. vk is pre-imported: "
+            "vk.add_wing(name,span,area,taper=1,sweep_le_deg=0,dihedral_deg=0,twist_tip_deg=0,airfoil='2412',sym='xz',x=0,y=0,z=0,rotate_x=0)->dict; "
+            "vk.add_fuselage(name,length,max_width=None,max_height=None,x=0,y=0,z=0)->dict; "
+            "vk.add_prop(name,diameter,blades=2,x=0,y=0,z=0,normal=(1,0,0),rpm=None,ct=None,cp=None); "
+            "vk.add_control_surface(geom_id,name,u_start=.2,u_end=.8,chord_frac=.25,mode='pitch|roll|yaw|elevon|flap',group_name=None); "
+            "vk.set_airfoil(geom_id,'2412'|{type:'six_series',series:'63',tc,ideal_cl,a}|{type:'cst',upper,lower}|{type:'points',upper,lower}); "
+            "vk.configure_vspaero(sref=,bref=,cref=,xcg=,vinf=,mach=,rho=,geom_set=,...); vk.model_summary(); vk.find_api(keyword); vk.find_parms(geom_id,keyword). "
+            "Every write is read back. Globals are fresh; imported packages persist. Network/storage are blocked.",
             host="page", effect="artifact", approval="auto", timeout_s=300)
         from .comp_mass import CompMassInput, calculate
         self.register("geometry_comp_mass", CompMassInput, lambda a: calculate(self, a),
