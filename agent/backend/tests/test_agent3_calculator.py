@@ -93,6 +93,25 @@ def test_engineering_comments_do_not_change_assignment_validation():
             calculate(expression)
 
 
+def test_tuple_unpacking_and_reassignment_are_supported():
+    assert calculate("a, b = 3, 4; a**2 + b**2") == 25
+    assert calculate("a, b = (3, 4); a*b") == 12
+    assert calculate("x = 1; x = x + 1; x") == 2
+    for expression in ("a, b = 1", "a, a = 1, 2", "a, 2 = 1, 2"):
+        with pytest.raises(ValueError):
+            calculate(expression)
+
+
+def test_isa_and_angle_helpers_are_dimensionally_explicit():
+    assert calculate("isa_temp(0)") == pytest.approx(288.15)
+    assert calculate("isa_rho(0)") == pytest.approx(1.225, rel=1e-3)
+    assert calculate("isa_pressure(11000)") == pytest.approx(22632.1, rel=1e-4)
+    assert calculate("deg(pi/2)") == pytest.approx(90)
+    assert calculate("rad(180)") == pytest.approx(math.pi)
+    with pytest.raises(ValueError):
+        calculate("isa_rho(25000)")
+
+
 def test_the_tool_surfaces_the_intermediates(tmp_path):
     from types import SimpleNamespace
 

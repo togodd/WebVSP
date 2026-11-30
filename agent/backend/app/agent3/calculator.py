@@ -17,7 +17,28 @@ _FUNCTIONS = {name: getattr(math, name) for name in (
     "sqrt", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "log", "log2", "log10",
     "exp", "degrees", "radians", "floor", "ceil", "hypot", "trunc")}
 _FUNCTIONS["pow"] = pow
-_FUNCTIONS.update(abs=abs, min=min, max=max)
+_FUNCTIONS.update(abs=abs, min=min, max=max, sum=lambda *values: sum(values),
+                  deg=math.degrees, rad=math.radians)
+
+
+def _isa(h_m: float) -> tuple[float, float, float]:
+    """ISA temperature (K), pressure (Pa) and density (kg/m3) for 0..20 km."""
+    if not math.isfinite(h_m) or not 0 <= h_m <= 20_000:
+        raise ValueError("ISA altitude must be within 0..20000 m")
+    if h_m <= 11_000:
+        temperature = 288.15 - 0.0065 * h_m
+        pressure = 101_325.0 * (temperature / 288.15) ** 5.25588
+    else:
+        temperature = 216.65
+        pressure = 22_632.1 * math.exp(-9.80665 * (h_m - 11_000) / (287.05287 * temperature))
+    return temperature, pressure, pressure / (287.05287 * temperature)
+
+
+_FUNCTIONS.update(
+    isa_temp=lambda h_m: _isa(h_m)[0],
+    isa_pressure=lambda h_m: _isa(h_m)[1],
+    isa_rho=lambda h_m: _isa(h_m)[2],
+)
 # Accept the common `pi()` spelling as well as the constant `pi`; a model/script
 # that writes a zero-argument call should not lose a turn to a schema retry.
 _FUNCTIONS.update(pi=lambda: math.pi, e=lambda: math.e, tau=lambda: math.tau)
@@ -123,17 +144,38 @@ def _evaluate(expression: str, variables: dict[str, float] | None = None) -> tup
 
         value = None
         assigned: dict[str, float] = {}
+
+        def define(name):
+            if not isinstance(name, str) or not name.isidentifier() or name.startswith("_") or name in _FUNCTIONS or name in _CONSTANTS:
+                raise ValueError(f"{name!r} cannot be redefined")
+            return name
+
         for statement in body:
             if isinstance(statement, ast.Assign):
-                if len(statement.targets) != 1 or not isinstance(statement.targets[0], ast.Name):
-                    raise ValueError("assignments must be a single plain name, e.g. VH = ...")
-                name = statement.targets[0].id
-                if name.startswith("_") or name in _FUNCTIONS or name in _CONSTANTS:
-                    raise ValueError(f"{name!r} cannot be redefined")
-                value = visit(statement.value)
-                names[name] = value
-                assigned[name] = value
-                continue
+                target = statement.targets[0] if len(statement.targets) == 1 else None
+                if isinstance(target, ast.Name):
+                    name = define(target.id)
+                    value = visit(statement.value)
+                    names[name] = value
+                    assigned[name] = value
+                    continue
+                if isinstance(target, (ast.Tuple, ast.List)):
+                    unpacked = target.elts
+                    if not unpacked or len(unpacked) > 16 or not all(isinstance(item, ast.Name) for item in unpacked):
+                        raise ValueError("tuple assignment targets must be plain names")
+                    pair = statement.value
+                    if not isinstance(pair, (ast.Tuple, ast.List)) or len(pair.elts) != len(unpacked):
+                        raise ValueError("tuple assignment needs the same number of values and names")
+                    labels = [define(item.id) for item in unpacked]
+                    if len(set(labels)) != len(labels):
+                        raise ValueError("tuple assignment repeats a name")
+                    values = [visit(item) for item in pair.elts]
+                    for label, item in zip(labels, values):
+                        names[label] = item
+                        assigned[label] = item
+                    value = values[-1]
+                    continue
+                raise ValueError("assignments must be a single plain name or a name tuple, e.g. VH = ...")
             if isinstance(statement, ast.Expr):
                 value = visit(statement.value)
                 continue
