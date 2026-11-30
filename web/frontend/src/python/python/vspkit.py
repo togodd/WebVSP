@@ -458,6 +458,7 @@ def add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=
         v is not None and (not math.isfinite(v) or v <= 0) for v in (length,max_width,max_height)
     ):
         raise ValueError('Fuselage dimensions must be positive; supply both width and height')
+    rows = _fuselage_sections(length, sections) if sections is not None else None
     g = _api("AddGeom")("FUSELAGE", "")
     _api("SetGeomName")(g, name)
     masks = {'none': 0, 'xz': vsp.SYM_XZ, 'xy': vsp.SYM_XY, 'yz': vsp.SYM_YZ}
@@ -466,8 +467,7 @@ def add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=
     _set(g, 'Sym_Planar_Flag', 'Sym', masks[sym])
     _set(g, "Length", "Design", float(length))
     surf = _api("GetXSecSurf")(g, 0)
-    if sections is not None:
-        rows = _fuselage_sections(length, sections)
+    if rows is not None:
         while _api("GetNumXSec")(surf) > len(rows):
             _api("CutXSec")(g, _api("GetNumXSec")(surf) - 1)
             surf = _api("GetXSecSurf")(g, 0)
@@ -543,14 +543,17 @@ def add_prop(name, diameter, blades=2, x=0.0, y=0.0, z=0.0, normal=(1,0,0),
         raise ValueError('Positive diameter and integer blade count required')
     if any(v is not None for v in (rpm,ct,cp)) and any(v is None for v in (rpm,ct,cp)):
         raise ValueError('Actuator disk requires explicit rpm, ct and cp together')
+    axis = {'x': (1,0,0), 'y': (0,1,0), 'z': (0,0,1)}.get(normal.lower()) if isinstance(normal, str) else normal
+    if not isinstance(axis, (list, tuple)) or len(axis) != 3:
+        raise ValueError('Propeller normal must be one of x/y/z or a three-value vector')
+    nx,ny,nz = (float(value) for value in axis)
+    if not all(math.isfinite(v) for v in (nx,ny,nz)) or nx*nx+ny*ny+nz*nz == 0:
+        raise ValueError('A finite nonzero propeller normal is required')
     g = _api("AddGeom")("PROP", "")
     _api("SetGeomName")(g, name)
     _set(g, "Diameter", "Design", float(diameter))
     _set(g, "NumBlade", "Design", int(blades))
     _set(g, 'Sym_Planar_Flag', 'Sym', 0)
-    nx,ny,nz = normal
-    if not all(math.isfinite(v) for v in normal) or nx*nx+ny*ny+nz*nz == 0:
-        raise ValueError('A finite nonzero propeller normal is required')
     _set(g, 'Y_Rel_Rotation', 'XForm', -math.degrees(math.atan2(nz,math.hypot(nx,ny))))
     _set(g, 'Z_Rel_Rotation', 'XForm', math.degrees(math.atan2(ny,nx)))
     for key, value in (("X_Rel_Location", x), ("Y_Rel_Location", y), ("Z_Rel_Location", z)):
@@ -719,14 +722,14 @@ def add_control_surface(geom_id, name, u_start=0.2, u_end=0.8, chord_frac=0.25,
         raise ValueError('Unknown control mode')
     if mode == 'elevon' and cs_group is not None:
         raise ValueError('An elevon needs two new groups; do not pass cs_group')
+    copies = vsp.GetTotalNumSurfs(geom_id)//vsp.GetNumMainSurfs(geom_id)
+    if copies > 2: raise ValueError('Multiple symmetry planes need explicit native per-copy gains')
     # Validate before the first native mutation: a rejected mode must not leave
     # a stray SubSurf in the frozen candidate.
     ss = _api("AddSubSurf")(geom_id, vsp.SS_CONTROL, 0)
     vsp.SetSubSurfName(ss, name)
     for key, value in {'UStart': u_start, 'UEnd': u_end, 'Length_C_Start': chord_frac}.items():
         _write_parm(_parm(ss, key, 'SS_Control'), value)
-    copies = vsp.GetTotalNumSurfs(geom_id)//vsp.GetNumMainSurfs(geom_id)
-    if copies > 2: raise ValueError('Multiple symmetry planes need explicit native per-copy gains')
     label = group_name or name
     if mode == 'elevon':
         definitions = [('pitch', label), ('roll', label + '_Roll')]

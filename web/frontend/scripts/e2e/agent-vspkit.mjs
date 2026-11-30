@@ -65,6 +65,14 @@ assert abs(vsp.GetParmVal(wing['geom_id'],'Twist','XSec_1')+2) < 1e-8
 pointed = vk.add_wing('Pointed', 3, 3, taper=0, x=5)
 assert pointed['id'] == pointed['geom_id']
 assert pointed['span'] == 3 and pointed['area'] == 3
+axis_prop = vk.add_prop('Axis prop', .4, blades=2, x=2, normal='z', rpm=3000, ct=.05, cp=.02)
+assert axis_prop['id'] == axis_prop['geom_id']
+before = vsp.GetNumGeoms()
+try:
+    vk.add_prop('Bad prop', .4, normal='diagonal')
+except ValueError:
+    pass
+assert vsp.GetNumGeoms() == before
 `, 'vspkit-regression')
     const massBuilt = await api.runIsolatedPython({ bytes: blank.bytes, name: 'mass-helper' }, `
 import json
