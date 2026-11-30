@@ -30,8 +30,10 @@ Native XForm uses X_Rel_Location/Y_Rel_Location/Z_Rel_Location and Abs_Or_Reliti
 For a rigid translation of an existing geometry and all native attached descendants, call
 `vk.translate_geometry(geom_id, dx=0, dy=0, dz=0)` once. Its receipt verifies the topology
 and reports each descendant's bbox delta plus `followed_parent`; do not enumerate Attach
-parameters, every bbox, or unrelated propeller children. When the receipt matches the
-requested transform, save the requested file immediately.
+parameters or every bbox. Rows under `descendant_geometries` are the ones that followed;
+IDs under `unfollowed_descendant_ids` retained their native transforms and must not be
+moved manually. When the receipt matches the requested transform, save the requested file
+immediately.
 
 ## Single-panel wings resolve the station for you
 

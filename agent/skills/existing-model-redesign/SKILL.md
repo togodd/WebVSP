@@ -16,9 +16,7 @@ if not wings:
 print(vk.find_parms(wings[0], 'Sweep'))
 ```
 
-When moving an existing part without changing attachment relationships, use one
-`vk.translate_geometry(geom_id, dx, dy, dz)` call. The helper preserves topology and checks
-the world-bbox delta of attached descendants. Do not replace it with repeated `GetParm`,
-`GetGeomBBox`, or per-child probes. The helper receipt plus `model_summary` is sufficient
-evidence; save the requested candidate before pursuing unrelated geometry.
+Use one `vk.translate_geometry(geom_id, dx, dy, dz)` call for a topology-preserving move.
+Its followed rows and `unfollowed_descendant_ids` are sufficient evidence; do not probe
+`GetParm` or bboxes per child. Save the requested candidate before unrelated inspection.
 

@@ -899,13 +899,20 @@ def translate_geometry(geom_id, dx=0.0, dy=0.0, dz=0.0, include_details=False):
         return row
 
     descendant_rows = [child_result(child) for child in descendants]
+    followed_rows = [row for row in descendant_rows if row['followed_parent'] is True]
+    unfollowed_ids = [row['geom_id'] for row in descendant_rows if row['followed_parent'] is not True]
     return {
         'geom_id': geom_id,
         'requested_delta': {'x': float(dx), 'y': float(dy), 'z': float(dz)},
         'location': actual,
         'parent_id': parent,
-        'descendant_geometries': descendant_rows,
-        'followed_count': sum(row['followed_parent'] is True for row in descendant_rows),
+        'descendant_geometries': followed_rows,
+        'followed_count': len(followed_rows),
+        'unfollowed_descendant_ids': unfollowed_ids,
+        'descendant_policy': (
+            'Only listed descendant_geometries followed the native translation. '
+            'unfollowed_descendant_ids retained their native transforms and must not be moved manually.'
+        ),
         'topology_preserved': True,
     }
 
