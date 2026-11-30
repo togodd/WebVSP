@@ -96,10 +96,10 @@ Nginx 在所有路径发送 COOP/COEP/CORP；哈希 assets 长期 immutable，WA
 追踪包含 thread/session、WebVSP run、模型/版本与批次元数据；客户端对大附件、二进制和
 凭据字段脱敏/限长。追踪故障不会重试原生写入。
 
-模型获得固定 19 个工具入口；`aircraft_sizing` 提供约束与任务闭合，`vsp_analyze`
+模型获得固定 22 个工具入口，高频入口提供直接类型化参数；`aircraft_sizing` 提供约束与任务闭合，`vsp_analyze`
 提供原生质量、气动和操稳，`vsp_python` 在隔离候选中运行。历史处理器与公开 API 保留兼容。
 工程筛选或计算成功不自动证明任务可行、实际质量重心或动态稳定。实时应用、覆盖/删除、
 实时 Python 与预算增加按动作审批；隔离 Python 不修改实时模型。
 
 十二用例评估必须使用临时 home、独立端口和串行浏览器上下文；参见
-[评估说明](../../agent/evals/README.md)、[当前收尾计划](../../docs/AGENT_V2_COMPLETION_PLAN.md)。
+[评估说明](../../agent/evals/README.md)、[当前五阶段计划](../../docs/agent-v2/OPTIMIZATION_EXECUTION.md)。

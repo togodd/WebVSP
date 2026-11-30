@@ -14,6 +14,14 @@ the shared frontend must remain unchanged while the matrix runs. Remote reconcil
 errors are recorded without skipping later cases. `driver_exit=0` means the driver finished,
 not that engineering requirements passed. The independent judge remains null.
 
+The current manifest separates engineering checks from efficiency acceptance: C1/C2/C8
+allow 4 model calls and less than 30 seconds; C5/C6/C7 allow 12 and less than 150 seconds;
+the other cases allow 16 and less than 240 seconds. The harness timeout is a collection
+limit, not a relaxed performance target. Report `sla`, Python failure rate and schema
+lookups alongside the engineering result. Cached remote spans can be reconciled again
+without replaying a model or native operation. Missing LangSmith aggregate counters fall
+back to recorded callback usage; conflicting nonzero usage sources remain failures.
+
 `complex-cases.json` contains the maintained engineering cases. The evidence, preflight and
 judge modules use only Node built-ins; their contract tests run as part of `npm test` in
 `web/frontend`. They evaluate evidence and provider readiness; a successful turn alone does
