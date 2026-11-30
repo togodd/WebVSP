@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { agentBase } from '../api'
 import { useLocale } from '../../i18n'
 import { engineeringPlots, type EvidencePlot } from './engineeringPlots'
@@ -42,6 +43,7 @@ export function EngineeringEvidence({ data, projectId }: { data: Record<string, 
   const [busy, setBusy] = useState(false)
   const [selected, setSelected] = useState('lift')
   const [viewerSummary, setViewerSummary] = useState('')
+  const [imageOpen, setImageOpen] = useState(false)
   const [loaded, setLoaded] = useState<Record<string, Record<string, unknown>>>({})
   const image = record(data.view_image)
   const products = analysisProducts(data)
@@ -70,6 +72,12 @@ export function EngineeringEvidence({ data, projectId }: { data: Record<string, 
     })
     return () => { cancelled = true }
   }, [pendingKey, projectId])
+  useEffect(() => {
+    if (!imageOpen) return
+    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setImageOpen(false) }
+    window.addEventListener('keydown', close)
+    return () => window.removeEventListener('keydown', close)
+  }, [imageOpen])
   async function view(product: Product) {
     setBusy(true); setError('')
     try {
@@ -103,7 +111,16 @@ export function EngineeringEvidence({ data, projectId }: { data: Record<string, 
   const plots = engineeringPlots(data, hydrated)
   const plot = plots.find(p => p.id === selected) ?? plots[0]
   return <div className="wb-engineering-evidence">
-    {typeof image.artifact_ref === 'string' && <a href={rawUrl(projectId, image.artifact_ref)} target="_blank" rel="noreferrer"><img src={rawUrl(projectId, image.artifact_ref)} alt="Native top, side, front and isometric engineering views" loading="lazy" style={{ width: '100%', maxWidth: 720 }} /></a>}
+    {typeof image.artifact_ref === 'string' && <>
+      <button type="button" className="wb-evidence-image" onClick={() => setImageOpen(true)} aria-label={l('放大工程四视图', 'Enlarge engineering views')}>
+        <img src={rawUrl(projectId, image.artifact_ref)} alt="Native top, side, front and isometric engineering views" loading="lazy" />
+      </button>
+      {imageOpen && createPortal(<div className="wb-evidence-lightbox" role="dialog" aria-modal="true"
+        aria-label={l('原生工程四视图', 'Native engineering views')} onClick={() => setImageOpen(false)}>
+        <button type="button" aria-label={l('关闭', 'Close')} onClick={() => setImageOpen(false)}>×</button>
+        <img src={rawUrl(projectId, image.artifact_ref)} alt="Native top, side, front and isometric engineering views" />
+      </div>, document.body)}
+    </>}
     {plot && <><div role="tablist" aria-label="Native engineering plots">{plots.map(p => <button key={p.id} type="button" role="tab" aria-selected={plot.id===p.id} onClick={() => setSelected(p.id)}>{p.title}</button>)}</div>
       <div role="tabpanel" aria-label={plot.title}><ReceiptPlot plot={plot} /></div></>}
     {adbs.map(product => <button type="button" key={product.artifact_ref} className="wb-link" disabled={busy} onClick={() => void view(product)}>3D Cp / wake · {product.name}</button>)}

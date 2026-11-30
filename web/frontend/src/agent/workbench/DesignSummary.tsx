@@ -9,13 +9,18 @@ import { useCandidateView } from '../candidateView'
 import { agentBase } from '../api'
 
 /** Show only measured receipt values; absent measurements stay absent. */
-export function DesignSummary({ data, projectId }: { data: Record<string, unknown>; projectId: string }) {
+export function DesignSummary({ data, projectId, embedded = false }: {
+  data: Record<string, unknown>; projectId: string; embedded?: boolean
+}) {
   const [busy, setBusy] = useState(false), [error, setError] = useState('')
   const zh = useLocale(state => state.locale) === 'zh'
   const l = (cn: string, en: string) => zh ? cn : en
   const model = record(data.model_summary), wing = record(model.wing), digest = record(data.digest)
   const metrics = engineeringMetrics(data).slice(0, 8)
-  for (const [key, value] of [['b (native)', wing.span], ['S (native²)', wing.area], ['AR', wing.ar], ['MAC (native)', wing.mac]] as const) {
+  const unit = typeof data.length_unit === 'string' ? data.length_unit : 'native'
+  for (const [key, value] of [[l('翼展', 'Span') + ` (${unit})`, wing.span],
+    [l('面积', 'Area') + ` (${unit}²)`, wing.area], ['AR', wing.ar],
+    ['MAC' + ` (${unit})`, wing.mac]] as const) {
     if (typeof value === 'number' && Number.isFinite(value)) metrics.push({ key, value, context: 'native geometry readback' })
   }
   const candidate = typeof data.candidate_ref === 'string' ? data.candidate_ref : undefined
@@ -40,10 +45,10 @@ export function DesignSummary({ data, projectId }: { data: Record<string, unknow
     const live = useStore.getState().geomsById[id]
     if (live) { useStore.getState().select(id); useStore.getState().requestView('center') }
   }
-  return <section className="wb-design-summary" aria-label={l('工程结果', 'Engineering result')}>
-    <b>{l('工程结果', 'Engineering result')}</b>
+  return <section className={`wb-design-summary${embedded ? ' is-embedded' : ''}`} aria-label={l('工程结果', 'Engineering result')}>
+    {!embedded && <b>{l('工程结果', 'Engineering result')}</b>}
     {metrics.length > 0 && <dl className="wb-metrics">{metrics.map((metric, i) => <div key={metric.key+i} title={metric.context}>
-      <dt>{metric.key}</dt><dd>{metric.value.toPrecision(4)}</dd>
+      <dt>{metricLabel(metric.key, l)}</dt><dd>{metric.value.toPrecision(4)}</dd>
     </div>)}</dl>}
     {geometry.length > 0 && <div className="wb-geometry-links">{geometry.map(geom => {
       const id = String(geom.id), live = useStore.getState().geomsById[id]
@@ -61,4 +66,14 @@ export function DesignSummary({ data, projectId }: { data: Record<string, unknow
     <EngineeringEvidence data={data} projectId={projectId} />
     {error && <p role="alert">{error}</p>}
   </section>
+}
+
+function metricLabel(key: string, l: (cn: string, en: string) => string) {
+  const names: Record<string, [string, string]> = {
+    cl: ['CL', 'CL'], cd: ['CD', 'CD'], cmy: ['Cm', 'Cm'], ld: ['L/D', 'L/D'],
+    CL_Alpha: ['CLα', 'CLα'], CMy_Alpha: ['Cmα', 'Cmα'], X_np: ['中性点', 'Neutral point'],
+    Cn_Beta: ['Cnβ', 'Cnβ'], Cl_Beta: ['Clβ', 'Clβ'],
+  }
+  return key.replace(/\b(cl|cd|cmy|ld|CL_Alpha|CMy_Alpha|X_np|Cn_Beta|Cl_Beta)\b/g,
+    name => l(...(names[name] ?? [name, name])))
 }

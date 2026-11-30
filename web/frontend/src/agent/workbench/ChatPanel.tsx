@@ -3,6 +3,8 @@ import { InlineToolCall } from './InlineToolCall'
 import { formatTokens, statusText } from './presentation'
 import { ReplyEvent } from './ReplyEvent'
 import { TaskProgress } from './TaskProgress'
+import { collectTurnDeliverable } from './delivery'
+import { TurnDeliverableCard } from './TurnDeliverableCard'
 import type { AgentThreadController } from './useAgentThread'
 export function ChatPanel({
   controller,
@@ -87,6 +89,7 @@ export function ChatPanel({
               </div>
             )
           }
+          const deliverable = collectTurnDeliverable(entry.parts.filter(part => part.kind === 'tool'))
           return (
             <article
               key={entry.key}
@@ -114,6 +117,7 @@ export function ChatPanel({
                   </Fragment>
                 ),
               )}
+              {projectId && deliverable && <TurnDeliverableCard deliverable={deliverable} projectId={projectId} />}
             </article>
           )
         })}

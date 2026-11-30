@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { restoreAgentWorkspaceBatch } from '../workspaceBridge'
 import type { ToolRecord } from './transcript'
-import { DesignSummary } from './DesignSummary'
 
 type Localize = (chinese: string, english: string) => string
 
@@ -118,7 +117,6 @@ export function InlineToolCall({ record, ended, l, onOpen, projectId, onWorkspac
     {stageLabels[stage] ?? stage}{typeof record.progress?.payload.solver_launches === 'number' ? ` · ${l('求解次数', 'Solves')} ${record.progress.payload.solver_launches}` : ''}
     {typeof record.progress?.payload.detail === 'string' && <small>{record.progress.payload.detail}</small>}
   </div>}
-  {result?.ok === true && projectId && data && <DesignSummary data={data} projectId={projectId} />}
   {canUndo && <div className="wb-tool-body wb-receipt-actions">
     {!undo.restored && <button type="button" className="wb-link" disabled={undo.busy} onClick={() => void restore()}>{l('撤销清理', 'Undo cleanup')}</button>}
     {onWorkspace && <button type="button" className="wb-link" onClick={onWorkspace}>{l('查看工作区', 'View workspace')}</button>}
