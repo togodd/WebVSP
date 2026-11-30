@@ -19,7 +19,24 @@ class StudyVariable(Strict):
         return self
 
 
-class StudyInput(Strict):
+class FlightSettings(Strict):
+    settings: dict[Literal['MachStart', 'Vinf', 'Rho', 'Xcg', 'Ycg', 'Zcg', 'Sref', 'bref', 'cref', 'RefFlag', 'BetaStart', 'ReCref'], Number] = Field(default_factory=dict, max_length=12)
+
+    @model_validator(mode='after')
+    def physical_settings(self):
+        for key in ('Vinf', 'Rho', 'Sref', 'bref', 'cref', 'ReCref'):
+            if key in self.settings and self.settings[key] <= 0:
+                raise ValueError(f'{key} must be positive')
+        if self.settings.get('MachStart', 0) < 0:
+            raise ValueError('MachStart must be nonnegative')
+        if any(key in self.settings for key in ('Sref', 'bref', 'cref')) and self.settings.get('RefFlag') != 0:
+            raise ValueError('Explicit dimensions require RefFlag=0')
+        if 'RefFlag' in self.settings and self.settings['RefFlag'] not in (0, 1):
+            raise ValueError('RefFlag must be 0 or 1')
+        return self
+
+
+class StudyInput(FlightSettings):
     snapshot_ref: Identifier
     method: Literal['grid', 'target', 'minimize', 'maximize']
     variables: list[StudyVariable] = Field(min_length=1,max_length=2)
@@ -46,7 +63,7 @@ class StudyInput(Strict):
         return self
 
 
-class TrimInput(Strict):
+class TrimInput(FlightSettings):
     snapshot_ref: Identifier
     control_group_index: int = Field(ge=0,le=99)
     required_cl: Number = Field(gt=0,le=5)
@@ -112,6 +129,11 @@ def evaluate(x, trim=False):
             if not vsp.ValidParm(p) or not vsp.GetParmActiveFlag(p) or not vsp.GetParmLowerLimit(p)<=v<=vsp.GetParmUpperLimit(p): raise ValueError('Invalid native study variable')
             if abs(vsp.SetParmValUpdate(p,v)-v)>1e-8*max(1,abs(v)): raise ValueError('Study parameter recomputed/clamped')
     settings=vsp.FindContainer('VSPAEROSettings',0)
+    for name,requested in cfg['settings'].items():
+        parm=vsp.FindParm(settings,name,'VSPAERO')
+        if not parm or not vsp.GetParmLowerLimit(parm)<=requested<=vsp.GetParmUpperLimit(parm): raise ValueError('Invalid native flight setting '+name)
+        actual=vsp.SetParmValUpdate(parm,requested)
+        if abs(actual-requested)>1e-8*max(1,abs(requested)): raise ValueError('Native flight setting clamped '+name)
     vsp.SetParmValUpdate(vsp.FindParm(settings,'CpSliceFlag','VSPAERO'),0)
     for analysis in ['VSPAEROComputeGeometry','VSPAEROSweep']:
         vsp.SetAnalysisInputDefaults(analysis)
@@ -121,7 +143,7 @@ def evaluate(x, trim=False):
         elif kind==2: vsp.SetDoubleAnalysisInput(analysis,key,[float(val)])
         else: raise ValueError('Unexpected analysis type '+key)
     for input_name,v in {'UseModeFlag':0,'GeomSet':cfg['geom_set'],'ThinGeomSet':cfg['thin_geom_set']}.items(): set_input('VSPAEROComputeGeometry',input_name,v)
-    for input_name,v in {'UseModeFlag':0,'GeomSet':cfg['geom_set'],'ThinGeomSet':cfg['thin_geom_set'],'CGUseModeFlag':0,'NCPU':1,'UnsteadyType':0,'PropBladesMode':0,'NoiseCalcFlag':0,'StopBeforeRun':0,
+    for input_name,v in {**cfg['settings'],'UseModeFlag':0,'GeomSet':cfg['geom_set'],'ThinGeomSet':cfg['thin_geom_set'],'CGUseModeFlag':0,'NCPU':1,'UnsteadyType':0,'PropBladesMode':0,'NoiseCalcFlag':0,'StopBeforeRun':0,
         'AlphaStart':alpha,'AlphaEnd':alpha,'AlphaNpts':1,'BetaNpts':1,'MachNpts':1,'ReCrefNpts':1,'WakeNumIter':cfg['wake_iterations'],'FixedWakeFlag':0}.items(): set_input('VSPAEROSweep',input_name,v)
     if trim: vsp.WriteVSPFile('/work/trim-before-solve.vsp3',0)
     else: vsp.WriteVSPFile('/work/study-before-solve.vsp3',0)
@@ -131,9 +153,12 @@ def evaluate(x, trim=False):
     if len(histories)!=1: raise ValueError('Incomplete native study history')
     rid=histories[0]
     if abs(value(rid,'FC_AoA_')-alpha)>1e-4: raise ValueError('Native alpha differs')
+    effective={key:value(rid,name) for key,name in {'MachStart':'FC_Mach_','BetaStart':'FC_Beta_','Vinf':'FC_Vinf_','Rho':'FC_Rho_','Xcg':'FC_Xcg_','Ycg':'FC_Ycg_','Zcg':'FC_Zcg_','Sref':'FC_Sref_','bref':'FC_Bref_','cref':'FC_Cref_'}.items()}
+    for name,requested in cfg['settings'].items():
+        if name in effective and abs(effective[name]-requested)>1e-4*max(1,abs(requested)): raise ValueError('Effective native flight condition differs: '+name)
     residual=value(rid,'log10( MaxResidual )')
     if residual>cfg['max_log10_residual']: raise ValueError('Native study point is not converged: '+str(residual))
-    row={'x':x,'alpha_deg':alpha,**{k:value(rid,n) for k,n in metric_names.items()},'log10_max_residual':residual,
+    row={'x':x,'alpha_deg':alpha,'effective_flight_settings':effective,**{k:value(rid,n) for k,n in metric_names.items()},'log10_max_residual':residual,
         'reference':{k:value(rid,n) for k,n in {'sref':'FC_Sref_','bref':'FC_Bref_','cref':'FC_Cref_','xcg':'FC_Xcg_','ycg':'FC_Ycg_','zcg':'FC_Zcg_'}.items()}}
     if row['cd']<=0 or min(row['reference'][k] for k in ['sref','bref','cref'])<=0: raise ValueError('Invalid aerodynamic/reference values')
     # Save the unmeshed native variant associated with this actual solve.
