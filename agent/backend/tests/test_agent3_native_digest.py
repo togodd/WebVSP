@@ -177,6 +177,7 @@ def test_batch_analyses_share_one_frozen_source_and_return_one_compact_result():
     assert [item['analysis'] for item in result.data['batch']] == ['vspaero_stability', 'comp_mass']
     assert result.data['solver_launches'] == 2
     assert all(item['digest']['snapshot_sha256'] == 'a' * 64 for item in result.data['batch'])
+    assert all('data' not in item and 'results' not in item for item in result.data['batch'])
     assert calls.count('native_analysis') == 2
     assert {record.type for record in records} == {'native_analysis_json'}
 

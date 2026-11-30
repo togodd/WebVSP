@@ -288,7 +288,13 @@ def execute(tools, args: AnalyzeInput):
         summary, payload, effect = _analyze_one(tools, source, options)
         committed = committed or effect == 'committed'
         launches += payload.get('solver_launches') or 0
-        items.append({'summary': summary, 'effect': effect, **payload})
+        items.append({
+            'summary': summary, 'effect': effect, 'analysis': options.analysis,
+            'digest': payload.get('digest'), 'evidence': payload.get('evidence'),
+            'products': payload.get('products', []),
+            'solver_launches': payload.get('solver_launches'),
+            **({'cache_hit': True} if payload.get('cache_hit') else {}),
+        })
     return _result(
         'Completed a native analysis batch on one frozen model',
         {'batch': items, 'analysis_count': len(items), 'solver_launches': launches},
