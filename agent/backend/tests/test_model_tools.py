@@ -7,6 +7,7 @@ from app.agent3.langchain_engine import _tool_from_spec
 from app.agent3.model_tools import ACTIONS, model_specs, resolve_call, needs_approval
 from app.agent3.models import ToolCall
 from app.agent3.store import AgentStore
+from app.agent3.tools import ToolError
 from app.agent3.tools_impl import build_registry
 from app.store.sqlite_store import Database
 
@@ -96,6 +97,12 @@ def test_flattened_inspect_and_native_analyze_skip_schema_round_trips(registry):
     }))
     assert native.name == 'vsp_analyze'
     assert native.arguments['options']['analysis'] == 'comp_mass'
+    with pytest.raises(ToolError, match='Frozen snapshots') as frozen:
+        resolve_call(registry, ToolCall(name='vsp_inspect', arguments={
+            'action': 'geometry', 'model_ref': 'base_frozen', 'geometry_id': 'wing',
+            'include': ['parameters'],
+        }))
+    assert frozen.value.data['code'] == 'FROZEN_SNAPSHOT'
     sizing = next(s for s in model_specs(registry) if s.name == 'aircraft_sizing')
     assert 'segments' in sizing.parameters['properties']
     assert 'operating_points' in sizing.parameters['properties']

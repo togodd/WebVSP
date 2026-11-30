@@ -170,6 +170,14 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
         spec = registry.get(target)
         if target != '__schema__' and spec is None:
             raise ToolError('This action requires a browser-bound run.', code='ACTION_UNAVAILABLE')
+        if target == 'geometry_inspect' and isinstance(args.get('model_ref'), str) \
+                and args['model_ref'].startswith(('base_', 'candidate_')):
+            raise ToolError(
+                'Frozen snapshots are not the current live model. Use '
+                'vsp_inspect(action="candidate", candidate_ref=..., geometry_id=...) instead.',
+                code='FROZEN_SNAPSHOT',
+                candidate_ref=args['model_ref'],
+            )
         return call.model_copy(update={'name': target, 'arguments': {key: deepcopy(value) for key, value in args.items()
                                                                    if key != 'action'}})
     # Old persisted calls to the native vsp_analyze retain their original shape.
