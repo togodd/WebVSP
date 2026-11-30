@@ -1234,7 +1234,7 @@ bool TryLiveApiBridge( const Job &j )
             if ( shape == "siv" && !as_int( 1, number ) ) return Result( j.id, "Invalid integer argument", "" );
             if ( shape == "ssvi" && !as_int( 3, number ) ) return Result( j.id, "Invalid integer argument", "" );
             vector< vec3d > first;
-            if ( !as_vec3d_list( items[2], first ) ) return Result( j.id, "Invalid point list", "" );
+            if ( !as_vec3d_list( items[shape == "svv" ? 1 : 2], first ) ) return Result( j.id, "Invalid point list", "" );
             if ( shape == "svv" )
             {
                 vector< vec3d > second;
