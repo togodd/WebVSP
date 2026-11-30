@@ -120,8 +120,9 @@ Provider公开capabilities.vision，显式模型目录或WEBVSP_AGENT_VISION覆�
 3 个成功回执并通过 Trace 对账。C2 为 4 次模型调用、5 次 dispatch（1 次可恢复计算错误）并通过。
 C3 使用 1800 秒预算、24 次 Python 配额继续实测，在 908 秒、26 次模型调用/29 个工具回执后
 被模型 provider 429 中断；此前 11 次工具失败、23 次 Python API 探测，未保存目标文件或完成
-所需原生分析，故不记为通过。C4–C12 因同一 provider 配额未运行。补充技能中的控制面
-Python 调用顺序与 API 边界，减少后续探测；该补充不回填 C3 结果。
+所需原生分析，故不记为通过。C8 在 6 次模型调用/11 次 dispatch 内完成澄清与越权拒绝，
+独立检查通过。C4/C5/C6/C7/C9/C10/C11/C12 的最终矩阵串行运行中；未完成用例不记为通过。
+补充技能中的控制面 Python 调用顺序与 API 边界，减少后续探测；该补充不回填 C3 结果。
 全栈门禁：后端 769 项、前端 676 项 + eval 12 项、ruff/typecheck/cycles/lint/Python-live/queue 通过；
 API 审计 780/122/0，文档 71/0，Python cycles 121/0，vendored Python 模块一致。
 Docker 单端口镜像 `webvsp:agent-optimization`/`webvsp-agent:agent-optimization` 已重建并启动，
