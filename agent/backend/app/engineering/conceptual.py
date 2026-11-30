@@ -7,6 +7,9 @@ G = 9.80665
 
 
 def constraints(a, rho: float) -> dict:
+    if a.operating_points or a.rotor:
+        from app.engineering.constraint_envelope import envelope
+        return envelope(a, constraints)
     k = 1 / (math.pi * a.oswald_efficiency * a.aspect_ratio)
     stall_ws = .5 * rho * a.stall_speed_mps ** 2 * a.cl_max
     grid = a.wing_loadings_n_m2 or [stall_ws * f for f in (.25,.4,.55,.7,.85,1)]

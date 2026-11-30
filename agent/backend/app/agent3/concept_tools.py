@@ -17,7 +17,36 @@ class Input(BaseModel):
     model_config = ConfigDict(strict=True, extra='forbid', allow_inf_nan=False)
 
 
+class ConstraintPoint(Input):
+    name: str = Field(min_length=1,max_length=80)
+    altitude_m: float = Field(ge=-500,le=20000)
+    weight_fraction: float = Field(gt=0,le=1)
+    cruise_speed_mps: Positive | None = None
+    available_thrust_weight: Positive | None = None
+    available_power_weight_w_n: Positive | None = None
+
+
+class TransitionPoint(Input):
+    speed_mps: Positive
+    wing_lift_fraction: float = Field(ge=0,le=1)
+
+
+class RotorConstraint(Input):
+    altitude_m: float = Field(ge=-500,le=20000)
+    weight_fraction: float = Field(gt=0,le=1)
+    disk_area_m2: Positive
+    rotor_count: int = Field(ge=2,le=100)
+    figure_of_merit: Efficiency
+    available_shaft_power_w: Positive
+    oei_power_factor: float = Field(ge=0,le=3)
+    wing_area_m2: Positive
+    transition_points: list[TransitionPoint] = Field(default_factory=list,max_length=40)
+    source: str = Field(min_length=1,max_length=1000)
+
+
 class ConstraintInput(Input):
+    operating_points: list[ConstraintPoint] | None = Field(default=None,min_length=1,max_length=16)
+    rotor: RotorConstraint | None = None
     mass_kg: Positive | None = None
     altitude_m: float = Field(ge=-500, le=20000)
     cruise_speed_mps: Positive
@@ -43,6 +72,8 @@ class ConstraintInput(Input):
 
     @model_validator(mode='after')
     def climb_approximation(self):
+        if self.operating_points and len({point.name for point in self.operating_points}) != len(self.operating_points):
+            raise ValueError('Operating point names must be unique')
         if self.propulsion=='jet' and self.available_power_weight_w_n is not None:
             raise ValueError('Jet constraints require available_thrust_weight; shaft power is a propeller quantity')
         if self.climb_rate_mps is not None and self.climb_rate_mps/(self.climb_speed_mps or self.cruise_speed_mps)>.2:

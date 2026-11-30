@@ -51,6 +51,33 @@ def test_takeoff_and_climb_constraints_have_explicit_approximation():
     assert 'approximate ground roll' in result['assumptions'][2]
 
 
+def test_envelope_preserves_initial_weight_normalization_across_altitudes():
+    a=constraint_input(wing_loadings_n_m2=[40.], operating_points=[
+        dict(name='heavy',altitude_m=0.,weight_fraction=1.),
+        dict(name='light-high',altitude_m=6000.,weight_fraction=.7)])
+    result=constraints(a,1.225)
+    assert result['operating_points'][1]['points'][0]['wing_loading_n_m2']==pytest.approx(28.)
+    for report in result['operating_points']:
+        row=report['points'][0]
+        assert result['points'][0]['thrust_weight_by_condition'][report['name']]==pytest.approx(row['required_thrust_weight']*report['weight_fraction'])
+    assert result['operating_points'][1]['density_kg_m3']<result['operating_points'][0]['density_kg_m3']
+
+
+def test_rotor_oei_oracle_and_transition_power_chain():
+    rotor=dict(altitude_m=0.,weight_fraction=1.,disk_area_m2=4.,rotor_count=4,figure_of_merit=.75,
+               available_shaft_power_w=5000.,oei_power_factor=1.,wing_area_m2=2.,source='explicit test rotor',
+               transition_points=[dict(speed_mps=20.,wing_lift_fraction=.6)])
+    result=constraints(constraint_input(rotor=rotor),1.225)['rotor']
+    rho=standard_atmosphere(0)['density_kg_m3']; weight=12*9.80665
+    expected=weight**1.5/math.sqrt(2*rho*4)/.75
+    assert result['hover_shaft_power_w']==pytest.approx(expected)
+    assert result['oei_shaft_power_w']==pytest.approx(expected/math.sqrt(.75))
+    assert result['oei_available_shaft_power_w']==3750.
+    assert result['transition_points'][0]['shaft_power_w']>expected*.4**1.5
+    rotor['available_shaft_power_w']=expected*1.1
+    assert not constraints(constraint_input(rotor=rotor),rho)['rotor']['screening_feasible']
+
+
 def sizing_input(**kw):
     return GeneralSizingInput.model_validate(dict(method='electric_energy',aircraft_class='transport',mtow_kg=10000,payload_kg=1000,
         wing_area_m2=40,aspect_ratio=10,cd0=.03,oswald_efficiency=.8,altitude_m=3000,cruise_speed_mps=80,
