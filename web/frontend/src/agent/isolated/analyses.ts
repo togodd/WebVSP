@@ -125,7 +125,7 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
     }
     if (options.analysis === 'wave_drag') {
       const api = createModelQueries(call).api
-      const settings = await api<string>('FindContainer', 'siS', 'WaveDragSettings', 0)
+      const settings = await api<string>('FindContainer', 'Si', 'WaveDragSettings', 0)
       inputs.NativeReferenceArea = [await call<number>('liveParmGet', settings, 'WaveDrag\x1fSref')]
     }
     results = await call<NonNullable<IsolatedNativeAnalysis['results']>>('liveResultTree', root)
