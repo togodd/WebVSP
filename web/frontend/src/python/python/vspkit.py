@@ -29,6 +29,23 @@ def install_compat():
         [float(value) for value in vsp.GetGeomBBoxMin(geom_id, 0, True)],
         [float(value) for value in vsp.GetGeomBBoxMax(geom_id, 0, True)],
     )
+    vsp.GetBoundingBox = lambda geom_id: [
+        value for row in vsp.GetGeomBBox(geom_id) for value in row
+    ]
+    original_get_parm = vsp.GetParm
+
+    def compat_get_parm(*args):
+        if len(args) == 3:
+            return original_get_parm(*args)
+        if len(args) == 1 and isinstance(args[0], str):
+            return args[0]
+        # Older snippets probe a parameter ID's group with a two-argument
+        # GetParm; an empty selector is not native and must not abort the script.
+        if len(args) == 2:
+            return ''
+        raise TypeError('GetParm expects a parameter ID or (owner, name, group)')
+
+    vsp.GetParm = compat_get_parm
     for axis in ('X', 'Y', 'Z'):
         name = 'GetGeom%sPosParm' % axis
         setattr(vsp, name, lambda geom_id, axis=axis: vsp.FindParm(
