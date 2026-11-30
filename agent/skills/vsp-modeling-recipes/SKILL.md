@@ -1,7 +1,7 @@
 ---
 name: vsp-modeling-recipes
 description: 原生 OpenVSP 常规/飞翼/鸭式/双尾撑/客机布局、部件放置、附着、单垂尾与建模迭代。包括原生翼型、POD/PROP、多段站位；不推断性能或原生长度单位。
-version: 3.1.1
+version: 3.1.3
 allowed-tools: []
 ---
 
@@ -62,8 +62,21 @@ Python 使用函数式 OpenVSP API。`GetXSecSurf`、`GetXSec` 和 `AddGeom` 返
 `AddGeom(type, parent_id)` 第二参数是父几何 ID，名称须用 `SetGeomName` 设置。
 控制面使用 `AddSubSurf(wing_id, vsp.SS_CONTROL)`；没有 `AddControlSurface`。创建后用
 `GetSubSurfIDVec` 和 `GetSubSurfParmIDs` 读回，再按真实 ID 绑定 VSPAERO control-surface group。
-`Taper`、`Root_Chord`、`Tip_Chord`、`Twist` 等是 XSec 站位参数，不属于 WingGeom；
-从 `GetXSecParmIDs`/`GetGeomParmIDs` 查真实 container/group，写入后回读。
+已验证的 Python 顺序：
+
+```python
+gid = vsp.AddVSPAEROControlSurfaceGroup()
+ss = vsp.AddSubSurf(wing_id, vsp.SS_CONTROL, 0)
+vsp.AddSubSurfToCSGroup(gid, ss, 0)
+vsp.SetVSPAEROControlGroupNameByID('Elevator', gid)
+```
+
+`GetXSecShape(xsec_id)` 只接受截面 ID；`GetSubSurfParm` 不存在，改用 `GetSubSurfParmIDs`；
+`GetActiveCSSubSurfIDVec(group_id)` 需要组 ID。`Taper`、`Root_Chord`、`Tip_Chord`、`Twist`
+等是 XSec 站位参数，不属于 WingGeom；从 `GetXSecParmIDs`/`GetGeomParmIDs` 查真实
+container/group，写入后回读。
+没有 `GetLengthUnit`、`GetLengthUnitName` 或 `GetVehicleParmIDs`；长度单位由用户或源模型声明，
+全局容器用 `FindContainer`/`GetContainerParmIDs` 或 `GetGeomParmIDs` 查询真实参数。
 不要猜测常量或方法；可用 `dir(vsp)`、`inspect.signature`、`help` 确认已绑定函数。
 写参数后用 `GetParmVal` 回读，不将参数数值与猜测的错误枚举比较。
 

@@ -51,6 +51,8 @@ def model_specs(registry):
         description = ' | '.join(signatures)+'. Put action inputs in arguments. Use knowledge_skill schema when nested fields are unknown. Effects and approvals follow the selected action.'
         if name == 'vsp_design':
             description += ' Ordered native operations: add_geometry, set_parameter, set_airfoil(profile), add_control_surface(deflection_mode), set_container_parameter, set_mass_props, transform_geometry, add_parm_link; inspect native parameter IDs first.'
+        if name == 'vsp_job_control':
+            description += ' submit is the legacy alpha_sweep queue: conditions requires alpha_start_deg, alpha_end_deg and alpha_points; use vsp_analyze(native) for native sweeps, stability, parasite/wave drag, mass, blade element, geometry checks and CAD export.'
         if name == 'workspace_manage':
             description += ' Live Python executes against the user model and workspace and always requires approval; vsp_python is the isolated alternative.'
         parameters = {'type':'object','properties':{'action':{'type':'string','enum':list(available)},'arguments':{'type':'object'}},'required':['action','arguments'],'additionalProperties':False}

@@ -15,7 +15,7 @@
 | M3 工程视图 | 已实现并有浏览器证据 | 四视图、基线叠加、五类图表、审批工程差值与真实 ADB 数据验证；UI fixture 未覆盖生产数据库 artifact 路由 |
 | M4 多学科闭环 | 已实现并有原生/教材证据 | 真实舵面配平、几何/静裕度/约束寻优、任务积分、B747 纵横向矩阵/特征值；不宣称跨构型飞行验证 |
 | P1 | 已实现并定向验收 | 解析真值、寻优与工程 UI 证据见下文 |
-| P2 | 已实现并回归 | 19 工具 / 19,722 B，单一预算、8 个技能；原生/任务回执比较已补齐 |
+| P2 | 已实现并回归 | 19 工具 / 20,262 B，单一预算、8 个技能；原生/任务回执比较已补齐 |
 | P3 | 已实现并回归 | 一次无副作用文字自修；新增同设计点 CL/CD 审校。非全文语义认证 |
 | P4 / M5 | 进行中 | 12 例串行基准、关键重复、Trace 对账；生产仍为 M0，待验收部署 |
 
@@ -89,7 +89,7 @@ P1 补充：显式舵面混控、统一翼型 profile、配平工况覆盖/历�
 真实配平重跑及后端任务/模态核算通过；五位 MOD 是厚度修改而非反弯，未伪造反弯支持。反弯仍用来源坐标/CST。
 
 P2 工具与预算切片：绑定浏览器的模型固定获得19个入口，全部动作可通过 schema 查询完整契约；历史处理器、公开 API 与事件解码保留。
-实际 OpenAI JSON 为18,949 B（含默认 JSON 空格，不是 token 数），见 [tool-schemas.json](agent-v2/tool-schemas.json)。
+实际 OpenAI JSON 为20,262 B（含默认 JSON 空格，不是 token 数），见 [tool-schemas.json](agent-v2/tool-schemas.json)。
 删除正则工具披露、TodoList 及重复调用次数上限；五种 RunBudget 统一持久计费，工具/分析/Python/solver 原子预留，未知或失败不退款、不重放。
 真实 solver 回执只退未用预留量；旧回执缺字段不视为零。隔离 Python 统一进入 solver 池，避免脚本占设计池执行重求解。
 审批/锁/预算以所选真实动作判定，运行记录工具接口以保持 HITL 恢复一致；保存结果不确定仍暂停并发布明确回执。
@@ -114,3 +114,16 @@ P1 工程界面：CL-α/CD-CL/Cm-α/Cl(y)/任务质量图按回执绘制，展�
 Provider公开capabilities.vision，显式模型目录或WEBVSP_AGENT_VISION覆盖才可发图，未知模型默认关闭。
 真实原生快照与求解产物的浏览器UI测试通过：审批两幅图、数值指标表、四个气动图tab以及ADB/Cp查看器解析3工况，见 [m3-ui.json](agent-v2/m3-ui.json) 和 [审批视图](agent-v2/m3-approval-ui.png)。
 测试使用一次性产物路由，不宣称该UI检查覆盖生产数据库或所有ADB文件。前端674项+eval12项、后端740项通过，类型/cycles/ruff/API审计/Python-live/queue通过；lint成功但保留既有警告。
+
+2026-11-30 P4/M5 收尾（进行中）：针对真实矩阵暴露的 C1 预算回归，修正 `pi()`/`e()`/`tau()`
+常量调用与旧 constraint point 的 `speed_mps`/`weight_fraction` 拼写；C1 复跑为 3 次模型调用、
+3 个成功回执并通过 Trace 对账。C2 为 4 次模型调用、5 次 dispatch（1 次可恢复计算错误）并通过。
+C3 使用 1800 秒预算、24 次 Python 配额继续实测，在 908 秒、26 次模型调用/29 个工具回执后
+被模型 provider 429 中断；此前 11 次工具失败、23 次 Python API 探测，未保存目标文件或完成
+所需原生分析，故不记为通过。C4–C12 因同一 provider 配额未运行。补充技能中的控制面
+Python 调用顺序与 API 边界，减少后续探测；该补充不回填 C3 结果。
+全栈门禁：后端 769 项、前端 676 项 + eval 12 项、ruff/typecheck/cycles/lint/Python-live/queue 通过；
+API 审计 780/122/0，文档 71/0，Python cycles 121/0，vendored Python 模块一致。
+Docker 单端口镜像 `webvsp:agent-optimization`/`webvsp-agent:agent-optimization` 已重建并启动，
+升级前数据备份在 `~/.local/state/webvsp/backups/p4-20261130T030829Z/data`；HTTP 和浏览器 smoke 通过。
+最终报告见 [FINAL_REPORT.md](agent-v2/FINAL_REPORT.md)。

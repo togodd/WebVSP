@@ -1,7 +1,7 @@
 {
   "count": 19,
-  "bytes": 19883,
-  "sha256": "27a3e758f721fc32f6f03ea707a633ffc6bfbe09eef55dde96261df5f8837eaf",
+  "bytes": 20262,
+  "sha256": "95595a4c4d5ceff7deb4fa4e06ad3150d5e5ef3d76be9c4b49d10e91d9c2f18c",
   "encoding": "UTF-8; json.dumps ensure_ascii=False, default separators",
   "tools": [
     {
@@ -26,7 +26,7 @@
     },
     {
       "name": "vsp_job_control",
-      "bytes": 709
+      "bytes": 945
     },
     {
       "name": "aircraft_sizing",
@@ -58,7 +58,7 @@
     },
     {
       "name": "vsp_python",
-      "bytes": 999
+      "bytes": 1142
     },
     {
       "name": "vsp_design_study",
