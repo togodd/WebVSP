@@ -166,6 +166,6 @@ LangSmith 间歇 429；未完成用例不记为通过。详见 [FINAL_REPORT.md]
 以上为 Phase A/B 范围实测，不等同 C1–C12 全矩阵重跑或最终性能验收。
 同日按同一 `webvsp-local` Compose 项目和 `opencode-go.yaml` 覆盖重建
 `webvsp:agent-optimization` / `webvsp-agent:agent-optimization`；停写前备份
-`~/.local/state/webvsp/backups/phase-ab-20261130T104025Z/data`（82 MB）。
+`~/.local/state/webvsp/backups/phase-ab-20261130T104025Z/data`（82 MB），随后批量 digest 修正再备份到 `phase-ab-final-20261130T104839Z/data`。
 `docker compose up -d --wait`、HTTP smoke 与生产页浏览器 smoke 均通过
 （跨源隔离、引擎、Python、Agent 线程、工作区）。
