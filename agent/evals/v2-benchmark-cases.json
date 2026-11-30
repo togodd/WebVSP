@@ -132,7 +132,7 @@
       "output_paths": [
         "/work/canard-boom.vsp3"
       ],
-      "max_model_calls": 16,
+      "max_model_calls": 18,
       "max_local_tool_s": 300,
       "required_tools": [
         "vsp_analyze",

@@ -23,7 +23,8 @@ measurement: a requested setting alone does not prove the provider honored it.
 The current manifest separates engineering checks from efficiency acceptance: C1/C2/C8
 allow 4 model calls and less than 30 seconds; C5/C6 allow 12 and less than 150 seconds;
 C7 has two dependent turns with three saved revisions and allows 16 model calls; C9 allows
-300 local-tool seconds for its full-aircraft stability solve; the other cases allow 16
+18 model calls and 300 local-tool seconds for its full-aircraft construction and stability
+solve; the other cases allow 16
 model calls. The harness timeout is a collection
 limit, not a relaxed performance target. Report `acceptance`, Python failure rate and schema
 lookups alongside the engineering result. Cached remote spans can be reconciled again
