@@ -1,5 +1,19 @@
 # Agent evaluation tools
 
+For the current 12-case matrix use `v2-benchmark-cases.json` and the serial wrapper:
+
+```sh
+WEBVSP_EVAL_FRONTEND=http://127.0.0.1:5197 \
+  agent/backend/.venv/bin/python agent/evals/run_v2_benchmark.py --output /tmp/webvsp-v2-new
+```
+
+The wrapper freezes backend and skill sources once for the whole matrix, then creates a
+fresh home and Chromium per experiment. C1/C5/C12 repeat three times (18 experiments in
+total). Each manifest records the backend/skills content digest as well as Git revision;
+the shared frontend must remain unchanged while the matrix runs. Remote reconciliation
+errors are recorded without skipping later cases. `driver_exit=0` means the driver finished,
+not that engineering requirements passed. The independent judge remains null.
+
 `complex-cases.json` contains the maintained engineering cases. The evidence, preflight and
 judge modules use only Node built-ins; their contract tests run as part of `npm test` in
 `web/frontend`. They evaluate evidence and provider readiness; a successful turn alone does

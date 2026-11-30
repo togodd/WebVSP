@@ -16,6 +16,7 @@ import urllib.request
 from uuid import uuid4
 
 from optimization_metrics import assess, deterministic_score
+from evaluation_source import source_digest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'agent/backend'))
@@ -68,7 +69,7 @@ def main():
            'LANGSMITH_PROJECT':project_name,'LANGSMITH_TRACING':'true' if remote['status']=='ready' else 'false',
            'WEBVSP_LANGSMITH_EVAL_RUN_ID':args.output.name,'WEBVSP_EVAL_CASES':args.cases,'WEBVSP_EVAL_TIMEOUT_MS':args.timeout_ms,'WEBVSP_EVAL_BACKEND':f'http://127.0.0.1:{args.port}',
            'WEBVSP_TEST_CHROMIUM':os.environ.get('WEBVSP_TEST_CHROMIUM','/home/togo/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome')}
-    (args.output/'manifest.json').write_text(json.dumps({'variant':args.variant,'source_commit':(args.source/'.eval-revision').read_text().strip() if (args.source/'.eval-revision').exists() else subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),'frozen_source':str(frozen),'benchmark_manifest':str(args.manifest.resolve()),'benchmark_version':manifest['version'],'model':manifest['model'],'cases':args.cases,'timeout_ms':int(args.timeout_ms),'judge':'not_configured','tool_surface':'consolidated_v2','frontend':os.environ.get('WEBVSP_EVAL_FRONTEND','http://127.0.0.1:5194')},indent=2))
+    (args.output/'manifest.json').write_text(json.dumps({'variant':args.variant,'source_commit':(args.source/'.eval-revision').read_text().strip() if (args.source/'.eval-revision').exists() else subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),'frozen_source':str(frozen),'backend_and_skills_sha256':source_digest(frozen),'benchmark_manifest':str(args.manifest.resolve()),'benchmark_version':manifest['version'],'model':manifest['model'],'cases':args.cases,'timeout_ms':int(args.timeout_ms),'judge':'not_configured','tool_surface':'consolidated_v2','frontend':os.environ.get('WEBVSP_EVAL_FRONTEND','http://127.0.0.1:5194')},indent=2))
     with (args.output/'backend.log').open('w') as log:
         server = subprocess.Popen([sys.executable,'-m','uvicorn','app.api.entry:app','--host','127.0.0.1','--port',str(args.port),'--log-level','error'],cwd=frozen/'agent/backend',env=env,stdout=log,stderr=log)
         try:

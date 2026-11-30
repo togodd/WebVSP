@@ -17,7 +17,7 @@ from optimization_metrics import deterministic_score
 
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('directory',type=Path)
-    parser.add_argument('--cases',default='C1,C2,C3,C4,C5,C6,C7,C8');args=parser.parse_args()
+    parser.add_argument('--cases',default=','.join(f'C{i}' for i in range(1,13)));args=parser.parse_args()
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'backend'))
     from app.config import load_env_file
     load_env_file()
