@@ -1,7 +1,7 @@
 {
   "fixture": {
-    "base_sha256": "5c2a530c9be73fbde8cf441cacd1311b1b2ff88d5965180c2bca848679d12fce",
-    "candidate_sha256": "bfbaf0d83b14669e39f31816f9315d3feb6b8a193b0c70a2da76fbfb2f0feb6d",
+    "base_sha256": "37176a25bb5eec3997bd739499d416c2a7c0363768dd7deb1da91b312ff16db2",
+    "candidate_sha256": "09a737c106ddb973845af72b5782bb7693077256aa6a19eaf72b15dbd7918315",
     "product_names": [
       "case.lod",
       "case.adb",
@@ -23,7 +23,7 @@
     "length_unit": "native",
     "active_selection": [
       {
-        "id": "WLMRTKHJOA",
+        "id": "JSBOWHNJGH",
         "name": "Wing",
         "type": "Wing",
         "dimensions": {

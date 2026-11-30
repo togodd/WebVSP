@@ -212,3 +212,18 @@ lint、构建通过；真实浏览器 `agent-vspkit.mjs` 通过（8 站位机身
 收敛分级、候选几何映射/聚焦、应用/撤回守卫、现场维度注入、启动器和最佳 L/D 选点。`agent-engineering-ui.mjs`
 仍是用户未提交修改且依赖外部 `/tmp/webvsp-p1-cached-studies.json`，本阶段未改动、未提交；其自包含修复
 留在 Stage 3。真实模型全矩阵和 Docker 发布仍属于 Stage 4，本阶段不宣称通过。
+
+2026-11-30 Stage 3 验收：选中部件上下文改为一次原子原生 inspection，补齐 epoch 校验、尺寸、
+XForm 与对称份数；Results Viewer 提示双语化并收起干扰浮层。每个回复改为唯一
+`TurnDeliverableCard`，聚合最新候选、分析、四视图、产物、收敛等级和同参考量对照，逐工具行不再重复
+渲染结果卡；应用/撤回直接进入交付卡。连续轻量工具步骤可折叠，VSPAERO 工况/迎角/尾涡迭代/残差只从
+真实输出解析。空白态启动器随实时模型和选中部件排序，点击只填草稿。自包含
+[`agent-engineering-ui.mjs`](../web/frontend/scripts/e2e/agent-engineering-ui.mjs) 不再依赖 `/tmp`
+预置模型，现场生成两轮原生 VSPAERO 与四视图，真实验证单卡、四图、灯箱、候选聚焦、最佳 L/D、AI 草稿、
+应用/撤回、刷新持久化和推荐值显式提交。
+
+提交：`9d8ef7d0`、`af4306c0`、`e8c393a9`、`97dc0f9e`、`2a47e79d`。最终门禁：后端 821 项、
+前端 71 文件/708 项 + eval 12 项、typecheck、196 模块 0 cycles、生产构建、Python-live、
+API 780/122/0、文档 80/0、Python 123/0、production guard 与两套真实浏览器回归通过；lint 以 0
+退出并保留既有 warning。证据和限制见 [Stage 3 报告](agent-v2/STAGE3_REPORT.md)。
+Stage 4 尚未执行。
