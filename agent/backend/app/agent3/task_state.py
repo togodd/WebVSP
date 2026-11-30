@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.agent3.models import utcnow
 
 TaskStatus = Literal["active", "waiting_question", "waiting_browser", "paused", "stopped", "completed", "blocked"]
-UsageKind = Literal["analysis", "model"]
+UsageKind = Literal["analysis", "model", "tool", "python", "solver"]
 Outcome = Literal["succeeded", "failed", "unknown"]
 
 
@@ -32,11 +32,20 @@ class Stage(Schema):
     status: Literal["pending", "in_progress", "completed"]
 
 
-class Budget(Schema):
+class RunBudget(Schema):
     analysis_limit: int = Field(default=12, ge=0)
     analysis_used: int = Field(default=0, ge=0)
     model_limit: int = Field(default=96, ge=0)
     model_used: int = Field(default=0, ge=0)
+    tool_limit: int = Field(default=160, ge=0)
+    tool_used: int = Field(default=0, ge=0)
+    python_limit: int = Field(default=12, ge=0)
+    python_used: int = Field(default=0, ge=0)
+    solver_limit: int = Field(default=160, ge=0)
+    solver_used: int = Field(default=0, ge=0)
+
+
+Budget = RunBudget  # Historical JSON/API name remains readable.
 
 
 class EngineeringTask(Schema):
@@ -147,7 +156,7 @@ class EngineeringTaskStore:
         row = connection.execute("SELECT data FROM a3_engineering_tasks WHERE id = ?", (task_id,)).fetchone()
         if row is None:
             raise TaskStateError("task not found")
-        return json.loads(row["data"])
+        return EngineeringTask.model_validate_json(row['data']).model_dump(mode='json')
 
     @staticmethod
     def _current(connection, thread_id):
@@ -155,7 +164,7 @@ class EngineeringTaskStore:
             "SELECT data FROM a3_engineering_tasks WHERE thread_id = ? ORDER BY seq DESC LIMIT 1",
             (thread_id,),
         ).fetchone()
-        return json.loads(row["data"]) if row else None
+        return EngineeringTask.model_validate_json(row['data']).model_dump(mode='json') if row else None
 
     @staticmethod
     def _save_task(connection, task):
@@ -186,7 +195,7 @@ class EngineeringTaskStore:
     def get(self, task_id: str) -> dict | None:
         with self._connection() as connection:
             row = connection.execute("SELECT data FROM a3_engineering_tasks WHERE id = ?", (task_id,)).fetchone()
-            return json.loads(row["data"]) if row else None
+            return EngineeringTask.model_validate_json(row['data']).model_dump(mode='json') if row else None
 
     def update_plan(self, task_id: str, todos: list[dict]) -> dict:
         return self.update(task_id, stages=todos)
@@ -214,8 +223,8 @@ class EngineeringTaskStore:
                 # Limits are editable task content; usage is an atomic meter and
                 # must not be rolled back by a stale form or parallel model call.
                 fields["budget"] = {**task["budget"], **fields["budget"],
-                    "analysis_used":task["budget"]["analysis_used"], "model_used":task["budget"]["model_used"]}
-                if any(fields["budget"][kind+"_limit"] < fields["budget"][kind+"_used"] for kind in ("model","analysis")):
+                    **{kind+'_used':task['budget'][kind+'_used'] for kind in ('analysis','model','tool','python','solver')}}
+                if any(fields["budget"][kind+"_limit"] < fields["budget"][kind+"_used"] for kind in ("model","analysis","tool","python","solver")):
                     raise TaskStateError("budget cannot be below consumed usage")
             return self._save_task(connection, {**task, **fields, "version": task["version"] + 1,
                                                 "updated_at": utcnow().isoformat()})
@@ -227,7 +236,7 @@ class EngineeringTaskStore:
         Pass a stable call_key across delivery retries. Omitting it creates a new
         operation. A per-call limit only tightens the task's configured limit.
         """
-        if kind not in {"analysis", "model"}:
+        if kind not in {"analysis", "model", "tool", "python", "solver"}:
             raise TaskStateError("invalid usage kind")
         if limit is not None and (type(limit) is not int or limit < 0):
             raise TaskStateError("usage limit must be a nonnegative integer")
@@ -257,9 +266,38 @@ class EngineeringTaskStore:
             connection.execute("INSERT INTO a3_task_usage VALUES (?, ?, ?, 'reserved')", (task_id, kind, call_key))
             return {"acquired": True, "call_key": call_key, "status": "reserved", "task": task}
 
+    def reserve_bundle(self, task_id: str, costs: dict[str,int], call_key: str) -> dict:
+        """Atomically reserve all meters; no partial charge on rejection or replay."""
+        if not costs or any(kind not in {'model','tool','analysis','python','solver'} or type(units) is not int or units<1 for kind,units in costs.items()):
+            raise TaskStateError('Invalid budget reservation')
+        with self._connection(write=True) as connection:
+            task=self._task(connection,task_id)
+            keys=[(kind,f'{call_key}:{i}') for kind,units in costs.items() for i in range(units)]
+            if any(connection.execute('SELECT 1 FROM a3_task_usage WHERE task_id=? AND kind=? AND call_key=?',(task_id,kind,key)).fetchone() for kind,key in [*keys,*[(kind,call_key) for kind in costs]]):
+                return {'acquired':False,'call_key':call_key,'task':task,'keys':keys}
+            for kind,units in costs.items():
+                if task['budget'][kind+'_used']+units>task['budget'][kind+'_limit']:
+                    raise UsageLimitError(f'{kind} limit reached')
+            for kind,units in costs.items():task['budget'][kind+'_used']+=units
+            for kind,key in keys:connection.execute("INSERT INTO a3_task_usage VALUES (?, ?, ?, 'reserved')",(task_id,kind,key))
+            task=self._save_task(connection,task)
+            return {'acquired':True,'call_key':call_key,'task':task,'keys':keys}
+
+    def settle_bundle(self, task_id, reservation, outcome, used=None):
+        """Unused reserved solver slots are refunded only with a successful receipt."""
+        with self._connection(write=True) as connection:
+            task=self._task(connection,task_id)
+            counts={}
+            for kind,key in reservation['keys']:
+                index=counts.get(kind,0);counts[kind]=index+1
+                refund=outcome=='succeeded' and used is not None and kind in used and index>=used[kind]
+                updated=connection.execute("UPDATE a3_task_usage SET status=? WHERE task_id=? AND kind=? AND call_key=? AND status='reserved'",('reused' if refund else outcome,task_id,kind,key))
+                if refund and updated.rowcount:task['budget'][kind+'_used']-=1
+            self._save_task(connection,task)
+
     def finalize_usage(self, task_id: str, kind: UsageKind, call_key: str, outcome: Outcome) -> dict:
         """Persist an attempt's terminal outcome without refunding/retrying it."""
-        if kind not in {"analysis", "model"} or outcome not in {"succeeded", "failed", "unknown"}:
+        if kind not in {"analysis", "model", "tool", "python", "solver"} or outcome not in {"succeeded", "failed", "unknown"}:
             raise TaskStateError("invalid usage kind or outcome")
         with self._connection(write=True) as connection:
             task = self._task(connection, task_id)

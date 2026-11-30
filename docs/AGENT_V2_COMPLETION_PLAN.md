@@ -69,7 +69,7 @@
    *(注：`task_workbench` 与 `ask_user` 独立注册便于 LangChain HITL 拦截 `ask_user`，总计 18–19 个工具，全量 OpenAI tool JSON 总计 ≤24 KB！)*
 
 2. **P2.2 · 删除脆性正则披露与合并 4 套冲突限流（Commit 5）**
-   - **彻底删除 `ToolDisclosureMiddleware`**（清除 [tool_disclosure.py](../agent/backend/app/agent3/tool_disclosure.py) 中硬编码的 `'777|eCRM'`、否定词误杀正则、以及 `capability_find` / `tool_group_activate` / `context_get` 胶水工具）——18 个工具每轮稳定全量绑定，100% 命中 Provider Prefix Cache，彻底消除多轮短回复与摘要压缩后的工具失忆！
+   - **彻底删除 `ToolDisclosureMiddleware`**（清除 已退役的 `tool_disclosure.py`（替代：[model_tools.py](../agent/backend/app/agent3/model_tools.py)） 中硬编码的 `'777|eCRM'`、否定词误杀正则、以及 `capability_find` / `tool_group_activate` / `context_get` 胶水工具）——18 个工具每轮稳定全量绑定，100% 命中 Provider Prefix Cache，彻底消除多轮短回复与摘要压缩后的工具失忆！
    - **删除 `TodoListMiddleware`**（直接省去 4,337 B 冗余 Schema），任务阶段完全由轻量 `task_workbench` 持久化管理。
    - **统一单一持久化预算（`RunBudget`）**：合并 `Registry._guarded`、LangChain `ModelCallLimitMiddleware/ToolCallLimitMiddleware`、外层 8 批循环与 `EngineeringTaskStore` 为一套跨 HITL 恢复持久化的预算控制，并移除导致首轮白白报错的 `_PHASE_TOOLS`/`_REQUIRED_SKILLS` 阻塞门控（改为在精简 Prompt 与工具描述中明确工程前置规范）。
 

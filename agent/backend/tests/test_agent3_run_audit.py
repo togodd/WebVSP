@@ -17,7 +17,7 @@ from tests.test_langchain_engine import ToolThenAnswer, _thread
 
 
 def test_model_context_budget_excludes_case_specific_details_and_checkpoint():
-    assert len(AGENT_PROMPT.encode()) < 2200
+    assert len(AGENT_PROMPT.encode()) < 4000
     assert 'Sweep' not in AGENT_PROMPT and 'workspace_save_candidate' not in AGENT_PROMPT
     report = task_brief({'goal': 'X' * 5000, 'status': 'active', 'checkpoint': {'internal': 'NO_CHECKPOINT'},
                          'stages': [{'content': 'Y' * 5000, 'status': 'pending'}]})

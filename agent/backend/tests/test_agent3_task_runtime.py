@@ -22,25 +22,27 @@ class PlanningQuestionModel(BaseChatModel):
 
     def _generate(self, messages, **kwargs):
         calls = [call for message in messages if isinstance(message, AIMessage) for call in message.tool_calls]
-        last = messages[-1]
-        if not calls:
-            reply = AIMessage(content="", tool_calls=[{"id":"plan1","name":"write_todos","args":{"todos":[
-                {"content":"Clarify the objective", "status":"in_progress"},
-                {"content":"Produce an editable candidate", "status":"pending"}]}}])
-        elif isinstance(last, ToolMessage) and last.name == "write_todos" and len(calls) == 1:
-            reply = AIMessage(content="请选择主要目标。",tool_calls=[{"id":"ask1","name":"ask_user","args":{
-                "question":"优先哪个目标？", "options":[{"id":"range","label":"航程"},{"id":"payload","label":"载荷"}]}},
-                {"id":"parallel-plan","name":"write_todos","args":{"todos":[
-                    {"content":"Clarify the objective", "status":"in_progress"},
-                    {"content":"Produce an editable candidate", "status":"pending"}]}}])
-        elif any(isinstance(message, ToolMessage) and message.name == "ask_user" for message in messages) and not any(call["id"] == "plan2" for call in calls):
-            answer = next(message for message in messages if isinstance(message, ToolMessage) and message.name == "ask_user")
-            assert json.loads(answer.content)["selected"] == ["range"]
-            reply = AIMessage(content="已记录航程优先。",tool_calls=[{"id":"plan2","name":"write_todos","args":{"todos":[
-                {"content":"Clarify the objective", "status":"completed"},
-                {"content":"Produce an editable candidate", "status":"completed"}]}}])
+        context = next((m for m in reversed(messages) if isinstance(m, ToolMessage) and m.tool_call_id == 'context'), None)
+        stages = [{"content":"Clarify the objective", "status":"in_progress"},
+                  {"content":"Produce an editable candidate", "status":"pending"}]
+        def update(call_id, completed=False):
+            task=json.loads(context.content)['data']['task']
+            return {"id":call_id,"name":"task_workbench","args":{"action":"update","arguments":{
+                "task_id":task['id'], "stages":[{**stage,"status":"completed"} for stage in stages] if completed else stages}}}
+        if not context:
+            reply=AIMessage(content='',tool_calls=[{"id":"context","name":"task_workbench","args":{"action":"context","arguments":{}}}])
+        elif not any(c['id']=='plan1' for c in calls):
+            reply=AIMessage(content='',tool_calls=[update('plan1')])
+        elif not any(c['id']=='ask1' for c in calls):
+            reply=AIMessage(content='请选择主要目标。',tool_calls=[
+                {"id":"ask1","name":"ask_user","args":{"question":"优先哪个目标？","options":[
+                    {"id":"range","label":"航程"},{"id":"payload","label":"载荷"}]}}, update('parallel-plan')])
+        elif any(isinstance(m,ToolMessage) and m.name=='ask_user' for m in messages) and not any(c['id']=='plan2' for c in calls):
+            answer=next(m for m in messages if isinstance(m,ToolMessage) and m.name=='ask_user')
+            assert json.loads(answer.content)['selected']==['range']
+            reply=AIMessage(content='已记录航程优先。',tool_calls=[update('plan2',True)])
         else:
-            reply = AIMessage(content="已完成测试计划，回答已保留。")
+            reply=AIMessage(content='已完成测试计划，回答已保留。')
         return ChatResult(generations=[ChatGeneration(message=reply)])
 
 

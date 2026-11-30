@@ -101,7 +101,8 @@ class Runtime:
         visible = {name: item for name, item in pinned.items() if (name, item["digest"]) in available}
         if not visible:
             return ""
-        lines = ["Available skills (metadata only; call skill_load for the body or section directory):"]
+        loader = "knowledge_skill load" if getattr(self, "_browser_binding", False) else "skill_load"
+        lines = [f"Available skills (metadata only; call {loader} for the body or section directory):"]
         for name, item in list(visible.items())[:12]:
             scripts = item.get("scripts") or []
             lines.append(f"- {name}@{item.get('version', 'local')} digest={item.get('digest')}: "

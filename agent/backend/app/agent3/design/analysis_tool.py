@@ -60,6 +60,7 @@ class NativeProduct(Strict):
 
 
 class NativeReceipt(Strict):
+    solver_launches: int | None = Field(default=None, ge=0, le=40)
     snapshot_sha256: str
     analysis: str
     native_analysis: str

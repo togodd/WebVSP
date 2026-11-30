@@ -22,7 +22,7 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
         deltas.some(value => value !== undefined && (!finite(value) || Math.abs(value) > 90))) throw new Error('Invalid or oversized alpha/beta/Mach/control grid (41 cases maximum)')
     const bytes = new Uint8Array(fs.readFile(`${BASE}.vsp3`))
     const runs: unknown[] = [], products: IsolatedNativeAnalysis['products'] = []
-    let size = 0
+    let size = 0, solverLaunches = 0
     for (const beta of betas) for (const mach of machs) for (const delta of deltas) {
       await engine.reset()
       fs.chdir('/work')
@@ -44,6 +44,7 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
       const single = { ...options, flight_grid: undefined }
       const result = await runNativeAnalysis(engine, digest, { ...single, settings: { ...single.settings,
         ...(beta === undefined ? {} : { BetaStart: beta }), ...(mach === undefined ? {} : { MachStart: mach }) } })
+      solverLaunches += result.solver_launches ?? 0
       runs.push({ beta_deg: beta, mach, control: grid.control ? { group_index: grid.control.group_index, deflection_deg: delta } : null,
         data: result.data, effective_inputs: result.effective_inputs, warnings: result.warnings })
       for (const product of result.products) {
@@ -52,7 +53,7 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
         products.push({ ...product, name: `c${runs.length}-${product.name}` })
       }
     }
-    return { snapshot_sha256: digest, analysis: options.analysis, native_analysis: 'VSPAEROSweep', effective_inputs: { flight_grid: grid },
+    return { solver_launches: solverLaunches, snapshot_sha256: digest, analysis: options.analysis, native_analysis: 'VSPAEROSweep', effective_inputs: { flight_grid: grid },
       results: null, data: { runs }, products, warnings: ['Each grid point reopens the frozen model and verifies its native flow, reference and result coverage.'] }
   }
   const warnings = ['Raw native results in the configured model and analysis units. This receipt does not certify mesh quality, convergence, aircraft performance or structural strength.']
@@ -63,7 +64,7 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
     const result = await runSweep(engine, createModelQueries(call), { kind: 'sweep', bytes: new Uint8Array(), name: '', assets: '',
       conditions: grid, settings: options.settings, stability: options.analysis === 'vspaero_stability', products: true }, digest)
     const { products = [], ...data } = result
-    return { analysis: options.analysis, native_analysis: 'VSPAEROSweep', snapshot_sha256: digest,
+    return { solver_launches: engine.solverLaunches, analysis: options.analysis, native_analysis: 'VSPAEROSweep', snapshot_sha256: digest,
       effective_inputs: 'sweepInputs' in result ? { geometry: result.geometryInputs, sweep: result.sweepInputs } : { geometry: result.geometry_inputs, sweep: result.sweep_inputs },
       results: null, data, products, warnings }
   }

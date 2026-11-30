@@ -38,6 +38,19 @@ def run_turn(client, thread_id: str, text: str, timeout: float = 10.0) -> list[d
     return [event for event in events if event["seq"] > before]
 
 
+def model_call(name, args, available):
+    """Translate scripted legacy actions only when the bound surface is consolidated."""
+    from app.agent3.model_tools import ACTIONS
+    from app.agent3.tools import exposed_name
+    if name in available:
+        return {"name":name,"args":args}
+    for facade, actions in ACTIONS.items():
+        for action,target in actions.items():
+            if facade in available and name in {target,exposed_name(target)}:
+                return {"name":facade,"args":{"action":action,"arguments":args}}
+    return {"name":name,"args":args}
+
+
 def tool_then_answer_model(tool_name: str, args: dict | None = None,
                             answer: str = "done"):
     """A deterministic chat model: one tool call, then a final answer."""
@@ -48,11 +61,14 @@ def tool_then_answer_model(tool_name: str, args: dict | None = None,
     from langchain_core.outputs import ChatGeneration, ChatResult
 
     class _Model(BaseChatModel):
+        available: set[str] = set()
+
         @property
         def _llm_type(self) -> str:
             return "tool-then-answer"
 
         def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
+            self.available={tool.name for tool in tools}
             return self
 
         def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
@@ -63,7 +79,7 @@ def tool_then_answer_model(tool_name: str, args: dict | None = None,
                 reply = AIMessage(content=answer)
             else:
                 reply = AIMessage(content="", tool_calls=[{
-                    "name": tool_name, "args": args or {}, "id": "call_test_1",
+                    **model_call(tool_name,args or {},self.available), "id": "call_test_1",
                 }])
             return ChatResult(generations=[ChatGeneration(message=reply)])
 

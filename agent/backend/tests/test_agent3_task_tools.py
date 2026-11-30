@@ -85,7 +85,7 @@ def test_task_update_preserves_plan_and_emits_progress(setup):
 
 def test_task_updates_reject_plan_and_budget_fields(setup):
     task = create(setup)
-    for patch in ({"stages": []}, {"budget": {"model_limit": 999}}, {"status": "waiting_question"}, {}, {"objective": None}):
+    for patch in ({"budget": {"model_limit": 999}}, {"status": "waiting_question"}, {}, {"objective": None}):
         result = execute(setup, "task_update", {"task_id": task["id"], **patch})
         assert not result.ok
     assert setup.tasks.current("thread") == task and setup.events == []
@@ -150,7 +150,7 @@ def test_budget_preserves_usage_enforces_caps_and_compares_version(setup):
     result = execute(setup, "task_budget", {"task_id": task["id"], "expected_version": version, "reason": "More work", "analysis_limit": 20, "model_limit": 200})
     assert result.ok
     budget = result.data["task"]["budget"]
-    assert budget == {"analysis_limit": 20, "analysis_used": 1, "model_limit": 200, "model_used": 0}
+    assert {key:budget[key] for key in ("analysis_limit","analysis_used","model_limit","model_used")} == {"analysis_limit": 20, "analysis_used": 1, "model_limit": 200, "model_used": 0}
     assert result.data["previous"] == {"analysis_limit": 12, "analysis_used": 1, "model_limit": 96, "model_used": 0}
     assert result.data["changed"] == {"analysis_limit": 20, "model_limit": 200}
     assert result.data["reason"] == "More work"

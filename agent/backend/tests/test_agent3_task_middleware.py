@@ -63,21 +63,6 @@ def test_success_receipt_reuses_result_without_spending_again(context):
     assert replay.artifact["data"] == first.artifact["data"]
 
 
-def test_high_impact_tools_stay_hidden_until_their_skill_is_loaded(context):
-    def model_request(skills):
-        tools = [SimpleNamespace(name=name) for name in
-                 ("design_candidate_create", "design_candidate_apply", "analysis_submit", "model_inspect")]
-        return SimpleNamespace(state={"messages": [loaded_skill(name) for name in skills]}, tools=tools,
-                               override=lambda **kwargs: SimpleNamespace(tools=kwargs["tools"]))
-
-    initial = context.middleware._phase_request(model_request(()))
-    # Every tool with a method precondition is hidden until the method is loaded.
-    assert {tool.name for tool in initial.tools} == {"model_inspect"}
-    parameters = context.middleware._phase_request(model_request(("vsp-parameters",)))
-    assert {tool.name for tool in parameters.tools} == {"design_candidate_create", "design_candidate_apply", "model_inspect"}
-    both = context.middleware._phase_request(model_request(("vsp-parameters", "vspaero-result-audit")))
-    assert {tool.name for tool in both.tools} == {"design_candidate_create", "design_candidate_apply", "analysis_submit", "model_inspect"}
-
 
 def test_new_call_with_same_model_ref_is_checked_by_analysis_tool(context):
     calls = []
@@ -126,8 +111,8 @@ def test_failed_analysis_consumes_attempt_without_success_receipt(context):
     result = context.middleware.wrap_tool_call(request(), failed)
     assert json.loads(result.content)["ok"] is False
     assert context.tasks.get(context.task["id"])["budget"]["analysis_used"] == 1
-    assert context.tasks.find_receipt(context.task["id"], "analysis_submit", request().tool_call["args"], "run:call1") is None
-    assert not context.tasks.reserve_usage(context.task["id"], "analysis", "run:call1")["acquired"]
+    assert context.tasks.find_receipt(context.task["id"], "analysis_submit", request().tool_call["args"], "run:call1") is not None
+    assert not context.tasks.reserve_bundle(context.task['id'],{'analysis':1,'tool':1},'run:call1')['acquired']
 
 
 def test_unknown_effect_never_retries_same_operation(context):
@@ -218,29 +203,8 @@ def test_model_attempts_are_nonrefundable_and_exhaustion_is_explicit(context):
         context.middleware.wrap_model_call(None, lambda _: pytest.fail("over budget"))
 
 
-def test_first_design_or_analysis_call_requires_the_matching_skill(context):
-    calls = []
-
-    def handler(req):
-        calls.append(req.tool_call["name"])
-        return ToolMessage(content=json.dumps({"ok": True}), tool_call_id=req.tool_call["id"],
-                           name=req.tool_call["name"])
-
-    def design(state):
-        return SimpleNamespace(tool_call={"id": "d1", "name": "design_candidate_create",
-                                          "args": {"base_ref": "base"}}, state=state)
-
-    blocked = context.middleware.wrap_tool_call(design({"messages": []}), handler)
-    assert blocked.status == "error" and json.loads(blocked.content)["code"] == "SKILL_REQUIRED"
-    assert calls == []
-    allowed = context.middleware.wrap_tool_call(design({"messages": [loaded_skill("vsp-parameters")]}), handler)
-    assert allowed.status == "success" and calls == ["design_candidate_create"]
-
-    def edit(state):
-        return SimpleNamespace(tool_call={"id": "d2", "name": "design_component_edit",
-                                          "args": {"candidate_ref": "c1"}}, state=state)
-
-    analysis = context.middleware.wrap_tool_call(
-        SimpleNamespace(tool_call={"id": "a1", "name": "design_candidate_analyze", "args": {"candidate_ref": "c1"}},
-                        state={"messages": []}), handler)
-    assert analysis.status == "error" and json.loads(analysis.content)["skill"] == "vspaero-result-audit"
+def test_skills_guide_methods_without_blocking_available_tools(context):
+    req=SimpleNamespace(tool_call={'id':'d1','name':'design_candidate_create','args':{'base_ref':'base'}},state={'messages':[]})
+    result=context.middleware.wrap_tool_call(req,lambda r:ToolMessage(content='{}',tool_call_id=r.tool_call['id'],name=r.tool_call['name']))
+    assert result.status=='success'
+    assert context.tasks.get(context.task['id'])['budget']['tool_used']==1

@@ -70,8 +70,8 @@ class ToolSpec(BaseModel):
     host: Literal["backend", "page"] = "backend"
     requires_approval: bool = False
     approval: Literal["default", "auto", "once"] = "default"
-    # What one call costs in wall-clock and context. Expensive tools are rationed per
-    # run and cannot be repeated with identical arguments; cheap reads are not.
+    # Cost class retains duplicate/failure protection. Spending is metered only
+    # by durable RunBudget; max_per_run remains for old persisted tool specs.
     cost: Literal["cheap", "normal", "expensive"] = "cheap"
     max_per_run: int | None = None
     timeout_s: float | None = 120.0

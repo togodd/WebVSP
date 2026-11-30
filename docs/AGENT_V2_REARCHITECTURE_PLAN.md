@@ -43,7 +43,7 @@
 ### 4. 后端编排过度堆叠、补丁打架、存在明确代码 Bug
 - **53 个碎片化工具 + 16 层中间件 + 4 套互相打架的限流器**：
   - 工具从 48 涨到 **53 个**（`sizing_estimate` 与 `sizing_estimate_general`、`model_inspect/geometry_inspect` 与 `design_candidate_inspect`、`analysis_submit` 与 `design_candidate_analyze` 功能重叠）；仅 LangChain 内置的 `write_todos` 就占 **4,337 B** Schema，比精简后的 CAD 工具还大。
-  - [tool_disclosure.py](../agent/backend/app/agent3/tool_disclosure.py) 用脆性中英文正则（第 25 行甚至硬编码了评估夹具名 `777|eCRM`！）：复杂任务（C3–C6）仍一次暴露 **39–46 个工具（44–51 KB）**；`intent_text` 贪婪剥离容易误杀同句合法请求；多轮简短追问（如“继续”）或 `SummarizationMiddleware` 压缩后会直接丢失已激活工具组；C1 消融实验甚至显示关闭披露比开启披露更快、调用更少（2 次/24s vs 3 次/38s）。
+  - 已退役的 `tool_disclosure.py`（替代：[model_tools.py](../agent/backend/app/agent3/model_tools.py)） 用脆性中英文正则（第 25 行甚至硬编码了评估夹具名 `777|eCRM`！）：复杂任务（C3–C6）仍一次暴露 **39–46 个工具（44–51 KB）**；`intent_text` 贪婪剥离容易误杀同句合法请求；多轮简短追问（如“继续”）或 `SummarizationMiddleware` 压缩后会直接丢失已激活工具组；C1 消融实验甚至显示关闭披露比开启披露更快、调用更少（2 次/24s vs 3 次/38s）。
   - **4 套重叠限流**（`Registry._guarded`、`ModelCallLimitMiddleware/ToolCallLimitMiddleware`、外层 8 批循环、`EngineeringTaskStore`）：`python_run` 在 [tools_impl.py](../agent/backend/app/agent3/tools_impl.py) 设 `max_per_run=2`，导致 [langchain_engine.py](../agent/backend/app/agent3/langchain_engine.py) 里的 `run_limit=4` 是死代码；HITL 审批恢复后还会重置内存里的 `_tool_uses`。
 - **源码中已确认的具体 Bug 与契约矛盾**：
   1. **审批安全策略倒挂**：[workspace_tools.py](../agent/backend/app/agent3/workspace_tools.py) 默认 `approval="auto"`，导致清空/移入回收站的 `workspace_apply_change`（第 226 行）和覆写文件的 `workspace_save_candidate(overwrite=True)`（第 219 行）**免审批直接执行**，而取消求解的 `analysis_cancel`（[engineering/tools.py](../agent/backend/app/agent3/engineering/tools.py)）反而要求人工审批。
@@ -219,7 +219,7 @@ flowchart TB
 | **实时应用与工作区 (4)** | `vsp_apply_live`、`workspace_io`、`workspace_trash`、`vsp_live_python` | `design_candidate_apply`, `model_open`, `workspace_list/read/mkdir/write_text/save_candidate/plan_change/apply_change/restore`, `operation_get_receipt`, `python_run`（实时场景） | 清晰分级审批：新建不重名保存/导出自动执行；覆写/删除/实时替换/实时 Python 严格强制 HITL 审批 |
 | **任务、知识与交互 (3)** | `task_state`、`knowledge_skill`、`ask_user` | `write_todos`（4.3KB!）, `task_context/update/budget`, `kb_search`, `skill_list/load/run`, `capability_find`, `context_get`, `tool_group_activate`, `memory_propose`, `evidence_verify`, `artifact_get/build_report` | 去掉臃肿的 `TodoListMiddleware` 与披露胶水工具，单一轻量任务状态 + 修复后的 RAG/Skill 接口 |
 
-   - **直接收益**：全量工具 Schema 总量从 **60.8 KB（53 工具）直降至 ~18–22 KB（~20 工具）**，甚至比此前 C3–C6 开启正则披露后（44–51 KB）还小一半以上！彻底淘汰脆性正则 [tool_disclosure.py](../agent/backend/app/agent3/tool_disclosure.py)（杜绝 `777|eCRM` 硬编码、否定误杀、多轮遗忘与压缩失忆）。
+   - **直接收益**：全量工具 Schema 总量从 **60.8 KB（53 工具）直降至 ~18–22 KB（~20 工具）**，甚至比此前 C3–C6 开启正则披露后（44–51 KB）还小一半以上！彻底淘汰脆性正则 已退役的 `tool_disclosure.py`（替代：[model_tools.py](../agent/backend/app/agent3/model_tools.py)）（杜绝 `777|eCRM` 硬编码、否定误杀、多轮遗忘与压缩失忆）。
 
 2. **统一单一预算与安全权限边界**
    - 合并 4 套重叠限流为**单一持久化 `TaskBudget`**（跨 HITL 恢复不重置），支持清晰的 `model_calls`、`solver_runs`、`sandbox_seconds`、以及基于“状态哈希无进展”的精准循环熔断。

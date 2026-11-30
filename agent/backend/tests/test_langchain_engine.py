@@ -250,7 +250,8 @@ def test_native_agent_stops_after_repeated_no_progress_without_using_the_batch_c
         assert len(dispatched) == 2
         assert runtime._tool_progress['design_candidate_create'] == {'attempted': 4, 'dispatched': 2, 'succeeded': 0, 'no_progress': 4}
         assert any(event.type == 'assistant_message' and 'no new evidence' in event.payload['content'] for event in events)
-        assert state.a3store.get_run(run.id).status == 'done'
+        assert state.a3store.get_run(run.id).status == 'cancelled'
+        assert state.a3store.get_thread(tid).status == 'paused'
 
 
 def test_closing_one_run_closes_its_underlying_transport_only():

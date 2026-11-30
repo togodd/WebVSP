@@ -555,7 +555,7 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                 "frozen_analysis_submit": connected,
             })
 
-        from app.agent3.tool_disclosure import group_for
+        from app.agent3.tool_catalog import group_for
 
         def capability_find(args: dict) -> ToolResult:
             terms = str(args.get("query", "")).casefold().split()[:8]
@@ -573,7 +573,7 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                            "approval_required": registry.needs_approval(item)} for item in matches[:12]],
             })
 
-        from app.agent3.tool_disclosure import GROUPS
+        from app.agent3.tool_catalog import GROUPS
 
         def activate_group(args):
             group = args.get("group")

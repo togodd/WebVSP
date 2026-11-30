@@ -1,4 +1,4 @@
-"""Small task tools; native TodoList/HITL middleware owns planning and interrupts."""
+"""Durable task stages, spending limits and deterministic engineering helpers."""
 from __future__ import annotations
 
 from typing import Any, Literal
@@ -8,7 +8,7 @@ from pydantic import Field, model_validator
 from app.agent3.calculator import calculate_all
 from app.agent3.tail_sizing import SizingError, size_tail
 from app.agent3.models import ToolResult, ToolSpec
-from app.agent3.task_state import EngineeringTaskStore, QuestionArgs, Schema, TaskStateError
+from app.agent3.task_state import EngineeringTaskStore, QuestionArgs, Schema, Stage, TaskStateError
 from app.agent3.tools import Registry, ToolError
 
 
@@ -36,12 +36,13 @@ class TaskUpdate(Schema):
     summary: str | None = Field(default=None, min_length=1, max_length=2000)
     evidence_refs: list[str] | None = None
     checkpoint: dict[str, Any] | None = None
+    stages: list[Stage] | None = Field(default=None,max_length=20)
 
     @model_validator(mode="after")
     def has_update(self):
         if not self.model_fields_set - {"task_id", "expected_version"}:
             raise ValueError("provide at least one task update")
-        for field in ("objective", "constraints", "status", "summary", "evidence_refs"):
+        for field in ("objective", "constraints", "status", "summary", "evidence_refs", "stages"):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} cannot be null")
         return self
@@ -52,12 +53,15 @@ class TaskBudget(Schema):
     expected_version: int | None = Field(default=None, ge=1)
     analysis_limit: int | None = Field(default=None, ge=0, le=50)
     model_limit: int | None = Field(default=None, ge=0, le=500)
+    tool_limit: int | None = Field(default=None, ge=0, le=2000)
+    python_limit: int | None = Field(default=None, ge=0, le=100)
+    solver_limit: int | None = Field(default=None, ge=0, le=2000)
     reason: str = Field(min_length=1, max_length=1000)
 
     @model_validator(mode="after")
     def has_limit(self):
-        if self.analysis_limit is None and self.model_limit is None:
-            raise ValueError("provide analysis_limit or model_limit")
+        if all(getattr(self,key) is None for key in ('analysis_limit','model_limit','tool_limit','python_limit','solver_limit')):
+            raise ValueError("provide at least one spending limit")
         if not self.reason.strip():
             raise ValueError("budget change requires a reason")
         return self
@@ -133,8 +137,11 @@ def register_task_tools(registry: Registry, runtime: Any, project_id: str) -> No
         fields["expected_version"] = parsed.expected_version or task["version"]
         summary = fields.pop("summary", None)
         status = fields.get("status")
-        if status == "completed" and (not task["stages"] or any(stage["status"] != "completed" for stage in task["stages"])):
-            raise ToolError("Complete the native todo list before completing the task.", code="TASK_INCOMPLETE")
+        stages=fields.get('stages',task['stages'])
+        if stages is not None and sum(stage['status']=='in_progress' for stage in stages)>1:
+            raise ToolError('Only one stage may be in progress.',code='INVALID_PLAN')
+        if status == "completed" and (not stages or any(stage["status"] != "completed" for stage in stages)):
+            raise ToolError("Complete all durable task stages before completing the task.", code="TASK_INCOMPLETE")
         if status == "blocked" and not (summary and summary.strip()):
             raise ToolError("Describe the concrete blocker in summary.", code="TASK_BLOCKER_REQUIRED")
         if summary is not None:
@@ -145,7 +152,7 @@ def register_task_tools(registry: Registry, runtime: Any, project_id: str) -> No
         except TaskStateError as error:
             if "stale task version" not in str(error):
                 raise
-            # write_todos or a usage receipt moved the version after the model read
+            # A concurrent plan update moved the version after the model read
             # it. These updates are field patches, so rebase on the current version
             # instead of failing the call and forcing a redundant task_context.
             latest = tasks.get(task["id"])
@@ -170,7 +177,7 @@ def register_task_tools(registry: Registry, runtime: Any, project_id: str) -> No
         parsed = TaskBudget.model_validate(args)
         task = current(parsed.task_id)
         limits = {key: value for key, value in parsed.model_dump().items()
-                  if key in {"analysis_limit", "model_limit"} and value is not None}
+                  if key in {"analysis_limit", "model_limit", "tool_limit", "python_limit", "solver_limit"} and value is not None}
         for name, value in limits.items():
             if value < task["budget"][name.replace("_limit", "_used")]:
                 raise ToolError("A budget limit cannot be below usage already consumed.", code="TASK_BUDGET_BELOW_USAGE")
@@ -209,8 +216,8 @@ def register_task_tools(registry: Registry, runtime: Any, project_id: str) -> No
 
     for name, description, schema, handler, effect, approval in [
         ("calculate", "Calculate numeric expressions or newline-separated assignments; returns every assigned variable in one call. Use scalar arithmetic and named math functions; no lists, dictionaries, comparisons, booleans, assert, imports or Python statements. pi/e/tau are protected constants: name Oswald efficiency oswald, not e. Supports + - * / // % ** and ^, sqrt, trig, log/log2/log10, exp, hypot, pow, trunc, degrees/radians, floor/ceil, abs/min/max; ×, ÷, −, ², ³ and thousand separators. State units and assumptions. Prefer a matching dedicated engineering tool; do not recompute its correct results without a discrepancy.", Calculate, calculator, "read", "auto"),
-        ("task_context", "Read the current engineering task, native todos, constraints, budget, checkpoint and evidence references.", TaskContext, context, "read", "auto"),
-        ("task_update", "Update current task context or status. Plans are edited only with write_todos. Completion requires completed todos; blocked requires a summary. Pass expected_version from task_context.", TaskUpdate, update, "write", "auto"),
+        ("task_context", "Read the current engineering task, durable stages, constraints, budget, checkpoint and evidence references.", TaskContext, context, "read", "auto"),
+        ("task_update", "Update durable task stages, constraints, evidence and status. stages use content/status (pending, in_progress, completed); at most one in progress. Completion requires all stages completed; blocked requires summary.", TaskUpdate, update, "write", "auto"),
         ("task_budget", "Request approval to change task spending limits. Explain why; limits cannot be below consumed usage, analysis maximum 50 and model maximum 500.", TaskBudget, budget, "write", "once"),
         ("atmosphere", "ISA standard atmosphere: from altitude and true airspeed return temperature, density, speed of sound, "
                        "viscosity, plus Mach, Reynolds per metre (or the Reynolds number when cref is given) and dynamic pressure. "

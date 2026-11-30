@@ -55,6 +55,8 @@ def test_write_tools_wait_for_approval_and_resume():
         decided = client.post(f"/api/agent3/approvals/{approval['payload']['approval_id']}",
                               json={"approved": True}).json()
         assert decided["approval"]["status"] == "approved"
+        from tests.agent3_helpers import wait_for_events
+        wait_for_events(client, thread["id"], after=approval["seq"])
         memory = client.get("/api/agent3/memory", params={"project_id": pid}).json()
         assert memory and memory[0]["status"] == "proposed"
 

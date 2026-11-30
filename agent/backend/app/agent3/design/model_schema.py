@@ -12,7 +12,7 @@ def operation_schema(edit: bool = False) -> dict:
         'parameter':{'type':'object','properties':{'parameter_ref':{'type':'string'},'name':{'type':'string'},'group':{'type':'string'}},'additionalProperties':False,'description':'parameter_ref OR name+group; XSec needs section.'},
         'value':{'type':'number'},'delta':{'type':'number'},'delta_percent':{'type':'number','exclusiveMinimum':-100},
         'container_id':{'type':'string'},'container_name':{'type':'string','description':'Native name, e.g. VSPAEROSettings; or container_id.'},
-        'naca4':{'type':'string','pattern':'^[0-9]{4}$','description':'NACA4, e.g. 0012. Other families: set_airfoil_profile.'},
+        'naca4':{'type':'string','pattern':'^[0-9]{4}$','description':'NACA4, e.g. 0012. Other families: profile.'},
         'note':{'type':'string','maxLength':200},
     }
     props.update(ref={'type':'string'},type={'type':'string','description':'Native geometry type from base geometry_types; WING/FUSELAGE/POD/STACK/PROP.'},
@@ -49,4 +49,5 @@ def compact_design_schema(schema: dict, edit: bool = False) -> dict:
     # the original discriminated Pydantic union and operation-specific invariants.
     result={k:v for k,v in schema.items() if k not in {'$defs','title'}}
     result['properties']={**schema['properties'],'operations':operation_schema(edit)}
-    return result
+    from app.agent3.model_tools import compact_schema
+    return compact_schema(result)

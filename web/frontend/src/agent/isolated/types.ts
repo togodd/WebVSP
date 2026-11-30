@@ -292,6 +292,7 @@ export interface IsolatedBlankBase {
 }
 
 export interface IsolatedPythonResult extends IsolatedBlankBase {
+  solver_launches: number
   stdout: string
   value: string
   profile?: import('../../python/pythonSession').ConsoleProfile
@@ -369,6 +370,7 @@ export interface NativeAnalysisOptions {
   flight_grid?: { beta_deg?: number[]; mach?: number[]; control?: { group_index: number; deflection_deg: number[] } }
 }
 export interface IsolatedNativeAnalysis {
+  solver_launches?: number
   snapshot_sha256: string
   analysis: NativeAnalysisOptions['analysis']
   native_analysis: string

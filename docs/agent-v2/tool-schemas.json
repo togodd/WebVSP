@@ -1,0 +1,85 @@
+{
+  "count": 19,
+  "bytes": 18949,
+  "sha256": "b800bbf5d30958be15f1d21efbbbd2ecfbc45ff8a7ddce6851ad51d0186b55bb",
+  "encoding": "UTF-8; json.dumps ensure_ascii=False, default separators",
+  "tools": [
+    {
+      "name": "vsp_inspect",
+      "bytes": 1044
+    },
+    {
+      "name": "vsp_compare",
+      "bytes": 525
+    },
+    {
+      "name": "vsp_base",
+      "bytes": 500
+    },
+    {
+      "name": "vsp_design",
+      "bytes": 838
+    },
+    {
+      "name": "vsp_analyze",
+      "bytes": 1118
+    },
+    {
+      "name": "vsp_job_control",
+      "bytes": 709
+    },
+    {
+      "name": "aircraft_sizing",
+      "bytes": 2391
+    },
+    {
+      "name": "vsp_apply_live",
+      "bytes": 526
+    },
+    {
+      "name": "workspace_io",
+      "bytes": 843
+    },
+    {
+      "name": "workspace_manage",
+      "bytes": 793
+    },
+    {
+      "name": "knowledge_skill",
+      "bytes": 763
+    },
+    {
+      "name": "task_workbench",
+      "bytes": 914
+    },
+    {
+      "name": "vsp_render_views",
+      "bytes": 1065
+    },
+    {
+      "name": "vsp_python",
+      "bytes": 838
+    },
+    {
+      "name": "vsp_design_study",
+      "bytes": 1881
+    },
+    {
+      "name": "vsp_trim_solve",
+      "bytes": 1714
+    },
+    {
+      "name": "atmosphere",
+      "bytes": 735
+    },
+    {
+      "name": "calculate",
+      "bytes": 948
+    },
+    {
+      "name": "ask_user",
+      "bytes": 766
+    }
+  ],
+  "unavailable_actions": []
+}

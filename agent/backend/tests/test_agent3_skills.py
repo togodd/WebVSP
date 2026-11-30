@@ -274,7 +274,8 @@ def test_builtin_skills_name_only_real_tools():
     from app.agent3.tools import exposed_name
 
     root = Path(__file__).resolve().parents[2] / "skills"
-    tools = set(skills.KNOWN_PERMISSIONS) | {exposed_name(name) for name in skills.KNOWN_PERMISSIONS}
+    from app.agent3.model_tools import ACTIONS, DIRECT
+    tools = set(skills.KNOWN_PERMISSIONS) | set(ACTIONS) | set(DIRECT) | {exposed_name(name) for name in skills.KNOWN_PERMISSIONS}
     # Argument and identifier examples, not tool calls.
     fields = {"candidate_ref", "candidate_a", "candidate_b", "model_ref", "geometry_id", "geometry_ids",
               "base_ref", "task_id", "run_id", "thread_id", "project_id", "call_id", "evidence_refs",

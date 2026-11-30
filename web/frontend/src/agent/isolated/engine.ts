@@ -187,6 +187,7 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
   return {
     fs,
     call,
+    get solverLaunches() { return launches },
     get launch() {
       return launch
     },

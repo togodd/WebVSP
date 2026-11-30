@@ -5,7 +5,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.agent3.store import AgentStore
-from app.agent3.task_state import EngineeringTaskStore, QuestionArgs, TaskStateError, UsageLimitError
+from app.agent3.task_state import Budget, EngineeringTaskStore, QuestionArgs, TaskStateError, UsageLimitError
 
 
 @pytest.fixture
@@ -33,9 +33,26 @@ def question(tasks, **overrides):
 def test_lazy_schema_and_reopen(tasks):
     assert not tasks.store.path.exists()
     created = task(tasks)
-    assert created["budget"] == {"analysis_limit": 12, "analysis_used": 0, "model_limit": 96, "model_used": 0}
+    assert created["budget"] == Budget().model_dump()
     assert created["version"] == 1 and created["status"] == "active"
     assert EngineeringTaskStore(tasks.store).current("thread") == created
+
+
+def test_budget_bundle_is_atomic_survives_reopen_and_preserves_uncertain_spend(tasks):
+    created=task(tasks)
+    tasks.update(created['id'],budget={'tool_limit':3,'python_limit':1,'solver_limit':40})
+    first=tasks.reserve_bundle(created['id'],{'tool':1,'python':1,'solver':30},'run:one')
+    reopened=EngineeringTaskStore(tasks.store)
+    assert not reopened.reserve_bundle(created['id'],{'tool':1,'python':1,'solver':30},'run:one')['acquired']
+    before=reopened.get(created['id'])['budget']
+    with pytest.raises(UsageLimitError):reopened.reserve_bundle(created['id'],{'tool':1,'python':1},'run:two')
+    assert reopened.get(created['id'])['budget']==before
+    reopened.settle_bundle(created['id'],first,'succeeded',{'solver':18})
+    budget=reopened.get(created['id'])['budget']
+    assert (budget['tool_used'],budget['python_used'],budget['solver_used'])==(1,1,18)
+    # An approved stale form can change limits but cannot roll back atomic meters.
+    updated=reopened.update(created['id'],budget={**created['budget'],'solver_limit':50})
+    assert updated['budget']['solver_used']==18
 
 
 def test_current_task_reused_until_completed_or_stopped(tasks):

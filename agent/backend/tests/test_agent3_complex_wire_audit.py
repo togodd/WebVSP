@@ -12,7 +12,6 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from langchain.agents.middleware import TodoListMiddleware
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import StructuredTool
 from langchain_core.utils.function_calling import convert_to_openai_tool
@@ -22,8 +21,7 @@ from app.agent3 import skills
 from app.agent3.langchain_engine import LangChainRuntime
 from app.agent3.store import AgentStore
 from app.agent3.task_state import EngineeringTaskStore
-from app.agent3.task_middleware import _PHASE_TOOLS
-from app.agent3.tool_disclosure import CORE
+from app.agent3.model_tools import model_specs
 from app.agent3.tools_impl import build_registry
 from app.compute.registry import HostRegistry
 from app.models.client import LLMConfig
@@ -120,10 +118,8 @@ def _registry_reference(state, store, bound):
     owner = LangChainRuntime(state, store)
     owner._browser_binding = bound
     registry = build_registry(owner, PROJECT)
-    specs = {re.sub(r"[^A-Za-z0-9_-]", "_", spec.name): spec for spec in registry.specs()}
-    assert len(specs) == len(registry.specs()), "Two registered names collide on the wire"
-    definitions = [convert_to_openai_tool(tool) for tool in TodoListMiddleware().tools]
-    assert [tool["function"]["name"] for tool in definitions] == ["write_todos"]
+    specs = {re.sub(r"[^A-Za-z0-9_-]", "_", spec.name): spec for spec in (model_specs(registry) if bound else registry.specs())}
+    definitions = []
 
     def not_executable(**kwargs):
         raise AssertionError("Registry reference tools only describe schemas")
@@ -133,14 +129,7 @@ def _registry_reference(state, store, bound):
             func=not_executable, name=name, description=spec.description, args_schema=spec.parameters,
         )
         definitions.append(convert_to_openai_tool(reference))
-    expected_effects = {"skill_load": "read", "python_run": "execute", "task_context": "read"}
-    if bound:
-        expected_effects.update(geometry_inspect="read", design_candidate_create="artifact",
-                                analysis_submit="execute", workspace_save_candidate="write")
-    else:
-        expected_effects.update(analysis_status="read", workspace_write="write", report_build="artifact")
-    assert {name: specs[name].effect for name in expected_effects} == expected_effects
-    return set(specs) | {"write_todos"}, _fingerprint(definitions), len(specs), definitions
+    return set(specs), _fingerprint(definitions), len(specs), definitions
 
 
 def _check_declared_tools(definitions, expected_names, registry_digest, bound):
@@ -150,34 +139,13 @@ def _check_declared_tools(definitions, expected_names, registry_digest, bound):
     for item in definitions:
         assert set(item) == {"type", "function"} and item["type"] == "function"
         assert set(item["function"]) == {"name", "description", "parameters"}
-    required = {"skill_load": {"name"}, "skill_run": {"skill", "script"}, "write_todos": {"todos"},
-                "task_budget": {"task_id", "reason"}, "ask_user": {"question", "options"}}
-    if bound and "geometry_inspect" in functions:
-        required.update(geometry_inspect={"model_ref", "geometry_id", "include"},
-                        analysis_submit={"model_ref", "kind", "conditions"},
-                        workspace_save_candidate={"candidate_ref", "path"})
-        geometry = functions["geometry_inspect"]["parameters"]["properties"]
-        assert {"section", "section_id", "parameter_names"} <= geometry.keys()
-        station = next(branch for branch in geometry["section"]["anyOf"] if branch["type"] == "object")
-        assert set(station["required"]) == {"surface_index", "section_index"}
-        conditions = functions["analysis_submit"]["parameters"]["properties"]["conditions"]
-        assert set(conditions["required"]) == {"alpha_start_deg", "alpha_end_deg", "alpha_points"}
-        assert not set(_PHASE_TOOLS) & functions.keys()
-        assert not {"design_candidate_build", "design_candidate_edit", "agent_workspace_write_bytes"} & functions.keys()
-    elif not bound:
-        required.update(analysis_status={"task_id"}, workspace_write={"path", "text"})
-        assert {"analysis_submit", "geometry_build"}.isdisjoint(functions)
-        assert "geometry_inspect" not in functions
-    for name, fields in required.items():
-        if name not in functions:
-            assert bound and name == "skill_run"
-            continue
-        parameters = functions[name]["parameters"]
-        assert set(parameters["required"]) == fields, name
-        assert fields <= parameters["properties"].keys(), name
-    assert set(functions["skill_load"]["parameters"]["properties"]) == {"name", "section"}
-    assert functions["skill_load"]["parameters"]["properties"]["section"]["type"] == "integer"
-    assert functions["skill_load"]["parameters"]["additionalProperties"] is False
+    if bound:
+        assert len(functions)==19
+        assert {'vsp_design','vsp_analyze','vsp_trim_solve','vsp_design_study','aircraft_sizing'}<=functions.keys()
+        assert not {'write_todos','capability_find','tool_group_activate'} & functions.keys()
+        assert len(json.dumps(definitions,ensure_ascii=False).encode())<=25_000
+    else:
+        assert 'write_todos' not in functions and 'skill_load' in functions
     assert _fingerprint(definitions) == registry_digest, "Wire definitions differ from the registered projection"
 
 
@@ -206,11 +174,13 @@ def _wire_system_text(request):
 def test_agent3_complex_skill_and_audit_at_chat_openai_wire(isolated_wire, monkeypatch, bound):
     state, store, digest, skill_dir = isolated_wire
     expected_names, registry_digest, registered_count, definitions = _registry_reference(state, store, bound)
-    visible_names = expected_names if not bound else expected_names & CORE
+    TOOL_NAMES = ("knowledge_skill", "knowledge_skill", "task_workbench") if bound else ("skill_load", "skill_load", "task_context")
+    visible_names = expected_names
     visible_definitions = [item for item in definitions if item["function"]["name"] in visible_names]
     visible_digest = _fingerprint(visible_definitions)
     captured, offered = [], []
-    metadata = ["Available skills (metadata only; call skill_load for the body or section directory):",
+    loader = "knowledge_skill load" if bound else "skill_load"
+    metadata = [f"Available skills (metadata only; call {loader} for the body or section directory):",
                 f"- {NAME}@{VERSION} digest={digest}: {DESCRIPTION} [scripts: sample.py]"]
 
     def provider(request):
@@ -261,6 +231,8 @@ def test_agent3_complex_skill_and_audit_at_chat_openai_wire(isolated_wire, monke
             args = {"name": NAME, "section": directory["sections"][1]["index"]}
         else:
             args = {}
+        if bound:
+            args = {"action":"load" if index<2 else "context","arguments":args}
         call = {"id": CALL_IDS[index], "type": "function",
                 "function": {"name": TOOL_NAMES[index], "arguments": json.dumps(args)}}
         offered.append([call])

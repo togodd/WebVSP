@@ -231,4 +231,5 @@ def execute(tools,args: StudyInput | TrimInput):
     if report.get('converged') is not True or len(report.get('samples',[]))>args.max_evaluations:
         raise ValueError('Invalid native study completion/budget receipt')
     return _result('Completed bounded native study on the frozen model',{'candidate_ref':result.data['candidate_ref'],
-        'snapshot_sha256':result.data['snapshot_sha256'],'artifact':result.data['artifact'],'report':report},effect='committed')
+        'snapshot_sha256':result.data['snapshot_sha256'],'artifact':result.data['artifact'],'report':report,
+        'solver_launches':result.data['solver_launches']},effect='committed')

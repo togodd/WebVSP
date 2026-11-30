@@ -19,11 +19,11 @@ from typing import Any
 
 import httpx
 from langchain.agents import create_agent
-from langchain.agents.middleware import HumanInTheLoopMiddleware, SummarizationMiddleware, TodoListMiddleware
+from langchain.agents.middleware import HumanInTheLoopMiddleware, SummarizationMiddleware
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage
 from langchain_core.tools import StructuredTool
-from langchain.agents.middleware import ToolRetryMiddleware, ToolErrorMiddleware, ModelCallLimitMiddleware, ToolCallLimitMiddleware, ModelRetryMiddleware
+from langchain.agents.middleware import ToolRetryMiddleware, ToolErrorMiddleware, ModelRetryMiddleware
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
@@ -33,6 +33,7 @@ from app.agent3.browser_target import READ_ONLY_CALLS, call_browser
 from app.agent3.models import Run, ToolCall
 from app.agent3.runtime import Runtime
 from app.agent3.tools import exposed_name
+from app.agent3.model_tools import ACTIONS, model_specs, resolve_call, action_schema, needs_approval as action_needs_approval
 from app.agent3.task_state import EngineeringTaskStore, QuestionArgs
 from app.agent3.task_middleware import EngineeringContextMiddleware, TaskBudgetExceeded, WaitingForBrowser
 from app.agent3.workspace_save_guard import SAVE_TOOL, WorkspaceSaveGuard
@@ -152,7 +153,8 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
         if active is not None and not active():
             from app.compute.host import Cancelled
             raise Cancelled("Agent run no longer owns tool dispatch")
-        if save_guard is not None and spec.effect in {"write", "execute", "artifact", "network"}:
+        actual_spec = registry.get(call.name)
+        if save_guard is not None and actual_spec.effect in {"write", "execute", "artifact", "network"}:
             blocked = save_guard.blocked_result(call.id)
             if blocked is not None:
                 tool_event("dispatch_blocked", reason="workspace_save_unconfirmed")
@@ -160,21 +162,31 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
         tool_event("registry_entered")
         result = registry.execute(call, thread_id)
         tool_event("registry_returned", ok=result.ok, **result_markers(result.data))
-        if save_guard is not None and spec.name == SAVE_TOOL and result.ok is False:
+        if save_guard is not None and call.name == SAVE_TOOL and result.ok is False:
             save_guard.observe(result.data)
         return result
 
     def execute(call: ToolCall) -> Any:
         # Include artifact-producing tools: candidate creation can archive into
         # the workspace. Keep the evidence check under the same lock as dispatch.
-        if lock is not None and spec.effect in {"write", "execute", "artifact", "network"}:
+        actual_spec = registry.get(call.name)
+        if lock is not None and actual_spec.effect in {"write", "execute", "artifact", "network"}:
             with lock:
                 return dispatch(call)
         return dispatch(call)
 
     def run(**kwargs: Any) -> tuple[Any, dict[str, Any]]:
+        from app.agent3.models import ToolResult
+        from app.agent3.tools import ToolError
         call = ToolCall(name=spec.name, arguments=kwargs)
-        result = execute(call)
+        try:
+            call = resolve_call(registry, call)
+            if call.name == '__schema__':
+                result = ToolResult(call_id=call.id,ok=True,summary='Validated action schema',data=action_schema(registry,call.arguments))
+            else:
+                result = execute(call)
+        except ToolError as error:
+            result = ToolResult(call_id=call.id,ok=False,error=str(error),data=error.data)
         # The model must see the result, not only the summary: skill scripts and
         # parameter reads return their values in `data`. Keep it compact; the full
         # payload is still on the artifact for the UI and the audit trail.
@@ -183,7 +195,7 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
             payload["data"] = result.data
         from app.agent3.tool_output import project_output
         content, truncated = project_output(payload)
-        artifact = {"tool": spec.name, "call_id": call.id, "data": result.data,
+        artifact = {"tool": call.name, "call_id": call.id, "data": result.data,
                     "duration_ms": result.duration_ms, "evidence_id": result.evidence_id, "ok": result.ok,
                     "model_output_truncated": truncated}
         if spec.name == "vsp_render_views" and result.ok and image_block is not None and os.environ.get("WEBVSP_AGENT_VISION") == "1":
@@ -252,6 +264,7 @@ class LangChainRuntime(Runtime):
     def _agent(self, thread: Any, project_id: str, token: Any = None) -> tuple[Any, Any]:
         self._thread_id = thread.id
         self._project_id = project_id
+        self._request_text = getattr(self, "_request_text", thread.title)
         saver = getattr(self.state, "a3checkpointer", None)
         if saver is None:
             path = self.store.path.with_name("agent-checkpoints.sqlite3")
@@ -259,11 +272,22 @@ class LangChainRuntime(Runtime):
             self.state.a3checkpointer = saver
         from app.agent3.tools_impl import build_registry
 
+        run_id = getattr(self, "_run_id", None)
+        if run_id:
+            surfaces = [event.payload.get("tool_surface") for event in self.store.list_events(thread.id)
+                        if event.run_id == run_id and event.type == "run_state" and event.payload.get("tool_surface")]
+            if surfaces:
+                self._legacy_model_surface = surfaces[0] == "legacy"
+                if not self._legacy_model_surface:
+                    self.bind_browser(thread, run_id)
+            else:
+                self.store.append_event(thread.id, "run_state", {
+                    "tool_surface": "consolidated" if getattr(self, "_browser_binding", False) else "legacy"}, run_id)
         self.registry = build_registry(self, project_id)
         # Rebuilding the registry must not drop the run guard: budgets and duplicate
         # detection are what stop a model from looping on one read for a whole turn.
         self.registry.apply_run_guard(self)
-        specs = self.registry.specs()
+        specs = model_specs(self.registry) if getattr(self, '_browser_binding', False) and not getattr(self, '_legacy_model_surface', False) else self.registry.specs()
         self.tasks = EngineeringTaskStore(self.store)
         self._mutation_lock = threading.Lock()
         def active():
@@ -290,8 +314,9 @@ class LangChainRuntime(Runtime):
         # Grants are stored under the registry spelling (see _display_names), so compare
         # that spelling rather than the exposed one.
         gated = {exposed_name(spec.name): {"allowed_decisions": ["approve", "reject"],
-                 "when": lambda request, spec=spec: self.registry.needs_approval(spec, request.tool_call.get("args") or {})} for spec in specs
-                 if self.registry.needs_approval(spec) and spec.name not in granted}
+                 "when": lambda request, spec=spec: action_needs_approval(self.registry,
+                     ToolCall(name=spec.name, arguments=request.tool_call.get('args') or {}), granted)} for spec in specs
+                 if spec.name in ACTIONS or self.registry.needs_approval(spec) and spec.name not in granted}
         def valid_question(request):
             try:
                 QuestionArgs.model_validate(request.tool_call.get("args") or {})
@@ -302,16 +327,13 @@ class LangChainRuntime(Runtime):
         model = _to_langchain_model(self.state, token, getattr(self, "_run_id", None))
         from app.agent3.progress_guard import ProgressGuard
 
-        middleware: list[Any] = [self._workspace_save_guard, TodoListMiddleware(),
+        middleware: list[Any] = [self._workspace_save_guard,
                                  AgentContextMiddleware(self, thread), ProgressGuard(self)]
         if gated:
             middleware.append(HumanInTheLoopMiddleware(interrupt_on=gated, interrupt_mode="per_call"))
         from openai import APIConnectionError, APITimeoutError
         middleware.append(ModelRetryMiddleware(max_retries=1, retry_on=lambda error: isinstance(error, (httpx.TimeoutException, httpx.NetworkError, APIConnectionError, APITimeoutError)), on_failure="error", initial_delay=1))
-        from app.agent3.tool_disclosure import ToolDisclosureMiddleware
         middleware.append(EngineeringContextMiddleware(self))
-        if getattr(self, "_browser_binding", False) and os.getenv("WEBVSP_AGENT_TOOL_DISCLOSURE", "1") != "0":
-            middleware.append(ToolDisclosureMiddleware())
         # Let LangChain handle transient tool errors and call budgets. The internal
         # registry still classifies STALE_BASE/UNKNOWN_EFFECT and those exceptions are
         # never retried by the selected tool list.
@@ -327,18 +349,15 @@ class LangChainRuntime(Runtime):
         # The connection's retry policy decides the scope. Writes never retry, whatever
         # the setting: a repeated write can duplicate a workspace or solver effect.
         policy = getattr(self.state, "a3retry", "default")
-        read_tools = [exposed_name(spec.name) for spec in specs if spec.effect in ("read", "model")]
+        read_tools = [exposed_name(spec.name) for spec in specs
+                      if spec.effect in ("read", "model") and spec.name not in ACTIONS]
         retry_tools = {"default": [exposed_name(name) for name in ("analysis.status", "kb.search")
                                    if exposed_name(name) in read_tools],
                        "always": read_tools}.get(policy)
         if policy != "never" and retry_tools:
             middleware.append(ToolRetryMiddleware(max_retries=2, tools=retry_tools,
                                                    retry_on=retryable))
-        # Native LangChain guards bound each batch; unfinished plans may continue
-        # across batches under the persisted task budget.
-        middleware.append(ModelCallLimitMiddleware(run_limit=int(os.environ.get("WEBVSP_AGENT_BATCH_MODEL_CALLS", "32")), exit_behavior="end"))
-        middleware.append(ToolCallLimitMiddleware(run_limit=int(os.environ.get("WEBVSP_AGENT_BATCH_TOOL_CALLS", "80")), exit_behavior="continue"))
-        middleware.append(ToolCallLimitMiddleware(tool_name=exposed_name("python.run"), run_limit=int(os.environ.get("WEBVSP_AGENT_BATCH_PYTHON_CALLS", "4")), exit_behavior="continue"))
+        # A single persisted task budget bounds all continuations and HITL resumes.
         # Compaction is LangChain's own middleware: it summarizes older messages when
         # the thread nears the token budget and keeps the recent tail intact.
 
@@ -349,7 +368,9 @@ class LangChainRuntime(Runtime):
             trigger=28000, keep=4, clear_tool_inputs=False,
             exclude_tools=["skill_load", "workspace_save_candidate", "design_candidate_apply", "analysis_get_run",
                            "design_candidate_create", "design_component_edit", "design_snapshot", "design_new_base",
-                           "task_update", "ask_user", "tool_group_activate"],
+                           "task_update", "ask_user", "tool_group_activate",
+                           "task_workbench", "workspace_io", "workspace_manage", "vsp_apply_live",
+                           "vsp_design", "vsp_base", "vsp_analyze", "vsp_job_control", "knowledge_skill"],
             placeholder="[Earlier observation cleared; retrieve a bounded page for the same reference if needed.]",
         )]))
         middleware.append(SummarizationMiddleware(
@@ -508,7 +529,8 @@ class LangChainRuntime(Runtime):
                     raise RuntimeError("cancelled")
             return call_limit_hit, interrupts
 
-        for batch in range(8):
+        batch = 0
+        while True:
             config = {**config, "metadata": {**config.get("metadata", {}), "batch_index": batch}}
             call_limit_hit, interrupts = consume(inputs)
             guard = getattr(self, "_workspace_save_guard", None)
@@ -546,17 +568,14 @@ class LangChainRuntime(Runtime):
             # because the graph still holds an older todo list.
             if task and task["status"] in {"stopped", "paused", "waiting_browser", "blocked"}:
                 return
-            if call_limit_hit and task and task["status"] in {"active", "completed"} and batch < 7:
+            if call_limit_hit and task and task["status"] in {"active", "completed"}:
                 inputs = {"messages": [SystemMessage(content="本批模型调用额度已用完；已完成的动作、证据与计划保持不变。现在先用已取得的真实证据给用户输出当前结果。若尚未完成且有预算，继续下一可执行阶段。不要重复建模或求解。不得以调用额度提示替代用户答案。保留已完成任务状态。") ]}
                 continue
             if not task or task["status"] != "active" or not any(stage["status"] != "completed" for stage in task["stages"]):
                 return
             if self.current_cancel().is_set():
                 raise RuntimeError("cancelled")
-            if batch == 7:
-                self.store.finish_execution(thread.id, run.id, "cancelled", "paused", task_status="paused",
-                    reason="自动批次额度已用完；检查点已保存，可继续任务。", checkpoint={"config": snapshot.config, "next": list(snapshot.next)})
-                return
+            batch += 1
             inputs = {"messages": [SystemMessage(content="当前持久化计划仍有未完成阶段。继续执行下一个可用动作；需要关键决策就 ask_user；能力或预算不足就 task_update 为 blocked 并说明。不要只说以后会做。不要重复已完成的作业。")]}
 
     def resume_question(self, question_id: str) -> None:
@@ -627,8 +646,17 @@ class LangChainRuntime(Runtime):
                 kind = getattr(message, "type", "")
                 if kind == "ai":
                     for call in getattr(message, "tool_calls", []) or []:
+                        name = getattr(self, '_display_names', {}).get(call.get('name'),call.get('name'))
+                        args = call.get('args') or {}
+                        try:
+                            resolved = resolve_call(self.registry,ToolCall(name=name,arguments=args))
+                            name,args = resolved.name,resolved.arguments
+                        except ValueError:
+                            pass
+                        except RuntimeError:
+                            pass
                         self.store.append_event(thread.id, "tool_call", {
-                            "tool": getattr(self, "_display_names", {}).get(call.get("name"), call.get("name")), "args": call.get("args"),
+                            "tool": name, "args": args,
                             "reason": "model", "call_id": call.get("id"),
                         }, run.id)
                     if message.content:
@@ -665,7 +693,7 @@ class LangChainRuntime(Runtime):
                                 self.tasks.update(task["id"], status="waiting_browser")
                                 self.publish_task()
                     self.store.append_event(thread.id, "tool_result", {
-                        "tool": getattr(self, "_display_names", {}).get(getattr(message, "name", ""), getattr(message, "name", "")),
+                        "tool": artifact.get('tool') if isinstance(artifact,dict) and artifact.get('tool') else getattr(self, "_display_names", {}).get(getattr(message, "name", ""), getattr(message, "name", "")),
                         "call_id": getattr(message, "tool_call_id", None),
                         "ok": ok, "summary": summary[:300], "data": data,
                         "error": None if ok else str(warning or summary)[:800],
@@ -685,6 +713,9 @@ class LangChainRuntime(Runtime):
             raw_tool = str(first.get("name") or first.get("action") or "tool")
             tool = getattr(self, "_display_names", {}).get(raw_tool, raw_tool)
             args = first.get("args") or {}
+        if tool in ACTIONS:
+            resolved = resolve_call(self.registry, ToolCall(name=tool,arguments=args))
+            tool,args = resolved.name,resolved.arguments
         native_call_id = value.get("tool_call_id") if isinstance(value, dict) else None
         call = ToolCall(id=native_call_id, name=tool, arguments=args) if isinstance(native_call_id, str) else ToolCall(name=tool, arguments=args)
         approval = approval_for(run.id, thread.id, call,

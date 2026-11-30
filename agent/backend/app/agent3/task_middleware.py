@@ -24,27 +24,6 @@ class WaitingForBrowser(RuntimeError):
     pass
 
 
-# First use of a design/analysis tool in a thread must load the matching method.
-# This is a precondition, not a permission grant: the tools remain available.
-_REQUIRED_SKILLS = {
-    "design_candidate_create": "vsp-parameters",
-    "design_component_edit": "vsp-parameters",
-    "design_candidate_analyze": "vspaero-result-audit",
-    "analysis_submit": "vspaero-result-audit",
-}
-
-# Until the matching method is loaded, omit the high-impact action from the
-# model's tool list. The skill catalogue and prompt tell it how to reveal them;
-# the wrap_tool_call gate still protects a direct/replayed call.
-_PHASE_TOOLS = {
-    "design_candidate_create": "vsp-parameters",
-    "design_component_edit": "vsp-parameters",
-    "design_candidate_apply": "vsp-parameters",
-    "design_candidate_analyze": "vspaero-result-audit",
-    "analysis_submit": "vspaero-result-audit",
-}
-
-
 class EngineeringContextMiddleware(AgentMiddleware):
     def __init__(self, owner: Any):
         self.owner = owner
@@ -75,22 +54,7 @@ class EngineeringContextMiddleware(AgentMiddleware):
                         call.id = call_id
                 existing.add(call_id)
 
-    def _phase_request(self, request):
-        if not getattr(self.owner, "_browser_binding", False):
-            return request
-        state = getattr(request, "state", None)
-        loaded = self._successful_skills(state)
-        blocked = {name for name, skill in _PHASE_TOOLS.items() if skill not in loaded}
-        tools = getattr(request, "tools", None)
-        if not blocked or not tools:
-            return request
-        kept = [tool for tool in tools if getattr(tool, "name", None) not in blocked]
-        if len(kept) == len(tools):
-            return request
-        return request.override(tools=kept)
-
     def wrap_model_call(self, request, handler):
-        request = self._phase_request(request)
         started = time.perf_counter()
         def record(response=None, error=None):
             database = getattr(getattr(self.owner, "state", None), "database", None)
@@ -103,9 +67,11 @@ class EngineeringContextMiddleware(AgentMiddleware):
                 "prompt_tokens":usage.get("input_tokens"), "completion_tokens":usage.get("output_tokens"),
                 "latency_ms":round((time.perf_counter()-started)*1000,1), "ok":error is None, "error":str(error)[:300] if error else None})
         task = self.tasks.current(self.owner._thread_id)
+        if task is None or task["id"] == getattr(self.owner, "_previous_terminal_task_id", None):
+            task = self.tasks.ensure_task(self.owner._thread_id, self.owner._project_id, self.owner._request_text)
         if task and task["status"] == "waiting_browser":
             raise WaitingForBrowser("Browser connection required. Completed evidence and the native checkpoint are preserved.")
-        if task and task["status"] == "active":
+        if task:
             try:
                 reservation = self.tasks.reserve_usage(task["id"], "model")
             except UsageLimitError as error:
@@ -169,81 +135,69 @@ class EngineeringContextMiddleware(AgentMiddleware):
         return loaded
 
     def wrap_tool_call(self, request, handler):
-        name = request.tool_call["name"]
-        required = _REQUIRED_SKILLS.get(name)
-        if required and required not in self._successful_skills(getattr(request, "state", None)):
-            return ToolMessage(
-                content=json.dumps({"ok": False, "code": "SKILL_REQUIRED", "skill": required,
-                                    "message": f"Load the {required} skill with skill_load before the first {name}; "
-                                               "then retry the same engineering action. This is a method precondition, not a permission."}),
-                tool_call_id=request.tool_call["id"], name=name, status="error",
-                artifact={"ok": False, "code": "SKILL_REQUIRED", "skill": required})
-        task = self.tasks.current(self.owner._thread_id)
-        if name not in {"analysis_submit", "design_candidate_analyze"}:
-            return handler(request)
-        if task is None:
-            task = self.tasks.ensure_task(self.owner._thread_id, self.owner._project_id, self.owner._request_text)
-        # A completed task must not block a later independent user query in the
-        # same conversation. Old pending tools still keep the original run ID.
-        if task["status"] in {"completed", "stopped"} and task["id"] == getattr(self.owner, "_previous_terminal_task_id", None):
-            task = self.tasks.ensure_task(self.owner._thread_id, self.owner._project_id, self.owner._request_text)
-        if task["status"] != "active":
-            return ToolMessage(content=json.dumps({"ok": False, "code": "TASK_NOT_ACTIVE",
-                "task_status": task["status"],
-                "message": "Analysis requires an active task. Resolve the pending question, reconnect the browser, or explicitly resume the task before submitting work."}),
-                tool_call_id=request.tool_call["id"], name=name, status="error", artifact={"ok": False})
-        args = request.tool_call.get("args") or {}
-        # A delivery replay and a new request are different: only the same run +
-        # model tool-call ID can replay a submission receipt. The tools themselves
-        # check snapshot/configuration and job state for new requests.
-        call_key = f"{self.owner._run_id}:{request.tool_call['id']}"
-        receipt = self.tasks.find_receipt(task["id"], name, args, call_key)
-        if receipt:
-            content = receipt["result_summary"]
+        from app.agent3.model_tools import resolve_call
+        from app.agent3.models import ToolCall
+        from app.agent3.tools import ToolError
+        proposed=request.tool_call
+        name=proposed['name']; args=proposed.get('args') or {}
+        registry=getattr(self.owner,'registry',None)
+        if registry is not None:
             try:
-                saved = json.loads(content)
-            except (ValueError, TypeError):
-                saved = None
-            # Receipts from the first implementation contained only model text.
-            # New receipts also retain artifact handles that may be omitted from
-            # the model's bounded content preview.
-            if isinstance(saved, dict) and saved.get("receipt_format") == "tool_message_v1":
-                return ToolMessage(content=saved["content"], artifact=saved.get("artifact"),
-                                   status=saved.get("status", "success"),
-                                   tool_call_id=request.tool_call["id"], name=name)
-            data = saved.get("data") if isinstance(saved, dict) else None
-            return ToolMessage(content=content, artifact={"ok": True, "tool": name, "data": data},
-                               tool_call_id=request.tool_call["id"], name=name)
+                actual=resolve_call(registry,ToolCall(name=name,arguments=args))
+                name,args=actual.name,actual.arguments
+            except ToolError:
+                return handler(request)  # Schema validation dispatches no action.
+        task=self.tasks.current(self.owner._thread_id)
+        if task is None or task['status'] in {'completed','stopped'} and task['id']==getattr(self.owner,'_previous_terminal_task_id',None):
+            task=self.tasks.ensure_task(self.owner._thread_id,self.owner._project_id,self.owner._request_text)
+        def refused(code,message):
+            return ToolMessage(content=json.dumps({'ok':False,'code':code,'message':message,'task_status':task['status']}),tool_call_id=proposed['id'],name=proposed['name'],status='error',artifact={'ok':False,'tool':name})
+        if task['status'] != 'active' and name not in {'task_context','artifact_get','__schema__'}:
+            return refused('TASK_NOT_ACTIVE','Resolve the suspended task before dispatching work.')
+        key=f"{self.owner._run_id}:{proposed['id']}"
+        saved=self.tasks.find_receipt(task['id'],name,args,key)
+        if saved:
+            receipt=json.loads(saved['result_summary'])
+            if receipt.get('receipt_format')=='tool_message_v1':
+                return ToolMessage(content=receipt['content'],artifact=receipt.get('artifact'),status=receipt.get('status','success'),tool_call_id=proposed['id'],name=proposed['name'])
+        costs={'tool':1}
+        if name in {'analysis_submit','design_candidate_analyze','vsp_analyze','vsp_dynamic_modes','vsp_trim_solve','vsp_design_study'}:
+            costs['analysis']=1
+        if name in {'python.run','vsp_python','vsp_trim_solve','vsp_design_study'}:
+            costs['python']=1
+        if name in {'vsp_trim_solve','vsp_design_study','vsp_python'}:
+            costs['solver']=args.get('max_evaluations',40)
+        if name in {'vsp_analyze','analysis_submit','design_candidate_analyze'}:
+            options=args.get('options',{})
+            if options.get('analysis','vspaero_sweep').startswith('vspaero'):
+                grid=options.get('flight_grid') or {}
+                costs['solver']=len(grid.get('beta_deg') or [0])*len(grid.get('mach') or [0])*len((grid.get('control') or {}).get('deflection_deg') or [0])
         try:
-            reservation = self.tasks.reserve_usage(task["id"], "analysis", call_key=call_key)
-        except UsageLimitError:
-            return ToolMessage(content=json.dumps({"ok":False,"code":"TASK_BUDGET",
-                "message":"Task analysis budget exhausted. Summarize completed evidence; use task_budget only with user approval to increase it."}),
-                tool_call_id=request.tool_call["id"], name=name, status="error", artifact={"ok": False})
-        if not reservation["acquired"]:
-            return ToolMessage(content=json.dumps({"ok":False,"code":"OUTCOME_UNKNOWN",
-                "message":"This call was already reserved. Read existing run receipts before resubmitting."}),
-                tool_call_id=request.tool_call["id"], name=name, status="error", artifact={"ok": False})
+            reservation=self.tasks.reserve_bundle(task['id'],costs,key)
+        except UsageLimitError as error:
+            return refused('TASK_BUDGET',str(error)+'. Summarize evidence or request an approved task budget change.')
+        if not reservation['acquired']:
+            return refused('OUTCOME_UNKNOWN','This dispatch was already reserved. Read existing receipts; do not repeat an uncertain effect.')
         try:
-            result = handler(request)
+            result=handler(request)
         except BaseException:
-            self.tasks.finalize_usage(task["id"], "analysis", reservation["call_key"], "unknown")
+            self.tasks.settle_bundle(task['id'],reservation,'unknown')
             raise
-        artifact = getattr(result, "artifact", None)
-        ok = artifact.get("ok") is True if isinstance(artifact, dict) else getattr(result, "status", "success") != "error"
-        data = artifact.get("data") if isinstance(artifact, dict) else None
-        if ok and isinstance(data, dict) and data.get("reused") is True:
-            self.tasks.release_usage(task["id"], "analysis", reservation["call_key"])
-        else:
-            self.tasks.finalize_usage(task["id"], "analysis", reservation["call_key"], "succeeded" if ok else "failed")
-        if ok:
-            saved = json.dumps({"receipt_format": "tool_message_v1", "content": result.content,
-                                "artifact": artifact, "status": getattr(result, "status", "success")},
-                               ensure_ascii=False)
-            self.tasks.record_receipt(task["id"], name, args, saved, self.owner._run_id, call_key)
-            if isinstance(data, dict) and data.get("run_id"):
-                current = self.tasks.get(task["id"])
-                evidence = list(dict.fromkeys([*current["evidence_refs"], data["run_id"]]))
-                self.tasks.update(task["id"], evidence_refs=evidence)
+        artifact=getattr(result,'artifact',None) or {}
+        ok=artifact.get('ok') is not False and getattr(result,'status','success')!='error'
+        data=artifact.get('data') or {}
+        used={}
+        if ok and isinstance(data,dict):
+            if data.get('reused') is True:
+                used.update(analysis=0,solver=0)
+            actual=data.get('solver_launches')
+            if type(actual) is int and 0<=actual<=costs.get('solver',0):used['solver']=actual
+        self.tasks.settle_bundle(task['id'],reservation,'succeeded' if ok else 'failed',used)
+        saved=json.dumps({'receipt_format':'tool_message_v1','content':result.content,'artifact':artifact,'status':getattr(result,'status','success')},ensure_ascii=False)
+        # Failed receipts also prevent checkpoint replay from repeating writes.
+        self.tasks.record_receipt(task['id'],name,args,saved,self.owner._run_id,key)
+        if ok and isinstance(data,dict) and data.get('run_id'):
+            current=self.tasks.get(task['id'])
+            self.tasks.update(task['id'],evidence_refs=list(dict.fromkeys([*current['evidence_refs'],data['run_id']])))
         self.owner.publish_task()
         return result

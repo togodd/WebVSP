@@ -1,0 +1,105 @@
+"""Stable model vocabulary over typed historical handlers and durable receipts.
+
+Action resolution precedes approval, locking, budgeting and dispatch. Historical
+registry names remain readable in events and continue to decode old checkpoints.
+"""
+from __future__ import annotations
+
+from copy import deepcopy
+from app.agent3.models import ToolCall, ToolSpec
+from app.agent3.tools import ToolError
+
+
+ACTIONS = {
+    'vsp_inspect': {'live':'model_inspect', 'geometry':'geometry_inspect', 'candidate':'design_candidate_inspect', 'candidates':'design_candidate_list', 'assets':'asset.list', 'artifact':'artifact_get', 'context':'context_get'},
+    'vsp_compare': {'candidates':'design_candidate_compare'},
+    'vsp_base': {'blank':'design_new_base', 'live':'design_snapshot'},
+    'vsp_design': {'create':'design_candidate_create','edit':'design_component_edit','preview':'design_candidate_preview'},
+    'vsp_analyze': {'native':'vsp_analyze','dynamic_modes':'vsp_dynamic_modes','static':'stability_trim','mass':'geometry_comp_mass','legacy_candidate':'design_candidate_analyze'},
+    'vsp_job_control': {'submit':'analysis_submit','get':'analysis_get_run','list':'analysis_list','cancel':'analysis_cancel'},
+    'aircraft_sizing': {'constraints':'constraint_analysis','mission':'vsp_mission','estimate':'sizing_estimate_general','tail':'tail_sizing','priors':'engineering_prior_catalog','legacy_estimate':'sizing.estimate','performance':'performance.evaluate'},
+    'vsp_apply_live': {'candidate':'design_candidate_apply','open':'model_open'},
+    'workspace_io': {'list':'workspace_list','read':'workspace_read','save':'workspace_save_candidate','mkdir':'workspace_mkdir','write_text':'workspace_write_text','receipt':'operation_get_receipt'},
+    'workspace_manage': {'plan':'workspace_plan_change','apply':'workspace_apply_change','restore':'workspace_restore','live_python':'python.run'},
+    'knowledge_skill': {'search':'kb.search','list':'skill.list','load':'skill.load','run':'skill.run','propose_memory':'memory.propose','schema':'__schema__'},
+    'task_workbench': {'context':'task_context','update':'task_update','budget':'task_budget','verify':'evidence_verify','report':'artifact_build_report','artifact':'artifact_get'},
+}
+DIRECT = ('vsp_render_views','vsp_python','vsp_design_study','vsp_trim_solve','atmosphere','calculate','ask_user')
+
+
+def _brief(schema):
+    """Bounded signature catalogue, with full schemas obtainable via schema action."""
+    props = schema.get('properties',{})
+    required = schema.get('required',[])
+    optional = [key for key in props if key not in required]
+    def field(key):
+        item=props[key]
+        enum=item.get('enum')
+        return key+('='+('|'.join(map(str,enum))) if enum else '')
+    return 'required: '+(','.join(map(field,required)) or 'none')+'; optional: '+','.join(map(field,optional))
+
+
+def model_specs(registry):
+    result = []
+    for name, choices in ACTIONS.items():
+        available = {action:target for action,target in choices.items() if target == '__schema__' or registry.get(target)}
+        if not available:
+            continue
+        signatures = []
+        for action,target in available.items():
+            signatures.append(f'{action}({_brief(registry.get(target).parameters)})' if target != '__schema__' else 'schema(tool, action): full validated input schema for any action')
+        description = ' | '.join(signatures)+'. Put action inputs in arguments. Use knowledge_skill schema when nested fields are unknown. Effects and approvals follow the selected action.'
+        if name == 'vsp_design':
+            description += ' Ordered native operations: add_geometry, set_parameter, set_airfoil(profile), add_control_surface(deflection_mode), set_container_parameter, set_mass_props, transform_geometry, add_parm_link; inspect native parameter IDs first.'
+        if name == 'workspace_manage':
+            description += ' Live Python executes against the user model and workspace and always requires approval; vsp_python is the isolated alternative.'
+        parameters = {'type':'object','properties':{'action':{'type':'string','enum':list(available)},'arguments':{'type':'object'}},'required':['action','arguments'],'additionalProperties':False}
+        result.append(ToolSpec(name=name,description=description,family='model',effect='read',approval='auto',parameters=parameters))
+    for name in DIRECT:
+        spec = registry.get(name)
+        if spec:
+            result.append(spec.model_copy(update={'parameters':compact_schema(spec.parameters),'description':spec.description[:1000]}))
+    return result
+
+
+def compact_schema(value):
+    if isinstance(value,list):return [compact_schema(item) for item in value]
+    if not isinstance(value,dict):return value
+    return {key:compact_schema(item) for key,item in value.items() if key not in {'title','description','default'}}
+
+
+def resolve_call(registry, call: ToolCall) -> ToolCall:
+    choices = ACTIONS.get(call.name)
+    if choices is None:
+        return call
+    # Old persisted calls to the native vsp_analyze retain their original shape.
+    if call.name == 'vsp_analyze' and 'action' not in call.arguments:
+        return call
+    args = call.arguments
+    action = args.get('action')
+    if set(args) != {'action','arguments'} or action not in choices or not isinstance(args.get('arguments'),dict):
+        raise ToolError('Use a declared action and an arguments object.',code='INVALID_ACTION')
+    target = choices[action]
+    if target != '__schema__' and registry.get(target) is None:
+        raise ToolError('This action requires a browser-bound run.',code='ACTION_UNAVAILABLE')
+    return call.model_copy(update={'name':target,'arguments':deepcopy(args['arguments'])})
+
+
+def action_schema(registry, args):
+    if set(args) != {'tool','action'} or args['tool'] not in ACTIONS or args['action'] not in ACTIONS[args['tool']]:
+        raise ToolError('Provide a known model tool and action.',code='INVALID_SCHEMA_REQUEST')
+    target = ACTIONS[args['tool']][args['action']]
+    spec = registry.get(target)
+    if spec is None:
+        raise ToolError('Schema action unavailable in this run.',code='ACTION_UNAVAILABLE')
+    return {'tool':args['tool'],'action':args['action'],'schema':spec.parameters,'description':spec.description,
+            'effect':spec.effect,'approval':spec.approval}
+
+
+def needs_approval(registry, call, granted=()):
+    try:
+        actual = resolve_call(registry,call)
+    except ToolError:
+        return False  # The non-dispatching validation result teaches input repair.
+    spec = registry.get(actual.name)
+    return bool(spec and actual.name not in granted and registry.needs_approval(spec,actual.arguments))

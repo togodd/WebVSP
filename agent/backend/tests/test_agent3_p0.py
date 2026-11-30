@@ -68,6 +68,8 @@ def test_the_same_approval_cannot_write_twice():
                              json={"approved": True})
         assert second.status_code == 409
         assert second.json()["detail"]["code"] == "APPROVAL_ALREADY_DECIDED"
+        from tests.agent3_helpers import wait_for_events
+        wait_for_events(client, tid, after=approval["seq"])
         memory = client.get("/api/agent3/memory", params={"project_id": pid}).json()
         assert len(memory) == 1
 

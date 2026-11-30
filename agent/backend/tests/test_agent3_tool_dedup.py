@@ -56,9 +56,8 @@ def test_a_read_is_capped_per_run(tmp_path):
     outcomes = [registry.execute(ToolCall(name="design_candidate_list", arguments={"limit": index + 1}), "t")
                 for index in range(8)]
     capped = [item for item in outcomes if not item.ok and (item.data or {}).get("code") == "TOOL_BUDGET"]
-    assert capped, [item.error for item in outcomes]
-    assert capped[0].data["limit"] == 6
-    assert calls["n"] == 6
+    assert not capped
+    assert calls["n"] == 8
 
 
 def test_failed_candidate_creates_deduplicate_labels_and_equivalent_base_refs():

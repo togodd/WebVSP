@@ -37,6 +37,7 @@ export function createIsolatedPython(engine: IsolatedEngine, create: (kind: Chil
       if (!bytes.byteLength || bytes.byteLength > 32 * 1024 * 1024) throw new Error('Python candidate is empty or exceeds 32 MiB')
       const { geoms } = await createModelQueries(engine.call).geometryTreeWithOrigins()
       return { bytes, snapshotSha256: await sha256(bytes), geometry_count: geoms.length, geometries: geoms,
+        solver_launches: engine.solverLaunches,
         geometry_types: await engine.call<string[]>('geomTypes'), stdout: result.stdout, value: result.value, profile: result.profile }
     },
   }

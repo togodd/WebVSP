@@ -102,14 +102,6 @@ DETERMINISTIC_TOOLS = {"calculate", "tail_sizing", "atmosphere"}
 # Reads that are stable until the candidate changes. A repeat with the same arguments
 # inside one run is a loop, not new information; a successful mutation clears them.
 STABLE_READS = {"design_candidate_inspect", "design_candidate_list"}
-# A model can loop on a read by varying one argument each time; a per-run cap turns that
-# into an explicit "use what you have" instead of an endless turn.
-DEFAULT_LIMITS = {"design_candidate_inspect": 48, "design_candidate_list": 6,
-                  "model_inspect": 8, "calculate": 30, "workspace_list": 8,
-                  # A build that keeps failing must not be retried all turn.
-                  # Building from the base is the expensive, duplicating path; edits are
-                  # how a design improves. Keep the create budget small.
-                  "design_candidate_create": 6, "design_component_edit": 24}
 MUTATIONS = {"design_candidate_create", "design_component_edit", "design_candidate_apply",
              "design_candidate_apply_new_model", "design_new_base", "design_snapshot"}
 # These isolated builds have artifact effects and default to cheap cost, but a failed
@@ -153,7 +145,6 @@ def _guarded(spec: ToolSpec, handler: Callable[[dict[str, Any]], ToolResult],
     return something new. The budget lives on the runtime, so it resets per run.
     """
     def run(args: dict[str, Any]) -> ToolResult:
-        uses: dict[str, int] = runtime.__dict__.setdefault("_tool_uses", {})
         metrics = runtime.__dict__.setdefault("_tool_progress", {}).setdefault(spec.name, {"attempted": 0, "dispatched": 0, "succeeded": 0, "no_progress": 0})
         metrics["attempted"] += 1
         seen: dict[str, str] = runtime.__dict__.setdefault("_expensive_calls", {})
@@ -187,13 +178,6 @@ def _guarded(spec: ToolSpec, handler: Callable[[dict[str, Any]], ToolResult],
                 + (f"上次失败原因：{previous}" if previous else "")
                 + " 请按该原因修改操作（参数名、站位、形状或数值），或换一个不同的快照。",
                 code="DUPLICATE_FAILURE", attempts=failures[failure_key], previous_error=previous)
-        limit = spec.max_per_run if spec.max_per_run is not None else DEFAULT_LIMITS.get(spec.name)
-        if limit is not None and uses.get(spec.name, 0) >= limit:
-            metrics["no_progress"] += 1
-            raise ToolError(
-                f"{spec.name} 本轮成功调用已达 {limit} 次。用已有结果继续（建模/分析/回答），"
-                "不要再重复读取；确实缺数据时说明缺什么。",
-                code="TOOL_BUDGET", limit=limit)
         metrics["dispatched"] += 1
         try:
             result = handler(args)
@@ -211,7 +195,6 @@ def _guarded(spec: ToolSpec, handler: Callable[[dict[str, Any]], ToolResult],
                 seen.pop(stale, None)
             # The final object is new evidence: keep one post-mutation verification
             # window even when the model already spent its inspection budget.
-            uses.pop("design_candidate_inspect", None)
         if is_edit and result.ok and changed is False:
             no_change[no_change_key] = result.model_copy(deep=True)
         if result.ok:
@@ -220,8 +203,6 @@ def _guarded(spec: ToolSpec, handler: Callable[[dict[str, Any]], ToolResult],
                 metrics["no_progress"] += 1
             if build:
                 failures.pop(failure_key, None)
-            if limit is not None and (not build or changed is not False):
-                uses[spec.name] = uses.get(spec.name, 0) + 1
             if repeated:
                 seen[key] = (result.summary or "ok")[:200]
         else:

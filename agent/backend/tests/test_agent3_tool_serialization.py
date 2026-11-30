@@ -11,6 +11,7 @@ def _tool(effect, handler, lock):
     registry = SimpleNamespace(execute=lambda call, thread: handler(call.arguments))
     spec = ToolSpec(name="workspace_write_text", description="d", family="workspace",
                     effect=effect, parameters={"type": "object", "properties": {}})
+    registry.get = lambda name: spec
     return _tool_from_spec(spec, registry, "thread", lock)
 
 

@@ -15,6 +15,7 @@ class PythonInput(Strict):
 
 
 class PythonReceipt(Strict):
+    solver_launches: int | None = Field(default=None, ge=0, le=40)
     snapshot_sha256: str
     snapshot_base64: str | None = None
     snapshot_size: int | None = Field(default=None, ge=1)
@@ -52,6 +53,7 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
         "candidate_ref": candidate.id, "snapshot_sha256": candidate.content_hash,
         "geometry_count": receipt.geometry_count, "geometries": metadata["geometries"],
         "stdout": receipt.stdout, "value": receipt.value, "profile": receipt.profile,
+        "solver_launches": receipt.solver_launches,
         "artifact": _descriptor(candidate), "analysis_status": "not_run",
         "runtime_scope": "Fresh native snapshot and Python globals; imported modules persist within this Agent run.",
     }, effect="committed")
