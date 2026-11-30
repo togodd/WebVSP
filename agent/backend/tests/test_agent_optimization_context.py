@@ -70,9 +70,9 @@ def test_evaluation_context_warns_before_the_model_call_budget_is_exhausted(monk
     assert brief['required_tools'] == ['vsp_analyze', 'vsp_mission']
     assert brief['required_analyses'] == ['wave_drag']
     task['budget']['model_used'] = 14
-    assert evaluation_delivery_mode(task) == 'requirements'
+    assert evaluation_delivery_mode(task) == 'deliver'
     deliver_brief = json.loads(task_brief(task))
-    assert 'missing required_tools' in deliver_brief['delivery_action']
+    assert 'required_tools' in deliver_brief['delivery_action']
     task['budget']['model_used'] = 12
     assert evaluation_delivery_mode(task) is None
     task['budget']['model_used'] = 15

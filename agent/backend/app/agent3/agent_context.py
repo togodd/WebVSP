@@ -139,10 +139,8 @@ def evaluation_delivery_mode(task: dict[str, Any] | None) -> str | None:
             return 'final'
         if remaining <= 2:
             return 'save'
-        if remaining <= 3:
+        if remaining <= 4:
             return 'deliver'
-        if remaining <= 5 and (evaluation_list("WEBVSP_EVAL_REQUIRED_TOOLS") or evaluation_list("WEBVSP_EVAL_REQUIRED_ANALYSES")):
-            return 'requirements'
     elif remaining <= 1:
         return 'final'
     return None
