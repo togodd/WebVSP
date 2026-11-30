@@ -80,14 +80,18 @@ w=vk.add_wing_panels('Multi',[
  dict(span=1.0,root_chord=.5,tip_chord=.3,sweep_le_deg=20,dihedral_deg=3,airfoil='0012'),
 ],sym='xz')
 body=vk.add_fuselage('Body',3,sections=[
- dict(x=0,shape='point'),dict(x=.6,width=.35,height=.4,shape='ellipse'),
- dict(x=1.8,width=.5,height=.45,shape='rounded_rect'),dict(x=3,shape='point'),
+ dict(x=0,shape='point'),dict(x=.4,width=.2,height=.24,shape='ellipse'),
+ dict(x=.8,width=.35,height=.4,shape='ellipse'),dict(x=1.2,width=.4,height=.45,shape='ellipse'),
+ dict(x=1.6,width=.5,height=.45,shape='rounded_rect'),dict(x=2.0,width=.42,height=.4,shape='ellipse'),
+ dict(x=2.6,width=.25,height=.3,shape='rounded_rect'),dict(x=3,shape='point'),
 ])
 vk.add_control_surface(w['geom_id'],'Elevon',mode='elevon')
 cs=vk.model_summary()['control_groups']
 vsp.SetVSPAEROControlGroupName('Elevon_Roll_Renamed',vsp.GetControlSurfaceGroupIDVec()[1])
+vk.configure_vspaero(xcg=1.25)
 print(vsp.GetNumXSec(vsp.GetXSecSurf(body['geom_id'],0)))
 print(vsp.GetVSPAEROControlGroupName('Elevon_Roll_Renamed'))
+print(round(vk.vspaero_settings()['Xcg'],3))
 `, 'skill-recipes')
     api.disposeIsolatedEngines()
     return {results, combinations:combinations.model_summary, advanced:advanced.model_summary, sections:advanced.stdout.trim().split('\n')}
@@ -96,7 +100,7 @@ print(vsp.GetVSPAEROControlGroupName('Elevon_Roll_Renamed'))
   assert.deepEqual(recipeResults.combinations.control_groups.map(g=>g.parameters.DeflectionAngle),[-2,3])
   assert.equal(recipeResults.advanced.wing.span, 2)
   assert.equal(recipeResults.advanced.wing.area, 1)
-  assert.deepEqual(recipeResults.sections, ['4','Elevon_Roll_Renamed'])
+  assert.deepEqual(recipeResults.sections, ['8','Elevon_Roll_Renamed','1.25'])
   assert.deepEqual(recipeResults.advanced.control_groups.map(g=>g.name), ['Elevon','Elevon_Roll_Renamed'])
   assert.deepEqual(recipeResults.advanced.control_groups.map(g =>
     Object.entries(g.parameters).filter(([key]) => key.endsWith('_Gain')).map(([, value]) => value)

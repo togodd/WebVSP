@@ -19,10 +19,11 @@ vk.add_fuselage('Body', 3, sections=[
     dict(x=0, shape='point'), dict(x=.6, width=.35, height=.4, shape='ellipse'),
     dict(x=2.4, width=.5, height=.45, shape='rounded_rect'), dict(x=3, shape='point'),
 ])
+print(vk.vspaero_settings())  # Sref/bref/cref/Xcg/... before changing anything
 vk.configure_vspaero(sref=2, bref=4, cref=.5, xcg=.15, vinf=30)
 ```
 
-vk.add_wing uses total span and area, leading-edge sweep and a native driver group. vk.add_wing_panels takes contiguous trapezoids (root-to-tip span, chords and per-panel angles/airfoil) and verifies total span/area. vk.add_fuselage sections accepts ordered x stations with point/ellipse/rounded_rect shapes. A single fin needs sym='none'. SDK writes are read back. model_summary reports largest wing, all wing MACs, native per-main-surface bounds (scope is explicit), symmetry copies, control groups and settings. Render four views to check intersections and arrangement.
+vk.add_wing uses total span and area, leading-edge sweep and a native driver group. vk.add_wing_panels takes contiguous trapezoids (root-to-tip span, chords and per-panel angles/airfoil) and verifies total span/area. vk.add_fuselage sections accepts 2..64 ordered x stations with point/ellipse/rounded_rect shapes; add_* results use geom_id. vk.vspaero_settings reads VSPAEROSettings directly; do not probe containers or pass VSPAEROSettings to geometry_inspect. A single fin needs sym='none'. SDK writes are read back. model_summary reports largest wing, all wing MACs, native per-main-surface bounds (scope is explicit), symmetry copies, control groups and settings. Render four views to check intersections and arrangement.
 
 Native XForm uses X_Rel_Location/Y_Rel_Location/Z_Rel_Location and Abs_Or_Relitive_flag. SDK positions are relative to the unparented origin. A quarter chord lever arm is not the distance between origins: use actual root/tip positions and MAC. Tail inputs V_H=S_h*l_h/(S*MAC) and V_V=S_v*l_v/(S*b) are sizing assumptions, not stability evidence. TotalArea is planform area, not CompGeom wet area.
 

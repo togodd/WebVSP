@@ -132,14 +132,13 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
         from .python_tool import PythonInput, execute
         self.register("vsp_python", PythonInput, lambda a: execute(self, a),
             "Run Python with openvsp/numpy/scipy on frozen snapshot_ref in an isolated engine; returns stdout, native readback and candidate_ref. No live model/workspace. vk is pre-imported: "
-            "vk.add_wing(name,span,area,taper=1,sweep_le_deg=0,dihedral_deg=0,twist_tip_deg=0,airfoil='2412',sym='xz',x=0,y=0,z=0,rotate_x=0)->dict; "
-            "vk.add_wing_panels(name,[{span,root_chord,tip_chord,sweep_le_deg,dihedral_deg,twist_deg,airfoil}],sym='xz')->dict; "
-            "vk.add_fuselage(name,length,max_width=None,max_height=None,x=0,y=0,z=0,sections=[{x,width,height,shape='point|ellipse|rounded_rect'}])->dict; "
-            "vk.add_prop(name,diameter,blades=2,x=0,y=0,z=0,normal=(1,0,0),rpm=None,ct=None,cp=None); "
-            "vk.add_control_surface(geom_id,name,u_start=.2,u_end=.8,chord_frac=.25,mode='pitch|roll|yaw|elevon|flap',group_name=None); mode='elevon' creates pitch and roll groups; "
-            "vk.set_airfoil(geom_id,'2412'|{type:'six_series',series:'63',tc,ideal_cl,a}|{type:'cst',upper,lower}|{type:'points',upper,lower}); "
-            "vk.configure_vspaero(sref=,bref=,cref=,xcg=,vinf=,mach=,rho=,geom_set=,...); vk.model_summary(); vk.find_api(keyword); vk.find_parms(geom_id,keyword). "
-            "Every write is read back. Globals are fresh; imported packages persist. Network/storage are blocked.",
+            "vk.add_wing(name,span,area,**opts)->dict; vk.add_wing_panels(name,[{span,root_chord,tip_chord,...}],sym)->dict; "
+            "vk.add_fuselage(name,length,sections=[{x,width,height,shape}],...)->dict; sections:2..64; "
+            "vk.add_prop(name,diameter,blades,x,y,z,normal,rpm,ct,cp); "
+            "vk.add_control_surface(geom_id,name,u_start,u_end,chord_frac,mode,group_name); mode='elevon' creates pitch+roll groups; "
+            "vk.set_airfoil(geom_id,spec) supports NACA/CST/points/six_series; "
+            "vk.vspaero_settings() reads Sref/bref/cref/Xcg/...; vk.configure_vspaero(sref=,bref=,cref=,xcg=,vinf=,mach=,rho=,geom_set=,...); vk.model_summary(); vk.find_api(keyword); vk.find_parms(geom_id,keyword). "
+            "add_* uses geom_id. Every write is read back. Globals are fresh; imported packages persist. Network/storage are blocked.",
             host="page", effect="artifact", approval="auto", timeout_s=300)
         from .comp_mass import CompMassInput, calculate
         self.register("geometry_comp_mass", CompMassInput, lambda a: calculate(self, a),

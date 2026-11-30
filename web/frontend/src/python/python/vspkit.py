@@ -272,7 +272,9 @@ def add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=
             _api("CutXSec")(g, _api("GetNumXSec")(surf) - 1)
             surf = _api("GetXSecSurf")(g, 0)
         while _api("GetNumXSec")(surf) < len(rows):
-            _api("InsertXSec")(g, _api("GetNumXSec")(surf) - 1, vsp.XS_ELLIPSE)
+            # Insert before the tail station: InsertXSec refuses after the last
+            # index, which made every fuselage longer than five stations fail.
+            _api("InsertXSec")(g, max(0, _api("GetNumXSec")(surf) - 2), vsp.XS_ELLIPSE)
             surf = _api("GetXSecSurf")(g, 0)
         shapes = {'point': vsp.XS_POINT, 'circle': vsp.XS_CIRCLE, 'ellipse': vsp.XS_ELLIPSE,
                   'super_ellipse': vsp.XS_SUPER_ELLIPSE, 'rounded_rect': vsp.XS_ROUNDED_RECTANGLE}
@@ -439,6 +441,28 @@ def add_control_surface(geom_id, name, u_start=0.2, u_end=0.8, chord_frac=0.25,
     return {"geom_id": geom_id, "subsurface_id": ss, "group_id": first['group_id'],
             "group_name": first['group_name'], "mode": mode, "gains": first['gains'],
             "groups": groups, "u_start": u_start, "u_end": u_end, "chord_frac": chord_frac}
+
+
+_VSPAERO_SETTINGS = ('Sref', 'bref', 'cref', 'Xcg', 'Ycg', 'Zcg', 'Vinf',
+                     'MachStart', 'ReCref', 'Rho', 'RefFlag', 'WakeNumIter',
+                     'GeomSet', 'ThinGeomSet')
+
+
+def vspaero_settings(keys=None):
+    """Read VSPAERO reference/CG/flight settings with native readback.
+
+    Use this instead of probing containers or ordinary geometry parameters.
+    """
+    container = _find_container("VSPAEROSettings")
+    names = tuple(keys) if keys is not None else _VSPAERO_SETTINGS
+    settings = {}
+    for name in names:
+        parm = _api("FindParm")(container, name, "VSPAERO")
+        if parm:
+            settings[name] = _api("GetParmVal")(parm)
+    if not settings:
+        raise ValueError('No requested VSPAERO settings exist in the native container')
+    return settings
 
 
 def configure_vspaero(**values):

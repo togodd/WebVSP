@@ -11,6 +11,8 @@ allowed-tools: []
 
 vsp_analyze(action="static", arguments={...}) 消费 completed、参考量核验、全点收敛且物理筛查通过的孤立 run_id；也可使用用户给定 CLalpha、Cmalpha、CL0、Cm0 与 derivative_source。两种来源不能混用。run_id 分支使用 length_unit=native、x_axis=aft_positive；模型长度没有元数据证明时不要转成米。
 
+读取或修改 VSPAERO 参考量时用 `vk.vspaero_settings()` / `vk.configure_vspaero(...)`；它们是容器参数，不是几何，不要对 `VSPAEROSettings` 调 geometry_inspect。保存前把改进后的 Xcg 写回 VSPAEROSettings 并重开候选核验。
+
 力矩 Cm 必须是关于指定 CG/reference_chord 的正抬头系数。Xcg/Ycg/Zcg 是求解参考点，不是原生质量计算重心。参考点改变后重新求解或采用明确的力矩转换，不用旧 Cmalpha 证明新CG的稳定性。
 
 ## 线性关系
