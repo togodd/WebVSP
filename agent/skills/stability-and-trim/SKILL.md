@@ -39,7 +39,7 @@ Cm=0 的线性根 alpha=-Cm0/Cmalpha；只有落在采样范围内才不属于�
 
 vsp_design_study 支持最多两变量网格或带显式 constraints 的有界最小/最大，以及一变量有括区的目标反解。用 inspect 得到的有效 parameter_ref 和 native limits。改变几何/控制偏角时从冻结源重开，避免累积漂移；仅迎角变化复用几何。缓存等价采样点并执行原生回读。目标未达容差、预算不足、残差未通过时报告失败，不能把最后一次迭代称为最优。
 
-vsp_analyze(action="dynamic_modes", arguments={...}) 必须使用同一冻结模型的 native_analysis_json MassProps 与 -stab 证据，且所有基准/扰动工况收敛。显式给定模型 m/ft、求解密度单位、声速、机体坐标推力。MassProps CG 必须等于气动力矩参考点；不满足需重算。原生正惯性积先组成负非对角惯性张量，再旋转到前/右/下机体轴。CFx/CFz 需反号；CMl/CMm/CMn 已是机体轴，p/q/r 导数也已按机体轴定义，不再反号。Alpha/Beta 是每弧度，p/r 按 b/(2V)、q 按 c/(2V) 无量纲化。只采用 Mach 导数，避免与 U 导数重复计入。
+vsp_dynamic_modes 必须使用同一冻结模型的 native_analysis_json MassProps 与 -stab 证据，且所有基准/扰动工况收敛。显式给定模型 m/ft、求解密度单位、声速、机体坐标推力。MassProps CG 必须等于气动力矩参考点；不满足需重算。原生正惯性积先组成负非对角惯性张量，再旋转到前/右/下机体轴。CFx/CFz 需反号；CMl/CMm/CMn 已是机体轴，p/q/r 导数也已按机体轴定义，不再反号。Alpha/Beta 是每弧度，p/r 按 b/(2V)、q 按 c/(2V) 无量纲化。只采用 Mach 导数，避免与 U 导数重复计入。
 
 输出九状态 u/v/w/p/q/r/phi/theta/psi 矩阵、特征值、阻尼、周期与无量纲状态参与度。位置积分器省略，保留中性 yaw。-stab 没有提供 alpha-dot 时显式置零；通用内核允许有来源的 alpha-dot。未包含控制律、气动弹性、推进动态，不把局部线性模态扩展为全包线稳定证明。
 

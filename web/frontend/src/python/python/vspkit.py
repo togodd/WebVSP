@@ -305,6 +305,28 @@ def configure_vspaero(**values):
     return written
 
 
+def set_control_deflections(angles):
+    """Apply simultaneous group-ID or unique group-name commands, in degrees."""
+    groups = vsp.GetControlSurfaceGroupIDVec()
+    resolved = {}
+    for key, value in angles.items():
+        matches = [g for g in groups if g == key or vsp.GetVSPAEROControlGroupNameByID(g) == key]
+        if len(matches) != 1:
+            raise ValueError('Control group ID/name must resolve uniquely: %s' % key)
+        if matches[0] in resolved:
+            raise ValueError('Duplicate command for the same control group')
+        resolved[matches[0]] = value
+    # Resolve and validate the entire command before the first write.
+    for group, value in resolved.items():
+        if isinstance(value,bool) or not isinstance(value,(float,int)) or not math.isfinite(value) or abs(value) > 90:
+            raise ValueError('Control command must be finite degrees within +/-90')
+    for group, value in resolved.items():
+        parms = {vsp.GetParmName(p):p for p in vsp.FindContainerParmIDs(group)}
+        _write_parm(parms.get('DeflectionAngle'),value)
+    vsp.Update()
+    return resolved
+
+
 def model_summary():
     """Native geometry and key dimensions; no aerodynamic claims."""
     result = {"geometries": [], "wing": None, "wings": [], "control_surfaces": [], "vspaero": {}, 'warnings': []}

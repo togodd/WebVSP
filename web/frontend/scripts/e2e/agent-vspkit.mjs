@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 import { nativeReopen } from './agent-concept-native-reopen.mjs'
 
@@ -7,6 +7,12 @@ const origin = process.env.WEBVSP_TEST_PAGE ?? 'http://127.0.0.1:5197'
 assert.ok(['127.0.0.1', 'localhost'].includes(new URL(origin).hostname))
 assert.ok(!['8090', '8765'].includes(new URL(origin).port), 'Use a disposable workspace')
 const browser = await chromium.launch({ executablePath: process.env.WEBVSP_TEST_CHROMIUM, args: ['--no-sandbox'] })
+const names = ['conventional-aircraft','flying-wing-bwb','canard-twin-boom','supersonic-concept','evtol-propulsion','existing-model-redesign']
+const recipes = await Promise.all(names.map(async name => {
+  const source = await readFile(new URL(`../../../../agent/skills/${name}/SKILL.md`, import.meta.url),'utf8')
+  assert.ok(Buffer.byteLength(source)<1500)
+  return { name, code: source.match(/```python\n([\s\S]*?)```/)[1] }
+}))
 try {
   const page = await browser.newPage()
   await page.goto(`${origin}/?python=1`)
@@ -54,7 +60,26 @@ assert abs(vsp.GetParmVal(wing['geom_id'],'Twist','XSec_1')+2) < 1e-8
   assert.equal(native.geometries.find(g => g.name === 'Lift rotor').parameters.find(p => p.name === 'Diameter').value, .6)
   const gains = native.control_groups[0].parameters.filter(p => p.name.endsWith('_Gain')).map(p => p.value).sort()
   assert.deepEqual(gains, [-1, 1])
-  const evidence = { summary: result.summary, native, profiles: result.profiles.map(p => p.spec), api_hint: true }
+  const recipeResults = await page.evaluate(async recipes => {
+    const api = window.__webvspIsolated, blank = await api.captureBlankDesignBase(), results = []
+    for (const recipe of recipes) {
+      const prefix = recipe.name === 'existing-model-redesign' ? "vk.add_wing('Existing wing',4,2)\n" : ''
+      const result = await api.runIsolatedPython({ bytes:blank.bytes,name:recipe.name },prefix+recipe.code,'skill-recipes')
+      if (!result.model_summary || result.summary_error) throw new Error(result.summary_error ?? 'Missing SDK summary')
+      results.push({name:recipe.name,summary:result.model_summary})
+    }
+    const combinations = await api.runIsolatedPython({bytes:blank.bytes,name:'controls'}, `
+w=vk.add_wing('Wing',4,2)
+vk.add_control_surface(w['geom_id'],'Pitch',mode='pitch')
+vk.add_control_surface(w['geom_id'],'Roll',mode='roll')
+vk.set_control_deflections({'Pitch':-2,'Roll':3})
+`, 'skill-recipes')
+    api.disposeIsolatedEngines()
+    return {results, combinations:combinations.model_summary}
+  }, recipes)
+  assert.equal(recipeResults.results.length,6)
+  assert.deepEqual(recipeResults.combinations.control_groups.map(g=>g.parameters.DeflectionAngle),[-2,3])
+  const evidence = { summary: result.summary, native, recipes: recipeResults, profiles: result.profiles.map(p => p.spec), api_hint: true }
   if (process.env.WEBVSP_EVIDENCE_PATH) await writeFile(process.env.WEBVSP_EVIDENCE_PATH, JSON.stringify(evidence, null, 2))
   console.log(JSON.stringify(evidence))
 } finally { await browser.close() }

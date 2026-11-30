@@ -13,7 +13,7 @@ allowed-tools: []
 
 ## Capability 与契约发现
 
-浏览器绑定时19个工具始终可见，不需要激活工具组。多动作入口使用 `action` 与 `arguments`，先以 `knowledge_skill(action="schema", arguments={"tool":"vsp_analyze","action":"native"})` 获取完整 schema，再填参数。未绑定时仅后端计算可用，原生工作需要页面连接。用 list/load 获取方法，不授予权限。
+浏览器绑定时22个工具可见。高频工具已直接提供强类型参数，不先查询 schema；仅低频管理动作使用 action/arguments。未绑定时仅后端计算可用，原生工作需要页面连接。用 list/load 按需获取方法，不授予权限。
 
 ## Evidence 与引用
 
