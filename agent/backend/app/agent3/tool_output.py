@@ -51,6 +51,14 @@ def project_output(payload: dict, limit: int = 16000) -> tuple[str,bool]:
             if isinstance(value,str) and len(value)>250:return value[:250]+" [omitted]"
             return value
         result=minimum(result)
+        # The engineering digest has its own byte bound. Never destroy it when
+        # reducing unrelated raw derivatives or product inventories.
+        original = payload.get('data')
+        if isinstance(original,dict) and isinstance(original.get('digest'),dict):
+            if len(dump(original['digest']).encode()) <= 4000:
+                result.setdefault('data',{})['digest'] = original['digest']
+        if isinstance(payload.get('digest'),dict) and len(dump(payload['digest']).encode()) <= 4000:
+            result['digest'] = payload['digest']
         result['truncated']=True
         content=dump(result)
     return content,True

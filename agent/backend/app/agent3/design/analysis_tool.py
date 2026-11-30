@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import hashlib
+import math
 from typing import Any, Literal
 from pydantic import Field, model_validator
 from app.agent3.engineering_tools import Identifier, Strict, _descriptor, _result
@@ -79,11 +81,11 @@ def _one(value):
 
 def _compact_scalar(value):
     value = _one(value)
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
     if isinstance(value, (int, float, str, bool)) or value is None:
         return value
-    if isinstance(value, list):
-        return value[:4]
-    return value
+    return None
 
 
 def _convergence(rows):
@@ -122,8 +124,8 @@ def analysis_digest(evidence: dict[str, Any], products: list[dict[str, Any]]) ->
         "solver_launches": evidence.get("solver_launches"),
         "reference": _reference(data),
         "warnings": [str(item)[:240] for item in (evidence.get("warnings") or [])[:8]],
-        "products": [{"name": item.get("name"), "sha256": item.get("sha256")}
-                     for item in products[:24]],
+        "products": [{"name": str(item.get("name", ""))[:128], "artifact_ref": item.get("artifact_ref")}
+                     for item in products[:6]],
         "artifact_ref": (evidence.get("evidence") or {}).get("artifact_ref"),
     }
     analysis = evidence.get("analysis")
@@ -136,7 +138,7 @@ def analysis_digest(evidence: dict[str, Any], products: list[dict[str, Any]]) ->
             rows.append({
                 "alpha_deg": value("FC_AoA_"), "beta_deg": value("FC_Beta_"),
                 "CL": value("CL_Total"), "CD": value("CD_Total"), "CMy": value("CMy_Total"),
-                "CL_alpha": value("CL_Alpha"), "CMy_alpha": value("CMm_Alpha") or value("CMy_Alpha"),
+                "CL_alpha": value("CL_Alpha"), "CMy_alpha": value("CMy_Alpha"),
                 "X_np": value("X_np"), "SM": value("SM"),
                 "Cl_beta": value("CMl_Beta"), "Cn_beta": value("CMn_Beta"),
                 "Cmq": value("CMm_q"), "Cnr": value("CMn_r"),
@@ -153,6 +155,8 @@ def analysis_digest(evidence: dict[str, Any], products: list[dict[str, Any]]) ->
                 "cmy", "cmz", "ld", "log10_max_residual", "converged") if key in item})
         digest["cases"] = cases
         digest["case_count"] = len(data.get("cases") or [])
+        eligible = [r for r in data.get("cases", []) if r.get("converged") is True and isinstance(r.get("ld"), (int,float))]
+        digest["max_ld_case"] = max(eligible, key=lambda r:r['ld']) if eligible else None
         sections = []
         for item in (data.get("spanwise_loads") or [])[:8]:
             fields = item.get("fields") or {}
@@ -171,13 +175,21 @@ def analysis_digest(evidence: dict[str, Any], products: list[dict[str, Any]]) ->
         ]
         digest["component_count"] = len(data.get("components") or [])
     else:
-        scalar = {}
-        for key, value in data.items():
-            if isinstance(value, (int, float, str, bool)) or value is None:
-                scalar[key] = value
-            elif isinstance(value, list) and len(value) <= 8:
-                scalar[key] = value
-        digest["data"] = scalar
+        objects = (evidence.get('results') or {}).get('objects') or []
+        digest['native_fields'] = []
+        for obj in objects[:4]:
+            fields = {field['name']:_compact_scalar(field.get('value')) for field in obj.get('fields',[])
+                      if _compact_scalar(field.get('value')) is not None}
+            digest['native_fields'].append({'name':obj.get('name'),'fields':dict(list(fields.items())[:20])})
+        digest['effective_inputs'] = evidence.get('effective_inputs')
+    # Preserve the full receipt in its artifact, while bounding every modality,
+    # including large flight grids and native result trees.
+    for key in ('rows','cases','components','native_fields','products','warnings'):
+        while len(json.dumps(digest,ensure_ascii=False,default=str).encode()) > 3800 and len(digest.get(key,[])) > 1:
+            digest[key].pop()
+    if len(json.dumps(digest,ensure_ascii=False,default=str).encode()) > 4000:
+        digest = {key:digest[key] for key in ('analysis','snapshot_sha256','artifact_ref','reference','warnings')}
+        digest['details'] = 'Read the artifact JSON path for this large analysis; no solver rerun is needed.'
     return digest
 
 
@@ -187,6 +199,24 @@ def execute(tools, args: AnalyzeInput):
     source = tools.project_snapshot(args.snapshot_ref)
     build = (tools.browser("solver_build", {}, SolverBuild).solver_build
              if args.options.analysis in {"vspaero_sweep", "vspaero_stability"} else None)
+    cache_key = hashlib.sha256(json.dumps({'snapshot':source.content_hash,'build':build,
+        'options':args.options.model_dump(mode='json')},sort_keys=True).encode()).hexdigest()
+    if build is not None:
+        for item in tools.state.database.list_artifacts(tools.project_id):
+            if item.type != 'native_analysis_json' or item.metadata.get('cache_key') != cache_key:
+                continue
+            raw = tools.state.artifacts.read_bytes(item.content_hash)
+            if len(raw) != item.size_bytes or hashlib.sha256(raw).hexdigest() != item.content_hash:
+                continue
+            cached = json.loads(raw)
+            products = item.metadata.get('products', [])
+            if any(tools.state.database.get_artifact(p['artifact_ref']) is None for p in products):
+                continue
+            descriptor = _descriptor(item)
+            return _result('Reused the identical frozen-model native analysis', {
+                **cached,'evidence':descriptor,'products':products,'solver_launches':0,'cache_hit':True,
+                'digest':analysis_digest({**cached,'evidence':descriptor},products),
+            })
     receipt = tools.browser("native_analysis", {
         **tools.payload(source), "model_name": tools.snapshot_label(source),
         "options": args.options.model_dump(exclude_none=True),
@@ -216,6 +246,7 @@ def execute(tools, args: AnalyzeInput):
         products.append({**_descriptor(item), "name": product.name})
     artifact = tools.save("native_analysis_json", evidence_bytes, {
         "source_ref": source.id, "snapshot_sha256": source.content_hash, "analysis": receipt.analysis,
+        "cache_key": cache_key, "products": products,
     }, source.id)
     evidence_descriptor = _descriptor(artifact)
     digest = analysis_digest({**evidence, "evidence": evidence_descriptor}, products)

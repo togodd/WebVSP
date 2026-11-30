@@ -315,6 +315,14 @@ def execute(tools,args: StudyInput | TrimInput):
     report = json.loads(lines[0])
     if report.get('converged') is not True or len(report.get('samples',[]))>args.max_evaluations:
         raise ValueError('Invalid native study completion/budget receipt')
+    source = tools.project_snapshot(args.snapshot_ref)
+    evidence = tools.save('native_study_json',json.dumps(report,allow_nan=False).encode(),{
+        'source_ref':source.id, 'source_sha256':source.content_hash,
+        'snapshot_sha256':result.data['snapshot_sha256'], 'candidate_ref':result.data['candidate_ref'],
+        'analysis':'trim' if isinstance(args,TrimInput) else 'design_study',
+    },source.id)
+    from app.agent3.engineering_tools import _descriptor
     return _result('Completed bounded native study on the frozen model',{'candidate_ref':result.data['candidate_ref'],
         'snapshot_sha256':result.data['snapshot_sha256'],'artifact':result.data['artifact'],'report':report,
+        'evidence':_descriptor(evidence), 'run_id':evidence.id,
         'solver_launches':result.data['solver_launches']},effect='committed')

@@ -83,3 +83,50 @@ def test_projection_keeps_digest_when_raw_payload_is_oversized():
     assert truncated is True
     assert "digest" in json.loads(text)
     assert "truncated" in json.loads(text)
+
+
+def test_four_alpha_native_digest_survives_extreme_projection():
+    evidence = _stability_evidence()
+    evidence['data']['stability'] *= 4
+    evidence['data']['stability'][0]['fields']['CMy_Alpha'] = [0.0]
+    evidence['data']['stability'][0]['fields']['CMm_Alpha'] = [19.0]
+    digest = analysis_digest(evidence,[{'name':'case.adb','artifact_ref':'adb'}])
+    assert digest['rows'][0]['CMy_alpha'] == 0
+    assert len(json.dumps(digest).encode()) < 4000
+    payload = {'data':{'digest':digest,'results':[{'x':'z'*2000}]*500},'body':'x'*200000}
+    projected,_ = project_output(payload)
+    assert json.loads(projected)['data']['digest'] == digest
+
+
+def test_identical_native_solve_reuses_hash_verified_artifact():
+    import hashlib
+    from types import SimpleNamespace
+    from app.agent3.design.analysis_tool import AnalyzeInput,NativeReceipt,execute
+    from app.domain.schemas import Artifact
+    records, blobs, calls = [], {}, []
+    source = SimpleNamespace(id='source',content_hash='a'*64)
+    def save(kind,data,metadata,parent):
+        digest = hashlib.sha256(data).hexdigest()
+        blobs[digest] = data
+        item = Artifact(id='r'+str(len(records)),project_id='project',type=kind,
+                        content_hash=digest,size_bytes=len(data),path='unused',metadata=metadata)
+        records.append(item)
+        return item
+    def browser(api,args,schema):
+        calls.append(api)
+        if api == 'solver_build': return SimpleNamespace(solver_build='b'*64)
+        return NativeReceipt(snapshot_sha256='a'*64,analysis='vspaero_stability',native_analysis='VSPAEROSweep',
+                             effective_inputs={},results=None,products=[],warnings=[],solver_launches=1,
+                             data=_stability_evidence()['data'])
+    tools = SimpleNamespace(project_id='project',project_snapshot=lambda _:source,browser=browser,
+        payload=lambda _: {},snapshot_label=lambda _:'Wing',_snapshot_bytes=lambda _:b'',save=save,
+        state=SimpleNamespace(database=SimpleNamespace(list_artifacts=lambda _:records,get_artifact=lambda _:None),
+                              artifacts=SimpleNamespace(read_bytes=lambda digest:blobs[digest])))
+    args = AnalyzeInput(snapshot_ref='source',options={'analysis':'vspaero_stability'})
+    first,second = execute(tools,args),execute(tools,args)
+    assert first.data['solver_launches'] == 1
+    assert second.data['cache_hit'] is True and second.data['solver_launches'] == 0
+    assert calls.count('native_analysis') == 1
+    blobs[records[0].content_hash] = b'tampered'
+    execute(tools,args)
+    assert calls.count('native_analysis') == 2

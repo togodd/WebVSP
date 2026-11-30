@@ -127,22 +127,14 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
             host="page", effect="artifact", approval="auto", timeout_s=180)
         from .analysis_tool import AnalyzeInput, execute as analyze_native
         self.register("vsp_analyze", AnalyzeInput, lambda a: analyze_native(self, a),
-            "Run hash-bound native VSPAERO sweep/stability (-stab), CompGeom/MassProps, ParasiteDrag, WaveDrag, BladeElement, GeometryAnalysis, SurfaceIntersection, "
-            "FeaMeshAnalysis or CAD export on a frozen snapshot_ref. Set options.analysis to "
-            "vspaero_sweep, vspaero_stability, comp_mass, parasite_drag, wave_drag, blade_element, "
-            "geometry_check, surface_intersection, fea_mesh or export_cad; do not put the analysis name in action. "
-            "Supply exact typed native inputs discovered via OpenVSP; "
-            "preserves geometry sets and returns effective inputs, native fields and export artifacts. "
-            "Geometry/FEA output does not certify structural strength; native outputs require engineering interpretation.",
+            "Analyze a frozen snapshot_ref using options.analysis: VSPAERO sweep/stability (-stab), mass, parasite/wave drag, blade elements, geometry/intersection/FEA or CAD export. "
+            "Returns a bounded engineering digest and full JSON/product artifact refs; read artifact_get(query) for details instead of rerunning. "
+            "Exact model/flow/reference binding; reused identical solves launch zero solvers. Raw results do not certify strength or flight performance.",
             host="page", effect="artifact", approval="auto", timeout_s=300)
         from .python_tool import PythonInput, execute
         self.register("vsp_python", PythonInput, lambda a: execute(self, a),
             "Run Python with openvsp, numpy and scipy on an exact frozen snapshot_ref in an isolated engine. "
             "Returns stdout, native geometry readback and a new candidate_ref. No live model or user workspace access. "
-            "API handles are strings, not objects: GetNumXSec(GetXSecSurf(g,0)), not surf.GetNumXSec(). "
-            "AddGeom(type,parent='') takes a parent, not a label; use SetGeomName. "
-            "Control surfaces use AddSubSurf(wing_id, SS_CONTROL), not AddControlSurface; "
-            "Taper/Root_Chord/Twist are XSec station parameters, not WingGeom. "
             "`vspkit` is pre-imported as `vk`: vk.add_wing/add_fuselage/add_prop/set_airfoil/"
             "add_control_surface/configure_vspaero/model_summary/find_api/find_parms. Prefer it "
             "for multi-part or custom builds; each write is read back. The result includes a "

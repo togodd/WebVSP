@@ -25,8 +25,45 @@ ACTIONS = {
     'task_workbench': {'context':'task_context','update':'task_update','budget':'task_budget','verify':'evidence_verify','report':'artifact_build_report','artifact':'artifact_get'},
 }
 DIRECT = ('vsp_analyze','vsp_render_views','vsp_python','vsp_design_study','vsp_trim_solve',
-          'artifact_get','analysis_get_run','design_candidate_compare',
+          'artifact_get','workspace_save_candidate','vsp_dynamic_modes',
           'atmosphere','calculate','ask_user')
+
+
+def _typed_actions(registry, name, choices):
+    properties = {'action':{'type':'string','enum':list(choices)}}
+    definitions = {}
+    for action,target in choices.items():
+        if name == 'aircraft_sizing' and action in {'estimate','legacy_estimate','performance'}:
+            properties['arguments'] = {'type':'object','description':'Legacy estimate/performance only; obtain its schema from knowledge_skill. Core constraints/mission/tail fields are top-level.'}
+            continue
+        schema = compact_schema(registry.get(target).parameters)
+        if name == 'aircraft_sizing':
+            def vocabulary(value):
+                if isinstance(value,list): return [vocabulary(v) for v in value]
+                if not isinstance(value,dict): return value
+                if 'anyOf' in value and len(value['anyOf']) == 2 and {'type':'null'} in value['anyOf']:
+                    return vocabulary(next(v for v in value['anyOf'] if v != {'type':'null'}))
+                return {k:vocabulary(v) for k,v in value.items() if k not in {'minLength','maxLength','minimum','maximum','exclusiveMinimum','exclusiveMaximum','minItems','maxItems'}}
+            schema = vocabulary(schema)
+        definitions.update(schema.get('$defs',{}))
+        for key,value in schema.get('properties',{}).items():
+            previous = properties.get(key)
+            if previous is None or previous == value:
+                properties[key] = value
+            else:
+                variants = previous.get('anyOf',[previous])
+                if value not in variants: variants = [*variants,value]
+                properties[key] = {'anyOf':variants}
+    parameters = {'type':'object','properties':properties,'required':['action'],'additionalProperties':False}
+    if definitions: parameters['$defs'] = definitions
+    description = (' | '.join(action+'('+_brief(registry.get(target).parameters)+')' for action,target in choices.items())+
+                   '. Pass action and its fields at the top level. Fields belong only to the selected action.')
+    if name == 'aircraft_sizing':
+        description = ('Explicit SI concept calculations: constraints (stall/cruise/climb/turn/takeoff, optional rotor/OEI); '
+            'mission (installed empty mass/source, propulsion, segments and MTOW bounds); tail; priors. '
+            'Pass action and typed fields at the top level. Supply sourced assumptions; aircraft labels select no hidden coefficients. '
+            'Legacy estimate/performance actions accept arguments using knowledge_skill schema. Core actions need no lookup.')
+    return ToolSpec(name=name,family='model',effect='read',approval='auto',parameters=parameters,description=description)
 
 
 def _inspect_spec(registry):
@@ -84,6 +121,9 @@ def model_specs(registry):
         available = {action:target for action,target in choices.items() if target == '__schema__' or registry.get(target)}
         if not available:
             continue
+        if name in {'aircraft_sizing','vsp_compare','vsp_base'}:
+            result.append(_typed_actions(registry,name,available))
+            continue
         signatures = []
         for action,target in available.items():
             signatures.append(f'{action}({_brief(registry.get(target).parameters)})' if target != '__schema__' else 'schema(tool, action): full validated input schema for any action')
@@ -115,7 +155,7 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
         return call
     args = call.arguments
     # Flattened high-frequency inspect: action and fields are top-level.
-    if call.name == 'vsp_inspect' and 'arguments' not in args and isinstance(args.get('action'), str):
+    if call.name in {'vsp_inspect','aircraft_sizing','vsp_compare','vsp_base'} and 'arguments' not in args and isinstance(args.get('action'), str):
         action = args['action']
         if action not in choices:
             raise ToolError('Use a declared vsp_inspect action.', code='INVALID_ACTION')
@@ -123,9 +163,8 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
         spec = registry.get(target)
         if target != '__schema__' and spec is None:
             raise ToolError('This action requires a browser-bound run.', code='ACTION_UNAVAILABLE')
-        allowed = set((spec.parameters.get('properties', {}) if spec else {}))
         return call.model_copy(update={'name': target, 'arguments': {key: deepcopy(value) for key, value in args.items()
-                                                                   if key != 'action' and key in allowed}})
+                                                                   if key != 'action'}})
     # Old persisted calls to the native vsp_analyze retain their original shape.
     if call.name == 'vsp_analyze' and 'action' not in args:
         return call

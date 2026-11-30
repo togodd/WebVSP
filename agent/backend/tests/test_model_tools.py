@@ -65,6 +65,11 @@ def test_flattened_inspect_and_native_analyze_skip_schema_round_trips(registry):
     }))
     assert native.name == 'vsp_analyze'
     assert native.arguments['options']['analysis'] == 'comp_mass'
+    sizing = next(s for s in model_specs(registry) if s.name == 'aircraft_sizing')
+    assert 'segments' in sizing.parameters['properties']
+    assert 'operating_points' in sizing.parameters['properties']
+    call = resolve_call(registry,ToolCall(name='aircraft_sizing',arguments={'action':'constraints','altitude_m':0}))
+    assert call.name == 'constraint_analysis' and call.arguments == {'altitude_m':0}
 
 
 def test_schema_discovery_and_unknown_actions_dispatch_no_native_effect(registry):
