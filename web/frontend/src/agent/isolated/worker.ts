@@ -38,6 +38,7 @@ worker.onmessage = ({ data }) => {
           error instanceof Error
             ? `${error.message}${error.stack ? ` | ${error.stack.split('\n').slice(0, 3).join(' <- ')}` : ''}`
             : String(error),
+        retire: !(error instanceof Error && 'retire' in error) || error.retire === true,
         ...(error instanceof Error && 'solver_launches' in error ? { solver_launches: error.solver_launches as number } : {}),
       }) },
   )
@@ -102,10 +103,17 @@ async function run(request: WorkerRequest): Promise<IsolatedResult> {
     if (request.kind === 'python' && resetComplete && error instanceof Error) {
       Object.assign(error, { solver_launches: engine.solverLaunches })
     }
-    engine.dispose()
-    python?.close()
-    python = undefined
-    session = undefined
+    // A rejected request (user Python exception, refused write) does not itself
+    // make the native session dirty; the next request still begins with
+    // engine.reset(). Only an engine-level failure destroys the warm session.
+    const fatal = !engine.healthy
+    if (error instanceof Error) Object.assign(error, { retire: fatal })
+    if (fatal) {
+      engine.dispose()
+      python?.close()
+      python = undefined
+      session = undefined
+    }
     throw error
   }
 }

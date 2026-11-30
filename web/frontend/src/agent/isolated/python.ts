@@ -28,7 +28,12 @@ export function createIsolatedPython(engine: IsolatedEngine, create: (kind: Chil
         begin: () => () => {}, persist: async () => {},
         createWorker: () => create('python'), assets: new URL('pyodide/', request.assets).href, sandbox: true,
       }, 'console') as ConsoleSession
-      const result = await session.run(request.code, true)
+      let result
+      try { result = await session.run(request.code, true) }
+      catch (error) {
+        if (session.isClosed()) { session.close(); session = undefined }
+        throw error
+      }
       if (!result.ok) throw new Error(`${result.error ?? 'Python failed'}${result.stdout ? `\n${result.stdout}` : ''}`)
       await engine.call('liveUpdate')
       const path = '/work/python-candidate.vsp3'
@@ -43,7 +48,10 @@ export function createIsolatedPython(engine: IsolatedEngine, create: (kind: Chil
         if (!summary.ok) throw new Error(summary.error)
         const line = summary.stdout.trim().split('\n').pop()
         if (line) model_summary = JSON.parse(line)
-      } catch (error) { summary_error = error instanceof Error ? error.message : String(error) }
+      } catch (error) {
+        summary_error = error instanceof Error ? error.message : String(error)
+        if (session.isClosed()) { session.close(); session = undefined }
+      }
       return { bytes, snapshotSha256: await sha256(bytes), geometry_count: geoms.length, geometries: geoms,
         solver_launches: engine.solverLaunches, model_summary, summary_error,
         geometry_types: await engine.call<string[]>('geomTypes'), stdout: result.stdout, value: result.value, profile: result.profile }

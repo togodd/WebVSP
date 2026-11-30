@@ -46,6 +46,24 @@ test('completed worker failures preserve verified solver counts; transport failu
   pool.dispose()
 })
 
+test('recoverable job failures keep the warm engine and reset it before the next request', async () => {
+  const workers: FakeWorker[] = []
+  const pool = new IsolatedEnginePool(() => {
+    const worker = new FakeWorker(); workers.push(worker); return worker as unknown as Worker
+  })
+  const first = pool.run(request(), 1000)
+  const rejected = expect(first).rejects.toThrow('Python ValueError')
+  workers[0].answer({ error: 'Python ValueError', solver_launches: 0, retire: false })
+  await rejected
+  expect(workers[0].terminate).not.toHaveBeenCalled()
+  const second = pool.run(request(), 1000)
+  expect(workers[0].postMessage).toHaveBeenCalledTimes(2)
+  workers[0].answer()
+  await second
+  expect(workers).toHaveLength(1)
+  pool.dispose()
+})
+
 test('successful jobs reuse one worker and never overlap native requests', async () => {
   vi.useFakeTimers()
   const worker = new FakeWorker()

@@ -230,6 +230,9 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
     get version() {
       return version
     },
+    get healthy() {
+      return failure === undefined
+    },
     ready: () =>
       new Promise<void>((resolve, reject) => {
         if (failure) reject(failure)

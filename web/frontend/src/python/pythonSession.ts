@@ -76,6 +76,7 @@ export interface ConsoleResult {
 
 export interface ConsoleSession {
   run(code: string, profile?: boolean): Promise<ConsoleResult>
+  isClosed(): boolean
   close(): void
 }
 
@@ -882,6 +883,7 @@ export async function runPythonSession(effects: PythonSessionEffects, mode: 'scr
             catch (error) { consoleRuns.delete(runId); release(); throw error }
           }),
           close: () => finish(),
+          isClosed: () => finished,
         })
         return
       }

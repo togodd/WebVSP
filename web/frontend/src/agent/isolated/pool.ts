@@ -125,7 +125,14 @@ export class IsolatedEnginePool {
           if (Number.isInteger(data.solver_launches) && data.solver_launches! >= 0 && data.solver_launches! <= 40) {
             Object.assign(error, { solver_launches: data.solver_launches })
           }
-          this.finish(undefined, error)
+          if (data.retire === false) {
+            // A user-level Python/validation failure leaves the native engine
+            // healthy. Keep it warm; the worker resets the model before the next
+            // request. Engine-level failures still destroy the worker.
+            this.active = undefined
+            this.cleanup(lease)
+            lease.reject(error)
+          } else this.finish(undefined, error)
         }
         else if ('result' in data) this.finish(data.result)
         this.pump()
