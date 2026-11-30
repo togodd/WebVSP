@@ -29,6 +29,7 @@ assert vsp_short is vsp
 assert vk_short is vk
 assert abs(np.trapz([0, 1], [0, 1]) - .5) < 1e-12
 wing = vk.add_wing('Wing', 4, 2.2, taper=.45, sweep_le_deg=20, dihedral_deg=3, twist_tip_deg=-2)
+assert wing['id'] == wing['geom_id']
 assert vsp.FindGeom(wing['geom_id']) == wing['geom_id']
 assert vsp.FindGeom('Wing') == wing['geom_id']
 assert vsp.GetGeomID('Wing') == wing['geom_id']

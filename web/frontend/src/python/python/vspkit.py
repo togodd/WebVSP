@@ -372,7 +372,7 @@ def add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0,
         raise ValueError("wing span readback %s != requested %s" % (actual_span, span))
     if actual_area is None or abs(actual_area - area) > 1e-6 * max(1.0, area):
         raise ValueError("wing area readback %s != requested %s" % (actual_area, area))
-    return {"geom_id": g, "name": name, "span": actual_span, "area": actual_area}
+    return {"geom_id": g, "id": g, "name": name, "span": actual_span, "area": actual_area}
 
 
 def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0):
@@ -446,7 +446,7 @@ def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0):
         raise ValueError("multi-panel span readback %s != requested %s" % (actual_span, span))
     if actual_area is None or abs(actual_area - area) > 1e-6 * max(1.0, area):
         raise ValueError("multi-panel area readback %s != requested %s" % (actual_area, area))
-    return {"geom_id": g, "name": name, "span": actual_span, "area": actual_area,
+    return {"geom_id": g, "id": g, "name": name, "span": actual_span, "area": actual_area,
             "panels": len(rows)}
 
 
@@ -491,7 +491,7 @@ def add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=
             if value:
                 _set(g, key, "XForm", float(value))
         _api("Update")()
-        return {"geom_id": g, "name": name, "length": _get(g, "Length", "Design"),
+        return {"geom_id": g, "id": g, "name": name, "length": _get(g, "Length", "Design"),
                 "sections": len(rows)}
     count = _api("GetNumXSec")(surf)
     for index in range(1, count - 1):
@@ -504,7 +504,7 @@ def add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=
         if value:
             _set(g, key, "XForm", float(value))
     _api("Update")()
-    return {"geom_id": g, "name": name, "length": _get(g, "Length", "Design")}
+    return {"geom_id": g, "id": g, "name": name, "length": _get(g, "Length", "Design")}
 
 
 def _fuselage_sections(length, sections):
@@ -557,7 +557,7 @@ def add_prop(name, diameter, blades=2, x=0.0, y=0.0, z=0.0, normal=(1,0,0),
         if value:
             _set(g, key, "XForm", float(value))
     _api("Update")()
-    result = {"geom_id": g, "name": name}
+    result = {"geom_id": g, "id": g, "name": name}
     if rpm is not None:
         result['actuator_disk'] = configure_actuator_disk(g, rpm, ct, cp)
     return result
@@ -693,7 +693,7 @@ def add_pod(name, length, max_width, x=0.0, y=0.0, z=0.0):
         if value:
             _set(g, key, "XForm", float(value))
     _api("Update")()
-    return {"geom_id": g, "name": name}
+    return {"geom_id": g, "id": g, "name": name}
 
 
 def add_control_surface(geom_id, name, u_start=0.2, u_end=0.8, chord_frac=0.25,
@@ -747,7 +747,7 @@ def add_control_surface(geom_id, name, u_start=0.2, u_end=0.8, chord_frac=0.25,
         groups.append({'group_id': group, 'group_name': group_label, 'role': role, 'gains': gains})
     _api("Update")()
     first = groups[0]
-    return {"geom_id": geom_id, "subsurface_id": ss, "group_id": first['group_id'],
+    return {"geom_id": geom_id, "id": geom_id, "subsurface_id": ss, "group_id": first['group_id'],
             "group_name": first['group_name'], "mode": mode, "gains": first['gains'],
             "groups": groups, "u_start": u_start, "u_end": u_end, "chord_frac": chord_frac}
 
