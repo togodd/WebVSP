@@ -26,6 +26,13 @@ vk.set_mass_props(wing['geom_id'],mass_kg=12,cg=(.2,0,0))
 vk.add_control_surface(wing['geom_id'], 'Elevon', .2, .8, .25, mode='pitch')
 vk.add_fuselage('Body', 3, .25, .3)
 vk.add_wing('Fin', .8, .3, taper=.5, sym='none', rotate_x=90, x=2)
+try:
+    vk.add_control_surface(vsp.FindGeomsWithName('Fin')[0], 'Invalid', mode='bogus')
+except ValueError:
+    pass
+assert len(vsp.GetSubSurfIDVec(vsp.FindGeomsWithName('Fin')[0])) == 0
+alias = vk.add_control_surface(vsp.FindGeomsWithName('Fin')[0], 'Rudder', mode='rudder')
+assert alias['mode'] == 'yaw'
 vk.add_prop('Lift rotor', .6, blades=3, x=1, normal=(0,0,1), rpm=4200, ct=.08, cp=.04)
 vk.add_boom('Boom', 2, .1, y=.5)
 vk.configure_vspaero(mode='vlm',sref=2.2,bref=4,cref=.55,xcg=1.1,vinf=30,mach=.09,wakenumiter=20)
@@ -39,6 +46,11 @@ print(json.dumps(vk.set_mass_props(w['geom_id'],mass_kg=12,cg=(.2,0,0))))
 `, 'vspkit-regression')
     const mass = await api.inspectCompMass({ bytes: massBuilt.bytes, name: 'mass' },
       { length_unit: 'm', mass_mode: 'stored', stored_mass_unit: 'kg' })
+    const aliasSolve = await api.runIsolatedNativeAnalysis(
+      { bytes: massBuilt.bytes, name: 'wake-alias' },
+      { analysis: 'vspaero_sweep',
+        conditions: { alpha_start_deg: 2, alpha_end_deg: 2, alpha_points: 1 },
+        settings: { WakeNumIter: 10, RootWakeNodes: 12, GeomSet: -1, ThinGeomSet: 0 } })
     const profiles = []
     for (const spec of ['23012', {type:'six_series',series:'63',tc:.1,ideal_cl:.2,a:1},
       {type:'cst',upper:[.15,.2,.1],lower:[-.15,-.1,-.1]},
@@ -52,6 +64,7 @@ print(json.dumps(vk.set_mass_props(w['geom_id'],mass_kg=12,cg=(.2,0,0))))
     catch (error) { hint = error.message }
     api.disposeIsolatedEngines()
     return { summary: built.model_summary, mass: mass.mass_properties,
+      alias_settings: aliasSolve.data.sweepInputs,
       mass_helper: JSON.parse(massBuilt.stdout.trim().split('\n').pop()), profiles, hint,
       b64: btoa(Array.from(built.bytes, b => String.fromCharCode(b)).join('')) }
   })
@@ -64,6 +77,8 @@ print(json.dumps(vk.set_mass_props(w['geom_id'],mass_kg=12,cg=(.2,0,0))))
   assert.equal(result.mass_helper.copies, 2)
   assert.equal(result.mass_helper.point_mass_per_copy, 6)
   assert.equal(result.mass_helper.total_point_mass, 12)
+  assert.equal(result.alias_settings.NumWakeNodes, 12)
+  assert.equal(result.alias_settings.WakeNumIter, 10)
   assert.deepEqual(result.summary.vspaero.GeomSet, -1)
   assert.deepEqual(result.summary.vspaero.ThinGeomSet, 0)
   assert.equal(result.summary.vspaero.WakeNumIter, 24)

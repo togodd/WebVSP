@@ -198,7 +198,9 @@ def _convergence_hint(analysis: str, data: dict[str, Any], reference: dict[str, 
             "(GeomSet=-1, ThinGeomSet=0), then rerun the same frozen snapshot."
         )
     if isinstance(wake, (int, float)) and wake < 15:
-        actions.append("Increase WakeNumIter to 20-32 while keeping other flow settings equal.")
+        actions.append(
+            "Increase WakeNumIter to 20-32 and NumWakeNodes to 16 while keeping other flow settings equal."
+        )
     if negative_drag_cases:
         actions.append(
             "Do not use negative-drag evidence; inspect geometry-set selection and intersections before rerunning."

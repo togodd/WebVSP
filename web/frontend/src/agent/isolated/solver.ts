@@ -56,7 +56,11 @@ export async function runSweep(
   }
 
   const { conditions, settings = {} } = request
-  const aliases: Record<string, string> = { WakeIters: 'WakeNumIter' }
+  const aliases: Record<string, string> = {
+    WakeIters: 'WakeNumIter',
+    RootWakeNodes: 'NumWakeNodes',
+    WakeNodes: 'NumWakeNodes',
+  }
   const normalized = Object.fromEntries(Object.entries(settings).map(([key, value]) => [aliases[key] ?? key, value]))
   await call('setVspFileName', `${BASE}.vsp3`)
   const container = await sweepSettingContainer()
@@ -65,6 +69,14 @@ export async function runSweep(
     if (key === 'Stability') throw new Error("Select the 'stability' analysis mode; do not pass a VSPAERO override named Stability")
     if (!finite(value))
       throw new Error(`Unsupported VSPAERO override ${key}`)
+    // NumWakeNodes is a VSPAEROSweep input, while the Parm container stores
+    // the same source value under RootWakeNodes. Validate it in the native
+    // analysis-input phase below rather than rejecting a valid sweep override.
+    if (key === 'NumWakeNodes') {
+      if (!Number.isInteger(value) || value < 1 || value > 1_000_000)
+        throw new Error('NumWakeNodes must be a positive integer')
+      continue
+    }
     // Resolve against the captured VSPAERO container instead of a hardcoded
     // whitelist; native settings such as NumWakeNodes are valid overrides.
     const parm = await settingParm(container, key)

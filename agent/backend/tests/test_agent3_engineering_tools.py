@@ -755,6 +755,9 @@ def test_json_artifact_supports_a_bounded_path_query(scope):
                   query="data.stability[0].fields.CL_Total")
     assert read.ok and read.data["query_type"] == "list"
     assert json.loads(read.data["content"]) == [0.42]
+    dotted = invoke(registry, "artifact_get", artifact_ref="native-json",
+                    query="data.stability.0.fields.X_np")
+    assert dotted.ok and json.loads(dotted.data["content"]) == [0.7]
     check_error(invoke(registry, "artifact_get", artifact_ref="native-json",
                        query="data.stability[9]"), "INVALID_QUERY")
 

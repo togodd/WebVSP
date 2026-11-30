@@ -504,13 +504,24 @@ def add_control_surface(geom_id, name, u_start=0.2, u_end=0.8, chord_frac=0.25,
     group that both drive the same surface, so a flying wing can be trimmed and
     rolled without ambiguous gain signs.
     """
-    ss = _api("AddSubSurf")(geom_id, vsp.SS_CONTROL, 0)
     if not 0 <= u_start < u_end <= 1 or not 0 < chord_frac < 1:
         raise ValueError('Invalid control surface bounds')
-    if mode not in ('pitch','roll','yaw','elevon','flap','symmetric','antisymmetric'):
+    aliases = {
+        'elevator': 'pitch',
+        'aileron': 'roll',
+        'rudder': 'yaw',
+        'flap': 'pitch',
+        'symmetric': 'pitch',
+        'antisymmetric': 'roll',
+    }
+    mode = aliases.get(str(mode).strip().lower(), str(mode).strip().lower())
+    if mode not in ('pitch','roll','yaw','elevon'):
         raise ValueError('Unknown control mode')
     if mode == 'elevon' and cs_group is not None:
         raise ValueError('An elevon needs two new groups; do not pass cs_group')
+    # Validate before the first native mutation: a rejected mode must not leave
+    # a stray SubSurf in the frozen candidate.
+    ss = _api("AddSubSurf")(geom_id, vsp.SS_CONTROL, 0)
     vsp.SetSubSurfName(ss, name)
     for key, value in {'UStart': u_start, 'UEnd': u_end, 'Length_C_Start': chord_frac}.items():
         _write_parm(_parm(ss, key, 'SS_Control'), value)

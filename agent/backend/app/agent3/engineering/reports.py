@@ -46,6 +46,8 @@ _JSON_PATH = re.compile(r"[A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*|\[\d+\])*$")
 
 def _json_path(document: Any, query: str) -> Any:
     """A deliberately small dotted path; no eval, filters or wildcards."""
+    # Accept both the documented `items[0]` and the common `items.0` spelling.
+    query = re.sub(r"\.(\d+)(?=\.|$)", r"[\1]", query)
     if not _JSON_PATH.fullmatch(query):
         raise ScopeError(
             "INVALID_QUERY",
