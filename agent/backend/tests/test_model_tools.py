@@ -123,3 +123,10 @@ def test_schema_discovery_and_unknown_actions_dispatch_no_native_effect(registry
     assert payload['ok'] and 'segments' in payload['data']['schema']['properties']
     bad=_tool_from_spec(tool,registry,'thread').invoke({'action':'unknown','arguments':{}})
     assert json.loads(bad)['ok'] is False
+    native_schema = _tool_from_spec(tool,registry,'thread').invoke({
+        'action': 'schema',
+        'arguments': {'tool': 'vsp_analyze', 'action': 'wave_drag'},
+    })
+    native = json.loads(native_schema)
+    assert native['ok'] and native['data']['action'] == 'wave_drag'
+    assert 'NativeOptions' in native['data']['schema']['$defs']
