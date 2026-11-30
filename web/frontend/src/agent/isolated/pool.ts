@@ -118,7 +118,13 @@ export class IsolatedEnginePool {
           catch (error) { this.finish(undefined, error); this.pump() }
           return
         }
-        if ('error' in data) this.finish(undefined, new Error(data.error))
+        if ('error' in data) {
+          const error = new Error(data.error)
+          if (Number.isInteger(data.solver_launches) && data.solver_launches! >= 0 && data.solver_launches! <= 40) {
+            Object.assign(error, { solver_launches: data.solver_launches })
+          }
+          this.finish(undefined, error)
+        }
         else if ('result' in data) this.finish(data.result)
         this.pump()
       }

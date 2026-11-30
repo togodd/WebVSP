@@ -199,6 +199,9 @@ class EngineeringContextMiddleware(AgentMiddleware):
                 used.update(analysis=0,solver=0)
             actual=data.get('solver_launches')
             if type(actual) is int and 0<=actual<=costs.get('solver',0):used['solver']=actual
+        elif isinstance(data,dict) and data.get('solver_usage_verified') is True and data.get('effect_state') == 'no_change':
+            actual=data.get('solver_launches')
+            if type(actual) is int and 0<=actual<=costs.get('solver',0):used['solver']=actual
         self.tasks.settle_bundle(task['id'],reservation,'succeeded' if ok else 'failed',used)
         saved=json.dumps({'receipt_format':'tool_message_v1','content':result.content,'artifact':artifact,'status':getattr(result,'status','success')},ensure_ascii=False)
         # Failed receipts also prevent checkpoint replay from repeating writes.

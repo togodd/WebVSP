@@ -3,7 +3,7 @@ import { openCandidateAsModel, runAgentDesign } from './designBridge'
 import { candidateSnapshots } from './snapshotStore'
 import { useCandidateView } from './candidateView'
 
-const mocks = vi.hoisted(() => ({ getInfo: vi.fn(), listTypes: vi.fn(), close: vi.fn(), capture: vi.fn(),
+const mocks = vi.hoisted(() => ({ python: vi.fn(), getInfo: vi.fn(), listTypes: vi.fn(), close: vi.fn(), capture: vi.fn(),
   apply: vi.fn(), preview: vi.fn(), build: vi.fn(), analyze: vi.fn(), native: vi.fn(), inspect: vi.fn(), open: vi.fn(), write: vi.fn(), read: vi.fn() }))
 vi.mock('../api/wasmEngine', () => ({
   captureAgentDesignSnapshot: mocks.capture,
@@ -18,7 +18,7 @@ vi.mock('../modeling', () => ({
   ModelingError: class extends Error {},
 }))
 vi.mock('./analysisBridge', () => ({ startIsolatedAnalysis: mocks.analyze }))
-vi.mock('./isolatedSweep', () => ({ buildIsolatedDesign: mocks.build, previewIsolatedDesign: mocks.preview, inspectIsolatedDesign: mocks.inspect, runIsolatedNativeAnalysis: mocks.native }))
+vi.mock('./isolatedSweep', () => ({ runIsolatedPython: mocks.python, buildIsolatedDesign: mocks.build, previewIsolatedDesign: mocks.preview, inspectIsolatedDesign: mocks.inspect, runIsolatedNativeAnalysis: mocks.native }))
 
 const target = { session_id: 'session', project_id: 'project', run_id: 'run' }
 const identity = { sessionId: 'session', modelEpoch: '1' }
@@ -43,6 +43,14 @@ beforeEach(() => {
 })
 
 describe('Agent design bridge', () => {
+  it('preserves native solver counts on explicit Python failures without inventing usage on a crash', async () => {
+    mocks.python.mockRejectedValueOnce(Object.assign(new Error('ValueError: bad script'), { solver_launches: 0 }))
+    const result = await runAgentDesign('engineering_design_python', target, { ...snapshot, code: 'bad()' })
+    expect(result).toMatchObject({ ok: false, effect_state: 'no_change', solver_launches: 0 })
+    mocks.python.mockRejectedValueOnce(new Error('Worker crashed'))
+    const unknown = await runAgentDesign('engineering_design_python', target, { ...snapshot, code: 'bad()' })
+    expect(unknown).not.toHaveProperty('solver_launches')
+  })
   it('encodes binary analysis products without leaking cache protocol fields into strict receipts', async () => {
     mocks.native.mockResolvedValue({ snapshot_sha256: snapshot.snapshot_sha256, products: [{ name: 'model.stl', bytes }] })
     const result = await runAgentDesign('engineering_design_native_analysis', target, { ...snapshot, options: { analysis: 'export_cad' } })

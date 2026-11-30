@@ -213,12 +213,15 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
         { snapshot_sha256: args.snapshot_sha256, solver_build: args.solver_build })
     } catch (error) {
       if (error instanceof SnapshotCacheMiss) return fail('SNAPSHOT_MISS', error.message)
-      return fail(api === 'engineering_design_candidate_create' ? 'BUILD_FAILED' :
+      return { ...fail(api === 'engineering_design_candidate_create' ? 'BUILD_FAILED' :
         api === 'engineering_design_candidate_inspect' ? 'INSPECTION_FAILED' :
         api === 'engineering_design_candidate_preview' ? 'PREVIEW_FAILED' : 'ANALYSIS_START_FAILED',
         error instanceof Error
           ? `${error.message}${error.stack ? ` | ${error.stack.split('\n').slice(0, 3).join(' <- ')}` : ''}`
-          : 'The isolated worker could not complete its request.')
+          : 'The isolated worker could not complete its request.'),
+        ...(['engineering_design_python', 'engineering_design_study'].includes(api) && error instanceof Error && 'solver_launches' in error
+          ? { solver_launches: error.solver_launches } : {}),
+      }
     }
   }
   // Forward design starts from an empty vehicle, so promoting it must create the

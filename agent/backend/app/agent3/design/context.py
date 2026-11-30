@@ -113,6 +113,9 @@ class ContextTools:
                 if effect == "unknown"
                 else "Verify the target and inputs; take a fresh snapshot if the base is stale.",
                 effect=effect,
+                **({'solver_launches': result['solver_launches'], 'solver_usage_verified': True}
+                   if api in {'python', 'study'} and effect == 'no_change' and type(result.get('solver_launches')) is int
+                   and 0 <= result['solver_launches'] <= 40 else {}),
             )
         try:
             return schema.model_validate(result)

@@ -55,6 +55,10 @@ assert js.eval("(() => { for (let p = navigator; p; p = Object.getPrototypeOf(p)
 checks['prototype_access'] = 'denied'
 print(json.dumps(checks))
 `, 'test-owner'))
+    let failedUsage
+    try { await api.runIsolatedPython(snapshot, 'raise ValueError("known script failure")', 'test-owner') }
+    catch (error) { failedUsage = { count: error.solver_launches, cause: error.message.includes('known script failure') } }
+    if (failedUsage?.count !== 0 || !failedUsage.cause) throw new Error('Failed Python lost its verified zero solver usage or exception')
     let timedOut = false
     try { await api.runIsolatedPython(snapshot, 'while True: pass', 'test-owner', { timeoutMs: 300 }) }
     catch (error) { timedOut = /deadline/.test(error.message) }
@@ -80,7 +84,7 @@ print(json.dumps(checks))
       await api.runIsolatedPython(snapshot, "import js; js.eval(\"postMessage({channel:'child', id:99, type:'open', kind:'program'})\")", 'test-owner')
     } catch (error) { invalidRpcRejected = /Invalid sync request/.test(error.message) }
     api.disposeIsolatedEngines()
-    return { first_ms: first.ms, warm_ms: security.ms, native, first: JSON.parse(first.result.stdout),
+    return { failed_usage: failedUsage, first_ms: first.ms, warm_ms: security.ms, native, first: JSON.parse(first.result.stdout),
       security: JSON.parse(security.result.stdout), timedOut, cancelled,
       recovered_count: recovered.geometry_count, reset_count: afterCancel.geometry_count,
       design_before_solver: designBeforeSolver, concurrent_count: concurrent.total,

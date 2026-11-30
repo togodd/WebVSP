@@ -38,6 +38,7 @@ worker.onmessage = ({ data }) => {
           error instanceof Error
             ? `${error.message}${error.stack ? ` | ${error.stack.split('\n').slice(0, 3).join(' <- ')}` : ''}`
             : String(error),
+        ...(error instanceof Error && 'solver_launches' in error ? { solver_launches: error.solver_launches as number } : {}),
       }) },
   )
 }
@@ -45,9 +46,11 @@ worker.onmessage = ({ data }) => {
 async function run(request: WorkerRequest): Promise<IsolatedResult> {
   const engine = await (session ??= createEngine(request, kind => children.create(kind)))
   const { fs, call } = engine
+  let resetComplete = false
   try {
     await engine.ready()
     await engine.reset(request.kind === 'python')
+    resetComplete = true
     fs.mkdirTree(WORK)
     fs.chdir(WORK)
     if (request.kind === 'blank') {
@@ -87,6 +90,9 @@ async function run(request: WorkerRequest): Promise<IsolatedResult> {
       }
     return await runSweep(engine, model, request, hash)
   } catch (error) {
+    if (request.kind === 'python' && resetComplete && error instanceof Error) {
+      Object.assign(error, { solver_launches: engine.solverLaunches })
+    }
     engine.dispose()
     python?.close()
     python = undefined

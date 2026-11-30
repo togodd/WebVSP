@@ -349,7 +349,7 @@ export type WorkerRequest = {
   name: string
   assets: string
 } & IsolatedJob
-export type WorkerResponse = { result: IsolatedResult } | { error: string }
+export type WorkerResponse = { result: IsolatedResult } | { error: string; solver_launches?: number }
 export type WorkerOptions = {
   signal?: AbortSignal
   timeoutMs?: number

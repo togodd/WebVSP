@@ -14,6 +14,22 @@ class FakeWorker {
 }
 afterEach(() => vi.useRealTimers())
 
+test('completed worker failures preserve verified solver counts; transport failures do not invent zero', async () => {
+  const workers: FakeWorker[] = []
+  const pool = new IsolatedEnginePool(() => {
+    const worker = new FakeWorker(); workers.push(worker); return worker as unknown as Worker
+  })
+  const first = pool.run(request(), 1000)
+  const checked = expect(first).rejects.toMatchObject({ solver_launches: 0 })
+  workers[0].answer({ error: 'Python ValueError', solver_launches: 0 })
+  await checked
+  const second = pool.run(request(), 1000)
+  const unknown = second.catch(error => error)
+  workers[1].onerror?.({ message: 'Worker crashed' })
+  expect(await unknown).not.toHaveProperty('solver_launches')
+  pool.dispose()
+})
+
 test('successful jobs reuse one worker and never overlap native requests', async () => {
   vi.useFakeTimers()
   const worker = new FakeWorker()

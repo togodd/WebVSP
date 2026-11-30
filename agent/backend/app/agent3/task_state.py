@@ -1,4 +1,4 @@
-"""Durable task/UI state; plans come exclusively from LangChain's todo list.
+"""Durable task/UI state and stages updated through task_workbench.
 
 All public records are JSON dictionaries. Mutations serialize with BEGIN IMMEDIATE.
 Task versions change on task edits (including usage), never on question creation or
@@ -284,13 +284,16 @@ class EngineeringTaskStore:
             return {'acquired':True,'call_key':call_key,'task':task,'keys':keys}
 
     def settle_bundle(self, task_id, reservation, outcome, used=None):
-        """Unused reserved solver slots are refunded only with a successful receipt."""
+        """Release unstarted solver slots only when middleware supplies verified usage.
+
+        Failed tools/Python/analyses still count. Unknown outcomes keep every slot.
+        """
         with self._connection(write=True) as connection:
             task=self._task(connection,task_id)
             counts={}
             for kind,key in reservation['keys']:
                 index=counts.get(kind,0);counts[kind]=index+1
-                refund=outcome=='succeeded' and used is not None and kind in used and index>=used[kind]
+                refund=(outcome=='succeeded' or outcome=='failed' and kind=='solver') and used is not None and kind in used and index>=used[kind]
                 updated=connection.execute("UPDATE a3_task_usage SET status=? WHERE task_id=? AND kind=? AND call_key=? AND status='reserved'",('reused' if refund else outcome,task_id,kind,key))
                 if refund and updated.rowcount:task['budget'][kind+'_used']-=1
             self._save_task(connection,task)

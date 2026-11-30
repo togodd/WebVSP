@@ -18,7 +18,9 @@ def test_python_failure_observation_exposes_root_cause_and_preserves_no_change(t
     registry = tools(runtime)
     candidate = make_candidate(registry)
     browser.override['engineering_design_python'] = {'ok': False, 'code': 'ANALYSIS_START_FAILED', 'effect_state': 'no_change',
+        'solver_launches': 0,
         'message': 'Traceback (most recent call last):\n' + '  File "pyodide.py"\n' * 50 + 'ValueError: Invalid wing parameter\n'}
     result = registry.execute(ToolCall(name='vsp_python', arguments={'snapshot_ref': candidate['candidate_ref'], 'code': 'pass'}), 'thread')
     assert not result.ok and 'ValueError: Invalid wing parameter' in result.error
     assert result.data['effect_state'] == 'no_change'
+    assert result.data['solver_launches'] == 0 and result.data['solver_usage_verified'] is True

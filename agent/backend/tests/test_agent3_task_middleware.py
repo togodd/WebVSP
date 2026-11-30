@@ -115,6 +115,19 @@ def test_failed_analysis_consumes_attempt_without_success_receipt(context):
     assert not context.tasks.reserve_bundle(context.task['id'],{'analysis':1,'tool':1},'run:call1')['acquired']
 
 
+@pytest.mark.parametrize('actual,verified,effect,expected', [(0,True,'no_change',0), (2,True,'no_change',2),
+    (0,False,'no_change',40), (0,True,'unknown',40), (False,True,'no_change',40), (-1,True,'no_change',40)])
+def test_failed_python_releases_only_verified_unstarted_solver_slots(context, actual, verified, effect, expected):
+    req = request(); req.tool_call.update(name='vsp_python', args={'snapshot_ref':'base','code':'raise ValueError()'})
+    def failed(request):
+        return ToolMessage(content='{}', status='error', tool_call_id=request.tool_call['id'],
+            artifact={'ok':False,'data':{'solver_launches':actual,'solver_usage_verified':verified,'effect_state':effect}})
+    result = context.middleware.wrap_tool_call(req, failed)
+    budget = context.tasks.get(context.task['id'])['budget']
+    assert (budget['tool_used'], budget['python_used'], budget['solver_used']) == (1,1,expected)
+    assert context.middleware.wrap_tool_call(req, lambda _: pytest.fail('failed script replayed')).artifact == result.artifact
+
+
 def test_unknown_effect_never_retries_same_operation(context):
     def failed(_):
         raise RuntimeError("connection lost after submit")

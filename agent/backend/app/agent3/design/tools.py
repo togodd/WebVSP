@@ -74,7 +74,7 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
                         )
                     )
             try:
-                return handler(schema.model_validate(raw))
+                validated = schema.model_validate(raw)
             except ValidationError as error:
                 detail = "; ".join(
                     f"{'.'.join(map(str, item['loc'])) or 'arguments'}: {item['msg']}"
@@ -85,8 +85,12 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
                         "INVALID_ARGUMENT",
                         detail,
                         "Correct the arguments using the tool schema.",
+                        solver_launches=0,
+                        solver_usage_verified=True,
                     )
                 )
+            try:
+                return handler(validated)
             except ScopeError as error:
                 return _failure(error)
 
