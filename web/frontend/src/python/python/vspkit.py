@@ -797,7 +797,7 @@ def _bbox_readback(geom_id):
         return None
 
 
-def translate_geometry(geom_id, dx=0.0, dy=0.0, dz=0.0):
+def translate_geometry(geom_id, dx=0.0, dy=0.0, dz=0.0, include_details=False):
     """Translate one native geometry and report attached descendants unchanged in topology.
 
     The helper writes the native relative X/Y/Z location as one update. It never
@@ -850,19 +850,24 @@ def translate_geometry(geom_id, dx=0.0, dy=0.0, dz=0.0):
         after = {'xform': _xform_readback(child), 'bbox': _bbox_readback(child)}
         before_bbox, after_bbox = before[child]['bbox'], after['bbox']
         followed = None
+        actual_delta = None
         if before_bbox and after_bbox:
-            actual = [after_bbox['min'][axis] - before_bbox['min'][axis] for axis in range(3)]
-            followed = all(math.isclose(actual[axis], expected_bbox_delta[axis],
+            actual_delta = [after_bbox['min'][axis] - before_bbox['min'][axis] for axis in range(3)]
+            followed = all(math.isclose(actual_delta[axis], expected_bbox_delta[axis],
                                         rel_tol=1e-6, abs_tol=1e-7) for axis in range(3))
-        return {'geom_id': child, 'before': before[child], 'after': after,
-                'bbox_delta': followed, 'followed_parent': followed}
+        row = {'geom_id': child, 'bbox_delta': actual_delta, 'followed_parent': followed}
+        if include_details:
+            row.update(before=before[child], after=after)
+        return row
 
+    descendant_rows = [child_result(child) for child in descendants]
     return {
         'geom_id': geom_id,
         'requested_delta': {'x': float(dx), 'y': float(dy), 'z': float(dz)},
         'location': actual,
         'parent_id': parent,
-        'descendant_geometries': [child_result(child) for child in descendants],
+        'descendant_geometries': descendant_rows,
+        'followed_count': sum(row['followed_parent'] is True for row in descendant_rows),
         'topology_preserved': True,
     }
 

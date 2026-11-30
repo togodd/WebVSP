@@ -155,7 +155,32 @@ print(round(vk.vspaero_settings()['Xcg'],3))
   assert.deepEqual(recipeResults.advanced.control_groups.map(g =>
     Object.entries(g.parameters).filter(([key]) => key.endsWith('_Gain')).map(([, value]) => value)
   ), [[1,-1],[1,1]])
-  const evidence = { summary: result.summary, native, recipes: recipeResults, profiles: result.profiles.map(p => p.spec), api_hint: true }
+  const ecrm = (await readFile(new URL('../../../../examples/vspaero_ex/Uber_eCRM-002/uber2.vsp3', import.meta.url))).toString('base64')
+  const attachment = await page.evaluate(async b64 => {
+    const bytes = Uint8Array.from(atob(b64), char => char.charCodeAt(0))
+    const api = window.__webvspIsolated
+    const run = await api.runIsolatedPython({ bytes, name: 'ecrm-attachments' }, `
+import json
+summary = vk.model_summary()
+wing = next(item for item in summary['geometries'] if item['name'] == 'Wing')
+moved = vk.translate_geometry(wing['id'], dz=.01)
+print(json.dumps({'summary': summary, 'moved': moved}, allow_nan=False))
+`, 'vspkit-attachment', { timeoutMs: 120000 })
+    api.disposeIsolatedEngines()
+    return JSON.parse(run.stdout.trim().split('\n').pop())
+  }, ecrm)
+  const attachedWing = attachment.summary.geometries.find(item => item.name === 'Wing')
+  assert.equal(attachment.moved.geom_id, attachedWing.id)
+  assert.equal(attachment.moved.topology_preserved, true)
+  assert.ok(attachment.moved.followed_count >= 4)
+  assert.ok(attachment.moved.descendant_geometries
+    .filter(item => attachedWing.child_ids.includes(item.geom_id))
+    .every(item => item.followed_parent === true))
+  const evidence = { summary: result.summary, native, recipes: recipeResults,
+    profiles: result.profiles.map(p => p.spec), attachment: {
+      followed_count: attachment.moved.followed_count,
+      topology_preserved: attachment.moved.topology_preserved,
+    }, api_hint: true }
   if (process.env.WEBVSP_EVIDENCE_PATH) await writeFile(process.env.WEBVSP_EVIDENCE_PATH, JSON.stringify(evidence, null, 2))
   console.log(JSON.stringify(evidence))
 } finally { await browser.close() }
