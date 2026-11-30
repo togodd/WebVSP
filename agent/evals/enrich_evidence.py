@@ -22,7 +22,7 @@ def enrich(directory: Path) -> list[dict]:
     home=frozen/'home'
     db=sqlite3.connect(f'file:{home}/agent.db?mode=ro',uri=True)
     db.row_factory=sqlite3.Row
-    spec=json.loads((ROOT/'agent/evals/conceptual-cases.json').read_text())
+    spec=json.loads(Path(manifest.get('benchmark_manifest',ROOT/'agent/evals/conceptual-cases.json')).read_text())
     legacy=json.loads((ROOT/'agent/evals/complex-cases.json').read_text())
     reports=[]
     try:
@@ -50,7 +50,7 @@ def enrich(directory: Path) -> list[dict]:
             evidence['model_calls']=[dict(r) for r in db.execute('SELECT id,kind,model,prompt_tokens,completion_tokens,ok FROM model_calls WHERE project_id=? ORDER BY at',(project,))]
             native=evidence.setdefault('native',{})
             native['sweeps']=[]
-            for row in db.execute("SELECT * FROM artifacts WHERE project_id=? AND type='aero_result' ORDER BY created_at",(project,)):
+            for row in db.execute("SELECT * FROM artifacts WHERE project_id=? AND type IN ('aero_result','native_analysis_json') ORDER BY created_at",(project,)):
                 raw=Path(row['path']).resolve()
                 if not raw.is_relative_to(home/'artifacts'):raise ValueError('Artifact outside isolated evaluation home')
                 native['sweeps'].append({'artifact':json.loads(row['payload']),'record':json.loads(raw.read_text())})

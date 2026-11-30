@@ -51,6 +51,16 @@ class BenchmarkChecks(unittest.TestCase):
         evidence['native']['sweeps'][1]['record']['reference']['sref']=3
         self.assertIn('unfair_comparison_reference_or_flow',assess(case,evidence)['issues'])
 
+    def test_native_receipt_coverage_and_convergence_are_checked(self):
+        case={'id':'C5','max_model_calls':26,'output_paths':['/work/a.vsp3']}
+        record={'analysis':'vspaero_sweep','snapshot_sha256':'a'*64,'data':{
+            'cases':[{'alpha_deg':a,'log10_max_residual':-3} for a in [-2,0,2,4]],
+            'reference':{'sref':1.5},'sweepInputs':{'MachStart':.1}}}
+        evidence={'status':'done','native':{'/work/a.vsp3':{'geometry_count':1},'sweeps':[{'record':record},{'record':copy.deepcopy(record)}]}}
+        self.assertEqual(assess(case,evidence)['issues'],[])
+        evidence['native']['sweeps'][1]['record']['data']['cases'][0]['invalid']='diverged'
+        self.assertIn('unconverged_solver_evidence',assess(case,evidence)['issues'])
+
     def test_trace_missing_parent_token_and_failed_outcome(self):
         meta={'thread_id':'th','session_id':'th'}
         def run(id,name,parent=None,**kw):

@@ -27,6 +27,7 @@ def main():
     parser.add_argument('--variant', required=True, choices=['v0', 'v1', 'v2'])
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--cases', default='C1,C2,C3,C4,C5,C6,C7,C8')
+    parser.add_argument('--manifest',type=Path,default=ROOT/'agent/evals/conceptual-cases.json')
     parser.add_argument('--source',type=Path,default=ROOT)
     parser.add_argument('--port',type=int,default=8766)
     parser.add_argument('--timeout-ms', default='480000')
@@ -40,7 +41,7 @@ def main():
     from langsmith import Client
     from urllib3.util.retry import Retry
     client = Client(timeout_ms=10000, retry_config=Retry(total=0))
-    manifest = json.loads((ROOT/'agent/evals/conceptual-cases.json').read_text())
+    manifest = json.loads(args.manifest.read_text())
     legacy = json.loads((ROOT/'agent/evals/complex-cases.json').read_text())
     specs = [{**c, **(legacy['cases'][c['legacy_case']] if c.get('legacy_case') else {})} for c in manifest['cases']]
     dataset_name = 'webvsp-agent-eval-' + manifest['version']
@@ -62,13 +63,12 @@ def main():
     shutil.copytree(args.source/'agent/backend/app',frozen/'agent/backend/app', ignore=shutil.ignore_patterns('__pycache__'))
     shutil.copytree(args.source/'agent/skills',frozen/'agent/skills')
     env = {**os.environ,'PYTHONPATH':str(frozen/'agent/backend'),'WEBVSP_AGENT_HOME':str(frozen/'home'),
-           'WEBVSP_AGENT_VARIANT':args.variant,'WEBVSP_AGENT_FIXED_PROVIDER':'1','WEBVSP_EMBED_PROVIDER':'lexical',
+           'WEBVSP_EVAL_MANIFEST':str(args.manifest.resolve()),'WEBVSP_AGENT_VARIANT':args.variant,'WEBVSP_AGENT_FIXED_PROVIDER':'1','WEBVSP_EMBED_PROVIDER':'lexical',
            'WEBVSP_AGENT_TRACE_AUDIT':'1','WEBVSP_AGENT_CORS_ORIGINS':os.environ.get('WEBVSP_EVAL_FRONTEND','http://127.0.0.1:5194'),
            'LANGSMITH_PROJECT':project_name,'LANGSMITH_TRACING':'true' if remote['status']=='ready' else 'false',
            'WEBVSP_LANGSMITH_EVAL_RUN_ID':args.output.name,'WEBVSP_EVAL_CASES':args.cases,'WEBVSP_EVAL_TIMEOUT_MS':args.timeout_ms,'WEBVSP_EVAL_BACKEND':f'http://127.0.0.1:{args.port}',
-           'WEBVSP_AGENT_BATCH_MODEL_CALLS':'32','WEBVSP_AGENT_BATCH_TOOL_CALLS':'80',
            'WEBVSP_TEST_CHROMIUM':os.environ.get('WEBVSP_TEST_CHROMIUM','/home/togo/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome')}
-    (args.output/'manifest.json').write_text(json.dumps({'variant':args.variant,'source_commit':(args.source/'.eval-revision').read_text().strip() if (args.source/'.eval-revision').exists() else subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),'frozen_source':str(frozen),'model':manifest['model'],'cases':args.cases,'timeout_ms':int(args.timeout_ms),'judge':'not_configured','tool_disclosure':env.get('WEBVSP_AGENT_TOOL_DISCLOSURE','1'),'frontend':os.environ.get('WEBVSP_EVAL_FRONTEND','http://127.0.0.1:5194')},indent=2))
+    (args.output/'manifest.json').write_text(json.dumps({'variant':args.variant,'source_commit':(args.source/'.eval-revision').read_text().strip() if (args.source/'.eval-revision').exists() else subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),'frozen_source':str(frozen),'benchmark_manifest':str(args.manifest.resolve()),'benchmark_version':manifest['version'],'model':manifest['model'],'cases':args.cases,'timeout_ms':int(args.timeout_ms),'judge':'not_configured','tool_surface':'consolidated_v2','frontend':os.environ.get('WEBVSP_EVAL_FRONTEND','http://127.0.0.1:5194')},indent=2))
     with (args.output/'backend.log').open('w') as log:
         server = subprocess.Popen([sys.executable,'-m','uvicorn','app.api.entry:app','--host','127.0.0.1','--port',str(args.port),'--log-level','error'],cwd=frozen/'agent/backend',env=env,stdout=log,stderr=log)
         try:

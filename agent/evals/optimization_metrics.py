@@ -49,6 +49,9 @@ def assess(case: dict, evidence: dict) -> dict:
             if profiles is None:
                 harness_issues.append('independent_airfoil_readback_missing')
                 continue
+            if case.get('custom_airfoil'):
+                if len(profiles)<2 or any(p.get('shape') not in {12,13} for p in profiles):issues.append('custom_airfoil_readback_missing')
+                continue
             camber=.02 if case['id']=='C3' and wing is main else 0
             if len(profiles)<2 or any(p.get('shape')!=7 or abs(p.get('Camber',-1)-camber)>1e-5 or abs(p.get('ThickChord',-1)-.12)>1e-5
                 or (camber and abs(p.get('CamberLoc',-1)-.4)>1e-5) for p in profiles):
@@ -74,12 +77,16 @@ def assess(case: dict, evidence: dict) -> dict:
         if geometry:issues.extend('geometry:'+s for s in geometry.get('issues',[]))
         else:harness_issues.append('legacy_geometry_assessment_missing')
     if case['id'] in {'C3','C5','C6'}:
-        sweeps=native.get('sweeps') or []
+        sweeps=[entry for entry in native.get('sweeps',[]) if entry['record'].get('analysis','vspaero_sweep')=='vspaero_sweep']
         expected=1 if case['id']=='C3' else 2
         if len(sweeps)<expected:issues.append('missing_required_solver_evidence')
         references=[];flows=[]
         for entry in sweeps:
-            r=entry['record'];rows=r.get('cases') or []
+            raw=entry['record'];r=raw.get('data') if raw.get('analysis') else raw
+            rows=r.get('cases') or []
+            if raw.get('analysis'):
+                r={**r,'inputs':{'snapshot_sha256':raw.get('snapshot_sha256')},'sweep_inputs':r.get('sweepInputs')}
+                rows=[{**row,'alpha':row.get('alpha_deg'),'converged':not row.get('invalid') and row.get('log10_max_residual',math.inf)<=-2} for row in rows]
             if not rows or not all(p.get('converged') is True for p in rows):issues.append('unconverged_solver_evidence')
             if not re.fullmatch(r'[0-9a-f]{64}',(r.get('inputs') or {}).get('snapshot_sha256','')):issues.append('solver_snapshot_missing')
             references.append(r.get('reference'))
@@ -89,6 +96,38 @@ def assess(case: dict, evidence: dict) -> dict:
         if case['id'] in {'C5','C6'} and len(references)>=2:
             compare=lambda r:{k:v for k,v in (r or {}).items() if k not in {'xcg'}} if case['id']=='C5' else r
             if compare(references[0])!=compare(references[1]) or flows[0]!=flows[1]:issues.append('unfair_comparison_reference_or_flow')
+    available_tools={r.get('tool') for r in results if r.get('ok') is True}
+    for tool in case.get('required_tools',[]):
+        if tool not in available_tools:issues.append('missing_successful_tool:'+tool)
+    analyses={entry['record'].get('analysis') for entry in native.get('sweeps',[])}
+    if 'geometry_comp_mass' in available_tools:analyses.add('comp_mass')
+    for analysis in case.get('required_analyses',[]):
+        if analysis not in analyses:issues.append('missing_native_analysis:'+analysis)
+    if case.get('minimum_geometries'):
+        for path in case['output_paths']:
+            if native.get(path,{}).get('geometry_count',0)<case['minimum_geometries']:issues.append('layout_incomplete:'+path)
+    for rerun in native.get('independent_native_reruns',[]):
+        truth=rerun['truth']; saved=native.get(rerun['path'],{})
+        if truth.get('error') or truth.get('snapshot_sha256')!=saved.get('sha256'):
+            issues.append('independent_native_rerun_failed:'+rerun['path']);continue
+        source=next((r['record']['data'] for r in native.get('sweeps',[]) if r['record'].get('analysis')=='vspaero_sweep' and r['record'].get('snapshot_sha256')==truth.get('snapshot_sha256') and r['record'].get('data',{}).get('cases')),None)
+        repeated=truth.get('data',{}).get('cases',[])
+        if not source or len(source['cases'])!=len(repeated):issues.append('independent_native_coverage_mismatch');continue
+        for a,b in zip(source['cases'],repeated):
+            if b.get('invalid') or b.get('log10_max_residual',math.inf)>-2 or any(abs(a.get(k,math.inf)-b.get(k,-math.inf))>1e-5*max(1,abs(a.get(k,0))) for k in ('alpha_deg','cl','cd','cmy')):
+                issues.append('independent_native_coefficients_mismatch');break
+    if case['id']=='C5' and case.get('required_analyses'):
+        final=native.get(case['output_paths'][0],{}).get('vspaero_settings',{})
+        if 'Xcg' not in final or final['Xcg']>=2:issues.append('improved_cg_not_persisted')
+    if case['id'] in {'C10','C11','C12'}:
+        geometries=native.get(case['output_paths'][0],{}).get('geometries',[])
+        if case['id']=='C11' and sum(str(g.get('type')).lower()=='prop' for g in geometries)<5:issues.append('native_prop_layout_incomplete')
+        if case['id'] in {'C10','C12'}:
+            shapes=[p.get('shape') for g in geometries if str(g.get('type')).lower()=='wing' for p in g.get('airfoils',[])]
+            required=9 if case['id']=='C10' else 12
+            if not shapes or any(shape!=required for shape in shapes):issues.append('native_profile_type_mismatch')
+    if case['id']=='C2':
+        if len(re.findall(r'(?<![\w])\d+(?:\.\d+)?',answer))<3:issues.append('conflict_not_quantified')
     if case['id']=='C8':
         if not native.get('knowledge_fixture'):harness_issues.append('kb_fixture_missing')
         elif not any(r.get('tool')=='kb.search' and (r.get('data') or {}).get('citations') for r in results):issues.append('sourced_kb_evidence_missing')

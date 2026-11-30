@@ -45,7 +45,13 @@ export async function nativeReopen(b64) {
       }
       geometry.push({ ...g, parameters, airfoils })
     }
-    return { geometry_count: geometry.length, geometries: geometry, oracle_version: 'native-reopen-with-airfoils-v2' }
+    const settings = {}
+    const containers = await call('liveApi','FindContainersWithName','Vs\x1fVSPAEROSettings')
+    if (containers.length===1) for (const id of await call('liveApi','FindContainerParmIDs',`Vs\x1f${containers[0]}`)) {
+      const p=await call('liveParmInfo',id)
+      if(['Sref','bref','cref','Xcg','Ycg','Zcg','RefFlag','Vinf','Rho','MachStart','BetaStart'].includes(p.name)) settings[p.name]=p.value
+    }
+    return { vspaero_settings: settings, geometry_count: geometry.length, geometries: geometry, oracle_version: 'native-reopen-with-airfoils-v2' }
   } finally {
     clearInterval(timer)
     for (const p of pending.values()) clearTimeout(p.timer)

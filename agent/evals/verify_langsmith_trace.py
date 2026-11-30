@@ -79,7 +79,7 @@ def main():
     from pathlib import Path
     import sys
     parser=argparse.ArgumentParser();parser.add_argument('directory',type=Path)
-    parser.add_argument('--cases',default='C1,C2,C3,C4,C5,C6,C7,C8')
+    parser.add_argument('--cases',default=','.join('C'+str(i) for i in range(1,13)))
     args=parser.parse_args()
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'backend'))
     from app.config import load_env_file
@@ -96,7 +96,7 @@ def main():
     report_path=args.directory/'trace-reconciliation.json'
     previous=json.loads(report_path.read_text()) if report_path.exists() else []
     report={r['case_id']:r for r in previous}
-    for path in sorted(args.directory.glob('C[1-8].json')):
+    for path in sorted(args.directory.glob('C*.json')):
         if path.stem not in args.cases.split(','):continue
         evidence=json.loads(path.read_text())
         if not evidence.get('turns'):continue
