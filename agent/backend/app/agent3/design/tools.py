@@ -137,7 +137,8 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
             "vk.add_fuselage(name,length,sections=[{x,width,height,shape}],...)->dict; sections:2..64; "
             "vk.add_prop(name,diameter,blades,x,y,z,normal,rpm,ct,cp); "
             "vk.add_control_surface(geom_id,name,u_start,u_end,chord_frac,mode,group_name); mode='elevon' creates pitch+roll; "
-            "vk.set_airfoil(geom_id,spec); vk.vspaero_settings(); vk.configure_vspaero(sref=,xcg=,...); vk.model_summary(); vk.find_api(k); "
+            "vk.set_airfoil(geom_id,spec); vk.set_mass_props(geom_id,mass_kg=,density=,mass_area=,cg=,shell=); "
+            "vk.vspaero_settings(); vk.configure_vspaero(mode='vlm|panel',sref=,xcg=,wake_num_iter=,...); vk.model_summary(); vk.find_api(k); "
             "add_* uses geom_id. Every write is read back. Globals fresh; packages persist. Network/storage blocked.",
             host="page", effect="artifact", approval="auto", timeout_s=300)
         from .comp_mass import CompMassInput, calculate

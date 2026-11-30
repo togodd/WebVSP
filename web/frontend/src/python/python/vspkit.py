@@ -387,6 +387,103 @@ def configure_actuator_disk(geom_id, rpm, ct, cp):
     return {'disk_id':disk, **actual}
 
 
+def _geometry_copies(geom_id):
+    mains = _api("GetNumMainSurfs")(geom_id)
+    total = _api("GetTotalNumSurfs")(geom_id)
+    if not isinstance(mains, int) or not isinstance(total, int) or mains <= 0 or total < mains:
+        raise ValueError('Could not read native symmetry copy count')
+    return total // mains
+
+
+def set_mass_props(geom_id, mass_kg=None, density=None, mass_area=None, cg=None,
+                   shell=False, inertia=None):
+    """Set stored point or distributed mass and verify every native readback.
+
+    ``mass_kg`` describes the whole unmirrored component. It is divided across
+    every native symmetry copy, and distributed density is disabled so the same
+    mass is not counted twice. ``density`` selects volume density; ``mass_area``
+    selects shell areal density. Values use the model's native mass/length units.
+    ``cg`` and ``inertia`` are three-item native-coordinate/axis quantities.
+    """
+    copies = _geometry_copies(geom_id)
+    if isinstance(mass_kg, bool) or mass_kg is not None and (
+        not isinstance(mass_kg, (int, float)) or not math.isfinite(mass_kg) or mass_kg <= 0
+    ):
+        raise ValueError('mass_kg must be a positive finite component mass')
+    if density is not None and mass_kg is not None:
+        raise ValueError('Use either whole-component mass_kg or distributed density, not both')
+    if mass_area is not None and (mass_kg is not None or density is not None):
+        raise ValueError('mass_area is mutually exclusive with mass_kg and density')
+    if density is None and mass_area is None and mass_kg is None:
+        raise ValueError('Provide mass_kg, density or mass_area')
+    if mass_kg is None and shell and mass_area is None:
+        raise ValueError('shell=True requires mass_area; Volume density uses shell=False')
+    if mass_area is not None:
+        shell = True
+    for label, value in (('density', density), ('mass_area', mass_area)):
+        if value is not None and (
+            isinstance(value, bool) or not isinstance(value, (int, float))
+            or not math.isfinite(value) or value <= 0
+        ):
+            raise ValueError('%s must be a positive finite native value' % label)
+
+    requests = {}
+    if mass_kg is not None:
+        requests.update(PointMass=mass_kg / copies, Density=0.0, Mass_Area=0.0, Shell_Flag=0.0)
+    elif density is not None:
+        requests.update(PointMass=0.0, Density=density, Shell_Flag=1.0 if shell else 0.0)
+    else:
+        requests.update(PointMass=0.0, Mass_Area=mass_area, Shell_Flag=1.0)
+
+    def vector(name, value, signed=False):
+        if isinstance(value, dict):
+            value = [value.get(axis) for axis in ('x', 'y', 'z')]
+        if not isinstance(value, (list, tuple)) or len(value) != 3 or any(
+            isinstance(item, bool) or not isinstance(item, (int, float)) or not math.isfinite(item)
+            for item in value
+        ):
+            raise ValueError('%s needs three finite native values' % name)
+        if not signed and any(item < 0 for item in value):
+            raise ValueError('%s values must be nonnegative' % name)
+        for axis, item in zip(('x', 'y', 'z'), value):
+            requests['CG' + axis] = float(item)
+
+    if cg is not None:
+        vector('cg', cg, signed=True)
+    if inertia is not None:
+        values = list(inertia.values()) if isinstance(inertia, dict) else inertia
+        if not isinstance(values, (list, tuple)) or len(values) != 6 or any(
+            isinstance(item, bool) or not isinstance(item, (int, float)) or not math.isfinite(item)
+            for item in values
+        ):
+            raise ValueError('inertia needs Ixx,Iyy,Izz,Ixy,Ixz,Iyz')
+        requests.update(dict(zip(('Ixx', 'Iyy', 'Izz', 'Ixy', 'Ixz', 'Iyz'),
+                                 (float(item) for item in values))))
+
+    # Resolve the whole batch before the first mutation.
+    parameters = {}
+    for name, value in requests.items():
+        parameters[name] = _parm(geom_id, name, 'Mass_Props')
+    actual = {name: _write_parm(parm, requests[name]) for name, parm in parameters.items()}
+    vsp.Update()
+    for name, parm in parameters.items():
+        current = vsp.GetParmVal(parm)
+        if not math.isclose(current, actual[name], rel_tol=1e-6, abs_tol=1e-8):
+            raise ValueError('Native %s mass readback changed after update: %s != %s'
+                             % (name, current, actual[name]))
+    return {
+        'geom_id': geom_id,
+        'copies': copies,
+        'point_mass_per_copy': actual.get('PointMass'),
+        'total_point_mass': actual.get('PointMass', 0.0) * copies,
+        'density': actual.get('Density'),
+        'mass_area': actual.get('Mass_Area'),
+        'shell': bool(actual.get('Shell_Flag', 0)),
+        'cg': [actual.get('CGx', 0.0), actual.get('CGy', 0.0), actual.get('CGz', 0.0)],
+        'units': 'Native model mass and length units; component mass is divided across symmetry copies.',
+    }
+
+
 def add_pod(name, length, max_width, x=0.0, y=0.0, z=0.0):
     g = _api("AddGeom")("POD", "")
     _api("SetGeomName")(g, name)
@@ -447,6 +544,21 @@ def add_control_surface(geom_id, name, u_start=0.2, u_end=0.8, chord_frac=0.25,
 _VSPAERO_SETTINGS = ('Sref', 'bref', 'cref', 'Xcg', 'Ycg', 'Zcg', 'Vinf',
                      'MachStart', 'ReCref', 'Rho', 'RefFlag', 'WakeNumIter',
                      'GeomSet', 'ThinGeomSet')
+_VSPAERO_BY_NORMALIZED = {re.sub(r'[^a-z0-9]', '', name.lower()): name
+                          for name in _VSPAERO_SETTINGS}
+_VSPAERO_ALIASES = {
+    'mach': 'MachStart',
+    'rec': 'ReCref',
+    'rec_ref': 'ReCref',
+    'reynolds': 'ReCref',
+    'wake_iters': 'WakeNumIter',
+    'wakeiter': 'WakeNumIter',
+    'wakeiters': 'WakeNumIter',
+    'geomset': 'GeomSet',
+    'geometry_set': 'GeomSet',
+    'thin_geom_set': 'ThinGeomSet',
+    'ref': 'RefFlag',
+}
 
 
 def vspaero_settings(keys=None):
@@ -466,22 +578,57 @@ def vspaero_settings(keys=None):
     return settings
 
 
-def configure_vspaero(**values):
-    """Write known VSPAERO settings into the model container and read them back."""
+def configure_vspaero(mode=None, **values):
+    """Write normalized VSPAERO settings atomically and verify native readback.
+
+    Key case and underscores are ignored (``machstart``, ``MachStart`` and
+    ``mach`` are equivalent). ``mode='vlm'`` selects the thin lifting surface
+    GeomSet/ThinGeomSet pair; ``mode='panel'`` selects thick body panels.
+    Explicit geometry-set values that conflict with the selected mode are rejected.
+    """
     container = _find_container("VSPAEROSettings")
-    written = {}
-    aliases = {'sref':'Sref','xcg':'Xcg','ycg':'Ycg','zcg':'Zcg','vinf':'Vinf','mach':'MachStart','rho':'Rho','rec':'ReCref','geom_set':'GeomSet','thin_geom_set':'ThinGeomSet','ref_flag':'RefFlag'}
+    requests = {}
+    if mode is not None:
+        selected = str(mode).strip().lower().replace('-', '_')
+        modes = {
+            'vlm': {'GeomSet': -1.0, 'ThinGeomSet': 0.0},
+            'thin': {'GeomSet': -1.0, 'ThinGeomSet': 0.0},
+            'panel': {'GeomSet': 0.0, 'ThinGeomSet': -1.0},
+            'thick': {'GeomSet': 0.0, 'ThinGeomSet': -1.0},
+        }
+        if selected not in modes:
+            raise ValueError("VSPAERO mode must be 'vlm' or 'panel'")
+        requests.update(modes[selected])
     for key, value in values.items():
-        key = aliases.get(key,key)
-        parm = _api("FindParm")(container, key, "VSPAERO")
-        if not parm:
-            raise ValueError("VSPAERO setting not found: %s" % key)
-        _api("SetParmValUpdate")(parm, float(value))
-        actual = _api("GetParmVal")(parm)
-        if not isinstance(actual, (int, float)) or abs(actual - float(value)) > 1e-6 * max(1.0, abs(float(value))):
-            raise ValueError("VSPAERO readback mismatch for %s: %s != %s" % (key, actual, value))
-        written[key] = actual
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise ValueError('VSPAERO setting %s needs a finite numeric value' % key)
+        normalized = re.sub(r'[^a-z0-9]', '', str(key).lower())
+        canonical = _VSPAERO_ALIASES.get(str(key).lower(), _VSPAERO_BY_NORMALIZED.get(normalized))
+        if canonical is None:
+            raise ValueError('VSPAERO setting not found: %s' % key)
+        if canonical in requests and not math.isclose(requests[canonical], float(value)):
+            raise ValueError('Conflicting VSPAERO values for %s' % canonical)
+        requests[canonical] = float(value)
+    if not requests:
+        raise ValueError('Provide at least one VSPAERO setting or mode')
+    # Resolve every parameter before changing any setting.
+    parameters = {name: _parm(container, name, 'VSPAERO') for name in requests}
+    for name, parm in parameters.items():
+        lower = _api("GetParmLowerLimit")(parm)
+        upper = _api("GetParmUpperLimit")(parm)
+        value = requests[name]
+        if value < lower or value > upper:
+            raise ValueError('VSPAERO %s=%s is outside native limits %s..%s'
+                             % (name, value, lower, upper))
+    written = {name: _write_parm(parm, requests[name]) for name, parm in parameters.items()}
     _api("Update")()
+    for name, parm in parameters.items():
+        current = _api("GetParmVal")(parm)
+        if not math.isclose(current, written[name], rel_tol=1e-6, abs_tol=1e-8):
+            raise ValueError('VSPAERO %s changed after native update: %s != %s'
+                             % (name, current, written[name]))
+    if mode is not None:
+        written['mode'] = str(mode).strip().lower().replace('-', '_')
     return written
 
 
@@ -556,7 +703,8 @@ def model_summary():
                                          'parameters': parameters})
     try:
         container = _find_container("VSPAEROSettings")
-        for key in ("Sref", "bref", "cref", "Xcg", "Ycg", "Zcg", "Vinf", "MachStart", "ReCref", "RefFlag"):
+        for key in ("Sref", "bref", "cref", "Xcg", "Ycg", "Zcg", "Vinf", "MachStart",
+                    "ReCref", "RefFlag", "WakeNumIter", "GeomSet", "ThinGeomSet"):
             parm = _api("FindParm")(container, key, "VSPAERO")
             if parm:
                 result["vspaero"][key] = _api("GetParmVal")(parm)

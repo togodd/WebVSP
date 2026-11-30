@@ -22,14 +22,23 @@ try {
     const blank = await api.captureBlankDesignBase()
     const built = await api.runIsolatedPython({ bytes: blank.bytes, name: 'kit' }, `
 wing = vk.add_wing('Wing', 4, 2.2, taper=.45, sweep_le_deg=20, dihedral_deg=3, twist_tip_deg=-2)
+vk.set_mass_props(wing['geom_id'],mass_kg=12,cg=(.2,0,0))
 vk.add_control_surface(wing['geom_id'], 'Elevon', .2, .8, .25, mode='pitch')
 vk.add_fuselage('Body', 3, .25, .3)
 vk.add_wing('Fin', .8, .3, taper=.5, sym='none', rotate_x=90, x=2)
 vk.add_prop('Lift rotor', .6, blades=3, x=1, normal=(0,0,1), rpm=4200, ct=.08, cp=.04)
 vk.add_boom('Boom', 2, .1, y=.5)
-vk.configure_vspaero(sref=2.2,bref=4,cref=.55,xcg=1.1,vinf=30,mach=.09)
+vk.configure_vspaero(mode='vlm',sref=2.2,bref=4,cref=.55,xcg=1.1,vinf=30,mach=.09,wakenumiter=20)
+vk.configure_vspaero(MachStart=.1, WakeNumIter=24, SREF=2.2, BREF=4, CREF=.55)
 assert abs(vsp.GetParmVal(wing['geom_id'],'Twist','XSec_1')+2) < 1e-8
 `, 'vspkit-regression')
+    const massBuilt = await api.runIsolatedPython({ bytes: blank.bytes, name: 'mass-helper' }, `
+import json
+w = vk.add_wing('Mass wing',4,2)
+print(json.dumps(vk.set_mass_props(w['geom_id'],mass_kg=12,cg=(.2,0,0))))
+`, 'vspkit-regression')
+    const mass = await api.inspectCompMass({ bytes: massBuilt.bytes, name: 'mass' },
+      { length_unit: 'm', mass_mode: 'stored', stored_mass_unit: 'kg' })
     const profiles = []
     for (const spec of ['23012', {type:'six_series',series:'63',tc:.1,ideal_cl:.2,a:1},
       {type:'cst',upper:[.15,.2,.1],lower:[-.15,-.1,-.1]},
@@ -42,7 +51,8 @@ assert abs(vsp.GetParmVal(wing['geom_id'],'Twist','XSec_1')+2) < 1e-8
     try { await api.runIsolatedPython({ bytes: built.bytes, name: 'error' }, 'vsp.GetContainerParmIDs("x")', 'vspkit-regression') }
     catch (error) { hint = error.message }
     api.disposeIsolatedEngines()
-    return { summary: built.model_summary, profiles, hint,
+    return { summary: built.model_summary, mass: mass.mass_properties,
+      mass_helper: JSON.parse(massBuilt.stdout.trim().split('\n').pop()), profiles, hint,
       b64: btoa(Array.from(built.bytes, b => String.fromCharCode(b)).join('')) }
   })
   assert.equal(result.summary.wing.span, 4)
@@ -50,6 +60,13 @@ assert abs(vsp.GetParmVal(wing['geom_id'],'Twist','XSec_1')+2) < 1e-8
   assert.equal(result.summary.geometries.length, 5)
   assert.equal(result.summary.actuator_disks.length, 1)
   assert.equal(result.summary.actuator_disks[0].RotorRPM, 4200)
+  assert.ok(Math.abs(result.mass.mass_kg - 12) < 1e-6, JSON.stringify(result.mass))
+  assert.equal(result.mass_helper.copies, 2)
+  assert.equal(result.mass_helper.point_mass_per_copy, 6)
+  assert.equal(result.mass_helper.total_point_mass, 12)
+  assert.deepEqual(result.summary.vspaero.GeomSet, -1)
+  assert.deepEqual(result.summary.vspaero.ThinGeomSet, 0)
+  assert.equal(result.summary.vspaero.WakeNumIter, 24)
   assert.ok(result.summary.wing.mac > 0)
   assert.match(result.hint, /Native API hints:.*FindContainerParmIDs/)
   const native = await page.evaluate(nativeReopen, result.b64)
