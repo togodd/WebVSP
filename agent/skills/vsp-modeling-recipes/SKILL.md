@@ -1,7 +1,7 @@
 ---
 name: vsp-modeling-recipes
 description: 原生 OpenVSP 常规/飞翼/鸭式/双尾撑/客机布局、部件放置、附着、单垂尾与建模迭代。包括原生翼型、POD/PROP、多段站位；不推断性能或原生长度单位。
-version: 3.0.0
+version: 3.1.0
 allowed-tools: []
 ---
 
@@ -56,6 +56,35 @@ vsp_analyze(action="mass", arguments={...}) 是隔离原生 CompGeom/MassProps�
 已支持允许的 WING/FUSELAGE/POD/STACK/PROP/ELLIPSOID 与站位参数操作；翼型通过统一 profile 分派并原生回读，具体系列需符合输入 schema。Sym_Planar_Flag、推进部件姿态和附着是原生参数能力，必须通过实际目录和 readback 验证；没有原生证据时把该步骤列为未完成。几何创建不保证气动可用或任务达标。
 
 ## 隔离 Python 复杂构型与控制面
+
+Python 使用函数式 OpenVSP API。`GetXSecSurf`、`GetXSec` 和 `AddGeom` 返回不透明字符串 ID，
+没有 `surf.GetNumXSec()`、`section.SetShape()` 或 `GetAirfoilShape()` 对象方法。
+`AddGeom(type, parent_id)` 第二参数是父几何 ID，名称须用 `SetGeomName` 设置。
+不要猜测常量或方法；可用 `dir(vsp)`、`inspect.signature`、`help` 确认已绑定函数。
+写参数后用 `GetParmVal` 回读，不将参数数值与猜测的错误枚举比较。
+
+```python
+import openvsp as vsp
+g = vsp.AddGeom('WING')
+vsp.SetGeomName(g, 'Concept wing')
+vsp.SetParmValUpdate(g, 'TotalSpan', 'WingGeom', 3.0)
+vsp.SetParmValUpdate(g, 'TotalArea', 'WingGeom', 1.5)
+surface = vsp.GetXSecSurf(g, 0)  # string ID
+for i in range(vsp.GetNumXSec(surface)):
+    vsp.ChangeXSecShape(surface, i, vsp.XS_FOUR_SERIES)
+    section = vsp.GetXSec(surface, i)  # string ID
+    for name, value in [('ThickChord', .12), ('Camber', .02), ('CamberLoc', .4)]:
+        vsp.SetParmValUpdate(vsp.GetXSecParm(section, name), value)
+vsp.Update()
+print('actual span, area', vsp.GetParmVal(g, 'TotalSpan', 'WingGeom'),
+      vsp.GetParmVal(g, 'TotalArea', 'WingGeom'))
+```
+
+机身增加站位使用 `vsp.InsertXSec(geom_id, index, vsp.XS_ELLIPSE)`；以
+`GetXSecSurf` → `GetXSec` 重取 ID，`SetXSecWidthHeight(section_id,width,height)` 设置截面。
+`XLocPercent` 属于 `XSec` 站位参数，`GetXSecParm` 不一定包含它；从
+`GetXSecParmIDs`/`GetGeomParmIDs` 查询真实 group 后写。插站后先倒序移动站位到目标比例并回读，
+再调形状，避免邻站间的原生限幅。导出前读回尺寸，不把截面光顺约束当任意坐标插值。
 
 `vsp_python(snapshot_ref, code)` 每次从冻结模型开始，运行后自动产生候选；不要调用实时脚本来代替它。可导入 openvsp、numpy、scipy，源文件在 `/work`。先 `FindGeoms`/`GetXSecSurf`/`GetNumXSec` 确认拓扑，逐段 `InsertXSec` 或 `ChangeXSecShape` 后 Update、重取参数。BWB 的中心体和外翼可用多段 WING 配合 CST/坐标，鸭式前翼与双尾撑用真实父子变换，避免靠标签判断接合。每个构型必须做四视图和原生尺寸回读。
 

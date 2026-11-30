@@ -132,6 +132,8 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
         self.register("vsp_python", PythonInput, lambda a: execute(self, a),
             "Run Python with openvsp, numpy and scipy on an exact frozen snapshot_ref in an isolated engine. "
             "Returns stdout, native geometry readback and a new candidate_ref. No live model or user workspace access. "
+            "API handles are strings, not objects: GetNumXSec(GetXSecSurf(g,0)), not surf.GetNumXSec(). "
+            "AddGeom(type,parent='') takes a parent, not a label; use SetGeomName. "
             "Use full OpenVSP APIs for scripts or algorithms; inspect native readbacks and analyse before promoting. "
             "Network and persistent storage are blocked. Globals are fresh; imported package state persists within this run.",
             host="page", effect="artifact", approval="auto", timeout_s=300)
