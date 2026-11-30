@@ -128,6 +128,16 @@ async function setupLive(pyodide: PyodideInterface): Promise<void> {
   pyodide.FS.writeFile('/sync-live/webvsp_files.py', webvspFiles)
   pyodide.runPython("import sys\nif '/sync-live' not in sys.path: sys.path.insert(0, '/sync-live')")
   pyodide.runPython(liveImports)
+  // Accept the short module spelling used by many OpenVSP scripts and bridge
+  // the NumPy 2 trapz removal without changing numerical behavior.
+  pyodide.runPython(`
+import sys
+import numpy as _webvsp_numpy
+import openvsp as _webvsp_openvsp
+sys.modules.setdefault('vsp', _webvsp_openvsp)
+if not hasattr(_webvsp_numpy, 'trapz') and hasattr(_webvsp_numpy, 'trapezoid'):
+    _webvsp_numpy.trapz = _webvsp_numpy.trapezoid
+`)
 }
 
 // Optional scientific stack. The wheels are vendored and served same-origin but

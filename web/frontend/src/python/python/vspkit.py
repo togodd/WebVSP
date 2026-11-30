@@ -61,6 +61,100 @@ def _section(geom_id, index):
     return _api("GetXSec")(surf, index)
 
 
+_AIRFOIL_PARAMETER_NAMES = {
+    'ThickChord', 'Camber', 'CamberLoc', 'CamberInputFlag', 'IdealCl', 'Series',
+    'A', 'TC', 'NoAlpha', 'Smoothing', 'Invert', 'Upper', 'Lower',
+}
+
+
+def _shape_name(shape):
+    for name in (
+        'XS_POINT', 'XS_CIRCLE', 'XS_ELLIPSE', 'XS_SUPER_ELLIPSE',
+        'XS_ROUNDED_RECTANGLE', 'XS_FILE_AIRFOIL', 'XS_FOUR_SERIES',
+        'XS_SIX_SERIES', 'XS_BICONVEX', 'XS_WEDGE', 'XS_CST_AIRFOIL',
+        'XS_FIVE_DIGIT', 'XS_FIVE_DIGIT_MOD', 'XS_ONE_SIX_SERIES',
+    ):
+        if getattr(vsp, name, None) == shape:
+            return name.removeprefix('XS_').lower()
+    return 'unknown'
+
+
+def _xyz_rows(values):
+    rows = []
+    for value in values or []:
+        try:
+            if hasattr(value, 'x') and hasattr(value, 'y') and hasattr(value, 'z'):
+                rows.append([
+                    float(value.x() if callable(value.x) else value.x),
+                    float(value.y() if callable(value.y) else value.y),
+                    float(value.z() if callable(value.z) else value.z),
+                ])
+            else:
+                rows.append([float(value[0]), float(value[1]), float(value[2])])
+        except (IndexError, KeyError, TypeError, ValueError) as error:
+            raise ValueError('Native airfoil coordinates were not three-dimensional numeric values') from error
+    return rows
+
+
+def _bounded_coordinates(points, limit=17):
+    if len(points) <= limit:
+        return points
+    if limit < 3:
+        return points[:limit]
+    sample = {0, len(points) - 1, (len(points) - 1) // 2}
+    for index in range(1, limit - len(sample)):
+        sample.add(round(index * (len(points) - 1) / (limit - 1)))
+    return [points[index] for index in sorted(sample)]
+
+
+def airfoil_profile(geom_id, station=None, include_points=False):
+    """Read native section shape and profile parameters without guessing API type.
+
+    Coordinate extraction is valid only for file/points and CST sections. NACA,
+    biconvex and similar analytic profiles expose their shape parameters instead.
+    Include at most 17 representative coordinate pairs when requested.
+    """
+    geoms = set(_api('FindGeoms')())
+    if geom_id not in geoms:
+        raise ValueError('airfoil_profile needs a geom_id from model_summary/FindGeoms, not an XSecSurf or parameter ID')
+    if not _api('GetNumXSecSurfs')(geom_id):
+        return {'geom_id': geom_id, 'station_count': 0, 'stations': []}
+    surface = _api('GetXSecSurf')(geom_id, 0)
+    count = _api('GetNumXSec')(surface)
+    indices = list(range(count)) if station is None else [station]
+    rows = []
+    for index in indices:
+        if not isinstance(index, int) or not 0 <= index < count:
+            raise ValueError('airfoil station must be an integer in 0..%d' % (count - 1))
+        section = _api('GetXSec')(surface, index)
+        shape = int(_api('GetXSecShape')(section))
+        parameters = {}
+        for parm in _api('GetXSecParmIDs')(section):
+            name = _api('GetParmName')(parm)
+            if name in _AIRFOIL_PARAMETER_NAMES:
+                try:
+                    parameters[name] = _api('GetParmVal')(parm)
+                except Exception:
+                    pass
+        row = {'station': index, 'xsec_id': section, 'shape': shape,
+               'shape_name': _shape_name(shape), 'parameters': parameters}
+        if shape == getattr(vsp, 'XS_FILE_AIRFOIL', None):
+            upper = _xyz_rows(_api('GetAirfoilUpperPnts')(section))
+            lower = _xyz_rows(_api('GetAirfoilLowerPnts')(section))
+            row['coordinate_counts'] = {'upper': len(upper), 'lower': len(lower)}
+            if include_points:
+                row['coordinates'] = {
+                    'upper': _bounded_coordinates(upper),
+                    'lower': _bounded_coordinates(lower),
+                }
+        elif shape == getattr(vsp, 'XS_CST_AIRFOIL', None):
+            upper = [float(value) for value in _api('GetUpperCSTCoefs')(section)]
+            lower = [float(value) for value in _api('GetLowerCSTCoefs')(section)]
+            row['cst_coefficients'] = {'upper': upper, 'lower': lower}
+        rows.append(row)
+    return {'geom_id': geom_id, 'station_count': count, 'stations': rows}
+
+
 def set_airfoil(geom_id, spec, stations=None):
     """Apply a NACA 4/5/6, biconvex or wedge section and read it back.
 
@@ -664,6 +758,115 @@ def set_control_deflections(angles):
     return resolved
 
 
+def _direct_children(geom_id):
+    try:
+        return [str(child) for child in (_api('GetGeomChildren')(geom_id) or [])]
+    except Exception:
+        return []
+
+
+def _descendants(geom_id):
+    result = []
+    pending = list(_direct_children(geom_id))
+    seen = set()
+    while pending:
+        child = pending.pop(0)
+        if child in seen:
+            raise ValueError('Native geometry hierarchy contains a cycle at %s' % child)
+        seen.add(child)
+        result.append(child)
+        pending.extend(_direct_children(child))
+    return result
+
+
+def _xform_readback(geom_id):
+    return {name: _get(geom_id, name, 'XForm') for name in (
+        'X_Rel_Location', 'Y_Rel_Location', 'Z_Rel_Location',
+        'X_Rel_Rotation', 'Y_Rel_Rotation', 'Z_Rel_Rotation',
+    )}
+
+
+def _bbox_readback(geom_id):
+    try:
+        lower = _api('GetGeomBBoxMin')(geom_id, 0, True)
+        upper = _api('GetGeomBBoxMax')(geom_id, 0, True)
+        return {'min': [float(value) for value in lower],
+                'max': [float(value) for value in upper],
+                'scope': 'main_surface_0'}
+    except Exception:
+        return None
+
+
+def translate_geometry(geom_id, dx=0.0, dy=0.0, dz=0.0):
+    """Translate one native geometry and report attached descendants unchanged in topology.
+
+    The helper writes the native relative X/Y/Z location as one update. It never
+    changes a parent relationship or an attachment mode. Attached descendants
+    follow the native hierarchy; their readback is included for verification.
+    """
+    if geom_id not in set(_api('FindGeoms')()):
+        raise ValueError('translate_geometry needs a geom_id from model_summary/FindGeoms')
+    deltas = {'X_Rel_Location': float(dx), 'Y_Rel_Location': float(dy), 'Z_Rel_Location': float(dz)}
+    if not all(math.isfinite(value) for value in deltas.values()):
+        raise ValueError('Translation values must be finite')
+    if not any(deltas.values()):
+        raise ValueError('Provide a nonzero translation')
+    try:
+        parent = str(_api('GetGeomParent')(geom_id) or '')
+    except Exception:
+        parent = ''
+    descendants = _descendants(geom_id)
+    topology = {child: _direct_children(child) for child in descendants}
+    before = {
+        child: {'xform': _xform_readback(child), 'bbox': _bbox_readback(child)}
+        for child in descendants
+    }
+    requested = {}
+    parameters = {}
+    for name, delta in deltas.items():
+        parameter = _parm(geom_id, name, 'XForm')
+        current = _api('GetParmVal')(parameter)
+        if not isinstance(current, (int, float)) or not math.isfinite(current):
+            raise ValueError('Native %s is not a finite translation' % name)
+        requested[name] = current + delta
+        parameters[name] = parameter
+    for name, parameter in parameters.items():
+        _api('SetParmVal')(parameter, requested[name])
+    _api('Update')()
+    actual = {name: _api('GetParmVal')(parameter) for name, parameter in parameters.items()}
+    if any(not math.isclose(actual[name], requested[name], rel_tol=1e-6, abs_tol=1e-8)
+           for name in requested):
+        raise ValueError('Native geometry translation did not read back: %r != %r' % (actual, requested))
+    try:
+        after_parent = str(_api('GetGeomParent')(geom_id) or '')
+    except Exception:
+        after_parent = ''
+    after_topology = {child: _direct_children(child) for child in descendants}
+    if parent != after_parent or topology != after_topology:
+        raise ValueError('Native geometry topology changed during translation')
+    expected_bbox_delta = [float(dx), float(dy), float(dz)]
+
+    def child_result(child):
+        after = {'xform': _xform_readback(child), 'bbox': _bbox_readback(child)}
+        before_bbox, after_bbox = before[child]['bbox'], after['bbox']
+        followed = None
+        if before_bbox and after_bbox:
+            actual = [after_bbox['min'][axis] - before_bbox['min'][axis] for axis in range(3)]
+            followed = all(math.isclose(actual[axis], expected_bbox_delta[axis],
+                                        rel_tol=1e-6, abs_tol=1e-7) for axis in range(3))
+        return {'geom_id': child, 'before': before[child], 'after': after,
+                'bbox_delta': followed, 'followed_parent': followed}
+
+    return {
+        'geom_id': geom_id,
+        'requested_delta': {'x': float(dx), 'y': float(dy), 'z': float(dz)},
+        'location': actual,
+        'parent_id': parent,
+        'descendant_geometries': [child_result(child) for child in descendants],
+        'topology_preserved': True,
+    }
+
+
 def model_summary():
     """Native geometry and key dimensions; no aerodynamic claims."""
     result = {"geometries": [], "wing": None, "wings": [], "control_surfaces": [], "vspaero": {}, 'warnings': []}
@@ -677,6 +880,19 @@ def model_summary():
                             "max": [float(value) for value in hi], "scope":"main_surface_0"}
         except Exception as error:
             result['warnings'].append('Bounding box unavailable for %s: %s' % (geom,error))
+        try:
+            parent = str(_api('GetGeomParent')(geom) or '')
+            if parent and parent != 'NONE':
+                item['parent_id'] = parent
+        except Exception:
+            pass
+        children = _direct_children(geom)
+        if children:
+            item['child_ids'] = children
+        xform = {name: value for name, value in _xform_readback(geom).items()
+                 if value is not None and abs(value) > 1e-12}
+        if xform:
+            item['xform'] = xform
         result["geometries"].append(item)
         if item["type"].lower() == "wing":
             dimensions = {
@@ -687,6 +903,11 @@ def model_summary():
                 "ar": _get(geom, "TotalAR", "WingGeom"),
                 "mac": _get(geom, "MAC", "WingGeom"),
             }
+            try:
+                dimensions['airfoils'] = airfoil_profile(geom)['stations']
+            except Exception as error:
+                dimensions['airfoils'] = None
+                result['warnings'].append('Airfoil profile unavailable for %s: %s' % (geom, error))
             result['wings'].append(dimensions)
             if result['wing'] is None or (dimensions['area'] or 0) > (result['wing']['area'] or 0):
                 result['wing'] = dimensions
@@ -743,8 +964,19 @@ add_boom = add_pod
 
 
 def api_hint(error):
-    names = re.findall(r"(?:attribute |name )['\"]([A-Za-z_]\w*)['\"]|\b([A-Z][A-Za-z]+)\(", str(error))
+    text = str(error)
+    names = re.findall(r"(?:attribute |name )['\"]([A-Za-z_]\w*)['\"]|\b([A-Z][A-Za-z]+)\(", text)
     hints = []
+    if 'GetGeom' in text or 'GetBoundingBox' in text:
+        hints.append("use vk.model_summary()['geometries'] for IDs, hierarchy, XForm and bbox; GetGeom is not part of the browser facade")
+    if 'GetXSecPnt' in text or 'GetAirfoilUpperPnts' in text or 'GetAirfoilLowerPnts' in text:
+        hints.append("use vk.airfoil_profile(geom_id, include_points=True); coordinate arrays are available only for file/points sections")
+    if re.search(r"Can't Find XSecSurf|Invalid xsec_surf", text, re.I):
+        hints.append("that value is not an XSecSurf ID; get one with vsp.GetXSecSurf(geom_id, 0) from a geometry ID")
+    if re.search(r'Geom not found|Invalid geom_id', text, re.I):
+        hints.append("that value is not a geometry ID; use vk.model_summary() or vsp.FindGeoms() and keep XSec/SubSurf/Parm IDs on their own APIs")
+    if 'No module named' in text and "'vsp'" in text:
+        hints.append("use import openvsp as vsp; the short import vsp alias is also provided")
     for pair in names[-2:]:
         name = next((n for n in pair if n),'')
         matches = [name] if callable(getattr(vsp,name,None)) else difflib.get_close_matches(name,dir(vsp),n=5,cutoff=.5)

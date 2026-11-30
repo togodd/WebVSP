@@ -21,6 +21,11 @@ try {
     const api = window.__webvspIsolated
     const blank = await api.captureBlankDesignBase()
     const built = await api.runIsolatedPython({ bytes: blank.bytes, name: 'kit' }, `
+import sys
+import vsp as vsp_short
+import numpy as np
+assert vsp_short is vsp
+assert abs(np.trapz([0, 1], [0, 1]) - .5) < 1e-12
 wing = vk.add_wing('Wing', 4, 2.2, taper=.45, sweep_le_deg=20, dihedral_deg=3, twist_tip_deg=-2)
 vk.set_mass_props(wing['geom_id'],mass_kg=12,cg=(.2,0,0))
 vk.add_control_surface(wing['geom_id'], 'Elevon', .2, .8, .25, mode='pitch')
@@ -56,8 +61,8 @@ print(json.dumps(vk.set_mass_props(w['geom_id'],mass_kg=12,cg=(.2,0,0))))
       {type:'cst',upper:[.15,.2,.1],lower:[-.15,-.1,-.1]},
       {type:'points',upper:[[0,0],[.3,.08],[1,0]],lower:[[0,0],[.3,-.04],[1,0]]}]) {
       const changed = await api.runIsolatedPython({ bytes: built.bytes, name: 'profile' },
-        `import json\nspec=json.loads(${JSON.stringify(JSON.stringify(spec))})\nvk.set_airfoil(vsp.FindGeomsWithName('Wing')[0],spec)`, 'vspkit-regression')
-      profiles.push({ spec, summary: changed.model_summary })
+        `import json\nspec=json.loads(${JSON.stringify(JSON.stringify(spec))})\ng=vsp.FindGeomsWithName('Wing')[0]\nvk.set_airfoil(g,spec)\nprint(json.dumps(vk.airfoil_profile(g,include_points=True),allow_nan=False))`, 'vspkit-regression')
+      profiles.push({ spec, summary: changed.model_summary, profile: JSON.parse(changed.stdout.trim().split('\n').pop()) })
     }
     let hint
     try { await api.runIsolatedPython({ bytes: built.bytes, name: 'error' }, 'vsp.GetContainerParmIDs("x")', 'vspkit-regression') }
@@ -83,6 +88,19 @@ print(json.dumps(vk.set_mass_props(w['geom_id'],mass_kg=12,cg=(.2,0,0))))
   assert.deepEqual(result.summary.vspaero.ThinGeomSet, 0)
   assert.equal(result.summary.vspaero.WakeNumIter, 24)
   assert.ok(result.summary.wing.mac > 0)
+  assert.equal(result.summary.wing.airfoils.length, 2)
+  assert.deepEqual(result.profiles.map(profile =>
+    profile.profile.stations.map(station => station.shape_name)
+  ), [
+    ['five_digit','five_digit'],
+    ['six_series','six_series'],
+    ['cst_airfoil','cst_airfoil'],
+    ['file_airfoil','file_airfoil'],
+  ])
+  assert.ok(result.profiles[0].profile.stations[0].parameters.ThickChord > 0)
+  assert.equal(result.profiles[2].profile.stations[0].cst_coefficients.upper.length, 3)
+  assert.equal(result.profiles[3].profile.stations[0].coordinate_counts.upper, 3)
+  assert.equal(result.profiles[3].profile.stations[0].coordinates.lower.length, 3)
   assert.match(result.hint, /Native API hints:.*FindContainerParmIDs/)
   const native = await page.evaluate(nativeReopen, result.b64)
   assert.equal(native.geometry_count, 5)
