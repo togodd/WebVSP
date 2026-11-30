@@ -107,10 +107,35 @@ def _table_pairs(text):
     return pairs
 
 
+def _coefficient_ratio_findings(text, results):
+    # Compare a same-line CL/L/D claim with deterministic CL,CD variable pairs.
+    # Suffix groups preserve separate design points; ambiguous equal-CL evidence is skipped.
+    pairs=[]
+    for result in _successful(results,'calculate'):
+        assigned=result['data'].get('assigned') or {}
+        for name,cl in assigned.items():
+            match=re.fullmatch(r'CL(?P<suffix>_[A-Za-z0-9_]+)?',name)
+            if not match or type(cl) not in (int,float) or not math.isfinite(cl):continue
+            cd=assigned.get('CD'+(match['suffix'] or ''))
+            if type(cd) in (int,float) and math.isfinite(cd) and cd>0:pairs.append((cl,cl/cd))
+    findings=[]
+    for line in text.splitlines():
+        if _NEGATIVE.search(line) or re.search(r'错误|incorrect|wrong',line,re.I):continue
+        cl_match=re.search(rf'(?<![A-Za-z_])C_?L(?:_cruise)?\s*=\s*(?:[^=。;|\n]{{1,60}}=\s*)?({NUMBER})(?![\d.])',line)
+        ld=_named(line,'L/D')
+        if cl_match is None or ld is None:continue
+        cl=float(cl_match[1]); expected=[ratio for known,ratio in pairs if _near(cl,known,.015)]
+        if not expected:continue
+        if not all(_near(expected[0],other,.03) for other in expected):continue
+        if not _near(ld,expected[0],.03):
+            findings.append(Finding('COEFFICIENT_RATIO',f'At CL={cl:g}, recorded CL/CD gives L/D≈{expected[0]:.6g}, not {ld:g}. Keep different design points separate.'))
+    return findings
+
+
 def review_final_answer(answer: str, tool_results: list[dict[str, Any]]) -> list[Finding]:
     # Remove formatting but retain wording/context: quoted claims are not approvals.
     text = answer.replace('**', '').replace('`', '').replace('$', '').replace('N/m^2', 'N/m²').replace('kg/m^2', 'kg/m²')
-    findings = []
+    findings = _coefficient_ratio_findings(text,tool_results)
     for match in _CONVERSION.finditer(text):
         clause = next((part for part in _clauses(text) if match[0] in part), '')
         if _NEGATIVE.search(clause) or re.search(r'错误|incorrect|wrong', clause, re.I):
