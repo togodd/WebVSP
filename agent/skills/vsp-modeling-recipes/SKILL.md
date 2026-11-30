@@ -27,6 +27,12 @@ vk.add_wing uses total span and area, leading-edge sweep and a native driver gro
 
 Native XForm uses X_Rel_Location/Y_Rel_Location/Z_Rel_Location and Abs_Or_Relitive_flag. SDK positions are relative to the unparented origin. A quarter chord lever arm is not the distance between origins: use actual root/tip positions and MAC. Tail inputs V_H=S_h*l_h/(S*MAC) and V_V=S_v*l_v/(S*b) are sizing assumptions, not stability evidence. TotalArea is planform area, not CompGeom wet area.
 
+For a rigid translation of an existing geometry and all native attached descendants, call
+`vk.translate_geometry(geom_id, dx=0, dy=0, dz=0)` once. Its receipt verifies the topology
+and reports each descendant's bbox delta plus `followed_parent`; do not enumerate Attach
+parameters, every bbox, or unrelated propeller children. When the receipt matches the
+requested transform, save the requested file immediately.
+
 ## Single-panel wings resolve the station for you
 
 vsp_design resolves single-panel fields to station 1. Its readback entry includes section_resolution and resolved_section; inspect effective values when native drivers recompute a field. Root airfoil station 0 remains real.
