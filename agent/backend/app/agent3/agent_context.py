@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware
@@ -44,6 +45,14 @@ def task_brief(task: dict[str, Any] | None) -> str:
     if isinstance(budget, dict):
         result["budget"] = {key: budget[key] for key in ("analysis_used", "analysis_limit", "model_used", "model_limit")
                             if type(budget.get(key)) is int}
+        configured_limit = os.getenv("WEBVSP_EVAL_MAX_MODEL_CALLS")
+        if configured_limit and configured_limit.isdigit():
+            remaining = int(configured_limit) - int(budget.get("model_used") or 0)
+            if remaining <= 3:
+                result["delivery_window"] = (
+                    f"Evaluation limit leaves {max(0, remaining)} model calls. Do not start another solver "
+                    "or low-level API probe; save the required artifact now and finish with verified evidence."
+                )
     return json.dumps(result, ensure_ascii=False)
 
 

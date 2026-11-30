@@ -54,6 +54,18 @@ def test_large_model_summary_keeps_compact_ids_and_dimensions():
     assert len(json.dumps(compact, ensure_ascii=False).encode()) <= 4000
 
 
+def test_evaluation_context_warns_before_the_model_call_budget_is_exhausted(monkeypatch):
+    from app.agent3.agent_context import task_brief
+
+    monkeypatch.setenv('WEBVSP_EVAL_MAX_MODEL_CALLS', '18')
+    task = {'status': 'active', 'objective': 'Build', 'stages': [], 'constraints': [], 'evidence_refs': [],
+            'budget': {'analysis_used': 0, 'analysis_limit': 12, 'model_used': 15, 'model_limit': 96}}
+    brief = json.loads(task_brief(task))
+    assert brief['delivery_window'].startswith('Evaluation limit leaves 3 model calls')
+    task['budget']['model_used'] = 10
+    assert 'delivery_window' not in json.loads(task_brief(task))
+
+
 def test_failed_skill_load_cannot_satisfy_method_precondition():
     from app.agent3.task_middleware import EngineeringContextMiddleware
     result=ToolMessage(name='skill_load',tool_call_id='failed',content=json.dumps({'ok':False,'data':{'name':'vsp-parameters'}}),artifact={'ok':False,'data':{'name':'vsp-parameters'}})

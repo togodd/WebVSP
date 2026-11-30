@@ -70,6 +70,10 @@ def main():
            'LANGSMITH_PROJECT':project_name,'LANGSMITH_TRACING':'true' if remote['status']=='ready' else 'false',
            'WEBVSP_LANGSMITH_EVAL_RUN_ID':args.output.name,'WEBVSP_EVAL_CASES':args.cases,'WEBVSP_EVAL_TIMEOUT_MS':args.timeout_ms,'WEBVSP_EVAL_BACKEND':f'http://127.0.0.1:{args.port}',
            'WEBVSP_TEST_CHROMIUM':os.environ.get('WEBVSP_TEST_CHROMIUM','/home/togo/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome')}
+    selected = [case for case in specs if case['id'] in args.cases.split(',')]
+    if len(selected) == 1:
+        env['WEBVSP_EVAL_CASE_ID'] = selected[0]['id']
+        env['WEBVSP_EVAL_MAX_MODEL_CALLS'] = str(selected[0]['max_model_calls'])
     (args.output/'manifest.json').write_text(json.dumps({
         'variant':args.variant,
         'source_commit':(args.source/'.eval-revision').read_text().strip() if (args.source/'.eval-revision').exists()
