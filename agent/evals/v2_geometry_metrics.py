@@ -46,7 +46,7 @@ def geometry_checks(case, native):
                    and near(max((s.get('Height', 0) for s in sections), default=0), .6), 'independent_supersonic_diameter_mismatch')
         expect(bool(main.get('airfoils')) and all(near(p.get('ThickChord'), .04) for p in main['airfoils']), 'independent_supersonic_thickness_mismatch')
     elif cid == 'C11':
-        props = [g for g in geoms if str(g.get('type')).lower() == 'prop']
+        props = [g for g in geoms if str(g.get('type')).lower() in {'prop', 'propeller'}]
         expect(sum(g.get('instance_count') or 1 for g in props if near(parameter(g, 'Diameter'), 1.8)) == 4, 'independent_lift_rotor_count_or_diameter_mismatch')
         expect(sum(g.get('instance_count') or 1 for g in props if near(parameter(g, 'Diameter'), 1.2)) == 1, 'independent_cruise_prop_count_or_diameter_mismatch')
     return issues

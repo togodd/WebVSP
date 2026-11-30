@@ -145,7 +145,9 @@ def assess(case: dict, evidence: dict) -> dict:
         if 'Xcg' not in final or final['Xcg']>=2:issues.append('improved_cg_not_persisted')
     if case['id'] in {'C10','C11','C12'}:
         geometries=native.get(case['output_paths'][0],{}).get('geometries',[])
-        if case['id']=='C11' and sum((g.get('instance_count') or 1) for g in geometries if str(g.get('type')).lower()=='prop')<5:issues.append('native_prop_layout_incomplete')
+        if case['id']=='C11' and sum((g.get('instance_count') or 1) for g in geometries
+                                     if str(g.get('type')).lower() in {'prop', 'propeller'})<5:
+            issues.append('native_prop_layout_incomplete')
         if case['id'] in {'C10','C12'}:
             shapes=[p.get('shape') for g in geometries if str(g.get('type')).lower()=='wing' for p in g.get('airfoils',[])]
             required=9 if case['id']=='C10' else 12

@@ -19,6 +19,15 @@ class GeometryOracleTests(unittest.TestCase):
         geoms[-1]['parameters'][0]['value'] = 1.8
         self.assertEqual(len(geometry_checks(case, native)), 2)
 
+    def test_evtol_accepts_the_saved_native_propeller_type_name(self):
+        case = {'id': 'C11', 'output_paths': ['/work/e.vsp3']}
+        geoms = [geom('Wing', TotalArea=5, TotalSpan=6),
+                 geom('Propeller', Diameter=1.8), geom('Propeller', Diameter=1.8),
+                 geom('Propeller', Diameter=1.8), geom('Propeller', Diameter=1.8),
+                 geom('Propeller', Diameter=1.2)]
+        native = {'/work/e.vsp3': {'geometries': geoms}}
+        self.assertEqual(geometry_checks(case, native), [])
+
     def test_canard_forward_location_fin_area_and_two_physical_booms(self):
         case = {'id': 'C9', 'output_paths': ['/work/c.vsp3']}
         geoms = [geom('Wing', TotalArea=2, TotalSpan=4, X_Rel_Location=2),
