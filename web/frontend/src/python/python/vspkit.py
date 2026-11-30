@@ -8,8 +8,9 @@ plausible-looking model.
 from __future__ import annotations
 
 import difflib
-import json
+import inspect
 import math
+import re
 
 import openvsp as vsp
 
@@ -24,6 +25,8 @@ def _api(name):
 
 
 def _set(geom_id, name, group, value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError('A finite numeric parameter value is required')
     parm = _api("FindParm")(geom_id, name, group)
     if not parm:
         raise ValueError("native parameter not found: %s/%s" % (group, name))
@@ -40,23 +43,10 @@ def _get(geom_id, name, group):
 
 
 def _find_container(name):
-    for api_name in ("FindContainersWithName", "FindContainer"):
-        fn = getattr(vsp, api_name, None)
-        if fn is None:
-            continue
-        try:
-            found = fn(name)
-        except TypeError:
-            continue
-        if isinstance(found, str) and found:
-            return found
-        if isinstance(found, (list, tuple)) and len(found) == 1:
-            return found[0]
-    raise AttributeError(
-        "No container lookup API was bound. Use vsp.GetGeomParmIDs/FindParm or inspect the "
-        "model-native container externally; available container helpers: "
-        + ", ".join(name for name in dir(vsp) if "Container" in name)
-    )
+    found = vsp.FindContainersWithName(name)
+    if len(found) != 1:
+        raise ValueError('Expected one native %s container, got %d' % (name, len(found)))
+    return found[0]
 
 
 def _section(geom_id, index):
@@ -67,9 +57,8 @@ def _section(geom_id, index):
 def set_airfoil(geom_id, spec, stations=None):
     """Apply a NACA 4/5/6, biconvex or wedge section and read it back.
 
-    ``stations`` is a list of native station indices; the default is every
-    station. Point/`.dat` profiles are deliberately not guessed here: use the
-    native ReadFileAirfoil call after writing a validated coordinate file.
+    ``stations`` selects native stations; the default is every station.
+    CST, .dat files and explicit normalized upper/lower coordinates are supported.
     """
     stations = list(stations) if stations is not None else None
     text = str(spec).strip().upper()
@@ -82,13 +71,13 @@ def set_airfoil(geom_id, spec, stations=None):
     if kind in ("naca4", "4") or (kind == "naca" and len(digits) == 4) or (digits.isdigit() and len(digits) == 4):
         shape, thickness, camber, camber_loc = vsp.XS_FOUR_SERIES, int(digits[2:]) / 100.0, int(digits[0]) / 100.0, int(digits[1]) / 10.0
     elif kind in ("naca5", "5") or (kind == "naca" and len(digits) == 5) or (digits.isdigit() and len(digits) == 5):
-        shape, thickness, camber, camber_loc = vsp.XS_FIVE_DIGIT, int(digits[2:]) / 100.0, int(digits[0]) / 100.0, int(digits[1]) / 10.0
-    elif kind in ("six", "6", "naca6") or (kind == "naca" and "-" in digits):
-        shape, thickness, camber, camber_loc = vsp.XS_SIX_SERIES, 0.12, 0.0, 0.4
-        try:
-            thickness = int(digits.split("-")[-1]) / 100.0
-        except ValueError:
-            pass
+        if not re.fullmatch(r'[1-6][1-5]0(?:0[1-9]|[1-9][0-9])', digits):
+            raise ValueError('Native five-digit profiles require non-reflex NACA codes; use CST/points for reflex')
+        shape, thickness, camber, camber_loc = vsp.XS_FIVE_DIGIT, int(digits[3:]) / 100.0, int(digits[0]) * .15, int(digits[1]) * .05
+    elif kind in ("six_series", "naca6") and isinstance(spec, dict):
+        shape, thickness, camber, camber_loc = vsp.XS_SIX_SERIES, spec['tc'], spec['ideal_cl'], spec.get('a', 1.)
+    elif kind in ('cst', 'dat_file', 'points'):
+        shape, thickness, camber, camber_loc = (vsp.XS_CST_AIRFOIL if kind == 'cst' else vsp.XS_FILE_AIRFOIL), None, None, None
     elif kind in ("biconvex", "bi"):
         shape, thickness, camber, camber_loc = vsp.XS_BICONVEX, float(spec.get("tc", 0.04)) if isinstance(spec, dict) else 0.04, 0.0, 0.4
     elif kind in ("wedge",):
@@ -102,164 +91,198 @@ def set_airfoil(geom_id, spec, stations=None):
             raise ValueError("airfoil station %s outside 0..%s" % (index, count - 1))
         _api("ChangeXSecShape")(surf, index, shape)
         section = _api("GetXSec")(surf, index)
-        for name, value in (("ThickChord", thickness), ("Camber", camber), ("CamberLoc", camber_loc)):
+        values = {"ThickChord": thickness}
+        if shape == vsp.XS_FOUR_SERIES:
+            values.update(CamberInputFlag=0, Camber=camber, CamberLoc=camber_loc or .2)
+        elif shape == vsp.XS_FIVE_DIGIT:
+            values.update(IdealCl=camber, CamberLoc=camber_loc)
+        elif shape == vsp.XS_SIX_SERIES:
+            series = ['63','64','65','66','67','63A','64A','65A'].index(str(spec['series']))
+            values.update(Series=series, IdealCl=camber)
+            if series < 5: values['A'] = camber_loc
+        for name, value in values.items():
+            if value is None: continue
             parm = _api("GetXSecParm")(section, name)
-            if parm:
-                _api("SetParmValUpdate")(parm, value)
+            _write_parm(parm, value)
+        if kind == 'cst':
+            for side in ('Upper', 'Lower'):
+                coefs = spec[side.lower()]
+                if not 2 <= len(coefs) <= 32 or not all(math.isfinite(v) for v in coefs):
+                    raise ValueError('CST needs 2..32 finite coefficients per side')
+                getattr(vsp, 'Set'+side+'CST')(section, len(coefs)-1, coefs)
+                actual = getattr(vsp, 'Get'+side+'CSTCoefs')(section)
+                if len(actual) != len(coefs) or any(abs(a-b) > 1e-9 for a,b in zip(actual,coefs)):
+                    raise ValueError('Native CST coefficient readback mismatch')
+        elif kind == 'dat_file':
+            vsp.ReadFileAirfoil(section, spec['path'])
+            if not vsp.GetAirfoilUpperPnts(section) or not vsp.GetAirfoilLowerPnts(section):
+                raise ValueError('Native airfoil file did not produce coordinates')
+        elif kind == 'points':
+            sides = []
+            for side in ('upper', 'lower'):
+                points = sorted(spec[side], key=lambda p: p[0])
+                if not 3 <= len(points) <= 4096 or any(len(p) != 2 or not all(math.isfinite(v) for v in p) for p in points):
+                    raise ValueError('Airfoil sides need 3..4096 finite (x,z) points')
+                if points[0][0] != 0 or points[-1][0] != 1 or any(a[0] >= b[0] for a,b in zip(points,points[1:])):
+                    raise ValueError('Airfoil x must be unique and span 0..1')
+                sides.append([[x,z,0] for x,z in points])
+            vsp.SetAirfoilPnts(section, *sides)
+            for expected, actual in zip(sides, (vsp.GetAirfoilUpperPnts(section), vsp.GetAirfoilLowerPnts(section))):
+                if len(expected) != len(actual) or any(
+                    abs(a-b) > 1e-6 for p,q in zip(expected,actual) for a,b in zip(p,q)
+                ):
+                    raise ValueError('Native airfoil coordinate readback mismatch: %r != %r' % (actual,expected))
+        vsp.Update()
+        if vsp.GetXSecShape(section) != shape:
+            raise ValueError('Native airfoil shape readback mismatch')
     _api("Update")()
     return {"geom_id": geom_id, "stations": stations, "shape": int(shape)}
 
 
-def _set_first_xsec(geom_id, name, value):
-    surf = _api("GetXSecSurf")(geom_id, 0)
-    count = _api("GetNumXSec")(surf)
-    for index in range(count):
-        section = _api("GetXSec")(surf, index)
-        parm = _api("GetXSecParm")(section, name)
-        if parm:
-            _api("SetParmValUpdate")(parm, value)
-            return _api("GetParmVal")(parm)
-    raise ValueError("XSec parameter not found: %s" % name)
-
-
 def add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0,
              twist_tip_deg=0.0, airfoil="2412", sym="xz", x=0.0, y=0.0, z=0.0,
-             rotate_x=0.0):
+             rotate_x=0.0, aspect=None):
     """Create one wing and verify total span/area after the native update."""
     g = _api("AddGeom")("WING", "")
     _api("SetGeomName")(g, name)
-    _set(g, "TotalSpan", "WingGeom", float(span))
-    # TotalSpan + TotalChord gives an exact rectangular area; setting TotalArea
-    # alone recomputes span from the default aspect-ratio driver.
-    _set(g, "TotalChord", "WingGeom", float(area) / float(span))
-    if taper != 1.0:
-        try:
-            _set_first_xsec(g, "Taper", float(taper))
-        except ValueError:
-            pass
-    if sweep_le_deg:
-        try:
-            _set_first_xsec(g, "Sweep", float(sweep_le_deg))
-        except ValueError:
-            pass
-    if dihedral_deg:
-        try:
-            _set(g, "Dihedral", "WingGeom", float(dihedral_deg))
-        except ValueError:
-            pass
-    if twist_tip_deg:
-        try:
-            _set_first_xsec(g, "Twist", float(twist_tip_deg))
-        except ValueError:
-            pass
+    if min(span, area, taper) <= 0 or not all(math.isfinite(v) for v in (span, area, taper)):
+        raise ValueError('Wing span, area and taper must be finite and positive')
+    if aspect is not None and not math.isclose(aspect, span*span/area, rel_tol=1e-6):
+        raise ValueError('aspect conflicts with span squared / area')
+    masks = {'none': 0, 'xz': vsp.SYM_XZ, 'xy': vsp.SYM_XY, 'yz': vsp.SYM_YZ}
+    if sym not in masks: raise ValueError('sym must be none, xz, xy or yz')
+    _set(g, 'Sym_Planar_Flag', 'Sym', masks[sym])
+    vsp.SetDriverGroup(g, 1, vsp.SPAN_WSECT_DRIVER, vsp.ROOTC_WSECT_DRIVER, vsp.TIPC_WSECT_DRIVER)
+    root = 2*area/(span*(1+taper))
+    for key,value in {'Span': span/(2 if sym != 'none' else 1), 'Root_Chord': root, 'Tip_Chord': root*taper,
+                      'Sweep_Location': 0, 'Sweep': sweep_le_deg, 'Dihedral': dihedral_deg, 'Twist': twist_tip_deg}.items():
+        _set(g, key, 'XSec_1', value)
     if airfoil:
         set_airfoil(g, airfoil)
-    if sym:
-        mask = {"none": 0, "xz": 1, "xy": 2, "yz": 3}.get(str(sym).lower())
-        if mask is None:
-            raise ValueError("sym must be none, xz, xy or yz")
-        try:
-            _set(g, "Sym_Planar_Flag", "Sym", mask)
-        except ValueError:
-            pass
     for key, value in (("X_Rel_Location", x), ("Y_Rel_Location", y), ("Z_Rel_Location", z),
                        ("X_Rel_Rotation", rotate_x)):
-        if value:
-            try:
-                _set(g, key, "XForm", float(value))
-            except ValueError:
-                pass
+        _set(g, key, "XForm", float(value))
     _api("Update")()
     actual_span = _get(g, "TotalSpan", "WingGeom")
     actual_area = _get(g, "TotalArea", "WingGeom")
-    if actual_span and abs(actual_span - span) > 1e-3 * max(1.0, span):
+    if actual_span is None or abs(actual_span - span) > 1e-6 * max(1.0, span):
         raise ValueError("wing span readback %s != requested %s" % (actual_span, span))
-    if actual_area and abs(actual_area - area) > 1e-3 * max(1.0, area):
+    if actual_area is None or abs(actual_area - area) > 1e-6 * max(1.0, area):
         raise ValueError("wing area readback %s != requested %s" % (actual_area, area))
     return {"geom_id": g, "name": name, "span": actual_span, "area": actual_area}
 
 
-def add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=0.0):
+def add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=0.0,
+                 nose_type='point', tail_type='point'):
+    if nose_type != 'point' or tail_type != 'point':
+        raise ValueError('Use native station editing for non-point nose/tail shapes')
+    if length <= 0 or (max_width is None) != (max_height is None) or any(
+        v is not None and (not math.isfinite(v) or v <= 0) for v in (length,max_width,max_height)
+    ):
+        raise ValueError('Fuselage dimensions must be positive; supply both width and height')
     g = _api("AddGeom")("FUSELAGE", "")
     _api("SetGeomName")(g, name)
     _set(g, "Length", "Design", float(length))
     surf = _api("GetXSecSurf")(g, 0)
     count = _api("GetNumXSec")(surf)
-    for index in (0, count - 1):
+    for index in range(1, count - 1):
         section = _api("GetXSec")(surf, index)
         if max_width and max_height:
-            try:
-                _api("SetXSecWidthHeight")(section, float(max_width), float(max_height))
-            except (AttributeError, TypeError):
-                pass
+            _api("SetXSecWidthHeight")(section, float(max_width), float(max_height))
+            if not math.isclose(vsp.GetXSecWidth(section), max_width) or not math.isclose(vsp.GetXSecHeight(section), max_height):
+                raise ValueError('Fuselage section readback mismatch')
     for key, value in (("X_Rel_Location", x), ("Y_Rel_Location", y), ("Z_Rel_Location", z)):
         if value:
-            try:
-                _set(g, key, "XForm", float(value))
-            except ValueError:
-                pass
+            _set(g, key, "XForm", float(value))
     _api("Update")()
     return {"geom_id": g, "name": name, "length": _get(g, "Length", "Design")}
 
 
-def add_prop(name, diameter, blades=2, x=0.0, y=0.0, z=0.0):
+def add_prop(name, diameter, blades=2, x=0.0, y=0.0, z=0.0, normal=(1,0,0),
+             rpm=None, ct=None, cp=None):
+    if not math.isfinite(diameter) or diameter <= 0 or not isinstance(blades,int) or blades < 1:
+        raise ValueError('Positive diameter and integer blade count required')
+    if any(v is not None for v in (rpm,ct,cp)) and any(v is None for v in (rpm,ct,cp)):
+        raise ValueError('Actuator disk requires explicit rpm, ct and cp together')
     g = _api("AddGeom")("PROP", "")
     _api("SetGeomName")(g, name)
-    _set(g, "PropDiameter", "Design", float(diameter))
-    try:
-        _set(g, "NumBlade", "Design", int(blades))
-    except ValueError:
-        pass
+    _set(g, "Diameter", "Design", float(diameter))
+    _set(g, "NumBlade", "Design", int(blades))
+    _set(g, 'Sym_Planar_Flag', 'Sym', 0)
+    nx,ny,nz = normal
+    if not all(math.isfinite(v) for v in normal) or nx*nx+ny*ny+nz*nz == 0:
+        raise ValueError('A finite nonzero propeller normal is required')
+    _set(g, 'Y_Rel_Rotation', 'XForm', -math.degrees(math.atan2(nz,math.hypot(nx,ny))))
+    _set(g, 'Z_Rel_Rotation', 'XForm', math.degrees(math.atan2(ny,nx)))
     for key, value in (("X_Rel_Location", x), ("Y_Rel_Location", y), ("Z_Rel_Location", z)):
         if value:
-            try:
-                _set(g, key, "XForm", float(value))
-            except ValueError:
-                pass
+            _set(g, key, "XForm", float(value))
     _api("Update")()
-    return {"geom_id": g, "name": name}
+    result = {"geom_id": g, "name": name}
+    if rpm is not None:
+        result['actuator_disk'] = configure_actuator_disk(g, rpm, ct, cp)
+    return result
+
+
+def configure_actuator_disk(geom_id, rpm, ct, cp):
+    """Steady actuator disk, coefficients use native VSPAERO conventions.
+
+    This configures prescribed thrust/power; it does not predict a propeller map.
+    """
+    if not all(isinstance(v,(int,float)) and math.isfinite(v) for v in (rpm,ct,cp)) or rpm == 0:
+        raise ValueError('Finite nonzero rpm and finite ct/cp required')
+    _set(geom_id, 'PropMode', 'Design', vsp.PROP_DISK)
+    vsp.Update()
+    disk = vsp.FindActuatorDiskByGeom(geom_id, 0)
+    if not disk or vsp.GetActuatorDiskGeomID(disk) != geom_id:
+        raise ValueError('Native actuator disk was not created in the active geometry sets')
+    values = {'RotorRPM':rpm,'RotorCT':ct,'RotorCP':cp}
+    for name,value in values.items():
+        _set(disk, name, 'Rotor', value)
+    return {'disk_id':disk, **values}
 
 
 def add_pod(name, length, max_width, x=0.0, y=0.0, z=0.0):
     g = _api("AddGeom")("POD", "")
     _api("SetGeomName")(g, name)
     _set(g, "Length", "Design", float(length))
-    try:
-        _set(g, "MaxWidth", "Design", float(max_width))
-    except ValueError:
-        pass
+    _set(g, "FineRatio", "Design", float(length)/float(max_width))
     for key, value in (("X_Rel_Location", x), ("Y_Rel_Location", y), ("Z_Rel_Location", z)):
         if value:
-            try:
-                _set(g, key, "XForm", float(value))
-            except ValueError:
-                pass
+            _set(g, key, "XForm", float(value))
     _api("Update")()
     return {"geom_id": g, "name": name}
 
 
-def add_control_surface(geom_id, name, u_start=0.0, u_end=1.0, chord_frac=0.2,
-                        mode="pitch", group_name=None):
+def add_control_surface(geom_id, name, u_start=0.2, u_end=0.8, chord_frac=0.25,
+                        mode="pitch", group_name=None, cs_group=None):
     """Create a control SubSurf and bind it to a VSPAERO control group."""
     ss = _api("AddSubSurf")(geom_id, vsp.SS_CONTROL, 0)
-    group = _api("AddVSPAEROControlSurfaceGroup")()
-    try:
-        _api("AddSubSurfToCSGroup")(group, ss, 0)
-    except TypeError:
-        _api("AddSubSurfToCSGroup")(ss, group, 0)
+    if not 0 <= u_start < u_end <= 1 or not 0 < chord_frac < 1:
+        raise ValueError('Invalid control surface bounds')
+    if mode not in ('pitch','roll','yaw','elevon','flap','symmetric','antisymmetric'):
+        raise ValueError('Unknown control mode')
+    vsp.SetSubSurfName(ss, name)
+    rows = {vsp.GetParmName(p): p for p in vsp.FindContainerParmIDs(ss)}
+    for key,value in {'UStart':u_start,'UEnd':u_end,'Length_C_Start':chord_frac}.items():
+        _write_parm(rows.get(key), value)
+    group = cs_group or _api("AddVSPAEROControlSurfaceGroup")()
+    copies = vsp.GetTotalNumSurfs(geom_id)//vsp.GetNumMainSurfs(geom_id)
+    if copies > 2: raise ValueError('Multiple symmetry planes need explicit native per-copy gains')
+    for copy in range(copies):
+        _api("AddSubSurfToCSGroup")(group, ss, copy)
     label = group_name or name
-    try:
-        _api("SetVSPAEROControlGroupNameByID")(label, group)
-    except AttributeError:
-        _api("SetVSPAEROControlGroupName")(label, 0)
-    gain = 1.0 if str(mode).lower() in ("pitch", "flap", "elevator", "symmetric") else -1.0
-    for parm_id in _api("GetGeomParmIDs")(geom_id):
-        pname = _api("GetParmName")(parm_id)
-        if isinstance(pname, str) and pname.endswith("_Gain") and "Surf" in pname:
-            _api("SetParmValUpdate")(parm_id, gain)
+    _api("SetVSPAEROControlGroupNameByID")(label, group)
+    vsp.Update()
+    rows = {vsp.GetParmName(p): p for p in vsp.FindContainerParmIDs(group)}
+    gains = []
+    for copy in range(copies):
+        gain = -1 if copy == 1 and mode not in ('roll','antisymmetric') else 1
+        _write_parm(rows.get('Surf_%s_%d_Gain' % (ss,copy)), gain)
+        gains.append(gain)
     _api("Update")()
     return {"geom_id": geom_id, "subsurface_id": ss, "group_id": group,
-            "group_name": label, "mode": mode, "gain": gain,
+            "group_name": label, "mode": mode, "gains": gains,
             "u_start": u_start, "u_end": u_end, "chord_frac": chord_frac}
 
 
@@ -267,9 +290,9 @@ def configure_vspaero(**values):
     """Write known VSPAERO settings into the model container and read them back."""
     container = _find_container("VSPAEROSettings")
     written = {}
+    aliases = {'sref':'Sref','xcg':'Xcg','ycg':'Ycg','zcg':'Zcg','vinf':'Vinf','mach':'MachStart','rho':'Rho','rec':'ReCref','geom_set':'GeomSet','thin_geom_set':'ThinGeomSet','ref_flag':'RefFlag'}
     for key, value in values.items():
-        if value is None or isinstance(value, bool):
-            continue
+        key = aliases.get(key,key)
         parm = _api("FindParm")(container, key, "VSPAERO")
         if not parm:
             raise ValueError("VSPAERO setting not found: %s" % key)
@@ -284,37 +307,79 @@ def configure_vspaero(**values):
 
 def model_summary():
     """Native geometry and key dimensions; no aerodynamic claims."""
-    result = {"geometries": [], "wing": None, "control_surfaces": [], "vspaero": {}}
+    result = {"geometries": [], "wing": None, "wings": [], "control_surfaces": [], "vspaero": {}, 'warnings': []}
     for geom in _api("FindGeoms")():
         item = {"id": geom, "name": _api("GetGeomName")(geom), "type": _api("GetGeomTypeName")(geom)}
         try:
             lo = _api("GetGeomBBoxMin")(geom, 0, True)
             hi = _api("GetGeomBBoxMax")(geom, 0, True)
             item["bbox"] = {"min": [float(value) for value in lo],
-                            "max": [float(value) for value in hi]}
-        except Exception:
-            pass
+                            "max": [float(value) for value in hi], "scope":"main_surface_0"}
+        except Exception as error:
+            result['warnings'].append('Bounding box unavailable for %s: %s' % (geom,error))
         result["geometries"].append(item)
-        if item["type"].lower() == "wing" and result["wing"] is None:
-            result["wing"] = {
+        if item["type"].lower() == "wing":
+            dimensions = {
                 "id": geom,
+                "name": item['name'],
                 "span": _get(geom, "TotalSpan", "WingGeom"),
                 "area": _get(geom, "TotalArea", "WingGeom"),
                 "ar": _get(geom, "TotalAR", "WingGeom"),
+                "mac": _get(geom, "MAC", "WingGeom"),
             }
+            result['wings'].append(dimensions)
+            if result['wing'] is None or (dimensions['area'] or 0) > (result['wing']['area'] or 0):
+                result['wing'] = dimensions
+        main = vsp.GetNumMainSurfs(geom)
+        item['instances'] = vsp.GetTotalNumSurfs(geom)//main if main else 0
         for sub in _api("GetSubSurfIDVec")(geom):
             result["control_surfaces"].append({"geom_id": geom, "subsurface_id": sub,
                                                 "type": _api("GetSubSurfType")(sub),
                                                 "name": _api("GetSubSurfName")(sub)})
+    result['control_groups'] = []
+    for group in vsp.GetControlSurfaceGroupIDVec():
+        result['control_groups'].append({'id':group,'name':vsp.GetVSPAEROControlGroupNameByID(group),
+            'parameters':{vsp.GetParmName(p):vsp.GetParmVal(p) for p in vsp.FindContainerParmIDs(group)
+                          if vsp.GetParmName(p).endswith('_Gain') or vsp.GetParmName(p)=='DeflectionAngle'}})
     try:
         container = _find_container("VSPAEROSettings")
         for key in ("Sref", "bref", "cref", "Xcg", "Ycg", "Zcg", "Vinf", "MachStart", "ReCref", "RefFlag"):
             parm = _api("FindParm")(container, key, "VSPAERO")
             if parm:
                 result["vspaero"][key] = _api("GetParmVal")(parm)
-    except Exception:
-        pass
+    except Exception as error:
+        result['warnings'].append('VSPAERO settings unavailable: %s' % error)
+    result['actuator_disks'] = [
+        {'id':disk, 'geom_id':vsp.GetActuatorDiskGeomID(disk),
+         **{name:_get(disk,name,'Rotor') for name in ('RotorRPM','RotorCT','RotorCP')}}
+        for disk in vsp.GetActuatorDiskIDVec()
+    ]
     return result
+
+
+def _write_parm(parm, value):
+    if not parm or not isinstance(value,(float,int)) or not math.isfinite(value):
+        raise ValueError('Missing parameter or non-finite value')
+    vsp.SetParmValUpdate(parm,value)
+    actual = vsp.GetParmVal(parm)
+    if not math.isclose(actual,value,rel_tol=1e-6,abs_tol=1e-8):
+        raise ValueError('Native parameter readback differs: %s != %s' % (actual,value))
+    return actual
+
+
+add_boom = add_pod
+
+
+def api_hint(error):
+    names = re.findall(r"(?:attribute |name )['\"]([A-Za-z_]\w*)['\"]|\b([A-Z][A-Za-z]+)\(", str(error))
+    hints = []
+    for pair in names[-2:]:
+        name = next((n for n in pair if n),'')
+        matches = [name] if callable(getattr(vsp,name,None)) else difflib.get_close_matches(name,dir(vsp),n=5,cutoff=.5)
+        for match in matches:
+            try: hints.append(match+str(inspect.signature(getattr(vsp,match))))
+            except (TypeError,ValueError): hints.append(match)
+    return 'Native API hints: '+ '; '.join(dict.fromkeys(hints)) if hints else ''
 
 
 def find_api(keyword=""):

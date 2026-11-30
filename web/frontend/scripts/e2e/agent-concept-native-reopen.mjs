@@ -9,15 +9,17 @@ export async function nativeReopen(b64) {
       if (m.type === 'engine_ready') ready = true
       if (m.t === 'result' && pending.has(m.id)) {
         const p = pending.get(m.id); pending.delete(m.id); clearTimeout(p.timer)
-        m.ok ? p.resolve(m.value) : p.reject(Error(m.error))
+        m.ok ? p.resolve(m.value) : p.reject(Error(`${p.op}: ${m.error}`))
       }
     }
   }, 8)
   const call = (op, a = '', b = '', n = 0) => new Promise((resolve, reject) => {
     const i = ++id
     const timeout = setTimeout(() => { pending.delete(i); reject(Error(`Native reopen ${op} timeout`)) }, 30000)
-    pending.set(i, { resolve, reject, timer: timeout }); vsp.call(i, op, a, b, n)
+    pending.set(i, { resolve, reject, timer: timeout, op: `${op} ${a}` }); vsp.call(i, op, a, b, n)
   })
+  const api = (name, shape, ...args) => call('liveApi', name,
+    `${shape}\x1f${args.length};${args.map(value => `${new TextEncoder().encode(String(value)).length}:${value}`).join('')}`)
   try {
     const deadline = Date.now() + 15000
     while (!ready && Date.now() < deadline) await new Promise(r => setTimeout(r, 20))
@@ -59,20 +61,20 @@ export async function nativeReopen(b64) {
         }
       }
       const mainSurfaces = await call('liveNumMainSurfs', g.id)
-      const totalSurfaces = await call('liveApi', 'GetTotalNumSurfs', `I\x1f${g.id}`)
+      const totalSurfaces = await api('GetTotalNumSurfs', 'I', g.id)
       geometry.push({ ...g, parameters, airfoils, subsurfaces, xsecs,
         instance_count: mainSurfaces > 0 && totalSurfaces % mainSurfaces === 0 ? totalSurfaces / mainSurfaces : null })
     }
     const settings = {}
-    const containers = await call('liveApi','FindContainersWithName','Vs\x1fVSPAEROSettings')
-    if (containers.length===1) for (const id of await call('liveApi','FindContainerParmIDs',`Vs\x1f${containers[0]}`)) {
+    const containers = await api('FindContainersWithName','Vs','VSPAEROSettings')
+    if (containers.length===1) for (const id of await api('FindContainerParmIDs','Vs',containers[0])) {
       const p=await call('liveParmInfo',id)
       if(['Sref','bref','cref','Xcg','Ycg','Zcg','RefFlag','Vinf','Rho','MachStart','BetaStart'].includes(p.name)) settings[p.name]=p.value
     }
     const controls = []
-    for (const id of await call('liveApi', 'GetControlSurfaceGroupIDVec', 'V0\x1f')) {
+    for (const id of await api('GetControlSurfaceGroupIDVec', 'V0')) {
       const parameters = []
-      for (const parm of await call('liveApi', 'FindContainerParmIDs', `Vs\x1f${id}`)) {
+      for (const parm of await api('FindContainerParmIDs', 'Vs', id)) {
         const value = await call('liveParmInfo', parm)
         if (value.name === 'DeflectionAngle' || value.name === 'ActiveFlag' || /^Surf_.*_Gain$/.test(value.name)) parameters.push(value)
       }

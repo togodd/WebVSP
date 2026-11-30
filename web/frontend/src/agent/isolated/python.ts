@@ -28,7 +28,6 @@ export function createIsolatedPython(engine: IsolatedEngine, create: (kind: Chil
         begin: () => () => {}, persist: async () => {},
         createWorker: () => create('python'), assets: new URL('pyodide/', request.assets).href, sandbox: true,
       }, 'console') as ConsoleSession
-      await session.run('import vspkit as vk')
       const result = await session.run(request.code, true)
       if (!result.ok) throw new Error(`${result.error ?? 'Python failed'}${result.stdout ? `\n${result.stdout}` : ''}`)
       await engine.call('liveUpdate')
@@ -38,13 +37,15 @@ export function createIsolatedPython(engine: IsolatedEngine, create: (kind: Chil
       if (!bytes.byteLength || bytes.byteLength > 32 * 1024 * 1024) throw new Error('Python candidate is empty or exceeds 32 MiB')
       const { geoms } = await createModelQueries(engine.call).geometryTreeWithOrigins()
       let model_summary: unknown = null
+      let summary_error: string | undefined
       try {
-        const summary = await session.run('import json; print(json.dumps(vk.model_summary(), default=str))')
+        const summary = await session.run('import json, vspkit; print(json.dumps(vspkit.model_summary(), allow_nan=False))')
+        if (!summary.ok) throw new Error(summary.error)
         const line = summary.stdout.trim().split('\n').pop()
         if (line) model_summary = JSON.parse(line)
-      } catch { /* the candidate remains valid without the optional summary */ }
+      } catch (error) { summary_error = error instanceof Error ? error.message : String(error) }
       return { bytes, snapshotSha256: await sha256(bytes), geometry_count: geoms.length, geometries: geoms,
-        solver_launches: engine.solverLaunches, model_summary,
+        solver_launches: engine.solverLaunches, model_summary, summary_error,
         geometry_types: await engine.call<string[]>('geomTypes'), stdout: result.stdout, value: result.value, profile: result.profile }
     },
   }

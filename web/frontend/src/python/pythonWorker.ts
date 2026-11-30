@@ -214,6 +214,7 @@ async function runConsole(pyodide: PyodideInterface, message: ConsoleMessage): P
   if (message.profile) resetBridgeStats()
   const globals = sandbox ? pyodide.runPython("{'__name__': '__main__', '__file__': '/work/candidate.py'}") : undefined
   try {
+    if (globals) pyodide.runPython('import openvsp as vsp, vspkit as vk', { globals })
     await ensureImportedPackages(pyodide, message.code ?? '')
     // Scripts commonly derive paths from __file__; give console code one under
     // the workspace and keep __name__ as __main__ so `if __name__ == ...` runs.
@@ -230,6 +231,15 @@ async function runConsole(pyodide: PyodideInterface, message: ConsoleMessage): P
   } catch (error) {
     const profile: RunProfile | undefined = message.profile ? { ...getBridgeStats(), elapsedMs: performance.now() - started } : undefined
     let text = error instanceof Error ? error.message : String(error)
+    if (sandbox && /AttributeError|TypeError/.test(text)) {
+      const hintScope = pyodide.runPython('{}')
+      try {
+        hintScope.set('error_text', text)
+        const hint = pyodide.runPython('import vspkit; vspkit.api_hint(error_text)', { globals: hintScope })
+        if (hint) text += `\n${String(hint)}`
+      } catch { /* preserve the original failure when diagnostics are unavailable */ }
+      finally { hintScope.destroy() }
+    }
     // A dynamic import can fail after native/file writes. Never replay a script
     // to repair an import; the caller must inspect those effects first.
     const missing = missingOptionalPackage(text)

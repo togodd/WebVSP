@@ -146,7 +146,8 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
         const result = await runIsolatedPython({ bytes, name }, args.code as string,
           `${target.project_id}:${target.run_id}`, { signal, solver: true, timeoutMs: api === 'engineering_design_study' ? 290_000 : 120_000 })
         return { ...await encode(result.bytes), geometry_count: result.geometry_count, geometry_types: result.geometry_types,
-          geometries: result.geometries, stdout: result.stdout, value: result.value, profile: result.profile, solver_launches: result.solver_launches }
+          geometries: result.geometries, stdout: result.stdout, value: result.value, profile: result.profile,
+          model_summary: result.model_summary, summary_error: result.summary_error, solver_launches: result.solver_launches }
       }
       if (api === 'engineering_design_comp_mass') {
         const { inspectCompMass } = await import('./isolatedSweep')

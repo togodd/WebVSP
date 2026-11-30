@@ -28,6 +28,7 @@ class PythonReceipt(Strict):
     value: str = Field(max_length=80_000)
     profile: dict | None = None
     model_summary: dict[str, Any] | None = None
+    summary_error: str | None = Field(default=None, max_length=4000)
 
 
 def execute(tools, args: PythonInput, *, api: str = "python"):
@@ -58,6 +59,7 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
         "stdout": receipt.stdout, "value": receipt.value, "profile": receipt.profile,
         "solver_launches": receipt.solver_launches,
         "model_summary": receipt.model_summary,
+        "summary_error": receipt.summary_error,
         "artifact": _descriptor(candidate), "analysis_status": "not_run",
         "runtime_scope": "Fresh native snapshot and Python globals; imported modules persist within this Agent run.",
     }, effect="committed")
