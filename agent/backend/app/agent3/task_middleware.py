@@ -172,6 +172,8 @@ class EngineeringContextMiddleware(AgentMiddleware):
             costs['python']=1
         if name in {'vsp_trim_solve','vsp_design_study','vsp_python'}:
             costs['solver']=args.get('max_evaluations',40)
+            if name=='vsp_design_study' and {args.get('metric'),*(c.get('metric') for c in args.get('constraints',[]))} <= {'TotalArea','TotalSpan'}:
+                costs['solver']=0
         if name in {'vsp_analyze','analysis_submit','design_candidate_analyze'}:
             options=args.get('options',{})
             if options.get('analysis','vspaero_sweep').startswith('vspaero'):

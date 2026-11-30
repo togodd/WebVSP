@@ -1,0 +1,371 @@
+{
+  "geometry": {
+    "method": "native_design_study",
+    "search": "target",
+    "metric": "TotalArea",
+    "best": {
+      "x": [
+        5
+      ],
+      "TotalArea": 10
+    },
+    "converged": true,
+    "geometry_preparations": 0,
+    "constraints": [],
+    "samples": [
+      {
+        "x": [
+          3
+        ],
+        "TotalArea": 6
+      },
+      {
+        "x": [
+          6
+        ],
+        "TotalArea": 12
+      },
+      {
+        "x": [
+          5
+        ],
+        "TotalArea": 10
+      }
+    ],
+    "solver_launches": 0
+  },
+  "constrained": {
+    "method": "native_design_study",
+    "search": "minimize",
+    "metric": "TotalArea",
+    "best": {
+      "x": [
+        4.786524316151624,
+        1.0891994028132421
+      ],
+      "TotalArea": 10.000003742855036,
+      "TotalSpan": 9.573048632303248
+    },
+    "converged": true,
+    "geometry_preparations": 0,
+    "constraints": [
+      {
+        "metric": "TotalArea",
+        "lower": 10
+      },
+      {
+        "metric": "TotalSpan",
+        "lower": 9
+      }
+    ],
+    "samples": [
+      {
+        "x": [
+          5,
+          1.15
+        ],
+        "TotalArea": 10.75,
+        "TotalSpan": 10
+      },
+      {
+        "x": [
+          5.01,
+          1.15
+        ],
+        "TotalArea": 10.7715,
+        "TotalSpan": 10.02
+      },
+      {
+        "x": [
+          5,
+          1.1535
+        ],
+        "TotalArea": 10.767500000000002,
+        "TotalSpan": 10
+      },
+      {
+        "x": [
+          4.790175666883606,
+          1.09022446324009
+        ],
+        "TotalArea": 10.012542362137525,
+        "TotalSpan": 9.580351333767211
+      },
+      {
+        "x": [
+          4.8001756668836055,
+          1.09022446324009
+        ],
+        "TotalArea": 10.033444606769924,
+        "TotalSpan": 9.600351333767211
+      },
+      {
+        "x": [
+          4.790175666883606,
+          1.0937244632400898
+        ],
+        "TotalArea": 10.029307976971616,
+        "TotalSpan": 9.580351333767211
+      },
+      {
+        "x": [
+          4.786524316151624,
+          1.0891994028132421
+        ],
+        "TotalArea": 10.000003742855036,
+        "TotalSpan": 9.573048632303248
+      },
+      {
+        "x": [
+          4.796524316151624,
+          1.0891994028132421
+        ],
+        "TotalArea": 10.020895736883167,
+        "TotalSpan": 9.593048632303248
+      },
+      {
+        "x": [
+          4.786524316151624,
+          1.092699402813242
+        ],
+        "TotalArea": 10.016756577961566,
+        "TotalSpan": 9.573048632303248
+      }
+    ],
+    "solver_launches": 0
+  },
+  "static_margin": {
+    "method": "native_design_study",
+    "search": "grid",
+    "metric": "static_margin",
+    "best": {
+      "x": [
+        0
+      ],
+      "alpha_deg": 2,
+      "effective_flight_settings": {
+        "MachStart": 0.088159,
+        "BetaStart": 0,
+        "Vinf": 30,
+        "Rho": 1.225,
+        "Xcg": 0,
+        "Ycg": 0,
+        "Zcg": 0,
+        "Sref": 8,
+        "bref": 8,
+        "cref": 1
+      },
+      "cl": 0.160908627846,
+      "cd": 0.011167022875,
+      "cmy": -0.036268090828,
+      "ld": 14.440743323198,
+      "log10_max_residual": -3.007352136373,
+      "reference": {
+        "sref": 8,
+        "bref": 8,
+        "cref": 1,
+        "xcg": 0,
+        "ycg": 0,
+        "zcg": 0
+      },
+      "static_margin": 0.2252072061181512,
+      "derivative_method": "two converged alpha samples",
+      "derivative_alphas_deg": [
+        2,
+        3
+      ]
+    },
+    "converged": true,
+    "geometry_preparations": 3,
+    "constraints": [],
+    "samples": [
+      {
+        "x": [
+          0
+        ],
+        "alpha_deg": 2,
+        "effective_flight_settings": {
+          "MachStart": 0.088159,
+          "BetaStart": 0,
+          "Vinf": 30,
+          "Rho": 1.225,
+          "Xcg": 0,
+          "Ycg": 0,
+          "Zcg": 0,
+          "Sref": 8,
+          "bref": 8,
+          "cref": 1
+        },
+        "cl": 0.160908627846,
+        "cd": 0.011167022875,
+        "cmy": -0.036268090828,
+        "ld": 14.440743323198,
+        "log10_max_residual": -3.007352136373,
+        "reference": {
+          "sref": 8,
+          "bref": 8,
+          "cref": 1,
+          "xcg": 0,
+          "ycg": 0,
+          "zcg": 0
+        }
+      },
+      {
+        "x": [
+          0
+        ],
+        "alpha_deg": 3,
+        "effective_flight_settings": {
+          "MachStart": 0.088159,
+          "BetaStart": 0,
+          "Vinf": 30,
+          "Rho": 1.225,
+          "Xcg": 0,
+          "Ycg": 0,
+          "Zcg": 0,
+          "Sref": 8,
+          "bref": 8,
+          "cref": 1
+        },
+        "cl": 0.241276190221,
+        "cd": 0.012744736437,
+        "cmy": -0.054367445013,
+        "ld": 18.973662382223,
+        "log10_max_residual": -3.1817555887,
+        "reference": {
+          "sref": 8,
+          "bref": 8,
+          "cref": 1,
+          "xcg": 0,
+          "ycg": 0,
+          "zcg": 0
+        }
+      },
+      {
+        "x": [
+          5
+        ],
+        "alpha_deg": 2,
+        "effective_flight_settings": {
+          "MachStart": 0.088159,
+          "BetaStart": 0,
+          "Vinf": 30,
+          "Rho": 1.225,
+          "Xcg": 0,
+          "Ycg": 0,
+          "Zcg": 0,
+          "Sref": 8,
+          "bref": 8,
+          "cref": 1
+        },
+        "cl": 0.160692889515,
+        "cd": 0.011172464367,
+        "cmy": -0.061719953222,
+        "ld": 14.414397328413,
+        "log10_max_residual": -3.31073378076,
+        "reference": {
+          "sref": 8,
+          "bref": 8,
+          "cref": 1,
+          "xcg": 0,
+          "ycg": 0,
+          "zcg": 0
+        }
+      },
+      {
+        "x": [
+          5
+        ],
+        "alpha_deg": 3,
+        "effective_flight_settings": {
+          "MachStart": 0.088159,
+          "BetaStart": 0,
+          "Vinf": 30,
+          "Rho": 1.225,
+          "Xcg": 0,
+          "Ycg": 0,
+          "Zcg": 0,
+          "Sref": 8,
+          "bref": 8,
+          "cref": 1
+        },
+        "cl": 0.240948663595,
+        "cd": 0.012759478524,
+        "cmy": -0.092515895457,
+        "ld": 18.926062709832,
+        "log10_max_residual": -3.131217992257,
+        "reference": {
+          "sref": 8,
+          "bref": 8,
+          "cref": 1,
+          "xcg": 0,
+          "ycg": 0,
+          "zcg": 0
+        }
+      },
+      {
+        "x": [
+          10
+        ],
+        "alpha_deg": 2,
+        "effective_flight_settings": {
+          "MachStart": 0.088159,
+          "BetaStart": 0,
+          "Vinf": 30,
+          "Rho": 1.225,
+          "Xcg": 0,
+          "Ycg": 0,
+          "Zcg": 0,
+          "Sref": 8,
+          "bref": 8,
+          "cref": 1
+        },
+        "cl": 0.158994539224,
+        "cd": 0.011144287775,
+        "cmy": -0.086954865758,
+        "ld": 14.298433497583,
+        "log10_max_residual": -3.315351578939,
+        "reference": {
+          "sref": 8,
+          "bref": 8,
+          "cref": 1,
+          "xcg": 0,
+          "ycg": 0,
+          "zcg": 0
+        }
+      },
+      {
+        "x": [
+          10
+        ],
+        "alpha_deg": 3,
+        "effective_flight_settings": {
+          "MachStart": 0.088159,
+          "BetaStart": 0,
+          "Vinf": 30,
+          "Rho": 1.225,
+          "Xcg": 0,
+          "Ycg": 0,
+          "Zcg": 0,
+          "Sref": 8,
+          "bref": 8,
+          "cref": 1
+        },
+        "cl": 0.23840137383,
+        "cd": 0.012697124761,
+        "cmy": -0.13034041047,
+        "ld": 18.818351243549,
+        "log10_max_residual": -3.148064288611,
+        "reference": {
+          "sref": 8,
+          "bref": 8,
+          "cref": 1,
+          "xcg": 0,
+          "ycg": 0,
+          "zcg": 0
+        }
+      }
+    ],
+    "solver_launches": 6
+  }
+}

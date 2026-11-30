@@ -37,10 +37,12 @@ Cm=0 的线性根 alpha=-Cm0/Cmalpha；只有落在采样范围内才不属于�
 
 用 vsp_trim_solve 同时求 CL=任务所需值、CMy=0，输入冻结 snapshot_ref、真实 active control_group_index、alpha/deflection 上下界与求解预算。每个评估都重新打开源并实际执行 VSPAERO；收敛残差门禁通过后才返回候选。声明式 add_control_surface 可指定 deflection_mode；历史模型的镜像控制面增益未必产生对称俯仰响应：先读取每个 Surf_*_Gain，验证小幅正负偏转的实际 ΔCL/ΔCm/ΔCl；不要仅凭组名称其为升降舵。工具不擅自改混控增益。原生 DeflectionAngle 与正升降舵方向必须用实际导数描述。
 
-vsp_design_study 支持最多两变量网格、一变量有界最小/最大及有括区的目标反解。用 inspect 得到的有效 parameter_ref 和 native limits。每次取冻结源，避免累积漂移；缓存等价采样点并执行原生回读。目标未达容差、预算不足、残差未通过时报告失败，不能把最后一次迭代称为最优。
+vsp_design_study 支持最多两变量网格或带显式 constraints 的有界最小/最大，以及一变量有括区的目标反解。用 inspect 得到的有效 parameter_ref 和 native limits。改变几何/控制偏角时从冻结源重开，避免累积漂移；仅迎角变化复用几何。缓存等价采样点并执行原生回读。目标未达容差、预算不足、残差未通过时报告失败，不能把最后一次迭代称为最优。
 
 vsp_analyze(action="dynamic_modes", arguments={...}) 必须使用同一冻结模型的 native_analysis_json MassProps 与 -stab 证据，且所有基准/扰动工况收敛。显式给定模型 m/ft、求解密度单位、声速、机体坐标推力。MassProps CG 必须等于气动力矩参考点；不满足需重算。原生正惯性积先组成负非对角惯性张量，再旋转到前/右/下机体轴。CFx/CFz 需反号；CMl/CMm/CMn 已是机体轴，p/q/r 导数也已按机体轴定义，不再反号。Alpha/Beta 是每弧度，p/r 按 b/(2V)、q 按 c/(2V) 无量纲化。只采用 Mach 导数，避免与 U 导数重复计入。
 
 输出九状态 u/v/w/p/q/r/phi/theta/psi 矩阵、特征值、阻尼、周期与无量纲状态参与度。位置积分器省略，保留中性 yaw。-stab 没有提供 alpha-dot 时显式置零；通用内核允许有来源的 alpha-dot。未包含控制律、气动弹性、推进动态，不把局部线性模态扩展为全包线稳定证明。
 
 flight settings 可显式覆盖 MachStart/Vinf/Rho/Xcg/Ycg/Zcg 与参考尺寸，须统一速度、密度及长度单位；显式 Sref/bref/cref 要 RefFlag=0。求解器验证实际 history 值，不只信输入。普通研究的几何变更仍逐次重开和重建，不能承诺跨几何缓存或任意有约束全局最优。
+
+目标 metric 支持 cl/cd/cmy/ld、static_margin、TotalArea/TotalSpan。几何 metric 必须给 metric_geometry_id；纯几何目标不启动 solver。static_margin 由两个收敛迎角的 −ΔCm/ΔCL 得到，每个变量点消耗两个原生评估，alpha_step_deg 明确间隔。constraints 每项为 {metric, lower?, upper?}，必须给至少一个界，输出选点必须在 tolerance 内满足全部界；不是全局最优或失速验证。

@@ -8,7 +8,7 @@ def test_study_enforces_bounded_native_budget_and_unique_parameters():
     a=StudyInput.model_validate(data); compile(study_code(a),'<study>','exec')
     with pytest.raises(ValidationError,match='budget'):StudyInput.model_validate({**data,'max_evaluations':3})
     with pytest.raises(ValidationError,match='Duplicate'):StudyInput.model_validate({**data,'variables':data['variables']*2})
-    with pytest.raises(ValidationError,match='one variable'):StudyInput.model_validate({**data,'method':'minimize','variables':[data['variables'][0],{**data['variables'][0],'parameter_ref':'q'}]})
+    with pytest.raises(ValidationError,match='one variable'):StudyInput.model_validate({**data,'method':'target','variables':[data['variables'][0],{**data['variables'][0],'parameter_ref':'q'}]})
 
 
 def test_trim_bounds_are_json_arrays_and_cannot_leave_declared_domain():
@@ -23,3 +23,23 @@ def test_trim_rejects_nonphysical_or_ambiguous_flight_overrides():
     with pytest.raises(ValidationError,match='RefFlag'):TrimInput(**data,settings={'Sref':100.})
     code=study_code(TrimInput(**data,settings={'Vinf':30.,'Rho':1.225,'MachStart':.08816,'Xcg':2.6}))
     compile(code,'<flight-trim>','exec')
+
+
+def test_geometric_and_static_margin_objectives_have_explicit_domains():
+    data=dict(snapshot_ref='s',method='grid',variables=[dict(parameter_ref='p',lower=0.,upper=10.,points=3)],alpha_deg=2.)
+    with pytest.raises(ValidationError,match='metric_geometry_id'):
+        StudyInput(**data,metric='TotalArea')
+    geometry=StudyInput(**data,metric='TotalArea',metric_geometry_id='wing')
+    compile(study_code(geometry),'<geometry-target>','exec')
+    with pytest.raises(ValidationError,match='budget'):
+        StudyInput(**data,metric='static_margin',max_evaluations=5)
+    static=StudyInput(**data,metric='static_margin',max_evaluations=6)
+    compile(study_code(static),'<static-margin>','exec')
+
+
+def test_multivariable_constraints_validate_and_compile():
+    data=dict(snapshot_ref='s',method='minimize',variables=[dict(parameter_ref=p,lower=1.,upper=3.) for p in ('p','q')],
+              metric='TotalArea',metric_geometry_id='wing',alpha_deg=2.,constraints=[dict(metric='TotalSpan',upper=10.)])
+    compile(study_code(StudyInput(**data)),'<constrained>','exec')
+    with pytest.raises(ValidationError,match='at least one'):
+        StudyInput(**{**data,'constraints':[dict(metric='cl')]})

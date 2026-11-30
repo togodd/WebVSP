@@ -112,7 +112,7 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
             effect="artifact", approval="auto")
         from .study_tool import StudyInput, TrimInput, execute as study
         self.register("vsp_design_study", StudyInput, lambda a: study(self, a),
-            "Run one bounded native parameter study: grid (up to two variables), bracketed inverse target, or one-variable bounded min/max. Each sample reopens the source, checks native parameter limits/readback, solves VSPAERO and requires convergence. Returns actual samples and selected candidate, never applies live.",
+            "Run one bounded native parameter study: grid or constrained min/max (up to two variables), or one-variable bracketed target. Metrics: cl/cd/cmy/ld, two-alpha static_margin, or native TotalArea/TotalSpan with metric_geometry_id. Geometry-only objectives skip the solver; aerodynamic samples require convergence and reuse geometry for alpha-only changes. Frozen-source parameters always read back. Returns actual samples and selected candidate, never applies live.",
             host="page", effect="artifact", approval="auto", timeout_s=300)
         self.register("vsp_trim_solve", TrimInput, lambda a: study(self, a),
             "Solve CL=required_cl and CMy=0 by varying alpha and a real active native control-group deflection inside explicit bounds. Every evaluation is an actual isolated VSPAERO solve with convergence checks. Returns trim candidate, residuals and remaining deflection margin; no live mutation or stall guarantee.",

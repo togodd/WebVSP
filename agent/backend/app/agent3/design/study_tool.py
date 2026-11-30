@@ -36,11 +36,29 @@ class FlightSettings(Strict):
         return self
 
 
+StudyMetric = Literal['cl','cd','cmy','ld','static_margin','TotalArea','TotalSpan']
+
+
+class StudyConstraint(Strict):
+    metric: StudyMetric
+    lower: Number | None = None
+    upper: Number | None = None
+
+    @model_validator(mode='after')
+    def bounded(self):
+        if self.lower is None and self.upper is None: raise ValueError('A constraint needs at least one bound')
+        if self.lower is not None and self.upper is not None and self.lower > self.upper: raise ValueError('Constraint bounds must be ordered')
+        return self
+
+
 class StudyInput(FlightSettings):
     snapshot_ref: Identifier
     method: Literal['grid', 'target', 'minimize', 'maximize']
     variables: list[StudyVariable] = Field(min_length=1,max_length=2)
-    metric: Literal['cl','cd','cmy','ld']
+    metric: StudyMetric
+    constraints: list[StudyConstraint] = Field(default_factory=list,max_length=4)
+    metric_geometry_id: Identifier | None = None
+    alpha_step_deg: Number = Field(default=1.,ge=.01,le=5)
     alpha_deg: Number = Field(ge=-30,le=30)
     target: Number | None = None
     tolerance: Number = Field(default=.001,gt=0)
@@ -53,11 +71,17 @@ class StudyInput(FlightSettings):
     @model_validator(mode='after')
     def bounded(self):
         if len({v.parameter_ref for v in self.variables}) != len(self.variables): raise ValueError('Duplicate study variables')
-        if self.method != 'grid' and len(self.variables) != 1: raise ValueError('Target/bounded optimization currently uses one variable')
+        if self.method == 'target' and len(self.variables) != 1: raise ValueError('Target solving uses one variable')
         if self.method == 'target' and self.target is None: raise ValueError('Target solve requires a target value')
         if self.geom_set == self.thin_geom_set: raise ValueError('Thick and thin geometry sets must differ')
+        metrics={self.metric,*(c.metric for c in self.constraints)}
+        if metrics & {'TotalArea','TotalSpan'} and not self.metric_geometry_id:
+            raise ValueError('Geometry metrics need metric_geometry_id')
+        if self.constraints and self.method=='target': raise ValueError('Use constrained minimize/maximize or grid')
+        if 'static_margin' in metrics and self.alpha_deg+self.alpha_step_deg>30:
+            raise ValueError('Static-margin second alpha must remain within 30 degrees')
         if self.method == 'grid':
-            size = 1
+            size = 2 if 'static_margin' in metrics else 1
             for v in self.variables: size *= v.points
             if size > self.max_evaluations: raise ValueError('Grid exceeds evaluation budget')
         return self
@@ -99,19 +123,28 @@ base = '/work/study-source.vsp3'
 vsp.WriteVSPFile(base, 0)
 samples = []
 cache = {}
+objectives = {}
+geometry_key = None
+geometry_preparations = 0
+clean_bytes = None
+metrics = {cfg.get('metric'),*[c['metric'] for c in cfg.get('constraints',[])]}
 metric_names = {'cl':'CLtot','cd':'CDtot','cmy':'CMytot','ld':'L/D'}
 def value(rid, name):
     values = vsp.GetDoubleResults(rid, name)
     if not values or not all(math.isfinite(v) for v in values):
         raise ValueError('Missing finite native field '+name)
     return values[-1]
-def evaluate(x, trim=False):
+def evaluate_native(x, trim=False, alpha_override=None):
+    global geometry_key, geometry_preparations, clean_bytes
     x = [float(v) for v in x]
-    key = tuple(round(v,8) for v in x)
+    key = (*[round(v,8) for v in x],alpha_override)
     if key in cache: return cache[key]
     if len(samples) >= cfg['max_evaluations']: raise ValueError('Native evaluation budget exhausted')
-    vsp.ClearVSPModel()
-    vsp.ReadVSPFile(base)
+    native_key=tuple(round(v,8) for v in (x[1:] if trim else x))
+    reuse_geometry=geometry_key==native_key
+    if not reuse_geometry:
+        vsp.ClearVSPModel()
+        vsp.ReadVSPFile(base)
     if trim:
         alpha, delta = x
         groups = vsp.GetControlSurfaceGroupIDVec()
@@ -123,11 +156,26 @@ def evaluate(x, trim=False):
         if len(p)!=1 or len(active)!=1 or vsp.GetParmVal(active[0])!=1: raise ValueError('Inactive/ambiguous control group')
         if abs(vsp.SetParmValUpdate(p[0],delta)-delta)>1e-8: raise ValueError('Control deflection clamped')
     else:
-        alpha = cfg['alpha_deg']
+        alpha = cfg['alpha_deg'] if alpha_override is None else alpha_override
         for variable,v in zip(cfg['variables'],x):
             p = variable['parameter_ref']
             if not vsp.ValidParm(p) or not vsp.GetParmActiveFlag(p) or not vsp.GetParmLowerLimit(p)<=v<=vsp.GetParmUpperLimit(p): raise ValueError('Invalid native study variable')
             if abs(vsp.SetParmValUpdate(p,v)-v)>1e-8*max(1,abs(v)): raise ValueError('Study parameter recomputed/clamped')
+    geometry_metrics={}
+    for metric in metrics & {'TotalArea','TotalSpan'}:
+        gid=cfg['metric_geometry_id']
+        if gid not in vsp.FindGeoms(): raise ValueError('Objective geometry is not in frozen model')
+        parms=[p for p in vsp.GetGeomParmIDs(gid) if vsp.GetParmName(p)==metric and vsp.GetParmGroupName(p)=='WingGeom']
+        if len(parms)!=1: raise ValueError('Objective requires a unique whole-wing native dimension')
+        actual=vsp.GetParmVal(parms[0])
+        if not math.isfinite(actual) or actual<=0: raise ValueError('Invalid geometry metric')
+        geometry_metrics[metric]=actual
+    if metrics <= {'TotalArea','TotalSpan'}:
+        path='/work/study-geometry.vsp3'; vsp.WriteVSPFile(path,0)
+        import pathlib
+        row={'x':x,**geometry_metrics,'_bytes':pathlib.Path(path).read_bytes()}
+        samples.append(row); cache[key]=row
+        return row
     settings=vsp.FindContainer('VSPAEROSettings',0)
     for name,requested in cfg['settings'].items():
         parm=vsp.FindParm(settings,name,'VSPAERO')
@@ -145,9 +193,14 @@ def evaluate(x, trim=False):
     for input_name,v in {'UseModeFlag':0,'GeomSet':cfg['geom_set'],'ThinGeomSet':cfg['thin_geom_set']}.items(): set_input('VSPAEROComputeGeometry',input_name,v)
     for input_name,v in {**cfg['settings'],'UseModeFlag':0,'GeomSet':cfg['geom_set'],'ThinGeomSet':cfg['thin_geom_set'],'CGUseModeFlag':0,'NCPU':1,'UnsteadyType':0,'PropBladesMode':0,'NoiseCalcFlag':0,'StopBeforeRun':0,
         'AlphaStart':alpha,'AlphaEnd':alpha,'AlphaNpts':1,'BetaNpts':1,'MachNpts':1,'ReCrefNpts':1,'WakeNumIter':cfg['wake_iterations'],'FixedWakeFlag':0}.items(): set_input('VSPAEROSweep',input_name,v)
-    if trim: vsp.WriteVSPFile('/work/trim-before-solve.vsp3',0)
-    else: vsp.WriteVSPFile('/work/study-before-solve.vsp3',0)
-    vsp.ExecAnalysis('VSPAEROComputeGeometry')
+    if not reuse_geometry:
+        path='/work/study-before-solve.vsp3'
+        vsp.WriteVSPFile(path,0)
+        import pathlib
+        clean_bytes=pathlib.Path(path).read_bytes()
+        vsp.ExecAnalysis('VSPAEROComputeGeometry')
+        geometry_key=native_key
+        geometry_preparations+=1
     root=vsp.ExecAnalysis('VSPAEROSweep')
     histories=[rid for rid in vsp.GetStringResults(root,'ResultsVec') if vsp.GetResultsName(rid)=='VSPAERO_History']
     if len(histories)!=1: raise ValueError('Incomplete native study history')
@@ -158,15 +211,25 @@ def evaluate(x, trim=False):
         if name in effective and abs(effective[name]-requested)>1e-4*max(1,abs(requested)): raise ValueError('Effective native flight condition differs: '+name)
     residual=value(rid,'log10( MaxResidual )')
     if residual>cfg['max_log10_residual']: raise ValueError('Native study point is not converged: '+str(residual))
-    row={'x':x,'alpha_deg':alpha,'effective_flight_settings':effective,**{k:value(rid,n) for k,n in metric_names.items()},'log10_max_residual':residual,
+    row={'x':x,**geometry_metrics,'alpha_deg':alpha,'effective_flight_settings':effective,**{k:value(rid,n) for k,n in metric_names.items()},'log10_max_residual':residual,
         'reference':{k:value(rid,n) for k,n in {'sref':'FC_Sref_','bref':'FC_Bref_','cref':'FC_Cref_','xcg':'FC_Xcg_','ycg':'FC_Ycg_','zcg':'FC_Zcg_'}.items()}}
     if row['cd']<=0 or min(row['reference'][k] for k in ['sref','bref','cref'])<=0: raise ValueError('Invalid aerodynamic/reference values')
-    # Save the unmeshed native variant associated with this actual solve.
-    import pathlib
-    path='/work/trim-before-solve.vsp3' if trim else '/work/study-before-solve.vsp3'
-    row['_bytes']=pathlib.Path(path).read_bytes()
+    row['_bytes']=clean_bytes
     samples.append(row); cache[key]=row
     print('WEBVSP_STUDY_SAMPLE='+json.dumps({k:v for k,v in row.items() if k!='_bytes'},allow_nan=False))
+    return row
+
+def evaluate(x,trim=False):
+    key=tuple(round(float(v),8) for v in x)
+    if key in objectives: return objectives[key]
+    row=evaluate_native(x,trim)
+    if 'static_margin' in metrics:
+        other=evaluate_native(x,False,cfg['alpha_deg']+cfg['alpha_step_deg'])
+        dcl=other['cl']-row['cl']; dcm=other['cmy']-row['cmy']
+        if dcl<=1e-8: raise ValueError('Static-margin objective requires positive resolved lift slope')
+        row={**row,'static_margin':-dcm/dcl,'derivative_method':'two converged alpha samples',
+            'derivative_alphas_deg':[row['alpha_deg'],other['alpha_deg']]}
+    objectives[key]=row
     return row
 '''
 
@@ -198,25 +261,47 @@ report={'method':'native_controlled_trim','converged':True,'alpha_deg':best['x']
 '''
     else:
         body = '''
+def feasible(row):
+    return all(('lower' not in c or row[c['metric']]>=c['lower']-cfg['tolerance']) and
+        ('upper' not in c or row[c['metric']]<=c['upper']+cfg['tolerance']) for c in cfg['constraints'])
 variable=cfg['variables'][0]
 if cfg['method']=='grid':
     for x in itertools.product(*[np.linspace(v['lower'],v['upper'],v['points']) for v in cfg['variables']]): evaluate(x)
-    best=min(samples,key=lambda row:abs(row[cfg['metric']]-cfg['target']) if 'target' in cfg else row[cfg['metric']])
+    valid=[row for row in objectives.values() if feasible(row)]
+    if not valid: raise ValueError('No sampled design satisfies the declared constraints')
+    best=min(valid,key=lambda row:abs(row[cfg['metric']]-cfg['target']) if 'target' in cfg else row[cfg['metric']])
 elif cfg['method']=='target':
     root=optimize.brentq(lambda x:evaluate([x])[cfg['metric']]-cfg['target'],variable['lower'],variable['upper'],xtol=1e-6,maxiter=cfg['max_evaluations'])
     best=evaluate([root])
     if abs(best[cfg['metric']]-cfg['target'])>cfg['tolerance']: raise ValueError('Native inverse target tolerance was not met')
-else:
+elif len(cfg['variables'])==1 and not cfg['constraints']:
     sign=-1 if cfg['method']=='maximize' else 1
     solution=optimize.minimize_scalar(lambda x:sign*evaluate([x])[cfg['metric']],bounds=(variable['lower'],variable['upper']),method='bounded',options={'maxiter':cfg['max_evaluations']-2,'xatol':cfg['tolerance']})
     if not solution.success: raise ValueError('Bounded optimization did not converge within budget')
     best=evaluate([solution.x])
-report={'method':'native_design_study','search':cfg['method'],'metric':cfg['metric'],'best':best,'converged':True}
+else:
+    sign=-1 if cfg['method']=='maximize' else 1
+    lower=np.array([v['lower'] for v in cfg['variables']]); width=np.array([v['upper']-v['lower'] for v in cfg['variables']])
+    def physical(z): return lower+np.asarray(z)*width
+    constraints=[]
+    for c in cfg['constraints']:
+        for bound,direction in [('lower',1),('upper',-1)]:
+            if bound in c:
+                constraints.append({'type':'ineq','fun':lambda z,c=c,bound=bound,direction=direction:direction*(evaluate(physical(z))[c['metric']]-c[bound])})
+    solution=optimize.minimize(lambda z:sign*evaluate(physical(z))[cfg['metric']],np.full(len(lower),.5),
+        method='SLSQP',bounds=[(0.,1.)]*len(lower),constraints=constraints,
+        options={'maxiter':cfg['max_evaluations'],'eps':.005,'ftol':cfg['tolerance']})
+    if not solution.success: raise ValueError('Constrained optimization did not converge: '+solution.message)
+    best=evaluate(physical(solution.x))
+if not feasible(best): raise ValueError('Selected design violates declared constraints')
+report={'method':'native_design_study' ,'search':cfg['method'],'metric':cfg['metric'],'best':best,'converged':True}
 '''
     return head + body + '''
 import pathlib
 pathlib.Path('/work/study-selected.vsp3').write_bytes(best['_bytes'])
 vsp.ClearVSPModel(); vsp.ReadVSPFile('/work/study-selected.vsp3')
+report['geometry_preparations']=geometry_preparations
+report['constraints']=cfg.get('constraints',[])
 report['samples']=[{k:v for k,v in row.items() if k!='_bytes'} for row in samples]
 report['best']={k:v for k,v in best.items() if k!='_bytes'}
 print('WEBVSP_STUDY_REPORT='+json.dumps(report,allow_nan=False))
