@@ -793,11 +793,14 @@ def configure_vspaero(mode=None, **values):
         canonical = _VSPAERO_ALIASES.get(str(key).lower(), _VSPAERO_BY_NORMALIZED.get(normalized))
         if canonical is None:
             raise ValueError('VSPAERO setting not found: %s' % key)
-        if canonical in requests and not math.isclose(requests[canonical], float(value)):
+        if canonical in requests and canonical not in {'GeomSet', 'ThinGeomSet'} and not math.isclose(requests[canonical], float(value)):
             raise ValueError('Conflicting VSPAERO values for %s' % canonical)
         requests[canonical] = float(value)
     if not requests:
         raise ValueError('Provide at least one VSPAERO setting or mode')
+    if mode is not None and requests.get('GeomSet') == requests.get('ThinGeomSet'):
+        selected = str(mode).strip().lower().replace('-', '_')
+        requests['GeomSet' if selected in {'vlm', 'thin'} else 'ThinGeomSet'] = -1.0
     # Resolve every parameter before changing any setting.
     parameters = {name: _parm(container, name, 'VSPAERO') for name in requests}
     for name, parm in parameters.items():

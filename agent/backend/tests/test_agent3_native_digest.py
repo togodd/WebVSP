@@ -287,6 +287,12 @@ def test_batch_mass_and_manual_reference_are_validated_before_browser_dispatch()
             'conditions': {'alpha_start_deg': 0, 'alpha_end_deg': 2, 'alpha_points': 2},
             'settings': {'Sref': 1.5, 'RefFlag': 1},
         })
+    thin = AnalyzeInput(snapshot_ref='source', options={
+        'analysis': 'vspaero_stability',
+        'conditions': {'alpha_start_deg': 0, 'alpha_end_deg': 0, 'alpha_points': 1},
+        'settings': {'GeomSet': 3, 'ThinGeomSet': 3},
+    })
+    assert thin.options.settings == {'GeomSet': -1, 'ThinGeomSet': 3}
 
 
 def test_stability_is_single_point_while_sweep_keeps_requested_coverage():

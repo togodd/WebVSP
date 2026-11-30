@@ -57,6 +57,15 @@ class NativeOptions(Strict):
                 self.settings["RefFlag"] = 0
             elif ref_flag != 0:
                 raise ValueError("Explicit Sref/bref/cref require RefFlag=0; omit RefFlag to select manual reference mode automatically")
+        if (
+            self.settings
+            and self.settings.get("GeomSet") is not None
+            and self.settings.get("GeomSet") == self.settings.get("ThinGeomSet")
+            and self.settings.get("ThinGeomSet") >= 0
+        ):
+            # A named lift set represents the thin surface set in VLM. Thick and
+            # thin sets must differ, so selecting VLM is the unambiguous repair.
+            self.settings["GeomSet"] = -1
         return self
 
 

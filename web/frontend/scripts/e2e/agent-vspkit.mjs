@@ -61,6 +61,12 @@ import json
 w = vk.add_wing('Mass wing',4,2)
 print(json.dumps(vk.set_mass_props(w['geom_id'],mass_kg=12,cg=(.2,0,0))))
 `, 'vspkit-regression')
+    const normalized = await api.runIsolatedPython({ bytes: blank.bytes, name: 'vspaero-normalize' }, `
+import json
+vk.add_wing('Lift',4,2)
+vk.configure_vspaero(mode='vlm', thin_geom_set=2)
+print(json.dumps(vk.vspaero_settings()))
+`, 'vspkit-regression')
     const mass = await api.inspectCompMass({ bytes: massBuilt.bytes, name: 'mass' },
       { length_unit: 'm', mass_mode: 'stored', stored_mass_unit: 'kg' })
     const aliasSolve = await api.runIsolatedNativeAnalysis(
@@ -81,6 +87,7 @@ print(json.dumps(vk.set_mass_props(w['geom_id'],mass_kg=12,cg=(.2,0,0))))
     catch (error) { hint = error.message }
     api.disposeIsolatedEngines()
     return { summary: built.model_summary, mass: mass.mass_properties,
+      normalized: JSON.parse(normalized.stdout.trim().split('\n').pop()),
       alias_settings: aliasSolve.data.sweepInputs,
       mass_helper: JSON.parse(massBuilt.stdout.trim().split('\n').pop()), profiles, hint,
       b64: btoa(Array.from(built.bytes, b => String.fromCharCode(b)).join('')) }
@@ -94,6 +101,8 @@ print(json.dumps(vk.set_mass_props(w['geom_id'],mass_kg=12,cg=(.2,0,0))))
   assert.equal(result.mass_helper.copies, 2)
   assert.equal(result.mass_helper.point_mass_per_copy, 6)
   assert.equal(result.mass_helper.total_point_mass, 12)
+  assert.equal(result.normalized.GeomSet, -1)
+  assert.equal(result.normalized.ThinGeomSet, 2)
   assert.equal(result.alias_settings.NumWakeNodes, 12)
   assert.equal(result.alias_settings.WakeNumIter, 10)
   assert.deepEqual(result.summary.vspaero.GeomSet, -1)
