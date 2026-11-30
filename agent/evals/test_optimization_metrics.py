@@ -3,7 +3,7 @@ import copy
 import unittest
 
 from optimization_metrics import assess, deterministic_score
-from verify_langsmith_trace import _usage, reconcile
+from verify_langsmith_trace import _retry_call, _usage, reconcile
 
 
 class BenchmarkChecks(unittest.TestCase):
@@ -40,6 +40,39 @@ class BenchmarkChecks(unittest.TestCase):
         self.assertEqual(_usage({'id': 'zero', 'usage_metadata': {
             'input_tokens': 0, 'output_tokens': 0}}, issues), (0, 0))
         self.assertEqual(issues, [])
+
+    def test_langsmith_429_retries_with_bounded_exponential_backoff(self):
+        class RateLimited(Exception):
+            status_code = 429
+        calls, delays = [], []
+        def flaky():
+            calls.append(1)
+            if len(calls) < 3: raise RateLimited('masked')
+            return ['trace']
+        self.assertEqual(_retry_call(flaky, attempts=4, base_delay=.5, sleep=delays.append), ['trace'])
+        self.assertEqual(delays, [.5, 1.0])
+        calls.clear(); delays.clear()
+        def permanent(): raise RateLimited('masked')
+        with self.assertRaises(RateLimited): _retry_call(permanent, attempts=3, base_delay=.1, sleep=delays.append)
+        self.assertEqual(delays, [.1, .2])
+
+    def test_acceptance_separates_provider_wait_from_engineering_result(self):
+        case={'id':'C8','max_model_calls':4,'max_local_tool_s':10,'max_wall_time_s':30}
+        evidence={'status':'done','turns':[{'elapsed_ms':45000}],'native':{'knowledge_fixture':True},
+            'events':[{'type':'assistant_message','payload':{'content':'1 2 3'}},
+                {'type':'tool_result','payload':{'tool':'kb.search','ok':True,'data':{'citations':['source']}}}],
+            'audit':[{'kind':'model_finished','metadata':{'input_tokens':1,'output_tokens':1,'duration_ms':40000}},
+                {'kind':'tool_returned','metadata':{'tool':'kb.search','ok':True,'duration_ms':5000}}]}
+        result=assess(case,evidence)
+        self.assertTrue(result['acceptance']['passed'])
+        self.assertEqual(result['provider_observability']['llm_wait_s'],40)
+        self.assertEqual(result['provider_observability']['local_tool_s'],5)
+        self.assertGreater(result['provider_observability']['provider_wait_ratio'],.8)
+        evidence['audit'][0]['metadata']['duration_ms']=1000
+        evidence['audit'][1]['metadata']['duration_ms']=10001
+        result=assess(case,evidence)
+        self.assertFalse(result['acceptance']['passed'])
+        self.assertIn('local_tool_time_exceeded',result['acceptance']['issues'])
 
     def test_flying_wing_requires_correct_airfoil_and_no_extra_tail(self):
         case={'id':'C4','max_model_calls':24,'output_paths':['/work/wing.vsp3']}

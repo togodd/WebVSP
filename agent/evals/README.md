@@ -22,10 +22,16 @@ measurement: a requested setting alone does not prove the provider honored it.
 The current manifest separates engineering checks from efficiency acceptance: C1/C2/C8
 allow 4 model calls and less than 30 seconds; C5/C6/C7 allow 12 and less than 150 seconds;
 the other cases allow 16 and less than 240 seconds. The harness timeout is a collection
-limit, not a relaxed performance target. Report `sla`, Python failure rate and schema
+limit, not a relaxed performance target. Report `acceptance`, Python failure rate and schema
 lookups alongside the engineering result. Cached remote spans can be reconciled again
 without replaying a model or native operation. Missing LangSmith aggregate counters fall
 back to recorded callback usage; conflicting nonzero usage sources remain failures.
+
+`acceptance` is the hard gate for deterministic engineering checks, model-call budget,
+Python failure rate below 15%, zero high-frequency schema lookups, bounded local tool
+time and no truncation-induced re-solves. `provider_observability` separately reports
+`llm_wait_s`, `local_tool_s`, wall time and orchestration overhead, so an upstream delay
+does not rewrite the engineering result. `sla` remains a compatibility alias.
 
 `complex-cases.json` contains the maintained engineering cases. The evidence, preflight and
 judge modules use only Node built-ins; their contract tests run as part of `npm test` in

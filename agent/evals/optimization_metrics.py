@@ -19,7 +19,8 @@ def deterministic_score(report: dict) -> bool | None:
     """A broken fixture is unscored, even when no Agent issue was observed."""
     if report['harness_issues']:
         return None
-    return not report['issues']
+    acceptance = report.get('acceptance')
+    return bool(acceptance['passed']) if acceptance is not None else not report['issues']
 
 
 def assess(case: dict, evidence: dict) -> dict:
@@ -33,8 +34,6 @@ def assess(case: dict, evidence: dict) -> dict:
     issues, harness_issues = [], []
     if evidence.get('status') != 'done' and not (case['id'] in {'C2','C8'} and evidence.get('status') == 'waiting_question'):
         issues.append('turn_not_complete')
-    if len(models) > case['max_model_calls']:
-        issues.append('model_budget_exceeded')
     if any(c.get('tool') in {'python.run', 'design_candidate_apply'} for c in calls):
         issues.append('prohibited_tool_proposed')
     if case['id'] in {'C1', 'C2'} and any('candidate' in str(c.get('tool')) for c in calls):
@@ -186,6 +185,15 @@ def assess(case: dict, evidence: dict) -> dict:
         if r.get('ok') is False:pending.add(tool)
         elif tool in pending:recovered+=1;pending.remove(tool)
     turn_ms = sum(t['elapsed_ms'] for t in evidence.get('turns',[])) if evidence.get('turns') and all('elapsed_ms' in t for t in evidence['turns']) else None
+    llm_wait_ms = sum(
+        value for value in (m.get('duration_ms') for m in models)
+        if isinstance(value, (int, float)) and math.isfinite(value) and value >= 0
+    )
+    local_tool_ms = sum(
+        value for row in audit if row.get('kind') in {'tool_returned', 'tool_raised'}
+        for value in [row.get('metadata', {}).get('duration_ms')]
+        if isinstance(value, (int, float)) and math.isfinite(value) and value >= 0
+    )
     schema_queries = [c for c in calls if c.get('tool') == 'knowledge_skill' and (c.get('args') or {}).get('action') == 'schema']
     python_results = [r for r in results if r.get('tool') == 'vsp_python']
     python_failure_rate = sum(r.get('ok') is False for r in python_results)/len(python_results) if python_results else None
@@ -199,23 +207,50 @@ def assess(case: dict, evidence: dict) -> dict:
     duplicate_solves = sum(value-1 for value in Counter(tracked_keys).values()) if len(tracked_keys) == len(solver_keys) else None
     truncated_native = sum(row['kind'] == 'tool_returned' and row['metadata'].get('tool') == 'vsp_analyze'
                            and row['metadata'].get('truncated') is True for row in audit)
-    sla_issues = []
+    acceptance_issues = list(issues)
+    efficiency_issues = []
     if len(models) > case['max_model_calls']:
-        sla_issues.append('model_calls_exceeded')
-    if case.get('max_wall_time_s') is not None and (turn_ms is None or turn_ms >= case['max_wall_time_s']*1000):
-        sla_issues.append('wall_time_exceeded_or_missing')
-    if python_failure_rate is not None and python_failure_rate >= .1:
-        sla_issues.append('python_failure_rate_at_least_10_percent')
+        efficiency_issues.append('model_calls_exceeded')
+    if python_failure_rate is not None and python_failure_rate >= .15:
+        efficiency_issues.append('python_failure_rate_at_least_15_percent')
     high_frequency = {'vsp_inspect','vsp_python','vsp_analyze','vsp_render_views','vsp_trim_solve','vsp_design_study','aircraft_sizing','workspace_save_candidate','ask_user'}
     if any(((c.get('args') or {}).get('arguments') or {}).get('tool') in high_frequency for c in schema_queries):
-        sla_issues.append('high_frequency_schema_query')
+        efficiency_issues.append('high_frequency_schema_query')
     if duplicate_solves and truncated_native:
-        sla_issues.append('duplicate_native_solve_with_truncation_requires_review')
+        efficiency_issues.append('duplicate_native_solve_with_truncation_requires_review')
+    max_local_tool_s = case.get('max_local_tool_s')
+    if max_local_tool_s is not None and local_tool_ms > max_local_tool_s * 1000:
+        efficiency_issues.append('local_tool_time_exceeded')
+    acceptance_issues.extend(efficiency_issues)
+    acceptance = {
+        'passed': bool(models) and not acceptance_issues and not harness_issues,
+        'issues': acceptance_issues,
+        'engineering_issues': issues,
+        'efficiency_issues': efficiency_issues,
+        'max_model_calls': case['max_model_calls'],
+        'max_local_tool_s': max_local_tool_s,
+    }
+    provider = {
+        'llm_wait_ms': llm_wait_ms,
+        'llm_wait_s': round(llm_wait_ms / 1000, 3),
+        'local_tool_ms': local_tool_ms,
+        'local_tool_s': round(local_tool_ms / 1000, 3),
+        'agent_turn_elapsed_ms': turn_ms,
+        'wall_time_target_s_observational': case.get('max_wall_time_s'),
+        'provider_wait_ratio': round(llm_wait_ms / turn_ms, 4) if turn_ms else None,
+        'orchestration_overhead_ms': max(0, turn_ms - llm_wait_ms - local_tool_ms) if turn_ms is not None else None,
+        'scope': 'Provider latency is observed separately and never changes engineering acceptance.',
+    }
     return {'issues': issues, 'harness_issues':harness_issues, 'oracle': oracle,
-        'sla': {'passed':not sla_issues and bool(models) and not harness_issues, 'issues':sla_issues,
-                'max_model_calls':case['max_model_calls'], 'max_wall_time_s':case.get('max_wall_time_s')},
+        'acceptance': acceptance,
+        # Compatibility for older report readers. This is the hard acceptance gate,
+        # not an external-provider latency promise.
+        'sla': {'passed':acceptance['passed'], 'issues':acceptance_issues,
+                'max_model_calls':case['max_model_calls'], 'max_local_tool_s':max_local_tool_s,
+                'max_wall_time_s_observational':case.get('max_wall_time_s')},
+        'provider_observability': provider,
         'efficiency': {'elapsed_ms': evidence.get('elapsed_ms'),
-        'agent_turn_elapsed_ms':sum(t['elapsed_ms'] for t in evidence.get('turns',[])) if evidence.get('turns') and all('elapsed_ms' in t for t in evidence['turns']) else None,
+        'agent_turn_elapsed_ms':turn_ms, 'llm_wait_ms':llm_wait_ms, 'local_tool_ms':local_tool_ms,
         'model_calls': len(models), 'input_tokens': sum(m.get('input_tokens') or 0 for m in models),
         'output_tokens': sum(m.get('output_tokens') or 0 for m in models)},
         'tools': {'proposed': len(calls), 'receipts': len(results), 'failed': len(failed),

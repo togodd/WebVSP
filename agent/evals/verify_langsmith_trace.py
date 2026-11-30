@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections import Counter
 import json
+import re
+import time
 
 
 def _meta(run):
@@ -31,6 +33,28 @@ def _usage(run: dict, issues: list[str]) -> tuple[int, int]:
             issues.append('remote_usage_missing:' + str(run['id']) + ':' + key)
         values.append(next((value for value in valid if value > 0), 0))
     return values[0], values[1]
+
+
+def _http_status(error: BaseException) -> int | None:
+    for value in (getattr(error, 'status_code', None), getattr(error, 'status', None)):
+        if type(value) is int and 100 <= value <= 599:
+            return value
+    found = re.search(r'\b(429|500|502|503|504)\b', str(error))
+    return int(found.group(1)) if found else None
+
+
+def _retry_call(call, *, attempts: int = 4, base_delay: float = .5, sleep=time.sleep):
+    """Retry read-only LangSmith projections with bounded exponential backoff."""
+    last = None
+    for index in range(max(1, attempts)):
+        try:
+            return call()
+        except Exception as error:
+            last = error
+            if _http_status(error) not in {429, 500, 502, 503, 504} or index + 1 >= attempts:
+                raise
+            sleep(base_delay * (2 ** index))
+    raise last
 
 
 def reconcile(runs: list[dict], evidence: dict) -> dict:
@@ -113,7 +137,11 @@ def main():
     import logging
     from urllib3.util.retry import Retry
     logging.disable(logging.CRITICAL)
-    c=Client(timeout_ms=10000,retry_config=Retry(total=0))
+    c=Client(timeout_ms=10000,retry_config=Retry(
+        total=4, connect=2, read=2, status=4, backoff_factor=1,
+        status_forcelist=(429, 500, 502, 503, 504), allowed_methods=None,
+        respect_retry_after_header=True,
+    ))
     remote=json.loads((args.directory/'langsmith.json').read_text())
     # Fetch small per-thread projections, checkpoint completed cases, and stop on
     # a remote error. A quota error is not evidence of a correct or broken trace.
@@ -133,12 +161,13 @@ def main():
             else:
                 # The API caps each requested page; islice bounds the complete
                 # cursor stream without sending an invalid 5000-row page limit.
-                all_runs=json.loads(projection.read_text()) if projection.exists() else [r.model_dump(mode='json') for r in islice(c.list_runs(project_id=remote['project_id'],filter=query,
-                    select=['id','name','run_type','parent_run_id','extra','prompt_tokens','completion_tokens']),5001)]
+                all_runs=json.loads(projection.read_text()) if projection.exists() else _retry_call(lambda: [
+                    r.model_dump(mode='json') for r in islice(c.list_runs(project_id=remote['project_id'],filter=query,
+                    select=['id','name','run_type','parent_run_id','extra','prompt_tokens','completion_tokens']),5001)])
                 if len(all_runs)>5000:raise ValueError('Trace projection limit reached')
                 projection.write_text(json.dumps(all_runs))
-                outcome_rows=list(islice(c.list_runs(project_id=remote['project_id'],
-                    filter='and('+query+',eq(name,"webvsp.tool.dispatch"))',select=['id','outputs']),5001))
+                outcome_rows=_retry_call(lambda: list(islice(c.list_runs(project_id=remote['project_id'],
+                    filter='and('+query+',eq(name,"webvsp.tool.dispatch"))',select=['id','outputs']),5001)))
                 if len(outcome_rows)>5000:raise ValueError('Outcome projection limit reached')
                 outcomes={str(r.id):r.outputs for r in outcome_rows}
                 for r in all_runs:

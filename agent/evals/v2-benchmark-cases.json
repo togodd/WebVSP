@@ -12,6 +12,7 @@
       ],
       "output_paths": [],
       "max_model_calls": 4,
+      "max_local_tool_s": 10,
       "max_wall_time_s": 30
     },
     {
@@ -23,6 +24,7 @@
       ],
       "output_paths": [],
       "max_model_calls": 4,
+      "max_local_tool_s": 10,
       "max_wall_time_s": 30
     },
     {
@@ -36,6 +38,7 @@
         "/work/uav-concept-v1.vsp3"
       ],
       "max_model_calls": 16,
+      "max_local_tool_s": 210,
       "required_tools": [
         "vsp_analyze",
         "vsp_render_views",
@@ -60,6 +63,7 @@
         "/work/flying-wing-v1.vsp3"
       ],
       "max_model_calls": 16,
+      "max_local_tool_s": 210,
       "custom_airfoil": true,
       "required_tools": [
         "vsp_analyze",
@@ -82,6 +86,7 @@
         "/work/cg-improved.vsp3"
       ],
       "max_model_calls": 12,
+      "max_local_tool_s": 120,
       "required_analyses": [
         "vspaero_stability"
       ],
@@ -93,6 +98,7 @@
       "legacy_case": "A",
       "fixture": "b777",
       "max_model_calls": 12,
+      "max_local_tool_s": 120,
       "max_wall_time_s": 150
     },
     {
@@ -101,6 +107,7 @@
       "legacy_case": "B",
       "fixture": "ecrm",
       "max_model_calls": 12,
+      "max_local_tool_s": 120,
       "max_wall_time_s": 150
     },
     {
@@ -112,6 +119,7 @@
       ],
       "output_paths": [],
       "max_model_calls": 4,
+      "max_local_tool_s": 10,
       "max_wall_time_s": 30
     },
     {
@@ -125,6 +133,7 @@
         "/work/canard-boom.vsp3"
       ],
       "max_model_calls": 16,
+      "max_local_tool_s": 210,
       "required_tools": [
         "vsp_analyze",
         "vsp_render_views"
@@ -143,6 +152,7 @@
         "/work/supersonic.vsp3"
       ],
       "max_model_calls": 16,
+      "max_local_tool_s": 210,
       "required_tools": [
         "vsp_analyze",
         "vsp_render_views"
@@ -165,6 +175,7 @@
         "/work/compound-evtol.vsp3"
       ],
       "max_model_calls": 16,
+      "max_local_tool_s": 210,
       "required_tools": [
         "vsp_analyze",
         "vsp_mission",
@@ -188,6 +199,7 @@
         "/work/custom-airfoil.vsp3"
       ],
       "max_model_calls": 16,
+      "max_local_tool_s": 210,
       "required_tools": [
         "vsp_design_study",
         "vsp_render_views"

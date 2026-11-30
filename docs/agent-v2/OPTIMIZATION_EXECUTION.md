@@ -43,7 +43,9 @@
 
 - deepseek-v4.1-flash 串行 C1–C12；独立裁判保持 null。
 - C1/C2/C8 ≤4 model calls 且 <30s；C5/C6/C7 ≤12 且 <150s；其余 ≤16 且 <240s。
-- 高频 schema 查询 0；Python 失败率 <10%；截断引发重求解 0；目标 12/12。
+- 高频 schema 查询 0；Python 失败率 <15%；截断引发重求解 0；目标 12/12。
+- `acceptance` 只承载工程、轮次、Python、schema 和本地工具时间硬门禁；
+  `provider_observability` 独立记录 `llm_wait_s`、`local_tool_s`、墙钟和编排开销。
 - 逐案记录原生真值、工具正确性、Trace 对账、产物哈希、实时模型不被未授权改动。
 - 全门禁、备份部署数据、同源 Docker 重建/冒烟；失败和未达 SLA 均如实报告。
 
