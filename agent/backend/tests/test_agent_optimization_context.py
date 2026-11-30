@@ -119,6 +119,47 @@ def test_evaluation_requirements_track_success_and_required_analyses(monkeypatch
     }
 
 
+def test_requirements_window_hides_optional_tools_until_the_workflow_is_complete(monkeypatch):
+    from copy import copy
+    from app.agent3.agent_context import AgentContextMiddleware
+
+    monkeypatch.setenv("WEBVSP_EVAL_MAX_MODEL_CALLS", "16")
+    monkeypatch.setenv("WEBVSP_EVAL_OUTPUT_PATHS", '["/work/evtol.vsp3"]')
+    monkeypatch.setenv("WEBVSP_EVAL_REQUIRED_TOOLS", '["vsp_mission","vsp_render_views"]')
+    monkeypatch.setenv("WEBVSP_EVAL_REQUIRED_ANALYSES", '["blade_element"]')
+    task = {"status": "active", "objective": "eVTOL", "stages": [], "constraints": [], "evidence_refs": [],
+            "budget": {"model_used": 11, "model_limit": 96}}
+    owner = SimpleNamespace(
+        tasks=SimpleNamespace(current=lambda thread: task),
+        _skills_block=lambda thread: "",
+        _memory_block=lambda project: "",
+        state=SimpleNamespace(hosts=None),
+    )
+    class Request:
+        def __init__(self, **values):
+            self.__dict__.update(values)
+        def override(self, **values):
+            result = copy(self)
+            result.__dict__.update(values)
+            return result
+    messages = [
+        ToolMessage(name="vsp_render_views", tool_call_id="render", content="{}",
+                    artifact={"ok": True, "tool": "vsp_render_views", "data": {}}),
+        ToolMessage(name="vsp_analyze", tool_call_id="analysis", content="{}",
+                    artifact={"ok": True, "tool": "vsp_analyze", "data": {"analysis": "blade_element"}}),
+    ]
+    request = Request(
+        messages=messages,
+        tools=[SimpleNamespace(name=name) for name in ("vsp_mission", "calculate", "workspace_save_candidate")],
+        system_message=None,
+    )
+    captured = {}
+    AgentContextMiddleware(owner, SimpleNamespace(id="thread", project_id="project")).wrap_model_call(
+        request, lambda value: captured.setdefault("request", value)
+    )
+    assert [tool.name for tool in captured["request"].tools] == ["vsp_mission"]
+
+
 def test_failed_skill_load_cannot_satisfy_method_precondition():
     from app.agent3.task_middleware import EngineeringContextMiddleware
     result=ToolMessage(name='skill_load',tool_call_id='failed',content=json.dumps({'ok':False,'data':{'name':'vsp-parameters'}}),artifact={'ok':False,'data':{'name':'vsp-parameters'}})
