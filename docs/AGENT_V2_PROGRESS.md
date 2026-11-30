@@ -169,3 +169,24 @@ LangSmith 间歇 429；未完成用例不记为通过。详见 [FINAL_REPORT.md]
 `~/.local/state/webvsp/backups/phase-ab-20261130T104025Z/data`（82 MB），随后批量 digest 修正再备份到 `phase-ab-final-20261130T104839Z/data`。
 `docker compose up -d --wait`、HTTP smoke 与生产页浏览器 smoke 均通过
 （跨源隔离、引擎、Python、Agent 线程、工作区）。
+
+2026-11-30 阶段 0（Phase B+）修补与抽测：先修 review 确认的两个高危缺陷，再用真实模型抽测 C2/C3/C5。
+引擎空轮询改为前 8 次走 MessageChannel、随后 1→2→4→8→16 ms 退避，收到结果或新调用立即复位；
+批量 `vsp_analyze` 的 `digest` 作为紧凑数据源，指标/曲线/产物按钮统一消费 `batch`，展向 `Cl(y)` 按
+`artifact_ref` 懒加载完整证据。抽测又定位并修复：`add_fuselage` 超过 5 个站位时 `InsertXSec` 插在
+尾截面之后失败、缺少 VSPAERO 设置读取入口、严格模型拒绝 schema 宣传的 JSON 三元素数组
+（`transform_geometry` 与四视图 CG/NP 注解）、`round` 机身截面别名。工具描述恢复关键 `vk` 签名，
+Prompt 明确同一脚本内完成控制面、质量走 `comp_mass`、严格按用户迎角点列求解。
+
+提交：`7a6bf5c4`、`7db4988e`、`3de8b91d`、`5e9275d1`、`26e5787b`、`dedc4096`。
+真实浏览器回归：8 站位机身、`vspaero_settings` Xcg=1.25、elevon 增益 `[+1,-1]/[+1,+1]` 均通过；
+前后端定向测试、typecheck、lint、cycles、文档链接通过；工具 Schema 22 项 / 31,735 B。
+
+抽测结果（deepseek-v4.1-flash，默认推理档位，独立裁判 null）：C2 工程检查通过、2 次模型调用，
+但 86.7 s 超过 30 s SLA，主要是 provider 延迟；C3 从 v1 的 15 calls/8 failed/67% Python 失败
+改善到 v5 的 16 calls/5 failed/30% 失败，并跑通批量 `comp_mass + parasite_drag + vspaero_sweep`，
+但仍未在 240 s 内完成 `-stab`、trim、四视图和保存；C5 从 18 calls/50% Python 失败改善到
+12 calls/0% 失败，`vspaero_settings` 已生效，但原生 `-stab` 残差约 -1.2、未保存改进 CG。
+证据见 [phase0-spot.json](agent-v2/phase0-spot.json)；WSL 重启清除了 v1–v4 临时目录，文件保留崩溃前
+记录的有界指标，v5 原始输出仍在临时目录。阶段 0 的缺陷修补与摸底完成；C3/C5 的 SLA、收敛和
+完整交付必须在阶段 3 的 C1–C12 矩阵中关闭，不能记作已通过。
