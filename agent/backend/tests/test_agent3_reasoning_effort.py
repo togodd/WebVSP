@@ -3,7 +3,10 @@ from app.agent3 import langchain_engine
 
 
 def _effort(monkeypatch, value):
-    monkeypatch.setenv("WEBVSP_AGENT_REASONING_EFFORT", value)
+    if value is None:
+        monkeypatch.delenv("WEBVSP_AGENT_REASONING_EFFORT", raising=False)
+    else:
+        monkeypatch.setenv("WEBVSP_AGENT_REASONING_EFFORT", value)
     captured = {}
 
     class FakeChat:
@@ -24,6 +27,10 @@ def test_reasoning_can_be_turned_off(monkeypatch):
 
 def test_reasoning_effort_is_passed_through(monkeypatch):
     assert _effort(monkeypatch, "low")["reasoning_effort"] == "low"
+
+
+def test_an_unset_value_defaults_to_low(monkeypatch):
+    assert _effort(monkeypatch, None)["reasoning_effort"] == "low"
 
 
 def test_an_empty_value_sends_no_reasoning_field(monkeypatch):

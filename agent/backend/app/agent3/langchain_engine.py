@@ -110,8 +110,11 @@ def _to_langchain_model(state: Any, token: Any = None, run_id: str | None = None
     )
     _register_client(state, http_client, run_id)
     # Reasoning tokens are pure latency here: every turn already spends them parsing
-    # geometry the tools describe precisely. Keep a low effort and let callers raise it.
-    effort = os.environ.get("WEBVSP_AGENT_REASONING_EFFORT", "").strip().lower() or None
+    # geometry the tools describe precisely. Default to a bounded low effort; an
+    # explicit empty value still asks the provider to choose, and phase overrides
+    # remain available through the per-phase environment variables.
+    configured = os.environ.get("WEBVSP_AGENT_REASONING_EFFORT")
+    effort = "low" if configured is None else configured.strip().lower() or None
     return ChatOpenAI(
         model=config.model,
         base_url=config.base_url,

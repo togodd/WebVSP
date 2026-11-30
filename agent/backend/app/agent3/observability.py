@@ -58,10 +58,11 @@ def client() -> Client:
 def metadata(owner, thread, run) -> dict:
     config = getattr(getattr(owner.state, "llm", None), "config", None)
     variant = os.getenv("WEBVSP_AGENT_VARIANT", "v2")
+    effort = os.getenv("WEBVSP_AGENT_REASONING_EFFORT")
     return {"session_id": thread.id, "thread_id": thread.id, "project_id": thread.project_id,
             "webvsp_run_id": run.id, "prompt_version": variant, "toolset_version": variant,
             "model": getattr(config, "model", "unknown"),
-            "reasoning_effort": os.getenv("WEBVSP_AGENT_REASONING_EFFORT") or "provider_default",
+            "reasoning_effort": "low" if effort is None else effort or "provider_default",
             "case_id": os.getenv("WEBVSP_EVAL_CASE_ID", "") or (thread.title.split()[0] if os.getenv("WEBVSP_LANGSMITH_EVAL_RUN_ID") else ""),
             "eval_run_id": os.getenv("WEBVSP_LANGSMITH_EVAL_RUN_ID", "")}
 
