@@ -94,11 +94,19 @@ async function run(request: WorkerRequest): Promise<IsolatedResult> {
     if (request.kind === 'inspect') return await createInspector(model, hash)(request.query)
     if (request.kind === 'preview') {
       const preview = await measurements.collectGeometryMeshes()
+      let control_outlines: import('./types').IsolatedDesignPreview['control_outlines'] = []
+      const warnings: string[] = []
+      try {
+        control_outlines = await call('nativeControlOutlines')
+      } catch (error) {
+        warnings.push(`Control outlines were omitted: ${error instanceof Error ? error.message : String(error)}`)
+      }
       return {
         snapshotSha256: hash,
         meshes: preview.meshes,
         geometry_meshes: preview.geometry_meshes,
-        control_outlines: await call('nativeControlOutlines'),
+        control_outlines,
+        warnings,
       }
     }
     return await runSweep(engine, model, request, hash)

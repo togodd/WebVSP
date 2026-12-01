@@ -27,6 +27,7 @@ class RenderReceipt(Strict):
     bounds: dict[str, list[Number]]
     grid_spacing: Number = Field(gt=0)
     length_unit: str
+    warnings: list[str] = Field(default_factory=list, max_length=16)
     image: NativeProduct
 
 
@@ -47,4 +48,5 @@ def execute(tools, args: RenderInput):
     return _result('Rendered native top/side/front/isometric views', {'snapshot_sha256': source.content_hash,
         'view_image': _descriptor(artifact), 'width': width, 'height': height, 'bounds': receipt.bounds,
         'grid_spacing': receipt.grid_spacing, 'length_unit': receipt.length_unit,
+        'warnings': receipt.warnings,
         'annotation_scope': 'CG/NP markers are supplied coordinates, not inferred stability or mass results.'}, effect='committed')

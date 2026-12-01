@@ -292,6 +292,7 @@ export interface IsolatedDesignPreview {
   meshes: ArrayBuffer[]
   geometry_meshes: IsolatedGeometryMesh[]
   control_outlines: { geometry_id: string; subsurface_id: string; name: string; segments: [number,number,number][] }[]
+  warnings: string[]
 }
 
 export interface IsolatedBlankBase {
