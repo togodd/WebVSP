@@ -44,6 +44,7 @@ assert len(vsp.GetBoundingBox(wing['geom_id'])) == 6
 assert len(vsp.GetGeomXform(wing['geom_id'])) == 6
 assert isinstance(vsp.GetAttachFlag(wing['geom_id']), dict)
 assert vsp.GetParm('not-a-parameter', '') == ''
+assert len(vk.airfoil_profile(wing['geom_id'], .5)['stations']) == 2
 assert vsp.GetGeom(wing['geom_id']).GetID() == wing['geom_id']
 assert len(vsp.GetGeom(wing['geom_id']).GetBBox()) == 2
 assert isinstance(vsp.GetSubSurfIDs(wing['geom_id']), list)

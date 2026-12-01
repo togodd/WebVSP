@@ -472,6 +472,28 @@ def _bounded_coordinates(points, limit=17):
     return [points[index] for index in sorted(sample)]
 
 
+def _airfoil_station_indices(station, count):
+    """Normalize read-only station selection without inventing an airfoil."""
+    if station is None or (isinstance(station, str) and station.strip().lower() == 'all'):
+        return list(range(count))
+    # A fractional station would imply interpolation, which this helper does not
+    # provide. Return the actual physical stations instead of rejecting the query.
+    if isinstance(station, float):
+        return list(range(count))
+    if type(station) is int:
+        indices = [station]
+    else:
+        try:
+            indices = list(station)
+        except TypeError as error:
+            raise ValueError('airfoil station must be all, one integer, or integer indices') from error
+    if any(type(index) is not int for index in indices):
+        raise ValueError('airfoil station must contain integer indices')
+    if any(index < 0 or index >= count for index in indices):
+        raise ValueError('airfoil station must be in 0..%d' % (count - 1))
+    return indices
+
+
 def airfoil_profile(geom_id, station=None, include_points=False):
     """Read native section shape and profile parameters without guessing API type.
 
@@ -486,11 +508,9 @@ def airfoil_profile(geom_id, station=None, include_points=False):
         return {'geom_id': geom_id, 'station_count': 0, 'stations': []}
     surface = _api('GetXSecSurf')(geom_id, 0)
     count = _api('GetNumXSec')(surface)
-    indices = list(range(count)) if station is None else [station]
+    indices = _airfoil_station_indices(station, count)
     rows = []
     for index in indices:
-        if not isinstance(index, int) or not 0 <= index < count:
-            raise ValueError('airfoil station must be an integer in 0..%d' % (count - 1))
         section = _api('GetXSec')(surface, index)
         shape = int(_api('GetXSecShape')(section))
         parameters = {}
