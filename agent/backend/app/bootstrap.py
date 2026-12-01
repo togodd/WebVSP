@@ -1,6 +1,8 @@
 """Service assembly and shutdown; routes depend only on the assembled state."""
 
 from __future__ import annotations
+import threading
+import weakref
 from typing import Any
 from app.artifacts.store import ArtifactStore
 from app.compute.registry import HostRegistry
@@ -16,13 +18,30 @@ from app.tasks.runner import TaskRunner
 
 
 class AppState(ProjectEvidence):
+    _tracked: weakref.WeakSet[AppState] = weakref.WeakSet()
+    _tracked_lock = threading.Lock()
+
     def __init__(self, settings: Settings):
         self._closed = False
         try:
             self._initialize(settings)
+            with self._tracked_lock:
+                self._tracked.add(self)
         except Exception:
             self.close()
             raise
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, traceback):
+        self.close()
+        return False
+
+    @classmethod
+    def live_instances(cls) -> list[AppState]:
+        with cls._tracked_lock:
+            return list(cls._tracked)
 
     def _initialize(self, settings: Settings):
         load_env_file()
@@ -86,6 +105,8 @@ class AppState(ProjectEvidence):
         if self._closed:
             return
         self._closed = True
+        with self._tracked_lock:
+            self._tracked.discard(self)
         hosts = getattr(self, "hosts", None)
         if hosts is not None:
             hosts.close()
