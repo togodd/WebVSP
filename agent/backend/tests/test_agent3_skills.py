@@ -209,6 +209,19 @@ def test_model_sections_accepts_numeric_and_unambiguous_heading_selectors():
         skills.model_sections(body, "missing")
 
 
+def test_model_sections_fuzzy_matches_a_compound_native_topic():
+    body = (
+        "## Native SDK\n\nBuild with vspkit.\n\n"
+        "## Single-panel wings resolve the station for you\n\nUse station 1.\n\n"
+        "## Airfoils and controls\n\nLoad the .dat file.\n"
+    )
+    result = skills.model_sections(body, "native-airfoil-and-stations")
+    assert result["matched_sections"] == [1, 2, 3]
+    assert "vspkit" in result["body"]
+    assert "station 1" in result["body"]
+    assert ".dat" in result["body"]
+
+
 @pytest.mark.parametrize("selector", [0, -1, 2, False, True, 1.0])
 def test_model_sections_rejects_out_of_range_and_noninteger_selectors(selector):
     with pytest.raises(ValueError, match="可用分段数：1"):

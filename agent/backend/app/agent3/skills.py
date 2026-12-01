@@ -343,6 +343,43 @@ def model_sections(body: str, section: int | str | None = None) -> dict[str, Any
             if not matches:
                 matches = [entry for entry in sections
                            if entry["heading"] and requested.casefold() in entry["heading"].casefold()]
+            if len(matches) > 1:
+                headings = [entry["heading"] for entry in sections if entry["heading"]]
+                detail = "匹配多个分节：" + ", ".join(item["heading"] for item in matches)
+                raise ValueError(f"无效的 Skill 分节：{section}（{detail}；可用标题：{', '.join(headings)}）")
+            if not matches:
+                stop = {'and', 'the', 'for', 'with', 'from', 'into', 'skill'}
+                requested_words = {
+                    word[:-1] if len(word) > 3 and word.endswith('s') else word
+                    for word in re.findall(r'[a-z0-9]+|[\u4e00-\u9fff]+', requested.casefold())
+                    if word not in stop
+                }
+                fuzzy = []
+                for entry in sections:
+                    heading = entry.get("heading")
+                    if not heading:
+                        continue
+                    words = {
+                        word[:-1] if len(word) > 3 and word.endswith('s') else word
+                        for word in re.findall(r'[a-z0-9]+|[\u4e00-\u9fff]+', heading.casefold())
+                    }
+                    score = len(requested_words & words)
+                    if score:
+                        fuzzy.append((score, entry["index"], entry))
+                if fuzzy:
+                    chosen = [entry for _, _, entry in sorted(fuzzy)[:3]]
+                    chosen.sort(key=lambda entry: entry["index"])
+                    bodies = []
+                    for entry in chosen:
+                        start = starts[entry["index"] - 1]
+                        end = starts[entry["index"]] if entry["index"] < len(starts) else len(body)
+                        bodies.append(body[start:end].strip())
+                    return {
+                        "body": "\n\n".join(bodies),
+                        "sections": sections,
+                        "section": requested,
+                        "matched_sections": [entry["index"] for entry in chosen],
+                    }
             if len(matches) != 1:
                 headings = [entry["heading"] for entry in sections if entry["heading"]]
                 detail = "匹配多个分节：" + ", ".join(item["heading"] for item in matches) if matches \

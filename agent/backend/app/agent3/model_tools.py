@@ -72,10 +72,9 @@ def _inspect_spec(registry):
     return ToolSpec(
         name='vsp_inspect',
         description=(
-            'Read live, frozen-candidate or artifact evidence. Put action and fields at the top level. '
+            'Read live, frozen-candidate or artifact evidence. '
             'Actions: live ({}), geometry(model_ref,geometry_id,include), candidate(candidate_ref,geometry_id,include,offset,limit,parameter_query,parameter_names), '
-            'candidates(offset,limit), assets, artifact(artifact_ref,range,query), context. '
-            'Use artifact with a dotted query for large native-analysis JSON instead of re-running solvers.'
+            'candidates(offset,limit), assets, artifact(artifact_ref,range,query), context.'
         ),
         family='model', effect='read', approval='auto',
         parameters={
