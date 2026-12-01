@@ -2,7 +2,7 @@
 from __future__ import annotations
 import json
 from typing import Literal
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from app.agent3.convergence import CONCEPT_MAX_LOG10_RESIDUAL
 from app.agent3.engineering_tools import Identifier, Number, Strict, _result
 from .python_tool import PythonInput, execute as execute_python
@@ -13,6 +13,13 @@ class StudyVariable(Strict):
     lower: Number
     upper: Number
     points: int = Field(default=3, ge=2, le=12)
+
+    @field_validator('parameter_ref', mode='before')
+    @classmethod
+    def strip_geometry_prefix(cls, value):
+        if isinstance(value, str) and ':' in value:
+            return value.rsplit(':', 1)[-1]
+        return value
 
     @model_validator(mode='after')
     def ordered(self):

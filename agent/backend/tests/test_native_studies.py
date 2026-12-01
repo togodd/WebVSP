@@ -56,3 +56,15 @@ def test_target_solve_can_verify_constraints_after_bracketing():
     )
     study = StudyInput.model_validate(data)
     compile(study_code(study), '<target-constrained>', 'exec')
+
+
+def test_study_accepts_common_geometry_parameter_prefix():
+    study = StudyInput.model_validate({
+        'snapshot_ref': 'base',
+        'method': 'grid',
+        'variables': [{'parameter_ref': 'wing:parm123', 'lower': .4, 'upper': .7, 'points': 2}],
+        'metric': 'TotalArea',
+        'metric_geometry_id': 'wing',
+        'alpha_deg': 0.,
+    })
+    assert study.variables[0].parameter_ref == 'parm123'
