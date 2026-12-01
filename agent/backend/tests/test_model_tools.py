@@ -62,6 +62,19 @@ def test_flattened_action_fields_resolve_without_a_nested_arguments_object(regis
     assert stringified.arguments == {'name': 'stringified'}
 
 
+def test_schema_action_accepts_top_level_tool_and_empty_arguments(registry):
+    call = resolve_call(registry, ToolCall(
+        name='knowledge_skill',
+        arguments={
+            'action': 'schema',
+            'tool': 'vsp_design_study',
+            'arguments': {},
+        },
+    ))
+    assert call.name == '__schema__'
+    assert call.arguments == {'tool': 'vsp_design_study'}
+
+
 def test_skill_layout_sections_route_to_standalone_methods():
     from app.agent3.skills import route_section
     assert route_section('vsp-modeling-recipes', 'conventional')[0] == 'conventional-aircraft'

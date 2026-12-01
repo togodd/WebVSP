@@ -167,6 +167,30 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
         target = 'skill.load'
         allowed = set((registry.get(target).parameters.get('properties', {}) if registry.get(target) else {}))
         return call.model_copy(update={'name': target, 'arguments': {key: deepcopy(value) for key, value in args.items() if key in allowed}})
+    if (
+        call.name == 'knowledge_skill'
+        and args.get('action') == 'schema'
+        and isinstance(args.get('tool'), str)
+    ):
+        schema_args = {'tool': args['tool']}
+        nested = args.get('arguments')
+        if isinstance(nested, dict):
+            schema_args.update(nested)
+        elif isinstance(nested, str):
+            try:
+                parsed = json.loads(nested)
+            except (TypeError, ValueError) as error:
+                raise ToolError(
+                    'arguments must be a JSON object for schema lookup.',
+                    code='INVALID_ACTION',
+                ) from error
+            if not isinstance(parsed, dict):
+                raise ToolError(
+                    'arguments must be a JSON object for schema lookup.',
+                    code='INVALID_ACTION',
+                )
+            schema_args.update(parsed)
+        return call.model_copy(update={'name': '__schema__', 'arguments': schema_args})
     # Flattened high-frequency tools: action and fields are top-level, while the
     # legacy {action, arguments} shape above remains accepted for old checkpoints.
     if call.name in {'vsp_inspect','aircraft_sizing','vsp_compare','vsp_base',
