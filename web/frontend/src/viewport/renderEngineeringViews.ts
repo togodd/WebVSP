@@ -1,6 +1,7 @@
 /** Deterministic orthographic engineering views of native VSPM tessellation. */
 import * as THREE from 'three'
 import { decodeMesh } from '../api/mesh'
+import { isSoftwareWebGL } from './renderPolicy'
 
 export interface ViewAnnotations {
   length_unit: 'm' | 'ft' | 'native'
@@ -8,9 +9,41 @@ export interface ViewAnnotations {
   neutral_point?: [number, number, number]
 }
 
+let sharedRenderer: THREE.WebGLRenderer | undefined
+let sharedSoftware = false
+let releaseTimer: ReturnType<typeof setTimeout> | undefined
+
+function engineeringRenderer(): THREE.WebGLRenderer {
+  clearTimeout(releaseTimer)
+  if (sharedRenderer) return sharedRenderer
+  sharedSoftware = isSoftwareWebGL()
+  const renderer = new THREE.WebGLRenderer({
+    antialias: !sharedSoftware,
+    preserveDrawingBuffer: true,
+    powerPreference: sharedSoftware ? 'low-power' : 'high-performance',
+  })
+  renderer.setPixelRatio(1)
+  renderer.domElement.addEventListener('webglcontextlost', () => {
+    if (sharedRenderer === renderer) sharedRenderer = undefined
+    renderer.dispose()
+  }, { once: true })
+  sharedRenderer = renderer
+  return renderer
+}
+
+function releaseEngineeringRenderer() {
+  clearTimeout(releaseTimer)
+  releaseTimer = setTimeout(() => {
+    sharedRenderer?.dispose()
+    sharedRenderer?.forceContextLoss()
+    sharedRenderer = undefined
+  }, 60_000)
+}
+
 export async function renderEngineeringViews(buffers: ArrayBuffer[], annotations: ViewAnnotations, tile = 512,
   controls: { segments: [number,number,number][] }[] = [], baseBuffers: ArrayBuffer[] = []) {
   if (!Number.isInteger(tile) || tile < 256 || tile > 1024) throw new Error('View tile must be 256–1024 pixels')
+  const renderer = engineeringRenderer()
   const scene = new THREE.Scene()
   scene.background = new THREE.Color('#f5f7fa')
   scene.add(new THREE.HemisphereLight(0xffffff, 0x64748b, 2.8))
@@ -18,11 +51,12 @@ export async function renderEngineeringViews(buffers: ArrayBuffer[], annotations
   light.position.set(2, -3, 5)
   scene.add(light)
   const palette = ['#527f9c', '#ad684d', '#62865a', '#8669a6', '#aa872f', '#487f80']
-  const materials = buffers.map((_, index) => new THREE.MeshStandardMaterial({ color: palette[index % palette.length], side: THREE.DoubleSide, roughness: .8 }))
+  const materials = buffers.map((_, index) => sharedSoftware
+    ? new THREE.MeshLambertMaterial({ color: palette[index % palette.length], side: THREE.DoubleSide })
+    : new THREE.MeshStandardMaterial({ color: palette[index % palette.length], side: THREE.DoubleSide, roughness: .8 }))
   const baseMaterial = new THREE.MeshBasicMaterial({ color: '#79838d', wireframe: true, transparent: true, opacity: .28, depthWrite: false })
   const geometries: THREE.BufferGeometry[] = []
   const controlMaterial = new THREE.LineBasicMaterial({ color: '#e87916', depthTest: false })
-  let renderer: THREE.WebGLRenderer | undefined
   try {
     let vertices = 0
     for (const [part, buffer] of [...buffers,...baseBuffers].entries()) for (const surface of decodeMesh(buffer)) {
@@ -57,8 +91,6 @@ export async function renderEngineeringViews(buffers: ArrayBuffer[], annotations
     output.width = output.height = tile * 2
     const ctx = output.getContext('2d')
     if (!ctx) throw new Error('Engineering view canvas unavailable')
-    renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })
-    renderer.setPixelRatio(1)
     renderer.setSize(tile, tile, false)
     const half = radius * 1.22
     const camera = new THREE.OrthographicCamera(-half, half, half, -half, radius / 100, radius * 20)
@@ -139,7 +171,6 @@ export async function renderEngineeringViews(buffers: ArrayBuffer[], annotations
     for (const material of materials) material.dispose()
     controlMaterial.dispose()
     baseMaterial.dispose()
-    renderer?.dispose()
-    renderer?.forceContextLoss()
+    releaseEngineeringRenderer()
   }
 }
