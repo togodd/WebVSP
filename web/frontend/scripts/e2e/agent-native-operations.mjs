@@ -27,6 +27,10 @@ try {
     const wingPlanform = await api.inspectIsolatedDesign(snapshot, {
       geometry_id: wing, parameter_names: ['Root_Chord', 'Tip_Chord', 'Taper'], offset: 0, limit: 20,
     })
+    const wingUnion = await api.inspectIsolatedDesign(snapshot, {
+      geometry_id: wing, parameter_names: ['Root_Chord', 'TotalArea'],
+      parameter_query: 'Chord|Span|Area|Taper', offset: 0, limit: 20,
+    })
     const wingSource = await api.inspectIsolatedDesign(snapshot, {
       geometry_id: wing, section: { surface_index: 0, section_index: 0 },
       parameter_names: ['Root_Chord', 'Tip_Chord', 'Taper'], offset: 0, limit: 20,
@@ -76,7 +80,8 @@ print(json.dumps({'shape': vsp.GetXSecShape(station)}))
     api.disposeIsolatedEngines()
     return {
       readback: changed.readback, reopened: reopened.parameters, linked: linked.parameters,
-      wingPlanform: wingPlanform.parameters, wingSource: wingSource.parameters,
+      wingPlanform: wingPlanform.parameters, wingUnion: wingUnion.parameters,
+      wingSource: wingSource.parameters,
       native: JSON.parse(verify.stdout), airfoils,
     }
   })
@@ -87,8 +92,15 @@ print(json.dumps({'shape': vsp.GetXSecShape(station)}))
   assert.equal(evidence.reopened.find(p => p.name === 'PointMass').value, 4)
   assert.ok(evidence.wingPlanform.length > 0)
   assert.ok(evidence.wingPlanform.every(parameter => parameter.group !== 'XSec_0'))
+  assert.deepEqual(evidence.wingUnion.slice(0, 2).map(parameter => parameter.name), [
+    'Root_Chord', 'TotalArea',
+  ])
+  assert.ok(evidence.wingUnion.some(parameter => parameter.group === 'XSec_1'))
   assert.ok(evidence.wingSource.length > 0)
-  assert.ok(evidence.wingSource.every(parameter => parameter.group === 'XSec_0'))
+  assert.ok(
+    evidence.wingSource.every(parameter => parameter.group === 'XSec_0'),
+    JSON.stringify(evidence.wingSource),
+  )
   assert.deepEqual(evidence.airfoils.map(a => a.shape), [16,8,13,9,10,12])
   if (process.env.WEBVSP_EVIDENCE_PATH) await writeFile(process.env.WEBVSP_EVIDENCE_PATH, JSON.stringify(evidence, null, 2))
   console.log(JSON.stringify(evidence))

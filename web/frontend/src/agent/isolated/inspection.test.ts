@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
+import type { DesignParameter } from './types'
 import {
   isWingSourceStationParameter,
   matchesParameterQuery,
   parameterQueryTerms,
   rankParameters,
+  selectInspectionParameters,
 } from './inspection'
 
 describe('parameter query matching', () => {
@@ -71,6 +73,49 @@ describe('parameter query matching', () => {
     expect(ordered.slice(-2).map((p) => p.name)).toEqual([
       'RelativeDihedralFlag',
       'CapUMaxSweepFlag',
+    ])
+  })
+
+  it('keeps exact names first and unions them with a ranked query', () => {
+    const parameter = (
+      id: string,
+      name: string,
+      group: string,
+      type: number,
+      value: number,
+    ): DesignParameter => ({
+      id, name, group, groupName: group.startsWith('XSec_') ? 'XSec' : group,
+      type, active: true, value, container: id, lower: null, upper: null,
+    })
+    const catalogue = [
+      parameter('flag', 'RelativeTwistFlag', 'WingGeom', 2, 1),
+      parameter('total', 'TotalArea', 'WingGeom', 0, 2),
+      parameter('root', 'Root_Chord', 'XSec_1', 0, .5),
+      parameter('tip', 'Tip_Chord', 'XSec_1', 0, .3),
+      parameter('taper', 'Taper', 'XSec_1', 0, .6),
+      parameter('source', 'Root_Chord', 'XSec_0', 0, 1),
+    ]
+    const chosen = selectInspectionParameters(
+      [...catalogue],
+      'Wing',
+      ['TotalArea', 'Root_Chord'],
+      'Chord|Span|Area|Taper',
+    )
+    expect(chosen.parameters.slice(0, 3).map((parameter) => parameter.id)).toEqual([
+      'total',
+      'root',
+      'tip',
+    ])
+    expect(chosen.parameters.some((parameter) => parameter.id === 'source')).toBe(false)
+    expect(chosen.parameters.findIndex((parameter) => parameter.id === 'taper')).toBeGreaterThan(2)
+    const exactOnly = selectInspectionParameters(
+      catalogue,
+      'Wing',
+      ['TotalArea', 'Root_Chord'],
+    )
+    expect(exactOnly.parameters.map((parameter) => parameter.id)).toEqual([
+      'total',
+      'root',
     ])
   })
 })

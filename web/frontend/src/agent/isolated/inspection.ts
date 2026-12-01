@@ -112,6 +112,72 @@ export function matchesParameterQuery(
   return terms.some((term) => haystack.includes(term))
 }
 
+export function selectInspectionParameters(
+  catalogue: DesignParameter[],
+  geometryType: string,
+  parameterNames?: string[],
+  parameterQuery?: string,
+  explicitSection = false,
+): {
+  parameters: DesignParameter[]
+  ambiguousParameterNames: string[]
+  unmatchedParameterNames: string[]
+} {
+  const requested = [
+    ...new Set((parameterNames ?? []).map((name) => name.trim()).filter(Boolean)),
+  ]
+  if (!requested.length) {
+    const parameters = rankParameters(
+      geometryType,
+      visibleParameters(
+        geometryType,
+        catalogue.filter((parameter) => matchesParameterQuery(parameter, parameterQuery)),
+        explicitSection,
+      ),
+    )
+    return {
+      parameters,
+      ambiguousParameterNames: [],
+      unmatchedParameterNames: [],
+    }
+  }
+
+  const byName = new Map<string, DesignParameter[]>()
+  for (const parameter of catalogue) {
+    const key = parameter.name.toLowerCase()
+    byName.set(key, [...(byName.get(key) ?? []), parameter])
+  }
+  const matching = requested.flatMap(
+    (name) => (byName.get(name.toLowerCase()) ?? []).slice(0, 8),
+  )
+  const visibleExact = visibleParameters(geometryType, matching, explicitSection)
+  const selectedNames = new Map<string, number>()
+  for (const parameter of visibleExact) {
+    const key = parameter.name.toLowerCase()
+    selectedNames.set(key, (selectedNames.get(key) ?? 0) + 1)
+  }
+  const exactIds = new Set(visibleExact.map((parameter) => parameter.id))
+  const extra = parameterQueryTerms(parameterQuery).length
+    ? visibleParameters(
+        geometryType,
+        catalogue.filter(
+          (parameter) => !exactIds.has(parameter.id)
+            && matchesParameterQuery(parameter, parameterQuery),
+        ),
+        explicitSection,
+      )
+    : []
+  return {
+    parameters: [...visibleExact, ...rankParameters(geometryType, extra)],
+    ambiguousParameterNames: requested.filter(
+      (name) => (selectedNames.get(name.toLowerCase()) ?? 0) > 1,
+    ),
+    unmatchedParameterNames: requested.filter(
+      (name) => !selectedNames.get(name.toLowerCase()),
+    ),
+  }
+}
+
 export function createInspector(model: ModelQueries, snapshotSha256: string) {
   const {
     call,
@@ -278,43 +344,20 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
     let ambiguousNames: string[] | undefined
     let unmatchedNames: string[] | undefined
     if (query.parameter_names) {
-      const requested = [
-        ...new Set(query.parameter_names.map((name) => name.trim()).filter(Boolean)),
-      ]
       const catalogue: DesignParameter[] = []
       for (let i = 0; i < ids.length; i += 64)
         catalogue.push(...(await getParms(ids.slice(i, i + 64))))
-      const byName = new Map<string, DesignParameter[]>()
-      for (const parameter of catalogue) {
-        const key = parameter.name.toLowerCase()
-        byName.set(key, [...(byName.get(key) ?? []), parameter])
-      }
-      // Never silently keep the last duplicate: one name can exist on every panel.
-      const matching = requested.flatMap(
-        (name) => (byName.get(name.toLowerCase()) ?? []).slice(0, 8),
+      const chosen = selectInspectionParameters(
+        catalogue,
+        geometry.type,
+        query.parameter_names,
+        query.parameter_query,
+        !!station,
       )
-      const visibleExact = visibleParameters(geometry.type, matching, !!station)
-      const selectedNames = new Map<string, number>()
-      for (const parameter of visibleExact) {
-        const key = parameter.name.toLowerCase()
-        selectedNames.set(key, (selectedNames.get(key) ?? 0) + 1)
-      }
-      ambiguousNames = requested.filter((name) => (selectedNames.get(name.toLowerCase()) ?? 0) > 1)
-      unmatchedNames = requested.filter((name) => !selectedNames.get(name.toLowerCase()))
-      let combined = visibleExact
-      if (terms.length) {
-        const exactIds = new Set(visibleExact.map((parameter) => parameter.id))
-        const queryExtra = visibleParameters(
-          geometry.type,
-          catalogue.filter(
-            (parameter) => !exactIds.has(parameter.id) && matchesParameterQuery(parameter, terms.join(' ')),
-          ),
-          !!station,
-        )
-        combined = [...visibleExact, ...rankParameters(geometry.type, queryExtra)]
-      }
-      total = combined.length
-      selected = page(combined)
+      ambiguousNames = chosen.ambiguousParameterNames
+      unmatchedNames = chosen.unmatchedParameterNames
+      total = chosen.parameters.length
+      selected = page(chosen.parameters)
     } else if (terms.length) {
       const matches: DesignParameter[] = []
       for (let i = 0; i < ids.length; i += 64) {
