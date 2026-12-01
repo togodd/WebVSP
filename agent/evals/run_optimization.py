@@ -73,10 +73,6 @@ def main():
     selected = [case for case in specs if case['id'] in args.cases.split(',')]
     if len(selected) == 1:
         env['WEBVSP_EVAL_CASE_ID'] = selected[0]['id']
-        env['WEBVSP_EVAL_MAX_MODEL_CALLS'] = str(selected[0]['max_model_calls'])
-        env['WEBVSP_EVAL_OUTPUT_PATHS'] = json.dumps(selected[0].get('output_paths', []))
-        env['WEBVSP_EVAL_REQUIRED_TOOLS'] = json.dumps(selected[0].get('required_tools', []))
-        env['WEBVSP_EVAL_REQUIRED_ANALYSES'] = json.dumps(selected[0].get('required_analyses', []))
     (args.output/'manifest.json').write_text(json.dumps({
         'variant':args.variant,
         'source_commit':(args.source/'.eval-revision').read_text().strip() if (args.source/'.eval-revision').exists()

@@ -139,7 +139,7 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
             "vk.add_control_surface(geom_id,name,u_start,u_end,chord_frac,mode,group_name); pitch/roll/yaw/elevon and elevator/aileron/rudder aliases; "
             "vk.set_airfoil(geom_id,spec); vk.set_mass_props(geom_id,mass_kg=,density=,mass_area=,cg=,shell=); "
             "vk.vspaero_settings(); vk.configure_vspaero(mode='vlm|panel',**settings); vk.model_summary(); vk.airfoil_profile(geom_id,station,include_points); vk.translate_geometry(geom_id,dx,dy,dz); vk.find_api(k); "
-            "add_* uses geom_id. Every write is read back. Globals fresh; packages persist. Network/storage blocked.",
+            "add_* uses geom_id. Every write is read back. Only the .vsp3 snapshot persists across calls; temporary /work files are fresh, so create and consume a .dat in the same script. Globals are fresh; packages persist. Network/storage blocked.",
             host="page", effect="artifact", approval="auto", timeout_s=300)
         from .comp_mass import CompMassInput, calculate
         self.register("geometry_comp_mass", CompMassInput, lambda a: calculate(self, a),

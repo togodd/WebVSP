@@ -54,72 +54,20 @@ def test_large_model_summary_keeps_compact_ids_and_dimensions():
     assert len(json.dumps(compact, ensure_ascii=False).encode()) <= 4000
 
 
-def test_evaluation_context_warns_before_the_model_call_budget_is_exhausted(monkeypatch):
-    from app.agent3.agent_context import evaluation_delivery_mode, task_brief
+def test_task_brief_uses_internal_budget_and_ignores_evaluation_controls(monkeypatch):
+    from app.agent3.agent_context import task_brief
 
-    monkeypatch.setenv('WEBVSP_EVAL_MAX_MODEL_CALLS', '18')
-    monkeypatch.setenv('WEBVSP_EVAL_OUTPUT_PATHS', '["/work/deliverable.vsp3"]')
-    monkeypatch.setenv('WEBVSP_EVAL_REQUIRED_TOOLS', '["vsp_analyze","vsp_mission"]')
-    monkeypatch.setenv('WEBVSP_EVAL_REQUIRED_ANALYSES', '["wave_drag"]')
+    monkeypatch.setenv('WEBVSP_EVAL_MAX_MODEL_CALLS', '1')
+    monkeypatch.setenv('WEBVSP_EVAL_OUTPUT_PATHS', '["/work/required.vsp3"]')
+    monkeypatch.setenv('WEBVSP_EVAL_REQUIRED_TOOLS', '["vsp_mission"]')
     task = {'status': 'active', 'objective': 'Build', 'stages': [], 'constraints': [], 'evidence_refs': [],
-            'budget': {'analysis_used': 0, 'analysis_limit': 12, 'model_used': 15, 'model_limit': 96}}
+            'budget': {'analysis_used': 0, 'analysis_limit': 12, 'model_used': 15, 'model_limit': 20}}
     brief = json.loads(task_brief(task))
-    assert brief['delivery_window'].startswith('Evaluation limit leaves 3 model calls')
-    assert brief['required_outputs'] == ['/work/deliverable.vsp3']
-    assert 'workspace_save_candidate' in brief['delivery_action']
-    assert brief['required_tools'] == ['vsp_analyze', 'vsp_mission']
-    assert brief['required_analyses'] == ['wave_drag']
-    task['budget']['model_used'] = 14
-    assert evaluation_delivery_mode(task) == 'deliver'
-    deliver_brief = json.loads(task_brief(task))
-    assert 'required_tools' in deliver_brief['delivery_action']
-    task['budget']['model_used'] = 12
-    assert evaluation_delivery_mode(task) is None
-    task['budget']['model_used'] = 15
-    assert evaluation_delivery_mode(task) == 'deliver'
-    task['budget']['model_used'] = 16
-    assert evaluation_delivery_mode(task) == 'save'
-    task['budget']['model_used'] = 17
-    assert evaluation_delivery_mode(task) == 'save'
-    task['budget']['model_used'] = 18
-    assert evaluation_delivery_mode(task) == 'final'
-    task['budget']['model_used'] = 10
-    assert 'delivery_window' not in json.loads(task_brief(task))
+    assert brief['delivery_window'].startswith('Task budget leaves 5 model calls')
+    assert {'required_outputs', 'required_tools', 'required_analyses'}.isdisjoint(brief)
 
 
-def test_evaluation_output_paths_are_restricted_to_workspace(monkeypatch):
-    from app.agent3.agent_context import evaluation_output_paths
-
-    monkeypatch.setenv("WEBVSP_EVAL_OUTPUT_PATHS", json.dumps([
-        "/work/required.vsp3", "../escape.vsp3", 7, "/tmp/not-workspace.vsp3",
-    ]))
-    assert evaluation_output_paths() == ["/work/required.vsp3"]
-
-
-def test_evaluation_requirements_track_success_and_required_analyses(monkeypatch):
-    from app.agent3.agent_context import evaluation_missing_requirements
-
-    monkeypatch.setenv("WEBVSP_EVAL_REQUIRED_TOOLS", '["vsp_analyze","vsp_mission","vsp_render_views"]')
-    monkeypatch.setenv("WEBVSP_EVAL_REQUIRED_ANALYSES", '["blade_element","wave_drag"]')
-    messages = [
-        ToolMessage(
-            name="vsp_analyze", tool_call_id="ok", content="{}",
-            artifact={"ok": True, "tool": "vsp_analyze", "data": {"batch": [
-                {"analysis": "blade_element"},
-            ]}},
-        ),
-        ToolMessage(
-            name="vsp_mission", tool_call_id="failed", content="{}", status="error",
-            artifact={"ok": False, "tool": "vsp_mission"},
-        ),
-    ]
-    assert evaluation_missing_requirements(messages) == {
-        "tools": ["vsp_mission", "vsp_render_views"],
-        "analyses": ["wave_drag"],
-    }
-
-
-def test_requirements_window_hides_optional_tools_until_the_workflow_is_complete(monkeypatch):
+def test_agent_context_does_not_filter_tools_or_inject_evaluation_requirements(monkeypatch):
     from copy import copy
     from app.agent3.agent_context import AgentContextMiddleware
 
@@ -142,22 +90,22 @@ def test_requirements_window_hides_optional_tools_until_the_workflow_is_complete
             result = copy(self)
             result.__dict__.update(values)
             return result
-    messages = [
-        ToolMessage(name="vsp_render_views", tool_call_id="render", content="{}",
-                    artifact={"ok": True, "tool": "vsp_render_views", "data": {}}),
-        ToolMessage(name="vsp_analyze", tool_call_id="analysis", content="{}",
-                    artifact={"ok": True, "tool": "vsp_analyze", "data": {"analysis": "blade_element"}}),
-    ]
+    tools = [SimpleNamespace(name=name) for name in ("vsp_mission", "calculate", "workspace_save_candidate")]
     request = Request(
-        messages=messages,
-        tools=[SimpleNamespace(name=name) for name in ("vsp_mission", "calculate", "workspace_save_candidate")],
+        messages=[],
+        tools=tools,
         system_message=None,
     )
     captured = {}
     AgentContextMiddleware(owner, SimpleNamespace(id="thread", project_id="project")).wrap_model_call(
         request, lambda value: captured.setdefault("request", value)
     )
-    assert [tool.name for tool in captured["request"].tools] == ["vsp_mission"]
+    assert captured["request"].tools == tools
+    system_text = " ".join(
+        block["text"] for block in captured["request"].system_message.content_blocks
+    )
+    assert "required_tools" not in system_text
+    assert "评测必做项" not in system_text
 
 
 def test_failed_skill_load_cannot_satisfy_method_precondition():

@@ -29,7 +29,7 @@ from langgraph.types import Command
 
 from app.agent3.observability import TraceMiddleware, traced_turn
 from app.agent3.text_tool_calls import TextToolCallMiddleware
-from app.agent3.agent_context import AGENT_PROMPT, AgentContextMiddleware, evaluation_model_calls_remaining
+from app.agent3.agent_context import AGENT_PROMPT, AgentContextMiddleware, model_calls_remaining
 from app.agent3.browser_target import READ_ONLY_CALLS, call_browser
 from app.agent3.models import Run, ToolCall
 from app.agent3.runtime import Runtime
@@ -768,7 +768,7 @@ class LangChainRuntime(Runtime):
                        event.payload.get("reason") == "final_repair_requested"
                        for event in self.store.list_events(thread.id))
         task = self.tasks.current(thread.id) if hasattr(self, "tasks") else None
-        remaining = evaluation_model_calls_remaining(task)
+        remaining = model_calls_remaining(task)
         repair_budget_available = remaining is None or remaining > 0
         if findings and not previous and repair_budget_available:
             self.store.append_event(thread.id, "verification_warning", {
@@ -793,7 +793,7 @@ class LangChainRuntime(Runtime):
         elif findings and not previous:
             self.store.append_event(thread.id, "verification_warning", {
                 "reason":"final_repair_skipped",
-                "warnings":["The evaluation model-call limit is exhausted; the draft was not repaired by another model call."],
+                "warnings":["The task model-call budget is exhausted; the draft was not repaired by another model call."],
                 "findings":[item.as_dict() for item in findings]}, run.id)
         if findings:
             warnings = [item.detail for item in findings]

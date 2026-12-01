@@ -56,15 +56,15 @@ def test_repair_cannot_dispatch_tools_or_write_memory(tmp_path):
     assert len(answers)==1 and '工程审校告警' in answers[0]
 
 
-def test_evaluation_budget_does_not_fund_an_extra_repair_call(tmp_path, monkeypatch):
+def test_evaluation_environment_cannot_rewrite_the_internal_repair_budget(tmp_path, monkeypatch):
     monkeypatch.setenv('WEBVSP_EVAL_MAX_MODEL_CALLS', '1')
     bad='翼载91.64 N/m² = 934 Pa。'
     good='翼载91.64 N/m² = 91.64 Pa。'
     events,model,task=execute(tmp_path,[AIMessage(content=bad),AIMessage(content=good)])
     answers=[e.payload['content'] for e in events if e.type=='assistant_message']
-    assert len(model.requests)==task['budget']['model_used']==1
-    assert len(answers)==1 and '工程审校告警' in answers[0]
-    assert any(e.type=='verification_warning' and e.payload.get('reason')=='final_repair_skipped' for e in events)
+    assert len(model.requests)==task['budget']['model_used']==2
+    assert answers==[good]
+    assert not any(e.type=='verification_warning' and e.payload.get('reason')=='final_repair_skipped' for e in events)
 
 
 def test_coefficient_ratio_review_keeps_distinct_design_points_separate():
