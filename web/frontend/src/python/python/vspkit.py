@@ -137,6 +137,34 @@ def _symmetry_mask(sym):
     return normalized, masks[normalized]
 
 
+def _airfoil_sides_from_file(path):
+    """Parse an already normalized closed plot into native upper/lower arrays."""
+    points = []
+    with open(path, 'r', encoding='utf-8') as handle:
+        for line in handle:
+            match = re.match(r'^\s*([-+]?\d+(?:\.\d*)?(?:[eE][-+]?\d+)?)\s+'
+                             r'([-+]?\d+(?:\.\d*)?(?:[eE][-+]?\d+)?)\s*$', line)
+            if match:
+                x, y = float(match.group(1)), float(match.group(2))
+                if math.isfinite(x) and math.isfinite(y):
+                    points.append((x, y))
+    if len(points) >= 2 and all(float(int(value)) == value for value in points[0]):
+        upper_count, lower_count = (int(value) for value in points[0])
+        if upper_count > 0 and lower_count > 0 and len(points) - 1 == upper_count + lower_count:
+            points = points[1:]
+    if len(points) < 6 or any(not -1e-6 <= x <= 1 + 1e-6 or abs(y) > 1 for x, y in points):
+        raise ValueError('Airfoil file needs a normalized closed x/y contour')
+    points = [(min(1.0, max(0.0, x)), y) for x, y in points]
+    leading = min(range(len(points)), key=lambda index: points[index][0])
+    if leading == 0 or leading == len(points) - 1:
+        raise ValueError('Airfoil contour has no interior leading-edge point')
+    upper = list(reversed(points[:leading + 1]))
+    lower = points[leading:]
+    if upper[0][0] != 0 or upper[-1][0] != 1 or lower[0][0] != 0 or lower[-1][0] != 1:
+        raise ValueError('Airfoil contour must run trailing-edge -> leading-edge -> trailing-edge')
+    return [[x, y, 0] for x, y in upper], [[x, y, 0] for x, y in lower]
+
+
 def _set(geom_id, name, group, value):
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         raise ValueError('A finite numeric parameter value is required')
@@ -333,7 +361,14 @@ def set_airfoil(geom_id, spec, stations=None):
                 if len(actual) != len(coefs) or any(abs(a-b) > 1e-9 for a,b in zip(actual,coefs)):
                     raise ValueError('Native CST coefficient readback mismatch')
         elif kind == 'dat_file':
-            vsp.ReadFileAirfoil(section, spec['path'])
+            try:
+                vsp.ReadFileAirfoil(section, spec['path'])
+            except Exception:
+                # Agents commonly write a plain closed contour without the
+                # Selig count line. Native point loading preserves the exact
+                # coordinates and avoids a provider-side retry loop.
+                upper_points, lower_points = _airfoil_sides_from_file(spec['path'])
+                vsp.SetAirfoilPnts(section, upper_points, lower_points)
             if not vsp.GetAirfoilUpperPnts(section) or not vsp.GetAirfoilLowerPnts(section):
                 raise ValueError('Native airfoil file did not produce coordinates')
         elif kind == 'points':

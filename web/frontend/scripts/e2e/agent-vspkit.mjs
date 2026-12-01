@@ -90,9 +90,8 @@ print(json.dumps(vk.set_mass_props(w['geom_id'],mass_kg=12,cg=(.2,0,0))))
 import json
 with open('/work/concept.dat', 'w') as f:
     f.write('NACA 0012 concept\\n')
-    f.write('5.0 5.0\\n')
-    for x, z in [(0,0),(.25,.06),(.5,.06),(.75,.03),(1,0),
-                 (0,0),(.25,-.06),(.5,-.06),(.75,-.03),(1,0)]:
+    for x, z in [(1,0),(.75,.03),(.5,.06),(.25,.06),(0,0),
+                 (.25,-.06),(.5,-.06),(.75,-.03),(1,0)]:
         f.write('%s %s\\n' % (x,z))
 w = vk.add_wing('DAT wing', 4, 2)
 result = vk.set_airfoil(w['id'], {'file':'/work/concept.dat'})
