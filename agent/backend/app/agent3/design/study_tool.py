@@ -81,7 +81,6 @@ class StudyInput(FlightSettings):
         metrics={self.metric,*(c.metric for c in self.constraints)}
         if metrics & {'TotalArea','TotalSpan'} and not self.metric_geometry_id:
             raise ValueError('Geometry metrics need metric_geometry_id')
-        if self.constraints and self.method=='target': raise ValueError('Use constrained minimize/maximize or grid')
         if 'static_margin' in metrics and self.alpha_deg+self.alpha_step_deg>30:
             raise ValueError('Static-margin second alpha must remain within 30 degrees')
         if self.method == 'grid':

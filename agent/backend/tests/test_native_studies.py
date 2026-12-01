@@ -45,3 +45,14 @@ def test_multivariable_constraints_validate_and_compile():
     compile(study_code(StudyInput(**data)),'<constrained>','exec')
     with pytest.raises(ValidationError,match='at least one'):
         StudyInput(**{**data,'constraints':[dict(metric='cl')]})
+
+
+def test_target_solve_can_verify_constraints_after_bracketing():
+    data = dict(
+        snapshot_ref='s', method='target',
+        variables=[dict(parameter_ref='chord', lower=.4, upper=.7)],
+        metric='TotalArea', metric_geometry_id='wing', target=2.2, alpha_deg=0.,
+        constraints=[dict(metric='TotalSpan', lower=4., upper=4.)],
+    )
+    study = StudyInput.model_validate(data)
+    compile(study_code(study), '<target-constrained>', 'exec')
