@@ -98,12 +98,14 @@ def test_mkdir_partial_creation_is_not_reported_as_no_change(bench):
 def test_candidate_save_guidance_distinguishes_live_read_and_unknown(bench):
     save = registry(bench).get("workspace_save_candidate").description
     read = registry(bench).get("workspace_read").description
-    assert "Use this tool first" in save and "Do not preview or inspect" in save
+    assert ("Use this tool first" in save or "Use first" in save) and (
+        "Do not preview or inspect" in save or "Do not preview/inspect" in save
+    )
     assert "durability_status=verified" in save and "requested path" in save
     assert "durability is unconfirmed" in save and "Do not retry automatically" in save
     assert "does not verify browser persistence" in read
     # The operation-specific result vocabulary belongs to the tool, not the global instructions.
-    assert "副作用未知时先核对回执，不自动重写" in AGENT_PROMPT
+    assert "先核对回执，不自动重写" in AGENT_PROMPT
     assert "durability_status" not in AGENT_PROMPT
 
 

@@ -114,6 +114,7 @@ class InspectionTools:
             or (reply.section_id is not None) != (args.section is not None)
             or (
                 args.parameter_names is not None
+                and args.parameter_query is None
                 and not {p.name.casefold() for p in reply.parameters}
                 <= {name.casefold() for name in args.parameter_names}
             )

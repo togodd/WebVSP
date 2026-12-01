@@ -207,8 +207,6 @@ class InspectCandidate(CandidateRef):
                 "A geometry_id is required for section or parameter queries. Call inspect with no "
                 "geometry_id first to list the candidate's geometries and their ids."
             )
-        if self.parameter_query is not None and self.parameter_names is not None:
-            raise ValueError("Use exact parameter_names or parameter_query, not both.")
         if self.parameter_names is not None:
             # A repeated name asks for the same value twice; keep the first and read on.
             seen: set[str] = set()

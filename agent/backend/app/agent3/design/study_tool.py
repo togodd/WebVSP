@@ -467,10 +467,43 @@ report={'method':'native_design_study' ,'search':cfg['method'],'metric':cfg['met
 import pathlib
 pathlib.Path('/work/study-selected.vsp3').write_bytes(best['_bytes'])
 vsp.ClearVSPModel(); vsp.ReadVSPFile('/work/study-selected.vsp3')
+final_geometry=None
+target_geom=cfg.get('metric_geometry_id')
+if target_geom and target_geom in set(vsp.FindGeoms()):
+    totals={}
+    for key in ('TotalSpan','TotalArea','TotalChord','TotalAR','TotalProjectedSpan','TotalLength'):
+        parm=vsp.FindParm(target_geom,key,'WingGeom') or vsp.FindParm(target_geom,key,'Design')
+        if parm:
+            val=vsp.GetParmVal(parm)
+            if math.isfinite(val): totals[key]=float(val)
+    panels={}
+    panel_keys={'Span','Area','Root_Chord','Tip_Chord','Taper','Avg_Chord','Sweep','Dihedral','Twist'}
+    for parm in vsp.GetGeomParmIDs(target_geom):
+        grp=vsp.GetParmDisplayGroupName(parm) or vsp.GetParmGroupName(parm)
+        nm=vsp.GetParmName(parm)
+        if grp and grp.startswith('XSec_') and grp!='XSec_0' and nm in panel_keys and vsp.GetParmActiveFlag(parm):
+            val=vsp.GetParmVal(parm)
+            if math.isfinite(val): panels.setdefault(grp,{})[nm]=float(val)
+    airfoils=[]
+    if vsp.GetNumXSecSurfs(target_geom)>0:
+        surf=vsp.GetXSecSurf(target_geom,0)
+        for idx in range(vsp.GetNumXSec(surf)):
+            sec=vsp.GetXSec(surf,idx)
+            airfoils.append({'station':idx,'shape':int(vsp.GetXSecShape(sec))})
+    final_geometry={
+        'geom_id':target_geom,
+        'name':vsp.GetGeomName(target_geom),
+        'type':vsp.GetGeomTypeName(target_geom),
+        'totals':totals,
+        'panels':panels,
+        'airfoils':airfoils,
+    }
 report['geometry_preparations']=geometry_preparations
 report['constraints']=cfg.get('constraints',[])
 report['samples']=[{k:v for k,v in row.items() if k!='_bytes'} for row in samples]
 report['best']={k:v for k,v in best.items() if k!='_bytes'}
+if final_geometry is not None:
+    report['final_geometry']=final_geometry
 print('WEBVSP_STUDY_REPORT='+json.dumps(report,allow_nan=False))
 '''
 

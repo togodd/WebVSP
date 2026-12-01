@@ -158,32 +158,75 @@ _AIRFOIL_NUMBER = re.compile(
 )
 
 
+def _collapse_consecutive_duplicates(points, eps=1e-10):
+    deduped = []
+    for x, z in points:
+        if deduped and abs(x - deduped[-1][0]) <= eps and abs(z - deduped[-1][1]) <= eps:
+            continue
+        deduped.append((x, z))
+    return deduped
+
+
+def _orient_le_to_te(side):
+    if len(side) >= 2 and side[0][0] > side[-1][0]:
+        return list(reversed(side))
+    return list(side)
+
+
+def _assign_upper_lower(side_a, side_b):
+    mean_a = sum(z for _, z in side_a) / len(side_a)
+    mean_b = sum(z for _, z in side_b) / len(side_b)
+    if abs(mean_a - mean_b) > 1e-12:
+        return (side_a, side_b) if mean_a >= mean_b else (side_b, side_a)
+    max_a = max(z for _, z in side_a)
+    max_b = max(z for _, z in side_b)
+    return (side_a, side_b) if max_a >= max_b else (side_b, side_a)
+
+
 def _normalized_airfoil_sides(upper, lower):
     """Validate ordered, closed normalized airfoil sides and return native vec3d rows."""
     def normalize(side, name):
-        rows = [(float(x), float(z)) for x, z in side]
-        if not 3 <= len(rows) <= 2048:
-            raise ValueError('Airfoil %s surface needs 3..2048 coordinate pairs' % name)
-        if any(not math.isfinite(x) or not math.isfinite(z) for x, z in rows):
+        raw = [(float(x), float(z)) for x, z in side]
+        if any(not math.isfinite(x) or not math.isfinite(z) for x, z in raw):
             raise ValueError('Airfoil coordinates must be finite')
+        rows = _collapse_consecutive_duplicates(raw)
+        if not 3 <= len(rows) <= 2048:
+            raise ValueError('Airfoil %s surface needs 3..2048 coordinate pairs (got %d)' % (name, len(rows)))
         if any(x < -1e-7 or x > 1 + 1e-7 for x, _ in rows):
-            raise ValueError('Airfoil x coordinates must lie in 0..1')
+            bad_x = next(x for x, _ in rows if x < -1e-7 or x > 1 + 1e-7)
+            raise ValueError('Airfoil x coordinates must lie in 0..1 (found x=%.6g)' % bad_x)
         if any(abs(z) > 2 for _, z in rows):
-            raise ValueError('Airfoil ordinates are implausibly large for a normalized contour')
+            bad_z = next(z for _, z in rows if abs(z) > 2)
+            raise ValueError('Airfoil ordinates are implausibly large for a normalized contour (found y=%.6g)' % bad_z)
         rows = [(min(1.0, max(0.0, x)), z) for x, z in rows]
         if abs(rows[0][0]) > 1e-7 or abs(rows[-1][0] - 1) > 1e-7:
-            raise ValueError('Airfoil %s surface must run from leading edge to trailing edge' % name)
-        if any(left[0] >= right[0] - 1e-9 for left, right in zip(rows, rows[1:])):
-            raise ValueError('Airfoil %s x coordinates must increase strictly from LE to TE' % name)
+            raise ValueError(
+                'Airfoil %s surface must run from leading edge (x=0) to trailing edge (x=1); '
+                'got x_start=%.6g, x_end=%.6g' % (name, rows[0][0], rows[-1][0])
+            )
+        for index, (left, right) in enumerate(zip(rows, rows[1:])):
+            if left[0] >= right[0] - 1e-9:
+                raise ValueError(
+                    'Airfoil %s x coordinates must increase strictly from LE to TE '
+                    '(index %d->%d: x=%.6g -> %.6g)' % (name, index, index + 1, left[0], right[0])
+                )
         return rows
 
     upper = normalize(upper, 'upper')
     lower = normalize(lower, 'lower')
     tolerance = 5e-6
-    if abs(upper[-1][1] - lower[-1][1]) > tolerance:
-        raise ValueError('Airfoil upper/lower trailing edges do not form a closed contour')
-    if abs(upper[0][1] - lower[0][1]) > tolerance:
-        raise ValueError('Airfoil upper/lower leading edges do not share one point')
+    te_gap = abs(upper[-1][1] - lower[-1][1])
+    if te_gap > tolerance:
+        raise ValueError(
+            'Airfoil upper/lower trailing edges do not form a closed contour '
+            '(y_upper=%.6g, y_lower=%.6g, gap=%.6g)' % (upper[-1][1], lower[-1][1], te_gap)
+        )
+    le_gap = abs(upper[0][1] - lower[0][1])
+    if le_gap > tolerance:
+        raise ValueError(
+            'Airfoil upper/lower leading edges do not share one point '
+            '(y_upper=%.6g, y_lower=%.6g, gap=%.6g)' % (upper[0][1], lower[0][1], le_gap)
+        )
     return (
         [[x, z, 0.0] for x, z in upper],
         [[x, z, 0.0] for x, z in lower],
@@ -191,11 +234,14 @@ def _normalized_airfoil_sides(upper, lower):
 
 
 def _airfoil_sides_from_file(path):
-    """Parse Selig or Lednicer text with zero or more non-numeric header lines.
+    """Parse Selig, Lednicer, or LE-first closed airfoil text with 0+ header lines.
 
-    Selig files are one TE -> LE -> TE contour. Lednicer files have upper and
-    lower counts before separate surface blocks. The returned lists always run
-    TE -> LE -> TE in native ``vec3d`` form.
+    Accepts:
+    - Selig closed contours (TE -> LE -> TE, optional leading point-count header)
+    - Lednicer two-block files (with or without upper/lower count row)
+    - Closed LE -> TE -> LE contours (with or without repeated final LE point)
+    Consecutive duplicate points are safely collapsed. Returns native ``vec3d``
+    lists (upper, lower), both ordered LE (x=0) -> TE (x=1).
     """
     rows = []
     with open(path, 'r', encoding='utf-8') as handle:
@@ -232,16 +278,49 @@ def _airfoil_sides_from_file(path):
             and 3 <= int(counts[1]) <= 2048
             and len(rows) - split - 1 == int(counts[0]) + int(counts[1])
         ):
-            upper = list(reversed(rows[split + 1:split + 1 + int(counts[0])]))
-            lower = rows[split + 1 + int(counts[0]):]
+            block_a = _orient_le_to_te(rows[split + 1:split + 1 + int(counts[0])])
+            block_b = _orient_le_to_te(rows[split + 1 + int(counts[0]):])
+            upper, lower = _assign_upper_lower(block_a, block_b)
             return _normalized_airfoil_sides(upper, lower)
 
+    rows = _collapse_consecutive_duplicates(rows)
+    if len(rows) < 5:
+        raise ValueError('Airfoil file has fewer than 5 distinct coordinate pairs')
+
+    # Case 1: Classic Selig TE -> LE -> TE single loop (interior leading edge).
     leading = min(range(len(rows)), key=lambda index: rows[index][0])
-    if leading == 0 or leading == len(rows) - 1:
-        raise ValueError('Airfoil contour has no interior leading-edge point')
-    upper = list(reversed(rows[:leading + 1]))
-    lower = rows[leading:]
-    return _normalized_airfoil_sides(upper, lower)
+    if 0 < leading < len(rows) - 1 and rows[leading][0] <= 1e-6:
+        side_a = _orient_le_to_te(rows[:leading + 1])
+        side_b = _orient_le_to_te(rows[leading:])
+        upper, lower = _assign_upper_lower(side_a, side_b)
+        return _normalized_airfoil_sides(upper, lower)
+
+    # Case 2: LE-first closed loop (LE -> TE -> LE) or headerless two-block (LE -> TE, LE -> TE).
+    if rows[0][0] <= 1e-6:
+        te_index = next(
+            (index for index in range(2, len(rows) - 1) if rows[index][0] >= 1.0 - 1e-6),
+            None,
+        )
+        if te_index is not None:
+            side_a = list(rows[:te_index + 1])
+            tail = list(rows[te_index + 1:])
+            if len(tail) >= 3 and tail[0][0] <= 1e-6 and tail[-1][0] >= 1.0 - 1e-6:
+                side_b = tail
+            else:
+                side_b = [rows[te_index]] + tail
+                # A closed LE->TE->LE loop often omits repeating the starting LE point.
+                if side_b[-1][0] > 1e-6 and len(side_b) >= 2 and side_b[-1][0] < side_b[-2][0]:
+                    side_b.append(rows[0])
+            side_a = _orient_le_to_te(side_a)
+            side_b = _orient_le_to_te(side_b)
+            upper, lower = _assign_upper_lower(side_a, side_b)
+            return _normalized_airfoil_sides(upper, lower)
+
+    raise ValueError(
+        'Unrecognized airfoil contour ordering (first=%r, last=%r, min_x=%.6g, max_x=%.6g). '
+        'Provide a normalized closed Selig (TE->LE->TE), LE->TE->LE, or Lednicer airfoil file.'
+        % (rows[0], rows[-1], min(x for x, _ in rows), max(x for x, _ in rows))
+    )
 
 
 def _set(geom_id, name, group, value):
@@ -553,12 +632,26 @@ def add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0,
     _api("Update")()
     actual_span = _get(g, "TotalSpan", "WingGeom")
     actual_area = _get(g, "TotalArea", "WingGeom")
+    actual_ar = _get(g, "TotalAR", "WingGeom")
+    actual_root = _get(g, "Root_Chord", "XSec_1")
+    actual_tip = _get(g, "Tip_Chord", "XSec_1")
+    actual_taper = _get(g, "Taper", "XSec_1")
     if actual_span is None or abs(actual_span - span) > 1e-6 * max(1.0, span):
         raise ValueError("wing span readback %s != requested %s" % (actual_span, span))
     if actual_area is None or abs(actual_area - area) > 1e-6 * max(1.0, area):
         raise ValueError("wing area readback %s != requested %s" % (actual_area, area))
-    return {"geom_id": g, "id": g, "name": name, "span": actual_span, "area": actual_area,
-            "panel_parms": _wing_panel_parameters(g)}
+    return {
+        "geom_id": g,
+        "id": g,
+        "name": name,
+        "span": actual_span,
+        "area": actual_area,
+        "aspect_ratio": actual_ar,
+        "root_chord": actual_root,
+        "tip_chord": actual_tip,
+        "taper": actual_taper,
+        "panel_parms": _wing_panel_parameters(g),
+    }
 
 
 def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0):

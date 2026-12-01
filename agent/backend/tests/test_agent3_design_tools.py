@@ -386,12 +386,25 @@ def test_candidate_catalog_returns_native_values_for_the_exact_snapshot(fixture)
                         parameter_names=["TotalSpan", "X_Rel_Location"]))
     assert [row["name"] for row in names["parameters"]] == ["TotalSpan", "X_Rel_Location"]
     assert browser.calls[-1][1]["query"]["parameter_names"] == ["TotalSpan", "X_Rel_Location"]
-    for invalid in (
-        {"parameter_names": ["TotalSpan"], "parameter_query": "Span"},
-        {"parameter_names": [f"Parm{index}" for index in range(33)]},
-    ):
-        bad = run(registry, "candidate_inspect", candidate_ref=candidate["candidate_ref"], geometry_id="g", **invalid)
-        assert bad.data["error"]["code"] == "INVALID_ARGUMENT"
+    combined = checked(run(
+        registry,
+        "candidate_inspect",
+        candidate_ref=candidate["candidate_ref"],
+        geometry_id="g",
+        parameter_names=["TotalSpan"],
+        parameter_query="Span",
+    ))
+    assert [row["name"] for row in combined["parameters"]] == ["TotalSpan", "X_Rel_Location"]
+    assert browser.calls[-1][1]["query"]["parameter_names"] == ["TotalSpan"]
+    assert browser.calls[-1][1]["query"]["parameter_query"] == "Span"
+    bad = run(
+        registry,
+        "candidate_inspect",
+        candidate_ref=candidate["candidate_ref"],
+        geometry_id="g",
+        parameter_names=[f"Parm{index}" for index in range(33)],
+    )
+    assert bad.data["error"]["code"] == "INVALID_ARGUMENT"
     browser.override[url]["snapshot_sha256"] = "0" * 64
     assert run(registry, "candidate_inspect", **args).data["error"]["code"] == "INVALID_HOST_RESPONSE"
 

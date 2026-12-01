@@ -71,6 +71,61 @@ Coordinates are normalized
 """
         self.assert_contour(*self.parse(text), count=3)
 
+    def test_standard_uiuc_lednicer_le_to_te_blocks(self):
+        text = """NACA 0012 Lednicer
+3. 3.
+
+0.0 0.0
+0.5 0.06
+1.0 0.0
+
+0.0 0.0
+0.5 -0.06
+1.0 0.0
+"""
+        upper, lower = self.parse(text)
+        self.assert_contour(upper, lower, count=3)
+        self.assertGreater(upper[1][1], 0.0)
+        self.assertLess(lower[1][1], 0.0)
+
+    def test_selig_with_consecutive_duplicate_endpoints(self):
+        # Reproduces the common TE-prepend mistake: [(1,0), (1,0), ..., (0,0), (0,0), ..., (1,0)]
+        duplicated = 'NACA0012\n1.0 0.0\n' + SELIG.replace('0.0 0.0\n', '0.0 0.0\n0.0 0.0\n', 1) + '1.0 0.0\n'
+        self.assert_contour(*self.parse(duplicated))
+
+    def test_le_first_closed_loop_with_and_without_closing_le(self):
+        le_loop_open_end = """NACA0012 LE-first closed loop
+0.0 0.0
+0.25 0.04
+0.5 0.06
+0.75 0.03
+1.0 0.0
+0.75 -0.03
+0.5 -0.06
+0.25 -0.02
+"""
+        upper, lower = self.parse(le_loop_open_end)
+        self.assert_contour(upper, lower, count=5)
+        self.assertGreater(upper[2][1], 0.0)
+        self.assertLess(lower[2][1], 0.0)
+        # Also when the closing (0.0, 0.0) point is explicitly repeated at the end
+        upper2, lower2 = self.parse(le_loop_open_end + '0.0 0.0\n')
+        self.assert_contour(upper2, lower2, count=5)
+
+    def test_headerless_two_block_le_to_te(self):
+        two_block = """NACA0012 two blocks
+0.0 0.0
+0.5 0.06
+1.0 0.0
+0.0 0.0
+0.5 -0.06
+1.0 0.0
+"""
+        upper, lower = self.parse(two_block)
+        self.assert_contour(upper, lower, count=3)
+        self.assertGreater(upper[1][1], 0.0)
+        self.assertLess(lower[1][1], 0.0)
+
     def test_rejects_non_monotone_or_open_contours(self):
         invalid = """profile
 1.0 0.0
@@ -82,10 +137,10 @@ Coordinates are normalized
 0.8 -0.03
 1.0 0.0
 """
-        with self.assertRaisesRegex(ValueError, 'x coordinates must increase'):
+        with self.assertRaisesRegex(ValueError, r'x coordinates must increase.*index'):
             self.parse(invalid)
         opened = SELIG.replace('1.0 0.0\n', '1.0 0.01\n', 1)
-        with self.assertRaisesRegex(ValueError, 'trailing edges'):
+        with self.assertRaisesRegex(ValueError, r'trailing edges.*gap='):
             self.parse(opened)
 
 

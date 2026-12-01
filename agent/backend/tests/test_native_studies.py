@@ -93,6 +93,7 @@ def test_geometry_study_code_rejects_non_driving_source_station_and_uses_bounded
     assert 'STUDY_TARGET_NOT_BRACKETED' in code
     assert 'optimize.brentq' not in code
     assert 'def solve_target():' in code
+    assert "report['final_geometry']=final_geometry" in code
 
 
 def test_controlled_study_failures_become_actionable_scope_errors():

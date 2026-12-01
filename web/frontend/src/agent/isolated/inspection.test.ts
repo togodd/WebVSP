@@ -3,6 +3,7 @@ import {
   isWingSourceStationParameter,
   matchesParameterQuery,
   parameterQueryTerms,
+  rankParameters,
 } from './inspection'
 
 describe('parameter query matching', () => {
@@ -50,5 +51,26 @@ describe('parameter query matching', () => {
       group: 'XSec_0',
       groupName: 'XSec',
     })).toBe(false)
+  })
+
+  it('ranks controlling wing planform drivers ahead of boolean flags and endcaps', () => {
+    const ordered = rankParameters('Wing', [
+      { name: 'RelativeDihedralFlag', group: 'WingGeom', groupName: 'WingGeom', type: 2, active: true },
+      { name: 'CapUMaxSweepFlag', group: 'EndCap', groupName: 'EndCap', type: 2, active: true },
+      { name: 'Mass_Area', group: 'Mass_Props', groupName: 'Mass_Props', type: 0, active: true },
+      { name: 'InLEDihedral', group: 'XSec_0', groupName: 'XSec', type: 0, active: true },
+      { name: 'TotalArea', group: 'WingGeom', groupName: 'WingGeom', type: 0, active: true },
+      { name: 'Root_Chord', group: 'XSec_1', groupName: 'XSec', type: 0, active: true },
+      { name: 'Tip_Chord', group: 'XSec_1', groupName: 'XSec', type: 0, active: true },
+    ])
+    expect(ordered.slice(0, 3).map((p) => `${p.name}@${p.group}`)).toEqual([
+      'TotalArea@WingGeom',
+      'Root_Chord@XSec_1',
+      'Tip_Chord@XSec_1',
+    ])
+    expect(ordered.slice(-2).map((p) => p.name)).toEqual([
+      'RelativeDihedralFlag',
+      'CapUMaxSweepFlag',
+    ])
   })
 })

@@ -18,5 +18,5 @@ vk.add_fuselage('Body', 8, .6, .6)
 print(vk.model_summary())
 ```
 
-Use this one-call recipe before probing APIs. For comp_mass, repeat every nonblank geometry ID in `options.mass.densities_kg_m3`. Use render_views for visual validation and surface_intersection for ordinary geometry checks; `geometry_check` requires preconfigured interference cases.
+Use this one-call recipe before probing APIs. For comp_mass, repeat every nonblank geometry ID in `options.mass.densities_kg_m3`. Use render_views for visual validation and surface_intersection for ordinary clearance checks; preconfigured interference analysis is separate.
 

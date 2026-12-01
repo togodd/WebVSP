@@ -77,8 +77,7 @@ function runIsolatedJob<T extends IsolatedResult>(snapshot: Snapshot, job: Isola
         !Number.isSafeInteger(job.query.limit) || job.query.limit < 1 || job.query.limit > 50 ||
         (job.query.parameter_query !== undefined && (typeof job.query.parameter_query !== 'string' || job.query.parameter_query.length > 160)) ||
         (job.query.parameter_names !== undefined && (!Array.isArray(job.query.parameter_names) || job.query.parameter_names.length < 1 ||
-          job.query.parameter_names.length > 32 || job.query.parameter_names.some(name => typeof name !== 'string' || !name.trim() || name.length > 160))) ||
-        (job.query.parameter_query !== undefined && job.query.parameter_names !== undefined))) {
+          job.query.parameter_names.length > 32 || job.query.parameter_names.some(name => typeof name !== 'string' || !name.trim() || name.length > 160))))) {
       throw new Error('Invalid isolated inspection page or parameter filter')
     }
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2_147_483_647) {

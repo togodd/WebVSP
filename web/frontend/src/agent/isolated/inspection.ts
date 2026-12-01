@@ -41,6 +41,56 @@ function visibleParameters(
   )
 }
 
+const HEADLINE_TOTAL_PARAMETERS = new Set([
+  'TotalSpan',
+  'TotalArea',
+  'TotalChord',
+  'TotalAR',
+  'TotalProjectedSpan',
+  'TotalLength',
+])
+
+const CONTROLLING_PANEL_GROUP = /^XSec_[1-9]\d*$/
+
+function parameterPriority(
+  geometryType: string,
+  parameter: Pick<DesignParameter, 'name' | 'group' | 'groupName' | 'type' | 'active'>,
+): number {
+  const isFlag = parameter.type !== 0 || /flag$/i.test(parameter.name)
+  if (isFlag || parameter.group === 'EndCap' || parameter.groupName === 'EndCap') return 3
+  if (HEADLINE_TOTAL_PARAMETERS.has(parameter.name)) return 0
+  if (
+    geometryType.toLowerCase() === 'wing'
+    && CONTROLLING_PANEL_GROUP.test(parameter.group)
+    && WING_SOURCE_STATION_PARAMETERS.has(parameter.name)
+  ) {
+    return 0
+  }
+  if (
+    parameter.active
+    && driverPattern.test(parameter.name)
+    && parameter.group !== 'XSec_0'
+    && parameter.group !== 'Mass_Props'
+  ) {
+    return 1
+  }
+  if (parameter.group === 'XSec_0' || parameter.group === 'Mass_Props') return 2
+  return 1
+}
+
+export function rankParameters<
+  T extends Pick<DesignParameter, 'name' | 'group' | 'groupName' | 'type' | 'active'>,
+>(geometryType: string, parameters: T[]): T[] {
+  return parameters
+    .map((parameter, index) => ({
+      parameter,
+      index,
+      priority: parameterPriority(geometryType, parameter),
+    }))
+    .sort((a, b) => a.priority - b.priority || a.index - b.index)
+    .map((entry) => entry.parameter)
+}
+
 export function parameterQueryTerms(query?: string): string[] {
   return [
     ...new Set(
@@ -88,10 +138,21 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
     if (query.container_id || query.container_name) {
       if (query.container_id && query.container_name) throw new Error('Use one native container selector')
       const id = query.container_id ?? await model.containerId(query.container_name!)
+      const containerParms = await model.containerParms(id)
       const names = query.parameter_names?.map(name => name.toLowerCase())
-      const rows = (await model.containerParms(id)).filter(p =>
-        (!names || names.includes(p.name.toLowerCase())) &&
-        matchesParameterQuery(p, query.parameter_query))
+      let rows: DesignParameter[]
+      if (names?.length && query.parameter_query) {
+        const exact = containerParms.filter(p => names.includes(p.name.toLowerCase()))
+        const exactIds = new Set(exact.map(p => p.id))
+        const extra = containerParms.filter(
+          p => !exactIds.has(p.id) && matchesParameterQuery(p, query.parameter_query),
+        )
+        rows = [...exact, ...extra]
+      } else {
+        rows = containerParms.filter(p =>
+          (!names || names.includes(p.name.toLowerCase())) &&
+          matchesParameterQuery(p, query.parameter_query))
+      }
       return { snapshot_sha256: snapshotSha256, container_id: id,
         container_name: await model.api<string>('GetContainerName', 'S', id),
         parameters: page(rows), analysis_settings, total: rows.length, next_offset: next(rows.length) }
@@ -232,16 +293,28 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
       const matching = requested.flatMap(
         (name) => (byName.get(name.toLowerCase()) ?? []).slice(0, 8),
       )
-      const visible = visibleParameters(geometry.type, matching, !!station)
+      const visibleExact = visibleParameters(geometry.type, matching, !!station)
       const selectedNames = new Map<string, number>()
-      for (const parameter of visible) {
+      for (const parameter of visibleExact) {
         const key = parameter.name.toLowerCase()
         selectedNames.set(key, (selectedNames.get(key) ?? 0) + 1)
       }
       ambiguousNames = requested.filter((name) => (selectedNames.get(name.toLowerCase()) ?? 0) > 1)
       unmatchedNames = requested.filter((name) => !selectedNames.get(name.toLowerCase()))
-      total = visible.length
-      selected = page(visible)
+      let combined = visibleExact
+      if (terms.length) {
+        const exactIds = new Set(visibleExact.map((parameter) => parameter.id))
+        const queryExtra = visibleParameters(
+          geometry.type,
+          catalogue.filter(
+            (parameter) => !exactIds.has(parameter.id) && matchesParameterQuery(parameter, terms.join(' ')),
+          ),
+          !!station,
+        )
+        combined = [...visibleExact, ...rankParameters(geometry.type, queryExtra)]
+      }
+      total = combined.length
+      selected = page(combined)
     } else if (terms.length) {
       const matches: DesignParameter[] = []
       for (let i = 0; i < ids.length; i += 64) {
@@ -251,7 +324,7 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
           ),
         )
       }
-      const visible = visibleParameters(geometry.type, matches, !!station)
+      const visible = rankParameters(geometry.type, visibleParameters(geometry.type, matches, !!station))
       total = visible.length
       selected = page(visible)
     } else {
