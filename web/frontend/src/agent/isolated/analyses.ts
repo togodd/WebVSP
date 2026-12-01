@@ -4,6 +4,7 @@ import { BASE, packet, finite, sha256 } from './utils'
 import { runSweep } from './solver'
 import { computeCompMass } from './compMass'
 import { createModelQueries } from './model'
+import { nativeInputOverrides, verifyNativeInputs, verifyParasiteFlow } from './nativeInputs'
 
 const analyses = { parasite_drag: 'ParasiteDrag', wave_drag: 'WaveDrag', blade_element: 'BladeElement',
   geometry_check: 'GeometryAnalysis', surface_intersection: 'SurfaceIntersection', fea_mesh: 'FeaMeshAnalysis', export_cad: 'DegenGeom' } as const
@@ -68,6 +69,9 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
       effective_inputs: 'sweepInputs' in result ? { geometry: result.geometryInputs, sweep: result.sweepInputs } : { geometry: result.geometry_inputs, sweep: result.sweep_inputs },
       results: null, data, products, warnings }
   }
+  if (options.settings && Object.keys(options.settings).length && options.analysis !== 'parasite_drag') {
+    throw new Error(`${options.analysis} does not accept options.settings; use typed options.inputs`)
+  }
   if (options.analysis === 'comp_mass') {
     if (!options.mass || !['m','ft','native'].includes(options.mass.length_unit)) throw new Error('Explicit mass/length options are required')
     const data = await computeCompMass(engine, createModelQueries(call), digest, options.mass)
@@ -96,7 +100,7 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
   } else {
     await call('liveAnalysisDefaults', analysis)
     const names = await call<string[]>('liveAnalysisInputNames', analysis)
-    const override = { ...options.inputs }
+    const override = await nativeInputOverrides(options, names, name => call<number>('liveAnalysisInputType', analysis, name))
     if (options.analysis === 'blade_element') {
       if (override.PropID?.type !== 'string' || override.PropID.values.length !== 1 ||
           typeof override.PropID.values[0] !== 'string' || !override.PropID.values[0]) {
@@ -131,6 +135,7 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
       const suffix = { 1: 'Int', 2: 'Double', 3: 'String' }[type]
       if (suffix) inputs[name] = await call(`liveAnalysisGet${suffix}`, analysis, name)
     }
+    verifyNativeInputs(override, inputs)
     if (options.analysis === 'wave_drag') {
       const api = createModelQueries(call).api
       const settings = await api<string>('FindContainer', 'Si', 'WaveDragSettings', 0)
@@ -138,6 +143,11 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
     }
     results = await call<NonNullable<IsolatedNativeAnalysis['results']>>('liveResultTree', root)
     if (results.root !== root || !results.objects.length || results.objects.every(item => !item.fields.length)) throw new Error('Native analysis returned no inspectable fields')
+    if (options.analysis === 'parasite_drag') {
+      const rootResult = results.objects.find(item => item.id === root)
+      if (!rootResult) throw new Error('Missing ParasiteDrag root result')
+      verifyParasiteFlow(override, rootResult.fields)
+    }
     if (options.analysis === 'geometry_check' && results.objects.some(item => item.fields.some(field => field.name === 'ResultsVec' && Array.isArray(field.value) && !field.value.length))) {
       throw new Error('GeometryAnalysis has no configured interference cases; no geometry checks were performed. Configure native check cases before retrying.')
     }

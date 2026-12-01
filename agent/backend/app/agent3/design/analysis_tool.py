@@ -53,6 +53,16 @@ class NativeOptions(Strict):
 
     @model_validator(mode="after")
     def manual_reference_dimensions(self):
+        if self.settings and self.analysis not in {'vspaero_sweep', 'vspaero_stability', 'parasite_drag'}:
+            raise ValueError(f'{self.analysis} does not accept options.settings; use typed options.inputs')
+        if self.settings and self.analysis == 'parasite_drag':
+            known = {'GeomSet', 'UseModeFlag', 'LamCfEqnChoice', 'TurbCfEqnChoice',
+                     'LengthUnit', 'VelocityUnit', 'TempUnit', 'AltLengthUnit', 'PresUnit',
+                     'ExportSubCompFlag', 'FreestreamPropChoice', 'Vinf', 'Altitude',
+                     'DeltaTemp', 'Temperature', 'Pressure', 'Density', 'DynaVisc',
+                     'SpecificHeatRatio', 'KineVisc', 'Mach', 'Re_L', 'RefFlag', 'Sref', 'RecomputeGeom'}
+            if unknown := set(self.settings) - known:
+                raise ValueError('Unknown ParasiteDrag settings: ' + ', '.join(sorted(unknown)))
         if self.settings and any(key in self.settings for key in ("Sref", "bref", "cref")):
             ref_flag = self.settings.get("RefFlag")
             if ref_flag is None:

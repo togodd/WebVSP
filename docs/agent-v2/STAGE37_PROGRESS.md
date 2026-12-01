@@ -32,3 +32,12 @@ Trim 默认 wake=8；报告记录实际集合。错误保留关键早期行、�
 study 失败额外附带集合、迎角、控制组；修复错误双冒号。
 验证：7 项后端数值/集合/错误回归、2 项前端诊断回归、ruff、typecheck、生产构建通过。
 数值测试在解析线性气动模型上执行实际生成的 Newton-Secant 代码；WASM 真配平留待 C3。
+
+## 3.7.3
+
+ParasiteDrag 的 settings 按原生输入类型映射，拒绝未知字段、非整数枚举和 settings/inputs 冲突。
+大气与手动 Re/L 模式显式区分，拒绝在对应模式不起作用的工况；Mach-only 转为原生 Mach 速度模式。
+执行后同时校验分析 inputs 和实际 FC_Alt/FC_Vinf/FC_Sref/FC_Mach 等原生结果。
+其他非 VSPAERO 分析不再接受被丢弃的 settings。补齐 SI 枚举和工况技能说明。
+验证：110 项既有设计/分析测试、新增后端契约回归（共 17 digest 测试）、
+3 项前端映射/模式/实际结果负对照、typecheck、ruff 通过。真实工况在 C3 复核。

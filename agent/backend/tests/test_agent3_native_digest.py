@@ -393,3 +393,16 @@ def test_export_cad_verification_populates_stl_counts_and_digest_metadata():
     assert digest["products"][0]["size_bytes"] == len(ascii_stl)
 
 
+
+
+def test_native_settings_fail_closed_for_unknown_or_unsupported_fields():
+    import pytest
+    from app.agent3.design.analysis_tool import NativeOptions
+    with pytest.raises(ValueError, match='Unknown ParasiteDrag'):
+        NativeOptions(analysis='parasite_drag', settings={'Unknown': 2})
+    with pytest.raises(ValueError, match='does not accept'):
+        NativeOptions(analysis='wave_drag', settings={'Mach': .5})
+    si = NativeOptions(analysis='parasite_drag', settings={
+        'Altitude': 200, 'Vinf': 18, 'Sref': 1.5,
+        'LengthUnit': 2, 'VelocityUnit': 1, 'AltLengthUnit': 1})
+    assert si.settings['RefFlag'] == 0

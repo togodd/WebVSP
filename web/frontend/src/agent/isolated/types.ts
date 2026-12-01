@@ -376,7 +376,7 @@ export type Snapshot = { bytes: Uint8Array; name: string }
 export interface NativeAnalysisOptions {
   analysis: 'vspaero_sweep' | 'vspaero_stability' | 'comp_mass' | 'parasite_drag' | 'wave_drag' | 'blade_element' | 'geometry_check' | 'surface_intersection' | 'fea_mesh' | 'export_cad'
   conditions?: IsolatedSweepConditions
-  settings?: SweepSettings
+  settings?: Record<string, number>
   mass?: CompMassOptions
   fea_structure_id?: string
   inputs?: Record<string, { type: 'int' | 'double' | 'string'; values: (string | number)[] }>
