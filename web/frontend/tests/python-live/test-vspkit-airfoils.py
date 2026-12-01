@@ -54,6 +54,9 @@ class AirfoilFileTest(unittest.TestCase):
         )
         self.assert_contour(*self.parse(text))
 
+    def test_declared_point_count_with_symmetry_flag(self):
+        self.assert_contour(*self.parse(f'{len(SELIG.splitlines())} 1.0\n' + SELIG))
+
     def test_lednicer_counts_after_text_headers(self):
         text = """Generated concept section
 Coordinates are normalized

@@ -208,6 +208,19 @@ def _airfoil_sides_from_file(path):
     if len(rows) < 6:
         raise ValueError('Airfoil file needs at least six numeric coordinate pairs')
 
+    # Some Selig-style writers emit a count followed by a symmetry/format flag.
+    # Accept it only when the declared count exactly accounts for every remaining
+    # coordinate row, so a genuine normalized (x, y) pair is never discarded.
+    for split, (declared, flag) in enumerate(rows[:4]):
+        if (
+            float(int(declared)) == declared
+            and int(declared) >= 6
+            and flag in (0.0, 1.0)
+            and len(rows) - split - 1 == int(declared)
+        ):
+            rows = rows[split + 1:]
+            break
+
     # A Lednicer count row is the first numeric row whose two integer values
     # account for every remaining point. Requiring the full sum avoids mistaking
     # the common (0, 0) leading-edge point for a count line.
