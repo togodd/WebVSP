@@ -1314,12 +1314,14 @@ def add_control_surface(geom_id, name, u_start=0.2, u_end=0.8, chord_frac=0.25,
 
 
 _VSPAERO_SETTINGS = ('Sref', 'bref', 'cref', 'Xcg', 'Ycg', 'Zcg', 'Vinf',
-                     'MachStart', 'ReCref', 'Rho', 'RefFlag', 'WakeNumIter',
+                     'MachStart', 'BetaStart', 'ReCref', 'Rho', 'RefFlag', 'WakeNumIter',
                      'GeomSet', 'ThinGeomSet')
 _VSPAERO_BY_NORMALIZED = {re.sub(r'[^a-z0-9]', '', name.lower()): name
                           for name in _VSPAERO_SETTINGS}
 _VSPAERO_ALIASES = {
     'mach': 'MachStart',
+    'beta': 'BetaStart',
+    'betastart': 'BetaStart',
     'rec': 'ReCref',
     'rec_ref': 'ReCref',
     'reynolds': 'ReCref',
@@ -1377,7 +1379,9 @@ def configure_vspaero(mode=None, **values):
         normalized = re.sub(r'[^a-z0-9]', '', str(key).lower())
         canonical = _VSPAERO_ALIASES.get(str(key).lower(), _VSPAERO_BY_NORMALIZED.get(normalized))
         if canonical is None:
-            raise ValueError('VSPAERO setting not found: %s' % key)
+            raise ValueError(
+                'VSPAERO setting not found: %s. Available: %s'
+                % (key, ', '.join(_VSPAERO_SETTINGS)))
         if canonical in requests and canonical not in {'GeomSet', 'ThinGeomSet'} and not math.isclose(requests[canonical], float(value)):
             raise ValueError('Conflicting VSPAERO values for %s' % canonical)
         requests[canonical] = float(value)

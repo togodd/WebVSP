@@ -13,6 +13,11 @@ A usable result must bind to the intended frozen snapshot. Record:
 
 If the snapshot or effective configuration does not match, the result is historical evidence, not evidence for the current candidate.
 
+OpenVSP geometry set numbers are `0 = SET_ALL`, `1 = SET_SHOWN`, and `-1 = NONE`.
+For thick bodies, use a thick set with `ThinGeomSet=-1`; do not put fuselages or
+intersecting tail surfaces into a thin VLM set. Coincident surfaces can also produce
+singular or non-finite solver fields. Diagnostic messages must retain both set numbers.
+
 ## Coverage
 
 Check that the requested alpha range is present. A required lift coefficient outside the converged range is extrapolation. For stability, verify every requested point and the derivative units.
