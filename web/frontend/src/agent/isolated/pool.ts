@@ -27,10 +27,12 @@ export class IsolatedEnginePool {
   private readonly create: () => Worker
   private readonly idleMs: number
   private readonly createChild?: (kind: ChildKind) => Worker
-  constructor(create: () => Worker, idleMs = 60_000, createChild?: (kind: ChildKind) => Worker) {
+  private readonly recycleAfter: number
+  constructor(create: () => Worker, idleMs = 60_000, createChild?: (kind: ChildKind) => Worker, recycleAfter = 24) {
     this.create = create
     this.idleMs = idleMs
     this.createChild = createChild
+    this.recycleAfter = Math.max(1, Math.floor(recycleAfter))
   }
 
   run(request: WorkerRequest, timeoutMs: number, signal?: AbortSignal, onProgress?: (progress: NativeProgress) => void): Promise<IsolatedResult> {
@@ -95,7 +97,7 @@ export class IsolatedEnginePool {
       this.jobs++
       lease.resolve(result!)
       // Native heaps cannot shrink. Bound retention even after successful jobs.
-      if (this.jobs >= 24) this.retire()
+      if (this.jobs >= this.recycleAfter) this.retire()
     }
   }
 

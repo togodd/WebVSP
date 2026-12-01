@@ -82,6 +82,25 @@ test('successful jobs reuse one worker and never overlap native requests', async
   expect(worker.terminate).toHaveBeenCalledOnce()
 })
 
+test('recycleAfter bounds completed native jobs on one worker', async () => {
+  const workers: FakeWorker[] = []
+  const pool = new IsolatedEnginePool(() => {
+    const worker = new FakeWorker(); workers.push(worker); return worker as unknown as Worker
+  }, 60_000, undefined, 2)
+  const first = pool.run(request(), 1000)
+  workers[0].answer()
+  await first
+  const second = pool.run(request(), 1000)
+  workers[0].answer()
+  await second
+  expect(workers[0].terminate).toHaveBeenCalledOnce()
+  const third = pool.run(request(), 1000)
+  expect(workers).toHaveLength(2)
+  workers[1].answer()
+  await third
+  pool.dispose()
+})
+
 test('queued abort preserves active work; native errors retire the engine', async () => {
   vi.useFakeTimers()
   const workers: FakeWorker[] = []

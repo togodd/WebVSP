@@ -107,5 +107,7 @@ const createChild = (kind: 'python' | 'program') => kind === 'python'
   ? new Worker(new URL('./isolated/sandbox.worker.ts', import.meta.url), { type: 'module', name: 'WebVSP Python sandbox' })
   : new Worker(new URL(`${import.meta.env.BASE_URL}program.worker.js`, window.location.href), { type: 'module' })
 const designPool = new IsolatedEnginePool(createWorker, 60_000, createChild)
-const solverPool = new IsolatedEnginePool(createWorker, 60_000, createChild)
+// Emscripten keeps native heap high-water marks. Retire solver engines earlier so
+// long benchmark/eVTOL turns do not accumulate several hundred MiB per browser tab.
+const solverPool = new IsolatedEnginePool(createWorker, 20_000, createChild, 6)
 export function disposeIsolatedEngines() { designPool.dispose(); solverPool.dispose() }
