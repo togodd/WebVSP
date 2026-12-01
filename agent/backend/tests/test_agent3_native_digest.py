@@ -358,3 +358,29 @@ def test_accepted_analysis_is_reused_instead_of_relaunching_for_wake_tuning():
     assert result.data['solver_launches'] == 0
     assert result.data['digest']['convergence']['acceptable'] is True
 
+
+def test_export_cad_verification_populates_stl_counts_and_digest_metadata():
+    from app.agent3.design.analysis_tool import _verify_export_product
+
+    ascii_stl = (
+        b"solid wing\n"
+        b"  facet normal 0 0 1\n    outer loop\n      vertex 0 0 0\n      vertex 1 0 0\n      vertex 0 1 0\n    endloop\n  endfacet\n"
+        b"  facet normal 0 0 -1\n    outer loop\n      vertex 0 0 0\n      vertex 0 1 0\n      vertex 1 0 0\n    endloop\n  endfacet\n"
+        b"endsolid wing\n"
+    )
+    verified = _verify_export_product("model.stl", ascii_stl)
+    assert verified == {
+        "format": "ascii_stl",
+        "nonempty": True,
+        "triangle_count": 2,
+        "size_bytes": len(ascii_stl),
+    }
+    digest = analysis_digest(
+        {"analysis": "export_cad", "native_analysis": "DegenGeom", "snapshot_sha256": "a" * 64},
+        [{"name": "model.stl", "artifact_ref": "art1", "size_bytes": len(ascii_stl), "sha256": "b" * 64, "verification": verified}],
+    )
+    assert digest["products"][0]["verification"]["triangle_count"] == 2
+    assert digest["products"][0]["verification"]["nonempty"] is True
+    assert digest["products"][0]["size_bytes"] == len(ascii_stl)
+
+

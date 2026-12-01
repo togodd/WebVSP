@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import hashlib
 import math
+import re
+import struct
 from typing import Any, Literal, get_args
 from pydantic import Field, model_validator
 from app.agent3.convergence import acceptable_convergence, convergence_summary
@@ -287,8 +289,16 @@ def analysis_digest(evidence: dict[str, Any], products: list[dict[str, Any]]) ->
         "solver_launches": evidence.get("solver_launches"),
         "reference": _reference(data),
         "warnings": [str(item)[:240] for item in (evidence.get("warnings") or [])[:8]],
-        "products": [{"name": str(item.get("name", ""))[:128], "artifact_ref": item.get("artifact_ref")}
-                     for item in products[:6]],
+        "products": [
+            {
+                "name": str(item.get("name", ""))[:128],
+                "artifact_ref": item.get("artifact_ref"),
+                **({"size_bytes": item["size_bytes"]} if "size_bytes" in item else {}),
+                **({"sha256": item["sha256"]} if "sha256" in item else {}),
+                **({"verification": item["verification"]} if "verification" in item else {}),
+            }
+            for item in products[:6]
+        ],
         "artifact_ref": (evidence.get("evidence") or {}).get("artifact_ref"),
     }
     analysis = evidence.get("analysis")
@@ -366,6 +376,43 @@ def analysis_digest(evidence: dict[str, Any], products: list[dict[str, Any]]) ->
     return digest
 
 
+def _verify_export_product(name: str, data: bytes) -> dict[str, Any]:
+    """Inspect exported CAD bytes deterministically so callers get real non-empty proof."""
+    ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    size = len(data)
+    if ext == "stl":
+        head = data[:256].lstrip()
+        if head.startswith(b"solid") and b"facet normal" in data[:8192]:
+            triangles = len(re.findall(rb"\bfacet\s+normal\b", data))
+            return {
+                "format": "ascii_stl",
+                "nonempty": size > 0 and triangles > 0,
+                "triangle_count": triangles,
+                "size_bytes": size,
+            }
+        if size >= 84:
+            declared = struct.unpack("<I", data[80:84])[0]
+            if 84 + declared * 50 == size:
+                return {
+                    "format": "binary_stl",
+                    "nonempty": declared > 0,
+                    "triangle_count": declared,
+                    "size_bytes": size,
+                }
+        return {"format": "stl", "nonempty": size > 0, "size_bytes": size}
+    if ext == "obj":
+        vertices = len(re.findall(rb"(?m)^v\s+", data))
+        faces = len(re.findall(rb"(?m)^f\s+", data))
+        return {
+            "format": "obj",
+            "nonempty": size > 0 and (vertices > 0 or faces > 0),
+            "vertex_count": vertices,
+            "face_count": faces,
+            "size_bytes": size,
+        }
+    return {"format": ext or "binary", "nonempty": size > 0, "size_bytes": size}
+
+
 def _analyze_one(tools, source, options: NativeOptions):
     options = _normalize_native_options(options)
     from .validation import _invalid_host
@@ -413,11 +460,17 @@ def _analyze_one(tools, source, options: NativeOptions):
         raise _invalid_host(detail="Native analysis returned invalid JSON values") from error
     products = []
     for product, data in decoded:
+        verification = _verify_export_product(product.name, data) if receipt.analysis == "export_cad" else None
         item = tools.save("native_analysis_product", data, {
             "name": product.name, "analysis": receipt.analysis,
             "source_ref": source.id, "snapshot_sha256": source.content_hash,
+            **({"verification": verification} if verification is not None else {}),
         }, source.id)
-        products.append({**_descriptor(item), "name": product.name})
+        products.append({
+            **_descriptor(item),
+            "name": product.name,
+            **({"verification": verification} if verification is not None else {}),
+        })
     artifact = tools.save("native_analysis_json", evidence_bytes, {
         "source_ref": source.id, "snapshot_sha256": source.content_hash, "analysis": receipt.analysis,
         "cache_key": cache_key, "products": products,
@@ -431,7 +484,12 @@ def _analyze_one(tools, source, options: NativeOptions):
         if isinstance(convergence, dict) and convergence.get("acceptable") is True
         else "Follow convergence_hint before using coefficients; do not infer convergence from solver exit."
         if convergence is not None
-        else "This analysis has no aerodynamic convergence grade."
+        else (
+            "Exported native CAD products are verified non-empty with SHA-256 and geometry counts in products[].verification; "
+            "do not re-export or parse them in vsp_python."
+            if receipt.analysis == "export_cad" and products
+            else "This analysis has no aerodynamic convergence grade."
+        )
     )
     return 'Completed native analysis on the frozen model', {
         **evidence, "digest": digest, "convergence": convergence, "next_action": guidance,

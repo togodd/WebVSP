@@ -23,6 +23,10 @@ def install_compat():
     rediscovering the same ID contract.
     """
     vsp.GetNumGeoms = lambda: len(vsp.FindGeoms())
+    vsp.GetGeomList = vsp.FindGeoms
+    vsp.GetGeomIDList = vsp.FindGeoms
+    vsp.GetGeomTotalSpan = lambda geom_id: _get(geom_id, 'TotalSpan', 'WingGeom')
+    vsp.GetGeomTotalArea = lambda geom_id: _get(geom_id, 'TotalArea', 'WingGeom')
     def compat_get_geom_id(value):
         geoms = vsp.FindGeoms()
         if isinstance(value, int):
@@ -650,6 +654,7 @@ def add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0,
         "root_chord": actual_root,
         "tip_chord": actual_tip,
         "taper": actual_taper,
+        "drivers": ["Span", "Root_Chord", "Tip_Chord"],
         "panel_parms": _wing_panel_parameters(g),
     }
 
