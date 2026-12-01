@@ -266,7 +266,8 @@ def _convergence_hint(analysis: str, data: dict[str, Any], reference: dict[str, 
     if isinstance(geom_set, (int, float)) and geom_set >= 0:
         actions.append(
             "Use VLM for uncut lifting surfaces: configure_vspaero(mode='vlm') "
-            "(GeomSet=-1, ThinGeomSet=0), then rerun the same frozen snapshot."
+            "(separate wing-only thin set, thick bodies excluded), or explicitly set "
+            "GeomSet=-1 and ThinGeomSet=<wing_set>, then freeze and rerun."
         )
     if isinstance(wake, (int, float)) and wake < 15:
         actions.append(

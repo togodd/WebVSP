@@ -1393,9 +1393,10 @@ def configure_vspaero(mode=None, **values):
     """Write normalized VSPAERO settings atomically and verify native readback.
 
     Key case and underscores are ignored (``machstart``, ``MachStart`` and
-    ``mach`` are equivalent). ``mode='vlm'`` selects the thin lifting surface
-    GeomSet/ThinGeomSet pair; ``mode='panel'`` selects thick body panels.
-    Explicit geometry-set values that conflict with the selected mode are rejected.
+    ``mach`` are equivalent). ``mode='vlm'`` selects only thin lifting
+    surfaces, excluding thick bodies. ``mode='hybrid'`` explicitly couples thick
+    bodies and thin surfaces; ``mode='panel'`` selects body panels. Explicit
+    geometry sets override automatic selection.
     """
     container = _find_container("VSPAEROSettings")
     requests = {}
@@ -1405,11 +1406,12 @@ def configure_vspaero(mode=None, **values):
         modes = {
             'vlm': {'GeomSet': -1.0, 'ThinGeomSet': 0.0},
             'thin': {'GeomSet': -1.0, 'ThinGeomSet': 0.0},
+            'hybrid': {'GeomSet': -1.0, 'ThinGeomSet': 0.0},
             'panel': {'GeomSet': 0.0, 'ThinGeomSet': -1.0},
             'thick': {'GeomSet': 0.0, 'ThinGeomSet': -1.0},
         }
         if selected not in modes:
-            raise ValueError("VSPAERO mode must be 'vlm' or 'panel'")
+            raise ValueError("VSPAERO mode must be 'vlm', 'hybrid' or 'panel'")
         requests.update(modes[selected])
     for key, value in values.items():
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
@@ -1429,27 +1431,31 @@ def configure_vspaero(mode=None, **values):
         raise ValueError('Provide at least one VSPAERO setting or mode')
     selected = str(mode).strip().lower().replace('-', '_') if mode is not None else None
     geometry_sets = None
-    if selected in {'vlm', 'thin'} and not explicit_sets:
+    if selected in {'vlm', 'thin', 'hybrid'} and not explicit_sets:
         types = {geom_id: vsp.GetGeomTypeName(geom_id) for geom_id in vsp.FindGeoms()}
         thin, thick = _classify_vspaero_geometry_types(types)
         if not thin:
             raise ValueError(
-                "VSPAERO mode 'vlm' requires at least one WING; use mode='panel' "
+                "VSPAERO lifting-surface modes require at least one WING; use mode='panel' "
                 'or provide explicit geometry sets for a thick-only model')
         if thick:
             thin_index = _reserve_vspaero_set('WebVSP_VLM_Thin', thin)
-            thick_index = _reserve_vspaero_set('WebVSP_VLM_Thick', thick)
+            thick_index = (_reserve_vspaero_set('WebVSP_VLM_Thick', thick)
+                           if selected == 'hybrid' else -1)
             requests['GeomSet'] = float(thick_index)
             requests['ThinGeomSet'] = float(thin_index)
             geometry_sets = {
-                'strategy': 'automatically_separated',
-                'thick': {'set': thick_index, 'geometries': thick},
+                'strategy': 'hybrid' if selected == 'hybrid' else 'thin_only',
+                'thick': {'set': thick_index, 'geometries': thick if selected == 'hybrid' else []},
+                'excluded_thick_bodies': [] if selected == 'hybrid' else thick,
+                'reason': ('Explicit thick/thin potential-flow coupling.' if selected == 'hybrid'
+                           else 'Thick-body parasite drag requires ParasiteDrag; use hybrid for coupling.'),
                 'thin': {'set': thin_index, 'geometries': thin},
             }
         else:
             geometry_sets = {'strategy': 'thin_only', 'thin': {'set': 0, 'geometries': thin}}
     if mode is not None and requests.get('GeomSet') == requests.get('ThinGeomSet'):
-        requests['GeomSet' if selected in {'vlm', 'thin'} else 'ThinGeomSet'] = -1.0
+        requests['GeomSet' if selected in {'vlm', 'thin', 'hybrid'} else 'ThinGeomSet'] = -1.0
     # Resolve every parameter before changing any setting.
     parameters = {name: _parm(container, name, 'VSPAERO') for name in requests}
     for name, parm in parameters.items():

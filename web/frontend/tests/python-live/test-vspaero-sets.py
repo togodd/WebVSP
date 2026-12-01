@@ -4,6 +4,7 @@ from __future__ import annotations
 import sys
 import types
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src/python/python"))
@@ -46,6 +47,53 @@ class VspaeroSetSelection(unittest.TestCase):
             {"wing": "WING", "body": "FUSELAGE", "prop": "PROP"})
         self.assertEqual(thin, ["wing"])
         self.assertEqual(thick, ["body", "prop"])
+
+    def configure(self, mode, types, **values):
+        fake = FakeVsp()
+        fake.geoms = list(types)
+        settings = {}
+        fake.GetGeomTypeName = types.__getitem__
+        def write(parm, value):
+            settings[parm] = value
+            return value
+        with patch.object(vspkit, 'vsp', fake), \
+             patch.object(vspkit, '_find_container', return_value='container'), \
+             patch.object(vspkit, '_parm', side_effect=lambda c, n, g: n), \
+             patch.object(vspkit, '_write_parm', side_effect=write), \
+             patch.object(vspkit, '_api', side_effect=lambda name: {
+                 'GetParmLowerLimit': lambda p: -1,
+                 'GetParmUpperLimit': lambda p: 999,
+                 'GetParmVal': settings.__getitem__, 'Update': fake.Update,
+             }[name]):
+            return vspkit.configure_vspaero(mode=mode, **values)
+
+    def test_pure_wing_uses_all_thin_set(self):
+        result = self.configure('vlm', {'wing': 'WING'})
+        self.assertEqual((result['GeomSet'], result['ThinGeomSet']), (-1, 0))
+
+    def test_mixed_vlm_excludes_thick_bodies(self):
+        for mode in ('vlm', 'thin'):
+            result = self.configure(mode, {'wing': 'WING', 'body': 'FUSELAGE'})
+            self.assertEqual(result['GeomSet'], -1)
+            self.assertGreaterEqual(result['ThinGeomSet'], 3)
+            self.assertEqual(result['geometry_sets']['thin']['geometries'], ['wing'])
+            self.assertEqual(result['geometry_sets']['excluded_thick_bodies'], ['body'])
+
+    def test_hybrid_explicitly_includes_both_sets(self):
+        result = self.configure('hybrid', {'wing': 'WING', 'body': 'FUSELAGE'})
+        self.assertGreaterEqual(result['GeomSet'], 3)
+        self.assertNotEqual(result['GeomSet'], result['ThinGeomSet'])
+        self.assertEqual(result['geometry_sets']['thick']['geometries'], ['body'])
+
+    def test_explicit_sets_are_preserved(self):
+        result = self.configure('vlm', {'wing': 'WING', 'body': 'FUSELAGE'},
+                                GeomSet=-1, ThinGeomSet=6)
+        self.assertEqual(result['ThinGeomSet'], 6)
+        self.assertNotIn('geometry_sets', result)
+
+    def test_thick_only_vlm_requires_explicit_selection(self):
+        with self.assertRaisesRegex(ValueError, 'at least one WING'):
+            self.configure('vlm', {'body': 'FUSELAGE'})
 
     def test_reserved_set_uses_an_empty_user_set_and_reads_back(self):
         fake = FakeVsp()

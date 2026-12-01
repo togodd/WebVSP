@@ -1,0 +1,26 @@
+# Stage 3.7 → Stage 4 → Stage 5 执行记录
+
+批准日期：2026-12-01。基线 `357933a6`。按顺序执行，各小步独立提交。
+此记录接续 [Stage 3 报告](STAGE3_REPORT.md) 和 [V2 执行记录](../AGENT_V2_PROGRESS.md)。
+
+## 执行顺序与门禁
+
+1. **3.7.1**：VLM 默认仅薄面；显式 hybrid 保留厚薄耦合；修正失败建议。
+2. **3.7.2**：配平差分复制数组；study/trim 继承冻结模型集合；默认 trim wake=8；增强失败诊断。
+3. **3.7.3**：ParasiteDrag settings 映射原生 inputs、类型和读回校验；拒绝未映射设置。
+4. **3.7.4**：Python 回执去重并保持 <3.5 KB，完整证据保留 Artifact；补齐工具和领域技能速查。
+5. **3.7.5**：扫角覆盖允许超集；稳定性独立校验；仅复测 C3。
+   C3 验收：acceptance.passed、trim 收敛、正 CD、寄生阻力 SI 工况读回；
+   model_calls≤16、local_tool_s≤210、renderer RSS<1.2 GiB；总耗时<180s 为目标。
+6. **4.1**：C3 达标后复测 C6/C12，结合已通过 C1；新缺陷修根因并仅复测受影响用例。
+7. **4.2**：C2/C4/C5/C7 → C8/C9/C10/C11；汇总 C1–C12 质量、耗时、内存、Trace 对账。
+8. **5.1**：前后端全量静态/单测，Python-live、API audit、链接、循环、production guard、queue turn。
+9. **5.2**：python-console-real、dual-wasm-stability、agent-engineering-ui、agent-optimization-run 四套 E2E。
+10. **5.3**：保留生产数据，Docker build/up/smoke；:8090 同源验证 VLM/稳定性/trim/寄生阻力。
+
+## 3.7.1
+
+VLM/thin 在翼身模型上仅分配薄翼面集，GeomSet=-1；hybrid 显式分配厚薄两个集。
+返回 excluded_thick_bodies 和原因，显式集合保持有效。失败提示引用翼面专用集。
+验证：Python-live 全部通过（新增纯翼、混合 VLM/thin、hybrid、显式集合、无翼拒绝）；
+后端 native digest 16 项通过。真实求解性能/正阻力在 3.7.5 的 C3 上验证，不以 mock 证明。

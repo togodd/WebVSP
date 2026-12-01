@@ -227,3 +227,6 @@ XForm 与对称份数；Results Viewer 提示双语化并收起干扰浮层。�
 API 780/122/0、文档 80/0、Python 123/0、production guard 与两套真实浏览器回归通过；lint 以 0
 退出并保留既有 warning。证据和限制见 [Stage 3 报告](agent-v2/STAGE3_REPORT.md)。
 Stage 4 尚未执行。
+
+2026-12-01：按用户批准的 Stage 3.7 → 4 → 5 顺序继续，逐小步提交；
+状态与验收证据统一记录于 [Stage 3.7 执行记录](agent-v2/STAGE37_PROGRESS.md)。
