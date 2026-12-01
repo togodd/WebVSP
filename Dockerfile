@@ -1,5 +1,3 @@
-# syntax=docker/dockerfile:1
-
 FROM mcr.microsoft.com/powershell:7.5-ubuntu-24.04 AS powershell
 
 FROM emscripten/emsdk:6.0.12 AS engine

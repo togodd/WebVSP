@@ -66,7 +66,12 @@ IF( NOT VSP_NO_GRAPHICS )
 		INCLUDE( External_FLTK )
 	ENDIF()
 
-	# Set targeted variables in file to be read by VSP's CMake
+	IF( NOT VSP_USE_SYSTEM_GLM )
+		INCLUDE( External_GLM )
+	ENDIF()
+ENDIF()
+
+# Set targeted variables in file to be read by VSP's CMake
 configure_file(
    ${CMAKE_SOURCE_DIR}/cmake/VSP_Libraries_Config.cmake.in
    ${CMAKE_BINARY_DIR}/VSP_Libraries_Config.cmake
