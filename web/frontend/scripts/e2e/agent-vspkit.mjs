@@ -34,6 +34,8 @@ assert vsp.FindGeom(wing['geom_id']) == wing['geom_id']
 assert vsp.FindGeom('Wing') == wing['geom_id']
 assert vsp.GetGeomID('Wing') == wing['geom_id']
 assert vsp.GetNumGeoms() == len(vsp.FindGeoms())
+assert vsp.GetNumGeomParmIDs(wing['geom_id']) == len(vsp.GetGeomParmIDs(wing['geom_id']))
+assert vsp.GetGeomParmIDAtIndex(wing['geom_id'], 0) == vsp.GetGeomParmIDs(wing['geom_id'])[0]
 assert len(vsp.GetGeomBBox(wing['geom_id'])) == 2
 assert len(vsp.GetBoundingBox(wing['geom_id'])) == 6
 assert len(vsp.GetGeomXform(wing['geom_id'])) == 6

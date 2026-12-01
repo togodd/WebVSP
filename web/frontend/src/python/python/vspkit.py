@@ -61,6 +61,8 @@ def install_compat():
     vsp.GetAttachFlag = geom_attachments
     vsp.GetGeomAttachmentType = geom_attachments
     vsp.GetSubSurfIDs = lambda geom_id: vsp.GetSubSurfIDVec(geom_id)
+    vsp.GetNumGeomParmIDs = lambda geom_id: len(vsp.GetGeomParmIDs(geom_id))
+    vsp.GetGeomParmIDAtIndex = lambda geom_id, index: vsp.GetGeomParmIDs(geom_id)[index]
     vsp.GetContainerParmIDs = lambda container_id: vsp.FindContainerParmIDs(container_id)
     vsp.DeleteCSGroup = lambda group_id: vsp.DeleteVSPAEROControlSurfaceGroupByID(group_id)
     original_find_containers = vsp.FindContainers
