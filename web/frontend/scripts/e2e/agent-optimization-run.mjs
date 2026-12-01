@@ -60,25 +60,34 @@ try {
       }, { project: project.id, backend })
       page = await context.newPage()
       page.on('pageerror',error=>pageErrors.push(String(error).slice(0,1200)))
-      await page.goto(origin + '/?python=1')
+      await page.goto(origin + '/?python=1&viewport=off')
       await page.waitForFunction(() => crossOriginIsolated && window.__webvspFileIO && document.querySelector('[data-ready="1"]'), null, { timeout: 90000 })
-      await page.addStyleTag({ content: 'canvas{display:none!important}' })
+      assert.equal(await page.evaluate(() => document.querySelectorAll('canvas').length), 0,
+        'viewport=off must not allocate a WebGL canvas')
       const oracle = async args => {
         const tab = await context.newPage()
+        const startedAt = Date.now()
         try {
           await tab.route('**/__optimization_oracle__', r => r.fulfill({ body: '<!doctype html>', contentType: 'text/html', headers: {
             'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' } }))
           await tab.goto(origin + '/__optimization_oracle__')
           return await tab.evaluate(nativeOracle, args)
-        } finally { await tab.close() }
+        } finally {
+          native.timings ??= []
+          native.timings.push({ stage: 'oracle', ms: Date.now() - startedAt })
+          await tab.close()
+        }
       }
       if (spec.fixture === 'b777' || spec.fixture === 'ecrm') {
         let b64 = (await readFile(new URL(spec.fixture === 'b777' ? './fixtures/Boeing_777-9x_ref.vsp3' : './fixtures/uber2.vsp3', import.meta.url))).toString('base64')
         if (spec.fixture === 'b777') b64 = (await oracle({ data: b64, variant: 'baseline' })).data
+        const openedAt = Date.now()
         await page.evaluate(async ({ name, b64 }) => {
           await window.__webvspFileIO.put(name, b64)
           await window.__webvspFileIO.openModel(`/work/${name}`)
         }, { name: spec.source, b64 })
+        native.timings ??= []
+        native.timings.push({ stage: 'openModel', file: spec.source, ms: Date.now() - openedAt })
         native.baseline = (await oracle({ data: b64 })).snapshot
       } else if (spec.fixture === 'aft-cg' || spec.fixture === 'ambiguous') {
         const fixture=await oracle({fixture:spec.fixture})
@@ -155,10 +164,6 @@ try {
         } finally { db.close() }
       })
       native.hashes_after = await recordHashes()
-      // eCRM's production viewport is intentionally expensive to tessellate. C7
-      // needs no further main-page calls, so stop that WebGL loop before opening
-      // isolated evidence tabs and competing for the GPU process.
-      if (spec.id === 'C7' && !page.isClosed()) await page.close()
       for (const file of files.filter(f => spec.output_paths.includes(f.path))) {
         await writeFile(`${output}/${spec.id}-${file.path.split('/').pop()}`, Buffer.from(file.b64,'base64'))
         native[file.path] = await genericReopen(context, file.b64)
