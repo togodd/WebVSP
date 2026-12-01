@@ -3,25 +3,28 @@
 from __future__ import annotations
 
 import argparse
+import atexit
 import json
 import logging
 import os
-from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.request
+from pathlib import Path
 from uuid import uuid4
 
-from optimization_metrics import assess, deterministic_score
 from evaluation_source import source_digest
+from optimization_metrics import assess, deterministic_score
+from resource_guard import require_available_memory, start_process, terminate_process
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'agent/backend'))
-from app.config import load_env_file  # noqa: E402
-from app.models.reasoning import configured_reasoning_effort  # noqa: E402
+from app.config import load_env_file
+from app.models.reasoning import configured_reasoning_effort
 
 
 def main():
@@ -34,6 +37,7 @@ def main():
     parser.add_argument('--port',type=int,default=8766)
     parser.add_argument('--timeout-ms', default='480000')
     args = parser.parse_args()
+    require_available_memory()
     args.output.mkdir(parents=True, exist_ok=False)
     load_env_file()
     # This harness owns its network policy; never rewrite the user's shell/deployment.
@@ -57,12 +61,17 @@ def main():
         project = client.create_project(project_name, reference_dataset_id=dataset.id, metadata={'variant':args.variant,'benchmark_version':manifest['version'],
             'reasoning_effort':configured_reasoning_effort() or 'provider_default'})
         remote = {'status':'ready','dataset_id':str(dataset.id),'project_id':str(project.id),'project_name':project_name,'url':project.url}
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001
         remote = {'status':'unavailable','error_type':type(error).__name__}
         project_name = 'webvsp-agent-eval'
         examples = {}
     (args.output/'langsmith.json').write_text(json.dumps(remote,indent=2))
     frozen = Path(tempfile.mkdtemp(prefix=f'webvsp-eval-{args.variant}-'))
+    atexit.register(shutil.rmtree, frozen, ignore_errors=True)
+    def _terminate(signum, _frame):
+        shutil.rmtree(frozen, ignore_errors=True)
+        raise SystemExit(128 + signum)
+    signal.signal(signal.SIGTERM, _terminate)
     shutil.copytree(args.source/'agent/backend/app',frozen/'agent/backend/app', ignore=shutil.ignore_patterns('__pycache__'))
     shutil.copytree(args.source/'agent/skills',frozen/'agent/skills')
     env = {**os.environ,'PYTHONPATH':str(frozen/'agent/backend'),'WEBVSP_AGENT_HOME':str(frozen/'home'),
@@ -88,18 +97,21 @@ def main():
         'frontend':os.environ.get('WEBVSP_EVAL_FRONTEND','http://127.0.0.1:5194'),
     },indent=2))
     with (args.output/'backend.log').open('w') as log:
-        server = subprocess.Popen([sys.executable,'-m','uvicorn','app.api.entry:app','--host','127.0.0.1','--port',str(args.port),'--log-level','error'],cwd=frozen/'agent/backend',env=env,stdout=log,stderr=log)
+        server = start_process([sys.executable,'-m','uvicorn','app.api.entry:app','--host','127.0.0.1','--port',str(args.port),'--log-level','error'],cwd=frozen/'agent/backend',env=env,stdout=log,stderr=log)
         try:
             for _ in range(90):
                 try:
                     with urllib.request.urlopen(f'http://127.0.0.1:{args.port}/api/health',timeout=1): break
-                except Exception: time.sleep(.5)
-            run = subprocess.run(['node','scripts/e2e/agent-optimization-run.mjs',str(args.output)],cwd=ROOT/'web/frontend',env=env)
-            print('BROWSER_DRIVER_EXIT',run.returncode,flush=True)
+                except Exception:  # noqa: BLE001
+                    time.sleep(.5)
+            run = start_process(['node','scripts/e2e/agent-optimization-run.mjs',str(args.output)],cwd=ROOT/'web/frontend',env=env)
+            try:
+                code = run.wait()
+            finally:
+                terminate_process(run)
+            print('BROWSER_DRIVER_EXIT',code,flush=True)
         finally:
-            server.terminate()
-            try: server.wait(timeout=40)
-            except subprocess.TimeoutExpired: server.kill(); server.wait()
+            terminate_process(server, timeout=40)
     reports = []
     for c in specs:
         path = args.output/(c['id']+'.json')
@@ -112,9 +124,11 @@ def main():
                 client.update_run(rid,end_time=__import__('datetime').datetime.now(__import__('datetime').timezone.utc))
                 client.create_feedback(rid,'deterministic_pass',score=deterministic_score(report),session_id=remote['project_id'],comment='Independent checks only; fixture failures unscored; manual and judge scores not inferred')
                 report['langsmith_assessment_run_id']=str(rid)
-            except Exception as error: report['publish_error_type']=type(error).__name__
+            except Exception as error:  # noqa: BLE001
+                report['publish_error_type']=type(error).__name__
         reports.append(report)
     (args.output/'summary.json').write_text(json.dumps(reports,indent=2,ensure_ascii=False))
+    shutil.rmtree(frozen, ignore_errors=True)
     print(json.dumps({'output':str(args.output),'cases':len(reports),'langsmith':remote},ensure_ascii=False),flush=True)
 
 
