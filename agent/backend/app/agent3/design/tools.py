@@ -137,6 +137,7 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
             "vk.add_fuselage(name,length,sections=[{x,width,height,shape}],...)->dict; sections:2..64; "
             "vk.add_prop(name,diameter,blades,x,y,z,normal,rpm,ct,cp); "
             "vk.add_control_surface(geom_id,name,u_start,u_end,chord_frac,mode,group_name); "
+            "vk.write_naca4_dat(path,code='0012',points=81)->dict; "
             "vk.set_airfoil(geom_id,spec='/work/a.dat'|{'file':...}|'0012',stations=None); vk.set_mass_props(geom_id,mass_kg=,density=,mass_area=,cg=,shell=); "
             "vk.vspaero_settings(); vk.configure_vspaero(mode='vlm|panel',**settings); vk.model_summary(); vk.airfoil_profile(geom_id,station,include_points); vk.translate_geometry(geom_id,dx,dy,dz); vk.find_api(k); "
             "add_* uses geom_id. Every write is read back. Only the .vsp3 snapshot persists across calls; temporary /work files are fresh, so create and consume a .dat in the same script. Globals are fresh; packages persist. Network/storage blocked.",

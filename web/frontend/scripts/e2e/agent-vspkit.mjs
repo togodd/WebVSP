@@ -126,12 +126,16 @@ result = vk.set_airfoil(w['id'], {'file':'/work/concept.dat'}, stations='all')
 direct = vk.add_wing('Direct DAT', 3, 1.5, airfoil='/work/concept.dat')
 headerless = vk.add_wing('Headerless DAT', 2, .8, airfoil='/work/headerless.dat')
 dense = vk.add_wing('Dense DAT', 2, .8, airfoil='/work/dense.dat')
+generated = vk.write_naca4_dat('/work/generated-naca.dat', '0012', 41)
+generated_wing = vk.add_wing('Generated DAT', 2, .8, airfoil='/work/generated-naca.dat')
 print(json.dumps({
     'result': result,
     'profile': vk.airfoil_profile(w['id']),
     'direct': vk.airfoil_profile(direct['id']),
     'headerless': vk.airfoil_profile(headerless['id']),
     'dense': vk.airfoil_profile(dense['id']),
+    'generated': generated,
+    'generated_profile': vk.airfoil_profile(generated_wing['id']),
 }))
 `, 'vspkit-regression')
     const normalized = await api.runIsolatedPython({ bytes: blank.bytes, name: 'vspaero-normalize' }, `
@@ -194,6 +198,9 @@ print(json.dumps(vk.vspaero_settings()))
   assert.ok(result.dat_airfoil.result.stations[0].trailing_edge_gap < 1e-6)
   assert.equal(result.dat_airfoil.dense.stations[0].coordinate_counts.upper, 81)
   assert.equal(result.dat_airfoil.dense.stations[0].coordinate_counts.lower, 81)
+  assert.equal(result.dat_airfoil.generated.closed, true)
+  assert.equal(result.dat_airfoil.generated.point_count, 81)
+  assert.equal(result.dat_airfoil.generated_profile.stations[0].shape, 12)
   assert.ok(Math.abs(result.mass.mass_kg - 12) < 1e-6, JSON.stringify(result.mass))
   assert.equal(result.mass_helper.copies, 2)
   assert.equal(result.mass_helper.point_mass_per_copy, 6)

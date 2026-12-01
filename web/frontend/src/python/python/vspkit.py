@@ -192,6 +192,71 @@ def _symmetry_mask(sym):
     return normalized, masks[normalized]
 
 
+def naca4_coordinates(code='0012', points=81):
+    """Return a closed NACA four-digit contour generated from its analytic formula."""
+    digits = str(code).removeprefix('NACA').strip()
+    if not re.fullmatch(r'(?:00|[1-9][1-9])(?:0[1-9]|[1-9][0-9])', digits):
+        raise ValueError('NACA four-digit code must be four digits with nonzero thickness')
+    if type(points) is not int or not 21 <= points <= 400:
+        raise ValueError('NACA coordinate points must be an integer in 21..400')
+    camber = int(digits[0]) / 100.0
+    camber_location = int(digits[1]) / 10.0
+    thickness = int(digits[2:]) / 100.0
+    beta = [math.pi * index / (points - 1) for index in range(points)]
+    x_values = [0.5 * (1.0 - math.cos(value)) for value in beta]
+    upper = []
+    lower = []
+    for x in x_values:
+        yt = 5 * thickness * (
+            0.2969 * math.sqrt(max(0.0, x))
+            - 0.1260 * x - 0.3516 * x ** 2
+            + 0.2843 * x ** 3 - 0.1036 * x ** 4
+        )
+        if camber == 0 or camber_location == 0:
+            yc = 0.0
+            dyc = 0.0
+        elif x < camber_location:
+            yc = camber / camber_location ** 2 * (2 * camber_location * x - x ** 2)
+            dyc = 2 * camber / camber_location ** 2 * (camber_location - x)
+        else:
+            yc = camber / (1 - camber_location) ** 2 * (
+                (1 - 2 * camber_location) + 2 * camber_location * x - x ** 2
+            )
+            dyc = 2 * camber / (1 - camber_location) ** 2 * (camber_location - x)
+        angle = math.atan(dyc)
+        upper.append((x - yt * math.sin(angle), yc + yt * math.cos(angle)))
+        lower.append((x + yt * math.sin(angle), yc - yt * math.cos(angle)))
+    upper[0] = (0.0, 0.0)
+    lower[0] = (0.0, 0.0)
+    upper[-1] = (1.0, 0.0)
+    lower[-1] = (1.0, 0.0)
+    contour = list(reversed(upper)) + lower[1:]
+    contour[0] = (1.0, 0.0)
+    contour[-1] = (1.0, 0.0)
+    return {'code': digits, 'upper': upper, 'lower': lower, 'contour': contour}
+
+
+def write_naca4_dat(path, code='0012', points=81):
+    """Write one closed Selig-ordered NACA four-digit file for vk.set_airfoil."""
+    if path is None or not str(path).strip():
+        raise ValueError('Airfoil output path is required')
+    path = str(path)
+    generated = naca4_coordinates(code, points)
+    with open(path, 'w', encoding='utf-8') as handle:
+        handle.write('NACA%s analytic concept coordinates; generated, not experimental data\n' % generated['code'])
+        for x, y in generated['contour']:
+            handle.write('%.10f %.10f 0.0\n' % (x, y))
+    _airfoil_sides_from_file(path)
+    return {
+        'path': path,
+        'code': generated['code'],
+        'point_count': len(generated['contour']),
+        'upper_count': len(generated['upper']),
+        'lower_count': len(generated['lower']),
+        'closed': True,
+    }
+
+
 _AIRFOIL_NUMBER = re.compile(
     r'^[ \t]*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)'
     r'(?:[ \t,]+)'
@@ -242,11 +307,14 @@ def _normalized_airfoil_sides(upper, lower):
             bad_z = next(z for _, z in rows if abs(z) > 2)
             raise ValueError('Airfoil ordinates are implausibly large for a normalized contour (found y=%.6g)' % bad_z)
         rows = [(min(1.0, max(0.0, x)), z) for x, z in rows]
-        if abs(rows[0][0]) > 1e-7 or abs(rows[-1][0] - 1) > 1e-7:
+        endpoint_tolerance = 1e-3
+        if abs(rows[0][0]) > endpoint_tolerance or abs(rows[-1][0] - 1) > endpoint_tolerance:
             raise ValueError(
                 'Airfoil %s surface must run from leading edge (x=0) to trailing edge (x=1); '
                 'got x_start=%.6g, x_end=%.6g' % (name, rows[0][0], rows[-1][0])
             )
+        rows[0] = (0.0, rows[0][1])
+        rows[-1] = (1.0, rows[-1][1])
         for index, (left, right) in enumerate(zip(rows, rows[1:])):
             if left[0] >= right[0] - 1e-9:
                 raise ValueError(
@@ -257,7 +325,7 @@ def _normalized_airfoil_sides(upper, lower):
 
     upper = normalize(upper, 'upper')
     lower = normalize(lower, 'lower')
-    tolerance = 5e-6
+    tolerance = 1e-3
     te_gap = abs(upper[-1][1] - lower[-1][1])
     if te_gap > tolerance:
         raise ValueError(

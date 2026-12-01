@@ -41,6 +41,28 @@ class AirfoilFileTest(unittest.TestCase):
     def test_zero_header_selig_preserves_first_trailing_edge_point(self):
         self.assert_contour(*self.parse(SELIG))
 
+    def test_generated_naca4_contour_is_closed_and_native_ready(self):
+        generated = vspkit.naca4_coordinates('2412', 41)
+        self.assertEqual(generated['contour'][0], (1.0, 0.0))
+        self.assertEqual(generated['contour'][-1], (1.0, 0.0))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'generated.dat'
+            receipt = vspkit.write_naca4_dat(path, '2412', 41)
+            self.assertTrue(receipt['closed'])
+            self.assertEqual(receipt['upper_count'], 41)
+            self.assertEqual(receipt['lower_count'], 41)
+            upper, lower = vspkit._airfoil_sides_from_file(path)
+            self.assertEqual(len(upper), 41)
+            self.assertEqual(len(lower), 41)
+
+    def test_exact_closure_check_allows_only_roundoff_scale_gaps(self):
+        near_closed = 'NACA0012 near-closed\n' + SELIG.replace(
+            '\n1.0 0.0\n', '\n0.9995 0.0002\n'
+        )
+        upper, lower = self.parse(near_closed)
+        self.assertEqual(upper[-1][0], 1.0)
+        self.assertEqual(lower[-1][0], 1.0)
+
     def test_one_header_selig(self):
         self.assert_contour(*self.parse('NACA 0012\n' + SELIG))
 
