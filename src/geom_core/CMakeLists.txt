@@ -7,7 +7,6 @@ INCLUDE_DIRECTORIES(
     ${CLIPPER2_INCLUDE_DIR}
     ${CMINPACK_INCLUDE_DIR}
     ${CodeEli_INCLUDE_DIRS}
-    ${CPPTEST_INCLUDE_DIRS}
     ${DELABELLA_INCLUDE_DIR}
     ${GEOM_API_INCLUDE_DIR}
     ${LIBIGES_INCLUDE_DIR}
@@ -18,7 +17,6 @@ INCLUDE_DIRECTORIES(
     ${PROJECT_SOURCE_DIR}/geom_api
     ${ROBUST_INCLUDE_DIR}
     ${STB_INCLUDE_DIR}
-    ${STEPCODE_INCLUDE_DIR}
     ${TRIANGLE_INCLUDE_DIR}
     ${TRITRI_INCLUDE_DIR}
     ${UTIL_INCLUDE_DIR}
@@ -58,7 +56,6 @@ GearGeom.cpp
 GeomInterface.cpp
 Geom.cpp
 GeometryAnalysisMgr.cpp
-GeomCoreTestSuite.cpp
 GeomEngine.cpp
 GridDensity.cpp
 GroupTransformations.cpp
@@ -146,7 +143,6 @@ GearGeom.h
 GeomInterface.h
 Geom.h
 GeometryAnalysisMgr.h
-GeomCoreTestSuite.h
 GeomEngine.h
 GridDensity.h
 GroupTransformations.h

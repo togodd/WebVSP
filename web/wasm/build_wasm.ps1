@@ -46,7 +46,7 @@ if ($Stage -in 'libs', 'all') {
     # Graphics on (the GUI is mirrored to the page): exprparse and GLM build as usual; GLEW
     # comes with Emscripten; FLTK is built separately for the browser platform (below).
     cmake -S "$root/Libraries" -B $BuildDir -G Ninja -DCMAKE_BUILD_TYPE=Release `
-        -DVSP_NO_GRAPHICS=OFF -DVSP_USE_SYSTEM_STEPCODE=ON -DVSP_USE_SYSTEM_GLEW=ON -DVSP_USE_SYSTEM_FLTK=ON
+        -DVSP_NO_GRAPHICS=OFF -DVSP_USE_SYSTEM_FLTK=ON
     if ($LASTEXITCODE -ne 0) { throw 'libraries: configure failed' }
     cmake --build $BuildDir
     if ($LASTEXITCODE -ne 0) { throw 'libraries: build failed' }

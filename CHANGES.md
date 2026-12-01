@@ -1,7 +1,7 @@
 # WebVSP changes
 
 Everything WebVSP changes or adds on top of **OpenVSP 3.55.0** (commit `5240ef210`). OpenVSP's own
-history is in [CHANGELOG.md](CHANGELOG.md).
+OpenVSP upstream history is no longer shipped in this tree.
 
 ## In the browser
 

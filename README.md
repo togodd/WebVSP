@@ -77,7 +77,7 @@ To build desktop OpenVSP itself, see the
 
 ## Source and license
 
-WebVSP is a fork of OpenVSP 3.55.0 ([CHANGELOG.md](CHANGELOG.md) is OpenVSP's history).
+WebVSP is a fork of OpenVSP 3.55.0.
 The upstream OpenVSP base is primarily in `src/` and `Libraries/`, with small browser changes;
 `web/`, `agent/` and `deploy/` are WebVSP's own application, service and packaging layers. OpenVSP is available
 under the NASA Open Source Agreement (NOSA) version 1.3; see [LICENSE](LICENSE).

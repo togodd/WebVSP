@@ -29,7 +29,7 @@ RUN --mount=type=cache,target=/root/.cache/ccache \
 COPY src/ src/
 COPY web/wasm/engine/ web/wasm/engine/
 COPY examples/ examples/
-COPY TestXSec.fxs LICENSE README.md CHANGELOG.md vspIcon.png ./
+COPY LICENSE README.md ./
 RUN --mount=type=cache,target=/root/.cache/ccache \
     /bin/bash -c 'source /emsdk/emsdk_env.sh && pwsh -NoProfile -File web/wasm/build_wasm.ps1 -Stage vsp && cmake --build build/vsp-wasm --target vsp_wasm_smoke && node build/vsp-wasm/wasm_engine/vsp_wasm_smoke.js'
 RUN set -e; for f in vsp vsp_worker vspaero vsploads; do \

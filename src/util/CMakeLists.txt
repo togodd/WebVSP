@@ -13,9 +13,7 @@ INCLUDE_DIRECTORIES(
     ${NANOFLANN_INCLUDE_DIR}
     ${XMLVSP_INCLUDE_DIR}
     ${UTIL_INCLUDE_DIR}
-    ${CPPTEST_INCLUDE_DIRS}
     ${CodeEli_INCLUDE_DIRS}
-    ${STEPCODE_INCLUDE_DIR}
     ${GEOM_API_INCLUDE_DIR}
     ${LIBIGES_INCLUDE_DIR}
     ${PCGCPP_INCLUDE_DIR}
@@ -40,7 +38,6 @@ StringUtil.cpp
 SuperEllipse.cpp
 UnformattedFile.cpp
 UnitConversion.cpp
-UtilTestSuite.cpp
 VKTAirfoil.cpp
 Vsp1DCurve.cpp
 VspCurve.cpp
@@ -68,7 +65,6 @@ SuperEllipse.h
 tinydir.h
 UnformattedFile.h
 UnitConversion.h
-UtilTestSuite.h
 VKTAirfoil.h
 Vsp1DCurve.h
 VspCurve.h

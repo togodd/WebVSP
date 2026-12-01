@@ -31,10 +31,6 @@ IF( NOT VSP_USE_SYSTEM_CODEELI )
 	INCLUDE( External_CodeEli )
 ENDIF()
 
-IF( NOT VSP_USE_SYSTEM_CPPTEST )
-	INCLUDE( External_CppTest )
-ENDIF()
-
 IF( NOT VSP_USE_SYSTEM_DELABELLA )
 	INCLUDE( External_delabella )
 ENDIF()
@@ -55,10 +51,6 @@ IF( NOT VSP_USE_SYSTEM_PINOCCHIO )
 	INCLUDE( External_pinocchio )
 ENDIF()
 
-IF( NOT VSP_USE_SYSTEM_STEPCODE )
-    INCLUDE( External_STEPCode )
-ENDIF()
-
 IF( NOT VSP_USE_SYSTEM_TRIANGLE )
 	INCLUDE( External_Triangle )
 ENDIF()
@@ -74,16 +66,7 @@ IF( NOT VSP_NO_GRAPHICS )
 		INCLUDE( External_FLTK )
 	ENDIF()
 
-	IF( NOT VSP_USE_SYSTEM_GLEW )
-		INCLUDE( External_GLEW )
-	ENDIF()
-
-	IF( NOT VSP_USE_SYSTEM_GLM )
-		INCLUDE( External_GLM )
-	ENDIF()
-ENDIF()
-
-# Set targeted variables in file to be read by VSP's CMake
+	# Set targeted variables in file to be read by VSP's CMake
 configure_file(
    ${CMAKE_SOURCE_DIR}/cmake/VSP_Libraries_Config.cmake.in
    ${CMAKE_BINARY_DIR}/VSP_Libraries_Config.cmake
