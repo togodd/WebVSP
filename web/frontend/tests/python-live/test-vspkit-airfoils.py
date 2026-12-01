@@ -31,10 +31,10 @@ class AirfoilFileTest(unittest.TestCase):
             return vspkit._airfoil_sides_from_file(path)
 
     def assert_contour(self, upper, lower, count=5):
-        self.assertEqual(upper[0], [0.0, 0.0, 0.0])
-        self.assertEqual(upper[-1], [1.0, 0.0, 0.0])
-        self.assertEqual(lower[0], [0.0, 0.0, 0.0])
-        self.assertEqual(lower[-1], [1.0, 0.0, 0.0])
+        for point, x in ((upper[0], 0.0), (upper[-1], 1.0),
+                         (lower[0], 0.0), (lower[-1], 1.0)):
+            self.assertAlmostEqual(point[0], x)
+            self.assertAlmostEqual(point[1], 0.0, delta=1e-3)
         self.assertEqual(len(upper), count)
         self.assertEqual(len(lower), count)
 
@@ -164,6 +164,20 @@ Coordinates are normalized
 0.0 0.0
 """
         upper, lower = self.parse(two_block)
+        self.assert_contour(upper, lower, count=3)
+        self.assertGreater(upper[1][1], 0.0)
+        self.assertLess(lower[1][1], 0.0)
+
+    def test_unordered_paired_surfaces_are_reconstructed_by_chord_station(self):
+        malformed = """NACA0012 paired coordinates in inconsistent block order
+1.0 0.0
+0.5 0.06
+0.0 0.0
+0.9995 -0.0002
+0.5 -0.06
+0.0005 -0.0002
+"""
+        upper, lower = self.parse(malformed)
         self.assert_contour(upper, lower, count=3)
         self.assertGreater(upper[1][1], 0.0)
         self.assertLess(lower[1][1], 0.0)

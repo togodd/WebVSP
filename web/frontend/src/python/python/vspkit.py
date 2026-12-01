@@ -291,6 +291,43 @@ def _assign_upper_lower(side_a, side_b):
     return (side_a, side_b) if max_a >= max_b else (side_b, side_a)
 
 
+def _reconstruct_airfoil_sides(rows):
+    """Recover surfaces from paired ordinates at each chordwise station."""
+    grouped = {}
+    for x, z in rows:
+        station = 0.0 if x <= 1e-3 else 1.0 if x >= 1 - 1e-3 else round(x, 8)
+        grouped.setdefault(station, []).append(z)
+    stations = sorted(grouped)
+    if (
+        len(stations) < 3
+        or abs(stations[0]) > 1e-3
+        or abs(stations[-1] - 1) > 1e-3
+        or any(len(grouped[x]) < 2 for x in stations[1:-1])
+    ):
+        return None
+    upper = []
+    lower = []
+    for index, x in enumerate(stations):
+        values = grouped[x]
+        if len(values) == 1 and index not in (0, len(stations) - 1):
+            return None
+        if index == 0 and (
+            min(values) <= 0 <= max(values)
+            or max(abs(value) for value in values) <= 1e-2
+        ):
+            shared = 0.0
+            upper.append((x, shared))
+            lower.append((x, shared))
+        elif index in (0, len(stations) - 1) and max(values) - min(values) <= 1e-3:
+            shared = sum(values) / len(values)
+            upper.append((x, shared))
+            lower.append((x, shared))
+        else:
+            upper.append((x, max(values)))
+            lower.append((x, min(values)))
+    return upper, lower
+
+
 def _normalized_airfoil_sides(upper, lower):
     """Validate ordered, closed normalized airfoil sides and return native vec3d rows."""
     def normalize(side, name):
@@ -397,6 +434,10 @@ def _airfoil_sides_from_file(path):
     rows = _collapse_consecutive_duplicates(rows)
     if len(rows) < 5:
         raise ValueError('Airfoil file has fewer than 5 distinct coordinate pairs')
+
+    reconstructed = _reconstruct_airfoil_sides(rows)
+    if reconstructed is not None:
+        return _normalized_airfoil_sides(*reconstructed)
 
     # Two unlabelled surface blocks may both run TE->LE or both LE->TE. A
     # large upward x jump is the block boundary; a normal Selig LE return is
