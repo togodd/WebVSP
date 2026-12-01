@@ -4,6 +4,7 @@ import { BASE, WORK } from './utils'
 import type { ChildKind } from './childWorkers'
 import { createPollLoop } from './pollLoop'
 import { ProgramOutputGuard } from './programOutputGuard'
+import { ProgramDiagnostics } from './programDiagnostics'
 export async function createEngine(request: WorkerRequest, createChild?: (kind: ChildKind) => Worker) {
   const { assets } = request
   let pythonStudy = false
@@ -30,7 +31,6 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
     nextId = 1
   let launch: { args: string[]; setup: string; code?: number } | undefined
   let version = ''
-  let logTail = ''
   let launches = 0
   const pending = new Map<
     number,
@@ -45,6 +45,11 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
     rejectReady?.(failure)
     for (const request of pending.values()) request.reject(failure)
     pending.clear()
+  }
+
+  function requestOptions() {
+    return request.kind === 'sweep' ? request.settings
+      : request.kind === 'native_analysis' ? request.options.settings : undefined
   }
 
   function spawn(request: ProcessRequest) {
@@ -66,6 +71,7 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
       vsp.processExit(id, 127)
       throw new Error(`Unexpected external process during isolated VSPAERO sweep: ${JSON.stringify({ cmd: request.cmd, args, cwd, active: !!active, pythonStudy })}`)
     }
+    const requestSettings = requestOptions()
     const process = {
       args,
       setup: fs.readFile(`${base}.vspaero`, { encoding: 'utf8' }),
@@ -73,6 +79,7 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
     }
     launch = process
     const outputGuard = new ProgramOutputGuard()
+    const diagnostics = new ProgramDiagnostics()
     const program = createChild?.('program') ?? new Worker(new URL('program.worker.js', assets), {
       type: 'module',
     })
@@ -93,7 +100,7 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
       active = undefined
       vsp.processExit(id, code)
       if (code !== 0)
-        fail(new Error(`VSPAERO exited ${code}${logTail.trim() ? `: ${logTail.trim()}` : ''}`))
+        fail(new Error(`VSPAERO exited ${code}: ${diagnostics.summary(process.setup, requestSettings)}`))
     }
     program.onerror = (event) => fail(new Error(event.message || 'VSPAERO program worker failed'))
     program.onmessageerror = () => fail(new Error('Could not read VSPAERO program output'))
@@ -105,12 +112,12 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
       try {
         if (data.type === 'out') {
           if (!outputGuard.push(data.text)) {
-            logTail = (logTail + `\n${outputGuard.error('VSPAERO').message}`).slice(-2000)
+            diagnostics.push(`\n${outputGuard.error('VSPAERO').message}\n`)
             exit(125)
             return
           }
           version ||= /VSPAERO v\.([^\s]+)/.exec(data.text)?.[1] ?? ''
-          logTail = (logTail + data.text).slice(-2000)
+          diagnostics.push(data.text)
           onProgress?.({ stage: 'solver_output', solver_launches: launches, detail: data.text.trim().slice(-240) })
           vsp.processOutput(id, data.text)
         } else if (data.type === 'exit') {
@@ -255,7 +262,6 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
       launch = undefined
       launches = 0
       version = ''
-      logTail = ''
       await call('newModel')
       await call('liveDeleteAllResults')
       fs.chdir('/')

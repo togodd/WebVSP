@@ -84,15 +84,15 @@ class StudyInput(FlightSettings):
     max_evaluations: int = Field(default=24,ge=3,le=40)
     wake_iterations: int = Field(default=30,ge=3,le=200)
     max_log10_residual: Number = Field(default=CONCEPT_MAX_LOG10_RESIDUAL,le=CONCEPT_MAX_LOG10_RESIDUAL)
-    geom_set: int = Field(default=-1,ge=-1,le=999)
-    thin_geom_set: int = Field(default=0,ge=-1,le=999)
+    geom_set: int | None = Field(default=None,ge=-1,le=999)
+    thin_geom_set: int | None = Field(default=None,ge=-1,le=999)
 
     @model_validator(mode='after')
     def bounded(self):
         if len({v.parameter_ref for v in self.variables}) != len(self.variables): raise ValueError('Duplicate study variables')
         if self.method == 'target' and len(self.variables) != 1: raise ValueError('Target solving uses one variable')
         if self.method == 'target' and self.target is None: raise ValueError('Target solve requires a target value')
-        if self.geom_set == self.thin_geom_set: raise ValueError('Thick and thin geometry sets must differ')
+        if self.geom_set is not None and self.geom_set == self.thin_geom_set: raise ValueError('Thick and thin geometry sets must differ')
         metrics={self.metric,*(c.metric for c in self.constraints)}
         if metrics & {'TotalArea','TotalSpan'} and not self.metric_geometry_id:
             raise ValueError('Geometry metrics need metric_geometry_id')
@@ -115,17 +115,17 @@ class TrimInput(FlightSettings):
     initial_deflection_deg: Number = 0
     tolerance: Number = Field(default=.001,gt=0,le=.01)
     max_evaluations: int = Field(default=10,ge=6,le=24)
-    wake_iterations: int = Field(default=16,ge=3,le=200)
+    wake_iterations: int = Field(default=8,ge=3,le=200)
     max_log10_residual: Number = Field(default=CONCEPT_MAX_LOG10_RESIDUAL,le=CONCEPT_MAX_LOG10_RESIDUAL)
-    geom_set: int = Field(default=-1,ge=-1,le=999)
-    thin_geom_set: int = Field(default=0,ge=-1,le=999)
+    geom_set: int | None = Field(default=None,ge=-1,le=999)
+    thin_geom_set: int | None = Field(default=None,ge=-1,le=999)
 
     @model_validator(mode='after')
     def limits(self):
         for bounds, value in [(self.alpha_bounds_deg,self.initial_alpha_deg),(self.deflection_bounds_deg,self.initial_deflection_deg)]:
             if not -90 <= bounds[0] < bounds[1] <= 90 or not bounds[0] <= value <= bounds[1]:
                 raise ValueError('Initial trim point must lie within ordered physical bounds ±90deg')
-        if self.geom_set == self.thin_geom_set: raise ValueError('Thick and thin sets must differ')
+        if self.geom_set is not None and self.geom_set == self.thin_geom_set: raise ValueError('Thick and thin sets must differ')
         return self
 
 
@@ -193,6 +193,21 @@ def value(rid, name):
     if not values or not all(math.isfinite(v) for v in values):
         raise ValueError('Missing finite native field '+name)
     return values[-1]
+def resolved_geometry_sets(settings):
+    resolved = {}
+    for key, native_name in [('geom_set','GeomSet'),('thin_geom_set','ThinGeomSet')]:
+        current = cfg.get(key)
+        if current is None:
+            parm = vsp.FindParm(settings,native_name,'VSPAERO')
+            if not parm: raise ValueError('Missing native geometry setting '+native_name)
+            current = vsp.GetParmVal(parm)
+        if not math.isfinite(current) or int(current)!=current or not -1<=current<=999:
+            raise ValueError('Invalid native geometry set '+native_name)
+        resolved[native_name] = int(current)
+    if resolved['GeomSet']==resolved['ThinGeomSet']:
+        raise ValueError('Thick and thin geometry sets must differ and cannot both be disabled')
+    return resolved
+
 def evaluate_native(x, trim=False, alpha_override=None):
     global geometry_key, geometry_preparations, clean_bytes
     x = [float(v) for v in x]
@@ -241,6 +256,7 @@ def evaluate_native(x, trim=False, alpha_override=None):
         if not parm or not vsp.GetParmLowerLimit(parm)<=requested<=vsp.GetParmUpperLimit(parm): raise ValueError('Invalid native flight setting '+name)
         actual=vsp.SetParmValUpdate(parm,requested)
         if abs(actual-requested)>1e-8*max(1,abs(requested)): raise ValueError('Native flight setting clamped '+name)
+    geometry_sets=resolved_geometry_sets(settings)
     vsp.SetParmValUpdate(vsp.FindParm(settings,'CpSliceFlag','VSPAERO'),0)
     for analysis in ['VSPAEROComputeGeometry','VSPAEROSweep']:
         vsp.SetAnalysisInputDefaults(analysis)
@@ -249,18 +265,24 @@ def evaluate_native(x, trim=False, alpha_override=None):
         if kind==1: vsp.SetIntAnalysisInput(analysis,key,[int(val)])
         elif kind==2: vsp.SetDoubleAnalysisInput(analysis,key,[float(val)])
         else: raise ValueError('Unexpected analysis type '+key)
-    for input_name,v in {'UseModeFlag':0,'GeomSet':cfg['geom_set'],'ThinGeomSet':cfg['thin_geom_set']}.items(): set_input('VSPAEROComputeGeometry',input_name,v)
-    for input_name,v in {**cfg['settings'],'UseModeFlag':0,'GeomSet':cfg['geom_set'],'ThinGeomSet':cfg['thin_geom_set'],'CGUseModeFlag':0,'NCPU':1,'UnsteadyType':0,'PropBladesMode':0,'NoiseCalcFlag':0,'StopBeforeRun':0,
+    for input_name,v in {'UseModeFlag':0,**geometry_sets}.items(): set_input('VSPAEROComputeGeometry',input_name,v)
+    for input_name,v in {**cfg['settings'],'UseModeFlag':0,**geometry_sets,'CGUseModeFlag':0,'NCPU':1,'UnsteadyType':0,'PropBladesMode':0,'NoiseCalcFlag':0,'StopBeforeRun':0,
         'AlphaStart':alpha,'AlphaEnd':alpha,'AlphaNpts':1,'BetaNpts':1,'MachNpts':1,'ReCrefNpts':1,'WakeNumIter':cfg['wake_iterations'],'FixedWakeFlag':0}.items(): set_input('VSPAEROSweep',input_name,v)
     if not reuse_geometry:
         path='/work/study-before-solve.vsp3'
         vsp.WriteVSPFile(path,0)
         import pathlib
         clean_bytes=pathlib.Path(path).read_bytes()
-        vsp.ExecAnalysis('VSPAEROComputeGeometry')
+        try:
+            vsp.ExecAnalysis('VSPAEROComputeGeometry')
+        except Exception as error:
+            raise ValueError(f'VSPAERO geometry failed: sets={geometry_sets} alpha={alpha}: {error}') from error
         geometry_key=native_key
         geometry_preparations+=1
-    root=vsp.ExecAnalysis('VSPAEROSweep')
+    try:
+        root=vsp.ExecAnalysis('VSPAEROSweep')
+    except Exception as error:
+        raise ValueError(f'VSPAERO failed: sets={geometry_sets} alpha={alpha} control_group={cfg.get("control_group_index")}: {error}') from error
     histories=[rid for rid in vsp.GetStringResults(root,'ResultsVec') if vsp.GetResultsName(rid)=='VSPAERO_History']
     if len(histories)!=1: raise ValueError('Incomplete native study history')
     rid=histories[0]
@@ -270,7 +292,7 @@ def evaluate_native(x, trim=False, alpha_override=None):
         if name in effective and abs(effective[name]-requested)>1e-4*max(1,abs(requested)): raise ValueError('Effective native flight condition differs: '+name)
     residual=value(rid,'log10( MaxResidual )')
     if residual>cfg['max_log10_residual']: raise ValueError('Native study point is not converged: '+str(residual))
-    row={'x':x,**geometry_metrics,'alpha_deg':alpha,'effective_flight_settings':effective,**{k:value(rid,n) for k,n in metric_names.items()},'log10_max_residual':residual,
+    row={'x':x,**geometry_metrics,'alpha_deg':alpha,'effective_flight_settings':effective,'geometry_sets':geometry_sets,**{k:value(rid,n) for k,n in metric_names.items()},'log10_max_residual':residual,
         'reference':{k:value(rid,n) for k,n in {'sref':'FC_Sref_','bref':'FC_Bref_','cref':'FC_Cref_','xcg':'FC_Xcg_','ycg':'FC_Ycg_','zcg':'FC_Zcg_'}.items()}}
     if row['cd']<=0 or min(row['reference'][k] for k in ['sref','bref','cref'])<=0: raise ValueError('Invalid aerodynamic/reference values')
     row['_bytes']=clean_bytes
@@ -322,7 +344,7 @@ def study_scope_error(error: Exception) -> ScopeError | None:
         if marker not in text:
             continue
         detail = text.split(marker, 1)[1]
-        detail = detail.split(' | Error:', 1)[0].strip().splitlines()[0]
+        detail = detail.split(' | Error:', 1)[0].strip().lstrip(': ').splitlines()[0]
         return ScopeError(
             'INVALID_ARGUMENT',
             f"{marker}: {detail}",
@@ -356,7 +378,7 @@ if best_error>cfg['tolerance']:
     def column(x,base,axis):
         lower,upper=trim_bounds[axis]
         step=min(.25,(upper-lower)/4)
-        point=np.asarray(x,dtype=float)
+        point=np.array(x,dtype=float,copy=True)
         point[axis]=min(upper,point[axis]+step)
         if point[axis]-x[axis]<1e-8:
             point[axis]=max(lower,x[axis]-step)
