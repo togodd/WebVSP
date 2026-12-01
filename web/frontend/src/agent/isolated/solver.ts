@@ -4,6 +4,7 @@ import type { ModelQueries } from './model'
 import type { IsolatedSweepResult, IsolatedStabilityResult, WorkerRequest } from './types'
 import { readStability, solverProducts } from './stability'
 import { BASE, DOUBLE, finite, INT, MESH, packet, sha256, STRING, SWEEP } from './utils'
+import { vspGeomProblem } from './vspGeomGuard'
 
 export function geometrySetProblem(geomSet: number, thinGeomSet: number): string | null {
   if (geomSet === -1 && thinGeomSet === -1) {
@@ -163,6 +164,13 @@ export async function runSweep(
   if (!meshId) throw new Error('OpenVSP did not return VSPAERO geometry results')
   const mesh = new Uint8Array(fs.readFile(`${BASE}.vspgeom`))
   if (!mesh.byteLength) throw new Error('OpenVSP generated an empty VSPAERO mesh')
+  const meshProblem = vspGeomProblem(mesh)
+  if (meshProblem) {
+    throw new Error(
+      `${meshProblem} GeomSet=${geometryInputs.GeomSet}, ThinGeomSet=${geometryInputs.ThinGeomSet}. ` +
+      'Check for thick bodies in ThinGeomSet or coincident/intersecting lifting surfaces.',
+    )
+  }
   const meshSha256 = await sha256(mesh)
   const rootId = await call<string>('liveAnalysisRun', SWEEP)
   if (!rootId || engine.launch?.code !== 0 || !engine.version)
