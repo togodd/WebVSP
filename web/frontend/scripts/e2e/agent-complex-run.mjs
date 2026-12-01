@@ -72,7 +72,7 @@ if (preflight.status !== 'ready') {
   assert.equal(digest(b777), aNative.variants.baseline.variant_sha256)
   assert.equal(aNative.original_sha256, '38b6c94ce2e854ea4e13b73470df3f2b0c1c35826b1449be9d83ad9829caa8f8')
   assert.equal(aNative.variants.baseline.solver?.exit, 0, 'Run the complete fixture preflight first')
-  const ecrm = await readFile(new URL('../../../../examples/vspaero_ex/Uber_eCRM-002/uber2.vsp3', import.meta.url))
+  const ecrm = await readFile(new URL('./fixtures/uber2.vsp3', import.meta.url))
   assert.equal(digest(ecrm), expectedEcrm)
   await runMatrix({ A: b777, B: ecrm })
 }

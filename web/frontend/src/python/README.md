@@ -76,7 +76,7 @@ WebVSP 自己编写的 Python 文件在 `python/` 顶层：`openvsp_live.py`（�
 ## 与桌面 Python API 的对照与路线
 
 对照范围是下方现有清单，而非全部上游 API。桌面包的入口从 SWIG 生成的 `vsp` 导入原生接口，再导入 Python
-helper（[上游入口](../../../../src/python_api/packages/openvsp/openvsp/__init__.py)、[构建定义](../../../../src/python_api/CMakeLists.txt)）；浏览器使用
+helper（[上游 utilities.py](../../../../src/python_api/packages/openvsp/openvsp/utilities.py)）；浏览器使用
 [门面](python/openvsp_live.py) 和[引擎操作](../../../wasm/engine/engine.cpp)。同名不意味着重载、错误或副作用完全相同。
 
 | 类别 | 代表接口及证据边界 |

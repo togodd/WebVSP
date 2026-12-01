@@ -286,7 +286,7 @@ print(round(vk.vspaero_settings()['Xcg'],3))
   assert.deepEqual(recipeResults.advanced.control_groups.map(g =>
     Object.entries(g.parameters).filter(([key]) => key.endsWith('_Gain')).map(([, value]) => value)
   ), [[1,-1],[1,1]])
-  const ecrm = (await readFile(new URL('../../../../examples/vspaero_ex/Uber_eCRM-002/uber2.vsp3', import.meta.url))).toString('base64')
+  const ecrm = (await readFile(new URL('./fixtures/uber2.vsp3', import.meta.url))).toString('base64')
   const attachment = await page.evaluate(async b64 => {
     const bytes = Uint8Array.from(atob(b64), char => char.charCodeAt(0))
     const api = window.__webvspIsolated

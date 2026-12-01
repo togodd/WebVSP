@@ -73,7 +73,7 @@ try {
         } finally { await tab.close() }
       }
       if (spec.fixture === 'b777' || spec.fixture === 'ecrm') {
-        let b64 = (await readFile(new URL(spec.fixture === 'b777' ? '../../../../src/vsp_aero/examples/b777/Boeing_777-9x_ref.vsp3' : '../../../../examples/vspaero_ex/Uber_eCRM-002/uber2.vsp3', import.meta.url))).toString('base64')
+        let b64 = (await readFile(new URL(spec.fixture === 'b777' ? './fixtures/Boeing_777-9x_ref.vsp3' : './fixtures/uber2.vsp3', import.meta.url))).toString('base64')
         if (spec.fixture === 'b777') b64 = (await oracle({ data: b64, variant: 'baseline' })).data
         await page.evaluate(async ({ name, b64 }) => {
           await window.__webvspFileIO.put(name, b64)

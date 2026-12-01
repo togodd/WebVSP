@@ -17,10 +17,6 @@ for name in sorted(set(files)):
     path = root / name
     if path.suffix.lower() != '.md' or not path.is_file():
         continue
-    # Upstream analysis report references optional generated figures outside this checkout.
-    # Keep upstream sources intact; product documentation has no exclusion.
-    if name in {'examples/scripts/python_scripts/report.md', 'examples/vspaero_ex/README.md'}:
-        continue
     count += 1
     source = re.sub(r'(?ms)^```.*?^```[^\n]*', '', path.read_text())
     targets = re.findall(r'!?\[[^\]\n]*\]\(([^)\n]+)\)', source)

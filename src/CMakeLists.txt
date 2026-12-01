@@ -50,24 +50,6 @@ ENDIF()
 INCLUDE( Today )
 TODAY( VSPDATE )
 
-FIND_PACKAGE( Doxygen )
-IF( DOXYGEN_FOUND AND NOT VSP_NO_DOC )
-    CONFIGURE_FILE(
-        ${CMAKE_CURRENT_SOURCE_DIR}/Doxyfile.in
-        ${CMAKE_CURRENT_BINARY_DIR}/Doxyfile @ONLY
-    )
-    CONFIGURE_FILE(
-        ${CMAKE_CURRENT_SOURCE_DIR}/APIReadme.md.in
-        ${CMAKE_CURRENT_BINARY_DIR}/APIReadme.md @ONLY
-    )
-    ADD_CUSTOM_TARGET( doc
-        COMMAND ${DOXYGEN_EXECUTABLE} ${CMAKE_CURRENT_BINARY_DIR}/Doxyfile
-        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-        COMMENT "Generating API documentation with Doxygen" VERBATIM
-    )
-ENDIF()
-
-
 CONFIGURE_FILE(
       ${VSP_SOURCE_DIR}/vsp/main.h.in
       ${VSP_BINARY_DIR}/main.h
@@ -186,91 +168,6 @@ ADD_SUBDIRECTORY( vsp )
 
 set(IS_NUMPY_FOUND FALSE)
 
-IF( NOT VSP_NO_API_WRAPPERS )
-    FIND_PACKAGE( SWIG )
-
-    IF( SWIG_FOUND )
-        INCLUDE( ${SWIG_USE_FILE})
-    ELSE( SWIG_FOUND )
-        MESSAGE( "SWIG not found, skipping API configurations" )
-    ENDIF( SWIG_FOUND )
-
-
-
-    IF( SWIG_FOUND )
-        # Find Python with CMake's FindPython3.  To choose an installation, set
-        # Python3_EXECUTABLE or Python3_ROOT_DIR (actions/setup-python sets the
-        # latter).  The older PYTHON_EXECUTABLE, PYTHON_LIBRARY and
-        # PYTHON_INCLUDE_DIR hints are still honored.  Otherwise the Python on the
-        # PATH is preferred over macOS frameworks and the Windows registry.
-        IF( PYTHON_EXECUTABLE AND NOT Python3_EXECUTABLE )
-            SET( Python3_EXECUTABLE ${PYTHON_EXECUTABLE} )
-        ENDIF()
-        IF( PYTHON_LIBRARY AND NOT Python3_LIBRARY )
-            SET( Python3_LIBRARY ${PYTHON_LIBRARY} )
-        ENDIF()
-        IF( PYTHON_INCLUDE_DIR AND NOT Python3_INCLUDE_DIR )
-            SET( Python3_INCLUDE_DIR ${PYTHON_INCLUDE_DIR} )
-        ENDIF()
-        IF( NOT DEFINED Python3_FIND_FRAMEWORK )
-            SET( Python3_FIND_FRAMEWORK LAST )
-        ENDIF()
-        IF( NOT DEFINED Python3_FIND_REGISTRY )
-            SET( Python3_FIND_REGISTRY LAST )
-        ENDIF()
-
-        FIND_PACKAGE( Python3 COMPONENTS Interpreter Development )
-
-        # Variables used by the rest of the build.
-        IF( Python3_FOUND )
-            SET( PYTHONLIBS_FOUND TRUE )
-            SET( PYTHON_EXECUTABLE ${Python3_EXECUTABLE} )
-            SET( PYTHON_INCLUDE_DIR ${Python3_INCLUDE_DIRS} )
-            SET( PYTHON_INCLUDE_PATH ${Python3_INCLUDE_DIRS} )
-            SET( PYTHON_LIBRARY ${Python3_LIBRARIES} )
-            SET( PYTHON_LIBRARIES ${Python3_LIBRARIES} )
-            SET( PYTHON_VERSION ${Python3_VERSION} )
-        ENDIF()
-
-        if ( PYTHONLIBS_FOUND )
-            execute_process(
-                COMMAND ${PYTHON_EXECUTABLE} -c "import numpy"
-                RESULT_VARIABLE EXIT_NUMPY
-            )
-
-            if ( ${EXIT_NUMPY} EQUAL 0 )
-                set(IS_NUMPY_FOUND TRUE)
-            endif( ${EXIT_NUMPY} EQUAL 0 )
-
-            if ( IS_NUMPY_FOUND)
-                INCLUDE( CreateVirtualEnvironment )
-                ADD_SUBDIRECTORY( python_api )
-            ELSE( IS_NUMPY_FOUND )
-                MESSAGE( STATUS "Numpy not found, Python API will not be compiled" )
-            ENDIF( IS_NUMPY_FOUND )
-        ELSE(PYTHONLIBS_FOUND)
-            MESSAGE( STATUS "Python not found, API will not be compiled" )
-        ENDIF( PYTHONLIBS_FOUND )
-
-        # Note that for the MATLAB API to be built successfully, the unreleased
-        # MATLAB branch of SWIG must be compiled first. CMAKE must then be pointed
-        # the executable using the SWIG_EXECUTABLE entry. Last, MATLAB must be
-        # installed. Note, this has only been tested on 64 Bit Windows, so additional
-        # modifications may be required for other operating systems. If you find this
-        # to be the case, please consider contributing findings to the public repository.
-
-        IF( VSP_ENABLE_MATLAB_API )
-            FIND_PACKAGE( Matlab REQUIRED MX_LIBRARY )
-
-            IF(MATLAB_FOUND)
-                ADD_SUBDIRECTORY( matlab_api )
-            ELSE(MATLAB_FOUND)
-                MESSAGE("MATLAB not found... MATLAB API will NOT be built.")
-            ENDIF(MATLAB_FOUND)
-        ENDIF()
-
-    ENDIF( SWIG_FOUND )
-ENDIF( NOT VSP_NO_API_WRAPPERS )
 
 IF( VSP_COPY_API )
     ADD_CUSTOM_TARGET( copy_api ALL
@@ -344,10 +241,6 @@ ENDIF()
 # programs it builds for the page to run.
 IF( EMSCRIPTEN )
     ADD_SUBDIRECTORY( ${PROJECT_SOURCE_DIR}/../web/wasm/engine ${CMAKE_BINARY_DIR}/wasm_engine )
-ENDIF()
-
-IF( NOT VSP_NO_HELP )
-    ADD_SUBDIRECTORY( help )
 ENDIF()
 
 # INCLUDE( IdentifyLibs )  # Debugging to confirm which libraries are set.
@@ -457,18 +350,9 @@ ENDIF( APPLE )
 
 INCLUDE( CPack )
 
-INSTALL( DIRECTORY ../examples/airfoil/ DESTINATION airfoil )
-INSTALL( DIRECTORY ../examples/CCE/ DESTINATION CCE )
 INSTALL( DIRECTORY ../examples/CustomScripts/ DESTINATION CustomScripts )
-INSTALL( DIRECTORY ../examples/matlab/ DESTINATION matlab )
-INSTALL( DIRECTORY ../examples/scripts/ DESTINATION scripts )
-INSTALL( DIRECTORY ../examples/textures/ DESTINATION textures )
-INSTALL( DIRECTORY ../examples/vspaero_ex/ DESTINATION vspaero_ex )
 INSTALL( FILES ../LICENSE DESTINATION . )
 INSTALL( FILES ../README.md DESTINATION . )
 INSTALL( FILES ../CHANGELOG.md DESTINATION . )
 INSTALL( FILES ../vspIcon.png DESTINATION .)
 
-# Potentially redundant, but needed if src is used as project root.
-INCLUDE( CTest )
-ADD_SUBDIRECTORY( test )
