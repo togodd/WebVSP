@@ -3,6 +3,7 @@ import type { WorkerRequest, NativeProgress } from './types'
 import { BASE, WORK } from './utils'
 import type { ChildKind } from './childWorkers'
 import { createPollLoop } from './pollLoop'
+import { ProgramOutputGuard } from './programOutputGuard'
 export async function createEngine(request: WorkerRequest, createChild?: (kind: ChildKind) => Worker) {
   const { assets } = request
   let pythonStudy = false
@@ -71,6 +72,7 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
       code: undefined as number | undefined,
     }
     launch = process
+    const outputGuard = new ProgramOutputGuard()
     const program = createChild?.('program') ?? new Worker(new URL('program.worker.js', assets), {
       type: 'module',
     })
@@ -102,6 +104,11 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
     >) => {
       try {
         if (data.type === 'out') {
+          if (!outputGuard.push(data.text)) {
+            logTail = (logTail + `\n${outputGuard.error('VSPAERO').message}`).slice(-2000)
+            exit(125)
+            return
+          }
           version ||= /VSPAERO v\.([^\s]+)/.exec(data.text)?.[1] ?? ''
           logTail = (logTail + data.text).slice(-2000)
           onProgress?.({ stage: 'solver_output', solver_launches: launches, detail: data.text.trim().slice(-240) })

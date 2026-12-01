@@ -2,6 +2,7 @@ import type { VspModule } from './engineTypes'
 import { useViewer } from '../viewer/store'
 import { WORKSPACE_ROOT, workspacePath } from './workspacePersistence'
 import { checkedWorkspacePath } from './pythonSharedFs'
+import { ProgramOutputGuard } from '../agent/isolated/programOutputGuard'
 
 export interface ProcRequest {
   t: 'spawn' | 'kill'
@@ -76,6 +77,7 @@ export function runProgramWithDeps(vsp: VspModule, r: ProcRequest, deps: Program
 
     worker = deps.createWorker()
     const spawnedWorker = worker
+    const outputGuard = new ProgramOutputGuard()
     deps.programs.set(r.id, spawnedWorker)
     programFinishes.set(spawnedWorker, finish)
     if (cmd === 'vspaero') {
@@ -87,7 +89,13 @@ export function runProgramWithDeps(vsp: VspModule, r: ProcRequest, deps: Program
       if (finished || deps.programs.get(r.id) !== spawnedWorker) return
       let code: number | undefined
       try {
-        if (data.type === 'out') vsp.processOutput(r.id, data.text)
+        if (data.type === 'out') {
+          if (!outputGuard.push(data.text)) {
+            finish(125, `${cmd}: ${outputGuard.error(cmd).message}\n`)
+            return
+          }
+          vsp.processOutput(r.id, data.text)
+        }
         else if (data.type === 'exit') {
           // A failure can leave earlier files written; this is not an atomic transaction.
           for (const f of data.files as { path: string; data: Uint8Array }[]) {
