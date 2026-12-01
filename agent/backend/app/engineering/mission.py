@@ -93,7 +93,7 @@ class Segment(Input):
 
 
 class MissionInput(Input):
-    aircraft_class: str = Field(min_length=1, max_length=100)
+    aircraft_class: str = Field(default='unspecified aircraft', min_length=1, max_length=100)
     initial_mtow_kg: Positive
     payload_kg: Nonnegative
     empty_mass_kg: Nonnegative | None = None

@@ -35,6 +35,13 @@ def test_mission_accepts_json_text_for_nested_tool_arguments():
     assert parsed.segments[0].name == 'cruise'
 
 
+def test_mission_classification_is_context_and_can_be_unspecified():
+    raw = fixture().model_dump()
+    raw.pop('aircraft_class')
+    parsed = MissionInput.model_validate(raw)
+    assert parsed.aircraft_class == 'unspecified aircraft'
+
+
 def test_wave_drag_is_explicit_increment():
     a = fixture()
     b = a.model_copy(deep=True)
