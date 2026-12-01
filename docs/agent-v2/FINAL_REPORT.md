@@ -27,9 +27,9 @@
 | 阶段 | 交付 | 证据 |
 | --- | --- | --- |
 | 1. 工具与证据地基 | 22 个模型入口 / 31,827 B；高频工具直接类型化；`vsp_analyze` <4 KB digest；JSON artifact 路径查询；统一 native/legacy RunIndex；同快照分析复用 | [tool-schemas.json](tool-schemas.json)、`tests/test_agent3_native_digest.py`、`tests/test_agent3_engineering_tools.py` |
-| 2. 原生建模 SDK | 纯 Python `vspkit` 预注入 `vsp`/`vk`；翼面/机身/尾撑/桨/翼型/控制面/作动盘/求解设置；写后回读；紧凑 `model_summary`；API 近似提示 | [vspkit.py](../../web/frontend/src/python/python/vspkit.py)、[agent-sandbox-browser-check.mjs](../../web/frontend/scripts/e2e/agent-sandbox-browser-check.mjs) |
+| 2. 原生建模 SDK | 纯 Python `vspkit` 预注入 `vsp`/`vk`；翼面/机身/尾撑/桨/翼型/控制面/作动盘/求解设置；写后回读；紧凑 `model_summary`；API 近似提示 | [vspkit.py](../../web/frontend/src/python/python/vspkit.py)、`agent-vspkit.mjs`（后续维护入口） |
 | 3. 工程工作流与技能 | 五步工作流；按需布局配方；显式推进盘 RPM/CT/CP；控制面混控；真实配平/模态/寻优 | `agent/backend/app/agent3/agent_context.py`、`agent/skills/` |
-| 4. 双向工作台 | 页面选区/模型版本/操作冻结为数据；候选当前/候选/叠加对比；工程摘要与压力/尾涡入口；推荐值不自动提交 | `web/frontend/scripts/e2e/agent-engineering-ui.mjs`、`agent-sandbox-browser-check.mjs` |
+| 4. 双向工作台 | 页面选区/模型版本/操作冻结为数据；候选当前/候选/叠加对比；工程摘要与压力/尾涡入口；推荐值不自动提交 | `web/frontend/scripts/e2e/agent-engineering-ui.mjs`、`agent-vspkit.mjs` |
 | 5. 真实评测与部署 | C1/C8 通过；C2 超预算；C3 超时；其余待跑；Docker 单端口已部署 | 本报告、[AGENT_V2_PROGRESS.md](../AGENT_V2_PROGRESS.md) |
 
 ## 全栈门禁

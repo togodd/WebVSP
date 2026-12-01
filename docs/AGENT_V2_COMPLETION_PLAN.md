@@ -15,7 +15,7 @@
 > **目标**：把当前散落的 M4 成果安全落盘提交，并把上面 Review 查出的 M2/M3/M4 关键硬伤一次性修干净，形成高质量的“能力底座冻结版”。
 
 1. **P1.1 · M4 验证收口与干净提交（Commit 1）**
-   - 运行 [verify_native_studies.py](../agent/evals/verify_native_studies.py) 消费 `/tmp/webvsp-m4-studies.json`，产出正式归档证据 `docs/agent-v2/m4-studies.json`；
+   - 运行 `verify_native_studies.py`（已归档，不再随树发布） 消费 `/tmp/webvsp-m4-studies.json`，产出正式归档证据 `docs/agent-v2/m4-studies.json`；
    - 验证 `agent` Docker 镜像随 `pyproject.toml` + `uv.lock`（新增 `numpy`）构建通过；
    - 更新 [AGENT_V2_PROGRESS.md](../docs/AGENT_V2_PROGRESS.md) 并完整提交 M4 改动（含所有测试）。
 

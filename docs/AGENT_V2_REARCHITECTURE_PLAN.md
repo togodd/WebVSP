@@ -274,7 +274,7 @@ flowchart TB
 4. **D4 · 通用飞行器构型的分期优先级**
    - **推荐**：内核与工具契约从第一天起按**通用飞行器**设计（不写死固定翼）；实测与配方按两步验收——先打通**全谱系固定翼（常规/飞翼/鸭式/跨声速客机/操稳配平）+ 螺旋桨推进**，紧接着在同一内核上验收**复合翼 eVTOL / 多旋翼 / 倾转构型**。
 5. **D5 · 当前未提交文件与历史优化提交的处理**
-   - 当前工作区有未提交的 [REPORT.md](../docs/agent-optimization/REPORT.md)、[deployment.json](../docs/agent-optimization/deployment.json) 以及修改中的 [AGENT_OPTIMIZATION_PROGRESS.md](../docs/AGENT_OPTIMIZATION_PROGRESS.md) / [publish_assessments.py](../agent/evals/publish_assessments.py)。
+   - 当前工作区有未提交的 [REPORT.md](../docs/agent-optimization/REPORT.md)、[deployment.json](../docs/agent-optimization/deployment.json) 以及修改中的 [AGENT_OPTIMIZATION_PROGRESS.md](../docs/AGENT_OPTIMIZATION_PROGRESS.md) / `publish_assessments.py`（历史脚本，已移除）。
    - **推荐**：保留上次实测报告作为历史基线归档（同步修正进度表），将本次讨论定稿的新方案写入新的 `docs/AGENT_V2_REARCHITECTURE_PLAN.md`，再从 Stage 0 起分阶段在新分支或按 Stage 提交推进。
 
 你可以告诉我这 5 个决策的想法，或者对方案中任何引擎、API、工程学科或交互细节提出调整意见，我们讨论定稿后再落盘方案文件并分阶段实施。
