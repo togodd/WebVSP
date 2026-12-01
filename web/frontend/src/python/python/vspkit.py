@@ -327,6 +327,11 @@ def _reconstruct_airfoil_sides(rows):
             shared = 0.0
             upper.append((x, shared))
             lower.append((x, shared))
+        elif index == len(stations) - 1 and min(values) < 0 < max(values) \
+                and max(abs(value) for value in values) <= 1e-2:
+            shared = 0.0
+            upper.append((x, shared))
+            lower.append((x, shared))
         elif index in (0, len(stations) - 1) and max(values) - min(values) <= 1e-3:
             shared = sum(values) / len(values)
             upper.append((x, shared))

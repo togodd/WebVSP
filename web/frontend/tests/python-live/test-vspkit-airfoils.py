@@ -196,6 +196,18 @@ Coordinates are normalized
         self.assertGreater(upper[1][1], 0.0)
         self.assertLess(lower[1][1], 0.0)
 
+    def test_symmetric_formatted_trailing_edge_residual_is_closed(self):
+        malformed = """NACA0012 formatted trailing edge
+1.000000 0.001260
+0.500000 0.060000
+0.000000 0.000000
+0.500000 -0.060000
+0.999315 -0.001356
+1.000000 0.001260
+"""
+        upper, lower = self.parse(malformed)
+        self.assert_contour(upper, lower, count=3)
+
     def test_rejects_non_monotone_or_open_contours(self):
         invalid = """profile
 1.0 0.0
