@@ -49,6 +49,10 @@ assert len(vsp.GetGeom(wing['geom_id']).GetBBox()) == 2
 assert isinstance(vsp.GetSubSurfIDs(wing['geom_id']), list)
 assert isinstance(vsp.FindContainers('ignored-compat-selector'), list)
 assert 'vk.translate_geometry' in vk.find_api('translat')
+root_parameter = wing['panel_parms']['XSec_1']['Root_Chord']['id']
+assert vsp.FindParm(wing['geom_id'], root_parameter, 'XSec_1') == root_parameter
+assert abs(vsp.GetDoubleParm(root_parameter, 0) - wing['root_chord']) < 1e-8
+assert abs(vsp.SetDoubleParm(root_parameter, wing['root_chord']) - wing['root_chord']) < 1e-8
 vk.set_mass_props(wing['geom_id'],mass_kg=12,cg=(.2,0,0))
 vk.add_control_surface(wing['geom_id'], 'Elevon', .2, .8, .25, mode='pitch')
 vk.add_fuselage('Body', 3, .25, .3)

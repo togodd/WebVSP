@@ -130,6 +130,39 @@ def install_compat():
         raise TypeError('GetParm expects a parameter ID or (owner, name, group)')
 
     vsp.GetParm = compat_get_parm
+    original_find_parm = vsp.FindParm
+
+    def compat_find_parm(container_id, name=None, group=None):
+        # Older scripts sometimes pass an already inspected parameter ID in the
+        # name slot, or call FindParm(parm_id). Both are identity-preserving.
+        if name is None and isinstance(container_id, str) and vsp.ValidParm(container_id):
+            return container_id
+        if group is not None and isinstance(name, str) and vsp.ValidParm(name):
+            return name
+        return original_find_parm(container_id, name, group)
+
+    vsp.FindParm = compat_find_parm
+
+    def compat_get_double_parm(parameter_id, index=0):
+        if not isinstance(parameter_id, str) or not vsp.ValidParm(parameter_id):
+            raise ValueError('GetDoubleParm needs a valid native parameter ID')
+        if index not in (None, 0):
+            raise ValueError('GetDoubleParm compatibility supports the scalar index 0 only')
+        return float(vsp.GetParmVal(parameter_id))
+
+    def compat_set_double_parm(parameter_id, value, index=0):
+        if not isinstance(parameter_id, str) or not vsp.ValidParm(parameter_id):
+            raise ValueError('SetDoubleParm needs a valid native parameter ID')
+        if index not in (None, 0):
+            raise ValueError('SetDoubleParm compatibility supports the scalar index 0 only')
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise ValueError('SetDoubleParm needs a finite numeric value')
+        vsp.SetParmValUpdate(parameter_id, float(value))
+        vsp.Update()
+        return float(vsp.GetParmVal(parameter_id))
+
+    vsp.GetDoubleParm = compat_get_double_parm
+    vsp.SetDoubleParm = compat_set_double_parm
     for axis in ('X', 'Y', 'Z'):
         name = 'GetGeom%sPosParm' % axis
         setattr(vsp, name, lambda geom_id, axis=axis: vsp.FindParm(
