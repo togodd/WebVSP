@@ -35,7 +35,21 @@ def install_compat():
         raise TypeError('GetGeomID expects a zero-based index or a unique geometry name')
 
     vsp.GetGeomID = compat_get_geom_id
-    vsp.FindGeom = lambda value: compat_get_geom_id(value) or None
+
+    def compat_find_geom(value, index=0):
+        """Support legacy ``FindGeom(name_or_id, index)`` without changing IDs."""
+        if type(index) is not int or index < 0:
+            raise ValueError('FindGeom index must be a non-negative integer')
+        if isinstance(value, int):
+            return compat_get_geom_id(value) if index == 0 else ''
+        if not isinstance(value, str):
+            raise TypeError('FindGeom expects an ID, name or zero-based index')
+        if value in vsp.FindGeoms():
+            return value if index == 0 else ''
+        matches = vsp.FindGeomsWithName(value)
+        return matches[index] if index < len(matches) else ''
+
+    vsp.FindGeom = compat_find_geom
     vsp.GetGeomBBox = lambda geom_id: (
         [float(value) for value in vsp.GetGeomBBoxMin(geom_id, 0, True)],
         [float(value) for value in vsp.GetGeomBBoxMax(geom_id, 0, True)],
