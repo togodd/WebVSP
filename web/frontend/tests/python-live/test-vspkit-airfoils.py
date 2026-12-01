@@ -55,6 +55,11 @@ class AirfoilFileTest(unittest.TestCase):
             self.assertEqual(len(upper), 41)
             self.assertEqual(len(lower), 41)
 
+    def test_two_station_readback_keeps_both_physical_sections(self):
+        self.assertEqual(vspkit._airfoil_station_indices(0, 2), [0, 1])
+        self.assertEqual(vspkit._airfoil_station_indices(1, 2), [0, 1])
+        self.assertEqual(vspkit._airfoil_station_indices(1, 3), [1])
+
     def test_exact_closure_check_allows_only_roundoff_scale_gaps(self):
         near_closed = 'NACA0012 near-closed\n' + SELIG.replace(
             '\n1.0 0.0\n', '\n0.9995 0.0002\n'

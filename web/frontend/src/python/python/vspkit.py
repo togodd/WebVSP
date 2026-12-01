@@ -609,7 +609,7 @@ def _airfoil_station_indices(station, count):
     if isinstance(station, float):
         return list(range(count))
     if type(station) is int:
-        indices = [station]
+        indices = list(range(count)) if count <= 2 else [station]
     else:
         try:
             indices = list(station)
