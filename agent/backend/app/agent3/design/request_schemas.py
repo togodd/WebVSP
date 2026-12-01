@@ -14,10 +14,31 @@ from .limits import _MAX_OPERATIONS, _Name
 from .operation_schemas import AddGeometry, NewTarget, Operation, Section
 
 
-def _normalize_operation_input(value):
-    """Accept legacy ``op`` and unambiguous ID-only set_parameter shorthand."""
+_OPERATION_PARAMETER_ALIASES = {
+    'span': 'Span',
+    'area': 'Area',
+    'taper': 'Taper',
+    'root_chord': 'Root_Chord',
+    'rootchord': 'Root_Chord',
+    'tip_chord': 'Tip_Chord',
+    'tipchord': 'Tip_Chord',
+    'avg_chord': 'Avg_Chord',
+    'sweep': 'Sweep',
+    'sweep_le_deg': 'Sweep',
+    'sweepledeg': 'Sweep',
+    'dihedral': 'Dihedral',
+    'dihedral_deg': 'Dihedral',
+    'dihedraldeg': 'Dihedral',
+    'twist': 'Twist',
+    'twist_tip_deg': 'Twist',
+    'twisttipdeg': 'Twist',
+}
+
+
+def _normalize_operation_input(value, index=0):
+    """Accept common shorthand while preserving native, auditable operations."""
     if not isinstance(value, dict):
-        return value
+        return [value]
     operation = dict(value)
     if "kind" not in operation and isinstance(operation.get("op"), str):
         operation["kind"] = operation.pop("op")
@@ -29,7 +50,69 @@ def _normalize_operation_input(value):
         operation["parameter"] = {
             "parameter_ref": operation.pop("parameter_ref"),
         }
-    return operation
+    params = operation.pop("params", operation.pop("properties", None))
+    if operation.get("kind") != "add_geometry" or not isinstance(params, dict):
+        return [operation]
+    ref = operation.get("ref") or f"auto_geometry_{index}"
+    created = {
+        key: operation[key]
+        for key in ('kind', 'type', 'name', 'parent')
+        if key in operation
+    }
+    created['ref'] = ref
+    expanded = [created]
+    normalized_params = {
+        str(raw_name).strip().lower().replace('-', '_').replace(' ', '_'): value
+        for raw_name, value in params.items()
+    }
+    parameter_values = list(normalized_params.items())
+    if str(operation.get('type', '')).casefold() == 'wing':
+        span = normalized_params.get('span')
+        area = normalized_params.get('area')
+        if (
+            type(span) in (int, float) and type(area) in (int, float)
+            and span > 0 and area > 0
+        ):
+            taper = normalized_params.get('taper', 1.0)
+            if type(taper) not in (int, float) or taper < 0:
+                raise ValueError('Wing shorthand taper must be finite and nonnegative.')
+            symmetry = str(normalized_params.get('sym', 'xz')).strip().lower()
+            native_half_span = span if symmetry == 'none' else span / 2.0
+            root_chord = 2.0 * area / (span * (1.0 + taper))
+            derived = {'span', 'area', 'taper', 'root_chord', 'tip_chord', 'sym'}
+            parameter_values = [
+                ('span', native_half_span),
+                ('root_chord', root_chord),
+                ('tip_chord', root_chord * taper),
+                ('taper', taper),
+                *[
+                    (key, value)
+                    for key, value in normalized_params.items()
+                    if key not in derived
+                ],
+            ]
+    for normalized, value in parameter_values:
+        name = _OPERATION_PARAMETER_ALIASES.get(normalized)
+        if name is None or isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        expanded.append({
+            'kind': 'set_parameter',
+            'target': {'ref': ref},
+            'parameter': {'name': name, 'group': 'XSec'},
+            'value': value,
+        })
+    return expanded
+
+
+def _normalize_operations(value):
+    if isinstance(value, dict):
+        return _normalize_operation_input(value)
+    if not isinstance(value, list):
+        return value
+    normalized = []
+    for index, item in enumerate(value):
+        normalized.extend(_normalize_operation_input(item, index))
+    return normalized
 
 
 class CreateCandidate(Strict):
@@ -43,11 +126,7 @@ class CreateCandidate(Strict):
     @classmethod
     def one_operation_is_a_list(cls, value):
         # A single operation object is an obvious slip; wrapping it is unambiguous.
-        if isinstance(value, dict):
-            return [_normalize_operation_input(value)]
-        if isinstance(value, list):
-            return [_normalize_operation_input(item) for item in value]
-        return value
+        return _normalize_operations(value)
 
     label: _Name | None = None
 
@@ -82,11 +161,7 @@ class EditComponent(Strict):
     @field_validator("operations", mode="before")
     @classmethod
     def one_operation_is_a_list(cls, value):
-        if isinstance(value, dict):
-            return [_normalize_operation_input(value)]
-        if isinstance(value, list):
-            return [_normalize_operation_input(item) for item in value]
-        return value
+        return _normalize_operations(value)
 
     candidate_ref: Identifier = Field(
         description="Candidate to edit; the result is a new candidate derived from it."

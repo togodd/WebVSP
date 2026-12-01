@@ -2,7 +2,7 @@
 import pytest
 from pydantic import TypeAdapter, ValidationError
 from app.agent3.design.operation_schemas import Operation
-from app.agent3.design.request_schemas import EditComponent
+from app.agent3.design.request_schemas import CreateCandidate, EditComponent
 from app.agent3.design.receipt_schemas import ReadOperation
 from app.agent3.design.validation import _verify_readback
 from app.agent3.design.comp_mass import CompMassOptions
@@ -43,6 +43,27 @@ def test_edit_component_accepts_legacy_id_only_set_parameter_shorthand():
                 'value': .7,
             }],
         })
+
+
+def test_create_candidate_expands_common_add_geometry_parameter_shorthand():
+    candidate = CreateCandidate.model_validate({
+        'base_ref': 'base_' + 'a' * 32,
+        'operations': [{
+            'op': 'add_geometry',
+            'type': 'wing',
+            'name': 'MainWing',
+            'params': {'span': 4, 'area': 2, 'taper': .6},
+        }],
+    })
+    assert [operation.kind for operation in candidate.operations] == [
+        'add_geometry', 'set_parameter', 'set_parameter', 'set_parameter', 'set_parameter',
+    ]
+    assert candidate.operations[0].ref == 'auto_geometry_0'
+    assert [
+        operation.parameter.name
+        for operation in candidate.operations[1:]
+    ] == ['Span', 'Root_Chord', 'Tip_Chord', 'Taper']
+    assert [operation.value for operation in candidate.operations[1:]] == [2, .625, .375, .6]
 
 
 def test_targetless_parameter_readback_must_name_its_owning_geometry():

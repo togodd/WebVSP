@@ -39,6 +39,19 @@ try {
       { bytes: targetless.bytes, name: 'targetless-parameter' },
       { geometry_id: wing, parameter_names: ['Root_Chord'], offset: 0, limit: 20 },
     )
+    const shorthandBuild = await api.buildIsolatedDesign(snapshot, [
+      { kind: 'add_geometry', ref: 'auto_geometry_0', type: 'WING', name: 'Shorthand Wing' },
+      { kind: 'set_parameter', target: { ref: 'auto_geometry_0' }, parameter: { name: 'Span', group: 'XSec' }, value: 2 },
+      { kind: 'set_parameter', target: { ref: 'auto_geometry_0' }, parameter: { name: 'Root_Chord', group: 'XSec' }, value: .625 },
+      { kind: 'set_parameter', target: { ref: 'auto_geometry_0' }, parameter: { name: 'Tip_Chord', group: 'XSec' }, value: .375 },
+      { kind: 'set_parameter', target: { ref: 'auto_geometry_0' }, parameter: { name: 'Taper', group: 'XSec' }, value: .6 },
+    ])
+    const shorthandPython = await api.runIsolatedPython(
+      { bytes: shorthandBuild.bytes, name: 'shorthand-wing' },
+      `import json\nprint(json.dumps(vk.model_summary()))`,
+      'native-operations',
+    )
+    const shorthandGeometry = JSON.parse(shorthandPython.stdout.trim()).wings.find(item => item.name === 'Shorthand Wing')
     const wingSource = await api.inspectIsolatedDesign(snapshot, {
       geometry_id: wing, section: { surface_index: 0, section_index: 0 },
       parameter_names: ['Root_Chord', 'Tip_Chord', 'Taper'], offset: 0, limit: 20,
@@ -90,6 +103,7 @@ print(json.dumps({'shape': vsp.GetXSecShape(station)}))
       readback: changed.readback, reopened: reopened.parameters, linked: linked.parameters,
       wingPlanform: wingPlanform.parameters, wingUnion: wingUnion.parameters,
       targetless: targetlessInspect.parameters,
+      shorthand: shorthandGeometry,
       wingSource: wingSource.parameters,
       native: JSON.parse(verify.stdout), airfoils,
     }
@@ -106,6 +120,8 @@ print(json.dumps({'shape': vsp.GetXSecShape(station)}))
   ])
   assert.ok(evidence.wingUnion.some(parameter => parameter.group === 'XSec_1'))
   assert.equal(evidence.targetless[0].value, 4.25)
+  assert.equal(evidence.shorthand.span, 4, JSON.stringify(evidence.shorthand))
+  assert.equal(evidence.shorthand.area, 2, JSON.stringify(evidence.shorthand))
   assert.ok(evidence.wingSource.length > 0)
   assert.ok(
     evidence.wingSource.every(parameter => parameter.group === 'XSec_0'),
