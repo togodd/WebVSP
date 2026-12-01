@@ -26,6 +26,15 @@ try {
   page.on('console', message => {
     if (message.type() === 'error') consoleErrors.push(message.text())
   })
+  await page.addInitScript(() => {
+    const request = window.requestAnimationFrame.bind(window)
+    let count = 0
+    window.requestAnimationFrame = callback => request(time => {
+      count++
+      callback(time)
+    })
+    Object.defineProperty(window, '__webvspFrameCount', { get: () => count })
+  })
   await page.goto(`${origin}/?python=1`)
   await page.waitForFunction(() => !!window.__webvspIsolated)
   const fixtureCache = process.env.WEBVSP_E2E_FIXTURE_CACHE
@@ -398,6 +407,10 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
     !message.includes("ws://127.0.0.1:8765/ws/host") &&
     !message.includes('Failed to load resource: net::ERR_CONNECTION_REFUSED'))
   assert.deepEqual(fatalConsoleErrors, [], 'Unexpected browser console errors')
+  const frameStart = await page.evaluate(() => window.__webvspFrameCount)
+  await page.waitForTimeout(1200)
+  const idleFrames = await page.evaluate(start => window.__webvspFrameCount - start, frameStart)
+  assert.ok(idleFrames < 20, `Viewport kept rendering while idle: ${idleFrames} frames / 1.2s`)
 
   await page.screenshot({ path: '/tmp/webvsp-stage3-engineering-ui.png', fullPage: false })
   const evidence = {
@@ -420,6 +433,7 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
     browser_page_errors: pageErrors,
     browser_console_errors: fatalConsoleErrors,
     optional_agent_backend_offline_events: consoleErrors.length - fatalConsoleErrors.length,
+    idle_frames_1_2s: idleFrames,
     scope: 'Real native model, VSPAERO and four-view products with disposable artifact routes.',
   }
   await writeFile(process.env.WEBVSP_EVIDENCE_PATH ?? '/tmp/webvsp-stage3-engineering-ui.json',

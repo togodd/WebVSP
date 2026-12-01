@@ -1,5 +1,4 @@
-import { Line } from '@react-three/drei'
-import { useFrame,type ThreeEvent } from '@react-three/fiber'
+import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { useContext,useEffect,useMemo,useState } from 'react'
 import * as THREE from 'three'
 import { api } from '../api/client'
@@ -60,6 +59,24 @@ export interface Built {
   outline: { points: number[]; symm?: THREE.Matrix4 }[]
 }
 
+function FeatureLines({ points, matrix, material }: {
+  points: number[]
+  matrix: THREE.Matrix4
+  material: THREE.LineBasicMaterial
+}) {
+  const geometry = useMemo(() => {
+    const result = new THREE.BufferGeometry()
+    result.setAttribute('position', new THREE.Float32BufferAttribute(points, 3))
+    return result
+  }, [points])
+  useEffect(() => () => geometry.dispose(), [geometry])
+  return (
+    <group matrix={matrix} matrixAutoUpdate={false}>
+      <lineSegments geometry={geometry} material={material} />
+    </group>
+  )
+}
+
 /** The map from each OpenVSP surface's original onto it (undefined for an original): its
  *  transform times the inverse of the original's. */
 export function copyMaps(copies: SurfaceCopy[] | undefined): (THREE.Matrix4 | undefined)[] {
@@ -106,6 +123,7 @@ export function buildGeometry(buf: ArrayBuffer): Built {
 }
 
 export function GeomMesh({ id }: { id: string }) {
+  const invalidate = useThree((state) => state.invalidate)
   const paneView = useContext(PaneViewContext)
   const rev = useStore((s) => s.meshRev[id] ?? 0)
   const selected = useStore((s) => s.tree?.active?.includes(id) ?? false)
@@ -165,10 +183,15 @@ export function GeomMesh({ id }: { id: string }) {
     [],
   )
   const lineMat = useMemo(() => new THREE.LineBasicMaterial({ transparent: true }), [])
+  const outlineMat = useMemo(
+    () => new THREE.LineBasicMaterial({ color: OUTLINE_COLOR, linewidth: OUTLINE_WIDTH }),
+    [],
+  )
   useEffect(() => () => {
     shadeMat.dispose()
     lineMat.dispose()
-  }, [shadeMat, lineMat])
+    outlineMat.dispose()
+  }, [shadeMat, lineMat, outlineMat])
   // Disks (propellers in disk mode) are shaded see-through, so what's behind them shows.
   const diskMat = useMemo(() => {
     const m = shadeMat.clone()
@@ -190,6 +213,12 @@ export function GeomMesh({ id }: { id: string }) {
     m?.shade.dispose()
     m?.line.dispose()
   }), [tagMats])
+  useEffect(() => {
+    if (built) invalidate()
+  }, [built, invalidate])
+  useEffect(() => {
+    invalidate()
+  }, [invalidate, matrix, mode, paneView.wireFade, preview, selected])
 
   if (mode === 'hidden') {
     // Hidden-line: surfaces in the background color occlude the lines behind them.
@@ -244,14 +273,9 @@ export function GeomMesh({ id }: { id: string }) {
           )}
         </group>
       ))}
-      {built.outline.map(
-        (g, k) =>
-          g.points.length >= 6 && (
-            <group key={k} matrix={forCopy(g.symm)} matrixAutoUpdate={false}>
-              <Line points={g.points} segments color={OUTLINE_COLOR} lineWidth={OUTLINE_WIDTH} />
-            </group>
-          ),
-      )}
+      {built.outline.map((g, k) => g.points.length >= 6 && (
+        <FeatureLines key={k} points={g.points} matrix={forCopy(g.symm)} material={outlineMat} />
+      ))}
     </group>
   )
 }
