@@ -88,16 +88,41 @@ print(json.dumps(vk.set_mass_props(w['geom_id'],mass_kg=12,cg=(.2,0,0))))
 `, 'vspkit-regression')
     const datBuilt = await api.runIsolatedPython({ bytes: blank.bytes, name: 'dat-airfoil' }, `
 import json
+import math
+
+def write_headerless(path):
+    with open(path, 'w') as f:
+        for x, z in [(1,0),(.75,.03),(.5,.06),(.25,.06),(0,0),
+                     (.25,-.06),(.5,-.06),(.75,-.03),(1,0)]:
+            f.write('%s %s\\n' % (x,z))
+
+write_headerless('/work/headerless.dat')
 with open('/work/concept.dat', 'w') as f:
     f.write('NACA 0012 concept\\n')
+    f.write('analytic coordinates; not external test data\\n')
     for x, z in [(1,0),(.75,.03),(.5,.06),(.25,.06),(0,0),
                  (.25,-.06),(.5,-.06),(.75,-.03),(1,0)]:
         f.write('%s %s\\n' % (x,z))
+with open('/work/dense.dat', 'w') as f:
+    count = 81
+    for i in range(count):
+        x = 1 - i / (count - 1)
+        f.write('%.10f %.10f\\n' % (x, .06 * math.sin(math.pi * (1 - x))))
+    for i in range(1, count):
+        x = i / (count - 1)
+        f.write('%.10f %.10f\\n' % (x, -.06 * math.sin(math.pi * x)))
 w = vk.add_wing('DAT wing', 4, 2)
 result = vk.set_airfoil(w['id'], {'file':'/work/concept.dat'})
 direct = vk.add_wing('Direct DAT', 3, 1.5, airfoil='/work/concept.dat')
-print(json.dumps({'result': result, 'profile': vk.airfoil_profile(w['id']),
-                  'direct': vk.airfoil_profile(direct['id'])}))
+headerless = vk.add_wing('Headerless DAT', 2, .8, airfoil='/work/headerless.dat')
+dense = vk.add_wing('Dense DAT', 2, .8, airfoil='/work/dense.dat')
+print(json.dumps({
+    'result': result,
+    'profile': vk.airfoil_profile(w['id']),
+    'direct': vk.airfoil_profile(direct['id']),
+    'headerless': vk.airfoil_profile(headerless['id']),
+    'dense': vk.airfoil_profile(dense['id']),
+}))
 `, 'vspkit-regression')
     const normalized = await api.runIsolatedPython({ bytes: blank.bytes, name: 'vspaero-normalize' }, `
 import json
@@ -141,6 +166,16 @@ print(json.dumps(vk.vspaero_settings()))
   assert.ok(Math.abs(result.pointed.area - 3) < 1e-8)
   assert.equal(result.dat_airfoil.profile.stations[0].shape, 12)
   assert.equal(result.dat_airfoil.direct.stations[0].shape, 12)
+  assert.equal(result.dat_airfoil.headerless.stations[0].shape, 12)
+  assert.equal(result.dat_airfoil.result.ok, true)
+  assert.equal(result.dat_airfoil.result.stations.length, 2)
+  assert.equal(result.dat_airfoil.result.stations[0].upper_count, 5)
+  assert.equal(result.dat_airfoil.result.stations[0].lower_count, 5)
+  assert.ok(result.dat_airfoil.result.stations[0].max_thickness > .1)
+  assert.ok(result.dat_airfoil.result.stations[0].leading_edge_gap < 1e-6)
+  assert.ok(result.dat_airfoil.result.stations[0].trailing_edge_gap < 1e-6)
+  assert.equal(result.dat_airfoil.dense.stations[0].coordinate_counts.upper, 81)
+  assert.equal(result.dat_airfoil.dense.stations[0].coordinate_counts.lower, 81)
   assert.ok(Math.abs(result.mass.mass_kg - 12) < 1e-6, JSON.stringify(result.mass))
   assert.equal(result.mass_helper.copies, 2)
   assert.equal(result.mass_helper.point_mass_per_copy, 6)

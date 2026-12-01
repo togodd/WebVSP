@@ -25,6 +25,10 @@ import utilitiesRotor from './python/packages/utilities/utilities/simple_rotor_c
 
 const scope = self as unknown as DedicatedWorkerGlobalScope
 const MAX_BYTES = 64 * 1024
+// Native vector APIs such as GetAirfoilUpperPnts can legitimately return a
+// dense 300+ point surface. Keep this read-only path bounded but large enough
+// that users do not have to split ordinary airfoil validation calls.
+const LIVE_API_BYTES = 1024 * 1024
 // Result reads can be large: one patch matrix or a full DegenGeom list.
 const RESULTS_BYTES = 8 * 1024 * 1024
 const RESPONSE_HEADER_BYTES = 8
@@ -64,7 +68,9 @@ function getBridgeStats(reset = false): BridgeStats {
 }
 
 function request(op: string, args: string): string | Uint8Array {
-  const capacity = op.startsWith('live_result') ? RESULTS_BYTES : MAX_BYTES
+  const capacity = op === 'live_api' ? LIVE_API_BYTES
+    : op.startsWith('live_result') ? RESULTS_BYTES
+    : MAX_BYTES
   const buffer = responseBuffers.get(capacity) ?? new SharedArrayBuffer(RESPONSE_HEADER_BYTES + capacity)
   responseBuffers.delete(capacity) // This request owns it until a valid response arrives.
   const control = new Int32Array(buffer, 0, 2)

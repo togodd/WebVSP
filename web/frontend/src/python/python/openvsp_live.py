@@ -2271,6 +2271,7 @@ class _Vec3d:
     def __len__(self): return 3
     def __getitem__(self, index): return self._xyz[index]
     def __iter__(self): return iter(self._xyz)
+    def to_list(self): return [self._xyz[0], self._xyz[1], self._xyz[2]]
 
     def __repr__(self):
         return 'vec3d(%r, %r, %r)' % (self._xyz[0], self._xyz[1], self._xyz[2])

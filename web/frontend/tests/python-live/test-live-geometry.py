@@ -347,6 +347,7 @@ class PointSetBridgeTest(unittest.TestCase):
         self.assertEqual(self.calls[-1][1]['shape'], 'Evd')
         self.assertEqual(self.calls[-1][1]['args'], ['g', 0.5])
         self.assertEqual(len(points), 2)
+        self.assertEqual(vsp._Vec3d((1, 2, 3)).to_list(), [1, 2, 3])
 
     def test_hershey_bar_series_pack_scalars(self):
         vsp.GetHersheyBarLiftDist(11, 4.0, 100.0, 30.0, True)

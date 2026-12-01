@@ -7,6 +7,7 @@
 //
 //////////////////////////////////////////////////////////////////////
 
+#include <cctype>
 #include <cmath>
 
 #include "Airfoil.h"
@@ -1338,17 +1339,20 @@ bool FileAirfoil::ReadSeligAirfoil( FILE* file_id )
 bool FileAirfoil::ReadLednicerAirfoil( FILE* file_id )
 {
     char buff[256];
-    float x, y;
+    float x = 0.0f, y = 0.0f;
 
     rewind( file_id );
 
-    fgets( buff, 255, file_id );
-    fgets( buff, 255, file_id );
-    sscanf( buff, "%f %f", &x, &y );
+    if ( !fgets( buff, 255, file_id ) || !fgets( buff, 255, file_id ) ||
+         sscanf( buff, "%f %f", &x, &y ) != 2 )
+    {
+        return false;
+    }
     int num_pnts_upper = ( int )( x + 0.5 );
     int num_pnts_lower = ( int )( y + 0.5 );
 
-    if ( num_pnts_upper < 3 || num_pnts_lower < 3 )
+    if ( num_pnts_upper < 3 || num_pnts_lower < 3 ||
+         num_pnts_upper > 10000 || num_pnts_lower > 10000 )
     {
         return false;
     }
@@ -1356,18 +1360,45 @@ bool FileAirfoil::ReadLednicerAirfoil( FILE* file_id )
     m_UpperPnts.clear();
     m_LowerPnts.clear();
 
-    fgets( buff, 255, file_id );
     for ( int i = 0 ; i < num_pnts_upper ; i++ )
     {
-        fgets( buff, 255, file_id );
-        sscanf( buff, "%f %f", &x, &y );
+        if ( !fgets( buff, 255, file_id ) || sscanf( buff, "%f %f", &x, &y ) != 2 )
+        {
+            m_UpperPnts.clear();
+            m_LowerPnts.clear();
+            return false;
+        }
         m_UpperPnts.push_back( vec3d( x, y, 0.0 ) );
     }
-    fgets( buff, 255, file_id );
     for ( int i = 0 ; i < num_pnts_lower ; i++ )
     {
-        fgets( buff, 255, file_id );
-        sscanf( buff, "%f %f", &x, &y );
+        if ( !fgets( buff, 255, file_id ) )
+        {
+            m_UpperPnts.clear();
+            m_LowerPnts.clear();
+            return false;
+        }
+        if ( sscanf( buff, "%f %f", &x, &y ) != 2 )
+        {
+            // Lednicer permits one blank line between the surface blocks.
+            bool blank = true;
+            for ( const char* cursor = buff ; *cursor != '\0' ; ++cursor )
+            {
+                if ( !std::isspace( static_cast< unsigned char >( *cursor ) ) )
+                {
+                    blank = false;
+                    break;
+                }
+            }
+            if ( i == 0 && blank )
+            {
+                --i;
+                continue;
+            }
+            m_UpperPnts.clear();
+            m_LowerPnts.clear();
+            return false;
+        }
         m_LowerPnts.push_back( vec3d( x, y, 0.0 ) );
     }
 

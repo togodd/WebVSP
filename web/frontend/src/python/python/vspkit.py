@@ -137,32 +137,84 @@ def _symmetry_mask(sym):
     return normalized, masks[normalized]
 
 
+_AIRFOIL_NUMBER = re.compile(
+    r'^[ \t]*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)'
+    r'(?:[ \t,]+)'
+    r'([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)[ \t]*(?:[#;].*)?$'
+)
+
+
+def _normalized_airfoil_sides(upper, lower):
+    """Validate ordered, closed normalized airfoil sides and return native vec3d rows."""
+    def normalize(side, name):
+        rows = [(float(x), float(z)) for x, z in side]
+        if not 3 <= len(rows) <= 2048:
+            raise ValueError('Airfoil %s surface needs 3..2048 coordinate pairs' % name)
+        if any(not math.isfinite(x) or not math.isfinite(z) for x, z in rows):
+            raise ValueError('Airfoil coordinates must be finite')
+        if any(x < -1e-7 or x > 1 + 1e-7 for x, _ in rows):
+            raise ValueError('Airfoil x coordinates must lie in 0..1')
+        if any(abs(z) > 2 for _, z in rows):
+            raise ValueError('Airfoil ordinates are implausibly large for a normalized contour')
+        rows = [(min(1.0, max(0.0, x)), z) for x, z in rows]
+        if abs(rows[0][0]) > 1e-7 or abs(rows[-1][0] - 1) > 1e-7:
+            raise ValueError('Airfoil %s surface must run from leading edge to trailing edge' % name)
+        if any(left[0] >= right[0] - 1e-9 for left, right in zip(rows, rows[1:])):
+            raise ValueError('Airfoil %s x coordinates must increase strictly from LE to TE' % name)
+        return rows
+
+    upper = normalize(upper, 'upper')
+    lower = normalize(lower, 'lower')
+    tolerance = 5e-6
+    if abs(upper[-1][1] - lower[-1][1]) > tolerance:
+        raise ValueError('Airfoil upper/lower trailing edges do not form a closed contour')
+    if abs(upper[0][1] - lower[0][1]) > tolerance:
+        raise ValueError('Airfoil upper/lower leading edges do not share one point')
+    return (
+        [[x, z, 0.0] for x, z in upper],
+        [[x, z, 0.0] for x, z in lower],
+    )
+
+
 def _airfoil_sides_from_file(path):
-    """Parse an already normalized closed plot into native upper/lower arrays."""
-    points = []
+    """Parse Selig or Lednicer text with zero or more non-numeric header lines.
+
+    Selig files are one TE -> LE -> TE contour. Lednicer files have upper and
+    lower counts before separate surface blocks. The returned lists always run
+    TE -> LE -> TE in native ``vec3d`` form.
+    """
+    rows = []
     with open(path, 'r', encoding='utf-8') as handle:
         for line in handle:
-            match = re.match(r'^\s*([-+]?\d+(?:\.\d*)?(?:[eE][-+]?\d+)?)\s+'
-                             r'([-+]?\d+(?:\.\d*)?(?:[eE][-+]?\d+)?)\s*$', line)
+            match = _AIRFOIL_NUMBER.match(line)
             if match:
                 x, y = float(match.group(1)), float(match.group(2))
                 if math.isfinite(x) and math.isfinite(y):
-                    points.append((x, y))
-    if len(points) >= 2 and all(float(int(value)) == value for value in points[0]):
-        upper_count, lower_count = (int(value) for value in points[0])
-        if upper_count > 0 and lower_count > 0 and len(points) - 1 == upper_count + lower_count:
-            points = points[1:]
-    if len(points) < 6 or any(not -1e-6 <= x <= 1 + 1e-6 or abs(y) > 1 for x, y in points):
-        raise ValueError('Airfoil file needs a normalized closed x/y contour')
-    points = [(min(1.0, max(0.0, x)), y) for x, y in points]
-    leading = min(range(len(points)), key=lambda index: points[index][0])
-    if leading == 0 or leading == len(points) - 1:
+                    rows.append((x, y))
+    if len(rows) < 6:
+        raise ValueError('Airfoil file needs at least six numeric coordinate pairs')
+
+    # A Lednicer count row is the first numeric row whose two integer values
+    # account for every remaining point. Requiring the full sum avoids mistaking
+    # the common (0, 0) leading-edge point for a count line.
+    for split, (upper_count, lower_count) in enumerate(rows[:-1]):
+        counts = (upper_count, lower_count)
+        if (
+            all(float(int(value)) == value for value in counts)
+            and 3 <= int(counts[0]) <= 2048
+            and 3 <= int(counts[1]) <= 2048
+            and len(rows) - split - 1 == int(counts[0]) + int(counts[1])
+        ):
+            upper = list(reversed(rows[split + 1:split + 1 + int(counts[0])]))
+            lower = rows[split + 1 + int(counts[0]):]
+            return _normalized_airfoil_sides(upper, lower)
+
+    leading = min(range(len(rows)), key=lambda index: rows[index][0])
+    if leading == 0 or leading == len(rows) - 1:
         raise ValueError('Airfoil contour has no interior leading-edge point')
-    upper = list(reversed(points[:leading + 1]))
-    lower = points[leading:]
-    if upper[0][0] != 0 or upper[-1][0] != 1 or lower[0][0] != 0 or lower[-1][0] != 1:
-        raise ValueError('Airfoil contour must run trailing-edge -> leading-edge -> trailing-edge')
-    return [[x, y, 0] for x, y in upper], [[x, y, 0] for x, y in lower]
+    upper = list(reversed(rows[:leading + 1]))
+    lower = rows[leading:]
+    return _normalized_airfoil_sides(upper, lower)
 
 
 def _set(geom_id, name, group, value):
@@ -334,9 +386,26 @@ def set_airfoil(geom_id, spec, stations=None):
         shape, thickness, camber, camber_loc = vsp.XS_WEDGE, float(spec.get("tc", 0.04)) if isinstance(spec, dict) else 0.04, 0.0, 0.4
     else:
         raise ValueError("Unsupported airfoil profile %r; use NACA4/5/6, biconvex, wedge, or native coordinate loading." % (spec,))
+    expected_sides = None
+    if kind == 'dat_file':
+        expected_sides = _airfoil_sides_from_file(spec['path'])
+    elif kind == 'points':
+        upper = []
+        lower = []
+        for side, target in (('upper', upper), ('lower', lower)):
+            points = spec[side]
+            if not isinstance(points, (list, tuple)):
+                raise ValueError('Airfoil %s coordinates must be a list' % side)
+            for point in points:
+                if not isinstance(point, (list, tuple)) or len(point) != 2:
+                    raise ValueError('Airfoil %s points need two finite values' % side)
+                target.append((point[0], point[1]))
+        expected_sides = _normalized_airfoil_sides(upper, lower)
     surf = _api("GetXSecSurf")(geom_id, 0)
     count = _api("GetNumXSec")(surf)
-    for index in (stations if stations is not None else range(count)):
+    selected = stations if stations is not None else list(range(count))
+    summaries = []
+    for index in selected:
         if index < 0 or index >= count:
             raise ValueError("airfoil station %s outside 0..%s" % (index, count - 1))
         _api("ChangeXSecShape")(surf, index, shape)
@@ -364,36 +433,49 @@ def set_airfoil(geom_id, spec, stations=None):
                 if len(actual) != len(coefs) or any(abs(a-b) > 1e-9 for a,b in zip(actual,coefs)):
                     raise ValueError('Native CST coefficient readback mismatch')
         elif kind == 'dat_file':
-            try:
-                vsp.ReadFileAirfoil(section, spec['path'])
-            except Exception:
-                # Agents commonly write a plain closed contour without the
-                # Selig count line. Native point loading preserves the exact
-                # coordinates and avoids a provider-side retry loop.
-                upper_points, lower_points = _airfoil_sides_from_file(spec['path'])
-                vsp.SetAirfoilPnts(section, upper_points, lower_points)
-            if not vsp.GetAirfoilUpperPnts(section) or not vsp.GetAirfoilLowerPnts(section):
-                raise ValueError('Native airfoil file did not produce coordinates')
+            vsp.SetAirfoilPnts(section, *expected_sides)
         elif kind == 'points':
-            sides = []
-            for side in ('upper', 'lower'):
-                points = sorted(spec[side], key=lambda p: p[0])
-                if not 3 <= len(points) <= 4096 or any(len(p) != 2 or not all(math.isfinite(v) for v in p) for p in points):
-                    raise ValueError('Airfoil sides need 3..4096 finite (x,z) points')
-                if points[0][0] != 0 or points[-1][0] != 1 or any(a[0] >= b[0] for a,b in zip(points,points[1:])):
-                    raise ValueError('Airfoil x must be unique and span 0..1')
-                sides.append([[x,z,0] for x,z in points])
-            vsp.SetAirfoilPnts(section, *sides)
-            for expected, actual in zip(sides, (vsp.GetAirfoilUpperPnts(section), vsp.GetAirfoilLowerPnts(section))):
-                if len(expected) != len(actual) or any(
-                    abs(a-b) > 1e-6 for p,q in zip(expected,actual) for a,b in zip(p,q)
-                ):
-                    raise ValueError('Native airfoil coordinate readback mismatch: %r != %r' % (actual,expected))
+            vsp.SetAirfoilPnts(section, *expected_sides)
         vsp.Update()
         if vsp.GetXSecShape(section) != shape:
             raise ValueError('Native airfoil shape readback mismatch')
+        summary = {
+            'station': index,
+            'xsec_id': section,
+            'shape': shape,
+            'shape_name': _shape_name(shape),
+        }
+        if expected_sides is not None:
+            actual_upper = _xyz_rows(vsp.GetAirfoilUpperPnts(section))
+            actual_lower = _xyz_rows(vsp.GetAirfoilLowerPnts(section))
+            for expected, actual, name in zip(
+                expected_sides,
+                (actual_upper, actual_lower),
+                ('upper', 'lower'),
+            ):
+                if len(expected) != len(actual) or any(
+                    abs(a - b) > 1e-6
+                    for expected_point, actual_point in zip(expected, actual)
+                    for a, b in zip(expected_point, actual_point)
+                ):
+                    raise ValueError('Native airfoil %s coordinate readback mismatch' % name)
+            summary.update({
+                'upper_count': len(actual_upper),
+                'lower_count': len(actual_lower),
+                'max_thickness': max(point[1] for point in actual_upper) - min(point[1] for point in actual_lower),
+                'leading_edge_gap': abs(actual_upper[0][1] - actual_lower[0][1]),
+                'trailing_edge_gap': abs(actual_upper[-1][1] - actual_lower[-1][1]),
+            })
+        summaries.append(summary)
     _api("Update")()
-    return {"geom_id": geom_id, "stations": stations, "shape": int(shape)}
+    return {
+        "ok": True,
+        "geom_id": geom_id,
+        "requested_stations": stations,
+        "stations": summaries,
+        "shape": int(shape),
+        "shape_name": _shape_name(shape),
+    }
 
 
 def add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0,
