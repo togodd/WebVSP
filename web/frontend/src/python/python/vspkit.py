@@ -330,6 +330,25 @@ def _airfoil_sides_from_file(path):
     if len(rows) < 5:
         raise ValueError('Airfoil file has fewer than 5 distinct coordinate pairs')
 
+    # Two unlabelled surface blocks may both run TE->LE or both LE->TE. A
+    # large upward x jump is the block boundary; a normal Selig LE return is
+    # never this large and therefore remains a single contour.
+    block_breaks = [
+        index for index in range(1, len(rows))
+        if rows[index][0] - rows[index - 1][0] > .5
+    ]
+    if len(block_breaks) == 1:
+        split = block_breaks[0]
+        side_a = _orient_le_to_te(rows[:split])
+        side_b = _orient_le_to_te(rows[split:])
+        if (
+            len(side_a) >= 3 and len(side_b) >= 3
+            and abs(side_a[0][0]) <= 1e-6 and abs(side_a[-1][0] - 1) <= 1e-6
+            and abs(side_b[0][0]) <= 1e-6 and abs(side_b[-1][0] - 1) <= 1e-6
+        ):
+            upper, lower = _assign_upper_lower(side_a, side_b)
+            return _normalized_airfoil_sides(upper, lower)
+
     # Case 1: Classic Selig TE -> LE -> TE single loop (interior leading edge).
     leading = min(range(len(rows)), key=lambda index: rows[index][0])
     if 0 < leading < len(rows) - 1 and rows[leading][0] <= 1e-6:

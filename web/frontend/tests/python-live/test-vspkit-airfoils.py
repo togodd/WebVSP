@@ -132,6 +132,20 @@ Coordinates are normalized
         self.assertGreater(upper[1][1], 0.0)
         self.assertLess(lower[1][1], 0.0)
 
+    def test_headerless_two_block_te_to_le(self):
+        two_block = """NACA0012 two TE-to-LE blocks
+1.0 0.0
+0.5 0.06
+0.0 0.0
+1.0 0.0
+0.5 -0.06
+0.0 0.0
+"""
+        upper, lower = self.parse(two_block)
+        self.assert_contour(upper, lower, count=3)
+        self.assertGreater(upper[1][1], 0.0)
+        self.assertLess(lower[1][1], 0.0)
+
     def test_rejects_non_monotone_or_open_contours(self):
         invalid = """profile
 1.0 0.0
