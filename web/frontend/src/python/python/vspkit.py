@@ -642,8 +642,17 @@ def _bounded_coordinates(points, limit=17):
 
 def _airfoil_station_indices(station, count):
     """Normalize read-only station selection without inventing an airfoil."""
-    if station is None or (isinstance(station, str) and station.strip().lower() == 'all'):
+    if station is None:
         return list(range(count))
+    if isinstance(station, str):
+        selector = station.strip().lower()
+        if selector == 'all':
+            return list(range(count))
+        if selector in ('root', 'inboard'):
+            return [0]
+        if selector in ('tip', 'outboard'):
+            return [count - 1]
+        raise ValueError("airfoil station name must be all, root/inboard, or tip/outboard")
     # A fractional station would imply interpolation, which this helper does not
     # provide. Return the actual physical stations instead of rejecting the query.
     if isinstance(station, float):
