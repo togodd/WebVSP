@@ -1352,6 +1352,43 @@ def vspaero_settings(keys=None):
     return settings
 
 
+def _classify_vspaero_geometry_types(types):
+    """Split native geometry types into thin lifting surfaces and thick bodies."""
+    thin, thick = [], []
+    for geom_id, geom_type in types.items():
+        if str(geom_type).upper() == 'WING':
+            thin.append(geom_id)
+        else:
+            thick.append(geom_id)
+    return thin, thick
+
+
+def _reserve_vspaero_set(name, members):
+    """Create or refresh a named user set without overwriting another set."""
+    names = [vsp.GetSetName(index) for index in range(vsp.GetNumSets())]
+    if name in names:
+        index = names.index(name)
+    else:
+        index = next((
+            candidate for candidate in range(3, vsp.GetNumSets())
+            if not vsp.GetGeomSetAtIndex(candidate)
+        ), None)
+        if index is None:
+            raise ValueError(
+                'VSPAERO VLM needs an empty user geometry set for %s; '
+                'create one or pass explicit GeomSet/ThinGeomSet.' % name)
+        vsp.SetSetName(index, name)
+    for geom_id in vsp.FindGeoms():
+        vsp.SetSetFlag(geom_id, index, False)
+    for geom_id in members:
+        vsp.SetSetFlag(geom_id, index, True)
+    vsp.Update()
+    actual = set(vsp.GetGeomSetAtIndex(index))
+    if actual != set(members):
+        raise ValueError('Native geometry set %s did not read back exactly' % name)
+    return index
+
+
 def configure_vspaero(mode=None, **values):
     """Write normalized VSPAERO settings atomically and verify native readback.
 
@@ -1362,6 +1399,7 @@ def configure_vspaero(mode=None, **values):
     """
     container = _find_container("VSPAEROSettings")
     requests = {}
+    explicit_sets = set()
     if mode is not None:
         selected = str(mode).strip().lower().replace('-', '_')
         modes = {
@@ -1384,11 +1422,33 @@ def configure_vspaero(mode=None, **values):
                 % (key, ', '.join(_VSPAERO_SETTINGS)))
         if canonical in requests and canonical not in {'GeomSet', 'ThinGeomSet'} and not math.isclose(requests[canonical], float(value)):
             raise ValueError('Conflicting VSPAERO values for %s' % canonical)
+        if canonical in {'GeomSet', 'ThinGeomSet'}:
+            explicit_sets.add(canonical)
         requests[canonical] = float(value)
     if not requests:
         raise ValueError('Provide at least one VSPAERO setting or mode')
+    selected = str(mode).strip().lower().replace('-', '_') if mode is not None else None
+    geometry_sets = None
+    if selected in {'vlm', 'thin'} and not explicit_sets:
+        types = {geom_id: vsp.GetGeomTypeName(geom_id) for geom_id in vsp.FindGeoms()}
+        thin, thick = _classify_vspaero_geometry_types(types)
+        if not thin:
+            raise ValueError(
+                "VSPAERO mode 'vlm' requires at least one WING; use mode='panel' "
+                'or provide explicit geometry sets for a thick-only model')
+        if thick:
+            thin_index = _reserve_vspaero_set('WebVSP_VLM_Thin', thin)
+            thick_index = _reserve_vspaero_set('WebVSP_VLM_Thick', thick)
+            requests['GeomSet'] = float(thick_index)
+            requests['ThinGeomSet'] = float(thin_index)
+            geometry_sets = {
+                'strategy': 'automatically_separated',
+                'thick': {'set': thick_index, 'geometries': thick},
+                'thin': {'set': thin_index, 'geometries': thin},
+            }
+        else:
+            geometry_sets = {'strategy': 'thin_only', 'thin': {'set': 0, 'geometries': thin}}
     if mode is not None and requests.get('GeomSet') == requests.get('ThinGeomSet'):
-        selected = str(mode).strip().lower().replace('-', '_')
         requests['GeomSet' if selected in {'vlm', 'thin'} else 'ThinGeomSet'] = -1.0
     # Resolve every parameter before changing any setting.
     parameters = {name: _parm(container, name, 'VSPAERO') for name in requests}
@@ -1407,7 +1467,9 @@ def configure_vspaero(mode=None, **values):
             raise ValueError('VSPAERO %s changed after native update: %s != %s'
                              % (name, current, written[name]))
     if mode is not None:
-        written['mode'] = str(mode).strip().lower().replace('-', '_')
+        written['mode'] = selected
+    if geometry_sets is not None:
+        written['geometry_sets'] = geometry_sets
     return written
 
 
