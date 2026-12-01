@@ -10,6 +10,7 @@ import { BASE, WORK, sha256 } from './utils'
 import { createChildBroker, type ChildCommand, type ChildReply } from './childWorkers'
 import { createIsolatedPython } from './python'
 import { runNativeAnalysis } from './analyses'
+import { serializeWorkerError } from './workerErrors'
 const worker = self as unknown as {
   onmessage: ((event: MessageEvent<WorkerRequest | ChildReply>) => void) | null
   postMessage(response: WorkerResponse | ChildCommand, transfer?: Transferable[]): void
@@ -33,14 +34,7 @@ worker.onmessage = ({ data }) => {
         'bytes' in result ? [result.bytes.buffer] : 'meshes' in result ? result.meshes : [],
       ) },
     (error: unknown) =>
-      { busy = false; worker.postMessage({
-        error:
-          error instanceof Error
-            ? `${error.message}${error.stack ? ` | ${error.stack.split('\n').slice(0, 3).join(' <- ')}` : ''}`
-            : String(error),
-        retire: !(error instanceof Error && 'retire' in error) || error.retire === true,
-        ...(error instanceof Error && 'solver_launches' in error ? { solver_launches: error.solver_launches as number } : {}),
-      }) },
+      { busy = false; worker.postMessage(serializeWorkerError(error)) },
   )
 }
 
