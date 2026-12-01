@@ -526,7 +526,17 @@ def set_airfoil(geom_id, spec, stations=None):
     ``stations`` selects native stations; the default is every station.
     CST, .dat files and explicit normalized upper/lower coordinates are supported.
     """
-    stations = list(stations) if stations is not None else None
+    if stations is None or (isinstance(stations, str) and stations.strip().lower() == 'all'):
+        stations = None
+    elif type(stations) is int:
+        stations = [stations]
+    else:
+        try:
+            stations = list(stations)
+        except TypeError as error:
+            raise ValueError("stations must be 'all', one integer, or a sequence of integers") from error
+        if any(type(index) is not int for index in stations):
+            raise ValueError("stations must contain integer native station indices")
     text = str(spec).strip().upper()
     if isinstance(spec, dict):
         kind = str(spec.get("type", "")).lower()

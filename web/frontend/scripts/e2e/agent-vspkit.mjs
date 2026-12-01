@@ -121,7 +121,7 @@ with open('/work/dense.dat', 'w') as f:
         x = i / (count - 1)
         f.write('%.10f %.10f\\n' % (x, -.06 * math.sin(math.pi * x)))
 w = vk.add_wing('DAT wing', 4, 2)
-result = vk.set_airfoil(w['id'], {'file':'/work/concept.dat'})
+result = vk.set_airfoil(w['id'], {'file':'/work/concept.dat'}, stations='all')
 direct = vk.add_wing('Direct DAT', 3, 1.5, airfoil='/work/concept.dat')
 headerless = vk.add_wing('Headerless DAT', 2, .8, airfoil='/work/headerless.dat')
 dense = vk.add_wing('Dense DAT', 2, .8, airfoil='/work/dense.dat')
