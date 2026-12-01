@@ -55,6 +55,19 @@ def test_budget_bundle_is_atomic_survives_reopen_and_preserves_uncertain_spend(t
     assert updated['budget']['solver_used']==18
 
 
+def test_geometry_only_study_can_reserve_zero_solver_slots(tasks):
+    created = task(tasks)
+    reservation = tasks.reserve_bundle(
+        created['id'], {'tool': 1, 'analysis': 1, 'python': 1, 'solver': 0}, 'run:geometry',
+    )
+    assert reservation['acquired']
+    assert [kind for kind, _ in reservation['keys']] == ['tool', 'analysis', 'python']
+    budget = tasks.get(created['id'])['budget']
+    assert budget['solver_used'] == 0
+    tasks.settle_bundle(created['id'], reservation, 'succeeded', {'solver': 0})
+    assert tasks.get(created['id'])['budget']['solver_used'] == 0
+
+
 def test_current_task_reused_until_completed_or_stopped(tasks):
     first = task(tasks)
     for status in ("active", "waiting_question", "waiting_browser", "paused", "blocked"):

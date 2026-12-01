@@ -272,17 +272,21 @@ class EngineeringTaskStore:
 
     def reserve_bundle(self, task_id: str, costs: dict[str,int], call_key: str) -> dict:
         """Atomically reserve all meters; no partial charge on rejection or replay."""
-        if not costs or any(kind not in {'model','tool','analysis','python','solver'} or type(units) is not int or units<1 for kind,units in costs.items()):
+        if not costs or any(kind not in {'model','tool','analysis','python','solver'} or type(units) is not int or units<0 for kind,units in costs.items()):
             raise TaskStateError('Invalid budget reservation')
         with self._connection(write=True) as connection:
             task=self._task(connection,task_id)
-            keys=[(kind,f'{call_key}:{i}') for kind,units in costs.items() for i in range(units)]
+            keys=[(kind,f'{call_key}:{i}') for kind,units in costs.items() if units for i in range(units)]
             if any(connection.execute('SELECT 1 FROM a3_task_usage WHERE task_id=? AND kind=? AND call_key=?',(task_id,kind,key)).fetchone() for kind,key in [*keys,*[(kind,call_key) for kind in costs]]):
                 return {'acquired':False,'call_key':call_key,'task':task,'keys':keys}
             for kind,units in costs.items():
+                if units == 0:
+                    continue
                 if task['budget'][kind+'_used']+units>task['budget'][kind+'_limit']:
                     raise UsageLimitError(f'{kind} limit reached')
-            for kind,units in costs.items():task['budget'][kind+'_used']+=units
+            for kind,units in costs.items():
+                if units:
+                    task['budget'][kind+'_used']+=units
             for kind,key in keys:connection.execute("INSERT INTO a3_task_usage VALUES (?, ?, ?, 'reserved')",(task_id,kind,key))
             task=self._save_task(connection,task)
             return {'acquired':True,'call_key':call_key,'task':task,'keys':keys}
