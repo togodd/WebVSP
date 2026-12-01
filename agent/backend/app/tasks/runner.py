@@ -81,6 +81,8 @@ Handler = Callable[[TaskContext], dict[str, Any] | None]
 
 class TaskRunner:
     def __init__(self, database: Database, workers: int = 2, hosts: HostRegistry | None = None):
+        if not 1 <= workers <= 8:
+            raise ValueError("TaskRunner workers must be within 1..8")
         self.database = database
         self.hosts = hosts or HostRegistry()
         self._handlers: dict[str, Handler] = {}

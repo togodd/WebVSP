@@ -1,6 +1,7 @@
 """Service assembly and shutdown; routes depend only on the assembled state."""
 
 from __future__ import annotations
+import os
 import threading
 import weakref
 from typing import Any
@@ -88,11 +89,12 @@ class AppState(ProjectEvidence):
             runtime.registry.apply_run_guard(runtime)
             return runtime
 
-        self.a3runs = RunService(_factory, self.a3store)
+        workers = _worker_count()
+        self.a3runs = RunService(_factory, self.a3store, workers=workers)
         self.a3runs.reap_interrupted()
         self.artifacts = ArtifactStore(settings.artifacts_dir)
         self.hosts = HostRegistry()
-        self.runner = TaskRunner(self.database, hosts=self.hosts)
+        self.runner = TaskRunner(self.database, workers=workers, hosts=self.hosts)
         from app.agent3.isolated_jobs import collect_isolated_sweep
 
         self.runner.register(
@@ -143,3 +145,14 @@ def _build_checkpointer(settings: Settings):
         from langgraph.checkpoint.memory import InMemorySaver
 
         return InMemorySaver()
+
+
+def _worker_count() -> int:
+    raw = os.environ.get("WEBVSP_AGENT_WORKERS", "4")
+    try:
+        value = int(raw)
+    except ValueError as error:
+        raise ValueError("WEBVSP_AGENT_WORKERS must be an integer") from error
+    if not 1 <= value <= 8:
+        raise ValueError("WEBVSP_AGENT_WORKERS must be within 1..8")
+    return value

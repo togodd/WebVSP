@@ -7,9 +7,11 @@ silently lost, and a paused run can be resumed from its durable state.
 """
 from __future__ import annotations
 
+import os
 import queue
 import threading
 import time
+import weakref
 from typing import Any, Callable
 
 
@@ -18,9 +20,10 @@ class RunQueue:
     # when a stuck run holds the only worker, so run several independently.
     WORKERS = 4
 
-    def __init__(self, worker: Callable[[str, str], None]):
+    def __init__(self, worker: Callable[[str, str], None], workers: int | None = None):
         self._queue: queue.Queue[tuple[str, str]] = queue.Queue()
         self._worker = worker
+        self.workers = max(1, int(workers if workers is not None else self.WORKERS))
         self._threads: list[threading.Thread] = []
         self._stop = threading.Event()
         self._lock = threading.Lock()
@@ -31,7 +34,7 @@ class RunQueue:
                 return
             self._stop.clear()
             self._threads = [threading.Thread(target=self._loop, name=f"agent3-runner-{index}", daemon=True)
-                             for index in range(self.WORKERS)]
+                             for index in range(self.workers)]
             for thread in self._threads:
                 thread.start()
 
@@ -74,7 +77,10 @@ class RunQueue:
 class RunService:
     """Owns the queue and marks interrupted runs on startup."""
 
-    def __init__(self, runtime_factory: Callable[[], Any], store: Any):
+    _tracked: weakref.WeakSet[RunService] = weakref.WeakSet()
+    _tracked_lock = threading.Lock()
+
+    def __init__(self, runtime_factory: Callable[[], Any], store: Any, workers: int | None = None):
         self.store = store
         self.runtime_factory = runtime_factory
         # LangGraph persists by thread ID. Keep old graph writers fenced until
@@ -82,11 +88,16 @@ class RunService:
         from weakref import WeakValueDictionary
         self._graph_locks = WeakValueDictionary()
         self._graph_locks_guard = threading.Lock()
-        self.queue = RunQueue(self._execute)
+        configured = workers
+        if configured is None:
+            configured = int(os.environ.get("WEBVSP_AGENT_WORKERS", "4"))
+        self.queue = RunQueue(self._execute, workers=configured)
         self.queue.start()
         self._stop = threading.Event()
         self._watchdog = threading.Thread(target=self._watch, name="agent3-watchdog", daemon=True)
         self._watchdog.start()
+        with self._tracked_lock:
+            self._tracked.add(self)
         # Reaping belongs to process start, not to a request that may already own a
         # run; calling it here would mark the caller's own run as interrupted.
 
@@ -107,9 +118,21 @@ class RunService:
             thread = self.store.get_thread(run.thread_id)
             if thread and thread.status == "running":
                 cancel_run(state, run.id)
+        return self.stop(timeout)
+
+    def stop(self, timeout: float = 5.0) -> bool:
+        """Stop local workers without requiring an AppState or touching durable runs."""
+        self._stop.set()
         stopped = self.queue.stop(timeout)
         self._watchdog.join(timeout=1)
+        with self._tracked_lock:
+            self._tracked.discard(self)
         return stopped and not self._watchdog.is_alive()
+
+    @classmethod
+    def live_instances(cls) -> list[RunService]:
+        with cls._tracked_lock:
+            return list(cls._tracked)
 
     def graph_lock(self, thread_id: str):
         with self._graph_locks_guard:
