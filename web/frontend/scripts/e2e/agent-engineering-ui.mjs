@@ -35,12 +35,12 @@ try {
     const blank = await api.captureBlankDesignBase()
     const base = await api.runIsolatedPython({ bytes: blank.bytes, name: 'blank' }, `
 w = vk.add_wing('Wing', 4, 2, taper=.62, sweep_le_deg=8, dihedral_deg=2, airfoil='2412')
-vk.add_fuselage('Body', 3.2, .28, .32, x=.1)
+vk.add_wing('Tail', 1.2, .3, x=1.5, airfoil='0012')
 vk.set_mass_props(w['geom_id'], mass_kg=12, cg=(.2,0,0))
 vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach=.0735, wakenumiter=16)
 `, 'engineering-ui')
     const candidate = await api.runIsolatedPython({ bytes: base.bytes, name: 'candidate' },
-      "p=vsp.FindParm(vsp.FindGeomsWithName('Wing')[0],'X_Rel_Location','XForm')\nvsp.SetParmValUpdate(p,0.5)\nvk.add_pod('Candidate pod',.5,.12,x=1.2,y=.35)",
+      "p=vsp.FindParm(vsp.FindGeomsWithName('Wing')[0],'X_Rel_Location','XForm')\nvsp.SetParmValUpdate(p,0.5)",
       'engineering-ui')
     const options = { analysis: 'vspaero_sweep',
       conditions: { alpha_start_deg: 0, alpha_end_deg: 4, alpha_points: 3 },
@@ -132,11 +132,11 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   assert.match(await hud.textContent(), /4\.00/)
   const fuselageId = await page.evaluate(async () => {
     const { useStore } = await import('/src/store.ts')
-    const id = useStore.getState().tree.geoms.find(geometry => geometry.type === 'Fuselage').id
+    const id = useStore.getState().tree.geoms.find(geometry => geometry.name === 'Tail').id
     useStore.getState().select(id)
     return id
   })
-  await page.waitForFunction(() => document.querySelector('[data-testid="selection-hud"]')?.textContent?.includes('Body'))
+  await page.waitForFunction(() => document.querySelector('[data-testid="selection-hud"]')?.textContent?.includes('Tail'))
   const liveContextSync = await page.evaluate(async fuselageId => {
     const { useStore } = await import('/src/store.ts')
     const wing = useStore.getState().tree.geoms.find(geometry => geometry.type === 'Wing')
@@ -263,8 +263,8 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
       hasSnapshot: !!state.snapshot, highlightGeomId: state.highlightGeomId }
   })
   assert.equal(candidatePreview.digest, fixture.candidateHash, JSON.stringify(candidatePreview))
-  assert.equal(candidatePreview.geometries.length, 3)
-  assert.ok(candidatePreview.geometries.includes('Candidate pod'))
+  assert.equal(candidatePreview.geometries.length, 2)
+  assert.ok(candidatePreview.geometries.includes('Tail'))
   assert.ok(['candidate', 'overlay'].includes(await page.evaluate(async () =>
     (await import('/src/agent/candidateView.ts')).useCandidateView.getState().mode)))
   const afterPreview = await page.evaluate(() => window.__webvspEngine.request('GET', '/model'))
@@ -306,7 +306,7 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
       value => value.toString(16).padStart(2, '0')).join('')
     return { digest, model: await window.__webvspEngine.request('GET', '/model') }
   })
-  assert.equal(applied.model.geoms.length, 3, JSON.stringify(applied.model))
+  assert.equal(applied.model.geoms.length, 2, JSON.stringify(applied.model))
   assert.notEqual(applied.digest, beforeModel.digest)
   page.once('dialog', dialog => dialog.accept())
   await delivery.getByTestId('delivery-undo').click()
@@ -332,7 +332,7 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
     const { useCandidateView } = await import('/src/agent/candidateView.ts')
     return !!useCandidateApply.getState().undo && useCandidateView.getState().mode === 'current'
   })
-  await waitForPage(page, async () => (await window.__webvspEngine.request('GET', '/model')).geoms.length === 3)
+  await waitForPage(page, async () => (await window.__webvspEngine.request('GET', '/model')).geoms.length === 2)
   const persisted = await page.evaluate(async () => {
     const { captureAgentDesignSnapshot } = await import('/src/api/wasmEngine.ts')
     const bytes = (await captureAgentDesignSnapshot()).bytes
@@ -348,7 +348,7 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
       model: await window.__webvspEngine.request('GET', '/model'), digest, savedDigest }
   })
   assert.ok(persisted.beforeReload?.size > 0)
-  assert.equal(persisted.model.geoms.length, 3)
+  assert.equal(persisted.model.geoms.length, 2)
   assert.equal(persisted.savedDigest, persisted.digest)
   await page.reload()
   await page.waitForFunction(() => !!window.__webvspFileIO && document.querySelector('[data-ready="1"]'))
@@ -367,7 +367,7 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   assert.equal(persistedAfter.savedDigest, persisted.digest, JSON.stringify({
     before: persisted, after: persistedAfter,
   }))
-  assert.equal(persistedAfter.geometryCount, 3)
+  assert.equal(persistedAfter.geometryCount, 2)
 
   await page.evaluate(async () => {
     const { default: React } = await import('/node_modules/.vite/deps/react.js')
