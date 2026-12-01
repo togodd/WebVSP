@@ -6,6 +6,12 @@
 //   out: { type: 'out', text }                       the program's output, as it runs
 //        { type: 'exit', code, files: [{ path, data }] }   files it created or changed in dirs
 const PROGRAMS = new Set(['vspaero', 'vsploads'])
+const FLUSH_BYTES = 16 * 1024
+const FLUSH_MS = 50
+const LIMIT_BYTES = 4 * 1024 * 1024
+const LIMIT_LINES = 100000
+
+class OutputLimitError extends Error {}
 
 function mkdirs(FS, dir) {
   let path = ''
@@ -25,7 +31,37 @@ function filesIn(FS, dir) {
 
 self.onmessage = async ({ data }) => {
   const { cmd, args, cwd, dirs, files } = data
-  const out = (text) => self.postMessage({ type: 'out', text: text + '\n' })
+  let pending = ''
+  let timer
+  let outputBytes = 0
+  let outputLines = 0
+  let limited = false
+  const flush = () => {
+    if (timer) {
+      clearTimeout(timer)
+      timer = undefined
+    }
+    if (!pending) return
+    self.postMessage({ type: 'out', text: pending })
+    pending = ''
+  }
+  const out = (text) => {
+    if (limited) return
+    const line = `${text}\n`
+    pending += line
+    outputBytes += line.length
+    outputLines += Math.max(1, line.split('\n').length - 1)
+    if (outputBytes >= FLUSH_BYTES) flush()
+    else if (!timer) timer = setTimeout(flush, FLUSH_MS)
+    if (outputBytes >= LIMIT_BYTES || outputLines >= LIMIT_LINES) {
+      limited = true
+      flush()
+      throw new OutputLimitError(
+        `Program output exceeded ${LIMIT_BYTES} bytes or ${LIMIT_LINES} lines; ` +
+        'the solver was stopped to protect the browser.',
+      )
+    }
+  }
   let code = 1
   let changed = []
   try {
@@ -47,6 +83,10 @@ self.onmessage = async ({ data }) => {
     } catch (e) {
       // exit() ends the program by throwing.
       if (e && typeof e.status === 'number') code = e.status
+      else if (e instanceof OutputLimitError) {
+        self.postMessage({ type: 'out', text: `${cmd}: ${e.message}\n` })
+        code = 125
+      }
       else {
         out(`${cmd}: ${e && e.message ? e.message : e}`)
         code = 1
@@ -59,9 +99,15 @@ self.onmessage = async ({ data }) => {
       }
     }
   } catch (e) {
-    out(`${cmd}: ${e && e.message ? e.message : e}`)
-    code = 127
+    if (e instanceof OutputLimitError) {
+      self.postMessage({ type: 'out', text: `${cmd}: ${e.message}\n` })
+      code = 125
+    } else {
+      out(`${cmd}: ${e && e.message ? e.message : e}`)
+      code = 127
+    }
     changed = []
   }
+  flush()
   self.postMessage({ type: 'exit', code, files: changed }, changed.map((f) => f.data.buffer))
 }
