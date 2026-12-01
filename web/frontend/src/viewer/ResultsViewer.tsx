@@ -5,6 +5,7 @@ import { t } from '../i18n'
 import { isTopZ, nextZ } from '../mirror/Window'
 import { useStore, type ViewName } from '../store'
 import { Navigation, useViewKeys, ViewTools, type Box, type ViewRequest } from '../viewport/camera'
+import { isSoftwareWebGL, visibleViewport } from '../viewport/renderPolicy'
 import { polarRow, type AdbCase, type AdbFile } from './adb'
 import { useViewer } from './store'
 
@@ -330,6 +331,9 @@ export function ResultsViewer() {
   // Navigation, as in the main view (its own camera; starts in the main view's projection).
   const [ortho, setOrtho] = useState(() => useStore.getState().ortho)
   const [request, setRequest] = useState<ViewRequest>({ name: 'leftiso', n: 0 })
+  const body = useRef<HTMLDivElement | null>(null)
+  const [renderable, setRenderable] = useState(true)
+  const software = isSoftwareWebGL()
   const requestView = useCallback((v: ViewName) => setRequest((r) => ({ name: v, n: r.n + 1 })), [])
   const toggleOrtho = useCallback(() => setOrtho((o) => !o), [])
   const keysActive = useCallback(() => useViewer.getState().open && !document.querySelector('.modal-backdrop'), [])
@@ -341,6 +345,18 @@ export function ResultsViewer() {
     setMirror(!!adb?.header.symmetry)
     setRequest((r) => ({ name: 'leftiso', n: r.n + 1 }))
   }, [adb, initialCase])
+
+  useEffect(() => {
+    const update = () => setRenderable(visibleViewport(body.current))
+    update()
+    document.addEventListener('visibilitychange', update)
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
+    if (body.current) observer?.observe(body.current)
+    return () => {
+      document.removeEventListener('visibilitychange', update)
+      observer?.disconnect()
+    }
+  }, [open])
 
   const count = useMemo(() => {
     try {
@@ -429,12 +445,13 @@ export function ResultsViewer() {
           </span>
         )}
       </div>
-      <div className="results-body">
+      <div className="results-body" ref={body}>
         {error || readError ? (
           <div className="results-error">{t('viewer.cantShow', { error: error || readError || '' })}</div>
         ) : c && adb && h ? (
           <>
-            <Canvas dpr={[1, 2]} resize={{ scroll: false, debounce: 0 }}>
+            <Canvas frameloop={renderable ? 'demand' : 'never'} dpr={software ? 1 : [1, 2]}
+              resize={{ scroll: false, debounce: 0 }}>
               <Scene adb={adb} c={c} visible={visible} opts={opts} showCG={showCG} showAxes={showAxes} ortho={ortho} request={request} modelBox={modelBox} deep={wakes || wakeSurfaces} />
             </Canvas>
             <ViewTools onView={requestView} ortho={ortho} onToggleOrtho={toggleOrtho} />

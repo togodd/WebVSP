@@ -13,6 +13,7 @@ import { Scene } from './PaneCanvas'
 import { gizmoInteraction,isToggleClick } from './paneContext'
 import { TransformHud } from './transform'
 import { SelectionHud } from './SelectionHud'
+import { isSoftwareWebGL, visibleViewport } from './renderPolicy'
 
 /** Each pane: its camera's view requests and projection. */
 export interface Pane {
@@ -78,6 +79,9 @@ export function Viewport() {
   const toggleGrid = useStore((s) => s.toggleGrid)
   const gridPlace = useGridPlace()
   const count = LAYOUT_VIEWS[layout].length
+  const paneHosts = useRef<(HTMLDivElement | null)[]>([])
+  const [renderable, setRenderable] = useState(true)
+  const software = isSoftwareWebGL()
 
   // Splitting gives every pane its layout's view; going back to one view keeps the camera of
   // the pane that was active.
@@ -85,6 +89,17 @@ export function Viewport() {
     LAYOUT_VIEWS[layout].map((name) => withView({ request: { name: 'fit', n: 0 }, view: name, ortho: storeOrtho, autoOrtho: false }, name)),
   )
   const [active, setActive] = useState(0)
+  useEffect(() => {
+    const update = () => setRenderable(paneHosts.current.slice(0, count).some(visibleViewport))
+    update()
+    document.addEventListener('visibilitychange', update)
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
+    paneHosts.current.slice(0, count).forEach((element) => element && observer?.observe(element))
+    return () => {
+      document.removeEventListener('visibilitychange', update)
+      observer?.disconnect()
+    }
+  }, [count, layout])
   const firstLayout = useRef(true)
   useEffect(() => {
     if (firstLayout.current) {
@@ -188,13 +203,15 @@ export function Viewport() {
         {panes.slice(0, count).map((pane, i) => (
           <div
             key={i}
+            ref={(element) => { paneHosts.current[i] = element }}
             className={'viewport-pane' + (count > 1 && i === active ? ' active' : '')}
             onPointerDownCapture={() => setActive(i)}
           >
             {/* Resize on every frame while the side panels slide: the default (debounced) resize
                 stretches the old frame for the whole animation and then snaps. */}
             <Canvas
-              dpr={[1, 2]}
+              frameloop={renderable ? 'demand' : 'never'}
+              dpr={software ? 1 : [1, 2]}
               resize={{ scroll: false, debounce: 0 }}
               onPointerDown={(e) => (down.current = [e.clientX, e.clientY])}
               onPointerMissed={(e) => {
