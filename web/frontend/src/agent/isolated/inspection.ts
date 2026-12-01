@@ -6,6 +6,28 @@ import type {
   IsolatedDesignInspection,
 } from './types'
 import { driverPattern } from './utils'
+
+export function parameterQueryTerms(query?: string): string[] {
+  return [
+    ...new Set(
+      (query ?? '')
+        .split(/[|,\s]+/)
+        .map((term) => term.trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  ]
+}
+
+export function matchesParameterQuery(
+  parameter: Pick<DesignParameter, 'name' | 'group' | 'groupName'>,
+  query?: string,
+): boolean {
+  const terms = parameterQueryTerms(query)
+  if (!terms.length) return true
+  const haystack = `${parameter.name} ${parameter.group} ${parameter.groupName}`.toLowerCase()
+  return terms.some((term) => haystack.includes(term))
+}
+
 export function createInspector(model: ModelQueries, snapshotSha256: string) {
   const {
     call,
@@ -34,8 +56,8 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
       const id = query.container_id ?? await model.containerId(query.container_name!)
       const names = query.parameter_names?.map(name => name.toLowerCase())
       const rows = (await model.containerParms(id)).filter(p =>
-        (!names || names.includes(p.name.toLowerCase())) && (!query.parameter_query ||
-          `${p.name} ${p.groupName}`.toLowerCase().includes(query.parameter_query.toLowerCase())))
+        (!names || names.includes(p.name.toLowerCase())) &&
+        matchesParameterQuery(p, query.parameter_query))
       return { snapshot_sha256: snapshotSha256, container_id: id,
         container_name: await model.api<string>('GetContainerName', 'S', id),
         parameters: page(rows), analysis_settings, total: rows.length, next_offset: next(rows.length) }
@@ -153,7 +175,7 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
     if (station && !section_id)
       throw new Error('Cross-section does not exist at those native indices')
     const ids = await parameterIds(geometry.id, section_id)
-    const term = query.parameter_query?.trim().toLowerCase()
+    const terms = parameterQueryTerms(query.parameter_query)
     let selected: DesignParameter[]
     let total: number
     let ambiguousNames: string[] | undefined
@@ -176,12 +198,12 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
       unmatchedNames = requested.filter((name) => !byName.get(name.toLowerCase())?.length)
       total = selected.length
       selected = page(selected)
-    } else if (term) {
+    } else if (terms.length) {
       const matches: DesignParameter[] = []
       for (let i = 0; i < ids.length; i += 64) {
         matches.push(
           ...(await getParms(ids.slice(i, i + 64))).filter((p) =>
-            `${p.name} ${p.group} ${p.groupName}`.toLowerCase().includes(term),
+            matchesParameterQuery(p, terms.join(' ')),
           ),
         )
       }
