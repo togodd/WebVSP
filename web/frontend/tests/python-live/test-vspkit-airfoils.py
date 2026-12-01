@@ -60,6 +60,15 @@ class AirfoilFileTest(unittest.TestCase):
         self.assertEqual(vspkit._airfoil_station_indices(1, 2), [0, 1])
         self.assertEqual(vspkit._airfoil_station_indices(1, 3), [1])
 
+    def test_coordinate_container_supports_sequence_and_named_sides(self):
+        coordinates = vspkit.AirfoilCoordinates(
+            [[0, 0, 0], [1, 0, 0]],
+            [[0, 0, 0], [1, 0, 0]],
+        )
+        self.assertEqual(coordinates[0], [0, 0, 0])
+        self.assertEqual(coordinates['upper'][-1], [1, 0, 0])
+        self.assertEqual(list(coordinates.keys()), ['upper', 'lower'])
+
     def test_exact_closure_check_allows_only_roundoff_scale_gaps(self):
         near_closed = 'NACA0012 near-closed\n' + SELIG.replace(
             '\n1.0 0.0\n', '\n0.9995 0.0002\n'

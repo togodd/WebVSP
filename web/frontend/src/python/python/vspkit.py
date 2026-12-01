@@ -589,6 +589,32 @@ def _xyz_rows(values):
     return rows
 
 
+class AirfoilCoordinates(list):
+    """A closed contour sequence that also exposes named upper/lower sides."""
+    def __init__(self, upper, lower):
+        self._sides = {'upper': list(upper), 'lower': list(lower)}
+        contour = list(upper)
+        contour.extend(reversed(lower[1:]))
+        super().__init__(contour)
+
+    def __getitem__(self, key):
+        if isinstance(key, str):
+            return self._sides[key]
+        return super().__getitem__(key)
+
+    def get(self, key, default=None):
+        return self._sides.get(key, default)
+
+    def keys(self):
+        return self._sides.keys()
+
+    def items(self):
+        return self._sides.items()
+
+    def values(self):
+        return self._sides.values()
+
+
 def _bounded_coordinates(points, limit=17):
     if len(points) <= limit:
         return points
@@ -656,9 +682,12 @@ def airfoil_profile(geom_id, station=None, include_points=False):
             lower = _xyz_rows(_api('GetAirfoilLowerPnts')(section))
             row['coordinate_counts'] = {'upper': len(upper), 'lower': len(lower)}
             if include_points:
-                row['coordinates'] = {
-                    'upper': _bounded_coordinates(upper),
-                    'lower': _bounded_coordinates(lower),
+                sampled_upper = _bounded_coordinates(upper)
+                sampled_lower = _bounded_coordinates(lower)
+                row['coordinates'] = AirfoilCoordinates(sampled_upper, sampled_lower)
+                row['coordinate_sides'] = {
+                    'upper': sampled_upper,
+                    'lower': sampled_lower,
                 }
         elif shape == getattr(vsp, 'XS_CST_AIRFOIL', None):
             upper = [float(value) for value in _api('GetUpperCSTCoefs')(section)]
