@@ -110,11 +110,11 @@ class SetParameter(Strict):
     )
     target: Target | None = Field(
         default=None,
-        description="Omit only for an exact parameter_ref, whose native ID uniquely identifies its geometry and station.",
+        description="Optional for exact parameter_ref IDs; required for names.",
     )
     section: Section | None = Field(
         default=None,
-        description="Use the native indices reported by geometry inspection on an existing part. Multi-panel wings require a station for panel inputs; a single panel may default to station 1. Station 0 is the root airfoil, not a panel; some named panel inputs at 0 redirect to 1 (see section_resolution).",
+        description="Native station for panel inputs; omit for targetless parameter_ref. Station 0 is root airfoil.",
     )
     parameter: ParameterId | ParameterName = Field(
         description="Use the exact scoped native parameter. For leading-edge sweep when Sweep_Location is 0, use name=Sweep, group=XSec and the chosen wing panel. Never substitute a whole-wing size or Sec_Sweep for that angle."
