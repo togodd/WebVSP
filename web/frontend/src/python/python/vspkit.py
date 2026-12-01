@@ -167,6 +167,15 @@ def install_compat():
     # expose an explicit, printable marker for scripts that probe the legacy name.
     vsp.GetLengthUnit = lambda: 'native/unspecified'
     vsp.GetVSPFileLengthUnit = lambda: 'native/unspecified'
+
+    class ProjectCompat:
+        def GetLengthUnit(self):
+            return vsp.GetLengthUnit()
+
+        def GetName(self):
+            return vsp.GetVSPFileName()
+
+    vsp.GetProject = lambda: ProjectCompat()
     for axis in ('X', 'Y', 'Z'):
         name = 'GetGeom%sPosParm' % axis
         setattr(vsp, name, lambda geom_id, axis=axis: vsp.FindParm(
