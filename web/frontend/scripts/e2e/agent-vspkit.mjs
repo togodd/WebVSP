@@ -82,6 +82,18 @@ import json
 w = vk.add_wing('Mass wing',4,2)
 print(json.dumps(vk.set_mass_props(w['geom_id'],mass_kg=12,cg=(.2,0,0))))
 `, 'vspkit-regression')
+    const datBuilt = await api.runIsolatedPython({ bytes: blank.bytes, name: 'dat-airfoil' }, `
+import json
+with open('/work/concept.dat', 'w') as f:
+    f.write('NACA 0012 concept\\n')
+    f.write('5.0 5.0\\n')
+    for x, z in [(0,0),(.25,.06),(.5,.06),(.75,.03),(1,0),
+                 (0,0),(.25,-.06),(.5,-.06),(.75,-.03),(1,0)]:
+        f.write('%s %s\\n' % (x,z))
+w = vk.add_wing('DAT wing', 4, 2)
+result = vk.set_airfoil(w['id'], {'file':'/work/concept.dat'})
+print(json.dumps({'result': result, 'profile': vk.airfoil_profile(w['id'])}))
+`, 'vspkit-regression')
     const normalized = await api.runIsolatedPython({ bytes: blank.bytes, name: 'vspaero-normalize' }, `
 import json
 vk.add_fuselage('Sym body',1,.1,.1,sym='none')
@@ -108,7 +120,8 @@ print(json.dumps(vk.vspaero_settings()))
     try { await api.runIsolatedPython({ bytes: built.bytes, name: 'error' }, 'vsp.DefinitelyMissingBrowserApi()', 'vspkit-regression') }
     catch (error) { hint = error.message }
     api.disposeIsolatedEngines()
-    return { summary: built.model_summary, pointed: pointedBuilt.model_summary.wing, mass: mass.mass_properties,
+    return { summary: built.model_summary, pointed: pointedBuilt.model_summary.wing,
+      dat_airfoil: JSON.parse(datBuilt.stdout.trim().split('\n').pop()), mass: mass.mass_properties,
       normalized: JSON.parse(normalized.stdout.trim().split('\n').pop()),
       alias_settings: aliasSolve.data.sweepInputs,
       mass_helper: JSON.parse(massBuilt.stdout.trim().split('\n').pop()), profiles, hint,
@@ -121,6 +134,7 @@ print(json.dumps(vk.vspaero_settings()))
   assert.equal(result.summary.actuator_disks[0].RotorRPM, 4200)
   assert.equal(result.pointed.span, 3)
   assert.ok(Math.abs(result.pointed.area - 3) < 1e-8)
+  assert.equal(result.dat_airfoil.profile.stations[0].shape, 12)
   assert.ok(Math.abs(result.mass.mass_kg - 12) < 1e-6, JSON.stringify(result.mass))
   assert.equal(result.mass_helper.copies, 2)
   assert.equal(result.mass_helper.point_mass_per_copy, 6)

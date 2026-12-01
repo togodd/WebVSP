@@ -268,6 +268,11 @@ def set_airfoil(geom_id, spec, stations=None):
     if isinstance(spec, dict):
         kind = str(spec.get("type", "")).lower()
         digits = str(spec.get("code", ""))
+        if not kind and (spec.get("file") or spec.get("path")):
+            kind = "dat_file"
+            spec = {**spec, "path": spec.get("file") or spec.get("path")}
+        elif kind in ("file", "dat", "airfoil_file"):
+            kind = "dat_file"
     else:
         kind = "naca" if text.startswith("NACA") else text.lower()
         digits = text[4:] if text.startswith("NACA") else text
