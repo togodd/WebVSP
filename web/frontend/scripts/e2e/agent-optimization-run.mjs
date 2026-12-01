@@ -8,6 +8,10 @@ import { assessGeometryA, assessGeometryB } from '../../../../agent/evals/agent-
 import { nativeOracle } from './agent-complex-native-oracle.mjs'
 import { nativeReopen } from './agent-concept-native-reopen.mjs'
 
+for (const key of ['TMPDIR', 'TMP', 'TEMP']) {
+  if ((process.env[key] ?? '').length > 60) process.env[key] = '/tmp'
+}
+
 const manifest = JSON.parse(await readFile(process.env.WEBVSP_EVAL_MANIFEST ?? new URL('../../../../agent/evals/conceptual-cases.json', import.meta.url)))
 const legacy = JSON.parse(await readFile(new URL('../../../../agent/evals/complex-cases.json', import.meta.url)))
 const output = process.argv[2]

@@ -1,7 +1,7 @@
 import pytest
 import resource_guard as guard
 from resource_guard import MIN_AVAILABLE_BYTES, parse_meminfo
-from run_v2_benchmark import optimization_command
+from run_v2_benchmark import frontend_preview_command, optimization_command
 
 
 def test_meminfo_parser_reads_available_kibibytes():
@@ -47,6 +47,12 @@ def test_outer_benchmark_requests_a_preserved_frozen_tree(tmp_path):
     command = optimization_command("C1", tmp_path / "out", "480000", tmp_path / "source")
     assert command[-1] == "--keep-frozen"
     assert command[command.index("--cases") + 1] == "C1"
+
+
+def test_outer_benchmark_uses_strict_dist_preview():
+    command = frontend_preview_command(5194)
+    assert command[:3] == ["npm", "run", "preview"]
+    assert "5194" in command and "--strictPort" in command
 
 
 def test_memory_watchdog_triggers_on_low_memory_and_large_process_tree():
