@@ -22,6 +22,7 @@ try {
     const blank = await api.captureBlankDesignBase()
     const built = await api.runIsolatedPython({ bytes: blank.bytes, name: 'kit' }, `
 import sys
+import json
 import vsp as vsp_short
 import vk as vk_short
 import numpy as np
@@ -65,6 +66,7 @@ vk.add_boom('Boom', 2, .1, y=.5)
 vk.configure_vspaero(mode='vlm',sref=2.2,bref=4,cref=.55,xcg=1.1,vinf=30,mach=.09,wakenumiter=20)
 vk.configure_vspaero(MachStart=.1, WakeNumIter=24, SREF=2.2, BREF=4, CREF=.55)
 assert abs(vsp.GetParmVal(wing['geom_id'],'Twist','XSec_1')+2) < 1e-8
+print('WING_RECEIPT=' + json.dumps(wing))
 `, 'vspkit-regression')
     const pointedBuilt = await api.runIsolatedPython({ bytes: blank.bytes, name: 'pointed-wing' }, `
 pointed = vk.add_wing('Pointed', 3, 3, taper=0, x=5)
@@ -150,7 +152,9 @@ print(json.dumps(vk.vspaero_settings()))
     try { await api.runIsolatedPython({ bytes: built.bytes, name: 'error' }, 'vsp.DefinitelyMissingBrowserApi()', 'vspkit-regression') }
     catch (error) { hint = error.message }
     api.disposeIsolatedEngines()
-    return { summary: built.model_summary, pointed: pointedBuilt.model_summary.wing,
+    return { summary: built.model_summary,
+      wing_receipt: JSON.parse(built.stdout.split('\n').find(line => line.startsWith('WING_RECEIPT=')).slice('WING_RECEIPT='.length)),
+      pointed: pointedBuilt.model_summary.wing,
       dat_airfoil: JSON.parse(datBuilt.stdout.trim().split('\n').pop()), mass: mass.mass_properties,
       normalized: JSON.parse(normalized.stdout.trim().split('\n').pop()),
       alias_settings: aliasSolve.data.sweepInputs,
@@ -159,6 +163,8 @@ print(json.dumps(vk.vspaero_settings()))
   })
   assert.equal(result.summary.wing.span, 4)
   assert.ok(Math.abs(result.summary.wing.area - 2.2) < 1e-8)
+  assert.ok(result.wing_receipt.panel_parms?.XSec_1?.Root_Chord?.id, JSON.stringify(result.wing_receipt))
+  assert.ok(result.wing_receipt.panel_parms.XSec_1.Root_Chord.value > 0)
   assert.equal(result.summary.geometries.length, 5)
   assert.equal(result.summary.actuator_disks.length, 1)
   assert.equal(result.summary.actuator_disks[0].RotorRPM, 4200)

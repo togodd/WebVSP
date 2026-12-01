@@ -7,6 +7,40 @@ import type {
 } from './types'
 import { driverPattern } from './utils'
 
+const WING_SOURCE_STATION_PARAMETERS = new Set([
+  'Span',
+  'ProjectedSpan',
+  'Area',
+  'Root_Chord',
+  'Tip_Chord',
+  'Avg_Chord',
+  'Taper',
+  'Sweep',
+  'Dihedral',
+  'Twist',
+])
+
+export function isWingSourceStationParameter(
+  geometryType: string,
+  parameter: Pick<DesignParameter, 'name' | 'group' | 'groupName'>,
+): boolean {
+  return geometryType.toLowerCase() === 'wing'
+    && parameter.groupName === 'XSec'
+    && parameter.group === 'XSec_0'
+    && WING_SOURCE_STATION_PARAMETERS.has(parameter.name)
+}
+
+function visibleParameters(
+  geometryType: string,
+  parameters: DesignParameter[],
+  explicitSection: boolean,
+): DesignParameter[] {
+  if (explicitSection) return parameters
+  return parameters.filter(
+    (parameter) => !isWingSourceStationParameter(geometryType, parameter),
+  )
+}
+
 export function parameterQueryTerms(query?: string): string[] {
   return [
     ...new Set(
@@ -73,7 +107,8 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
         try {
           const rows = await getParms((await parameterIds(geom.id)))
           const usable = rows.filter(
-            (p) => p.active && p.value !== null && driverPattern.test(p.name),
+            (p) => p.active && p.value !== null && driverPattern.test(p.name)
+              && !isWingSourceStationParameter(geom.type, p),
           )
           if (usable.length) drivers = usable.slice(0, 10)
         } catch {
@@ -118,7 +153,8 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
         try {
           const rows = await getParms((await parameterIds(geom.id)))
           const usable = rows.filter(
-            (p) => p.active && p.value !== null && driverPattern.test(p.name),
+            (p) => p.active && p.value !== null && driverPattern.test(p.name)
+              && !isWingSourceStationParameter(geom.type, p),
           )
           let selected: DesignParameter[] = usable.slice(0, 10)
           if (requestedNames.length) {
@@ -193,11 +229,19 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
         byName.set(key, [...(byName.get(key) ?? []), parameter])
       }
       // Never silently keep the last duplicate: one name can exist on every panel.
-      selected = requested.flatMap((name) => (byName.get(name.toLowerCase()) ?? []).slice(0, 8))
-      ambiguousNames = requested.filter((name) => (byName.get(name.toLowerCase())?.length ?? 0) > 1)
-      unmatchedNames = requested.filter((name) => !byName.get(name.toLowerCase())?.length)
-      total = selected.length
-      selected = page(selected)
+      const matching = requested.flatMap(
+        (name) => (byName.get(name.toLowerCase()) ?? []).slice(0, 8),
+      )
+      const visible = visibleParameters(geometry.type, matching, !!station)
+      const selectedNames = new Map<string, number>()
+      for (const parameter of visible) {
+        const key = parameter.name.toLowerCase()
+        selectedNames.set(key, (selectedNames.get(key) ?? 0) + 1)
+      }
+      ambiguousNames = requested.filter((name) => (selectedNames.get(name.toLowerCase()) ?? 0) > 1)
+      unmatchedNames = requested.filter((name) => !selectedNames.get(name.toLowerCase()))
+      total = visible.length
+      selected = page(visible)
     } else if (terms.length) {
       const matches: DesignParameter[] = []
       for (let i = 0; i < ids.length; i += 64) {
@@ -207,8 +251,9 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
           ),
         )
       }
-      total = matches.length
-      selected = page(matches)
+      const visible = visibleParameters(geometry.type, matches, !!station)
+      total = visible.length
+      selected = page(visible)
     } else {
       // No query: return the parameters that are actually usable inputs, not the first
       // page of a few hundred derived values. This is the one call that answers "what
@@ -220,9 +265,14 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
       // so a geometry whose names the heuristic misses still lists its catalogue.
       const inputs = catalogue.filter(
         (parameter) =>
-          parameter.active && parameter.value !== null && driverPattern.test(parameter.name),
+          parameter.active && parameter.value !== null && driverPattern.test(parameter.name)
+          && !isWingSourceStationParameter(geometry.type, parameter),
       )
-      const rest = catalogue.filter((parameter) => !inputs.includes(parameter))
+      const rest = visibleParameters(
+        geometry.type,
+        catalogue.filter((parameter) => !inputs.includes(parameter)),
+        !!station,
+      )
       const list = [...inputs, ...rest]
       total = list.length
       selected = page(list)

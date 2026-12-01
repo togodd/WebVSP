@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { matchesParameterQuery, parameterQueryTerms } from './inspection'
+import {
+  isWingSourceStationParameter,
+  matchesParameterQuery,
+  parameterQueryTerms,
+} from './inspection'
 
 describe('parameter query matching', () => {
   const taper = {
@@ -32,5 +36,19 @@ describe('parameter query matching', () => {
   it('keeps plain substring queries case insensitive', () => {
     expect(matchesParameterQuery(totalArea, 'total')).toBe(true)
     expect(matchesParameterQuery(taper, 'XSEC_1')).toBe(true)
+  })
+
+  it('identifies non-driving wing source-station panel parameters', () => {
+    expect(isWingSourceStationParameter('Wing', {
+      name: 'Root_Chord',
+      group: 'XSec_0',
+      groupName: 'XSec',
+    })).toBe(true)
+    expect(isWingSourceStationParameter('Wing', taper)).toBe(false)
+    expect(isWingSourceStationParameter('Fuselage', {
+      name: 'Length',
+      group: 'XSec_0',
+      groupName: 'XSec',
+    })).toBe(false)
   })
 })

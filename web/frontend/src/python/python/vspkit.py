@@ -259,6 +259,29 @@ _AIRFOIL_PARAMETER_NAMES = {
     'A', 'TC', 'NoAlpha', 'Smoothing', 'Invert', 'Upper', 'Lower',
 }
 
+_WING_PANEL_PARAMETER_NAMES = {
+    'Span', 'ProjectedSpan', 'Area', 'Root_Chord', 'Tip_Chord', 'Avg_Chord',
+    'Taper', 'Sweep', 'Sweep_Location', 'Dihedral', 'Twist',
+}
+
+
+def _wing_panel_parameters(geom_id):
+    """Return compact native IDs for the controlling panel stations (XSec_1+)."""
+    panels = {}
+    for parm in _api('GetGeomParmIDs')(geom_id):
+        group = _api('GetParmDisplayGroupName')(parm)
+        match = re.fullmatch(r'XSec_([1-9][0-9]*)', group or '')
+        name = _api('GetParmName')(parm)
+        if not match or name not in _WING_PANEL_PARAMETER_NAMES:
+            continue
+        if not _api('GetParmActiveFlag')(parm):
+            continue
+        panels.setdefault(group, {})[name] = {
+            'id': parm,
+            'value': _api('GetParmVal')(parm),
+        }
+    return panels
+
 
 def _shape_name(shape):
     for name in (
@@ -507,7 +530,8 @@ def add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0,
         raise ValueError("wing span readback %s != requested %s" % (actual_span, span))
     if actual_area is None or abs(actual_area - area) > 1e-6 * max(1.0, area):
         raise ValueError("wing area readback %s != requested %s" % (actual_area, area))
-    return {"geom_id": g, "id": g, "name": name, "span": actual_span, "area": actual_area}
+    return {"geom_id": g, "id": g, "name": name, "span": actual_span, "area": actual_area,
+            "panel_parms": _wing_panel_parameters(g)}
 
 
 def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0):
@@ -580,7 +604,7 @@ def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0):
     if actual_area is None or abs(actual_area - area) > 1e-6 * max(1.0, area):
         raise ValueError("multi-panel area readback %s != requested %s" % (actual_area, area))
     return {"geom_id": g, "id": g, "name": name, "span": actual_span, "area": actual_area,
-            "panels": len(rows)}
+            "panels": len(rows), "panel_parms": _wing_panel_parameters(g)}
 
 
 def add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=0.0,

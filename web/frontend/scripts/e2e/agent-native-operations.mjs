@@ -24,6 +24,13 @@ try {
     const query = { geometry_id: pod, parameter_names: ['X_Rel_Location','Y_Rel_Location','Z_Rel_Location','Density','PointMass'], offset: 0, limit: 20 }
     const before = await api.inspectIsolatedDesign(snapshot, query)
     const field = name => before.parameters.find(p => p.name === name).id
+    const wingPlanform = await api.inspectIsolatedDesign(snapshot, {
+      geometry_id: wing, parameter_names: ['Root_Chord', 'Tip_Chord', 'Taper'], offset: 0, limit: 20,
+    })
+    const wingSource = await api.inspectIsolatedDesign(snapshot, {
+      geometry_id: wing, section: { surface_index: 0, section_index: 0 },
+      parameter_names: ['Root_Chord', 'Tip_Chord', 'Taper'], offset: 0, limit: 20,
+    })
     const wingInspect = await api.inspectIsolatedDesign(snapshot, { geometry_id: wing, parameter_names: ['X_Rel_Location'], offset: 0, limit: 20 })
     const changed = await api.buildIsolatedDesign(snapshot, [
       { kind: 'transform_geometry', target: { geometry_id: pod }, translation: [1,2,3] },
@@ -67,13 +74,21 @@ print(json.dumps({'shape': vsp.GetXSecShape(station)}))
       airfoils.push({ family: profile.family, shape: JSON.parse(read.stdout).shape, readback: built.readback[0] })
     }
     api.disposeIsolatedEngines()
-    return { readback: changed.readback, reopened: reopened.parameters, linked: linked.parameters, native: JSON.parse(verify.stdout), airfoils }
+    return {
+      readback: changed.readback, reopened: reopened.parameters, linked: linked.parameters,
+      wingPlanform: wingPlanform.parameters, wingSource: wingSource.parameters,
+      native: JSON.parse(verify.stdout), airfoils,
+    }
   })
   assert.equal(evidence.linked[0].value, 5)
   assert.equal(evidence.native.link_after_reopen, 7)
   assert.equal(evidence.native.set_member, true)
   assert.equal(evidence.reopened.find(p => p.name === 'Density').value, 2)
   assert.equal(evidence.reopened.find(p => p.name === 'PointMass').value, 4)
+  assert.ok(evidence.wingPlanform.length > 0)
+  assert.ok(evidence.wingPlanform.every(parameter => parameter.group !== 'XSec_0'))
+  assert.ok(evidence.wingSource.length > 0)
+  assert.ok(evidence.wingSource.every(parameter => parameter.group === 'XSec_0'))
   assert.deepEqual(evidence.airfoils.map(a => a.shape), [16,8,13,9,10,12])
   if (process.env.WEBVSP_EVIDENCE_PATH) await writeFile(process.env.WEBVSP_EVIDENCE_PATH, JSON.stringify(evidence, null, 2))
   console.log(JSON.stringify(evidence))
