@@ -126,6 +126,15 @@ def _api(name):
     return fn
 
 
+def _symmetry_mask(sym):
+    aliases = {'x': 'xz', 'y': 'xy', 'z': 'yz'}
+    normalized = aliases.get(str(sym).strip().lower(), str(sym).strip().lower())
+    masks = {'none': 0, 'xz': vsp.SYM_XZ, 'xy': vsp.SYM_XY, 'yz': vsp.SYM_YZ}
+    if normalized not in masks:
+        raise ValueError('sym must be none, x/xz, y/xy or z/yz')
+    return normalized, masks[normalized]
+
+
 def _set(geom_id, name, group, value):
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         raise ValueError('A finite numeric parameter value is required')
@@ -351,15 +360,14 @@ def add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0,
              twist_tip_deg=0.0, airfoil="2412", sym="xz", x=0.0, y=0.0, z=0.0,
              rotate_x=0.0, aspect=None):
     """Create one wing and verify total span/area after the native update."""
-    g = _api("AddGeom")("WING", "")
-    _api("SetGeomName")(g, name)
     if span <= 0 or area <= 0 or taper < 0 or not all(math.isfinite(v) for v in (span, area, taper)):
         raise ValueError('Wing span and area must be positive; taper must be finite and nonnegative')
     if aspect is not None and not math.isclose(aspect, span*span/area, rel_tol=1e-6):
         raise ValueError('aspect conflicts with span squared / area')
-    masks = {'none': 0, 'xz': vsp.SYM_XZ, 'xy': vsp.SYM_XY, 'yz': vsp.SYM_YZ}
-    if sym not in masks: raise ValueError('sym must be none, xz, xy or yz')
-    _set(g, 'Sym_Planar_Flag', 'Sym', masks[sym])
+    sym, symmetry = _symmetry_mask(sym)
+    g = _api("AddGeom")("WING", "")
+    _api("SetGeomName")(g, name)
+    _set(g, 'Sym_Planar_Flag', 'Sym', symmetry)
     vsp.SetDriverGroup(g, 1, vsp.SPAN_WSECT_DRIVER, vsp.ROOTC_WSECT_DRIVER, vsp.TIPC_WSECT_DRIVER)
     root = 2*area/(span*(1+taper))
     for key,value in {'Span': span/(2 if sym != 'none' else 1), 'Root_Chord': root, 'Tip_Chord': root*taper,
@@ -391,9 +399,7 @@ def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0):
     """
     if not isinstance(panels, (list, tuple)) or not 1 <= len(panels) <= 16:
         raise ValueError('panels must contain 1..16 trapezoids')
-    masks = {'none': 0, 'xz': vsp.SYM_XZ, 'xy': vsp.SYM_XY, 'yz': vsp.SYM_YZ}
-    if sym not in masks:
-        raise ValueError('sym must be none, xz, xy or yz')
+    sym, symmetry = _symmetry_mask(sym)
     rows = []
     for index, panel in enumerate(panels):
         if not isinstance(panel, dict):
@@ -421,7 +427,7 @@ def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0):
     area = sum(row['span'] * (row['root_chord'] + row['tip_chord']) / 2.0 for row in rows)
     g = _api("AddGeom")("WING", "")
     _api("SetGeomName")(g, name)
-    _set(g, 'Sym_Planar_Flag', 'Sym', masks[sym])
+    _set(g, 'Sym_Planar_Flag', 'Sym', symmetry)
     surf = _api("GetXSecSurf")(g, 0)
     while _api("GetNumXSec")(surf) < len(rows) + 1:
         _api("InsertXSec")(g, 1, vsp.XS_FOUR_SERIES)
@@ -481,12 +487,10 @@ def add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=
             'shape': shape,
         } for fraction, scale, shape in profile]
     rows = _fuselage_sections(length, sections) if sections is not None else None
+    _, symmetry = _symmetry_mask(sym)
     g = _api("AddGeom")("FUSELAGE", "")
     _api("SetGeomName")(g, name)
-    masks = {'none': 0, 'xz': vsp.SYM_XZ, 'xy': vsp.SYM_XY, 'yz': vsp.SYM_YZ}
-    if sym not in masks:
-        raise ValueError('sym must be none, xz, xy or yz')
-    _set(g, 'Sym_Planar_Flag', 'Sym', masks[sym])
+    _set(g, 'Sym_Planar_Flag', 'Sym', symmetry)
     _set(g, "Length", "Design", float(length))
     surf = _api("GetXSecSurf")(g, 0)
     if rows is not None:

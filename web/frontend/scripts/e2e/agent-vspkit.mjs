@@ -70,6 +70,8 @@ assert pointed['id'] == pointed['geom_id']
 assert pointed['span'] == 3 and pointed['area'] == 3
 axis_prop = vk.add_prop('Axis prop', .4, blades=2, x=2, normal='z', rpm=3000, ct=.05, cp=.02)
 assert axis_prop['id'] == axis_prop['geom_id']
+assert vk.add_wing('X symmetry', 2, 1, sym='x', x=4)['span'] == 2
+assert vk.model_summary()['geometries'][-1]['instances'] == 2
 before = vsp.GetNumGeoms()
 try:
     vk.add_prop('Bad prop', .4, normal='diagonal')
