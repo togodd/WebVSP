@@ -49,6 +49,7 @@ assert len(vsp.GetGeom(wing['geom_id']).GetBBox()) == 2
 assert isinstance(vsp.GetSubSurfIDs(wing['geom_id']), list)
 assert isinstance(vsp.FindContainers('ignored-compat-selector'), list)
 assert 'vk.translate_geometry' in vk.find_api('translat')
+assert vsp.GetLengthUnit() == 'native/unspecified'
 root_parameter = wing['panel_parms']['XSec_1']['Root_Chord']['id']
 assert vsp.FindParm(wing['geom_id'], root_parameter, 'XSec_1') == root_parameter
 assert abs(vsp.GetDoubleParm(root_parameter, 0) - wing['root_chord']) < 1e-8

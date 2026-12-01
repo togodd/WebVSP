@@ -163,6 +163,10 @@ def install_compat():
 
     vsp.GetDoubleParm = compat_get_double_parm
     vsp.SetDoubleParm = compat_set_double_parm
+    # The web facade has no file-header length-unit getter. Never guess metres:
+    # expose an explicit, printable marker for scripts that probe the legacy name.
+    vsp.GetLengthUnit = lambda: 'native/unspecified'
+    vsp.GetVSPFileLengthUnit = lambda: 'native/unspecified'
     for axis in ('X', 'Y', 'Z'):
         name = 'GetGeom%sPosParm' % axis
         setattr(vsp, name, lambda geom_id, axis=axis: vsp.FindParm(
@@ -191,7 +195,9 @@ def _symmetry_mask(sym):
 _AIRFOIL_NUMBER = re.compile(
     r'^[ \t]*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)'
     r'(?:[ \t,]+)'
-    r'([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)[ \t]*(?:[#;].*)?$'
+    r'([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)'
+    r'(?:[ \t,]+[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)?'
+    r'[ \t]*(?:[#;].*)?$'
 )
 
 

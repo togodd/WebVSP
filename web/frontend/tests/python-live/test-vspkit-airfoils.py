@@ -54,6 +54,12 @@ class AirfoilFileTest(unittest.TestCase):
         )
         self.assert_contour(*self.parse(text))
 
+    def test_three_column_surface_coordinates(self):
+        text = 'NACA0012 xyz text\n' + ''.join(
+            f'{line} 0.0\n' for line in SELIG.splitlines()
+        )
+        self.assert_contour(*self.parse(text))
+
     def test_declared_point_count_with_symmetry_flag(self):
         self.assert_contour(*self.parse(f'{len(SELIG.splitlines())} 1.0\n' + SELIG))
 
