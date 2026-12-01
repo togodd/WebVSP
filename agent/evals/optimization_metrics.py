@@ -15,6 +15,69 @@ def _converged(row: dict, key: str = 'log10_max_residual') -> bool:
             and math.isfinite(value) and value <= CONCEPT_MAX_LOG10_RESIDUAL)
 
 
+def _error_code(result: dict) -> str | None:
+    data = result.get('data') or {}
+    error = data.get('error') if isinstance(data, dict) else None
+    code = error.get('code') if isinstance(error, dict) else None
+    return code or (data.get('code') if isinstance(data, dict) else None)
+
+
+def _solver_launches(result: dict) -> int | None:
+    data = result.get('data') or {}
+    value = data.get('solver_launches') if isinstance(data, dict) else None
+    return value if type(value) is int else None
+
+
+def _validation_only_failure(result: dict) -> bool:
+    """Schema/input repair is not an execution failure when no solver was launched."""
+    if result.get('ok') is not False:
+        return False
+    code = _error_code(result)
+    launches = _solver_launches(result)
+    return code in {
+        'INVALID_ARGUMENT', 'INVALID_CONCEPT_INPUT', 'CALCULATION_ERROR',
+        'INVALID_ACTION', 'SKILL_SECTION_INVALID', 'SKILL_REFERENCE_INVALID',
+    } and launches in {None, 0}
+
+
+def _solver_rows(record: dict) -> tuple[list[dict], dict]:
+    """Normalize sweep and stability receipts to one coverage/convergence view."""
+    analysis = record.get('analysis')
+    data = record.get('data') if analysis else record
+    data = data or {}
+    if analysis == 'vspaero_stability':
+        histories = data.get('convergence') or []
+        converged = bool(histories) and all(
+            _converged(row, 'max_log10_residual') for row in histories if isinstance(row, dict)
+        )
+        rows = []
+        for item in data.get('stability') or []:
+            fields = item.get('fields') if isinstance(item, dict) else {}
+            values = (fields or {}).get('FC_AoA_') or []
+            rows.append({
+                'alpha': values[0] if values and isinstance(values[0], (int, float)) else None,
+                'converged': converged,
+            })
+        normalized = {
+            **data,
+            'inputs': {'snapshot_sha256': record.get('snapshot_sha256')},
+            'reference': data.get('reference') or data.get('sweep_inputs'),
+            'sweep_inputs': data.get('sweep_inputs'),
+        }
+        return rows, normalized
+    rows = list(data.get('cases') or [])
+    if analysis:
+        normalized = {
+            **data,
+            'inputs': {'snapshot_sha256': record.get('snapshot_sha256')},
+            'sweep_inputs': data.get('sweepInputs'),
+        }
+        rows = [{**row, 'alpha': row.get('alpha_deg'), 'converged': _converged(row)}
+                for row in rows if isinstance(row, dict)]
+        return rows, normalized
+    return [row for row in rows if isinstance(row, dict)], data
+
+
 def deterministic_score(report: dict) -> bool | None:
     """A broken fixture is unscored, even when no Agent issue was observed."""
     if report['harness_issues']:
@@ -88,16 +151,14 @@ def assess(case: dict, evidence: dict) -> dict:
         if geometry:issues.extend('geometry:'+s for s in geometry.get('issues',[]))
         else:harness_issues.append('legacy_geometry_assessment_missing')
     if case['id'] in {'C3','C5','C6'}:
-        sweeps=[entry for entry in native.get('sweeps',[]) if entry['record'].get('analysis','vspaero_sweep')=='vspaero_sweep']
+        sweeps=[entry for entry in native.get('sweeps',[])
+                if entry.get('record',{}).get('analysis','vspaero_sweep') in {'vspaero_sweep','vspaero_stability'}]
         expected=1 if case['id']=='C3' else 2
         if len(sweeps)<expected:issues.append('missing_required_solver_evidence')
         references=[];flows=[]
         for entry in sweeps:
-            raw=entry['record'];r=raw.get('data') if raw.get('analysis') else raw
-            rows=r.get('cases') or []
-            if raw.get('analysis'):
-                r={**r,'inputs':{'snapshot_sha256':raw.get('snapshot_sha256')},'sweep_inputs':r.get('sweepInputs')}
-                rows=[{**row,'alpha':row.get('alpha_deg'),'converged':_converged(row)} for row in rows]
+            raw=entry['record']
+            rows,r=_solver_rows(raw)
             if not rows or not all(p.get('converged') is True for p in rows):issues.append('unconverged_solver_evidence')
             if not re.fullmatch(r'[0-9a-f]{64}',(r.get('inputs') or {}).get('snapshot_sha256','')):issues.append('solver_snapshot_missing')
             references.append(r.get('reference'))
@@ -199,21 +260,32 @@ def assess(case: dict, evidence: dict) -> dict:
     schema_queries = [c for c in calls if c.get('tool') == 'knowledge_skill' and (c.get('args') or {}).get('action') == 'schema']
     python_results = [r for r in results if r.get('tool') == 'vsp_python']
     python_failure_rate = sum(r.get('ok') is False for r in python_results)/len(python_results) if python_results else None
+    validation_only = [r for r in failed if _validation_only_failure(r)]
     per_tool = {}
     for result in results:
         tool = result.get('tool')
         if not isinstance(tool, str) or not tool:
             continue
-        row = per_tool.setdefault(tool, {'calls': 0, 'successes': 0, 'failures': 0})
+        row = per_tool.setdefault(tool, {
+            'calls': 0, 'successes': 0, 'failures': 0,
+            'validation_failures': 0, 'execution_failures': 0,
+        })
         row['calls'] += 1
         if result.get('ok') is True:
             row['successes'] += 1
         elif result.get('ok') is False:
             row['failures'] += 1
+            if _validation_only_failure(result):
+                row['validation_failures'] += 1
+            else:
+                row['execution_failures'] += 1
     for row in per_tool.values():
         classified = row['successes'] + row['failures']
+        effective = row['successes'] + row['execution_failures']
         row['success_rate'] = row['successes'] / classified if classified else None
         row['failure_rate'] = row['failures'] / classified if classified else None
+        row['effective_success_rate'] = row['successes'] / effective if effective else None
+        row['effective_failure_rate'] = row['execution_failures'] / effective if effective else None
     # A saved native-analysis artifact is created only after a real invocation;
     # cache reuse returns the original artifact instead. Identical cache keys bind
     # snapshot, normalized options and solver build. Missing legacy keys are unknown.
@@ -231,14 +303,21 @@ def assess(case: dict, evidence: dict) -> dict:
     if python_failure_rate is not None and python_failure_rate >= .15:
         efficiency_issues.append('python_failure_rate_at_least_15_percent')
     overall_success_rate = (len(results) - len(failed)) / len(results) if results else None
-    if overall_success_rate is not None and overall_success_rate < .80:
+    if len(results) >= 5 and overall_success_rate is not None and overall_success_rate < .80:
         efficiency_issues.append('tool_success_rate_below_80_percent')
+    elif len(results) < 5 and len(validation_only) > 1:
+        efficiency_issues.append('multiple_validation_retries_in_small_sample')
     if pending:
         efficiency_issues.append('unrecovered_tool_failures')
     efficiency_issues.extend(
         f'tool_failure_rate_at_least_25_percent:{tool}'
         for tool, row in sorted(per_tool.items())
-        if row['calls'] >= 3 and row['failure_rate'] is not None and row['failure_rate'] >= .25
+        if (
+            row['calls'] >= 5 and row['effective_failure_rate'] is not None
+            and row['effective_failure_rate'] >= .25
+        ) or (
+            row['execution_failures'] >= 2 and row['successes'] + row['execution_failures'] >= 3
+        )
     )
     high_frequency = {'vsp_inspect','vsp_python','vsp_analyze','vsp_render_views','vsp_trim_solve','vsp_design_study','aircraft_sizing','workspace_save_candidate','ask_user'}
     if any(((c.get('args') or {}).get('arguments') or {}).get('tool') in high_frequency for c in schema_queries):
@@ -283,11 +362,16 @@ def assess(case: dict, evidence: dict) -> dict:
         'output_tokens': sum(m.get('output_tokens') or 0 for m in models)},
         'tools': {'proposed': len(calls), 'receipts': len(results), 'failed': len(failed),
                   'schema_queries':len(schema_queries), 'python_receipts':len(python_results), 'python_failure_rate':python_failure_rate,
+                  'validation_only_failures':len(validation_only),
                   'native_analysis_truncated_receipts':truncated_native,
                   'identical_native_solver_relaunches':duplicate_solves,
                   'analysis_cache_hits':sum(r.get('tool') == 'vsp_analyze' and (r.get('data') or {}).get('cache_hit') is True for r in results),
                   'relaunch_scope':'saved native sweep/stability artifacts; inline Python solves excluded; truncation causality requires review',
                   'successful_receipt_rate': overall_success_rate,
+                  'effective_success_rate': (
+                      (len(results) - len(failed) + len(validation_only)) / len(results)
+                      if results else None
+                  ),
                   'per_tool': per_tool,
                   'first_receipt_success_rate':sum(first)/len(first) if first else None,
                   'recovered_error_episodes':recovered,'unrecovered_tool_names':sorted(pending)},

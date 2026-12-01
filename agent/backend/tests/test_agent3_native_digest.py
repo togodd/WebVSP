@@ -255,10 +255,11 @@ def test_batch_vspaero_requires_an_alpha_grid_before_browser_dispatch():
     from app.agent3.design.analysis_tool import AnalyzeInput
 
     mass = {'length_unit': 'm', 'mass_mode': 'effective_solid', 'densities_kg_m3': {'g': 1000}}
-    with pytest.raises(ValidationError, match="require options.conditions"):
-        AnalyzeInput(snapshot_ref='source', options={'analysis': 'comp_mass', 'mass': mass},
-                     analyses=['comp_mass', 'vspaero_stability'])
-    with pytest.raises(ValidationError, match="require options.conditions"):
+    stability = AnalyzeInput(snapshot_ref='source', options={'analysis': 'comp_mass', 'mass': mass},
+                             analyses=['comp_mass', 'vspaero_stability'])
+    assert stability.resolved()[1].conditions.model_dump() == {
+        'alpha_start_deg': 0.0, 'alpha_end_deg': 0.0, 'alpha_points': 1}
+    with pytest.raises(ValidationError, match="vspaero_sweep requires"):
         AnalyzeInput(snapshot_ref='source', options={'analysis': 'vspaero_sweep'})
     valid = AnalyzeInput(snapshot_ref='source', options={
         'analysis': 'comp_mass',
@@ -295,15 +296,23 @@ def test_batch_mass_and_manual_reference_are_validated_before_browser_dispatch()
     assert thin.options.settings == {'GeomSet': -1, 'ThinGeomSet': 3}
 
 
-def test_stability_is_single_point_while_sweep_keeps_requested_coverage():
+def test_stability_accepts_small_alpha_grids_while_combined_sweep_keeps_coverage():
     import pytest
     from pydantic import ValidationError
     from app.agent3.design.analysis_tool import AnalyzeInput
 
-    with pytest.raises(ValidationError, match="alpha_points=1"):
+    stability = AnalyzeInput(snapshot_ref='source', options={
+        'analysis': 'vspaero_stability',
+        'conditions': {'alpha_start_deg': -2, 'alpha_end_deg': 4, 'alpha_points': 4},
+    })
+    assert stability.options.conditions.alpha_points == 4
+    defaulted = AnalyzeInput(snapshot_ref='source', options={'analysis': 'vspaero_stability'})
+    assert defaulted.options.conditions.model_dump() == {
+        'alpha_start_deg': 0.0, 'alpha_end_deg': 0.0, 'alpha_points': 1}
+    with pytest.raises(ValidationError, match="at most 5"):
         AnalyzeInput(snapshot_ref='source', options={
             'analysis': 'vspaero_stability',
-            'conditions': {'alpha_start_deg': -2, 'alpha_end_deg': 4, 'alpha_points': 4},
+            'conditions': {'alpha_start_deg': -5, 'alpha_end_deg': 5, 'alpha_points': 6},
         })
     batch = AnalyzeInput(snapshot_ref='source', options={
         'analysis': 'vspaero_sweep',

@@ -100,12 +100,28 @@ def _is_builtin_path(store: AgentStore, target_root: Path, raw: str) -> bool:
     return any(_is_under(target_root, path) for path in _builtin_candidates(store, raw))
 
 
-# Legacy names remain loadable, but the active catalogue has eight orthogonal methods.
+# Legacy names remain loadable, but the active catalogue has six orthogonal methods.
 BUILTIN_ALIASES = {
-    "aircraft-layout": "vsp-modeling-recipes", "wing-sizing-check": "constraint-and-sizing",
-    "mass-budget-check": "constraint-and-sizing", "engineering-methods": "evidence-and-requirements",
-    "capability-discovery": "evidence-and-requirements", "requirements-shaping": "evidence-and-requirements",
-    "evidence-validation": "evidence-and-requirements",
+    "aircraft-conceptual-workflow": "aircraft-sizing",
+    "constraint-and-sizing": "aircraft-sizing",
+    "wing-sizing-check": "aircraft-sizing",
+    "mass-budget-check": "aircraft-sizing",
+    "vsp-modeling-recipes": "openvsp-modeling",
+    "vsp-parameters": "openvsp-modeling",
+    "existing-model-redesign": "openvsp-modeling",
+    "aircraft-layout": "aircraft-configurations",
+    "airfoil-and-planform": "aerodynamics-analysis",
+    "vspaero-result-audit": "aerodynamics-analysis",
+    "conventional-aircraft": "aircraft-configurations",
+    "flying-wing-bwb": "aircraft-configurations",
+    "canard-twin-boom": "aircraft-configurations",
+    "supersonic-concept": "aircraft-configurations",
+    "evtol-propulsion": "aircraft-configurations",
+    "evidence-and-requirements": "engineering-verification",
+    "engineering-methods": "engineering-verification",
+    "capability-discovery": "engineering-verification",
+    "requirements-shaping": "engineering-verification",
+    "evidence-validation": "engineering-verification",
 }
 
 
@@ -113,22 +129,22 @@ BUILTIN_ALIASES = {
 # tokens are unambiguous built-in layout skills; keep them routed so a section
 # selector never turns a valid layout request into a missing-heading error.
 LAYOUT_SECTIONS = {
-    "conventional": "conventional-aircraft",
-    "tube-and-wing": "conventional-aircraft",
-    "flying-wing": "flying-wing-bwb",
-    "flying wing": "flying-wing-bwb",
-    "bwb": "flying-wing-bwb",
-    "blended wing": "flying-wing-bwb",
-    "canard": "canard-twin-boom",
-    "twin-boom": "canard-twin-boom",
-    "twin boom": "canard-twin-boom",
-    "supersonic": "supersonic-concept",
-    "evtol": "evtol-propulsion",
-    "compound wing": "evtol-propulsion",
-    "rotor": "evtol-propulsion",
-    "tube and wing": "conventional-aircraft",
-    "redesign": "existing-model-redesign",
-    "existing": "existing-model-redesign",
+    "conventional": ("aircraft-configurations", "Conventional layout"),
+    "tube-and-wing": ("aircraft-configurations", "Conventional layout"),
+    "flying-wing": ("aircraft-configurations", "Flying wing and BWB"),
+    "flying wing": ("aircraft-configurations", "Flying wing and BWB"),
+    "bwb": ("aircraft-configurations", "Flying wing and BWB"),
+    "blended wing": ("aircraft-configurations", "Flying wing and BWB"),
+    "canard": ("aircraft-configurations", "Canard and twin boom"),
+    "twin-boom": ("aircraft-configurations", "Canard and twin boom"),
+    "twin boom": ("aircraft-configurations", "Canard and twin boom"),
+    "supersonic": ("aircraft-configurations", "Supersonic"),
+    "evtol": ("aircraft-configurations", "eVTOL and rotorcraft"),
+    "compound wing": ("aircraft-configurations", "eVTOL and rotorcraft"),
+    "rotor": ("aircraft-configurations", "eVTOL and rotorcraft"),
+    "tube and wing": ("aircraft-configurations", "Conventional layout"),
+    "redesign": ("aircraft-configurations", "Existing model redesign"),
+    "existing": ("aircraft-configurations", "Existing model redesign"),
 }
 
 
@@ -142,8 +158,8 @@ def route_section(name: str, section: Any, available: set[str] | None = None):
     if not isinstance(section, str):
         return name, section, None
     normalized = section.strip().lower()
-    routed = LAYOUT_SECTIONS.get(normalized)
-    if routed is None:
+    route = LAYOUT_SECTIONS.get(normalized)
+    if route is None:
         # Models often append a translated category to a layout word. Route only
         # unambiguous domain tokens; arbitrary headings remain real sections.
         for token in (
@@ -152,12 +168,15 @@ def route_section(name: str, section: Any, available: set[str] | None = None):
             'supersonic', 'tube and wing', 'conventional', 'redesign',
         ):
             if token in normalized:
-                routed = LAYOUT_SECTIONS.get(token, LAYOUT_SECTIONS.get(token.replace(' ', '-')))
-                if routed:
+                route = LAYOUT_SECTIONS.get(token, LAYOUT_SECTIONS.get(token.replace(' ', '-')))
+                if route:
                     break
-    if not routed or routed == name or (available is not None and routed not in available):
+    if not route:
         return name, section, None
-    return routed, None, section
+    routed, heading = route
+    if available is not None and routed not in available:
+        return name, section, None
+    return routed, heading, section
 
 
 def _prune_builtin_history(store: AgentStore, target_root: Path) -> None:
@@ -179,7 +198,7 @@ def ensure_builtin_skills(store: AgentStore) -> None:
     """Publish trusted, method-only packages bundled with this installation."""
     module = Path(__file__).resolve()
     sources = (module.parents[3] / "skills", module.parents[2] / "skills")
-    source = next((path for path in sources if (path / "vsp-parameters" / "SKILL.md").is_file()), sources[0])
+    source = next((path for path in sources if (path / "aircraft-sizing" / "SKILL.md").is_file()), sources[0])
     target_root = store.path.parent / "builtin-skills"
     target_root.mkdir(exist_ok=True)
     # Publish every bundled package: a hardcoded list silently drops new skills.
@@ -441,6 +460,40 @@ def list_scripts(skill_dir: Path) -> list[str]:
     return sorted(path.name for path in scripts.glob("*.py"))
 
 
+def list_references(skill_dir: Path) -> list[str]:
+    """Return bounded, model-loadable text references in stable order."""
+    references = skill_dir / "references"
+    if not references.is_dir():
+        return []
+    return sorted(
+        path.relative_to(references).as_posix()
+        for path in references.rglob("*")
+        if path.is_file() and path.suffix.lower() in {".md", ".txt"} and not path.is_symlink()
+    )
+
+
+def load_reference(skill_dir: Path, relative: str) -> dict[str, Any]:
+    """Read one text reference without allowing traversal or unbounded context."""
+    references = (skill_dir / "references").resolve()
+    target = (references / relative).resolve()
+    try:
+        target.relative_to(references)
+    except ValueError as error:
+        raise ValueError("Skill reference must stay inside references/") from error
+    if not target.is_file() or target.suffix.lower() not in {".md", ".txt"}:
+        raise ValueError(f"Skill reference does not exist: {relative}")
+    raw = target.read_bytes()
+    if len(raw) > 12_000:
+        raise ValueError("Skill reference exceeds the 12 KB model-loading bound")
+    text = raw.decode("utf-8")
+    return {
+        "path": target.relative_to(references).as_posix(),
+        "body": text,
+        "bytes": len(raw),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+    }
+
+
 def list_skills(store: AgentStore, project_id: str) -> list[dict[str, Any]]:
     with store._connect() as connection:
         rows = connection.execute(
@@ -457,8 +510,10 @@ def list_skills(store: AgentStore, project_id: str) -> list[dict[str, Any]]:
             manifest = parse_skill(directory / "SKILL.md")
             item["description"] = manifest["description"]
             item["scripts"] = list_scripts(directory)
+            item["references"] = list_references(directory)
         except Exception:  # noqa: BLE001 - a moved skill still lists, without details
             item["scripts"] = []
+            item["references"] = []
         out.append(item)
     return out
 
@@ -565,4 +620,5 @@ def load(store: AgentStore, project_id: str, name: str,
         return None
     return {"name": row["name"], "version": row["version"], "path": str(directory),
             "digest": row["digest"], "allowed_tools": manifest["allowed_tools"],
-            "scripts": list_scripts(directory), "body": manifest["body"]}
+            "scripts": list_scripts(directory), "references": list_references(directory),
+            "body": manifest["body"]}

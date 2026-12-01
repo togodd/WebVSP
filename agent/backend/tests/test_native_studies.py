@@ -32,6 +32,20 @@ def test_trim_rejects_nonphysical_or_ambiguous_flight_overrides():
     compile(code,'<flight-trim>','exec')
 
 
+def test_trim_accepts_native_wake_setting_and_uses_bounded_newton_secant():
+    data=dict(snapshot_ref='s',control_group_index=0,required_cl=.25,alpha_bounds_deg=[-5.,15.],deflection_bounds_deg=[-25.,25.])
+    trim=TrimInput(**data,settings={'WakeNumIter':18})
+    assert trim.wake_iterations == 18
+    assert 'WakeNumIter' not in trim.settings
+    with pytest.raises(ValidationError,match='conflicts'):
+        TrimInput(**data,wake_iterations=20,settings={'WakeNumIter':18})
+    code=study_code(trim)
+    compile(code,'<trim>','exec')
+    assert 'bounded_newton_secant' in code
+    assert 'least_squares' not in code
+    assert 'TRIM_NOT_CONVERGED' in code
+
+
 def test_geometric_and_static_margin_objectives_have_explicit_domains():
     data=dict(snapshot_ref='s',method='grid',variables=[dict(parameter_ref='p',lower=0.,upper=10.,points=3)],alpha_deg=2.)
     with pytest.raises(ValidationError,match='metric_geometry_id'):

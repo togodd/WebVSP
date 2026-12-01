@@ -21,6 +21,7 @@ from evaluation_source import source_digest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'agent/backend'))
 from app.config import load_env_file  # noqa: E402
+from app.models.reasoning import configured_reasoning_effort  # noqa: E402
 
 
 def main():
@@ -54,7 +55,7 @@ def main():
                 examples[c['id']] = client.create_example(inputs={'case_id':c['id'],'turns':c['turns']}, outputs={'output_paths':c.get('output_paths',[]),'max_model_calls':c['max_model_calls']}, dataset_id=dataset.id)
         project_name = f'webvsp-agent-eval-{args.variant}-{uuid4().hex[:8]}'
         project = client.create_project(project_name, reference_dataset_id=dataset.id, metadata={'variant':args.variant,'benchmark_version':manifest['version'],
-            'reasoning_effort':os.environ.get('WEBVSP_AGENT_REASONING_EFFORT') or 'provider_default'})
+            'reasoning_effort':configured_reasoning_effort() or 'provider_default'})
         remote = {'status':'ready','dataset_id':str(dataset.id),'project_id':str(project.id),'project_name':project_name,'url':project.url}
     except Exception as error:
         remote = {'status':'unavailable','error_type':type(error).__name__}
@@ -80,7 +81,7 @@ def main():
         'frozen_source':str(frozen),'backend_and_skills_sha256':source_digest(frozen),
         'benchmark_manifest':str(args.manifest.resolve()),'benchmark_version':manifest['version'],
         'model':manifest['model'],'cases':args.cases,'timeout_ms':int(args.timeout_ms),
-        'reasoning_effort':os.environ.get('WEBVSP_AGENT_REASONING_EFFORT') or 'provider_default',
+        'reasoning_effort':configured_reasoning_effort() or 'provider_default',
         'phase_reasoning_effort':{phase:os.environ.get('WEBVSP_AGENT_REASONING_'+phase.upper())
                                   for phase in ('design','analysis','delivery')},
         'judge':'not_configured','tool_surface':'consolidated_v2',

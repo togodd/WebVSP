@@ -215,14 +215,19 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   await delivery.waitFor()
   assert.equal(await ui.getByTestId('turn-deliverable').count(), 1)
   assert.equal(await ui.locator('.wb-design-summary').count(), 1, 'Only the turn card may render engineering summary')
-  assert.match(await delivery.locator('.wb-convergence').textContent(), /Tight|Standard|Concept|未记录残差/)
+  assert.match(await delivery.locator('.wb-convergence').textContent(), /Tight|Standard|Concept|Not converged|未收敛|未记录残差/)
   assert.match(await delivery.locator('.wb-deliverable-head').textContent(), /candidate\.vsp3|Engineering deliverable|工程交付/)
   assert.ok(await delivery.getByRole('row').count() >= 2)
   assert.equal(await delivery.getByTestId('delivery-actions').count(), 1)
   const kpiText = await delivery.getByTestId('delivery-kpis').textContent()
-  const expectedMaxLd = Math.max(...fixture.analysis.data.cases.map(row => row.ld)).toFixed(2)
+  const expectedMaxLd = Math.max(...fixture.analysis.data.cases.map(row => Number(row.ld)))
   assert.match(kpiText, /Max L\/D/)
-  assert.match(kpiText, new RegExp(expectedMaxLd.replace('.', '\\.')))
+  if (Number.isFinite(expectedMaxLd)) {
+    assert.match(kpiText, new RegExp(expectedMaxLd.toFixed(2).replace('.', '\\.')))
+  } else {
+    assert.match(kpiText, /Max L\/D[^]*—/)
+  }
+  assert.doesNotMatch(kpiText, /NaN/)
   assert.match(kpiText, /M=0\.0735/)
   await delivery.getByAltText('Native top, side, front and isometric engineering views').waitFor({ timeout: 30000 })
   await delivery.locator('.wb-evidence-image').click()

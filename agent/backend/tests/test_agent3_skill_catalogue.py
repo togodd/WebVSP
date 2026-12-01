@@ -16,9 +16,8 @@ PACKAGES = sorted(path for path in SKILL_DIR.iterdir() if (path / "SKILL.md").is
 
 def test_at_least_the_expected_packages_exist():
     names = {path.name for path in PACKAGES}
-    assert names >= {"aircraft-conceptual-workflow", "constraint-and-sizing", "vsp-modeling-recipes",
-                     "vsp-parameters", "airfoil-and-planform", "stability-and-trim", "vspaero-result-audit", "evidence-and-requirements",
-                     "conventional-aircraft", "flying-wing-bwb", "canard-twin-boom", "supersonic-concept", "evtol-propulsion", "existing-model-redesign"}
+    assert names == {"aircraft-sizing", "openvsp-modeling", "aerodynamics-analysis",
+                     "stability-and-trim", "aircraft-configurations", "engineering-verification"}
 
 
 @pytest.mark.parametrize("package", PACKAGES, ids=lambda path: path.name)
@@ -26,8 +25,14 @@ def test_every_package_parses_and_grants_no_tools(package):
     manifest = skills.parse_skill(package / "SKILL.md")
     assert manifest["name"] == package.name
     assert manifest["allowed_tools"] == [], "built-in method skills cannot grant tools"
-    assert 200 < len(manifest["body"]) < 40000
+    assert 200 < len(manifest["body"].encode("utf-8")) < 2500
     assert manifest["description"]
+    assert not re.search(r"[\u4e00-\u9fff]", manifest["body"])
+    assert not re.search(r"\bC(?:[1-9]|1[0-2])\b", manifest["body"])
+    references = skills.list_references(package)
+    assert references
+    for reference in references:
+        assert not re.search(r"[\u4e00-\u9fff]", (package / "references" / reference).read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize("package", PACKAGES, ids=lambda path: path.name)

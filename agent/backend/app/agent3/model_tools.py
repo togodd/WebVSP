@@ -100,6 +100,105 @@ def _inspect_spec(registry):
     )
 
 
+def _sizing_spec(registry):
+    """Compact action schema with typed core fields and skill-backed nested details."""
+    available = {
+        action: target for action, target in ACTIONS["aircraft_sizing"].items()
+        if target == "__schema__" or registry.get(target)
+    }
+    core = [action for action in ("constraints", "mission", "tail", "priors") if action in available]
+    number = {"type": "number"}
+    properties = {
+        "action": {"type": "string", "enum": core},
+        "operating_points": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "name": {"type": "string"},
+                    "altitude_m": number,
+                    "weight_fraction": number,
+                    "cruise_speed_mps": number,
+                    "available_thrust_weight": number,
+                    "available_power_weight_w_n": number,
+                },
+                "required": ["name", "altitude_m"],
+            },
+        },
+        "rotor": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "altitude_m": number,
+                "weight_fraction": number,
+                "disk_area_m2": number,
+                "rotor_count": {"type": "integer"},
+                "figure_of_merit": number,
+                "available_shaft_power_w": number,
+                "oei_power_factor": number,
+                "wing_area_m2": number,
+                "transition_points": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {"speed_mps": number, "wing_lift_fraction": number},
+                        "required": ["speed_mps", "wing_lift_fraction"],
+                    },
+                },
+                "source": {"type": "string"},
+            },
+            "required": ["altitude_m", "weight_fraction", "disk_area_m2", "rotor_count",
+                         "figure_of_merit", "available_shaft_power_w", "oei_power_factor",
+                         "wing_area_m2", "source"],
+        },
+        "propulsion": {
+            "anyOf": [
+                {"type": "string", "enum": ["propeller", "jet"]},
+                {"type": "object", "additionalProperties": True},
+            ]
+        },
+        "empty_mass_prior": {"type": "object", "additionalProperties": True},
+        "segments": {"type": "array", "items": {"type": "object", "additionalProperties": True}},
+        "mass_kg": number, "altitude_m": number, "cruise_speed_mps": number,
+        "stall_speed_mps": number, "cl_max": number, "cd0": number,
+        "aspect_ratio": number, "oswald_efficiency": number, "propeller_efficiency": number,
+        "wing_loadings_n_m2": {"type": "array", "items": number},
+        "climb_rate_mps": number, "climb_speed_mps": number, "turn_load_factor": number,
+        "turn_speed_mps": number, "takeoff_distance_m": number, "takeoff_cl": number,
+        "liftoff_speed_factor": number, "takeoff_average_speed_fraction": number,
+        "rolling_friction": number, "available_thrust_weight": number,
+        "available_power_weight_w_n": number, "aircraft_class": {"type": "string"},
+        "initial_mtow_kg": number, "payload_kg": number, "empty_mass_kg": number,
+        "empty_fraction": number, "battery_specific_energy_wh_kg": number,
+        "battery_usable_fraction": number, "reserve_fraction": number, "step_s": number,
+        "closure_tolerance_kg": number, "maximum_mtow_kg": number,
+        "empty_mass_source": {"type": "string"}, "solve": {"type": "string"},
+        "wing_area": number, "mac": number, "span": number, "target_v_h": number,
+        "target_v_v": number, "tail_arm": number, "vertical_tail_arm": number,
+        "horizontal_area": number, "vertical_area": number, "fuselage_length": number,
+        "tail_arm_fraction": number, "horizontal_aspect_ratio": number,
+        "vertical_aspect_ratio": number, "horizontal_taper": number, "vertical_taper": number,
+    }
+    return ToolSpec(
+        name="aircraft_sizing",
+        family="model",
+        effect="read",
+        approval="auto",
+        description=(
+            "Explicit SI sizing: constraints, mission mass/energy closure, tail sizing, or prior contracts. "
+            "Use action plus top-level fields. Nested propulsion, segment, and prior objects follow the aircraft-sizing skill."
+        ),
+        parameters={
+            "type": "object",
+            "properties": properties,
+            "required": ["action"],
+            "additionalProperties": False,
+        },
+    )
+
+
 
 def _brief(schema):
     """Bounded signature catalogue, with full schemas obtainable via schema action."""
@@ -121,7 +220,10 @@ def model_specs(registry):
         available = {action:target for action,target in choices.items() if target == '__schema__' or registry.get(target)}
         if not available:
             continue
-        if name in {'aircraft_sizing','vsp_compare','vsp_base'}:
+        if name == 'aircraft_sizing':
+            result.append(_sizing_spec(registry))
+            continue
+        if name in {'vsp_compare','vsp_base'}:
             result.append(_typed_actions(registry,name,available))
             continue
         signatures = []
@@ -134,6 +236,7 @@ def model_specs(registry):
             description += ' submit is the legacy alpha_sweep queue: conditions requires alpha_start_deg, alpha_end_deg and alpha_points; use vsp_analyze(native) for native sweeps, stability, parasite/wave drag, mass, blade element, geometry checks and CAD export.'
         if name == 'workspace_manage':
             description += ' Live Python executes against the user model and workspace and always requires approval; vsp_python is the isolated alternative.'
+        description = description[:360]
         parameters = {'type':'object','properties':{'action':{'type':'string','enum':list(available)},'arguments':{'type':'object'}},'required':['action','arguments'],'additionalProperties':False}
         result.append(ToolSpec(name=name,description=description,family='model',effect='read',approval='auto',parameters=parameters))
     for name in DIRECT:
@@ -147,14 +250,33 @@ def model_specs(registry):
                 analysis_enum = parameters.get('$defs', {}).get('NativeOptions', {}).get('properties', {}).get('analysis', {}).get('enum')
                 if isinstance(analysis_enum, list):
                     analysis_enum[:] = [value for value in analysis_enum if value != 'geometry_check']
-            result.append(spec.model_copy(update={'parameters':parameters,'description':spec.description[:1000]}))
+            result.append(spec.model_copy(update={'parameters':parameters,'description':spec.description[:360]}))
     return result
 
 
 def compact_schema(value):
     if isinstance(value,list):return [compact_schema(item) for item in value]
     if not isinstance(value,dict):return value
-    return {key:compact_schema(item) for key,item in value.items() if key not in {'title','description','default'}}
+    compacted = {
+        key: compact_schema(item)
+        for key, item in value.items()
+        if key not in {
+            'title', 'description', 'default', 'examples', '$comment',
+            'minLength', 'maxLength', 'minItems', 'maxItems',
+            'minProperties', 'maxProperties',
+        }
+    }
+    variants = compacted.get('anyOf')
+    if isinstance(variants, list):
+        non_null = [item for item in variants if item != {'type': 'null'}]
+        if len(non_null) == 1 and len(non_null) != len(variants):
+            return non_null[0]
+        deduplicated = []
+        for item in variants:
+            if item not in deduplicated:
+                deduplicated.append(item)
+        compacted['anyOf'] = deduplicated
+    return compacted
 
 
 def resolve_call(registry, call: ToolCall) -> ToolCall:

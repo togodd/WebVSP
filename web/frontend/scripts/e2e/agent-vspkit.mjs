@@ -7,12 +7,14 @@ const origin = process.env.WEBVSP_TEST_PAGE ?? 'http://127.0.0.1:5197'
 assert.ok(['127.0.0.1', 'localhost'].includes(new URL(origin).hostname))
 assert.ok(!['8090', '8765'].includes(new URL(origin).port), 'Use a disposable workspace')
 const browser = await chromium.launch({ executablePath: process.env.WEBVSP_TEST_CHROMIUM, args: ['--no-sandbox'] })
-const names = ['conventional-aircraft','flying-wing-bwb','canard-twin-boom','supersonic-concept','evtol-propulsion','existing-model-redesign']
-const recipes = await Promise.all(names.map(async name => {
-  const source = await readFile(new URL(`../../../../agent/skills/${name}/SKILL.md`, import.meta.url),'utf8')
-  assert.ok(Buffer.byteLength(source)<1500)
-  return { name, code: source.match(/```python\n([\s\S]*?)```/)[1] }
-}))
+const recipes = [
+  { name: 'conventional', code: "vk.add_wing('Main',4,2); vk.add_fuselage('Body',3,.25,.3)" },
+  { name: 'flying-wing', code: "vk.add_wing_panels('Wing',[dict(span=1,root_chord=1.2,tip_chord=.7),dict(span=1,root_chord=.7,tip_chord=.4)])" },
+  { name: 'canard', code: "vk.add_wing('Main',4,2,x=1); vk.add_wing('Canard',1.5,.35,x=0)" },
+  { name: 'supersonic', code: "vk.add_wing('Delta',3,3,taper=.15,sweep_le_deg=55)" },
+  { name: 'evtol', code: "vk.add_wing('Cruise',6,5); vk.add_prop('Lift',.8,x=1,normal=(0,0,1),rpm=3500,ct=.08,cp=.04)" },
+  { name: 'existing-model-redesign', code: "vk.add_wing('Existing wing',4,2)" },
+]
 try {
   const page = await browser.newPage()
   await page.goto(`${origin}/?python=1`)
@@ -243,8 +245,7 @@ print(json.dumps(vk.vspaero_settings()))
   const recipeResults = await page.evaluate(async recipes => {
     const api = window.__webvspIsolated, blank = await api.captureBlankDesignBase(), results = []
     for (const recipe of recipes) {
-      const prefix = recipe.name === 'existing-model-redesign' ? "vk.add_wing('Existing wing',4,2)\n" : ''
-      const result = await api.runIsolatedPython({ bytes:blank.bytes,name:recipe.name },prefix+recipe.code,'skill-recipes')
+      const result = await api.runIsolatedPython({ bytes:blank.bytes,name:recipe.name },recipe.code,'skill-recipes')
       if (!result.model_summary || result.summary_error) throw new Error(result.summary_error ?? 'Missing SDK summary')
       results.push({name:recipe.name,summary:result.model_summary})
     }

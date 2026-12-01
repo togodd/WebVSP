@@ -53,17 +53,20 @@ def test_builtin_cleanup_archives_disabled_history_for_digest_pins(tmp_path):
         ).fetchone()[0] == 1
         assert conn.execute(
             "SELECT count(*) FROM a3_skills WHERE project_id='reference'"
-            " AND name='vsp-parameters' AND enabled=1"
+            " AND name='aircraft-sizing' AND enabled=1"
         ).fetchone()[0] == 1
 
 
 def test_upgrade_keeps_old_generated_digest_loadable_and_custom_alias_intact(tmp_path):
-    from pathlib import Path
     import shutil
     from app.agent3 import skills
     store=AgentStore(tmp_path/'agent.db')
     root=tmp_path/'builtin-skills';root.mkdir()
-    source=Path(__file__).resolve().parents[2]/'skills/compatibility/aircraft-layout'
+    source=tmp_path/'legacy-aircraft-layout';source.mkdir()
+    (source/'SKILL.md').write_text(
+        "---\nname: aircraft-layout\ndescription: Legacy layout method.\nversion: 1.0.0\nallowed-tools: []\n---\n"
+        "# Legacy Layout\n\nKeep the historical method loadable.\n",
+        encoding='utf-8')
     manifest=skills.parse_skill(source/'SKILL.md')
     old=root/f"aircraft-layout-{manifest['digest']}";shutil.copytree(source,old)
     with store._connect() as c:
@@ -72,7 +75,7 @@ def test_upgrade_keeps_old_generated_digest_loadable_and_custom_alias_intact(tmp
     pinned=skills.load(store,'project','aircraft-layout',digest=manifest['digest'])
     assert pinned and pinned['digest']==manifest['digest']
     alias=skills.load(store,'project','aircraft-layout')
-    assert alias['name']=='vsp-modeling-recipes'
+    assert alias['name']=='aircraft-configurations'
     # User-managed package with the same legacy name still takes precedence.
     custom=tmp_path/'custom';shutil.copytree(source,custom)
     skills.install(store,'project',custom);skills.trial(store,'project','aircraft-layout');skills.enable(store,'project','aircraft-layout')

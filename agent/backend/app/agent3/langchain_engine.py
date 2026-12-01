@@ -383,11 +383,13 @@ class LangChainRuntime(Runtime):
         # Compaction is LangChain's own middleware: it summarizes older messages when
         # the thread nears the token budget and keeps the recent tail intact.
 
-        trigger_tokens = int(os.environ.get("WEBVSP_CONTEXT_TOKENS", "60000"))
-        keep_messages = int(os.environ.get("WEBVSP_CONTEXT_KEEP", "12"))
+        # Keep a substantial recent working set. The previous 60k/12-message
+        # threshold repeatedly summarized long native runs and erased active refs.
+        trigger_tokens = int(os.environ.get("WEBVSP_CONTEXT_TOKENS", "90000"))
+        keep_messages = int(os.environ.get("WEBVSP_CONTEXT_KEEP", "16"))
         from langchain.agents.middleware import ContextEditingMiddleware, ClearToolUsesEdit
         middleware.append(ContextEditingMiddleware(edits=[ClearToolUsesEdit(
-            trigger=28000, keep=4, clear_tool_inputs=False,
+            trigger=45000, keep=6, clear_tool_inputs=False,
             exclude_tools=["skill_load", "workspace_save_candidate", "design_candidate_apply", "analysis_get_run",
                            "design_candidate_create", "design_component_edit", "design_snapshot", "design_new_base",
                            "task_update", "ask_user", "tool_group_activate",

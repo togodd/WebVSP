@@ -24,6 +24,8 @@ def main():
     args=parser.parse_args()
     if args.reasoning_effort is not None:
         os.environ['WEBVSP_AGENT_REASONING_EFFORT'] = args.reasoning_effort
+    else:
+        os.environ.setdefault('WEBVSP_AGENT_REASONING_EFFORT', 'low')
     args.output.mkdir(parents=True,exist_ok=False)
     source=freeze_source(args.source)
     (args.output/'source.json').write_text(json.dumps({'frozen_source':str(source),

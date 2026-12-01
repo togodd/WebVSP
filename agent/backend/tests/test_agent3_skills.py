@@ -237,19 +237,17 @@ def test_pinned_builtin_skill_section_is_consumable_without_the_remaining_body(t
     skills.ensure_builtin_skills(store)
     project = "eval-project"
     catalogue = skills.list_skills(store, project)
-    digest = next(skill["digest"] for skill in catalogue if skill["name"] == "vsp-modeling-recipes")
-    loaded = skills.load(store, project, "vsp-modeling-recipes", digest=digest)
+    digest = next(skill["digest"] for skill in catalogue if skill["name"] == "openvsp-modeling")
+    loaded = skills.load(store, project, "openvsp-modeling", digest=digest)
     assert loaded is not None and loaded["digest"] == digest
     full = skills.model_sections(loaded["body"])
     target = next(entry["index"] for entry in full["sections"]
-                  if entry["heading"] == "Single-panel wings resolve the station for you")
+                  if entry["heading"] == "Readback and Retry")
     partial = skills.model_sections(loaded["body"], target)
     assert partial["section"] == target
-    assert "section_resolution" in partial["body"]
-    assert "readback entry" in partial["body"]
-    assert "Keep each iteration" not in partial["body"]
-    assert len(partial["body"]) < len(full["body"]) / 4
-    print(f"vsp-modeling-recipes section {target}: {len(full['body'])} → {len(partial['body'])} body chars")
+    assert "controlled write" in partial["body"]
+    assert "Native Invariants" not in partial["body"]
+    assert len(partial["body"]) < len(full["body"]) / 3
 
 
 def test_every_declared_permission_names_a_registered_tool(tmp_path):

@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 
 from app.agent3.langchain_engine import LangChainRuntime
@@ -85,3 +85,30 @@ def test_summary_attempts_have_matching_audit_and_persisted_rows(tmp_path, monke
     assert sum(r['kind']=='model_started' for r in audit)==sum(r['kind']=='model_finished' for r in audit)==len(rows)==1
     assert rows[0]['kind']=='summary' and rows[0]['ok']
     assert EngineeringTaskStore(store).current(thread.id)['budget']['model_used']==1
+
+
+def test_summary_ledger_keeps_active_refs_and_verified_scalars():
+    from app.agent3.task_middleware import _summary_ledger
+
+    message = ToolMessage(
+        name="vsp_analyze",
+        tool_call_id="call",
+        content="{}",
+        artifact={
+            "ok": True,
+            "data": {
+                "candidate_ref": "candidate_active",
+                "snapshot_sha256": "a" * 64,
+                "digest": {
+                    "reference": {"Sref": 2.0, "cref": 0.5, "Xcg": 1.1},
+                    "rows": [{"alpha_deg": 2.0, "CL": 0.42, "CD": 0.03}],
+                },
+                "report": {"converged": True, "solver_launches": 3},
+            },
+        },
+    )
+    ledger = _summary_ledger([message])
+    assert "candidate_active" in ledger
+    assert "snapshot_sha256" in ledger
+    assert "Sref" in ledger
+    assert "solver_launches" in ledger

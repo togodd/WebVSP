@@ -84,19 +84,28 @@ class AnalyzeInput(Strict):
         requested = self.analyses or [self.options.analysis]
         aerodynamic = {"vspaero_sweep", "vspaero_stability"}
         if aerodynamic.intersection(requested) and self.options.conditions is None:
-            raise ValueError(
-                "analyses containing vspaero_sweep or vspaero_stability require "
-                "options.conditions with a valid alpha grid"
-            )
+            if "vspaero_sweep" not in requested:
+                self.options = self.options.model_copy(update={
+                    "conditions": AlphaSweep(
+                        alpha_start_deg=0.0,
+                        alpha_end_deg=0.0,
+                        alpha_points=1,
+                    )
+                })
+            else:
+                raise ValueError(
+                    "vspaero_sweep requires options.conditions; "
+                    "vspaero_stability defaults to alpha=0 when requested alone"
+                )
         if (
             "vspaero_stability" in requested
             and "vspaero_sweep" not in requested
             and self.options.conditions is not None
-            and self.options.conditions.alpha_points != 1
+            and self.options.conditions.alpha_points > 5
         ):
             raise ValueError(
-                "vspaero_stability runs a native stiffness solve per alpha. "
-                "Use alpha_points=1 for stability and request vspaero_sweep separately for alpha coverage."
+                "vspaero_stability accepts at most 5 alpha points in one call. "
+                "Use vspaero_sweep when broader alpha coverage is required."
             )
         if "comp_mass" in requested and self.options.mass is None:
             raise ValueError(

@@ -25,6 +25,14 @@ def test_constant_call_spellings_do_not_cost_a_retry():
     assert calculate("tau()") == pytest.approx(math.tau)
 
 
+def test_oswald_efficiency_can_shadow_eulers_number():
+    assert calculate("e") == pytest.approx(math.e)
+    assert calculate("e = 0.8; e") == pytest.approx(0.8)
+    assert calculate("e = 0.8; AR = 10; 1/(pi*e*AR)") == pytest.approx(1 / (math.pi * 0.8 * 10))
+    assert calculate("e", {"e": 0.75}) == pytest.approx(0.75)
+    assert calculate("e()") == pytest.approx(math.e)
+
+
 @pytest.mark.parametrize("expression", [
     "__import__('os').system('id')", "(1).__class__", "open('file')", "sqrt.__globals__",
     "[1, 2][0]", "[x for x in [1]]", "lambda: 1", "obj.value = 1", "True", "'text'",

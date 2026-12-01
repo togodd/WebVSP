@@ -1,4 +1,7 @@
 """Reasoning tokens cost latency; the effort must be configurable, including off."""
+from langchain_core.messages import HumanMessage
+from langchain_openai import ChatOpenAI
+
 from app.agent3 import langchain_engine
 from app.models.client import LLMConfig
 from app.models.reasoning import configured_reasoning_effort
@@ -59,3 +62,17 @@ def test_an_invalid_reasoning_effort_fails_before_provider_dispatch(monkeypatch)
         assert "invalid reasoning effort" in str(error)
     else:
         raise AssertionError("invalid effort must be rejected")
+
+
+def test_openai_compatible_payload_carries_effective_reasoning_effort():
+    model = ChatOpenAI(
+        model="deepseek-flash",
+        api_key="test-key",
+        base_url="https://example.test/v1",
+        reasoning_effort="low",
+        temperature=0.0,
+        max_retries=0,
+    )
+    payload = model._get_request_payload([HumanMessage(content="hello")])
+    assert payload["reasoning_effort"] == "low"
+    assert payload["temperature"] == 0.0

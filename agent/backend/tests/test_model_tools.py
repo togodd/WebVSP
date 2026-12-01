@@ -33,7 +33,7 @@ def test_stable_tool_surface_covers_every_native_engineering_action(registry):
             call=resolve_call(registry,ToolCall(name=tool,arguments={'action':action,'arguments':{}}))
             assert call.name==target
     definitions=[convert_to_openai_tool(_tool_from_spec(s,registry,'thread')) for s in specs]
-    assert len(json.dumps(definitions,ensure_ascii=False).encode())<=32_000
+    assert len(json.dumps(definitions,ensure_ascii=False).encode())<=24_000
     analyze = next(spec for spec in specs if spec.name == 'vsp_analyze')
     assert 'geometry_check' not in analyze.parameters['$defs']['NativeOptions']['properties']['analysis']['enum']
 
@@ -77,14 +77,17 @@ def test_schema_action_accepts_top_level_tool_and_empty_arguments(registry):
 
 def test_skill_layout_sections_route_to_standalone_methods():
     from app.agent3.skills import route_section
-    assert route_section('vsp-modeling-recipes', 'conventional')[0] == 'conventional-aircraft'
-    assert route_section('vsp-modeling-recipes', 'BWB')[0] == 'flying-wing-bwb'
-    assert route_section('vsp-modeling-recipes', 'Review')[1] == 'Review'
-    assert route_section('vsp-modeling-recipes', 'compound wing / eVTOL') == (
-        'evtol-propulsion', None, 'compound wing / eVTOL')
-    assert route_section('conventional-aircraft', 'conventional') == ('conventional-aircraft', 'conventional', None)
-    assert route_section('vsp-modeling-recipes', 'bwb', {'vsp-modeling-recipes'}) == (
-        'vsp-modeling-recipes', 'bwb', None)
+    assert route_section('openvsp-modeling', 'conventional') == (
+        'aircraft-configurations', 'Conventional layout', 'conventional')
+    assert route_section('openvsp-modeling', 'BWB') == (
+        'aircraft-configurations', 'Flying wing and BWB', 'BWB')
+    assert route_section('openvsp-modeling', 'Review')[1] == 'Review'
+    assert route_section('openvsp-modeling', 'compound wing / eVTOL') == (
+        'aircraft-configurations', 'eVTOL and rotorcraft', 'compound wing / eVTOL')
+    assert route_section('aircraft-configurations', 'conventional') == (
+        'aircraft-configurations', 'Conventional layout', 'conventional')
+    assert route_section('openvsp-modeling', 'bwb', {'openvsp-modeling'}) == (
+        'openvsp-modeling', 'bwb', None)
 
 
 

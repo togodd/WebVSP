@@ -28,10 +28,18 @@ class StudyVariable(Strict):
 
 
 class FlightSettings(Strict):
-    settings: dict[Literal['MachStart', 'Vinf', 'Rho', 'Xcg', 'Ycg', 'Zcg', 'Sref', 'bref', 'cref', 'RefFlag', 'BetaStart', 'ReCref'], Number] = Field(default_factory=dict, max_length=12)
+    settings: dict[Literal['MachStart', 'Vinf', 'Rho', 'Xcg', 'Ycg', 'Zcg', 'Sref', 'bref', 'cref', 'RefFlag', 'BetaStart', 'ReCref', 'WakeNumIter'], Number] = Field(default_factory=dict, max_length=12)
 
     @model_validator(mode='after')
     def physical_settings(self):
+        if 'WakeNumIter' in self.settings:
+            wake = self.settings.pop('WakeNumIter')
+            if type(wake) not in (int, float) or not float(wake).is_integer() or not 3 <= wake <= 200:
+                raise ValueError('settings.WakeNumIter must be an integer within 3..200')
+            wake = int(wake)
+            if 'wake_iterations' in self.model_fields_set and self.wake_iterations != wake:
+                raise ValueError('settings.WakeNumIter conflicts with top-level wake_iterations')
+            self.wake_iterations = wake
         for key in ('Vinf', 'Rho', 'Sref', 'bref', 'cref', 'ReCref'):
             if key in self.settings and self.settings[key] <= 0:
                 raise ValueError(f'{key} must be positive')
@@ -106,8 +114,8 @@ class TrimInput(FlightSettings):
     initial_alpha_deg: Number = 2
     initial_deflection_deg: Number = 0
     tolerance: Number = Field(default=.001,gt=0,le=.01)
-    max_evaluations: int = Field(default=30,ge=6,le=40)
-    wake_iterations: int = Field(default=30,ge=3,le=200)
+    max_evaluations: int = Field(default=10,ge=6,le=24)
+    wake_iterations: int = Field(default=16,ge=3,le=200)
     max_log10_residual: Number = Field(default=CONCEPT_MAX_LOG10_RESIDUAL,le=CONCEPT_MAX_LOG10_RESIDUAL)
     geom_set: int = Field(default=-1,ge=-1,le=999)
     thin_geom_set: int = Field(default=0,ge=-1,le=999)
@@ -300,6 +308,10 @@ _STUDY_FAILURE_MARKERS = {
     'STUDY_INVALID_PARAMETER': (
         "Re-inspect the frozen snapshot and use an active native parameter ID from that exact model.",
     ),
+    'TRIM_NOT_CONVERGED': (
+        "Use the returned best point and residuals to inspect control authority, reference CG, "
+        "bounds, wake settings, or geometry before retrying.",
+    ),
 }
 
 
@@ -325,24 +337,84 @@ def study_code(args: StudyInput | TrimInput) -> str:
     head = _NATIVE.replace('CONFIG', repr(json.dumps(config,allow_nan=False)))
     if isinstance(args, TrimInput):
         body = '''
-def residual(x):
-    row=evaluate(x,True)
-    residuals=[row['cl']-cfg['required_cl'],row['cmy']]
-    return [0.,0.] if max(abs(v) for v in residuals)<=cfg['tolerance'] else residuals
-def jacobian(x):
-    center=np.asarray(residual(x))
-    columns=[]
-    for axis,bounds in enumerate([cfg['alpha_bounds_deg'],cfg['deflection_bounds_deg']]):
-        step=min(.2,(bounds[1]-bounds[0])/4)
-        if x[axis]+step>bounds[1]: step=-step
-        point=np.array(x,dtype=float); point[axis]+=step
-        columns.append((np.asarray(residual(point))-center)/step)
-    return np.column_stack(columns)
-solution=optimize.least_squares(residual,[cfg['initial_alpha_deg'],cfg['initial_deflection_deg']],bounds=([cfg['alpha_bounds_deg'][0],cfg['deflection_bounds_deg'][0]],[cfg['alpha_bounds_deg'][1],cfg['deflection_bounds_deg'][1]]),jac=jacobian,xtol=1e-5,ftol=1e-5,gtol=1e-5,max_nfev=cfg['max_evaluations'])
-best=evaluate(solution.x,True)
-success=max(abs(best['cl']-cfg['required_cl']),abs(best['cmy']))<=cfg['tolerance']
-if not success: raise ValueError('Native controlled trim did not meet CL and Cm tolerances')
-report={'method':'native_controlled_trim','converged':True,'alpha_deg':best['x'][0],'deflection_deg':best['x'][1],
+trim_bounds=np.asarray([cfg['alpha_bounds_deg'],cfg['deflection_bounds_deg']],dtype=float)
+def trim_vector(row):
+    return np.asarray([row['cl']-cfg['required_cl'],row['cmy']],dtype=float)
+def trim_error(row):
+    return float(np.max(np.abs(trim_vector(row))))
+def bounded_trim(x):
+    return np.asarray([np.clip(x[i],trim_bounds[i,0],trim_bounds[i,1]) for i in range(2)],dtype=float)
+best_row=evaluate([cfg['initial_alpha_deg'],cfg['initial_deflection_deg']],True)
+best_x=np.asarray(best_row['x'],dtype=float)
+best_error=trim_error(best_row)
+jacobian=np.zeros((2,2))
+if best_error>cfg['tolerance']:
+    def at(point):
+        row=evaluate(bounded_trim(point).tolist(),True)
+        error=trim_error(row)
+        return row,error
+    def column(x,base,axis):
+        lower,upper=trim_bounds[axis]
+        step=min(.25,(upper-lower)/4)
+        point=np.asarray(x,dtype=float)
+        point[axis]=min(upper,point[axis]+step)
+        if point[axis]-x[axis]<1e-8:
+            point[axis]=max(lower,x[axis]-step)
+        delta=point[axis]-x[axis]
+        if abs(delta)<1e-10: raise ValueError('TRIM_NOT_CONVERGED: trim bounds have no finite-difference room')
+        row,_=at(point)
+        return (trim_vector(row)-base)/delta
+    base=trim_vector(best_row)
+    jacobian=np.column_stack([column(best_x,base,0),column(best_x,base,1)])
+    stagnant=0
+    while best_error>cfg['tolerance'] and len(samples)<cfg['max_evaluations']:
+        if abs(np.linalg.det(jacobian))<1e-10:
+            jacobian=jacobian+np.diag([1e-3,1e-3])
+        try:
+            step=np.linalg.solve(jacobian,-trim_vector(best_row))
+        except np.linalg.LinAlgError:
+            step=np.asarray([.25*cfg['tolerance'],.25*cfg['tolerance']])
+        limits=np.asarray([min(5.,.25*(trim_bounds[0,1]-trim_bounds[0,0])),
+                           min(15.,.25*(trim_bounds[1,1]-trim_bounds[1,0]))])
+        ratios=np.abs(step)/limits
+        if np.max(ratios)>1: step=step/np.max(ratios)
+        accepted=None
+        for damping in (1.,.5,.25,.125):
+            if len(samples)>=cfg['max_evaluations']: break
+            point=bounded_trim(best_x+damping*step)
+            if np.max(np.abs(point-best_x))<1e-10: continue
+            row,error=at(point)
+            if accepted is None or error<accepted[1] or damping==.125:
+                accepted=(point,error,row)
+            if error<best_error: break
+        if accepted is None: break
+        point,error,row=accepted
+        old_x,old_vector=best_x,trim_vector(best_row)
+        delta_x=point-old_x
+        delta_f=trim_vector(row)-old_vector
+        denominator=float(delta_x@delta_x)
+        if denominator>1e-16:
+            jacobian=jacobian+np.outer(delta_f-jacobian@delta_x,delta_x)/denominator
+        improvement=best_error-error
+        if error<best_error:
+            best_row,best_x,best_error=row,point,error
+        stagnant=stagnant+1 if improvement<=1e-4*max(1.,best_error) else 0
+        if stagnant>=3: break
+if best_error>cfg['tolerance']:
+    residuals=trim_vector(best_row)
+    raise ValueError(
+        'TRIM_NOT_CONVERGED: '
+        f'alpha_deg={best_x[0]:.12g} deflection_deg={best_x[1]:.12g} '
+        f'cl_residual={residuals[0]:.12g} cmy_residual={residuals[1]:.12g} '
+        f'evaluations={len(samples)}. '
+        'Inspect control authority, reference CG, bounds and wake settings; do not claim trim.'
+    )
+best=best_row
+report={'method':'native_controlled_trim','solver':'bounded_newton_secant','converged':True,
+    'alpha_deg':best['x'][0],'deflection_deg':best['x'][1],
+    'residuals':{'cl':best['cl']-cfg['required_cl'],'cmy':best['cmy']},
+    'evaluations':len(samples),'evaluation_budget':cfg['max_evaluations'],
+    'jacobian':jacobian.tolist(),
     'control_margin_deg':min(best['x'][1]-cfg['deflection_bounds_deg'][0],cfg['deflection_bounds_deg'][1]-best['x'][1]),'best':best}
 '''
     else:

@@ -119,15 +119,15 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
             "Run one bounded native parameter study: grid or constrained min/max (up to two variables), or one-variable bracketed target. Metrics: cl/cd/cmy/ld, two-alpha static_margin, or native TotalArea/TotalSpan with metric_geometry_id. Geometry-only objectives skip the solver; aerodynamic samples require convergence and reuse geometry for alpha-only changes. Frozen-source parameters always read back. Returns actual samples and selected candidate, never applies live.",
             host="page", effect="artifact", approval="auto", timeout_s=300)
         self.register("vsp_trim_solve", TrimInput, lambda a: study(self, a),
-            "Solve CL=required_cl and CMy=0 by varying alpha and a real active native control-group deflection inside explicit bounds. Every evaluation is an actual isolated VSPAERO solve with convergence checks. Returns trim candidate, residuals and remaining deflection margin; no live mutation or stall guarantee.",
-            host="page", effect="artifact", approval="auto", timeout_s=300)
+            "Solve CL=required_cl and CMy=0 with bounded Newton-Secant updates of alpha and one active native control group. Returns the best verified trim candidate, residuals, Jacobian and control margin; never claims trim without tolerance.",
+            host="page", effect="artifact", approval="auto", timeout_s=180)
         from .render_tool import RenderInput, execute as render_views
         self.register("vsp_render_views", RenderInput, lambda a: render_views(self, a),
             "Render a frozen snapshot as native top/side/front/isometric orthographic PNG with a dimension grid. Explicit length units required. Optional CG/NP are supplied native coordinates, not inferred physics. Returns an image artifact for human review; does not edit the live model.",
             host="page", effect="artifact", approval="auto", timeout_s=180)
         from .analysis_tool import AnalyzeInput, execute as analyze_native
         self.register("vsp_analyze", AnalyzeInput, lambda a: analyze_native(self, a),
-            "Analyze frozen snapshot. options.analysis: VSPAERO sweep/stability, mass, parasite/wave drag, blade_element, surface_intersection, FEA or CAD export. analyses batches modalities on one snapshot; VSPAERO needs conditions, comp_mass needs explicit mass, and explicit Sref/bref/cref imply RefFlag=0. blade_element needs inputs.PropID as one native geom-ID string and normalizes /work export. export_cad verifies non-empty products (size_bytes, sha256, STL triangle_count) directly—do not re-export or parse CAD in vsp_python. geometry_check only uses preconfigured cases; use render_views, surface_intersection or comp_mass for other checks. Use digests and artifact_get metadata; identical solves reuse. Raw results do not certify flight.",
+            "Analyze frozen snapshot. options.analysis: VSPAERO sweep/stability, mass, parasite/wave drag, blade_element, surface_intersection, FEA or CAD export. analyses batches modalities; sweep requires conditions, stability defaults to alpha=0 and accepts up to five alpha points, comp_mass needs explicit mass, and explicit Sref/bref/cref imply RefFlag=0. blade_element needs inputs.PropID as one native geom-ID string. export_cad verifies non-empty products directly. Use digests and artifact metadata; identical solves reuse. Raw results do not certify flight.",
             host="page", effect="artifact", approval="auto", timeout_s=300)
         from .python_tool import PythonInput, execute
         self.register("vsp_python", PythonInput, lambda a: execute(self, a),

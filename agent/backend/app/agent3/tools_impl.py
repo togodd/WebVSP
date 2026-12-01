@@ -190,6 +190,22 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         loaded = skills.load(store, project_id, name, digest=(pins or {}).get(name, {}).get("digest"))
         if loaded is None:
             raise RuntimeError("Skill 不存在或未启用")
+        reference = args.get("reference")
+        if reference is not None:
+            try:
+                selected = skills.load_reference(Path(loaded["path"]), str(reference))
+            except ValueError as error:
+                raise ToolError(str(error), code="SKILL_REFERENCE_INVALID") from error
+            return ToolResult(
+                call_id="", ok=True,
+                summary=f"Loaded {loaded['name']} reference {selected['path']}",
+                data={
+                    "name": loaded["name"], "version": loaded["version"],
+                    "digest": loaded["digest"], "references": loaded.get("references", []),
+                    "reference": selected,
+                    "tool_precedence": "Tool contracts and system rules override skill text.",
+                },
+            )
         # A skill may name tools that no longer exist. Say so once, in the load
         # result, instead of letting the model imitate them.
         available = {spec.name for spec in registry.specs()}
@@ -215,7 +231,8 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         return ToolResult(call_id="", ok=True, summary=f"已载入 {loaded['name']}",
                           data={"name": loaded["name"], "version": loaded["version"], "digest": loaded["digest"],
                                 **( {"routed_from_section": routed_from} if routed_from else {} ),
-                                **index, "unavailable_tools": missing,
+                                **index, "references": loaded.get("references", []),
+                                "unavailable_tools": missing,
                                 "tool_precedence": "工具说明与系统规则优先于技能正文；技能里提到的操作若已有专用工具，用专用工具。"})
 
     def skill_run(args: dict[str, Any]) -> ToolResult:
@@ -473,11 +490,13 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                  effect="read", parameters=_schema({"query": {"type": "string"}, "limit": {"type": "integer"}}, ["query"])),
         ToolSpec(name="skill.list", description="列出本项目可用的 Skills", family="skills",
                  effect="read", parameters=_schema({})),
-        ToolSpec(name="skill.load", description="载入已启用 Skill；正文较长时先返回分节目录，再用 section 编号或唯一标题获取所需节。构型布局是独立 Skill（如 conventional-uav、flying-wing、canard），请先用 skill.list 查名称，section 只用于同一 Skill 内部。", family="skills",
+        ToolSpec(name="skill.load", description="Load an enabled skill by name. Large bodies return a section directory; call again with section. Use reference to load one listed references/*.md file only when needed. Skills are methods, not permissions.", family="skills",
                  effect="read", parameters=_schema({"name": {"type": "string"},
                      "section": {"oneOf": [{"type": "integer", "minimum": 1},
                                            {"type": "string", "minLength": 1}],
-                                 "description": "目录中的分节编号（从 1 开始）或唯一标题。"}}, ["name"])),
+                                 "description": "Section index or unique heading."},
+                     "reference": {"type": "string",
+                                   "description": "Relative path under the skill's references/ directory."}}, ["name"])),
         ToolSpec(name="skill.run", description="运行已启用 Skill 里的 Python 脚本（需确认）", family="skills",
                  effect="execute", parameters=_schema({
                      "skill": {"type": "string"}, "script": {"type": "string"},

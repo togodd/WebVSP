@@ -43,6 +43,10 @@ _FUNCTIONS.update(
 # that writes a zero-argument call should not lose a turn to a schema retry.
 _FUNCTIONS.update(pi=lambda: math.pi, e=lambda: math.e, tau=lambda: math.tau)
 _CONSTANTS = {"pi": math.pi, "e": math.e, "tau": math.tau}
+# `e` is also the conventional Oswald span efficiency symbol. A local assignment
+# must be able to shadow Euler's number without weakening function protection.
+_SHADOWABLE_CONSTANTS = {"e"}
+_PROTECTED_NAMES = (set(_FUNCTIONS) | set(_CONSTANTS)) - _SHADOWABLE_CONSTANTS
 
 # Text pasted from documents, papers and chat uses typographic symbols.
 _TYPOGRAPHY = str.maketrans({
@@ -98,7 +102,8 @@ def _evaluate(expression: str, variables: dict[str, float] | None = None) -> tup
         return value
 
     for name, value in (variables or {}).items():
-        if not isinstance(name, str) or not name.isidentifier() or name.startswith("_") or name in _FUNCTIONS or name in _CONSTANTS:
+        if (not isinstance(name, str) or not name.isidentifier() or name.startswith("_")
+                or name in _PROTECTED_NAMES):
             raise ValueError("variable names must be identifiers and cannot override functions/constants")
         names[name] = finite(value)
     try:
@@ -146,7 +151,8 @@ def _evaluate(expression: str, variables: dict[str, float] | None = None) -> tup
         assigned: dict[str, float] = {}
 
         def define(name):
-            if not isinstance(name, str) or not name.isidentifier() or name.startswith("_") or name in _FUNCTIONS or name in _CONSTANTS:
+            if (not isinstance(name, str) or not name.isidentifier() or name.startswith("_")
+                    or name in _PROTECTED_NAMES):
                 raise ValueError(f"{name!r} cannot be redefined")
             return name
 

@@ -2,7 +2,7 @@ from pathlib import Path
 from runpy import run_path
 
 
-_audit = run_path(str(Path(__file__).resolve().parents[2] / 'skills/vspaero-result-audit/scripts/audit.py'))['audit']
+_audit = run_path(str(Path(__file__).resolve().parents[2] / 'skills/aerodynamics-analysis/scripts/audit.py'))['audit']
 
 
 def test_only_complete_converged_evidence_can_pass_the_audit():

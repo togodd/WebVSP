@@ -340,15 +340,12 @@ Standards and handbooks live in a `reference` scope, separate from any one proje
 
 ## Bundled method skills
 
-The backend seeds every bundled, tool-free skill into the shared `reference` scope at
-startup (currently nine: `engineering-methods`, `capability-discovery`,
-`requirements-shaping`, `evidence-validation`, `aircraft-layout`, `vsp-parameters`,
-`wing-sizing-check`, `mass-budget-check`, and `vspaero-result-audit`). They are available
-to every project and follow the same metadata-first, digest-pinned lifecycle as other
-shared skills. These methods help the agent discover actual run capabilities, shape
-measurable requirements, and validate sources, units, quality, and readback. They do not
-encode a mission-specific flow, grant permissions, guarantee an optimum, or replace tool
-evidence.
+The backend seeds six English, tool-free methods into the shared `reference` scope:
+`aircraft-sizing`, `openvsp-modeling`, `aerodynamics-analysis`,
+`stability-and-trim`, `aircraft-configurations`, and `engineering-verification`.
+Each entrypoint is under 2.5 KB and links to task-specific `references/` files loaded
+only when needed. Legacy names remain resolvable through aliases and digest-pinned
+history. Skills do not grant permissions, guarantee an optimum, or replace tool evidence.
 
 ## Project identity
 
@@ -394,8 +391,8 @@ Pyodide session. `skill.run` executes a script from an enabled skill inside a fr
 namespace (`__name__` is not `__main__`, so CLI blocks do not read stdin), prints the
 script's return value as JSON, and parses it back. Execute-effect, so it needs approval.
 
-Three aircraft-design skills live in `agent/skills/`: `wing-sizing-check`,
-`vspaero-result-audit`, `mass-budget-check`.
+The six current aircraft-design methods live in `agent/skills/`; layout and parameter
+details are progressive references under those packages, not separate top-level skills.
 
 ## Skill lifecycle
 

@@ -14,6 +14,7 @@ node_modules/
 web/frontend/dist/
 *.tsbuildinfo
 .smyw/
+demo-video/
 
 # Local build logs (the tracked upstream CHARM test.log is under src/)
 /*.log

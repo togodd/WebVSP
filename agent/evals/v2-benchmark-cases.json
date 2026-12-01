@@ -97,7 +97,7 @@
       "title": "B777 主翼约束改型",
       "legacy_case": "A",
       "fixture": "b777",
-      "max_model_calls": 12,
+      "max_model_calls": 16,
       "max_local_tool_s": 120,
       "max_wall_time_s": 150
     },

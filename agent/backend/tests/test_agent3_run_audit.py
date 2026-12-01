@@ -34,11 +34,12 @@ def test_long_skill_exposes_directory_then_provider_can_read_complete_section(tm
         def load(**arguments):
             return registry.execute(ToolCall(name='skill.load', arguments={'name': 'vsp-parameters', **arguments}), thread)
         catalogue = load()
-        assert catalogue.ok and catalogue.data['body'] is None and catalogue.data['digest']
-        section = next(item['index'] for item in catalogue.data['sections'] if 'single' in (item['heading'] or '').lower())
+        assert catalogue.ok and catalogue.data['body'] and catalogue.data['digest']
+        section = next(item['index'] for item in catalogue.data['sections']
+                       if item['heading'] == 'Readback and Retry')
         selected = load(section=section)
         assert selected.ok and selected.data['section'] == section and selected.data['digest'] == catalogue.data['digest']
-        assert 'section_resolution' in selected.data['body'] and len(selected.data['body']) < 3_000
+        assert 'controlled write' in selected.data['body'] and len(selected.data['body']) < 3_000
         invalid = load(section=0)
         assert not invalid.ok and invalid.data['code'] == 'SKILL_SECTION_INVALID'
 
@@ -97,11 +98,12 @@ class SkillExchange(ToolThenAnswer):
             args, key = {'name': 'vsp-parameters'}, 'fixture-catalogue'
         elif len(tools) == 1:
             data = json.loads(tools[-1].content)['data']
-            target = next(item['index'] for item in data['sections'] if 'single' in (item['heading'] or '').lower())
+            target = next(item['index'] for item in data['sections']
+                          if item['heading'] == 'Readback and Retry')
             args, key = {'name': 'vsp-parameters', 'section': target}, 'fixture-section'
         else:
             data = json.loads(tools[-1].content)['data']
-            assert 'section_resolution' in data['body']
+            assert 'controlled write' in data['body']
             return ChatResult(generations=[ChatGeneration(message=AIMessage(content='Demonstrated bounded skill evidence'))])
         return ChatResult(generations=[ChatGeneration(message=AIMessage(content='', tool_calls=[
             {'id': key, 'name': 'skill_load', 'args': args}]))])

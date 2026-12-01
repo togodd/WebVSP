@@ -80,6 +80,8 @@ class BenchmarkChecks(unittest.TestCase):
         results=[
             {'type':'tool_result','payload':{'tool':'calculate','ok':True}},
             {'type':'tool_result','payload':{'tool':'calculate','ok':True}},
+            {'type':'tool_result','payload':{'tool':'calculate','ok':True}},
+            {'type':'tool_result','payload':{'tool':'calculate','ok':False}},
             {'type':'tool_result','payload':{'tool':'calculate','ok':False}},
             {'type':'tool_result','payload':{'tool':'vsp_python','ok':False}},
         ]
@@ -88,10 +90,51 @@ class BenchmarkChecks(unittest.TestCase):
             'audit':[{'kind':'model_finished','metadata':{'input_tokens':1,'output_tokens':1,'duration_ms':1}},
                      {'kind':'tool_returned','metadata':{'tool':'calculate','duration_ms':1}}]}
         report=assess(case,evidence)
-        self.assertAlmostEqual(report['tools']['per_tool']['calculate']['success_rate'],.6666667)
+        self.assertAlmostEqual(report['tools']['per_tool']['calculate']['success_rate'],.6)
         self.assertIn('tool_failure_rate_at_least_25_percent:calculate',report['acceptance']['issues'])
         self.assertIn('python_failure_rate_at_least_15_percent',report['acceptance']['issues'])
         self.assertIn('unrecovered_tool_failures',report['acceptance']['issues'])
+
+    def test_small_sample_validation_repair_does_not_fail_the_reliability_gate(self):
+        case={'id':'C1','max_model_calls':4,'output_paths':[],'max_local_tool_s':10}
+        results=[
+            {'type':'tool_result','payload':{
+                'tool':'calculate','ok':False,
+                'data':{'code':'INVALID_ARGUMENT','solver_launches':0}}},
+            {'type':'tool_result','payload':{'tool':'calculate','ok':True}},
+            {'type':'tool_result','payload':{'tool':'atmosphere','ok':True}},
+        ]
+        evidence={'status':'done','events':results+[
+            {'type':'assistant_message','payload':{'content':'result'}}],
+            'audit':[{'kind':'model_finished','metadata':{'duration_ms':1}},
+                     {'kind':'tool_returned','metadata':{'tool':'calculate','duration_ms':1}}]}
+        report=assess(case,evidence)
+        self.assertEqual(report['tools']['validation_only_failures'],1)
+        self.assertEqual(report['tools']['unrecovered_tool_names'],[])
+        self.assertNotIn('tool_success_rate_below_80_percent',report['acceptance']['issues'])
+
+    def test_c5_accepts_two_converged_stability_receipts_as_solver_evidence(self):
+        case={'id':'C5','max_model_calls':12,'output_paths':['/work/a.vsp3']}
+        data={
+            'snapshot_sha256':'a'*64,
+            'data':{
+                'stability':[
+                    {'fields':{'FC_AoA_':[alpha]}} for alpha in (-2,0,2,4)
+                ],
+                'convergence':[
+                    {'max_log10_residual':-3} for _ in range(4)
+                ],
+                'sweep_inputs':{'MachStart':.1,'Sref':1.5},
+            },
+            'analysis':'vspaero_stability',
+        }
+        evidence={'status':'done','native':{
+            '/work/a.vsp3':{'geometry_count':1},
+            'sweeps':[{'record':copy.deepcopy(data)},{'record':copy.deepcopy(data)}],
+        }}
+        report=assess(case,evidence)
+        self.assertNotIn('missing_required_solver_evidence',report['issues'])
+        self.assertNotIn('unconverged_solver_evidence',report['issues'])
 
     def test_flying_wing_requires_correct_airfoil_and_no_extra_tail(self):
         case={'id':'C4','max_model_calls':24,'output_paths':['/work/wing.vsp3']}

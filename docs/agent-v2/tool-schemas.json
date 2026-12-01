@@ -1,32 +1,32 @@
 {
   "count": 22,
-  "bytes": 31998,
-  "sha256": "fe4552e384fb379f8c73350ad7a04218d31e243ba14ca9922aa53613295cba01",
+  "bytes": 23692,
+  "sha256": "70542bd6b0bac353ee33140f2af42b8c8d568034f3a85c2000dc2e8164cee9eb",
   "encoding": "UTF-8; json.dumps ensure_ascii=False, default separators",
   "tools": [
     {
       "name": "vsp_inspect",
-      "bytes": 1333
+      "bytes": 1198
     },
     {
       "name": "vsp_compare",
-      "bytes": 1317
+      "bytes": 831
     },
     {
       "name": "vsp_base",
-      "bytes": 593
+      "bytes": 495
     },
     {
       "name": "vsp_design",
-      "bytes": 820
+      "bytes": 655
     },
     {
       "name": "vsp_job_control",
-      "bytes": 927
+      "bytes": 666
     },
     {
       "name": "aircraft_sizing",
-      "bytes": 7303
+      "bytes": 3898
     },
     {
       "name": "vsp_apply_live",
@@ -34,63 +34,63 @@
     },
     {
       "name": "workspace_io",
-      "bytes": 825
+      "bytes": 686
     },
     {
       "name": "workspace_manage",
-      "bytes": 775
+      "bytes": 675
     },
     {
       "name": "knowledge_skill",
-      "bytes": 745
+      "bytes": 691
     },
     {
       "name": "task_workbench",
-      "bytes": 902
+      "bytes": 693
     },
     {
       "name": "vsp_analyze",
-      "bytes": 3921
+      "bytes": 2876
     },
     {
       "name": "vsp_render_views",
-      "bytes": 1065
+      "bytes": 909
     },
     {
       "name": "vsp_python",
-      "bytes": 1409
+      "bytes": 647
     },
     {
       "name": "vsp_design_study",
-      "bytes": 2632
+      "bytes": 2256
     },
     {
       "name": "vsp_trim_solve",
-      "bytes": 1714
+      "bytes": 1544
     },
     {
       "name": "artifact_get",
-      "bytes": 790
+      "bytes": 660
     },
     {
       "name": "workspace_save_candidate",
-      "bytes": 1023
+      "bytes": 713
     },
     {
       "name": "vsp_dynamic_modes",
-      "bytes": 1149
+      "bytes": 1036
     },
     {
       "name": "atmosphere",
-      "bytes": 735
+      "bytes": 704
     },
     {
       "name": "calculate",
-      "bytes": 590
+      "bytes": 555
     },
     {
       "name": "ask_user",
-      "bytes": 878
+      "bytes": 752
     }
   ],
   "unavailable_actions": []
