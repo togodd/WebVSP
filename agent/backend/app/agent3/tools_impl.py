@@ -477,9 +477,10 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         ToolSpec(name="workspace.write", description="写入 /work 下的文本文件（需确认）", family="workspace",
                  effect="write", parameters=_schema({"path": {"type": "string"}, "text": {"type": "string"}}, ["path", "text"]),
                  requires_approval=True),
-        ToolSpec(name="python.run", description="页面 Python 扩展能力（需确认；单批调用次数由 LangChain 限制）。"
-                 "不要用它读取模型、参数、VSPAERO 设置或分析结果——那些有专用工具；"
-                 "它只用于工具无法表达的自定义计算。", family="python",
+        ToolSpec(name="python.run", description="Approved live-page Python escape hatch. "
+                 "Do not use it to inspect an uploaded .vsp3, model, parameters, VSPAERO settings or analysis results; "
+                 "use vsp_inspect for live/frozen evidence and isolated vsp_python for candidate-native work. "
+                 "Use this only for a custom computation the typed tools cannot express.", family="python",
                  effect="execute", cost="expensive", max_per_run=2,
                  parameters=_schema({
                      "code": {"type": "string"},
