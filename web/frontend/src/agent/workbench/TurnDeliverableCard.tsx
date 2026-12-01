@@ -53,6 +53,8 @@ export function TurnDeliverableCard({ deliverable, projectId }: {
   const stl = downloads.find((product) => product.name.endsWith('.stl'))
   const aero = firstAeroProduct(deliverable.payload)
   const kpis = deliverableKpis(deliverable.payload)
+  const nativeKpis = kpis.native.filter((kpi) => kpi.value !== '—')
+  const flightKpis = kpis.flight.filter((kpi) => kpi.value !== '—')
   const fileName = typeof deliverable.payload.file_name === 'string'
     ? deliverable.payload.file_name : candidate ? 'candidate.vsp3' : 'engineering-evidence'
   const shortHash = digest?.slice(0, 6) ?? 'native'
@@ -145,14 +147,18 @@ export function TurnDeliverableCard({ deliverable, projectId }: {
         download={stl.name}><ActionIcon name="download" />.stl</a>}
     </div>
     <div className="wb-kpi-section" data-testid="delivery-kpis">
-      <div className="wb-kpi-head"><span>{l('原生几何与质量回读', 'Native geometry and mass')}</span><span>CompGeom + WingGeom</span></div>
-      <dl className="wb-kpi-grid">{kpis.native.map((kpi, index) => <div className={`wb-kpi-tile${kpi.tone ? ` is-${kpi.tone}` : ''}`} key={`${kpi.label}-${index}`}>
-        <dt>{kpi.label}</dt><dd>{kpi.value}{kpi.unit && <small>{kpi.unit}</small>}{kpi.note && <small>{kpi.note}</small>}</dd>
-      </div>)}</dl>
-      <div className="wb-kpi-head"><span>{l('气动、操稳与配平关键点', 'Aerodynamics, stability and trim')}</span><span>{kpis.conditions}</span></div>
-      <dl className="wb-kpi-grid">{kpis.flight.map((kpi, index) => <div className={`wb-kpi-tile${kpi.tone ? ` is-${kpi.tone}` : ''}`} key={`${kpi.label}-${index}`}>
-        <dt>{kpi.label}</dt><dd>{kpi.value}{kpi.unit && <small>{kpi.unit}</small>}{kpi.note && <small>{kpi.note}</small>}</dd>
-      </div>)}</dl>
+      {nativeKpis.length > 0 && <>
+        <div className="wb-kpi-head"><span>{l('原生几何与质量回读', 'Native geometry and mass')}</span><span>CompGeom + WingGeom</span></div>
+        <dl className="wb-kpi-grid">{nativeKpis.map((kpi, index) => <div className={`wb-kpi-tile${kpi.tone ? ` is-${kpi.tone}` : ''}`} key={`${kpi.label}-${index}`}>
+          <dt>{kpi.label}</dt><dd>{kpi.value}{kpi.unit && <small>{kpi.unit}</small>}{kpi.note && <small>{kpi.note}</small>}</dd>
+        </div>)}</dl>
+      </>}
+      {flightKpis.length > 0 && <>
+        <div className="wb-kpi-head"><span>{l('气动、操稳与配平关键点', 'Aerodynamics, stability and trim')}</span><span>{kpis.conditions}</span></div>
+        <dl className="wb-kpi-grid">{flightKpis.map((kpi, index) => <div className={`wb-kpi-tile${kpi.tone ? ` is-${kpi.tone}` : ''}`} key={`${kpi.label}-${index}`}>
+          <dt>{kpi.label}</dt><dd>{kpi.value}{kpi.unit && <small>{kpi.unit}</small>}{kpi.note && <small>{kpi.note}</small>}</dd>
+        </div>)}</dl>
+      </>}
     </div>
     <DesignSummary data={deliverable.payload} projectId={projectId} embedded
       showMetrics={false} showActions={false} showEvidence={false} />
