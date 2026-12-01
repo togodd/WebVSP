@@ -23,6 +23,11 @@ Potential-flow methods do not prove viscous stall, transition, separation, buffe
 
 Use one frozen `snapshot_ref`. Batch independent analyses with `vsp_analyze(... analyses=[...])`. Keep reference dimensions, density, speed, Mach, Reynolds number, beta, and geometry sets consistent when comparing results.
 
+Use `vk.configure_vspaero(mode='vlm')` for wing-only concept flow; hybrid must be
+explicit. Start with the required 4–5 alpha points and `WakeNumIter=5..8`, then
+increase only when residuals or sensitivity require it. `vsp_trim_solve` inherits
+the frozen sets and defaults to 8 wake iterations.
+
 `vspaero_stability` defaults to alpha zero and accepts up to five alpha points in one call. Use a separate sweep for broad alpha coverage. Consume the compact digest first and load full artifacts only when needed.
 
 ## Parasite Drag Conditions

@@ -1399,3 +1399,28 @@ def test_render_views_refuses_forged_image_dimensions(fixture):
     assert result['width'] == 512
     browser.override['engineering_design_render_views']['width'] = 1024
     assert not registry.execute(ToolCall(name='vsp_render_views', arguments=args), 'thread').ok
+
+
+def test_python_receipt_is_compact_and_full_output_is_retrievable(fixture):
+    import json
+    runtime, browser, _ = fixture
+    registry = tools(runtime)
+    base = base_capture(registry)
+    geometries = [{'id': f'g{i}', 'name': '机翼' * 100, 'type': 'WING'} for i in range(20)]
+    output = '源码诊断' * 10000
+    browser.override['engineering_design_python'] = {
+        **encoded(b'python-candidate'), 'geometry_count': len(geometries),
+        'geometry_types': ['WING'], 'geometries': geometries,
+        'stdout': output, 'value': 'detail' * 10000,
+        'model_summary': {'geometries': geometries, 'vspaero': {'Sref': 1.5}},
+    }
+    data = checked(registry.execute(ToolCall(name='vsp_python', arguments={
+        'snapshot_ref': base['base_ref'], 'code': 'pass'}), 'thread'))
+    assert len(json.dumps(data, ensure_ascii=False).encode()) < 3500
+    assert 'geometries' not in data['model_summary']
+    artifact = runtime.state.database.get_artifact(data['python_evidence']['artifact_ref'])
+    full = json.loads(runtime.state.artifacts.read_bytes(artifact.content_hash))
+    assert full['stdout'] == output
+    assert [{k: row[k] for k in ('id', 'name', 'type')} for row in full['geometries']] == geometries
+    assert full['model_summary']['vspaero']['Sref'] == 1.5
+    assert 'snapshot_base64' not in full

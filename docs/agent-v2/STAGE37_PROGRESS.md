@@ -41,3 +41,11 @@ ParasiteDrag 的 settings 按原生输入类型映射，拒绝未知字段、非
 其他非 VSPAERO 分析不再接受被丢弃的 settings。补齐 SI 枚举和工况技能说明。
 验证：110 项既有设计/分析测试、新增后端契约回归（共 17 digest 测试）、
 3 项前端映射/模式/实际结果负对照、typecheck、ruff 通过。真实工况在 C3 复核。
+
+## 3.7.4
+
+Python 回执去掉重复几何细节、源码/标准输出膨胀，保留候选 ID、哈希、紧凑几何/参考量。
+完整 stdout/value/几何/model_summary 保存为 native_python_json Artifact，并返回 python_evidence。
+内部 study 路径保留完整输出供可信报告解析，避免压缩破坏配平结果。
+工具/技能补齐 VLM/hybrid/panel、集合继承、概念扫角与尾涡步数、CG 平移适用范围、SI 寄生阻力。
+验证：102 项设计/生成数值回归、ruff、生产构建通过；长中文输出大小与完整证据恢复负对照通过。

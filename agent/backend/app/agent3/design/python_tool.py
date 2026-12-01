@@ -1,6 +1,7 @@
 """Isolated Python produces a candidate, never edits the bound page model."""
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from pydantic import Field
@@ -31,6 +32,43 @@ class PythonReceipt(Strict):
     summary_error: str | None = Field(default=None, max_length=4000)
 
 
+def compact_python_data(data: dict[str, Any]) -> dict[str, Any]:
+    """Bound the model-facing view; complete data is hash-bound in evidence."""
+    result = dict(data)
+    result['geometries'] = [
+        {key: str(row[key])[:80] for key in ('id', 'type', 'name') if key in row}
+        for row in data['geometries'][:8]
+    ]
+    summary = data.get('model_summary') or {}
+    result['model_summary'] = {key: summary[key] for key in ('vspaero', 'units') if key in summary}
+    result['model_summary']['wings'] = [
+        {key: row[key] for key in ('id', 'span', 'area', 'ar', 'mac') if key in row}
+        for row in summary.get('wings', [])[:4]
+    ]
+    result['model_summary']['control_groups'] = [
+        {key: row[key] for key in ('id', 'name') if key in row}
+        for row in summary.get('control_groups', [])[:4]
+    ]
+    result['stdout'] = data['stdout'][:1200]
+    result['value'] = data['value'][:200]
+    result['profile'] = None
+    result['summary_error'] = (data.get('summary_error') or '')[:200] or None
+    result['details_scope'] = 'Compact view; full stdout, value, geometries and model_summary are in python_evidence.'
+    def size():
+        return len(json.dumps(result, ensure_ascii=False, separators=(',', ':')).encode())
+    # Drop complete fields progressively; never cut a serialized JSON document.
+    if size() > 3400:
+        result['stdout'] = result['stdout'][:500]
+        result['model_summary'] = {}
+        result['geometries'] = result['geometries'][:4]
+    if size() > 3400:
+        result['stdout'] = ''
+        result['value'] = ''
+        result['geometries'] = []
+        result['summary_error'] = None
+    return result
+
+
 def execute(tools, args: PythonInput, *, api: str = "python"):
     source = tools.project_snapshot(args.snapshot_ref)
     receipt = tools.browser(api, {
@@ -53,7 +91,7 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
         "code": args.code,
     }
     candidate = tools.save(_CANDIDATE_TYPE, data, metadata, source.id)
-    return _result("Executed Python on an isolated native model and saved its candidate", {
+    result_data = {
         "candidate_ref": candidate.id, "snapshot_sha256": candidate.content_hash,
         "geometry_count": receipt.geometry_count, "geometries": metadata["geometries"],
         "stdout": receipt.stdout, "value": receipt.value, "profile": receipt.profile,
@@ -62,4 +100,15 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
         "summary_error": receipt.summary_error,
         "artifact": _descriptor(candidate), "analysis_status": "not_run",
         "runtime_scope": "Fresh native snapshot and Python globals; imported modules persist within this Agent run.",
-    }, effect="committed")
+    }
+    if api == 'python':
+        evidence = tools.save('native_python_json', json.dumps({
+            **receipt.model_dump(exclude={'snapshot_base64'}),
+            'candidate_ref': candidate.id,
+        }, ensure_ascii=False, allow_nan=False).encode(), {
+            'source_ref': source.id, 'candidate_ref': candidate.id,
+            'snapshot_sha256': candidate.content_hash,
+        }, source.id)
+        result_data['python_evidence'] = _descriptor(evidence)
+        result_data = compact_python_data(result_data)
+    return _result("Executed Python on an isolated native model and saved its candidate", result_data, effect="committed")

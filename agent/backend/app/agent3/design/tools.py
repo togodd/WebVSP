@@ -119,7 +119,7 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
             "Run one bounded native parameter study: grid or constrained min/max (up to two variables), or one-variable bracketed target. Metrics: cl/cd/cmy/ld, two-alpha static_margin, or native TotalArea/TotalSpan with metric_geometry_id. Geometry-only objectives skip the solver; aerodynamic samples require convergence and reuse geometry for alpha-only changes. Frozen-source parameters always read back. Returns actual samples and selected candidate, never applies live.",
             host="page", effect="artifact", approval="auto", timeout_s=300)
         self.register("vsp_trim_solve", TrimInput, lambda a: study(self, a),
-            "Solve CL=required_cl and CMy=0 with bounded Newton-Secant updates of alpha and one active native control group. Returns the best verified trim candidate, residuals, Jacobian and control margin; never claims trim without tolerance.",
+            "Solve CL=required_cl and CMy=0 with bounded Newton-Secant updates of alpha and one active native control group. Inherits frozen GeomSet/ThinGeomSet unless explicitly overridden; wake_iterations defaults to 8. Returns the best verified trim candidate, residuals, Jacobian and control margin; never claims trim without tolerance.",
             host="page", effect="artifact", approval="auto", timeout_s=180)
         from .render_tool import RenderInput, execute as render_views
         self.register("vsp_render_views", RenderInput, lambda a: render_views(self, a),
@@ -131,7 +131,7 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
             host="page", effect="artifact", approval="auto", timeout_s=300)
         from .python_tool import PythonInput, execute
         self.register("vsp_python", PythonInput, lambda a: execute(self, a),
-            "Run openvsp/numpy/scipy Python on frozen snapshot_ref in an isolated engine; use vk.translate_geometry once and trust its receipt. Returns stdout, readback and candidate_ref; no live model/workspace. vk is pre-imported: "
+            "Run openvsp/numpy/scipy Python on frozen snapshot_ref in an isolated engine; use vk.translate_geometry once and trust its receipt. Returns compact stdout/readback, candidate_ref and full python_evidence artifact; no live model/workspace. vk is pre-imported: "
             "vk.add_wing(name,span,area,taper=1,sweep_le_deg=0,dihedral_deg=0,twist_tip_deg=0,airfoil='2412',sym='xz',x=0,y=0,z=0,rotate_x=0)->dict; "
             "vk.add_wing_panels(name,[{span,root_chord,tip_chord,...}],sym)->dict; "
             "vk.add_fuselage(name,length,sections=[{x,width,height,shape}],...)->dict; sections:2..64; "
@@ -139,8 +139,8 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
             "vk.add_control_surface(geom_id,name,u_start,u_end,chord_frac,mode,group_name); "
             "vk.write_naca4_dat(path,code='0012',points=81)->dict; "
             "vk.set_airfoil(geom_id,spec='/work/a.dat'|{'file':...}|'0012',stations=None); vk.set_mass_props(geom_id,mass_kg=,density=,mass_area=,cg=,shell=); "
-            "vk.vspaero_settings(); vk.configure_vspaero(mode='vlm|panel',**settings); vk.model_summary(); vk.airfoil_profile(geom_id,station,include_points); vk.translate_geometry(geom_id,dx,dy,dz); vk.find_api(k); "
-            "add_* uses geom_id. Every write is read back. Only the .vsp3 snapshot persists across calls; temporary /work files are fresh, so create and consume a .dat in the same script. Globals are fresh; packages persist. Network/storage blocked.",
+            "vk.vspaero_settings(); vk.configure_vspaero(mode='vlm|hybrid|panel',**settings); vk.model_summary(); vk.airfoil_profile(geom_id,station,include_points); vk.translate_geometry(geom_id,dx,dy,dz); vk.find_api(k); "
+            "VLM excludes thick bodies; hybrid explicitly couples them. Concept sweep: 4-5 alpha points, WakeNumIter=5-8; use exact requested alphas. Trim inherits frozen geometry sets. Use documented signatures, not dir/getsource probes. add_* uses geom_id. Every write is read back. Only the .vsp3 snapshot persists across calls; temporary /work files are fresh, so create and consume a .dat in the same script. Globals are fresh; packages persist. Network/storage blocked.",
             host="page", effect="artifact", approval="auto", timeout_s=300)
         from .comp_mass import CompMassInput, calculate
         self.register("geometry_comp_mass", CompMassInput, lambda a: calculate(self, a),

@@ -1,7 +1,7 @@
 ---
 name: openvsp-modeling
 description: Build, inspect, and safely modify OpenVSP geometry through native parameters, vspkit recipes, control surfaces, airfoils, mass properties, and VSPAERO settings. Use for candidate construction or exact parameter work.
-version: 5.0.0
+version: 5.1.0
 allowed-tools: []
 ---
 
@@ -31,6 +31,25 @@ Never apply a candidate to the live model without explicit user intent and appro
 Use `vk.add_wing`, `vk.add_wing_panels`, `vk.add_fuselage`, `vk.add_prop`, and `vk.add_boom`. Use `vk.set_airfoil` for profiles or coordinate files. Use one `vk.translate_geometry` call for a coordinated move and consume its descendant report.
 
 For multi-panel wings, keep chord continuity and verify each station. For fuselages, inspect width, height, shape, and normalized station location after topology changes.
+
+## VSPAERO Setup
+
+Use `vk.vspaero_settings()` to read native settings and
+`vk.configure_vspaero(mode='vlm', Sref=..., bref=..., cref=..., Xcg=...,
+Vinf=..., MachStart=..., ReCref=..., WakeNumIter=6)` to write/read back.
+For mixed wing/body models, VLM/thin automatically selects a wing-only thin set,
+`GeomSet=-1`, and lists excluded bodies. `mode='hybrid'` explicitly couples thick
+bodies and thin wings; `mode='panel'` uses thick panels. Explicit set overrides
+remain available. Do not put a fuselage in the thin set. Use ParasiteDrag for
+viscous body drag. Study/trim inherits frozen geometry sets when omitted.
+
+Start concept sweeps with 4–5 alpha points and wake iterations 5–8, honoring
+requested alpha coverage. Increase fidelity when residuals or sensitivity warrant
+it. A pure reference-CG translation leaves forces and neutral-point location
+unchanged in the same steady linear-flow configuration, but changes moments and
+static margin; mass changes, deflections and geometry changes require new evidence.
+Use the tool signatures and native readbacks rather than dumping module source.
+Compact Python receipts link full output/readback through `python_evidence`.
 
 ## Controls
 
