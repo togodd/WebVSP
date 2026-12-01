@@ -458,6 +458,23 @@ def add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=
         v is not None and (not math.isfinite(v) or v <= 0) for v in (length,max_width,max_height)
     ):
         raise ValueError('Fuselage dimensions must be positive; supply both width and height')
+    if sections is None and max_width is not None and max_height is not None:
+        # Explicit intermediate stations avoid the spline overshoot produced by
+        # a point -> full-width -> point default body.
+        profile = (
+            (0.0, 0.0, 'point'), (0.05, 0.47, 'ellipse'),
+            (0.125, 0.70, 'ellipse'), (0.225, 0.87, 'ellipse'),
+            (0.325, 0.95, 'ellipse'), (0.4375, 1.0, 'ellipse'),
+            (0.5625, 1.0, 'ellipse'), (0.725, 0.92, 'ellipse'),
+            (0.8625, 0.70, 'ellipse'), (0.95, 0.43, 'rounded_rect'),
+            (1.0, 0.07, 'rounded_rect'),
+        )
+        sections = [{
+            'x': length * fraction,
+            'width': max_width * scale,
+            'height': max_height * scale,
+            'shape': shape,
+        } for fraction, scale, shape in profile]
     rows = _fuselage_sections(length, sections) if sections is not None else None
     g = _api("AddGeom")("FUSELAGE", "")
     _api("SetGeomName")(g, name)

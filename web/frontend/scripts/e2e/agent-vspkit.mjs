@@ -47,6 +47,9 @@ assert 'vk.translate_geometry' in vk.find_api('translat')
 vk.set_mass_props(wing['geom_id'],mass_kg=12,cg=(.2,0,0))
 vk.add_control_surface(wing['geom_id'], 'Elevon', .2, .8, .25, mode='pitch')
 vk.add_fuselage('Body', 3, .25, .3)
+body_bbox = vsp.GetGeomBBox(vsp.FindGeomsWithName('Body')[0])
+assert body_bbox[0][1] >= -.125 - 1e-6 and body_bbox[1][1] <= .125 + 1e-6
+assert body_bbox[0][2] >= -.15 - 1e-6 and body_bbox[1][2] <= .15 + 1e-6
 vk.add_wing('Fin', .8, .3, taper=.5, sym='none', rotate_x=90, x=2)
 try:
     vk.add_control_surface(vsp.FindGeomsWithName('Fin')[0], 'Invalid', mode='bogus')
