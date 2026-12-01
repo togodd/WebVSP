@@ -3,17 +3,35 @@
 from __future__ import annotations
 
 import argparse
+import atexit
 import json
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 from evaluation_source import freeze_source, source_digest
-from resource_guard import require_available_memory, start_process, terminate_process
+from resource_guard import (
+    cleanup_tree,
+    require_available_memory,
+    start_process,
+    terminate_process,
+)
 
 ROOT=Path(__file__).resolve().parents[2]
+
+
+def optimization_command(case: str, output: Path, timeout_ms: str, source: Path) -> list[str]:
+    return [
+        sys.executable, str(ROOT/'agent/evals/run_optimization.py'),
+        '--variant', 'v2',
+        '--manifest', str(ROOT/'agent/evals/v2-benchmark-cases.json'),
+        '--cases', case,
+        '--output', str(output),
+        '--timeout-ms', timeout_ms,
+        '--source', str(source),
+        '--keep-frozen',
+    ]
 
 
 def main():
@@ -25,6 +43,8 @@ def main():
     parser.add_argument('--timeout-ms',default='900000')
     parser.add_argument('--source',type=Path,default=ROOT)
     parser.add_argument('--reasoning-effort',choices=['none','minimal','low','medium','high','xhigh'])
+    parser.add_argument('--keep-frozen', action='store_true',
+                        help='Keep the source and each case home for debugging.')
     args=parser.parse_args()
     if args.reasoning_effort is not None:
         os.environ['WEBVSP_AGENT_REASONING_EFFORT'] = args.reasoning_effort
@@ -33,6 +53,8 @@ def main():
     require_available_memory()
     args.output.mkdir(parents=True,exist_ok=False)
     source=freeze_source(args.source)
+    if not args.keep_frozen:
+        atexit.register(cleanup_tree, source)
     (args.output/'source.json').write_text(json.dumps({'frozen_source':str(source),
         'source_commit':(source/'.eval-revision').read_text().strip(),
         'backend_and_skills_sha256':source_digest(source),
@@ -43,8 +65,7 @@ def main():
             output=args.output/f'{case}-r{repetition}'
             frozen_dir=None
             print(f'BEGIN {case} repetition {repetition}',flush=True)
-            command=[sys.executable,str(ROOT/'agent/evals/run_optimization.py'),'--variant','v2','--manifest',str(ROOT/'agent/evals/v2-benchmark-cases.json'),
-                '--cases',case,'--output',str(output),'--timeout-ms',args.timeout_ms,'--source',str(source)]
+            command=optimization_command(case, output, args.timeout_ms, source)
             try:
                 with (args.output/f'{case}-r{repetition}.log').open('w') as log:
                     process=start_process(command,cwd=ROOT,stdout=log,stderr=log)
@@ -55,15 +76,21 @@ def main():
                 if (output/'manifest.json').exists() and (output/'summary.json').exists():
                     checks=[]
                     for script,extra in [('enrich_evidence.py',[]),('verify_langsmith_trace.py',['--cases',case]),('enrich_evidence.py',[])]:
-                        check=subprocess.run([sys.executable,str(ROOT/'agent/evals'/script),str(output),*extra],check=False, stdout=subprocess.DEVNULL)
-                        checks.append({'script':script,'exit':check.returncode})
+                        try:
+                            check=subprocess.run([sys.executable,str(ROOT/'agent/evals'/script),str(output),*extra],
+                                                 check=False, stdout=subprocess.DEVNULL, timeout=300)
+                            postprocess_code=check.returncode
+                        except subprocess.TimeoutExpired:
+                            postprocess_code=124
+                        checks.append({'script':script,'exit':postprocess_code})
                     (output/'postprocessing.json').write_text(json.dumps(checks,indent=2)+'\n')
                 summary=json.loads((output/'summary.json').read_text()) if (output/'summary.json').exists() else None
                 results.append({'case_id':case,'repetition':repetition,'driver_exit':code,'summary':summary,'directory':str(output)})
                 (args.output/'matrix.json').write_text(json.dumps(results,ensure_ascii=False,indent=2)+'\n')
                 print(f'END {case} repetition {repetition}: driver={code}',flush=True)
             finally:
-                if frozen_dir: shutil.rmtree(frozen_dir, ignore_errors=True)
+                if frozen_dir: cleanup_tree(frozen_dir, keep=args.keep_frozen)
+    cleanup_tree(source, keep=args.keep_frozen)
     print(json.dumps({'experiments':len(results),'independent_judge':None,'output':str(args.output)}))
 
 
