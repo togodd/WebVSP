@@ -90,7 +90,7 @@ interface RigProps {
 }
 
 function CameraRig({ request, getBounds, onBounds, onFrame, clipScale = 3, ortho }: RigProps) {
-  const { camera, controls, size } = useThree()
+  const { camera, controls, size, invalidate } = useThree()
   const light = useRef<THREE.DirectionalLight>(null)
   // Bounding sphere of the model; drives clip planes and zoom limits.
   const sphere = useRef(new THREE.Sphere(new THREE.Vector3(), 10))
@@ -270,6 +270,7 @@ function CameraRig({ request, getBounds, onBounds, onFrame, clipScale = 3, ortho
         place(a.to.dir, a.to.target, a.to.height)
       } else {
         place(dir, target, height)
+        invalidate()
       }
     }
     const target = ctl?.target ?? sphere.current.center
@@ -345,7 +346,7 @@ function RotateWatch({ onRotate }: { onRotate: () => void }) {
  * so a drag goes on across the switch (Blender's auto perspective switches mid-turn).
  */
 function StableOrbitControls({ openVspMouse }: { openVspMouse: boolean }) {
-  const { camera, gl, set, get } = useThree()
+  const { camera, gl, set, get, invalidate } = useThree()
   const ctl = useMemo(() => {
     const c = new OrbitControlsImpl(camera, gl.domElement)
     c.enableDamping = false
@@ -373,8 +374,13 @@ function StableOrbitControls({ openVspMouse }: { openVspMouse: boolean }) {
   if (ctl.object !== camera) ctl.object = camera
   useEffect(() => {
     ctl.update()
-  }, [ctl, camera])
-  useFrame(() => ctl.update(), -1)
+    invalidate()
+  }, [ctl, camera, invalidate])
+  useEffect(() => {
+    const changed = () => invalidate()
+    ctl.addEventListener('change', changed)
+    return () => ctl.removeEventListener('change', changed)
+  }, [ctl, invalidate])
   return null
 }
 
