@@ -95,7 +95,9 @@ with open('/work/concept.dat', 'w') as f:
         f.write('%s %s\\n' % (x,z))
 w = vk.add_wing('DAT wing', 4, 2)
 result = vk.set_airfoil(w['id'], {'file':'/work/concept.dat'})
-print(json.dumps({'result': result, 'profile': vk.airfoil_profile(w['id'])}))
+direct = vk.add_wing('Direct DAT', 3, 1.5, airfoil='/work/concept.dat')
+print(json.dumps({'result': result, 'profile': vk.airfoil_profile(w['id']),
+                  'direct': vk.airfoil_profile(direct['id'])}))
 `, 'vspkit-regression')
     const normalized = await api.runIsolatedPython({ bytes: blank.bytes, name: 'vspaero-normalize' }, `
 import json
@@ -138,6 +140,7 @@ print(json.dumps(vk.vspaero_settings()))
   assert.equal(result.pointed.span, 3)
   assert.ok(Math.abs(result.pointed.area - 3) < 1e-8)
   assert.equal(result.dat_airfoil.profile.stations[0].shape, 12)
+  assert.equal(result.dat_airfoil.direct.stations[0].shape, 12)
   assert.ok(Math.abs(result.mass.mass_kg - 12) < 1e-6, JSON.stringify(result.mass))
   assert.equal(result.mass_helper.copies, 2)
   assert.equal(result.mass_helper.point_mass_per_copy, 6)

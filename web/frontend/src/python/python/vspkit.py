@@ -315,6 +315,9 @@ def set_airfoil(geom_id, spec, stations=None):
     else:
         kind = "naca" if text.startswith("NACA") else text.lower()
         digits = text[4:] if text.startswith("NACA") else text
+        if kind.startswith("file:") or kind.endswith(".dat"):
+            spec = {"type": "dat_file", "path": text[5:] if kind.startswith("file:") else str(spec)}
+            kind = "dat_file"
     if kind in ("naca4", "4") or (kind == "naca" and len(digits) == 4) or (digits.isdigit() and len(digits) == 4):
         shape, thickness, camber, camber_loc = vsp.XS_FOUR_SERIES, int(digits[2:]) / 100.0, int(digits[0]) / 100.0, int(digits[1]) / 10.0
     elif kind in ("naca5", "5") or (kind == "naca" and len(digits) == 5) or (digits.isdigit() and len(digits) == 5):
