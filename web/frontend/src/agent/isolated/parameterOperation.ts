@@ -21,7 +21,7 @@ export async function applyParameterOperation(
   if (op.kind === 'set_parameter') {
     // A model may name a section id as the target, or spell the station as an
     // `XSec_<n>` group. Both mean "this station"; accept them instead of failing.
-    const named = 'geometry_id' in op.target ? String(op.target.geometry_id) : ''
+    const named = op.target && 'geometry_id' in op.target ? String(op.target.geometry_id) : ''
     if (!station && named && !ids.has(named)) {
       const found = await locateId(named)
       if (found?.section) {

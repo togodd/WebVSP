@@ -16,9 +16,17 @@ export async function applyDesignOperations(
   fs: VspModule['FS'],
 ) {
   const { call } = model
+  const { parameterIds } = model
   const { refs, ids, types, readback, geometryNames } = state
   const { targetId, sectionId } = resolution
   const resolutionErrors: string[] = []
+  async function parameterOwner(parameterRef: string): Promise<string> {
+    const { geoms } = await call<Model>('model')
+    for (const geometry of geoms) {
+      if ((await parameterIds(geometry.id)).includes(parameterRef)) return geometry.id
+    }
+    throw new Error(`Parameter ${parameterRef} does not belong to any geometry in the frozen model`)
+  }
   for (const [operationIndex, op] of operations.entries()) {
     try {
       if (op.kind === 'set_airfoil_profile' || op.kind === 'set_airfoil') {
@@ -119,7 +127,15 @@ export async function applyDesignOperations(
           parameters: [],
         })
       } else {
-        const id = targetId(op.target)
+        let id: string
+        if (op.kind === 'set_parameter' && !op.target) {
+          if (!('parameter_ref' in op.parameter))
+            throw new Error('A targetless set_parameter requires an exact parameter_ref')
+          id = await parameterOwner(op.parameter.parameter_ref)
+        } else {
+          if (!op.target) throw new Error(`${op.kind} requires a target`)
+          id = targetId(op.target)
+        }
         if (op.kind === 'set_parameter') {
           await applyParameterOperation(op, id, model, state, resolution, parameters)
           continue

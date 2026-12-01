@@ -31,6 +31,14 @@ try {
       geometry_id: wing, parameter_names: ['Root_Chord', 'TotalArea'],
       parameter_query: 'Chord|Span|Area|Taper', offset: 0, limit: 20,
     })
+    const rootParameter = wingPlanform.parameters.find(parameter => parameter.name === 'Root_Chord').id
+    const targetless = await api.buildIsolatedDesign(snapshot, [{
+      kind: 'set_parameter', parameter: { parameter_ref: rootParameter }, value: 4.25,
+    }])
+    const targetlessInspect = await api.inspectIsolatedDesign(
+      { bytes: targetless.bytes, name: 'targetless-parameter' },
+      { geometry_id: wing, parameter_names: ['Root_Chord'], offset: 0, limit: 20 },
+    )
     const wingSource = await api.inspectIsolatedDesign(snapshot, {
       geometry_id: wing, section: { surface_index: 0, section_index: 0 },
       parameter_names: ['Root_Chord', 'Tip_Chord', 'Taper'], offset: 0, limit: 20,
@@ -81,6 +89,7 @@ print(json.dumps({'shape': vsp.GetXSecShape(station)}))
     return {
       readback: changed.readback, reopened: reopened.parameters, linked: linked.parameters,
       wingPlanform: wingPlanform.parameters, wingUnion: wingUnion.parameters,
+      targetless: targetlessInspect.parameters,
       wingSource: wingSource.parameters,
       native: JSON.parse(verify.stdout), airfoils,
     }
@@ -96,6 +105,7 @@ print(json.dumps({'shape': vsp.GetXSecShape(station)}))
     'Root_Chord', 'TotalArea',
   ])
   assert.ok(evidence.wingUnion.some(parameter => parameter.group === 'XSec_1'))
+  assert.equal(evidence.targetless[0].value, 4.25)
   assert.ok(evidence.wingSource.length > 0)
   assert.ok(
     evidence.wingSource.every(parameter => parameter.group === 'XSec_0'),

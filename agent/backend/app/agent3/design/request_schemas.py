@@ -14,6 +14,24 @@ from .limits import _MAX_OPERATIONS, _Name
 from .operation_schemas import AddGeometry, NewTarget, Operation, Section
 
 
+def _normalize_operation_input(value):
+    """Accept legacy ``op`` and unambiguous ID-only set_parameter shorthand."""
+    if not isinstance(value, dict):
+        return value
+    operation = dict(value)
+    if "kind" not in operation and isinstance(operation.get("op"), str):
+        operation["kind"] = operation.pop("op")
+    if (
+        operation.get("kind") == "set_parameter"
+        and "parameter" not in operation
+        and isinstance(operation.get("parameter_ref"), str)
+    ):
+        operation["parameter"] = {
+            "parameter_ref": operation.pop("parameter_ref"),
+        }
+    return operation
+
+
 class CreateCandidate(Strict):
     base_ref: Identifier = Field(
         pattern=r"^(?:base_)?[0-9a-f]{32}$",
@@ -25,8 +43,10 @@ class CreateCandidate(Strict):
     @classmethod
     def one_operation_is_a_list(cls, value):
         # A single operation object is an obvious slip; wrapping it is unambiguous.
-        if isinstance(value, dict) and "kind" in value:
-            return [value]
+        if isinstance(value, dict):
+            return [_normalize_operation_input(value)]
+        if isinstance(value, list):
+            return [_normalize_operation_input(item) for item in value]
         return value
 
     label: _Name | None = None
@@ -62,8 +82,10 @@ class EditComponent(Strict):
     @field_validator("operations", mode="before")
     @classmethod
     def one_operation_is_a_list(cls, value):
-        if isinstance(value, dict) and "kind" in value:
-            return [value]
+        if isinstance(value, dict):
+            return [_normalize_operation_input(value)]
+        if isinstance(value, list):
+            return [_normalize_operation_input(item) for item in value]
         return value
 
     candidate_ref: Identifier = Field(

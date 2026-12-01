@@ -170,6 +170,8 @@ def _verify_readback(operations: list[Operation], items: list[ReadOperation]) ->
             if isinstance(target, NewTarget)
             else None
         )
+        if isinstance(op, SetParameter) and target is None and not item.geometry_id:
+            raise _invalid_host(detail="targetless parameter edit returned no owning geometry")
         # add_section reports the NEW section id even though the operation names none.
         if isinstance(op, RenameGeometry) and item.name != op.name:
             raise _invalid_host()

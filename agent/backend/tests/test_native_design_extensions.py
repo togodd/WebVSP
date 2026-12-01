@@ -2,6 +2,7 @@
 import pytest
 from pydantic import TypeAdapter, ValidationError
 from app.agent3.design.operation_schemas import Operation
+from app.agent3.design.request_schemas import EditComponent
 from app.agent3.design.receipt_schemas import ReadOperation
 from app.agent3.design.validation import _verify_readback
 from app.agent3.design.comp_mass import CompMassOptions
@@ -19,6 +20,51 @@ def test_airfoil_numeric_readback_is_verified():
     receipt['parameters'][-1]['actual'] = .2
     with pytest.raises(Exception, match='numeric parameters differ'):
         _verify_readback([op], [ReadOperation.model_validate(receipt)])
+
+
+def test_edit_component_accepts_legacy_id_only_set_parameter_shorthand():
+    edit = EditComponent.model_validate({
+        'candidate_ref': 'candidate',
+        'operations': [{
+            'op': 'set_parameter',
+            'parameter_ref': 'parm_id',
+            'value': .7,
+        }],
+    })
+    assert edit.operations[0].kind == 'set_parameter'
+    assert edit.operations[0].target is None
+    assert edit.operations[0].parameter.parameter_ref == 'parm_id'
+    with pytest.raises(ValidationError, match='requires target'):
+        EditComponent.model_validate({
+            'candidate_ref': 'candidate',
+            'operations': [{
+                'kind': 'set_parameter',
+                'parameter': {'name': 'Root_Chord'},
+                'value': .7,
+            }],
+        })
+
+
+def test_targetless_parameter_readback_must_name_its_owning_geometry():
+    op = TypeAdapter(Operation).validate_python({
+        'kind': 'set_parameter',
+        'parameter': {'parameter_ref': 'parm_id'},
+        'value': .7,
+    })
+    receipt = {
+        'kind': 'set_parameter',
+        'parameters': [{
+            'parameter_ref': 'parm_id',
+            'name': 'Root_Chord',
+            'previous': .5,
+            'actual': .7,
+            'requested': .7,
+        }],
+    }
+    with pytest.raises(Exception, match='owning geometry'):
+        _verify_readback([op], [ReadOperation.model_validate(receipt)])
+    receipt['geometry_id'] = 'wing'
+    _verify_readback([op], [ReadOperation.model_validate(receipt)])
 
 
 def test_stored_mass_requires_explicit_units_without_density_overrides():

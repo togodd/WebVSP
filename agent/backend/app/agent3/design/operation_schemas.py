@@ -108,7 +108,10 @@ class SetParameter(Strict):
         max_length=200,
         description="Free-text remark; ignored by the build.",
     )
-    target: Target
+    target: Target | None = Field(
+        default=None,
+        description="Omit only for an exact parameter_ref, whose native ID uniquely identifies its geometry and station.",
+    )
     section: Section | None = Field(
         default=None,
         description="Use the native indices reported by geometry inspection on an existing part. Multi-panel wings require a station for panel inputs; a single panel may default to station 1. Station 0 is the root airfoil, not a panel; some named panel inputs at 0 redirect to 1 (see section_resolution).",
@@ -132,6 +135,10 @@ class SetParameter(Strict):
 
     @model_validator(mode="after")
     def expand_section_group(self):
+        if self.target is None and not isinstance(self.parameter, ParameterId):
+            raise ValueError("A name-based set_parameter requires target.")
+        if self.target is None and self.section is not None:
+            raise ValueError("A targetless parameter_ref already identifies its station; omit section.")
         given = [
             name
             for name, present in (

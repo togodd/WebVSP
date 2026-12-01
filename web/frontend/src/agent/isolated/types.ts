@@ -115,7 +115,7 @@ export type DesignOperation =
     }
   | {
       kind: 'set_parameter'
-      target: DesignTarget
+      target?: DesignTarget
       section?: DesignStation
       parameter: { parameter_ref: string } | { name: string; group?: string }
       value: number
