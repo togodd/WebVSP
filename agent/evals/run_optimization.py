@@ -19,7 +19,13 @@ from uuid import uuid4
 
 from evaluation_source import source_digest
 from optimization_metrics import assess, deterministic_score
-from resource_guard import require_available_memory, start_process, terminate_process
+from resource_guard import (
+    cleanup_tree,
+    require_available_memory,
+    start_process,
+    terminate_process,
+    terminate_processes,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'agent/backend'))
@@ -36,6 +42,8 @@ def main():
     parser.add_argument('--source',type=Path,default=ROOT)
     parser.add_argument('--port',type=int,default=8766)
     parser.add_argument('--timeout-ms', default='480000')
+    parser.add_argument('--keep-frozen', action='store_true',
+                        help='Keep the frozen source/home for the outer postprocessing pass.')
     args = parser.parse_args()
     require_available_memory()
     args.output.mkdir(parents=True, exist_ok=False)
@@ -67,9 +75,12 @@ def main():
         examples = {}
     (args.output/'langsmith.json').write_text(json.dumps(remote,indent=2))
     frozen = Path(tempfile.mkdtemp(prefix=f'webvsp-eval-{args.variant}-'))
-    atexit.register(shutil.rmtree, frozen, ignore_errors=True)
+    if not args.keep_frozen:
+        atexit.register(cleanup_tree, frozen)
+    active: list[subprocess.Popen] = []
     def _terminate(signum, _frame):
-        shutil.rmtree(frozen, ignore_errors=True)
+        terminate_processes(active, timeout=10)
+        cleanup_tree(frozen, keep=args.keep_frozen)
         raise SystemExit(128 + signum)
     signal.signal(signal.SIGTERM, _terminate)
     shutil.copytree(args.source/'agent/backend/app',frozen/'agent/backend/app', ignore=shutil.ignore_patterns('__pycache__'))
@@ -98,6 +109,7 @@ def main():
     },indent=2))
     with (args.output/'backend.log').open('w') as log:
         server = start_process([sys.executable,'-m','uvicorn','app.api.entry:app','--host','127.0.0.1','--port',str(args.port),'--log-level','error'],cwd=frozen/'agent/backend',env=env,stdout=log,stderr=log)
+        active.append(server)
         try:
             for _ in range(90):
                 try:
@@ -105,6 +117,7 @@ def main():
                 except Exception:  # noqa: BLE001
                     time.sleep(.5)
             run = start_process(['node','scripts/e2e/agent-optimization-run.mjs',str(args.output)],cwd=ROOT/'web/frontend',env=env)
+            active.append(run)
             try:
                 code = run.wait()
             finally:
@@ -112,6 +125,7 @@ def main():
             print('BROWSER_DRIVER_EXIT',code,flush=True)
         finally:
             terminate_process(server, timeout=40)
+            active.clear()
     reports = []
     for c in specs:
         path = args.output/(c['id']+'.json')
@@ -128,7 +142,7 @@ def main():
                 report['publish_error_type']=type(error).__name__
         reports.append(report)
     (args.output/'summary.json').write_text(json.dumps(reports,indent=2,ensure_ascii=False))
-    shutil.rmtree(frozen, ignore_errors=True)
+    cleanup_tree(frozen, keep=args.keep_frozen)
     print(json.dumps({'output':str(args.output),'cases':len(reports),'langsmith':remote},ensure_ascii=False),flush=True)
 
 

@@ -8,8 +8,8 @@ memory pressure instead of taking the whole WSL VM down.
 from __future__ import annotations
 
 import os
-import signal
 import shutil
+import signal
 import subprocess
 from pathlib import Path
 
