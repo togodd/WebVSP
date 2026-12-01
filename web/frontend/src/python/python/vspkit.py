@@ -671,6 +671,29 @@ def _airfoil_station_indices(station, count):
     return indices
 
 
+def _selected_airfoil_stations(stations, count):
+    """Normalize write selectors, accepting one complete one-based index set."""
+    if stations is None or (isinstance(stations, str) and stations.strip().lower() == 'all'):
+        return list(range(count))
+    if type(stations) is int:
+        selected = [stations]
+    else:
+        try:
+            selected = list(stations)
+        except TypeError as error:
+            raise ValueError("stations must be 'all', one integer, or integer indices") from error
+    if any(type(index) is not int for index in selected):
+        raise ValueError('stations must contain integer native station indices')
+    if selected and set(range(1, count + 1)).issubset(set(selected)):
+        return list(range(count))
+    if selected == [count]:
+        return [count - 1]
+    if any(index < 0 or index >= count for index in selected):
+        bad = next(index for index in selected if index < 0 or index >= count)
+        raise ValueError('airfoil station %s outside 0..%s' % (bad, count - 1))
+    return list(dict.fromkeys(selected))
+
+
 def airfoil_profile(geom_id, station=None, include_points=False):
     """Read native section shape and profile parameters without guessing API type.
 
@@ -726,17 +749,7 @@ def set_airfoil(geom_id, spec, stations=None):
     ``stations`` selects native stations; the default is every station.
     CST, .dat files and explicit normalized upper/lower coordinates are supported.
     """
-    if stations is None or (isinstance(stations, str) and stations.strip().lower() == 'all'):
-        stations = None
-    elif type(stations) is int:
-        stations = [stations]
-    else:
-        try:
-            stations = list(stations)
-        except TypeError as error:
-            raise ValueError("stations must be 'all', one integer, or a sequence of integers") from error
-        if any(type(index) is not int for index in stations):
-            raise ValueError("stations must contain integer native station indices")
+    requested_stations = stations
     text = str(spec).strip().upper()
     if isinstance(spec, dict):
         kind = str(spec.get("type", "")).lower()
@@ -785,11 +798,9 @@ def set_airfoil(geom_id, spec, stations=None):
         expected_sides = _normalized_airfoil_sides(upper, lower)
     surf = _api("GetXSecSurf")(geom_id, 0)
     count = _api("GetNumXSec")(surf)
-    selected = stations if stations is not None else list(range(count))
+    selected = _selected_airfoil_stations(stations, count)
     summaries = []
     for index in selected:
-        if index < 0 or index >= count:
-            raise ValueError("airfoil station %s outside 0..%s" % (index, count - 1))
         _api("ChangeXSecShape")(surf, index, shape)
         section = _api("GetXSec")(surf, index)
         values = {"ThickChord": thickness}
@@ -853,7 +864,8 @@ def set_airfoil(geom_id, spec, stations=None):
     return {
         "ok": True,
         "geom_id": geom_id,
-        "requested_stations": stations,
+        "requested_stations": requested_stations,
+        "resolved_stations": selected,
         "stations": summaries,
         "shape": int(shape),
         "shape_name": _shape_name(shape),

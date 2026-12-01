@@ -61,6 +61,8 @@ class AirfoilFileTest(unittest.TestCase):
         self.assertEqual(vspkit._airfoil_station_indices(1, 3), [1])
         self.assertEqual(vspkit._airfoil_station_indices('root', 3), [0])
         self.assertEqual(vspkit._airfoil_station_indices('tip', 3), [2])
+        self.assertEqual(vspkit._selected_airfoil_stations([1, 2, 3], 2), [0, 1])
+        self.assertEqual(vspkit._selected_airfoil_stations([2], 2), [1])
 
     def test_coordinate_container_supports_sequence_and_named_sides(self):
         coordinates = vspkit.AirfoilCoordinates(
