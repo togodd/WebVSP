@@ -281,7 +281,14 @@ if cfg['method']=='grid':
     if not valid: raise ValueError('No sampled design satisfies the declared constraints')
     best=min(valid,key=lambda row:abs(row[cfg['metric']]-cfg['target']) if 'target' in cfg else row[cfg['metric']])
 elif cfg['method']=='target':
-    root=optimize.brentq(lambda x:evaluate([x])[cfg['metric']]-cfg['target'],variable['lower'],variable['upper'],xtol=1e-6,maxiter=cfg['max_evaluations'])
+    residual=lambda x:evaluate([x])[cfg['metric']]-cfg['target']
+    try:
+        root=optimize.brentq(residual,variable['lower'],variable['upper'],xtol=1e-6,maxiter=cfg['max_evaluations'])
+    except ValueError:
+        solution=optimize.minimize_scalar(lambda x:abs(residual(x)),bounds=(variable['lower'],variable['upper']),
+            method='bounded',options={'maxiter':cfg['max_evaluations'],'xatol':min(1e-6,cfg['tolerance']/10)})
+        if not solution.success: raise ValueError('Bounded inverse target did not converge')
+        root=solution.x
     best=evaluate([root])
     if abs(best[cfg['metric']]-cfg['target'])>cfg['tolerance']: raise ValueError('Native inverse target tolerance was not met')
 elif len(cfg['variables'])==1 and not cfg['constraints']:
