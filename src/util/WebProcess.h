@@ -43,6 +43,7 @@ int ExitCode( int id );
 std::string TakeRequests();
 void Output( int id, const std::string &text );
 void Exit( int id, int code );
+void Release( int id );
 
 }
 

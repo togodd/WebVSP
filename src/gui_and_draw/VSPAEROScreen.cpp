@@ -1219,13 +1219,7 @@ void * monitorfun( void *data )
                 runflag = pu->IsRunning();
             }
 
-#ifdef WIN32
-            CloseHandle( pu->m_StdoutPipe[0] );
-            pu->m_StdoutPipe[0] = nullptr;
-#else
-            close( pu->m_StdoutPipe[0] );
-            pu->m_StdoutPipe[0] = -1;
-#endif
+            pu->CloseStdoutPipe();
             vs->GetScreenMgr()->SetUpdateFlag( true );
 
             free( buf );

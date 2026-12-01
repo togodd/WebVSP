@@ -56,6 +56,29 @@ ProcessUtil::ProcessUtil()
 #endif
 }
 
+void ProcessUtil::CloseStdoutPipe()
+{
+#ifdef WIN32
+    if ( m_StdoutPipe[PIPE_READ] )
+    {
+        CloseHandle( m_StdoutPipe[PIPE_READ] );
+        m_StdoutPipe[PIPE_READ] = nullptr;
+    }
+#elif defined( __EMSCRIPTEN__ )
+    if ( m_StdoutPipe[PIPE_READ] >= 0 )
+    {
+        WebProcess::Release( m_StdoutPipe[PIPE_READ] );
+        m_StdoutPipe[PIPE_READ] = -1;
+    }
+#else
+    if ( m_StdoutPipe[PIPE_READ] >= 0 )
+    {
+        close( m_StdoutPipe[PIPE_READ] );
+        m_StdoutPipe[PIPE_READ] = -1;
+    }
+#endif
+}
+
 #ifndef WIN32
 // Wrapper for handling arguments for exec*** routines.
 // Note, this automatically makes cmd the first argument in the list.
@@ -582,13 +605,7 @@ void MonitorProcess( FILE * logFile, ProcessUtil *process, const string &msgLabe
         MessageMgr::getInstance().Send( "ScreenMgr", nullptr, data );
     }
 
-#ifdef WIN32
-    CloseHandle( process->m_StdoutPipe[0] );
-    process->m_StdoutPipe[0] = nullptr;
-#else
-    close( process->m_StdoutPipe[0] );
-    process->m_StdoutPipe[0] = -1;
-#endif
+    process->CloseStdoutPipe();
 
     free( buf );
 }

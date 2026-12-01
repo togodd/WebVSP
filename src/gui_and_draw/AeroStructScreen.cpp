@@ -415,13 +415,7 @@ void * asmonitorfun( void *data )
             as->AddOutputText( "Done\n" );
             Fl::unlock();
 
-#ifdef WIN32
-            CloseHandle( pu->m_StdoutPipe[0] );
-            pu->m_StdoutPipe[0] = nullptr;
-#else
-            close( pu->m_StdoutPipe[0] );
-            pu->m_StdoutPipe[0] = -1;
-#endif
+            pu->CloseStdoutPipe();
             as->GetScreenMgr()->SetUpdateFlag( true );
 
             free( buf );

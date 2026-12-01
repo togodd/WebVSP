@@ -51,6 +51,7 @@ public:
     bool IsRunning();
 
     void ReadStdoutPipe(char * buf, int bufsize, BUF_READ_TYPE * nread );
+    void CloseStdoutPipe();
 
     static string PrettyCmd( const string &path, const string &cmd, const vector<string> &opts ); //returns a command string that could be used on the command line
 

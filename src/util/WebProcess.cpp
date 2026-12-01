@@ -11,6 +11,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <cstdint>
 #include <map>
 #include <mutex>
 
@@ -29,7 +30,8 @@ struct Proc
 std::mutex g_Mutex;
 std::map< int, Proc > g_Procs;
 std::string g_Requests; // JSON objects, comma separated
-int g_NextId = 1;
+int g_NextId = 10000;
+constexpr size_t MAX_PROC_OUTPUT = 2 * 1024 * 1024;
 
 std::string Quote( const std::string &s )
 {
@@ -137,7 +139,18 @@ void WebProcess::Output( int id, const std::string &text )
     auto it = g_Procs.find( id );
     if ( it != g_Procs.end() )
     {
-        it->second.out += text;
+        if ( text.size() >= MAX_PROC_OUTPUT )
+        {
+            it->second.out.assign( text.end() - MAX_PROC_OUTPUT, text.end() );
+        }
+        else
+        {
+            it->second.out += text;
+            if ( it->second.out.size() > MAX_PROC_OUTPUT )
+            {
+                it->second.out.erase( 0, it->second.out.size() - MAX_PROC_OUTPUT );
+            }
+        }
     }
 }
 
@@ -150,4 +163,10 @@ void WebProcess::Exit( int id, int code )
         it->second.running = false;
         it->second.code = code;
     }
+}
+
+void WebProcess::Release( int id )
+{
+    std::lock_guard< std::mutex > lock( g_Mutex );
+    g_Procs.erase( id );
 }
