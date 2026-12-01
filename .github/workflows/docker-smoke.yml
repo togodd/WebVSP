@@ -99,8 +99,7 @@ jobs:
           docker compose -p webvsp-ci up -d --wait --no-build
           ./deploy/docker/smoke.sh
           node deploy/docker/browser-smoke.mjs
-          WEBVSP_TEST_PAGE=http://127.0.0.1:8090 node web/frontend/scripts/e2e/agent-recovery-browser-check.mjs
-          WEBVSP_TEST_PAGE=http://127.0.0.1:8090 WEBVSP_TEST_PROD=1 WEBVSP_EXPECT_NATIVE_APPLY=1 node web/frontend/scripts/e2e/design-browser-check.mjs
+          WEBVSP_TEST_PAGE=http://127.0.0.1:8090 WEBVSP_TEST_PROD=1 node web/frontend/scripts/e2e/agent-vspkit.mjs
       - name: Stop smoke services
         if: always()
         run: docker compose -p webvsp-ci down

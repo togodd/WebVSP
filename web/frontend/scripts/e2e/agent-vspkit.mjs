@@ -5,7 +5,7 @@ import { nativeReopen } from './agent-concept-native-reopen.mjs'
 
 const origin = process.env.WEBVSP_TEST_PAGE ?? 'http://127.0.0.1:5197'
 assert.ok(['127.0.0.1', 'localhost'].includes(new URL(origin).hostname))
-assert.ok(!['8090', '8765'].includes(new URL(origin).port), 'Use a disposable workspace')
+assert.ok(process.env.WEBVSP_TEST_PROD === '1' || !['8090', '8765'].includes(new URL(origin).port), 'Use a disposable workspace')
 const browser = await chromium.launch({ executablePath: process.env.WEBVSP_TEST_CHROMIUM, args: ['--no-sandbox'] })
 const recipes = [
   { name: 'conventional', code: "vk.add_wing('Main',4,2); vk.add_fuselage('Body',3,.25,.3)" },
