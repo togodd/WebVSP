@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import signal
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -70,3 +71,15 @@ def terminate_process(process: subprocess.Popen, timeout: float = 15) -> None:
         except ProcessLookupError:
             pass
         process.wait(timeout=timeout)
+
+
+def terminate_processes(processes: list[subprocess.Popen], timeout: float = 15) -> None:
+    """Stop children in reverse launch order, so drivers die before their server."""
+    for process in reversed(list(processes)):
+        terminate_process(process, timeout=timeout)
+
+
+def cleanup_tree(path: Path | str | None, *, keep: bool = False) -> None:
+    """Delete a temporary tree unless the caller explicitly asks to preserve it."""
+    if path is not None and not keep:
+        shutil.rmtree(path, ignore_errors=True)

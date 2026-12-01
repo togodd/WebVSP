@@ -20,3 +20,23 @@ def test_memory_guard_has_a_three_gib_threshold_and_fails_early(monkeypatch):
     monkeypatch.setattr(guard, "available_memory_bytes", lambda: 1024 ** 3)
     with pytest.raises(SystemExit):
         guard.require_available_memory()
+
+
+def test_cleanup_tree_preserves_only_when_requested(tmp_path):
+    kept = tmp_path / "kept"
+    removed = tmp_path / "removed"
+    kept.mkdir()
+    removed.mkdir()
+    (kept / "agent.db").write_text("keep")
+    (removed / "agent.db").write_text("remove")
+    guard.cleanup_tree(kept, keep=True)
+    guard.cleanup_tree(removed)
+    assert (kept / "agent.db").read_text() == "keep"
+    assert not removed.exists()
+
+
+def test_processes_terminate_in_reverse_launch_order(monkeypatch):
+    seen = []
+    monkeypatch.setattr(guard, "terminate_process", lambda process, timeout=15: seen.append(process))
+    guard.terminate_processes(["server", "browser"], timeout=3)
+    assert seen == ["browser", "server"]
