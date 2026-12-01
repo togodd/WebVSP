@@ -41,6 +41,13 @@ describe('batch analysis views', () => {
     expect(analysisReceipts(sweep)).toEqual([sweep])
   })
 
+  it('uses a lone bounded digest as the data source when full data is absent', () => {
+    const [receipt] = analysisReceipts({ analysis: 'vspaero_sweep', digest: sweep })
+    expect(receipt.data).toBe(sweep)
+    expect(receipt.artifact_ref).toBe('sweep-json')
+    expect(receipt.products).toEqual(sweep.products)
+  })
+
   it('lazily fetches evidence only when spanwise coordinates are absent', () => {
     const [receipt] = analysisReceipts(payload)
     expect(needsEvidenceArtifact(receipt)).toBe(true)

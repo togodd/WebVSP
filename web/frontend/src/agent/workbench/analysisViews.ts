@@ -13,7 +13,24 @@ export type AnalysisReceipt = Record<string, unknown>
 export type AnalysisProduct = { artifact_ref: string; name: string }
 
 export function analysisReceipts(payload: Record<string, unknown>): AnalysisReceipt[] {
-  if (!Array.isArray(payload.batch)) return [payload]
+  if (!Array.isArray(payload.batch)) {
+    const digest = record(payload.digest)
+    // Some callers persist only the bounded digest for a single analysis. Use it
+    // as the compact native data source when the full receipt is absent.
+    if (Object.keys(digest).length && !Object.keys(record(payload.data)).length) {
+      return [{
+        ...digest,
+        ...payload,
+        analysis: payload.analysis ?? digest.analysis,
+        data: digest,
+        digest,
+        products: Array.isArray(payload.products) ? payload.products : digest.products,
+        artifact_ref: payload.artifact_ref ?? digest.artifact_ref,
+        effective_inputs: payload.effective_inputs ?? digest.effective_inputs,
+      }]
+    }
+    return [payload]
+  }
   return payload.batch.map((raw) => {
     const item = record(raw)
     const digest = record(item.digest)
