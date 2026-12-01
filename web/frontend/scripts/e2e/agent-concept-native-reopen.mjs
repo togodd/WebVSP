@@ -19,6 +19,14 @@ export async function nativeReopen(b64) {
     const timeout = setTimeout(() => { pending.delete(i); reject(Error(`Native reopen ${op} timeout`)) }, 30000)
     pending.set(i, { resolve, reject, timer: timeout, op: `${op} ${a}` }); vsp.call(i, op, a, b, n)
   })
+  // Keep the same native reads, but bound the queue and amortize the polling
+  // interval across a batch instead of paying it for every parameter.
+  const readParameters = async ids => {
+    const rows = []
+    for (let start = 0; start < ids.length; start += 64)
+      rows.push(...await Promise.all(ids.slice(start, start + 64).map(id => call('liveParmInfo', id))))
+    return rows
+  }
   const api = (name, shape, ...args) => call('liveApi', name,
     `${shape}\x1f${args.length};${args.map(value => `${new TextEncoder().encode(String(value)).length}:${value}`).join('')}`)
   try {
@@ -32,8 +40,7 @@ export async function nativeReopen(b64) {
     const model = await call('model'), geometry = []
     for (const g of model.geoms) {
       const parameters = [], airfoils = [], subsurfaces = [], xsecs = []
-      for (const p of await call('geomParmIDs', g.id)) {
-        const v = await call('liveParmInfo', p)
+      for (const v of await readParameters(await call('geomParmIDs', g.id))) {
         if (['TotalSpan','TotalArea','TotalChord','Length','Diameter','Sym_Planar_Flag','Sweep','Sweep_Location','Twist','X_Rel_Location','Y_Rel_Location','Z_Rel_Location','X_Rel_Rotation','Y_Rel_Rotation','Z_Rel_Rotation'].includes(v.name)) parameters.push(v)
       }
       for (const id of await call('liveSubSurfs', g.id)) {
@@ -43,8 +50,7 @@ export async function nativeReopen(b64) {
         const surfaces = await call('geomXSecs', g.id)
         for (const [surface_index, surface] of surfaces.entries()) for (const [section_index, section] of surface.xsecs.entries()) {
           const values = {}
-          for (const p of await call('xsecParmIDs', section)) {
-            const v = await call('liveParmInfo', p)
+          for (const v of await readParameters(await call('xsecParmIDs', section))) {
             if (['Camber','CamberLoc','ThickChord'].includes(v.name)) values[v.name] = v.value
           }
           airfoils.push({ surface_index, section_index, shape: await call('liveXSecShape', section), ...values })
@@ -54,8 +60,7 @@ export async function nativeReopen(b64) {
         const surfaces = await call('geomXSecs', g.id)
         for (const surface of surfaces) for (const section of surface.xsecs) {
           const values = {}
-          for (const id of await call('xsecParmIDs', section)) {
-            const p = await call('liveParmInfo', id)
+          for (const p of await readParameters(await call('xsecParmIDs', section))) {
             if (['Width','Height'].includes(p.name)) values[p.name] = p.value
           }
           // OpenVSP exposes the same physical dimensions directly even when the
@@ -72,15 +77,13 @@ export async function nativeReopen(b64) {
     }
     const settings = {}
     const containers = await api('FindContainersWithName','Vs','VSPAEROSettings')
-    if (containers.length===1) for (const id of await api('FindContainerParmIDs','Vs',containers[0])) {
-      const p=await call('liveParmInfo',id)
+    if (containers.length===1) for (const p of await readParameters(await api('FindContainerParmIDs','Vs',containers[0]))) {
       if(['Sref','bref','cref','Xcg','Ycg','Zcg','RefFlag','Vinf','Rho','MachStart','BetaStart'].includes(p.name)) settings[p.name]=p.value
     }
     const controls = []
     for (const id of await api('GetControlSurfaceGroupIDVec', 'V0')) {
       const parameters = []
-      for (const parm of await api('FindContainerParmIDs', 'Vs', id)) {
-        const value = await call('liveParmInfo', parm)
+      for (const value of await readParameters(await api('FindContainerParmIDs', 'Vs', id))) {
         if (value.name === 'DeflectionAngle' || value.name === 'ActiveFlag' || /^Surf_.*_Gain$/.test(value.name)) parameters.push(value)
       }
       controls.push({ id, parameters })
