@@ -3329,7 +3329,8 @@ void VSPAEROMgrSingleton::ReadStabFile( const string &filename, vector <string> 
             double value;
 
             // Parse if this is not a comment line
-            while ( !feof( fp ) && strncmp( data_string_array[0].c_str(), "#", 1 ) != 0 )
+            while ( !feof( fp ) && !data_string_array.empty() &&
+                    strncmp( data_string_array[0].c_str(), "#", 1 ) != 0 )
             {
                 if ( ( data_string_array.size() == 3 ) )
                 {

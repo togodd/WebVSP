@@ -3148,15 +3148,22 @@ void VSP_GEOM::ReadCart3DDataFromFile(char *Name, FILE *CART3D_File, FILE *TKEY_
 #                                                                              #
 ##############################################################################*/
 
+static void VSPGeomParseFailure( const char *message )
+{
+    fprintf( stderr, "VSPGeom parse failure: %s\n", message );
+    fflush( NULL );
+    exit( 1 );
+}
+
 void VSP_GEOM::ReadVSPGeomDataFromFile(char *Name, FILE *VSPGeom_File, FILE *VKEY_File)
 {
  
-    int i, j, k, n, DumInt, NumNodes, NumLoops, NumTris;
+    int i, j, k, n, DumInt, NumNodes = 0, NumLoops = 0, NumTris = 0;
     int Node, Node1, Node2, Node3, SurfaceID, SubSurfaceID, Done;
     int *SurfaceList, Found, CompID, SurfID, ThickThinDataExists, NumTriNodes;
     int *SurfaceIsUsed, NumberOfVSPSurfaces, ModelType, *OriginalSurfaceIsThick;
     int NumberOfRefineLevels, WakeNodes;    
-    int NumKuttaNodeLists, NumNodesInList, FileVersion;
+    int NumKuttaNodeLists = 0, NumNodesInList = 0, FileVersion = 1;
     char DumChar[MAX_CHAR_SIZE], DumChar2[MAX_CHAR_SIZE], Comma[MAX_CHAR_SIZE];
     char TempName[MAX_CHAR_SIZE], TempGIDName[MAX_CHAR_SIZE], Space[MAX_CHAR_SIZE], *Next;
     double x, y, z, u, v, w, u1, v1, u2, v2, u3, v3, Eps;
@@ -3169,7 +3176,10 @@ void VSP_GEOM::ReadVSPGeomDataFromFile(char *Name, FILE *VSPGeom_File, FILE *VKE
         
     // Read in first line and look for v2 files
     
-    fgets(DumChar,MAX_CHAR_SIZE,VSPGeom_File);
+    if ( fgets(DumChar,MAX_CHAR_SIZE,VSPGeom_File) == NULL )
+    {
+        VSPGeomParseFailure( "empty file" );
+    }
     
     FileVersion = 1;
     
@@ -3193,13 +3203,19 @@ void VSP_GEOM::ReadVSPGeomDataFromFile(char *Name, FILE *VSPGeom_File, FILE *VKE
     
     // Read in the number of levels
     
-    if ( FileVersion == 3 ) fscanf(VSPGeom_File,"%d",&NumberOfRefineLevels);
+    if ( FileVersion == 3 && fscanf(VSPGeom_File,"%d",&NumberOfRefineLevels) != 1 )
+    {
+        VSPGeomParseFailure( "missing refinement level count" );
+    }
     
     // Read in xyz data
     
     if ( FileVersion == 2 ) {
     
-       fscanf(VSPGeom_File,"%d",&NumNodes);
+       if ( fscanf(VSPGeom_File,"%d",&NumNodes) != 1 )
+       {
+          VSPGeomParseFailure( "missing node count" );
+       }
        
        printf("NumNodes: %d \n",NumNodes);
        
@@ -3207,7 +3223,10 @@ void VSP_GEOM::ReadVSPGeomDataFromFile(char *Name, FILE *VSPGeom_File, FILE *VKE
     
     else if ( FileVersion == 3 ) {
        
-       fscanf(VSPGeom_File,"%d %d %d",&NumNodes,&NumLoops,&WakeNodes);
+       if ( fscanf(VSPGeom_File,"%d %d %d",&NumNodes,&NumLoops,&WakeNodes) != 3 )
+       {
+          VSPGeomParseFailure( "missing v3 header counts" );
+       }
        
        printf("NumNodes: %d \n",NumNodes);       
        
@@ -3219,6 +3238,11 @@ void VSP_GEOM::ReadVSPGeomDataFromFile(char *Name, FILE *VSPGeom_File, FILE *VKE
        
        fflush(NULL);exit(1);
        
+    }
+
+    if ( NumNodes <= 0 || NumNodes > 100000000 )
+    {
+       VSPGeomParseFailure( "node count is outside the supported range" );
     }
     
     // Estimate the maximum number of grid levels
@@ -3239,7 +3263,10 @@ void VSP_GEOM::ReadVSPGeomDataFromFile(char *Name, FILE *VSPGeom_File, FILE *VKE
        
     for ( n = 1 ; n <= NumNodes ; n++ ) {
        
-       fscanf(VSPGeom_File,"%lf %lf %lf \n",&x,&y,&z);
+       if ( fscanf(VSPGeom_File,"%lf %lf %lf \n",&x,&y,&z) != 3 )
+       {
+          VSPGeomParseFailure( "truncated node coordinates" );
+       }
 
        Grid().NodeList(n).x() = x;
        Grid().NodeList(n).y() = y;
@@ -3273,7 +3300,10 @@ void VSP_GEOM::ReadVSPGeomDataFromFile(char *Name, FILE *VSPGeom_File, FILE *VKE
        
     // Read in the tri data
 
-    fscanf(VSPGeom_File,"%d\n",&NumLoops);
+    if ( fscanf(VSPGeom_File,"%d\n",&NumLoops) != 1 || NumLoops < 0 || NumLoops > 100000000 )
+    {
+       VSPGeomParseFailure( "invalid loop count" );
+    }
 
     printf("NumLoops: %d \n",NumLoops);    
 
@@ -3287,11 +3317,22 @@ void VSP_GEOM::ReadVSPGeomDataFromFile(char *Name, FILE *VSPGeom_File, FILE *VKE
        
     //   fscanf(VSPGeom_File,"%d %d %d %d \n",&DumInt, &Node1,&Node2,&Node3);
        
-       fgets(DumChar,MAX_CHAR_SIZE,VSPGeom_File);
+       if ( fgets(DumChar,MAX_CHAR_SIZE,VSPGeom_File) == NULL )
+       {
+          VSPGeomParseFailure( "truncated connectivity rows" );
+       }
 
        Next = strtok(DumChar,Space);
+       if ( Next == NULL )
+       {
+          VSPGeomParseFailure( "empty connectivity row" );
+       }
 
        NumTriNodes = atoi(Next);
+       if ( NumTriNodes < 3 || NumTriNodes > NumNodes )
+       {
+          VSPGeomParseFailure( "loop node count is outside the supported range" );
+       }
        
        Grid().LoopList(n).SizeNodeList(NumTriNodes);
                       
@@ -3300,8 +3341,16 @@ void VSP_GEOM::ReadVSPGeomDataFromFile(char *Name, FILE *VSPGeom_File, FILE *VKE
        for ( i = 1 ; i <= NumTriNodes ; i++ ) {
           
           Next = strtok(NULL,Space);
+          if ( Next == NULL )
+          {
+             VSPGeomParseFailure( "truncated loop node list" );
+          }
           
           Grid().LoopList(n).Node(i) = atoi(Next);
+          if ( Grid().LoopList(n).Node(i) < 1 || Grid().LoopList(n).Node(i) > NumNodes )
+          {
+             VSPGeomParseFailure( "loop node index is outside the node table" );
+          }
           
        }
 
@@ -3341,18 +3390,33 @@ void VSP_GEOM::ReadVSPGeomDataFromFile(char *Name, FILE *VSPGeom_File, FILE *VKE
              
        //fscanf(VSPGeom_File,"%d %d %lf %lf %lf %lf %lf %lf \n",&SurfaceID,&SubSurfaceID,&u1,&v1,&u2,&v2,&u3,&v3);
 
-       fgets(DumChar,MAX_CHAR_SIZE,VSPGeom_File);
+       if ( fgets(DumChar,MAX_CHAR_SIZE,VSPGeom_File) == NULL )
+       {
+          VSPGeomParseFailure( "truncated surface UV rows" );
+       }
        
-       Next = strtok(DumChar,Space); SurfaceID = atoi(Next);
-       Next = strtok(NULL,Space);    SubSurfaceID = atoi(Next);
+       Next = strtok(DumChar,Space);
+       if ( Next == NULL ) VSPGeomParseFailure( "missing surface ID" );
+       SurfaceID = atoi(Next);
+       if ( SurfaceID < 1 || SurfaceID > NumLoops )
+       {
+          VSPGeomParseFailure( "surface ID is outside the loop table" );
+       }
+       Next = strtok(NULL,Space);
+       if ( Next == NULL ) VSPGeomParseFailure( "missing subsurface ID" );
+       SubSurfaceID = atoi(Next);
 
        Grid().LoopList(n).Uc() = 0.;
        Grid().LoopList(n).Vc() = 0.;
 
        for ( i = 1 ; i <= Grid().LoopList(n).NumberOfNodes() ; i++ ) {
           
-          Next = strtok(NULL,Space); u = atof(Next);
-          Next = strtok(NULL,Space); v = atof(Next);          
+          Next = strtok(NULL,Space);
+          if ( Next == NULL ) VSPGeomParseFailure( "truncated surface UV coordinates" );
+          u = atof(Next);
+          Next = strtok(NULL,Space);
+          if ( Next == NULL ) VSPGeomParseFailure( "truncated surface UV coordinates" );
+          v = atof(Next);
             
           Grid().LoopList(n).U_Node(i) = u;
           Grid().LoopList(n).V_Node(i) = v;
@@ -3388,7 +3452,10 @@ void VSP_GEOM::ReadVSPGeomDataFromFile(char *Name, FILE *VSPGeom_File, FILE *VKE
        
        for ( n = 1 ; n <= NumLoops ; n++ ) {
           
-          fscanf(VSPGeom_File,"%d %d\n",&DumInt,&DumInt);
+          if ( fscanf(VSPGeom_File,"%d %d\n",&DumInt,&DumInt) != 2 )
+          {
+             VSPGeomParseFailure( "truncated parent rows" );
+          }
        
        }
        
@@ -3400,18 +3467,35 @@ void VSP_GEOM::ReadVSPGeomDataFromFile(char *Name, FILE *VSPGeom_File, FILE *VKE
     
     KuttaNodeList_ = new int[NumNodes + 1];
     
-    fscanf(VSPGeom_File,"%d",&NumKuttaNodeLists);
+    if ( fscanf(VSPGeom_File,"%d",&NumKuttaNodeLists) != 1 ||
+         NumKuttaNodeLists < 0 || NumKuttaNodeLists > NumNodes )
+    {
+       VSPGeomParseFailure( "invalid Kutta list count" );
+    }
 
     for ( j = 1 ; j <= NumKuttaNodeLists ; j++ ) {
     
        int WakePartNum;
        // Read in the Kutta nodes in this list
-       fscanf(VSPGeom_File,"%d %d",&NumNodesInList, &WakePartNum);
+       if ( fscanf(VSPGeom_File,"%d %d",&NumNodesInList, &WakePartNum) != 2 )
+       {
+          VSPGeomParseFailure( "truncated Kutta list header" );
+       }
 
        bool BodyWakeFlag = false;
+       if ( NumNodesInList < -NumNodes || NumNodesInList > NumNodes )
+       {
+          VSPGeomParseFailure( "Kutta node count is outside the node table" );
+       }
        if ( NumNodesInList < 0 ) {
           NumNodesInList = -NumNodesInList;
           BodyWakeFlag = true;
+       }
+
+       if ( NumNodesInList < 0 || NumNodesInList > NumNodes ||
+            NumberOfKuttaNodes_ + NumNodesInList > NumNodes )
+       {
+          VSPGeomParseFailure( "Kutta node list exceeds the node table" );
        }
        
       printf("NumNodesInList: %d \n",NumNodesInList);fflush(NULL);
@@ -3420,7 +3504,15 @@ void VSP_GEOM::ReadVSPGeomDataFromFile(char *Name, FILE *VSPGeom_File, FILE *VKE
           
           for ( i = 1 ; i <= NumNodesInList ; i++ ) {
              
-             fscanf(VSPGeom_File,"%d",&(KuttaNodeList_[++NumberOfKuttaNodes_]));
+             if ( fscanf(VSPGeom_File,"%d",&(KuttaNodeList_[++NumberOfKuttaNodes_])) != 1 )
+             {
+                VSPGeomParseFailure( "truncated Kutta node list" );
+             }
+             if ( KuttaNodeList_[NumberOfKuttaNodes_] < 1 ||
+                  KuttaNodeList_[NumberOfKuttaNodes_] > NumNodes )
+             {
+                VSPGeomParseFailure( "Kutta node index is outside the node table" );
+             }
              
              printf("KuttaNodeList_[%d]: %d \n",NumberOfKuttaNodes_,KuttaNodeList_[NumberOfKuttaNodes_]);
              
@@ -3428,7 +3520,7 @@ void VSP_GEOM::ReadVSPGeomDataFromFile(char *Name, FILE *VSPGeom_File, FILE *VKE
           
        }
 
-       if ( KuttaNodeList_[NumberOfKuttaNodes_] == KuttaNodeList_[1] ) {
+       if ( NumNodesInList > 0 && KuttaNodeList_[NumberOfKuttaNodes_] == KuttaNodeList_[1] ) {
           
           printf("Kutta node list %d is periodic per OpenVSP... \n",j);
           
