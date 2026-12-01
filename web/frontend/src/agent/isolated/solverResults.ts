@@ -178,7 +178,9 @@ export async function readSweepResults(
           log10_max_residual: NaN,
           wake_iteration: 0,
           history_id: id,
-          invalid: 'VSPAERO produced a non-finite coefficient for this case',
+          invalid: 'VSPAERO produced a non-finite coefficient for this case. ' +
+            `GeomSet=${geometryInputs.GeomSet}, ThinGeomSet=${geometryInputs.ThinGeomSet}. ` +
+            'Check whether thick bodies entered ThinGeomSet or whether surfaces are coincident/intersecting.',
         }
       }
       const index = h.WakeIter.length - 1

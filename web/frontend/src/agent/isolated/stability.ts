@@ -19,6 +19,7 @@ export async function solverProducts(engine: IsolatedEngine): Promise<NonNullabl
 export async function readStability(engine: IsolatedEngine, request: Extract<WorkerRequest, { kind: 'sweep' }>, digest: string,
   root: string, meshSha256: string, sweep: Record<string, string | number>, geometry: Record<string, string | number>): Promise<IsolatedStabilityResult> {
   if (!engine.launch?.args.includes('-stab')) throw new Error('The native solver did not run stability mode')
+  const setContext = `GeomSet=${geometry.GeomSet}, ThinGeomSet=${geometry.ThinGeomSet}`
   const setup = (name: string) => {
     const lines = engine.launch!.setup.split('\n').filter(line => line.startsWith(`${name} = `))
     const value = Number(lines[0]?.slice(name.length + 3))
@@ -32,7 +33,7 @@ export async function readStability(engine: IsolatedEngine, request: Extract<Wor
     const name = await engine.call<string>('liveResultName', id)
     if (name === 'VSPAERO_History') {
       const { value } = await engine.call<{ value: number[] }>('liveResultValues', id, 'log10( MaxResidual )')
-      if (!value.length || !value.every(finite)) throw new Error('Missing finite stability convergence history')
+      if (!value.length || !value.every(finite)) throw new Error(`Missing finite stability convergence history (${setContext})`)
       convergence.push({ history_id: id, max_log10_residual: value[value.length - 1] })
     }
     if (name !== 'VSPAERO_Stab') continue
@@ -41,7 +42,8 @@ export async function readStability(engine: IsolatedEngine, request: Extract<Wor
     for (const name of names) fields[name] = (await engine.call<{ value: unknown }>('liveResultValues', id, name)).value
     const scalar = (name: string) => {
       const values = fields[name]
-      if (!Array.isArray(values) || values.length !== 1 || !finite(values[0])) throw new Error(`Missing finite native stability field ${name}`)
+      if (!Array.isArray(values) || values.length !== 1 || !finite(values[0]))
+        throw new Error(`Missing finite native stability field ${name} (${setContext})`)
       return values[0]
     }
     for (const name of ['FC_AoA_','FC_Beta_','FC_Mach_','FC_Sref_','FC_Bref_','FC_Cref_']) scalar(name)

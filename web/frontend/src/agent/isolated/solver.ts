@@ -4,6 +4,19 @@ import type { ModelQueries } from './model'
 import type { IsolatedSweepResult, IsolatedStabilityResult, WorkerRequest } from './types'
 import { readStability, solverProducts } from './stability'
 import { BASE, DOUBLE, finite, INT, MESH, packet, sha256, STRING, SWEEP } from './utils'
+
+export function geometrySetProblem(geomSet: number, thinGeomSet: number): string | null {
+  if (geomSet === -1 && thinGeomSet === -1) {
+    return 'Both GeomSet and ThinGeomSet are -1 (empty). Use GeomSet=0 (SET_ALL) or 1 (SET_SHOWN) ' +
+      'with ThinGeomSet=-1 for thick-only, or GeomSet=-1 with ThinGeomSet=0 for thin-only.'
+  }
+  if (geomSet === thinGeomSet) {
+    return `VSPAERO thick and thin geometry both use set ${geomSet}; ` +
+      'use a different thin set or -1 for thick-only before submitting.'
+  }
+  return null
+}
+
 export async function runSweep(
   engine: IsolatedEngine,
   model: ModelQueries,
@@ -144,12 +157,8 @@ export async function runSweep(
     ThinGeomSet: thinSetOverride ?? sweepInputs.ThinGeomSet,
     Symmetry: sweepInputs.Symmetry,
   }))
-  if (geometryInputs.GeomSet === geometryInputs.ThinGeomSet) {
-    throw new Error(
-      `VSPAERO thick and thin geometry both use set ${geometryInputs.GeomSet}; ` +
-        'pass thin_geom_set=-1 for thick-only or a different thin set before submitting.',
-    )
-  }
+  const setProblem = geometrySetProblem(Number(geometryInputs.GeomSet), Number(geometryInputs.ThinGeomSet))
+  if (setProblem) throw new Error(setProblem)
   const meshId = await call<string>('liveAnalysisRun', MESH)
   if (!meshId) throw new Error('OpenVSP did not return VSPAERO geometry results')
   const mesh = new Uint8Array(fs.readFile(`${BASE}.vspgeom`))
