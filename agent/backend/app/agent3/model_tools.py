@@ -209,21 +209,22 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
 
 
 def action_schema(registry, args):
-    if set(args) != {'tool','action'}:
+    if not isinstance(args, dict) or not set(args) <= {'tool','action'} or not isinstance(args.get('tool'), str):
         raise ToolError('Provide a known model tool and action.',code='INVALID_SCHEMA_REQUEST')
-    target = None
-    if args['tool'] == 'vsp_analyze':
+    target = args['tool'] if registry.get(args['tool']) else None
+    if args['tool'] == 'vsp_analyze' and 'action' in args:
         from app.agent3.design.analysis_tool import ANALYSES
         if args['action'] in ANALYSES:
             target = 'vsp_analyze'
     if target is None:
-        if args['tool'] not in ACTIONS or args['action'] not in ACTIONS[args['tool']]:
+        action = args.get('action')
+        if args['tool'] not in ACTIONS or action not in ACTIONS[args['tool']]:
             raise ToolError('Provide a known model tool and action.',code='INVALID_SCHEMA_REQUEST')
-        target = ACTIONS[args['tool']][args['action']]
+        target = ACTIONS[args['tool']][action]
     spec = registry.get(target)
     if spec is None:
         raise ToolError('Schema action unavailable in this run.',code='ACTION_UNAVAILABLE')
-    return {'tool':args['tool'],'action':args['action'],'schema':spec.parameters,'description':spec.description,
+    return {'tool':args['tool'],'action':args.get('action','direct'),'schema':spec.parameters,'description':spec.description,
             'effect':spec.effect,'approval':spec.approval}
 
 

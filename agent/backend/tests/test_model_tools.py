@@ -132,3 +132,10 @@ def test_schema_discovery_and_unknown_actions_dispatch_no_native_effect(registry
     native = json.loads(native_schema)
     assert native['ok'] and native['data']['action'] == 'wave_drag'
     assert 'NativeOptions' in native['data']['schema']['$defs']
+    direct_schema = _tool_from_spec(tool, registry, 'thread').invoke({
+        'action': 'schema',
+        'arguments': {'tool': 'constraint_analysis'},
+    })
+    direct = json.loads(direct_schema)
+    assert direct['ok'] and direct['data']['action'] == 'direct'
+    assert 'rotor' in direct['data']['schema']['properties']
