@@ -4,7 +4,7 @@ import json
 from typing import Literal
 from pydantic import Field, field_validator, model_validator
 from app.agent3.convergence import CONCEPT_MAX_LOG10_RESIDUAL
-from app.agent3.engineering_tools import Identifier, Number, Strict, _result
+from app.agent3.engineering_tools import Identifier, Number, ScopeError, Strict, _result
 from .python_tool import PythonInput, execute as execute_python
 
 
@@ -137,8 +137,49 @@ objectives = {}
 geometry_key = None
 geometry_preparations = 0
 clean_bytes = None
+panel_parameter_names = {
+    'Span', 'ProjectedSpan', 'Area', 'Root_Chord', 'Tip_Chord', 'Avg_Chord',
+    'Taper', 'Sweep', 'Sweep_Location', 'Dihedral', 'Twist',
+}
 metrics = {cfg.get('metric'),*[c['metric'] for c in cfg.get('constraints',[])]}
 metric_names = {'cl':'CLtot','cd':'CDtot','cmy':'CMytot','ld':'L/D'}
+def validate_study_parameters():
+    wing_geoms = [
+        geom for geom in vsp.FindGeoms()
+        if vsp.GetGeomTypeName(geom).lower() == 'wing'
+    ]
+    for variable in cfg.get('variables', []):
+        parameter_id = variable['parameter_ref']
+        if not vsp.ValidParm(parameter_id):
+            raise ValueError('STUDY_INVALID_PARAMETER: '+str(parameter_id))
+        name = vsp.GetParmName(parameter_id)
+        display_group = vsp.GetParmDisplayGroupName(parameter_id)
+        if name not in panel_parameter_names or display_group != 'XSec_0':
+            continue
+        owner = next((
+            geom for geom in wing_geoms
+            if parameter_id in vsp.GetGeomParmIDs(geom)
+        ), None)
+        if owner is None:
+            continue
+        replacement = next((
+            candidate for candidate in vsp.GetGeomParmIDs(owner)
+            if vsp.GetParmName(candidate) == name
+            and vsp.GetParmDisplayGroupName(candidate) == 'XSec_1'
+            and vsp.GetParmActiveFlag(candidate)
+        ), None)
+        if replacement:
+            raise ValueError(
+                'STUDY_NON_DRIVING_SOURCE_STATION: '
+                f'XSec_0.{name} does not drive the wing panel. '
+                f'Use XSec_1.{name} id={replacement} '
+                f'current={vsp.GetParmVal(replacement):.12g} and set bounds in that variable.'
+            )
+        raise ValueError(
+            'STUDY_NON_DRIVING_SOURCE_STATION: '
+            f'XSec_0.{name} does not drive the wing panel and no XSec_1 replacement was found.'
+        )
+validate_study_parameters()
 def value(rid, name):
     values = vsp.GetDoubleResults(rid, name)
     if not values or not all(math.isfinite(v) for v in values):
@@ -243,6 +284,41 @@ def evaluate(x,trim=False):
     return row
 '''
 
+_STUDY_FAILURE_MARKERS = {
+    'STUDY_NON_DRIVING_SOURCE_STATION': (
+        "Use the reported XSec_1 parameter ID and its current value when defining study bounds.",
+    ),
+    'STUDY_ZERO_SENSITIVITY': (
+        "Select a native parameter that changes the requested metric; inspect the controlling panel driver first.",
+    ),
+    'STUDY_TARGET_NOT_BRACKETED': (
+        "Move or expand the bounds so the sampled metric range contains the target.",
+    ),
+    'STUDY_BUDGET_EXHAUSTED': (
+        "Increase max_evaluations or provide a tighter bracket around a measured crossing.",
+    ),
+    'STUDY_INVALID_PARAMETER': (
+        "Re-inspect the frozen snapshot and use an active native parameter ID from that exact model.",
+    ),
+}
+
+
+def study_scope_error(error: Exception) -> ScopeError | None:
+    """Translate a controlled native-study failure into an actionable tool error."""
+    text = str(error)
+    for marker, next_action in _STUDY_FAILURE_MARKERS.items():
+        if marker not in text:
+            continue
+        detail = text.split(marker, 1)[1]
+        detail = detail.split(' | Error:', 1)[0].strip().splitlines()[0]
+        return ScopeError(
+            'INVALID_ARGUMENT',
+            f"{marker}: {detail}",
+            next_action,
+            study_error=marker,
+        )
+    return None
+
 
 def study_code(args: StudyInput | TrimInput) -> str:
     config = args.model_dump(exclude={'snapshot_ref'},exclude_none=True)
@@ -275,22 +351,96 @@ def feasible(row):
     return all(('lower' not in c or row[c['metric']]>=c['lower']-cfg['tolerance']) and
         ('upper' not in c or row[c['metric']]<=c['upper']+cfg['tolerance']) for c in cfg['constraints'])
 variable=cfg['variables'][0]
+def zero_sensitivity(rows):
+    values=[row[cfg['metric']] for row in rows]
+    scale=max(1.,*(abs(value) for value in values))
+    return max(values)-min(values)<=1e-12*scale
+def solve_target():
+    lower=float(variable['lower'])
+    upper=float(variable['upper'])
+    low=evaluate([lower])
+    high=evaluate([upper])
+    low_residual=low[cfg['metric']]-cfg['target']
+    high_residual=high[cfg['metric']]-cfg['target']
+    candidates=[low,high]
+    if zero_sensitivity(candidates):
+        raise ValueError(
+            'STUDY_ZERO_SENSITIVITY: variable had no effect on '+cfg['metric']+
+            f' over [{lower:g}, {upper:g}]; observed={low[cfg["metric"]]:.12g}. '
+            'Check that it is the selected native driver and is not recomputed by the wing driver group.'
+        )
+    best=min(candidates,key=lambda row:abs(row[cfg['metric']]-cfg['target']))
+    if low_residual==0 or high_residual==0:
+        return low if low_residual==0 else high
+    if low_residual*high_residual>0:
+        midpoint=(lower+upper)/2
+        middle=evaluate([midpoint])
+        middle_residual=middle[cfg['metric']]-cfg['target']
+        candidates.append(middle)
+        if zero_sensitivity(candidates):
+            raise ValueError(
+                'STUDY_ZERO_SENSITIVITY: variable had no effect on '+cfg['metric']+
+                f' across lower, midpoint and upper bounds; observed={low[cfg["metric"]]:.12g}.'
+            )
+        points=sorted((
+            (lower,low_residual),
+            (midpoint,middle_residual),
+            (upper,high_residual),
+        ))
+        bracket=next((
+            ((x0,r0),(x1,r1))
+            for (x0,r0),(x1,r1) in zip(points,points[1:])
+            if r0==0 or r1==0 or r0*r1<0
+        ),None)
+        if bracket is None:
+            observed=[row[cfg['metric']] for row in (low,middle,high)]
+            raise ValueError(
+                'STUDY_TARGET_NOT_BRACKETED: target='+str(cfg['target'])+
+                f' observed={observed}; expand or move the native bounds before retrying.'
+            )
+        (left_x,left_residual),(right_x,right_residual)=bracket
+    else:
+        left_x,left_residual=lower,low_residual
+        right_x,right_residual=upper,high_residual
+    best=min(candidates,key=lambda row:abs(row[cfg['metric']]-cfg['target']))
+    while abs(best[cfg['metric']]-cfg['target'])>cfg['tolerance']:
+        if len(samples)>=cfg['max_evaluations']:
+            raise ValueError(
+                'STUDY_BUDGET_EXHAUSTED: target residual='+
+                f'{best[cfg["metric"]]-cfg["target"]:.12g} after {len(samples)} evaluations.'
+            )
+        if abs(right_residual-left_residual)<=1e-15:
+            candidate=(left_x+right_x)/2
+        else:
+            candidate=left_x-left_residual*(right_x-left_x)/(right_residual-left_residual)
+        width=right_x-left_x
+        if not left_x<candidate<right_x or min(candidate-left_x,right_x-candidate)<width*1e-10:
+            candidate=(left_x+right_x)/2
+        row=evaluate([candidate])
+        residual=row[cfg['metric']]-cfg['target']
+        best=min((best,row),key=lambda item:abs(item[cfg['metric']]-cfg['target']))
+        if residual==0:
+            break
+        if left_residual*residual<0:
+            right_x,right_residual=candidate,residual
+        else:
+            left_x,left_residual=candidate,residual
+    if abs(best[cfg['metric']]-cfg['target'])>cfg['tolerance']:
+        raise ValueError('STUDY_BUDGET_EXHAUSTED: inverse target tolerance was not met.')
+    return best
 if cfg['method']=='grid':
     for x in itertools.product(*[np.linspace(v['lower'],v['upper'],v['points']) for v in cfg['variables']]): evaluate(x)
+    if zero_sensitivity(list(objectives.values())):
+        raise ValueError(
+            'STUDY_ZERO_SENSITIVITY: every sampled value of '+cfg['metric']+
+            f' equals {next(iter(objectives.values()))[cfg["metric"]]:.12g}. '
+            'The selected parameter does not currently drive this objective.'
+        )
     valid=[row for row in objectives.values() if feasible(row)]
     if not valid: raise ValueError('No sampled design satisfies the declared constraints')
     best=min(valid,key=lambda row:abs(row[cfg['metric']]-cfg['target']) if 'target' in cfg else row[cfg['metric']])
 elif cfg['method']=='target':
-    residual=lambda x:evaluate([x])[cfg['metric']]-cfg['target']
-    try:
-        root=optimize.brentq(residual,variable['lower'],variable['upper'],xtol=1e-6,maxiter=cfg['max_evaluations'])
-    except ValueError:
-        solution=optimize.minimize_scalar(lambda x:abs(residual(x)),bounds=(variable['lower'],variable['upper']),
-            method='bounded',options={'maxiter':cfg['max_evaluations'],'xatol':min(1e-6,cfg['tolerance']/10)})
-        if not solution.success: raise ValueError('Bounded inverse target did not converge')
-        root=solution.x
-    best=evaluate([root])
-    if abs(best[cfg['metric']]-cfg['target'])>cfg['tolerance']: raise ValueError('Native inverse target tolerance was not met')
+    best=solve_target()
 elif len(cfg['variables'])==1 and not cfg['constraints']:
     sign=-1 if cfg['method']=='maximize' else 1
     solution=optimize.minimize_scalar(lambda x:sign*evaluate([x])[cfg['metric']],bounds=(variable['lower'],variable['upper']),method='bounded',options={'maxiter':cfg['max_evaluations']-2,'xatol':cfg['tolerance']})
@@ -326,7 +476,16 @@ print('WEBVSP_STUDY_REPORT='+json.dumps(report,allow_nan=False))
 
 
 def execute(tools,args: StudyInput | TrimInput):
-    result = execute_python(tools,PythonInput(snapshot_ref=args.snapshot_ref,code=study_code(args),label='Controlled trim' if isinstance(args,TrimInput) else 'Native design study'),api='study')
+    try:
+        result = execute_python(tools,PythonInput(
+            snapshot_ref=args.snapshot_ref,
+            code=study_code(args),
+            label='Controlled trim' if isinstance(args,TrimInput) else 'Native design study',
+        ),api='study')
+    except Exception as error:
+        if translated := study_scope_error(error):
+            raise translated from error
+        raise
     lines = [line.removeprefix('WEBVSP_STUDY_REPORT=') for line in result.data['stdout'].splitlines() if line.startswith('WEBVSP_STUDY_REPORT=')]
     if len(lines)!=1: raise ValueError('Missing unique native study report')
     report = json.loads(lines[0])

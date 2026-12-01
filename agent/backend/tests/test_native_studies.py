@@ -1,6 +1,11 @@
 import pytest
 from pydantic import ValidationError
-from app.agent3.design.study_tool import StudyInput, TrimInput, study_code
+from app.agent3.design.study_tool import (
+    StudyInput,
+    TrimInput,
+    study_code,
+    study_scope_error,
+)
 
 
 def test_study_enforces_bounded_native_budget_and_unique_parameters():
@@ -68,3 +73,36 @@ def test_study_accepts_common_geometry_parameter_prefix():
         'alpha_deg': 0.,
     })
     assert study.variables[0].parameter_ref == 'parm123'
+
+
+def test_geometry_study_code_rejects_non_driving_source_station_and_uses_bounded_search():
+    study = StudyInput.model_validate({
+        'snapshot_ref': 'base',
+        'method': 'target',
+        'variables': [{'parameter_ref': 'root', 'lower': .4, 'upper': .8}],
+        'metric': 'TotalArea',
+        'metric_geometry_id': 'wing',
+        'target': 2.2,
+        'alpha_deg': 0.,
+        'max_evaluations': 6,
+    })
+    code = study_code(study)
+    assert 'validate_study_parameters()' in code
+    assert 'STUDY_NON_DRIVING_SOURCE_STATION' in code
+    assert 'STUDY_ZERO_SENSITIVITY' in code
+    assert 'STUDY_TARGET_NOT_BRACKETED' in code
+    assert 'optimize.brentq' not in code
+    assert 'def solve_target():' in code
+
+
+def test_controlled_study_failures_become_actionable_scope_errors():
+    translated = study_scope_error(ValueError(
+        'ANALYSIS_START_FAILED: Isolated Python failed: ValueError: '
+        'STUDY_NON_DRIVING_SOURCE_STATION: XSec_0.Root_Chord does not drive the wing panel. '
+        'Use XSec_1.Root_Chord id=parm current=0.5 | Error: context'
+    ))
+    assert translated is not None
+    assert translated.code == 'INVALID_ARGUMENT'
+    assert translated.details['study_error'] == 'STUDY_NON_DRIVING_SOURCE_STATION'
+    assert 'XSec_1.Root_Chord' in str(translated)
+    assert study_scope_error(ValueError('unrelated failure')) is None
