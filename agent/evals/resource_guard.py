@@ -11,9 +11,13 @@ import os
 import shutil
 import signal
 import subprocess
+import threading
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 MIN_AVAILABLE_BYTES = 3 * 1024 ** 3
+WATCHDOG_MIN_AVAILABLE_BYTES = int(2.5 * 1024 ** 3)
+WATCHDOG_MAX_TREE_RSS_BYTES = int(4.5 * 1024 ** 3)
 
 
 def parse_meminfo(text: str) -> int | None:
@@ -83,3 +87,105 @@ def cleanup_tree(path: Path | str | None, *, keep: bool = False) -> None:
     """Delete a temporary tree unless the caller explicitly asks to preserve it."""
     if path is not None and not keep:
         shutil.rmtree(path, ignore_errors=True)
+
+
+def _children(pid: int) -> list[int]:
+    try:
+        raw = Path(f"/proc/{pid}/task/{pid}/children").read_text().split()
+        return [int(value) for value in raw]
+    except (OSError, ValueError):
+        return []
+
+
+def process_tree_rss(pid: int) -> int:
+    total = 0
+    pending = [pid]
+    seen = set()
+    while pending:
+        current = pending.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        try:
+            for line in Path(f"/proc/{current}/status").read_text().splitlines():
+                if line.startswith("VmRSS:"):
+                    total += int(line.split()[1]) * 1024
+                    break
+        except (OSError, ValueError, IndexError):
+            pass
+        pending.extend(_children(current))
+    return total
+
+
+def kill_processes(processes: Iterable[subprocess.Popen], timeout: float = 5) -> None:
+    for process in reversed(list(processes)):
+        if process.poll() is not None:
+            continue
+        try:
+            if os.name == "posix":
+                os.killpg(process.pid, signal.SIGKILL)
+            else:
+                process.kill()
+        except ProcessLookupError:
+            pass
+        try:
+            process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            pass
+
+
+class MemoryWatchdog:
+    """Stop a long evaluation before WSL reaches an unrecoverable OOM."""
+
+    def __init__(
+        self,
+        processes: Callable[[], Iterable[subprocess.Popen | int]],
+        *,
+        interval: float = 1.0,
+        min_available: int = WATCHDOG_MIN_AVAILABLE_BYTES,
+        max_tree_rss: int = WATCHDOG_MAX_TREE_RSS_BYTES,
+        memory: Callable[[], int | None] = available_memory_bytes,
+        rss: Callable[[int], int] = process_tree_rss,
+        on_trigger: Callable[[str], None] | None = None,
+    ):
+        self.processes = processes
+        self.interval = interval
+        self.min_available = min_available
+        self.max_tree_rss = max_tree_rss
+        self.memory = memory
+        self.rss = rss
+        self.on_trigger = on_trigger
+        self.reason: str | None = None
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def check(self) -> str | None:
+        available = self.memory()
+        if available is not None and available < self.min_available:
+            return f"MemAvailable {available / 1024 ** 3:.2f} GiB < {self.min_available / 1024 ** 3:.2f} GiB"
+        pids = [item.pid if hasattr(item, "pid") else int(item) for item in self.processes()]
+        total = sum(self.rss(pid) for pid in pids)
+        if total > self.max_tree_rss:
+            return f"process tree RSS {total / 1024 ** 3:.2f} GiB > {self.max_tree_rss / 1024 ** 3:.2f} GiB"
+        return None
+
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._loop, name="eval-memory-watchdog", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread:
+            self._thread.join(timeout=max(1.0, self.interval * 2))
+
+    def _loop(self) -> None:
+        while not self._stop.wait(self.interval):
+            reason = self.check()
+            if reason:
+                self.reason = reason
+                if self.on_trigger:
+                    self.on_trigger(reason)
+                return

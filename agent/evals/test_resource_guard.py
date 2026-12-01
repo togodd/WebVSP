@@ -47,3 +47,24 @@ def test_outer_benchmark_requests_a_preserved_frozen_tree(tmp_path):
     command = optimization_command("C1", tmp_path / "out", "480000", tmp_path / "source")
     assert command[-1] == "--keep-frozen"
     assert command[command.index("--cases") + 1] == "C1"
+
+
+def test_memory_watchdog_triggers_on_low_memory_and_large_process_tree():
+    low = guard.MemoryWatchdog(
+        list,
+        memory=lambda: guard.WATCHDOG_MIN_AVAILABLE_BYTES - 1,
+        rss=lambda _pid: 0,
+    )
+    assert "MemAvailable" in low.check()
+    large = guard.MemoryWatchdog(
+        lambda: [123],
+        memory=lambda: guard.WATCHDOG_MIN_AVAILABLE_BYTES * 2,
+        rss=lambda _pid: guard.WATCHDOG_MAX_TREE_RSS_BYTES + 1,
+    )
+    assert "process tree RSS" in large.check()
+    healthy = guard.MemoryWatchdog(
+        lambda: [123],
+        memory=lambda: guard.WATCHDOG_MIN_AVAILABLE_BYTES * 2,
+        rss=lambda _pid: guard.WATCHDOG_MAX_TREE_RSS_BYTES - 1,
+    )
+    assert healthy.check() is None
