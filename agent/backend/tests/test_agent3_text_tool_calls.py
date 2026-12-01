@@ -1,10 +1,15 @@
 import json
+import time
 from types import SimpleNamespace
 
+from fastapi.testclient import TestClient
 from langchain.agents.middleware import ModelResponse
 from langchain_core.messages import AIMessage
 
 from app.agent3.text_tool_calls import TextToolCallMiddleware, parse_dsml_tool_calls
+from app.api.main import create_app
+from app.config import Settings
+from tests.test_agent3_save_guard import ScriptedModel
 
 
 def _sample():
@@ -50,3 +55,37 @@ def test_dsml_middleware_never_executes_a_withheld_tool():
     message = result.result[0]
     assert message.tool_calls == []
     assert "DSML" in message.content
+
+
+def test_text_encoded_call_executes_through_the_real_agent_graph(tmp_path):
+    bar = "\uff5c"
+    text_call = (
+        "先执行确定性计算。\n"
+        f"<{bar}DSML{bar} calls>\n"
+        f"<{bar}DSML{bar} invoke name=\"calculate\">\n"
+        f"<{bar}DSML{bar} parameter name=\"expression\" string=\"true\">1 + 2</{bar}DSML{bar} parameter>\n"
+        f"</{bar}DSML{bar} invoke>\n"
+        f"</{bar}DSML{bar} calls>"
+    )
+    with TestClient(create_app(Settings(tmp_path).ensure())) as client:
+        state = client.app.state.agent
+        state.a3llm_override = ScriptedModel(replies=[
+            AIMessage(content=text_call),
+            AIMessage(content="计算结果为 3。"),
+        ])
+        project = client.post("/api/projects", json={"name": "text tool"}).json()["id"]
+        thread = client.post("/api/agent3/threads", json={"project_id": project}).json()["id"]
+        run = client.post(
+            f"/api/agent3/threads/{thread}/turns",
+            json={"text": "计算 1 + 2"},
+        ).json()["run"]["id"]
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline and state.a3store.get_run(run).status in {"queued", "running"}:
+            time.sleep(.02)
+        events = state.a3store.list_events(thread)
+        results = [event.payload for event in events if event.run_id == run and event.type == "tool_result"]
+        assert [(result["tool"], result["ok"]) for result in results] == [("calculate", True)]
+        answers = [event.payload["content"] for event in events
+                   if event.run_id == run and event.type == "assistant_message"
+                   and event.payload.get("source") != "runtime"]
+        assert answers[-1] == "计算结果为 3。"
