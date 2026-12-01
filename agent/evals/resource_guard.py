@@ -18,6 +18,7 @@ from pathlib import Path
 MIN_AVAILABLE_BYTES = 3 * 1024 ** 3
 WATCHDOG_MIN_AVAILABLE_BYTES = int(2.5 * 1024 ** 3)
 WATCHDOG_MAX_TREE_RSS_BYTES = int(4.5 * 1024 ** 3)
+MAX_TMP_PATH = 60
 
 
 def parse_meminfo(text: str) -> int | None:
@@ -87,6 +88,14 @@ def cleanup_tree(path: Path | str | None, *, keep: bool = False) -> None:
     """Delete a temporary tree unless the caller explicitly asks to preserve it."""
     if path is not None and not keep:
         shutil.rmtree(path, ignore_errors=True)
+
+
+def normalize_tmp_environment(environ=None) -> None:
+    """Keep Chromium's Unix socket path below the platform limit."""
+    environ = os.environ if environ is None else environ
+    for key in ("TMPDIR", "TMP", "TEMP"):
+        if len(str(environ.get(key, ""))) > MAX_TMP_PATH:
+            environ[key] = "/tmp" if os.name == "posix" else environ.get(key, "")
 
 
 def _children(pid: int) -> list[int]:

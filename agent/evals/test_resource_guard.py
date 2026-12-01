@@ -68,3 +68,12 @@ def test_memory_watchdog_triggers_on_low_memory_and_large_process_tree():
         rss=lambda _pid: guard.WATCHDOG_MAX_TREE_RSS_BYTES - 1,
     )
     assert healthy.check() is None
+
+
+def test_overlong_tmp_paths_are_normalized():
+    env = {"TMPDIR": "/very/long/" + "x" * 80, "TMP": "/short", "TEMP": "/another/" + "y" * 80}
+    guard.normalize_tmp_environment(env)
+    if guard.os.name == "posix":
+        assert env["TMPDIR"] == "/tmp"
+        assert env["TEMP"] == "/tmp"
+    assert env["TMP"] == "/short"

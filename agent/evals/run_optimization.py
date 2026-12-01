@@ -20,7 +20,10 @@ from uuid import uuid4
 from evaluation_source import source_digest
 from optimization_metrics import assess, deterministic_score
 from resource_guard import (
+    MemoryWatchdog,
     cleanup_tree,
+    kill_processes,
+    normalize_tmp_environment,
     require_available_memory,
     start_process,
     terminate_process,
@@ -45,6 +48,7 @@ def main():
     parser.add_argument('--keep-frozen', action='store_true',
                         help='Keep the frozen source/home for the outer postprocessing pass.')
     args = parser.parse_args()
+    normalize_tmp_environment()
     require_available_memory()
     args.output.mkdir(parents=True, exist_ok=False)
     load_env_file()
@@ -78,6 +82,11 @@ def main():
     if not args.keep_frozen:
         atexit.register(cleanup_tree, frozen)
     active: list[subprocess.Popen] = []
+    watchdog = MemoryWatchdog(
+        lambda: active,
+        on_trigger=lambda reason: kill_processes(active),
+    )
+    watchdog.start()
     def _terminate(signum, _frame):
         terminate_processes(active, timeout=10)
         cleanup_tree(frozen, keep=args.keep_frozen)
@@ -126,6 +135,12 @@ def main():
         finally:
             terminate_process(server, timeout=40)
             active.clear()
+            watchdog.stop()
+    if watchdog.reason:
+        (args.output/'oom_guard.json').write_text(json.dumps({
+            'triggered': True,
+            'reason': watchdog.reason,
+        }, indent=2)+'\n')
     reports = []
     for c in specs:
         path = args.output/(c['id']+'.json')
