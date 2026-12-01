@@ -11,7 +11,10 @@ allowed-tools: []
 
 1. Inspect the live model before freezing it with `vsp_base`.
 2. Prefer one coordinated `vsp_python` build; use `vsp_design` for small edits.
-3. Consume the returned `geom_id`, parameter IDs, section IDs, and readback.
+3. `vk.add_*` returns a dict: use `wing = vk.add_wing(...)`, then
+   `wing_id = wing['geom_id']`. Pass the ID string to `set_airfoil` and
+   `add_control_surface`; passing the entire dict is invalid. Consume parameter
+   IDs, section IDs and readback from that same returned object.
 4. Inspect the frozen candidate with `vsp_inspect(action="candidate", ...)`.
 5. Analyze only the frozen `snapshot_ref`.
 6. Save a verified candidate with `workspace_io(action="save", ...)` when requested.
@@ -37,7 +40,9 @@ For multi-panel wings, keep chord continuity and verify each station. For fusela
 Use `vk.vspaero_settings()` to read native settings and
 `vk.configure_vspaero(mode='vlm', Sref=..., bref=..., cref=..., Xcg=...,
 Vinf=..., MachStart=..., ReCref=..., WakeNumIter=6)` to write/read back.
-For mixed wing/body models, VLM/thin automatically selects a wing-only thin set,
+For concept wing/body models, prefer VLM plus a separate ParasiteDrag buildup.
+Choose hybrid only when thick/thin potential-flow coupling is explicitly required.
+VLM/thin automatically selects a wing-only thin set,
 `GeomSet=-1`, and lists excluded bodies. `mode='hybrid'` explicitly couples thick
 bodies and thin wings; `mode='panel'` uses thick panels. Explicit set overrides
 remain available. Do not put a fuselage in the thin set. Use ParasiteDrag for
@@ -53,7 +58,21 @@ Compact Python receipts link full output/readback through `python_evidence`.
 
 ## Controls
 
-Configure real control surfaces and native VSPAERO groups. Symmetric pitch uses equal left/right gains; antisymmetric roll uses opposite gains. `mode="elevon"` creates separate pitch and roll groups. Verify summed physical deflection when groups overlap.
+Configure real control surfaces and native VSPAERO groups. For an XZ-mirrored wing, native copy orientations are reversed: physical symmetric
+pitch uses native gains `[+1,-1]`, and physical antisymmetric roll uses `[+1,+1]`.
+`vk.add_control_surface(mode='pitch'|'roll')` sets these signs and reads them back;
+do not change them based on the apparent sign symmetry. `mode="elevon"` creates separate pitch and roll groups. Verify summed physical deflection when groups overlap.
+
+## Mass Evidence
+
+After explicit `vk.set_mass_props(geom_id, mass_kg=..., cg=(...))` or native
+shell/solid assignments, request `comp_mass` with
+`mass={"length_unit":"m","mass_mode":"stored","stored_mass_unit":"kg"}`.
+This preserves stored point/shell/solid assumptions. Effective-solid mode instead
+requires `densities_kg_m3={geom_id: density, ...}` for every nonblank geometry;
+there is no `default` wildcard and it excludes stored point/shell masses.
+Keep parasite and VSPAERO settings in separate calls when they need different
+options; a multi-analysis batch shares its options.
 
 ## Readback and Retry
 

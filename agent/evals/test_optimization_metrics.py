@@ -7,6 +7,26 @@ from verify_langsmith_trace import _retry_call, _usage, reconcile
 
 
 class BenchmarkChecks(unittest.TestCase):
+    def test_sweep_superset_and_single_point_stability_have_separate_coverage(self):
+        case = {'id': 'C3', 'max_model_calls': 16, 'output_paths': ['/work/test.vsp3']}
+        def sweep(alphas, snapshot='a' * 64):
+            return {'record': {'analysis': 'vspaero_sweep', 'snapshot_sha256': snapshot,
+                'data': {'cases': [{'alpha_deg': alpha, 'log10_max_residual': -3} for alpha in alphas],
+                         'reference': {'sref': 1.5}, 'sweep_inputs': {'Vinf': 18}}}}
+        stability = {'record': {'analysis': 'vspaero_stability', 'snapshot_sha256': 'a' * 64,
+            'data': {'stability': [{'fields': {'FC_AoA_': [0]}}],
+                     'convergence': [{'max_log10_residual': -3}] * 7}}}
+        evidence = {'native': {'sweeps': [sweep([-2,-1,0,1,2,3,4]), stability]}}
+        self.assertNotIn('alpha_coverage_mismatch', assess(case, evidence)['issues'])
+        self.assertNotIn('unconverged_stability_evidence', assess(case, evidence)['issues'])
+        evidence['native']['sweeps'] = [sweep([-2,0]), sweep([2,4]), stability]
+        self.assertNotIn('alpha_coverage_mismatch', assess(case, evidence)['issues'])
+        evidence['native']['sweeps'][1] = sweep([2,4], 'b' * 64)
+        self.assertIn('alpha_coverage_mismatch', assess(case, evidence)['issues'])
+        evidence['native']['sweeps'] = [sweep([-2,0,2,4]), stability]
+        stability['record']['data']['convergence'][0] = {'max_log10_residual': 1}
+        self.assertIn('unconverged_stability_evidence', assess(case, evidence)['issues'])
+
     def test_duplicate_solver_detection_does_not_count_cache_hits_or_guess_legacy_keys(self):
         case={'id':'C8','max_model_calls':4,'output_paths':[]}
         entry={'record':{'analysis':'vspaero_sweep'},'artifact':{'metadata':{'cache_key':'a'*64}}}

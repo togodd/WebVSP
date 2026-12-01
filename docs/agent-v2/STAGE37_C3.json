@@ -1,0 +1,224 @@
+{
+  "evidence_directory": "/tmp/webvsp-stage37-c3-r3",
+  "source": {
+    "variant": "v2",
+    "source_commit": "9829c3657600a9ca467a48466c13b51b0ce5141d",
+    "frozen_source": "/tmp/webvsp-eval-v2-ifx44s43",
+    "backend_and_skills_sha256": "07451d307494736fed9b1387997464a1de65b1eac78b7b640a84d55f5910b6e2",
+    "benchmark_manifest": "/home/togo/WebVSP/agent/evals/v2-benchmark-cases.json",
+    "benchmark_version": "2026-11-30.v3",
+    "model": "deepseek-flash",
+    "cases": "C3",
+    "timeout_ms": 900000,
+    "reasoning_effort": "low",
+    "phase_reasoning_effort": {
+      "design": null,
+      "analysis": null,
+      "delivery": null
+    },
+    "judge": "not_configured",
+    "tool_surface": "consolidated_v2",
+    "frontend": "http://127.0.0.1:5194"
+  },
+  "acceptance": {
+    "passed": true,
+    "issues": [],
+    "engineering_issues": [],
+    "efficiency_issues": [],
+    "max_model_calls": 16,
+    "max_local_tool_s": 210
+  },
+  "efficiency": {
+    "elapsed_ms": 234121,
+    "agent_turn_elapsed_ms": 176755,
+    "llm_wait_ms": 126663.90000000002,
+    "local_tool_ms": 97828.49999999999,
+    "model_calls": 13,
+    "input_tokens": 490832,
+    "output_tokens": 21214
+  },
+  "provider_observability": {
+    "llm_wait_ms": 126663.90000000002,
+    "llm_wait_s": 126.664,
+    "local_tool_ms": 97828.49999999999,
+    "local_tool_s": 97.828,
+    "agent_turn_elapsed_ms": 176755,
+    "wall_time_target_s_observational": 240,
+    "provider_wait_ratio": 0.7166,
+    "orchestration_overhead_ms": 0,
+    "acceptance_metric": false,
+    "scope": "Provider latency is observation only and never changes acceptance."
+  },
+  "memory": {
+    "exit": 0,
+    "peak_renderer_rss_bytes": 956510208,
+    "peak_tree_rss_bytes": 2466443264,
+    "sampling_interval_s": 1
+  },
+  "trace_reconciliation": "pass",
+  "harness_issues": [],
+  "trim": {
+    "alpha_deg": 2.9570174547163277,
+    "deflection_deg": 0.6931983310244506,
+    "residuals": {
+      "cl": -1.36585490000396e-05,
+      "cmy": -9.0654755e-05
+    },
+    "evaluations": 4,
+    "converged": true
+  },
+  "trim_best": {
+    "cl": 0.399986341451,
+    "cd": 0.030271110367,
+    "cmy": -9.0654755e-05,
+    "geometry_sets": {
+      "GeomSet": -1,
+      "ThinGeomSet": 3
+    },
+    "log10_max_residual": -1.168350632709
+  },
+  "native_analyses": [
+    {
+      "analysis": "parasite_drag",
+      "snapshot_sha256": "6d956c275dfa9b36f5b598a42da23ab8ff06b2b4693cbfe05b4987910cf35c9b",
+      "effective_inputs": {
+        "AltLengthUnit": [
+          1
+        ],
+        "Altitude": [
+          0
+        ],
+        "DeltaTemp": [
+          0
+        ],
+        "Density": [
+          0.0012664125903328308
+        ],
+        "DynaVisc": [
+          3.3239423819211517e-07
+        ],
+        "ExportSubCompFlag": [
+          0
+        ],
+        "FileName": [
+          ""
+        ],
+        "FreestreamPropChoice": [
+          0
+        ],
+        "GeomSet": [
+          1
+        ],
+        "KineVisc": [
+          0.00026246915162518825
+        ],
+        "LamCfEqnChoice": [
+          0
+        ],
+        "LengthUnit": [
+          2
+        ],
+        "Mach": [
+          0.4822255386125844
+        ],
+        "ModeID": [
+          ""
+        ],
+        "PresUnit": [
+          0
+        ],
+        "Pressure": [
+          972.4938058607042
+        ],
+        "Re_L": [
+          1904985.7741530368
+        ],
+        "RecomputeGeom": [
+          1
+        ],
+        "RefFlag": [
+          0
+        ],
+        "SpecificHeatRatio": [
+          1.4
+        ],
+        "Sref": [
+          1.5
+        ],
+        "TempUnit": [
+          2
+        ],
+        "Temperature": [
+          -12.323200000000043
+        ],
+        "TurbCfEqnChoice": [
+          10
+        ],
+        "UseModeFlag": [
+          0
+        ],
+        "VelocityUnit": [
+          1
+        ],
+        "Vinf": [
+          15
+        ],
+        "WingID": [
+          ""
+        ]
+      },
+      "coefficients": []
+    },
+    {
+      "analysis": "comp_mass",
+      "snapshot_sha256": "6d956c275dfa9b36f5b598a42da23ab8ff06b2b4693cbfe05b4987910cf35c9b",
+      "effective_inputs": null,
+      "coefficients": []
+    },
+    {
+      "analysis": "comp_mass",
+      "snapshot_sha256": "34700f219c908a209b1fdd58edefebf7452631aa8d8ab8679fcf7c74a33b26ea",
+      "effective_inputs": null,
+      "coefficients": []
+    },
+    {
+      "analysis": "vspaero_sweep",
+      "snapshot_sha256": "88e3e7cf9428aaa9a8a55550e2f2bc11ba5fc06cffbd30d4dc7797830b70e34f",
+      "effective_inputs": null,
+      "coefficients": [
+        {
+          "alpha_deg": -2,
+          "cd": 0.021068885346
+        },
+        {
+          "alpha_deg": 0,
+          "cd": 0.022342770512
+        },
+        {
+          "alpha_deg": 2,
+          "cd": 0.026822612047
+        },
+        {
+          "alpha_deg": 4,
+          "cd": 0.034480814518
+        }
+      ]
+    },
+    {
+      "analysis": "vspaero_stability",
+      "snapshot_sha256": "88e3e7cf9428aaa9a8a55550e2f2bc11ba5fc06cffbd30d4dc7797830b70e34f",
+      "effective_inputs": null,
+      "coefficients": []
+    }
+  ],
+  "earlier_attempts": [
+    {
+      "directory": "/tmp/webvsp-stage37-c3-r1",
+      "status": "cancelled after 17 model calls, acceptance impossible"
+    },
+    {
+      "directory": "/tmp/webvsp-stage37-c3-r2",
+      "status": "done, acceptance failed; native trim source path overwritten by ndarray"
+    }
+  ]
+}

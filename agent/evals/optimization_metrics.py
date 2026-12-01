@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import json
 import re
 from collections import Counter
 from v2_geometry_metrics import geometry_checks
@@ -70,7 +71,7 @@ def _solver_rows(record: dict) -> tuple[list[dict], dict]:
         normalized = {
             **data,
             'inputs': {'snapshot_sha256': record.get('snapshot_sha256')},
-            'sweep_inputs': data.get('sweepInputs'),
+            'sweep_inputs': data.get('sweep_inputs') or data.get('sweepInputs'),
         }
         rows = [{**row, 'alpha': row.get('alpha_deg'), 'converged': _converged(row)}
                 for row in rows if isinstance(row, dict)]
@@ -156,6 +157,7 @@ def assess(case: dict, evidence: dict) -> dict:
         expected=1 if case['id']=='C3' else 2
         if len(sweeps)<expected:issues.append('missing_required_solver_evidence')
         references=[];flows=[]
+        coverage = {}
         for entry in sweeps:
             raw=entry['record']
             rows,r=_solver_rows(raw)
@@ -163,8 +165,17 @@ def assess(case: dict, evidence: dict) -> dict:
             if not re.fullmatch(r'[0-9a-f]{64}',(r.get('inputs') or {}).get('snapshot_sha256','')):issues.append('solver_snapshot_missing')
             references.append(r.get('reference'))
             flows.append({k:(r.get('sweep_inputs') or {}).get(k) for k in ('MachStart','BetaStart','ReCref','Vinf','Rho','GeomSet','ThinGeomSet')})
-            alphas=[p.get('alpha') for p in rows]
-            if alphas!=([-2,0,2] if case['id']=='C6' else [-2,0,2,4]):issues.append('alpha_coverage_mismatch')
+            if raw.get('analysis', 'vspaero_sweep') == 'vspaero_sweep':
+                # Combine partial sweeps only for identical source/reference/flow;
+                # stability perturbations have their own seven-history gate below.
+                key = json.dumps([r.get('inputs'), r.get('reference'), flows[-1]], sort_keys=True)
+                alphas = coverage.setdefault(key, set())
+                alphas.update(round(p['alpha'], 6) for p in rows
+                              if p.get('converged') is True and type(p.get('alpha')) in (int, float)
+                              and math.isfinite(p['alpha']))
+        required = {-2, 0, 2} if case['id'] == 'C6' else {-2, 0, 2, 4}
+        if not coverage or any(not required <= alphas for alphas in coverage.values()):
+            issues.append('alpha_coverage_mismatch')
         if case['id'] in {'C5','C6'} and len(references)>=2:
             compare=lambda r:{k:v for k,v in (r or {}).items() if k not in {'xcg'}} if case['id']=='C5' else r
             if compare(references[0])!=compare(references[1]) or flows[0]!=flows[1]:issues.append('unfair_comparison_reference_or_flow')

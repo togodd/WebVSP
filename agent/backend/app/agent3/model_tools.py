@@ -250,7 +250,11 @@ def model_specs(registry):
                 analysis_enum = parameters.get('$defs', {}).get('NativeOptions', {}).get('properties', {}).get('analysis', {}).get('enum')
                 if isinstance(analysis_enum, list):
                     analysis_enum[:] = [value for value in analysis_enum if value != 'geometry_check']
-            result.append(spec.model_copy(update={'parameters':parameters,'description':spec.description[:360]}))
+            # These tools carry native signatures and mode/unit contracts that are
+            # absent from their code/string schemas. Truncating at 360 hid them
+            # and forced repeated source probes and invalid default settings.
+            description = spec.description if name in {'vsp_python', 'vsp_analyze', 'vsp_trim_solve'} else spec.description[:360]
+            result.append(spec.model_copy(update={'parameters':parameters,'description':description}))
     return result
 
 

@@ -120,7 +120,7 @@ class AnalyzeInput(Strict):
         if "comp_mass" in requested and self.options.mass is None:
             raise ValueError(
                 "comp_mass requires options.mass with length_unit, mass_mode and "
-                "an explicit densities_kg_m3 entry for every nonblank geometry"
+                "stored_mass_unit for stored masses, or densities_kg_m3 keyed by every geometry ID for effective_solid"
             )
         if self.analyses is None:
             return self

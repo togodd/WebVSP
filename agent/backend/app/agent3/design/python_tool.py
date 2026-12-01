@@ -53,7 +53,9 @@ def compact_python_data(data: dict[str, Any]) -> dict[str, Any]:
     result['value'] = data['value'][:200]
     result['profile'] = None
     result['summary_error'] = (data.get('summary_error') or '')[:200] or None
-    result['details_scope'] = 'Compact view; full stdout, value, geometries and model_summary are in python_evidence.'
+    result['details_scope'] = 'Compact view; use artifact_get(artifact_ref=python_evidence.artifact_ref, query=stdout|value|model_summary) for full details.'
+    result['stdout_chars'] = len(data['stdout'])
+    result['stdout_truncated'] = len(result['stdout']) < len(data['stdout'])
     def size():
         return len(json.dumps(result, ensure_ascii=False, separators=(',', ':')).encode())
     # Drop complete fields progressively; never cut a serialized JSON document.
@@ -66,6 +68,7 @@ def compact_python_data(data: dict[str, Any]) -> dict[str, Any]:
         result['value'] = ''
         result['geometries'] = []
         result['summary_error'] = None
+    result['stdout_truncated'] = len(result['stdout']) < len(data['stdout'])
     return result
 
 

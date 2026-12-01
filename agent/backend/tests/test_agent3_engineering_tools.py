@@ -842,3 +842,15 @@ def test_geometry_not_found_reports_what_the_model_now_contains(scope):
     assert missing.data["current_geometry_count"] == 2
     assert {item["id"] for item in missing.data["current_geometries"]} == {"wing", "child"}
     assert "model_inspect" in missing.data["error"]["next_action"]
+
+
+def test_python_receipt_artifact_can_be_queried_with_project_scope(scope):
+    state, _ = scope
+    artifact = state.artifacts.create(artifact_id='python-receipt', project_id=PROJECT,
+        artifact_type='native_python_json', data=json.dumps({'stdout':'完整输出','model_summary':{'vspaero':{'Sref':1.5}}}).encode())
+    state.database.save_artifact(artifact)
+    registry = registry_for(scope)
+    result = invoke(registry, 'artifact_get', artifact_ref=artifact.id, query='model_summary.vspaero.Sref')
+    assert result.ok
+    assert result.data['content'] == '1.5'
+    check_error(invoke(registry_for(scope, OTHER), 'artifact_get', artifact_ref=artifact.id), 'ARTIFACT_NOT_FOUND')

@@ -137,8 +137,8 @@ import numpy as np
 from scipy import optimize
 import openvsp as vsp
 cfg = json.loads(CONFIG)
-base = '/work/study-source.vsp3'
-vsp.WriteVSPFile(base, 0)
+source_path = '/work/study-source.vsp3'
+vsp.WriteVSPFile(source_path, 0)
 samples = []
 cache = {}
 objectives = {}
@@ -218,7 +218,7 @@ def evaluate_native(x, trim=False, alpha_override=None):
     reuse_geometry=geometry_key==native_key
     if not reuse_geometry:
         vsp.ClearVSPModel()
-        vsp.ReadVSPFile(base)
+        vsp.ReadVSPFile(source_path)
     if trim:
         alpha, delta = x
         groups = vsp.GetControlSurfaceGroupIDVec()

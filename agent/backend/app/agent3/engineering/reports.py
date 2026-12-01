@@ -338,7 +338,7 @@ class ReportsTools:
     def open_artifact(self, args: ArtifactGet) -> ToolResult:
         artifact = self.get_artifact(args.artifact_ref)
         data = _descriptor(artifact)
-        text_types = {"report_html", "aero_result", "native_analysis_json", "native_study_json", "mission_analysis_json"}
+        text_types = {"report_html", "aero_result", "native_analysis_json", "native_python_json", "native_study_json", "mission_analysis_json"}
         if artifact.type not in text_types or artifact.size_bytes > _MAX_TEXT_BYTES:
             ignored_preview_request: dict[str, Any] = {}
             if args.query is not None:

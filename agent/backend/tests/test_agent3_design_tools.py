@@ -1424,3 +1424,15 @@ def test_python_receipt_is_compact_and_full_output_is_retrievable(fixture):
     assert [{k: row[k] for k in ('id', 'name', 'type')} for row in full['geometries']] == geometries
     assert full['model_summary']['vspaero']['Sref'] == 1.5
     assert 'snapshot_base64' not in full
+
+
+def test_model_facing_native_tools_retain_signatures_and_freestream_contracts(fixture):
+    from app.agent3.model_tools import model_specs
+    runtime, _, _ = fixture
+    specs = {spec.name: spec for spec in model_specs(tools(runtime))}
+    assert "wing(...)['geom_id']" in specs['vsp_python'].description
+    assert 'max_width=None,max_height=None' in specs['vsp_python'].description
+    assert 'native pitch gains are [+1,-1]' in specs['vsp_python'].description
+    assert 'FreestreamPropChoice=0' in specs['vsp_analyze'].description
+    assert 'MachStart/BetaStart go in settings' in specs['vsp_analyze'].description
+    assert 'inherits' in specs['vsp_trim_solve'].description.lower()
