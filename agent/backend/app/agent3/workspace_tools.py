@@ -239,8 +239,8 @@ def register_workspace_tools(registry: Registry, browser_call: Any,
             result.summary = f"已保存候选到 {parsed['path']}{detail}"
         return result
 
-    register("workspace_save_candidate", "Use this tool first when the user supplies a candidate_ref and only asks to save it to a .vsp3 path. "
-             "Do not preview or inspect the candidate first unless asked for a geometry check. Create folders as needed and replace only with overwrite=true. "
+    register("workspace_save_candidate", "Use first when the user supplies candidate_ref and asks to save a .vsp3. "
+             "Do not preview/inspect unless asked. Create folders as needed; omit overwrite or set false for a new path; use true only to replace. "
              "Quote the returned candidate block (label, derived_from, totals) for the exact saved bytes. "
              "Claim verified delivery only for the requested path with durability_status=verified and matching SHA-256; on unknown say durability is unconfirmed. "
              "Do not retry automatically or use Python/live read as verification.",

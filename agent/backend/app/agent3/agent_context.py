@@ -63,8 +63,10 @@ def task_brief(task: dict[str, Any] | None) -> str:
                 result["delivery_action"] = (
                     "First finish any required_tools and required_analyses still missing from successful "
                     "receipts. Then call workspace_save_candidate with the latest verified candidate_ref and "
-                    "the exact required path. After its verified receipt, stop tool use and answer with the "
-                    "path, SHA-256 and actual native dimensions. Do not preview binary products."
+                    "the exact required path. For a fresh evaluation output omit overwrite or set overwrite=false; "
+                    "use true only when an existing file is intentionally replaced. After its verified receipt, "
+                    "stop tool use and answer with the path, SHA-256 and actual native dimensions. Do not preview "
+                    "binary products."
                 )
         elif remaining is not None and remaining <= 5 and (required_tools or required_analyses):
             result["delivery_action"] = (
