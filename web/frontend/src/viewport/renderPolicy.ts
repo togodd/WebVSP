@@ -27,3 +27,7 @@ export function isSoftwareWebGL(): boolean {
 export function visibleViewport(element: HTMLElement | null): boolean {
   return !document.hidden && !!element && element.clientWidth > 0 && element.clientHeight > 0
 }
+
+export function viewportEnabled(search: string): boolean {
+  return new URLSearchParams(search).get('viewport') !== 'off'
+}

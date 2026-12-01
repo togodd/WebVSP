@@ -13,6 +13,7 @@ import { t, useLocale, useLocaleLang } from './i18n'
 import { LanguageSwitch } from './i18n/LanguageSwitch'
 import { useStore } from './store'
 import { Viewport } from './viewport/Viewport'
+import { viewportEnabled } from './viewport/renderPolicy'
 import { ResultsViewer } from './viewer/ResultsViewer'
 import { useModelAssociation } from './workspace/modelAssociation'
 import { useConsole } from './console/consoleStore'
@@ -69,6 +70,7 @@ export default function App() {
   const pythonBusy = useConsole((s) => s.busy)
   const zh = useLocale((s) => s.locale) === 'zh'
   const [fullscreen, setFullscreen] = useState(false)
+  const showViewport = viewportEnabled(window.location.search)
   useBlenderKeys()
   useLocaleLang()
 
@@ -125,7 +127,7 @@ export default function App() {
       </div>
       <div className="main">
         <div className="viewer">
-          <Viewport />
+          {showViewport && <Viewport />}
         </div>
         <RightToolDock browser={browserWin} editor={editorWin} fullscreen={fullscreen} />
         {floating.map((w, i) => <FloatingWindow key={w.id} win={w} index={i} origin={mainWin} />)}
