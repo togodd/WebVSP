@@ -472,6 +472,23 @@ class InspectionTools:
             }
         if args.parameter_query:
             data["parameter_query"] = args.parameter_query
+            # XForm, WingGeom and mass fields live on the geometry container, not
+            # the selected station. A station-scoped query that finds nothing must
+            # still return those matches instead of making the caller retry blindly.
+            if args.section is not None and not data.get("parameters"):
+                fallback_args = args.model_copy(update={"section": None, "section_id": None})
+                fallback = self.read_geometry(fallback_args)[0]
+                matches = [
+                    pack_parameter(item)
+                    for item in (fallback.parameters or [])
+                    if args.parameter_query.casefold() in
+                    f"{item.name} {item.group}".casefold()
+                ][:64]
+                if matches:
+                    data["geometry_parameters"] = matches
+                    data["geometry_parameters_note"] = (
+                        "Container-level matches; do not pass a section for these fields."
+                    )
         if args.parameter_names:
             found = {item.name.casefold() for item in (read.parameters or [])}
             data["requested_parameters"] = list(args.parameter_names)

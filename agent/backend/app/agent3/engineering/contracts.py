@@ -82,6 +82,11 @@ class ModelInspect(Strict):
     geometry_filter: GeometryFilter | None = None
     offset: int = Field(default=0, ge=0, le=100_000)
     limit: int = Field(default=50, ge=1, le=100)
+    include: list[GeometryField] | None = Field(
+        default=None,
+        max_length=4,
+        description="Accepted for symmetry with geometry inspection; the live list always returns ids, hierarchy and named sets.",
+    )
 
 
 class StationAddress(Strict):

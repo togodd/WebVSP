@@ -71,3 +71,20 @@ def test_model_sets_and_candidate_children_are_validated_receipts():
     })
     assert receipt.children == ['g2']
     assert receipt.sets[0].geometry_ids == ['g1']
+
+def test_projection_keeps_section_ids_when_parameter_pages_are_large():
+    from app.agent3.tool_output import project_output
+    payload = {'data': {
+        'geometry': {'id': 'wing', 'name': 'Wing', 'type': 'Wing'},
+        'sections': [{'id': 'surface', 'xsecs': ['root', 'tip']}],
+        'section_id': None,
+        'parameters': [{'id': f'p{i}', 'name': 'Sweep', 'value': 1, 'group': 'XSec',
+                        'groupName': 'XSec', 'active': True} for i in range(200)],
+        'missing': [],
+    }}
+    text, truncated = project_output(payload)
+    import json
+    data = json.loads(text)['data']
+    assert truncated and data['sections'] == [{'id': 'surface', 'xsecs': ['root', 'tip']}]
+    assert data['geometry']['id'] == 'wing'
+

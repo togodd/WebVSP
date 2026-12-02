@@ -5,7 +5,7 @@ import json
 
 from langchain_core.messages import AIMessage, ToolMessage
 
-from app.agent3.progress_guard import repeated_catalogue_reads, stalled_observations
+from app.agent3.progress_guard import empty_catalogue_reads, repeated_catalogue_reads, stalled_observations
 
 
 def test_top_level_budget_refusal_counts_as_no_progress():
@@ -71,4 +71,15 @@ def test_calculation_error_counts_as_no_progress():
         }),
     ]
     assert stalled_observations(messages) == ['CALCULATION_ERROR']
+
+def test_empty_catalogue_reads_stop_invented_parameter_loops():
+    messages = []
+    for index in range(4):
+        messages.extend([
+            AIMessage(content=''),
+            ToolMessage(content='{}', name='geometry_inspect', tool_call_id=f'empty-{index}', artifact={
+                'ok': True, 'data': {'parameters_count': 0},
+            }),
+        ])
+    assert empty_catalogue_reads(messages) == 4
 

@@ -1,7 +1,7 @@
 ---
 name: openvsp-native-modeling
 description: Construct and modify native OpenVSP geometry, wing drivers, airfoils, sets, control groups, mass and solver settings. Use for exact candidate modeling or existing aircraft redesign.
-version: 6.3.0
+version: 6.4.0
 allowed-tools: []
 ---
 

@@ -1,5 +1,20 @@
 # Executable tool recipes
 
+## vspkit quick reference
+
+`vk` is preimported in `vsp_python`. These are the signatures needed for a normal build; use `vk.help("add_wing")` for one helper instead of printing the entire catalogue.
+
+- `vk.add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0, twist_tip_deg=0.0, airfoil="2412", sym="xz", x=0.0, y=0.0, z=0.0) -> {"geom_id": ...}`
+- `vk.add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=0.0, ...) -> {"geom_id": ...}`
+- `vk.add_control_surface(geom_id, name, u_start=0.2, u_end=0.8, chord_frac=0.25, mode="pitch"|"roll"|"yaw"|"elevon") -> {"subsurface_id", "group_id", "gains", ...}`
+- `vk.add_prop(name, diameter, blades=2, x=0.0, y=0.0, z=0.0, normal=(1,0,0), rpm=None, ct=None, cp=None) -> {"geom_id": ...}`
+- `vk.set_mass_props(geom_id, mass_kg, cg=(x,y,z), ...)`
+- `vk.configure_vspaero(mode="vlm", ThinGeomSet=3, Sref=..., bref=..., cref=..., RefFlag=0, MachStart=..., ReCref=..., Vinf=..., Rho=..., Xcg=..., WakeNumIter=...)`
+- `vk.set_airfoil(geom_id, profile_or_naca, stations=None)`
+- `vk.find_parms(geom_id, keyword="") -> [{"id","name","group","display_group","active","value"}]`
+
+Named sets: `vsp.SetSetName(3, "Lifting surfaces")` then `vsp.SetSetFlag(w["geom_id"], 3, True)` for each lifting part. Stations are zero-based; station 0 is the root/source airfoil. `add_*` returns a dict; pass `result["geom_id"]` onward.
+
 Use these shapes as starting points. Replace placeholder refs and IDs with values returned by the preceding call. Each JSON block is validated against the current tool contract.
 
 ## Executable recipes

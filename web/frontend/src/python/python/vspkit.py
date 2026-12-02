@@ -1430,4 +1430,8 @@ def help(name=None):
             raise ValueError('Unknown helper; available: ' + ', '.join(sorted(functions)))
         value = functions[key]
         return {'signature': 'vk.' + key + str(inspect.signature(value)), 'description': inspect.getdoc(value)}
-    return {'signatures': ['vk.' + key + str(inspect.signature(value)) for key, value in sorted(functions.items())]}
+    return {
+        'usage': 'Call vk.help("name") for one signature. The modeling skill recipes.md has the normal build template.',
+        'helpers': sorted(functions),
+        'count': len(functions),
+    }
