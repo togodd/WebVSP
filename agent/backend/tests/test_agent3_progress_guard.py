@@ -63,3 +63,12 @@ def test_repeated_catalogue_reads_after_analysis_trigger_delivery_guidance():
     messages[1].artifact = {'ok': False}
     assert repeated_catalogue_reads(messages) == 0
 
+def test_calculation_error_counts_as_no_progress():
+    messages = [
+        AIMessage(content=''),
+        ToolMessage(content='{}', name='calculate', tool_call_id='calc', artifact={
+            'ok': False, 'data': {'code': 'CALCULATION_ERROR'},
+        }),
+    ]
+    assert stalled_observations(messages) == ['CALCULATION_ERROR']
+
