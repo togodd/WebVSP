@@ -1,10 +1,13 @@
 """Stop an Agent from burning model turns after repeated no-progress tool batches."""
 from __future__ import annotations
 
+import ast
 import json
 
 from langchain.agents.middleware import AgentMiddleware
-from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+from .agent_context import append_runtime_context
 
 
 _BLOCKING_CODES = {"DUPLICATE_FAILURE", "DUPLICATE_CALL", "TOOL_BUDGET", "TASK_BUDGET",
@@ -14,6 +17,98 @@ _BUILD_TOOLS = {"design_candidate_create", "design_component_edit", "vsp_python"
 _GEOMETRY_SCOPE_ERRORS = {"CROSS_SECTION_NOT_FOUND", "GEOMETRY_NOT_FOUND"}
 _ADVISORY_LIMIT = 2
 _STOP_LIMIT = 4
+_SOURCE_GUIDANCE = "Stop reading vspkit source code. Use the signatures in openvsp-native-modeling SKILL.md and build the model now."
+_GEOMETRY_TOOLS = {"geometry_inspect", "design_candidate_inspect"}
+_BUILD_FUNCTIONS = {"add_wing", "add_wing_panels", "add_fuselage", "add_prop", "add_pod",
+                    "add_control_surface", "set_mass_props", "set_airfoil", "AddGeom",
+                    "SetParmVal", "SetParmValUpdate"}
+_SEMANTIC_FIELDS = ("dimensions", "drivers", "airfoils", "subsurfaces", "sets", "mass_properties")
+
+
+def _recent_tool_calls(messages):
+    """Pair completed tools with their originating call until this turn's boundary."""
+    pending = {}
+    for message in reversed(messages):
+        if isinstance(message, HumanMessage):
+            break
+        if isinstance(message, ToolMessage):
+            pending[message.tool_call_id] = message
+        elif isinstance(message, AIMessage):
+            if not message.tool_calls:
+                break
+            for call in reversed(message.tool_calls):
+                result = pending.pop(call["id"], None)
+                if result is None:
+                    return
+                yield call, result
+
+
+def _source_only(code):
+    if not isinstance(code, str):
+        return False
+    try:
+        tree = ast.parse(code)
+    except (ValueError, SyntaxError, RecursionError):
+        return False
+    calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)]
+    names = {
+        node.func.attr if isinstance(node.func, ast.Attribute) else node.func.id
+        for node in calls if isinstance(node.func, (ast.Attribute, ast.Name))
+    }
+    full_help = any(
+        isinstance(node.func, ast.Attribute) and node.func.attr == "help"
+        and not node.args and not node.keywords
+        for node in calls
+    )
+    return ("getsource" in names or full_help) and not names & _BUILD_FUNCTIONS
+
+
+def repeated_source_reads(messages) -> int:
+    count = 0
+    for call, _ in _recent_tool_calls(messages):
+        if call["name"] != "vsp_python" or not _source_only(call["args"].get("code")):
+            break
+        count += 1
+        if count == 3:
+            break
+    return count
+
+
+def repeated_geometry_reads(messages) -> tuple[int, set[str]]:
+    count = 0
+    target = None
+    fields: set[str] = set()
+    for call, result in _recent_tool_calls(messages):
+        artifact = result.artifact if isinstance(result.artifact, dict) else {}
+        args = call["args"]
+        name = artifact.get("tool") or result.name
+        if name not in _GEOMETRY_TOOLS and not (
+            call["name"] == "vsp_inspect" and args.get("action") in {"geometry", "candidate"}
+        ):
+            break
+        if not args.get("geometry_id") or result.status == "error":
+            break
+        try:
+            content = json.loads(result.content) if isinstance(result.content, str) else {}
+        except ValueError:
+            content = {}
+        content = content if isinstance(content, dict) else {}
+        if artifact.get("ok", content.get("ok")) is not True:
+            break
+        data = artifact.get("data") or content.get("data") or {}
+        data = data if isinstance(data, dict) else {}
+        current = (data.get("candidate_ref") or args.get("candidate_ref") or
+                   data.get("model_ref") or args.get("model_ref"), args["geometry_id"])
+        if target is not None and current != target:
+            break
+        target = current
+        semantic = data.get("semantic_summary")
+        if isinstance(semantic, dict):
+            fields.update(key for key in _SEMANTIC_FIELDS if key in semantic)
+        count += 1
+        if count == 5:
+            break
+    return count, fields
 
 
 def stalled_observations(messages):
@@ -31,7 +126,7 @@ def stalled_observations(messages):
                 pending = []
         elif getattr(message, "type", None) == "human":
             break
-    reasons = []
+    reasons = [_SOURCE_GUIDANCE] if repeated_source_reads(messages) >= 3 else []
     for batch in batches:
         rejected = []
         for msg in batch:
@@ -111,45 +206,60 @@ class ProgressGuard(AgentMiddleware):
     def __init__(self, owner):
         self.owner = owner
 
+    def _stop(self, english_text, chinese_text, detail):
+        task = self.owner.tasks.current(self.owner._thread_id)
+        if task and task["status"] == "active":
+            self.owner.tasks.update(task["id"], status="blocked", checkpoint={**(task.get("checkpoint") or {}),
+                "no_progress": detail})
+            self.owner.publish_task()
+        self.owner._stopped_without_progress = True
+        english = not any('\u3400' <= char <= '\u9fff' for char in getattr(self.owner, "_request_text", ""))
+        return AIMessage(content=(english_text if english else chinese_text) + detail, response_metadata={
+            "webvsp_runtime_notice": {"reason": "repeated_no_progress"},
+        })
+
     def wrap_model_call(self, request, handler):
-        empty_reads = empty_catalogue_reads(request.messages)
+        messages = request.messages
+        source_reads = repeated_source_reads(messages)
+        geometry_reads, fields = repeated_geometry_reads(messages)
+        empty_reads = empty_catalogue_reads(messages)
+        field_list = ", ".join(sorted(fields))
+        if source_reads >= 3:
+            return self._stop(
+                "I stopped after three source-only Python calls. Next step: ",
+                "连续三次 Python 调用只读取了源码，已停止。下一步：", _SOURCE_GUIDANCE,
+            )
+        if geometry_reads >= 5:
+            return self._stop(
+                "I stopped after five successful reads of the same geometry. Semantic fields obtained: ",
+                "同一部件已读回五次，本轮已停止。已取得的语义字段：",
+                field_list or "none / 无",
+            )
         if empty_reads >= 6:
-            return AIMessage(content=(
-                "I stopped after six consecutive catalogue queries returned no fields. "
-                "Do not invent Active/Group parameter names; use the section semantics already returned "
-                "and proceed with vsp_design or report the missing native field."
-            ), response_metadata={'webvsp_runtime_notice': {'reason': 'empty_catalogue_loop'}})
-        if empty_reads >= 3 or repeated_catalogue_reads(request.messages) >= 3:
-            current = request.system_message
-            blocks = list(current.content_blocks) if current is not None else []
-            blocks.append({"type": "text", "text": (
-                "\nStop catalogue-only reads. A query that returns parameters_count=0 means the name does not exist; "
-                "never invent Active/Group parameter names. Use the sections/section_semantics already returned, "
-                "proceed with vsp_design or the required save/compare action, and reuse existing evidence."
-            )})
-            message = current.model_copy(update={"content": blocks}) if current is not None else SystemMessage(content=blocks)
-            return handler(request.override(system_message=message))
-        reasons = stalled_observations(request.messages)
+            return self._stop(
+                "I stopped after six catalogue queries returned no fields. Next step: ",
+                "连续六次参数查询没有返回字段，本轮已停止。下一步：",
+                "Use section_semantics or exact parameter_names.",
+            )
+        reasons = stalled_observations(messages)
         if len(reasons) >= _STOP_LIMIT:
-            task = self.owner.tasks.current(self.owner._thread_id)
-            if task and task["status"] == "active":
-                self.owner.tasks.update(task["id"], status="blocked", checkpoint={**(task.get("checkpoint") or {}),
-                    "no_progress": reasons[0]})
-                self.owner.publish_task()
-            self.owner._stopped_without_progress = True
-            english = not any('\u3400' <= char <= '\u9fff' for char in getattr(self.owner, "_request_text", ""))
-            message = ("I stopped after repeated attempts produced no new evidence. No result was verified by those attempts. "
-                       "Existing candidates and analysis records are unchanged. Latest blocker: " if english else
-                       "连续尝试没有取得新证据，本轮已停止。已有候选和分析记录已保留；本轮未据此验证任何结论。最近阻塞：")
-            return AIMessage(content=message + reasons[0], response_metadata={
-                "webvsp_runtime_notice": {"reason": "repeated_no_progress"},
-            })
+            return self._stop(
+                "I stopped after repeated attempts produced no new evidence. Latest blocker: ",
+                "连续尝试没有取得新证据，本轮已停止。最近阻塞：", reasons[0],
+            )
+        guidance = []
+        if source_reads >= 2:
+            guidance.append(_SOURCE_GUIDANCE)
+        if geometry_reads >= 3:
+            if field_list:
+                guidance.append(f"You already have semantic_summary for this geometry ({field_list}).")
+            guidance.append("Stop inspecting this geometry. Use vsp_base, vsp_design or workspace(save_candidate) as the task requires.")
+        elif empty_reads >= 3 or repeated_catalogue_reads(messages) >= 3:
+            guidance.append("Stop catalogue-only reads. Use the sections/section_semantics and existing evidence. "
+                            "Proceed with the required edit, save or comparison.")
         if len(reasons) >= _ADVISORY_LIMIT:
-            current = request.system_message
-            blocks = list(current.content_blocks) if current is not None else []
-            guidance = ("\nRepeated identical or invalid work produced no evidence. Use a different, evidence-based repair "
-                        "or report the blocker and existing evidence. Do not retry by changing labels or repeat the same inputs.")
-            blocks.append({"type": "text", "text": guidance})
-            message = current.model_copy(update={"content": blocks}) if current is not None else SystemMessage(content=blocks)
-            return handler(request.override(system_message=message))
+            guidance.append("Repeated invalid work produced no evidence. Use a different repair grounded in the receipt "
+                            "or report the blocker with existing evidence.")
+        if guidance:
+            request = append_runtime_context(request, "<progress_guidance>\n" + "\n".join(guidance) + "\n</progress_guidance>")
         return handler(request)

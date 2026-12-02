@@ -83,3 +83,60 @@ def test_empty_catalogue_reads_stop_invented_parameter_loops():
         ])
     assert empty_catalogue_reads(messages) == 4
 
+
+
+def _exchange(i, name, arguments, tool, data):
+    call_id = f'call-{i}'
+    return [AIMessage(content='', tool_calls=[{'id': call_id, 'name': name, 'args': arguments}]),
+            ToolMessage(content='{}', name=name, tool_call_id=call_id,
+                        artifact={'ok': True, 'tool': tool, 'data': data})]
+
+
+def _wrap(messages):
+    from types import SimpleNamespace
+
+    from langchain.agents.middleware.types import ModelRequest
+    from langchain_core.messages import SystemMessage
+
+    from app.agent3.progress_guard import ProgressGuard
+
+    owner = SimpleNamespace(_thread_id='thread', tasks=SimpleNamespace(current=lambda _: None))
+    request = ModelRequest(model=None, messages=messages, system_message=SystemMessage('Static prefix'))
+    return request, ProgressGuard(owner).wrap_model_call(request, lambda current: current)
+
+
+def test_source_only_python_warns_at_two_and_stops_at_three():
+    from app.agent3.progress_guard import repeated_source_reads
+
+    first = _exchange(1, 'vsp_python', {'code': 'print(inspect.getsource(vk.add_wing))'}, 'vsp_python', {})
+    second = _exchange(2, 'vsp_python', {'code': 'print(vk.help())'}, 'vsp_python', {})
+    third = _exchange(3, 'vsp_python', {'code': 'print(inspect.getsource(vk.add_prop))'}, 'vsp_python', {})
+    request, advisory = _wrap(first + second)
+    assert advisory.system_message is request.system_message
+    assert advisory.messages[:-1] == request.messages
+    assert 'Stop reading vspkit source code' in advisory.messages[-1].content
+    stopped = _wrap(first + second + third)[1]
+    assert isinstance(stopped, AIMessage) and 'three source-only' in stopped.content
+    assert stalled_observations(first + second + third)
+    changed = _exchange(4, 'vsp_python', {'code': 'print(vk.help()); vk.add_wing("Wing", 4, 2)'}, 'vsp_python', {})
+    assert repeated_source_reads(first + second + changed) == 0
+
+
+def test_geometry_guidance_is_scoped_to_consecutive_reads_of_the_same_snapshot_and_part():
+    from app.agent3.progress_guard import repeated_geometry_reads
+
+    def read(i, ref='candidate', geom='wing', success=True):
+        messages = _exchange(i, 'vsp_inspect', {'action': 'candidate', 'candidate_ref': ref, 'geometry_id': geom},
+                             'design_candidate_inspect', {'semantic_summary': {'dimensions': {'TotalArea': 2.2}}})
+        messages[-1].artifact['ok'] = success
+        return messages
+
+    first_three = [message for i in range(3) for message in read(i)]
+    request, advisory = _wrap(first_three)
+    assert advisory.system_message is request.system_message
+    assert 'semantic_summary' in advisory.messages[-1].content
+    assert repeated_geometry_reads(first_three + read(4, ref='other'))[0] == 1
+    assert repeated_geometry_reads(first_three + read(4, geom='tail'))[0] == 1
+    assert repeated_geometry_reads(first_three + read(4, success=False))[0] == 0
+    stopped = _wrap(first_three + read(4) + read(5))[1]
+    assert isinstance(stopped, AIMessage) and 'Semantic fields obtained: dimensions' in stopped.content

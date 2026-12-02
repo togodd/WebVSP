@@ -292,10 +292,17 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
     spec = registry.get(target)
     if spec is None:
         raise ToolError('This action requires a browser-bound run.', code='ACTION_UNAVAILABLE')
-    errors = sorted(Draft202012Validator(spec.parameters).iter_errors(arguments),
-                    key=lambda error: str(list(error.path)))
     invalid_argument = dict(code='INVALID_ARGUMENT', solver_launches=0, solver_usage_verified=True,
                             effect_state='no_change', next_action=f'Use {contract}) for the exact inputs.')
+    query = arguments.get('parameter_query')
+    if target in {'geometry_inspect', 'design_candidate_inspect'} and isinstance(query, str) and (
+        len(query) > 48 or '|' in query
+    ):
+        invalid_argument['next_action'] = 'Use semantic_summary already returned or pass parameter_names=[...] to vsp_inspect.'
+        raise ToolError('parameter_query is a single short substring (up to 48 characters), not a regex.',
+                        **invalid_argument)
+    errors = sorted(Draft202012Validator(spec.parameters).iter_errors(arguments),
+                    key=lambda error: str(list(error.path)))
     if errors:
         detail = '; '.join(f"{'.'.join(map(str, error.path)) or 'arguments'}: {error.message}" for error in errors[:3])
         raise ToolError(detail[:1200], **invalid_argument)

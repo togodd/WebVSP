@@ -135,3 +135,15 @@ def test_ask_user_bounds_labels_and_descriptions_before_interrupt():
             {'id': 'b', 'label': 'B'},
         ]})
 
+
+
+@pytest.mark.parametrize('action,ref', [('geometry', {'model_ref': 'model_current'}), ('candidate', {'candidate_ref': 'frozen'})])
+@pytest.mark.parametrize('query', ['Sweep|Span', 'Span' + '_Active_Group_Value' * 3])
+def test_parameter_query_rejects_regex_and_run_on_names(tmp_path, action, ref, query):
+    with pytest.raises(ToolError, match='single short substring') as error:
+        resolve_call(registry(tmp_path, True), ToolCall(name='vsp_inspect', arguments={
+            'action': action, 'geometry_id': 'g', 'parameter_query': query, **ref,
+        }))
+    assert error.value.data['code'] == 'INVALID_ARGUMENT'
+    assert 'parameter_names=[...]' in error.value.data['next_action']
+    assert error.value.data['effect_state'] == 'no_change'
