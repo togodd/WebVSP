@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import atexit
 import json
 import logging
 import os
@@ -70,43 +69,45 @@ def main():
     project_name = 'webvsp-platform-eval-' + uuid4().hex[:8]
     (args.output/'langsmith.json').write_text(json.dumps(remote,indent=2))
     frozen = Path(tempfile.mkdtemp(prefix='webvsp-platform-eval-'))
-    if not args.keep_frozen:
-        atexit.register(cleanup_tree, frozen)
     active: list[subprocess.Popen] = []
-    watchdog = MemoryWatchdog(
-        lambda: active,
-        on_trigger=lambda reason: kill_processes(active),
-    )
-    def _terminate(signum, _frame):
-        raise SystemExit(128 + signum)
-    for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP if hasattr(signal, 'SIGHUP') else signal.SIGTERM):
-        signal.signal(signum, _terminate)
-    shutil.copytree(args.source/'agent/backend/app',frozen/'agent/backend/app', ignore=shutil.ignore_patterns('__pycache__'))
-    shutil.copytree(args.source/'agent/skills',frozen/'agent/skills')
-    env = {**os.environ,'PYTHONPATH':str(frozen/'agent/backend'),'WEBVSP_AGENT_HOME':str(frozen/'home'),
-           'WEBVSP_EVAL_MANIFEST':str(args.manifest.resolve()),'WEBVSP_AGENT_VARIANT':'platform-v4','WEBVSP_AGENT_FIXED_PROVIDER':'1','WEBVSP_EMBED_PROVIDER':'lexical',
-           'WEBVSP_AGENT_TRACE_AUDIT':'1','WEBVSP_AGENT_CORS_ORIGINS':os.environ.get('WEBVSP_EVAL_FRONTEND','http://127.0.0.1:5194'),
-           'LANGSMITH_PROJECT':project_name,'LANGSMITH_TRACING':os.getenv('LANGSMITH_TRACING','false'),
-           'WEBVSP_LANGSMITH_EVAL_RUN_ID':args.output.name,'WEBVSP_EVAL_CASES':args.cases,'WEBVSP_EVAL_TIMEOUT_MS':args.timeout_ms,'WEBVSP_EVAL_BACKEND':f'http://127.0.0.1:{args.port}',
-           'WEBVSP_TEST_CHROMIUM':os.environ.get('WEBVSP_TEST_CHROMIUM','/home/togo/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome')}
-    if len(selected) == 1:
-        env['WEBVSP_EVAL_CASE_ID'] = selected[0]['id']
-    (args.output/'manifest.json').write_text(json.dumps({
-        'platform':'platform-v4',
-        'source_commit':(args.source/'.eval-revision').read_text().strip() if (args.source/'.eval-revision').exists()
-                       else subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),
-        'frozen_source':str(frozen),'backend_and_skills_sha256':source_digest(frozen),
-        'benchmark_manifest':str(args.manifest.resolve()),'benchmark_version':manifest['version'],
-        'model':manifest['model'],'cases':args.cases,'timeout_ms':int(args.timeout_ms),
-        'reasoning_effort':configured_reasoning_effort() or 'provider_default',
-        'phase_reasoning_effort':{phase:os.environ.get('WEBVSP_AGENT_REASONING_'+phase.upper())
-                                  for phase in ('design','analysis','delivery')},
-        'judge':'not_configured','tool_surface':'platform-v4',
-        'frontend':os.environ.get('WEBVSP_EVAL_FRONTEND','http://127.0.0.1:5194'),
-    },indent=2))
+    watchdog = MemoryWatchdog(lambda: active, on_trigger=lambda _reason: kill_processes(active))
     code = 1
-    with (args.output/'backend.log').open('w') as log:
-        try:
+    failure = None
+    tearing_down = False
+
+    def _terminate(signum, _frame):
+        nonlocal failure
+        if not tearing_down:
+            failure = f'Evaluation interrupted by {signal.Signals(signum).name}'
+            raise SystemExit(128 + signum)
+
+    signals = (signal.SIGTERM, signal.SIGINT, getattr(signal, 'SIGHUP', signal.SIGTERM))
+    previous_handlers = {signum: signal.signal(signum, _terminate) for signum in dict.fromkeys(signals)}
+    try:
+        shutil.copytree(args.source/'agent/backend/app',frozen/'agent/backend/app', ignore=shutil.ignore_patterns('__pycache__'))
+        shutil.copytree(args.source/'agent/skills',frozen/'agent/skills')
+        env = {**os.environ,'PYTHONPATH':str(frozen/'agent/backend'),'WEBVSP_AGENT_HOME':str(frozen/'home'),
+               'WEBVSP_EVAL_MANIFEST':str(args.manifest.resolve()),'WEBVSP_AGENT_VARIANT':'platform-v4','WEBVSP_AGENT_FIXED_PROVIDER':'1','WEBVSP_EMBED_PROVIDER':'lexical',
+               'WEBVSP_AGENT_TRACE_AUDIT':'1','WEBVSP_AGENT_CORS_ORIGINS':os.environ.get('WEBVSP_EVAL_FRONTEND','http://127.0.0.1:5194'),
+               'LANGSMITH_PROJECT':project_name,'LANGSMITH_TRACING':os.getenv('LANGSMITH_TRACING','false'),
+               'WEBVSP_LANGSMITH_EVAL_RUN_ID':args.output.name,'WEBVSP_EVAL_CASES':args.cases,'WEBVSP_EVAL_TIMEOUT_MS':args.timeout_ms,'WEBVSP_EVAL_BACKEND':f'http://127.0.0.1:{args.port}',
+               'WEBVSP_TEST_CHROMIUM':os.environ.get('WEBVSP_TEST_CHROMIUM','/home/togo/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome')}
+        if len(selected) == 1:
+            env['WEBVSP_EVAL_CASE_ID'] = selected[0]['id']
+        (args.output/'manifest.json').write_text(json.dumps({
+            'platform':'platform-v4',
+            'source_commit':(args.source/'.eval-revision').read_text().strip() if (args.source/'.eval-revision').exists()
+                           else subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),
+            'frozen_source':str(frozen),'backend_and_skills_sha256':source_digest(frozen),
+            'benchmark_manifest':str(args.manifest.resolve()),'benchmark_version':manifest['version'],
+            'model':manifest['model'],'cases':args.cases,'timeout_ms':int(args.timeout_ms),
+            'reasoning_effort':configured_reasoning_effort() or 'provider_default',
+            'phase_reasoning_effort':{phase:os.environ.get('WEBVSP_AGENT_REASONING_'+phase.upper())
+                                      for phase in ('design','analysis','delivery')},
+            'judge':'not_configured','tool_surface':'platform-v4',
+            'frontend':os.environ.get('WEBVSP_EVAL_FRONTEND','http://127.0.0.1:5194'),
+        },indent=2))
+        with (args.output/'backend.log').open('w') as log:
             server = start_process([sys.executable,'-m','uvicorn','app.api.entry:app','--host','127.0.0.1','--port',str(args.port),'--log-level','error'],cwd=frozen/'agent/backend',env=env,stdout=log,stderr=log)
             active.append(server)
             watchdog.start()
@@ -117,30 +118,58 @@ def main():
             timeout_s = max(30.0, float(args.timeout_ms) / 1000 + 60)
             try:
                 code = run.wait(timeout=timeout_s)
+                if code:
+                    failure = f'Browser driver exited {code}'
             except subprocess.TimeoutExpired:
                 code = 124
-                print(f'BROWSER_DRIVER_TIMEOUT after {timeout_s:.0f}s',flush=True)
+                failure = f'Browser driver timed out after {timeout_s:.0f}s'
             print('BROWSER_DRIVER_EXIT',code,flush=True)
-        except (OSError, RuntimeError) as error:
-            print(f'Evaluation startup failed: {error}', file=sys.stderr, flush=True)
-        finally:
+    except (OSError, RuntimeError) as error:
+        failure = f'Evaluation startup failed: {error}'
+        print(failure, file=sys.stderr, flush=True)
+    finally:
+        tearing_down = True
+        try:
             watchdog.stop()
-            terminate_processes(active, timeout=40)
-    if watchdog.reason:
-        (args.output/'oom_guard.json').write_text(json.dumps({
-            'triggered': True,
-            'reason': watchdog.reason,
-        }, indent=2)+'\n')
-    reports = []
-    for c in selected:
-        path = args.output/(c['id']+'.json')
-        if not path.exists(): continue
-        evidence=json.loads(path.read_text()); report={'case_id':c['id'],**assess(c,evidence)}
-        reports.append(report)
-    (args.output/'summary.json').write_text(json.dumps(reports,indent=2,ensure_ascii=False))
-    cleanup_tree(frozen, keep=args.keep_frozen)
+            try:
+                terminate_processes(active, timeout=40)
+            except (OSError, subprocess.TimeoutExpired):
+                kill_processes(active)
+            running = [process for process in active if process.poll() is None]
+            if running:
+                kill_processes(running)
+            alive = any(process.poll() is None for process in active)
+            if alive:
+                failure = f'Subprocess teardown failed; retained {frozen}'
+            (args.output/'oom_guard.json').write_text(json.dumps({
+                'triggered': watchdog.reason is not None,
+                'reason': watchdog.reason,
+            }, indent=2)+'\n')
+            reports = []
+            for spec in selected:
+                path = args.output/(spec['id']+'.json')
+                try:
+                    evidence = json.loads(path.read_text())
+                    report = assess(spec, evidence)
+                except FileNotFoundError:
+                    reason = watchdog.reason or failure or 'No browser evidence file was written'
+                    report = {'passed': False, 'checks': [
+                        {'check': 'browser_evidence', 'passed': False, 'detail': reason},
+                    ]}
+                except (ValueError, TypeError, AttributeError) as error:
+                    report = {'passed': False, 'checks': [
+                        {'check': 'browser_evidence', 'passed': False, 'detail': f'Invalid browser evidence: {error}'},
+                    ]}
+                reports.append({'case_id': spec['id'], **report})
+            (args.output/'summary.json').write_text(json.dumps(reports,indent=2,ensure_ascii=False)+'\n')
+        finally:
+            # Deleting a live backend's working tree can recreate an empty SQLite
+            # file while a worker still has requests or shutdown hooks to run.
+            cleanup_tree(frozen, keep=args.keep_frozen or any(process.poll() is None for process in active))
+            for signum, previous in previous_handlers.items():
+                signal.signal(signum, previous)
     print(json.dumps({'output':str(args.output),'cases':len(reports),'langsmith':remote},ensure_ascii=False),flush=True)
-    return 0 if code == 0 and not watchdog.reason and len(reports)==len(selected) and all(r['passed'] for r in reports) else 1
+    return 0 if code == 0 and not failure and not watchdog.reason and all(r['passed'] for r in reports) else 1
 
 
 if __name__ == '__main__': raise SystemExit(main())

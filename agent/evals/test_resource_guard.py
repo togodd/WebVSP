@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -136,7 +137,7 @@ def test_backend_readiness_failure_never_launches_browser_or_keeps_case_home(tmp
     monkeypatch.setenv('NO_PROXY', 'existing.internal')
     monkeypatch.setenv('no_proxy', 'existing.internal')
     commands, stopped, environments = [], [], []
-    process = SimpleNamespace(pid=123)
+    process = SimpleNamespace(pid=123, poll=lambda: 1)
 
     def start(command, **kwargs):
         commands.append(command)
@@ -155,7 +156,10 @@ def test_backend_readiness_failure_never_launches_browser_or_keeps_case_home(tmp
     for key in ('NO_PROXY', 'no_proxy'):
         assert {'existing.internal', 'localhost', '127.0.0.1', '::1'} <= set(environments[0][key].split(','))
     assert stopped == [process]
-    assert (output / "summary.json").read_text() == "[]"
+    report, = json.loads((output / "summary.json").read_text())
+    assert not report['passed']
+    assert "backend did not become ready" in report['checks'][0]['detail']
+    assert not json.loads((output / "oom_guard.json").read_text())['triggered']
     assert not frozen.exists()
 
 def test_swap_parser_and_watchdog_growth_guard():
@@ -173,3 +177,53 @@ def test_swap_parser_and_watchdog_growth_guard():
     low = guard.MemoryWatchdog(lambda: [123], memory=lambda: guard.WATCHDOG_MIN_AVAILABLE_BYTES * 2,
                                rss=lambda _pid: 0, swap=lambda: (1, 0))
     assert "SwapFree" in low.check()
+
+
+
+def test_driver_failure_keeps_available_evidence_and_kills_before_cleanup(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+    import run_platform_case as case
+
+    frozen = tmp_path / "frozen"
+    frozen.mkdir()
+    output = tmp_path / "out"
+    steps = []
+    server = SimpleNamespace(pid=123, poll=lambda: None)
+    driver = SimpleNamespace(pid=124, poll=lambda: 7)
+    def wait(**kwargs):
+        (output / "E1.json").write_text(json.dumps({"status": "waiting_question"}))
+        return 7
+    driver.wait = wait
+    processes = iter([server, driver])
+    monkeypatch.setattr(sys, "argv", ["run_platform_case", "--output", str(output), "--cases", "E1,E2"])
+    monkeypatch.setattr(case.tempfile, "mkdtemp", lambda **_: str(frozen))
+    monkeypatch.setattr(case, "load_env_file", lambda: None)
+    monkeypatch.setattr(case, "require_available_memory", lambda: None)
+    monkeypatch.setattr(case.logging, "disable", lambda *_: None)
+    monkeypatch.setattr(case, "start_process", lambda *_a, **_kw: next(processes))
+    monkeypatch.setattr(case, "wait_for_http", lambda *_a, **_kw: None)
+    monkeypatch.setattr(case, "MemoryWatchdog", lambda *_a, **_kw: SimpleNamespace(
+        start=lambda: None, stop=lambda: steps.append("watchdog"), reason=None))
+    def terminate(active, timeout):
+        assert active == [server, driver] and timeout == 40 and frozen.exists()
+        steps.append("terminate")
+        raise subprocess.TimeoutExpired("uvicorn", timeout)
+    def kill(active):
+        assert active == [server, driver] and frozen.exists()
+        steps.append("kill")
+        server.poll = lambda: 0
+    def cleanup(path, keep):
+        assert (output / "summary.json").is_file() and (output / "oom_guard.json").is_file()
+        assert server.poll() == 0 and driver.poll() == 7
+        steps.append("cleanup")
+        guard.cleanup_tree(path, keep=keep)
+    monkeypatch.setattr(case, "terminate_processes", terminate)
+    monkeypatch.setattr(case, "kill_processes", kill)
+    monkeypatch.setattr(case, "cleanup_tree", cleanup)
+    assert case.main() == 1
+    first, second = json.loads((output / "summary.json").read_text())
+    assert first['checks'][0]['check'] == 'terminal_status'
+    assert second['checks'][0]['detail'] == 'Browser driver exited 7'
+    assert steps == ["watchdog", "terminate", "kill", "cleanup"]
+    assert not frozen.exists()
