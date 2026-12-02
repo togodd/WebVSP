@@ -149,12 +149,12 @@ class ContextTools:
                     raise ScopeError(
                         "AMBIGUOUS_REFERENCE",
                         f"Several candidates are labelled {ref}.",
-                        "Pass the candidate_ref from design_candidate_list, not the label.",
+                        "Pass the candidate_ref from vsp_inspect(action='candidates'), not the label.",
                     )
             raise ScopeError(
                 "DESIGN_NOT_FOUND",
                 "That snapshot or candidate is not in this project.",
-                "Use the base_ref from design_snapshot or a candidate_ref from design_candidate_list.",
+                "Use the base_ref from vsp_base(action='live') or a candidate_ref from vsp_inspect(action='candidates').",
             )
         return item
 
@@ -175,7 +175,7 @@ class ContextTools:
             raise ScopeError(
                 "DESIGN_NOT_FOUND",
                 "That snapshot or candidate is not in this project.",
-                "Use the base_ref from design_snapshot or a candidate_ref from design_candidate_list.",
+                "Use the base_ref from vsp_base(action='live') or a candidate_ref from vsp_inspect(action='candidates').",
             ) from error
 
     def snapshot_label(self, item: Artifact) -> str:

@@ -248,7 +248,7 @@ def review_final_answer(answer: str, tool_results: list[dict[str, Any]]) -> list
         saved = [r['data'] for r in _successful(tool_results, 'workspace_save_candidate')
                  if r['data'].get('durability_status') == 'verified' and r['data'].get('effect_state') == 'committed']
         if not saved:
-            findings.append(Finding('SAVE_UNVERIFIED', 'No workspace_save_candidate receipt has durability_status=verified and effect_state=committed.'))
+            findings.append(Finding('SAVE_UNVERIFIED', 'No workspace(action=\"save_candidate\") receipt has durability_status=verified and effect_state=committed.'))
         else:
             paths = {r['path'].removeprefix('/work/') for r in saved if isinstance(r.get('path'), str)}
             hashes = {r['durable_sha256'] for r in saved if isinstance(r.get('durable_sha256'), str)}
@@ -264,7 +264,7 @@ def review_final_answer(answer: str, tool_results: list[dict[str, Any]]) -> list
                     findings.append(Finding('SAVE_HASH', 'Claimed durable SHA-256 differs from this run\'s verified saves.'))
     if _claim(text, _APPLY) and not any(r['data'].get('effect_state') == 'committed'
                                       for r in _successful(tool_results, 'design_candidate_apply')):
-        findings.append(Finding('APPLY_UNVERIFIED', 'No design_candidate_apply receipt has effect_state=committed.'))
+        findings.append(Finding('APPLY_UNVERIFIED', 'No workspace(action=\"apply_live\") receipt has effect_state=committed.'))
     # Compare named geometry totals only, using the saved candidate's exact identity.
     saved_refs = {r['data'].get('candidate_ref') for r in _successful(tool_results, 'workspace_save_candidate')
                   if r['data'].get('durability_status') == 'verified'} - {None}

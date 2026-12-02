@@ -141,7 +141,7 @@ class EngineeringTools(InspectionTools, AnalysisTools, ReportsTools):
 
         self.register(
             "analysis_list",
-            "Find reusable sweeps and native-analysis receipts. For the current model pass model_ref. For dCm/dalpha pass required_metric=pitch_slope. Native rows point to an artifact_ref for artifact_get. If none match, submit a new sweep.",
+            "Find reusable sweeps and native-analysis receipts. For the current model pass model_ref. For dCm/dalpha pass required_metric=pitch_slope. Native rows point to an artifact_ref for vsp_inspect(action='artifact'). If none match, submit a new sweep.",
             "analysis",
             RunList,
             self.list_runs,

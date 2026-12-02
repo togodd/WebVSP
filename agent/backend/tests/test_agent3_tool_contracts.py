@@ -57,7 +57,7 @@ def test_bem_export_requires_an_explicit_propeller_id(tmp_path):
         }))
 
 
-def test_provider_schema_preserves_refs_and_all_action_constraints(tmp_path):
+def test_provider_schema_is_valid_and_keeps_all_native_variants(tmp_path):
     from jsonschema import Draft202012Validator
     from langchain_core.utils.function_calling import convert_to_openai_tool
     from app.agent3.langchain_engine import _tool_from_spec
@@ -69,4 +69,35 @@ def test_provider_schema_preserves_refs_and_all_action_constraints(tmp_path):
         Draft202012Validator.check_schema(wire['function']['parameters'])
         assert wire['function']['parameters']==spec.parameters
     design=next(s for s in model_specs(reg) if s.name=='vsp_design')
-    assert 'Operation' in str(design.parameters) or '$defs' in design.parameters
+    items = design.parameters['properties']['operations']['items']
+    raw = reg.get('design_candidate_create').parameters
+    expected = raw['properties']['operations']['items']['discriminator']['mapping']
+    assert set(items['properties']['kind']['enum']) == set(expected)
+    assert items['required'] == ['kind']
+    profile = next(part for part in items['properties']['profile']['anyOf'] if part.get('type') == 'object')
+    expected_families = raw['$defs']['SetAirfoil']['properties']['profile']['anyOf'][0]['discriminator']['mapping']
+    assert set(profile['properties']['family']['enum']) == set(expected_families)
+
+
+def test_wire_outline_does_not_weaken_native_validation_and_contract_is_discoverable(tmp_path):
+    from jsonschema import Draft202012Validator
+    reg = registry(tmp_path, True)
+    design = next(spec for spec in model_specs(reg) if spec.name == 'vsp_design')
+    outline = Draft202012Validator(design.parameters)
+    incomplete = {'action': 'edit', 'candidate_ref': 'frozen', 'operations': [{'kind': 'set_airfoil'}]}
+    assert outline.is_valid(incomplete)
+    with pytest.raises(ToolError) as error:
+        resolve_call(reg, ToolCall(name='vsp_design', arguments=incomplete))
+    assert error.value.data['code'] == 'INVALID_ARGUMENT'
+    valid = {**incomplete, 'operations': [{'kind': 'set_parameter', 'target': None,
+                                          'parameter': {'parameter_ref': 'parameter-id'}, 'value': 1.5}]}
+    assert outline.is_valid(valid)
+    assert resolve_call(reg, ToolCall(name='vsp_design', arguments=valid)).name == 'design_component_edit'
+    call = resolve_call(reg, ToolCall(name='vsp_inspect', arguments={
+        'action': 'contract', 'tool_name': 'vsp_design', 'action_name': 'edit', 'member': 'naca5',
+    }))
+    reply = reg.execute(call, 'thread')
+    assert reply.ok
+    schema = reply.data['schema']
+    assert schema['required'] == ['family', 'code']
+    assert not Draft202012Validator(schema).is_valid({'family': 'naca5', 'code': 'abcd'})

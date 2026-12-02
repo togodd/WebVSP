@@ -168,7 +168,7 @@ class OperationsTools:
                 "snapshot_sha256": item.content_hash,
                 "geometry_count": 0,
                 "geometry_types": receipt.geometry_types,
-                "hint": "Build candidates from this base_ref; promote the chosen one with design_candidate_apply to create the new model.",
+                "hint": "Build candidates from this base_ref; promote the chosen one with workspace(action='apply_live') to create the new model.",
             },
             effect="committed",
         )
@@ -276,7 +276,7 @@ class OperationsTools:
             raise ScopeError(
                 "DUPLICATE_CANDIDATE",
                 f"Candidate {existing.id[:8]} already holds exactly this geometry; a second copy was not stored.",
-                f"Iterate on that candidate with design_component_edit(candidate_ref='{existing.id}', ...) "
+                f"Iterate on that candidate with vsp_design(action='edit', candidate_ref='{existing.id}', ...) "
                 "instead of rebuilding from the base. Create again only for a genuinely different layout, "
                 "and then change more than a label.",
             )
@@ -343,7 +343,7 @@ class OperationsTools:
                     if built.totals
                     else {}
                 ),
-                "keep_this_version": f"workspace_save_candidate(candidate_ref='{item.id}', "
+                "keep_this_version": f"workspace(action='save_candidate', candidate_ref='{item.id}', "
                 f"path='<project>/{item.metadata.get('label') or item.id[:8]}.vsp3')",
                 **(
                     {

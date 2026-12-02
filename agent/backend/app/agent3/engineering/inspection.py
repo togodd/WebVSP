@@ -114,7 +114,7 @@ class InspectionTools:
             raise ScopeError(
                 "INVALID_ARGUMENT",
                 "Only .vsp3 files can be opened.",
-                "Pass a .vsp3 path from workspace_list.",
+                "Pass a .vsp3 path from workspace(action='list').",
             )
         reply = self.browser_call("engineering_model_open", {"path": args.path})
         if isinstance(reply, dict) and reply.get("ok") is False:

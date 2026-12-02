@@ -37,7 +37,7 @@ def _naca_code(value: str) -> str:
 
 class Snapshot(Strict):
     model_ref: Identifier = Field(
-        description="From model_inspect, including when the live model is empty."
+        description="From vsp_inspect(action='live'), including when the live model is empty."
     )
 
 
@@ -87,7 +87,7 @@ class AddGeometry(Strict):
     kind: Literal["add_geometry"]
     ref: _LocalRef
     type: Identifier = Field(
-        description="An exact type name from design_snapshot.geometry_types (the engine's own list), e.g. WING, FUSELAGE, POD, STACK, PROP."
+        description="An exact type name from vsp_base(action='live').geometry_types (the engine's own list), e.g. WING, FUSELAGE, POD, STACK, PROP."
     )
     name: _Name | None = None
     parent: Target | None = None

@@ -524,7 +524,7 @@ class AnalysisTools:
                     "why": "Inspect the geometry changes first. For aerodynamic deltas, pass run_a and run_b for comparable sweeps and specify the objective point.",
                 }
             data["save_hint"] = (
-                f"workspace_save_candidate(candidate_ref='{candidate_ref}', "
+                f"workspace(action='save_candidate', candidate_ref='{candidate_ref}', "
                 "path='<project>/v<n>.vsp3') keeps the version you just measured."
             )
         if "artifacts" in include:

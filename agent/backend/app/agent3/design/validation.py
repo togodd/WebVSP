@@ -437,7 +437,7 @@ def _archive_candidate(
     except Exception as error:  # noqa: BLE001 - archiving must not lose the build
         return {
             "archive_error": str(error)[:300],
-            "archive_hint": "Reload the project tab and check the workspace before saving with workspace_save_candidate.",
+            "archive_hint": "Reload the project tab and check the workspace before saving with workspace(action='save_candidate').",
         }
     if result.ok:
         return {
@@ -445,11 +445,11 @@ def _archive_candidate(
             "archive_note": "Archived in the workspace; mention this path in the final answer.",
         }
     if result.data.get("code") == "FILE_EXISTS":
-        hint = "This path is occupied; choose a different path with workspace_save_candidate."
+        hint = "This path is occupied; choose a different path with workspace(action='save_candidate')."
     elif result.data.get("effect_state") == "no_change":
-        hint = "Save it with workspace_save_candidate."
+        hint = "Save it with workspace(action='save_candidate')."
     else:
-        hint = "Reload the project tab and check the workspace before saving with workspace_save_candidate."
+        hint = "Reload the project tab and check the workspace before saving with workspace(action='save_candidate')."
     return {
         "archive_error": str(result.error)[:300],
         "archive_hint": hint,

@@ -117,7 +117,7 @@ def _normalize_operations(value):
 class CreateCandidate(Strict):
     base_ref: Identifier = Field(
         pattern=r"^(?:base_)?[0-9a-f]{32}$",
-        description="The frozen base_… token returned by design_snapshot (current open model) or design_new_base (empty vehicle). Pass exactly that return value before building. Never pass a model_ref, geometry_id, or local ref.",
+        description="The frozen base_… token returned by vsp_base(action='live') (current open model) or vsp_base(action='blank') (empty vehicle). Pass exactly that return value before building. Never pass a model_ref, geometry_id, or local ref.",
     )
     operations: list[Operation] = Field(min_length=1, max_length=_MAX_OPERATIONS)
 

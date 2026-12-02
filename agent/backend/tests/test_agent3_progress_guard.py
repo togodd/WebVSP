@@ -36,3 +36,15 @@ def test_successful_batch_breaks_the_stall_chain():
         ),
     ]
     assert stalled_observations(messages) == []
+
+
+def test_invalid_arguments_stall_non_build_tools_across_model_batches():
+    messages = []
+    for index, name in enumerate(('vsp_analyze', 'workspace', 'flight_mechanics', 'vsp_inspect')):
+        messages.extend([
+            AIMessage(content=''),
+            ToolMessage(content='{}', name=name, tool_call_id=f'bad-{index}', artifact={
+                'ok': False, 'data': {'error': {'code': 'INVALID_ARGUMENT'}},
+            }),
+        ])
+    assert stalled_observations(messages) == ['INVALID_ARGUMENT'] * 4

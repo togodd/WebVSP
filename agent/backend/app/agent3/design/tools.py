@@ -69,7 +69,7 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
                         ScopeError(
                             "BASE_REF_REQUIRED",
                             "A live model_ref is not a frozen base_ref.",
-                            "Call design_snapshot(model_ref), then pass its returned base_ref to design_candidate_create.",
+                            "Call vsp_base(action='live', model_ref=...), then pass its returned base_ref to vsp_design(action='create').",
                         )
                     )
             try:
@@ -134,7 +134,7 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
             "design_snapshot",
             Snapshot,
             self.snapshot,
-            "Freeze the model currently open in the tab (even when empty) without changing it. Use this only when the user wants to modify or analyse that open model; for a brand-new design from requirements use design_new_base instead. Pass model_ref from model_inspect.",
+            "Freeze the model currently open in the tab (even when empty) without changing it. Use this only when the user wants to modify or analyse that open model; for a brand-new design from requirements use vsp_base(action='blank') instead. Pass model_ref from vsp_inspect(action='live').",
             host="page",
             effect="artifact",
         )
@@ -143,7 +143,7 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
             "design_new_base",
             NewBase,
             self.new_base,
-            "Start a brand-new design from an EMPTY isolated vehicle. Use this for forward design from requirements so the currently open tab model is neither read nor treated as the baseline; then create candidates from the returned base_ref and promote one with design_candidate_apply.",
+            "Start a brand-new design from an EMPTY isolated vehicle. Use this for forward design from requirements so the currently open tab model is neither read nor treated as the baseline; then create candidates from the returned base_ref and promote one with workspace(action='apply_live').",
             host="page",
             effect="artifact",
         )
@@ -163,7 +163,7 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
             self.edit,
             "Edit an existing candidate in place and get a NEW version: batch up to 32 set_parameter / set_airfoil / "
             "add_section / delete_section operations "
-            "against the geometries that already exist, in one isolated build with per-value readback. Use design_candidate_inspect "
+            "against the geometries that already exist, in one isolated build with per-value readback. Use vsp_inspect(action='candidate') "
             "first to read the exact parameter names, groups, active flags and limits; a failure names the offending parameter and "
             "its native limits. The result keeps lineage (derived_from) and is archived to the workspace.",
             host="page",

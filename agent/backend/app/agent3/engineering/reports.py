@@ -288,7 +288,7 @@ class ReportsTools:
             raise ScopeError(
                 "AVAILABLE_EVIDENCE_REQUIRED",
                 "No selected sweep evidence was available for a report.",
-                "Choose an artifact reference from a completed analysis_get_run call.",
+                "Choose an artifact reference from a completed vsp_inspect(action='run') call.",
                 included=included,
                 missing=missing,
             )

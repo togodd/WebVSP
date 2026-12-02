@@ -101,7 +101,7 @@ class GeometryInspect(Strict):
         description="Optional current model_ref; when omitted, resolve the live browser model and validate it.",
     )
     geometry_id: Identifier = Field(
-        description="The target part's id from model_inspect.geometries."
+        description="The target part's id from vsp_inspect(action='live').geometries."
     )
     include: list[GeometryField] = Field(
         min_length=1,

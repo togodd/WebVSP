@@ -30,4 +30,4 @@ class RunIndex:
                 'source_sha256':artifact.metadata.get('source_sha256'),
                 'artifact_ref':artifact.id, 'candidate_ref':artifact.metadata.get('candidate_ref'),
                 'quality':'native_analysis_receipt',
-                'next_action':'Read artifact_get(query) for details; do not rerun a completed solve.'}
+                'next_action':'Read vsp_inspect(action=\"artifact\", query) for details; do not rerun a completed solve.'}

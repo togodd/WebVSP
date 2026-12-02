@@ -248,7 +248,7 @@ def test_live_reference_is_rejected_before_candidate_dispatch(fixture):
     live = _bind_model("p", BrowserIdentity.model_validate(IDENTITY))
     rejected = run(registry, "candidate_create", base_ref=live, operations=OPS)
     assert rejected.data["error"]["code"] == "BASE_REF_REQUIRED"
-    assert "design_snapshot(model_ref)" in rejected.data["error"]["next_action"]
+    assert "vsp_base(action='live', model_ref=...)" in rejected.data["error"]["next_action"]
     assert browser.calls == []
     frozen = base_capture(registry)
     assert frozen["base_ref"].startswith("base_")

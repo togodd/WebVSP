@@ -41,7 +41,9 @@ export async function applyAdvancedOperation(op: Advanced, model: ModelQueries, 
     const span = parm('TotalProjectedSpan'), area = parm('TotalArea'), chord = parm('TotalChord')
     const wantedArea = op.area ?? area.value!
     if (!finite(op.projected_span) || op.projected_span <= 0 || !finite(wantedArea) || wantedArea <= 0) throw new Error('Positive native wing dimensions are required')
-    await call('liveParmSetUpdate', span.id, '', op.projected_span)
+    // An area-only rescale must not rewrite an unchanged span driver: doing so
+    // can recompute panel chords before the requested TotalChord update.
+    if (!near(span.value!, op.projected_span, 1e-9)) await call('liveParmSetUpdate', span.id, '', op.projected_span)
     const [afterSpanArea, afterSpanChord] = await model.getParms([area.id, chord.id])
     if (!afterSpanArea?.value || !afterSpanChord?.value) throw new Error('Native wing rescale produced invalid dimensions')
     const targetChord = afterSpanChord.value * wantedArea / afterSpanArea.value

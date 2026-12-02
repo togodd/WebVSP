@@ -77,6 +77,42 @@ print(json.dumps({'wing':wing['geom_id'],'tail':tail['geom_id'],'body':body['geo
   assert.ok(recipe.scripted,'Python recipe did not return a native geometry ID')
   assert.equal(recipe.saved,recipe.expected)
   console.log('PASS skill recipe parameters and candidate named sets')
+  const b777 = (await readFile(new URL('./fixtures/Boeing_777-9x_ref.vsp3', import.meta.url))).toString('base64')
+  const rescale=await page.evaluate(async({b64})=>{
+    const api=window.__webvspIsolated, bytes=Uint8Array.from(atob(b64),c=>c.charCodeAt(0))
+    const source={bytes,name:'b777'}
+    const tree=await api.inspectIsolatedDesign(source,{include:['sets'],offset:0,limit:50})
+    const geoms=[...tree.geometries]
+    for(let offset=tree.next_offset;offset!=null;){
+      const next=await api.inspectIsolatedDesign(source,{offset,limit:50})
+      geoms.push(...next.geometries)
+      offset=next.next_offset
+    }
+    let wing
+    for(const geom of geoms.filter(item=>/wing/i.test(item.type))){
+      const info=await api.inspectIsolatedDesign({bytes,name:'b777'},{geometry_id:geom.id,
+        parameter_names:['TotalProjectedSpan','TotalArea','TotalChord','Root_Chord'],offset:0,limit:50})
+      const value=name=>info.parameters?.find(p=>p.name===name)?.value
+      const row={id:geom.id,span:value('TotalProjectedSpan'),area:value('TotalArea'),chord:value('TotalChord'),root:value('Root_Chord')}
+      if(!wing||row.area>wing.area) wing=row
+    }
+    if(!(wing&&wing.span>0&&wing.area>0)) throw new Error('No usable native B777 wing')
+    const built=await api.buildIsolatedDesign({bytes,name:'b777-rescale'},[{kind:'rescale_wing',
+      target:{geometry_id:wing.id},projected_span:wing.span,area:wing.area*1.01}],{timeoutMs:240000})
+    const after=await api.inspectIsolatedDesign({bytes:built.bytes,name:'b777-rescale'},
+      {geometry_id:wing.id,include:['sets','children'],parameter_names:['TotalProjectedSpan','TotalArea','TotalChord','Root_Chord'],offset:0,limit:50})
+    const value=name=>after.parameters?.find(p=>p.name===name)?.value
+    const observedChildren=geoms.filter(geom=>geom.parent===wing.id).map(geom=>geom.id)
+    return {before:wing,after:{span:value('TotalProjectedSpan'),area:value('TotalArea'),chord:value('TotalChord'),root:value('Root_Chord')},
+      beforeSets:tree.sets,afterSets:after.sets,observedChildren,children:after.children}
+  },{b64:b777})
+  assert.ok(Math.abs(rescale.after.span-rescale.before.span)<1e-6,'Area-only rescale changed the projected span')
+  assert.ok(Math.abs(rescale.after.area/rescale.before.area-1.01)<1e-5,'Area-only rescale did not reach the requested area')
+  assert.ok(Math.abs(rescale.after.root/rescale.before.root-1.01)<1e-5,'Area-only rescale left the XSec_0 root chord behind')
+  assert.ok(rescale.beforeSets[0].geometry_ids.includes(rescale.before.id))
+  assert.deepEqual(rescale.afterSets,rescale.beforeSets)
+  assert.deepEqual(rescale.children?.sort(),rescale.observedChildren.sort())
+  console.log('PASS B777 area-only rescale, native sets and child IDs')
   const advanced=await page.evaluate(async({b64,ids})=>{
     const api=window.__webvspIsolated,bytes=Uint8Array.from(atob(b64),c=>c.charCodeAt(0))
     const built=await api.buildIsolatedDesign({bytes,name:'advanced'},[

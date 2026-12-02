@@ -173,7 +173,7 @@ class ComparisonTools:
                 raise ScopeError(
                     "SWEEP_MISMATCH",
                     "Run is not a completed isolated sweep for this candidate's snapshot.",
-                    "Pass the correct run_a and run_b from analysis_get_run.",
+                    "Pass the correct run_a and run_b from vsp_inspect(action='run').",
                 )
             matches = [
                 evidence
@@ -207,7 +207,7 @@ class ComparisonTools:
             raise ScopeError(
                 "INVALID_EVIDENCE",
                 "Run has missing, ambiguous or unbound solver evidence.",
-                "Choose a valid isolated sweep from analysis_get_run.",
+                "Choose a valid isolated sweep from vsp_inspect(action='run').",
             )
 
         left, right = read(first), read(second)
@@ -345,7 +345,7 @@ class ComparisonTools:
                 "aero_note": note,
                 "aero_sources": sources,
                 "engineering": engineering,
-                "save_hint": f"workspace_save_candidate(candidate_ref='{second.id}', path='<project>/v<n>.vsp3') "
+                "save_hint": f"workspace(action='save_candidate', candidate_ref='{second.id}', path='<project>/v<n>.vsp3') "
                 "keeps the version you just compared.",
             },
         )

@@ -96,11 +96,11 @@ class MakeDir(Input):
 
 
 class SaveCandidate(Input):
-    candidate_ref: Ref = Field(description="candidate_ref from design_candidate_create or design_candidate_list.")
+    candidate_ref: Ref = Field(description="candidate_ref from vsp_design(action='create') or vsp_inspect(action='candidates').")
     path: Path = Field(description="Workspace-relative .vsp3 path. Its folders are created as needed.")
     overwrite: bool = Field(default=False, description="Replace an existing file at that path.")
     expected_file_version: str | None = Field(default=None, max_length=128,
-        description="When overwriting, the current file_version from workspace_read; a stale value is refused.")
+        description="When overwriting, the current file_version from workspace(action='read'); a stale value is refused.")
 
     @field_validator("path")
     @classmethod
@@ -120,7 +120,7 @@ class WriteText(Input):
     @classmethod
     def text_not_native_model(cls, value: str) -> str:
         if value.casefold().endswith(".vsp3"):
-            raise ValueError("Write .vsp3 files only with workspace_save_candidate from a native candidate; "
+            raise ValueError("Write .vsp3 files only with workspace(action='save_candidate') from a native candidate; "
                              "this text writer would corrupt the model bytes.")
         return value
 
@@ -221,7 +221,7 @@ def register_workspace_tools(registry: Registry, browser_call: Any,
             raise ToolError("Candidate storage is unavailable in this runtime.", code="CANDIDATE_UNAVAILABLE")
         artifact = artifact_reader(parsed["candidate_ref"])
         if artifact is None:
-            raise ToolError("No such candidate in this project. Use design_candidate_list.",
+            raise ToolError("No such candidate in this project. Use vsp_inspect(action='candidates').",
                             code="DESIGN_NOT_FOUND", candidate_ref=parsed["candidate_ref"])
         result = write_workspace_bytes(browser_call, path=parsed["path"], data=artifact["bytes"],
                                        sha256=artifact["sha256"], overwrite=parsed["overwrite"],
@@ -250,8 +250,8 @@ def register_workspace_tools(registry: Registry, browser_call: Any,
     register("workspace_list", "List files and folders in the current browser workspace. Use recursive=true to check all subfolders. Returns file_count, folder_count, entry_count, workspace_revision, and a cursor for more results; returned_count describes the current page only.", ListFiles)
     register("workspace_read", "Read a bounded slice of a UTF-8 file in the current tab's live workspace and obtain its live file version. "
              "Paths are workspace-relative. This tool does not verify browser persistence or that the file survives a reload.", ReadFile)
-    register("workspace_plan_change", "Prepare a reversible cleanup. Use all_files to remove ordinary files recursively while keeping folders and the associated live model file; explicit paths are honored as given. Pass the revision returned by workspace_list. Returns a plan_id and affected counts without modifying files.", Plan)
-    register("workspace_apply_change", "Apply a reversible cleanup using the plan_id returned in this run. Inspect remaining_count and the durable receipt before reporting completion. On uncertain effect call operation_get_receipt with the plan_id.", Apply, "write", "once")
+    register("workspace_plan_change", "Prepare a reversible cleanup. Use all_files to remove ordinary files recursively while keeping folders and the associated live model file; explicit paths are honored as given. Pass the revision returned by workspace(action='list'). Returns a plan_id and affected counts without modifying files.", Plan)
+    register("workspace_apply_change", "Apply a reversible cleanup using the plan_id returned in this run. Inspect remaining_count and the durable receipt before reporting completion. On uncertain effect call workspace(action='receipt') with the plan_id.", Apply, "write", "once")
     register("workspace_restore", "Restore one batch from its receipt_id. If an original path is occupied, report the conflict and preserve both versions.", Restore, "write", "once")
-    register("workspace_write_text", "Create or overwrite a text file. Overwrite requires a current file_version obtained from workspace_read. Use cleanup tools to remove files.", WriteText, "write", "once")
+    register("workspace_write_text", "Create or overwrite a text file. Overwrite requires a current file_version obtained from workspace(action='read'). Use cleanup tools to remove files.", WriteText, "write", "once")
     register("operation_get_receipt", "Check whether a workspace operation committed after a timeout or reconnect. Use the original plan ID or receipt ID as operation_ref.", Receipt)
