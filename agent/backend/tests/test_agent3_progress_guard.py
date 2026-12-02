@@ -5,7 +5,7 @@ import json
 
 from langchain_core.messages import AIMessage, ToolMessage
 
-from app.agent3.progress_guard import stalled_observations
+from app.agent3.progress_guard import repeated_catalogue_reads, stalled_observations
 
 
 def test_top_level_budget_refusal_counts_as_no_progress():
@@ -48,3 +48,18 @@ def test_invalid_arguments_stall_non_build_tools_across_model_batches():
             }),
         ])
     assert stalled_observations(messages) == ['INVALID_ARGUMENT'] * 4
+
+def test_repeated_catalogue_reads_after_analysis_trigger_delivery_guidance():
+    messages = [
+        AIMessage(content=''),
+        ToolMessage(content='{}', name='vsp_analyze', tool_call_id='analysis', artifact={'ok': True}),
+    ]
+    for index in range(3):
+        messages.extend([
+            AIMessage(content=''),
+            ToolMessage(content='{}', name='vsp_inspect', tool_call_id=f'read-{index}', artifact={'ok': True}),
+        ])
+    assert repeated_catalogue_reads(messages) == 3
+    messages[1].artifact = {'ok': False}
+    assert repeated_catalogue_reads(messages) == 0
+

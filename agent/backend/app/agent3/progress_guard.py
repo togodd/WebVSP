@@ -63,11 +63,42 @@ def stalled_observations(messages):
     return reasons
 
 
+
+def repeated_catalogue_reads(messages) -> int:
+    """Count trailing successful catalogue reads after a completed native analysis."""
+    reads = 0
+    for message in reversed(messages):
+        if getattr(message, 'type', None) == 'human':
+            break
+        if not isinstance(message, ToolMessage):
+            continue
+        name = (getattr(message, 'artifact', None) or {}).get('tool') if isinstance(getattr(message, 'artifact', None), dict) else None
+        name = name or message.name
+        artifact = message.artifact if isinstance(message.artifact, dict) else {}
+        ok = artifact.get('ok') is not False and getattr(message, 'status', None) != 'error'
+        if name in {'design_candidate_inspect', 'model_inspect', 'geometry_inspect', 'vsp_inspect'}:
+            if ok:
+                reads += 1
+            continue
+        if name in {'vsp_analyze', 'vsp_trim', 'vsp_study', 'native_analysis'} and ok:
+            return reads
+    return 0
+
 class ProgressGuard(AgentMiddleware):
     def __init__(self, owner):
         self.owner = owner
 
     def wrap_model_call(self, request, handler):
+        if repeated_catalogue_reads(request.messages) >= 3:
+            current = request.system_message
+            blocks = list(current.content_blocks) if current is not None else []
+            blocks.append({"type": "text", "text": (
+                "\nA completed native analysis already exists and the last three reads were catalogue-only. "
+                "Stop inspecting and choose the next evidence action: save the candidate with workspace(action='save_candidate'), "
+                "or compare/analyze the existing evidence. Do not repeat the same catalogue read."
+            )})
+            message = current.model_copy(update={"content": blocks}) if current is not None else SystemMessage(content=blocks)
+            return handler(request.override(system_message=message))
         reasons = stalled_observations(request.messages)
         if len(reasons) >= _STOP_LIMIT:
             task = self.owner.tasks.current(self.owner._thread_id)
