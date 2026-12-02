@@ -470,6 +470,18 @@ def assess(spec: dict, evidence: dict) -> dict:
                 'airfoils': geom.get('airfoils'), 'subsurfaces': geom.get('subsurfaces'), 'xsecs': geom.get('xsecs')}
 
     baseline = native.get('baseline') or {}
+    if ratio := spec.get('primary_wing_area_ratio'):
+        before = _geoms(baseline.get('geometries', []), {'type': 'WING', 'largest_by': 'TotalArea'})
+        after = _geoms(geometries, {'type': 'WING', 'largest_by': 'TotalArea'})
+        same_part = len(before) == len(after) == 1 and before[0].get('id') == after[0].get('id')
+        areas = [_parm(g, 'TotalArea', 'WingGeom') for g in [*before, *after]]
+        span = [_parm(g, 'TotalProjectedSpan', 'WingGeom') for g in [*before, *after]]
+        check('primary_wing_area_ratio', same_part and all(_finite(n) and n > 0 for n in areas)
+              and _near(areas[1] / areas[0], ratio, 1e-6), areas)
+        check('primary_wing_span_unchanged', same_part and _near(*span), span)
+        check('geometry_inventory_unchanged', bool(geometries) and
+              {(g.get('id'), g.get('type'), g.get('name'), g.get('parent')) for g in geometries} ==
+              {(g.get('id'), g.get('type'), g.get('name'), g.get('parent')) for g in baseline.get('geometries', [])})
     for name in spec.get('protected_names', []):
         before = _geoms(baseline.get('geometries', []), {'name': name})
         after = _geoms(geometries, {'name': name})
@@ -503,6 +515,17 @@ def assess(spec: dict, evidence: dict) -> dict:
 
     entries = native.get('sweeps', [])
     saved_hashes = {item.get('sha256') for item in saved.values() if item.get('sha256')}
+    if spec.get('paired_comp_mass'):
+        sources = {p.get('data', {}).get('snapshot_sha256') for p in receipts
+                   if p.get('tool') == 'design_snapshot' and p.get('ok')} - {None}
+        mass = [entry['record'] for entry in entries if entry.get('record', {}).get('analysis') == 'comp_mass']
+        before = next((record for record in reversed(mass) if record.get('snapshot_sha256') in sources), {})
+        after = next((record for record in reversed(mass) if record.get('snapshot_sha256') in saved_hashes), {})
+        totals = [record.get('data', {}).get('mass_properties') or {} for record in (before, after)]
+        check('paired_comp_mass', bool(before and after) and before['snapshot_sha256'] != after['snapshot_sha256']
+              and before.get('effective_inputs') == after.get('effective_inputs')
+              and all(_finite(m.get('mass_kg')) and m['mass_kg'] > 0 for m in totals),
+              [m.get('mass_kg') for m in totals])
     for analysis in spec.get('required_analyses', []):
         candidates = [e for e in entries if e.get('record', {}).get('analysis') == analysis]
         matching = [e for e in candidates if e['record'].get('snapshot_sha256') and

@@ -23,10 +23,11 @@ from resource_guard import (
 ROOT=Path(__file__).resolve().parents[2]
 
 
-def platform_command(case: str, output: Path, timeout_ms: str, source: Path, *, keep_frozen: bool = False) -> list[str]:
+def platform_command(case: str, output: Path, timeout_ms: str, source: Path, *, keep_frozen: bool = False,
+                     manifest: Path = ROOT / 'agent/evals/platform-cases.json') -> list[str]:
     command = [
         sys.executable, str(ROOT/'agent/evals/run_platform_case.py'),
-        '--manifest', str(ROOT/'agent/evals/platform-cases.json'),
+        '--manifest', str(manifest),
         '--cases', case,
         '--output', str(output),
         '--timeout-ms', timeout_ms,
@@ -52,6 +53,7 @@ def main():
     parser.add_argument('--repetitions',type=int,default=1)
     parser.add_argument('--timeout-ms',default='900000')
     parser.add_argument('--source',type=Path,default=ROOT)
+    parser.add_argument('--manifest', type=Path, default=ROOT / 'agent/evals/platform-cases.json')
     parser.add_argument('--reasoning-effort',choices=['none','minimal','low','medium','high','xhigh'])
     parser.add_argument('--keep-frozen', action='store_true',
                         help='Keep the source and each case home for debugging.')
@@ -71,6 +73,8 @@ def main():
         os.environ['WEBVSP_AGENT_REASONING_EFFORT'] = args.reasoning_effort
     require_available_memory()
     args.output.mkdir(parents=True,exist_ok=False)
+    manifest = args.output / 'platform-cases.json'
+    manifest.write_bytes(args.manifest.read_bytes())
     dist = ROOT / 'web/frontend/dist/index.html'
     if not dist.is_file():
         raise SystemExit('Build web/frontend/dist before evaluation: npm --prefix web/frontend run build')
@@ -99,7 +103,8 @@ def main():
             require_available_memory()
             output=args.output/f'{case}-r{repetition}'
             print(f'BEGIN {case} repetition {repetition}',flush=True)
-            command=platform_command(case, output, args.timeout_ms, source, keep_frozen=args.keep_frozen)+['--port',str(args.backend_port)]
+            command=platform_command(case, output, args.timeout_ms, source, keep_frozen=args.keep_frozen,
+                                     manifest=manifest.resolve())+['--port',str(args.backend_port)]
             with (args.output/f'{case}-r{repetition}.log').open('w') as log:
                 process=start_process(command,cwd=ROOT,stdout=log,stderr=log)
                 try: code=process.wait()

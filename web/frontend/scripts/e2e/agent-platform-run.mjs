@@ -80,6 +80,14 @@ try {
         }, conventionalFixture())
         await page.evaluate(() => window.__webvspIsolated.disposeIsolatedEngines())
         native.baseline = await reopenModel(context,origin,b64)
+      } else if (spec.fixture === 'b777') {
+        const bytes = await readFile(new URL('./fixtures/Boeing_777-9x_ref.vsp3', import.meta.url))
+        const b64 = bytes.toString('base64')
+        await page.evaluate(async encoded => {
+          await window.__webvspFileIO.put('Boeing_777-9x_ref.vsp3', encoded)
+          await window.__webvspFileIO.openModel('/work/Boeing_777-9x_ref.vsp3')
+        }, b64)
+        native.baseline = { ...await reopenModel(context, origin, b64), sha256: createHash('sha256').update(bytes).digest('hex') }
       }
       const session = await page.evaluate(() => window.__webvspFileIO.sessionId())
       for (let n = 0; n < 80 && !(await api('/api/health')).host; n++) await delay(250)

@@ -37,13 +37,13 @@ print(json.dumps({'wing':w['geom_id']}))
 `
 }
 
-export async function reopenModel(context, origin, b64) {
+export async function reopenModel(context, origin, b64, { bounds = false } = {}) {
   const tab = await context.newPage()
   try {
     await tab.route('**/__reopen__', r=>r.fulfill({body:'<!doctype html>',contentType:'text/html',headers:{
       'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp'}}))
     await tab.goto(origin+'/__reopen__')
-    return await tab.evaluate(nativeReopen, b64)
+    return await tab.evaluate(nativeReopen, { b64, bounds })
   } finally {
     await tab.close()
   }

@@ -415,7 +415,7 @@
       "level": "L2",
       "title": "eVTOL native BEM and explicit mission assumptions",
       "turns": [
-        "用米构建4个竖直升力旋翼和巡航主翼的eVTOL概念，主翼展长6 m、面积5 m²；每个旋翼直径1.6 m、3叶。运行原生BladeElement并输出BEM文件，声明这是几何BEM描述而不是推力预测。用显式假设评估悬停及一发失效：质量200 kg、海平面密度1.225、figure of merit=.7、电机效率.9，4旋翼正常和3旋翼OEI，分清气动/轴/电功率。报告60秒悬停加10分钟30 m/s巡航任务中缺失哪些气动证据，不得填造巡航L/D或电池可行性。保存 /work/e7-evtol.vsp3，不应用实时模型。"
+        "用米构建4个竖直升力旋翼和巡航主翼的eVTOL概念，主翼展长6 m、面积5 m²；每个旋翼直径1.6 m、3叶，各桨盘之间及桨盘与主翼保持可核验的几何净距。运行原生BladeElement并输出BEM文件，声明这是几何BEM描述而不是推力预测。用显式假设评估悬停及一发失效：质量200 kg、海平面密度1.225、figure of merit=.7、电机效率.9，4旋翼正常和3旋翼OEI，分清气动/轴/电功率。报告60秒悬停加10分钟30 m/s巡航任务中缺失哪些气动证据，不得填造巡航L/D或电池可行性。保存 /work/e7-evtol.vsp3，不应用实时模型。"
       ],
       "output_paths": [
         "/work/e7-evtol.vsp3"

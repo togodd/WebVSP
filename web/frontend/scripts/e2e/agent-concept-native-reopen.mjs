@@ -1,5 +1,6 @@
 // Closure-free independent oracle: reopen actual saved bytes using native operations.
-export async function nativeReopen(b64) {
+export async function nativeReopen(input) {
+  const { b64, bounds } = typeof input === 'string' ? { b64: input } : input
   const { default: load } = await import('/wasm/vsp.js')
   const vsp = await load({ print: () => {}, printErr: () => {} })
   const pending = new Map()
@@ -73,7 +74,16 @@ export async function nativeReopen(b64) {
       }
       const mainSurfaces = await call('liveNumMainSurfs', g.id)
       const totalSurfaces = await api('GetTotalNumSurfs', 'I', g.id)
+      const bounding_boxes = []
+      if (bounds) for (let surface = 0; surface < mainSurfaces; surface++) {
+        const [min, max] = await Promise.all([
+          call('liveGeomBBoxMin', g.id, '1', surface),
+          call('liveGeomBBoxMax', g.id, '1', surface),
+        ])
+        bounding_boxes.push({ min, max })
+      }
       geometry.push({ ...g, parameters, native_parameters, airfoils, subsurfaces, xsecs,
+        ...(bounds ? { bounding_boxes } : {}),
         instance_count: mainSurfaces > 0 && totalSurfaces % mainSurfaces === 0 ? totalSurfaces / mainSurfaces : null })
     }
     const settings = {}
