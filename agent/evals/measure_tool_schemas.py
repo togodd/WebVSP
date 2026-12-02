@@ -13,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
+MAX_SCHEMA_BYTES = 64_000
 sys.path.insert(0, str(ROOT/'agent/backend'))
 
 from langchain_core.utils.function_calling import convert_to_openai_tool
@@ -44,6 +45,10 @@ def measure():
                   'tools': [{'name': spec.name, 'bytes': len(json.dumps(definition, ensure_ascii=False).encode())}
                             for spec, definition in zip(specs, definitions)], 'unavailable_actions': missing}
         assert report['count'] == 15 and not missing, report
+        # A full discriminated operations schema is still required for native
+        # vsp_design validation. Keep a hard regression ceiling while the detailed
+        # operations catalogue is moved out of the per-turn schema incrementally.
+        assert report['bytes'] <= MAX_SCHEMA_BYTES, report
         return report
 
 

@@ -78,22 +78,32 @@ def compact_schema(value):
             if key not in {'title', 'description', 'default', 'examples', '$comment'}}
 
 
+def _merge_property(previous, value):
+    if previous is None or previous == value:
+        return value
+    variants = previous.get('anyOf', [previous])
+    if value not in variants:
+        variants = [*variants, value]
+    return {'anyOf': variants}
+
+
 def _typed_actions(registry, name, choices):
     schemas = {action: compact_schema(registry.get(target).parameters)
                for action, target in choices.items() if registry.get(target)}
     definitions = {}
-    variants = []
+    properties = {'action': {'type': 'string', 'enum': list(schemas)}}
     for action, schema in schemas.items():
         for key, value in schema.get('$defs', {}).items():
             if key in definitions and definitions[key] != value:
                 raise ValueError(f'Conflicting schema definition {name}.{key}')
             definitions[key] = value
-        variants.append({
-            **{key: value for key, value in schema.items() if key != '$defs'},
-            'properties': {'action': {'const': action}, **schema.get('properties', {})},
-            'required': ['action', *schema.get('required', [])],
-        })
-    parameters = {'type': 'object', 'oneOf': variants}
+        for key, value in schema.get('properties', {}).items():
+            if key != 'action':
+                properties[key] = _merge_property(properties.get(key), value)
+    # Action-dependent required fields are validated after dispatch by resolve_call;
+    # the published schema stays a standard top-level object rather than a root oneOf.
+    parameters = {'type': 'object', 'properties': properties,
+                  'required': ['action'], 'additionalProperties': False}
     if definitions:
         parameters['$defs'] = definitions
     return ToolSpec(name=name, family='model', effect='read', approval='auto',
