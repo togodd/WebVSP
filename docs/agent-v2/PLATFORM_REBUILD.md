@@ -37,3 +37,30 @@
   `/home/togo/.local/state/webvsp/backups/platform-20261202T004015Z/data`（155 MB）。
   HTTP smoke 与生产浏览器 smoke 均通过（跨源隔离、引擎、Python、host、Agent thread、workspace）。
 - 未达标/未执行：E1–E8 真实模型矩阵、重复性、provider 延迟 SLA；由于 402，当前只能声明构建、静态合同、确定性原生测试和部署通过。
+
+## 2026-12-02 Phase A–C 收口
+
+不依赖模型 provider 的 P0/P1 已逐项修复并独立提交：
+
+| 提交 | 内容 |
+| --- | --- |
+| `0dedf3cc` | Skill 入口名、权限集合、重试列表、上下文清理、`digest`/`batch` 最终核验 |
+| `88d93bbc` | 顶层标准 action Schema；15 工具 Schema 由 69,435 B 降至 **61,921 B**，保留完整动作校验并加入 64 KB 回归门禁 |
+| `57e88cef` | 原生几何 set 读回（`liveNumSets`/`liveSetName`/`liveGetSetFlag`）与候选 `children` 回执 |
+| `01c01902` | BEM 显式 `prop_id`/`SetBEMPropID` 回读；`rescale_wing` 相对容差与原生 check；`vspkit` 文件路径大小写、VKT/修改四/五位/one-six 翼型；trim 失败显式 `processExit`；pitch 多迎角 aerodynamic-center 映射；单点 `0/0` 的 `L/D` 保持未知而不拒绝整条极曲线 |
+| `2c462375` | 删除无调用方的 `engineering/sizing.py`、`performance.py`、旧 `agent3/report.py` 与旧测试；`/api/agent3/report` 改用当前 evidence builder；模型/工具预算按完整 alpha/beta/Mach/Reynolds/control 网格预扣；ProgressGuard 识别 `TASK_BUDGET` |
+| `69744281` | 三套核心 Skills 增加可直接粘贴的 JSON 配方并由真实工具契约测试；平台指标增加分析/研究快照血缘和有限系数检查；VSPAERO 工作区浏览器检查修复选择器竞态 |
+| `befaeee3` | Skill 目录仅在完整正文能放进模型 ToolMessage 预算时附带正文；超限时只返回目录和 next_action，避免投影截断目录 |
+
+验证结果（本机，2026-12-02）：
+
+- 后端：**405 passed**；`ruff check app tests` 通过；API 审计 **780 bridged / 122 shapes / 0 problems**；native modules 字节一致；文档链接 61/0。
+- 前端：**84 文件 / 739 tests**，typecheck、lint、依赖环通过。
+- 真实 Chromium/WASM（无 LLM）：
+  - `agent-vspkit.mjs`：原生 SDK/集合/质量/控制、声明式操作、独立重开、mass/切片/投影/几何检查、SVG/STL/BEM、直角网格、稳定性共 13 项通过。
+  - `agent-engineering-ui.mjs`：4 个图表 tab、候选聚焦、应用/撤回、刷新持久化、最佳 L/D、无 page/console error。
+  - `agent-propulsion-coupling.mjs`：prescribed actuator disk on/off 产生真实原生气动差异（CL +0.0857、CD -0.00509、CMy -0.00237）。
+  - `workspace-vspaero-browser-check.mjs`：VSPAERO 写出 `.adb`，刷新后仍存在。
+- Docker：`webvsp:agent-optimization` `sha256:99916483...`，`webvsp-agent:agent-optimization` `sha256:b57d36dc...`；两容器 healthy，仅 `127.0.0.1:8090`。HTTP smoke、生产浏览器 smoke（跨源隔离、引擎、Python、host、Agent thread、workspace）及生产原生 `agent-vspkit` 通过。升级前备份：`/home/togo/.local/state/webvsp/backups/platform-20261202T014322Z/data`（155 MB）。
+
+仍未执行/未达标：真实 E1–E8 模型矩阵、重复性和 provider 延迟 SLA。Provider `/api/agent3/provider/test` 仍返回 **HTTP 402 Payment Required**，不能以确定性 E2E、单元测试或旧报告替代模型评测结论。
