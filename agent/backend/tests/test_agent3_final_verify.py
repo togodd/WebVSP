@@ -96,6 +96,23 @@ def test_native_residual_gate_and_durable_path_hash():
     assert not review_final_answer('已保存到 /work/a.vsp3。SHA-256: '+'a'*64, [saved])
 
 
+def test_native_digest_and_batch_receipts_are_verified():
+    from app.agent3.final_verify import review_final_answer
+    digest = {'analysis': 'vspaero_sweep', 'reference': {'sref': 10, 'bref': 5, 'cref': 2},
+              'cases': [{'log10_max_residual': -2.5, 'alpha_deg': 2}]}
+    digest_receipt = {'tool': 'vsp_analyze', 'ok': True, 'data': {'analysis': 'vspaero_sweep', 'digest': digest}}
+    assert not review_final_answer('已验证气动收敛。', [digest_receipt])
+    batch = {'tool': 'vsp_analyze', 'ok': True, 'data': {'batch': [
+        {'analysis': 'vspaero_sweep', 'digest': digest},
+        {'analysis': 'comp_mass', 'digest': {'totals': {'wet_area': 1}}},
+    ]}}
+    assert not review_final_answer('已验证气动收敛。', [batch])
+    bad = {'analysis': 'vspaero_sweep', 'digest': {
+        'analysis': 'vspaero_sweep', 'reference': {'sref': 10, 'bref': 5, 'cref': 2},
+        'convergence': {'standard_converged': False, 'max_log10_residual': -1.2}}}
+    assert review_final_answer('已验证气动收敛。', [bad])
+
+
 def test_quoted_wrong_conversion_and_installed_margin_do_not_trigger_repair():
     from app.agent3.final_verify import review_final_answer
     assert not review_final_answer('不能写成91.64 N/m² = 934 Pa。错误示例：91.64 N/m² = 934 Pa。', [])

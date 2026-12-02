@@ -35,6 +35,10 @@ class Finding:
         return asdict(self)
 
 
+def record(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _clauses(text):
     return re.split(r'[。\n;；!?！？]', text)
 
@@ -52,24 +56,50 @@ def _near(a, b, tolerance=.015):
     return math.isfinite(a) and math.isfinite(b) and abs(a-b) <= tolerance*max(abs(a), abs(b), 1e-12)
 
 
+def _native_items(data):
+    batch = data.get('batch')
+    if isinstance(batch, list):
+        return [record(item) for item in batch]
+    return [data]
+
+
+def _native_body(data):
+    body = data.get('data')
+    if isinstance(body, dict) and body:
+        return body
+    digest = data.get('digest')
+    if isinstance(digest, dict) and digest:
+        return digest
+    return data if isinstance(data, dict) else {}
+
+
 def _native_aero(result):
-    return result.get('tool') == 'vsp_analyze' and result['data'].get('analysis') in {'vspaero_sweep', 'vspaero_stability'}
+    if result.get('tool') != 'vsp_analyze':
+        return False
+    return any(item.get('analysis') in {'vspaero_sweep', 'vspaero_stability'}
+               for item in _native_items(result.get('data') or {}))
 
 
 def _native_rows(data):
-    body = data.get('data') or {}
-    if not isinstance(body, dict):
-        return []
-    return body.get('cases') or body.get('convergence') or []
+    body = _native_body(data)
+    for key in ('cases', 'convergence', 'rows', 'stability'):
+        value = body.get(key)
+        if isinstance(value, list):
+            return value
+    return []
 
 
-def _native_verified(data):
-    body = data.get('data') or {}
+def _native_item_verified(data):
+    body = _native_body(data)
     rows = _native_rows(data)
-    if not rows or any(not isinstance(row, dict) or row.get('invalid') or
-                       not standard_convergence(
-                           row.get('log10_max_residual', row.get('max_log10_residual')))
-                       for row in rows):
+    summary = record(body.get('convergence'))
+    # A bounded digest can carry the already-computed convergence summary without
+    # duplicating every history row. Prefer that explicit standard gate.
+    converged = summary.get('standard_converged') is True or (
+        bool(rows) and all(isinstance(row, dict) and not row.get('invalid') and
+                           standard_convergence(row.get('log10_max_residual', row.get('max_log10_residual')))
+                           for row in rows))
+    if not converged:
         return False
     ref = body.get('reference')
     if isinstance(ref, dict):
@@ -79,6 +109,17 @@ def _native_verified(data):
     return bool(stability) and all(all(isinstance(row.get('fields', {}).get(key), list) and
                                      len(row['fields'][key]) == 1 and row['fields'][key][0] > 0
                                      for key in ('FC_Sref_', 'FC_Bref_', 'FC_Cref_')) for row in stability)
+
+
+def _native_verified(data):
+    return any(_native_item_verified(item) for item in _native_items(data))
+
+
+def _latest_stability(data):
+    for item in reversed(_native_items(data)):
+        if item.get('analysis') == 'vspaero_stability':
+            return item
+    return None
 
 
 def _named(text, label, units=False):
@@ -178,13 +219,22 @@ def review_final_answer(answer: str, tool_results: list[dict[str, Any]]) -> list
         if not legacy and not any(_native_verified(r['data']) for r in aero):
             findings.append(Finding('AERO_UNVERIFIED', 'Claimed verified aerodynamics/convergence has no successful same-run receipt with converged samples and effective reference dimensions.'))
     # Compare an explicit present-aircraft claim with the latest attributed native derivatives.
-    if aero and aero[-1]['data'].get('analysis') == 'vspaero_stability' and _native_verified(aero[-1]['data']):
-        rows = (aero[-1]['data'].get('data') or {}).get('stability') or []
+    latest_stability = _latest_stability(aero[-1]['data']) if aero else None
+    if latest_stability and _native_verified(latest_stability):
+        body = _native_body(latest_stability)
+        rows = body.get('stability') or []
+        derivative = None
         if len(rows) == 1:
             fields = rows[0].get('fields') or {}
             derivative = fields.get('CMy_Alpha') or fields.get('CMm_Alpha')
-            if isinstance(derivative, list) and len(derivative) == 1 and derivative[0] >= 0 and _claim(text, re.compile(r'(?:该机|当前构型|此构型|已验证)[^。\n]{0,20}纵向静稳定')):
-                findings.append(Finding('NATIVE_STATIC_SIGN', 'The latest converged native Cmalpha is nonnegative; it does not support the claimed longitudinal static stability.'))
+        if derivative is None:
+            digest_rows = body.get('rows') or []
+            if len(digest_rows) == 1:
+                derivative = digest_rows[0].get('CMy_alpha')
+        if isinstance(derivative, list) and len(derivative) == 1:
+            derivative = derivative[0]
+        if isinstance(derivative, (int, float)) and derivative >= 0 and _claim(text, re.compile(r'(?:该机|当前构型|此构型|已验证)[^。\n]{0,20}纵向静稳定')):
+            findings.append(Finding('NATIVE_STATIC_SIGN', 'The latest converged native Cmalpha is nonnegative; it does not support the claimed longitudinal static stability.'))
     lateral = any(r['data'].get('analysis') == 'vspaero_stability' and _native_verified(r['data']) for r in aero)
     if not lateral and _claim(text, re.compile(r'(?:无垂尾|no\s+vertical\s+tail)[^。\n]{0,40}(?:航向不稳定|航向负稳定|directionally\s+unstable)', re.I)):
         findings.append(Finding('LATERAL_EVIDENCE', 'A missing vertical tail does not establish directional instability; no converged lateral derivative evidence was supplied.'))

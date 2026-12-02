@@ -62,7 +62,8 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                 )
             # A skill may name tools that no longer exist. Say so once, in the load
             # result, instead of letting the model imitate them.
-            available = {spec.name for spec in registry.specs()}
+            from app.agent3.model_tools import model_specs
+            available = {spec.name for spec in model_specs(registry)}
             missing = [tool for tool in loaded.get("allowed_tools") or [] if tool not in available]
             try:
                 index = skills.model_sections(loaded["body"], requested)

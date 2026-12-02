@@ -363,9 +363,9 @@ class LangChainRuntime(Runtime):
         policy = getattr(self.state, "a3retry", "default")
         read_tools = [exposed_name(spec.name) for spec in specs
                       if spec.effect in ("read", "model") and spec.name not in ACTIONS]
-        retry_tools = {"default": [exposed_name(name) for name in ("analysis.status", "kb.search")
-                                   if exposed_name(name) in read_tools],
-                       "always": read_tools}.get(policy)
+        default_retry = [name for name in ("vsp_inspect", "vsp_compare", "knowledge", "engineering_math")
+                         if name in read_tools]
+        retry_tools = {"default": default_retry, "always": read_tools}.get(policy)
         if policy != "never" and retry_tools:
             middleware.append(ToolRetryMiddleware(max_retries=2, tools=retry_tools,
                                                    retry_on=retryable))
@@ -379,8 +379,12 @@ class LangChainRuntime(Runtime):
         keep_messages = int(os.environ.get("WEBVSP_CONTEXT_KEEP", "16"))
         from langchain.agents.middleware import ContextEditingMiddleware, ClearToolUsesEdit
         middleware.append(ContextEditingMiddleware(edits=[ClearToolUsesEdit(
-            trigger=24000, keep=6, clear_tool_inputs=True,
-            exclude_tools=['task_update', 'ask_user'],
+            trigger=int(os.environ.get("WEBVSP_CONTEXT_EDIT_TOKENS", "48000")),
+            keep=8, clear_tool_inputs=False,
+            # Preserve the design/evidence ledger; only bulky observations may
+            # be replaced, and their arguments remain available for a re-read.
+            exclude_tools=['task_update', 'ask_user', 'vsp_base', 'vsp_design',
+                           'vsp_analyze', 'vsp_trim', 'vsp_study', 'vsp_inspect', 'workspace'],
             placeholder="[Earlier observation cleared; retrieve a bounded page for the same reference if needed.]",
         )]))
         from langchain_core.runnables import RunnableLambda
