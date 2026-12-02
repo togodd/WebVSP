@@ -1,7 +1,7 @@
 import { applyAgentDesignSnapshot, captureAgentDesignSnapshot, wasmRequest, WasmEngineError } from '../api/wasmEngine'
 import { createBrowserModelingService, ModelingError, type ModelIdentity } from '../modeling'
-import { runAgentAnalysis, startIsolatedAnalysis } from './analysisBridge'
-import type { CompMassOptions, DesignInspection, DesignOperation, IsolatedSweepConditions, SweepSettings } from './isolatedSweep'
+import { runAgentAnalysis } from './analysisBridge'
+import type { DesignInspection, DesignOperation } from './isolatedSweep'
 import type { BrowserRunTarget } from './workspaceBridge'
 import { agentBase } from './api'
 import { candidateSnapshots, SnapshotCacheMiss } from './snapshotStore'
@@ -121,8 +121,8 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
       return fail('BLANK_BASE_FAILED', error instanceof Error ? error.message : 'The isolated engine could not create a new model.')
     }
   }
-  if (api === 'engineering_design_candidate_create' || api === 'engineering_design_candidate_analyze' ||
-      api === 'engineering_design_candidate_inspect' || api === 'engineering_design_candidate_preview' || api === 'engineering_design_comp_mass' || api === 'engineering_design_python' || api === 'engineering_design_study' || api === 'engineering_design_native_analysis' || api === 'engineering_design_render_views') {
+  if (api === 'engineering_design_candidate_create' ||
+      api === 'engineering_design_candidate_inspect' || api === 'engineering_design_python' || api === 'engineering_design_study' || api === 'engineering_design_native_analysis' || api === 'engineering_design_render_views') {
     try {
       const bytes = await decode(args, target)
       const name = typeof args.model_name === 'string' ? args.model_name : ''
@@ -145,15 +145,12 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
       if (api === 'engineering_design_python' || api === 'engineering_design_study') {
         const { runIsolatedPython } = await import('./isolatedSweep')
         const result = await runIsolatedPython({ bytes, name }, args.code as string,
-          `${target.project_id}:${target.run_id}`, { signal, onProgress, solver: true, timeoutMs: api === 'engineering_design_study' ? 290_000 : 120_000 })
+          `${target.project_id}:${target.run_id}`, { signal, onProgress, solver: Number(args.max_solver_launches) > 0, max_solver_launches: Number(args.max_solver_launches ?? 0), timeoutMs: api === 'engineering_design_study' ? 290_000 : 120_000 })
         return { ...await encode(result.bytes), geometry_count: result.geometry_count, geometry_types: result.geometry_types,
           geometries: result.geometries, stdout: result.stdout, value: result.value, profile: result.profile,
           model_summary: result.model_summary, summary_error: result.summary_error, solver_launches: result.solver_launches }
       }
-      if (api === 'engineering_design_comp_mass') {
-        const { inspectCompMass } = await import('./isolatedSweep')
-        return await inspectCompMass({ bytes, name }, args.options as CompMassOptions, { signal })
-      }
+
       if (api === 'engineering_design_candidate_create') {
         if (!Array.isArray(args.operations) || args.operations.length < 1 || args.operations.length > MAX_OPERATIONS) {
           return fail('INVALID_ARGUMENT', `One to ${MAX_OPERATIONS} typed operations are required.`)
@@ -204,23 +201,12 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
         const { inspectIsolatedDesign } = await import('./isolatedSweep')
         return await inspectIsolatedDesign({ bytes, name }, query, { signal })
       }
-      if (api === 'engineering_design_candidate_preview') {
-        const [{ previewIsolatedDesign }, { showCandidatePreview }] = await Promise.all([
-          import('./isolatedSweep'), import('./designPreview'),
-        ])
-        const preview = await previewIsolatedDesign({ bytes, name }, { signal })
-        if (preview.snapshotSha256 !== args.snapshot_sha256) throw new Error('Preview did not match the requested candidate')
-        const displayed = showCandidatePreview(preview.meshes, name, preview.snapshotSha256)
-        return { shown: true, snapshot_sha256: preview.snapshotSha256, ...displayed }
-      }
-      return await startIsolatedAnalysis(target, async () => ({ bytes, name }),
-        args.conditions as IsolatedSweepConditions, args.analysis_settings as SweepSettings | undefined,
-        { snapshot_sha256: args.snapshot_sha256, solver_build: args.solver_build })
+      throw new Error('Unknown isolated design operation')
     } catch (error) {
       if (error instanceof SnapshotCacheMiss) return fail('SNAPSHOT_MISS', error.message)
       return { ...fail(api === 'engineering_design_candidate_create' ? 'BUILD_FAILED' :
         api === 'engineering_design_candidate_inspect' ? 'INSPECTION_FAILED' :
-        api === 'engineering_design_candidate_preview' ? 'PREVIEW_FAILED' : 'ANALYSIS_START_FAILED',
+        'ISOLATED_OPERATION_FAILED',
         error instanceof Error
           ? `${error.message}${error.stack ? ` | ${error.stack.split('\n').slice(0, 3).join(' <- ')}` : ''}`
           : 'The isolated worker could not complete its request.'),

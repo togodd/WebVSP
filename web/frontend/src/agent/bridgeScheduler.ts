@@ -5,8 +5,8 @@
 export function bridgeLane(api: string): 'live' | 'isolated' | 'control' {
   if (new Set([
     'engineering_design_blank_base', 'engineering_design_candidate_create',
-    'engineering_design_candidate_inspect', 'engineering_design_candidate_preview',
-    'engineering_design_candidate_analyze', 'engineering_design_comp_mass',
+    'engineering_design_candidate_inspect',
+    'engineering_design_comp_mass',
     'engineering_design_python',
     'engineering_design_study',
     'engineering_design_native_analysis',

@@ -95,9 +95,9 @@ const createWorker = () => new Worker(new URL('./isolated/worker.ts', import.met
   type: 'module', name: 'WebVSP isolated engine',
 })
 
-export function runIsolatedPython(snapshot: Snapshot, code: string, owner: string, options: WorkerOptions & { solver?: boolean } = {}) {
+export function runIsolatedPython(snapshot: Snapshot, code: string, owner: string, options: WorkerOptions & { solver?: boolean; max_solver_launches?: number } = {}) {
   if (typeof code !== 'string' || !code.trim() || code.length > 64_000 || !owner) return Promise.reject(new Error('Invalid isolated Python request'))
-  return runIsolatedJob<import('./isolated/types').IsolatedPythonResult>(snapshot, { kind: 'python', code, owner, solver: options.solver ?? true }, { timeoutMs: 120_000, ...options })
+  return runIsolatedJob<import('./isolated/types').IsolatedPythonResult>(snapshot, { kind: 'python', code, owner, solver: options.solver ?? true, max_solver_launches: options.max_solver_launches }, { timeoutMs: 120_000, ...options })
 }
 
 export function runIsolatedNativeAnalysis(snapshot: Snapshot, analysis: import('./isolated/types').NativeAnalysisOptions, options: WorkerOptions = {}) {

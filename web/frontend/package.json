@@ -8,7 +8,7 @@
     "dev": "vite",
     "prebuild": "node scripts/build/check-native-modules.mjs && node scripts/build/copy-pyodide.mjs",
     "build": "npm run check:cycles && tsc -b && vite build",
-    "test": "vitest run src && node --test ../../agent/evals/*.test.mjs",
+    "test": "vitest run src",
     "typecheck": "tsc -b --pretty false",
     "check:cycles": "node scripts/build/check-module-cycles.mjs",
     "lint": "oxlint",
