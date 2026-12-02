@@ -69,6 +69,8 @@ export interface IsolatedSweepResult {
     invalid?: string
     wake_iteration: number
     history_id: string
+    force_recalculated?: boolean
+    convergence_reynolds?: number
   }[]
   rootId: string
   geometryInputs: Record<string, number | string>
@@ -97,10 +99,19 @@ export type AirfoilProfile =
   | { family: 'cst'; upper: number[]; lower: number[] }
   | { family: 'biconvex' | 'wedge'; thickness_ratio: number }
   | { family: 'coordinates'; data: string }
+  | { family: 'naca4_modified'; thickness_ratio: number; camber: number; camber_location: number; thickness_location: number; leading_edge_radius_index: number }
+  | { family: 'naca5_modified'; thickness_ratio: number; ideal_cl: number; camber_location: number; thickness_location: number; leading_edge_radius_index: number }
+  | { family: 'one_six_series'; thickness_ratio: number; ideal_cl: number }
+  | { family: 'vkt'; epsilon: number; kappa: number; tau_deg: number }
 export type DesignOperation =
-  | { kind: 'set_airfoil_profile'; target: DesignTarget; section: DesignStation; profile: AirfoilProfile }
+  | { kind: 'set_driver_group'; target: DesignTarget; section_index: number; drivers: number[] }
+  | { kind: 'rescale_wing'; target: DesignTarget; projected_span: number; area?: number }
+  | { kind: 'add_geometry_analysis'; primary: DesignTarget; secondary: DesignTarget }
+  | { kind: 'add_fea_struct'; target: DesignTarget; surface_index: number; skin: boolean }
+  | { kind: 'add_fea_part'; target: DesignTarget; structure_index: number; part_type: number }
+  | { kind: 'configure_actuator_disk'; target: DesignTarget; diameter: number; rpm: number; ct: number; cp: number }
   | { kind: 'batch_set_parameters'; target: DesignTarget; values: { parameter_ref: string; value: number }[] }
-  | { kind: 'set_geom_set'; target: DesignTarget; set_index: number; enabled: boolean }
+  | { kind: 'set_geom_set'; target: DesignTarget; set_index: number; enabled: boolean; name?: string }
   | { kind: 'set_mass_props'; target: DesignTarget; properties: Partial<Record<'Density' | 'Mass_Area' | 'Shell_Flag' | 'PointMass' | 'CGx' | 'CGy' | 'CGz' | 'Ixx' | 'Iyy' | 'Izz' | 'Ixy' | 'Ixz' | 'Iyz', number>> }
   | { kind: 'transform_geometry'; target: DesignTarget; translation?: [number, number, number]; rotation_deg?: [number, number, number] }
   | { kind: 'add_parm_link'; source: string; destination: string; scale: number; offset: number }
@@ -320,6 +331,9 @@ export interface CompMassOptions {
   reference_area?: number
   densities_kg_m3?: Record<string, number>
   slices?: number
+  geom_set?: number
+  half_mesh?: boolean
+  slice_dir?: 0 | 1 | 2
 }
 export interface IsolatedCompMass {
   snapshot_sha256: string
@@ -344,13 +358,15 @@ export type IsolatedResult =
   | IsolatedBlankBase
 export type IsolatedJob =
   | { kind: 'native_analysis'; options: NativeAnalysisOptions }
-  | { kind: 'python'; code: string; owner: string; solver?: boolean }
+  | { kind: 'python'; code: string; owner: string; solver?: boolean; max_solver_launches?: number }
   | { kind: 'comp_mass'; options: CompMassOptions }
   | {
       kind: 'sweep'
       conditions: IsolatedSweepConditions
       settings?: SweepSettings
       stability?: boolean
+      stability_mode?: NativeAnalysisOptions['stability_mode']
+      flight_grid?: NativeAnalysisOptions['flight_grid']
       products?: boolean
     }
   | { kind: 'design'; operations: DesignOperation[]; display?: boolean }
@@ -374,15 +390,16 @@ export type WorkerOptions = {
 export type Snapshot = { bytes: Uint8Array; name: string }
 
 export interface NativeAnalysisOptions {
-  analysis: 'vspaero_sweep' | 'vspaero_stability' | 'comp_mass' | 'parasite_drag' | 'wave_drag' | 'blade_element' | 'geometry_check' | 'surface_intersection' | 'fea_mesh' | 'export_cad'
+  analysis: 'vspaero_sweep' | 'vspaero_stability' | 'comp_mass' | 'parasite_drag' | 'wave_drag' | 'blade_element' | 'geometry_check' | 'surface_intersection' | 'fea_mesh' | 'export_cad' | 'planar_slice' | 'projection' | 'degen_geom' | 'surface_patches' | 'degen_geom_mesh'
   conditions?: IsolatedSweepConditions
   settings?: Record<string, number>
   mass?: CompMassOptions
   fea_structure_id?: string
   inputs?: Record<string, { type: 'int' | 'double' | 'string'; values: (string | number)[] }>
-  export_format?: 'iges' | 'stl' | 'obj' | 'degen_geom'
+  export_format?: 'iges' | 'stl' | 'obj' | 'degen_geom' | 'svg' | 'dxf' | 'cart3d' | 'gmsh' | 'plot3d' | 'selig_airfoil' | 'iges_stitch' | 'bem'
   set?: number
-  flight_grid?: { beta_deg?: number[]; mach?: number[]; control?: { group_index: number; deflection_deg: number[] } }
+  stability_mode?: '6dof' | 'pitch' | 'adjoint' | 'roll_rate' | 'pitch_rate' | 'yaw_rate'
+  flight_grid?: { beta_deg?: number[]; mach?: number[]; reynolds?: number[]; control?: { group_index: number; deflection_deg: number[] } }
 }
 export interface IsolatedNativeAnalysis {
   solver_launches?: number

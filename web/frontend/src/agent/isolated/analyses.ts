@@ -7,24 +7,21 @@ import { createModelQueries } from './model'
 import { nativeInputOverrides, verifyNativeInputs, verifyParasiteFlow } from './nativeInputs'
 
 const analyses = { parasite_drag: 'ParasiteDrag', wave_drag: 'WaveDrag', blade_element: 'BladeElement',
-  geometry_check: 'GeometryAnalysis', surface_intersection: 'SurfaceIntersection', fea_mesh: 'FeaMeshAnalysis', export_cad: 'DegenGeom' } as const
+  geometry_check: 'GeometryAnalysis', surface_intersection: 'SurfaceIntersection', fea_mesh: 'FeaMeshAnalysis', export_cad: 'DegenGeom', planar_slice: 'PlanarSlice', projection: 'Projection', degen_geom: 'DegenGeom', surface_patches: 'SurfacePatches', degen_geom_mesh: 'DegenGeomMesh' } as const
 
 export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, options: NativeAnalysisOptions): Promise<IsolatedNativeAnalysis> {
   const { call, fs } = engine
-  if (options.flight_grid) {
+  if (options.analysis === 'vspaero_stability' && [options.flight_grid?.beta_deg, options.flight_grid?.mach, options.flight_grid?.reynolds].some(axis => (axis?.length ?? 1) > 1)) throw new Error('Stability requires scalar Beta/Mach/Reynolds; use vspaero_sweep for Cartesian flow grids')
+  if (options.flight_grid?.control) {
     if (!['vspaero_sweep', 'vspaero_stability'].includes(options.analysis)) throw new Error('Flight grids require VSPAERO')
     const grid = options.flight_grid
-    const betas = grid.beta_deg ?? [options.settings?.BetaStart]
-    const machs = grid.mach ?? [options.settings?.MachStart]
     const deltas = grid.control?.deflection_deg ?? [undefined]
-    if (!betas.length || !machs.length || !deltas.length || betas.length * machs.length * deltas.length * (options.conditions?.alpha_points ?? 1) > 41 ||
-        betas.some(value => value !== undefined && (!finite(value) || Math.abs(value) > 90)) ||
-        machs.some(value => value !== undefined && (!finite(value) || value < 0 || value > 5)) ||
+    if (!deltas.length || (grid.beta_deg?.length ?? 1) * (grid.mach?.length ?? 1) * (grid.reynolds?.length ?? 1) * deltas.length * (options.conditions?.alpha_points ?? 1) > 41 ||
         deltas.some(value => value !== undefined && (!finite(value) || Math.abs(value) > 90))) throw new Error('Invalid or oversized alpha/beta/Mach/control grid (41 cases maximum)')
     const bytes = new Uint8Array(fs.readFile(`${BASE}.vsp3`))
     const runs: unknown[] = [], products: IsolatedNativeAnalysis['products'] = []
     let size = 0, solverLaunches = 0
-    for (const beta of betas) for (const mach of machs) for (const delta of deltas) {
+    for (const delta of deltas) {
       await engine.reset()
       fs.chdir('/work')
       fs.writeFile(`${BASE}.vsp3`, bytes)
@@ -42,11 +39,10 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
         const actual = await call<number>('liveParmSetUpdate', angle[0].id, '', delta)
         if (actual !== delta) throw new Error('Control deflection did not read back')
       }
-      const single = { ...options, flight_grid: undefined }
-      const result = await runNativeAnalysis(engine, digest, { ...single, settings: { ...single.settings,
-        ...(beta === undefined ? {} : { BetaStart: beta }), ...(mach === undefined ? {} : { MachStart: mach }) } })
+      const single = { ...options, flight_grid: { ...grid, control: undefined } }
+      const result = await runNativeAnalysis(engine, digest, single)
       solverLaunches += result.solver_launches ?? 0
-      runs.push({ beta_deg: beta, mach, control: grid.control ? { group_index: grid.control.group_index, deflection_deg: delta } : null,
+      runs.push({ control: grid.control ? { group_index: grid.control.group_index, deflection_deg: delta } : null,
         data: result.data, effective_inputs: result.effective_inputs, warnings: result.warnings })
       for (const product of result.products) {
         size += product.bytes.byteLength
@@ -55,7 +51,7 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
       }
     }
     return { solver_launches: solverLaunches, snapshot_sha256: digest, analysis: options.analysis, native_analysis: 'VSPAEROSweep', effective_inputs: { flight_grid: grid },
-      results: null, data: { runs }, products, warnings: ['Each grid point reopens the frozen model and verifies its native flow, reference and result coverage.'] }
+      results: null, data: { runs }, products, warnings: ['Each control setting reopens the frozen model; Alpha/Beta/Mach/Reynolds use one native multidimensional sweep.'] }
   }
   const warnings = ['Raw native results in the configured model and analysis units. This receipt does not certify mesh quality, convergence, aircraft performance or structural strength.']
   if (options.analysis === 'vspaero_sweep' || options.analysis === 'vspaero_stability') {
@@ -63,7 +59,7 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
     if (!grid || !finite(grid.alpha_start_deg) || !finite(grid.alpha_end_deg) || grid.alpha_start_deg < -180 || grid.alpha_end_deg > 180 || !Number.isInteger(grid.alpha_points) || grid.alpha_points < 1 || grid.alpha_points > 41 ||
         (grid.alpha_points === 1 ? grid.alpha_start_deg !== grid.alpha_end_deg : grid.alpha_start_deg >= grid.alpha_end_deg)) throw new Error('Invalid VSPAERO alpha grid')
     const result = await runSweep(engine, createModelQueries(call), { kind: 'sweep', bytes: new Uint8Array(), name: '', assets: '',
-      conditions: grid, settings: options.settings, stability: options.analysis === 'vspaero_stability', products: true }, digest)
+      conditions: grid, settings: options.settings, stability: options.analysis === 'vspaero_stability', stability_mode: options.stability_mode, flight_grid: options.flight_grid, products: true }, digest)
     const { products = [], ...data } = result
     return { solver_launches: engine.solverLaunches, analysis: options.analysis, native_analysis: 'VSPAEROSweep', snapshot_sha256: digest,
       effective_inputs: 'sweepInputs' in result ? { geometry: result.geometryInputs, sweep: result.sweepInputs } : { geometry: result.geometry_inputs, sweep: result.sweep_inputs },
@@ -93,7 +89,7 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
   const before = new Set(fs.readdir('/work'))
   if (options.analysis === 'export_cad' && options.export_format !== 'degen_geom') {
     const format = options.export_format ?? 'stl'
-    const type = { iges: 14, stl: 2, obj: 20 }[format]
+    const type = { iges: 14, stl: 2, obj: 20, svg: 18, dxf: 16, cart3d: 6, gmsh: 10, plot3d: 13, selig_airfoil: 21, iges_stitch: 26, bem: 15 }[format]
     if (type === undefined || !Number.isInteger(options.set ?? 0) || (options.set ?? 0) < 0) throw new Error('Invalid export format or set')
     await call('exportFile', `/work/model.${format}`, String(type), options.set ?? 0)
     inputs.Set = options.set ?? 0

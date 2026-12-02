@@ -195,9 +195,9 @@ return Result( j.id, "", LiveStringArray( vsp::ListAnalysis() ) );
         }
         else if ( parasite )
         {
-            // Preserve caller geometry sets; suppress optional side-product files.
+            // ExportSubCompFlag controls the native result breakdown, not a
+            // permission to write outside the browser workspace. Honour it.
             setIntIfPresent( "UseModeFlag", 0 );
-            setIntIfPresent( "ExportSubCompFlag", 0 );
             setStringIfPresent( "FileName", "" );
         }
         else if ( wave || planar )
@@ -206,9 +206,23 @@ return Result( j.id, "", LiveStringArray( vsp::ListAnalysis() ) );
         }
         else if ( bem )
         {
-            // The BEM export writes a file next to the model; keep it off.
-            setIntIfPresent( "ExportBEMFlag", 0 );
-            setStringIfPresent( "BEMFileName", "" );
+            // BladeElement only produces its result when export is requested.
+            // Keep output inside /work, with a single bounded filename. The
+            // browser workspace boundary rejects traversal and symlinks too.
+            const vector< int > flags = vsp::GetIntAnalysisInput( j.a, "ExportBEMFlag", 0 );
+            if ( !flags.empty() && flags[0] )
+            {
+                const vector< string > paths = vsp::GetStringAnalysisInput( j.a, "BEMFileName", 0 );
+                if ( paths.size() != 1 || paths[0].compare( 0, 6, "/work/" ) != 0 )
+                    return Result( j.id, "BladeElement export requires /work/<filename>", "" );
+                const string filename = paths[0].substr( 6 );
+                if ( filename.empty() || filename.size() > 128 || filename == "." || filename == ".." ||
+                     filename.find_first_not_of( "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-" ) != string::npos )
+                    return Result( j.id, "Invalid BladeElement workspace filename", "" );
+                struct stat info;
+                if ( lstat( paths[0].c_str(), &info ) == 0 && !S_ISREG( info.st_mode ) )
+                    return Result( j.id, "BladeElement output must be a regular workspace file", "" );
+            }
         }
         else if ( dgMesh )
         {

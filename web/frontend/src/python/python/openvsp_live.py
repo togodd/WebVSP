@@ -682,6 +682,16 @@ def SetGeomName(geom_id, name):
     return None
 
 
+def _prepare_native_trim(required_cl, iterations, tolerance):
+    """Isolated Agent adapter; prepares one bounded-iteration native trim launch."""
+    return _call('native_trim_prepare', required_cl=required_cl, iterations=iterations, tolerance=tolerance)
+
+
+def _find_geom_parms(geom_id, keyword):
+    """WebVSP internal bounded native discovery; None requests scalar fallback."""
+    return _call('live_find_geom_parms', geom_id=geom_id, keyword=keyword)
+
+
 def GetGeomParmIDs(geom_id):
     return _call('geom_parm_ids', geom_id=geom_id)
 
@@ -1442,7 +1452,9 @@ def GetSetIndex(name):
 
 
 def GetGeomSet(name):
-    """Geometry IDs in a named set."""
+    """Geometry IDs by native set index or exact set name."""
+    if type(name) is int:
+        return GetGeomSetAtIndex(name)
     if not isinstance(name, str) or not name:
         raise ValueError('A set name is required')
     return _call('live_geom_set', name=name)
@@ -2279,3 +2291,9 @@ class _Vec3d:
 
 def GetVec3dResults(result_id, data_name, index=0):
     return [_Vec3d(p) for p in _numeric_values(result_id, data_name, index, VEC3D_DATA)]
+
+
+class vec3d(_Vec3d):
+    """Construct a native-compatible three component value for vector API arguments."""
+    def __init__(self, x=0.0, y=0.0, z=0.0):
+        super().__init__((float(x), float(y), float(z)))

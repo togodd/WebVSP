@@ -1,3 +1,4 @@
+import { isAdvancedOperation, applyAdvancedOperation } from './advancedOperations'
 import type { ModelQueries } from './model'
 import type { DesignBuildState } from './designState'
 import type { DesignResolution } from './designResolution'
@@ -5,11 +6,12 @@ import type { DesignOperation, DesignReadback } from './types'
 import { finite, packet } from './utils'
 import { configureControlMixing } from './controlMixing'
 
-type NativeOperation = Extract<DesignOperation, { kind: 'batch_set_parameters' | 'set_geom_set' | 'set_mass_props' | 'transform_geometry' | 'add_parm_link' | 'add_control_surface' }>
+type BasicOperation = Extract<DesignOperation, { kind: 'batch_set_parameters' | 'set_geom_set' | 'set_mass_props' | 'transform_geometry' | 'add_parm_link' | 'add_control_surface' }>
 const nativeKinds = new Set(['batch_set_parameters', 'set_geom_set', 'set_mass_props', 'transform_geometry', 'add_parm_link', 'add_control_surface'])
-export function isNativeOperation(operation: DesignOperation): operation is NativeOperation { return nativeKinds.has(operation.kind) }
+export function isNativeOperation(operation: DesignOperation): operation is BasicOperation | Parameters<typeof applyAdvancedOperation>[0] { return nativeKinds.has(operation.kind) || isAdvancedOperation(operation) }
 
-export async function applyNativeOperation(op: NativeOperation, model: ModelQueries, state: DesignBuildState, resolution: DesignResolution) {
+export async function applyNativeOperation(op: BasicOperation | Parameters<typeof applyAdvancedOperation>[0], model: ModelQueries, state: DesignBuildState, resolution: DesignResolution) {
+  if (isAdvancedOperation(op)) return applyAdvancedOperation(op, model, state, resolution)
   const { call } = model
   const near = (a: number, b: number) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b))
   if (op.kind === 'add_parm_link') {
@@ -26,9 +28,12 @@ export async function applyNativeOperation(op: NativeOperation, model: ModelQuer
     const count = await call<number>('liveNumSets')
     if (!Number.isInteger(op.set_index) || op.set_index < 3 || op.set_index >= count || typeof op.enabled !== 'boolean') throw new Error('A native user geometry set index is required')
     await call('liveSetSetFlag', id, op.enabled ? '1' : '0', op.set_index)
+    if (op.name !== undefined) await call('liveSetSetName', '', op.name, op.set_index)
+    const setName = await call<string>('liveSetName', '', '', op.set_index)
+    if (op.name !== undefined && setName !== op.name) throw new Error('Native set name readback mismatch')
     const enabled = await call<boolean>('liveGetSetFlag', id, '', op.set_index)
     if (enabled !== op.enabled) throw new Error('Native geometry set readback mismatch')
-    state.readback.push({ kind: op.kind, geometry_id: id, details: { set_index: op.set_index, enabled } })
+    state.readback.push({ kind: op.kind, geometry_id: id, details: { set_index: op.set_index, enabled, name: setName } })
     return
   }
   let owner = id

@@ -1,6 +1,7 @@
 import type { IsolatedEngine } from './engine'
 import type { ModelQueries } from './model'
 import type { IsolatedSweepResult, SweepSettings, WorkerRequest } from './types'
+import { expectedFlightCases, expandedAxis, sameFlightCase } from './flightGrid'
 import { finite, near } from './utils'
 export async function readSweepResults(
   engine: IsolatedEngine,
@@ -24,10 +25,11 @@ export async function readSweepResults(
             )
           },
         )
-        if (!Array.isArray(value) || !value.length || !value.every(finite)) {
+        if (Array.isArray(value) && value.length && !value.every(finite)) throw new Error(`VSPAERO non-finite result field ${field}`)
+        if (!Array.isArray(value) || !value.length) {
           throw new Error(`Invalid VSPAERO result field ${field}`)
         }
-        return [field, value] as const
+        return [field, value as number[]] as const
       }),
     )
     return Object.fromEntries(entries)
@@ -47,11 +49,26 @@ export async function readSweepResults(
       name: await call('liveResultName', id),
     })),
   )
-  const histories = childNames.filter((child) => child.name === 'VSPAERO_History')
+  const allHistories = childNames.filter((child) => child.name === 'VSPAERO_History')
   const polars = childNames.filter((child) => child.name === 'VSPAERO_Polar')
-  const count = conditions.alpha_points
-  if (histories.length !== count || polars.length !== 1)
-    throw new Error('VSPAERO returned an incomplete alpha sweep')
+  const expected = expectedFlightCases(sweepInputs)
+  const count = expected.length
+  // The native reader expands Reynolds force recalculations into synthetic
+  // history records, copying the original solve's convergence history.
+  if (allHistories.length !== count || polars.length !== 1)
+    throw new Error(`VSPAERO returned incomplete coverage: ${allHistories.length} histories and ${polars.length} polars for ${count} cases`)
+  const headers = await Promise.all(allHistories.map(async history => ({ ...history,
+    header: await fields(history.id, ['FC_AoA_', 'FC_Beta_', 'FC_Mach_', 'FC_ReCref_']) })))
+  const seen = new Set<number>()
+  for (const { header } of headers) {
+    const index = expected.findIndex((wanted, i) => !seen.has(i) && sameFlightCase({ alpha: header.FC_AoA_[0], beta: header.FC_Beta_[0], mach: header.FC_Mach_[0], reynolds: header.FC_ReCref_[0] }, wanted))
+    if (index < 0) throw new Error('Native history headers contain duplicate or unrequested flight cases')
+    seen.add(index)
+  }
+  // Native synthesized Reynolds histories mix scalar copies with full vectors.
+  // Read convergence from the actual first-Re solve; coefficients come from
+  // the independently matched polar row, never from a synthesized time history.
+  const histories = headers.filter(({ header }) => near(header.FC_ReCref_[0], Number(sweepInputs.ReCref), 1))
 
   function setupValues(key: string) {
     const entries = engine.launch!.setup.split('\n').filter((line) => line.startsWith(`${key} = `))
@@ -71,24 +88,23 @@ export async function readSweepResults(
     return values[0]
   }
   const requestedAlpha = Array.from(
-    { length: count },
+    { length: conditions.alpha_points },
     (_, index) =>
       conditions.alpha_start_deg +
       index *
-        (count === 1 ? 0 : (conditions.alpha_end_deg - conditions.alpha_start_deg) / (count - 1)),
+        (conditions.alpha_points === 1 ? 0 : (conditions.alpha_end_deg - conditions.alpha_start_deg) / (conditions.alpha_points - 1)),
   )
   const setupAlpha = setupValues('AoA')
-  const setupMach = scalarSetup('Mach'),
-    setupBeta = scalarSetup('Beta'),
-    setupReynolds = scalarSetup('ReCref')
-  if (
-    setupAlpha.length !== count ||
-    setupAlpha.some((alpha, index) => !near(alpha, requestedAlpha[index], 1e-10)) ||
-    setupMach !== sweepInputs.MachStart ||
-    setupBeta !== sweepInputs.BetaStart ||
-    setupReynolds !== sweepInputs.ReCref
-  ) {
-    throw new Error('VSPAERO setup did not match the requested flow conditions')
+  const axes = [
+    ['Mach', 'MachStart', 'MachEnd', 'MachNpts'], ['Beta', 'BetaStart', 'BetaEnd', 'BetaNpts'],
+    ['ReCref', 'ReCref', 'ReCrefEnd', 'ReCrefNpts'],
+  ] as const
+  if (setupAlpha.length !== requestedAlpha.length || setupAlpha.some((value, i) => !near(value, requestedAlpha[i], 1e-9)))
+    throw new Error('VSPAERO setup did not match the requested alpha conditions')
+  for (const [name, start, end, count] of axes) {
+    const actual = setupValues(name), wanted = expandedAxis(sweepInputs, start, end, count)
+    if (actual.length !== wanted.length || actual.some((value, i) => !near(value, wanted[i], 1e-9)))
+      throw new Error(`VSPAERO setup did not match requested ${name} conditions`)
   }
   const setupReference = {
     sref: scalarSetup('Sref'),
@@ -132,7 +148,7 @@ export async function readSweepResults(
   ])
   if (Object.values(polar).some((column) => column.length !== count))
     throw new Error('VSPAERO polar is incomplete')
-  const rows = await Promise.all(
+  const historyRows = await Promise.all(
     histories.map(async ({ id }) => {
       // One diverged case must not throw away the whole sweep: read the numeric columns
       // leniently and mark the case invalid, so the caller can report it as unusable.
@@ -193,7 +209,7 @@ export async function readSweepResults(
             !Number.isInteger(iteration) || (i > 0 && iteration <= h.WakeIter[i - 1]),
         )
       ) {
-        throw new Error('VSPAERO history has incomplete or invalid iteration data')
+        throw new Error(`VSPAERO history has incomplete or invalid iteration data (Re=${h.FC_ReCref_[0]}, WakeIter=${h.WakeIter.length}, fields=${Object.entries(h).map(([key,value])=>`${key}:${value.length}`).join(',')})`)
       }
       for (const [field, key] of [
         ['FC_Sref_', 'sref'],
@@ -221,12 +237,7 @@ export async function readSweepResults(
       // The history header stores angles as float and writes 7 decimal places.
       // VSPAERO raises small Mach internally; the polar may retain the setup value.
       const historyMach = h.FC_Mach_[0]
-      const smallMach = setupMach < 0.001 && near(historyMach, 0.001, 1e-7)
-      if (
-        !near(h.FC_Beta_[0], setupBeta, 2e-5) ||
-        (!near(historyMach, setupMach, 1e-7) && !smallMach) ||
-        h.FC_ReCref_[0] !== setupReynolds
-      )
+      if (!expected.some(item => sameFlightCase({ alpha: h.FC_AoA_[0], beta: h.FC_Beta_[0], mach: historyMach, reynolds: h.FC_ReCref_[0] }, item)))
         throw new Error('VSPAERO history flow conditions differ from the solver setup')
       return {
         alpha_deg: h.FC_AoA_[0],
@@ -247,31 +258,31 @@ export async function readSweepResults(
       }
     }),
   )
-  rows.sort((left, right) => left.alpha_deg - right.alpha_deg)
-  const polarAlphas = polar.Alpha.map((alpha, index) => ({
-    alpha,
-    index,
-  })).sort((left, right) => left.alpha - right.alpha)
-  for (let i = 0; i < count; i++) {
-    const { alpha, index } = polarAlphas[i]
-    if (
-      !near(rows[i].alpha_deg, requestedAlpha[i], 2e-5) ||
-      !near(alpha, requestedAlpha[i], 2e-5) ||
-      !near(polar.Beta[index], setupBeta, 2e-5) ||
-      !near(polar.Mach[index], setupMach, 1e-6) ||
-      !near(polar.Re_1e6[index] * 1e6, setupReynolds, 1) ||
-      (i > 0 && (rows[i].alpha_deg <= rows[i - 1].alpha_deg || alpha <= polarAlphas[i - 1].alpha))
-    ) {
-      throw new Error('VSPAERO results did not cover the requested alpha grid')
+  // Native VSPAERO solves once per Alpha/Beta/Mach. Subsequent Reynolds
+  // cases use ReCalculateForces, sharing that inviscid convergence history.
+  const usedPolar = new Set<number>()
+  const usedHistories = new Set<string>()
+  const rows = expected.map(wanted => {
+    const index = polar.Alpha.findIndex((alpha, i) => !usedPolar.has(i) && sameFlightCase({ alpha, beta: polar.Beta[i], mach: polar.Mach[i], reynolds: polar.Re_1e6[i] * 1e6 }, wanted))
+    if (index < 0) throw new Error('VSPAERO polar has missing, duplicate or unrequested flight cases')
+    usedPolar.add(index)
+    const history = historyRows.filter(row => sameFlightCase({ alpha: row.alpha_deg, beta: row.beta_deg, mach: row.mach, reynolds: row.reynolds }, { ...wanted, reynolds: Number(sweepInputs.ReCref) }))
+    if (history.length !== 1) throw new Error('VSPAERO convergence history is missing or ambiguous')
+    const row = history[0]
+    usedHistories.add(row.history_id)
+    const recalculated = !near(wanted.reynolds, Number(sweepInputs.ReCref), 1)
+    if (!recalculated) {
+      for (const [column, key] of [['CLtot','cl'],['CDtot','cd'],['CMytot','cmy'],['CFxtot','cfx'],['CFytot','cfy'],['CFztot','cfz'],['CMxtot','cmx'],['CMztot','cmz']] as const) {
+        if (finite(row[key]) && !near(row[key], polar[column][index], 1e-10)) throw new Error(`VSPAERO final ${column} differs between history and polar`)
+      }
     }
-    // An invalid case has no meaningful moment to cross-check against the polar.
-    if (Number.isFinite(rows[i].cmy) && !near(rows[i].cmy, polar.CMytot[index], 1e-10)) {
-      throw new Error('VSPAERO final history pitching moment differs from the polar')
-    }
-    for (const [column, key] of [['CFxtot','cfx'],['CFytot','cfy'],['CFztot','cfz'],['CMxtot','cmx'],['CMztot','cmz']] as const) {
-      if (Number.isFinite(rows[i][key]) && !near(rows[i][key], polar[column][index], 1e-10)) throw new Error(`VSPAERO final ${column} differs between history and polar`)
-    }
-  }
+    return { ...row, alpha_deg: wanted.alpha, beta_deg: wanted.beta, mach: polar.Mach[index], reynolds: wanted.reynolds,
+      cl: polar.CLtot[index], cd: polar.CDtot[index], cmy: polar.CMytot[index], ld: polar.L_D[index],
+      cfx: polar.CFxtot[index], cfy: polar.CFytot[index], cfz: polar.CFztot[index], cmx: polar.CMxtot[index], cmz: polar.CMztot[index],
+      force_recalculated: recalculated, convergence_reynolds: Number(sweepInputs.ReCref) }
+  })
+  if (usedHistories.size !== historyRows.length) throw new Error('Unrequested native convergence history')
+  rows.sort((a, b) => a.alpha_deg - b.alpha_deg || a.beta_deg - b.beta_deg || a.mach - b.mach || a.reynolds - b.reynolds)
   return {
     snapshotSha256,
     modelName: name,

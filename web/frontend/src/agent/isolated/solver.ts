@@ -4,6 +4,7 @@ import type { ModelQueries } from './model'
 import type { IsolatedSweepResult, IsolatedStabilityResult, WorkerRequest } from './types'
 import { readStability, solverProducts } from './stability'
 import { BASE, DOUBLE, finite, INT, MESH, packet, sha256, STRING, SWEEP } from './utils'
+import { nativeFlightGrid } from './flightGrid'
 import { vspGeomProblem } from './vspGeomGuard'
 
 export function geometrySetProblem(geomSet: number, thinGeomSet: number): string | null {
@@ -136,7 +137,7 @@ export async function runSweep(
       ...sweepSettings,
       GeomSet: geomSetOverride ?? inputs.GeomSet,
       ThinGeomSet: thinSetOverride ?? inputs.ThinGeomSet,
-      UnsteadyType: request.stability ? 1 : 0,
+      UnsteadyType: request.stability ? ({ '6dof': 1, pitch: 5, adjoint: 6, roll_rate: 2, pitch_rate: 3, yaw_rate: 4 }[request.stability_mode ?? '6dof']) : 0,
       NCPU: 1,
       UseModeFlag: 0,
       StopBeforeRun: 0,
@@ -144,12 +145,7 @@ export async function runSweep(
       AlphaStart: conditions.alpha_start_deg,
       AlphaEnd: conditions.alpha_end_deg,
       AlphaNpts: conditions.alpha_points,
-      BetaEnd: settings.BetaStart ?? inputs.BetaStart,
-      BetaNpts: 1,
-      MachEnd: settings.MachStart ?? inputs.MachStart,
-      MachNpts: 1,
-      ReCrefEnd: settings.ReCref ?? inputs.ReCref,
-      ReCrefNpts: 1,
+      ...nativeFlightGrid(request.flight_grid, { ...inputs, ...sweepSettings }, conditions.alpha_points),
     }
   })
   const geometryInputs = await bindInputs(MESH, () => ({

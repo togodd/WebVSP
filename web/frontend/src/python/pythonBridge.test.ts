@@ -22,7 +22,7 @@ class FakeWorker {
   async request(op: string, args: object) {
     const buffer = new SharedArrayBuffer(8 + 65536)
     this.onmessage({ data: { type: 'request', op, args: JSON.stringify(args), buffer } } as MessageEvent)
-    for (let i = 0; i < 10 && Atomics.load(new Int32Array(buffer, 0, 2), 0) === 0; i++) await Promise.resolve()
+    for (let i = 0; i < 100 && Atomics.load(new Int32Array(buffer, 0, 2), 0) === 0; i++) await Promise.resolve()
     const control = new Int32Array(buffer, 0, 2)
     expect(Atomics.load(control, 0)).toBe(1)
     return JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 8, Atomics.load(control, 1))))
@@ -35,6 +35,32 @@ describe('live write bridge', () => {
     vi.stubGlobal('crossOriginIsolated', true)
     vi.stubGlobal('window', { location: { href: 'http://localhost/' } })
     engine.call.mockReset()
+  })
+  it('discovers current parameter values with native ownership, order and station scope', async () => {
+    void runSyncScript('')
+    const worker = FakeWorker.instance
+    engine.call.mockImplementation(async (op) => {
+      if (op === 'geomParmIDs') return ['root', 'panel']
+      if (op === 'batchParmInfo') return [
+        { id: 'root', name: 'Span', groupName: 'XSec', group: 'XSec_0', active: false, value: 1 },
+        { id: 'panel', name: 'Span', groupName: 'XSec', group: 'XSec_1', active: true, value: 3 },
+      ]
+      throw new Error(`Unexpected call ${op}`)
+    })
+    const result = await worker.request('live_find_geom_parms', { geom_id: 'g', keyword: 'SPAN' })
+    expect(result.value).toEqual([
+      { id: 'root', name: 'Span', group: 'XSec', display_group: 'XSec_0', active: false, value: 1 },
+      { id: 'panel', name: 'Span', group: 'XSec', display_group: 'XSec_1', active: true, value: 3 },
+    ])
+    expect(engine.call).toHaveBeenCalledTimes(2)
+    expect(engine.call).toHaveBeenCalledWith('batchParmInfo', '2;4:root5:panel', '', 0)
+    engine.call.mockClear()
+    expect((await worker.request('live_find_geom_parms', { geom_id: 'g', keyword: '' })).value).toHaveLength(2)
+    expect(engine.call).toHaveBeenCalledTimes(2)
+    engine.call.mockClear()
+    expect((await worker.request('live_find_geom_parms', { geom_id: 'g', keyword: 'x'.repeat(1025) })).error).toBeDefined()
+    expect(engine.call).not.toHaveBeenCalled()
+    worker.onmessage({ data: { type: 'done', value: 'null' } } as MessageEvent)
   })
   it('distinguishes rejected validation from dispatched errors and preserves metadata', async () => {
     void runSyncScript('')

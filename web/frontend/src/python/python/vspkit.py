@@ -15,173 +15,6 @@ import re
 import openvsp as vsp
 
 
-def install_compat():
-    """Install small, read-only aliases used by legacy browser Python snippets.
-
-    These do not change OpenVSP behavior. They map common object-style probes
-    onto the supported string-ID facade so an Agent does not spend model calls
-    rediscovering the same ID contract.
-    """
-    vsp.GetNumGeoms = lambda: len(vsp.FindGeoms())
-    vsp.GetGeomList = vsp.FindGeoms
-    vsp.GetGeomIDList = vsp.FindGeoms
-    vsp.GetGeomTotalSpan = lambda geom_id: _get(geom_id, 'TotalSpan', 'WingGeom')
-    vsp.GetGeomTotalArea = lambda geom_id: _get(geom_id, 'TotalArea', 'WingGeom')
-    def compat_get_geom_id(value):
-        geoms = vsp.FindGeoms()
-        if isinstance(value, int):
-            return geoms[value]
-        if isinstance(value, str):
-            if value in geoms:
-                return value
-            matches = vsp.FindGeomsWithName(value)
-            return matches[0] if len(matches) == 1 else ''
-        raise TypeError('GetGeomID expects a zero-based index or a unique geometry name')
-
-    vsp.GetGeomID = compat_get_geom_id
-
-    def compat_find_geom(value, index=0):
-        """Support legacy ``FindGeom(name_or_id, index)`` without changing IDs."""
-        if type(index) is not int or index < 0:
-            raise ValueError('FindGeom index must be a non-negative integer')
-        if isinstance(value, int):
-            return compat_get_geom_id(value) if index == 0 else ''
-        if not isinstance(value, str):
-            raise TypeError('FindGeom expects an ID, name or zero-based index')
-        if value in vsp.FindGeoms():
-            return value if index == 0 else ''
-        matches = vsp.FindGeomsWithName(value)
-        return matches[index] if index < len(matches) else ''
-
-    vsp.FindGeom = compat_find_geom
-    vsp.GetGeomBBox = lambda geom_id: (
-        [float(value) for value in vsp.GetGeomBBoxMin(geom_id, 0, True)],
-        [float(value) for value in vsp.GetGeomBBoxMax(geom_id, 0, True)],
-    )
-    vsp.GetBoundingBox = lambda geom_id: [
-        value for row in vsp.GetGeomBBox(geom_id) for value in row
-    ]
-    vsp.GetGeomXform = lambda geom_id: [
-        vsp.GetParmVal(vsp.FindParm(geom_id, name, 'XForm'))
-        for name in (
-            'X_Rel_Location', 'Y_Rel_Location', 'Z_Rel_Location',
-            'X_Rel_Rotation', 'Y_Rel_Rotation', 'Z_Rel_Rotation',
-        )
-    ]
-
-    def geom_attachments(geom_id):
-        return {
-            vsp.GetParmName(parm): vsp.GetParmVal(parm)
-            for parm in vsp.GetGeomParmIDs(geom_id)
-            if vsp.GetParmGroupName(parm) == 'Attach'
-        }
-
-    vsp.GetAttachFlag = geom_attachments
-    vsp.GetGeomAttachmentType = geom_attachments
-    vsp.GetSubSurfIDs = lambda geom_id: vsp.GetSubSurfIDVec(geom_id)
-    vsp.GetNumGeomParmIDs = lambda geom_id: len(vsp.GetGeomParmIDs(geom_id))
-    vsp.GetGeomParmIDAtIndex = lambda geom_id, index: vsp.GetGeomParmIDs(geom_id)[index]
-    vsp.GetContainerParmIDs = lambda container_id: vsp.FindContainerParmIDs(container_id)
-    vsp.DeleteCSGroup = lambda group_id: vsp.DeleteVSPAEROControlSurfaceGroupByID(group_id)
-    original_find_containers = vsp.FindContainers
-    vsp.FindContainers = lambda *args: list(original_find_containers())
-    original_add_to_group = vsp.AddSubSurfToCSGroup
-    vsp.AddSubSurfToCSGroup = lambda group_id, sub_id, reflect_index=0: (
-        original_add_to_group(group_id, sub_id, reflect_index)
-    )
-
-    class GeomHandle(str):
-        def __new__(cls, geom_id):
-            if geom_id not in vsp.FindGeoms():
-                raise ValueError('Unknown geometry ID %s' % geom_id)
-            return str.__new__(cls, geom_id)
-
-        def GetID(self):
-            return str(self)
-
-        def GetName(self):
-            return vsp.GetGeomName(str(self))
-
-        def GetParent(self):
-            parent = vsp.GetGeomParent(str(self))
-            return GeomHandle(parent) if parent and parent != 'NONE' else ''
-
-        def GetChildren(self):
-            return [GeomHandle(child) for child in (vsp.GetGeomChildren(str(self)) or [])]
-
-        def GetBBox(self):
-            return vsp.GetGeomBBox(str(self))
-
-        def GetXForm(self):
-            return vsp.GetGeomXform(str(self))
-
-    vsp.GetGeom = lambda geom_id: GeomHandle(geom_id)
-    original_get_parm = vsp.GetParm
-
-    def compat_get_parm(*args):
-        if len(args) == 3:
-            return original_get_parm(*args)
-        if len(args) == 1 and isinstance(args[0], str):
-            return args[0]
-        # Older snippets probe a parameter ID's group with a two-argument
-        # GetParm; an empty selector is not native and must not abort the script.
-        if len(args) == 2:
-            return ''
-        raise TypeError('GetParm expects a parameter ID or (owner, name, group)')
-
-    vsp.GetParm = compat_get_parm
-    original_find_parm = vsp.FindParm
-
-    def compat_find_parm(container_id, name=None, group=None):
-        # Older scripts sometimes pass an already inspected parameter ID in the
-        # name slot, or call FindParm(parm_id). Both are identity-preserving.
-        if name is None and isinstance(container_id, str) and vsp.ValidParm(container_id):
-            return container_id
-        if group is not None and isinstance(name, str) and vsp.ValidParm(name):
-            return name
-        return original_find_parm(container_id, name, group)
-
-    vsp.FindParm = compat_find_parm
-
-    def compat_get_double_parm(parameter_id, index=0):
-        if not isinstance(parameter_id, str) or not vsp.ValidParm(parameter_id):
-            raise ValueError('GetDoubleParm needs a valid native parameter ID')
-        if index not in (None, 0):
-            raise ValueError('GetDoubleParm compatibility supports the scalar index 0 only')
-        return float(vsp.GetParmVal(parameter_id))
-
-    def compat_set_double_parm(parameter_id, value, index=0):
-        if not isinstance(parameter_id, str) or not vsp.ValidParm(parameter_id):
-            raise ValueError('SetDoubleParm needs a valid native parameter ID')
-        if index not in (None, 0):
-            raise ValueError('SetDoubleParm compatibility supports the scalar index 0 only')
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-            raise ValueError('SetDoubleParm needs a finite numeric value')
-        vsp.SetParmValUpdate(parameter_id, float(value))
-        vsp.Update()
-        return float(vsp.GetParmVal(parameter_id))
-
-    vsp.GetDoubleParm = compat_get_double_parm
-    vsp.SetDoubleParm = compat_set_double_parm
-    # The web facade has no file-header length-unit getter. Never guess metres:
-    # expose an explicit, printable marker for scripts that probe the legacy name.
-    vsp.GetLengthUnit = lambda: 'native/unspecified'
-    vsp.GetVSPFileLengthUnit = lambda: 'native/unspecified'
-
-    class ProjectCompat:
-        def GetLengthUnit(self):
-            return vsp.GetLengthUnit()
-
-        def GetName(self):
-            return vsp.GetVSPFileName()
-
-    vsp.GetProject = lambda: ProjectCompat()
-    for axis in ('X', 'Y', 'Z'):
-        name = 'GetGeom%sPosParm' % axis
-        setattr(vsp, name, lambda geom_id, axis=axis: vsp.FindParm(
-            geom_id, '%s_Rel_Location' % axis, 'XForm'))
-    return vsp
-
 
 def _api(name):
     fn = getattr(vsp, name, None)
@@ -201,78 +34,8 @@ def _symmetry_mask(sym):
     return normalized, masks[normalized]
 
 
-def naca4_coordinates(code='0012', points=81):
-    """Return a closed NACA four-digit contour generated from its analytic formula."""
-    digits = str(code).removeprefix('NACA').strip()
-    if not re.fullmatch(r'(?:00|[1-9][1-9])(?:0[1-9]|[1-9][0-9])', digits):
-        raise ValueError('NACA four-digit code must be four digits with nonzero thickness')
-    if type(points) is not int or not 21 <= points <= 400:
-        raise ValueError('NACA coordinate points must be an integer in 21..400')
-    camber = int(digits[0]) / 100.0
-    camber_location = int(digits[1]) / 10.0
-    thickness = int(digits[2:]) / 100.0
-    beta = [math.pi * index / (points - 1) for index in range(points)]
-    x_values = [0.5 * (1.0 - math.cos(value)) for value in beta]
-    upper = []
-    lower = []
-    for x in x_values:
-        yt = 5 * thickness * (
-            0.2969 * math.sqrt(max(0.0, x))
-            - 0.1260 * x - 0.3516 * x ** 2
-            + 0.2843 * x ** 3 - 0.1036 * x ** 4
-        )
-        if camber == 0 or camber_location == 0:
-            yc = 0.0
-            dyc = 0.0
-        elif x < camber_location:
-            yc = camber / camber_location ** 2 * (2 * camber_location * x - x ** 2)
-            dyc = 2 * camber / camber_location ** 2 * (camber_location - x)
-        else:
-            yc = camber / (1 - camber_location) ** 2 * (
-                (1 - 2 * camber_location) + 2 * camber_location * x - x ** 2
-            )
-            dyc = 2 * camber / (1 - camber_location) ** 2 * (camber_location - x)
-        angle = math.atan(dyc)
-        upper.append((x - yt * math.sin(angle), yc + yt * math.cos(angle)))
-        lower.append((x + yt * math.sin(angle), yc - yt * math.cos(angle)))
-    upper[0] = (0.0, 0.0)
-    lower[0] = (0.0, 0.0)
-    upper[-1] = (1.0, 0.0)
-    lower[-1] = (1.0, 0.0)
-    contour = list(reversed(upper)) + lower[1:]
-    contour[0] = (1.0, 0.0)
-    contour[-1] = (1.0, 0.0)
-    return {'code': digits, 'upper': upper, 'lower': lower, 'contour': contour}
 
 
-def write_naca4_dat(path, code='0012', points=81):
-    """Write one closed Selig-ordered NACA four-digit file for vk.set_airfoil."""
-    if path is None or not str(path).strip():
-        raise ValueError('Airfoil output path is required')
-    path = str(path)
-    generated = naca4_coordinates(code, points)
-    with open(path, 'w', encoding='utf-8') as handle:
-        handle.write('NACA%s analytic concept coordinates; generated, not experimental data\n' % generated['code'])
-        for x, y in generated['contour']:
-            handle.write('%.10f %.10f 0.0\n' % (x, y))
-    _airfoil_sides_from_file(path)
-    return {
-        'path': path,
-        'code': generated['code'],
-        'point_count': len(generated['contour']),
-        'upper_count': len(generated['upper']),
-        'lower_count': len(generated['lower']),
-        'closed': True,
-    }
-
-
-_AIRFOIL_NUMBER = re.compile(
-    r'^[ \t]*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)'
-    r'(?:[ \t,]+)'
-    r'([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)'
-    r'(?:[ \t,]+[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)?'
-    r'[ \t]*(?:[#;].*)?$'
-)
 
 
 def _collapse_consecutive_duplicates(points, eps=1e-10):
@@ -284,62 +47,8 @@ def _collapse_consecutive_duplicates(points, eps=1e-10):
     return deduped
 
 
-def _orient_le_to_te(side):
-    if len(side) >= 2 and side[0][0] > side[-1][0]:
-        return list(reversed(side))
-    return list(side)
 
 
-def _assign_upper_lower(side_a, side_b):
-    mean_a = sum(z for _, z in side_a) / len(side_a)
-    mean_b = sum(z for _, z in side_b) / len(side_b)
-    if abs(mean_a - mean_b) > 1e-12:
-        return (side_a, side_b) if mean_a >= mean_b else (side_b, side_a)
-    max_a = max(z for _, z in side_a)
-    max_b = max(z for _, z in side_b)
-    return (side_a, side_b) if max_a >= max_b else (side_b, side_a)
-
-
-def _reconstruct_airfoil_sides(rows):
-    """Recover surfaces from paired ordinates at each chordwise station."""
-    grouped = {}
-    for x, z in rows:
-        station = 0.0 if x <= 1e-3 else 1.0 if x >= 1 - 1e-3 else round(x, 8)
-        grouped.setdefault(station, []).append(z)
-    stations = sorted(grouped)
-    if (
-        len(stations) < 3
-        or abs(stations[0]) > 1e-3
-        or abs(stations[-1] - 1) > 1e-3
-        or any(len(grouped[x]) < 2 for x in stations[1:-1])
-    ):
-        return None
-    upper = []
-    lower = []
-    for index, x in enumerate(stations):
-        values = grouped[x]
-        if len(values) == 1 and index not in (0, len(stations) - 1):
-            return None
-        if index == 0 and (
-            min(values) <= 0 <= max(values)
-            or max(abs(value) for value in values) <= 1e-2
-        ):
-            shared = 0.0
-            upper.append((x, shared))
-            lower.append((x, shared))
-        elif index == len(stations) - 1 and min(values) < 0 < max(values) \
-                and max(abs(value) for value in values) <= 1e-2:
-            shared = 0.0
-            upper.append((x, shared))
-            lower.append((x, shared))
-        elif index in (0, len(stations) - 1) and max(values) - min(values) <= 1e-3:
-            shared = sum(values) / len(values)
-            upper.append((x, shared))
-            lower.append((x, shared))
-        else:
-            upper.append((x, max(values)))
-            lower.append((x, min(values)))
-    return upper, lower
 
 
 def _normalized_airfoil_sides(upper, lower):
@@ -394,118 +103,6 @@ def _normalized_airfoil_sides(upper, lower):
         [[x, z, 0.0] for x, z in lower],
     )
 
-
-def _airfoil_sides_from_file(path):
-    """Parse Selig, Lednicer, or LE-first closed airfoil text with 0+ header lines.
-
-    Accepts:
-    - Selig closed contours (TE -> LE -> TE, optional leading point-count header)
-    - Lednicer two-block files (with or without upper/lower count row)
-    - Closed LE -> TE -> LE contours (with or without repeated final LE point)
-    Consecutive duplicate points are safely collapsed. Returns native ``vec3d``
-    lists (upper, lower), both ordered LE (x=0) -> TE (x=1).
-    """
-    rows = []
-    with open(path, 'r', encoding='utf-8') as handle:
-        for line in handle:
-            match = _AIRFOIL_NUMBER.match(line)
-            if match:
-                x, y = float(match.group(1)), float(match.group(2))
-                if math.isfinite(x) and math.isfinite(y):
-                    rows.append((x, y))
-    if len(rows) < 6:
-        raise ValueError('Airfoil file needs at least six numeric coordinate pairs')
-
-    # Some Selig-style writers emit a count followed by a symmetry/format flag.
-    # Accept it only when the declared count exactly accounts for every remaining
-    # coordinate row, so a genuine normalized (x, y) pair is never discarded.
-    for split, (declared, flag) in enumerate(rows[:4]):
-        if (
-            float(int(declared)) == declared
-            and int(declared) >= 6
-            and flag in (0.0, 1.0)
-            and len(rows) - split - 1 == int(declared)
-        ):
-            rows = rows[split + 1:]
-            break
-
-    # A Lednicer count row is the first numeric row whose two integer values
-    # account for every remaining point. Requiring the full sum avoids mistaking
-    # the common (0, 0) leading-edge point for a count line.
-    for split, (upper_count, lower_count) in enumerate(rows[:-1]):
-        counts = (upper_count, lower_count)
-        if (
-            all(float(int(value)) == value for value in counts)
-            and 3 <= int(counts[0]) <= 2048
-            and 3 <= int(counts[1]) <= 2048
-            and len(rows) - split - 1 == int(counts[0]) + int(counts[1])
-        ):
-            block_a = _orient_le_to_te(rows[split + 1:split + 1 + int(counts[0])])
-            block_b = _orient_le_to_te(rows[split + 1 + int(counts[0]):])
-            upper, lower = _assign_upper_lower(block_a, block_b)
-            return _normalized_airfoil_sides(upper, lower)
-
-    rows = _collapse_consecutive_duplicates(rows)
-    if len(rows) < 5:
-        raise ValueError('Airfoil file has fewer than 5 distinct coordinate pairs')
-
-    reconstructed = _reconstruct_airfoil_sides(rows)
-    if reconstructed is not None:
-        return _normalized_airfoil_sides(*reconstructed)
-
-    # Two unlabelled surface blocks may both run TE->LE or both LE->TE. A
-    # large upward x jump is the block boundary; a normal Selig LE return is
-    # never this large and therefore remains a single contour.
-    block_breaks = [
-        index for index in range(1, len(rows))
-        if rows[index][0] - rows[index - 1][0] > .5
-    ]
-    if len(block_breaks) == 1:
-        split = block_breaks[0]
-        side_a = _orient_le_to_te(rows[:split])
-        side_b = _orient_le_to_te(rows[split:])
-        if (
-            len(side_a) >= 3 and len(side_b) >= 3
-            and abs(side_a[0][0]) <= 1e-6 and abs(side_a[-1][0] - 1) <= 1e-6
-            and abs(side_b[0][0]) <= 1e-6 and abs(side_b[-1][0] - 1) <= 1e-6
-        ):
-            upper, lower = _assign_upper_lower(side_a, side_b)
-            return _normalized_airfoil_sides(upper, lower)
-
-    # Case 1: Classic Selig TE -> LE -> TE single loop (interior leading edge).
-    leading = min(range(len(rows)), key=lambda index: rows[index][0])
-    if 0 < leading < len(rows) - 1 and rows[leading][0] <= 1e-6:
-        side_a = _orient_le_to_te(rows[:leading + 1])
-        side_b = _orient_le_to_te(rows[leading:])
-        upper, lower = _assign_upper_lower(side_a, side_b)
-        return _normalized_airfoil_sides(upper, lower)
-
-    # Case 2: LE-first closed loop (LE -> TE -> LE) or headerless two-block (LE -> TE, LE -> TE).
-    if rows[0][0] <= 1e-6:
-        te_index = next(
-            (index for index in range(2, len(rows) - 1) if rows[index][0] >= 1.0 - 1e-6),
-            None,
-        )
-        if te_index is not None:
-            side_a = list(rows[:te_index + 1])
-            tail = list(rows[te_index + 1:])
-            if len(tail) >= 3 and tail[0][0] <= 1e-6 and tail[-1][0] >= 1.0 - 1e-6:
-                side_b = tail
-            else:
-                side_b = [rows[te_index]] + tail
-                # A closed LE->TE->LE loop often omits repeating the starting LE point.
-                if side_b[-1][0] > 1e-6 and len(side_b) >= 2 and side_b[-1][0] < side_b[-2][0]:
-                    side_b.append(rows[0])
-            side_a = _orient_le_to_te(side_a)
-            side_b = _orient_le_to_te(side_b)
-            upper, lower = _assign_upper_lower(side_a, side_b)
-            return _normalized_airfoil_sides(upper, lower)
-
-    raise ValueError(
-        'Unrecognized airfoil contour ordering (first=%r, last=%r, min_x=%.6g, max_x=%.6g). '
-        'Provide a normalized closed Selig (TE->LE->TE), LE->TE->LE, or Lednicer airfoil file.'
-        % (rows[0], rows[-1], min(x for x, _ in rows), max(x for x, _ in rows))
-    )
 
 
 def _set(geom_id, name, group, value):
@@ -697,9 +294,13 @@ def _selected_airfoil_stations(stations, count):
 def airfoil_profile(geom_id, station=None, include_points=False):
     """Read native section shape and profile parameters without guessing API type.
 
-    Coordinate extraction is valid only for file/points and CST sections. NACA,
-    biconvex and similar analytic profiles expose their shape parameters instead.
-    Include at most 17 representative coordinate pairs when requested.
+    Return {geom_id, station_count, stations: [{station, shape, shape_name,
+    parameters, ...}]}. File airfoils include coordinate_counts and, when
+    include_points=True, coordinate_sides with upper/lower [x,y,z] rows (at most
+    17 per side), plus flattened coordinates. CST exposes cst_coefficients;
+    analytic NACA/biconvex profiles expose parameters. There is no top-level
+    points field. Use station='root', 'tip' or 'all' for actual native stations;
+    fractional selectors return actual stations without interpolation.
     """
     geoms = set(_api('FindGeoms')())
     if geom_id not in geoms:
@@ -782,9 +383,7 @@ def set_airfoil(geom_id, spec, stations=None):
     else:
         raise ValueError("Unsupported airfoil profile %r; use NACA4/5/6, biconvex, wedge, or native coordinate loading." % (spec,))
     expected_sides = None
-    if kind == 'dat_file':
-        expected_sides = _airfoil_sides_from_file(spec['path'])
-    elif kind == 'points':
+    if kind == 'points':
         upper = []
         lower = []
         for side, target in (('upper', upper), ('lower', lower)):
@@ -826,7 +425,7 @@ def set_airfoil(geom_id, spec, stations=None):
                 if len(actual) != len(coefs) or any(abs(a-b) > 1e-9 for a,b in zip(actual,coefs)):
                     raise ValueError('Native CST coefficient readback mismatch')
         elif kind == 'dat_file':
-            vsp.SetAirfoilPnts(section, *expected_sides)
+            vsp.ReadFileAirfoil(section, str(spec['path']))
         elif kind == 'points':
             vsp.SetAirfoilPnts(section, *expected_sides)
         vsp.Update()
@@ -838,20 +437,21 @@ def set_airfoil(geom_id, spec, stations=None):
             'shape': shape,
             'shape_name': _shape_name(shape),
         }
-        if expected_sides is not None:
+        if expected_sides is not None or kind == 'dat_file':
             actual_upper = _xyz_rows(vsp.GetAirfoilUpperPnts(section))
             actual_lower = _xyz_rows(vsp.GetAirfoilLowerPnts(section))
-            for expected, actual, name in zip(
-                expected_sides,
-                (actual_upper, actual_lower),
-                ('upper', 'lower'),
-            ):
-                if len(expected) != len(actual) or any(
-                    abs(a - b) > 1e-6
-                    for expected_point, actual_point in zip(expected, actual)
-                    for a, b in zip(expected_point, actual_point)
-                ):
-                    raise ValueError('Native airfoil %s coordinate readback mismatch' % name)
+            if expected_sides is not None:
+                for expected, actual, name in zip(expected_sides, (actual_upper, actual_lower), ('upper', 'lower')):
+                    if len(expected) != len(actual) or any(
+                        abs(a - b) > 1e-6
+                        for expected_point, actual_point in zip(expected, actual)
+                        for a, b in zip(expected_point, actual_point)
+                    ):
+                        raise ValueError('Native airfoil %s coordinate readback mismatch' % name)
+            if any(len(side) < 3 or any(not math.isfinite(v) for point in side for v in point) for side in (actual_upper, actual_lower)):
+                raise ValueError('Native file airfoil returned invalid coordinates')
+            if max(point[1] for point in actual_upper) - min(point[1] for point in actual_lower) <= 0:
+                raise ValueError('Native file airfoil has no positive thickness')
             summary.update({
                 'upper_count': len(actual_upper),
                 'lower_count': len(actual_lower),
@@ -1164,7 +764,8 @@ def set_mass_props(geom_id, mass_kg=None, density=None, mass_area=None, cg=None,
     every native symmetry copy, and distributed density is disabled so the same
     mass is not counted twice. ``density`` selects volume density; ``mass_area``
     selects shell areal density. Values use the model's native mass/length units.
-    ``cg`` and ``inertia`` are three-item native-coordinate/axis quantities.
+    ``cg`` is relative to the geometry origin in its local axes (including rotation),
+    not an absolute aircraft-frame CG. ``inertia`` uses the same local axes.
     """
     copies = _geometry_copies(geom_id)
     if isinstance(mass_kg, bool) or mass_kg is not None and (
@@ -1212,13 +813,16 @@ def set_mass_props(geom_id, mass_kg=None, density=None, mass_area=None, cg=None,
     if cg is not None:
         vector('cg', cg, signed=True)
     if inertia is not None:
-        values = list(inertia.values()) if isinstance(inertia, dict) else inertia
+        names = ('Ixx', 'Iyy', 'Izz', 'Ixy', 'Ixz', 'Iyz')
+        if isinstance(inertia, dict) and set(inertia) != set(names):
+            raise ValueError('inertia needs Ixx,Iyy,Izz,Ixy,Ixz,Iyz')
+        values = [inertia[name] for name in names] if isinstance(inertia, dict) else inertia
         if not isinstance(values, (list, tuple)) or len(values) != 6 or any(
             isinstance(item, bool) or not isinstance(item, (int, float)) or not math.isfinite(item)
             for item in values
         ):
             raise ValueError('inertia needs Ixx,Iyy,Izz,Ixy,Ixz,Iyz')
-        requests.update(dict(zip(('Ixx', 'Iyy', 'Izz', 'Ixy', 'Ixz', 'Iyz'),
+        requests.update(dict(zip(names,
                                  (float(item) for item in values))))
 
     # Resolve the whole batch before the first mutation.
@@ -1624,6 +1228,8 @@ def translate_geometry(geom_id, dx=0.0, dy=0.0, dz=0.0, include_details=False):
 def model_summary():
     """Native geometry and key dimensions; no aerodynamic claims."""
     result = {"geometries": [], "wing": None, "wings": [], "control_surfaces": [], "vspaero": {}, 'warnings': []}
+    result['sets'] = [{'index': i, 'name': vsp.GetSetName(i), 'geometry_ids': vsp.GetGeomSet(i)} for i in range(vsp.GetNumSets())]
+    result['units'] = 'native/unspecified; caller must state physical interpretation'
     surfaces = []
     for geom in _api("FindGeoms")():
         item = {"id": geom, "name": _api("GetGeomName")(geom), "type": _api("GetGeomTypeName")(geom)}
@@ -1661,6 +1267,8 @@ def model_summary():
                 "id": geom,
                 "name": item['name'],
                 "span": _get(geom, "TotalSpan", "WingGeom"),
+                "projected_span": _get(geom, "TotalProjectedSpan", "WingGeom"),
+                "total_chord": _get(geom, "TotalChord", "WingGeom"),
                 "area": _get(geom, "TotalArea", "WingGeom"),
                 "ar": _get(geom, "TotalAR", "WingGeom"),
                 "mac": _get(geom, "MAC", "WingGeom"),
@@ -1761,11 +1369,33 @@ def find_api(keyword=""):
 
 def find_parms(geom_id, keyword=""):
     text = str(keyword).lower()
+    bulk = getattr(vsp, '_find_geom_parms', None)
+    if bulk is not None:
+        result = bulk(geom_id, text)
+        if result is not None:
+            return result
     rows = []
     for parm in _api("GetGeomParmIDs")(geom_id):
         name = _api("GetParmName")(parm)
         group = _api("GetParmGroupName")(parm)
         if text and text not in name.lower() and text not in group.lower():
             continue
-        rows.append({"id": parm, "name": name, "group": group, "value": _api("GetParmVal")(parm)})
+        rows.append({"id": parm, "name": name, "group": group,
+                     "display_group": _api("GetParmDisplayGroupName")(parm),
+                     "active": bool(_api("GetParmActiveFlag")(parm)),
+                     "value": _api("GetParmVal")(parm)})
     return rows
+
+
+def help(name=None):
+    """Return actual helper signatures; use the modeling skill for worked examples."""
+    functions = {key: value for key, value in globals().items()
+                 if callable(value) and not key.startswith('_')
+                 and getattr(value, '__module__', '') == __name__ and key != 'help'}
+    if name is not None:
+        key = str(name).removeprefix('vk.')
+        if key not in functions:
+            raise ValueError('Unknown helper; available: ' + ', '.join(sorted(functions)))
+        value = functions[key]
+        return {'signature': 'vk.' + key + str(inspect.signature(value)), 'description': inspect.getdoc(value)}
+    return {'signatures': ['vk.' + key + str(inspect.signature(value)) for key, value in sorted(functions.items())]}

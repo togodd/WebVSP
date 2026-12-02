@@ -6,13 +6,13 @@ import type { VspModule } from './engineTypes'
 import type { DesignOperation, DesignReadback } from './types'
 import { finite } from './utils'
 
-export async function applyAirfoilProfile(op: Extract<DesignOperation, { kind: 'set_airfoil_profile' | 'set_airfoil' }>, model: ModelQueries,
+export async function applyAirfoilProfile(op: Extract<DesignOperation, { kind: 'set_airfoil' }>, model: ModelQueries,
   state: DesignBuildState, resolution: DesignResolution, parameters: DesignParameters, fs: VspModule['FS']) {
   const id = resolution.targetId(op.target)
   const section = await resolution.sectionId(id, op.section)
   const profile = op.profile ?? (op.kind === 'set_airfoil' && op.naca4 ? { family: 'naca4' as const, code: op.naca4 } : undefined)
   if (!profile) throw new Error('An explicit airfoil profile is required')
-  const shapes = { naca4: 7, naca5: 16, six_series: 8, cst: 13, biconvex: 9, wedge: 10, coordinates: 12 }
+  const shapes = { naca4: 7, naca5: 16, six_series: 8, cst: 13, biconvex: 9, wedge: 10, coordinates: 12, naca4_modified: 15, naca5_modified: 17, one_six_series: 18, vkt: 14 }
   const shape = shapes[profile.family]
   if (shape === undefined) throw new Error('Unknown native airfoil family')
   await model.call('liveChangeXSecShape', section, String(shape))
@@ -52,6 +52,23 @@ export async function applyAirfoilProfile(op: Extract<DesignOperation, { kind: '
     await model.api('ReadFileAirfoil', 'ss', station, path)
     fs.unlink(path)
     details.input_bytes = new TextEncoder().encode(profile.data).byteLength
+    const upper = await model.api<number[][]>('GetAirfoilUpperPnts', 'Ev', station)
+    const lower = await model.api<number[][]>('GetAirfoilLowerPnts', 'Ev', station)
+    if ([upper, lower].some(side => side.length < 3 || side.some(point => point.length !== 3 || !point.every(finite)))) throw new Error('Native file airfoil returned invalid coordinates')
+    const thickness = Math.max(...upper.map(point => point[1])) - Math.min(...lower.map(point => point[1]))
+    if (!(thickness > 0)) throw new Error('Native file airfoil has no positive thickness')
+    details.upper_count = upper.length
+    details.lower_count = lower.length
+    details.max_thickness = thickness
+  } else if (profile.family === 'vkt') {
+    Object.assign(requested, { Epsilon: profile.epsilon, Kappa: profile.kappa, Tau: profile.tau_deg })
+  } else if (profile.family === 'naca4_modified' || profile.family === 'naca5_modified') {
+    Object.assign(requested, { ThickChord: profile.thickness_ratio, CamberLoc: profile.camber_location,
+      ThickLoc: profile.thickness_location, LERadIndx: profile.leading_edge_radius_index })
+    if (profile.family === 'naca4_modified') Object.assign(requested, { CamberInputFlag: 0, Camber: profile.camber })
+    else requested.IdealCl = profile.ideal_cl
+  } else if (profile.family === 'one_six_series') {
+    Object.assign(requested, { ThickChord: profile.thickness_ratio, IdealCl: profile.ideal_cl })
   } else requested.ThickChord = profile.thickness_ratio
   for (const [name, value] of Object.entries(requested)) {
     if (!finite(value) || name === 'ThickChord' && (value <= 0 || value > .5)) throw new Error('Invalid native airfoil parameter')

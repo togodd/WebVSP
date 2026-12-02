@@ -52,7 +52,7 @@ async function run(request: WorkerRequest): Promise<IsolatedResult> {
   let resetComplete = false
   try {
     await engine.ready()
-    await engine.reset(request.kind === 'python')
+    await engine.reset(request.kind === 'python', request.kind === 'python' ? request.max_solver_launches ?? 0 : 40)
     resetComplete = true
     fs.mkdirTree(WORK)
     fs.chdir(WORK)

@@ -32,6 +32,8 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
   let launch: { args: string[]; setup: string; code?: number } | undefined
   let version = ''
   let launches = 0
+  let solverLimit = 40
+  let nativeTrim: { required_cl: number; iterations: number; tolerance: number } | undefined
   const pending = new Map<
     number,
     { resolve(value: unknown): void; reject(error: Error): void; op: string }
@@ -53,10 +55,15 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
   }
 
   function spawn(request: ProcessRequest) {
-    const { id, args, cwd } = request
+    const { id, cwd } = request
+    let { args } = request
     // Python studies may launch sequential bounded solves. Never allow two
     // simultaneous children or arbitrary program paths/arguments.
     const base = args?.[args.length - 1]
+    if (launches >= solverLimit) {
+      vsp.processExit(id, 127)
+      throw new Error(`SOLVER_BUDGET_EXHAUSTED: used ${launches} of ${solverLimit} authorized launches`)
+    }
     if (
       active || (launch && !pythonStudy) ||
       request.t !== 'spawn' ||
@@ -65,12 +72,28 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
       !args || (args.length !== 3 && args.length !== 4) ||
       args[0] !== '-omp' ||
       args[1] !== '1' ||
-      !base || (pythonStudy ? !/^\/work\/[\w-]+$/.test(base) : base !== BASE) || (args.length === 4 && args[2] !== '-stab') ||
-      ++launches > 40
+      !base || (pythonStudy ? !/^\/work\/[\w-]+$/.test(base) : base !== BASE) || (args.length === 4 && !['-stab','-acstab','-adjoint','-pstab','-qstab','-rstab'].includes(args[2]))
     ) {
       vsp.processExit(id, 127)
       throw new Error(`Unexpected external process during isolated VSPAERO sweep: ${JSON.stringify({ cmd: request.cmd, args, cwd, active: !!active, pythonStudy })}`)
     }
+    const trim = nativeTrim
+    nativeTrim = undefined
+    if (trim) {
+      if (!pythonStudy || args.length !== 3) throw new Error('Native trim requires one ordinary isolated sweep')
+      const path = `${base}.vspaero`
+      let setup = fs.readFile(path, { encoding: 'utf8' })
+      for (const axis of ['Mach', 'AoA', 'Beta', 'ReCref']) {
+        const values = setup.split('\n').filter(line => line.startsWith(`${axis} = `))
+        if (values.length !== 1 || values[0].split('=')[1].split(',').length !== 1) throw new Error('Native trim requires a single flight case')
+      }
+      for (const [key, value] of Object.entries({ TrimNumberOfIterations: trim.iterations, TrimCLRequired: trim.required_cl, TrimTolerance: trim.tolerance })) {
+        setup = setup.replace(new RegExp(`^${key}\\s*=.*$`, 'gm'), '') + `\n${key} = ${value}\n`
+      }
+      fs.writeFile(path, new TextEncoder().encode(setup))
+      args = ['-omp', '1', '-trim', base!]
+    }
+    launches++
     const requestSettings = requestOptions()
     const process = {
       args,
@@ -91,7 +114,7 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
       const path = `${WORK}/${filename}`
       if (path.endsWith('.vsp3') || !fs.isFile(fs.stat(path).mode)) continue
       // Old result files must never satisfy a subsequent solve's output gate.
-      if (['.history', '.polar', '.stab', '.lod', '.adb', '.adb.cases'].some(suffix => path === base + suffix)) continue
+      if (['.history', '.polar', '.stab', '.aerocenter.stab', '.adjoint.stab', '.pstab', '.qstab', '.rstab', '.trim', '.lod', '.adb', '.adb.cases'].some(suffix => path === base + suffix)) continue
       files.push({ path, data: new Uint8Array(fs.readFile(path)) })
     }
     const exit = (code: number) => {
@@ -122,13 +145,14 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
           vsp.processOutput(id, data.text)
         } else if (data.type === 'exit') {
           if (data.code === 0) {
-            const required = new Set([`${base}.history`, `${base}${args.includes('-stab') ? '.stab' : '.polar'}`])
+            const suffix = ({ '-stab': '.stab', '-acstab': '.aerocenter.stab', '-adjoint': '.adjoint.stab', '-pstab': '.pstab', '-qstab': '.qstab', '-rstab': '.rstab', '-trim': '.trim' } as Record<string, string>)[args[2]] ?? '.polar'
+            const required = new Set([`${base}.history`, base + suffix])
             let outputSize = 0
             for (const output of data.files) {
               if (!output.data.byteLength) continue
               outputSize += output.data.byteLength
               if (outputSize > 128 * 1024 * 1024) throw new Error('VSPAERO output exceeds 128 MiB')
-              if (required.delete(output.path) || ['.lod','.adb','.adb.cases'].some(suffix => output.path === base + suffix))
+              if (required.delete(output.path) || ['.lod','.adb','.adb.cases','.polar'].some(suffix => output.path === base + suffix))
                 fs.writeFile(output.path, output.data)
             }
             if (required.size)
@@ -235,6 +259,12 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
     fs,
     call,
     setProgress(callback: typeof onProgress) { onProgress = callback },
+    prepareNativeTrim(raw: string) {
+      const cfg = JSON.parse(raw) as { required_cl: number; iterations: number; tolerance: number }
+      if (!pythonStudy || active || nativeTrim || !Number.isInteger(cfg.iterations) || cfg.iterations < 1 || cfg.iterations > 8 || !Number.isFinite(cfg.required_cl) || cfg.required_cl <= 0 || cfg.required_cl > 5 || !Number.isFinite(cfg.tolerance) || cfg.tolerance <= 0 || cfg.tolerance > .01) throw new Error('Invalid native trim request')
+      nativeTrim = cfg
+      return true
+    },
     get solverLaunches() { return launches },
     get launch() {
       return launch
@@ -256,7 +286,10 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
           pollLoop.wake()
         }
       }),
-    async reset(python = false) {
+    async reset(python = false, maxSolverLaunches = 40) {
+      if (!Number.isInteger(maxSolverLaunches) || maxSolverLaunches < 0 || maxSolverLaunches > 40) throw new Error('Invalid solver launch budget')
+      solverLimit = maxSolverLaunches
+      nativeTrim = undefined
       if (active || pending.size) throw new Error('Cannot reset an active native engine')
       pythonStudy = python
       launch = undefined

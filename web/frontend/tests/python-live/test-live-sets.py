@@ -55,7 +55,7 @@ class SetApiTest(unittest.TestCase):
         self.assertEqual(vsp.GetGeomSet('机翼'), ['g1', 'g2'])
         self.assertEqual(vsp.GetGeomSetAtIndex(7), [])
         self.values['live_geom_set_at_index'] = ['g2']
-        self.assertEqual(vsp.GetGeomSetAtIndex(0), ['g2'])
+        self.assertEqual(vsp.GetGeomSet(0), ['g2'])
         self.assertEqual(self.calls, [
             ('live_geom_set', {'name': '机翼'}),
             ('live_geom_set_at_index', {'index': 7}),
@@ -82,7 +82,7 @@ class SetApiTest(unittest.TestCase):
 
     def test_validation_does_not_dispatch(self):
         for get in (vsp.GetSetIndex, vsp.GetGeomSet):
-            for name in ('', None, 1):
+            for name in ('', None, True):
                 with self.subTest(get=get.__name__, name=name):
                     with self.assertRaisesRegex(ValueError, 'set name'):
                         get(name)

@@ -5,7 +5,7 @@ import { BASE, finite, near, sha256 } from './utils'
 export async function solverProducts(engine: IsolatedEngine): Promise<NonNullable<IsolatedSweepResult['products']>> {
   const products: NonNullable<IsolatedSweepResult['products']> = []
   let total = 0
-  for (const suffix of ['.lod','.adb','.adb.cases','.polar','.stab']) {
+  for (const suffix of ['.lod','.adb','.adb.cases','.polar','.stab','.aerocenter.stab','.adjoint.stab','.pstab','.qstab','.rstab','.trim']) {
     let bytes: Uint8Array<ArrayBuffer>
     try { bytes = new Uint8Array(engine.fs.readFile(BASE + suffix)) } catch { continue }
     if (!bytes.byteLength) continue
@@ -18,7 +18,9 @@ export async function solverProducts(engine: IsolatedEngine): Promise<NonNullabl
 
 export async function readStability(engine: IsolatedEngine, request: Extract<WorkerRequest, { kind: 'sweep' }>, digest: string,
   root: string, meshSha256: string, sweep: Record<string, string | number>, geometry: Record<string, string | number>): Promise<IsolatedStabilityResult> {
-  if (!engine.launch?.args.includes('-stab')) throw new Error('The native solver did not run stability mode')
+  const mode = request.stability_mode ?? '6dof'
+  const flag = { '6dof': '-stab', pitch: '-acstab', adjoint: '-adjoint', roll_rate: '-pstab', pitch_rate: '-qstab', yaw_rate: '-rstab' }[mode]
+  if (!engine.launch?.args.includes(flag)) throw new Error('The native solver did not run stability mode')
   const setContext = `GeomSet=${geometry.GeomSet}, ThinGeomSet=${geometry.ThinGeomSet}`
   const setup = (name: string) => {
     const lines = engine.launch!.setup.split('\n').filter(line => line.startsWith(`${name} = `))
@@ -52,14 +54,29 @@ export async function readStability(engine: IsolatedEngine, request: Extract<Wor
         !(near(mach, expectedMach, 1e-6) || expectedMach < .001 && near(mach, .001, 1e-6)) ||
         !near(scalar('FC_Sref_'), setup('Sref'), 1e-6) || scalar('FC_Sref_') <= 0 ||
         !near(scalar('FC_Bref_'), setup('Bref'), 1e-6) || !near(scalar('FC_Cref_'), setup('Cref'), 1e-6)) throw new Error('Stability flow/reference readback differs from native setup')
-    if (!names.some(name => /^CM[lmnxyz].*_(?:Alpha|Beta|p|q|r)$/i.test(name))) throw new Error('Native stability result contains no moment derivatives')
+    if ((mode === '6dof' || mode === 'adjoint') && !names.some(name => /^CM[lmnxyz].*_(?:Alpha|Beta|p|q|r)$/i.test(name))) throw new Error('Native stability result contains no moment derivatives')
+    if (mode === 'pitch') {
+      const text = engine.fs.readFile(BASE + '.aerocenter.stab', { encoding: 'utf8' })
+      const matches = [...text.matchAll(/Aerodynamic Center is at:\s*\(\s*([^,]+),\s*([^,]+),\s*([^)]+)\)/g)]
+      if (matches.length !== 1) throw new Error('Expected one unambiguous native aerodynamic center')
+      const center = matches[0].slice(1).map(Number)
+      if (!center.every(finite)) throw new Error('Nonfinite native aerodynamic center')
+      fields.AerodynamicCenter = center
+      // CalculateAerodynamicCenter writes its header after the +1 degree
+      // perturbation solve. Keep that native header and identify the base case.
+      fields.requested_alpha_deg = request.conditions.alpha_start_deg
+      fields.alpha_perturbation_deg = 1
+    }
+    if (!['6dof', 'adjoint', 'pitch'].includes(mode) && !names.some(name => /CM|Cl|Cm|Cn/.test(name) && name !== 'FC_Cref_')) throw new Error('Missing native rate stability coefficients')
+    fields.mode = mode
     stability.push({ id, fields })
   }
   if (stability.length !== request.conditions.alpha_points) throw new Error('Stability result does not cover every requested alpha')
   stability.sort((a, b) => Number((a.fields.FC_AoA_ as number[])[0]) - Number((b.fields.FC_AoA_ as number[])[0]))
   for (const [i, row] of stability.entries()) {
     const alpha = request.conditions.alpha_start_deg + (request.conditions.alpha_points === 1 ? 0 : i * (request.conditions.alpha_end_deg - request.conditions.alpha_start_deg) / (request.conditions.alpha_points - 1))
-    if (!near((row.fields.FC_AoA_ as number[])[0], alpha, 2e-5)) throw new Error('Stability alpha coverage mismatch')
+    const headerAlpha = alpha + (mode === 'pitch' ? 1 : 0)
+    if (!near((row.fields.FC_AoA_ as number[])[0], headerAlpha, 2e-5)) throw new Error('Stability alpha coverage mismatch')
   }
   return { snapshot_sha256: digest, native_analysis: 'VSPAEROSweep', stability, convergence, geometry_inputs: geometry, sweep_inputs: sweep,
     solver: { exitCode: 0, args: engine.launch.args, setup: engine.launch.setup, version: engine.version, meshSha256 },

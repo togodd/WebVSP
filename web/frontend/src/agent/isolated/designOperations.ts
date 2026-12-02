@@ -29,7 +29,7 @@ export async function applyDesignOperations(
   }
   for (const [operationIndex, op] of operations.entries()) {
     try {
-      if (op.kind === 'set_airfoil_profile' || op.kind === 'set_airfoil') {
+      if (op.kind === 'set_airfoil') {
         await applyAirfoilProfile(op, model, state, resolution, parameters, fs)
       } else if (isNativeOperation(op)) {
         await applyNativeOperation(op, model, state, resolution)

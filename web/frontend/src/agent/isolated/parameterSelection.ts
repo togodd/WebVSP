@@ -58,6 +58,13 @@ export function createParameterSelector(
       const matches = parms.filter(
         (p) => p.name === selector.name && (!group || p.group === group || p.groupName === group),
       )
+      if (!matches.length && group) {
+        const sameName = parms.filter(p => p.name === selector.name)
+        if (sameName.length) throw new Error(
+          `${selector.name} exists in native group(s) ${[...new Set(sameName.map(p=>p.groupName || p.group))].join(', ')}, not ${group}. ` +
+          'Use its exact native parameter_ref or the reported group.',
+        )
+      }
       if (matches.length > 1) {
         // Two different ambiguities, two different fixes: the same name in several
         // groups (pass group) versus one group with a copy per station (pass section).
@@ -187,7 +194,7 @@ export function createParameterSelector(
         `${askedName} does not exist on ${where}. ` +
           (closest ? `Closest available name: ${closest.name}. ` : '') +
           (sample.length ? `Available here: ${sample.join(', ')}. ` : '') +
-          'Read the catalogue with design_candidate_inspect (parameter_names) instead of guessing names.',
+          'Read the catalogue with vsp_inspect(action=candidate, parameter_names=...) instead of guessing names.',
       )
     }
     return { id, paramIds }

@@ -24,7 +24,7 @@ const LIVE_WRITES = new Set([
   'live_parm_set_descript', 'live_parm_set_limits', 'live_clone_geom_vec', 'live_delete_geom_vec',
   'live_copy_paste_set',
   'live_vspaero_kill',
-  'live_api_write',
+  'live_api_write', 'native_trim_prepare',
   'live_fea_mesh', 'live_fea_mesh_by_id',
   'live_attribute_set_matrix', 'live_attribute_add',
   'live_add_probe', 'live_add_rst_probe', 'live_add_ruler', 'live_add_protractor',
@@ -595,6 +595,26 @@ export async function runPythonSession(effects: PythonSessionEffects, mode: 'scr
         const packet = (items: string[]): string => {
           const encoder = new TextEncoder()
           return `${items.length};` + items.map(item => `${encoder.encode(item).length}:${item}`).join('')
+        }
+        if (op === 'native_trim_prepare') return live('agentNativeTrimPrepare', JSON.stringify(args))
+        if (op === 'live_find_geom_parms') {
+          const keyword = args.keyword
+          if (typeof keyword !== 'string' || keyword.includes('\0') || new TextEncoder().encode(keyword).length > 1024)
+            throw new WasmEngineError(400, 'Invalid parameter keyword', 'not_written')
+          const ids = await live('geomParmIDs', text('geom_id')) as string[]
+          if (ids.length > 16384) throw new WasmEngineError(413, 'Geometry parameter catalogue exceeds 16384 entries')
+          const needle = keyword.toLowerCase()
+          const rows: { id: string; name: string; group: string; display_group: string; active: boolean; value: number }[] = []
+          for (let start = 0; start < ids.length; start += 256) {
+            const batch = await live('batchParmInfo', packet(ids.slice(start, start + 256))) as {
+              id: string; name: string; groupName: string; group: string; active: boolean; value: number
+            }[]
+            for (const row of batch) {
+              if (!needle || [row.name, row.groupName, row.group].some(value => value.toLowerCase().includes(needle)))
+                rows.push({ id: row.id, name: row.name, group: row.groupName, display_group: row.group, active: row.active, value: row.value })
+            }
+          }
+          return rows
         }
         const analysisValues = (kind: 'int' | 'double' | 'string'): string[] => {
           const values = args.values

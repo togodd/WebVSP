@@ -40,7 +40,8 @@ export async function nativeReopen(b64) {
     const model = await call('model'), geometry = []
     for (const g of model.geoms) {
       const parameters = [], airfoils = [], subsurfaces = [], xsecs = []
-      for (const v of await readParameters(await call('geomParmIDs', g.id))) {
+      const native_parameters = await readParameters(await call('geomParmIDs', g.id))
+      for (const v of native_parameters) {
         if (['TotalSpan','TotalArea','TotalChord','Length','Diameter','Sym_Planar_Flag','Sweep','Sweep_Location','Twist','X_Rel_Location','Y_Rel_Location','Z_Rel_Location','X_Rel_Rotation','Y_Rel_Rotation','Z_Rel_Rotation'].includes(v.name)) parameters.push(v)
       }
       for (const id of await call('liveSubSurfs', g.id)) {
@@ -72,7 +73,7 @@ export async function nativeReopen(b64) {
       }
       const mainSurfaces = await call('liveNumMainSurfs', g.id)
       const totalSurfaces = await api('GetTotalNumSurfs', 'I', g.id)
-      geometry.push({ ...g, parameters, airfoils, subsurfaces, xsecs,
+      geometry.push({ ...g, parameters, native_parameters, airfoils, subsurfaces, xsecs,
         instance_count: mainSurfaces > 0 && totalSurfaces % mainSurfaces === 0 ? totalSurfaces / mainSurfaces : null })
     }
     const settings = {}
@@ -88,7 +89,11 @@ export async function nativeReopen(b64) {
       }
       controls.push({ id, parameters })
     }
-    return { control_groups: controls, vspaero_settings: settings, geometry_count: geometry.length, geometries: geometry, oracle_version: 'native-reopen-with-airfoils-controls-v3' }
+    const sets=[]
+    const count=await call('liveNumSets')
+    if(!Number.isInteger(count)||count<3||count>1000) throw Error('Invalid native set count')
+    for(let i=3;i<count;i++) sets.push({index:i,name:await call('liveSetName','','',i),geometry_ids:(await call('liveGeomSetAtIndex','','',i)).sort()})
+    return { named_sets:sets, control_groups: controls, vspaero_settings: settings, geometry_count: geometry.length, geometries: geometry, oracle_version: 'native-reopen-all-parameters-sets-controls-v4' }
   } finally {
     clearInterval(timer)
     for (const p of pending.values()) clearTimeout(p.timer)

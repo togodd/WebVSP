@@ -8,7 +8,13 @@ export async function computeCompMass(
   engine: IsolatedEngine, model: ModelQueries, snapshot: string, options: CompMassOptions,
 ): Promise<IsolatedCompMass> {
   const { call } = engine
-  const { geoms } = await model.geometryTree()
+  const tree = await model.geometryTree()
+  const geomSet = options.geom_set ?? 0
+  if (!Number.isInteger(geomSet) || geomSet < 0 || geomSet >= await call<number>('liveNumSets')) throw new Error('Unknown native geometry set')
+  if (![0, 1, 2].includes(options.slice_dir ?? 0)) throw new Error('Invalid mass slicing axis')
+  if (options.half_mesh && (options.mass_mode || options.densities_kg_m3)) throw new Error('Run half-mesh CompGeom separately from full-set MassProps')
+  const membership = await Promise.all(tree.geoms.map(async geom => ({ geom, included: await call<boolean>('liveGetSetFlag', geom.id, '', geomSet) })))
+  const geoms = membership.filter(row => row.included).map(row => row.geom)
   if (!geoms.length || geoms.length > 64) throw new Error('CompGeom requires 1–64 source geometries')
   const api = <T>(name: string, shape: string, ...args: (string | number)[]) =>
     call<T>('liveApi', name, `${shape}\x1f${packet(...args)}`)
@@ -28,7 +34,7 @@ export async function computeCompMass(
     return ids[0]
   }
   // ComputeCompGeom returns its generated mesh geometry ID, not a ResultsMgr ID.
-  const mesh = await api<string>('ComputeCompGeom', 'ibi', 0, 0, 0)
+  const mesh = await api<string>('ComputeCompGeom', 'ibi', geomSet, options.half_mesh ? 1 : 0, 0)
   if (!mesh) throw new Error('Native CompGeom returned no mesh')
   const id = await resultId('Comp_Geom')
   const names = await values<string>(id, 'Comp_Name')
@@ -71,7 +77,7 @@ export async function computeCompMass(
     }
     }
     await call('liveUpdate')
-    const massMesh = await api<string>('ComputeMassProps', 'iiiS', 0, options.slices ?? 40, 0)
+    const massMesh = await api<string>('ComputeMassProps', 'iiiS', geomSet, options.slices ?? 40, options.slice_dir ?? 0)
     if (!massMesh) throw new Error('Native MassProps returned no mesh')
     const massId = await resultId('Mass_Properties')
     const massScale = options.mass_mode === 'stored' && options.stored_mass_unit === 'lbm' ? .45359237 : 1
