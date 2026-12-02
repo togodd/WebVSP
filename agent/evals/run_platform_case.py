@@ -60,9 +60,11 @@ def main():
     require_available_memory()
     args.output.mkdir(parents=True, exist_ok=False)
     load_env_file()
-    # This harness owns its network policy; never rewrite the user's shell/deployment.
-    for key in ('HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','http_proxy','https_proxy','all_proxy'):
-        os.environ.pop(key, None)
+    # Keep provider proxy settings while routing disposable local services directly.
+    local_hosts = 'localhost,127.0.0.1,::1'
+    for key in ('NO_PROXY', 'no_proxy'):
+        configured = os.environ.get(key, '')
+        os.environ[key] = ','.join(filter(None, (configured, local_hosts)))
     logging.disable(logging.CRITICAL)  # SDK network errors can include masked credential hints.
     remote = {'status':'runtime_tracing_only' if os.getenv('LANGSMITH_TRACING','').lower()=='true' else 'disabled'}
     project_name = 'webvsp-platform-eval-' + uuid4().hex[:8]

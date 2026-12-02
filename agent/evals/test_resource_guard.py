@@ -132,11 +132,15 @@ def test_backend_readiness_failure_never_launches_browser_or_keeps_case_home(tmp
     monkeypatch.setattr(case.logging, "disable", lambda *_: None)
     for key in ('HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy'):
         monkeypatch.delenv(key, raising=False)
-    commands, stopped = [], []
+    monkeypatch.setenv('HTTPS_PROXY', 'http://provider-proxy:10808')
+    monkeypatch.setenv('NO_PROXY', 'existing.internal')
+    monkeypatch.setenv('no_proxy', 'existing.internal')
+    commands, stopped, environments = [], [], []
     process = SimpleNamespace(pid=123)
 
-    def start(command, **_):
+    def start(command, **kwargs):
         commands.append(command)
+        environments.append(kwargs['env'])
         return process
 
     def readiness(*_args, **_kwargs):
@@ -147,6 +151,9 @@ def test_backend_readiness_failure_never_launches_browser_or_keeps_case_home(tmp
     monkeypatch.setattr(case, "terminate_processes", lambda active, **_: stopped.extend(active))
     assert case.main() == 1
     assert len(commands) == 1 and "uvicorn" in commands[0]
+    assert environments[0]['HTTPS_PROXY'] == 'http://provider-proxy:10808'
+    for key in ('NO_PROXY', 'no_proxy'):
+        assert {'existing.internal', 'localhost', '127.0.0.1', '::1'} <= set(environments[0][key].split(','))
     assert stopped == [process]
     assert (output / "summary.json").read_text() == "[]"
     assert not frozen.exists()

@@ -98,3 +98,16 @@
 后端 407 项、评测器 34 项测试通过；15 个工具的 Schema 仍为 27,970 B。已更新本机 Docker Agent（镜像 `sha256:de935cf45117...`）；两个容器健康，同源 HTTP 和 Chromium 冒烟通过。升级前备份与部署数据的 SQLite 完整性和各表计数一致，备份目录为 `/home/togo/.local/state/webvsp/backups/platform-d0-20261202T063620Z/data`。
 
 复现方式见[评测说明](../../agent/evals/README.md)。D0 无真实 LLM 调用；E1–E8 的模型验收和人工工程评审留到后续阶段。
+
+
+## 2026-12-02 Phase S1 / D0.5 / S2 收口
+
+- S1 / D0.5 提交 `43b70299` 限制隔离引擎驻留、失败任务复用次数、快照和网格缓存，减少求解输出消息和输入拷贝，并补充 Python 清理、后台轮询、Docker 资源限制和评测进程树/Swap 保护。
+- S2 提交 `8a037254` 已重编并封顶原生 WASM 堆，GUI、VSPAERO/vsploads 为 1.5 GiB，隔离引擎为 1 GiB；原生结果树和进程记录也有容量上限。
+- 生产地址的 20 轮原生设计与求解压测全部完成，driver exit 为 0，耗时 53.35 s，进程树内存峰值 909,277,184 B（约 867 MiB），预热后增长区间 163,598,336 B，Swap 增长 0。原始证据为本机 `/tmp/opencode/s2-stress-prod.json`。该压力样例用于资源回收验收，真实模型工程验收继续由 Phase D 执行。
+- 当前 Web 镜像为 `sha256:1e1c1164d9678d6af532c7dff4eda56eca6dde4f81f3c6fffa21480a4d970745`，Agent 为 `sha256:1b3877f007fadee5b0690f4427a76562981bbffdee2ade43e7b62dd92bf2b2ec`。两容器健康。
+- 收尾恢复已验证的 pthread 构建配置，E5 题干显式给出 `max_log10_residual=-1.2`；实时 Python 求解轮询同时识别 `liveAnalysisRun` 与兼容入口 `live_analysis_run`。
+- Phase D1 使用 `deepseek-v4.1-flash`，在临时 home 串行执行 E1–E4。评测保留 provider 代理并给 loopback 设置直连，避免连接配置导致启动失败。人工工程评审、重复性及 E5–E8 仍待后续验收。
+- Phase E 跟进线程事件裁剪、dimensionCache 容量、取消令牌和检查点历史压缩。
+
+本次收尾验证通过评测器 36 项、前端 84 文件 / 742 项测试、211 模块依赖环检查、TypeScript 与前端生产构建、文档链接检查。构建保留现有分包大小与无效动态导入警告。

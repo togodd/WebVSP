@@ -45,7 +45,7 @@ agent/backend/.venv/bin/python agent/evals/run_platform_evals.py \
 ```
 
 The runner freezes backend/Skill sources, creates a temporary home and browser per
-case, and runs expensive cases serially. It preserves the configured `deepseek-flash`
+case, and runs expensive cases serially. It preserves the configured `deepseek-v4.1-flash`
 model and reasoning settings. Use `--cases E1,E4` for a subset; repeated experiments
 require explicit `--repeat-cases E1 --repetitions 3`. Production backend ports and
 nonempty evaluation databases are refused. `--keep-frozen` preserves debugging data.
@@ -57,7 +57,7 @@ durable hashes, independently reopened geometry, protected parts, native coeffic
 convergence, case coverage and the serialized 3500-byte UTF-8 ToolMessage budget.
 For E2 it selects the newest native sweep bound to the delivered file hash, rebuilds
 the grid from native effective inputs, and compares a fresh solve by flight condition.
-Matching coefficients do not establish convergence. Only E2 and E8 explicitly
+Matching coefficients do not establish convergence. E2, E5 and E8 explicitly
 allow exploratory evidence: all points must be finite and no worse than the
 case's residual cap, and the first turn's final answer must label the evidence
 according to its actual residuals. The standard engineering gate remains

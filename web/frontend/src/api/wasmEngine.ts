@@ -317,7 +317,7 @@ export async function pythonEngineCall(op: string, a = '', b = '', value = 0): P
   fastDrainOutstanding++
   // A solver run lasts for minutes; poll it at the same cadence the engine uses
   // to watch the process instead of spinning on zero-delay timers.
-  fastDrainDelay = op === 'live_analysis_run' ? 50 : 0
+  fastDrainDelay = op === 'liveAnalysisRun' || op === 'live_analysis_run' ? 50 : 0
   try {
     const result = submitPending(pending, id, () => vsp.call(id, op, a, b, value))
     scheduleFastDrain()
