@@ -48,13 +48,19 @@ def test_current_native_analysis_rejects_bad_physics_before_dispatch(tmp_path):
 
 
 def test_bem_export_requires_an_explicit_propeller_id(tmp_path):
-    spec = next(s for s in model_specs(registry(tmp_path, True)) if s.name == 'vsp_analyze')
+    from jsonschema import Draft202012Validator
+    reg = registry(tmp_path, True)
+    spec = next(s for s in model_specs(reg) if s.name == 'vsp_analyze')
     assert 'prop_id' in spec.parameters['$defs']['NativeOptions']['properties']
-    with pytest.raises(ToolError, match='BEM export requires'):
-        resolve_call(registry(tmp_path, True), ToolCall(name='vsp_analyze', arguments={
-            'snapshot_ref': 'frozen',
-            'options': {'analysis': 'export_cad', 'export_format': 'bem'},
-        }))
+    args = {'snapshot_ref': 'frozen', 'options': {'analysis': 'export_cad', 'export_format': 'bem'}}
+    assert Draft202012Validator(spec.parameters).is_valid(args)
+    with pytest.raises(ToolError, match='BEM export requires') as error:
+        resolve_call(reg, ToolCall(name='vsp_analyze', arguments=args))
+    assert error.value.data['code'] == 'INVALID_ARGUMENT'
+    assert error.value.data['solver_launches'] == 0
+    assert error.value.data['solver_usage_verified'] is True
+    assert error.value.data['effect_state'] == 'no_change'
+    assert 'vsp_inspect(action="contract", tool_name="vsp_analyze")' in error.value.data['next_action']
 
 
 def test_provider_schema_is_valid_and_keeps_all_native_variants(tmp_path):
@@ -89,6 +95,7 @@ def test_wire_outline_does_not_weaken_native_validation_and_contract_is_discover
     with pytest.raises(ToolError) as error:
         resolve_call(reg, ToolCall(name='vsp_design', arguments=incomplete))
     assert error.value.data['code'] == 'INVALID_ARGUMENT'
+    assert 'vsp_inspect(action="contract", tool_name="vsp_design", action_name="edit")' in error.value.data['next_action']
     valid = {**incomplete, 'operations': [{'kind': 'set_parameter', 'target': None,
                                           'parameter': {'parameter_ref': 'parameter-id'}, 'value': 1.5}]}
     assert outline.is_valid(valid)

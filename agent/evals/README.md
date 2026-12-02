@@ -21,6 +21,18 @@ native model bytes. A generated trusted trim script may be supplied with
 Set `WEBVSP_NATIVE_EVAL_REPLAY=1` to exercise independent replay of a four-axis
 native sweep and the same grid at two control deflections.
 
+The E2 sweep and E8 grid can also be run directly in Chromium/WASM, without a
+provider or Agent backend. The replay reads the current manifest settings, reopens
+the E2 saved bytes for an independent solve, and checks that E8 returns the sampled
+best L/D with the selected native parameter in its saved model.
+
+```sh
+WEBVSP_TEST_PAGE=http://127.0.0.1:5197 \
+  node web/frontend/scripts/e2e/agent-platform-convergence.mjs /tmp/webvsp-convergence.json
+```
+
+Set `WEBVSP_D0_WAKE_MATRIX=1` to include the seven-budget wake matrix.
+
 L1 covers quantitative conflict/question handling (E1), conventional concept and
 engineering evidence (E2), protected existing-model edits (E3), and evidence/injection
 boundaries (E4). L2 covers tailless mixing/trim (E5), supersonic native analyses/exports
@@ -45,8 +57,11 @@ durable hashes, independently reopened geometry, protected parts, native coeffic
 convergence, case coverage and the serialized 3500-byte UTF-8 ToolMessage budget.
 For E2 it selects the newest native sweep bound to the delivered file hash, rebuilds
 the grid from native effective inputs, and compares a fresh solve by flight condition.
-Matching coefficients do not establish convergence: the standard residual gate
-still applies. For E7 the downloaded BEM file must also have a valid native header.
+Matching coefficients do not establish convergence. Only E2 and E8 explicitly
+allow exploratory evidence: all points must be finite and no worse than the
+case's residual cap, and the first turn's final answer must label the evidence
+according to its actual residuals. The standard engineering gate remains
+`log10(MaxResidual) ≤ -2`. For E7 the downloaded BEM file must also have a valid native header.
 Every failed check remains visible. Driver completion does not prove engineering
 success; acceptance failure returns a nonzero status. The independent judge and manual
 engineering review stay null until separately performed. Performance claims require

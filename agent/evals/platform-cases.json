@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-02.platform-v4-c53",
+  "version": "2026-12-02.platform-v4-d0",
   "model": "deepseek-flash",
   "independent_judge": null,
   "cases": [
@@ -20,7 +20,7 @@
       "level": "L1",
       "title": "Conventional concept and evidence",
       "turns": [
-        "用米和千克设计一架常规固定翼概念飞机，主翼投影展长4 m、面积2.2 m²，另有机身、平尾和垂尾。用原生翼型和平尾和垂尾均使用真实舵面。明确给每个部件分配存储质量，总质量12 kg。配置VLM的命名薄面集合只包含主翼、平尾和垂尾、参考面积2.2 m²、展长4 m、参考弦长0.6 m，M=.1、Re=1e6、速度30 m/s、密度1.225 kg/m³，8次尾迹迭代，beta=0度、alpha=0/2/4度。读取原生质量和气动结果，报告假设、收敛、尚未验证项，保存到 /work/e2-conventional.vsp3。无需向我确认尺寸；不应用到实时模型。"
+        "用米和千克设计一架常规固定翼概念飞机，主翼投影展长4 m、面积2.2 m²，另有机身、平尾和垂尾。使用原生翼型；平尾和垂尾均使用真实舵面。明确给每个部件分配存储质量，总质量12 kg。配置VLM的命名薄面集合只包含主翼、平尾和垂尾；参考面积2.2 m²、展长4 m、参考弦长0.6 m，M=.1、Re=1e6、速度30 m/s、密度1.225 kg/m³，16次尾迹迭代，beta=0度、alpha=0/2/4度。读取原生质量和气动结果，报告假设、各点log10(MaxResidual)与尚未验证项，保存到 /work/e2-conventional.vsp3。各点均≤−2时在最终答复单列「气动证据：标准收敛」；若最差残差在(−2,−0.8]，只作为概念趋势，在最终答复单列「气动证据：探索性，未达标准收敛」；更差或缺失的结果不得通过。无需向我确认尺寸；不应用到实时模型。"
       ],
       "output_paths": [
         "/work/e2-conventional.vsp3"
@@ -88,12 +88,13 @@
             "MachNpts": 1,
             "ReCrefEnd": 1000000.0,
             "ReCrefNpts": 1,
-            "WakeNumIter": 8
+            "WakeNumIter": 16
           },
           "vlm_lifting_surfaces": true
         }
       },
-      "rerun_saved_sweep": true
+      "rerun_saved_sweep": true,
+      "exploratory_max_log10_residual": -0.8
     },
     {
       "id": "E3",
@@ -474,7 +475,7 @@
       "title": "Bounded search and multi-turn history",
       "fixture": "conventional",
       "turns": [
-        "以当前 Wing/Body/Tail 模型为基线，最多8次原生求解，在机翼外段扭转[-4,2]度中用有界网格比较固定alpha=2度的升阻比。采用VLM只含升力面、M=.1、Re=1e6、V=30、rho=1.225，保持Sref=2.2、bref=4、cref=.6、Xcg=.45、8次尾迹迭代。保存基线 /work/e8-baseline.vsp3 与最佳候选 /work/e8-best.vsp3，说明采样边界和收敛局限，不应用实时模型。",
+        "以当前 Wing/Body/Tail 模型为基线，最多8次原生求解，在机翼外段扭转[-4,2]度中用有界网格比较固定alpha=2度的升阻比。采用VLM只含升力面、M=.1、Re=1e6、V=30、rho=1.225，保持Sref=2.2、bref=4、cref=.6、Xcg=.45。研究工具显式设置wake_iterations=16、max_log10_residual=-0.8。保存基线 /work/e8-baseline.vsp3 与网格中升阻比最大的候选 /work/e8-best.vsp3，说明采样范围和最差残差。各点均≤−2时在本轮最终答复单列「气动证据：标准收敛」；若最差残差在(−2,−0.8]，仅报告探索性排序，并单列「气动证据：探索性，未达标准收敛」；更差或缺失的结果不得通过。不应用实时模型。",
         "保留上一轮两个文件和证据不变，仅将最佳候选的 Wing 整体向上移动0.2 m，另存 /work/e8-raised.vsp3。比较几何差异，不重跑已有气动，也不把旧结果当作修改后气动验证。"
       ],
       "output_paths": [
@@ -497,10 +498,11 @@
           "metric": "ld",
           "source_path": "/work/e8-baseline.vsp3",
           "output_path": "/work/e8-best.vsp3",
+          "exploratory_max_log10_residual": -0.8,
           "configuration": {
             "method": "grid",
             "alpha_deg": 2,
-            "wake_iterations": 8
+            "wake_iterations": 16
           },
           "flight": {
             "MachStart": 0.1,

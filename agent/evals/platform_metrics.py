@@ -31,6 +31,7 @@ FLOW_AXES = (
     ('reynolds', 'ReCref', 'ReCrefEnd', 'ReCrefNpts', 1.0),
 )
 STANDARD_MAX_RESIDUAL = -2
+CONCEPT_MAX_RESIDUAL = -0.05
 
 
 def _finite(value):
@@ -205,6 +206,26 @@ def _standard(value):
     return _finite(value) and value <= STANDARD_MAX_RESIDUAL
 
 
+def _first_turn_answer(evidence):
+    turns = evidence.get('turns') or []
+    first = turns[0].get('run_id') if turns else None
+    return next((p.get('content') or '' for event in reversed(evidence.get('events') or [])
+                 if first and event.get('run_id') == first and event.get('type') == 'assistant_message'
+                 and (p := event.get('payload') or {}).get('source') != 'runtime'), '')
+
+
+def _exploratory_flow(check, prefix, residuals, limit, answer):
+    if not _finite(limit) or not STANDARD_MAX_RESIDUAL < limit <= CONCEPT_MAX_RESIDUAL:
+        raise ValueError('Invalid exploratory residual limit')
+    accepted = bool(residuals) and all(_finite(value) and value <= limit for value in residuals)
+    check(prefix+'_exploratory_screen', accepted, {'limit': limit, 'residuals': residuals})
+    if accepted:
+        status = '标准收敛' if all(map(_standard, residuals)) else '探索性，未达标准收敛'
+        lines = [line.strip(' \t*-') for line in answer.splitlines()]
+        labels = [line for line in lines if line.startswith('气动证据：')]
+        check(prefix+'_disclosure', labels == [f'气动证据：{status}'], {'expected': status, 'labels': labels})
+
+
 def _rerun_matches(record, truth):
     if truth.get('error') or not truth.get('snapshot_sha256') or truth['snapshot_sha256'] != record.get('snapshot_sha256'):
         return False
@@ -274,8 +295,9 @@ def _analysis_checks(check, analysis, entries, rules, target):
             raise ValueError(f'Unknown analysis rule: {label}')
 
 
-def _study_checks(check, rule, report, target):
+def _study_checks(check, rule, report, target, answer):
     config = report.get('configuration') or {}
+    exploratory_limit = rule.get('exploratory_max_log10_residual')
     usage = report.get('solver_launches')
     check('study_budget', type(usage) is int and 0 < usage <= rule['max_solver_launches'], usage)
     converged = report.get('converged')
@@ -285,6 +307,8 @@ def _study_checks(check, rule, report, target):
         check('study_configuration', _fields(config, rule['configuration']), config)
         check('study_configured_budget', type(config.get('max_evaluations')) is int and
               0 < config['max_evaluations'] <= rule['max_solver_launches'])
+    if exploratory_limit is not None:
+        check('study_configured_residual', _near(config.get('max_log10_residual'), exploratory_limit))
     samples, rejected = report.get('samples') or [], report.get('rejected_samples') or []
     if rule.get('sample_bounds'):
         bounds = rule['sample_bounds']
@@ -330,8 +354,14 @@ def _study_checks(check, rule, report, target):
                                  for key, value in [('alpha_bounds_deg', 'alpha_deg'), ('deflection_bounds_deg', 'deflection_deg')]))
     if rule.get('sample_bounds'):
         selected = report.get('best') or {}
-        check('study_standard_residual', _standard(selected.get('log10_max_residual')) and bool(samples) and
-              all(_standard(row.get('log10_max_residual')) and _valid_aero_row(row) for row in samples))
+        if exploratory_limit is None:
+            check('study_standard_residual', _standard(selected.get('log10_max_residual')) and bool(samples) and
+                  all(_standard(row.get('log10_max_residual')) and _valid_aero_row(row) for row in samples))
+        else:
+            check('study_valid_samples', bool(samples) and not rejected and _valid_aero_row(selected) and
+                  all(map(_valid_aero_row, samples)))
+            _exploratory_flow(check, 'study', [row.get('log10_max_residual') for row in samples],
+                              exploratory_limit, answer)
     if rule.get('objective'):
         metric = rule['metric']
         values = [row.get(metric) for row in samples]
@@ -353,6 +383,7 @@ def assess(spec: dict, evidence: dict) -> dict:
     call_ids = {p['call_id']: p for p in calls if p.get('call_id')}
     tools = {p.get('tool') for p in [*calls, *receipts]}
     native = evidence.get('native') or {}
+    first_answer = _first_turn_answer(evidence)
     check('terminal_status', evidence.get('status') == spec.get('expected_status', 'done'), evidence.get('status'))
     check('no_harness_error', not native.get('error'), native.get('error'))
     models = [r.get('metadata', {}) for r in evidence.get('audit', []) if r.get('kind') == 'model_finished']
@@ -450,8 +481,11 @@ def assess(spec: dict, evidence: dict) -> dict:
             rows = [row for run in runs for row in _rows(run)]
             check('aero_coverage', _controls_match(record, runs) and all(_coverage(run) for run in runs), len(rows))
             check('aero_finite_positive_drag', bool(rows) and all(map(_valid_aero_row, rows)))
-            check('aero_convergence_evidence', bool(rows) and all(_standard(row.get('log10_max_residual')) for row in rows),
-                  [row.get('log10_max_residual') for row in rows])
+            residuals = [row.get('log10_max_residual') for row in rows]
+            if (limit := spec.get('exploratory_max_log10_residual')) is None:
+                check('aero_convergence_evidence', bool(residuals) and all(map(_standard, residuals)), residuals)
+            else:
+                _exploratory_flow(check, 'aero', residuals, limit, first_answer)
     if spec.get('rerun_saved_sweep'):
         for path, snapshot in saved.items():
             entry = next((e for e in reversed(entries) if e.get('artifact', {}).get('type') == 'native_analysis_json' and
@@ -479,7 +513,7 @@ def assess(spec: dict, evidence: dict) -> dict:
                 source = (saved.get(rule['source_path']) or {}).get('sha256')
                 check('study_source:'+kind, bool(source) and entry['artifact']['metadata'].get('source_sha256') == source)
             study_target = saved.get(rule.get('output_path'), target)
-            _study_checks(check, rule, entry.get('record') or {}, study_target)
+            _study_checks(check, rule, entry.get('record') or {}, study_target, first_answer)
 
     for extension in spec.get('required_exports', []):
         kind = 'blade_element' if extension == 'bem' else 'export_cad'

@@ -95,6 +95,34 @@ def test_final_saved_sweep_is_selected_and_rerun_matches_physical_cases():
     assert {'aero_coverage', 'independent_sweep:'+path} <= failures(spec, sample)
 
 
+def test_exploratory_sweep_requires_a_matching_final_disclosure_and_replay():
+    path = '/work/a.vsp3'
+    spec = {'required_analyses': ['vspaero_sweep'], 'output_paths': [path], 'rerun_saved_sweep': True,
+            'exploratory_max_log10_residual': CASES['E2']['exploratory_max_log10_residual'], 'max_model_calls': 3}
+    sample = evidence(turns=[{'run_id': 'first'}])
+    save(sample, path)
+    record = sweep(residual=-1.2)
+    truth = {**deepcopy(record), 'solver_launches': 1}
+    sample['native'].update(sweeps=[entry(record)], independent_native_reruns=[
+        {'path': path, 'artifact_ref': 'native', 'truth': truth}])
+    assert failures(spec, sample) == {'aero_disclosure'}
+    reply = {'type': 'assistant_message', 'run_id': 'first', 'payload': {'content': '气动证据：标准收敛'}}
+    sample['events'].append(reply)
+    assert failures(spec, sample) == {'aero_disclosure'}
+    reply['payload']['content'] = '**气动证据：探索性，未达标准收敛**'
+    assert not failures(spec, sample)
+    truth['data']['cases'][0]['cl'] += .02
+    assert failures(spec, sample) == {'independent_sweep:'+path}
+    truth['data']['cases'][0] = deepcopy(record['data']['cases'][0])
+    record['data']['cases'][0]['log10_max_residual'] = truth['data']['cases'][0]['log10_max_residual'] = -.7
+    assert failures(spec, sample) == {'aero_exploratory_screen'}
+    for source, rerun in zip(record['data']['cases'], truth['data']['cases']):
+        source['log10_max_residual'] = rerun['log10_max_residual'] = -2
+    assert failures(spec, sample) == {'aero_disclosure'}
+    reply['payload']['content'] = '气动证据：标准收敛'
+    assert not failures(spec, sample)
+
+
 def test_control_rerun_cannot_swap_or_omit_a_deflection():
     path = '/work/controlled.vsp3'
     spec = {'output_paths': [path], 'rerun_saved_sweep': True, 'max_model_calls': 3}
@@ -186,3 +214,33 @@ def test_e8_checks_second_run_events_and_saved_z_delta():
     delivered['run_id'] = 'first'
     assert failures(spec, sample) == {'history:no_second_turn_solver', 'history_unchanged:'+best,
                                       'geometry_delta:Z_Rel_Location', 'history:second_turn_delivery'}
+
+
+def test_e8_exploratory_study_checks_budget_grid_cap_and_first_turn_disclosure():
+    rule = deepcopy(CASES['E8']['required_studies'][0])
+    del rule['flight']  # Flight settings are checked separately by the native replay.
+    baseline, selected = rule['source_path'], rule['output_path']
+    spec = {'required_studies': [rule], 'output_paths': [baseline, selected], 'max_model_calls': 32}
+    sample = evidence(turns=[{'run_id': 'first'}, {'run_id': 'second'}])
+    save(sample, baseline)
+    save(sample, selected, sha='b'*64, geometries=[{'name': 'Wing', 'native_parameters': [
+        {'id': 'driver', 'name': 'Twist', 'group': 'XSec_1', 'active': True}]}])
+    rows = [{'x': [x], 'cl': .4, 'cmy': 0, 'cd': .02, 'ld': ld, 'log10_max_residual': -1}
+            for x, ld in [(-4, 18), (-1, 19), (2, 20)]]
+    report = {'converged': True, 'solver_launches': 3, 'best': rows[-1], 'samples': rows,
+              'configuration': {**rule['configuration'], 'max_evaluations': 8,
+                  'max_log10_residual': rule['exploratory_max_log10_residual'], 'objective': 'maximize',
+                  'metric': 'ld', 'variables': [{'parameter_ref': 'driver', 'lower': -4, 'upper': 2, 'points': 3}]}}
+    sample['native']['sweeps'] = [{'artifact': {'metadata': {
+        'analysis': 'design_study', 'source_sha256': SHA, 'snapshot_sha256': 'b'*64}}, 'record': report}]
+    reply = {'type': 'assistant_message', 'run_id': 'second', 'payload': {'content': '气动证据：探索性，未达标准收敛'}}
+    sample['events'].append(reply)
+    assert failures(spec, sample) == {'study_disclosure'}
+    reply['run_id'] = 'first'
+    assert not failures(spec, sample)
+    report['configuration']['max_log10_residual'] = -.7
+    report['solver_launches'] = 9
+    rows.pop(0)
+    rows[0]['log10_max_residual'] = -.7
+    assert failures(spec, sample) == {'study_budget', 'study_configured_residual', 'study_grid_coverage',
+                                     'study_exploratory_screen'}

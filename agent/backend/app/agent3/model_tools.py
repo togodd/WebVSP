@@ -276,6 +276,7 @@ def model_specs(registry):
 
 def resolve_call(registry, call: ToolCall) -> ToolCall:
     choices = ACTIONS.get(call.name)
+    contract = f'vsp_inspect(action="contract", tool_name="{call.name}"'
     if choices is None:
         if call.name not in DIRECT or registry.get(call.name) is None:
             raise ToolError('Unknown or retired platform tool.', code='UNKNOWN_TOOL')
@@ -286,21 +287,21 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
             raise ToolError('Select a declared action and pass its fields at the top level.', code='INVALID_ACTION')
         target = choices[action]
         arguments = {key: value for key, value in call.arguments.items() if key != 'action'}
+        contract += f', action_name="{action}"'
     spec = registry.get(target)
     if spec is None:
         raise ToolError('This action requires a browser-bound run.', code='ACTION_UNAVAILABLE')
     errors = sorted(Draft202012Validator(spec.parameters).iter_errors(arguments),
                     key=lambda error: str(list(error.path)))
+    invalid_argument = dict(code='INVALID_ARGUMENT', solver_launches=0, solver_usage_verified=True,
+                            effect_state='no_change', next_action=f'Use {contract}) for the exact inputs.')
     if errors:
         detail = '; '.join(f"{'.'.join(map(str, error.path)) or 'arguments'}: {error.message}" for error in errors[:3])
-        raise ToolError(detail[:1200], code='INVALID_ARGUMENT', solver_launches=0,
-                        solver_usage_verified=True, effect_state='no_change',
-                        next_action='Use vsp_inspect(action="contract", tool_name=..., action_name=...) for the exact inputs.')
+        raise ToolError(detail[:1200], **invalid_argument)
     try:
         registry.validate(target, arguments)
     except (ValidationError, ValueError) as error:
-        raise ToolError(str(error)[:1200], code='INVALID_ARGUMENT', solver_launches=0,
-                        solver_usage_verified=True, effect_state='no_change') from error
+        raise ToolError(str(error)[:1200], **invalid_argument) from error
     if target == 'geometry_inspect' and str(arguments.get('model_ref', '')).startswith(('base_', 'candidate_')):
         raise ToolError('Frozen refs require vsp_inspect(action="candidate", candidate_ref=...).', code='FROZEN_SNAPSHOT')
     return call.model_copy(update={'name': target, 'arguments': deepcopy(arguments)})

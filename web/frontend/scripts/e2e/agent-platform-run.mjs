@@ -4,7 +4,7 @@ import { randomUUID, createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from 'playwright-core'
-import { nativeReopen } from './agent-concept-native-reopen.mjs'
+import { conventionalFixture, reopenModel } from './agent-platform-fixtures.mjs'
 import { bemHeader, rerunSavedSweep, savedSweep, savedSweepOptions } from './agent-platform-sweep.mjs'
 
 for (const key of ['TMPDIR', 'TMP', 'TEMP']) {
@@ -67,24 +67,17 @@ try {
       assert.equal(await page.evaluate(() => document.querySelectorAll('canvas').length), 0,
         'viewport=off must not allocate a WebGL canvas')
       if (spec.fixture === 'conventional') {
-        const b64 = await page.evaluate(async () => {
+        const b64 = await page.evaluate(async code => {
           const api=window.__webvspIsolated, base=await api.captureBlankDesignBase()
-          const result=await api.runIsolatedPython({bytes:base.bytes,name:'baseline'}, `
-w=vk.add_wing('Wing',4,2.2,taper=.5,sweep_le_deg=15)
-t=vk.add_wing('Tail',1.5,.4,x=2,airfoil='0012')
-vk.add_fuselage('Body',3,.25,.3)
-vk.add_control_surface(t['geom_id'],'Elevator',.2,.8,.25,mode='pitch')
-vsp.SetSetName(3,'Lifting surfaces')
-for g in [w,t]: vsp.SetSetFlag(g['geom_id'],3,True)
-vk.configure_vspaero(mode='vlm',ThinGeomSet=3,Sref=2.2,bref=4,cref=.6,RefFlag=0,MachStart=.1,ReCref=1e6,Vinf=30,Rho=1.225,Xcg=.45,WakeNumIter=8)
-`,'native-test',{max_solver_launches:0,solver:false,timeoutMs:120000})
+          const result=await api.runIsolatedPython({bytes:base.bytes,name:'baseline'},code,
+            'native-test',{max_solver_launches:0,solver:false,timeoutMs:120000})
           let text='';for(const b of result.bytes)text+=String.fromCharCode(b)
           const b64=btoa(text)
           await window.__webvspFileIO.put('controlled-fixture.vsp3',b64)
           await window.__webvspFileIO.openModel('/work/controlled-fixture.vsp3')
           return b64
-        })
-        native.baseline = await genericReopen(context,b64)
+        }, conventionalFixture())
+        native.baseline = await reopenModel(context,origin,b64)
       }
       const session = await page.evaluate(() => window.__webvspFileIO.sessionId())
       for (let n = 0; n < 80 && !(await api('/api/health')).host; n++) await delay(250)
@@ -155,7 +148,7 @@ vk.configure_vspaero(mode='vlm',ThinGeomSet=3,Sref=2.2,bref=4,cref=.6,RefFlag=0,
       native.hashes_after = await recordHashes()
       for (const file of files.filter(f => spec.output_paths.includes(f.path))) {
         await writeFile(`${output}/${spec.id}-${file.path.split('/').pop()}`, Buffer.from(file.b64,'base64'))
-        native[file.path] = await genericReopen(context, file.b64)
+        native[file.path] = await reopenModel(context, origin, file.b64)
         native[file.path].sha256=createHash('sha256').update(Buffer.from(file.b64,'base64')).digest('hex')
       }
       const projectEvidence=await api('/api/projects/'+project.id)
@@ -210,12 +203,3 @@ vk.configure_vspaero(mode='vlm',ThinGeomSet=3,Sref=2.2,bref=4,cref=.6,RefFlag=0,
     }
   }
 } finally { await browser?.close() }
-
-async function genericReopen(context, b64) {
-  const tab = await context.newPage()
-  try {
-    await tab.route('**/__reopen__', r=>r.fulfill({body:'<!doctype html>',contentType:'text/html',headers:{'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp'}}))
-    await tab.goto(origin+'/__reopen__')
-    return await tab.evaluate(nativeReopen, b64)
-  } finally {await tab.close()}
-}
