@@ -24,3 +24,16 @@
 
 基线 HEAD 和原始未提交文件已保存在 /tmp/webvsp-agent-refactor-20261201-232040。
 实施和验收尚在进行；不得沿用旧 C1–C12 报告声称通过。
+
+## 2026-12-02 收口记录
+
+- 代码提交：`e9571727`（工具/技能/评测重建）、`eb944202`（原生分析与 vspkit 合同）、`b0a1d2eb`（平台回执 UI 与浏览器评测）。
+- 工具面：15 个顶层入口，发布 Schema **69,435 B**；`vsp_design` 24 KB 的完整动作 Schema 与运行校验一致，未通过裁断必填字段压字节。
+- 门禁：后端 **406 passed**；前端 **82 文件 / 737 tests**；typecheck、211 模块 cycles、lint、build、Python-live、queue turn、API 审计 780/122/0、文档链接 61/0、Python cycles 123/0、native modules 一致。
+- 真实平台评测：`run_platform_evals.py --cases E1` 在 provider preflight 被 **HTTP 402 Payment Required** 拒绝，E1 未产生任何模型回合。当前账户余额/套餐不足，不能用单元测试或旧 C1–C12 报告冒充平台评测通过。
+- 已定位的旧金丝雀问题：C3 在旧账户下耗时 417 s；C6 在大 B777 软件 WebGL/SwiftShader 阶段长期高 CPU 并超时。平台评测器已改用独立 preview 与内存/进程 watchdog，但真实 L1/L2 验收仍需可用 provider。
+- Docker：`webvsp:agent-optimization` `sha256:73ef86c8...`，`webvsp-agent:agent-optimization` `sha256:7bb22d9f...`；
+  `webvsp-local-web-1` / `webvsp-local-agent-1` healthy，仅 `127.0.0.1:8090`。升级前数据备份：
+  `/home/togo/.local/state/webvsp/backups/platform-20261202T004015Z/data`（155 MB）。
+  HTTP smoke 与生产浏览器 smoke 均通过（跨源隔离、引擎、Python、host、Agent thread、workspace）。
+- 未达标/未执行：E1–E8 真实模型矩阵、重复性、provider 延迟 SLA；由于 402，当前只能声明构建、静态合同、确定性原生测试和部署通过。
