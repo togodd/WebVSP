@@ -50,7 +50,9 @@ def compact_python_data(data: dict[str, Any]) -> dict[str, Any]:
         {key: row[key] for key in ('id', 'name') if key in row}
         for row in summary.get('control_groups', [])[:4]
     ]
-    result['stdout'] = data['stdout'][:1200]
+    stdout = data['stdout'].encode('utf-8')
+    short_stdout = len(stdout) <= 1000
+    result['stdout'] = stdout[:1200].decode('utf-8', errors='ignore')
     result['value'] = data['value'][:200]
     result['profile'] = None
     result['summary_error'] = (data.get('summary_error') or '')[:200] or None
@@ -61,7 +63,8 @@ def compact_python_data(data: dict[str, Any]) -> dict[str, Any]:
         return len(json.dumps(result, ensure_ascii=False, separators=(',', ':')).encode())
     # Drop complete fields progressively; never cut a serialized JSON document.
     if size() > 3400:
-        result['stdout'] = result['stdout'][:500]
+        if not short_stdout:
+            result['stdout'] = result['stdout'][:500]
         result['model_summary'] = {}
         result['geometries'] = result['geometries'][:4]
     if size() > 3400:
@@ -70,7 +73,7 @@ def compact_python_data(data: dict[str, Any]) -> dict[str, Any]:
         result['summary_error'] = None
         result['details_scope'] = 'Full output: vsp_inspect artifact, python_evidence.artifact_ref'
     # Keep useful stdout even when fixed descriptors dominate the budget.
-    while size() > 3400 and len(result['stdout']) > 160:
+    while not short_stdout and size() > 3400 and len(result['stdout']) > 160:
         result['stdout'] = result['stdout'][:max(160, len(result['stdout']) - 80)]
     result['stdout_truncated'] = len(result['stdout']) < len(data['stdout'])
     return result

@@ -8,8 +8,25 @@ from typing import Any
 _PROTECTED = {'ok','summary','code','effect_state','durability_status','candidate_ref','base_ref','run_id',
               'snapshot_sha256','durable_sha256','sha256','artifact_ref','artifact_id','path','quality',
               'warnings','reference','totals','planform','design_binding','conditions','units','assumptions',
-              'digest','model_summary','summary_error'}
-_LARGE = {'parameters','geometries','parts','results','cases','readback','fleet','analysis_settings','body','stdout'}
+              'digest','model_summary','summary_error','geometry','section_id','sections','section_semantics',
+              'semantic_summary','vehicle_summary','dimensions','drivers','airfoils','controls','sets','missing',
+              'ambiguous_parameter_names','unmatched_parameter_names','next_action'}
+_EXACT = ('semantic_summary', 'vehicle_summary', 'geometry', 'section_id', 'sections',
+          'section_semantics', 'dimensions', 'drivers', 'airfoils', 'controls', 'sets', 'missing',
+          'ambiguous_parameter_names', 'unmatched_parameter_names', 'next_action')
+_PARAMETER_HINT = "Use parameter_names=[...] or section_semantics instead of broad parameter_query."
+
+
+def _parameter_preview(data: dict, original: dict, count: int) -> None:
+    parameters = original.get('parameters')
+    if not isinstance(parameters, list) or not parameters:
+        return
+    data.pop('parameters_count', None)
+    data['parameters'] = [
+        {key: row[key] for key in ('id', 'name', 'group', 'value', 'active') if key in row}
+        for row in parameters[:count] if isinstance(row, dict)
+    ]
+    data.update(parameters_truncated=True, hint=_PARAMETER_HINT)
 
 
 def _compact_model_summary(summary: dict) -> dict:
@@ -67,10 +84,15 @@ def _compact_model_summary(summary: dict) -> dict:
         'warnings': (summary.get('warnings') or [])[:8],
         'scope': 'Bounded live-model readback; omit bbox/parameters when not needed and use vsp_inspect for targeted values.',
     }
-    while len(json.dumps(compact, ensure_ascii=False, default=str).encode()) > 3800 and compact['wings']:
-        compact['wings'].pop()
-    while len(json.dumps(compact, ensure_ascii=False, default=str).encode()) > 3800 and compact['geometries']:
-        compact['geometries'].pop()
+    def encoded_size() -> int:
+        return len(json.dumps(compact, ensure_ascii=False, default=str, separators=(',', ':')).encode())
+
+    for key in ('warnings', 'actuator_disks', 'wings', 'geometries', 'control_surfaces', 'control_groups'):
+        while encoded_size() > 2400 and compact[key]:
+            compact[key].pop()
+    for key in ('vspaero', 'wing'):
+        if encoded_size() > 2400:
+            compact.pop(key, None)
     return compact
 
 
@@ -103,27 +125,37 @@ def project_output(payload: dict, limit: int = 3500) -> tuple[str, bool]:
         return value
     projection = {'full_receipt': 'Full unmodified receipt is retained in the tool artifact; use vsp_inspect artifact with its artifact_ref or bounded inspection pages.',
                   'omitted_fields': ['Oversized arrays/text reduced to fit the UTF-8 byte budget.']}
+    original = payload.get('data')
+    short_stdout = None
+    if isinstance(original, dict):
+        stdout = original.get('stdout')
+        if isinstance(stdout, str) and len(stdout.encode()) <= 1000:
+            short_stdout = stdout
     for items, strings in ((6,1200),(4,800),(2,400),(1,160)):
         result = compact(payload, items, strings)
         result.update(truncated=True, projection=projection)
         # Already-bounded evidence must survive unrelated raw output truncation.
-        original = payload.get('data')
         if isinstance(original, dict):
             if isinstance(original.get('digest'), dict):
                 result.setdefault('data', {})['digest'] = original['digest']
             if isinstance(original.get('model_summary'), dict):
-                result.setdefault('data', {})['model_summary'] = _compact_model_summary(original['model_summary'])
+                result['data']['model_summary'] = _compact_model_summary(original['model_summary'])
+            for key in _EXACT:
+                if key in original and size(original[key]) <= 2400:
+                    result['data'][key] = original[key]
+            if short_stdout is not None:
+                result['data']['stdout'] = short_stdout
+            if original.get('parameters') != result['data'].get('parameters'):
+                _parameter_preview(result['data'], original, items)
         if size(result) <= limit:
             return dump(result), True
         if isinstance(result.get('data'), dict):
             result['data'] = {key: value for key, value in result['data'].items()
-                              if key in _PROTECTED or key in {'stdout','stderr','solver_launches','evidence','products','analyses','report'} or isinstance(value,(int,float,bool,type(None)))}
+                              if key in _PROTECTED or key in {'stdout','stderr','solver_launches','evidence','products','analyses','report',
+                                  'parameters','hint','python_evidence'} or isinstance(value,(int,float,bool,type(None)))}
         # Remove duplicated raw text before reducing a structured engineering digest.
         for key in ('body','results','cases','parameters','readback'):
             result.pop(key, None)
-        if size(result) <= limit:
-            return dump(result), True
-        result = compact(result, items, strings)
         if size(result) <= limit:
             return dump(result), True
     # Unusual wide mappings need a bounded selection, with all statuses/references first.
@@ -131,15 +163,28 @@ def project_output(payload: dict, limit: int = 3500) -> tuple[str, bool]:
     data = payload.get('data')
     selected = {}
     if isinstance(data, dict):
-        priority = ['code','effect_state','durability_status','candidate_ref','base_ref','run_id','snapshot_sha256',
-                    'artifact_ref','artifact_id','evidence','digest','solver_launches','stdout','model_summary','report']
-        for key in priority + [k for k in data if k not in priority]:
-            value = compact(data[key], 1, 160) if key in data else None
-            if key not in data:
+        priority = ('code','effect_state','durability_status','candidate_ref','base_ref','model_ref','run_id',
+                    'snapshot_sha256','artifact_ref','artifact_id','python_evidence','solver_launches','stdout',
+                    'semantic_summary','vehicle_summary','geometry','section_id','next_action',
+                    'parameters','evidence','digest','model_summary','report', *_EXACT)
+        for key in dict.fromkeys((*priority, *data)):
+            if key not in data or key == 'parameters_count' and data.get('parameters'):
                 continue
-            selected[key] = value
-            if size({**result, 'data': selected}) > limit - 400:
-                del selected[key]
+            budget = limit - 100
+            if key == 'parameters' and data[key]:
+                preview: dict = {}
+                _parameter_preview(preview, data, 1)
+                if size({**result, 'data': {**selected, **preview}}) <= budget:
+                    selected.update(preview)
+                continue
+            value = data[key]
+            if key == 'model_summary' and isinstance(value, dict):
+                value = _compact_model_summary(value)
+            options = (value, compact(value, 1, 160)) if key != 'stdout' or short_stdout is None else (value,)
+            for option in options:
+                if size({**result, 'data': {**selected, key: option}}) <= budget:
+                    selected[key] = option
+                    break
     result['data'] = selected
     for key in ('ok','summary','error','code','effect_state','durability_status','digest'):
         if key in payload:
