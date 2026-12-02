@@ -77,7 +77,8 @@ def main():
     )
     def _terminate(signum, _frame):
         raise SystemExit(128 + signum)
-    signal.signal(signal.SIGTERM, _terminate)
+    for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP if hasattr(signal, 'SIGHUP') else signal.SIGTERM):
+        signal.signal(signum, _terminate)
     shutil.copytree(args.source/'agent/backend/app',frozen/'agent/backend/app', ignore=shutil.ignore_patterns('__pycache__'))
     shutil.copytree(args.source/'agent/skills',frozen/'agent/skills')
     env = {**os.environ,'PYTHONPATH':str(frozen/'agent/backend'),'WEBVSP_AGENT_HOME':str(frozen/'home'),
@@ -111,7 +112,12 @@ def main():
                           validate=lambda response: case_health(response, env['WEBVSP_AGENT_HOME']))
             run = start_process(['node','scripts/e2e/agent-platform-run.mjs',str(args.output)],cwd=ROOT/'web/frontend',env=env)
             active.append(run)
-            code = run.wait()
+            timeout_s = max(30.0, float(args.timeout_ms) / 1000 + 60)
+            try:
+                code = run.wait(timeout=timeout_s)
+            except subprocess.TimeoutExpired:
+                code = 124
+                print(f'BROWSER_DRIVER_TIMEOUT after {timeout_s:.0f}s',flush=True)
             print('BROWSER_DRIVER_EXIT',code,flush=True)
         except (OSError, RuntimeError) as error:
             print(f'Evaluation startup failed: {error}', file=sys.stderr, flush=True)

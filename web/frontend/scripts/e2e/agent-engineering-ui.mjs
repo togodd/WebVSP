@@ -8,7 +8,7 @@ const url = new URL(origin)
 assert.ok(['localhost', '127.0.0.1'].includes(url.hostname) && !['8090', '8765'].includes(url.port))
 const browser = await chromium.launch({
   executablePath: process.env.WEBVSP_TEST_CHROMIUM,
-  args: ['--no-sandbox', '--enable-unsafe-swiftshader'],
+  args: ['--no-sandbox', '--disable-dev-shm-usage', '--enable-unsafe-swiftshader'],
 })
 const waitForPage = async (page, predicate, timeout = 30000) => {
   const deadline = Date.now() + timeout

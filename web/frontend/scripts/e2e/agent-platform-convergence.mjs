@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
-import { conventionalFixture, reopenModel } from './agent-platform-fixtures.mjs'
+import { conventionalFixture, reopenModel, taillessFixture } from './agent-platform-fixtures.mjs'
 import { rerunSavedSweep, savedSweepOptions } from './agent-platform-sweep.mjs'
 
 const origin = new URL(process.env.WEBVSP_TEST_PAGE ?? 'http://127.0.0.1:5197').origin
@@ -18,12 +18,14 @@ const manifest = JSON.parse(await readFile(new URL('platform-cases.json', evals)
 const cases = Object.fromEntries(manifest.cases.map(c => [c.id, c]))
 const required = cases.E2.analysis_checks.vspaero_sweep.sweep
 const study = cases.E8.required_studies[0]
-const browser = await chromium.launch({ executablePath: process.env.WEBVSP_TEST_CHROMIUM, args: ['--no-sandbox'] })
+const browser = await chromium.launch({ executablePath: process.env.WEBVSP_TEST_CHROMIUM, args: ['--no-sandbox', '--disable-dev-shm-usage'] })
 const report = { manifest: manifest.version }
 
 try {
   const context = await browser.newContext({ serviceWorkers: 'block' })
-  await context.route('**/api/**', route => route.abort())
+  for (const pattern of ['**/api/agent3/**', '**/api/projects/**', '**/api/health', '**/api/agent/model', '**/api/artifacts/**']) {
+    await context.route(pattern, route => route.abort())
+  }
   await context.routeWebSocket('**/ws/host', ws => ws.close())
   const page = await context.newPage()
   await page.goto(origin + '/?python=1&viewport=off')
@@ -115,6 +117,39 @@ try {
       report.matrix.push(measurement)
       console.log(JSON.stringify(measurement))
     }
+  }
+  if (process.env.WEBVSP_D0_STABILITY === '1') {
+    const tailless = await page.evaluate(async code => {
+      const api = window.__webvspIsolated, base = await api.captureBlankDesignBase()
+      const built = await api.runIsolatedPython({ bytes: base.bytes, name: 'tailless' }, code, 'tailless', {
+        solver: false, max_solver_launches: 0, timeoutMs: 120000,
+      })
+      let binary = ''
+      for (const byte of built.bytes) binary += String.fromCharCode(byte)
+      return { b64: btoa(binary) }
+    }, taillessFixture())
+    const stability = await page.evaluate(async b64 => {
+      const api = window.__webvspIsolated
+      api.disposeIsolatedEngines()
+      try {
+        const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0))
+        const { data } = await api.runIsolatedNativeAnalysis({ bytes, name: 'tailless' }, {
+          analysis: 'vspaero_stability', stability_mode: '6dof',
+          conditions: { alpha_start_deg: 2, alpha_end_deg: 2, alpha_points: 1 },
+          settings: { WakeNumIter: 8, GeomSet: -1, ThinGeomSet: 3 },
+        }, { timeoutMs: 300000 })
+        return data
+      } finally { api.disposeIsolatedEngines() }
+    }, tailless.b64)
+    const residuals = (stability.convergence || []).map(row => row.max_log10_residual)
+    assert.ok(stability.stability?.length === 1, 'E5 stability did not return one row')
+    assert.ok(residuals.length >= 7, `E5 stability returned ${residuals.length} perturbation histories`)
+    const limit = cases.E5.exploratory_max_log10_residual
+    assert.ok(residuals.every(value => Number.isFinite(value) && value <= limit),
+      `E5 residuals exceed the declared exploratory screen ${limit}: ${residuals}`)
+    report.e5 = { residuals, stability: stability.stability.length, exploratory_limit: limit,
+      standard_converged: residuals.every(value => value <= -2) }
+    console.log('PASS E5 tailless 7-perturbation stability', JSON.stringify(report.e5))
   }
   await writeFile(output, JSON.stringify(report, null, 2) + '\n')
 } finally {

@@ -44,8 +44,18 @@ export function createModuleLoader(dependencies: {
           console.error('WebVSP engine:', err)
         }
       }
-      // Faster than the GUI's 30 Hz refresh; keeps going in background tabs (unlike rAF).
-      setInterval(tick, 16)
+      // Faster than the GUI's 30 Hz refresh, but background tabs get a slow
+      // maintenance cadence instead of a 60 Hz timer that keeps the CPU hot.
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const schedule = () => {
+        timer = setTimeout(() => { tick(); schedule() }, document.visibilityState === 'hidden' ? 500 : 16)
+      }
+      const wake = () => {
+        if (timer !== undefined) clearTimeout(timer)
+        schedule()
+      }
+      document.addEventListener('visibilitychange', wake)
+      schedule()
       return vsp
     })()
     ;(globalThis as EngineGlobal)[ENGINE_KEY] = modulePromise

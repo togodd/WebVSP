@@ -65,7 +65,8 @@ def main():
         parser.error('--repetitions must be positive and --repeat-cases must be included in --cases')
     def stop(signum, _frame):
         raise SystemExit(128 + signum)
-    signal.signal(signal.SIGTERM, stop)
+    for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP if hasattr(signal, 'SIGHUP') else signal.SIGTERM):
+        signal.signal(signum, stop)
     if args.reasoning_effort is not None:
         os.environ['WEBVSP_AGENT_REASONING_EFFORT'] = args.reasoning_effort
     require_available_memory()

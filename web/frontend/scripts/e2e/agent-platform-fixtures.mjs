@@ -22,6 +22,21 @@ print(json.dumps({'twist':vsp.FindParm(w['geom_id'],'Twist','XSec_1')}))
 `
 }
 
+
+// E5-style tailless wing with a real elevon pitch/roll mix.
+export function taillessFixture() {
+  return `
+import json
+w=vk.add_wing('Wing',4,2.2,taper=.4,sweep_le_deg=25,twist_tip_deg=-2,airfoil='0012',sym='xz')
+vk.add_control_surface(w['geom_id'],'Elevon',.15,.85,.25,mode='elevon')
+vk.set_mass_props(w['geom_id'],mass_kg=10,cg=(.3,0,0))
+vsp.SetSetName(3,'Lifting surfaces')
+vsp.SetSetFlag(w['geom_id'],3,True)
+vk.configure_vspaero(mode='vlm',ThinGeomSet=3,Sref=2.2,bref=4,cref=.6,RefFlag=0,Xcg=.3,MachStart=.1,ReCref=1e6,Vinf=30,Rho=1.225,WakeNumIter=8)
+print(json.dumps({'wing':w['geom_id']}))
+`
+}
+
 export async function reopenModel(context, origin, b64) {
   const tab = await context.newPage()
   try {

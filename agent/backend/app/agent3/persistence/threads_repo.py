@@ -102,7 +102,14 @@ class ThreadsRepo:
             connection.execute(
                 "DELETE FROM a3_approvals WHERE thread_id = ?", (thread_id,)
             )
+            try:
+                connection.execute(
+                    "DELETE FROM a3_thread_attachments WHERE thread_id = ?", (thread_id,)
+                )
+            except sqlite3.OperationalError:
+                pass  # No attachment has ever been created in this store.
             connection.execute("DELETE FROM a3_threads WHERE id = ?", (thread_id,))
+        self.prune_thread_checkpoints(thread_id)
 
     def set_thread_status(self, thread_id: str, status: str) -> None:
         with self._connect() as connection:

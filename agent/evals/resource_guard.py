@@ -17,9 +17,11 @@ import urllib.request
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
-MIN_AVAILABLE_BYTES = 3 * 1024 ** 3
-WATCHDOG_MIN_AVAILABLE_BYTES = int(2.5 * 1024 ** 3)
+MIN_AVAILABLE_BYTES = int(3.5 * 1024 ** 3)
+WATCHDOG_MIN_AVAILABLE_BYTES = int(3.5 * 1024 ** 3)
 WATCHDOG_MAX_TREE_RSS_BYTES = int(4.5 * 1024 ** 3)
+WATCHDOG_MIN_SWAP_FREE_BYTES = int(256 * 1024 ** 2)
+WATCHDOG_MAX_SWAP_GROWTH_BYTES = int(512 * 1024 ** 2)
 MAX_TMP_PATH = 60
 
 
@@ -52,9 +54,24 @@ def require_available_memory(minimum: int = MIN_AVAILABLE_BYTES) -> None:
         )
 
 
+def _die_with_parent() -> None:
+    """Linux child cleanup when the evaluation driver is killed abruptly."""
+    if os.name != "posix":
+        return
+    try:
+        import ctypes
+        import signal
+        ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, signal.SIGTERM)
+    except Exception:  # noqa: BLE001 - the group cleanup still applies on normal exits
+        pass
+
+
 def start_process(command: list[str], **kwargs) -> subprocess.Popen:
     """Start a process in its own group so a timeout can reap it and its children."""
-    return subprocess.Popen(command, start_new_session=os.name == "posix", **kwargs)
+    if os.name == "posix":
+        kwargs.setdefault("start_new_session", True)
+        kwargs.setdefault("preexec_fn", _die_with_parent)
+    return subprocess.Popen(command, **kwargs)
 
 
 def wait_for_http(process: subprocess.Popen, url: str, *, label: str, timeout: float,
@@ -120,31 +137,95 @@ def normalize_tmp_environment(environ=None) -> None:
 
 
 def _children(pid: int) -> list[int]:
+    """Children forked by any thread, not only the process leader."""
+    found: set[int] = set()
     try:
-        raw = Path(f"/proc/{pid}/task/{pid}/children").read_text().split()
-        return [int(value) for value in raw]
-    except (OSError, ValueError):
+        tasks = Path(f"/proc/{pid}/task").iterdir()
+    except OSError:
         return []
+    for task in tasks:
+        try:
+            found.update(int(value) for value in (task / "children").read_text().split())
+        except (OSError, ValueError):
+            continue
+    return sorted(found)
+
+
+def _group_members(pid: int) -> list[int]:
+    """Processes in the evaluation-created session group, including reparented children."""
+    try:
+        pgid = os.getpgid(pid)
+    except OSError:
+        return []
+    members: list[int] = []
+    try:
+        entries = Path("/proc").iterdir()
+    except OSError:
+        return members
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        try:
+            stat = (entry / "stat").read_text()
+            # pid (comm) state ppid pgrp ...; comm may contain spaces/parentheses.
+            fields = stat[stat.rfind(")") + 2:].split()
+            if int(fields[2]) == pgid:
+                members.append(int(entry.name))
+        except (OSError, ValueError, IndexError):
+            continue
+    return members
+
+
+def _resident_bytes(pid: int) -> int:
+    try:
+        for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
+            if line.startswith("Pss:"):
+                return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+            if line.startswith("VmRSS:"):
+                return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0
 
 
 def process_tree_rss(pid: int) -> int:
     total = 0
-    pending = [pid]
+    pending = [pid, *_group_members(pid)]
     seen = set()
     while pending:
         current = pending.pop()
         if current in seen:
             continue
         seen.add(current)
-        try:
-            for line in Path(f"/proc/{current}/status").read_text().splitlines():
-                if line.startswith("VmRSS:"):
-                    total += int(line.split()[1]) * 1024
-                    break
-        except (OSError, ValueError, IndexError):
-            pass
+        total += _resident_bytes(current)
         pending.extend(_children(current))
     return total
+
+
+def parse_swap(text: str) -> tuple[int, int] | None:
+    values: dict[str, int] = {}
+    for line in text.splitlines():
+        if line.startswith(("SwapTotal:", "SwapFree:")):
+            fields = line.split()
+            try:
+                values[fields[0].rstrip(":")] = int(fields[1]) * 1024
+            except (IndexError, ValueError):
+                return None
+    if "SwapTotal" not in values or "SwapFree" not in values or values["SwapTotal"] <= 0:
+        return None
+    return values["SwapFree"], values["SwapTotal"] - values["SwapFree"]
+
+
+def swap_usage_bytes() -> tuple[int, int] | None:
+    """Return (free, used) swap bytes, or None when the host has no swap."""
+    try:
+        return parse_swap(Path("/proc/meminfo").read_text())
+    except OSError:
+        return None
 
 
 def kill_processes(processes: Iterable[subprocess.Popen], timeout: float = 5) -> None:
@@ -171,11 +252,12 @@ class MemoryWatchdog:
         self,
         processes: Callable[[], Iterable[subprocess.Popen | int]],
         *,
-        interval: float = 1.0,
+        interval: float = 0.5,
         min_available: int = WATCHDOG_MIN_AVAILABLE_BYTES,
         max_tree_rss: int = WATCHDOG_MAX_TREE_RSS_BYTES,
         memory: Callable[[], int | None] = available_memory_bytes,
         rss: Callable[[int], int] = process_tree_rss,
+        swap: Callable[[], tuple[int, int] | None] = swap_usage_bytes,
         on_trigger: Callable[[str], None] | None = None,
     ):
         self.processes = processes
@@ -184,6 +266,8 @@ class MemoryWatchdog:
         self.max_tree_rss = max_tree_rss
         self.memory = memory
         self.rss = rss
+        self.swap = swap
+        self._swap_start = swap()
         self.on_trigger = on_trigger
         self.reason: str | None = None
         self._stop = threading.Event()
@@ -197,6 +281,14 @@ class MemoryWatchdog:
         total = sum(self.rss(pid) for pid in pids)
         if total > self.max_tree_rss:
             return f"process tree RSS {total / 1024 ** 3:.2f} GiB > {self.max_tree_rss / 1024 ** 3:.2f} GiB"
+        swap = self.swap()
+        if swap is not None:
+            free, used = swap
+            if free < WATCHDOG_MIN_SWAP_FREE_BYTES:
+                return f"SwapFree {free / 1024 ** 2:.0f} MiB < {WATCHDOG_MIN_SWAP_FREE_BYTES / 1024 ** 2:.0f} MiB"
+            start = self._swap_start
+            if start is not None and used - start[1] > WATCHDOG_MAX_SWAP_GROWTH_BYTES:
+                return f"swap use grew {(used - start[1]) / 1024 ** 2:.0f} MiB > {WATCHDOG_MAX_SWAP_GROWTH_BYTES / 1024 ** 2:.0f} MiB"
         return None
 
     def start(self) -> None:

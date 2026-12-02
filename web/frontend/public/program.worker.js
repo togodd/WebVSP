@@ -51,7 +51,7 @@ self.onmessage = async ({ data }) => {
     pending += line
     outputBytes += line.length
     outputLines += Math.max(1, line.split('\n').length - 1)
-    if (outputBytes >= FLUSH_BYTES) flush()
+    if (pending.length >= FLUSH_BYTES) flush()
     else if (!timer) timer = setTimeout(flush, FLUSH_MS)
     if (outputBytes >= LIMIT_BYTES || outputLines >= LIMIT_LINES) {
       limited = true

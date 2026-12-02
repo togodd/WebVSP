@@ -6,7 +6,7 @@ import { chromium } from 'playwright-core'
 const origin = process.env.WEBVSP_TEST_PAGE ?? 'http://127.0.0.1:5197'
 const url = new URL(origin)
 assert.ok(['localhost', '127.0.0.1'].includes(url.hostname) && !['8090', '8765'].includes(url.port))
-const browser = await chromium.launch({ executablePath: process.env.WEBVSP_TEST_CHROMIUM, args: ['--no-sandbox'] })
+const browser = await chromium.launch({ executablePath: process.env.WEBVSP_TEST_CHROMIUM, args: ['--no-sandbox', '--disable-dev-shm-usage'] })
 try {
   const page = await browser.newPage()
   await page.goto(`${origin}/?python=1`)

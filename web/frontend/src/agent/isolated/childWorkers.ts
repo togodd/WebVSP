@@ -5,11 +5,11 @@
 export type ChildKind = 'python' | 'program'
 export type ChildCommand = { channel: 'child'; id: number } & (
   | { type: 'open'; kind: ChildKind }
-  | { type: 'message'; data: unknown }
+  | { type: 'message'; data: unknown; transfer?: Transferable[] }
   | { type: 'close' }
 )
 export type ChildReply = { channel: 'child'; id: number } & (
-  | { type: 'message'; data: unknown }
+  | { type: 'message'; data: unknown; transfer?: Transferable[] }
   | { type: 'error'; message: string }
 )
 
@@ -21,7 +21,7 @@ export function createChildBroker(send: (message: ChildCommand, transfer?: Trans
       const id = ++next
       const proxy = {
         onmessage: null, onerror: null, onmessageerror: null,
-        postMessage(data: unknown, transfer: Transferable[] = []) { send({ channel: 'child', id, type: 'message', data }, transfer) },
+        postMessage(data: unknown, transfer: Transferable[] = []) { send({ channel: 'child', id, type: 'message', data, transfer }, transfer) },
         terminate() { children.delete(id); send({ channel: 'child', id, type: 'close' }) },
       } as unknown as Worker
       children.set(id, proxy)

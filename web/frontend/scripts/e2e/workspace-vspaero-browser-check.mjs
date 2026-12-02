@@ -5,7 +5,7 @@ import { chromium } from 'playwright-core'
 
 const url = new URL(process.env.WEBVSP_TEST_PAGE ?? 'http://127.0.0.1:5191/?python=1')
 if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) throw Error('Use a local development server')
-const browser = await chromium.launch({ executablePath: process.env.WEBVSP_TEST_CHROMIUM, args: ['--no-sandbox', '--enable-unsafe-swiftshader'] })
+const browser = await chromium.launch({ executablePath: process.env.WEBVSP_TEST_CHROMIUM, args: ['--no-sandbox', '--disable-dev-shm-usage', '--enable-unsafe-swiftshader'] })
 try {
   const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1440, height: 900 } })
   page.setDefaultTimeout(30000)

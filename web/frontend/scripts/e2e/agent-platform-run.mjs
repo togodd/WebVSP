@@ -35,7 +35,7 @@ const preflight = await api('/api/agent3/provider/test', {})
 await writeFile(`${output}/preflight.json`, JSON.stringify({ ok: preflight.ok, model: preflight.model }))
 assert.equal(preflight.ok, true, 'Current model preflight failed')
 const launch = () => chromium.launch({ executablePath: process.env.WEBVSP_TEST_CHROMIUM,
-  args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--no-proxy-server'] })
+  args: ['--no-sandbox', '--disable-dev-shm-usage', '--enable-unsafe-swiftshader', '--no-proxy-server'] })
 let browser
 const selected = process.env.WEBVSP_EVAL_CASES?.split(',') ?? manifest.cases.map(c => c.id)
 try {
@@ -196,6 +196,7 @@ try {
       const evidence = { case_id:spec.id, platform:'platform-v4', project_id:project?.id, thread_id:thread?.id,
         elapsed_ms:Date.now()-started, status, turns, events, audit, native, approvals }
       await writeFile(`${output}/${spec.id}.json`, JSON.stringify(evidence,null,2))
+      if (page && !page.isClosed()) await page.evaluate(() => window.__webvspIsolated?.disposeIsolatedEngines?.()).catch(() => {})
       await context.close()
       await browser.close()
       console.log(`END ${spec.id} ${status} ${Math.round((Date.now()-started)/1000)}s`)

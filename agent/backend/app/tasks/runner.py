@@ -10,6 +10,7 @@ import threading
 import time
 import traceback
 import uuid
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -86,9 +87,9 @@ class TaskRunner:
         self.database = database
         self.hosts = hosts or HostRegistry()
         self._handlers: dict[str, Handler] = {}
-        self._threads: dict[str, threading.Thread] = {}
+        self._threads: dict[str, Future] = {}
         self._cancel_flags: dict[str, threading.Event] = {}
-        self._slots = threading.Semaphore(workers)
+        self._executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="task")
         self._lock = threading.Lock()
         self._closing = False
         self.hosts.on_connect(lambda _host: self.resume_waiting())
@@ -136,15 +137,12 @@ class TaskRunner:
             TaskEvent(id=new_id(), task_id=task.id, event_type="log",
                       payload={"message": "queued", "payload": payload or {}})
         )
-        thread = threading.Thread(target=self._run, args=(task.id, payload or {}), daemon=True,
-                                  name=f"task-{task.id}")
         with self._lock:
             if self._closing:
                 self._finish(task, TaskStatus.cancelled, {"message": "service shutting down"})
                 return task
-            self._threads[task.id] = thread
             self._cancel_flags[task.id] = threading.Event()
-            thread.start()
+            self._threads[task.id] = self._executor.submit(self._run, task.id, payload or {})
         return task
 
     # ---------------------------------------------------------------- run
@@ -158,56 +156,54 @@ class TaskRunner:
                 self._cancel_flags.pop(task_id, None)
 
     def _execute(self, task_id: str, payload: dict[str, Any]) -> None:
-        with self._slots:
-            task = self.database.get_task(task_id)
-            if task is None or task.status in TERMINAL_TASK_STATUSES:
-                return
-            cancel = self._cancel_flags.get(task_id, threading.Event())
-            if task.cancellation_requested or cancel.is_set():
-                self._finish(task, TaskStatus.cancelled, {"message": "cancelled before execution"})
-                return
-            handler = self._handlers.get(task.task_type.value)
-            if handler is None:
-                self._finish(task, TaskStatus.failed, {"message": f"no handler for {task.task_type.value}"})
-                return
-            context = TaskContext(task=task, database=self.database, _cancelled=cancel)
-            task.status = TaskStatus.running
-            task.started_at = utcnow()
-            task.worker_id = "local-1"
-            self.database.save_task(task)
-            context.emit("started", {"task_type": task.task_type.value})
-            try:
-                context.raise_if_cancelled()
-                result = handler(context) or {}
-                if cancel.is_set():
-                    raise TaskCancelled()
-                self._finish(task, TaskStatus.succeeded, result)
-            except TaskCancelled:
+        task = self.database.get_task(task_id)
+        if task is None or task.status in TERMINAL_TASK_STATUSES:
+            return
+        cancel = self._cancel_flags.get(task_id, threading.Event())
+        if task.cancellation_requested or cancel.is_set():
+            self._finish(task, TaskStatus.cancelled, {"message": "cancelled before execution"})
+            return
+        handler = self._handlers.get(task.task_type.value)
+        if handler is None:
+            self._finish(task, TaskStatus.failed, {"message": f"no handler for {task.task_type.value}"})
+            return
+        context = TaskContext(task=task, database=self.database, _cancelled=cancel)
+        task.status = TaskStatus.running
+        task.started_at = utcnow()
+        task.worker_id = "local-1"
+        self.database.save_task(task)
+        context.emit("started", {"task_type": task.task_type.value})
+        try:
+            context.raise_if_cancelled()
+            result = handler(context) or {}
+            if cancel.is_set():
+                raise TaskCancelled()
+            self._finish(task, TaskStatus.succeeded, result)
+        except TaskCancelled:
+            task.cancellation_requested = True
+            self._finish(task, TaskStatus.cancelled, {"message": "cancelled"})
+        except CallError as error:
+            # The page answered but the tool call failed. This used to re-raise and
+            # kill the worker thread, leaving the row "running" forever.
+            self._finish(task, TaskStatus.failed, {"message": str(error)})
+        except HostError as error:
+            if cancel.is_set():
                 task.cancellation_requested = True
                 self._finish(task, TaskStatus.cancelled, {"message": "cancelled"})
-            except CallError as error:
-                # The page answered but the tool call failed. This used to re-raise and
-                # kill the worker thread, leaving the row "running" forever.
-                self._finish(task, TaskStatus.failed, {"message": str(error)})
-            except HostError as error:
-                if cancel.is_set():
-                    task.cancellation_requested = True
-                    self._finish(task, TaskStatus.cancelled, {"message": "cancelled"})
-                    return
-                # The page went away mid-call: pause, keep the payload, wait for it.
-                task.status = TaskStatus.paused
-                task.heartbeat_at = utcnow()
-                self.database.save_task(task)
-                self.database.add_task_event(
-                    TaskEvent(id=new_id(), task_id=task.id, event_type="log",
-                              payload={"message": f"paused: {error}"})
-                )
-            except Exception as error:  # noqa: BLE001 - the row is the report
-                self._finish(task, TaskStatus.failed, {
-                    "message": str(error),
-                    "traceback": traceback.format_exc(limit=8),
-                })
-
+                return
+            # The page went away mid-call: pause, keep the payload, wait for it.
+            task.status = TaskStatus.paused
+            task.heartbeat_at = utcnow()
+            self.database.save_task(task)
+            self.database.add_task_event(
+                TaskEvent(id=new_id(), task_id=task.id, event_type="log",
+                          payload={"message": f"paused: {error}"})
+            )
+        except Exception as error:  # noqa: BLE001 - the row is the report
+            self._finish(task, TaskStatus.failed, {
+                "message": str(error),
+                "traceback": traceback.format_exc(limit=8),
+            })
     def _finish(self, task: Task, status: TaskStatus, payload: dict[str, Any]) -> None:
         task.status = status
         task.finished_at = utcnow()
@@ -250,16 +246,13 @@ class TaskRunner:
             current = self.database.get_task(task.id)
             prior = self._threads.get(task.id)
             if (current is None or current.status in TERMINAL_TASK_STATUSES or current.cancellation_requested
-                    or prior is not None and prior.is_alive()):
+                    or prior is not None and not prior.done()):
                 return
             current.status = TaskStatus.running
             current.started_at = utcnow()
             self.database.save_task(current)
-            thread = threading.Thread(target=self._run, args=(current.id, current.payload), daemon=True,
-                                      name=f"task-{current.id}")
-            self._threads[current.id] = thread
             self._cancel_flags[current.id] = threading.Event()
-            thread.start()
+            self._threads[current.id] = self._executor.submit(self._run, current.id, current.payload)
 
     # -------------------------------------------------------------- control
 
@@ -269,11 +262,14 @@ class TaskRunner:
             for flag in self._cancel_flags.values():
                 flag.set()
             threads = list(self._threads.values())
+        self._executor.shutdown(wait=False, cancel_futures=True)
         deadline = time.monotonic() + timeout
-        for thread in threads:
-            if thread is not threading.current_thread():
-                thread.join(max(0, deadline - time.monotonic()))
-        return all(not thread.is_alive() for thread in threads)
+        for future in threads:
+            try:
+                future.result(timeout=max(0, deadline - time.monotonic()))
+            except Exception:  # noqa: BLE001 - cancelled, failed, or still running
+                pass
+        return all(future.done() for future in threads)
 
     def cancel(self, task_id: str) -> Task | None:
         with self._lock:
@@ -285,7 +281,7 @@ class TaskRunner:
                 flag.set()
             task.cancellation_requested = True
             worker = self._threads.get(task_id)
-            if worker is None or not worker.is_alive():
+            if worker is None or worker.done():
                 self._finish(task, TaskStatus.cancelled, {"message": "cancelled without an active worker"})
             else:
                 self.database.save_task(task)
@@ -295,9 +291,12 @@ class TaskRunner:
             return task
 
     def wait(self, task_id: str, timeout: float = 5.0) -> Task | None:
-        thread = self._threads.get(task_id)
-        if thread:
-            thread.join(timeout)
+        future = self._threads.get(task_id)
+        if future:
+            try:
+                future.result(timeout=timeout)
+            except Exception:  # noqa: BLE001 - the row carries the outcome
+                pass
         return self.database.get_task(task_id)
 
     def recover(self) -> list[Task]:

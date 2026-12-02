@@ -4,14 +4,29 @@ import { startConsoleSession, type ConsoleResult, type ConsoleSession } from '..
 
 let session: ConsoleSession | null = null
 let starting: Promise<ConsoleSession> | null = null
+let generation = 0
 
 async function ensureSession(): Promise<ConsoleSession> {
   if (session) return session
-  if (!starting) starting = startConsoleSession().then((s) => { session = s; return s })
+  if (!starting) {
+    const current = generation
+    starting = startConsoleSession().then((s) => {
+      if (current !== generation) {
+        s.close()
+        throw new Error('Python console session was reset during startup')
+      }
+      session = s
+      return s
+    }).catch((error) => {
+      starting = null
+      throw error
+    })
+  }
   return starting
 }
 
 export function resetSession(): void {
+  generation += 1
   session?.close()
   session = null
   starting = null

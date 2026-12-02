@@ -39,7 +39,12 @@ export async function startIsolatedAnalysis(
   for (const [owner, when] of stoppedRuns) if (Date.now() - when > 20 * 60_000) stoppedRuns.delete(owner)
   if (stoppedRuns.has(ownerKey(target))) return cancelled()
   for (const [ref, job] of jobs) if (job.state.status !== 'running' && Date.now() - job.created > 20 * 60_000) jobs.delete(ref)
-  if (starting || jobs.size >= 32 || Array.from(jobs.values()).some(job => job.state.status === 'running')) {
+  while (jobs.size >= 4) {
+    const oldest = [...jobs.entries()].find(([, job]) => job.state.status !== 'running')
+    if (!oldest) break
+    jobs.delete(oldest[0])
+  }
+  if (starting || jobs.size >= 4 || Array.from(jobs.values()).some(job => job.state.status === 'running')) {
     return { ok: false, code: 'ANALYSIS_BUSY', message: 'An isolated analysis is already running, or the local results cache is full.' }
   }
   starting = true

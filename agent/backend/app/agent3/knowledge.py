@@ -162,7 +162,9 @@ def ingest(store: AgentStore, project_id: str, collection: str, path: Path) -> d
 
 
 def _index_vectors(store: AgentStore, project_id: str, source_id: str) -> None:
-    with store._connect() as connection:
+    if not store.vec_enabled:
+        return
+    with store._connect(load_vec=True) as connection:
         rows = connection.execute(
             "SELECT id, text FROM a3_knowledge_chunks WHERE source_id = ?", (source_id,)).fetchall()
         if not rows:
@@ -199,7 +201,7 @@ def reindex(store: AgentStore, project_id: str | None = None) -> dict[str, int]:
     # The provider may have changed dimension: recreate the table, then insert in a
     # fresh connection so this transaction sees the new schema.
     store.rebuild_vec_table(len(vectors[0]))
-    with store._connect() as connection:
+    with store._connect(load_vec=True) as connection:
         connection.execute("DELETE FROM vec_chunks")
         connection.executemany(
             "INSERT INTO vec_chunks (chunk_id, project_id, source_id, embedding)"
@@ -210,11 +212,12 @@ def reindex(store: AgentStore, project_id: str | None = None) -> dict[str, int]:
 
 
 def remove(store: AgentStore, source_id: str) -> None:
-    with store._connect() as connection:
+    with store._connect(load_vec=store.vec_enabled) as connection:
         connection.execute("UPDATE a3_knowledge_sources SET status = 'removed' WHERE id = ?",
                            (source_id,))
         connection.execute("DELETE FROM a3_knowledge_fts WHERE source_id = ?", (source_id,))
-        connection.execute("DELETE FROM vec_chunks WHERE source_id = ?", (source_id,))
+        if store.vec_enabled:
+            connection.execute("DELETE FROM vec_chunks WHERE source_id = ?", (source_id,))
 
 
 # --------------------------------------------------------------------- search
@@ -235,17 +238,20 @@ def _fts(connection: sqlite3.Connection, project_id: str, query: str, limit: int
 
 
 def _dense(connection: sqlite3.Connection, project_id: str, query: str, limit: int, collection: str | None = None) -> list[tuple[str, int]]:
-    vector = _vector_bytes(embed(query))
-    # Filter inside the vec0 KNN query: private and shared chunks compete by
-    # distance, and superseded vectors cannot take slots from active sources.
-    scopes = (project_id, REFERENCE_PROJECT)
-    rows = connection.execute(
-        "SELECT chunk_id FROM vec_chunks WHERE embedding MATCH ? AND k = ?"
-        " AND project_id IN (?, ?) AND source_id IN ("
-        " SELECT id FROM a3_knowledge_sources WHERE project_id IN (?, ?) AND status = 'active'"
-        " AND (? IS NULL OR collection = ?))"
-        " ORDER BY distance",
-        (vector, limit, *scopes, *scopes, collection, collection)).fetchall()
+    try:
+        vector = _vector_bytes(embed(query))
+        # Filter inside the vec0 KNN query: private and shared chunks compete by
+        # distance, and superseded vectors cannot take slots from active sources.
+        scopes = (project_id, REFERENCE_PROJECT)
+        rows = connection.execute(
+            "SELECT chunk_id FROM vec_chunks WHERE embedding MATCH ? AND k = ?"
+            " AND project_id IN (?, ?) AND source_id IN ("
+            " SELECT id FROM a3_knowledge_sources WHERE project_id IN (?, ?) AND status = 'active'"
+            " AND (? IS NULL OR collection = ?))"
+            " ORDER BY distance",
+            (vector, limit, *scopes, *scopes, collection, collection)).fetchall()
+    except sqlite3.OperationalError:
+        return []
     return [(row["chunk_id"], index) for index, row in enumerate(rows, start=1)]
 
 
@@ -262,7 +268,7 @@ def _fuse(rankings: list[list[tuple[str, int]]], k: int = 60) -> list[str]:
 
 
 def search(store: AgentStore, project_id: str, query: str, limit: int = 6, collection: str | None = None) -> list[KnowledgeChunk]:
-    with store._connect() as connection:
+    with store._connect(load_vec=store.vec_enabled) as connection:
         fused = _fuse_scores([_fts(connection, project_id, query, limit * 3, collection),
                        _dense(connection, project_id, query, limit * 3, collection)])
         if not fused:

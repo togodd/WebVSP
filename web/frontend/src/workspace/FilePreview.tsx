@@ -36,7 +36,12 @@ export function FilePreview({ file, onClose }: { file: WorkspaceFile; onClose: (
         }
         if (file.kind === 'image') {
           url = await readImagePreview(file.path)
-          if (!cancelled) setLoaded({ state: 'image', url, size: file.size })
+          if (cancelled) {
+            URL.revokeObjectURL(url)
+            url = null
+            return
+          }
+          setLoaded({ state: 'image', url, size: file.size })
           return
         }
         const preview = await readTextPreview(file.path)

@@ -74,6 +74,11 @@ export class IsolatedEnginePool {
     this.jobs = 0
   }
 
+  /** Release an idle engine before another lane starts, without touching active work. */
+  retireIfIdle() {
+    if (!this.active && this.queue.length === 0) this.retire()
+  }
+
   private cancel(lease: Lease, error: unknown) {
     if (lease === this.active) {
       this.finish(undefined, error)
@@ -129,10 +134,12 @@ export class IsolatedEnginePool {
           }
           if (data.retire === false) {
             // A user-level Python/validation failure leaves the native engine
-            // healthy. Keep it warm; the worker resets the model before the next
-            // request. Engine-level failures still destroy the worker.
+            // healthy, but repeated retries still grow the Wasm heap. Count the
+            // attempt so recycleAfter applies to both success and failure paths.
             this.active = undefined
             this.cleanup(lease)
+            this.jobs += 1
+            if (this.jobs >= this.recycleAfter) this.retire()
             lease.reject(error)
           } else this.finish(undefined, error)
         }
@@ -163,7 +170,16 @@ export class IsolatedEnginePool {
           !['python', 'program'].includes(command.kind)) throw new Error('Invalid child worker creation')
       const child = this.createChild(command.kind)
       this.children.set(command.id, child)
-      const reply = (message: ChildReply) => { if (this.worker === owner) owner.postMessage(message) }
+      const reply = (message: ChildReply) => {
+        if (this.worker !== owner) return
+        const data = 'data' in message ? message.data as { files?: Array<{ data?: unknown }> } | null : null
+        const files = data?.files
+        const transfer = Array.isArray(files)
+          ? files.map(file => file.data).filter((buffer): buffer is ArrayBuffer => buffer instanceof ArrayBuffer)
+          : []
+        if (transfer.length) owner.postMessage(message, transfer)
+        else owner.postMessage(message)
+      }
       child.onmessage = event => reply({ channel: 'child', id: command.id, type: 'message', data: event.data })
       child.onerror = event => reply({ channel: 'child', id: command.id, type: 'error', message: event.message || 'Child worker failed' })
       child.onmessageerror = () => reply({ channel: 'child', id: command.id, type: 'error', message: 'Invalid child worker message' })
@@ -173,7 +189,7 @@ export class IsolatedEnginePool {
     } else {
       const child = this.children.get(command.id)
       if (!child || !this.active) throw new Error('Child worker is unavailable')
-      child.postMessage(command.data)
+      child.postMessage(command.data, command.transfer ?? [])
     }
   }
 }

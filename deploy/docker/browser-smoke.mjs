@@ -5,7 +5,7 @@ import { createRequire } from 'node:module'
 const require = createRequire(new URL('../../web/frontend/package.json', import.meta.url))
 const { chromium } = require('playwright-core')
 const base = process.argv[2] ?? 'http://127.0.0.1:8090'
-const browser = await chromium.launch({ executablePath: process.env.WEBVSP_TEST_CHROMIUM, headless: true, args: ['--no-sandbox', '--enable-unsafe-swiftshader'] })
+const browser = await chromium.launch({ executablePath: process.env.WEBVSP_TEST_CHROMIUM, headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--enable-unsafe-swiftshader'] })
 try {
   const page = await browser.newPage()
   const errors = []

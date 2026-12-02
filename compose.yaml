@@ -7,9 +7,12 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
-        BUILD_JOBS: ${WEBVSP_BUILD_JOBS:-4}
+        BUILD_JOBS: ${WEBVSP_BUILD_JOBS:-2}
     ports:
       - "127.0.0.1:${WEBVSP_PORT:-8090}:80"
+    mem_limit: 256m
+    memswap_limit: 256m
+    pids_limit: 128
     depends_on:
       agent:
         condition: service_healthy
@@ -29,6 +32,9 @@ services:
     # Match the host account that owns the bind-mounted data directory so the
     # container does not leave root-owned SQLite files behind.
     user: "${WEBVSP_UID:-1000}:${WEBVSP_GID:-1000}"
+    mem_limit: 2g
+    memswap_limit: 2g
+    pids_limit: 256
     env_file:
       - path: ${WEBVSP_AGENT_ENV_FILE:-./agent/.env}
         required: false

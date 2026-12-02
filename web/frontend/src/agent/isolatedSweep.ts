@@ -87,7 +87,11 @@ function runIsolatedJob<T extends IsolatedResult>(snapshot: Snapshot, job: Isola
     const assets = new URL(import.meta.env.BASE_URL, window.location.href).href
     const bytes = new Uint8Array(snapshot.bytes)
     const request: WorkerRequest = { ...job, bytes, name: snapshot.name, assets }
-    void (['sweep', 'comp_mass', 'native_analysis'].includes(job.kind) || job.kind === 'python' && job.solver ? solverPool : designPool).run(request, timeoutMs, signal, options.onProgress).then(result => resolve(result as T), reject)
+    const solver = ['sweep', 'comp_mass', 'native_analysis'].includes(job.kind) || job.kind === 'python' && job.solver
+    const pool = solver ? solverPool : designPool
+    // Keep one warm native heap, not two: Emscripten linear memory never shrinks.
+    ;(solver ? designPool : solverPool).retireIfIdle()
+    void pool.run(request, timeoutMs, signal, options.onProgress).then(result => resolve(result as T), reject)
   })
 }
 
@@ -106,8 +110,8 @@ export function runIsolatedNativeAnalysis(snapshot: Snapshot, analysis: import('
 const createChild = (kind: 'python' | 'program') => kind === 'python'
   ? new Worker(new URL('./isolated/sandbox.worker.ts', import.meta.url), { type: 'module', name: 'WebVSP Python sandbox' })
   : new Worker(new URL(`${import.meta.env.BASE_URL}program.worker.js`, window.location.href), { type: 'module' })
-const designPool = new IsolatedEnginePool(createWorker, 60_000, createChild)
+const designPool = new IsolatedEnginePool(createWorker, 15_000, createChild, 8)
 // Emscripten keeps native heap high-water marks. Retire solver engines earlier so
 // long benchmark/eVTOL turns do not accumulate several hundred MiB per browser tab.
-const solverPool = new IsolatedEnginePool(createWorker, 20_000, createChild, 6)
+const solverPool = new IsolatedEnginePool(createWorker, 15_000, createChild, 6)
 export function disposeIsolatedEngines() { designPool.dispose(); solverPool.dispose() }

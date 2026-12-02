@@ -197,3 +197,39 @@ test('cancellation kills brokered children; their messages cannot create other c
   expect(child.terminate).toHaveBeenCalledOnce()
   pool.dispose()
 })
+
+test('recoverable failures count toward recycling so retries cannot grow one heap forever', async () => {
+  const workers: FakeWorker[] = []
+  const pool = new IsolatedEnginePool(() => {
+    const worker = new FakeWorker(); workers.push(worker); return worker as unknown as Worker
+  }, 60_000, undefined, 2)
+  const first = pool.run(request(), 1000)
+  const firstFailed = expect(first).rejects.toThrow('validation')
+  workers[0].answer({ error: 'validation', retire: false })
+  await firstFailed
+  expect(workers[0].terminate).not.toHaveBeenCalled()
+  const second = pool.run(request(), 1000)
+  const secondFailed = expect(second).rejects.toThrow('validation')
+  workers[0].answer({ error: 'validation', retire: false })
+  await secondFailed
+  expect(workers[0].terminate).toHaveBeenCalledOnce()
+  const third = pool.run(request(), 1000)
+  expect(workers).toHaveLength(2)
+  workers[1].answer()
+  await third
+  pool.dispose()
+})
+
+test('child exit files are transferred instead of cloned to the native worker', async () => {
+  const worker = new FakeWorker(), child = new FakeWorker()
+  const pool = new IsolatedEnginePool(() => worker as unknown as Worker, 60_000, () => child as unknown as Worker)
+  const pending = pool.run(request(), 1000)
+  worker.answer({ channel: 'child', id: 1, type: 'open', kind: 'program' })
+  const buffer = new ArrayBuffer(8)
+  child.answer({ type: 'exit', code: 0, files: [{ path: '/work/a', data: buffer }] })
+  const [, transfer] = worker.postMessage.mock.calls.at(-1)!
+  expect(transfer).toEqual([buffer])
+  worker.answer()
+  await pending
+  pool.dispose()
+})

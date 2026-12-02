@@ -91,6 +91,30 @@ class AgentStore(ThreadsRepo, ResourcesRepo, AuditRepo):
             f"chunk_id TEXT PRIMARY KEY, project_id TEXT, source_id TEXT, embedding float[{dim}])"
         )
 
+
+    def prune_thread_checkpoints(self, thread_id: str) -> None:
+        """Remove a deleted thread's LangGraph checkpoints and truncate the WAL."""
+        path = self.path.parent / "checkpoints.db"
+        if not path.exists():
+            return
+        try:
+            connection = sqlite3.connect(path, timeout=10)
+            try:
+                tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                for table in ("checkpoints", "writes", "checkpoint_blobs"):
+                    if table not in tables:
+                        continue
+                    columns = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
+                    if "thread_id" in columns:
+                        connection.execute(f"DELETE FROM {table} WHERE thread_id = ?", (thread_id,))
+                connection.commit()
+                connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            finally:
+                connection.close()
+        except (OSError, sqlite3.Error):
+            # A missing/locked checkpointer is not a reason to keep the thread row.
+            return
+
     def resolve_data_path(self, raw: str | Path) -> Path:
         """Locate a stored file after the data directory moved (host ↔ container).
 
@@ -155,8 +179,10 @@ class AgentStore(ThreadsRepo, ResourcesRepo, AuditRepo):
         from app.store.connection import connect
 
         connection = connect(self.path)
+        # Ordinary thread/event/audit traffic must not load sqlite_vec on every
+        # SSE poll or write. Only explicit vector operations opt in.
         if load_vec is None:
-            load_vec = getattr(self, "vec_enabled", False)
+            load_vec = False
         if load_vec:
             try:
                 import sqlite_vec

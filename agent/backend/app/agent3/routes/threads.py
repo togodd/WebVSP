@@ -4,12 +4,12 @@ from __future__ import annotations
 import asyncio
 import json
 from typing import Any, AsyncIterator
-import threading
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from app.agent3.store import RunEnqueueConflict
 
 from app.agent3.routes.schemas import (
+    _APPROVAL_WAIT_SECONDS,
     ThreadCreate,
     BrowserTargetIn,
     TurnIn,
@@ -17,7 +17,6 @@ from app.agent3.routes.schemas import (
     QuestionAnswerIn,
     ApprovalIn,
     ThreadUpdate,
-    _APPROVAL_WAIT_SECONDS,
 )
 from app.agent3.routes.context import ctx, service
 
@@ -80,7 +79,7 @@ def build_router() -> APIRouter:
         thread_id: str, request: Request, after: int = 0, once: bool = False
     ) -> StreamingResponse:
         _, store = ctx(request)
-        if store.get_thread(thread_id) is None:
+        if await asyncio.to_thread(store.get_thread, thread_id) is None:
             raise HTTPException(status_code=404, detail="thread not found")
 
         async def generator() -> AsyncIterator[bytes]:
@@ -88,14 +87,14 @@ def build_router() -> APIRouter:
             idle = 0
             while idle < 60:
                 if once:
-                    for event in store.list_events(thread_id, cursor, 100):
+                    for event in await asyncio.to_thread(store.list_events, thread_id, cursor, 100):
                         yield f"id: {event.seq}\nevent: {event.type}\ndata: {json.dumps(event.model_dump(mode='json'), ensure_ascii=False)}\n\n".encode(
                             "utf-8"
                         )
                     return  # 30s of silence ends the stream; the client reconnects with after=seq
                 if await request.is_disconnected():
                     return
-                events = store.list_events(thread_id, cursor, 100)
+                events = await asyncio.to_thread(store.list_events, thread_id, cursor, 100)
                 for event in events:
                     cursor = event.seq
                     yield f"id: {event.seq}\nevent: {event.type}\ndata: {json.dumps(event.model_dump(mode='json'), ensure_ascii=False)}\n\n".encode(
@@ -340,23 +339,7 @@ def build_router() -> APIRouter:
                 },
             )
         runs = service(request)
-        outcome: dict[str, Any] = {}
-        completed = threading.Event()
-
-        def resume_once() -> None:
-            try:
-                with runs.graph_lock(claimed.thread_id):
-                    outcome["resumed"] = runs.runtime_factory(claimed.thread_id).resume(
-                        claimed, body.approved, claimed=True
-                    )
-            except BaseException as error:  # noqa: BLE001 - surfaced after the wait
-                outcome["error"] = error
-            finally:
-                completed.set()
-
-        threading.Thread(
-            target=resume_once, name=f"approval-{claimed.id}", daemon=True
-        ).start()
+        completed, outcome = runs.submit_approval(claimed, body.approved)
         completed.wait(_APPROVAL_WAIT_SECONDS)
         if "error" in outcome:
             raise HTTPException(

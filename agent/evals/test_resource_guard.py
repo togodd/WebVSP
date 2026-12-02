@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 import resource_guard as guard
-from resource_guard import MIN_AVAILABLE_BYTES, parse_meminfo
+from resource_guard import MIN_AVAILABLE_BYTES, parse_meminfo, parse_swap
 from run_platform_evals import frontend_preview_command, platform_command
 
 
@@ -17,7 +17,7 @@ def test_meminfo_parser_rejects_missing_or_malformed_lines():
 
 
 def test_memory_guard_has_a_three_gib_threshold_and_fails_early(monkeypatch):
-    assert MIN_AVAILABLE_BYTES == 3 * 1024 ** 3
+    assert MIN_AVAILABLE_BYTES == int(3.5 * 1024 ** 3)
     monkeypatch.setattr(guard, "available_memory_bytes", lambda: 4 * 1024 ** 3)
     guard.require_available_memory()
     monkeypatch.setattr(guard, "available_memory_bytes", lambda: 1024 ** 3)
@@ -89,18 +89,21 @@ def test_memory_watchdog_triggers_on_low_memory_and_large_process_tree():
         list,
         memory=lambda: guard.WATCHDOG_MIN_AVAILABLE_BYTES - 1,
         rss=lambda _pid: 0,
+        swap=lambda: None,
     )
     assert "MemAvailable" in low.check()
     large = guard.MemoryWatchdog(
         lambda: [123],
         memory=lambda: guard.WATCHDOG_MIN_AVAILABLE_BYTES * 2,
         rss=lambda _pid: guard.WATCHDOG_MAX_TREE_RSS_BYTES + 1,
+        swap=lambda: None,
     )
     assert "process tree RSS" in large.check()
     healthy = guard.MemoryWatchdog(
         lambda: [123],
         memory=lambda: guard.WATCHDOG_MIN_AVAILABLE_BYTES * 2,
         rss=lambda _pid: guard.WATCHDOG_MAX_TREE_RSS_BYTES - 1,
+        swap=lambda: None,
     )
     assert healthy.check() is None
 
@@ -147,3 +150,19 @@ def test_backend_readiness_failure_never_launches_browser_or_keeps_case_home(tmp
     assert stopped == [process]
     assert (output / "summary.json").read_text() == "[]"
     assert not frozen.exists()
+
+def test_swap_parser_and_watchdog_growth_guard():
+    assert parse_swap("SwapTotal: 4194304 kB\nSwapFree: 3145728 kB\n") == (3 * 1024 ** 3, 1 * 1024 ** 3)
+    assert parse_swap("SwapTotal: 0 kB\nSwapFree: 0 kB\n") is None
+    start = (3 * 1024 ** 3, 1 * 1024 ** 3)
+    grown = (1 * 1024 ** 3, 3 * 1024 ** 3)
+    watchdog = guard.MemoryWatchdog(
+        lambda: [123],
+        memory=lambda: guard.WATCHDOG_MIN_AVAILABLE_BYTES * 2,
+        rss=lambda _pid: 0,
+        swap=iter([start, grown]).__next__,
+    )
+    assert "swap use grew" in watchdog.check()
+    low = guard.MemoryWatchdog(lambda: [123], memory=lambda: guard.WATCHDOG_MIN_AVAILABLE_BYTES * 2,
+                               rss=lambda _pid: 0, swap=lambda: (1, 0))
+    assert "SwapFree" in low.check()

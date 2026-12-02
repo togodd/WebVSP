@@ -23,6 +23,20 @@ from app.agent3.routes.schemas import (
 from app.agent3.routes.context import ctx
 
 
+MAX_KNOWLEDGE_BYTES = 25 * 1024 * 1024
+MAX_SKILL_ZIP_BYTES = 20 * 1024 * 1024
+MAX_SKILL_UNPACKED_BYTES = 50 * 1024 * 1024
+MAX_SKILL_FILES = 500
+MAX_ASSET_BYTES = 128 * 1024 * 1024
+
+
+async def _read_upload(file: UploadFile, limit: int, message: str) -> bytes:
+    data = await file.read(limit + 1)
+    if len(data) > limit:
+        raise HTTPException(status_code=413, detail={"code": "PAYLOAD_TOO_LARGE", "message": message})
+    return data
+
+
 def build_router() -> APIRouter:
     router = APIRouter()
 
@@ -80,7 +94,7 @@ def build_router() -> APIRouter:
                 },
             )
         target = _upload_target(state, project_id, file.filename or f"upload{suffix}")
-        target.write_bytes(await file.read())
+        target.write_bytes(await _read_upload(file, MAX_KNOWLEDGE_BYTES, "知识文件超过 25 MiB"))
         try:
             result = knowledge.ingest(store, project_id, collection, target)
         except ValueError as error:
@@ -103,13 +117,16 @@ def build_router() -> APIRouter:
             )
         work = Path(tempfile.mkdtemp(prefix="skill-upload-"))
         archive = work / "skill.zip"
-        archive.write_bytes(await file.read())
+        archive.write_bytes(await _read_upload(file, MAX_SKILL_ZIP_BYTES, "Skill zip 超过 20 MiB"))
         target = work / "package"
         target.mkdir()
         permanent = _uploads_dir(state) / project_id / new_id("skill_")
         try:
             with zipfile.ZipFile(archive) as bundle:
-                for info in bundle.infolist():
+                infos = bundle.infolist()
+                if len(infos) > MAX_SKILL_FILES or sum(max(0, info.file_size) for info in infos) > MAX_SKILL_UNPACKED_BYTES:
+                    raise ValueError("zip 解压后超过 50 MiB 或 500 个文件")
+                for info in infos:
                     name = Path(info.filename)
                     if name.is_absolute() or ".." in name.parts:
                         raise ValueError("zip 包含越界路径")
@@ -153,7 +170,7 @@ def build_router() -> APIRouter:
                 },
             )
         target = _upload_target(state, project_id, file.filename or f"asset{suffix}")
-        target.write_bytes(await file.read())
+        target.write_bytes(await _read_upload(file, MAX_ASSET_BYTES, "几何资产超过 128 MiB"))
         asset_id = new_id("as_")
         with store._connect() as connection:
             connection.execute(

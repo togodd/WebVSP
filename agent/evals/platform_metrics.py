@@ -221,7 +221,7 @@ def _exploratory_flow(check, prefix, residuals, limit, answer):
     check(prefix+'_exploratory_screen', accepted, {'limit': limit, 'residuals': residuals})
     if accepted:
         status = '标准收敛' if all(map(_standard, residuals)) else '探索性，未达标准收敛'
-        lines = [line.strip(' \t*-') for line in answer.splitlines()]
+        lines = [line.strip(' \t*->`「」『』。.;；') for line in answer.splitlines()]
         labels = [line for line in lines if line.startswith('气动证据：')]
         check(prefix+'_disclosure', labels == [f'气动证据：{status}'], {'expected': status, 'labels': labels})
 
@@ -248,7 +248,7 @@ def _rerun_matches(record, truth):
     return True
 
 
-def _analysis_checks(check, analysis, entries, rules, target):
+def _analysis_checks(check, analysis, entries, rules, target, exploratory_limit=None, answer=''):
     if not rules:
         return
     for label, expected in rules.items():
@@ -284,9 +284,14 @@ def _analysis_checks(check, analysis, entries, rules, target):
                       all(isinstance(values := row.get('fields', {}).get(k), list) and
                           len(values) == 1 and _finite(values[0]) for k in fields) for row in rows))
             history_ids = {h.get('history_id') for h in histories}
-            check('stability:convergence', bool(rows) and len(histories) >= 7 * len(rows) and
-                  None not in history_ids and '' not in history_ids and len(history_ids) == len(histories)
-                  and all(_standard(h.get('max_log10_residual')) for h in histories), histories)
+            residual_ok = (bool(rows) and len(histories) >= 7 * len(rows) and
+                  None not in history_ids and '' not in history_ids and len(history_ids) == len(histories))
+            residuals = [h.get('max_log10_residual') for h in histories]
+            if exploratory_limit is None:
+                check('stability:convergence', residual_ok and all(_standard(value) for value in residuals), histories)
+            else:
+                check('stability:coverage', residual_ok, histories)
+                _exploratory_flow(check, 'stability', residuals, exploratory_limit, answer)
         elif label == 'blade_element':
             ids = {g.get('id') for g in _geoms(target.get('geometries', []), {'type': 'PROP'})}
             prop = inputs.get('PropID') or []
@@ -474,7 +479,8 @@ def assess(spec: dict, evidence: dict) -> dict:
                     (not saved_hashes or e['record']['snapshot_sha256'] in saved_hashes)]
         check('native_analysis:'+analysis, bool(candidates))
         check('analysis_lineage:'+analysis, bool(matching), [e['record'].get('snapshot_sha256') for e in candidates])
-        _analysis_checks(check, analysis, matching, spec.get('analysis_checks', {}).get(analysis), target)
+        _analysis_checks(check, analysis, matching, spec.get('analysis_checks', {}).get(analysis), target,
+                         spec.get('exploratory_max_log10_residual'), first_answer)
         if analysis == 'vspaero_sweep' and matching:
             record = matching[-1]['record']
             runs = _sweep_runs(record)

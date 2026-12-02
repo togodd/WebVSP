@@ -35,7 +35,13 @@ export function fetchMesh(id: string, rev: number) {
   if (have && have.rev === rev && performance.now() - have.at < 2000) return have.buf
   const buf = api.mesh(id)
   meshFetches.set(id, { rev, at: performance.now(), buf })
+  // This is a short same-revision coalescing window, not a permanent mesh cache.
+  // A long session must not retain every VSPM ArrayBuffer it has ever fetched.
+  const expire = setTimeout(() => {
+    if (meshFetches.get(id)?.buf === buf) meshFetches.delete(id)
+  }, 2100)
   buf.catch(() => {
+    clearTimeout(expire)
     if (meshFetches.get(id)?.buf === buf) meshFetches.delete(id)
   })
   return buf

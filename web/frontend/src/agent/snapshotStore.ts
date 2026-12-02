@@ -9,7 +9,7 @@ export class CandidateSnapshotStore {
   private entries = new Map<string, Uint8Array<ArrayBuffer>>()
   private size = 0
   private readonly capacity: number
-  constructor(capacity = 128 * 1024 * 1024) { this.capacity = capacity }
+  constructor(capacity = 48 * 1024 * 1024) { this.capacity = capacity }
 
   async put(bytes: Uint8Array<ArrayBuffer>, expected?: string) {
     if (!bytes.byteLength || bytes.byteLength > this.capacity) throw new Error('Invalid snapshot size')

@@ -21,7 +21,7 @@ const getRecipe = (list, tool) => {
 }
 assert.ok(['127.0.0.1','localhost'].includes(new URL(origin).hostname))
 assert.ok(process.env.WEBVSP_TEST_PROD === '1' || !['8090','8765'].includes(new URL(origin).port))
-const browser = await chromium.launch({ executablePath:process.env.WEBVSP_TEST_CHROMIUM, args:['--no-sandbox'] })
+const browser = await chromium.launch({ executablePath:process.env.WEBVSP_TEST_CHROMIUM, args:['--no-sandbox', '--disable-dev-shm-usage'] })
 try {
   const context = await browser.newContext({serviceWorkers:'block'})
   const page = await context.newPage()

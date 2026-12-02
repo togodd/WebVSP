@@ -10,7 +10,7 @@ RUN apt-get update \
     && /opt/build-tools/bin/pip install --no-cache-dir cmake==4.4.4 \
     && rm -rf /var/lib/apt/lists/*
 
-ARG BUILD_JOBS=4
+ARG BUILD_JOBS=2
 ENV CMAKE_BUILD_PARALLEL_LEVEL=${BUILD_JOBS} \
     CCACHE_DIR=/root/.cache/ccache \
     CCACHE_MAXSIZE=2G \

@@ -265,6 +265,9 @@ async function runConsole(pyodide: PyodideInterface, message: ConsoleMessage): P
     scope.postMessage({ type: 'result', id, ok: false, error: text, stdout: out.join('\n'), profile })
   } finally {
     globals?.destroy()
+    try {
+      pyodide.runPython("import sys, gc\n_plt = sys.modules.get('matplotlib.pyplot')\nif _plt is not None:\n    _plt.close('all')\ngc.collect()")
+    } catch { /* cleanup is best effort after a failed script */ }
   }
 }
 
@@ -287,7 +290,6 @@ export function handlePythonMessage(event: MessageEvent<ConsoleMessage>) {
     pyodide.registerJsModule('sync_bridge', { request })
     if (event.data.mode === 'console') {
       await setupLive(pyodide)
-      if (sandbox) await ensureOptional(pyodide, 'scipy')
       mountSharedWorkspace(pyodide.FS, scope)
       const lines: string[] = []
       pyodide.setStdout({ batched: (text) => { if (lines.length < 2000) lines.push(text) } })

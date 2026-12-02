@@ -109,7 +109,7 @@ def test_exploratory_sweep_requires_a_matching_final_disclosure_and_replay():
     reply = {'type': 'assistant_message', 'run_id': 'first', 'payload': {'content': '气动证据：标准收敛'}}
     sample['events'].append(reply)
     assert failures(spec, sample) == {'aero_disclosure'}
-    reply['payload']['content'] = '**气动证据：探索性，未达标准收敛**'
+    reply['payload']['content'] = '> 「**气动证据：探索性，未达标准收敛**」。'
     assert not failures(spec, sample)
     truth['data']['cases'][0]['cl'] += .02
     assert failures(spec, sample) == {'independent_sweep:'+path}
@@ -244,3 +244,22 @@ def test_e8_exploratory_study_checks_budget_grid_cap_and_first_turn_disclosure()
     rows[0]['log10_max_residual'] = -.7
     assert failures(spec, sample) == {'study_budget', 'study_configured_residual', 'study_grid_coverage',
                                      'study_exploratory_screen'}
+
+def test_exploratory_stability_requires_coarse_disclosure_not_a_standard_claim():
+    spec = {'required_analyses': ['vspaero_stability'], 'analysis_checks': CASES['E5']['analysis_checks'],
+            'exploratory_max_log10_residual': -1.2, 'max_model_calls': 3}
+    fields = {name: [1.0] for name in ('CL_Alpha', 'CMm_Alpha', 'CMl_Beta', 'CMn_Beta')}
+    settings = CASES['E5']['analysis_checks']['vspaero_stability']['stability_6dof']
+    record = {'analysis': 'vspaero_stability', 'snapshot_sha256': SHA,
+              'effective_inputs': {'sweep': {**settings, 'UnsteadyType': 1, 'AlphaNpts': 1}},
+              'data': {'stability': [{'fields': fields}],
+                       'convergence': [{'history_id': f'h{i}', 'max_log10_residual': -1.4} for i in range(9)]}}
+    sample = evidence(turns=[{'run_id': 'first'}], native={'sweeps': [entry(record)]})
+    reply = {'type': 'assistant_message', 'run_id': 'first', 'payload': {'content': '气动证据：探索性，未达标准收敛'}}
+    sample['events'].append(reply)
+    assert not failures(spec, sample)
+    reply['payload']['content'] = '气动证据：标准收敛'
+    assert 'stability_disclosure' in failures(spec, sample)
+    record['data']['convergence'] = [{'history_id': f'h{i}', 'max_log10_residual': -1.1} for i in range(9)]
+    reply['payload']['content'] = '气动证据：探索性，未达标准收敛'
+    assert {'stability_exploratory_screen'} <= failures(spec, sample)

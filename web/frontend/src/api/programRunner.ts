@@ -66,11 +66,19 @@ export function runProgramWithDeps(vsp: VspModule, r: ProcRequest, deps: Program
     const argumentDirs = args.filter(a => a.startsWith('/')).map(a => dirname(workspacePath(a)))
     const dirs = [...new Set([cwd, ...argumentDirs])]
     const files: { path: string; data: Uint8Array }[] = []
+    // A live solver only needs the case/geometry files named by its arguments,
+    // not every historical .adb/.stl/.vsp3 in the workspace. Stem matching keeps
+    // related inputs (base.vspaero, base.vsp3, base.mass) together.
+    const stems = new Set(args.filter(arg => arg.startsWith('/'))
+      .map(arg => arg.slice(arg.lastIndexOf('/') + 1).replace(/\.[^.]+$/, ''))
+      .filter(Boolean))
+    const keep = (name: string) => stems.size === 0 ||
+      stems.has(name.replace(/\.[^.]+$/, '')) || args.some(arg => arg.endsWith('/' + name))
     for (const dir of dirs) {
       if (!vsp.FS.analyzePath(dir).exists) continue
       for (const name of vsp.FS.readdir(dir)) {
         const path = (dir === '/' ? '' : dir) + '/' + name
-        if (name === '.' || name === '..' || !vsp.FS.isFile(vsp.FS.stat(path).mode)) continue
+        if (name === '.' || name === '..' || !keep(name) || !vsp.FS.isFile(vsp.FS.stat(path).mode)) continue
         files.push({ path, data: new Uint8Array(vsp.FS.readFile(path)) }) // ordinary (not shared) copies
       }
     }
