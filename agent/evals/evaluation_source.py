@@ -23,10 +23,14 @@ def source_digest(root: Path) -> str:
 
 def freeze_source(root: Path) -> Path:
     frozen = Path(tempfile.mkdtemp(prefix='webvsp-eval-matrix-'))
-    for directory in ('agent/backend/app', 'agent/skills'):
-        shutil.copytree(root / directory, frozen / directory, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
-    revision = ((root / '.eval-revision').read_text().strip() if (root / '.eval-revision').exists()
-                else subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip())
-    (frozen / '.eval-revision').write_text(revision + '\n')
-    (frozen / '.eval-source-sha256').write_text(source_digest(frozen) + '\n')
-    return frozen
+    try:
+        for directory in ('agent/backend/app', 'agent/skills'):
+            shutil.copytree(root / directory, frozen / directory, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+        revision = ((root / '.eval-revision').read_text().strip() if (root / '.eval-revision').exists()
+                    else subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip())
+        (frozen / '.eval-revision').write_text(revision + '\n')
+        (frozen / '.eval-source-sha256').write_text(source_digest(frozen) + '\n')
+        return frozen
+    except BaseException:
+        shutil.rmtree(frozen, ignore_errors=True)
+        raise

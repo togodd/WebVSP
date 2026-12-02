@@ -5,6 +5,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from 'playwright-core'
 import { nativeReopen } from './agent-concept-native-reopen.mjs'
+import { bemHeader, rerunSavedSweep, savedSweep, savedSweepOptions } from './agent-platform-sweep.mjs'
 
 for (const key of ['TMPDIR', 'TMP', 'TEMP']) {
   if ((process.env[key] ?? '').length > 60) process.env[key] = '/tmp'
@@ -162,34 +163,29 @@ vk.configure_vspaero(mode='vlm',ThinGeomSet=3,Sref=2.2,bref=4,cref=.6,RefFlag=0,
       const artifactIndex=await api(`/api/projects/${project.id}/artifacts`)
       native.sweeps=[]
       for(const item of artifactIndex.filter(a=>['aero_result','native_analysis_json','mission_analysis_json','native_study_json'].includes(a.type))) {
-        const response=await fetch(`${backend}/api/artifacts/${item.id}/raw`)
-        if(response.ok) native.sweeps.push({artifact:item,record:JSON.parse(await response.text())})
+        const response=await fetch(`${backend}/api/artifacts/${item.id}/raw`, {signal:AbortSignal.timeout(30000)})
+        const bytes=Buffer.from(await response.arrayBuffer())
+        assert.ok(response.ok && bytes.length===item.size_bytes &&
+          createHash('sha256').update(bytes).digest('hex')===item.content_hash, `Invalid analysis artifact ${item.id}`)
+        native.sweeps.push({artifact:item,record:JSON.parse(bytes)})
       }
       native.product_verifications=[]
       for(const entry of native.sweeps) for(const product of entry.artifact.metadata?.products??[]) {
-        const response=await fetch(`${backend}/api/artifacts/${product.artifact_ref}/raw`)
+        const response=await fetch(`${backend}/api/artifacts/${product.artifact_ref}/raw`, {signal:AbortSignal.timeout(30000)})
         const bytes=Buffer.from(await response.arrayBuffer())
         native.product_verifications.push({artifact_ref:product.artifact_ref,name:product.name,
           ok:response.ok&&bytes.length>0&&bytes.length===product.size_bytes&&createHash('sha256').update(bytes).digest('hex')===product.sha256,
-          size_bytes:bytes.length})
+          size_bytes:bytes.length, ...(product.name.toLowerCase().endsWith('.bem') ? {bem:bemHeader(bytes)} : {})})
       }
       native.independent_native_reruns=[]
       for (const saved of files.filter(f=>spec.rerun_saved_sweep && spec.output_paths.includes(f.path))) {
-        const digest=createHash('sha256').update(Buffer.from(saved.b64,'base64')).digest('hex')
-        const source=native.sweeps.find(entry=>entry.record.analysis==='vspaero_sweep'&&entry.record.snapshot_sha256===digest&&entry.record.data?.cases?.length)
+        const source=savedSweep(native.sweeps,native[saved.path].sha256)
         if(!source)continue
-        const truth=await page.evaluate(async ({b64,record})=>{
-          const api=window.__webvspIsolated
-          api.disposeIsolatedEngines()
-          const rows=record.data.cases, inputs=record.effective_inputs.sweep
-          const keys=['MachStart','BetaStart','ReCref','Vinf','Rho','Sref','bref','cref','Xcg','Ycg','Zcg','WakeNumIter','RefFlag','GeomSet','ThinGeomSet']
-          const settings=Object.fromEntries(keys.filter(k=>typeof inputs[k]==='number').map(k=>[k,inputs[k]]))
-          const options={analysis:'vspaero_sweep',settings,conditions:{alpha_start_deg:rows[0].alpha_deg,alpha_end_deg:rows.at(-1).alpha_deg,alpha_points:rows.length}}
-          const result=await api.runIsolatedNativeAnalysis({bytes:Uint8Array.from(atob(b64),c=>c.charCodeAt(0)),name:'independent-reopen'},options,{timeoutMs:240000})
-          api.disposeIsolatedEngines()
-          return {snapshot_sha256:result.snapshot_sha256,data:result.data,solver_launches:result.solver_launches}
-        },{b64:saved.b64,record:source.record}).catch(error=>({error:String(error)}))
-        native.independent_native_reruns.push({path:saved.path,truth})
+        let truth
+        try {
+          truth=await page.evaluate(rerunSavedSweep,{b64:saved.b64,options:savedSweepOptions(source.record)})
+        } catch (error) { truth={error:String(error)} }
+        native.independent_native_reruns.push({path:saved.path,artifact_ref:source.artifact.id,truth})
       }
 
     } catch (error) {

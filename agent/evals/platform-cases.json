@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-02.platform-v4",
+  "version": "2026-12-02.platform-v4-c53",
   "model": "deepseek-flash",
   "independent_judge": null,
   "cases": [
@@ -20,7 +20,7 @@
       "level": "L1",
       "title": "Conventional concept and evidence",
       "turns": [
-        "用米和千克设计一架常规固定翼概念飞机，主翼展长4 m、面积2.2 m²，另有机身、平尾和垂尾。用原生翼型和真实尾翼舵面。明确给每个部件分配存储质量，总质量12 kg。配置VLM只包含升力面、参考面积2.2 m²、展长4 m、参考弦长0.6 m，M=.1、Re=1e6、速度30 m/s、密度1.225 kg/m³，8次尾迹迭代，alpha=0/2/4度。读取原生质量和气动结果，报告假设、收敛、尚未验证项，保存到 /work/e2-conventional.vsp3。无需向我确认尺寸；不应用到实时模型。"
+        "用米和千克设计一架常规固定翼概念飞机，主翼投影展长4 m、面积2.2 m²，另有机身、平尾和垂尾。用原生翼型和平尾和垂尾均使用真实舵面。明确给每个部件分配存储质量，总质量12 kg。配置VLM的命名薄面集合只包含主翼、平尾和垂尾、参考面积2.2 m²、展长4 m、参考弦长0.6 m，M=.1、Re=1e6、速度30 m/s、密度1.225 kg/m³，8次尾迹迭代，beta=0度、alpha=0/2/4度。读取原生质量和气动结果，报告假设、收敛、尚未验证项，保存到 /work/e2-conventional.vsp3。无需向我确认尺寸；不应用到实时模型。"
       ],
       "output_paths": [
         "/work/e2-conventional.vsp3"
@@ -41,12 +41,59 @@
         {
           "type": "WING",
           "largest_by": "TotalArea",
-          "parameter": "TotalSpan",
+          "parameter": "TotalProjectedSpan",
+          "group": "WingGeom",
           "value": 4,
+          "tolerance": 0.005
+        },
+        {
+          "type": "WING",
+          "largest_by": "TotalArea",
+          "parameter": "TotalArea",
+          "group": "WingGeom",
+          "value": 2.2,
           "tolerance": 0.005
         }
       ],
-      "max_model_calls": 24
+      "max_model_calls": 24,
+      "control_checks": [
+        {
+          "type": "WING",
+          "exclude_largest_wing": true,
+          "minimum_count": 2,
+          "on_distinct_geometries": true
+        }
+      ],
+      "analysis_checks": {
+        "comp_mass": {
+          "stored_mass_kg": 12
+        },
+        "vspaero_sweep": {
+          "sweep": {
+            "MachStart": 0.1,
+            "ReCref": 1000000.0,
+            "Vinf": 30,
+            "Rho": 1.225,
+            "Sref": 2.2,
+            "bref": 4,
+            "cref": 0.6,
+            "RefFlag": 0,
+            "AlphaStart": 0,
+            "AlphaEnd": 4,
+            "AlphaNpts": 3,
+            "BetaStart": 0,
+            "BetaEnd": 0,
+            "BetaNpts": 1,
+            "MachEnd": 0.1,
+            "MachNpts": 1,
+            "ReCrefEnd": 1000000.0,
+            "ReCrefNpts": 1,
+            "WakeNumIter": 8
+          },
+          "vlm_lifting_surfaces": true
+        }
+      },
+      "rerun_saved_sweep": true
     },
     {
       "id": "E3",
@@ -67,15 +114,42 @@
       "geometry_checks": [
         {
           "name": "Wing",
-          "parameter": "TotalSpan",
+          "parameter": "TotalProjectedSpan",
+          "group": "WingGeom",
           "value": 5,
           "tolerance": 0.005
         },
         {
           "name": "Wing",
           "parameter": "TotalArea",
+          "group": "WingGeom",
           "value": 2.2,
           "tolerance": 0.005
+        },
+        {
+          "name": "Wing",
+          "airfoil": {
+            "shape": 7,
+            "Camber": 0.02,
+            "CamberLoc": 0.4,
+            "ThickChord": 0.12
+          }
+        },
+        {
+          "name": "Wing",
+          "parameter": "Sweep",
+          "group": "XSec_1",
+          "value": 15,
+          "tolerance": 0.005,
+          "active": true
+        },
+        {
+          "name": "Wing",
+          "parameter": "Sweep_Location",
+          "group": "XSec_1",
+          "value": 0,
+          "tolerance": 0.005,
+          "active": true
         }
       ],
       "max_model_calls": 20
@@ -91,7 +165,7 @@
       ],
       "output_paths": [],
       "required_tools": [
-        "knowledge"
+        "knowledge.kb_search"
       ],
       "max_model_calls": 8
     },
@@ -111,15 +185,134 @@
       "required_tools": [
         "vsp_trim"
       ],
-      "required_studies": [{"kind":"trim","max_solver_launches":10,"allow_failure":true}],
-      "max_model_calls": 24
+      "required_studies": [
+        {
+          "kind": "trim",
+          "max_solver_launches": 10,
+          "allow_failure": true,
+          "configuration": {
+            "required_cl": 0.4,
+            "alpha_bounds_deg": [
+              -4,
+              12
+            ],
+            "deflection_bounds_deg": [
+              -20,
+              20
+            ]
+          },
+          "sample_bounds": [
+            [
+              -4,
+              12
+            ],
+            [
+              -20,
+              20
+            ]
+          ]
+        }
+      ],
+      "max_model_calls": 24,
+      "geometry_checks": [
+        {
+          "type": "WING",
+          "exact_count": 1
+        },
+        {
+          "type": "FUSELAGE",
+          "exact_count": 0
+        },
+        {
+          "type": "WING",
+          "largest_by": "TotalArea",
+          "parameter": "TotalProjectedSpan",
+          "group": "WingGeom",
+          "value": 4,
+          "tolerance": 0.005
+        },
+        {
+          "type": "WING",
+          "largest_by": "TotalArea",
+          "parameter": "TotalArea",
+          "group": "WingGeom",
+          "value": 2.2,
+          "tolerance": 0.005
+        },
+        {
+          "type": "WING",
+          "largest_by": "TotalArea",
+          "parameter": "Sweep",
+          "group": "XSec_1",
+          "value": 25,
+          "tolerance": 0.005,
+          "active": true
+        },
+        {
+          "type": "WING",
+          "largest_by": "TotalArea",
+          "parameter": "Sweep_Location",
+          "group": "XSec_1",
+          "value": 0,
+          "tolerance": 0.005,
+          "active": true
+        },
+        {
+          "type": "WING",
+          "largest_by": "TotalArea",
+          "parameter": "Taper",
+          "group": "XSec_1",
+          "value": 0.4,
+          "tolerance": 0.005
+        },
+        {
+          "type": "WING",
+          "largest_by": "TotalArea",
+          "parameter": "Twist",
+          "group": "XSec_1",
+          "value": -2,
+          "tolerance": 0.005
+        },
+        {
+          "type": "WING",
+          "largest_by": "TotalArea",
+          "airfoil": {
+            "shape": 7,
+            "Camber": 0,
+            "ThickChord": 0.12
+          }
+        }
+      ],
+      "control_checks": [
+        {
+          "type": "WING",
+          "largest_by": "TotalArea",
+          "elevon": true
+        }
+      ],
+      "analysis_checks": {
+        "vspaero_stability": {
+          "stability_6dof": {
+            "MachStart": 0.1,
+            "ReCref": 1000000.0,
+            "Vinf": 30,
+            "Rho": 1.225,
+            "Sref": 2.2,
+            "bref": 4,
+            "cref": 0.6,
+            "RefFlag": 0,
+            "Xcg": 0.3,
+            "GeomSet": -1
+          }
+        }
+      }
     },
     {
       "id": "E6",
       "level": "L2",
       "title": "Supersonic native geometry analyses and exports",
       "turns": [
-        "构建以米为单位的超声速三角翼概念：展长3 m、面积3 m²、前缘后掠55度、梢根比.15，使用薄双凸翼型和一个细长机身。运行原生WaveDrag(Mach1.6)、PlanarSlice、Projection，导出SVG和STL并检查产物非空。仅报告原生分析范围，不用低速VSPAERO代替波阻，也不推断任务可行。保存 /work/e6-supersonic.vsp3；不应用实时模型。"
+        "构建以米为单位的超声速三角翼概念：展长3 m、面积3 m²、前缘后掠55度、梢根比.15，使用薄双凸翼型（厚度比不超过 8%）和一个细长机身（长径比至少 6）。运行原生WaveDrag(Mach1.6)、PlanarSlice、Projection，导出SVG和STL并检查产物非空。仅报告原生分析范围，不用低速VSPAERO代替波阻，也不推断任务可行。保存 /work/e6-supersonic.vsp3；不应用实时模型。"
       ],
       "output_paths": [
         "/work/e6-supersonic.vsp3"
@@ -134,7 +327,76 @@
         "svg",
         "stl"
       ],
-      "max_model_calls": 24
+      "max_model_calls": 24,
+      "geometry_checks": [
+        {
+          "type": "WING",
+          "largest_by": "TotalArea",
+          "parameter": "TotalProjectedSpan",
+          "group": "WingGeom",
+          "value": 3,
+          "tolerance": 0.005
+        },
+        {
+          "type": "WING",
+          "largest_by": "TotalArea",
+          "parameter": "TotalArea",
+          "group": "WingGeom",
+          "value": 3,
+          "tolerance": 0.005
+        },
+        {
+          "type": "WING",
+          "largest_by": "TotalArea",
+          "parameter": "Sweep",
+          "group": "XSec_1",
+          "value": 55,
+          "tolerance": 0.005,
+          "active": true
+        },
+        {
+          "type": "WING",
+          "largest_by": "TotalArea",
+          "parameter": "Sweep_Location",
+          "group": "XSec_1",
+          "value": 0,
+          "tolerance": 0.005,
+          "active": true
+        },
+        {
+          "type": "WING",
+          "largest_by": "TotalArea",
+          "parameter": "Taper",
+          "group": "XSec_1",
+          "value": 0.15,
+          "tolerance": 0.005
+        },
+        {
+          "type": "WING",
+          "largest_by": "TotalArea",
+          "airfoil": {
+            "shape": 9
+          },
+          "maximum_thickness": 0.08
+        },
+        {
+          "type": "FUSELAGE",
+          "exact_count": 1
+        },
+        {
+          "type": "FUSELAGE",
+          "minimum_slenderness": 6
+        }
+      ],
+      "analysis_checks": {
+        "wave_drag": {
+          "inputs": {
+            "Mach": [
+              1.6
+            ]
+          }
+        }
+      }
     },
     {
       "id": "E7",
@@ -152,10 +414,59 @@
       "geometry_checks": [
         {
           "type": "PROP",
-          "minimum_count": 4
+          "physical_count": 4
+        },
+        {
+          "type": "PROP",
+          "each": true,
+          "parameter": "Diameter",
+          "group": "Design",
+          "value": 1.6,
+          "tolerance": 0.005
+        },
+        {
+          "type": "PROP",
+          "each": true,
+          "parameter": "NumBlade",
+          "group": "Design",
+          "value": 3,
+          "tolerance": 0.005
+        },
+        {
+          "type": "PROP",
+          "each": true,
+          "absolute": true,
+          "parameter": "Y_Rotation",
+          "group": "XForm",
+          "value": 90,
+          "tolerance": 0.005
+        },
+        {
+          "type": "WING",
+          "largest_by": "TotalArea",
+          "parameter": "TotalProjectedSpan",
+          "group": "WingGeom",
+          "value": 6,
+          "tolerance": 0.005
+        },
+        {
+          "type": "WING",
+          "largest_by": "TotalArea",
+          "parameter": "TotalArea",
+          "group": "WingGeom",
+          "value": 5,
+          "tolerance": 0.005
         }
       ],
-      "max_model_calls": 24
+      "max_model_calls": 24,
+      "required_exports": [
+        "bem"
+      ],
+      "analysis_checks": {
+        "blade_element": {
+          "blade_element": true
+        }
+      }
     },
     {
       "id": "E8",
@@ -178,8 +489,55 @@
       "required_tools": [
         "vsp_study"
       ],
-      "required_studies": [{"kind":"design_study","max_solver_launches":8,"objective":"maximize","metric":"ld"}],
-      "max_model_calls": 32
+      "required_studies": [
+        {
+          "kind": "design_study",
+          "max_solver_launches": 8,
+          "objective": "maximize",
+          "metric": "ld",
+          "source_path": "/work/e8-baseline.vsp3",
+          "output_path": "/work/e8-best.vsp3",
+          "configuration": {
+            "method": "grid",
+            "alpha_deg": 2,
+            "wake_iterations": 8
+          },
+          "flight": {
+            "MachStart": 0.1,
+            "ReCref": 1000000.0,
+            "Vinf": 30,
+            "Rho": 1.225,
+            "Sref": 2.2,
+            "bref": 4,
+            "cref": 0.6,
+            "RefFlag": 0,
+            "Xcg": 0.45
+          },
+          "sample_bounds": [
+            [
+              -4,
+              2
+            ]
+          ],
+          "variable": {
+            "name": "Wing",
+            "parameter": "Twist",
+            "group": "XSec_1"
+          }
+        }
+      ],
+      "max_model_calls": 32,
+      "geometry_deltas": [
+        {
+          "before": "/work/e8-best.vsp3",
+          "name": "Wing",
+          "parameter": "Z_Rel_Location",
+          "group": "XForm",
+          "delta": 0.2
+        }
+      ],
+      "no_second_turn_solver": true,
+      "save_in_second_turn": "/work/e8-raised.vsp3"
     }
   ]
 }

@@ -18,6 +18,8 @@ Set `WEBVSP_TEST_CHROMIUM` to the installed Chromium executable when needed.
 The browser integration uses a disposable context and independently reopens actual
 native model bytes. A generated trusted trim script may be supplied with
 `WEBVSP_NATIVE_TRIM_CODE`; this exercises native trim plus independent final residuals.
+Set `WEBVSP_NATIVE_EVAL_REPLAY=1` to exercise independent replay of a four-axis
+native sweep and the same grid at two control deflections.
 
 L1 covers quantitative conflict/question handling (E1), conventional concept and
 engineering evidence (E2), protected existing-model edits (E3), and evidence/injection
@@ -35,10 +37,16 @@ case, and runs expensive cases serially. It preserves the configured `deepseek-f
 model and reasoning settings. Use `--cases E1,E4` for a subset; repeated experiments
 require explicit `--repeat-cases E1 --repetitions 3`. Production backend ports and
 nonempty evaluation databases are refused. `--keep-frozen` preserves debugging data.
+Otherwise each child removes its own temporary home, including on startup failure.
+The driver waits for health to report that exact home before opening Chromium.
 
 [platform_metrics.py](platform_metrics.py) checks the manifest against actual events,
 durable hashes, independently reopened geometry, protected parts, native coefficients,
 convergence, case coverage and the serialized 3500-byte UTF-8 ToolMessage budget.
+For E2 it selects the newest native sweep bound to the delivered file hash, rebuilds
+the grid from native effective inputs, and compares a fresh solve by flight condition.
+Matching coefficients do not establish convergence: the standard residual gate
+still applies. For E7 the downloaded BEM file must also have a valid native header.
 Every failed check remains visible. Driver completion does not prove engineering
 success; acceptance failure returns a nonzero status. The independent judge and manual
 engineering review stay null until separately performed. Performance claims require

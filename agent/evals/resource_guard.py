@@ -12,6 +12,8 @@ import shutil
 import signal
 import subprocess
 import threading
+import time
+import urllib.request
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
@@ -55,8 +57,26 @@ def start_process(command: list[str], **kwargs) -> subprocess.Popen:
     return subprocess.Popen(command, start_new_session=os.name == "posix", **kwargs)
 
 
+def wait_for_http(process: subprocess.Popen, url: str, *, label: str, timeout: float,
+                  validate: Callable | None = None) -> None:
+    deadline = time.monotonic() + timeout
+    while (remaining := deadline - time.monotonic()) > 0:
+        if (code := process.poll()) is not None:
+            raise RuntimeError(f"{label} exited {code} before becoming ready")
+        try:
+            with urllib.request.urlopen(url, timeout=min(1, remaining)) as response:
+                if (validate is None or validate(response)) and process.poll() is None:
+                    return
+        except (OSError, ValueError):
+            pass
+        time.sleep(min(.25, max(0, deadline - time.monotonic())))
+    raise RuntimeError(f"{label} did not become ready at {url} within {timeout:g}s")
+
+
 def terminate_process(process: subprocess.Popen, timeout: float = 15) -> None:
-    if process.poll() is not None:
+    # The leader can exit before Chromium/Vite. The group still belongs
+    # to this evaluation and is the unit of cleanup on POSIX.
+    if process.poll() is not None and os.name != "posix":
         return
     try:
         if os.name == "posix":
@@ -68,13 +88,14 @@ def terminate_process(process: subprocess.Popen, timeout: float = 15) -> None:
     try:
         process.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
+        if os.name != "posix":
+            process.kill()
+    if os.name == "posix":
         try:
-            if os.name == "posix":
-                os.killpg(process.pid, signal.SIGKILL)
-            else:
-                process.kill()
+            os.killpg(process.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
+    if process.poll() is None:
         process.wait(timeout=timeout)
 
 
@@ -128,7 +149,7 @@ def process_tree_rss(pid: int) -> int:
 
 def kill_processes(processes: Iterable[subprocess.Popen], timeout: float = 5) -> None:
     for process in reversed(list(processes)):
-        if process.poll() is not None:
+        if process.poll() is not None and os.name != "posix":
             continue
         try:
             if os.name == "posix":

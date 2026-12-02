@@ -5,6 +5,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 import { nativeReopen } from './agent-concept-native-reopen.mjs'
+import { bemHeader, rerunSavedSweep, savedSweep, savedSweepOptions } from './agent-platform-sweep.mjs'
 const origin = process.env.WEBVSP_TEST_PAGE ?? 'http://127.0.0.1:5197'
 async function recipes(skill) {
   const source = await readFile(new URL(`../../../../agent/skills/${skill}/references/recipes.md`, import.meta.url), 'utf8')
@@ -141,7 +142,8 @@ print(json.dumps({'wing':wing['geom_id'],'tail':tail['geom_id'],'body':body['geo
     const r=await page.evaluate(async({b64,options})=>{
       const api=window.__webvspIsolated
       const result=await api.runIsolatedNativeAnalysis({bytes:Uint8Array.from(atob(b64),c=>c.charCodeAt(0)),name:'native-check'},options,{timeoutMs:240000})
-      return {...result,products:result.products.map(p=>({name:p.name,size:p.bytes.byteLength}))}
+      return {...result,products:result.products.map(p=>({name:p.name,size:p.bytes.byteLength,
+        ...(p.name.endsWith('.bem') ? {header: new TextDecoder().decode(p.bytes.slice(0,512))} : {})}))}
     },{b64:source,options})
     reports.push({label,...r})
     await writeFile(process.env.WEBVSP_NATIVE_REPORT??'/tmp/webvsp-native-platform.json',JSON.stringify({setup,advanced,reopened,reports},null,2))
@@ -160,6 +162,10 @@ print(json.dumps({'wing':wing['geom_id'],'tail':tail['geom_id'],'body':body['geo
   })
   const bem=await run('blade_element',{analysis:'blade_element',inputs:{PropID:{type:'string',values:[prop.id]},ExportBEMFlag:{type:'int',values:[1]},BEMFileName:{type:'string',values:['/work/native-test.bem']}}},prop.b64)
   assert.ok(bem.products.some(p=>p.name.endsWith('.bem') && p.size>0))
+  const header=bemHeader(Buffer.from(bem.products.find(p=>p.name.endsWith('.bem')).header))
+  assert.equal(header.blades,3)
+  assert.equal(header.diameter,1.6)
+  assert.ok(Math.abs(header.normal[2])===1 && header.normal[0]===0 && header.normal[1]===0)
   const disk=await page.evaluate(async({b64,id})=>{
     const r=await window.__webvspIsolated.buildIsolatedDesign({bytes:Uint8Array.from(atob(b64),c=>c.charCodeAt(0)),name:'actuator'},[{kind:'configure_actuator_disk',target:{geometry_id:id},diameter:1.6,rpm:3000,ct:.1,cp:.05}])
     return r.readback
@@ -170,6 +176,28 @@ print(json.dumps({'wing':wing['geom_id'],'tail':tail['geom_id'],'body':body['geo
   assert.equal(grid.solver_launches,1)
   assert.equal(grid.data.cases.length,16)
   assert.equal(grid.data.cases.filter(c=>c.force_recalculated).length,8)
+  if(process.env.WEBVSP_NATIVE_EVAL_REPLAY==='1') {
+    const withControl=await run('native_control_grid',{analysis:'vspaero_sweep',
+      conditions:{alpha_start_deg:0,alpha_end_deg:2,alpha_points:2},
+      flight_grid:{ beta_deg:[0,2], mach:[.1,.15], reynolds:[1e6,2e6],
+        control:{group_index:0,deflection_deg:[-3,2]} }})
+    const digest=withControl.snapshot_sha256
+    assert.equal(savedSweep([
+      {artifact:{id:'old',type:'native_analysis_json'},record:grid},
+      {artifact:{id:'saved',type:'native_analysis_json'},record:withControl},
+      {artifact:{id:'unrelated',type:'native_analysis_json'},record:{...withControl,snapshot_sha256:'other'}},
+    ],digest).artifact.id,'saved')
+    for (const [label,source] of [['cartesian',grid],['control',withControl]]) {
+      const options=savedSweepOptions(source)
+      assert.equal(options.conditions.alpha_points,2)
+      assert.equal(source.data.cases?.length ?? source.data.runs.flatMap(item=>item.data.cases).length, label==='control' ? 32 : 16)
+      const truth=await page.evaluate(rerunSavedSweep,{b64:setup.b64,options})
+      assert.equal(truth.snapshot_sha256,source.snapshot_sha256)
+      assert.equal(truth.solver_launches,label==='control' ? 2 : 1)
+      reports.push({label:'eval_replay_'+label,source,truth})
+      console.log('PASS independent native replay',label)
+    }
+  }
   const stab=await run('stability',{analysis:'vspaero_stability',conditions:{alpha_start_deg:2,alpha_end_deg:2,alpha_points:1}})
   assert.ok(stab.data.stability.length && stab.data.convergence.length)
   if(process.env.WEBVSP_TEST_SKILL_RECIPES==='1') {

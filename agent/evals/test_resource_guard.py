@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 import resource_guard as guard
 from resource_guard import MIN_AVAILABLE_BYTES, parse_meminfo
@@ -43,10 +45,37 @@ def test_processes_terminate_in_reverse_launch_order(monkeypatch):
     assert seen == ["browser", "server"]
 
 
-def test_outer_benchmark_requests_a_preserved_frozen_tree(tmp_path):
+@pytest.mark.skipif(guard.os.name != "posix", reason="POSIX process groups")
+def test_termination_still_cleans_children_if_the_group_leader_already_exited(monkeypatch):
+    seen = []
+    monkeypatch.setattr(guard.os, "killpg", lambda group, signal: seen.append((group, signal)))
+    process = SimpleNamespace(pid=123, poll=lambda: 1, wait=lambda **_: 1)
+    guard.terminate_process(process)
+    assert seen == [(123, guard.signal.SIGTERM), (123, guard.signal.SIGKILL)]
+
+
+def test_outer_benchmark_only_keeps_frozen_trees_on_request(tmp_path):
     command = platform_command("E1", tmp_path / "out", "480000", tmp_path / "source")
-    assert command[-1] == "--keep-frozen"
+    assert "--keep-frozen" not in command
+    assert "--keep-frozen" in platform_command("E1", tmp_path / "out", "480000", tmp_path / "source", keep_frozen=True)
     assert command[command.index("--cases") + 1] == "E1"
+
+
+def test_readiness_detects_child_exit_without_opening_http(monkeypatch):
+    monkeypatch.setattr(guard.urllib.request, "urlopen", lambda *_a, **_kw: pytest.fail("Child already exited"))
+    with pytest.raises(RuntimeError, match="backend exited 7"):
+        guard.wait_for_http(SimpleNamespace(poll=lambda: 7), "http://localhost", label="backend", timeout=1)
+
+
+def test_readiness_is_bounded_and_rejects_other_service(monkeypatch):
+    from contextlib import nullcontext
+    ticks = iter([0, .01, .02, .03])
+    monkeypatch.setattr(guard.time, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(guard.time, "sleep", lambda _: None)
+    monkeypatch.setattr(guard.urllib.request, "urlopen", lambda *_a, **_kw: nullcontext({"home": "other"}))
+    with pytest.raises(RuntimeError, match="backend did not become ready"):
+        guard.wait_for_http(SimpleNamespace(poll=lambda: None), "http://localhost", label="backend",
+                            timeout=.025, validate=lambda response: response["home"] == "expected")
 
 
 def test_outer_benchmark_uses_strict_dist_preview():
@@ -83,3 +112,38 @@ def test_overlong_tmp_paths_are_normalized():
         assert env["TMPDIR"] == "/tmp"
         assert env["TEMP"] == "/tmp"
     assert env["TMP"] == "/short"
+
+
+def test_backend_readiness_failure_never_launches_browser_or_keeps_case_home(tmp_path, monkeypatch):
+    import sys
+    import run_platform_case as case
+
+    frozen = tmp_path / "frozen"
+    frozen.mkdir()
+    output = tmp_path / "out"
+    monkeypatch.setattr(sys, "argv", ["run_platform_case", "--output", str(output), "--cases", "E1"])
+    monkeypatch.setattr(case.tempfile, "mkdtemp", lambda **_: str(frozen))
+    monkeypatch.setattr(case, "load_env_file", lambda: None)
+    monkeypatch.setattr(case, "require_available_memory", lambda: None)
+    monkeypatch.setattr(case.signal, "signal", lambda *_: None)
+    monkeypatch.setattr(case.logging, "disable", lambda *_: None)
+    for key in ('HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy'):
+        monkeypatch.delenv(key, raising=False)
+    commands, stopped = [], []
+    process = SimpleNamespace(pid=123)
+
+    def start(command, **_):
+        commands.append(command)
+        return process
+
+    def readiness(*_args, **_kwargs):
+        raise RuntimeError("backend did not become ready")
+
+    monkeypatch.setattr(case, "start_process", start)
+    monkeypatch.setattr(case, "wait_for_http", readiness)
+    monkeypatch.setattr(case, "terminate_processes", lambda active, **_: stopped.extend(active))
+    assert case.main() == 1
+    assert len(commands) == 1 and "uvicorn" in commands[0]
+    assert stopped == [process]
+    assert (output / "summary.json").read_text() == "[]"
+    assert not frozen.exists()

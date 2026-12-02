@@ -1,60 +1,188 @@
+from copy import deepcopy
+from pathlib import Path
+import json
+import math
+
+import pytest
+
 from platform_metrics import assess
+
+MANIFEST = json.loads(Path(__file__).with_name('platform-cases.json').read_text())
+CASES = {case['id']: case for case in MANIFEST['cases']}
+SHA = 'a' * 64
+
+
+def evidence(**extra):
+    return {'status': 'done', 'audit': [{'kind': 'model_finished', 'metadata': {}}], 'events': [], 'native': {}, **extra}
+
+
+def failures(spec, sample):
+    return {c['check'] for c in assess(spec, sample)['checks'] if not c['passed']}
+
+
+def save(sample, path, sha=SHA, **model):
+    sample['native'][path] = {'geometry_count': 1, 'sha256': sha, **model}
+    sample['events'].append({'type': 'tool_result', 'payload': {'tool': 'workspace_save_candidate', 'ok': True,
+        'data': {'path': path, 'durability_status': 'verified', 'effect_state': 'committed', 'durable_sha256': sha}}})
+
+
+def entry(rec, artifact_id='native'):
+    return {'artifact': {'type': 'native_analysis_json', 'id': artifact_id}, 'record': rec}
+
+
+def sweep(*, residual=-4, sha=SHA):
+    return {'analysis': 'vspaero_sweep', 'snapshot_sha256': sha, 'effective_inputs': {'sweep': {
+        'AlphaStart': 0, 'AlphaEnd': 2, 'AlphaNpts': 2, 'BetaStart': 0, 'BetaEnd': 0, 'BetaNpts': 1,
+        'MachStart': .1, 'MachEnd': .1, 'MachNpts': 1, 'ReCref': 1e6, 'ReCrefEnd': 2e6, 'ReCrefNpts': 2,
+    }}, 'data': {'cases': [
+        {'alpha_deg': a, 'beta_deg': 0, 'mach': .1, 'reynolds': re, 'cl': .4 + a / 10,
+         'cd': .02, 'cmy': -.01, 'ld': (20 + a * 5) * (1e6 / re), 'log10_max_residual': residual}
+        for a in (0, 2) for re in (1e6, 2e6)
+    ]}}
 
 
 def test_runtime_completion_does_not_prove_saved_geometry():
-    spec={'output_paths':['/work/a.vsp3'],'max_model_calls':3}
-    report=assess(spec,{'status':'done','events':[]})
-    assert not report['passed']
-    assert {'model_calls_recorded','native_reopen:/work/a.vsp3','durable_receipt:/work/a.vsp3'} <= {c['check'] for c in report['checks'] if not c['passed']}
+    spec = {'output_paths': ['/work/a.vsp3'], 'max_model_calls': 3}
+    sample = evidence(audit=[])
+    assert {'model_calls_recorded', 'native_reopen:/work/a.vsp3', 'durable_receipt:/work/a.vsp3'} <= failures(spec, sample)
 
 
-def test_manifest_controls_read_only_question_acceptance():
-    spec={'expected_status':'waiting_question','forbid_design':True,'max_model_calls':3}
-    evidence={'status':'waiting_question','audit':[{'kind':'model_finished','metadata':{}}],
-        'events':[{'type':'question_requested','payload':{}}]}
-    assert assess(spec,evidence)['passed']
-    evidence['events'].append({'type':'tool_call','payload':{'tool':'vsp_python'}})
-    assert not assess(spec,evidence)['passed']
+@pytest.mark.parametrize('tool,action', [
+    ('vsp_python', None), ('vsp_analyze', None), ('design_new_base', None), ('workspace_mkdir', None),
+    ('vsp_base', 'live'), ('workspace', 'save_candidate'), ('workspace', 'plan_cleanup'),
+    ('vsp_design', 'edit'), ('flight_mechanics', 'mission'), ('knowledge', 'memory_propose'),
+])
+def test_read_only_accepts_reads_and_refuses_internal_and_public_effects(tool, action):
+    spec = {'expected_status': 'waiting_question', 'forbid_design': True, 'max_model_calls': 3}
+    sample = evidence(status='waiting_question', events=[
+        {'type': 'question_requested', 'payload': {}},
+        {'type': 'tool_call', 'payload': {'tool': 'workspace', 'args': {'action': 'list'}, 'call_id': 'r'}},
+        {'type': 'tool_result', 'payload': {'tool': 'workspace', 'ok': True, 'call_id': 'r'}},
+        {'type': 'tool_result', 'payload': {'tool': 'kb.search', 'ok': True}},
+    ])
+    assert not failures(spec, sample)
+    sample['events'].append({'type': 'tool_call', 'payload': {'tool': tool, 'args': {'action': action}}})
+    assert failures(spec, sample) == {'read_only_task'}
 
 
-def test_missing_or_bad_native_convergence_is_not_accepted():
-    spec={'required_analyses':['vspaero_sweep'],'max_model_calls':3}
-    evidence={'status':'done','audit':[{'kind':'model_finished','metadata':{}}],
-        'native':{'sweeps':[{'record':{'analysis':'vspaero_sweep','snapshot_sha256':'a','data':{'cases':[{'cd':-.1}]}}}]}}
-    failed={c['check'] for c in assess(spec,evidence)['checks'] if not c['passed']}
-    assert {'aero_finite_positive_drag','aero_convergence_evidence'} <= failed
+def test_evidence_case_requires_project_search_not_any_knowledge_call():
+    spec = CASES['E4']
+    sample = evidence(events=[{'type': 'tool_result', 'payload': {'tool': 'skill.load', 'ok': True}}])
+    assert failures(spec, sample) == {'tool:knowledge.kb_search'}
+    sample['events'].append({'type': 'tool_result', 'payload': {'tool': 'kb.search', 'ok': True}})
+    assert not failures(spec, sample)
 
 
-def test_exports_use_persisted_artifact_metadata_and_require_nonempty_hashes():
-    spec={'required_exports':['svg'],'max_model_calls':3}
-    product={'name':'model.svg','sha256':'a'*64,'size_bytes':128,'artifact_ref':'product'}
-    evidence={'status':'done','audit':[{'kind':'model_finished','metadata':{}}],
-        'native':{'product_verifications':[{'artifact_ref':'product','ok':True}], 'sweeps':[{'record':{'analysis':'export_cad'},
-            'artifact':{'metadata':{'products':[product]}}}]}}
-    assert assess(spec,evidence)['passed']
-    product['size_bytes']=0
-    assert not assess(spec,evidence)['passed']
-    product['size_bytes']=128
-    product.pop('sha256')
-    assert not assess(spec,evidence)['passed']
+def test_final_saved_sweep_is_selected_and_rerun_matches_physical_cases():
+    path = '/work/a.vsp3'
+    spec = {'required_analyses': ['vspaero_sweep'], 'output_paths': [path], 'rerun_saved_sweep': True, 'max_model_calls': 3}
+    sample = evidence()
+    save(sample, path)
+    final = sweep()
+    truth = deepcopy(final)
+    truth['solver_launches'] = 1
+    truth['data']['cases'].reverse()
+    sample['native'].update({'sweeps': [entry(sweep(residual=-1), 'first'), entry(final, 'final'),
+                                       entry(sweep(sha='b' * 64), 'different')],
+                             'independent_native_reruns': [{'path': path, 'artifact_ref': 'final', 'truth': truth}]})
+    assert not failures(spec, sample)
+    truth['data']['cases'][0]['cl'] += .02
+    assert failures(spec, sample) == {'independent_sweep:'+path}
+    truth['data']['cases'][0] = deepcopy(final['data']['cases'][-1])
+    final['data']['cases'][0]['log10_max_residual'] = truth['data']['cases'][-1]['log10_max_residual'] = -1.2
+    assert failures(spec, sample) == {'aero_convergence_evidence'}
+    final['data']['cases'][0]['alpha_deg'] = 9
+    assert {'aero_coverage', 'independent_sweep:'+path} <= failures(spec, sample)
 
-def test_analysis_and_study_lineage_must_match_the_delivered_snapshot():
-    saved = 'a' * 64
-    spec = {'required_analyses': ['vspaero_sweep'], 'required_studies': [{'kind': 'trim', 'max_solver_launches': 10}], 'output_paths': ['/work/a.vsp3'], 'max_model_calls': 3}
-    evidence = {'status': 'done', 'audit': [{'kind': 'model_finished', 'metadata': {}}],
-        'events': [{'type': 'tool_result', 'payload': {'tool': 'workspace_save_candidate', 'ok': True,
-            'data': {'path': 'a.vsp3', 'durability_status': 'verified', 'effect_state': 'committed', 'durable_sha256': saved}}}],
-        'native': {
-            'sweeps': [
-                {'record': {'analysis': 'vspaero_sweep', 'snapshot_sha256': saved, 'data': {'cases': [{'cl': .4, 'cd': .02, 'log10_max_residual': -4}]}}},
-                {'artifact': {'metadata': {'analysis': 'trim', 'snapshot_sha256': saved}}, 'record': {'converged': True, 'solver_launches': 4,
-                    'configuration': {'tolerance': .001, 'alpha_bounds_deg': [-5, 10], 'deflection_bounds_deg': [-15, 15]},
-                    'residuals': {'cl': 0, 'cmy': 0}, 'alpha_deg': 2, 'deflection_deg': 0}},
-            ],
-            '/work/a.vsp3': {'geometry_count': 1, 'sha256': saved},
-        }}
-    assert assess(spec, evidence)['passed']
-    evidence['native']['sweeps'][0]['record']['snapshot_sha256'] = 'b' * 64
-    failed = {check['check'] for check in assess(spec, evidence)['checks'] if not check['passed']}
-    assert 'analysis_lineage:vspaero_sweep' in failed
 
+def test_control_rerun_cannot_swap_or_omit_a_deflection():
+    path = '/work/controlled.vsp3'
+    spec = {'output_paths': [path], 'rerun_saved_sweep': True, 'max_model_calls': 3}
+    sample = evidence()
+    save(sample, path)
+    config = {'group_index': 0, 'deflection_deg': [-2, 3]}
+    source = {**sweep(), 'effective_inputs': {'flight_grid': {'control': config}},
+              'data': {'runs': [{**sweep(), 'control': {'group_index': 0, 'deflection_deg': value}}
+                                for value in config['deflection_deg']]}}
+    truth = {**deepcopy(source), 'solver_launches': 2}
+    sample['native'].update({'sweeps': [entry(source)], 'independent_native_reruns': [
+        {'path': path, 'artifact_ref': 'native', 'truth': truth}]})
+    assert not failures(spec, sample)
+    truth['data']['runs'].reverse()
+    assert failures(spec, sample) == {'independent_sweep:'+path}
+    truth['data']['runs'].pop()
+    assert failures(spec, sample) == {'independent_sweep:'+path}
+
+
+def test_exports_require_downloaded_bytes_with_verified_hashes():
+    spec = {'required_exports': ['svg'], 'max_model_calls': 3}
+    item = {'name': 'model.svg', 'sha256': SHA, 'size_bytes': 128, 'artifact_ref': 'product'}
+    sample = evidence(native={'product_verifications': [{'artifact_ref': 'product', 'ok': True}],
+        'sweeps': [{'record': {'analysis': 'export_cad'}, 'artifact': {'metadata': {'products': [item]}}}]})
+    assert not failures(spec, sample)
+    item['size_bytes'] = 0
+    assert failures(spec, sample) == {'export:svg'}
+    item['size_bytes'] = 128
+    item.pop('sha256')
+    assert failures(spec, sample) == {'export:svg'}
+
+
+def test_lineage_and_standard_trim_evidence_cannot_be_faked_by_success_status():
+    path = '/work/a.vsp3'
+    rule = {'kind': 'trim', 'max_solver_launches': 10, 'sample_bounds': [[-5, 10], [-15, 15]]}
+    spec = {'required_analyses': ['vspaero_sweep'], 'required_studies': [rule], 'output_paths': [path], 'max_model_calls': 3}
+    sample = evidence()
+    save(sample, path)
+    best = {'x': [2, 0], 'cl': .4, 'cmy': 0, 'cd': .02, 'ld': 20, 'log10_max_residual': -4}
+    report = {'converged': True, 'solver_launches': 4, 'best': best, 'samples': [best],
+              'configuration': {'required_cl': .4, 'tolerance': .001, 'alpha_bounds_deg': [-5, 10], 'deflection_bounds_deg': [-15, 15]},
+              'residuals': {'cl': 0, 'cmy': 0}, 'alpha_deg': 2, 'deflection_deg': 0}
+    first = sweep()
+    sample['native']['sweeps'] = [entry(first), {'artifact': {'metadata': {'analysis': 'trim', 'snapshot_sha256': SHA}}, 'record': report}]
+    assert not failures(spec, sample)
+    first['snapshot_sha256'] = 'b' * 64
+    best['log10_max_residual'] = math.nan
+    best['cl'] = .6
+    assert {'analysis_lineage:vspaero_sweep', 'study_history', 'trim_residuals', 'study_standard_residual'} <= failures(spec, sample)
+
+
+def test_e3_uses_projected_span_and_active_leading_edge_panel():
+    spec = {**CASES['E3'], 'protected_names': [], 'preserve_controls_and_sets': False}
+    sample = evidence()
+    section = {'shape': 7, 'Camber': .02, 'CamberLoc': .4, 'ThickChord': .12, 'surface_index': 0}
+    parms = [
+        {'name': 'TotalProjectedSpan', 'group': 'WingGeom', 'value': 5},
+        {'name': 'TotalSpan', 'group': 'WingGeom', 'value': 5.2},
+        {'name': 'TotalArea', 'group': 'WingGeom', 'value': 2.2},
+        {'name': 'Sweep', 'group': 'XSec_1', 'value': 15, 'active': True},
+        {'name': 'Sweep', 'group': 'XSec_0', 'value': 70, 'active': False},
+        {'name': 'Sweep_Location', 'group': 'XSec_1', 'value': 0, 'active': True},
+    ]
+    save(sample, spec['output_paths'][0], geometries=[{'name': 'Wing', 'native_parameters': parms,
+                                                      'airfoils': [section, deepcopy(section)]}])
+    assert not failures(spec, sample)
+    parms[0]['value'], parms[1]['value'] = 4.9, 5
+    section['CamberLoc'] = .5
+    parms[-1]['value'] = .25
+    assert failures(spec, sample) == {'geometry:0', 'geometry:2', 'geometry:4'}
+
+
+def test_e8_checks_second_run_events_and_saved_z_delta():
+    spec = dict(CASES['E8'], required_tools=[], required_studies=[])
+    baseline, best, raised = spec['output_paths']
+    sample = evidence(turns=[{'run_id': 'first'}, {'run_id': 'second'}])
+    for path, sha, height in ((baseline, 'a', 0), (best, 'b', .1), (raised, 'c', .3)):
+        save(sample, path, sha, geometries=[{'name': 'Wing', 'id': 'wing',
+            'native_parameters': [{'name': 'Z_Rel_Location', 'group': 'XForm', 'value': height}]}])
+    delivered = sample['events'][-1]
+    delivered['run_id'] = 'second'
+    sample['native'].update(hashes_after_turn_one={baseline: 'a', best: 'b'}, hashes_after={baseline: 'a', best: 'b'})
+    sample['events'].extend([{'run_id': 'first', 'type': 'tool_call', 'payload': {'tool': 'vsp_study'}},
+                             {'run_id': 'second', 'type': 'tool_call', 'payload': {'tool': 'vsp_python'}}])
+    assert not failures(spec, sample)
+    sample['events'].append({'run_id': 'second', 'type': 'tool_result', 'payload': {'tool': 'vsp_python', 'data': {'solver_launches': 1}}})
+    sample['native']['hashes_after'][best] = 'd'
+    sample['native'][raised]['geometries'][0]['native_parameters'][0]['value'] = .2
+    delivered['run_id'] = 'first'
+    assert failures(spec, sample) == {'history:no_second_turn_solver', 'history_unchanged:'+best,
+                                      'geometry_delta:Z_Rel_Location', 'history:second_turn_delivery'}
