@@ -1,4 +1,5 @@
-FROM ghcr.io/astral-sh/uv:0.11.10 AS uv
+ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.11.10
+FROM ${UV_IMAGE} AS uv
 FROM python:3.12-slim
 COPY --from=uv /uv /usr/local/bin/uv
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 UV_LINK_MODE=copy \
@@ -10,8 +11,7 @@ RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-ext
     && mkdir /data && chown webvsp:webvsp /data
 COPY --chown=webvsp:webvsp agent/backend/app/ ./app/
 COPY --chown=webvsp:webvsp agent/skills/ /app/skills/
-RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-extra dev \
-    && chmod -R a+rX /app/app /app/skills
+RUN chmod -R a+rX /app/app /app/skills
 USER webvsp
 EXPOSE 8765
 HEALTHCHECK --interval=15s --timeout=5s --start-period=15s --retries=4 \

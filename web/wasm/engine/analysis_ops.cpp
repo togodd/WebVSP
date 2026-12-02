@@ -323,7 +323,7 @@ return Result( j.id, "", "{\"version\":1,\"max_ids\":32,\"max_id_bytes\":128,\"m
             return Result( j.id, "Unknown result ID", "" );
         std::set< string > seen;
         string objects;
-        LiveTreeAppend( j.a, seen, objects );
+        LiveTreeAppend( j.a, seen, objects, 0 );
         return Result( j.id, "", "{\"root\":" + Quote( j.a ) + ",\"objects\":[" + objects + "]}" );
     }
         }();

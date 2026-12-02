@@ -14,8 +14,12 @@ string IntArrayJson( const vector< int > &values )
     return out + "]";
 }
 
-// Live result reads have no diagnostic-sized limits; the transport caps the whole
-// response instead. They still fail closed on absurd sizes and non-finite values.
+// Result-tree reads are bounded independently of the transport so one dense
+// analysis cannot grow the WASM heap by hundreds of MB before a reply is sent.
+constexpr size_t LIVE_TREE_MAX_BYTES = 256 * 1024;
+constexpr size_t LIVE_TREE_MAX_NODES = 64;
+constexpr size_t LIVE_TREE_MAX_VALUES = 4096;
+constexpr int LIVE_TREE_MAX_DEPTH = 8;
 
 
 
@@ -93,41 +97,72 @@ string LiveTreeValue( const NameValData *data )
     if ( !data ) return "null";
     switch ( data->GetType() )
     {
-    case vsp::INT_DATA: return IntArrayJson( data->GetIntData() );
+    case vsp::INT_DATA:
+    {
+        if ( data->GetIntData().size() > LIVE_TREE_MAX_VALUES ) return "null";
+        const string out = IntArrayJson( data->GetIntData() );
+        return out.empty() ? "null" : out;
+    }
     case vsp::DOUBLE_DATA:
     {
-        string out = "[";
         const auto &values = data->GetDoubleData();
-        for ( size_t i = 0; i < values.size(); ++i ) out += ( i ? "," : "" ) + LiveTreeNumber( values[i] );
+        if ( values.size() > LIVE_TREE_MAX_VALUES ) return "null";
+        string out = "[";
+        for ( size_t i = 0; i < values.size(); ++i )
+        {
+            out += ( i ? "," : "" ) + LiveTreeNumber( values[i] );
+            if ( out.size() > LIVE_TREE_MAX_BYTES ) return "null";
+        }
         return out + "]";
     }
-    case vsp::STRING_DATA: return StrArray( data->GetStringData() );
+    case vsp::STRING_DATA:
+    {
+        const auto &values = data->GetStringData();
+        if ( values.size() > LIVE_TREE_MAX_VALUES ) return "null";
+        string out = StrArray( values );
+        return out.size() > LIVE_TREE_MAX_BYTES ? "null" : out;
+    }
     case vsp::VEC3D_DATA:
     {
-        string out = "[";
         const auto &values = data->GetVec3dData();
+        if ( values.size() > LIVE_TREE_MAX_VALUES ) return "null";
+        string out = "[";
         for ( size_t i = 0; i < values.size(); ++i )
         {
             out += ( i ? "," : "" ) + string( "[" ) + LiveTreeNumber( values[i].x() ) + "," +
                    LiveTreeNumber( values[i].y() ) + "," + LiveTreeNumber( values[i].z() ) + "]";
+            if ( out.size() > LIVE_TREE_MAX_BYTES ) return "null";
         }
         return out + "]";
     }
     case vsp::INT_MATRIX_DATA:
     {
-        string out = "[";
         const auto &rows = data->GetIntMatData();
-        for ( size_t r = 0; r < rows.size(); ++r ) out += ( r ? "," : "" ) + IntArrayJson( rows[r] );
+        if ( rows.size() > LIVE_TREE_MAX_VALUES ) return "null";
+        string out = "[";
+        for ( size_t r = 0; r < rows.size(); ++r )
+        {
+            const string row = IntArrayJson( rows[r] );
+            if ( row.empty() ) return "null";
+            out += ( r ? "," : "" ) + row;
+            if ( out.size() > LIVE_TREE_MAX_BYTES ) return "null";
+        }
         return out + "]";
     }
     case vsp::DOUBLE_MATRIX_DATA:
     {
-        string out = "[";
         const auto &rows = data->GetDoubleMatData();
+        if ( rows.size() > LIVE_TREE_MAX_VALUES ) return "null";
+        string out = "[";
         for ( size_t r = 0; r < rows.size(); ++r )
         {
+            if ( rows[r].size() > LIVE_TREE_MAX_VALUES ) return "null";
             out += ( r ? "," : "" ) + string( "[" );
-            for ( size_t c = 0; c < rows[r].size(); ++c ) out += ( c ? "," : "" ) + LiveTreeNumber( rows[r][c] );
+            for ( size_t c = 0; c < rows[r].size(); ++c )
+            {
+                out += ( c ? "," : "" ) + LiveTreeNumber( rows[r][c] );
+                if ( out.size() > LIVE_TREE_MAX_BYTES ) return "null";
+            }
             out += "]";
         }
         return out + "]";
@@ -249,9 +284,10 @@ vector< uint8_t > LiveBinaryField( const NameValData *data, size_t row, size_t o
     return out;
 }
 
-void LiveTreeAppend( const string &id, std::set< string > &seen, string &out )
+void LiveTreeAppend( const string &id, std::set< string > &seen, string &out, int depth )
 {
-    if ( id.empty() || seen.count( id ) ) return;
+    if ( id.empty() || seen.count( id ) || depth > LIVE_TREE_MAX_DEPTH ||
+         seen.size() >= LIVE_TREE_MAX_NODES || out.size() >= LIVE_TREE_MAX_BYTES ) return;
     Results *result = ResultsMgrSingleton::getInstance().FindResultsPtr( id );
     if ( !result ) return;
     seen.insert( id );
@@ -264,18 +300,23 @@ void LiveTreeAppend( const string &id, std::set< string > &seen, string &out )
         const int count = result->GetNumData( name );
         for ( int index = 0; index < count; ++index )
         {
+            if ( out.size() >= LIVE_TREE_MAX_BYTES ) break;
             NameValData *data = result->FindPtr( name, index );
             if ( !data ) continue;
             if ( !first ) out += ",";
             first = false;
             out += "{\"name\":" + Quote( name ) + ",\"type\":" + std::to_string( data->GetType() ) +
                    ",\"index\":" + std::to_string( index ) + ",\"value\":" + LiveTreeValue( data ) + "}";
-            if ( data->GetType() == vsp::STRING_DATA )
-                for ( const string &child : data->GetStringData() ) if ( ResultsMgrSingleton::getInstance().FindResultsPtr( child ) ) children.push_back( child );
+            if ( data->GetType() == vsp::STRING_DATA && children.size() < LIVE_TREE_MAX_NODES )
+                for ( const string &child : data->GetStringData() ) if ( ResultsMgrSingleton::getInstance().FindResultsPtr( child ) ) { children.push_back( child ); if ( children.size() >= LIVE_TREE_MAX_NODES ) break; }
         }
     }
     out += "]}";
-    for ( const string &child : children ) LiveTreeAppend( child, seen, out );
+    for ( const string &child : children )
+    {
+        if ( out.size() >= LIVE_TREE_MAX_BYTES || seen.size() >= LIVE_TREE_MAX_NODES ) break;
+        LiveTreeAppend( child, seen, out, depth + 1 );
+    }
 }
 
 

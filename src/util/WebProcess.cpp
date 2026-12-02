@@ -32,6 +32,7 @@ std::map< int, Proc > g_Procs;
 std::string g_Requests; // JSON objects, comma separated
 int g_NextId = 10000;
 constexpr size_t MAX_PROC_OUTPUT = 2 * 1024 * 1024;
+constexpr size_t MAX_PROC_RECORDS = 128;
 
 std::string Quote( const std::string &s )
 {
@@ -81,6 +82,14 @@ int WebProcess::Start( const std::string &cmd, const std::vector< std::string > 
     std::lock_guard< std::mutex > lock( g_Mutex );
     int id = g_NextId++;
     g_Procs[id] = Proc();
+    if ( g_Procs.size() > MAX_PROC_RECORDS )
+    {
+        for ( auto it = g_Procs.begin(); it != g_Procs.end() && g_Procs.size() > MAX_PROC_RECORDS; )
+        {
+            if ( !it->second.running ) it = g_Procs.erase( it );
+            else ++it;
+        }
+    }
     Request( "{\"t\":\"spawn\",\"id\":" + std::to_string( id ) + ",\"cmd\":" + Quote( cmd ) + ",\"args\":" + a +
              ",\"cwd\":" + Quote( cwd ) + "}" );
     return id;

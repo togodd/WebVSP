@@ -29,6 +29,8 @@ services:
     build:
       context: .
       dockerfile: deploy/docker/agent.Dockerfile
+      args:
+        UV_IMAGE: ${WEBVSP_UV_IMAGE:-ghcr.io/astral-sh/uv:0.11.10}
     # Match the host account that owns the bind-mounted data directory so the
     # container does not leave root-owned SQLite files behind.
     user: "${WEBVSP_UID:-1000}:${WEBVSP_GID:-1000}"

@@ -325,6 +325,11 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
       channel.port1.close()
       channel.port2.close()
       active?.terminate()
+      // Emscripten threads keep their linear-memory views alive until the
+      // runtime releases them. Ask it explicitly before the worker is retired.
+      try {
+        ;(vsp as VspModule & { PThread?: { terminateAllThreads?: () => void } }).PThread?.terminateAllThreads?.()
+      } catch { /* the worker is going away regardless */ }
     },
   }
 }
