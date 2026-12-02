@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 import json
+import re
 
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
@@ -302,7 +303,8 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
         registry.validate(target, arguments)
     except (ValidationError, ValueError) as error:
         raise ToolError(str(error)[:1200], **invalid_argument) from error
-    if target == 'geometry_inspect' and str(arguments.get('model_ref', '')).startswith(('base_', 'candidate_')):
+    model_ref = str(arguments.get('model_ref') or '')
+    if target == 'geometry_inspect' and re.fullmatch(r'(?:base_|candidate_)?[0-9a-f]{32}', model_ref):
         raise ToolError('Frozen refs require vsp_inspect(action="candidate", candidate_ref=...).', code='FROZEN_SNAPSHOT')
     return call.model_copy(update={'name': target, 'arguments': deepcopy(arguments)})
 

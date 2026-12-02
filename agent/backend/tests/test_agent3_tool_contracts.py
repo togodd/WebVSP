@@ -108,3 +108,30 @@ def test_wire_outline_does_not_weaken_native_validation_and_contract_is_discover
     schema = reply.data['schema']
     assert schema['required'] == ['family', 'code']
     assert not Draft202012Validator(schema).is_valid({'family': 'naca5', 'code': 'abcd'})
+
+def test_frozen_ref_without_prefix_is_rejected_before_geometry_read(tmp_path):
+    with pytest.raises(ToolError) as error:
+        resolve_call(registry(tmp_path, True), ToolCall(name='vsp_inspect', arguments={
+            'action': 'geometry',
+            'model_ref': 'a' * 32,
+            'geometry_id': 'wing',
+            'include': ['parameters'],
+        }))
+    assert error.value.data['code'] == 'FROZEN_SNAPSHOT'
+
+
+def test_ask_user_bounds_labels_and_descriptions_before_interrupt():
+    from pydantic import ValidationError
+    from app.agent3.task_state import QuestionArgs
+
+    with pytest.raises(ValidationError):
+        QuestionArgs.model_validate({'question': 'Pick', 'options': [
+            {'id': 'a', 'label': 'x' * 81},
+            {'id': 'b', 'label': 'B'},
+        ]})
+    with pytest.raises(ValidationError):
+        QuestionArgs.model_validate({'question': 'Pick', 'options': [
+            {'id': 'a', 'label': 'A', 'description': 'x' * 241},
+            {'id': 'b', 'label': 'B'},
+        ]})
+
