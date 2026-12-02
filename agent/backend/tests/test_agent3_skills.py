@@ -331,13 +331,17 @@ def test_every_executable_skill_recipe_matches_the_live_tool_contract(tmp_path):
     from app.agent3.model_tools import resolve_call
     from app.agent3.models import ToolCall
     from app.agent3.store import AgentStore
+    from app.agent3.tool_output import project_output
     from app.agent3.tools_impl import build_registry
+    from app.artifacts.store import ArtifactStore
+    from app.domain.schemas import Project
     from app.store.sqlite_store import Database
 
     database = Database(tmp_path / "recipes.db")
     database.init()
+    database.save_project(Project(id="project", name="Recipe validation"))
     runtime = SimpleNamespace(
-        state=SimpleNamespace(database=database),
+        state=SimpleNamespace(database=database, artifacts=ArtifactStore(tmp_path / "artifacts")),
         store=AgentStore(tmp_path / "agents.db"),
         _browser_binding=True,
         _browser_session="session",
@@ -345,7 +349,18 @@ def test_every_executable_skill_recipe_matches_the_live_tool_contract(tmp_path):
     )
     registry = build_registry(runtime, "project")
     recipes = []
-    for path in sorted((Path(__file__).resolve().parents[2] / "skills").glob("*/SKILL.md")):
+    skills_root = Path(__file__).resolve().parents[2] / "skills"
+    skills.ensure_builtin_skills(runtime.store)
+    for path in skills_root.glob("*/SKILL.md"):
+        assert path.stat().st_size < 2800
+        call = resolve_call(registry, ToolCall(name="knowledge", arguments={
+            "action": "skill_load", "name": path.parent.name,
+        }))
+        loaded = registry.execute(call, "thread")
+        assert loaded.ok and loaded.data.get("body"), loaded
+        projected, truncated = project_output(loaded.model_dump())
+        assert not truncated and json.loads(projected)["data"]["body"] == loaded.data["body"]
+    for path in sorted([*skills_root.glob("*/SKILL.md"), *skills_root.glob("*/references/*.md")]):
         text = path.read_text(encoding="utf-8")
         for match in re.finditer(r'Recipe: ([a-z_]+)(?:\(action="([a-z_]+)"\))?\n```json\n(.*?)\n```', text, re.S):
             recipes.append((path.parent.name, match.group(1), json.loads(match.group(3))))
@@ -353,4 +368,7 @@ def test_every_executable_skill_recipe_matches_the_live_tool_contract(tmp_path):
     for skill, tool, payload in recipes:
         resolved = resolve_call(registry, ToolCall(name=tool, arguments=payload))
         assert resolved.name, skill
+        if tool == "flight_mechanics":
+            proof = registry.execute(resolved, "thread")
+            assert proof.ok, proof
 

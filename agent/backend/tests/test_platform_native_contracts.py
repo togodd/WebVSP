@@ -66,6 +66,8 @@ def test_model_sets_and_candidate_children_are_validated_receipts():
     })
     assert model.sets[0].geometry_ids == ['g1']
     receipt = InspectionReceipt.model_validate({
-        'snapshot_sha256': 'a' * 64, 'children': ['g2'], 'total': 0,
+        'snapshot_sha256': 'a' * 64, 'children': ['g2'],
+        'sets': [{'index': 3, 'name': 'Wing', 'geometry_ids': ['g1']}], 'total': 0,
     })
     assert receipt.children == ['g2']
+    assert receipt.sets[0].geometry_ids == ['g1']

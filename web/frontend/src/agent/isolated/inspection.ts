@@ -194,6 +194,19 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
     const page = <T>(items: T[]) => items.slice(query.offset, query.offset + query.limit)
     const next = (total: number) =>
       query.offset + query.limit < total ? query.offset + query.limit : null
+    let sets: IsolatedDesignInspection['sets']
+    if (query.include?.includes('sets')) {
+      const count = await call<number>('liveNumSets')
+      if (!Number.isInteger(count) || count < 0) throw new Error('Invalid native geometry set count')
+      const geometryIds = new Set(geoms.map(geom => geom.id))
+      sets = await Promise.all(Array.from({ length: Math.min(64, count) }, async (_, index) => {
+        const [name, members] = await Promise.all([
+          call<string>('liveSetName', '', '', index),
+          call<string[]>('liveGeomSetAtIndex', '', '', index),
+        ])
+        return { index, name, geometry_ids: members.filter(id => geometryIds.has(id)) }
+      }))
+    }
     let analysis_settings: DesignParameter[] | undefined
     if (query.include_analysis_settings) {
       const container = await sweepSettingContainer()
@@ -221,7 +234,7 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
       }
       return { snapshot_sha256: snapshotSha256, container_id: id,
         container_name: await model.api<string>('GetContainerName', 'S', id),
-        parameters: page(rows), analysis_settings, total: rows.length, next_offset: next(rows.length) }
+        parameters: page(rows), analysis_settings, ...(sets ? { sets } : {}), total: rows.length, next_offset: next(rows.length) }
     }
     if (query.geometry_ids?.length) {
       // One call for the whole aircraft: a caller checking every part should not pay a
@@ -264,6 +277,7 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
       return {
         snapshot_sha256: snapshotSha256,
         parts,
+        ...(sets ? { sets } : {}),
         total: parts.length,
         next_offset: null,
       }
@@ -326,6 +340,7 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
           ...(detached.has(geom.id) ? { detached: true } : {}),
         })),
         analysis_settings,
+        ...(sets ? { sets } : {}),
         total: geoms.length,
         next_offset: next(geoms.length),
       }
@@ -455,6 +470,7 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
       section_id,
       parameters: parms,
       analysis_settings,
+      ...(sets ? { sets } : {}),
       ...(ambiguousNames?.length ? { ambiguous_parameter_names: ambiguousNames } : {}),
       ...(unmatchedNames?.length ? { unmatched_parameter_names: unmatchedNames } : {}),
       ...(bbox ? { bbox } : {}),

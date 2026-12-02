@@ -82,10 +82,10 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
             # The catalogue must fit the model-visible ToolMessage budget. If the
             # full body would force the projection to truncate the section index,
             # return the index alone and let the model request one section.
-            oversized = len(json.dumps(result_data, ensure_ascii=False)) > 3000
+            oversized = len(json.dumps(result_data, ensure_ascii=False).encode("utf-8")) > 3000
             if oversized and requested is None:
                 index["body"] = None
-                index["next_action"] = "Call skill_load again with section=<index> from sections."
+                index["next_action"] = "Call knowledge(action=\"skill_load\", name=..., section=<index>) next."
                 result_data = {**result_data, **index}
             elif oversized:
                 raise ToolError("This section is too large for one model observation; split the source skill into smaller headings.",

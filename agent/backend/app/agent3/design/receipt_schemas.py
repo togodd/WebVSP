@@ -74,6 +74,12 @@ class CatalogSurface(Strict):
     xsecs: list[Identifier]
 
 
+class InspectionSet(Strict):
+    index: int = Field(ge=0, le=999)
+    name: str
+    geometry_ids: list[Identifier] = Field(default_factory=list, max_length=512)
+
+
 class InspectionReceipt(Strict):
     snapshot_sha256: str
     container_id: Identifier | None = None
@@ -93,6 +99,8 @@ class InspectionReceipt(Strict):
     )
     # Native child geometry IDs when include=["children"] asked for them.
     children: list[Identifier] | None = Field(default=None, max_length=128)
+    # Native named-set membership when include=["sets"] asked for it.
+    sets: list[InspectionSet] | None = Field(default=None, max_length=64)
     # World-coordinate bounds of the queried geometry when include=["bbox"] asked for them.
     bbox: BBox | None = None
     # Every part's origin and headline totals, so one call describes the whole aircraft.

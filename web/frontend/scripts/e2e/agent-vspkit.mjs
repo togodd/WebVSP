@@ -1,9 +1,23 @@
 // L0 integration: real isolated WASM/Pyodide, native readback and independent reopen.
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { readFile, writeFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 import { nativeReopen } from './agent-concept-native-reopen.mjs'
 const origin = process.env.WEBVSP_TEST_PAGE ?? 'http://127.0.0.1:5197'
+async function recipes(skill) {
+  const source = await readFile(new URL(`../../../../agent/skills/${skill}/references/recipes.md`, import.meta.url), 'utf8')
+  return [...source.matchAll(/^Recipe: (\w+)(?:\(action="\w+"\))?\n```json\n([\s\S]*?)\n```/gm)]
+    .map(([, tool, json]) => ({ tool, args: JSON.parse(json) }))
+}
+const modeling = await recipes('openvsp-native-modeling')
+const aerodynamic = await recipes('aero-stability-analysis')
+const getRecipe = (list, tool) => {
+  const recipe = list.find(item => item.tool === tool)
+  assert.ok(recipe, `Missing ${tool} recipe`)
+  return recipe.args
+}
 assert.ok(['127.0.0.1','localhost'].includes(new URL(origin).hostname))
 assert.ok(process.env.WEBVSP_TEST_PROD === '1' || !['8090','8765'].includes(new URL(origin).port))
 const browser = await chromium.launch({ executablePath:process.env.WEBVSP_TEST_CHROMIUM, args:['--no-sandbox'] })
@@ -12,7 +26,7 @@ try {
   const page = await context.newPage()
   page.on('pageerror', e=>console.error('PAGE',String(e)))
   await page.goto(origin+'/?python=1&viewport=off')
-  await page.waitForFunction(()=>!!window.__webvspIsolated,null,{timeout:90000})
+  await page.waitForFunction(()=>!!window.__webvspIsolated&&!!window.__webvspFileIO,null,{timeout:90000})
   const setup = await page.evaluate(async()=>{
     const api=window.__webvspIsolated, blank=await api.captureBlankDesignBase()
     const built=await api.runIsolatedPython({bytes:blank.bytes,name:'native-sdk'},`
@@ -36,6 +50,33 @@ print(json.dumps({'wing':wing['geom_id'],'tail':tail['geom_id'],'body':body['geo
     return {b64:btoa(text),sha:built.snapshotSha256,ids:JSON.parse(built.stdout.trim().split('\n').at(-1)),summary:built.model_summary}
   })
   console.log('PASS native SDK construction/discovery/sets/mass/controls')
+  const recipe=await page.evaluate(async({design, python, inspection, save})=>{
+    const api=window.__webvspIsolated, blank=await api.captureBlankDesignBase()
+    const built=await api.buildIsolatedDesign({bytes:blank.bytes,name:design.label},design.operations,{timeoutMs:120000})
+    const scripted=await api.runIsolatedPython({bytes:blank.bytes,name:'skill-python'},python.code,'skill-python',{
+      max_solver_launches:python.max_solver_launches,solver:false,timeoutMs:120000,
+    })
+    const geometry=built.readback.find(row=>row.kind==='add_geometry')?.geometry_id
+    const inspected=await api.inspectIsolatedDesign({bytes:built.bytes,name:design.label},{
+      geometry_ids:inspection.geometry_ids.map(()=>geometry),include:['sets'],offset:0,limit:20})
+    const fileIO=window.__webvspFileIO
+    const encode=bytes=>{
+      let text='';for(const b of bytes)text+=String.fromCharCode(b)
+      return btoa(text)
+    }
+    const path=save.path.replace(/^\/work\//,'')
+    const savedPath=await fileIO.put(path,encode(built.bytes))
+    const saved=await fileIO.read(savedPath)
+    return {readback:built.readback,geometry,sets:inspected.sets,shape:inspected.parts?.[0]?.geometry.type,
+      scripted:scripted.stdout.trim(),saved,expected:encode(built.bytes)}
+  },{design:getRecipe(modeling,'vsp_design'),python:getRecipe(modeling,'vsp_python'),
+    inspection:getRecipe(modeling,'vsp_inspect'),save:getRecipe(modeling,'workspace')})
+  assert.equal(recipe.shape,'Wing')
+  assert.ok(recipe.readback.some(row=>row.kind==='set_parameter'&&row.parameters?.some(p=>p.name==='TotalSpan'&&Math.abs(p.actual-3)<1e-9)))
+  assert.ok(Array.isArray(recipe.sets)&&recipe.sets[0].geometry_ids.includes(recipe.geometry),'candidate named sets are not readable')
+  assert.ok(recipe.scripted,'Python recipe did not return a native geometry ID')
+  assert.equal(recipe.saved,recipe.expected)
+  console.log('PASS skill recipe parameters and candidate named sets')
   const advanced=await page.evaluate(async({b64,ids})=>{
     const api=window.__webvspIsolated,bytes=Uint8Array.from(atob(b64),c=>c.charCodeAt(0))
     const built=await api.buildIsolatedDesign({bytes,name:'advanced'},[
@@ -95,6 +136,32 @@ print(json.dumps({'wing':wing['geom_id'],'tail':tail['geom_id'],'body':body['geo
   assert.equal(grid.data.cases.filter(c=>c.force_recalculated).length,8)
   const stab=await run('stability',{analysis:'vspaero_stability',conditions:{alpha_start_deg:2,alpha_end_deg:2,alpha_points:1}})
   assert.ok(stab.data.stability.length && stab.data.convergence.length)
+  if(process.env.WEBVSP_TEST_SKILL_RECIPES==='1') {
+    const [sweep, pitch]=aerodynamic.filter(item=>item.tool==='vsp_analyze').map(item=>item.args.options)
+    const sweepReceipt=await run('skill_sweep',sweep)
+    assert.equal(sweepReceipt.data.cases.length,sweep.conditions.alpha_points)
+    const pitchReceipt=await run('skill_pitch',pitch)
+    assert.equal(pitchReceipt.data.stability.length,pitch.conditions.alpha_points)
+    const backend=fileURLToPath(new URL('../../../../agent/backend/',import.meta.url))
+    const config=getRecipe(aerodynamic,'vsp_trim')
+    const code=execFileSync(process.env.WEBVSP_EVAL_PYTHON||`${backend}.venv/bin/python`,['-c',
+      'import sys; from app.agent3.design.study_tool import TrimInput, study_code; print(study_code(TrimInput.model_validate_json(sys.stdin.read())))',
+    ],{cwd:backend,input:JSON.stringify(config),encoding:'utf8'})
+    const result=await page.evaluate(async({b64,code,budget})=>{
+      const api=window.__webvspIsolated
+      const bytes=Uint8Array.from(atob(b64),c=>c.charCodeAt(0))
+      const output=await api.runIsolatedPython({bytes,name:'skill-trim'},code,'skill-trim',{
+        max_solver_launches:budget,solver:true,timeoutMs:300000,
+      })
+      return {stdout:output.stdout,solver_launches:output.solver_launches}
+    },{b64:setup.b64,code,budget:config.max_evaluations})
+    const receipt=JSON.parse(result.stdout.split('\n').find(line=>line.startsWith('WEBVSP_STUDY_REPORT=')).split('=').slice(1).join('='))
+    assert.ok(result.solver_launches>0 && result.solver_launches<=config.max_evaluations)
+    assert.ok(receipt.native_trim?.iterations?.length,JSON.stringify(receipt.native_trim))
+    assert.ok(receipt.converged ? Object.values(receipt.residuals).every(value=>Math.abs(value)<=config.tolerance) : receipt.failure?.message)
+    reports.push({label:'skill_trim',...receipt,solver_launches:result.solver_launches})
+    console.log('PASS native skill trim receipt',receipt.converged ? 'trim verified within recipe tolerance' : 'bounded failure reported')
+  }
   if(process.env.WEBVSP_NATIVE_ALL_MODES==='1') {
     for(const stability_mode of ['pitch','adjoint']) await run('stability_'+stability_mode,{analysis:'vspaero_stability',stability_mode,conditions:{alpha_start_deg:2,alpha_end_deg:2,alpha_points:1}})
     // Rate modes run 128 native time steps. Use a deliberately coarse wing to

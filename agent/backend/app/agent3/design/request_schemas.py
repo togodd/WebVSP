@@ -263,7 +263,7 @@ class InspectCandidate(CandidateRef):
     include: list[Identifier] | None = Field(
         default=None,
         max_length=8,
-        description="Ignored; accepted for symmetry with model geometry inspection.",
+        description="Optional extras for candidate reads: bbox, children and native named sets.",
     )
     parameter_names: list[Identifier] | None = Field(
         default=None,

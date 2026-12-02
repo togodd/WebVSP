@@ -280,6 +280,8 @@ export interface IsolatedDesignInspection {
   /** Requested names that the native catalogue does not contain. */
   unmatched_parameter_names?: string[]
   analysis_settings?: DesignParameter[]
+  /** Native named-set membership when include=["sets"] asked for it. */
+  sets?: Array<{ index: number; name: string; geometry_ids: string[] }>
   fleet?: Array<{
     id: string
     name: string

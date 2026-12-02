@@ -40,6 +40,8 @@ class InspectionTools:
             },
             InspectionReceipt,
         )
+        if (reply.sets is not None) != ("sets" in (args.include or [])):
+            raise _invalid_host(detail="Native named-set inspection did not match the request")
         if args.geometry_ids is not None:
             if reply.parts is None or reply.snapshot_sha256 != item.content_hash:
                 raise _invalid_host(detail="batch read returned no parts")
@@ -61,6 +63,7 @@ class InspectionTools:
                     "parts": [
                         part.model_dump(exclude_none=True) for part in reply.parts
                     ],
+                    **({"sets": [item.model_dump() for item in reply.sets]} if reply.sets is not None else {}),
                     **({"missing": missing} if missing else {}),
                 },
             )

@@ -86,6 +86,7 @@ export interface ConsoleSession {
  */
 export interface PythonSessionEffects {
   call(op: string, a?: string, b?: string, value?: number): Promise<unknown>
+  prepareNativeTrim?(configuration: string): boolean
   workspace(): Promise<unknown>
   begin(): () => void
   persist(): Promise<void>
@@ -162,6 +163,9 @@ export async function runPythonSession(effects: PythonSessionEffects, mode: 'scr
       if (op === 'geom_parent') return pythonEngineCall('liveGeomParent', textArg('geom_id'))
       if (op === 'geom_children') return pythonEngineCall('liveGeomChildren', textArg('geom_id'))
       if (op === 'geom_parm_ids') return pythonEngineCall('geomParmIDs', textArg('geom_id'))
+      if (op === 'native_trim_prepare' && effects.prepareNativeTrim) {
+        return effects.prepareNativeTrim(JSON.stringify(args))
+      }
       const issueFileOp = (engineOp: string, a = '', b = '', value = 0) => {
         if (finished || poisoned) throw new WasmEngineError(400, 'Probe stopped', 'not_written')
         dispatchedWrite = currentWriteIssued = true
@@ -596,7 +600,6 @@ export async function runPythonSession(effects: PythonSessionEffects, mode: 'scr
           const encoder = new TextEncoder()
           return `${items.length};` + items.map(item => `${encoder.encode(item).length}:${item}`).join('')
         }
-        if (op === 'native_trim_prepare') return live('agentNativeTrimPrepare', JSON.stringify(args))
         if (op === 'live_find_geom_parms') {
           const keyword = args.keyword
           if (typeof keyword !== 'string' || keyword.includes('\0') || new TextEncoder().encode(keyword).length > 1024)

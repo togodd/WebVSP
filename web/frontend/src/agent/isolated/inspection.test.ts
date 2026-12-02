@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { ModelQueries } from './model'
 import type { DesignParameter } from './types'
 import {
   isWingSourceStationParameter,
@@ -6,6 +7,7 @@ import {
   parameterQueryTerms,
   rankParameters,
   selectInspectionParameters,
+  createInspector,
 } from './inspection'
 
 describe('parameter query matching', () => {
@@ -116,6 +118,37 @@ describe('parameter query matching', () => {
     expect(exactOnly.parameters.map((parameter) => parameter.id)).toEqual([
       'total',
       'root',
+    ])
+  })
+
+  it('returns native named-set membership for a frozen candidate', async () => {
+    const call = async (op: string, _id = '', _b = '', value = 0) => {
+      if (op === 'liveNumSets') return 2
+      if (op === 'liveSetName') return value === 0 ? 'All' : 'Lifting surfaces'
+      if (op === 'liveGeomSetAtIndex') return value === 1 ? ['wing'] : ['wing', 'detached']
+      if (op === 'geomXSecs') return [{ id: 'surface', xsecs: [] }]
+      throw new Error(`Unexpected native call ${op}`)
+    }
+    const model = {
+      call,
+      getParms: async () => [],
+      getSurfaces: async () => [],
+      parameterIds: async () => [],
+      geometryTreeWithOrigins: async () => ({ geoms: [{ id: 'wing', type: 'WING', name: 'Wing' }] }),
+      sweepSettingContainer: async () => 'settings',
+      settingParm: async () => { throw new Error('not used') },
+      sweepConfigKeys: [],
+      containerId: async () => 'container',
+      containerParms: async () => [],
+      api: async () => '',
+    } as unknown as ModelQueries
+    const inspect = createInspector(model, 'a'.repeat(64))
+    const result = await inspect({
+      geometry_id: 'wing', include: ['sets'], offset: 0, limit: 20,
+    })
+    expect(result.sets).toEqual([
+      { index: 0, name: 'All', geometry_ids: ['wing'] },
+      { index: 1, name: 'Lifting surfaces', geometry_ids: ['wing'] },
     ])
   })
 })
