@@ -1,5 +1,6 @@
 """The LangChain engine runs the agent, carries approvals and writes its events."""
 from __future__ import annotations
+from tests.agent3_helpers import platform_calls
 
 import tempfile
 import time
@@ -33,11 +34,11 @@ class ToolThenAnswer(BaseChatModel):
         if saw_tool:
             reply = AIMessage(content="记住了：优先电动。")
         else:
-            reply = AIMessage(content="", tool_calls=[{
+            reply = AIMessage(content="", tool_calls=platform_calls([{
                 "name": self.tool_name,
                 "args": {"text": "优先电动", "kind": "preference"},
                 "id": "call_test_1",
-            }])
+            }]))
         return ChatResult(generations=[ChatGeneration(message=reply)])
 
 
@@ -130,7 +131,7 @@ def test_reused_tool_call_ids_are_made_unique_before_dispatch():
                 return ChatResult(generations=[ChatGeneration(message=AIMessage(content="done"))])
             calls = [{"name": "calculate", "args": {"expression": "1+1"}, "id": "call_same"},
                      {"name": "calculate", "args": {"expression": "2+2"}, "id": "call_same"}]
-            return ChatResult(generations=[ChatGeneration(message=AIMessage(content="", tool_calls=calls))])
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content="", tool_calls=platform_calls(calls)))])
 
     with _client(DuplicateIds()) as client:
         state = client.app.state.agent
@@ -194,9 +195,9 @@ def test_parallel_approval_replay_does_not_duplicate_pending_cards():
         def _generate(self, messages, **kwargs):
             if any(isinstance(message, ToolMessage) for message in messages):
                 return super()._generate(messages, **kwargs)
-            return ChatResult(generations=[ChatGeneration(message=AIMessage(content='', tool_calls=[
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content='', tool_calls=platform_calls([
                 {'name': 'memory_propose', 'id': f'proposal_{n}', 'args': {'text': f'Preference {n}', 'kind': 'preference'}} for n in range(2)
-            ]))])
+            ])))])
 
     with _client(TwoApprovals()) as client:
         state = client.app.state.agent
@@ -217,15 +218,15 @@ def test_native_agent_stops_after_repeated_no_progress_without_using_the_batch_c
 
     class StuckModel(ToolThenAnswer):
         def _generate(self, messages, **kwargs):
-            if not any(isinstance(message, ToolMessage) and message.name == "skill_load" for message in messages):
-                return ChatResult(generations=[ChatGeneration(message=AIMessage(content='', tool_calls=[{
-                    'name': 'skill_load', 'id': 'load-method', 'args': {'name': 'vsp-parameters'},
-                }]))])
-            attempts = sum(isinstance(message, ToolMessage) and message.name == "design_candidate_create"
+            if not any(isinstance(message, ToolMessage) and message.name == "knowledge" for message in messages):
+                return ChatResult(generations=[ChatGeneration(message=AIMessage(content='', tool_calls=platform_calls([{
+                    'name': 'skill_load', 'id': 'load-method', 'args': {'name': 'openvsp-native-modeling'},
+                }])))])
+            attempts = sum(isinstance(message, ToolMessage) and message.name == "vsp_design"
                            for message in messages)
-            return ChatResult(generations=[ChatGeneration(message=AIMessage(content='', tool_calls=[{
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content='', tool_calls=platform_calls([{
                 'name': 'design_candidate_create', 'id': f'failed_{attempts}', 'args': {'base_ref': 'same'},
-            }]))])
+            }])))])
 
     dispatched = []
     def registry_factory(runtime, project_id):
@@ -234,9 +235,9 @@ def test_native_agent_stops_after_repeated_no_progress_without_using_the_batch_c
             dispatched.append(args)
             return ToolResult(call_id='', ok=False, error='cannot fit panel', data={'code': 'BUILD_FAILED'})
         registry.register(ToolSpec(name='design_candidate_create', family='design', effect='artifact', description='Build'), fail)
-        registry.register(ToolSpec(name='skill_load', family='skill', effect='read', description='Load method'),
+        registry.register(ToolSpec(name='skill.load', family='skill', effect='read', description='Load method'),
                           lambda args: ToolResult(call_id='', ok=True, summary='loaded',
-                                                  data={'name': 'vsp-parameters'}))
+                                                  data={'name': 'openvsp-native-modeling'}))
         return registry
 
     monkeypatch.setattr('app.agent3.tools_impl.build_registry', registry_factory)

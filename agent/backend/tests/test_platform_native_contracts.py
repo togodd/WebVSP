@@ -1,0 +1,55 @@
+"""L0: native receipts fail closed; compact messages remain bounded Unicode JSON."""
+import json
+from pydantic import TypeAdapter
+import pytest
+from app.agent3.design.operation_schemas import Operation
+from app.agent3.design.request_schemas import CreateCandidate
+from app.agent3.design.receipt_schemas import ReadOperation
+from app.agent3.design.validation import _verify_readback
+from app.agent3.engineering.contracts import ScopeError
+from app.agent3.tool_output import project_output
+
+
+@pytest.mark.parametrize('operation,details', [
+    ({'kind':'set_driver_group','section_index':1,'drivers':[1,5,6]}, {'section_index':1,'drivers':[1,5,6]}),
+    ({'kind':'rescale_wing','projected_span':5.0}, {'previous_area':2,'previous_projected_span':4,'area':2,'projected_span':5,'total_chord':.4}),
+    ({'kind':'add_fea_struct'}, {'structure_id':'struct','structure_index':0,'requested_surface_index':0,'skin':True}),
+    ({'kind':'add_fea_part','structure_index':0,'part_type':1}, {'structure_id':'struct','structure_index':0,'part_id':'part','part_type':1}),
+    ({'kind':'configure_actuator_disk','diameter':1.0,'rpm':3000.0,'ct':.1,'cp':.05}, {'disk_id':'disk','RotorDiameter':1,'RotorRPM':3000,'RotorCT':.1,'RotorCP':.05}),
+])
+def test_advanced_native_operations_require_scope_and_matching_readback(operation, details):
+    op = TypeAdapter(Operation).validate_python({**operation,'target':{'geometry_id':'wing'}})
+    good = ReadOperation(kind=op.kind, geometry_id='wing', details=details)
+    _verify_readback([op],[good])
+    for bad in [good.model_copy(update={'geometry_id':'foreign'}), good.model_copy(update={'details':{}})]:
+        with pytest.raises(ScopeError):
+            _verify_readback([op],[bad])
+
+
+def test_geometry_analysis_checks_both_native_targets_and_local_ref_order():
+    op = {'kind':'add_geometry_analysis','primary':{'geometry_id':'wing'},'secondary':{'geometry_id':'body'}}
+    parsed = TypeAdapter(Operation).validate_python(op)
+    _verify_readback([parsed],[ReadOperation(kind=parsed.kind,details={'analysis_id':'analysis','primary':'wing','secondary':'body'})])
+    with pytest.raises(ScopeError):
+        _verify_readback([parsed],[ReadOperation(kind=parsed.kind,details={'analysis_id':'analysis','primary':'foreign','secondary':'body'})])
+    with pytest.raises(ValueError, match='preceding'):
+        CreateCandidate(base_ref='a'*32,operations=[{**op,'primary':{'ref':'future'}}])
+
+
+def test_large_unicode_python_output_keeps_stdout_identity_and_usage_within_bytes():
+    payload = {'ok':True,'summary':'返回结果','data':{'stdout':'飞机'*10000,'candidate_ref':'candidate',
+        'snapshot_sha256':'a'*64,'solver_launches':2,'other':[{'value':'中'*500}]*100}}
+    content, truncated = project_output(payload)
+    data = json.loads(content)['data']
+    assert truncated and len(content.encode()) <= 3500
+    assert data['stdout'] and data['candidate_ref']=='candidate' and data['solver_launches']==2
+    assert payload['data']['stdout'] == '飞机'*10000
+
+
+def test_extremely_wide_digest_and_batch_stays_bounded_and_marks_reduction():
+    payload = {'ok':True,'data':{'digest':{str(i):'中'*500 for i in range(100)},
+        'analyses':[{'artifact_ref':'a','cases':list(range(400))}]*4,'artifact_ref':'full'}}
+    content,truncated = project_output(payload)
+    assert truncated and len(content.encode()) <= 3500
+    data = json.loads(content)
+    assert data['truncated'] and data['data']['artifact_ref']=='full'

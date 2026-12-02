@@ -206,19 +206,6 @@ def test_large_snapshot_is_fetched_in_bounded_chunks(fixture):
     assert all(args["length"] <= 1024 * 1024 for args in reads)
 
 
-def test_a_base_snapshot_can_be_analyzed_as_the_baseline(fixture):
-    runtime, browser, _ = fixture
-    registry = tools(runtime)
-    base = base_capture(registry)
-    frozen = runtime.state.database.get_artifact(base["base_ref"])
-    frozen.metadata["geometry_count"] = 1
-    runtime.state.database.save_artifact(frozen)
-    result = run(registry, "candidate_analyze", candidate_ref=base["base_ref"],
-                 conditions={"alpha_start_deg": -2, "alpha_end_deg": 2, "alpha_points": 3})
-    assert result.ok, result
-    assert result.data["design_identity"]["role"] == "baseline"
-    assert result.data["design_identity"]["kind"] == "baseline"
-    assert result.data["inputs"]["snapshot_sha256"] == base["snapshot_sha256"]
 
 
 def test_a_base_snapshot_is_readable_by_candidate_inspect(fixture):
@@ -347,19 +334,6 @@ def test_candidate_accepts_large_operation_and_readback_batches(fixture, count):
         assert len(browser.calls) == calls
 
 
-def test_analysis_binds_candidate_digest_grid_and_project(fixture):
-    runtime, browser, tasks = fixture
-    registry = tools(runtime)
-    candidate = make_candidate(registry)
-    reply = checked(run(registry, "candidate_analyze", candidate_ref=candidate["candidate_ref"], conditions=GRID))
-    assert reply["run_id"] == "solver" and reply["task_id"] == "solver"
-    assert reply["inputs"]["candidate_ref"] == candidate["candidate_ref"]
-    assert reply["inputs"]["snapshot_sha256"] == candidate["snapshot_sha256"]
-    assert reply["inputs"]["conditions"] == GRID
-    assert tasks[0]["task_type"] == TaskType.isolated_vspaero
-    assert tasks[0]["project_id"] == "p" and tasks[0]["payload"]["inputs"] == reply["inputs"]
-    assert browser.calls[-1][1]["snapshot_base64"] == encoded(b"candidate")["snapshot_base64"]
-    assert not registry.needs_approval(registry.get("design_candidate_analyze"))
 
 
 def test_candidate_catalog_returns_native_values_for_the_exact_snapshot(fixture):
@@ -409,36 +383,8 @@ def test_candidate_catalog_returns_native_values_for_the_exact_snapshot(fixture)
     assert run(registry, "candidate_inspect", **args).data["error"]["code"] == "INVALID_HOST_RESPONSE"
 
 
-def test_candidate_preview_never_returns_meshes_to_model(fixture):
-    runtime, browser, _ = fixture
-    registry = tools(runtime)
-    candidate = make_candidate(registry)
-    url = "engineering_design_candidate_preview"
-    browser.override[url] = {"shown": True, "snapshot_sha256": candidate["snapshot_sha256"],
-                             "surface_count": 2, "vertex_count": 96}
-    args = {"candidate_ref": candidate["candidate_ref"]}
-    result = checked(run(registry, "candidate_preview", **args))
-    assert result["shown"] and result["effect_state"] == "no_change" and "snapshot_base64" not in result
-    assert result["live_model_unchanged"] is True and result["model_ref"]
-    preview_call = next(args for api, args in browser.calls if api == url)
-    assert preview_call["snapshot_sha256"] == candidate["snapshot_sha256"]
-    browser.override[url]["snapshot_sha256"] = "0" * 64
-    assert run(registry, "candidate_preview", **args).data["error"]["code"] == "INVALID_HOST_RESPONSE"
 
 
-def test_candidate_solver_settings_are_validated_and_frozen(fixture):
-    runtime, browser, tasks = fixture
-    registry = tools(runtime)
-    candidate = make_candidate(registry)
-    args = {"candidate_ref": candidate["candidate_ref"], "conditions": GRID}
-    calls = len(browser.calls)
-    for invalid in ({"RedirectFile": "/work/a"}, {"MachStart": "0.145"}, {"WakeNumIter": 1}):
-        assert run(registry, "candidate_analyze", **args, analysis_settings=invalid).data["error"]["code"] == "INVALID_ARGUMENT"
-    assert len(browser.calls) == calls
-    overrides = {"MachStart": 0.145, "ReCref": 3_500_000, "Vinf": 50, "WakeNumIter": 4}
-    checked(run(registry, "candidate_analyze", **args, analysis_settings=overrides))
-    assert browser.calls[-1][1]["analysis_settings"] == overrides
-    assert tasks[0]["payload"]["inputs"]["analysis_settings"] == overrides
 
 
 def test_apply_requires_fresh_approval_and_reports_stale_no_effect(fixture):
@@ -679,9 +625,9 @@ def test_ref_wing_readback_must_name_the_requested_geometry(fixture):
 
 
 def test_analysis_settings_accept_the_native_bref_cref_spelling():
-    from app.agent3.design_tools import AnalysisSettings
-    mapped = AnalysisSettings.model_validate({"Sref": 27.9, "Bref": 9.96, "Cref": 3.0}).model_dump(exclude_none=True)
-    assert mapped == {"Sref": 27.9, "bref": 9.96, "cref": 3.0}
+    from app.agent3.design.analysis_tool import NativeOptions
+    mapped = NativeOptions(analysis='vspaero_sweep', settings={"Sref": 27.9, "bref": 9.96, "cref": 3.0}).settings
+    assert mapped == {"Sref": 27.9, "bref": 9.96, "cref": 3.0, "RefFlag": 0}
 
 
 def test_targets_may_be_addressed_by_name(fixture):
@@ -1395,10 +1341,10 @@ def test_render_views_refuses_forged_image_dimensions(fixture):
         'bounds': {'min': [0,0,0], 'max': [1,2,3]}, 'grid_spacing': 1, 'length_unit': 'm',
         'image': {'name': 'engineering-views.png', **encoded(png), 'snapshot_size': len(png)}}
     args = {'snapshot_ref': base['base_ref'], 'annotations': {'length_unit': 'm'}}
-    result = checked(registry.execute(ToolCall(name='vsp_render_views', arguments=args), 'thread'))
+    result = checked(registry.execute(ToolCall(name='vsp_render', arguments=args), 'thread'))
     assert result['width'] == 512
     browser.override['engineering_design_render_views']['width'] = 1024
-    assert not registry.execute(ToolCall(name='vsp_render_views', arguments=args), 'thread').ok
+    assert not registry.execute(ToolCall(name='vsp_render', arguments=args), 'thread').ok
 
 
 def test_python_receipt_is_compact_and_full_output_is_retrievable(fixture):
@@ -1424,15 +1370,3 @@ def test_python_receipt_is_compact_and_full_output_is_retrievable(fixture):
     assert [{k: row[k] for k in ('id', 'name', 'type')} for row in full['geometries']] == geometries
     assert full['model_summary']['vspaero']['Sref'] == 1.5
     assert 'snapshot_base64' not in full
-
-
-def test_model_facing_native_tools_retain_signatures_and_freestream_contracts(fixture):
-    from app.agent3.model_tools import model_specs
-    runtime, _, _ = fixture
-    specs = {spec.name: spec for spec in model_specs(tools(runtime))}
-    assert "wing(...)['geom_id']" in specs['vsp_python'].description
-    assert 'max_width=None,max_height=None' in specs['vsp_python'].description
-    assert 'native pitch gains are [+1,-1]' in specs['vsp_python'].description
-    assert 'FreestreamPropChoice=0' in specs['vsp_analyze'].description
-    assert 'MachStart/BetaStart go in settings' in specs['vsp_analyze'].description
-    assert 'inherits' in specs['vsp_trim_solve'].description.lower()

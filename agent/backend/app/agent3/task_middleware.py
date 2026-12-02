@@ -153,45 +153,6 @@ class EngineeringContextMiddleware(AgentMiddleware):
         record(result)
         return result
 
-    @staticmethod
-    def _loaded_skill_names(state: Any) -> set[str]:
-        messages = state.get("messages") if isinstance(state, dict) else getattr(state, "messages", None)
-        loaded: set[str] = set()
-        for message in messages or []:
-            if not isinstance(message, ToolMessage) or message.name != "skill_load" or getattr(message, "status", None) == "error":
-                continue
-            candidates: list[Any] = []
-            artifact = getattr(message, "artifact", None)
-            if isinstance(artifact, dict) and artifact.get("ok") is False:
-                continue
-            if isinstance(artifact, dict):
-                candidates.append(artifact.get("data"))
-            try:
-                content = json.loads(message.content) if isinstance(message.content, str) else None
-            except (TypeError, ValueError):
-                content = None
-            if isinstance(content, dict) and content.get("ok") is not False:
-                candidates.append(content.get("data"))
-            for data in candidates:
-                name = data.get("name") if isinstance(data, dict) else None
-                if isinstance(name, str) and name:
-                    loaded.add(name)
-        return loaded
-
-    def _successful_skills(self, state: Any) -> set[str]:
-        # Summarization can remove ToolMessages. A completed method load is a
-        # durable thread fact, not a permission, and must survive compaction/resume.
-        loaded = getattr(self.owner, '_successful_skill_names', None)
-        if loaded is None:
-            loaded=set()
-            store=getattr(self.owner,'store',None)
-            thread=getattr(self.owner,'_thread_id',None)
-            if store is not None and thread:
-                loaded.update(store.successful_skill_names(thread))
-            self.owner._successful_skill_names=loaded
-        loaded.update(self._loaded_skill_names(state))
-        return loaded
-
     def wrap_tool_call(self, request, handler):
         from app.agent3.model_tools import resolve_call
         from app.agent3.models import ToolCall
@@ -205,7 +166,7 @@ class EngineeringContextMiddleware(AgentMiddleware):
                 name,args=actual.name,actual.arguments
             except ToolError:
                 return handler(request)  # Schema validation dispatches no action.
-        if name in {'vsp_analyze','vsp_trim_solve','vsp_design_study','vsp_dynamic_modes'}:
+        if name in {'vsp_analyze','vsp_trim','vsp_study','vsp_dynamic_modes'}:
             self.owner._engineering_phase='analysis'
         elif name in {'design_candidate_create','design_component_edit','vsp_python'}:
             self.owner._engineering_phase='design'
@@ -214,7 +175,7 @@ class EngineeringContextMiddleware(AgentMiddleware):
             task=self.tasks.ensure_task(self.owner._thread_id,self.owner._project_id,self.owner._request_text)
         def refused(code,message):
             return ToolMessage(content=json.dumps({'ok':False,'code':code,'message':message,'task_status':task['status']}),tool_call_id=proposed['id'],name=proposed['name'],status='error',artifact={'ok':False,'tool':name})
-        if task['status'] != 'active' and name not in {'task_context','artifact_get','__schema__'}:
+        if task['status'] != 'active' and name not in {'task_context','artifact_get'}:
             return refused('TASK_NOT_ACTIVE','Resolve the suspended task before dispatching work.')
         key=f"{self.owner._run_id}:{proposed['id']}"
         saved=self.tasks.find_receipt(task['id'],name,args,key)
@@ -226,20 +187,22 @@ class EngineeringContextMiddleware(AgentMiddleware):
         analyses = None
         if name in {'vsp_analyze'} and isinstance(args.get('analyses'), list):
             analyses = [item for item in args['analyses'] if isinstance(item, str)]
-        if name in {'analysis_submit','design_candidate_analyze','vsp_analyze','vsp_dynamic_modes','vsp_trim_solve','vsp_design_study'}:
+        if name in {'vsp_analyze','vsp_dynamic_modes','vsp_trim','vsp_study'}:
             costs['analysis'] = max(1, len(analyses)) if analyses else 1
-        if name in {'python.run','vsp_python','vsp_trim_solve','vsp_design_study'}:
+        if name in {'vsp_python','vsp_trim','vsp_study'}:
             costs['python']=1
-        if name in {'vsp_trim_solve','vsp_design_study','vsp_python'}:
+        if name == 'vsp_python':
+            costs['solver'] = args.get('max_solver_launches', 0)
+        if name in {'vsp_trim','vsp_study'}:
             costs['solver']=args.get('max_evaluations',40)
-            if name=='vsp_design_study' and {args.get('metric'),*(c.get('metric') for c in args.get('constraints',[]))} <= {'TotalArea','TotalSpan'}:
+            if name=='vsp_study' and {args.get('metric'),*(c.get('metric') for c in args.get('constraints',[]))} <= {'TotalArea','TotalSpan'}:
                 costs['solver']=0
-        if name in {'vsp_analyze','analysis_submit','design_candidate_analyze'}:
+        if name in {'vsp_analyze'}:
             options=args.get('options',{})
             solver_analyses = len([item for item in (analyses or []) if item.startswith('vspaero')]) if analyses else None
             if solver_analyses or (analyses is None and options.get('analysis','vspaero_sweep').startswith('vspaero')):
                 grid=options.get('flight_grid') or {}
-                cases=len(grid.get('beta_deg') or [0])*len(grid.get('mach') or [0])*len((grid.get('control') or {}).get('deflection_deg') or [0])
+                cases=len((grid.get('control') or {}).get('deflection_deg') or [0])
                 costs['solver']=cases*(solver_analyses or 1)
         try:
             reservation=self.tasks.reserve_bundle(task['id'],costs,key)
@@ -257,11 +220,11 @@ class EngineeringContextMiddleware(AgentMiddleware):
         data=artifact.get('data') or {}
         used={}
         if ok and isinstance(data,dict):
-            if data.get('reused') is True:
+            if data.get('reused') is True or data.get('cache_hit') is True:
                 used.update(analysis=0,solver=0)
             actual=data.get('solver_launches')
             if type(actual) is int and 0<=actual<=costs.get('solver',0):used['solver']=actual
-        elif isinstance(data,dict) and data.get('solver_usage_verified') is True and data.get('effect_state') == 'no_change':
+        elif isinstance(data,dict) and data.get('solver_usage_verified') is True and data.get('effect_state') in {'no_change','committed'}:
             actual=data.get('solver_launches')
             if type(actual) is int and 0<=actual<=costs.get('solver',0):used['solver']=actual
         self.tasks.settle_bundle(task['id'],reservation,'succeeded' if ok else 'failed',used)

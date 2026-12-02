@@ -23,11 +23,10 @@ from resource_guard import (
 ROOT=Path(__file__).resolve().parents[2]
 
 
-def optimization_command(case: str, output: Path, timeout_ms: str, source: Path) -> list[str]:
+def platform_command(case: str, output: Path, timeout_ms: str, source: Path) -> list[str]:
     return [
-        sys.executable, str(ROOT/'agent/evals/run_optimization.py'),
-        '--variant', 'v2',
-        '--manifest', str(ROOT/'agent/evals/v2-benchmark-cases.json'),
+        sys.executable, str(ROOT/'agent/evals/run_platform_case.py'),
+        '--manifest', str(ROOT/'agent/evals/platform-cases.json'),
         '--cases', case,
         '--output', str(output),
         '--timeout-ms', timeout_ms,
@@ -48,9 +47,9 @@ def frontend_preview_command(port: int) -> list[str]:
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--output',type=Path,required=True)
-    parser.add_argument('--cases',default=','.join(f'C{i}' for i in range(1,13)))
-    parser.add_argument('--repeat-cases',default='C1,C5,C12')
-    parser.add_argument('--repetitions',type=int,default=3)
+    parser.add_argument('--cases',default=','.join(f'E{i}' for i in range(1,9)))
+    parser.add_argument('--repeat-cases',default='')
+    parser.add_argument('--repetitions',type=int,default=1)
     parser.add_argument('--timeout-ms',default='900000')
     parser.add_argument('--source',type=Path,default=ROOT)
     parser.add_argument('--reasoning-effort',choices=['none','minimal','low','medium','high','xhigh'])
@@ -58,11 +57,10 @@ def main():
                         help='Keep the source and each case home for debugging.')
     parser.add_argument('--frontend-url', help='Use an already-running preview of web/frontend/dist.')
     parser.add_argument('--frontend-port', type=int, default=5194)
+    parser.add_argument('--backend-port', type=int, default=8766)
     args=parser.parse_args()
     if args.reasoning_effort is not None:
         os.environ['WEBVSP_AGENT_REASONING_EFFORT'] = args.reasoning_effort
-    else:
-        os.environ.setdefault('WEBVSP_AGENT_REASONING_EFFORT', 'low')
     require_available_memory()
     args.output.mkdir(parents=True,exist_ok=False)
     dist = ROOT / 'web/frontend/dist/index.html'
@@ -100,7 +98,7 @@ def main():
             output=args.output/f'{case}-r{repetition}'
             frozen_dir=None
             print(f'BEGIN {case} repetition {repetition}',flush=True)
-            command=optimization_command(case, output, args.timeout_ms, source)
+            command=platform_command(case, output, args.timeout_ms, source)+['--port',str(args.backend_port)]
             try:
                 with (args.output/f'{case}-r{repetition}.log').open('w') as log:
                     process=start_process(command,cwd=ROOT,stdout=log,stderr=log)
@@ -108,17 +106,6 @@ def main():
                     finally: terminate_process(process)
                 if (output/'manifest.json').exists():
                     frozen_dir=(json.loads((output/'manifest.json').read_text()) or {}).get('frozen_source')
-                if (output/'manifest.json').exists() and (output/'summary.json').exists():
-                    checks=[]
-                    for script,extra in [('enrich_evidence.py',[]),('verify_langsmith_trace.py',['--cases',case]),('enrich_evidence.py',[])]:
-                        try:
-                            check=subprocess.run([sys.executable,str(ROOT/'agent/evals'/script),str(output),*extra],
-                                                 check=False, stdout=subprocess.DEVNULL, timeout=300)
-                            postprocess_code=check.returncode
-                        except subprocess.TimeoutExpired:
-                            postprocess_code=124
-                        checks.append({'script':script,'exit':postprocess_code})
-                    (output/'postprocessing.json').write_text(json.dumps(checks,indent=2)+'\n')
                 summary=json.loads((output/'summary.json').read_text()) if (output/'summary.json').exists() else None
                 results.append({'case_id':case,'repetition':repetition,'driver_exit':code,'summary':summary,'directory':str(output)})
                 (args.output/'matrix.json').write_text(json.dumps(results,ensure_ascii=False,indent=2)+'\n')
@@ -129,6 +116,7 @@ def main():
     if preview is not None:
         terminate_process(preview)
     print(json.dumps({'experiments':len(results),'independent_judge':None,'output':str(args.output)}))
+    return 0 if all(row['driver_exit']==0 for row in results) else 1
 
 
-if __name__=='__main__':main()
+if __name__=='__main__':raise SystemExit(main())

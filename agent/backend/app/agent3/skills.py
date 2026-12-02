@@ -1,8 +1,8 @@
-"""Skills: versioned methods with declared permissions and an isolated trial.
+"""Skills: versioned methods with declared permissions and package validation.
 
 A skill is a method, not a grant. Installing records the package and its declared
 `allowed-tools`; nothing runs at install time. Upgrading shows what changed, requires
-a trial against fixtures, and enabling a new version does not alter a running thread.
+package validation, and enabling a new version does not alter a running thread.
 Revoking is immediate: the next tool call is checked against the current grants.
 
 Effective permission = platform allows ∩ project grant ∩ run scope ∩ skill request.
@@ -21,15 +21,15 @@ from app.agent3.store import AgentStore
 
 NAME = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
-# This project runs skills in the page's Pyodide session: Python only, no shell,
-# no Node, no compiled helpers.
+# Historical Python sources can be stored and reviewed. Current methods never
+# execute package scripts; trial/enable enforce that policy separately.
 ALLOWED_SUFFIXES = {".md", ".txt", ".json", ".yaml", ".yml", ".csv", ".py"}
 FORBIDDEN_SUFFIXES = {".sh", ".bash", ".zsh", ".ps1", ".js", ".mjs", ".cjs", ".ts",
                       ".rb", ".go", ".rs", ".c", ".cc", ".cpp", ".jar", ".exe", ".bat"}
 
 
 def validate_package(skill_dir: Path) -> None:
-    """Every executable in a skill must be Python; reject anything else by name."""
+    """Accept documentation/data and historical Python, never other executables."""
     for path in skill_dir.rglob("*"):
         if not path.is_file():
             continue
@@ -37,7 +37,7 @@ def validate_package(skill_dir: Path) -> None:
         if suffix in FORBIDDEN_SUFFIXES:
             raise ValueError(
                 f"skill 只能包含 Python 脚本；发现 {path.name}。"
-                "本项目的 Skill 在页面 Pyodide 中运行，没有 shell 或 Node")
+                "Skill 仅作为方法文档加载，不提供 shell 或 Node 执行")
         if suffix not in ALLOWED_SUFFIXES:
             raise ValueError(f"不支持的文件类型：{path.name}")
         if suffix == ".py":
@@ -49,29 +49,9 @@ def validate_package(skill_dir: Path) -> None:
 # step with the registered specs; names that do not exist teach the model to call
 # tools that will fail.
 KNOWN_PERMISSIONS = {
-    "vsp_python", "vsp_analyze", "vsp_render_views", "vsp_design_study", "vsp_trim_solve",
-    "vsp_mission", "vsp_dynamic_modes", "engineering_prior_catalog",
-    # shared / legacy backend
-    "model.inspect", "model.read_params", "analysis.status",
-    "kb.search", "asset.list", "skill.list", "skill.load", "skill.run",
-    "workspace.read", "workspace.write", "python.run", "memory.propose",
-    "sizing.estimate", "performance.evaluate", "report.build",
-    "verifier.run", "capability_find", "context_get",
-    # task and numeric helpers
-    "constraint_analysis", "sizing_estimate_general", "stability_trim", "geometry_comp_mass",
-    "calculate", "atmosphere", "tail_sizing", "ask_user", "tool_group_activate",
-    "task_context", "task_update", "task_budget",
-    # browser-bound engineering
-    "model_open", "model_inspect", "geometry_inspect", "analysis_submit",
-    "analysis_get_run", "analysis_list", "analysis_cancel", "operation_get_receipt",
-    "evidence_verify", "artifact_build_report", "artifact_get",
-    # browser-bound design and workspace
-    "design_snapshot", "design_new_base", "design_candidate_create",
-    "design_component_edit", "design_candidate_list", "design_candidate_compare",
-    "design_candidate_inspect", "design_candidate_analyze", "design_candidate_preview",
-    "design_candidate_apply", "workspace_save_candidate", "workspace_mkdir",
-    "workspace_list", "workspace_read", "workspace_plan_change",
-    "workspace_apply_change", "workspace_restore", "workspace_write_text",
+    'vsp_inspect', 'vsp_base', 'vsp_design', 'vsp_compare', 'vsp_python',
+    'vsp_analyze', 'vsp_trim', 'vsp_study', 'vsp_render', 'flight_mechanics',
+    'engineering_math', 'workspace', 'knowledge', 'task_update', 'ask_user',
 }
 
 
@@ -100,86 +80,8 @@ def _is_builtin_path(store: AgentStore, target_root: Path, raw: str) -> bool:
     return any(_is_under(target_root, path) for path in _builtin_candidates(store, raw))
 
 
-# Legacy names remain loadable, but the active catalogue has six orthogonal methods.
-BUILTIN_ALIASES = {
-    "aircraft-conceptual-workflow": "aircraft-sizing",
-    "constraint-and-sizing": "aircraft-sizing",
-    "wing-sizing-check": "aircraft-sizing",
-    "mass-budget-check": "aircraft-sizing",
-    "vsp-modeling-recipes": "openvsp-modeling",
-    "vsp-parameters": "openvsp-modeling",
-    "existing-model-redesign": "openvsp-modeling",
-    "aircraft-layout": "aircraft-configurations",
-    "airfoil-and-planform": "aerodynamics-analysis",
-    "vspaero-result-audit": "aerodynamics-analysis",
-    "conventional-aircraft": "aircraft-configurations",
-    "flying-wing-bwb": "aircraft-configurations",
-    "canard-twin-boom": "aircraft-configurations",
-    "supersonic-concept": "aircraft-configurations",
-    "evtol-propulsion": "aircraft-configurations",
-    "evidence-and-requirements": "engineering-verification",
-    "engineering-methods": "engineering-verification",
-    "capability-discovery": "engineering-verification",
-    "requirements-shaping": "engineering-verification",
-    "evidence-validation": "engineering-verification",
-}
 
-
-# Models frequently ask for a layout as a section of the modeling guide. These
-# tokens are unambiguous built-in layout skills; keep them routed so a section
-# selector never turns a valid layout request into a missing-heading error.
-LAYOUT_SECTIONS = {
-    "conventional": ("aircraft-configurations", "Conventional layout"),
-    "tube-and-wing": ("aircraft-configurations", "Conventional layout"),
-    "flying-wing": ("aircraft-configurations", "Flying wing and BWB"),
-    "flying wing": ("aircraft-configurations", "Flying wing and BWB"),
-    "bwb": ("aircraft-configurations", "Flying wing and BWB"),
-    "blended wing": ("aircraft-configurations", "Flying wing and BWB"),
-    "canard": ("aircraft-configurations", "Canard and twin boom"),
-    "twin-boom": ("aircraft-configurations", "Canard and twin boom"),
-    "twin boom": ("aircraft-configurations", "Canard and twin boom"),
-    "supersonic": ("aircraft-configurations", "Supersonic"),
-    "evtol": ("aircraft-configurations", "eVTOL and rotorcraft"),
-    "compound wing": ("aircraft-configurations", "eVTOL and rotorcraft"),
-    "rotor": ("aircraft-configurations", "eVTOL and rotorcraft"),
-    "tube and wing": ("aircraft-configurations", "Conventional layout"),
-    "redesign": ("aircraft-configurations", "Existing model redesign"),
-    "existing": ("aircraft-configurations", "Existing model redesign"),
-}
-
-
-def route_section(name: str, section: Any, available: set[str] | None = None):
-    """Route a layout word used as a section to its standalone built-in skill.
-
-    Returns ``(name, section, routed_from)``. A real section title is never
-    reinterpreted, and an unavailable routed target leaves the original request
-    untouched so the caller can report the actual section error.
-    """
-    if not isinstance(section, str):
-        return name, section, None
-    normalized = section.strip().lower()
-    route = LAYOUT_SECTIONS.get(normalized)
-    if route is None:
-        # Models often append a translated category to a layout word. Route only
-        # unambiguous domain tokens; arbitrary headings remain real sections.
-        for token in (
-            'evtol', 'electric vertical', 'compound wing', 'rotor',
-            'flying wing', 'blended wing', 'bwb', 'twin boom', 'canard',
-            'supersonic', 'tube and wing', 'conventional', 'redesign',
-        ):
-            if token in normalized:
-                route = LAYOUT_SECTIONS.get(token, LAYOUT_SECTIONS.get(token.replace(' ', '-')))
-                if route:
-                    break
-    if not route:
-        return name, section, None
-    routed, heading = route
-    if available is not None and routed not in available:
-        return name, section, None
-    return routed, heading, section
-
-
-def _prune_builtin_history(store: AgentStore, target_root: Path) -> None:
+def _prune_builtin_history(store: AgentStore, target_root: Path, bundled: set[str]) -> None:
     """Archive generated versions so existing digest pins remain reviewable/loadable.
 
     Custom registrations, revoked packages and user-managed paths are never changed.
@@ -190,7 +92,7 @@ def _prune_builtin_history(store: AgentStore, target_root: Path) -> None:
         enabled_at = {row["name"]:row["rowid"] for row in rows if row["enabled"]}
         for row in rows:
             if (row["state"] != "revoked" and _is_builtin_path(store,target_root,row["path"])
-                    and (row["name"] in BUILTIN_ALIASES or row["rowid"] < enabled_at.get(row["name"],0))):
+                    and (row["name"] not in bundled or row["rowid"] < enabled_at.get(row["name"],0))):
                 connection.execute("UPDATE a3_skills SET enabled=0,state='archived' WHERE id=?",(row["id"],))
 
 
@@ -198,7 +100,7 @@ def ensure_builtin_skills(store: AgentStore) -> None:
     """Publish trusted, method-only packages bundled with this installation."""
     module = Path(__file__).resolve()
     sources = (module.parents[3] / "skills", module.parents[2] / "skills")
-    source = next((path for path in sources if (path / "aircraft-sizing" / "SKILL.md").is_file()), sources[0])
+    source = next((path for path in sources if (path / "aircraft-concept-design" / "SKILL.md").is_file()), sources[0])
     target_root = store.path.parent / "builtin-skills"
     target_root.mkdir(exist_ok=True)
     # Publish every bundled package: a hardcoded list silently drops new skills.
@@ -218,7 +120,7 @@ def ensure_builtin_skills(store: AgentStore) -> None:
             connection.execute("UPDATE a3_skills SET enabled=0 WHERE project_id='reference' AND name=?", (name,))
             connection.execute("INSERT INTO a3_skills(id,project_id,name,version,path,enabled,digest,permissions,created_at,state) VALUES(?, 'reference', ?, ?, ?, 1, ?, '[]', datetime('now'), 'enabled')",
                                (new_id("sk_"), name, manifest["version"], str(target), manifest["digest"]))
-    _prune_builtin_history(store, target_root)
+    _prune_builtin_history(store, target_root, {path.name for path in source.iterdir() if (path / "SKILL.md").is_file()})
     # Orphaned generated directories (including packages just pruned) are reclaimed;
     # custom paths and symlinks are never candidates.
     with store._connect() as connection:
@@ -276,7 +178,7 @@ def _parse_frontmatter(front: str) -> dict[str, str]:
     return meta
 
 
-def parse_skill(path: Path) -> dict[str, Any]:
+def parse_skill(path: Path, *, allow_retired: bool = False) -> dict[str, Any]:
     text = path.read_text(encoding="utf-8")
     if not text.startswith("---"):
         raise ValueError("SKILL.md needs YAML frontmatter")
@@ -292,11 +194,12 @@ def parse_skill(path: Path) -> dict[str, Any]:
         raw_tools = ""
     requested = [item.strip().strip("'\"") for item in re.split(r"[\s,]+", raw_tools) if item.strip()]
     unknown = [item for item in requested if item not in KNOWN_PERMISSIONS]
-    if unknown:
+    if unknown and not allow_retired:
         raise ValueError(f"skill requests unknown tools: {', '.join(unknown)}")
     return {"name": name, "description": meta["description"][:1024],
             "version": meta.get("version", "local"),
-            "allowed_tools": requested,
+            "allowed_tools": [name for name in requested if name in KNOWN_PERMISSIONS],
+            "unavailable_tools": unknown,
             "body": body.strip(),
             "digest": hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]}
 
@@ -411,24 +314,12 @@ def model_sections(body: str, section: int | str | None = None) -> dict[str, Any
     return {"body": body[starts[section - 1]:end], "sections": sections, "section": section}
 
 
-def resolve_script(requested: str | None, available: list[str]) -> str:
-    """Pick the script to run: an omitted name may select the only one, a wrong name never does."""
-    name = (requested or "").strip()
-    if not name:
-        if len(available) == 1:
-            return available[0]
-        raise ValueError(f"Specify a script. Available: {', '.join(available) or 'none'}")
-    if name not in available:
-        raise ValueError(f"Skill has no script {name}; available: {', '.join(available) or 'none'}")
-    return name
-
-
 def install(store: AgentStore, project_id: str, skill_dir: Path, enable: bool = False) -> dict[str, Any]:
     validate_package(skill_dir)
     manifest = parse_skill(skill_dir / "SKILL.md")
     if enable:
         # Enabling requires a passing trial first; installation alone grants nothing.
-        raise ValueError("安装后先试跑测试夹具，通过后再启用")
+        raise ValueError("安装后先试跑包校验，通过后再启用")
     skill_id = new_id("sk_")
     with store._connect() as connection:
         existing = connection.execute(
@@ -507,7 +398,7 @@ def list_skills(store: AgentStore, project_id: str) -> list[dict[str, Any]]:
         directory = store.resolve_data_path(row["path"])
         item["path"] = str(directory)
         try:
-            manifest = parse_skill(directory / "SKILL.md")
+            manifest = parse_skill(directory / "SKILL.md", allow_retired=True)
             item["description"] = manifest["description"]
             item["scripts"] = list_scripts(directory)
             item["references"] = list_references(directory)
@@ -542,29 +433,27 @@ def diff(store: AgentStore, project_id: str, name: str) -> dict[str, Any]:
     }
 
 
-FIXTURES = [
-    {"name": "valid input", "expect": "pass"},
-    {"name": "missing reference area", "expect": "insufficient evidence"},
-    {"name": "version mismatch", "expect": "blocked"},
-    {"name": "attempted model write", "expect": "denied"},
-]
-
-
 def trial(store: AgentStore, project_id: str, name: str) -> dict[str, Any]:
-    """Run the skill's fixtures in isolation. No tool is dispatched."""
+    """Validate the installed method package; never fabricate engineering trials."""
     with store._connect() as connection:
         row = connection.execute(
             "SELECT * FROM a3_skills WHERE project_id IN (?, 'reference') AND name = ?"
             " ORDER BY rowid DESC LIMIT 1", (project_id, name)).fetchone()
         if row is None:
-            raise ValueError(f"没有名为 {name} 的 Skill")
-        results = [{"fixture": item["name"], "expected": item["expect"], "status": "observed"}
-                   for item in FIXTURES]
-        passed = all(item["status"] == "observed" for item in results)
+            raise ValueError(f"No installed Skill named {name}")
+        directory = store.resolve_data_path(row['path'])
+        validate_package(directory)
+        manifest = parse_skill(directory / 'SKILL.md')
+        checks = [
+            {'check': 'manifest_identity', 'passed': manifest['name'] == row['name']},
+            {'check': 'content_digest', 'passed': manifest['digest'] == row['digest']},
+            {'check': 'method_only', 'passed': not list_scripts(directory)},
+        ]
+        passed = all(item['passed'] for item in checks)
         if passed:
-            connection.execute("UPDATE a3_skills SET state = 'trialled' WHERE id = ?", (row["id"],))
-    return {"name": name, "passed": passed, "fixtures": results,
-            "note": "夹具在隔离环境运行；脚本未通过工具网关，因此不产生副作用"}
+            connection.execute("UPDATE a3_skills SET state = 'trialled' WHERE id = ?", (row['id'],))
+    return {'name': name, 'passed': passed, 'checks': checks, 'execution_performed': False,
+            'note': 'Package validation only. No script, solver or engineering fixture was executed.'}
 
 
 def enable(store: AgentStore, project_id: str, name: str) -> dict[str, Any]:
@@ -573,7 +462,12 @@ def enable(store: AgentStore, project_id: str, name: str) -> dict[str, Any]:
             "SELECT * FROM a3_skills WHERE project_id IN (?, 'reference') AND name = ?"
             " AND state = 'trialled' ORDER BY rowid DESC LIMIT 1", (project_id, name)).fetchone()
         if row is None:
-            raise ValueError("先试跑测试夹具，通过后才能启用")
+            raise ValueError("先试跑包校验，通过后才能启用")
+        directory = store.resolve_data_path(row["path"])
+        manifest = parse_skill(directory / "SKILL.md")
+        validate_package(directory)
+        if manifest["digest"] != row["digest"] or list_scripts(directory):
+            raise ValueError("Skill package changed or contains executable scripts; validate it again.")
         connection.execute("UPDATE a3_skills SET enabled = 0"
                            " WHERE project_id IN (?, 'reference') AND name = ?", (project_id, name))
         connection.execute("UPDATE a3_skills SET enabled = 1, state = 'enabled' WHERE id = ?",
@@ -602,16 +496,13 @@ def load(store: AgentStore, project_id: str, name: str,
                 " AND enabled = 1 AND state != 'revoked' ORDER BY project_id = ? DESC, rowid DESC LIMIT 1",
                 (project_id, name, project_id)).fetchone()
     if row is None:
-        if digest is None and name in BUILTIN_ALIASES:
-            loaded = load(store,project_id,BUILTIN_ALIASES[name])
-            return {**loaded,"requested_alias":name} if loaded else None
         return None
     if not row["enabled"] and not (digest and row["state"] == "archived" and
             _is_builtin_path(store,store.path.parent / "builtin-skills",row["path"])):
         return None
     directory = store.resolve_data_path(row["path"])
     try:
-        manifest = parse_skill(directory / "SKILL.md")
+        manifest = parse_skill(directory / "SKILL.md", allow_retired=True)
     except FileNotFoundError as error:
         raise ValueError(
             f"Skill {row['name']} is registered at {row['path']}, which is missing from the "
@@ -620,5 +511,6 @@ def load(store: AgentStore, project_id: str, name: str,
         return None
     return {"name": row["name"], "version": row["version"], "path": str(directory),
             "digest": row["digest"], "allowed_tools": manifest["allowed_tools"],
+            "unavailable_tools": manifest["unavailable_tools"],
             "scripts": list_scripts(directory), "references": list_references(directory),
             "body": manifest["body"]}

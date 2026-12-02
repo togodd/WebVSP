@@ -28,7 +28,6 @@ from app.agent3.design.contracts import (
     CompareCandidates,
     CandidateRef,
     InspectCandidate,
-    AnalyzeCandidate,
     NewBase,
 )
 
@@ -95,9 +94,6 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
                 return _failure(error)
 
         parameters = schema.model_json_schema()
-        if schema in (CreateCandidate, EditComponent):
-            from .model_schema import compact_design_schema
-            parameters = compact_design_schema(parameters, edit=schema is EditComponent)
         self.registry.register(
             ToolSpec(
                 name=name,
@@ -106,7 +102,7 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
                 parameters=parameters,
                 **kwargs,
             ),
-            run,
+            run, validator=schema.model_validate,
         )
 
     def register_all(self):
@@ -115,14 +111,14 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
             "Compute local rigid-body 6-DOF modes from project-owned, identical-snapshot native MassProps and VSPAERO -stab evidence. Requires SI interpretation, actual mass CG equal to moment reference, all perturbations converged and force/moment trim. Returns state matrix and modal participation; refuses untrimmed/ambiguous data. No flight-control/aeroelastic or certification claim.",
             effect="artifact", approval="auto")
         from .study_tool import StudyInput, TrimInput, execute as study
-        self.register("vsp_design_study", StudyInput, lambda a: study(self, a),
+        self.register("vsp_study", StudyInput, lambda a: study(self, a),
             "Run one bounded native parameter study: grid or constrained min/max (up to two variables), or one-variable bracketed target. Metrics: cl/cd/cmy/ld, two-alpha static_margin, or native TotalArea/TotalSpan with metric_geometry_id. Geometry-only objectives skip the solver; aerodynamic samples require convergence and reuse geometry for alpha-only changes. Frozen-source parameters always read back. Returns actual samples and selected candidate, never applies live.",
             host="page", effect="artifact", approval="auto", timeout_s=300)
-        self.register("vsp_trim_solve", TrimInput, lambda a: study(self, a),
+        self.register("vsp_trim", TrimInput, lambda a: study(self, a),
             "Solve CL=required_cl and CMy=0 with bounded Newton-Secant updates of alpha and one active native control group. Inherits frozen GeomSet/ThinGeomSet unless explicitly overridden; wake_iterations defaults to 8. Returns the best verified trim candidate, residuals, Jacobian and control margin; never claims trim without tolerance.",
             host="page", effect="artifact", approval="auto", timeout_s=180)
         from .render_tool import RenderInput, execute as render_views
-        self.register("vsp_render_views", RenderInput, lambda a: render_views(self, a),
+        self.register("vsp_render", RenderInput, lambda a: render_views(self, a),
             "Render a frozen snapshot as native top/side/front/isometric orthographic PNG with a dimension grid. Explicit length units required. Optional CG/NP are supplied native coordinates, not inferred physics. Returns an image artifact for human review; does not edit the live model.",
             host="page", effect="artifact", approval="auto", timeout_s=180)
         from .analysis_tool import AnalyzeInput, execute as analyze_native
@@ -131,21 +127,8 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
             host="page", effect="artifact", approval="auto", timeout_s=300)
         from .python_tool import PythonInput, execute
         self.register("vsp_python", PythonInput, lambda a: execute(self, a),
-            "Run openvsp/numpy/scipy Python on frozen snapshot_ref in an isolated engine; use vk.translate_geometry once and trust its receipt. Returns compact stdout/readback, candidate_ref and full python_evidence artifact; no live model/workspace. vk is pre-imported: "
-            "vk.add_wing(name,span,area,taper=1,sweep_le_deg=0,dihedral_deg=0,twist_tip_deg=0,airfoil='2412',sym='xz',x=0,y=0,z=0,rotate_x=0)->dict; "
-            "vk.add_wing_panels(name,[{span,root_chord,tip_chord,...}],sym)->dict; "
-            "vk.add_fuselage(name,length,max_width=None,max_height=None,x=0,y=0,z=0,nose_type='point',tail_type='point',sections=None,sym='none')->dict; optional sections=[{x,width,height,shape}],2..64; "
-            "vk.add_prop(name,diameter,blades,x,y,z,normal,rpm,ct,cp); "
-            "vk.add_control_surface(geom_id,name,u_start,u_end,chord_frac,mode,group_name); "
-            "vk.write_naca4_dat(path,code='0012',points=81)->dict; "
-            "vk.set_airfoil(geom_id,spec='/work/a.dat'|{'file':...}|'0012',stations=None); vk.set_mass_props(geom_id,mass_kg=,density=,mass_area=,cg=,shell=); "
-            "vk.vspaero_settings(); vk.configure_vspaero(mode='vlm|hybrid|panel',**settings); vk.model_summary(); vk.airfoil_profile(geom_id,station,include_points); vk.translate_geometry(geom_id,dx,dy,dz); vk.find_api(k); "
-            "Prefer VLM + ParasiteDrag for concept wing/body models. Hybrid is for explicitly requested thick/thin coupling. Concept sweep: 4-5 alpha points, WakeNumIter=5-8; use exact requested alphas. Trim inherits frozen geometry sets. Use documented signatures, not dir/getsource probes. add_* returns dict: gid=vk.add_wing(...)['geom_id']; pass gid strings to set_airfoil/add_control_surface. XZ-mirrored native pitch gains are [+1,-1], roll [+1,+1] due to copy orientation. Every write is read back. Only the .vsp3 snapshot persists across calls; temporary /work files are fresh, so create and consume a .dat in the same script. Globals are fresh; packages persist. Network/storage blocked.",
+            "Run openvsp/numpy/scipy on frozen snapshot_ref in isolation. Returns compact stdout/readback and a new candidate; full evidence is an artifact. Use typed inspect/design/compare for native reads and small edits. vk is preimported; vk.help() gives actual signatures. Only the .vsp3 persists between calls. Globals and temporary files are fresh; network/storage are blocked. Native solver dispatches count toward the task budget.",
             host="page", effect="artifact", approval="auto", timeout_s=300)
-        from .comp_mass import CompMassInput, calculate
-        self.register("geometry_comp_mass", CompMassInput, lambda a: calculate(self, a),
-            "Compute native CompGeom area/volume and optional MassProps on a frozen model. For mass, use stored mode with explicit m/ft and kg/lbm model units to preserve shell/solid/point masses, or effective_solid with explicit kg/m3 densities for every nonblank geometry. No equipment/fuel/payload mass is inferred. Returns native approximation and assumptions.",
-            host="page", effect="read", approval="auto", timeout_s=180)
 
         self.register(
             "design_snapshot",
@@ -187,13 +170,6 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
             effect="artifact",
         )
 
-        for alias, target in (
-            ("design_candidate_edit", "design_component_edit"),
-            ("design_candidate_build", "design_candidate_create"),
-            ("design_edit", "design_component_edit"),
-            ("design_candidate_inspect_geometry", "design_candidate_inspect"),
-        ):
-            self.registry.alias(alias, target)
 
         self.register(
             "design_candidate_list",
@@ -220,25 +196,7 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
             effect="read",
         )
 
-        self.register(
-            "design_candidate_analyze",
-            AnalyzeCandidate,
-            self.analyze,
-            "Run an isolated VSPAERO alpha sweep on a built candidate or a frozen base snapshot (use base_ref for the true baseline), optionally with explicit native solver settings. Wait for any earlier sweep to complete, then read actual evidence using analysis_get_run. Does not derive speed from Mach or vice versa, or edit either stored or live geometry.",
-            host="page",
-            effect="execute",
-            approval="auto",
-            cost="expensive",
-        )
 
-        self.register(
-            "design_candidate_preview",
-            CandidateRef,
-            self.preview,
-            "Show a read-only 3D view of the exact stored candidate in the connected browser. No solver or live model edit. Use when the user wants to see the candidate before deciding whether to apply it.",
-            host="page",
-            effect="read",
-        )
 
         self.register(
             "design_candidate_apply",

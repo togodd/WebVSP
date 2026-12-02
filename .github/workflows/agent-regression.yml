@@ -46,6 +46,7 @@ jobs:
       - run: uv run --locked --extra dev ruff check app tests
       - run: python ../../scripts/check-python-cycles.py
       - run: uv run --locked --extra dev pytest -q
+      - run: uv run --locked --extra dev pytest -q ../evals
 
   frontend:
     runs-on: ubuntu-latest

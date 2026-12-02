@@ -1,10 +1,8 @@
-"""Shared convergence bands for concept-level native evidence.
+"""Residual bands, with exploratory screening separate from verified convergence.
 
-The solver can stall around log10(MaxResidual) -1.4 on ordinary concept wings
-even with high wake iterations. A single hard -2 gate therefore blocks useful
-engineering work without making the result more trustworthy. Concept workflows
-accept finite residuals through -0.05, label the actual band, and leave stricter
-callers free to request tight/standard evidence.
+These are platform evidence gates, not a native solver accuracy guarantee.
+Coarse finite results remain available for diagnosis and preliminary trends;
+verified comparisons and coupled engineering require the standard gate.
 """
 from __future__ import annotations
 
@@ -42,16 +40,24 @@ def acceptable_convergence(value: object) -> bool:
     return _numeric(value) and value <= CONCEPT_MAX_LOG10_RESIDUAL
 
 
+def standard_convergence(value: object) -> bool:
+    """A coarse exploratory screen does not establish solver convergence."""
+    return _numeric(value) and value <= STANDARD_MAX_LOG10_RESIDUAL
+
+
 def convergence_summary(values: Iterable[object]) -> dict[str, object]:
     rows = list(values)
     numeric = [float(value) for value in rows if _numeric(value)]
     maximum = max(numeric) if numeric else None
+    complete = bool(rows) and len(numeric) == len(rows)
     return {
         "count": len(rows),
         "max_log10_residual": maximum,
         "last_log10_residual": numeric[-1] if numeric else None,
         "grade": convergence_grade(maximum),
-        "acceptable": acceptable_convergence(maximum),
-        "all_below_minus_3": bool(numeric) and maximum <= TIGHT_MAX_LOG10_RESIDUAL,
+        "acceptable": complete and acceptable_convergence(maximum),
+        "standard_converged": complete and standard_convergence(maximum),
+        "all_below_minus_3": complete and maximum <= TIGHT_MAX_LOG10_RESIDUAL,
         "threshold": CONCEPT_MAX_LOG10_RESIDUAL,
+        "standard_threshold": STANDARD_MAX_LOG10_RESIDUAL,
     }

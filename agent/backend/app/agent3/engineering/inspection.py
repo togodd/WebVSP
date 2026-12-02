@@ -150,7 +150,7 @@ class InspectionTools:
                 "model_ref": ref,
                 "file_name": model.fileName,
                 "geometry_count": len(model.geometries),
-                "next": "Call model_inspect if you need the geometry list or selection.",
+                "next": "Call vsp_inspect(action=live) if you need the geometry list or selection.",
             },
         )
 
@@ -294,7 +294,7 @@ class InspectionTools:
             raise ScopeError(
                 "GEOMETRY_NOT_FOUND",
                 f"Geometry {args.geometry_id} is not in the current model ({len(model.geometries)} geometries now).",
-                "Call model_inspect again: the browser model changed since it was read.",
+                "Call vsp_inspect(action=live) again: the browser model changed since it was read.",
                 current_geometry_count=len(model.geometries),
                 current_geometries=[
                     {"id": item.id, "name": item.name, "type": item.type}

@@ -14,7 +14,6 @@ from .engineering.contracts import ModelInspect as ModelInspect
 from .engineering.contracts import StationAddress as StationAddress
 from .engineering.contracts import GeometryInspect as GeometryInspect
 from .engineering.contracts import AlphaSweep as AlphaSweep
-from .engineering.contracts import AnalysisSubmit as AnalysisSubmit
 from .engineering.contracts import RunRef as RunRef
 from .engineering.contracts import RunList as RunList
 from .engineering.contracts import RunGet as RunGet

@@ -1,9 +1,9 @@
 # Agent V2 重构执行记录
 
 批准日期：2026-11-29；工作分支 `refactor/agent-v2-native`，不推送。
-[方案](AGENT_V2_REARCHITECTURE_PLAN.md) 中的退出条件逐项核验，未实测项保持待验。
+[方案](agent-v2/PLATFORM_REBUILD.md) 中的退出条件逐项核验，未实测项保持待验。
 
-当前执行依据为 [五阶段优化计划](agent-v2/OPTIMIZATION_EXECUTION.md)，当前版本结果以
+当前执行依据为 [五阶段优化计划](agent-v2/PLATFORM_REBUILD.md)，当前版本结果以
 [实验报告](agent-v2/FINAL_REPORT.md) 为准。下表及后文保留此前 M0–M5/P1–P4 的历史状态，
 其中工具数量、测试数量、生产版本和“运行中”描述不代表最新验收结果。
 
@@ -77,7 +77,7 @@ M2 完整后端回归 693 项通过。M3：新增原生只读 `nativeControlOutl
 实时模型探查暴露选中项和连续读取间的 revision/拓扑变化，不能把所有变化都归因于人工。
 后端 116 项定向回归通过；前端类型、构建、cycles 与 lint 通过（既有警告保留）。ADB 入口与审批 UI 仍需全链路浏览器验收，指标 diff/动态模态尚未交付。
 
-2026-11-30 P1.1 / M4 收口：按批准的 [P1–P4 收尾方案](AGENT_V2_COMPLETION_PLAN.md) 继续。
+2026-11-30 P1.1 / M4 收口：按批准的 [P1–P4 收尾方案](agent-v2/PLATFORM_REBUILD.md) 继续。
 真实隔离 Worker 的 3 点参数扫描、18 点控制面配平与同快照 MassProps/-stab/极曲线/ParasiteDrag 已完成。
 配平 CL=0.249985786、CMy=-0.000014673，8 个稳定性扰动历史残差均低于 -3.25。
 修正测试模型的对称点质量重复计数后，后端严格配平门禁通过；原生质量约 1405.22 kg，

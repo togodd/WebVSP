@@ -1,5 +1,6 @@
 """An unconfirmed explicit candidate save fences the current native agent run."""
 from __future__ import annotations
+from tests.agent3_helpers import platform_calls
 
 import base64
 import hashlib
@@ -64,11 +65,11 @@ class ScriptedModel(BaseChatModel):
 
 
 def _save_call(call_id="save", path=PATH):
-    return {"id": call_id, "name": "workspace_io", "args": {"action":"save", "arguments":{"candidate_ref": CANDIDATE, "path": path}}}
+    return {"id": call_id, "name": "workspace", "args": {"action":"save_candidate", "candidate_ref": CANDIDATE, "path": path}}
 
 
 def _model(*calls):
-    return ScriptedModel(replies=[AIMessage(content="", tool_calls=list(calls)), AIMessage(content=MODEL_ANSWER)])
+    return ScriptedModel(replies=[AIMessage(content="", tool_calls=platform_calls(list(calls))), AIMessage(content=MODEL_ANSWER)])
 
 
 @pytest.fixture
@@ -181,7 +182,7 @@ def test_one_unconfirmed_save_fences_the_other_save_in_same_tool_batch(bench):
 
 
 @pytest.mark.parametrize("sibling", [
-    {"id": "python", "name": "workspace_manage", "args": {"action":"live_python", "arguments":{"code": "print('should not run')"}}},
+    {"id": "python", "name": 'workspace', "args": {'action': 'live_python', 'code': "print('should not run')"}},
     {"id": "question", "name": "ask_user", "args": {"question": "Which label?", "options": [
         {"id": "a", "label": "A"}, {"id": "b", "label": "B"},
     ]}},
@@ -221,7 +222,7 @@ def test_known_save_failures_still_reach_provider(bench, reply):
 def test_unknown_result_from_another_tool_is_not_a_save_guard(bench):
     client, state, thread, host = bench
     host.results["agent_workspace_mkdir"] = {**UNKNOWN, "path": "designs"}
-    model = state.a3llm_override = _model({"id": "mkdir", "name": "workspace_io", "args": {"action":"mkdir", "arguments":{"path": "designs"}}})
+    model = state.a3llm_override = _model({"id": "mkdir", "name": "workspace", "args": {"action":"mkdir", "path": "designs"}})
     _, events = _turn(client, thread, "Make a workspace folder.")
 
     assert len(model.requests) == 2
@@ -254,13 +255,10 @@ def test_unconfirmed_save_stops_automatic_continuation_of_an_active_plan(bench):
     client, state, thread, _ = bench
     from app.agent3.task_state import EngineeringTaskStore
     task = EngineeringTaskStore(state.a3store).ensure_task(thread, state.a3store.get_thread(thread).project_id, "Save")
-    todos = {"id": "plan", "name": "task_workbench", "args": {"action":"update", "arguments":{"task_id":task["id"], "stages":[
-        {"content": "Save the candidate", "status": "in_progress"},
-        {"content": "Review results", "status": "pending"},
-    ]}}}
+    todos = {"id": "plan", "name": 'task_update', "args": {'action': 'update', 'task_id': task['id'], 'stages': [{'content': 'Save the candidate', 'status': 'in_progress'}, {'content': 'Review results', 'status': 'pending'}]}}
     model = state.a3llm_override = ScriptedModel(replies=[
-        AIMessage(content="", tool_calls=[todos]),
-        AIMessage(content="", tool_calls=[_save_call()]),
+        AIMessage(content="", tool_calls=platform_calls([todos])),
+        AIMessage(content="", tool_calls=platform_calls([_save_call()])),
         AIMessage(content=MODEL_ANSWER),
     ])
     snapshot, events = _turn(client, thread)
@@ -282,7 +280,7 @@ def test_save_dispatch_fence_blocks_only_mutating_effects(effect, blocked):
     lock = Lock()
     guard = WorkspaceSaveGuard("Save the candidate.")
     guard.observe({**UNKNOWN, "path": PATH})
-    spec = ToolSpec(name="probe", description="Probe dispatch", family="test", effect=effect)
+    spec = ToolSpec(name="vsp_python", description="Probe dispatch", family="test", effect=effect)
     dispatched = []
 
     def handler(args):

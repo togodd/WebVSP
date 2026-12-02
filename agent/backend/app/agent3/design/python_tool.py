@@ -15,6 +15,7 @@ class PythonInput(Strict):
     snapshot_ref: Identifier
     code: str = Field(min_length=1, max_length=64_000)
     label: _Name | None = None
+    max_solver_launches: int = Field(default=0, ge=0, le=40, description='Explicit upper bound for native solver launches. Reads/modeling need zero.')
 
 
 class PythonReceipt(Strict):
@@ -53,7 +54,7 @@ def compact_python_data(data: dict[str, Any]) -> dict[str, Any]:
     result['value'] = data['value'][:200]
     result['profile'] = None
     result['summary_error'] = (data.get('summary_error') or '')[:200] or None
-    result['details_scope'] = 'Compact view; use artifact_get(artifact_ref=python_evidence.artifact_ref, query=stdout|value|model_summary) for full details.'
+    result['details_scope'] = 'Compact view; use vsp_inspect(action=artifact, artifact_ref=python_evidence.artifact_ref, query=stdout|value|model_summary) for full details.'
     result['stdout_chars'] = len(data['stdout'])
     result['stdout_truncated'] = len(result['stdout']) < len(data['stdout'])
     def size():
@@ -64,10 +65,13 @@ def compact_python_data(data: dict[str, Any]) -> dict[str, Any]:
         result['model_summary'] = {}
         result['geometries'] = result['geometries'][:4]
     if size() > 3400:
-        result['stdout'] = ''
-        result['value'] = ''
         result['geometries'] = []
+        result['value'] = result['value'][:80]
         result['summary_error'] = None
+        result['details_scope'] = 'Full output: vsp_inspect artifact, python_evidence.artifact_ref'
+    # Keep useful stdout even when fixed descriptors dominate the budget.
+    while size() > 3400 and len(result['stdout']) > 160:
+        result['stdout'] = result['stdout'][:max(160, len(result['stdout']) - 80)]
     result['stdout_truncated'] = len(result['stdout']) < len(data['stdout'])
     return result
 
@@ -76,7 +80,7 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
     source = tools.project_snapshot(args.snapshot_ref)
     receipt = tools.browser(api, {
         **tools.payload(source), "code": args.code,
-        "model_name": tools.snapshot_label(source),
+        "model_name": tools.snapshot_label(source), "max_solver_launches": args.max_solver_launches,
     }, PythonReceipt)
     if receipt.geometry_count != len(receipt.geometries):
         from .validation import _invalid_host

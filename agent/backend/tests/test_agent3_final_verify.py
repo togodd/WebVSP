@@ -1,5 +1,4 @@
 from app.agent3.final_verify import audit_final_answer
-from app.agent3.langchain_engine import LangChainRuntime
 from app.agent3.models import Event
 
 
@@ -32,22 +31,6 @@ def test_verification_warning_is_a_persistable_event_type():
     assert event.type == "verification_warning"
 
 
-def test_runtime_appends_a_visible_warning_for_an_unverified_claim():
-    class Store:
-        def __init__(self):
-            self.events = [Event(thread_id="t", seq=1, type="assistant_message",
-                                 payload={"content": "已保存到 work/a.vsp3"}, run_id="r")]
-        def list_events(self, thread_id):
-            return self.events
-        def append_event(self, thread_id, kind, payload, run_id):
-            self.events.append(Event(thread_id=thread_id, seq=len(self.events) + 1,
-                                     type=kind, payload=payload, run_id=run_id))
-
-    runtime = object.__new__(LangChainRuntime)
-    runtime.store = Store()
-    runtime._audit_final_answer(type("Thread", (), {"id": "t"})(), type("Run", (), {"id": "r"})())
-    assert [event.type for event in runtime.store.events[-2:]] == ["verification_warning", "assistant_message"]
-    assert runtime.store.events[-1].payload["source"] == "runtime"
 
 
 def test_aerodynamic_claim_requires_verified_quality_and_reference():
@@ -89,17 +72,21 @@ def test_static_signs_and_directional_claim_need_actual_evidence():
     assert not review_final_answer('无垂尾不代表航向不稳定；尚未评估横航向导数。', [])
     assert review_final_answer('已验证舵面配平。', [
         {'tool':'stability_trim','ok':True,'data':{'trim_alpha_deg':3}}])
-    assert not review_final_answer('已验证舵面配平。', [
-        {'tool':'vsp_trim_solve','ok':True,'data':{'report':{'converged':True}}}])
+    trim={'tool':'vsp_trim','ok':True,'data':{'report':{'converged':True,
+        'best':{'log10_max_residual':-3.}}}}
+    assert not review_final_answer('已验证舵面配平。', [trim])
+    trim['data']['report']['best']['log10_max_residual']=-1.2
+    assert review_final_answer('已验证舵面配平。', [trim])
 
 
 def test_native_residual_gate_and_durable_path_hash():
     from app.agent3.final_verify import review_final_answer
     native = {'tool':'vsp_analyze','ok':True,'data':{'analysis':'vspaero_sweep','data':{
-        'reference':{'sref':10,'bref':5,'cref':2},'cases':[{'log10_max_residual':-1.9}]}}}
+        'reference':{'sref':10,'bref':5,'cref':2},'cases':[{'log10_max_residual':-2.1}]}}}
     assert not review_final_answer('已验证气动收敛。', [native])
     native['data']['data']['cases'][0]['log10_max_residual']=-0.0537
-    assert not review_final_answer('已验证气动收敛。', [native])
+    assert review_final_answer('已验证气动收敛。', [native])
+    assert not review_final_answer('粗筛选通过，气动尚未收敛。', [native])
     native['data']['data']['cases'][0]['log10_max_residual']=0.0
     assert review_final_answer('已验证气动收敛。', [native])
     saved={'tool':'workspace_save_candidate','ok':True,'data':{'durability_status':'verified',

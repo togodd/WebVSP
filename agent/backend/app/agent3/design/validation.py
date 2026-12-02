@@ -5,6 +5,7 @@ import base64
 import binascii
 import hashlib
 import re
+import math
 from typing import Any
 from app.agent3.engineering_tools import (
     ScopeError,
@@ -148,6 +149,16 @@ def _verify_readback(operations: list[Operation], items: list[ReadOperation]) ->
             refs[op.ref] = item.geometry_id
             continue
         target = getattr(op, "target", None)
+        if op.kind == "add_geometry_analysis":
+            details = item.details or {}
+            for field in ("primary", "secondary"):
+                selected = getattr(op, field)
+                expected = selected.geometry_id if isinstance(selected, ExistingTarget) else refs.get(selected.ref) if isinstance(selected, NewTarget) else None
+                if not details.get(field) or expected is not None and details[field] != expected:
+                    raise _invalid_host(detail="Native geometry analysis scope differs")
+            if not details.get("analysis_id") or details["primary"] == details["secondary"] or item.parameters:
+                raise _invalid_host(detail="Invalid native geometry analysis identity")
+            continue
         if isinstance(op, SetContainerParameter):
             actual = item.parameters or []
             if (len(actual) != 1 or not item.container_id
@@ -241,13 +252,39 @@ def _verify_readback(operations: list[Operation], items: list[ReadOperation]) ->
         ) or wants_section != bool(item.section_id):
             raise _invalid_host()
         actual = item.parameters or []
-        if op.kind == "set_airfoil_profile" or op.kind == "set_airfoil" and op.profile is not None:
+        if op.kind in {"set_driver_group", "rescale_wing", "add_fea_struct", "add_fea_part", "configure_actuator_disk"}:
             details = item.details or {}
-            shapes = {"naca4": 7, "naca5": 16, "six_series": 8, "cst": 13, "biconvex": 9, "wedge": 10, "coordinates": 12}
+            if not item.geometry_id or actual:
+                raise _invalid_host(detail="Missing advanced native operation scope")
+            if op.kind == "set_driver_group":
+                valid = details.get("section_index") == op.section_index and details.get("drivers") == op.drivers
+            elif op.kind == "rescale_wing":
+                wanted_area = op.area if op.area is not None else details.get("previous_area")
+                def positive(value):
+                    return type(value) in (int, float) and math.isfinite(value) and value > 0
+                valid = all(positive(details.get(key)) for key in ("projected_span", "area", "total_chord", "previous_area", "previous_projected_span"))
+                valid = valid and positive(wanted_area) and math.isclose(details["projected_span"], op.projected_span, rel_tol=1e-8) and math.isclose(details["area"], wanted_area, rel_tol=1e-8)
+            elif op.kind == "add_fea_struct":
+                valid = bool(details.get("structure_id")) and type(details.get("structure_index")) is int and details["structure_index"] >= 0 and details.get("requested_surface_index") == op.surface_index and details.get("skin") is op.skin
+            elif op.kind == "add_fea_part":
+                valid = bool(details.get("structure_id")) and bool(details.get("part_id")) and details.get("structure_index") == op.structure_index and details.get("part_type") == op.part_type
+            else:
+                valid = bool(details.get("disk_id")) and all(type(details.get(key)) in (int, float) and math.isfinite(details[key]) and math.isclose(details[key], value, rel_tol=1e-9, abs_tol=1e-9) for key, value in {"RotorDiameter": op.diameter, "RotorRPM": op.rpm, "RotorCT": op.ct, "RotorCP": op.cp}.items())
+            if not valid:
+                raise _invalid_host(detail=f"Native {op.kind} readback differs")
+            continue
+        if op.kind == "set_airfoil" and op.profile is not None:
+            details = item.details or {}
+            shapes = {"naca4": 7, "naca5": 16, "six_series": 8, "cst": 13, "biconvex": 9, "wedge": 10, "coordinates": 12, "naca4_modified": 15, "naca5_modified": 17, "one_six_series": 18, "vkt": 14}
             if details.get("family") != op.profile.family or details.get("shape") != shapes[op.profile.family]:
                 raise _invalid_host(detail="Native airfoil family/shape differs")
             if op.profile.family == "cst" and (details.get("upper") != op.profile.upper or details.get("lower") != op.profile.lower):
                 raise _invalid_host(detail="Native CST coefficients differ")
+            if op.profile.family == 'coordinates' and (
+                any(type(details.get(key)) is not int or details[key] < 3 for key in ('upper_count','lower_count'))
+                or type(details.get('max_thickness')) not in (int,float) or not math.isfinite(details['max_thickness']) or details['max_thickness'] <= 0
+            ):
+                raise _invalid_host(detail='Native file airfoil has no finite coordinate/thickness evidence')
             expected = {}
             if op.profile.family == "naca4":
                 expected = {"CamberInputFlag":0,"Camber":int(op.profile.code[0])/100,"CamberLoc":int(op.profile.code[1])/10 or .2,"ThickChord":int(op.profile.code[2:])/100}
@@ -258,6 +295,14 @@ def _verify_readback(operations: list[Operation], items: list[ReadOperation]) ->
                 expected = {"Series": series, "IdealCl": op.profile.ideal_cl, "ThickChord": op.profile.thickness_ratio, **({"A": op.profile.a} if series < 5 else {})}
                 if details.get("effective_a") != (op.profile.a if series < 5 else .8):
                     raise _invalid_host(detail="Native six-series A differs")
+            elif op.profile.family in {'naca4_modified', 'naca5_modified'}:
+                expected = {'ThickChord': op.profile.thickness_ratio, 'CamberLoc': op.profile.camber_location,
+                    'ThickLoc': op.profile.thickness_location, 'LERadIndx': op.profile.leading_edge_radius_index}
+                expected.update({'CamberInputFlag': 0, 'Camber': op.profile.camber} if op.profile.family == 'naca4_modified' else {'IdealCl': op.profile.ideal_cl})
+            elif op.profile.family == 'one_six_series':
+                expected = {'ThickChord': op.profile.thickness_ratio, 'IdealCl': op.profile.ideal_cl}
+            elif op.profile.family == 'vkt':
+                expected = {'Epsilon': op.profile.epsilon, 'Kappa': op.profile.kappa, 'Tau': op.profile.tau_deg}
             elif op.profile.family in {"wedge", "biconvex"}:
                 expected = {"ThickChord": op.profile.thickness_ratio}
             observed = {value.name: value.actual for value in actual}
@@ -267,7 +312,7 @@ def _verify_readback(operations: list[Operation], items: list[ReadOperation]) ->
         if op.kind in {"batch_set_parameters", "set_geom_set", "set_mass_props", "transform_geometry", "add_control_surface"}:
             details = item.details or {}
             if op.kind == "set_geom_set":
-                if details.get("set_index") != op.set_index or details.get("enabled") is not op.enabled:
+                if details.get("set_index") != op.set_index or details.get("enabled") is not op.enabled or op.name is not None and details.get("name") != op.name:
                     raise _invalid_host(detail="Native geometry set differs")
             elif op.kind == "add_control_surface":
                 if not details.get("subsurface_id") or details.get("name") != op.name or not details.get("groups"):

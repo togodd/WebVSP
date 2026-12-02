@@ -1,9 +1,10 @@
 """Bounded native design/trim studies executed inside the isolated Python engine."""
 from __future__ import annotations
 import json
+import textwrap
 from typing import Literal
 from pydantic import Field, field_validator, model_validator
-from app.agent3.convergence import CONCEPT_MAX_LOG10_RESIDUAL
+from app.agent3.convergence import CONCEPT_MAX_LOG10_RESIDUAL, STANDARD_MAX_LOG10_RESIDUAL, convergence_summary
 from app.agent3.engineering_tools import Identifier, Number, ScopeError, Strict, _result
 from .python_tool import PythonInput, execute as execute_python
 
@@ -75,6 +76,7 @@ class StudyInput(FlightSettings):
     method: Literal['grid', 'target', 'minimize', 'maximize']
     variables: list[StudyVariable] = Field(min_length=1,max_length=2)
     metric: StudyMetric
+    objective: Literal['minimize', 'maximize'] | None = Field(default=None, description='Required for a grid without a target; declares which sampled value is best.')
     constraints: list[StudyConstraint] = Field(default_factory=list,max_length=4)
     metric_geometry_id: Identifier | None = None
     alpha_step_deg: Number = Field(default=1.,ge=.01,le=5)
@@ -83,7 +85,7 @@ class StudyInput(FlightSettings):
     tolerance: Number = Field(default=.001,gt=0)
     max_evaluations: int = Field(default=24,ge=3,le=40)
     wake_iterations: int = Field(default=30,ge=3,le=200)
-    max_log10_residual: Number = Field(default=CONCEPT_MAX_LOG10_RESIDUAL,le=CONCEPT_MAX_LOG10_RESIDUAL)
+    max_log10_residual: Number = Field(default=STANDARD_MAX_LOG10_RESIDUAL,le=CONCEPT_MAX_LOG10_RESIDUAL, description='Native residual screen. Values above -2 allow exploratory evidence only, not verified convergence.')
     geom_set: int | None = Field(default=None,ge=-1,le=999)
     thin_geom_set: int | None = Field(default=None,ge=-1,le=999)
 
@@ -99,6 +101,8 @@ class StudyInput(FlightSettings):
         if 'static_margin' in metrics and self.alpha_deg+self.alpha_step_deg>30:
             raise ValueError('Static-margin second alpha must remain within 30 degrees')
         if self.method == 'grid':
+            if self.target is None and self.objective is None:
+                raise ValueError('Grid search requires an explicit minimize/maximize objective or target')
             size = 2 if 'static_margin' in metrics else 1
             for v in self.variables: size *= v.points
             if size > self.max_evaluations: raise ValueError('Grid exceeds evaluation budget')
@@ -116,7 +120,7 @@ class TrimInput(FlightSettings):
     tolerance: Number = Field(default=.001,gt=0,le=.01)
     max_evaluations: int = Field(default=10,ge=6,le=24)
     wake_iterations: int = Field(default=8,ge=3,le=200)
-    max_log10_residual: Number = Field(default=CONCEPT_MAX_LOG10_RESIDUAL,le=CONCEPT_MAX_LOG10_RESIDUAL)
+    max_log10_residual: Number = Field(default=STANDARD_MAX_LOG10_RESIDUAL,le=CONCEPT_MAX_LOG10_RESIDUAL, description='Native residual screen. Values above -2 allow exploratory evidence only, not verified convergence.')
     geom_set: int | None = Field(default=None,ge=-1,le=999)
     thin_geom_set: int | None = Field(default=None,ge=-1,le=999)
 
@@ -140,6 +144,9 @@ cfg = json.loads(CONFIG)
 source_path = '/work/study-source.vsp3'
 vsp.WriteVSPFile(source_path, 0)
 samples = []
+rejected_samples = []
+native_attempts = 0
+native_trim_evidence = None
 cache = {}
 objectives = {}
 geometry_key = None
@@ -213,7 +220,7 @@ def evaluate_native(x, trim=False, alpha_override=None):
     x = [float(v) for v in x]
     key = (*[round(v,8) for v in x],alpha_override)
     if key in cache: return cache[key]
-    if len(samples) >= cfg['max_evaluations']: raise ValueError('Native evaluation budget exhausted')
+    if len(samples) + native_attempts >= cfg['max_evaluations']: raise ValueError('Native evaluation budget exhausted')
     native_key=tuple(round(v,8) for v in (x[1:] if trim else x))
     reuse_geometry=geometry_key==native_key
     if not reuse_geometry:
@@ -279,10 +286,21 @@ def evaluate_native(x, trim=False, alpha_override=None):
             raise ValueError(f'VSPAERO geometry failed: sets={geometry_sets} alpha={alpha}: {error}') from error
         geometry_key=native_key
         geometry_preparations+=1
+    if cfg.get('_native_trim'):
+        vsp._prepare_native_trim(cfg['required_cl'], min(5, cfg['max_evaluations'] - 2), cfg['tolerance'] / 2)
     try:
         root=vsp.ExecAnalysis('VSPAEROSweep')
     except Exception as error:
         raise ValueError(f'VSPAERO failed: sets={geometry_sets} alpha={alpha} control_group={cfg.get("control_group_index")}: {error}') from error
+    if cfg.get('_native_trim'):
+        import pathlib
+        paths=list(pathlib.Path('/work').glob('*.trim'))
+        if len(paths)!=1: raise ValueError('Native trim did not produce one iteration file')
+        lines=[line.split() for line in paths[0].read_text().splitlines()[1:] if line.strip()]
+        if not lines or len(lines)>min(5,cfg['max_evaluations']-2) or any(len(row)!=6 for row in lines): raise ValueError('Invalid native trim iteration coverage')
+        values=[[float(v) for v in row] for row in lines]
+        if any(not math.isfinite(v) for row in values for v in row): raise ValueError('Nonfinite native trim proposal')
+        return {'proposal': values[-1][1:3], 'iterations': values, 'requires_independent_solve': True}
     histories=[rid for rid in vsp.GetStringResults(root,'ResultsVec') if vsp.GetResultsName(rid)=='VSPAERO_History']
     if len(histories)!=1: raise ValueError('Incomplete native study history')
     rid=histories[0]
@@ -291,7 +309,10 @@ def evaluate_native(x, trim=False, alpha_override=None):
     for name,requested in cfg['settings'].items():
         if name in effective and abs(effective[name]-requested)>1e-4*max(1,abs(requested)): raise ValueError('Effective native flight condition differs: '+name)
     residual=value(rid,'log10( MaxResidual )')
-    if residual>cfg['max_log10_residual']: raise ValueError('Native study point is not converged: '+str(residual))
+    if residual>cfg['max_log10_residual']:
+        rejected_samples.append({'x':x,'alpha_deg':alpha,'log10_max_residual':residual,
+            'effective_flight_settings':effective,'geometry_sets':geometry_sets,'reason':'convergence_screen'})
+        raise ValueError('Native study point is not converged: '+str(residual))
     row={'x':x,**geometry_metrics,'alpha_deg':alpha,'effective_flight_settings':effective,'geometry_sets':geometry_sets,**{k:value(rid,n) for k,n in metric_names.items()},'log10_max_residual':residual,
         'reference':{k:value(rid,n) for k,n in {'sref':'FC_Sref_','bref':'FC_Bref_','cref':'FC_Cref_','xcg':'FC_Xcg_','ycg':'FC_Ycg_','zcg':'FC_Zcg_'}.items()}}
     if row['cd']<=0 or min(row['reference'][k] for k in ['sref','bref','cref'])<=0: raise ValueError('Invalid aerodynamic/reference values')
@@ -366,7 +387,25 @@ def trim_error(row):
     return float(np.max(np.abs(trim_vector(row))))
 def bounded_trim(x):
     return np.asarray([np.clip(x[i],trim_bounds[i,0],trim_bounds[i,1]) for i in range(2)],dtype=float)
-best_row=evaluate([cfg['initial_alpha_deg'],cfg['initial_deflection_deg']],True)
+initial=[cfg['initial_alpha_deg'],cfg['initial_deflection_deg']]
+if len(vsp.GetControlSurfaceGroupIDVec())==1 and cfg['control_group_index']==0:
+    native_attempts=1
+    cfg['_native_trim']=True
+    try:
+        native_trim_evidence=evaluate_native(initial,True)
+        proposed=native_trim_evidence['proposal']
+        if all(trim_bounds[i,0]<=proposed[i]<=trim_bounds[i,1] for i in range(2)):
+            initial=proposed
+        else:
+            native_trim_evidence['rejected']='Proposed final point is outside user bounds'
+    except Exception as error:
+        native_trim_evidence={'rejected':str(error)[:600]}
+    finally:
+        cfg['_native_trim']=False
+        geometry_key=None
+# The native iteration line couples new angles to the previous solved coefficients.
+# Always reload and independently solve its proposed point before trusting residuals.
+best_row=evaluate(initial,True)
 best_x=np.asarray(best_row['x'],dtype=float)
 best_error=trim_error(best_row)
 jacobian=np.zeros((2,2))
@@ -389,7 +428,7 @@ if best_error>cfg['tolerance']:
     base=trim_vector(best_row)
     jacobian=np.column_stack([column(best_x,base,0),column(best_x,base,1)])
     stagnant=0
-    while best_error>cfg['tolerance'] and len(samples)<cfg['max_evaluations']:
+    while best_error>cfg['tolerance'] and len(samples)+native_attempts<cfg['max_evaluations']:
         if abs(np.linalg.det(jacobian))<1e-10:
             jacobian=jacobian+np.diag([1e-3,1e-3])
         try:
@@ -402,7 +441,7 @@ if best_error>cfg['tolerance']:
         if np.max(ratios)>1: step=step/np.max(ratios)
         accepted=None
         for damping in (1.,.5,.25,.125):
-            if len(samples)>=cfg['max_evaluations']: break
+            if len(samples)+native_attempts>=cfg['max_evaluations']: break
             point=bounded_trim(best_x+damping*step)
             if np.max(np.abs(point-best_x))<1e-10: continue
             row,error=at(point)
@@ -432,10 +471,11 @@ if best_error>cfg['tolerance']:
         'Inspect control authority, reference CG, bounds and wake settings; do not claim trim.'
     )
 best=best_row
-report={'method':'native_controlled_trim','solver':'bounded_newton_secant','converged':True,
+report={'method':'native_controlled_trim','solver':'native_adjoint_then_verified_bounded_newton' if native_attempts else 'bounded_newton_secant','converged':True,
     'alpha_deg':best['x'][0],'deflection_deg':best['x'][1],
     'residuals':{'cl':best['cl']-cfg['required_cl'],'cmy':best['cmy']},
-    'evaluations':len(samples),'evaluation_budget':cfg['max_evaluations'],
+    'native_trim':native_trim_evidence,'native_attempts':native_attempts,
+    'evaluations':len(samples)+native_attempts,'evaluation_budget':cfg['max_evaluations'],
     'jacobian':jacobian.tolist(),
     'control_margin_deg':min(best['x'][1]-cfg['deflection_bounds_deg'][0],cfg['deflection_bounds_deg'][1]-best['x'][1]),'best':best}
 '''
@@ -498,7 +538,7 @@ def solve_target():
         right_x,right_residual=upper,high_residual
     best=min(candidates,key=lambda row:abs(row[cfg['metric']]-cfg['target']))
     while abs(best[cfg['metric']]-cfg['target'])>cfg['tolerance']:
-        if len(samples)>=cfg['max_evaluations']:
+        if len(samples)+native_attempts>=cfg['max_evaluations']:
             raise ValueError(
                 'STUDY_BUDGET_EXHAUSTED: target residual='+
                 f'{best[cfg["metric"]]-cfg["target"]:.12g} after {len(samples)} evaluations.'
@@ -532,7 +572,7 @@ if cfg['method']=='grid':
         )
     valid=[row for row in objectives.values() if feasible(row)]
     if not valid: raise ValueError('No sampled design satisfies the declared constraints')
-    best=min(valid,key=lambda row:abs(row[cfg['metric']]-cfg['target']) if 'target' in cfg else row[cfg['metric']])
+    best=min(valid,key=lambda row:abs(row[cfg['metric']]-cfg['target']) if 'target' in cfg else (-1 if cfg['objective']=='maximize' else 1)*row[cfg['metric']])
 elif cfg['method']=='target':
     best=solve_target()
 elif len(cfg['variables'])==1 and not cfg['constraints']:
@@ -557,7 +597,19 @@ else:
 if not feasible(best): raise ValueError('Selected design violates declared constraints')
 report={'method':'native_design_study' ,'search':cfg['method'],'metric':cfg['metric'],'best':best,'converged':True}
 '''
-    return head + body + '''
+    guarded = '\n# BEGIN_STUDY_SEARCH\ntry:\n' + textwrap.indent(body, '    ') + '''
+except Exception as study_error:
+    import pathlib
+    eligible=[row for row in samples if row.get('_bytes')]
+    best=eligible[-1] if eligible else {'_bytes':pathlib.Path(source_path).read_bytes()}
+    report={'method':'native_controlled_trim' if 'required_cl' in cfg else 'native_design_study',
+        'converged':False,'failure':{'message':str(study_error)[:2000]},
+        'native_trim':native_trim_evidence,'native_attempts':native_attempts,
+        'evaluations':len(samples)+len(rejected_samples)+native_attempts,
+        'evaluation_budget':cfg['max_evaluations'],'best':best}
+# END_STUDY_SEARCH
+'''
+    return head + guarded + '''
 import pathlib
 pathlib.Path('/work/study-selected.vsp3').write_bytes(best['_bytes'])
 vsp.ClearVSPModel(); vsp.ReadVSPFile('/work/study-selected.vsp3')
@@ -595,6 +647,7 @@ if target_geom and target_geom in set(vsp.FindGeoms()):
 report['geometry_preparations']=geometry_preparations
 report['constraints']=cfg.get('constraints',[])
 report['samples']=[{k:v for k,v in row.items() if k!='_bytes'} for row in samples]
+report['rejected_samples']=rejected_samples
 report['best']={k:v for k,v in best.items() if k!='_bytes'}
 if final_geometry is not None:
     report['final_geometry']=final_geometry
@@ -605,7 +658,7 @@ print('WEBVSP_STUDY_REPORT='+json.dumps(report,allow_nan=False))
 def execute(tools,args: StudyInput | TrimInput):
     try:
         result = execute_python(tools,PythonInput(
-            snapshot_ref=args.snapshot_ref,
+            snapshot_ref=args.snapshot_ref, max_solver_launches=args.max_evaluations,
             code=study_code(args),
             label='Controlled trim' if isinstance(args,TrimInput) else 'Native design study',
         ),api='study')
@@ -616,8 +669,17 @@ def execute(tools,args: StudyInput | TrimInput):
     lines = [line.removeprefix('WEBVSP_STUDY_REPORT=') for line in result.data['stdout'].splitlines() if line.startswith('WEBVSP_STUDY_REPORT=')]
     if len(lines)!=1: raise ValueError('Missing unique native study report')
     report = json.loads(lines[0])
-    if report.get('converged') is not True or len(report.get('samples',[]))>args.max_evaluations:
+    if type(report.get('converged')) is not bool or len(report.get('samples',[]))>args.max_evaluations:
         raise ValueError('Invalid native study completion/budget receipt')
+    report['configuration'] = args.model_dump(exclude_none=True)
+    report['solver_launches'] = result.data['solver_launches']
+    residuals = [row.get('log10_max_residual') for row in [*report.get('samples',[]),*report.get('rejected_samples',[])] if 'log10_max_residual' in row]
+    report['flow_convergence'] = convergence_summary(residuals)
+    selected = report.get('best', {})
+    report['selected_flow_convergence'] = convergence_summary([selected.get('log10_max_residual')])
+    report['convergence_scope'] = 'converged describes bounded search/equilibrium; flow_convergence separately records the native residual screen.'
+    if report['solver_launches'] is None or not 0 <= report['solver_launches'] <= args.max_evaluations:
+        raise ValueError('Invalid native study solver usage')
     source = tools.project_snapshot(args.snapshot_ref)
     evidence = tools.save('native_study_json',json.dumps(report,allow_nan=False).encode(),{
         'source_ref':source.id, 'source_sha256':source.content_hash,
@@ -625,7 +687,10 @@ def execute(tools,args: StudyInput | TrimInput):
         'analysis':'trim' if isinstance(args,TrimInput) else 'design_study',
     },source.id)
     from app.agent3.engineering_tools import _descriptor
-    return _result('Completed bounded native study on the frozen model',{'candidate_ref':result.data['candidate_ref'],
+    output = _result('Completed bounded native study on the frozen model' if report['converged'] else 'Native study did not converge; retained samples and failure evidence',{'candidate_ref':result.data['candidate_ref'],
         'snapshot_sha256':result.data['snapshot_sha256'],'artifact':result.data['artifact'],'report':report,
         'evidence':_descriptor(evidence), 'run_id':evidence.id,
-        'solver_launches':result.data['solver_launches']},effect='committed')
+        'solver_launches':result.data['solver_launches'], 'solver_usage_verified':True},effect='committed')
+    if not report['converged']:
+        return output.model_copy(update={'ok':False,'error':'STUDY_NOT_CONVERGED: '+report.get('failure',{}).get('message','Native study did not converge')})
+    return output

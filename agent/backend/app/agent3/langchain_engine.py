@@ -34,11 +34,11 @@ from app.agent3.browser_target import READ_ONLY_CALLS, call_browser
 from app.agent3.models import Run, ToolCall
 from app.agent3.runtime import Runtime
 from app.agent3.tools import exposed_name
-from app.agent3.model_tools import ACTIONS, model_specs, resolve_call, action_schema, needs_approval as action_needs_approval
+from app.agent3.model_tools import ACTIONS, model_specs, resolve_call, needs_approval as action_needs_approval
 from app.agent3.task_state import EngineeringTaskStore, QuestionArgs
 from app.agent3.task_middleware import EngineeringContextMiddleware, TaskBudgetExceeded, WaitingForBrowser, BudgetedSummarization
 from app.agent3.workspace_save_guard import SAVE_TOOL, WorkspaceSaveGuard
-from app.agent3.final_verify import audit_final_answer, review_final_answer
+from app.agent3.final_verify import review_final_answer
 from app.agent3.final_review import FinalReviewMiddleware
 from app.agent3.run_audit import AuditMiddleware, RunAudit, audited_browser_call, result_markers, tool_event
 from app.models.reasoning import DEFAULT_TEMPERATURE, configured_reasoning_effort
@@ -190,10 +190,7 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
         call = ToolCall(name=spec.name, arguments=kwargs)
         try:
             call = resolve_call(registry, call)
-            if call.name == '__schema__':
-                result = ToolResult(call_id=call.id,ok=True,summary='Validated action schema',data=action_schema(registry,call.arguments))
-            else:
-                result = execute(call)
+            result = execute(call)
         except ToolError as error:
             result = ToolResult(call_id=call.id,ok=False,error=str(error),data=error.data)
         # The model must see the result, not only the summary: skill scripts and
@@ -207,7 +204,7 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
         artifact = {"tool": call.name, "call_id": call.id, "data": result.data,
                     "duration_ms": result.duration_ms, "evidence_id": result.evidence_id, "ok": result.ok,
                     "model_output_truncated": truncated}
-        if spec.name == "vsp_render_views" and result.ok and image_block is not None and vision_enabled:
+        if spec.name == "vsp_render" and result.ok and image_block is not None and vision_enabled:
             # Vision remains opt-in; the authorized text model continues to get
             # attributable metadata when no vision capability was configured.
             data = result.data or {}
@@ -292,20 +289,12 @@ class LangChainRuntime(Runtime):
 
         run_id = getattr(self, "_run_id", None)
         if run_id:
-            surfaces = [event.payload.get("tool_surface") for event in self.store.list_events(thread.id)
-                        if event.run_id == run_id and event.type == "run_state" and event.payload.get("tool_surface")]
-            if surfaces:
-                self._legacy_model_surface = surfaces[0] == "legacy"
-                if not self._legacy_model_surface:
-                    self.bind_browser(thread, run_id)
-            else:
-                self.store.append_event(thread.id, "run_state", {
-                    "tool_surface": "consolidated" if getattr(self, "_browser_binding", False) else "legacy"}, run_id)
+            self.store.append_event(thread.id, "run_state", {"tool_surface": "platform-v4"}, run_id)
         self.registry = build_registry(self, project_id)
         # Rebuilding the registry must not drop the run guard: budgets and duplicate
         # detection are what stop a model from looping on one read for a whole turn.
         self.registry.apply_run_guard(self)
-        specs = model_specs(self.registry) if getattr(self, '_browser_binding', False) and not getattr(self, '_legacy_model_surface', False) else self.registry.specs()
+        specs = model_specs(self.registry)
         self.tasks = EngineeringTaskStore(self.store)
         self._mutation_lock = threading.Lock()
         def active():
@@ -347,8 +336,9 @@ class LangChainRuntime(Runtime):
         gated["ask_user"] = {"allowed_decisions": ["respond"], "when": valid_question}
         model = _to_langchain_model(self.state, token, getattr(self, "_run_id", None))
         from app.agent3.progress_guard import ProgressGuard
+        from app.agent3.model_tools import ProviderSchemaMiddleware
 
-        middleware: list[Any] = [TextToolCallMiddleware(), self._workspace_save_guard,
+        middleware: list[Any] = [ProviderSchemaMiddleware(), TextToolCallMiddleware(), self._workspace_save_guard,
                                  AgentContextMiddleware(self, thread), ProgressGuard(self)]
         if gated:
             middleware.append(HumanInTheLoopMiddleware(interrupt_on=gated, interrupt_mode="per_call"))
@@ -385,16 +375,12 @@ class LangChainRuntime(Runtime):
 
         # Keep a substantial recent working set. The previous 60k/12-message
         # threshold repeatedly summarized long native runs and erased active refs.
-        trigger_tokens = int(os.environ.get("WEBVSP_CONTEXT_TOKENS", "90000"))
+        trigger_tokens = int(os.environ.get("WEBVSP_CONTEXT_TOKENS", "60000"))
         keep_messages = int(os.environ.get("WEBVSP_CONTEXT_KEEP", "16"))
         from langchain.agents.middleware import ContextEditingMiddleware, ClearToolUsesEdit
         middleware.append(ContextEditingMiddleware(edits=[ClearToolUsesEdit(
-            trigger=45000, keep=6, clear_tool_inputs=False,
-            exclude_tools=["skill_load", "workspace_save_candidate", "design_candidate_apply", "analysis_get_run",
-                           "design_candidate_create", "design_component_edit", "design_snapshot", "design_new_base",
-                           "task_update", "ask_user", "tool_group_activate",
-                           "task_workbench", "workspace_io", "workspace_manage", "vsp_apply_live",
-                           "vsp_design", "vsp_base", "vsp_analyze", "vsp_job_control", "knowledge_skill"],
+            trigger=24000, keep=6, clear_tool_inputs=True,
+            exclude_tools=['task_update', 'ask_user'],
             placeholder="[Earlier observation cleared; retrieve a bounded page for the same reference if needed.]",
         )]))
         from langchain_core.runnables import RunnableLambda
@@ -475,6 +461,15 @@ class LangChainRuntime(Runtime):
             self._finish_cancelled(thread, run)
             return
         if isinstance(error, (WaitingForBrowser, TaskBudgetExceeded)):
+            pending = getattr(self, '_pending_answer', None)
+            if pending:
+                findings = review_final_answer(pending['content'], [event.payload for event in self.store.list_events(thread.id)
+                    if event.run_id == run.id and event.type == 'tool_result'])
+                if findings:
+                    pending = {**pending, 'content': pending['content'] + '\n\nVerification: ' + ' '.join(item.detail for item in findings)}
+                    self.store.append_event(thread.id, 'verification_warning', {'reason': 'suspended_draft', 'findings': [item.as_dict() for item in findings]}, run.id)
+                self.store.append_event(thread.id, 'assistant_message', pending, run.id)
+                self._pending_answer = None
             waiting = isinstance(error, WaitingForBrowser)
             status = "waiting_browser" if waiting else "paused"
             self.store.finish_execution(thread.id, run.id, "cancelled", status, reason=str(error),
@@ -538,16 +533,19 @@ class LangChainRuntime(Runtime):
     def _stream_agent(self, agent: Any, thread: Any, run: Any, inputs: Any, config: dict) -> None:
         from langchain_core.messages import SystemMessage
 
+        # A context edit may publish retained AI messages from the checkpoint.
+        # Their prose belongs to the earlier turn, not a new pending answer.
+        existing = getattr(agent.get_state(config), 'values', {}) or {}
+        seen = getattr(self, '_recorded_ai_messages', set())
+        seen.update((thread.id, message.id) for message in existing.get('messages', [])
+                    if getattr(message, 'type', '') == 'ai' and getattr(message, 'id', None))
+        self._recorded_ai_messages = seen
+
         def consume(graph_input):
-            call_limit_hit, interrupts = False, []
+            interrupts = []
             for chunk in agent.stream(graph_input, config=config, stream_mode="updates"):
                 if self.current_cancel().is_set() or not self.store.can_dispatch(thread.id, run.id):
                     raise RuntimeError("cancelled")
-                for update in chunk.values():
-                    if isinstance(update, dict):
-                        for message in update.get("messages") or []:
-                            if getattr(message, "type", "") == "ai" and str(getattr(message, "content", "")).startswith("Model call limits exceeded"):
-                                call_limit_hit = True
                 # Hold approval publication until the sibling tool results are known.
                 if "__interrupt__" in chunk:
                     interrupts.append({"__interrupt__": chunk["__interrupt__"]})
@@ -555,12 +553,12 @@ class LangChainRuntime(Runtime):
                 self._record_chunk(thread, run, chunk)
                 if self.current_cancel().is_set():
                     raise RuntimeError("cancelled")
-            return call_limit_hit, interrupts
+            return False, interrupts
 
         batch = 0
         while True:
             config = {**config, "metadata": {**config.get("metadata", {}), "batch_index": batch}}
-            call_limit_hit, interrupts = consume(inputs)
+            _, interrupts = consume(inputs)
             guard = getattr(self, "_workspace_save_guard", None)
             if interrupts and guard is not None and guard.receipt is not None:
                 snapshot = agent.get_state(config)
@@ -597,16 +595,13 @@ class LangChainRuntime(Runtime):
             if task and task["status"] in {"stopped", "paused", "waiting_browser", "blocked"}:
                 self._review_pending_answer(agent, thread, run, consume)
                 return
-            if call_limit_hit and task and task["status"] in {"active", "completed"}:
-                inputs = {"messages": [SystemMessage(content="本批模型调用额度已用完；已完成的动作、证据与计划保持不变。现在先用已取得的真实证据给用户输出当前结果。若尚未完成且有预算，继续下一可执行阶段。不要重复建模或求解。不得以调用额度提示替代用户答案。保留已完成任务状态。") ]}
-                continue
             if not task or task["status"] != "active" or not any(stage["status"] != "completed" for stage in task["stages"]):
                 self._review_pending_answer(agent, thread, run, consume)
                 return
             if self.current_cancel().is_set():
                 raise RuntimeError("cancelled")
             batch += 1
-            inputs = {"messages": [SystemMessage(content="当前持久化计划仍有未完成阶段。继续执行下一个可用动作；需要关键决策就 ask_user；能力或预算不足就 task_update 为 blocked 并说明。不要只说以后会做。不要重复已完成的作业。")]}
+            inputs = {"messages": [SystemMessage(content="The durable plan has unfinished stages. Execute the next available action; use ask_user for a consequential missing decision, or task_update blocked with the actual limitation. Reuse completed work and evidence. Answer in the user's language.")]}
 
     def resume_question(self, question_id: str) -> None:
         self.tasks = EngineeringTaskStore(self.store)
@@ -648,6 +643,26 @@ class LangChainRuntime(Runtime):
         self._finish_if_done(thread, run)
 
 
+    def _publish_tool_event(self, thread: Any, run: Any, kind: str, payload: dict) -> bool:
+        """Context editing can emit the full retained history as an update.
+
+        Public events describe one native call/result, even across checkpoint
+        resume or a new runtime instance. Execution idempotency is separate.
+        """
+        if getattr(self, '_publication_thread', None) != thread.id:
+            self._publication_thread = thread.id
+            self._published_tool_events = {
+                (event.type, event.payload['call_id']) for event in self.store.list_events(thread.id)
+                if event.type in {'tool_call','tool_result'} and event.payload.get('call_id')
+            }
+        key = (kind, payload.get('call_id'))
+        if key[1] and key in self._published_tool_events:
+            return False
+        self.store.append_event(thread.id, kind, payload, run.id)
+        if key[1]:
+            self._published_tool_events.add(key)
+        return True
+
     def _record_chunk(self, thread: Any, run: Any, chunk: dict[str, Any]) -> None:
         """Translate LangChain updates into our events."""
         for node, update in (chunk or {}).items():
@@ -675,6 +690,14 @@ class LangChainRuntime(Runtime):
             for message in messages or []:
                 kind = getattr(message, "type", "")
                 if kind == "ai":
+                    identity = getattr(message, 'id', None)
+                    seen = getattr(self, '_recorded_ai_messages', set())
+                    if identity and (thread.id, identity) in seen:
+                        continue
+                    if identity:
+                        seen.add((thread.id, identity))
+                        self._recorded_ai_messages = seen
+                    published = False
                     for call in getattr(message, "tool_calls", []) or []:
                         name = getattr(self, '_display_names', {}).get(call.get('name'),call.get('name'))
                         args = call.get('args') or {}
@@ -685,10 +708,12 @@ class LangChainRuntime(Runtime):
                             pass
                         except RuntimeError:
                             pass
-                        self.store.append_event(thread.id, "tool_call", {
+                        published = self._publish_tool_event(thread, run, "tool_call", {
                             "tool": name, "args": args,
                             "reason": "model", "call_id": call.get("id"),
-                        }, run.id)
+                        }) or published
+                    if getattr(message, 'tool_calls', None) and not published:
+                        continue
                     if message.content:
                         payload = {"content": str(message.content)}
                         notice = (getattr(message, "response_metadata", None) or {}).get("webvsp_runtime_notice")
@@ -726,13 +751,13 @@ class LangChainRuntime(Runtime):
                             if task and task["status"] == "active":
                                 self.tasks.update(task["id"], status="waiting_browser")
                                 self.publish_task()
-                    self.store.append_event(thread.id, "tool_result", {
+                    self._publish_tool_event(thread, run, "tool_result", {
                         "tool": artifact.get('tool') if isinstance(artifact,dict) and artifact.get('tool') else getattr(self, "_display_names", {}).get(getattr(message, "name", ""), getattr(message, "name", "")),
                         "call_id": getattr(message, "tool_call_id", None),
                         "ok": ok, "summary": summary[:300], "data": data,
                         "error": None if ok else str(warning or summary)[:800],
                         "duration_ms": artifact.get("duration_ms") if isinstance(artifact, dict) else None,
-                    }, run.id)
+                    })
 
     def _approval_from_interrupt(self, thread: Any, run: Any, value: Any, interrupt_id: str | None = None) -> None:
         """Turn a HITL interrupt into our approval row so the UI can decide it."""
@@ -782,7 +807,7 @@ class LangChainRuntime(Runtime):
             try:
                 # Preserve the checkpointed draft as evidence; only its corrected
                 # replacement is published. One model attempt, no side effects.
-                consume({"messages":[SystemMessage(content="交付前确定性审校发现硬冲突。仅修正最终文字一次，不调用工具、不编造新证据，不改任务或模型。无回执的结论标记未验证。冲突："+
+                consume({"messages":[SystemMessage(content="Deterministic delivery review found contradictions. Correct the final text once in the user's language, without tools, new evidence or task/model changes. Label unsupported claims unverified. Findings: "+
                     json.dumps([item.as_dict() for item in findings], ensure_ascii=False))]})
             except Exception:
                 # Provider failures during text-only repair must not erase the
@@ -802,31 +827,10 @@ class LangChainRuntime(Runtime):
             self.store.append_event(thread.id, "verification_warning", {
                 "reason":"final_repair_unresolved", "warnings":warnings,
                 "findings":[item.as_dict() for item in findings]}, run.id)
-            pending = {**pending, "content":pending["content"]+"\n\n工程审校告警："+" ".join(warnings)}
+            pending = {**pending, "content":pending["content"]+"\n\nVerification: "+" ".join(warnings)}
         if self.store.can_dispatch(thread.id, run.id) and not self.current_cancel().is_set():
             self.store.append_event(thread.id, "assistant_message", pending, run.id)
         self._pending_answer = None
-
-    def _audit_final_answer(self, thread: Any, run: Any) -> None:
-        events = [event for event in self.store.list_events(thread.id) if getattr(event, "run_id", None) == run.id]
-        answers = [event.payload.get("content") for event in events
-                   if event.type == "assistant_message" and isinstance(event.payload, dict)
-                   and event.payload.get("source") != "runtime"]
-        if not answers or not isinstance(answers[-1], str):
-            return
-        results = [event.payload for event in events if event.type == "tool_result"]
-        warnings = audit_final_answer(answers[-1], results)
-        if not warnings:
-            return
-        if any(event.type == "verification_warning" for event in events):
-            return
-        self.store.append_event(thread.id, "verification_warning", {"warnings": warnings}, run.id)
-        # A separate runtime message makes the caveat visible without rewriting the
-        # model's words; the warning event keeps the machine-readable copy.
-        self.store.append_event(thread.id, "assistant_message", {
-            "content": "Runtime verification: " + " ".join(warnings),
-            "source": "runtime", "reason": "final_answer_claim_unverified",
-        }, run.id)
 
     def _finish_if_done(self, thread: Any, run: Any) -> None:
         if not self.store.can_dispatch(thread.id, run.id):

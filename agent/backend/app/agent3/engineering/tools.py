@@ -21,8 +21,6 @@ from app.agent3.engineering.contracts import (
     ModelOpen,
     ModelInspect,
     GeometryInspect,
-    AnalysisSubmit,
-    RunRef,
     RunList,
     RunGet,
     EvidenceVerify,
@@ -99,7 +97,7 @@ class EngineeringTools(InspectionTools, AnalysisTools, ReportsTools):
                 max_per_run=max_per_run,
                 parameters=schema.model_json_schema(),
             ),
-            run,
+            run, validator=schema.model_validate,
         )
 
     def register_all(self):
@@ -132,17 +130,6 @@ class EngineeringTools(InspectionTools, AnalysisTools, ReportsTools):
             host="page",
         )
 
-        self.register(
-            "analysis_submit",
-            "Freeze the current browser model and run an isolated alpha sweep, returning run_id; read analysis_get_run for the result. No live model edits. Optional geom_set/thin_geom_set override overlapping VSPAERO geometry sets (for example thin_geom_set=-1 for a thick-only wing). Reuse compatible evidence first; new candidates/conditions may be analysed within the task budget.",
-            "analysis",
-            AnalysisSubmit,
-            self.submit,
-            effect="execute",
-            host="page",
-            approval="auto",
-            cost="expensive",
-        )
 
         self.register(
             "analysis_get_run",
@@ -160,15 +147,6 @@ class EngineeringTools(InspectionTools, AnalysisTools, ReportsTools):
             self.list_runs,
         )
 
-        self.register(
-            "analysis_cancel",
-            "Request cancellation of a specified active project sweep task; use analysis_get_run to check task status. solver_stop says confirmed, requested, unknown (legacy solver), or not_requested; never present a request as a confirmed stop.",
-            "analysis",
-            RunRef,
-            self.cancel,
-            effect="execute",
-            approval="auto",
-        )
 
         self.register(
             "evidence_verify",

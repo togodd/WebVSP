@@ -8,7 +8,7 @@ import numpy as np
 from pydantic import Field
 from app.engineering.mission import MissionInput, PolarPoint, close_mission
 from app.engineering.dynamics import DynamicsInput, native_derivatives, rigid_body_modes
-from app.agent3.convergence import acceptable_convergence
+from app.agent3.convergence import standard_convergence
 from app.agent3.engineering_tools import Identifier, Number, Strict, _result, _descriptor
 
 
@@ -86,7 +86,7 @@ def couple_mission(a: MissionInput, load) -> tuple[MissionInput,list[dict]]:
                 _near(scalar(wave['effective_inputs'],'NativeReferenceArea')*scale**2,area,'wave Sref')
                 increment+=scalar(w,'CDWave'); evidence.append(binding.wave_ref)
         rows=data['cases']
-        if len(rows)<2 or any(row.get('invalid') or not acceptable_convergence(row.get('log10_max_residual')) or abs(row['beta_deg'])>1e-6 for row in rows):
+        if len(rows)<2 or any(row.get('invalid') or not standard_convergence(row.get('log10_max_residual')) or abs(row['beta_deg'])>1e-6 for row in rows):
             raise ValueError('Mission needs at least two converged symmetric polar samples')
         key='cd' if binding.method=='vspaero_total' else 'cdi_wake'
         polar=sorted([PolarPoint(cl=row['cl'],cd=row[key]+increment) for row in rows],key=lambda row:row.cl)
@@ -128,7 +128,7 @@ def couple_modes(stability: dict,mass: dict,a: NativeModesInput) -> dict:
     data=stability['data']; cases=data['stability']
     if len(cases)!=1: raise ValueError('Select a single trimmed stability point')
     convergence=data.get('convergence',[])
-    if len(convergence)<7 or any(not acceptable_convergence(c.get('max_log10_residual')) for c in convergence):
+    if len(convergence)<7 or any(not standard_convergence(c.get('max_log10_residual')) for c in convergence):
         raise ValueError('Need converged base and all six perturbed stability histories')
     fields=cases[0]['fields']; massdata=mass['data']
     if massdata['length_unit']!=a.length_unit: raise ValueError('Mass length unit differs')

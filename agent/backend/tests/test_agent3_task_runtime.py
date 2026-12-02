@@ -1,4 +1,5 @@
 """Exercise LangChain-native planning and HITL response through the real API."""
+from tests.agent3_helpers import platform_calls
 import json
 import time
 from typing import Any
@@ -27,20 +28,19 @@ class PlanningQuestionModel(BaseChatModel):
                   {"content":"Produce an editable candidate", "status":"pending"}]
         def update(call_id, completed=False):
             task=json.loads(context.content)['data']['task']
-            return {"id":call_id,"name":"task_workbench","args":{"action":"update","arguments":{
-                "task_id":task['id'], "stages":[{**stage,"status":"completed"} for stage in stages] if completed else stages}}}
+            return {"id":call_id,"name":'task_update',"args":{'action': 'update', 'task_id': task['id'], 'stages': [{**stage, 'status': 'completed'} for stage in stages] if completed else stages}}
         if not context:
-            reply=AIMessage(content='',tool_calls=[{"id":"context","name":"task_workbench","args":{"action":"context","arguments":{}}}])
+            reply=AIMessage(content='',tool_calls=platform_calls([{"id":"context","name":'task_update',"args":{'action': 'get'}}]))
         elif not any(c['id']=='plan1' for c in calls):
-            reply=AIMessage(content='',tool_calls=[update('plan1')])
+            reply=AIMessage(content='',tool_calls=platform_calls([update('plan1')]))
         elif not any(c['id']=='ask1' for c in calls):
-            reply=AIMessage(content='请选择主要目标。',tool_calls=[
+            reply=AIMessage(content='请选择主要目标。',tool_calls=platform_calls([
                 {"id":"ask1","name":"ask_user","args":{"question":"优先哪个目标？","options":[
-                    {"id":"range","label":"航程"},{"id":"payload","label":"载荷"}]}}, update('parallel-plan')])
+                    {"id":"range","label":"航程"},{"id":"payload","label":"载荷"}]}}, update('parallel-plan')]))
         elif any(isinstance(m,ToolMessage) and m.name=='ask_user' for m in messages) and not any(c['id']=='plan2' for c in calls):
             answer=next(m for m in messages if isinstance(m,ToolMessage) and m.name=='ask_user')
             assert json.loads(answer.content)['selected']==['range']
-            reply=AIMessage(content='已记录航程优先。',tool_calls=[update('plan2',True)])
+            reply=AIMessage(content='已记录航程优先。',tool_calls=platform_calls([update('plan2',True)]))
         else:
             reply=AIMessage(content='已完成测试计划，回答已保留。')
         return ChatResult(generations=[ChatGeneration(message=reply)])

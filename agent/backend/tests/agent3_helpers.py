@@ -47,8 +47,15 @@ def model_call(name, args, available):
     for facade, actions in ACTIONS.items():
         for action,target in actions.items():
             if facade in available and name in {target,exposed_name(target)}:
-                return {"name":facade,"args":{"action":action,"arguments":args}}
+                return {"name":facade,"args":{"action":action,**args}}
     return {"name":name,"args":args}
+
+
+def platform_calls(calls):
+    """Emit the public typed vocabulary from scripted service-level test intents."""
+    from app.agent3.model_tools import ACTIONS, DIRECT
+    available = set(ACTIONS) | set(DIRECT)
+    return [{**call, **model_call(call['name'], call.get('args') or {}, available)} for call in calls]
 
 
 def tool_then_answer_model(tool_name: str, args: dict | None = None,
@@ -68,7 +75,7 @@ def tool_then_answer_model(tool_name: str, args: dict | None = None,
             return "tool-then-answer"
 
         def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
-            self.available={tool.name for tool in tools}
+            self.available={tool['function']['name'] if isinstance(tool,dict) else tool.name for tool in tools}
             return self
 
         def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
@@ -78,9 +85,9 @@ def tool_then_answer_model(tool_name: str, args: dict | None = None,
             if saw_tool:
                 reply = AIMessage(content=answer)
             else:
-                reply = AIMessage(content="", tool_calls=[{
+                reply = AIMessage(content="", tool_calls=platform_calls([{
                     **model_call(tool_name,args or {},self.available), "id": "call_test_1",
-                }])
+                }]))
             return ChatResult(generations=[ChatGeneration(message=reply)])
 
     return _Model()

@@ -136,7 +136,7 @@ class ReadParameter(Strict):
 
 class ReadOperation(Strict):
     kind: Literal[
-        "set_airfoil_profile", "batch_set_parameters", "set_geom_set", "set_mass_props", "transform_geometry", "add_parm_link", "add_control_surface",
+        "set_airfoil_profile", "set_driver_group", "rescale_wing", "add_geometry_analysis", "add_fea_struct", "add_fea_part", "configure_actuator_disk", "batch_set_parameters", "set_geom_set", "set_mass_props", "transform_geometry", "add_parm_link", "add_control_surface",
         "add_geometry",
         "set_parameter",
         "set_container_parameter",
@@ -233,20 +233,6 @@ class BuiltSnapshot(Strict):
 
 class SolverBuild(Strict):
     solver_build: Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
-
-
-class AnalysisReceipt(SolverBuild):
-    job_ref: Annotated[str, StringConstraints(pattern=r"^[a-f0-9-]{36}$")]
-    snapshot_sha256: str
-    model_name: str
-    status: Literal["running"]
-
-
-class PreviewReceipt(Strict):
-    shown: Literal[True]
-    snapshot_sha256: str
-    surface_count: int = Field(gt=0)
-    vertex_count: int = Field(gt=0, le=500_000)
 
 
 class ApplyReceipt(Strict):

@@ -32,11 +32,11 @@ Number = Annotated[float, Field(allow_inf_nan=False)]
 GeometryField = Literal["dimensions", "sections", "parameters", "constraints"]
 RunField = Literal["inputs", "metrics", "artifacts", "cases"]
 _ROUTE_ERRORS = {
-    "STALE_MODEL": "Call model_inspect again and rediscover the geometry IDs.",
+    "STALE_MODEL": "Call vsp_inspect(action=live) again and rediscover the geometry IDs.",
     "STALE_BASE": "Read the current model again and resubmit against the new snapshot.",
     "AVAILABLE_INPUT_REQUIRED": "Make sure the browser model has geometry before submitting analysis.",
-    "GEOMETRY_NOT_FOUND": "Call model_inspect again and select an existing geometry ID.",
-    "CROSS_SECTION_NOT_FOUND": "Use section coordinates or copy the actual section_id from geometry_inspect(include=['sections']), not the surface id. Do not repeat the same arguments.",
+    "GEOMETRY_NOT_FOUND": "Call vsp_inspect(action=live) again and select an existing geometry ID.",
+    "CROSS_SECTION_NOT_FOUND": "Use section coordinates or copy the actual section_id from vsp_inspect(action=geometry, include=['sections']), not the surface id. Do not repeat the same arguments.",
     "QUERY_LIMIT": "Use explicit station coordinates or a narrower read; the engine did not scan the entire requested scope.",
     "SESSION_CLOSED": "Reconnect the project's browser and read the model again.",
     "HOST_OFFLINE": "Reconnect the project's browser and read the model again.",
@@ -169,28 +169,6 @@ class AlphaSweep(Strict):
         raise ValueError(
             "Use equal endpoints for one point or increasing endpoints for multiple points."
         )
-
-
-class AnalysisSubmit(Strict):
-    model_ref: Identifier
-    kind: Literal["alpha_sweep"]
-    conditions: AlphaSweep
-    geom_set: int | None = Field(
-        default=None,
-        ge=-1,
-        le=999,
-        description="Optional VSPAERO thick-geometry set index (0=all, 1=shown, -1=none).",
-    )
-    thin_geom_set: int | None = Field(
-        default=None,
-        ge=-1,
-        le=999,
-        description="Optional VSPAERO thin-geometry set index. Use -1 (none) when the model's thick and thin sets overlap.",
-    )
-    solver_settings: dict[str, float] | None = Field(
-        default=None,
-        description="Optional native VSPAERO numeric overrides, e.g. Sref, cref, bref, WakeNumIter, MachStart, ReCref. The browser validates each name and native range; use explicit geometry-set fields, not GeomSet/ThinGeomSet here.",
-    )
 
 
 class RunRef(Strict):

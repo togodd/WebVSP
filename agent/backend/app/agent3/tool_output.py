@@ -74,65 +74,77 @@ def _compact_model_summary(summary: dict) -> dict:
     return compact
 
 
-def project_output(payload: dict, limit: int = 16000) -> tuple[str,bool]:
-    def dump(value):return json.dumps(value,ensure_ascii=False,default=str)
-    if len(dump(payload)) <= limit:return dump(payload),False
-    omitted = []
-    def compact(value: Any, path: str = '', depth: int = 0):
+def project_output(payload: dict, limit: int = 3500) -> tuple[str, bool]:
+    """Bound UTF-8 ToolMessages; the unchanged full receipt stays in the artifact.
+
+    Prefer attributable digests and identifiers over raw solver arrays. Every reduction
+    is marked, and stdout remains visible even when a Python result is large.
+    """
+    def dump(value):
+        return json.dumps(value, ensure_ascii=False, default=str, separators=(',', ':'))
+    def size(value):
+        return len(dump(value).encode('utf-8'))
+    if size(payload) <= limit:
+        return dump(payload), False
+    if limit < 256:
+        raise ValueError('ToolMessage byte budget must be at least 256')
+    def text(value, length):
+        raw = value.encode('utf-8')
+        return value if len(raw) <= length else raw[:length].decode('utf-8', errors='ignore') + '…'
+    def compact(value: Any, items: int, strings: int, depth: int = 0):
         if depth > 10:
-            omitted.append(path);return {'omitted':'nested content'}
-        if isinstance(value,dict):
-            return {k:compact(v,f'{path}.{k}',depth+1) for k,v in value.items()}
-        key = path.rsplit('.',1)[-1]
-        if isinstance(value,list):
-            n=6 if key in _LARGE else 16
-            rows=[compact(v,f'{path}[{i}]',depth+1) for i,v in enumerate(value[:n])]
-            if len(value)>n:
-                omitted.append(path);rows.append({'omitted_items':len(value)-n,'offset':n})
-            return rows
-        if isinstance(value,str) and len(value)>1500 and key not in _PROTECTED:
-            omitted.append(path);return value[:1500]+' [text omitted]'
+            return '[nested details in artifact]'
+        if isinstance(value, dict):
+            return {key: compact(item, items, strings, depth+1) for key, item in value.items()}
+        if isinstance(value, list):
+            return [compact(item, items, strings, depth+1) for item in value[:items]]
+        if isinstance(value, str):
+            return text(value, strings)
         return value
-    result=compact(payload)
-    result['truncated']=True
-    result['projection']={'omitted_fields':omitted,'full_receipt':'Retained in the tool artifact; use bounded inspection pages or artifact_get with its returned artifact_ref.'}
-    original = payload.get('data')
-    if isinstance(original, dict) and isinstance(original.get('model_summary'), dict):
-        summary = original['model_summary']
-        projected_data = result.setdefault('data', {})
-        projected_data['model_summary'] = (
-            summary if len(dump(summary).encode()) <= 4000 else _compact_model_summary(summary)
-        )
-    content=dump(result)
-    if len(content)>limit:
-        data=payload.get('data')
-        # Keep structured, attributable evidence at the top level even for extreme results.
-        result={k:v for k,v in result.items() if k!='data'}
-        if isinstance(data,dict):
-            result['data']={k:compact(v,k) for k,v in data.items() if k in _PROTECTED or isinstance(v,(int,float,bool,type(None)))}
-        result['projection']['omitted_fields'].append('data (large fields; retrieve pages)')
-        content=dump(result)
-    if len(content)>limit:
-        def minimum(value, depth=0):
-            if depth>3:return "[details retained in artifact]"
-            if isinstance(value,dict):return {k:minimum(v,depth+1) for k,v in list(value.items())[:20]}
-            if isinstance(value,list):return [minimum(v,depth+1) for v in value[:2]]+[{'omitted_items':len(value)-2}] if len(value)>2 else [minimum(v,depth+1) for v in value]
-            if isinstance(value,str) and len(value)>250:return value[:250]+" [omitted]"
-            return value
-        result=minimum(result)
-        # The engineering digest has its own byte bound. Never destroy it when
-        # reducing unrelated raw derivatives or product inventories.
+    projection = {'full_receipt': 'Full unmodified receipt is retained in the tool artifact; use vsp_inspect artifact with its artifact_ref or bounded inspection pages.',
+                  'omitted_fields': ['Oversized arrays/text reduced to fit the UTF-8 byte budget.']}
+    for items, strings in ((6,1200),(4,800),(2,400),(1,160)):
+        result = compact(payload, items, strings)
+        result.update(truncated=True, projection=projection)
+        # Already-bounded evidence must survive unrelated raw output truncation.
         original = payload.get('data')
-        if isinstance(original,dict) and isinstance(original.get('digest'),dict):
-            if len(dump(original['digest']).encode()) <= 4000:
-                result.setdefault('data',{})['digest'] = original['digest']
-        if isinstance(payload.get('digest'),dict) and len(dump(payload['digest']).encode()) <= 4000:
-            result['digest'] = payload['digest']
-        if isinstance(original,dict) and isinstance(original.get('model_summary'),dict):
-            summary = original['model_summary']
-            result.setdefault('data',{})['model_summary'] = (
-                summary if len(dump(summary).encode()) <= 4000 else _compact_model_summary(summary)
-            )
-        result['truncated']=True
-        content=dump(result)
-    return content,True
+        if isinstance(original, dict):
+            if isinstance(original.get('digest'), dict):
+                result.setdefault('data', {})['digest'] = original['digest']
+            if isinstance(original.get('model_summary'), dict):
+                result.setdefault('data', {})['model_summary'] = _compact_model_summary(original['model_summary'])
+        if size(result) <= limit:
+            return dump(result), True
+        if isinstance(result.get('data'), dict):
+            result['data'] = {key: value for key, value in result['data'].items()
+                              if key in _PROTECTED or key in {'stdout','stderr','solver_launches','evidence','products','analyses','report'} or isinstance(value,(int,float,bool,type(None)))}
+        # Remove duplicated raw text before reducing a structured engineering digest.
+        for key in ('body','results','cases','parameters','readback'):
+            result.pop(key, None)
+        if size(result) <= limit:
+            return dump(result), True
+        result = compact(result, items, strings)
+        if size(result) <= limit:
+            return dump(result), True
+    # Unusual wide mappings need a bounded selection, with all statuses/references first.
+    result = {'truncated': True, 'projection': projection}
+    data = payload.get('data')
+    selected = {}
+    if isinstance(data, dict):
+        priority = ['code','effect_state','durability_status','candidate_ref','base_ref','run_id','snapshot_sha256',
+                    'artifact_ref','artifact_id','evidence','digest','solver_launches','stdout','model_summary','report']
+        for key in priority + [k for k in data if k not in priority]:
+            value = compact(data[key], 1, 160) if key in data else None
+            if key not in data:
+                continue
+            selected[key] = value
+            if size({**result, 'data': selected}) > limit - 400:
+                del selected[key]
+    result['data'] = selected
+    for key in ('ok','summary','error','code','effect_state','durability_status','digest'):
+        if key in payload:
+            candidate = {**result, key: compact(payload[key], 1, 160)}
+            if size(candidate) <= limit:
+                result = candidate
+    assert size(result) <= limit
+    return dump(result), True

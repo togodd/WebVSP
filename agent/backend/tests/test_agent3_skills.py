@@ -26,14 +26,14 @@ def _skill(front: str, body: str = "Check convergence.\n") -> Path:
 def test_install_does_not_grant_permission():
     with _client() as client:
         pid = client.post("/api/projects", json={"name": "sk"}).json()["id"]
-        path = _skill("name: aero-review\ndescription: Review results.\nallowed-tools: analysis.status\n")
+        path = _skill("name: aero-review\ndescription: Review results.\nallowed-tools: vsp_inspect\n")
         installed = client.post("/api/agent3/skills/install",
                                 json={"project_id": pid, "path": str(path)}).json()
         assert installed["enabled"] is False
         assert installed["state"] == "installed"
         listed = client.get("/api/agent3/skills", params={"project_id": pid}).json()
         assert listed[0]["enabled"] == 0
-        assert listed[0]["permissions"] == ["analysis.status"]
+        assert listed[0]["permissions"] == ["vsp_inspect"]
 
 
 def test_installing_with_enable_is_refused_until_trialled():
@@ -59,7 +59,7 @@ def test_unknown_tool_in_allowed_tools_is_rejected_at_install():
 def test_trial_then_enable_and_revoke():
     with _client() as client:
         pid = client.post("/api/projects", json={"name": "sk"}).json()["id"]
-        path = _skill("name: aero-review\ndescription: Review results.\nallowed-tools: analysis.status\n")
+        path = _skill("name: aero-review\ndescription: Review results.\nallowed-tools: vsp_inspect\n")
         client.post("/api/agent3/skills/install", json={"project_id": pid, "path": str(path)})
         short = client.post("/api/agent3/skills/enable",
                             json={"project_id": pid, "name": "aero-review"})
@@ -67,7 +67,8 @@ def test_trial_then_enable_and_revoke():
         trial = client.post("/api/agent3/skills/trial",
                             json={"project_id": pid, "name": "aero-review"}).json()
         assert trial["passed"] is True
-        assert len(trial["fixtures"]) == 4
+        assert len(trial["checks"]) == 3
+        assert trial["execution_performed"] is False
         enabled = client.post("/api/agent3/skills/enable",
                               json={"project_id": pid, "name": "aero-review"}).json()
         assert enabled["enabled"] is True
@@ -80,15 +81,15 @@ def test_trial_then_enable_and_revoke():
 def test_diff_reports_new_permissions():
     with _client() as client:
         pid = client.post("/api/projects", json={"name": "sk"}).json()["id"]
-        first = _skill("name: aero-review\ndescription: v1.\nallowed-tools: analysis.status\n")
+        first = _skill("name: aero-review\ndescription: v1.\nallowed-tools: vsp_inspect\n")
         client.post("/api/agent3/skills/install", json={"project_id": pid, "path": str(first)})
         client.post("/api/agent3/skills/trial", json={"project_id": pid, "name": "aero-review"})
         client.post("/api/agent3/skills/enable", json={"project_id": pid, "name": "aero-review"})
-        second = _skill("name: aero-review\ndescription: v2.\nallowed-tools: analysis.status workspace.write\n")
+        second = _skill("name: aero-review\ndescription: v2.\nallowed-tools: vsp_inspect workspace\n")
         client.post("/api/agent3/skills/install", json={"project_id": pid, "path": str(second)})
         compared = client.post("/api/agent3/skills/diff",
                                json={"project_id": pid, "name": "aero-review"}).json()
-        assert compared["added_permissions"] == ["workspace.write"]
+        assert compared["added_permissions"] == ["workspace"]
         assert compared["enabled"]["version"] == "local"
 
 
@@ -228,64 +229,75 @@ def test_model_sections_rejects_out_of_range_and_noninteger_selectors(selector):
         skills.model_sections("# Review\n\nCite the run ID.", selector)
 
 
-def test_pinned_builtin_skill_section_is_consumable_without_the_remaining_body(tmp_path, monkeypatch):
-    from app.agent3 import embeddings
+def test_pinned_builtin_skill_reference_has_verified_digest(tmp_path):
     from app.agent3.store import AgentStore
-
-    monkeypatch.setattr(embeddings, "_current", embeddings.LexicalEmbedder())
     store = AgentStore(tmp_path / "skills.db")
     skills.ensure_builtin_skills(store)
-    project = "eval-project"
-    catalogue = skills.list_skills(store, project)
-    digest = next(skill["digest"] for skill in catalogue if skill["name"] == "openvsp-modeling")
-    loaded = skills.load(store, project, "openvsp-modeling", digest=digest)
-    assert loaded is not None and loaded["digest"] == digest
-    full = skills.model_sections(loaded["body"])
-    target = next(entry["index"] for entry in full["sections"]
-                  if entry["heading"] == "Readback and Retry")
-    partial = skills.model_sections(loaded["body"], target)
-    assert partial["section"] == target
-    assert "controlled write" in partial["body"]
-    assert "Native Invariants" not in partial["body"]
-    assert len(partial["body"]) < len(full["body"]) / 3
+    catalogue = skills.list_skills(store, "project")
+    digest = next(s["digest"] for s in catalogue if s["name"] == "openvsp-native-modeling")
+    loaded = skills.load(store, "project", "openvsp-native-modeling", digest=digest)
+    assert loaded["digest"] == digest and "vk.help()" in loaded["body"]
+    reference = skills.load_reference(Path(loaded["path"]), "parameters.md")
+    assert reference["body"] and "parameters.md" in loaded["references"]
 
 
-def test_every_declared_permission_names_a_registered_tool(tmp_path):
-    """`allowed-tools` must not teach the model tools that do not exist."""
-    from types import SimpleNamespace
 
-    from app.agent3.tools_impl import build_registry
+def test_every_declared_permission_names_a_registered_tool():
+    from app.agent3.model_tools import ACTIONS, DIRECT
+    assert skills.KNOWN_PERMISSIONS == set(ACTIONS) | set(DIRECT)
+
+
+
+def test_trial_rejects_executable_packages_without_granting_permissions():
+    with _client() as client:
+        pid = client.post("/api/projects", json={"name": "methods"}).json()["id"]
+        path = _skill("name: aero-review\ndescription: Review.\n")
+        (path / "scripts").mkdir()
+        (path / "scripts/check.py").write_text("raise RuntimeError('must not execute')")
+        installed = client.post("/api/agent3/skills/install", json={"project_id": pid, "path": str(path)})
+        assert installed.status_code == 200
+        result = client.post("/api/agent3/skills/trial", json={"project_id": pid, "name": "aero-review"}).json()
+        assert not result["passed"] and result["execution_performed"] is False
+        assert client.post("/api/agent3/skills/enable", json={"project_id": pid, "name": "aero-review"}).status_code == 409
+
+
+@pytest.mark.parametrize("change", ["manifest", "script"])
+def test_enable_rechecks_package_after_successful_trial(change):
+    with _client() as client:
+        pid = client.post("/api/projects", json={"name": "methods"}).json()["id"]
+        path = _skill("name: aero-review\ndescription: Review.\n")
+        client.post("/api/agent3/skills/install", json={"project_id": pid, "path": str(path)})
+        assert client.post("/api/agent3/skills/trial", json={"project_id": pid, "name": "aero-review"}).json()["passed"]
+        if change == "manifest":
+            with (path / "SKILL.md").open("a") as stream:
+                stream.write("\nChanged after validation.\n")
+        else:
+            (path / "scripts").mkdir()
+            (path / "scripts/check.py").write_text("raise RuntimeError('must not execute')")
+        assert client.post("/api/agent3/skills/enable", json={"project_id": pid, "name": "aero-review"}).status_code == 409
+
+
+def test_retired_builtin_is_archived_and_digest_readable_without_executable_aliases(tmp_path):
+    import json
     from app.agent3.store import AgentStore
-    from app.store.sqlite_store import Database
 
-    db = Database(tmp_path / "a.db")
-    db.init()
-    runtime = SimpleNamespace(state=SimpleNamespace(database=db), store=AgentStore(tmp_path / "agent.db"),
-                               _browser_session=None, _browser_binding=False)
-    registered = {spec.name for spec in build_registry(runtime, "p").specs()}
-    runtime._browser_binding = True
-    def unavailable_browser(*args, **kwargs):
-        raise AssertionError("Permission discovery must never dispatch browser work")
-    runtime.browser_call = unavailable_browser
-    registered.update(spec.name for spec in build_registry(runtime, "p").specs())
-    # Browser-bound families are only registered with a live page; their prefixes are stable.
-    bound_prefixes = ("design_", "workspace_", "analysis_", "artifact_", "engineering_")
-    missing = sorted(name for name in skills.KNOWN_PERMISSIONS
-                     if name not in registered and not name.startswith(bound_prefixes)
-                     and name not in {"model_open", "model_inspect", "geometry_inspect", "evidence_verify",
-                                      "operation_get_receipt", "capability_find", "context_get", "write_todos", "tool_group_activate", "geometry_comp_mass"})
-    assert missing == [], f"allowed-tools names not registered anywhere: {missing}"
-    assert "shell.run" not in skills.KNOWN_PERMISSIONS and "model.capture" not in skills.KNOWN_PERMISSIONS
+    store = AgentStore(tmp_path / "agent.db")
+    package = _skill("name: aero-review\ndescription: Historical.\nallowed-tools: design_candidate_analyze\n")
+    manifest = skills.parse_skill(package / "SKILL.md", allow_retired=True)
+    archived = tmp_path / "builtin-skills" / ("aero-review-" + manifest["digest"])
+    archived.parent.mkdir()
+    package.rename(archived)
+    with store._connect() as connection:
+        connection.execute("INSERT INTO a3_skills(id,project_id,name,version,path,enabled,digest,permissions,created_at,state) VALUES('old','reference','aero-review','old',?,1,?,?,'now','enabled')",
+            (str(archived), manifest["digest"], json.dumps(["design_candidate_analyze"])))
+    skills.ensure_builtin_skills(store)
+    assert skills.load(store, "project", "aero-review") is None
+    historical = skills.load(store, "project", "aero-review", digest=manifest["digest"])
+    assert historical["allowed_tools"] == []
+    assert historical["unavailable_tools"] == ["design_candidate_analyze"]
+    assert archived.is_dir()
+    assert "design_candidate_analyze" not in skills.KNOWN_PERMISSIONS
 
-
-def test_a_named_script_is_never_replaced_by_the_only_available_one():
-    assert skills.resolve_script("", ["check.py"]) == "check.py"
-    assert skills.resolve_script(None, ["check.py"]) == "check.py"
-    assert skills.resolve_script("check.py", ["check.py", "report.py"]) == "check.py"
-    with pytest.raises(ValueError, match="no script other.py"):
-        skills.resolve_script("other.py", ["check.py"])
-    with pytest.raises(ValueError, match="Specify a script"):
-        skills.resolve_script("", ["a.py", "b.py"])
 
 
 def test_builtin_skills_name_only_real_tools():

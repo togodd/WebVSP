@@ -435,107 +435,10 @@ def test_open_after_possible_model_replacement_is_not_a_safe_retry(scope, during
     assert calls == (["engineering_model_open"] if during_open else ["engineering_model_open", "engineering_model_inspect"])
 
 
-def test_schema_is_nested_and_analysis_does_not_submit_without_frozen_config(scope):
-    registry = registry_for(scope)
-    spec = registry.get("analysis_submit")
-    assert spec.parameters["additionalProperties"] is False
-    assert spec.parameters["$defs"]["AlphaSweep"]["properties"]["alpha_points"]["maximum"] == 41
-    ref = invoke(registry, "model_inspect").data["model_ref"]
-    conditions = dict(alpha_start_deg=-2, alpha_end_deg=10, alpha_points=7)
-    args = dict(model_ref=ref, kind="alpha_sweep", conditions=conditions)
-    result = invoke(registry, "analysis_submit", **args)
-    check_error(result, "AVAILABLE_INPUT_REQUIRED")
-    assert result.data["effect_state"] == "no_change"
-    assert result.data["requested_conditions"] == conditions
-    assert not scope[0].database.list_tasks(PROJECT)
-    for malformed in (dict(conditions, alpha_points=True), dict(conditions, alpha_start_deg="-2"),
-                      dict(conditions, alpha_end_deg=float("inf")), dict(conditions, alpha_points=1),
-                      dict(conditions, alpha_points=42), dict(conditions, pretend_mach=0.1)):
-        check_error(invoke(registry, "analysis_submit", **dict(args, conditions=malformed)), "INVALID_ARGUMENT")
 
 
-def test_submit_reuses_only_matching_snapshot_build_grid_and_usable_job(scope):
-    state, browser = scope
-    frozen = {"snapshot_sha256": "a" * 64, "solver_build": "b" * 64}
-    starts = []
-
-    def call(api, args):
-        if api == "engineering_analysis_snapshot":
-            return dict(frozen)
-        if api == "engineering_analysis_start":
-            assert {key: args[key] for key in frozen} == frozen
-            starts.append(args)
-            return {**frozen, "job_ref": "d24dbac7-a362-4abc-b2fc-0d2f8648b26c", "status": "running"}
-        return browser(api, args)
-
-    def submit(**kwargs):
-        return state.database.save_task(Task(id=f"job-{len(starts)}", **kwargs))
-
-    state.runner.submit = submit
-    registry = Registry()
-    owner = SimpleNamespace(state=state, _browser_session=IDENTITY["sessionId"], _browser_run="agent-run")
-    register_engineering_tools(registry, owner, PROJECT, call)
-    registry.apply_run_guard(owner)
-    ref = invoke(registry, "model_inspect").data["model_ref"]
-    grid = dict(alpha_start_deg=0, alpha_end_deg=2, alpha_points=3)
-
-    def scan():
-        result = invoke(registry, "analysis_submit", model_ref=ref, kind="alpha_sweep", conditions=grid)
-        assert result.ok, result
-        return result.data
-
-    first = scan()
-    assert scan()["run_id"] == first["run_id"] and len(starts) == 1
-    browser.model["context"]["engineRevision"] += 1  # in-place edit: no new epoch
-    frozen["snapshot_sha256"] = "c" * 64
-    second = scan()
-    assert second["run_id"] != first["run_id"] and len(starts) == 2
-    failed = state.database.get_task(second["run_id"])
-    failed.status = TaskStatus.failed
-    state.database.save_task(failed)
-    third = scan()
-    assert third["run_id"] != second["run_id"] and len(starts) == 3
-    frozen["solver_build"] = "d" * 64
-    assert scan()["run_id"] != third["run_id"] and len(starts) == 4
-    grid["alpha_end_deg"] = 3
-    assert scan()["run_id"] == "job-5" and len(starts) == 5
 
 
-def test_submit_can_override_overlapping_geometry_sets(scope):
-    state, browser = scope
-    browser.geometry["parameters"] = [
-        {"id": "area", "value": 78.0, "type": 0, "name": "TotalArea", "group": "WingGeom",
-         "container": "wing", "lowerLimit": 0.0, "upperLimit": 1000.0, "active": True},
-        {"id": "span2", "value": 40.0, "type": 0, "name": "TotalSpan", "group": "WingGeom",
-         "container": "wing", "lowerLimit": 0.0, "upperLimit": 1000.0, "active": True},
-        {"id": "chord", "value": 2.2, "type": 0, "name": "TotalChord", "group": "WingGeom",
-         "container": "wing", "lowerLimit": 0.0, "upperLimit": 1000.0, "active": True},
-    ]
-    frozen = {"snapshot_sha256": "a" * 64, "solver_build": "b" * 64}
-    starts = []
-
-    def call(api, args):
-        if api == "engineering_analysis_snapshot":
-            return dict(frozen)
-        if api == "engineering_analysis_start":
-            starts.append(args)
-            return {**frozen, "job_ref": "d24dbac7-a362-4abc-b2fc-0d2f8648b26c", "status": "running"}
-        return browser(api, args)
-
-    state.runner.submit = lambda **kwargs: state.database.save_task(Task(id="job-override", **kwargs))
-    registry = Registry()
-    owner = SimpleNamespace(state=state, _browser_session=IDENTITY["sessionId"], _browser_run="agent-run")
-    register_engineering_tools(registry, owner, PROJECT, call)
-    registry.apply_run_guard(owner)
-    ref = invoke(registry, "model_inspect").data["model_ref"]
-    result = invoke(registry, "analysis_submit", model_ref=ref, kind="alpha_sweep",
-                    conditions={"alpha_start_deg": 0, "alpha_end_deg": 0, "alpha_points": 1},
-                    geom_set=1, thin_geom_set=-1, solver_settings={"Sref": 78})
-    assert result.ok, result
-    assert starts[0]["settings"] == {"GeomSet": 1, "ThinGeomSet": -1, "Sref": 78}
-    assert result.data["inputs"]["solver_overrides"] == {"GeomSet": 1, "ThinGeomSet": -1, "Sref": 78}
-    assert result.data["reference_check"]["matches"] is True
-    assert result.data["reference_check"]["matched_geometry"]["geometry_id"] == "wing"
 
 
 def test_get_run_reports_which_candidate_or_live_model_it_belongs_to(scope):
@@ -669,7 +572,6 @@ def test_run_scope_rejects_wrong_project_and_type_and_never_uses_latest(scope):
     make_sweep(state, "a-other", "r-empty", [{"alpha": 1}], project=OTHER)
     for run_id in ("foreign", "unrelated", "compute"):
         check_error(invoke(registry, "analysis_get_run", run_id=run_id), "RUN_NOT_FOUND")
-        check_error(invoke(registry, "analysis_cancel", run_id=run_id), "RUN_NOT_FOUND")
     for run_id in ("r-empty", "r-pending"):
         assert invoke(registry, "analysis_get_run", run_id=run_id,
                       include=["inputs", "metrics", "artifacts"]).data["artifacts"] == []
@@ -699,20 +601,6 @@ def test_cases_cursor_is_bound_to_exact_artifact_and_authoritative_receipt(scope
     check_error(invoke(registry, "analysis_get_run", run_id="r-two", **page), "INVALID_CURSOR")
 
 
-def test_cancel_is_a_request_for_an_active_task_not_a_solver_stop(scope):
-    state, _ = scope
-    registry = registry_for(scope)
-    make_task(state, "r-run", status=TaskStatus.running)
-    make_task(state, "r-done")
-    assert invoke(registry, "analysis_cancel", run_id="r-done").data["effect_state"] == "no_change"
-    cancelled = invoke(registry, "analysis_cancel", run_id="r-run")
-    assert cancelled.data["effect_state"] == "queued"
-    assert cancelled.data["solver_stopped"] is None
-    assert cancelled.data["solver_stop"] == "requested"
-    assert cancelled.data["run_status"] == "running"
-    assert invoke(registry, "analysis_get_run", run_id="r-run").data["cancellation_requested"] is True
-    assert invoke(registry, "analysis_cancel", run_id="r-run").data["effect_state"] == "no_change"
-    assert state.runner.cancelled == ["r-run"]
 
 
 def test_evidence_distinguishes_native_values_and_recorded_solver_flags(scope):
@@ -841,7 +729,7 @@ def test_geometry_not_found_reports_what_the_model_now_contains(scope):
     check_error(missing, "GEOMETRY_NOT_FOUND")
     assert missing.data["current_geometry_count"] == 2
     assert {item["id"] for item in missing.data["current_geometries"]} == {"wing", "child"}
-    assert "model_inspect" in missing.data["error"]["next_action"]
+    assert "vsp_inspect(action=live)" in missing.data["error"]["next_action"]
 
 
 def test_python_receipt_artifact_can_be_queried_with_project_scope(scope):

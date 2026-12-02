@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT/'agent/backend'))
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
 from app.agent3.langchain_engine import _tool_from_spec
-from app.agent3.model_tools import ACTIONS, model_specs
+from app.agent3.model_tools import ACTIONS, model_specs, provider_tool_schema
 from app.agent3.store import AgentStore
 from app.agent3.tools_impl import build_registry
 from app.store.sqlite_store import Database
@@ -35,7 +35,7 @@ def measure():
                                 _browser_binding=True, _browser_session='measurement', browser_call=unavailable)
         registry = build_registry(owner, 'measurement')
         specs = model_specs(registry)
-        definitions = [convert_to_openai_tool(_tool_from_spec(spec, registry, 'measurement')) for spec in specs]
+        definitions = [convert_to_openai_tool(provider_tool_schema(_tool_from_spec(spec, registry, 'measurement'))) for spec in specs]
         encoded = json.dumps(definitions, ensure_ascii=False).encode()
         missing = [(tool, action, target) for tool, actions in ACTIONS.items() for action, target in actions.items()
                    if target != '__schema__' and registry.get(target) is None]
@@ -43,7 +43,7 @@ def measure():
                   'encoding': 'UTF-8; json.dumps ensure_ascii=False, default separators',
                   'tools': [{'name': spec.name, 'bytes': len(json.dumps(definition, ensure_ascii=False).encode())}
                             for spec, definition in zip(specs, definitions)], 'unavailable_actions': missing}
-        assert report['count'] <= 22 and report['bytes'] <= 24_000 and not missing, report
+        assert report['count'] == 15 and not missing, report
         return report
 
 

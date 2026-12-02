@@ -22,16 +22,10 @@ _FUNCTIONS.update(abs=abs, min=min, max=max, sum=lambda *values: sum(values),
 
 
 def _isa(h_m: float) -> tuple[float, float, float]:
-    """ISA temperature (K), pressure (Pa) and density (kg/m3) for 0..20 km."""
-    if not math.isfinite(h_m) or not 0 <= h_m <= 20_000:
-        raise ValueError("ISA altitude must be within 0..20000 m")
-    if h_m <= 11_000:
-        temperature = 288.15 - 0.0065 * h_m
-        pressure = 101_325.0 * (temperature / 288.15) ** 5.25588
-    else:
-        temperature = 216.65
-        pressure = 22_632.1 * math.exp(-9.80665 * (h_m - 11_000) / (287.05287 * temperature))
-    return temperature, pressure, pressure / (287.05287 * temperature)
+    """Use the platform's single standard atmosphere implementation."""
+    from app.agent3.atmosphere import standard_atmosphere
+    state = standard_atmosphere(h_m)
+    return state['temperature_k'], state['pressure_pa'], state['density_kg_m3']
 
 
 _FUNCTIONS.update(

@@ -1,4 +1,6 @@
-# Agent V2 最终实验报告
+# Agent V2 历史实验报告
+
+本报告对应 2026-11-30 的旧实现；当前实现和验收见 [平台重构](PLATFORM_REBUILD.md)。旧执行器与用例矩阵已删除。
 
 日期：2026-11-30
 分支：`refactor/agent-v2-native`
@@ -48,8 +50,8 @@
 
 ## 真实模型评测
 
-评测驱动：[`run_v2_benchmark.py`](../../agent/evals/run_v2_benchmark.py)，用例：
-[`v2-benchmark-cases.json`](../../agent/evals/v2-benchmark-cases.json)。每个实验使用独立
+评测驱动：旧 `run_v2_benchmark.py`（已删除），用例：
+旧 `v2-benchmark-cases.json`（已删除）。每个实验使用独立
 临时 Agent home 与 Chromium；共享前端在矩阵期间不变。`independent_checks` 只检查结构化
 数值、原生几何/求解回执、策略与预算，不认证自然语言全文。
 

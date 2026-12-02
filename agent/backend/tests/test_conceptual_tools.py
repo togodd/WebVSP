@@ -3,9 +3,9 @@ import math
 import pytest
 from pydantic import ValidationError
 
-from app.agent3.concept_tools import ConstraintInput, GeneralSizingInput, StabilityInput
+from app.agent3.concept_tools import ConstraintInput
 from app.agent3.atmosphere import standard_atmosphere
-from app.engineering.conceptual import constraints, mass_energy, stability
+from app.engineering.conceptual import constraints
 
 
 def constraint_input(**kw):
@@ -95,68 +95,3 @@ def test_constraint_accepts_flat_wing_area_alias_from_rotor_calls():
         'rotor': rotor,
     })
     assert parsed.rotor.wing_area_m2 == 2.
-
-
-def sizing_input(**kw):
-    return GeneralSizingInput.model_validate(dict(method='electric_energy',aircraft_class='transport',mtow_kg=10000,payload_kg=1000,
-        wing_area_m2=40,aspect_ratio=10,cd0=.03,oswald_efficiency=.8,altitude_m=3000,cruise_speed_mps=80,
-        endurance_h=1,empty_mass_fraction=.5,battery_specific_energy_wh_kg=250,**kw))
-
-
-def test_general_mass_ledger_has_no_small_uav_gate_or_implicit_empty_mass():
-    result=mass_energy(sizing_input(),.9)
-    masses=result['mass_kg']
-    assert masses['total_kg']==pytest.approx(masses['empty_excluding_energy_kg']+masses['payload_kg']+masses['energy_storage_kg'])
-    assert masses['spare_kg']<0 and result['mass_closure']=='exceeds_assumed_budget'
-    data=sizing_input().model_dump();data.pop('empty_mass_fraction')
-    with pytest.raises(ValidationError):GeneralSizingInput.model_validate(data)
-
-
-@pytest.mark.parametrize('method,param,value',[('propeller_bsfc','bsfc_kg_kwh',.3),('jet_tsfc','tsfc_kg_n_s',.00002)])
-def test_combustion_methods_require_correct_sfc_units(method,param,value):
-    data=sizing_input().model_dump();data.update(method=method,battery_specific_energy_wh_kg=None,**{param:value})
-    result=mass_energy(GeneralSizingInput.model_validate(data),.9)
-    assert result['mass_kg']['energy_storage_kg']>0
-    assert result['energy_wh'] is None
-
-
-def test_static_margin_units_axis_and_trim_coverage():
-    a=StabilityInput(cl_alpha=5,cm_alpha=-.5,cl0=.2,cm0=.05,x_cg=2,reference_chord=1,
-                     length_unit='m',x_axis='aft_positive',derivative_source='explicit classroom derivatives')
-    result=stability(a)
-    assert result['static_margin_fraction']==pytest.approx(.1)
-    assert result['neutral_point']==pytest.approx(2.1)
-    assert result['zero_moment_alpha_deg']==pytest.approx(math.degrees(.1))
-    rows=[{'alpha':i,'cl':.2+5*math.radians(i),'cmy':.05-.5*math.radians(i)} for i in [-2,0,2]]
-    fitted=stability(a,rows)
-    assert fitted['cm_alpha_per_rad']==pytest.approx(-.5)
-    assert fitted['trim_within_sampled_alpha'] is False
-    with pytest.raises(ValueError):stability(a.model_copy(update={'cl_alpha':0}))
-
-
-def test_run_bound_stability_rejects_bad_convergence_and_reference(monkeypatch):
-    from types import SimpleNamespace
-    from app.agent3.concept_tools import register_concept_tools
-    from app.agent3.engineering.tools import EngineeringTools
-    from app.agent3.models import ToolCall
-    from app.agent3.tools import Registry
-    record={'cases':[{'alpha':x,'cl':.2+.08*x,'cd':.02,'cmy':.01-.01*x,'converged':True} for x in [-2,0,2,4]],
-            'reference':{'cref':.5,'xcg':1.2},'inputs':{'snapshot_sha256':'a'*64}}
-    monkeypatch.setattr(EngineeringTools,'sweep_task',lambda self,ref:SimpleNamespace(id=ref))
-    monkeypatch.setattr(EngineeringTools,'exact_result',lambda self,task:(SimpleNamespace(id='artifact'),record))
-    monkeypatch.setattr(EngineeringTools,'isolated_record',lambda *args:True)
-    monkeypatch.setattr(EngineeringTools,'effective_config_verified',lambda *args:True)
-    registry=Registry();register_concept_tools(registry,SimpleNamespace(state=SimpleNamespace()),'project')
-    def execute(**kwargs):
-        return registry.execute(ToolCall(name='stability_trim',arguments={'run_id':'run','length_unit':'native','x_axis':'aft_positive',**kwargs}),'thread')
-    good=execute()
-    assert good.ok and good.data['static_margin_fraction']==pytest.approx(.125)
-    assert not execute(x_cg=1.5).ok
-    assert not execute(reference_chord=2).ok
-    assert not execute(length_unit='m').ok
-    record['cases'][0]['converged']=False
-    bad=execute()
-    assert not bad.ok and 'converged' in bad.error
-    monkeypatch.setattr(EngineeringTools,'effective_config_verified',lambda *args:False)
-    unverified=execute()
-    assert not unverified.ok and unverified.data['error']['code']=='UNVERIFIED_REFERENCE'

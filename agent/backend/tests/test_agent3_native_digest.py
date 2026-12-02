@@ -66,7 +66,8 @@ def test_coarse_stability_is_labelled_instead_of_blocked():
     digest = analysis_digest(evidence, [])
     assert digest["convergence"]["grade"] == "coarse"
     assert digest["convergence"]["acceptable"] is True
-    assert "convergence_hint" not in digest
+    assert digest["convergence"]["standard_converged"] is False
+    assert digest["convergence_hint"]["status"] == "unconverged"
 
 
 def test_coarse_sweep_keeps_useful_metrics_despite_the_native_strict_flag():
@@ -80,8 +81,10 @@ def test_coarse_sweep_keeps_useful_metrics_despite_the_native_strict_flag():
     digest = analysis_digest(evidence, [])
     assert digest["convergence"]["grade"] == "coarse"
     assert digest["convergence"]["acceptable"] is True
-    assert digest["max_ld_case"]["ld"] == 15
-    assert "convergence_hint" not in digest
+    assert digest["cases"][0]["ld"] == 15
+    assert digest["max_ld_case"] is None
+    assert digest["convergence"]["standard_converged"] is False
+    assert digest["convergence_hint"]["status"] == "unconverged"
 
 
 def test_sweep_digest_flags_invalid_cases_and_has_no_hint_when_converged():
@@ -250,7 +253,6 @@ def test_batch_analyses_share_one_frozen_source_and_return_one_compact_result():
 
 
 def test_batch_vspaero_requires_an_alpha_grid_before_browser_dispatch():
-    import pytest
     from pydantic import ValidationError
     from app.agent3.design.analysis_tool import AnalyzeInput
 
@@ -270,7 +272,6 @@ def test_batch_vspaero_requires_an_alpha_grid_before_browser_dispatch():
 
 
 def test_batch_mass_and_manual_reference_are_validated_before_browser_dispatch():
-    import pytest
     from pydantic import ValidationError
     from app.agent3.design.analysis_tool import AnalyzeInput
 
@@ -297,7 +298,6 @@ def test_batch_mass_and_manual_reference_are_validated_before_browser_dispatch()
 
 
 def test_stability_accepts_small_alpha_grids_while_combined_sweep_keeps_coverage():
-    import pytest
     from pydantic import ValidationError
     from app.agent3.design.analysis_tool import AnalyzeInput
 
@@ -324,48 +324,28 @@ def test_stability_accepts_small_alpha_grids_while_combined_sweep_keeps_coverage
     assert stability.conditions.alpha_points == 1
 
 
-def test_accepted_analysis_is_reused_instead_of_relaunching_for_wake_tuning():
+def test_changed_wake_settings_do_not_reuse_a_coarse_receipt(monkeypatch):
     from types import SimpleNamespace
-    from app.agent3.design.analysis_tool import AnalyzeInput, execute
+    from app.agent3.design import analysis_tool
 
-    digest = 'a' * 64
-    source = SimpleNamespace(id='source', content_hash=digest)
-    prior = {
-        'ok': True,
-        'data': {
-            'analysis': 'vspaero_stability',
-            'digest': {
-                'analysis': 'vspaero_stability',
-                'snapshot_sha256': digest,
-                'reference': {
-                    'AlphaStart': 2.0, 'AlphaEnd': 2.0, 'AlphaNpts': 1,
-                    'MachStart': 0.088, 'Rho': 1.0,
-                },
-                'convergence': {'acceptable': True, 'grade': 'coarse'},
-            },
-            'evidence': {'artifact_ref': 'prior'},
-            'products': [],
-        },
-    }
-    store = SimpleNamespace(run_tool_results=lambda *_: [SimpleNamespace(payload=prior)])
+    prior = {'ok': True, 'data': {'analysis': 'vspaero_stability',
+        'digest': {'snapshot_sha256': 'a' * 64,
+                   'convergence': {'acceptable': True, 'grade': 'coarse'}}}}
     tools = SimpleNamespace(
-        project_snapshot=lambda _: source,
-        runtime=SimpleNamespace(_thread_id='thread', _run_id='run', store=store),
-        browser=lambda *_: pytest.fail('accepted analysis must not launch again'),
+        project_snapshot=lambda _: SimpleNamespace(content_hash='a' * 64),
+        runtime=SimpleNamespace(_thread_id='thread', _run_id='run',
+            store=SimpleNamespace(run_tool_results=lambda *_: [SimpleNamespace(payload=prior)])),
     )
-    args = AnalyzeInput(snapshot_ref='source', options={
-        'analysis': 'vspaero_stability',
-        'conditions': {'alpha_start_deg': 2, 'alpha_end_deg': 2, 'alpha_points': 1},
-        'settings': {
-            'MachStart': 0.088, 'Rho': 1.0,
-            'WakeNumIter': 32, 'NumWakeNodes': 80,
-        },
-    })
-    result = execute(tools, args)
-    assert result.ok
-    assert result.data['reused'] is True
-    assert result.data['solver_launches'] == 0
-    assert result.data['digest']['convergence']['acceptable'] is True
+    observed = []
+    def analyze(_tools, _source, options):
+        observed.append(options.settings)
+        return 'Reran requested native configuration', {'solver_launches': 1}, 'committed'
+    monkeypatch.setattr(analysis_tool, '_analyze_one', analyze)
+    args = analysis_tool.AnalyzeInput(snapshot_ref='source', options={
+        'analysis': 'vspaero_stability', 'settings': {'WakeNumIter': 32, 'NumWakeNodes': 80}})
+    result = analysis_tool.execute(tools, args)
+    assert result.data['solver_launches'] == 1
+    assert observed == [{'WakeNumIter': 32, 'NumWakeNodes': 80}]
 
 
 def test_export_cad_verification_populates_stl_counts_and_digest_metadata():
@@ -396,7 +376,6 @@ def test_export_cad_verification_populates_stl_counts_and_digest_metadata():
 
 
 def test_native_settings_fail_closed_for_unknown_or_unsupported_fields():
-    import pytest
     from app.agent3.design.analysis_tool import NativeOptions
     with pytest.raises(ValueError, match='Unknown ParasiteDrag'):
         NativeOptions(analysis='parasite_drag', settings={'Unknown': 2})

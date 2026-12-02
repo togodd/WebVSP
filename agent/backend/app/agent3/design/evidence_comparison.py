@@ -5,7 +5,7 @@ import hashlib
 import json
 import math
 
-from app.agent3.convergence import acceptable_convergence
+from app.agent3.convergence import standard_convergence
 from app.agent3.engineering_tools import ScopeError
 from app.agent3.sweep_comparison import compare_sweeps
 
@@ -70,7 +70,7 @@ def _sweep(record):
             'reference': data.get('reference'), 'sweep_inputs': data.get('sweepInputs'),
             'solver': data.get('solver'), 'cases': [
                 {**row, 'alpha': row.get('alpha_deg'), 'beta': row.get('beta_deg'),
-                 'converged': not row.get('invalid') and acceptable_convergence(row.get('log10_max_residual'))}
+                 'converged': not row.get('invalid') and standard_convergence(row.get('log10_max_residual'))}
                 for row in data.get('cases', [])]}
 
 
@@ -79,7 +79,7 @@ def _stability(record):
     rows = data.get('stability') or []
     histories = data.get('convergence') or []
     if len(rows) != 1 or len(histories) < 7 or any(
-        not acceptable_convergence(row.get('max_log10_residual')) for row in histories
+        not standard_convergence(row.get('max_log10_residual')) for row in histories
     ):
         return None, None
     fields = rows[0].get('fields') or {}

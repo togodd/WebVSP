@@ -4,7 +4,6 @@ from __future__ import annotations
 from typing import Annotated
 from pydantic import Field, field_validator, model_validator
 from app.agent3.engineering_tools import (
-    AlphaSweep,
     Identifier,
     Number,
     Strict,
@@ -147,11 +146,12 @@ class CreateCandidate(Strict):
                     raise ValueError("Every add_geometry ref must be unique.")
                 refs.add(op.ref)
                 continue
-            target = getattr(op, "target", None)
-            if isinstance(target, NewTarget) and target.ref not in refs:
-                raise ValueError(
-                    "Local geometry refs must refer to a preceding add_geometry operation."
-                )
+            for field in ("target", "primary", "secondary", "parent"):
+                target = getattr(op, field, None)
+                if isinstance(target, NewTarget) and target.ref not in refs:
+                    raise ValueError(
+                        "Local geometry refs must refer to a preceding add_geometry operation."
+                    )
         return self
 
 
@@ -316,67 +316,6 @@ class InspectCandidate(CandidateRef):
                 unique.append(name)
             self.parameter_names = unique
         return self
-
-
-class AnalysisSettings(Strict):
-    MachStart: Annotated[Number, Field(ge=0, le=5)] | None = None
-    BetaStart: Annotated[Number, Field(ge=-180, le=180)] | None = None
-    ReCref: Annotated[Number, Field(gt=0, le=1e12)] | None = None
-    Vinf: Annotated[Number, Field(ge=0, le=1e6)] | None = Field(
-        default=None,
-        description="Freestream speed in the model's consistent native units; does not derive Mach or Reynolds number.",
-    )
-    Rho: Annotated[Number, Field(gt=0, le=1e3)] | None = Field(
-        default=None, description="Density in the model's consistent native units."
-    )
-    Sref: Annotated[Number, Field(gt=0, le=1e12)] | None = None
-    bref: Annotated[Number, Field(gt=0, le=1e6)] | None = None
-    cref: Annotated[Number, Field(gt=0, le=1e6)] | None = None
-
-    @model_validator(mode="before")
-    @classmethod
-    def accept_native_spelling(cls, data):
-        """VSPAERO spells these lowercase; models habitually write Bref/Cref."""
-        if isinstance(data, dict):
-            data = dict(data)
-            for alt, name in (("Bref", "bref"), ("Cref", "cref")):
-                if alt in data and name not in data:
-                    data[name] = data.pop(alt)
-        return data
-
-    Xcg: Annotated[Number, Field(ge=-1e12, le=1e12)] | None = None
-    Ycg: Annotated[Number, Field(ge=-1e12, le=1e12)] | None = None
-    Zcg: Annotated[Number, Field(ge=-1e12, le=1e12)] | None = None
-    WakeNumIter: int | None = Field(default=None, ge=3, le=255)
-    RefFlag: int | None = Field(
-        default=None,
-        ge=0,
-        le=1,
-        description="VSPAERO reference mode: 0 selects manual reference dimensions; 1 uses automatic geometry references. Explicit Sref/bref/cref require 0.",
-    )
-    GeomSet: int | None = Field(
-        default=None,
-        ge=-1,
-        le=999,
-        description="VSPAERO thick-geometry set index; 0=all, 1=shown, -1=none.",
-    )
-    ThinGeomSet: int | None = Field(
-        default=None,
-        ge=-1,
-        le=999,
-        description="VSPAERO thin-geometry set index; use -1 (none) when thick and thin sets overlap.",
-    )
-
-
-class AnalyzeCandidate(CandidateRef):
-    candidate_ref: Identifier = Field(
-        description="A candidate_ref, or the base_ref of a frozen snapshot for a true baseline analysis."
-    )
-    conditions: AlphaSweep
-    analysis_settings: AnalysisSettings | None = Field(
-        default=None,
-        description="Explicit isolated native solver overrides. Omitted values come from the frozen candidate. Reference dimensions require manual reference mode.",
-    )
 
 
 class NewBase(Strict):

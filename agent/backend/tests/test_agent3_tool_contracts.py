@@ -1,52 +1,62 @@
-"""The obsolete change-list tools must not be offered to the model at all."""
-from __future__ import annotations
-
+"""Only the typed public vocabulary executes; retired names are historical data."""
 from types import SimpleNamespace
-
+import pytest
+from app.agent3.models import ToolCall
+from app.agent3.model_tools import ACTIONS, DIRECT, model_specs, resolve_call
 from app.agent3.skills import KNOWN_PERMISSIONS
 from app.agent3.store import AgentStore
+from app.agent3.tools import ToolError
 from app.agent3.tools_impl import build_registry
 from app.store.sqlite_store import Database
 
 
-def _registry(tmp_path):
-    db = Database(tmp_path / "a.db")
+def registry(tmp_path, connected):
+    db = Database(tmp_path / 'a.db')
     db.init()
-    runtime = SimpleNamespace(state=SimpleNamespace(database=db), store=AgentStore(tmp_path / "agent.db"),
-                              _browser_session=None, _browser_binding=False)
-    return build_registry(runtime, "p")
+    def browser(*_):
+        pytest.fail('Schema validation must not dispatch browser work')
+    runtime = SimpleNamespace(state=SimpleNamespace(database=db), store=AgentStore(tmp_path / 'agent.db'),
+        _browser_session=None, _browser_binding=connected, browser_call=browser)
+    return build_registry(runtime, 'p')
 
 
-def test_legacy_change_list_tools_are_gone(tmp_path):
-    names = {spec.name for spec in _registry(tmp_path).specs()}
-    assert not {name for name in names if name.startswith("candidate.")}
-    assert not {name for name in KNOWN_PERMISSIONS if name.startswith("candidate.")}
+def test_public_vocabulary_and_permissions_match_exactly(tmp_path):
+    names = {s.name for s in model_specs(registry(tmp_path, True))}
+    assert names == KNOWN_PERMISSIONS == set(ACTIONS) | set(DIRECT)
+    assert len(names) == 15
+    assert {s.name for s in model_specs(registry(tmp_path, False))} <= names
 
 
-def test_skill_permissions_only_name_registered_tools(tmp_path):
-    names = {spec.name for spec in _registry(tmp_path).specs()}
-    shared = KNOWN_PERMISSIONS - names
-    # Browser-bound design tools are registered by the engineering/design registrars,
-    # not by this unbound registry; everything else must exist.
-    browser_only = {
-        "model_open", "model_inspect", "geometry_inspect", "analysis_submit",
-        "analysis_get_run", "analysis_list", "analysis_cancel",
-        "evidence_verify", "artifact_build_report", "artifact_get", "design_snapshot",
-        "design_new_base", "design_candidate_create", "design_component_edit",
-        "design_candidate_list", "design_candidate_compare", "design_candidate_inspect",
-        "design_candidate_analyze", "design_candidate_preview", "design_candidate_apply",
-        "workspace_save_candidate", "workspace_mkdir", "workspace_list", "workspace_read",
-        "workspace_plan_change", "workspace_apply_change", "workspace_restore",
-        "vsp_analyze", "vsp_design_study", "vsp_dynamic_modes", "vsp_python", "vsp_render_views", "vsp_trim_solve",
-        "workspace_write_text", "operation_get_receipt", "capability_find", "context_get", "geometry_comp_mass", "tool_group_activate",
-    }
-    assert shared <= browser_only, f"Skill permissions mention unknown tools: {sorted(shared - browser_only)}"
+@pytest.mark.parametrize('name', ['analysis.submit','analysis_submit','design_candidate_analyze',
+    'design_candidate_preview','geometry_comp_mass','skill_run','workspace.write','tool_group_activate','__schema__'])
+def test_retired_names_cannot_execute(tmp_path, name):
+    with pytest.raises(ToolError, match='retired'):
+        resolve_call(registry(tmp_path, True), ToolCall(name=name, arguments={}))
 
 
-def test_retired_task_submitters_are_not_exposed(tmp_path):
-    names = {spec.name for spec in _registry(tmp_path).specs()}
-    retired = {"analysis.submit", "geometry.build"}
-    assert names.isdisjoint(retired)
-    assert KNOWN_PERMISSIONS.isdisjoint(retired)
-    # Keep the read tools for persisted evidence available.
-    assert {"analysis.status", "performance.evaluate"} <= names
+def test_current_native_analysis_rejects_bad_physics_before_dispatch(tmp_path):
+    for options in [
+        {'analysis':'vspaero_sweep','conditions':{'alpha_start_deg':0,'alpha_end_deg':2,'alpha_points':42}},
+        {'analysis':'vspaero_sweep','conditions':{'alpha_start_deg':0,'alpha_end_deg':2,'alpha_points':1}},
+        {'analysis':'vspaero_sweep','conditions':{'alpha_start_deg':0,'alpha_end_deg':2,'alpha_points':2},'settings':{'WakeNumIter':1}},
+        {'analysis':'comp_mass'},
+    ]:
+        with pytest.raises(ToolError) as error:
+            resolve_call(registry(tmp_path, True), ToolCall(name='vsp_analyze', arguments={'snapshot_ref':'frozen','options':options}))
+        assert error.value.data['solver_launches'] == 0
+        assert error.value.data['effect_state'] == 'no_change'
+
+
+def test_provider_schema_preserves_refs_and_all_action_constraints(tmp_path):
+    from jsonschema import Draft202012Validator
+    from langchain_core.utils.function_calling import convert_to_openai_tool
+    from app.agent3.langchain_engine import _tool_from_spec
+    from app.agent3.model_tools import provider_tool_schema
+    reg=registry(tmp_path,True)
+    for spec in model_specs(reg):
+        wire=provider_tool_schema(_tool_from_spec(spec,reg,'thread'))
+        assert convert_to_openai_tool(wire)==wire
+        Draft202012Validator.check_schema(wire['function']['parameters'])
+        assert wire['function']['parameters']==spec.parameters
+    design=next(s for s in model_specs(reg) if s.name=='vsp_design')
+    assert 'Operation' in str(design.parameters) or '$defs' in design.parameters

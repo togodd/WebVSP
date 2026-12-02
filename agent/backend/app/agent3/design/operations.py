@@ -98,7 +98,7 @@ class OperationsTools:
             raise ScopeError(
                 "STALE_MODEL",
                 "The model reference no longer identifies the bound tab's model.",
-                "Call model_inspect and design_snapshot again.",
+                "Call vsp_inspect(action=live), then vsp_base(action=live) again.",
             )
         result = {
             "base_revision": receipt.context.engineRevision,
@@ -258,7 +258,7 @@ class OperationsTools:
             raise ScopeError(
                 "NO_DESIGN_CHANGE",
                 "The isolated operations did not change the captured model.",
-                "Choose a changed value or use analysis_submit on the unchanged model.",
+                "Choose a changed value or use vsp_analyze on the unchanged snapshot.",
             )
         # Creating the same geometry twice adds a duplicate wing to the project and makes
         # the next round slower. Point at the candidate that already holds this result.

@@ -10,7 +10,7 @@ import math
 import re
 from typing import Any
 
-from app.agent3.convergence import acceptable_convergence
+from app.agent3.convergence import standard_convergence
 
 NUMBER = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
 _SAVE = re.compile(r"已保存|保存成功|saved\s+(?:to|as)|durability_status\s*=\s*verified", re.I)
@@ -67,7 +67,7 @@ def _native_verified(data):
     body = data.get('data') or {}
     rows = _native_rows(data)
     if not rows or any(not isinstance(row, dict) or row.get('invalid') or
-                       not acceptable_convergence(
+                       not standard_convergence(
                            row.get('log10_max_residual', row.get('max_log10_residual')))
                        for row in rows):
         return False
@@ -189,9 +189,11 @@ def review_final_answer(answer: str, tool_results: list[dict[str, Any]]) -> list
     if not lateral and _claim(text, re.compile(r'(?:无垂尾|no\s+vertical\s+tail)[^。\n]{0,40}(?:航向不稳定|航向负稳定|directionally\s+unstable)', re.I)):
         findings.append(Finding('LATERAL_EVIDENCE', 'A missing vertical tail does not establish directional instability; no converged lateral derivative evidence was supplied.'))
     if _claim(text, re.compile(r'已(?:实现|验证|完成)[^。\n]{0,16}(?:可控配平|舵面配平)|controlled\s+trim\s+verified', re.I)):
-        trim = _successful(tool_results, 'vsp_trim_solve')
-        if not any((r['data'].get('report') or {}).get('converged') is True for r in trim):
-            findings.append(Finding('TRIM_EVIDENCE', 'Controlled trim requires a successful control-surface solve receipt, not a linear zero-moment root.'))
+        trim = _successful(tool_results, 'vsp_trim')
+        if not any((r['data'].get('report') or {}).get('converged') is True and
+                   standard_convergence(((r['data'].get('report') or {}).get('best') or {}).get('log10_max_residual'))
+                   for r in trim):
+            findings.append(Finding('TRIM_EVIDENCE', 'Verified controlled trim requires a successful control-surface solve and standard native flow convergence at the selected point.'))
     if _claim(text, _SAVE):
         saved = [r['data'] for r in _successful(tool_results, 'workspace_save_candidate')
                  if r['data'].get('durability_status') == 'verified' and r['data'].get('effect_state') == 'committed']

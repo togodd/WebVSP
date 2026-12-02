@@ -1,3 +1,4 @@
+from tests.agent3_helpers import platform_calls
 """Native plans continue without writing mission-specific controller graphs."""
 from fastapi.testclient import TestClient
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -14,17 +15,17 @@ class BatchModel(BaseChatModel):
     def bind_tools(self, tools, **kwargs): return self
     def _generate(self, messages, **kwargs):
         calls=[c for m in messages if isinstance(m,AIMessage) for c in m.tool_calls]
-        current=next((m for m in reversed(messages) if isinstance(m,ToolMessage) and m.name=='task_workbench'),None)
+        current=next((m for m in reversed(messages) if isinstance(m,ToolMessage) and m.name=='task_update'),None)
         if not current:
-            reply=AIMessage(content='',tool_calls=[{'id':'context','name':'task_workbench','args':{'action':'context','arguments':{}}}])
+            reply=AIMessage(content='',tool_calls=platform_calls([{'id':'context','name':'task_update','args':{'action': 'get'}}]))
         elif not any(c['id']=='todo1' for c in calls):
             import json
             task=json.loads(current.content)['data']['task']
-            reply=AIMessage(content='',tool_calls=[{'id':'todo1','name':'task_workbench','args':{'action':'update','arguments':{'task_id':task['id'],'stages':[{'content':'Generic stage','status':'in_progress'}]}}}])
-        elif any(isinstance(m,SystemMessage) and '当前持久化计划仍有未完成阶段' in str(m.content) for m in messages) and not any(c['id']=='todo2' for c in calls):
+            reply=AIMessage(content='',tool_calls=platform_calls([{'id':'todo1','name':'task_update','args':{'action': 'update', 'task_id': task['id'], 'stages': [{'content': 'Generic stage', 'status': 'in_progress'}]}}]))
+        elif any(isinstance(m,SystemMessage) and 'The durable plan has unfinished stages' in str(m.content) for m in messages) and not any(c['id']=='todo2' for c in calls):
             import json
             task=json.loads(current.content)['data']['task']
-            reply=AIMessage(content='',tool_calls=[{'id':'todo2','name':'task_workbench','args':{'action':'update','arguments':{'task_id':task['id'],'stages':[{'content':'Generic stage','status':'completed'}]}}}])
+            reply=AIMessage(content='',tool_calls=platform_calls([{'id':'todo2','name':'task_update','args':{'action': 'update', 'task_id': task['id'], 'stages': [{'content': 'Generic stage', 'status': 'completed'}]}}]))
         else:
             reply=AIMessage(content='Batch result available.')
         return ChatResult(generations=[ChatGeneration(message=reply)])

@@ -18,7 +18,8 @@ class Calculate(Schema):
 
 
 class AtmosphereArgs(Schema):
-    altitude_m: float = Field(ge=-500, le=20000, description="Geometric altitude, ISA standard atmosphere.")
+    delta_temperature_k: float = Field(default=0., ge=-100, le=100)
+    altitude_m: float = Field(ge=-500, le=84852, description="Geopotential altitude in metres, US standard atmosphere.")
     speed_mps: float = Field(ge=0, le=2000, description="True airspeed in the model's units (m/s).")
     cref_m: float | None = Field(default=None, gt=0, le=1000, description="Reference chord, to return the Reynolds number directly.")
 
@@ -198,7 +199,7 @@ def register_task_tools(registry: Registry, runtime: Any, project_id: str) -> No
 
         parsed = AtmosphereArgs.model_validate(args)
         try:
-            values = flight_state(parsed.altitude_m, parsed.speed_mps, parsed.cref_m)
+            values = flight_state(parsed.altitude_m, parsed.speed_mps, parsed.cref_m, parsed.delta_temperature_k)
         except AtmosphereError as error:
             raise ToolError(str(error), code="INVALID_INPUT") from error
         return ToolResult(call_id="", ok=True, summary="标准大气与飞行状态", data={"values": values})
@@ -233,4 +234,4 @@ def register_task_tools(registry: Registry, runtime: Any, project_id: str) -> No
         ("ask_user", "Ask a concrete question with 2–3 labeled choices. Optional questions permit an empty skip; use required=false when the user may skip. LangChain pauses for the answer.", QuestionArgs, ask, "read", "auto"),
     ]:
         registry.register(ToolSpec(name=name, description=description, family="task", effect=effect,
-                                   approval=approval, parameters=schema.model_json_schema()), handler)
+                                   approval=approval, parameters=schema.model_json_schema()), handler, validator=schema.model_validate)

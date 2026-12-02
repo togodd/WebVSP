@@ -1,7 +1,7 @@
 import pytest
 import resource_guard as guard
 from resource_guard import MIN_AVAILABLE_BYTES, parse_meminfo
-from run_v2_benchmark import frontend_preview_command, optimization_command
+from run_platform_evals import frontend_preview_command, platform_command
 
 
 def test_meminfo_parser_reads_available_kibibytes():
@@ -44,9 +44,9 @@ def test_processes_terminate_in_reverse_launch_order(monkeypatch):
 
 
 def test_outer_benchmark_requests_a_preserved_frozen_tree(tmp_path):
-    command = optimization_command("C1", tmp_path / "out", "480000", tmp_path / "source")
+    command = platform_command("E1", tmp_path / "out", "480000", tmp_path / "source")
     assert command[-1] == "--keep-frozen"
-    assert command[command.index("--cases") + 1] == "C1"
+    assert command[command.index("--cases") + 1] == "E1"
 
 
 def test_outer_benchmark_uses_strict_dist_preview():

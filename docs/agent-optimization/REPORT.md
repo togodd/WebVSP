@@ -1,6 +1,6 @@
 # 固定翼概念设计 Agent 优化与实测报告
 
-执行日期：2026-11-29。原项目基线 `40df263f`；批准范围见 [计划](../AGENT_OPTIMIZATION_PLAN.md)，阶段记录见 [进度](../AGENT_OPTIMIZATION_PROGRESS.md)。
+执行日期：2026-11-29。原项目基线 `40df263f`；批准范围见 [计划](../agent-v2/PLATFORM_REBUILD.md)，阶段记录见 [进度](../AGENT_OPTIMIZATION_PROGRESS.md)。
 
 ## 结论与验收口径
 

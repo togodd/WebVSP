@@ -8,7 +8,7 @@ from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
 
 
 _BLOCKING_CODES = {"DUPLICATE_FAILURE", "DUPLICATE_CALL", "TOOL_BUDGET", "DUPLICATE_CANDIDATE", "NO_DESIGN_CHANGE"}
-_BUILD_TOOLS = {"design_candidate_create", "design_component_edit"}
+_BUILD_TOOLS = {"design_candidate_create", "design_component_edit", "vsp_python"}
 _GEOMETRY_SCOPE_ERRORS = {"CROSS_SECTION_NOT_FOUND", "GEOMETRY_NOT_FOUND"}
 _ADVISORY_LIMIT = 2
 _STOP_LIMIT = 4

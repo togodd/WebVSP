@@ -8,7 +8,7 @@ import re
 import struct
 from typing import Any, Literal, get_args
 from pydantic import Field, model_validator
-from app.agent3.convergence import acceptable_convergence, convergence_summary
+from app.agent3.convergence import standard_convergence, convergence_summary
 from app.agent3.engineering_tools import Identifier, Strict, _descriptor, _result
 from app.agent3.engineering.contracts import AlphaSweep
 from .comp_mass import CompMassOptions
@@ -37,22 +37,36 @@ class ControlGrid(Strict):
 class FlightGrid(Strict):
     beta_deg: list[float] | None = Field(default=None, min_length=1, max_length=41)
     mach: list[float] | None = Field(default=None, min_length=1, max_length=41)
+    reynolds: list[float] | None = Field(default=None, min_length=1, max_length=41)
     control: ControlGrid | None = None
 
 
 class NativeOptions(Strict):
-    analysis: Literal["vspaero_sweep", "vspaero_stability", "comp_mass", "parasite_drag", "wave_drag", "blade_element", "geometry_check", "surface_intersection", "fea_mesh", "export_cad"]
+    analysis: Literal["vspaero_sweep", "vspaero_stability", "comp_mass", "parasite_drag", "wave_drag", "blade_element", "geometry_check", "surface_intersection", "fea_mesh", "export_cad", "planar_slice", "projection", "degen_geom", "surface_patches", "degen_geom_mesh"]
     conditions: AlphaSweep | None = None
     settings: dict[str, float] | None = Field(default=None, max_length=32)
     mass: CompMassOptions | None = None
     fea_structure_id: Identifier | None = None
     inputs: dict[str, NativeInput] = Field(default_factory=dict, max_length=64)
-    export_format: Literal["iges", "stl", "obj", "degen_geom"] | None = None
+    export_format: Literal["iges", "stl", "obj", "degen_geom", "svg", "dxf", "cart3d", "gmsh", "plot3d", "selig_airfoil", "iges_stitch", "bem"] | None = None
     set: int | None = Field(default=None, ge=0, le=999)
     flight_grid: FlightGrid | None = None
+    stability_mode: Literal["6dof", "pitch", "adjoint", "roll_rate", "pitch_rate", "yaw_rate"] = "6dof"
 
     @model_validator(mode="after")
     def manual_reference_dimensions(self):
+        if self.settings and self.analysis in {'vspaero_sweep', 'vspaero_stability'}:
+            limits = {'WakeNumIter': (3,255), 'NumWakeNodes': (1,1_000_000),
+                'MachStart': (0,5), 'BetaStart': (-180,180), 'ReCref': (1,1e12),
+                'Vinf': (0,1e6), 'Rho': (1e-12,1e3), 'RefFlag': (0,1),
+                'GeomSet': (-1,999), 'ThinGeomSet': (-1,999),
+                'Sref': (1e-12,1e12), 'bref': (1e-12,1e6), 'cref': (1e-12,1e6)}
+            integers = {'WakeNumIter','NumWakeNodes','RefFlag','GeomSet','ThinGeomSet'}
+            for key, value in self.settings.items():
+                if not math.isfinite(value) or key == 'Stability':
+                    raise ValueError('Use finite native settings and select stability_mode explicitly')
+                if key in limits and (not limits[key][0] <= value <= limits[key][1] or key in integers and not value.is_integer()):
+                    raise ValueError(f'Outside native VSPAERO limits: {key}')
         if self.settings and self.analysis not in {'vspaero_sweep', 'vspaero_stability', 'parasite_drag'}:
             raise ValueError(f'{self.analysis} does not accept options.settings; use typed options.inputs')
         if self.settings and self.analysis == 'parasite_drag':
@@ -91,6 +105,23 @@ class AnalyzeInput(Strict):
 
     @model_validator(mode="after")
     def known_analyses(self):
+        grid = self.options.flight_grid
+        if self.options.analysis == 'vspaero_stability' and grid and any(len(axis or [0]) > 1 for axis in (grid.beta_deg, grid.mach, grid.reynolds)):
+            raise ValueError('Stability modes require scalar Beta/Mach/Reynolds; use vspaero_sweep for native Cartesian flow grids')
+        if grid:
+            for name, values, minimum, maximum in [('beta_deg', grid.beta_deg, -90, 90), ('mach', grid.mach, 0, 5), ('reynolds', grid.reynolds, 1, 1e12)]:
+                if not values:
+                    continue
+                step = (values[-1] - values[0]) / (len(values) - 1) if len(values) > 1 else 0
+                if any(not math.isfinite(v) or v < minimum or v > maximum for v in values) or len(values) > 1 and (step <= 0 or any(abs(v - values[0] - i * step) > 1e-9 for i, v in enumerate(values))):
+                    raise ValueError(f'{name} must be finite, bounded and uniformly increasing')
+            count = math.prod(len(values or [0]) for values in [grid.beta_deg, grid.mach, grid.reynolds]) * (len(grid.control.deflection_deg) if grid.control else 1) * (self.options.conditions.alpha_points if self.options.conditions else 1)
+            if count > 41:
+                raise ValueError('Flight grid exceeds 41 cases')
+        if self.options.stability_mode != '6dof':
+            if self.options.analysis != 'vspaero_stability' or (self.options.conditions and self.options.conditions.alpha_points != 1) or grid and any(len(values or [0]) > 1 for values in [grid.beta_deg, grid.mach, grid.reynolds]):
+                raise ValueError('Specialized stability modes require one native flight case')
+
         requested = self.analyses or [self.options.analysis]
         aerodynamic = {"vspaero_sweep", "vspaero_stability"}
         if aerodynamic.intersection(requested) and self.options.conditions is None:
@@ -240,7 +271,7 @@ def _convergence_hint(analysis: str, data: dict[str, Any], reference: dict[str, 
             if isinstance(values, list) and values and isinstance(values[0], (int, float)) and values[0] < 0:
                 negative_drag_cases += 1
         failed_cases = max(
-            sum(not acceptable_convergence(value) for value in residuals),
+            sum(not standard_convergence(value) for value in residuals),
             negative_drag_cases,
         )
     elif analysis == "vspaero_sweep":
@@ -254,7 +285,7 @@ def _convergence_hint(analysis: str, data: dict[str, Any], reference: dict[str, 
         failed_cases = sum(
             not isinstance(row, dict)
             or bool(row.get("invalid"))
-            or not acceptable_convergence(row.get("log10_max_residual"))
+            or not standard_convergence(row.get("log10_max_residual"))
             or isinstance(row.get("cd"), (int, float)) and row["cd"] < 0
             for row in cases
         )
@@ -264,7 +295,7 @@ def _convergence_hint(analysis: str, data: dict[str, Any], reference: dict[str, 
     numeric = [value for value in residuals if isinstance(value, (int, float)) and math.isfinite(value)]
     missing = len(numeric) != len(residuals)
     max_residual = max(numeric) if numeric else None
-    unconverged = missing or not residuals or not acceptable_convergence(max_residual)
+    unconverged = missing or not residuals or not standard_convergence(max_residual)
     if not unconverged and failed_cases == 0:
         return None
 
@@ -295,7 +326,7 @@ def _convergence_hint(analysis: str, data: dict[str, Any], reference: dict[str, 
         "failed_cases": failed_cases,
         "negative_drag_cases": negative_drag_cases,
         "actions": actions,
-        "evidence_scope": "Diagnostic suggestions only; the returned coefficients remain unusable until a converged rerun.",
+        "evidence_scope": "Preliminary/diagnostic coefficients only; verified convergence requires complete native residuals at or below -2.",
     }
 
 
@@ -357,7 +388,7 @@ def analysis_digest(evidence: dict[str, Any], products: list[dict[str, Any]]) ->
              for row in (data.get("cases") or [])]
         )
         eligible = [r for r in data.get("cases", [])
-                    if not r.get("invalid") and acceptable_convergence(r.get("log10_max_residual"))
+                    if not r.get("invalid") and standard_convergence(r.get("log10_max_residual"))
                     and isinstance(r.get("ld"), (int, float))]
         digest["max_ld_case"] = max(eligible, key=lambda r:r['ld']) if eligible else None
         sections = []
@@ -454,7 +485,7 @@ def _analyze_one(tools, source, options: NativeOptions):
                 continue
             descriptor = _descriptor(item)
             payload = {
-                **cached, 'evidence': descriptor, 'products': products, 'solver_launches': 0, 'cache_hit': True,
+                'analysis': cached['analysis'], 'snapshot_sha256': cached['snapshot_sha256'], 'solver_build': cached.get('solver_build'), 'evidence': descriptor, 'products': products, 'solver_launches': 0, 'cache_hit': True,
                 'digest': analysis_digest({**cached, 'evidence': descriptor}, products),
             }
             return 'Reused the identical frozen-model native analysis', payload, 'no_change'
@@ -499,9 +530,8 @@ def _analyze_one(tools, source, options: NativeOptions):
     digest = analysis_digest({**evidence, "evidence": evidence_descriptor}, products)
     convergence = digest.get("convergence")
     guidance = (
-        "Accepted concept evidence. Do not rerun this analysis solely for wake tuning; "
-        "label its convergence grade and continue."
-        if isinstance(convergence, dict) and convergence.get("acceptable") is True
+        "The standard residual gate passed. Check applicability and requested accuracy before using this evidence."
+        if isinstance(convergence, dict) and convergence.get("standard_converged") is True
         else "Follow convergence_hint before using coefficients; do not infer convergence from solver exit."
         if convergence is not None
         else (
@@ -512,84 +542,16 @@ def _analyze_one(tools, source, options: NativeOptions):
         )
     )
     return 'Completed native analysis on the frozen model', {
-        **evidence, "digest": digest, "convergence": convergence, "next_action": guidance,
+        "analysis": receipt.analysis, "snapshot_sha256": receipt.snapshot_sha256,
+        "solver_launches": receipt.solver_launches, "solver_build": build,
+        "digest": digest, "convergence": convergence, "next_action": guidance,
         "evidence": evidence_descriptor, "products": products,
     }, 'committed'
-
-
-_REUSE_SETTING_KEYS = {
-    "Sref", "bref", "cref", "Xcg", "Ycg", "Zcg", "Vinf", "Rho",
-    "MachStart", "BetaStart", "ReCref", "RefFlag", "GeomSet", "ThinGeomSet",
-}
-_REUSE_GRID_KEYS = {"AlphaStart", "AlphaEnd", "AlphaNpts"}
-
-
-def _accepted_prior_analysis(tools, source, options: NativeOptions):
-    """Reuse accepted evidence instead of relaunching solely for wake tuning."""
-    runtime = getattr(tools, "runtime", None)
-    thread_id = getattr(runtime, "_thread_id", None)
-    run_id = getattr(runtime, "_run_id", None)
-    if not thread_id or not run_id:
-        return None
-    conditions = options.conditions.model_dump() if options.conditions else {}
-    requested = {
-        "AlphaStart": conditions.get("alpha_start_deg"),
-        "AlphaEnd": conditions.get("alpha_end_deg"),
-        "AlphaNpts": conditions.get("alpha_points"),
-        **(options.settings or {}),
-    }
-    for event in reversed(runtime.store.run_tool_results(thread_id, run_id, "vsp_analyze")):
-        payload = event.payload
-        if payload.get("ok") is not True:
-            continue
-        data = payload.get("data") or {}
-        entries = data.get("batch") if isinstance(data.get("batch"), list) else [data]
-        for entry in entries:
-            if not isinstance(entry, dict) or entry.get("analysis") != options.analysis:
-                continue
-            digest = entry.get("digest") or {}
-            reference = digest.get("reference") or {}
-            if digest.get("snapshot_sha256") != source.content_hash:
-                continue
-            convergence = (digest.get("convergence") or {}).get("acceptable")
-            if convergence is not True:
-                continue
-            compatible = True
-            for key in _REUSE_SETTING_KEYS | _REUSE_GRID_KEYS:
-                if key not in requested or requested[key] is None:
-                    continue
-                previous = reference.get(key)
-                if not isinstance(previous, (int, float)):
-                    compatible = False
-                    break
-                if abs(float(requested[key]) - float(previous)) > 1e-8 * max(1.0, abs(previous)):
-                    compatible = False
-                    break
-            if compatible:
-                return entry
-    return None
 
 
 def execute(tools, args: AnalyzeInput):
     source = tools.project_snapshot(args.snapshot_ref)
     options_list = args.resolved()
-    if len(options_list) == 1:
-        prior = _accepted_prior_analysis(tools, source, options_list[0])
-        if prior is not None:
-            return _result(
-                'Reused an accepted analysis from this run; no solver was relaunched',
-                {
-                    'analysis': options_list[0].analysis,
-                    'snapshot_sha256': source.content_hash,
-                    'digest': prior.get('digest'),
-                    'evidence': prior.get('evidence'),
-                    'products': prior.get('products', []),
-                    'solver_launches': 0,
-                    'reused': True,
-                    'reuse_reason': 'same frozen model, analysis, reference and flow conditions',
-                },
-                effect='no_change',
-            )
     if args.analyses is None:
         summary, payload, effect = _analyze_one(tools, source, options_list[0])
         return _result(summary, payload, effect=effect)

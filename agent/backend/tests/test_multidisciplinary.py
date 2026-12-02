@@ -32,6 +32,13 @@ def test_native_polar_rejects_mismatched_flow(key,value):
     with pytest.raises(ValueError,match='mismatch'):couple_mission(a,lambda *_:sweep)
 
 
+def test_coarse_exploration_cannot_be_used_to_close_a_mission():
+    a,sweep=inputs()
+    sweep['data']['cases'][0]['log10_max_residual']=-1.2
+    with pytest.raises(ValueError,match='converged'):
+        couple_mission(a,lambda *_:sweep)
+
+
 def test_decomposition_uses_only_wake_induced_plus_parasite_not_native_total():
     a,sweep=inputs(); binding=a.segments[0].aero_evidence
     binding.method='parasite_plus_wake_induced_plus_wave'; binding.parasite_ref='p'

@@ -23,7 +23,7 @@ def _naca_code(value: str) -> str:
         return text
     if re.fullmatch(r"\d{5}", text):
         raise ValueError(
-            f"NACA {text} is a five-digit section, which this build does not implement. "
+            f"NACA {text} is a five-digit section and requires the typed native profile. "
             "Use profile={family:'naca5', code:'23015'} for native five-digit sections, or coordinates/CST for reflex sections."
         )
     if re.fullmatch(r"\d", text) or len(text) > 5:
@@ -339,15 +339,39 @@ class CoordinateProfile(Strict):
     data: str = Field(min_length=1, max_length=256_000, description="Selig/Lednicer .dat file contents, parsed by native OpenVSP.")
 
 
-AirfoilProfile = Annotated[FourDigitProfile | FiveDigitProfile | SixSeriesProfile | CstProfile | AnalyticProfile | CoordinateProfile, Field(discriminator='family')]
+class ModifiedFourProfile(Strict):
+    family: Literal['naca4_modified']
+    thickness_ratio: Number = Field(gt=0, le=.5)
+    camber: Number = Field(ge=0, le=.2)
+    camber_location: Number = Field(gt=0, lt=1)
+    thickness_location: Number = Field(ge=.2, le=.6)
+    leading_edge_radius_index: Number = Field(ge=0, le=9)
+
+
+class ModifiedFiveProfile(Strict):
+    family: Literal['naca5_modified']
+    thickness_ratio: Number = Field(gt=0, le=.5)
+    ideal_cl: Number = Field(ge=0, le=2)
+    camber_location: Number = Field(ge=.05, le=.25)
+    thickness_location: Number = Field(ge=.2, le=.6)
+    leading_edge_radius_index: Number = Field(ge=0, le=9)
+
+
+class OneSixProfile(Strict):
+    family: Literal['one_six_series']
+    thickness_ratio: Number = Field(gt=0, le=.5)
+    ideal_cl: Number = Field(ge=0, le=2)
+
+
+class VktProfile(Strict):
+    family: Literal['vkt']
+    epsilon: Number = Field(gt=0, le=1)
+    kappa: Number = Field(ge=-1, le=1)
+    tau_deg: Number = Field(ge=0, le=180)
+
+
+AirfoilProfile = Annotated[ModifiedFourProfile | ModifiedFiveProfile | OneSixProfile | VktProfile | FourDigitProfile | FiveDigitProfile | SixSeriesProfile | CstProfile | AnalyticProfile | CoordinateProfile, Field(discriminator='family')]
 SetAirfoil.model_rebuild()
-
-
-class SetAirfoilProfile(Strict):
-    kind: Literal["set_airfoil_profile"]
-    target: Target
-    section: Section
-    profile: AirfoilProfile
 
 
 class BatchSetParameters(Strict):
@@ -361,6 +385,7 @@ class SetGeomSet(Strict):
     target: Target
     set_index: int = Field(ge=3, le=999)
     enabled: bool
+    name: _Name | None = None
 
 
 class SetMassProps(Strict):
@@ -418,8 +443,57 @@ class AddControlSurface(Strict):
         return self
 
 
+class SetDriverGroup(Strict):
+    kind: Literal['set_driver_group']
+    target: Target
+    section_index: int = Field(ge=1, le=999)
+    drivers: list[int] = Field(min_length=3, max_length=3, description='Three independent native WSECT_DRIVER enum values.')
+
+    @model_validator(mode='after')
+    def unique_drivers(self):
+        if len(set(self.drivers)) != 3 or any(d < 0 or d > 7 for d in self.drivers):
+            raise ValueError('Use three distinct native wing driver values in 0..7')
+        return self
+
+
+class RescaleWing(Strict):
+    kind: Literal['rescale_wing']
+    target: Target
+    projected_span: Number = Field(gt=0, le=1e6)
+    area: Number | None = Field(default=None, gt=0, le=1e12, description='Omit to preserve native TotalArea. Uses sequential TotalProjectedSpan and TotalChord updates.')
+
+
+class AddGeometryAnalysis(Strict):
+    kind: Literal['add_geometry_analysis']
+    primary: Target
+    secondary: Target
+
+
+class AddFeaStruct(Strict):
+    kind: Literal['add_fea_struct']
+    target: Target
+    surface_index: int = Field(default=0, ge=0, le=31)
+    skin: bool = True
+
+
+class AddFeaPart(Strict):
+    kind: Literal['add_fea_part']
+    target: Target
+    structure_index: int = Field(ge=0, le=999)
+    part_type: int = Field(ge=0, le=9, description='Native FEA_PART_TYPE enum; validate against build.')
+
+
+class ConfigureActuatorDisk(Strict):
+    kind: Literal['configure_actuator_disk']
+    target: Target
+    diameter: Number = Field(gt=0, le=1e6)
+    rpm: Number = Field(gt=0, le=1e6)
+    ct: Number = Field(ge=0, le=10)
+    cp: Number = Field(ge=0, le=10)
+
+
 Operation = Annotated[
-    SetAirfoilProfile | BatchSetParameters | SetGeomSet | SetMassProps | TransformGeometry | AddParmLink | AddControlSurface |
+    SetDriverGroup | RescaleWing | AddGeometryAnalysis | AddFeaStruct | AddFeaPart | ConfigureActuatorDisk | BatchSetParameters | SetGeomSet | SetMassProps | TransformGeometry | AddParmLink | AddControlSurface |
     AddGeometry
     | SetParameter
     | SetContainerParameter

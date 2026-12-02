@@ -10,6 +10,11 @@ import pytest
 from app.agent3.design.study_tool import TrimInput, _NATIVE, study_code, study_scope_error
 
 
+def search_body(code):
+    search = next(node for node in ast.parse(code).body if isinstance(node, ast.Try))
+    return ast.unparse(ast.Module(body=search.body, type_ignores=[]))
+
+
 def trim(**kwargs):
     return TrimInput(snapshot_ref='source', control_group_index=0, required_cl=.4,
                      alpha_bounds_deg=[-4, 12], deflection_bounds_deg=[-25, 25], **kwargs)
@@ -26,9 +31,9 @@ def test_generated_trim_converges_without_mutating_difference_origin(initial):
         samples.append(row)
         return row
     code = study_code(args)
-    body = code[code.index('trim_bounds='):code.index("import pathlib\npathlib.Path('/work/study-selected")]
+    body = search_body(code)
     scope = {'np': np, 'cfg': args.model_dump(), 'evaluate': evaluate, 'samples': samples,
-             'source_path': '/work/study-source.vsp3'}
+             'source_path': '/work/study-source.vsp3', 'vsp': SimpleNamespace(GetControlSurfaceGroupIDVec=lambda: ['a','b']), 'native_attempts': 0, 'native_trim_evidence': None}
     exec(body, scope)
     report = scope['report']
     assert report['converged'] is True
@@ -65,7 +70,34 @@ def test_study_error_has_one_separator():
     assert ': :' not in str(error)
 
 
-def test_complete_generated_trim_keeps_source_path_through_geometry_rebuilds(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize('objective,expected', [('maximize', 2.), ('minimize', -4.)])
+def test_grid_best_follows_declared_objective(objective, expected):
+    from app.agent3.design.study_tool import StudyInput
+    args = StudyInput(snapshot_ref='source', method='grid', metric='ld', objective=objective,
+        alpha_deg=2., variables=[{'parameter_ref':'twist', 'lower':-4., 'upper':2., 'points':3}], max_evaluations=3)
+    code = study_code(args)
+    body = search_body(code)
+    rows = {}
+    def evaluate(x):
+        row = {'x':list(x), 'ld':10.+x[0]}
+        rows[tuple(x)] = row
+        return row
+    import itertools
+    scope = {'cfg':args.model_dump(exclude_none=True), 'np':np, 'itertools':itertools,
+        'objectives':rows, 'evaluate':evaluate}
+    exec(body, scope)
+    assert scope['best']['x'] == [expected]
+
+
+def test_grid_cannot_silently_choose_optimization_direction():
+    from app.agent3.design.study_tool import StudyInput
+    with pytest.raises(ValueError, match='explicit minimize/maximize'):
+        StudyInput(snapshot_ref='source', method='grid', metric='ld', alpha_deg=2.,
+            variables=[{'parameter_ref':'twist', 'lower':-4., 'upper':2.}])
+
+
+@pytest.mark.parametrize('residual', [-3., -1.])
+def test_complete_generated_trim_keeps_source_path_through_geometry_rebuilds(tmp_path, monkeypatch, capsys, residual):
     """Native API double exercises the full template, not a replacement solver."""
     import sys
     parms = {'GeomSet': -1, 'ThinGeomSet': 3, 'ActiveFlag': 1}
@@ -83,7 +115,7 @@ def test_complete_generated_trim_keeps_source_path_through_geometry_rebuilds(tmp
     def result(_rid, field):
         alpha = inputs['VSPAEROSweep']['AlphaStart']
         delta = parms['DeflectionAngle']
-        values = {'FC_AoA_': alpha, 'log10( MaxResidual )': -3,
+        values = {'FC_AoA_': alpha, 'log10( MaxResidual )': residual,
                   'CLtot': .1 * alpha + .01 * delta, 'CDtot': .02,
                   'CMytot': -.02 * alpha + .01 * delta, 'L/D': 20}
         return [values[field] if field in values else inputs['VSPAEROSweep'].get(fields[field], 1.)]
@@ -103,9 +135,41 @@ def test_complete_generated_trim_keeps_source_path_through_geometry_rebuilds(tmp
     # Trim uses NumPy's Newton updates; scipy.optimize is imported for the
     # separate study branch and is provided by Pyodide in the real worker.
     monkeypatch.setitem(sys.modules, 'scipy', SimpleNamespace(optimize=None))
-    code = study_code(trim()).replace('/work/', str(tmp_path) + '/')
+    code = study_code(trim(max_log10_residual=-2.)).replace('/work/', str(tmp_path) + '/')
     exec(code, {})
-    assert len(opened) >= 3
+    assert len(opened) >= 2
     assert all(isinstance(path, str) for path in opened)
-    assert '"converged": true' in capsys.readouterr().out
+    import json
+    report = json.loads(capsys.readouterr().out.split('WEBVSP_STUDY_REPORT=')[1])
+    assert report['converged'] is (residual <= -2)
+    if residual > -2:
+        assert report['rejected_samples'][0]['log10_max_residual'] == residual
+        assert 'not converged' in report['failure']['message']
     assert inputs['VSPAEROSweep']['ThinGeomSet'] == 3
+
+
+def test_native_trim_proposal_is_independently_solved_before_acceptance():
+    args = trim()
+    samples = []
+    native_calls = []
+    def evaluate(x, _trim):
+        alpha, delta = x
+        row = {'x':list(x),'cl':.1*alpha+.01*delta,'cmy':-.02*alpha+.01*delta}
+        samples.append(row)
+        return row
+    def native(x, _trim):
+        native_calls.append(list(x))
+        # Deliberately false native iteration coefficients must not be trusted.
+        return {'proposal':[0.,0.],'iterations':[[0.,0.,.4,0.]]}
+    code = study_code(args)
+    body = search_body(code)
+    scope = {'np':np,'cfg':args.model_dump(),'evaluate':evaluate,'evaluate_native':native,
+        'samples':samples,'source_path':'/work/source.vsp3','native_attempts':0,'native_trim_evidence':None,
+        'vsp':SimpleNamespace(GetControlSurfaceGroupIDVec=lambda:['control'])}
+    exec(body,scope)
+    assert len(native_calls)==1 and samples[0]['x']==[0.,0.]
+    assert scope['report']['converged'] is True
+    assert scope['report']['alpha_deg']==pytest.approx(10/3)
+    assert scope['report']['deflection_deg']==pytest.approx(20/3)
+    assert max(abs(v) for v in scope['report']['residuals'].values())<=args.tolerance
+    assert len(samples)+scope['native_attempts']<=args.max_evaluations

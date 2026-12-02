@@ -4,34 +4,25 @@ from __future__ import annotations
 
 
 from app.agent3.engineering_tools import (
-    BrowserModel,
     ScopeError,
     _bind_model,
     _result,
 )
 
-from app.agent3.isolated_jobs import compatible_sweep
 
 from app.agent3.models import ToolResult
 
-from app.agent3.run_audit import solver_audit_origin
 
 
-from app.domain.schemas import TaskType
 
 
 from app.agent3.design.contracts import (
     _BASE_TYPE,
     _CANDIDATE_TYPE,
-    reference_check,
     CandidateRef,
     InspectCandidate,
     InspectionReceipt,
     _ANALYSIS_READBACK_KEYS,
-    AnalyzeCandidate,
-    SolverBuild,
-    AnalysisReceipt,
-    PreviewReceipt,
     ApplyReceipt,
     _invalid_host,
 )
@@ -136,218 +127,7 @@ class InspectionTools:
             },
         )
 
-    def analyze(self, args: AnalyzeCandidate) -> ToolResult:
-        item = self.project_snapshot(args.candidate_ref)
-        if not item.metadata["geometry_count"]:
-            raise ScopeError(
-                "AVAILABLE_INPUT_REQUIRED",
-                "The captured candidate has no geometry.",
-                "Build a nonempty candidate.",
-            )
-        conditions = args.conditions.model_dump()
-        overrides = (
-            args.analysis_settings.model_dump(exclude_none=True)
-            if args.analysis_settings is not None
-            else {}
-        )
-        name = self.snapshot_label(item)
-        role = self.candidate_role(item)
-        design_identity = {
-            "candidate_ref": item.id,
-            "candidate_label": self.snapshot_label(item),
-            "kind": "baseline" if item.type == _BASE_TYPE else "candidate",
-            "role": role,
-            "derived_from": item.metadata.get("derived_from"),
-            "lineage_root_ref": self.lineage_root(item),
-        }
-        build: SolverBuild = self.browser("solver_build", {}, SolverBuild)
-        reference_source = (
-            "requested"
-            if any(key in overrides for key in ("Sref", "bref", "cref"))
-            else "captured_defaults"
-        )
-        reference_values = dict(overrides)
-        if reference_source == "captured_defaults":
-            try:
-                inspected: InspectionReceipt = self.browser(
-                    "candidate_inspect",
-                    {
-                        **self.payload(item),
-                        "model_name": name,
-                        "query": {
-                            "offset": 0,
-                            "limit": 1,
-                            "include_analysis_settings": True,
-                        },
-                    },
-                    InspectionReceipt,
-                )
-                if (
-                    inspected.snapshot_sha256 == item.content_hash
-                    and inspected.analysis_settings
-                ):
-                    defaults = {
-                        p.name: p.value
-                        for p in inspected.analysis_settings
-                        if p.value is not None
-                    }
-                    reference_values = {
-                        key: defaults[key]
-                        for key in ("Sref", "bref", "cref")
-                        if key in defaults
-                    }
-            except Exception:  # noqa: BLE001 - the reference note is optional, not a reason to fail analysis
-                reference_values = {}
-        measured_reference = reference_check(item, reference_values)
-        if measured_reference is not None:
-            measured_reference["source"] = reference_source
-        reference_warning = None
-        if (
-            measured_reference is not None
-            and reference_source == "captured_defaults"
-            and measured_reference["status"] != "matched"
-        ):
-            reference_warning = (
-                "Captured candidate solver references do not match its stored geometry totals. "
-                "Pass analysis_settings with Sref/bref/cref and RefFlag=0 before trusting coefficients."
-            )
-        inputs = {
-            "candidate_ref": item.id,
-            "model_ref": item.metadata["model_ref"],
-            "model_name": name,
-            "conditions": conditions,
-            "snapshot_sha256": item.content_hash,
-            "solver_build": build.solver_build,
-            **({"analysis_settings": overrides} if overrides else {}),
-            **({"reference_check": measured_reference} if measured_reference else {}),
-        }
-        if existing := compatible_sweep(self.state, self.project_id, inputs):
-            return _result(
-                "Reused a sweep for the same frozen model, conditions and solver build",
-                {
-                    "run_id": existing.id,
-                    "run_status": existing.status.value,
-                    "inputs": existing.payload["inputs"],
-                    "design_identity": design_identity,
-                    "reused": True,
-                    "hint": "Read this run with analysis_get_run.",
-                },
-            )
-        receipt: AnalysisReceipt = self.browser(
-            "candidate_analyze",
-            {
-                **self.payload(item),
-                "conditions": conditions,
-                "model_name": name,
-                "solver_build": build.solver_build,
-                **({"analysis_settings": overrides} if overrides else {}),
-            },
-            AnalysisReceipt,
-        )
-        if (
-            receipt.snapshot_sha256 != item.content_hash
-            or receipt.model_name != name
-            or receipt.solver_build != build.solver_build
-        ):
-            self.runtime.browser_call(
-                "engineering_analysis_cancel", {"job_ref": receipt.job_ref}
-            )
-            raise _invalid_host()
-        try:
-            task = self.state.runner.submit(
-                project_id=self.project_id,
-                task_type=TaskType.isolated_vspaero,
-                payload={
-                    "mode": "sweep",
-                    "job_ref": receipt.job_ref,
-                    "inputs": inputs,
-                    "browser_session_id": self.runtime._browser_session,
-                    "agent_run_id": self.runtime._browser_run,
-                    **(
-                        {"audit_origin": origin}
-                        if (origin := solver_audit_origin())
-                        else {}
-                    ),
-                },
-            )
-        except Exception:
-            self.runtime.browser_call(
-                "engineering_analysis_cancel", {"job_ref": receipt.job_ref}
-            )
-            raise
-        return _result(
-            "Started VSPAERO against the exact frozen snapshot",
-            {
-                "run_id": task.id,
-                "task_id": task.id,
-                "run_status": task.status.value,
-                "inputs": inputs,
-                "design_identity": design_identity,
-                **(
-                    {"reference_check": measured_reference}
-                    if measured_reference
-                    else {}
-                ),
-                **(
-                    {"reference_warning": reference_warning}
-                    if reference_warning
-                    else {}
-                ),
-                "hint": "Read the actual cases, convergence and metrics with analysis_get_run.",
-            },
-            effect="queued",
-        )
 
-    def preview(self, args: CandidateRef) -> ToolResult:
-        item = self.project_artifact(args.candidate_ref, _CANDIDATE_TYPE)
-
-        def live_ref() -> str:
-            try:
-                model = BrowserModel.model_validate(
-                    self.runtime.browser_call("engineering_model_inspect", {})
-                )
-            except Exception as error:
-                raise ScopeError(
-                    "HOST_OFFLINE",
-                    "The live model could not be read before preview.",
-                    "Reopen this conversation in the WebVSP tab, then retry.",
-                ) from error
-            if model.context.sessionId != model.identity.sessionId:
-                raise ScopeError(
-                    "INVALID_HOST_RESPONSE",
-                    "The browser returned inconsistent model identity.",
-                    "Read the current browser model again.",
-                )
-            return _bind_model(self.project_id, model.identity)
-
-        before_ref = live_ref()
-        shown: PreviewReceipt = self.browser(
-            "candidate_preview",
-            {
-                **self.payload(item),
-                "model_name": item.metadata["label"] or ("Candidate " + item.id[:8]),
-            },
-            PreviewReceipt,
-        )
-        if shown.snapshot_sha256 != item.content_hash:
-            raise _invalid_host()
-        after_ref = live_ref()
-        if before_ref != after_ref:
-            raise ScopeError(
-                "LIVE_MODEL_CHANGED",
-                "The candidate preview replaced the live model.",
-                "Reopen the original model and retry the read-only preview.",
-                effect="unknown",
-            )
-        return _result(
-            "Opened a read-only preview of the native candidate in this browser; the live model is unchanged",
-            {
-                **shown.model_dump(),
-                "candidate_ref": item.id,
-                "model_ref": before_ref,
-                "live_model_unchanged": True,
-            },
-        )
 
     def apply(self, args: CandidateRef) -> ToolResult:
         item = self.project_artifact(args.candidate_ref, _CANDIDATE_TYPE)

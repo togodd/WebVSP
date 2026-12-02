@@ -15,13 +15,12 @@ import time
 from typing import Any
 
 
-from app.agent3.isolated_jobs import PROVENANCE, MAX_LOG10_RESIDUAL, compatible_sweep
+from app.agent3.isolated_jobs import PROVENANCE, MAX_LOG10_RESIDUAL
 
 from app.agent3.pitch_metrics import pitch_slope
 
 from app.agent3.models import ToolResult
 
-from app.agent3.run_audit import solver_audit_origin
 
 
 from app.domain.schemas import (
@@ -37,9 +36,6 @@ from app.agent3.engineering.contracts import (
     _PAGE_SIZE,
     _MAX_TEXT_BYTES,
     AnalysisCapture,
-    GeometryInspect,
-    AnalysisSubmit,
-    RunRef,
     RunList,
     RunGet,
     ScopeError,
@@ -54,219 +50,6 @@ from app.agent3.engineering.contracts import (
 
 
 class AnalysisTools:
-    def submit(self, args: AnalysisSubmit) -> ToolResult:
-        model, _ = self.current_model(args.model_ref)
-        conditions = args.conditions.model_dump()
-        overrides = {
-            key: value
-            for key, value in (
-                ("GeomSet", args.geom_set),
-                ("ThinGeomSet", args.thin_geom_set),
-            )
-            if value is not None
-        }
-        for key, value in (args.solver_settings or {}).items():
-            if key in {"GeomSet", "ThinGeomSet"}:
-                raise ScopeError(
-                    "INVALID_ARGUMENT",
-                    "Use geom_set/thin_geom_set for geometry sets.",
-                    "Pass numeric solver settings such as Sref or WakeNumIter here.",
-                )
-            if not math.isfinite(value):
-                raise ScopeError(
-                    "INVALID_ARGUMENT",
-                    f"Solver setting {key} must be finite.",
-                    "Pass a finite numeric value.",
-                )
-            overrides[key] = value
-        session = getattr(self.runtime, "_browser_session", None)
-        agent_run = getattr(self.runtime, "_browser_run", None)
-        if not session or not agent_run or session != model.identity.sessionId:
-            raise ScopeError(
-                "AVAILABLE_INPUT_REQUIRED",
-                "No browser is bound to this analysis request.",
-                "Send the request from the WebVSP tab with the model open.",
-                model_ref=args.model_ref,
-                requested_conditions=conditions,
-            )
-        identity = model.identity.model_dump()
-        frozen: AnalysisCapture = self.call_browser(
-            "engineering_analysis_snapshot", {"identity": identity}, AnalysisCapture
-        )
-        requested_refs = {
-            key: overrides[key] for key in ("Sref", "bref", "cref") if key in overrides
-        }
-        reference_check = None
-        if requested_refs:
-            rows = []
-            missing = []
-            for geom in [
-                item
-                for item in model.geometries
-                if item.type.casefold() in {"wing", "ms_wing"}
-            ][:8]:
-                try:
-                    read, _ = self.read_geometry(
-                        GeometryInspect(
-                            model_ref=args.model_ref,
-                            geometry_id=geom.id,
-                            include=["parameters"],
-                            parameter_names=["TotalArea", "TotalSpan", "TotalChord"],
-                        )
-                    )
-                except ScopeError:
-                    missing.append(geom.id)
-                    continue
-                values = {item.name: item.value for item in read.parameters or []}
-                rows.append(
-                    {
-                        "geometry_id": geom.id,
-                        "name": geom.name,
-                        "TotalArea": values.get("TotalArea"),
-                        "TotalSpan": values.get("TotalSpan"),
-                        "TotalChord": values.get("TotalChord"),
-                    }
-                )
-            matched = next(
-                (
-                    row
-                    for row in rows
-                    if (
-                        (
-                            requested_refs.get("Sref") is None
-                            or row["TotalArea"] == requested_refs["Sref"]
-                        )
-                        and (
-                            requested_refs.get("bref") is None
-                            or row["TotalSpan"] == requested_refs["bref"]
-                        )
-                        and (
-                            requested_refs.get("cref") is None
-                            or row["TotalChord"] == requested_refs["cref"]
-                        )
-                    )
-                ),
-                None,
-            )
-            fields = {"Sref": "TotalArea", "bref": "TotalSpan", "cref": "TotalChord"}
-            missing_fields = [
-                key
-                for key in requested_refs
-                if not any(row[fields[key]] is not None for row in rows)
-            ]
-            reference_check = {
-                "requested": requested_refs,
-                "model_totals": rows,
-                "matches": None if missing_fields else matched is not None,
-                "status": "insufficient"
-                if missing_fields
-                else "matched"
-                if matched is not None
-                else "mismatched",
-                "missing_fields": missing_fields,
-                "missing_geometry": missing,
-                "matched_geometry": matched,
-                "note": "Live native totals are compared with the explicit solver references; missing fields are insufficient, and a mismatch is reported, not silently normalized.",
-            }
-        inputs = {
-            "model_ref": args.model_ref,
-            "model_name": model.fileName,
-            "conditions": conditions,
-            **frozen.model_dump(),
-            **({"solver_overrides": overrides} if overrides else {}),
-            **({"reference_check": reference_check} if reference_check else {}),
-        }
-        design_identity = {
-            "kind": "live_model",
-            "role": "live_model",
-            "model_ref": args.model_ref,
-            "model_name": model.fileName,
-            "snapshot_sha256": frozen.snapshot_sha256,
-        }
-        if existing := compatible_sweep(self.state, self.project_id, inputs):
-            return _result(
-                "Reused a sweep for the same frozen model, conditions and solver build",
-                {
-                    "run_id": existing.id,
-                    "run_status": existing.status.value,
-                    "inputs": existing.payload["inputs"],
-                    "design_identity": design_identity,
-                    "reused": True,
-                    "hint": "Read this run with analysis_get_run.",
-                },
-            )
-        capture = self.browser_call(
-            "engineering_analysis_start",
-            {
-                "identity": identity,
-                "conditions": conditions,
-                **frozen.model_dump(),
-                **({"settings": overrides} if overrides else {}),
-            },
-        )
-        if isinstance(capture, dict) and capture.get("ok") is False:
-            code = capture.get("code")
-            raise ScopeError(
-                code if isinstance(code, str) else "AVAILABLE_INPUT_REQUIRED",
-                str(
-                    capture.get("message")
-                    or "The browser could not start an isolated analysis."
-                )[:500],
-                "Check the current model and analysis settings in WebVSP.",
-            )
-        import re
-
-        job_ref = capture.get("job_ref") if isinstance(capture, dict) else None
-        valid_ref = isinstance(job_ref, str) and re.fullmatch(r"[0-9a-f-]{36}", job_ref)
-        if (
-            not valid_ref
-            or capture.get("status") != "running"
-            or any(
-                capture.get(key) != value for key, value in frozen.model_dump().items()
-            )
-        ):
-            if valid_ref:
-                self.browser_call("engineering_analysis_cancel", {"job_ref": job_ref})
-            raise ScopeError(
-                "INVALID_HOST_RESPONSE",
-                "No matching isolated solver receipt was returned.",
-                "Check the originating browser before resubmitting.",
-                effect="unknown",
-            )
-        try:
-            task = self.state.runner.submit(
-                project_id=self.project_id,
-                task_type=TaskType.isolated_vspaero,
-                payload={
-                    "mode": "sweep",
-                    "job_ref": capture["job_ref"],
-                    "inputs": inputs,
-                    "browser_session_id": session,
-                    "agent_run_id": agent_run,
-                    **(
-                        {"audit_origin": origin}
-                        if (origin := solver_audit_origin())
-                        else {}
-                    ),
-                },
-            )
-        except Exception:
-            self.browser_call(
-                "engineering_analysis_cancel", {"job_ref": capture["job_ref"]}
-            )
-            raise
-        return _result(
-            "Snapshot captured and isolated sweep started",
-            {
-                "run_id": task.id,
-                "run_status": task.status.value,
-                "inputs": inputs,
-                "design_identity": design_identity,
-                **({"reference_check": reference_check} if reference_check else {}),
-                "hint": "Read this run with analysis_get_run when it completes.",
-            },
-            effect="queued",
-        )
 
     def sweep_task(self, run_id: str) -> Task:
         task = self.state.database.get_task(run_id)
@@ -814,64 +597,3 @@ class AnalysisTools:
                 else None,
             )
         return _result(f"Analysis {task.id}: {task.status.value}", data)
-
-    def cancel(self, args: RunRef) -> ToolResult:
-        def stop_state(status: TaskStatus, requested: bool) -> str:
-            if status == TaskStatus.cancelled:
-                # An isolated job has its own confirmed terminal state; the legacy
-                # runner only reports flags, so its solver stop stays unknown.
-                return (
-                    "confirmed"
-                    if task.task_type == TaskType.isolated_vspaero
-                    else "unknown"
-                )
-            return "requested" if requested else "not_requested"
-
-        task = self.sweep_task(args.run_id)
-        data = {
-            "run_id": task.id,
-            "run_status": task.status.value,
-            "cancellation_requested": task.cancellation_requested,
-            "solver_stop": stop_state(task.status, task.cancellation_requested),
-            "solver_stopped": True
-            if task.task_type == TaskType.isolated_vspaero
-            and task.status == TaskStatus.cancelled
-            else None,
-        }
-        if (
-            task.status not in (TaskStatus.queued, TaskStatus.running)
-            or task.cancellation_requested
-        ):
-            return _result("No new cancellation request was made", data)
-        try:
-            updated = self.state.runner.cancel(task.id)
-        except Exception as error:
-            raise ScopeError(
-                "OUTCOME_UNKNOWN",
-                "The cancellation request could not be confirmed.",
-                "Query analysis_get_run before retrying cancellation.",
-                effect="unknown",
-                run_id=task.id,
-            ) from error
-        if updated is None or updated.project_id != self.project_id:
-            raise ScopeError(
-                "OUTCOME_UNKNOWN",
-                "The job could not be read back after requesting cancellation.",
-                "Query analysis_get_run before retrying cancellation.",
-                effect="unknown",
-                run_id=task.id,
-            )
-        data.update(
-            run_status=updated.status.value,
-            cancellation_requested=updated.cancellation_requested,
-            solver_stop=stop_state(updated.status, updated.cancellation_requested),
-        )
-        if not updated.cancellation_requested:
-            return _result(
-                "No cancellation request was confirmed; read the run's status", data
-            )
-        return _result(
-            "Task cancellation requested; read the task status for confirmation",
-            data,
-            effect="queued",
-        )

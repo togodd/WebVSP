@@ -43,16 +43,19 @@ class Registry:
         self._specs: dict[str, ToolSpec] = {}
         self._handlers: dict[str, Callable[[dict[str, Any]], ToolResult]] = {}
         self._originals: dict[str, Callable[[dict[str, Any]], ToolResult]] = {}
-        # Obvious spellings a model reaches for; a wrong name costs a whole turn.
-        self._aliases: dict[str, str] = {}
+        self._validators: dict[str, Callable] = {}
 
-    def alias(self, name: str, target: str) -> None:
-        self._aliases[name] = target
-
-    def register(self, spec: ToolSpec, handler: Callable[[dict[str, Any]], ToolResult]) -> None:
+    def register(self, spec: ToolSpec, handler: Callable[[dict[str, Any]], ToolResult], *, validator: Callable | None = None) -> None:
         self._specs[spec.name] = spec
         self._handlers[spec.name] = handler
         self._originals[spec.name] = handler
+        if validator is not None:
+            self._validators[spec.name] = validator
+
+    def validate(self, name: str, arguments: dict[str, Any]) -> None:
+        """Run semantic validation without effects, before approval or reservation."""
+        if validator := self._validators.get(name):
+            validator(arguments)
 
     def specs(self) -> list[ToolSpec]:
         return list(self._specs.values())
@@ -78,8 +81,6 @@ class Registry:
             self._handlers[name] = _guarded(self._specs[name], handler, runtime)
 
     def execute(self, call: ToolCall, thread_id: str) -> ToolResult:
-        if call.name in self._aliases:
-            call = ToolCall(id=call.id, name=self._aliases[call.name], arguments=call.arguments)
         spec = self._specs.get(call.name)
         if spec is None:
             return ToolResult(call_id=call.id, ok=False, error=f"unknown tool: {call.name}")
@@ -152,7 +153,7 @@ def _guarded(spec: ToolSpec, handler: Callable[[dict[str, Any]], ToolResult],
         key = spec.name + "\0" + json.dumps(args, sort_keys=True, default=str)
         # Analysis reuse is keyed by the frozen snapshot/configuration in the tool,
         # not by model_ref (a live model reference survives in-place edits).
-        repeated = ((spec.cost == "expensive" and spec.name not in {"analysis_submit", "design_candidate_analyze"})
+        repeated = ((spec.cost == "expensive")
                     or spec.name in DETERMINISTIC_TOOLS or spec.name in STABLE_READS)
         build = spec.name in FAILURE_GUARDED_BUILDS
         # Successful no-change edits are replayable only for equivalent operations.

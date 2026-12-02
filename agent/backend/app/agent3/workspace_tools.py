@@ -213,7 +213,7 @@ def register_workspace_tools(registry: Registry, browser_call: Any,
                               error=str(reply.get("message") or reply.get("code")) if not ok else None)
 
         registry.register(ToolSpec(name=name, description=description, family="workspace", host="page",
-                                   effect=effect, approval=approval, parameters=schema.model_json_schema()), execute)
+                                   effect=effect, approval=approval, parameters=schema.model_json_schema()), execute, validator=schema.model_validate)
 
     def save_candidate(args: dict[str, Any]) -> ToolResult:
         parsed = SaveCandidate.model_validate(args).model_dump()

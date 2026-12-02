@@ -1,3 +1,4 @@
+from tests.agent3_helpers import platform_calls
 """Final draft repair runs through create_agent/checkpoint/API, without a provider."""
 import time
 from fastapi.testclient import TestClient
@@ -41,19 +42,19 @@ def test_repeated_error_is_published_with_explicit_warning_without_third_call(tm
     bad='翼载91.64 N/m² = 934 Pa。'
     events,model,_=execute(tmp_path,[AIMessage(content=bad),AIMessage(content=bad)])
     answers=[e.payload['content'] for e in events if e.type=='assistant_message']
-    assert len(answers)==1 and '工程审校告警' in answers[0]
+    assert len(answers)==1 and 'Verification:' in answers[0]
     assert len(model.requests)==2
 
 
 def test_repair_cannot_dispatch_tools_or_write_memory(tmp_path):
     bad='已保存到 a.vsp3。'
-    events,model,task=execute(tmp_path,[AIMessage(content=bad),AIMessage(content='',tool_calls=[{
-        'id':'forbidden','name':'knowledge_skill','args':{'action':'propose_memory','arguments':{'text':'bogus'}}}])])
+    events,model,task=execute(tmp_path,[AIMessage(content=bad),AIMessage(content='',tool_calls=platform_calls([{
+        'id':'forbidden','name':'knowledge','args':{'action': 'memory_propose', 'text': 'bogus'}}]))])
     assert len(model.requests)==2
     assert not any(e.type in {'tool_call','approval_requested','tool_result'} for e in events)
     assert task['budget']['tool_used']==0
     answers=[e.payload['content'] for e in events if e.type=='assistant_message']
-    assert len(answers)==1 and '工程审校告警' in answers[0]
+    assert len(answers)==1 and 'Verification:' in answers[0]
 
 
 def test_evaluation_environment_cannot_rewrite_the_internal_repair_budget(tmp_path, monkeypatch):

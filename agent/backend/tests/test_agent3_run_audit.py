@@ -1,3 +1,4 @@
+from tests.agent3_helpers import platform_calls
 """Exercise model-visible inputs, tool receipt projection and real native HITL."""
 from types import SimpleNamespace
 
@@ -32,14 +33,14 @@ def test_long_skill_exposes_directory_then_provider_can_read_complete_section(tm
         runtime = LangChainRuntime(state, state.a3store)
         registry = build_registry(runtime, project)
         def load(**arguments):
-            return registry.execute(ToolCall(name='skill.load', arguments={'name': 'vsp-parameters', **arguments}), thread)
+            return registry.execute(ToolCall(name='skill.load', arguments={'name': 'openvsp-native-modeling', **arguments}), thread)
         catalogue = load()
         assert catalogue.ok and catalogue.data['body'] and catalogue.data['digest']
         section = next(item['index'] for item in catalogue.data['sections']
-                       if item['heading'] == 'Readback and Retry')
+                       if item['heading'] == 'Native OpenVSP modeling')
         selected = load(section=section)
         assert selected.ok and selected.data['section'] == section and selected.data['digest'] == catalogue.data['digest']
-        assert 'controlled write' in selected.data['body'] and len(selected.data['body']) < 3_000
+        assert 'Readback must match' in selected.data['body'] and len(selected.data['body']) < 3_000
         invalid = load(section=0)
         assert not invalid.ok and invalid.data['code'] == 'SKILL_SECTION_INVALID'
 
@@ -90,23 +91,53 @@ def test_never_copies_exception_message_to_audit():
     assert events[-1][1]['error_type'] == 'RuntimeError' and 'SECRET' not in str(events)
 
 
+def test_context_edit_history_and_restart_do_not_republish_native_calls(tmp_path):
+    app = create_app(Settings(tmp_path))
+    with TestClient(app) as client:
+        state = app.state.agent
+        project, thread_id = _thread(client)
+        thread = state.a3store.get_thread(thread_id)
+        run = state.a3store.create_run(thread_id)
+        messages = [AIMessage(content='Inspecting the frozen evidence.', tool_calls=[
+            {'id':'once','name':'engineering_math','args':{'action':'calculate','expression':'1+1'}}]),
+            ToolMessage(content='{"summary":"computed","data":{"value":2}}',tool_call_id='once',name='engineering_math')]
+        def runtime():
+            value = LangChainRuntime(state, state.a3store)
+            value.registry = build_registry(value, project)
+            return value
+        first = runtime()
+        first._record_chunk(thread,run,{'model':{'messages':[messages[0]]}})
+        first._record_chunk(thread,run,{'tools':{'messages':[messages[1]]}})
+        first._record_chunk(thread,run,{'ContextEditingMiddleware.before_model':{'messages':messages}})
+        runtime()._record_chunk(thread,run,{'ContextEditingMiddleware.before_model':{'messages':messages}})
+        events = state.a3store.list_events(thread_id)
+        assert len([e for e in events if e.type=='tool_call']) == 1
+        assert len([e for e in events if e.type=='tool_result']) == 1
+        assert len([e for e in events if e.type=='assistant_message']) == 1
+        older = AIMessage(id='earlier-draft',content='Earlier answer.')
+        latest = AIMessage(id='current-draft',content='Current answer.')
+        first._record_chunk(thread,run,{'model':{'messages':[older,latest]}})
+        first._record_chunk(thread,run,{'ContextEditingMiddleware.before_model':{'messages':[older]}})
+        assert first._pending_answer['content']=='Current answer.'
+
+
 class SkillExchange(ToolThenAnswer):
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
         import json
         tools = [message for message in messages if isinstance(message, ToolMessage)]
         if len(tools) == 0:
-            args, key = {'name': 'vsp-parameters'}, 'fixture-catalogue'
+            args, key = {'name': 'openvsp-native-modeling'}, 'fixture-catalogue'
         elif len(tools) == 1:
             data = json.loads(tools[-1].content)['data']
             target = next(item['index'] for item in data['sections']
-                          if item['heading'] == 'Readback and Retry')
-            args, key = {'name': 'vsp-parameters', 'section': target}, 'fixture-section'
+                          if item['heading'] == 'Native OpenVSP modeling')
+            args, key = {'name': 'openvsp-native-modeling', 'section': target}, 'fixture-section'
         else:
             data = json.loads(tools[-1].content)['data']
-            assert 'controlled write' in data['body']
+            assert 'Readback must match' in data['body']
             return ChatResult(generations=[ChatGeneration(message=AIMessage(content='Demonstrated bounded skill evidence'))])
-        return ChatResult(generations=[ChatGeneration(message=AIMessage(content='', tool_calls=[
-            {'id': key, 'name': 'skill_load', 'args': args}]))])
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(content='', tool_calls=platform_calls([
+            {'id': key, 'name': 'skill_load', 'args': args}])))])
 
 
 def test_skill_disclosure_reaches_actual_model_input_with_audited_outcomes(tmp_path, monkeypatch):

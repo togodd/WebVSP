@@ -18,11 +18,9 @@ DESIGN_TIMEOUTS = {
     "engineering_model_open": 120,
     "engineering_design_candidate_create": 300,
     "engineering_design_candidate_inspect": 180,
-    "engineering_design_candidate_analyze": 180,
     "engineering_design_candidate_apply": 180,
     "engineering_design_blank_base": 120,
     "engineering_design_snapshot": 120,
-    "engineering_design_comp_mass": 180,
     "agent_workspace_write_bytes": 180,
 }
 DEFAULT_TIMEOUT = 45
@@ -35,7 +33,7 @@ READ_ONLY_CALLS = frozenset({
     "engineering_design_native_analysis",
     "engineering_design_python",
     "engineering_model_inspect", "engineering_geometry_inspect", "engineering_geometry_inspect_v1",
-    "engineering_design_candidate_inspect", "engineering_design_comp_mass", "engineering_design_snapshot_read",
+    "engineering_design_candidate_inspect", "engineering_design_snapshot_read",
     "engineering_design_solver_build", "engineering_analysis_build", "engineering_analysis_status",
     "agent_workspace_list", "agent_workspace_read", "agent_operation_get_receipt",
 })
