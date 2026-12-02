@@ -138,6 +138,18 @@ def test_tool_error_carries_a_code_for_the_model():
     assert str(error) == "stop"
 
 
+def test_native_sweep_precharge_counts_every_alpha_beta_mach_reynolds_case():
+    from app.agent3.task_middleware import _solver_case_count
+    assert _solver_case_count({
+        'conditions': {'alpha_start_deg': 0, 'alpha_end_deg': 4, 'alpha_points': 3},
+        'flight_grid': {
+            'beta_deg': [-5, 0, 5], 'mach': [.1, .2], 'reynolds': [1e6, 2e6],
+            'control': {'group_index': 0, 'deflection_deg': [-5, 0, 5, 10]},
+        },
+    }) == 3 * 3 * 2 * 2 * 4
+    assert _solver_case_count({'analysis': 'comp_mass'}) == 1
+
+
 def test_a_successful_candidate_mutation_reopens_the_final_inspection_window():
     run = runtime()
     registry = Registry()

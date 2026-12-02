@@ -22,7 +22,7 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
 
             documents = WebVSPVectorStore(store, project_id, collection=args.get("collection")).similarity_search(
                 str(args["query"]), int(args.get("limit", 5)))
-            return ToolResult(call_id="", ok=True, summary=f"找到 {len(documents)} 段资料",
+            return ToolResult(call_id="", ok=True, summary=f"Found {len(documents)} knowledge passages",
                               data={"results": [{"id": doc.id, "text": doc.page_content,
                                                  "metadata": doc.metadata} for doc in documents],
                                     "citations": [{"chunk_id": doc.id,
@@ -43,7 +43,7 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                                    f"Available: {', '.join(sorted(pins)) or 'none'}")
             loaded = skills.load(store, project_id, name, digest=(pins or {}).get(name, {}).get("digest"))
             if loaded is None:
-                raise RuntimeError("Skill 不存在或未启用")
+                raise RuntimeError("Skill does not exist or is not enabled")
             reference = args.get("reference")
             if reference is not None:
                 try:
@@ -83,25 +83,25 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
             elif oversized:
                 raise ToolError("This section is too large for one model observation; split the source skill into smaller headings.",
                                 code="SKILL_SECTION_TOO_LARGE", section=requested)
-            return ToolResult(call_id="", ok=True, summary=f"已载入 {loaded['name']}",
+            return ToolResult(call_id="", ok=True, summary=f"Loaded {loaded['name']}",
                               data={"name": loaded["name"], "version": loaded["version"], "digest": loaded["digest"],
                                     **index, "references": loaded.get("references", []),
                                     "unavailable_tools": missing,
-                                    "tool_precedence": "工具说明与系统规则优先于技能正文；技能里提到的操作若已有专用工具，用专用工具。"})
+                                    "tool_precedence": "Tool descriptions and system rules take precedence over skill text; when a skill mentions an operation that has a dedicated tool, use that tool."})
 
     def asset_list(_: dict[str, Any]) -> ToolResult:
             with store._connect() as connection:
                 rows = connection.execute(
                     "SELECT id, name, revision, units, created_at FROM a3_assets WHERE project_id = ? ORDER BY created_at DESC",
                     (project_id,)).fetchall()
-            return ToolResult(call_id="", ok=True, summary=f"{len(rows)} 个几何资产",
+            return ToolResult(call_id="", ok=True, summary=f"{len(rows)} geometry assets",
                               data={"assets": [dict(row) for row in rows]})
 
     def memory_propose(args: dict[str, Any]) -> ToolResult:
             item = MemoryItem(project_id=project_id, kind=args.get("kind", "preference"),
                               text=str(args["text"])[:500], status="proposed")
             store.save_memory(item)
-            return ToolResult(call_id="", ok=True, summary="已记录为待确认记忆",
+            return ToolResult(call_id="", ok=True, summary="Recorded a memory proposal for approval",
                               data={"memory_id": item.id, "status": item.status})
 
     entries = [

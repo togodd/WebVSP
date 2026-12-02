@@ -35,6 +35,23 @@ _LEDGER_KEYS = {
 }
 
 
+def _solver_case_count(options: Any) -> int:
+    """Count every native flight case before dispatch, not merely control deflections."""
+    if not isinstance(options, dict):
+        return 1
+    grid = options.get("flight_grid") if isinstance(options.get("flight_grid"), dict) else {}
+    conditions = options.get("conditions") if isinstance(options.get("conditions"), dict) else {}
+    control = grid.get("control") if isinstance(grid.get("control"), dict) else {}
+    def axis(name: str, fallback: int = 1) -> int:
+        values = grid.get(name)
+        return len(values) if isinstance(values, list) and values else fallback
+    alpha = conditions.get("alpha_points")
+    alpha = alpha if type(alpha) is int and alpha > 0 else 1
+    deflection = control.get("deflection_deg")
+    deflection = len(deflection) if isinstance(deflection, list) and deflection else 1
+    return alpha * axis("beta_deg") * axis("mach") * axis("reynolds") * deflection
+
+
 def _summary_ledger(messages, limit: int = 6000) -> str:
     """Keep exact active references and verified scalars across lossy summaries."""
     entries = []
@@ -201,9 +218,7 @@ class EngineeringContextMiddleware(AgentMiddleware):
             options=args.get('options',{})
             solver_analyses = len([item for item in (analyses or []) if item.startswith('vspaero')]) if analyses else None
             if solver_analyses or (analyses is None and options.get('analysis','vspaero_sweep').startswith('vspaero')):
-                grid=options.get('flight_grid') or {}
-                cases=len((grid.get('control') or {}).get('deflection_deg') or [0])
-                costs['solver']=cases*(solver_analyses or 1)
+                costs['solver']=_solver_case_count(options)*(solver_analyses or 1)
         try:
             reservation=self.tasks.reserve_bundle(task['id'],costs,key)
         except UsageLimitError as error:

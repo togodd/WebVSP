@@ -52,7 +52,7 @@ class Runtime:
         if persisted and persisted.status not in {"queued", "running", "waiting_approval"}:
             return  # The stop transaction already published its authoritative outcome.
         self.store.append_event(thread.id, "run_state", payload, run.id)
-        self.store.finish_run(run.id, "cancelled", "用户停止")
+        self.store.finish_run(run.id, "cancelled", "Stopped by user")
         self.store.set_thread_status(thread.id, "paused")
 
     def cancel_owned_jobs(self, thread: Thread, run: Run) -> list[str]:
@@ -151,11 +151,11 @@ class Runtime:
                 messages.append({"role": "assistant", "content": str(payload.get("content", ""))})
             elif event.type == "plan":
                 steps = "; ".join(str(step) for step in payload.get("steps") or [])
-                messages.append({"role": "user", "content": f"上一轮计划：{steps}"})
+                messages.append({"role": "user", "content": f"Previous plan: {steps}"})
             elif event.type == "tool_result":
                 outcome = payload.get("summary") or payload.get("error") or ""
                 data = payload.get("data")
                 detail = json.dumps(data, ensure_ascii=False)[:600] if data is not None else ""
                 messages.append({"role": "user", "content": (
-                    f"工具 {payload.get('tool')} 结果：{outcome} {detail}").strip()})
+                    f"Tool {payload.get('tool')} result: {outcome} {detail}").strip()})
         return messages

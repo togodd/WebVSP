@@ -31,7 +31,7 @@ class VerificationReport(BaseModel):
         counts: dict[str, int] = {}
         for item in self.items:
             counts[item.status] = counts.get(item.status, 0) + 1
-        return "，".join(f"{key} {value}" for key, value in sorted(counts.items())) or "无"
+        return ", ".join(f"{key} {value}" for key, value in sorted(counts.items())) or "none"
 
 
 def _artifact_json(state: Any, artifact: Any) -> dict[str, Any] | None:
@@ -43,17 +43,17 @@ def _artifact_json(state: Any, artifact: Any) -> dict[str, Any] | None:
 
 def verify_geometry(geometry: dict[str, Any] | None) -> Verification:
     if geometry is None:
-        return Verification(name="geometry", status="inconclusive", detail="还没有几何")
+        return Verification(name="geometry", status="inconclusive", detail="No geometry yet")
     checks = (geometry.get("metadata") or {}).get("checks") or {}
     if not checks:
         return Verification(name="geometry", status="inconclusive",
-                            detail="几何没有检查记录", evidence=geometry.get("id"))
+                            detail="Geometry has no check record", evidence=geometry.get("id"))
     failed = [key for key, ok in checks.items() if not ok]
     if failed:
         return Verification(name="geometry", status="fail",
-                            detail="未通过：" + ", ".join(failed), evidence=geometry.get("id"))
+                            detail="Failed: " + ", ".join(failed), evidence=geometry.get("id"))
     return Verification(name="geometry", status="pass",
-                        detail=f"{len(checks)} 项检查全部通过", evidence=geometry.get("id"))
+                        detail=f"{len(checks)} checks passed", evidence=geometry.get("id"))
 
 
 def _number(value: Any) -> bool:
@@ -66,20 +66,20 @@ def verify_sweep(sweep: dict[str, Any] | None, required_cl: float | None) -> Ver
         return Verification(name="aero", status=status, detail=detail, evidence=evidence)
 
     if not sweep or not (cases := sweep.get("cases")):
-        return outcome("inconclusive", "还没有完整扫描结果")
+        return outcome("inconclusive", "No complete sweep yet")
     reference = (sweep.get("reference") or {}).get("sref")
     if not _number(reference) or reference <= 0:
-        return outcome("fail", "没有记录有效参考面积")
+        return outcome("fail", "No valid reference area was recorded")
     if any(_number(case.get("cd")) and case["cd"] <= 0 for case in cases):
-        return outcome("fail", "有工况的阻力系数非正")
+        return outcome("fail", "A case has a non-positive drag coefficient")
     if any(case.get("converged") is not True or not _number(case.get("cl")) or not _number(case.get("cd")) for case in cases):
-        return outcome("inconclusive", "扫描缺少完整的收敛、CL 或 CD 数据")
+        return outcome("inconclusive", "The sweep is missing complete convergence, CL or CD data")
     if not _number(required_cl):
-        return outcome("inconclusive", "缺少已知巡航所需 CL，无法判断覆盖")
+        return outcome("inconclusive", "No known cruise-required CL; coverage cannot be judged")
     cls = [case["cl"] for case in cases]
     if not (min(cls) <= required_cl <= max(cls)):
-        return outcome("inconclusive", f"所需 CL {required_cl:.3f} 不在扫描范围 {min(cls):.2f}–{max(cls):.2f}")
-    return outcome("pass", f"{len(cases)} 个工况记录为收敛且覆盖巡航 CL；不等于完成物理验证")
+        return outcome("inconclusive", f"Required CL {required_cl:.3f} is outside the sweep range {min(cls):.2f}-{max(cls):.2f}")
+    return outcome("pass", f"{len(cases)} cases are recorded as converged and cover the cruise CL; this is not a physical validation")
 
 
 def _constraints(rows: list[dict[str, Any]], required: set[str]) -> tuple[list[str], list[str]]:
@@ -93,7 +93,7 @@ def _constraints(rows: list[dict[str, Any]], required: set[str]) -> tuple[list[s
 
 def verify_sizing(sizing: dict[str, Any] | None, requirements: dict[str, Any] | None) -> Verification:
     if not sizing:
-        return Verification(name="sizing", status="inconclusive", detail="还没有尺寸结果")
+        return Verification(name="sizing", status="inconclusive", detail="No sizing result yet")
     mass = sizing.get("mass") or {}
     error = mass.get("closure_error_fraction")
     needed = {"mass_budget", "mass_closure"}
@@ -105,30 +105,30 @@ def verify_sizing(sizing: dict[str, Any] | None, requirements: dict[str, Any] | 
             needed.add("cruise_above_stall")
     failed, missing = _constraints(sizing.get("constraints") or [], needed)
     if _number(error) and error > .02:
-        failed.append(f"质量超限 {error * 100:.1f}%")
+        failed.append(f"Mass closure exceeds 2% ({error * 100:.1f}%)")
     if failed:
-        return Verification(name="sizing", status="fail", detail="违反约束：" + ", ".join(map(str, failed)))
+        return Verification(name="sizing", status="fail", detail="Violated constraints: " + ", ".join(map(str, failed)))
     if not _number(error) or not _number(mass.get("total_kg")) or mass["total_kg"] <= 0:
-        missing.append("实际质量或闭合误差")
+        missing.append("actual mass or closure error")
     area = sizing.get("wing_area_m2")
     if not _number(area) or area <= 0:
-        missing.append("有效翼面积")
+        missing.append("valid wing area")
     if missing:
-        return Verification(name="sizing", status="inconclusive", detail="缺少证据：" + ", ".join(missing))
-    return Verification(name="sizing", status="pass", detail=f"已记录质量预算，面积 {area} m²")
+        return Verification(name="sizing", status="inconclusive", detail="Missing evidence: " + ", ".join(missing))
+    return Verification(name="sizing", status="pass", detail=f"Mass budget recorded; area {area} m^2")
 
 
 def verify_performance(performance: dict[str, Any] | None) -> Verification:
     if not performance:
-        return Verification(name="performance", status="inconclusive", detail="还没有性能结果")
+        return Verification(name="performance", status="inconclusive", detail="No performance result yet")
     evidence = performance.get("artifact_id")
     failed, missing = _constraints(performance.get("constraints") or [], {"cruise_cl_coverage"})
     if failed:
-        return Verification(name="performance", status="fail", detail="违反约束：" + ", ".join(map(str, failed)), evidence=evidence)
+        return Verification(name="performance", status="fail", detail="Violated constraints: " + ", ".join(map(str, failed)), evidence=evidence)
     if missing or not _number(performance.get("lift_to_drag")) or not _number(performance.get("endurance_h")):
-        return Verification(name="performance", status="inconclusive", detail="缺少有效巡航覆盖、升阻比、续航或其他约束证据", evidence=evidence)
+        return Verification(name="performance", status="inconclusive", detail="Missing valid cruise coverage, L/D, endurance or other constraint evidence", evidence=evidence)
     return Verification(name="performance", status="pass",
-                        detail=f"L/D {performance['lift_to_drag']}，续航 {performance['endurance_h']} h", evidence=evidence)
+                        detail=f"L/D {performance['lift_to_drag']}, endurance {performance['endurance_h']} h", evidence=evidence)
 
 
 def verify_project(state: Any, project_id: str) -> VerificationReport:
@@ -149,7 +149,7 @@ def verify_project(state: Any, project_id: str) -> VerificationReport:
         verify_geometry(geometry),
         verify_sweep(sweep, required_cl),
         verify_sizing(sizing, state.database.get_requirements(project_id)),
-        (Verification(name="performance", status="inconclusive", detail="性能记录未关联所选的几何及扫描",
+        (Verification(name="performance", status="inconclusive", detail="The performance record is not linked to the selected geometry and sweep",
                       evidence=performance.get("artifact_id")) if performance and not linked else verify_performance(performance)),
     ]
     return VerificationReport(project_id=project_id, items=items,

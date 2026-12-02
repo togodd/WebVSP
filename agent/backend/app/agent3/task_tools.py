@@ -202,7 +202,7 @@ def register_task_tools(registry: Registry, runtime: Any, project_id: str) -> No
             values = flight_state(parsed.altitude_m, parsed.speed_mps, parsed.cref_m, parsed.delta_temperature_k)
         except AtmosphereError as error:
             raise ToolError(str(error), code="INVALID_INPUT") from error
-        return ToolResult(call_id="", ok=True, summary="标准大气与飞行状态", data={"values": values})
+        return ToolResult(call_id="", ok=True, summary="Standard atmosphere and flight state", data={"values": values})
 
     def tail_sizing(args):
         parsed = TailSizing.model_validate(args)

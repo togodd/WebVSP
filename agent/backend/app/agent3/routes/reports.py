@@ -1,6 +1,7 @@
 """Agent reports endpoints."""
 
 from __future__ import annotations
+from types import SimpleNamespace
 from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 
@@ -73,19 +74,36 @@ def build_router() -> APIRouter:
 
     @router.post("/report")
     def build_report(project_id: str, request: Request) -> dict[str, Any]:
-        state, store = ctx(request)
-        from app.agent3.langchain_engine import LangChainRuntime
-        from app.agent3.models import ToolCall
-        from app.agent3.tools_impl import build_registry
+        """Build the project report from its newest completed sweep evidence."""
+        state, _ = ctx(request)
+        from app.agent3.engineering.contracts import ReportBuild
+        from app.agent3.engineering.tools import EngineeringTools
 
-        runtime = LangChainRuntime(state, store)
-        runtime.registry = build_registry(runtime, project_id)
-
-        result = runtime.registry.execute(
-            ToolCall(name="report.build", arguments={}), ""
+        sweep = next(
+            (
+                artifact
+                for artifact in reversed(state.database.list_artifacts(project_id))
+                if artifact.type == "aero_result"
+                and (artifact.metadata or {}).get("mode") == "sweep"
+            ),
+            None,
+        )
+        if sweep is None:
+            raise HTTPException(
+                status_code=422,
+                detail="No completed sweep evidence is available for a report.",
+            )
+        tools = EngineeringTools(None, SimpleNamespace(state=state), project_id)
+        result = tools.build_report(
+            ReportBuild(evidence_refs=[sweep.id], format="html")
         )
         if not result.ok:
             raise HTTPException(status_code=422, detail=result.error or "report failed")
-        return result.data
+        data = result.data or {}
+        return {
+            "html_artifact_id": data.get("artifact_ref"),
+            "pdf_artifact_id": None,
+            "verified": bool(data.get("verified")),
+        }
 
     return router
