@@ -128,6 +128,10 @@ def _to_langchain_model(state: Any, token: Any = None, run_id: str | None = None
         default_headers={"x-opencode-session": config.session, "user-agent": "webvsp-agent/0.1"},
         temperature=DEFAULT_TEMPERATURE,
         reasoning_effort=effort,
+        # Do not let langchain-openai replace our httpx transport just to apply
+        # socket options; it disables proxy auto-detection and breaks OpenCode Go
+        # deployments behind an HTTP proxy.
+        http_socket_options=(),
     )
 
 

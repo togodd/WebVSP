@@ -5,7 +5,7 @@ import os
 
 
 DEFAULT_TEMPERATURE = 0.0
-DEFAULT_REASONING_EFFORT = "low"
+DEFAULT_REASONING_EFFORT = "none"
 VALID_REASONING_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high", "xhigh"})
 
 
