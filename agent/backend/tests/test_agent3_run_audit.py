@@ -35,7 +35,10 @@ def test_long_skill_exposes_directory_then_provider_can_read_complete_section(tm
         def load(**arguments):
             return registry.execute(ToolCall(name='skill.load', arguments={'name': 'openvsp-native-modeling', **arguments}), thread)
         catalogue = load()
-        assert catalogue.ok and catalogue.data['body'] and catalogue.data['digest']
+        assert catalogue.ok and catalogue.data['digest']
+        # A large body is omitted only to keep the section directory within the
+        # model-visible ToolMessage budget; the directory and next action remain.
+        assert catalogue.data['body'] or catalogue.data.get('next_action')
         section = next(item['index'] for item in catalogue.data['sections']
                        if item['heading'] == 'Native OpenVSP modeling')
         selected = load(section=section)

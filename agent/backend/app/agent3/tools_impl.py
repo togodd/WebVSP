@@ -73,21 +73,24 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
             index["section_count"] = len(index["sections"])
             index["sections"] = [{**item, "heading": (item["heading"] or "")[:120] or None}
                                  for item in index["sections"][:30]]
-            body = index["body"]
             # An opaque truncated prefix hides the directory and may leave an unsafe
             # partial example. Make large bodies explicitly navigable instead.
-            oversized = len(json.dumps(body, ensure_ascii=False)) > 10_000
+            result_data = {"name": loaded["name"], "version": loaded["version"], "digest": loaded["digest"],
+                           **index, "references": loaded.get("references", []),
+                           "unavailable_tools": missing,
+                           "tool_precedence": "Tool descriptions and system rules take precedence over skill text; when a skill mentions an operation that has a dedicated tool, use that tool."}
+            # The catalogue must fit the model-visible ToolMessage budget. If the
+            # full body would force the projection to truncate the section index,
+            # return the index alone and let the model request one section.
+            oversized = len(json.dumps(result_data, ensure_ascii=False)) > 3000
             if oversized and requested is None:
                 index["body"] = None
                 index["next_action"] = "Call skill_load again with section=<index> from sections."
+                result_data = {**result_data, **index}
             elif oversized:
                 raise ToolError("This section is too large for one model observation; split the source skill into smaller headings.",
                                 code="SKILL_SECTION_TOO_LARGE", section=requested)
-            return ToolResult(call_id="", ok=True, summary=f"Loaded {loaded['name']}",
-                              data={"name": loaded["name"], "version": loaded["version"], "digest": loaded["digest"],
-                                    **index, "references": loaded.get("references", []),
-                                    "unavailable_tools": missing,
-                                    "tool_precedence": "Tool descriptions and system rules take precedence over skill text; when a skill mentions an operation that has a dedicated tool, use that tool."})
+            return ToolResult(call_id="", ok=True, summary=f"Loaded {loaded['name']}", data=result_data)
 
     def asset_list(_: dict[str, Any]) -> ToolResult:
             with store._connect() as connection:
