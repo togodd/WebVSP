@@ -29,7 +29,7 @@ from langgraph.types import Command
 
 from app.agent3.observability import TraceMiddleware, traced_turn
 from app.agent3.text_tool_calls import TextToolCallMiddleware
-from app.agent3.agent_context import AGENT_PROMPT, AgentContextMiddleware, model_calls_remaining
+from app.agent3.agent_context import AgentContextMiddleware, model_calls_remaining
 from app.agent3.browser_target import READ_ONLY_CALLS, call_browser
 from app.agent3.models import Run, ToolCall
 from app.agent3.runtime import Runtime
@@ -342,8 +342,9 @@ class LangChainRuntime(Runtime):
         from app.agent3.progress_guard import ProgressGuard
         from app.agent3.model_tools import ProviderSchemaMiddleware
 
+        context = AgentContextMiddleware(self, thread)
         middleware: list[Any] = [ProviderSchemaMiddleware(), TextToolCallMiddleware(), self._workspace_save_guard,
-                                 AgentContextMiddleware(self, thread), ProgressGuard(self)]
+                                 ProgressGuard(self), context]
         if gated:
             middleware.append(HumanInTheLoopMiddleware(interrupt_on=gated, interrupt_mode="per_call"))
         from openai import APIConnectionError, APITimeoutError
@@ -405,7 +406,7 @@ class LangChainRuntime(Runtime):
         agent = create_agent(
             model,
             tools=tools,
-            system_prompt=AGENT_PROMPT,
+            system_prompt=context.system_prompt,
             middleware=middleware,
             checkpointer=saver,
         )

@@ -127,7 +127,7 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
             host="page", effect="artifact", approval="auto", timeout_s=300)
         from .python_tool import PythonInput, execute
         self.register("vsp_python", PythonInput, lambda a: execute(self, a),
-            "Run openvsp/numpy/scipy on frozen snapshot_ref in isolation. Returns compact stdout/readback and a new candidate; full evidence is an artifact. Use typed inspect/design/compare for native reads and small edits. vk is preimported; vk.help() gives actual signatures. Only the .vsp3 persists between calls. Globals and temporary files are fresh; network/storage are blocked. Native solver dispatches count toward the task budget.",
+            "Run openvsp/numpy/scipy on frozen snapshot_ref in isolation. Returns compact stdout/readback and a new candidate; full evidence is an artifact. Use typed inspect/design/compare for native reads and small edits. vk is preimported; load openvsp-native-modeling for signatures. Only the .vsp3 persists between calls. Globals and temporary files are fresh; network/storage are blocked. Native solver dispatches count toward the task budget.",
             host="page", effect="artifact", approval="auto", timeout_s=300)
 
         self.register(

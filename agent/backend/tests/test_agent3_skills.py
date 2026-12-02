@@ -104,7 +104,9 @@ def test_standard_skill_with_block_scalar_description_imports():
 
 
 def test_imported_skill_body_reaches_the_model_context():
+    from langchain_core.language_models.fake_chat_models import FakeListChatModel
     with _client() as client:
+        client.app.state.agent.a3llm_override = FakeListChatModel(responses=["OK"])
         pid = client.post("/api/projects", json={"name": "ctx"}).json()["id"]
         path = _skill("name: aero-review\ndescription: Review results.\n",
                       body="Always cite the sweep job id.\n")
@@ -372,3 +374,49 @@ def test_every_executable_skill_recipe_matches_the_live_tool_contract(tmp_path):
             proof = registry.execute(resolved, "thread")
             assert proof.ok, proof
 
+
+
+def test_agent_context_keeps_system_prompt_stable_and_appends_transient_state():
+    from types import SimpleNamespace
+
+    from langchain.agents.middleware.types import ModelRequest
+    from langchain_core.messages import HumanMessage, SystemMessage
+
+    from app.agent3.agent_context import AGENT_PROMPT, AgentContextMiddleware
+
+    task = {'status': 'active', 'objective': 'Design', 'budget': {'model_used': 1, 'model_limit': 20}}
+    owner = SimpleNamespace(
+        state=SimpleNamespace(hosts=None),
+        tasks=SimpleNamespace(current=lambda _: task),
+        _skills_block=lambda _: 'Stable skill metadata',
+        _memory_block=lambda _: 'Approved memory',
+    )
+    middleware = AgentContextMiddleware(owner, SimpleNamespace(id='thread', project_id='project'))
+    system = SystemMessage(content=middleware.system_prompt)
+    messages = [HumanMessage(content='Design request')]
+    request = ModelRequest(model=None, messages=messages, system_message=system)
+    first = middleware.wrap_model_call(request, lambda current: current)
+    task['budget']['model_used'] = 2
+    second = middleware.wrap_model_call(request, lambda current: current)
+    assert len(AGENT_PROMPT.encode()) < 2200
+    assert first.system_message is second.system_message is system
+    assert system.content.endswith('Stable skill metadata')
+    assert first.messages[:-1] == second.messages[:-1] == messages
+    assert '"model_used": 1' in first.messages[-1].content
+    assert '"model_used": 2' in second.messages[-1].content
+    assert 'Approved memory' in second.messages[-1].content
+    assert len(request.messages) == 1
+
+
+def test_native_modeling_skill_documents_current_core_signatures():
+    import ast
+
+    source = Path(__file__).resolve().parents[3] / 'web/frontend/src/python/python/vspkit.py'
+    helpers = {node.name: node for node in ast.parse(source.read_text()).body if isinstance(node, ast.FunctionDef)}
+    skill = Path(__file__).resolve().parents[2] / 'skills/openvsp-native-modeling/SKILL.md'
+    text = skill.read_text()
+    for name in ('add_wing', 'add_fuselage', 'add_control_surface', 'add_prop',
+                 'set_mass_props', 'set_airfoil', 'configure_vspaero'):
+        signature = next(line.removeprefix('vk.') for line in text.splitlines() if line.startswith(f'vk.{name}('))
+        documented = ast.parse(f'def {signature}: ...').body[0]
+        assert ast.dump(documented.args) == ast.dump(helpers[name].args)

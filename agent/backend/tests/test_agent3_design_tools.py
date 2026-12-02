@@ -1370,3 +1370,31 @@ def test_python_receipt_is_compact_and_full_output_is_retrievable(fixture):
     assert [{k: row[k] for k in ('id', 'name', 'type')} for row in full['geometries']] == geometries
     assert full['model_summary']['vspaero']['Sref'] == 1.5
     assert 'snapshot_base64' not in full
+
+
+def test_edit_frozen_base_uses_the_native_build_and_readback(fixture):
+    runtime, browser, _ = fixture
+    registry = tools(runtime)
+    snapshot = browser('engineering_design_snapshot', {})
+    browser.override['engineering_design_snapshot'] = {**snapshot, 'geometry_count': 1, 'geometry_types': ['WING']}
+    live = browser('engineering_model_inspect', {})
+    browser.override['engineering_model_inspect'] = {**live, 'geometries': [{
+        'id': 'g', 'name': 'Wing', 'type': 'Wing', 'parentId': None, 'childIds': [], 'shown': True,
+    }]}
+    base = base_capture(registry)
+    browser.override['engineering_design_candidate_create'] = {
+        **encoded(b'first-edit'), 'geometry_count': 1, 'readback': [{
+            'kind': 'set_parameter', 'geometry_id': 'g',
+            'parameters': [{'parameter_ref': 'p', 'name': 'TotalArea', 'group': 'WingGeom',
+                            'previous': 2.0, 'requested': 2.2, 'actual': 2.2}],
+        }],
+    }
+    result = registry.execute(ToolCall(name='design_component_edit', arguments={
+        'candidate_ref': base['base_ref'], 'operations': [{
+            'kind': 'set_parameter', 'target': {'geometry_id': 'g'},
+            'parameter': {'name': 'TotalArea', 'group': 'WingGeom'}, 'value': 2.2,
+        }],
+    }), 'thread')
+    data = checked(result)
+    assert data['base_ref'] == base['base_ref']
+    assert data['readback'][0]['parameters'][0]['actual'] == 2.2

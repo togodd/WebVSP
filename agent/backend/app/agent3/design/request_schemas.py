@@ -164,7 +164,7 @@ class EditComponent(Strict):
         return _normalize_operations(value)
 
     candidate_ref: Identifier = Field(
-        description="Candidate to edit; the result is a new candidate derived from it."
+        description="Frozen base_ref or candidate_ref to edit. Returns a derived candidate."
     )
     operations: list[Operation] = Field(
         min_length=1,

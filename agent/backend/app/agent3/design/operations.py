@@ -379,7 +379,9 @@ class OperationsTools:
 
     def edit(self, args: EditComponent) -> ToolResult:
         """Apply parameter/airfoil changes on top of an existing candidate."""
-        item = self.project_artifact(args.candidate_ref, _CANDIDATE_TYPE)
+        item = self.project_snapshot(args.candidate_ref)
+        if item.type == _BASE_TYPE:
+            return self.create(CreateCandidate(base_ref=item.id, operations=args.operations, label=args.label))
         operations = [op.model_dump(exclude_none=True) for op in args.operations]
         built: BuiltSnapshot = self.browser(
             "candidate_create",

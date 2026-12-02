@@ -1,21 +1,32 @@
 ---
 name: openvsp-native-modeling
-description: Construct and modify native OpenVSP geometry, wing drivers, airfoils, sets, control groups, mass and solver settings. Use for exact candidate modeling or existing aircraft redesign.
-version: 6.4.0
+description: Builds or edits native geometry, airfoils, control groups, mass and solver settings. Load before a new multi-part build or specialized geometry edits. Skip for read-only evidence or sizing.
+version: 6.5.0
 allowed-tools: []
 ---
 
 # Native OpenVSP modeling
 
-Use vsp_inspect for batched native reads and vsp_design for focused edits. Before a new multi-component build read vk.help() for chosen constructors, controls and mass helpers, then use one coordinated vsp_python call. vk.add_* returns a dict: pass result['geom_id'] onwards. Tails are native WING geometries. Only .vsp3 state survives isolated calls; create and consume temporary files together.
+In one vsp_python build, use preimported vk and import openvsp as vsp. Each add_* returns a dict; use its geom_id. Tails are WING geometries. Only .vsp3 state survives the call.
 
-Discover IDs/groups with GetGeomParmIDs or vk.find_parms. Station 0 is the root airfoil/source; panel i spans stations i-1 to i. Planform fields use XSec plus station, curves XSecCurve. Read active flags/drivers first. set_driver_group selects three independent native drivers. rescale_wing preserves TotalProjectedSpan/TotalArea by updating native TotalChord after span. Save/reopen to verify coupled dimensions.
+```python
+vk.add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0, twist_tip_deg=0.0, airfoil="2412", sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, aspect=None)
+vk.add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=0.0, nose_type="point", tail_type="point", sections=None, sym="none")
+vk.add_control_surface(geom_id, name, u_start=0.2, u_end=0.8, chord_frac=0.25, mode="pitch", group_name=None, cs_group=None)
+vk.add_prop(name, diameter, blades=2, x=0.0, y=0.0, z=0.0, normal=(1,0,0), rpm=None, ct=None, cp=None)
+vk.set_mass_props(geom_id, mass_kg=None, density=None, mass_area=None, cg=None, shell=False, inertia=None)
+vk.set_airfoil(geom_id, spec, stations=None)
+vk.configure_vspaero(mode=None, **values)
+vsp.SetSetName(3, "Lifting surfaces")
+vsp.SetSetFlag(geom_id, 3, True)
+```
 
-Use typed native airfoil profiles or vk.set_airfoil. ReadFileAirfoil parses Selig/Lednicer files; do not replace native parsers or NACA generators. Use sourced coordinates/CST for otherwise unsupported reflex profiles. Modified five digit changes thickness, not reflex.
+Never call inspect.getsource(vk.*) or dump full vk.help()—all core signatures are above.
 
-Preserve hierarchy, symmetry, transforms, twist/dihedral, protected parts and named sets. GetGeomSet accepts name/index. Native dimensions are primary; mesh bounds have tessellation error. Use real subsurfaces/control groups. An XZ mirrored wing uses pitch gains [+1,-1], roll [+1,+1]; verify physical mixing. Prescribed actuator-disk RPM/CT/CP do not predict a propeller map. FEA/interference analyses require configured structures/check cases.
+Use rotate_x=90 and sym="none" for a vertical tail. Controls accept pitch/roll/yaw/elevon. Mirrored pitch gains are [+1,-1], roll [+1,+1]. Match CG to geometry-local axes; mass_kg includes all copies. Declare native length/mass units. Analyze stored mass with mass_mode="stored" and stored_mass_unit="kg" for kg models.
 
-Declare model length/mass units. vk.set_mass_props CG is geometry-local, including rotation. A requested inertia needs all six named components; omit unrequested inertia. comp_mass stored mode requires stored mass units; effective_solid requires density per geometry. Readback must match intended values; inspect native clamping/driver recomputation once instead of blind retries.
+For thin-only VLM set mode="vlm", GeomSet=-1, ThinGeomSet=3 with only the lifting parts in set 3. Pass Sref, bref, cref, RefFlag=0, MachStart, ReCref, Vinf, Rho and WakeNumIter as needed. Set alpha range in vsp_analyze. A shorthand airfoil spec is "2412"; sourced coordinates use native profiles.
 
+For edits, read semantic_summary. Station 0 is the root airfoil; panel i spans i−1 to i. rescale_wing sets projected_span and area together. Set panel Sweep_Location=0 for leading-edge Sweep; Sec_Sweep_Location must differ. Preserve hierarchy, protected parts, control groups and named sets. Reopen the candidate before delivery. Readback must match the requested dimensions and airfoils.
 
 References: parameters.md, geometry-patterns.md, recipes.md.
