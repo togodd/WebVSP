@@ -439,6 +439,10 @@ class InspectionTools:
         }
         if read.semantic_summary is not None:
             data["semantic_summary"] = read.semantic_summary.model_dump(exclude_none=True)
+            data["next_action"] = (
+                "For a requested edit, use the returned semantic_summary, freeze model_ref with vsp_base(action='live'), "
+                "and batch changes with vsp_design(action='edit'). Include the target geometry_id on each operation."
+            )
         if args.section is not None:
             data["section"] = args.section.model_dump()
         for name in ("parameters", "dimensions", "sections"):

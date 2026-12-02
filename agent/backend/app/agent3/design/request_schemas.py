@@ -248,8 +248,7 @@ class InspectCandidate(CandidateRef):
         default=None,
         min_length=1,
         max_length=12,
-        description="Read several parts in ONE call (preferred for a whole-aircraft check): each part comes back with its "
-        "drivers, surfaces and bounding box. Omit both ids to list the tree.",
+        description="Optional batch of specific part IDs. Omit geometry selectors for the aircraft card.",
     )
     geometry_id: Identifier | None = Field(
         default=None,

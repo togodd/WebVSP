@@ -109,7 +109,7 @@ def test_source_only_python_warns_at_two_and_stops_at_three():
     from app.agent3.progress_guard import repeated_source_reads
 
     first = _exchange(1, 'vsp_python', {'code': 'print(inspect.getsource(vk.add_wing))'}, 'vsp_python', {})
-    second = _exchange(2, 'vsp_python', {'code': 'print(vk.help())'}, 'vsp_python', {})
+    second = _exchange(2, 'vsp_python', {'code': 'print([name for name in dir(vsp) if "Units" in name])'}, 'vsp_python', {})
     third = _exchange(3, 'vsp_python', {'code': 'print(inspect.getsource(vk.add_prop))'}, 'vsp_python', {})
     request, advisory = _wrap(first + second)
     assert advisory.system_message is request.system_message

@@ -351,6 +351,8 @@ class InspectionAirfoil(Strict):
     surface: int = Field(ge=0)
     station: int = Field(ge=0)
     shape: int
+    naca4: str | None = Field(default=None, pattern=r"^[0-9]{4}$")
+    CamberInputFlag: Number | None = None
     Camber: Number | None = None
     CamberLoc: Number | None = None
     ThickChord: Number | None = None

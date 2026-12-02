@@ -24,7 +24,7 @@ export interface GeometrySummary {
   dimensions: Record<string, number>
   mass_properties: Record<string, number>
   drivers?: Record<string, Record<string, number>>
-  airfoils?: Array<{ surface: number; station: number; shape: number; Camber?: number; CamberLoc?: number; ThickChord?: number }>
+  airfoils?: Array<{ surface: number; station: number; shape: number; naca4?: string; CamberInputFlag?: number; Camber?: number; CamberLoc?: number; ThickChord?: number }>
   subsurfaces?: Array<{ id: string; name: string; type: number; range: Record<string, number> }>
   sets?: string[]
   truncated?: boolean
@@ -38,6 +38,8 @@ export interface PartSummary {
   stored_mass_kg?: number
 }
 
+export type VehiclePart = { id: string; name: string; summary?: PartSummary }
+
 type NamedSet = { index: number; name: string; geometry_ids: string[] }
 
 export interface VehicleSummary {
@@ -45,6 +47,7 @@ export interface VehicleSummary {
   control_groups: Array<{ id: string; name: string; ActiveFlag?: number; gains: Record<string, number> }>
   vspaero_brief: Record<string, number>
   mass_scope: string
+  geometries?: VehiclePart[]
   truncated?: boolean
 }
 
@@ -105,7 +108,17 @@ export async function inspectGeometrySummary(model: ModelQueries, geometry: { id
           model.call<number>('liveXSecShape', id),
           model.parameterIds(geometry.id, id).then(model.getParms),
         ])
-        return { surface, station, shape, ...values(parms, ['Camber', 'CamberLoc', 'ThickChord']) }
+        const profile = values(parms, ['Camber', 'CamberLoc', 'ThickChord', 'CamberInputFlag'])
+        const digits = [profile.Camber * 100, profile.CamberLoc * 10, profile.ThickChord * 100]
+        const [camber, position, thickness] = digits.map(Math.round)
+        // XS_FOUR_SERIES. Label a native profile only when the readback lands on
+        // exact NACA-4 increments. Symmetric profiles have no camber position.
+        const exact = digits.every((value, index) => Math.abs(value - Math.round(value)) <= 1e-7 || index === 1 && camber === 0)
+        const naca4 = shape === 7 && exact && camber >= 0 && camber <= 9 &&
+          (camber === 0 || position >= 1 && position <= 9) && thickness >= 1 && thickness <= 99
+          ? `${camber}${camber === 0 ? 0 : position}${String(thickness).padStart(2, '0')}`
+          : undefined
+        return { surface, station, shape, ...profile, naca4 }
       }))
     } else {
       summary.dimensions = values(rows, ['Length'], 'Design')
@@ -137,7 +150,7 @@ export async function inspectGeometrySummary(model: ModelQueries, geometry: { id
   if (summary.airfoils?.length) part.airfoil_brief = summary.airfoils
   if (!detailed && finite(summary.mass_properties.PointMass)) {
     const [total, primary] = await Promise.all([
-      model.api<number>('GetTotalNumSurfs', 'Is', id),
+      model.api<number>('GetTotalNumSurfs', 'I', id),
       model.call<number>('liveNumMainSurfs', id),
     ])
     if (primary > 0 && total >= primary) part.stored_mass_kg = number(summary.mass_properties.PointMass * total / primary)
@@ -171,7 +184,7 @@ export async function inspectVehicleSummary(model: ModelQueries, named_sets: Nam
   const [control_groups, rows] = await Promise.all([
     Promise.all(ids.slice(0, 32).map(async id => {
       const [name, parameters] = await Promise.all([
-        model.api<string>('GetVSPAEROControlGroupNameByID', 'Ss', id),
+        model.api<string>('GetVSPAEROControlGroupNameByID', 'S', id),
         model.containerParms(id),
       ])
       return { id, name, ...values(parameters, ['ActiveFlag']),
@@ -184,7 +197,7 @@ export async function inspectVehicleSummary(model: ModelQueries, named_sets: Nam
     ...(ids.length > control_groups.length ? { truncated: true } : {}) }
 }
 
-export function boundVehicleSummary(vehicle: VehicleSummary, geometries: Array<{ id: string; name: string; summary?: PartSummary }>) {
+export function boundVehicleSummary(vehicle: VehicleSummary, geometries: VehiclePart[]) {
   const parts = geometries.map(({ id, name, summary }) => ({ id, name, summary })).filter(part => part.summary)
   while (bytes({ ...vehicle, geometries: parts }) >= 2200) {
     vehicle.truncated = true

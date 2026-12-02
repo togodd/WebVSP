@@ -60,7 +60,13 @@ def _source_only(code):
         and not node.args and not node.keywords
         for node in calls
     )
-    return ("getsource" in names or full_help) and not names & _BUILD_FUNCTIONS
+    native_catalogue = any(
+        isinstance(node.func, ast.Name) and node.func.id in {"dir", "hasattr"}
+        and node.args and isinstance(node.args[0], ast.Name)
+        and node.args[0].id in {"vk", "vsp", "openvsp", "vspkit"}
+        for node in calls
+    )
+    return ("getsource" in names or full_help or native_catalogue) and not names & _BUILD_FUNCTIONS
 
 
 def repeated_source_reads(messages) -> int:
@@ -74,9 +80,10 @@ def repeated_source_reads(messages) -> int:
     return count
 
 
-def repeated_geometry_reads(messages) -> tuple[int, set[str]]:
+def repeated_geometry_reads(messages) -> tuple[int, set[str], str | None]:
     count = 0
     target = None
+    scope = None
     fields: set[str] = set()
     for call, result in _recent_tool_calls(messages):
         artifact = result.artifact if isinstance(result.artifact, dict) else {}
@@ -102,13 +109,15 @@ def repeated_geometry_reads(messages) -> tuple[int, set[str]]:
         if target is not None and current != target:
             break
         target = current
+        if scope is None:
+            scope = "candidate" if name == "design_candidate_inspect" or args.get("action") == "candidate" else "live"
         semantic = data.get("semantic_summary")
         if isinstance(semantic, dict):
             fields.update(key for key in _SEMANTIC_FIELDS if key in semantic)
         count += 1
         if count == 5:
             break
-    return count, fields
+    return count, fields, scope
 
 
 def stalled_observations(messages):
@@ -221,7 +230,7 @@ class ProgressGuard(AgentMiddleware):
     def wrap_model_call(self, request, handler):
         messages = request.messages
         source_reads = repeated_source_reads(messages)
-        geometry_reads, fields = repeated_geometry_reads(messages)
+        geometry_reads, fields, scope = repeated_geometry_reads(messages)
         empty_reads = empty_catalogue_reads(messages)
         field_list = ", ".join(sorted(fields))
         if source_reads >= 3:
@@ -254,6 +263,12 @@ class ProgressGuard(AgentMiddleware):
             if field_list:
                 guidance.append(f"You already have semantic_summary for this geometry ({field_list}).")
             guidance.append("Stop inspecting this geometry. Use vsp_base, vsp_design or workspace(save_candidate) as the task requires.")
+        elif field_list:
+            guidance.append(f"The geometry read includes {field_list}. Inspect only a requested field absent from semantic_summary.")
+            if scope == "live":
+                guidance.append("For a requested edit, freeze the base now and batch only the required changes.")
+            else:
+                guidance.append("If the values match the requested deliverable, call workspace(save_candidate) now without another read.")
         elif empty_reads >= 3 or repeated_catalogue_reads(messages) >= 3:
             guidance.append("Stop catalogue-only reads. Use the sections/section_semantics and existing evidence. "
                             "Proceed with the required edit, save or comparison.")

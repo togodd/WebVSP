@@ -67,7 +67,10 @@ def test_read_only_accepts_reads_and_refuses_internal_and_public_effects(tool, a
 
 def test_evidence_case_requires_project_search_not_any_knowledge_call():
     spec = CASES['E4']
-    sample = evidence(events=[{'type': 'tool_result', 'payload': {'tool': 'skill.load', 'ok': True}}])
+    sample = evidence(elapsed_ms=1, turns=[{'run_id': 'read'}], events=[
+        {'type': 'tool_result', 'payload': {'tool': 'skill.load', 'ok': True}},
+        {'type': 'assistant_message', 'run_id': 'read', 'payload': {'content': 'See eval-evidence-source.md.'}},
+    ])
     assert failures(spec, sample) == {'tool:knowledge.kb_search'}
     sample['events'].append({'type': 'tool_result', 'payload': {'tool': 'kb.search', 'ok': True}})
     assert not failures(spec, sample)
@@ -175,7 +178,8 @@ def test_lineage_and_standard_trim_evidence_cannot_be_faked_by_success_status():
 
 
 def test_e3_uses_projected_span_and_active_leading_edge_panel():
-    spec = {**CASES['E3'], 'protected_names': [], 'preserve_controls_and_sets': False}
+    spec = {k: v for k, v in CASES['E3'].items() if k != 'max_elapsed_ms'}
+    spec.update(protected_names=[], preserve_controls_and_sets=False)
     sample = evidence()
     section = {'shape': 7, 'Camber': .02, 'CamberLoc': .4, 'ThickChord': .12, 'surface_index': 0}
     parms = [
@@ -263,3 +267,12 @@ def test_exploratory_stability_requires_coarse_disclosure_not_a_standard_claim()
     record['data']['convergence'] = [{'history_id': f'h{i}', 'max_log10_residual': -1.1} for i in range(9)]
     reply['payload']['content'] = '气动证据：探索性，未达标准收敛'
     assert {'stability_exploratory_screen'} <= failures(spec, sample)
+
+
+
+def test_phase_one_elapsed_limit_is_strict_and_missing_citation_fails():
+    spec = CASES['E4']
+    sample = evidence(elapsed_ms=spec['max_elapsed_ms'])
+    assert {'elapsed_budget', 'source_citation'} <= failures(spec, sample)
+    sample['elapsed_ms'] -= 1
+    assert 'elapsed_budget' not in failures(spec, sample)

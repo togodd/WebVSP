@@ -7,7 +7,9 @@ allowed-tools: []
 
 # Native OpenVSP modeling
 
-In one vsp_python build, use preimported vk and import openvsp as vsp. Each add_* returns a dict; use its geom_id. Tails are WING geometries. Only .vsp3 state survives the call.
+Use preimported vk. Build once on the blank base with the calls below. Enter lengths and masses in the declared units (no global setter), then save via workspace.
+
+Core signatures
 
 ```python
 vk.add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0, twist_tip_deg=0.0, airfoil="2412", sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, aspect=None)
@@ -17,16 +19,27 @@ vk.add_prop(name, diameter, blades=2, x=0.0, y=0.0, z=0.0, normal=(1,0,0), rpm=N
 vk.set_mass_props(geom_id, mass_kg=None, density=None, mass_area=None, cg=None, shell=False, inertia=None)
 vk.set_airfoil(geom_id, spec, stations=None)
 vk.configure_vspaero(mode=None, **values)
-vsp.SetSetName(3, "Lifting surfaces")
-vsp.SetSetFlag(geom_id, 3, True)
 ```
 
-Never call inspect.getsource(vk.*) or dump full vk.help()—all core signatures are above.
+Build pattern
 
-Use rotate_x=90 and sym="none" for a vertical tail. Controls accept pitch/roll/yaw/elevon. Mirrored pitch gains are [+1,-1], roll [+1,+1]. Match CG to geometry-local axes; mass_kg includes all copies. Declare native length/mass units. Analyze stored mass with mass_mode="stored" and stored_mass_unit="kg" for kg models.
+```python
+import openvsp as vsp
+wing = vk.add_wing("Wing", span=span, area=area)["geom_id"]
+tail = vk.add_wing("Tail", span=tail_span, area=tail_area, x=tail_x)["geom_id"]
+vk.add_control_surface(tail, "Elevator", mode="pitch")
+vk.set_mass_props(wing, mass_kg=wing_mass)
+vsp.SetSetName(3, "Lifting surfaces")
+vsp.SetSetFlag(wing, 3, True)
+vsp.SetSetFlag(tail, 3, True)
+```
 
-For thin-only VLM set mode="vlm", GeomSet=-1, ThinGeomSet=3 with only the lifting parts in set 3. Pass Sref, bref, cref, RefFlag=0, MachStart, ReCref, Vinf, Rho and WakeNumIter as needed. Set alpha range in vsp_analyze. A shorthand airfoil spec is "2412"; sourced coordinates use native profiles.
+Use a string geom_id for controls, mass and sets. Omit cs_group for new groups. Use rotate_x=90 and sym="none" for a fin. For a specified projected span, keep dihedral_deg=0. Set all stored masses with vk.set_mass_props; CG uses local axes and mass_kg includes all copies. For kg use comp_mass with mass_mode="stored" and stored_mass_unit="kg".
 
-For edits, read semantic_summary. Station 0 is the root airfoil; panel i spans i−1 to i. rescale_wing sets projected_span and area together. Set panel Sweep_Location=0 for leading-edge Sweep; Sec_Sweep_Location must differ. Preserve hierarchy, protected parts, control groups and named sets. Reopen the candidate before delivery. Readback must match the requested dimensions and airfoils.
+Use vsp_inspect for readback. Never call inspect.getsource(vk.*) or dump full vk.help()—all core signatures are above.
+
+For thin-only VLM use GeomSet=-1, ThinGeomSet=3 with just the lifting parts in set 3. Pass RefFlag=0, Sref, bref, cref, MachStart, ReCref, Vinf, Rho and WakeNumIter as needed. Set alpha range in vsp_analyze.
+
+Station 0 is the root airfoil. rescale_wing couples projected_span and area. For leading edge use Sweep_Location=0; Sec_Sweep_Location must differ. Preserve protected parts, hierarchy, controls and sets. Readback must match dimensions and airfoils.
 
 References: parameters.md, geometry-patterns.md, recipes.md.

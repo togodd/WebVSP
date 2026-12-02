@@ -394,6 +394,11 @@ def assess(spec: dict, evidence: dict) -> dict:
     models = [r.get('metadata', {}) for r in evidence.get('audit', []) if r.get('kind') == 'model_finished']
     check('model_calls_recorded', bool(models), len(models))
     check('model_call_budget', len(models) <= spec['max_model_calls'], len(models))
+    if 'max_elapsed_ms' in spec:
+        elapsed = evidence.get('elapsed_ms')
+        check('elapsed_budget', _finite(elapsed) and 0 <= elapsed < spec['max_elapsed_ms'], elapsed)
+    if source := spec.get('required_source_citation'):
+        check('source_citation', source in first_answer, source)
     if spec.get('expected_status') == 'waiting_question':
         check('durable_question', any(e.get('type') == 'question_requested' for e in events))
     if spec.get('forbid_design'):

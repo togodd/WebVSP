@@ -49,3 +49,21 @@ def test_short_unicode_stdout_survives_python_and_message_compaction():
     assert truncated and len(message.encode()) <= 3500
     assert data['stdout'] == stdout
     assert data['python_evidence']['artifact_ref'] == 'receipt'
+
+
+def test_batch_projection_keeps_both_mass_and_all_short_sweep_cases():
+    cases = [{'alpha_deg': alpha, 'cl': .2, 'cd': .03, 'log10_max_residual': -1.3}
+             for alpha in (0, 2, 4)]
+    batch = [
+        {'analysis': 'comp_mass', 'digest': {'mass_properties': {'mass_kg': 12, 'cg': [1.2, 0, 0]},
+                                            'components': ['large catalogue' * 120] * 12},
+         'evidence': {'artifact_ref': 'mass'}},
+        {'analysis': 'vspaero_sweep', 'digest': {'cases': cases, 'case_count': 3, 'products': ['x' * 512] * 15},
+         'evidence': {'artifact_ref': 'sweep'}},
+    ]
+    output, truncated = project_output({'ok': True, 'data': {'batch': batch, 'solver_launches': 1}})
+    assert truncated and len(output.encode()) <= 3500
+    mass, sweep = json.loads(output)['data']['batch']
+    assert mass['digest']['mass_properties']['mass_kg'] == 12
+    assert sweep['digest']['cases'] == cases
+    assert sweep['evidence']['artifact_ref'] == 'sweep'

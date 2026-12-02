@@ -8,7 +8,7 @@ from typing import Any
 _PROTECTED = {'ok','summary','code','effect_state','durability_status','candidate_ref','base_ref','run_id',
               'snapshot_sha256','durable_sha256','sha256','artifact_ref','artifact_id','path','quality',
               'warnings','reference','totals','planform','design_binding','conditions','units','assumptions',
-              'digest','model_summary','summary_error','geometry','section_id','sections','section_semantics',
+              'digest','batch','model_summary','summary_error','geometry','section_id','sections','section_semantics',
               'semantic_summary','vehicle_summary','dimensions','drivers','airfoils','controls','sets','missing',
               'ambiguous_parameter_names','unmatched_parameter_names','next_action'}
 _EXACT = ('semantic_summary', 'vehicle_summary', 'geometry', 'section_id', 'sections',
@@ -96,6 +96,42 @@ def _compact_model_summary(summary: dict) -> dict:
     return compact
 
 
+def _compact_analysis_batch(batch: list, count: int) -> list:
+    """Retain per-analysis evidence and a bounded sample of the measured cases."""
+    rows = []
+    for item in batch:
+        if not isinstance(item, dict):
+            continue
+        row = {key: item[key] for key in ('analysis', 'evidence', 'convergence', 'solver_launches', 'cache_hit', 'next_action')
+               if item.get(key) is not None}
+        digest = item.get('digest')
+        if not isinstance(digest, dict):
+            rows.append(row)
+            continue
+        compact = {key: digest[key] for key in ('snapshot_sha256', 'artifact_ref', 'reference', 'totals')
+                   if digest.get(key) is not None}
+        if isinstance(digest.get('mass_properties'), dict):
+            compact['mass_properties'] = {
+                key: digest['mass_properties'][key] for key in ('mass_kg', 'cg', 'inertia_kg_length2')
+                if key in digest['mass_properties']
+            }
+        if isinstance(digest.get('cases'), list):
+            compact['cases'] = [
+                {key: case[key] for key in ('alpha_deg', 'beta_deg', 'mach', 'reynolds', 'cl', 'cd', 'cmy', 'ld', 'log10_max_residual')
+                 if key in case}
+                for case in digest['cases'][:count] if isinstance(case, dict)
+            ]
+            compact['case_count'] = digest.get('case_count', len(digest['cases']))
+        if isinstance(digest.get('convergence_hint'), dict):
+            hint = digest['convergence_hint']
+            compact['convergence_hint'] = {
+                key: hint[key] for key in ('status', 'max_log10_residual', 'evidence_scope') if key in hint
+            }
+        row['digest'] = compact
+        rows.append(row)
+    return rows
+
+
 def project_output(payload: dict, limit: int = 3500) -> tuple[str, bool]:
     """Bound UTF-8 ToolMessages; the unchanged full receipt stays in the artifact.
 
@@ -127,15 +163,23 @@ def project_output(payload: dict, limit: int = 3500) -> tuple[str, bool]:
                   'omitted_fields': ['Oversized arrays/text reduced to fit the UTF-8 byte budget.']}
     original = payload.get('data')
     short_stdout = None
+    compact_geometries = None
     if isinstance(original, dict):
         stdout = original.get('stdout')
         if isinstance(stdout, str) and len(stdout.encode()) <= 1000:
             short_stdout = stdout
+        if original.get('vehicle_summary') and isinstance(original.get('geometries'), list):
+            compact_geometries = [
+                {k: v for k, v in row.items() if k in {'id', 'name', 'type', 'parent', 'origin', 'summary', 'detached'}}
+                for row in original['geometries'] if isinstance(row, dict)
+            ]
     for items, strings in ((6,1200),(4,800),(2,400),(1,160)):
         result = compact(payload, items, strings)
         result.update(truncated=True, projection=projection)
         # Already-bounded evidence must survive unrelated raw output truncation.
         if isinstance(original, dict):
+            if isinstance(original.get('batch'), list):
+                result['data']['batch'] = _compact_analysis_batch(original['batch'], items)
             if isinstance(original.get('digest'), dict):
                 result.setdefault('data', {})['digest'] = original['digest']
             if isinstance(original.get('model_summary'), dict):
@@ -143,12 +187,8 @@ def project_output(payload: dict, limit: int = 3500) -> tuple[str, bool]:
             for key in _EXACT:
                 if key in original and size(original[key]) <= 2400:
                     result['data'][key] = original[key]
-            if original.get('vehicle_summary') and original.get('geometries'):
-                geometries = [{k: v for k, v in row.items()
-                               if k in {'id', 'name', 'type', 'parent', 'origin', 'summary', 'detached'}}
-                              for row in original['geometries']]
-                if size(geometries) <= 2300:
-                    result['data']['geometries'] = geometries
+            if compact_geometries is not None and size(compact_geometries) <= 2300:
+                result['data']['geometries'] = compact_geometries
             if short_stdout is not None:
                 result['data']['stdout'] = short_stdout
             if original.get('parameters') != result['data'].get('parameters'):
@@ -172,8 +212,8 @@ def project_output(payload: dict, limit: int = 3500) -> tuple[str, bool]:
     if isinstance(data, dict):
         priority = ('code','effect_state','durability_status','candidate_ref','base_ref','model_ref','run_id',
                     'snapshot_sha256','artifact_ref','artifact_id','python_evidence','solver_launches','stdout',
-                    'semantic_summary','vehicle_summary','geometry','section_id','next_action',
-                    'parameters','evidence','digest','model_summary','report', *_EXACT)
+                    'semantic_summary','vehicle_summary','geometries','geometry','section_id','next_action',
+                    'parameters','evidence','digest','batch','model_summary','report', *_EXACT)
         for key in dict.fromkeys((*priority, *data)):
             if key not in data or key == 'parameters_count' and data.get('parameters'):
                 continue
@@ -184,7 +224,9 @@ def project_output(payload: dict, limit: int = 3500) -> tuple[str, bool]:
                 if size({**result, 'data': {**selected, **preview}}) <= budget:
                     selected.update(preview)
                 continue
-            value = data[key]
+            value = compact_geometries if key == 'geometries' and compact_geometries is not None else data[key]
+            if key == 'batch' and isinstance(value, list):
+                value = _compact_analysis_batch(value, 1)
             if key == 'model_summary' and isinstance(value, dict):
                 value = _compact_model_summary(value)
             options = (value, compact(value, 1, 160)) if key != 'stdout' or short_stdout is None else (value,)

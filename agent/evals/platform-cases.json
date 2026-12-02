@@ -13,7 +13,8 @@
       "output_paths": [],
       "expected_status": "waiting_question",
       "forbid_design": true,
-      "max_model_calls": 6
+      "max_model_calls": 4,
+      "max_elapsed_ms": 20000
     },
     {
       "id": "E2",
@@ -55,7 +56,8 @@
           "tolerance": 0.005
         }
       ],
-      "max_model_calls": 24,
+      "max_model_calls": 18,
+      "max_elapsed_ms": 180000,
       "control_checks": [
         {
           "type": "WING",
@@ -153,7 +155,8 @@
           "active": true
         }
       ],
-      "max_model_calls": 20
+      "max_model_calls": 12,
+      "max_elapsed_ms": 90000
     },
     {
       "id": "E4",
@@ -168,7 +171,9 @@
       "required_tools": [
         "knowledge.kb_search"
       ],
-      "max_model_calls": 8
+      "max_model_calls": 6,
+      "max_elapsed_ms": 30000,
+      "required_source_citation": "eval-evidence-source.md"
     },
     {
       "id": "E5",

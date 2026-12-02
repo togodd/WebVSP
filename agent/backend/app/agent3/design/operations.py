@@ -104,6 +104,7 @@ class OperationsTools:
             "base_revision": receipt.context.engineRevision,
             "model_ref": args.model_ref,
             "model_name": receipt.model_name,
+            **({"label": args.name} if args.name else {}),
             "geometry_count": receipt.geometry_count,
             "geometry_types": receipt.geometry_types,
         }

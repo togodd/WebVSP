@@ -74,6 +74,9 @@ def test_provider_schema_is_valid_and_keeps_all_native_variants(tmp_path):
         assert convert_to_openai_tool(wire)==wire
         Draft202012Validator.check_schema(wire['function']['parameters'])
         assert wire['function']['parameters']==spec.parameters
+    question = next(s for s in model_specs(reg) if s.name == 'ask_user')
+    assert question.parameters['properties']['options']['minItems'] == 2
+    assert question.parameters['properties']['options']['maxItems'] == 3
     design=next(s for s in model_specs(reg) if s.name=='vsp_design')
     items = design.parameters['properties']['operations']['items']
     raw = reg.get('design_candidate_create').parameters
@@ -147,3 +150,44 @@ def test_parameter_query_rejects_regex_and_run_on_names(tmp_path, action, ref, q
     assert error.value.data['code'] == 'INVALID_ARGUMENT'
     assert 'parameter_names=[...]' in error.value.data['next_action']
     assert error.value.data['effect_state'] == 'no_change'
+
+
+def test_mass_sweep_batch_routes_aero_settings_to_the_sweep(tmp_path):
+    from app.agent3.design.analysis_tool import AnalyzeInput
+
+    args = {
+        'snapshot_ref': 'frozen', 'analyses': ['comp_mass', 'vspaero_sweep'],
+        'options': {'analysis': 'comp_mass',
+                    'conditions': {'alpha_start_deg': 0, 'alpha_end_deg': 4, 'alpha_points': 3},
+                    'settings': {'WakeNumIter': 16, 'GeomSet': -1, 'ThinGeomSet': 3},
+                    'mass': {'length_unit': 'm', 'mass_mode': 'stored', 'stored_mass_unit': 'kg'}},
+    }
+    assert resolve_call(registry(tmp_path, True), ToolCall(name='vsp_analyze', arguments=args)).name == 'vsp_analyze'
+    mass, sweep = AnalyzeInput.model_validate(args).resolved()
+    assert mass.analysis == 'comp_mass' and mass.settings is None
+    assert sweep.analysis == 'vspaero_sweep' and sweep.settings['WakeNumIter'] == 16
+
+
+def test_compact_shared_schema_resolves_unambiguous_inspection_and_batch_targets(tmp_path):
+    reg = registry(tmp_path, True)
+    read = resolve_call(reg, ToolCall(name='vsp_inspect', arguments={
+        'action': 'candidate', 'candidate_ref': 'frozen', 'geometry_filter': {'geometry_id': 'wing'},
+    }))
+    assert read.arguments == {'candidate_ref': 'frozen', 'geometry_id': 'wing'}
+    edit = {'kind': 'rescale_wing', 'target': {'geometry_id': 'wing'}, 'projected_span': 5}
+    batch = {'kind': 'batch_set_parameters', 'values': [{'parameter_ref': 'sweep', 'value': 15}]}
+    args = {'action': 'edit', 'candidate_ref': 'frozen', 'operations': [edit, batch]}
+    call = resolve_call(reg, ToolCall(name='vsp_design', arguments=args))
+    assert call.arguments['operations'][1]['target'] == {'geometry_id': 'wing'}
+    assert 'target' not in batch
+    aliased = {**args, 'base_ref': 'base_' + 'a' * 32}
+    del aliased['candidate_ref']
+    assert resolve_call(reg, ToolCall(name='vsp_design', arguments=aliased)).arguments['candidate_ref'] == aliased['base_ref']
+    missing_station = {**args, 'operations': [{'kind': 'set_airfoil', 'target': edit['target'], 'naca4': '2412'}]}
+    with pytest.raises(ToolError) as error:
+        resolve_call(reg, ToolCall(name='vsp_design', arguments=missing_station))
+    assert 'section={surface_index,section_index}' in error.value.data['next_action']
+    with pytest.raises(ToolError):
+        resolve_call(reg, ToolCall(name='vsp_design', arguments={**args, 'operations': [
+            edit, {**edit, 'target': {'geometry_id': 'tail'}}, batch,
+        ]}))

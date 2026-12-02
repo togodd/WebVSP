@@ -40,6 +40,8 @@ class Snapshot(Strict):
         description="From vsp_inspect(action='live'), including when the live model is empty."
     )
 
+    name: _Name | None = Field(default=None, description="Optional label for the frozen base.")
+
 
 class ExistingTarget(Strict):
     geometry_id: Identifier

@@ -187,11 +187,16 @@ it('returns native semantic summaries for a wing and its frozen vehicle', async 
     getParms: async (ids: string[]) => ids.flatMap(id => rows[id] ?? []),
     sweepSettingContainer: async () => 'settings',
     containerParms: async (id: string) => rows[id],
-    api: async (name: string) => ({
-      GetControlSurfaceGroupIDVec: ['group'],
-      GetVSPAEROControlGroupNameByID: 'Flaps',
-      GetTotalNumSurfs: 2,
-    })[name],
+    api: async (name: string, shape: string) => {
+      const replies: Record<string, unknown> = {
+        'GetControlSurfaceGroupIDVec:V0': ['group'],
+        'GetVSPAEROControlGroupNameByID:S': 'Flaps',
+        'GetTotalNumSurfs:I': 2,
+      }
+      const key = `${name}:${shape}`
+      if (!(key in replies)) throw new Error(`Unexpected native API ${key}`)
+      return replies[key]
+    },
     call: async (op: string, id = '', _b = '', index = 0) => ({
       liveNumSets: 5, liveSetName: index === 3 ? 'Lifting surfaces' : 'Set_1',
       liveGeomSetAtIndex: index === 3 ? ['wing'] : [],
@@ -208,7 +213,7 @@ it('returns native semantic summaries for a wing and its frozen vehicle', async 
     dimensions: { TotalProjectedSpan: 5, TotalArea: 2.2 },
     mass_properties: { PointMass: 2 },
     drivers: { XSec_1: { Sweep: 15, Sweep_Location: 0 } },
-    airfoils: [{ station: 0, shape: 7, Camber: .02, CamberLoc: .4, ThickChord: .12 },
+    airfoils: [{ station: 0, shape: 7, naca4: "2412", Camber: .02, CamberLoc: .4, ThickChord: .12 },
       { station: 1, shape: 7, ThickChord: .12 }],
     sets: ['Lifting surfaces'],
     subsurfaces: [{ id: 'flap', name: 'Flap', range: { UStart: .2, UEnd: .8 } }],
@@ -227,7 +232,15 @@ it('returns native semantic summaries for a wing and its frozen vehicle', async 
     control_groups: [{ id: 'group', name: 'Flaps', ActiveFlag: 1, gains: { Surf_flap_1_Gain: -1 } }],
     vspaero_brief: { Sref: 2.2, GeomSet: 3 },
   })
+  const batch = await inspect({ geometry_ids: ['wing', 'body'], offset: 0, limit: 20 })
+  expect(batch.parts?.map(({ geometry }) => geometry.id)).toEqual(['wing', 'body'])
+  expect(batch.geometries).toMatchObject(vehicle.geometries!.slice(0, 2).map(({ id, summary }) => ({ id, summary })))
+  expect(batch.vehicle_summary).toMatchObject({ vspaero_brief: { Sref: 2.2 } })
+  const focused = await inspect({ geometry_id: 'wing', include: ['summary'], offset: 0, limit: 20 })
+  expect(focused.geometry?.id).toBe('wing')
+  expect(focused.vehicle_summary?.geometries?.map(({ id }) => id)).toEqual(['wing', 'body', 'prop'])
   const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length
+  expect(bytes(focused.vehicle_summary)).toBeLessThan(2200)
   expect(bytes(wing.semantic_summary)).toBeLessThan(1800)
   expect(bytes({ ...vehicle.vehicle_summary, geometries: vehicle.geometries?.map(({ id, summary }) => ({ id, summary })) })).toBeLessThan(2200)
 })

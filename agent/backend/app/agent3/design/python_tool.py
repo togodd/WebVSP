@@ -6,7 +6,7 @@ from typing import Any
 
 from pydantic import Field
 
-from app.agent3.engineering_tools import Identifier, Strict, _descriptor, _result
+from app.agent3.engineering_tools import Identifier, ScopeError, Strict, _descriptor, _result
 from .limits import _CANDIDATE_TYPE, _Name
 from .receipt_schemas import CatalogGeometry
 
@@ -81,10 +81,31 @@ def compact_python_data(data: dict[str, Any]) -> dict[str, Any]:
 
 def execute(tools, args: PythonInput, *, api: str = "python"):
     source = tools.project_snapshot(args.snapshot_ref)
-    receipt = tools.browser(api, {
-        **tools.payload(source), "code": args.code,
-        "model_name": tools.snapshot_label(source), "max_solver_launches": args.max_solver_launches,
-    }, PythonReceipt)
+    try:
+        receipt = tools.browser(api, {
+            **tools.payload(source), "code": args.code,
+            "model_name": tools.snapshot_label(source), "max_solver_launches": args.max_solver_launches,
+        }, PythonReceipt)
+    except ScopeError as error:
+        if error.code == 'ISOLATED_OPERATION_FAILED':
+            message = str(error)
+            if 'SetBasisUnits' in message and 'AttributeError' in message:
+                error.next_action = 'Remove SetBasisUnits and retry the build on the same snapshot_ref. Enter geometry and mass in the declared units.'
+            elif 'SetVSPAERODefaults' in message and 'AttributeError' in message:
+                error.next_action = 'Remove SetVSPAERODefaults. Retry on the same snapshot_ref using vk.configure_vspaero with the required settings.'
+            elif "Can't Find Control Surface Group" in message:
+                error.next_action = 'For a new control surface group, call vk.add_control_surface with mode and omit cs_group.'
+            elif 'GetTotalNumSurfs expects a string argument' in message:
+                error.next_action = (
+                    'vk.add_* returns a dict. Extract result["geom_id"] before passing it to controls, mass or sets. '
+                    'Retry the whole build once on the same snapshot_ref.'
+                )
+            elif 'AttributeError' in message and "module 'openvsp'" in message:
+                error.next_action = (
+                    'Remove unsupported API calls and retry the complete build on the same snapshot_ref. '
+                    'Use vk.set_mass_props for all stored masses and vsp_inspect(action="candidate") for readback.'
+                )
+        raise
     if receipt.geometry_count != len(receipt.geometries):
         from .validation import _invalid_host
         raise _invalid_host()

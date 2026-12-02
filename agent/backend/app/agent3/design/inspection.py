@@ -42,11 +42,24 @@ class InspectionTools:
         )
         if (reply.sets is not None) != ("sets" in (args.include or [])):
             raise _invalid_host(detail="Native named-set inspection did not match the request")
+        if any(geom.summary and geom.summary.type.casefold() != geom.type.casefold() for geom in reply.geometries or []):
+            raise _invalid_host(detail="Native part summary did not match the geometry")
+        if reply.vehicle_summary is not None:
+            known_ids = {geom["id"] for geom in item.metadata.get("geometries", [])}
+            if args.geometry_ids is None and args.geometry_id is None and reply.geometries is not None and len(reply.geometries) == reply.total:
+                known_ids = {geom.id for geom in reply.geometries}
+            if len(known_ids) == item.metadata["geometry_count"]:
+                member_ids = {identifier for named in reply.vehicle_summary.named_sets for identifier in named.geometry_ids}
+                member_ids.update(geom.id for geom in reply.vehicle_summary.geometries or [])
+                if not member_ids <= known_ids:
+                    raise _invalid_host(detail="Native aircraft summary escaped the snapshot")
         if args.geometry_ids is not None:
             if reply.parts is None or reply.snapshot_sha256 != item.content_hash:
                 raise _invalid_host(detail="batch read returned no parts")
             returned = [part.geometry.id for part in reply.parts]
-            if not set(returned) <= set(args.geometry_ids):
+            if not set(returned) <= set(args.geometry_ids) or (
+                reply.geometries is not None and [geom.id for geom in reply.geometries] != returned
+            ):
                 raise _invalid_host(
                     detail="batch read returned parts that were not requested"
                 )
@@ -54,7 +67,7 @@ class InspectionTools:
                 identifier
                 for identifier in args.geometry_ids
                 if identifier not in returned
-            ]
+            ] + (reply.missing or [])
             return _result(
                 f"Read {len(reply.parts)} of {len(args.geometry_ids)} parts in one call",
                 {
@@ -64,6 +77,8 @@ class InspectionTools:
                         part.model_dump(exclude_none=True) for part in reply.parts
                     ],
                     **({"sets": [item.model_dump() for item in reply.sets]} if reply.sets is not None else {}),
+                    **({"geometries": [geom.model_dump(exclude_none=True) for geom in reply.geometries]} if reply.geometries is not None else {}),
+                    **({"vehicle_summary": reply.vehicle_summary.model_dump(exclude_none=True)} if reply.vehicle_summary is not None else {}),
                     **({"missing": missing} if missing else {}),
                 },
             )
@@ -119,17 +134,12 @@ class InspectionTools:
             or reply.semantic_summary.type.casefold() != reply.geometry.type.casefold()
         ):
             raise _invalid_host(detail="Native semantic summary did not match the geometry")
-        if any(geom.summary and geom.summary.type.casefold() != geom.type.casefold() for geom in reply.geometries or []):
-            raise _invalid_host(detail="Native part summary did not match the geometry")
-        if reply.vehicle_summary is not None:
-            known_ids = {geom["id"] for geom in item.metadata.get("geometries", [])}
-            if reply.geometries is not None and len(reply.geometries) == reply.total:
-                known_ids = {geom.id for geom in reply.geometries}
-            if len(known_ids) == item.metadata["geometry_count"] and any(
-                not set(native_set.geometry_ids) <= known_ids for native_set in reply.vehicle_summary.named_sets
-            ):
-                raise _invalid_host(detail="Native named-set membership escaped the snapshot")
         result = reply.model_dump(exclude_none=True)
+        if reply.semantic_summary is not None:
+            result["next_action"] = (
+                "Use semantic_summary for verification. If the requested values match, "
+                "continue with the requested analysis or workspace(action='save_candidate')."
+            )
         if reply.parameters is not None:
             result["parameters"] = [
                 {**parm.model_dump(), "parameter_ref": parm.id}

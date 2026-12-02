@@ -2,10 +2,9 @@ import type { ModelQueries } from './model'
 import type {
   DesignInspection,
   DesignParameter,
-  DesignSurface,
   IsolatedDesignInspection,
 } from './types'
-import { boundGeometrySummary, boundVehicleSummary, inspectGeometrySummary, inspectVehicleSummary, readInspectionSets, type PartSummary } from './inspectionSummary'
+import { boundGeometrySummary, boundVehicleSummary, inspectGeometrySummary, inspectVehicleSummary, readInspectionSets, type PartSummary, type VehiclePart } from './inspectionSummary'
 import { driverPattern } from './utils'
 
 const WING_SOURCE_STATION_PARAMETERS = new Set([
@@ -197,7 +196,8 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
       query.offset + query.limit < total ? query.offset + query.limit : null
     const geomIds = geoms.map(geom => geom.id)
     const sets = query.include?.includes('sets') ? await readInspectionSets(model, geomIds, false) : undefined
-    const namedSets = () => readInspectionSets(model, geomIds, true)
+    let named: ReturnType<typeof readInspectionSets> | undefined
+    const namedSets = () => named ??= readInspectionSets(model, geomIds, true)
     const vehicleSummary = () => namedSets().then(sets => inspectVehicleSummary(model, sets))
     const missing: string[] = []
     let analysis_settings: DesignParameter[] | undefined
@@ -230,46 +230,47 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
         parameters: page(rows), analysis_settings, ...(sets ? { sets } : {}), total: rows.length, next_offset: next(rows.length) }
     }
     if (query.geometry_ids?.length) {
-      // One call for the whole aircraft: a caller checking every part should not pay a
-      // round trip per part.
+      // Keep the existing per-part readback and include the same compact
+      // aircraft card as a catalogue read, scoped to the requested part IDs.
       const parts = []
       for (const id of query.geometry_ids.slice(0, 12)) {
         const geom = geoms.find((item) => item.id === id)
         if (!geom) continue
+        const geometry: typeof geom & { summary?: PartSummary } = { ...geom }
         let drivers: DesignParameter[] | undefined
         try {
-          const rows = await getParms((await parameterIds(geom.id)))
+          const rows = await getParms(await parameterIds(geom.id))
           const usable = rows.filter(
             (p) => p.active && p.value !== null && driverPattern.test(p.name)
               && !isWingSourceStationParameter(geom.type, p),
           )
           if (usable.length) drivers = usable.slice(0, 10)
+          const { part } = await inspectGeometrySummary(model, geom, rows, false)
+          geometry.summary = part
         } catch {
-          /* no catalogue for this part */
+          missing.push(`geometry_summary:${geom.id}`)
         }
-        const surfaces = await call<DesignSurface[]>('geomXSecs', geom.id)
+        const surfaces = await getSurfaces(geom.id)
         let bbox: { min: number[]; max: number[] } | undefined
-        let bboxMissing = false
         try {
           const [min, max] = await Promise.all([
             call<[number, number, number]>('liveGeomBBoxMin', geom.id, '1', 0),
             call<[number, number, number]>('liveGeomBBoxMax', geom.id, '1', 0),
           ])
           if (Array.isArray(min) && Array.isArray(max)) bbox = { min, max }
-          else bboxMissing = true
         } catch {
-          bboxMissing = true
+          // A missing box is explicit so it cannot be mistaken for a checked placement.
         }
-        if (bboxMissing) {
-          // Never let a missing box look like "checked and fine": say the check did not run.
-          parts.push({ geometry: geom, surfaces, drivers, bbox_missing: true })
-          continue
-        }
-        parts.push({ geometry: geom, surfaces, drivers, bbox })
+        parts.push({ geometry, surfaces, drivers, ...(bbox ? { bbox } : { bbox_missing: true }) })
       }
+      const geometries = parts.map(part => part.geometry)
+      const vehicle = await vehicleSummary().catch(() => { missing.push('vehicle_summary') })
       return {
         snapshot_sha256: snapshotSha256,
         parts,
+        geometries,
+        ...(vehicle ? { vehicle_summary: boundVehicleSummary(vehicle, geometries) } : {}),
+        ...(missing.length ? { missing } : {}),
         ...(sets ? { sets } : {}),
         total: parts.length,
         next_offset: null,
@@ -485,11 +486,24 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
     const vehicle = query.include?.includes('summary')
       ? await vehicleSummary().catch(() => { missing.push('vehicle_summary') })
       : undefined
+    if (vehicle) {
+      const parts: VehiclePart[] = []
+      for (const geom of page(geoms)) {
+        try {
+          const { part } = await inspectGeometrySummary(model, geom, geom.id === geometry.id ? broadCatalogue : undefined, false)
+          parts.push({ id: geom.id, name: geom.name, summary: part })
+        } catch {
+          missing.push(`geometry_summary:${geom.id}`)
+        }
+      }
+      boundVehicleSummary(vehicle, parts)
+      vehicle.geometries = parts.filter(part => part.summary)
+    }
     return {
       snapshot_sha256: snapshotSha256,
       geometry,
       semantic_summary,
-      ...(vehicle ? { vehicle_summary: boundVehicleSummary(vehicle, []) } : {}),
+      ...(vehicle ? { vehicle_summary: vehicle } : {}),
       ...(missing.length ? { missing } : {}),
       surfaces,
       section_id,

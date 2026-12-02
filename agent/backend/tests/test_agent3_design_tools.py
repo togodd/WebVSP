@@ -1398,3 +1398,23 @@ def test_edit_frozen_base_uses_the_native_build_and_readback(fixture):
     data = checked(result)
     assert data['base_ref'] == base['base_ref']
     assert data['readback'][0]['parameters'][0]['actual'] == 2.2
+
+
+@pytest.mark.parametrize(('method', 'repair'), [
+    ('SetBasisUnits', 'Enter geometry and mass in the declared units.'),
+    ('SetVSPAERODefaults', 'using vk.configure_vspaero'),
+])
+def test_python_api_attribute_error_points_to_the_build_repair(fixture, method, repair):
+    runtime, browser, _ = fixture
+    registry = tools(runtime)
+    base = base_capture(registry)
+    browser.override['engineering_design_python'] = {
+        'ok': False, 'code': 'ISOLATED_OPERATION_FAILED', 'effect_state': 'no_change',
+        'message': f"AttributeError: module 'openvsp' has no attribute '{method}'",
+        'solver_launches': 0,
+    }
+    result = registry.execute(ToolCall(name='vsp_python', arguments={
+        'snapshot_ref': base['base_ref'], 'code': f'vsp.{method}()',
+    }), 'thread')
+    assert not result.ok and repair in result.data['error']['next_action']
+    assert result.data['solver_launches'] == 0

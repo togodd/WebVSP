@@ -98,11 +98,18 @@ class InspectionControlGroup(Strict):
     gains: dict[str, Number]
 
 
+class VehiclePart(Strict):
+    id: Identifier
+    name: str
+    summary: PartSummary
+
+
 class VehicleSummary(Strict):
     named_sets: list[InspectionSet] = Field(max_length=64)
     control_groups: list[InspectionControlGroup] = Field(max_length=32)
     vspaero_brief: dict[str, Number]
     mass_scope: str
+    geometries: list[VehiclePart] | None = Field(default=None, max_length=50)
     truncated: bool | None = None
 
 

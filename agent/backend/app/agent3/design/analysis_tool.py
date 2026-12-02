@@ -102,12 +102,29 @@ class NativeOptions(Strict):
 
 
 ANALYSES = tuple(get_args(NativeOptions.model_fields["analysis"].annotation))
+_VSPAERO_ANALYSES = {"vspaero_sweep", "vspaero_stability"}
 
 
 class AnalyzeInput(Strict):
     snapshot_ref: Identifier
     options: NativeOptions
     analyses: list[str] | None = Field(default=None, min_length=1, max_length=4)
+
+    @model_validator(mode="before")
+    @classmethod
+    def route_shared_sweep_settings(cls, value):
+        if not isinstance(value, dict):
+            return value
+        options, analyses = value.get("options"), value.get("analyses")
+        if (
+            isinstance(options, dict) and options.get("analysis") == "comp_mass" and options.get("settings")
+            and isinstance(analyses, list) and all(isinstance(name, str) for name in analyses)
+            and "comp_mass" in analyses and set(analyses) <= _VSPAERO_ANALYSES | {"comp_mass"}
+        ):
+            preferred = next((name for name in analyses if name in _VSPAERO_ANALYSES), None)
+            if preferred:
+                return {**value, "options": {**options, "analysis": preferred}}
+        return value
 
     @model_validator(mode="after")
     def known_analyses(self):
@@ -131,8 +148,7 @@ class AnalyzeInput(Strict):
             raise ValueError('Pitch aerodynamic-center mode requires vspaero_stability')
 
         requested = self.analyses or [self.options.analysis]
-        aerodynamic = {"vspaero_sweep", "vspaero_stability"}
-        if aerodynamic.intersection(requested) and self.options.conditions is None:
+        if _VSPAERO_ANALYSES.intersection(requested) and self.options.conditions is None:
             if "vspaero_sweep" not in requested:
                 self.options = self.options.model_copy(update={
                     "conditions": AlphaSweep(
@@ -176,6 +192,8 @@ class AnalyzeInput(Strict):
         resolved = []
         for name in self.analyses:
             options = self.options.model_copy(update={"analysis": name})
+            if name == "comp_mass" and self.options.analysis in _VSPAERO_ANALYSES:
+                options.settings = None
             if (
                 name == "vspaero_stability"
                 and "vspaero_sweep" in self.analyses
@@ -320,21 +338,21 @@ def _convergence_hint(analysis: str, data: dict[str, Any], reference: dict[str, 
         )
     if isinstance(wake, (int, float)) and wake < 15:
         actions.append(
-            "Increase WakeNumIter to 20-32 and NumWakeNodes to 16 while keeping other flow settings equal."
+            "If wake settings may change, try WakeNumIter 20-32 and NumWakeNodes 16 with the same flow settings."
         )
     if negative_drag_cases:
         actions.append(
             "Do not use negative-drag evidence; inspect geometry-set selection and intersections before rerunning."
         )
     if not actions:
-        actions.append("Rerun this exact snapshot with higher wake iterations and verify the native setup/readback.")
+        actions.append("Rerun with more wake iterations only if the task permits changing settings and requires stronger convergence.")
     return {
         "status": "invalid_nonphysical" if negative_drag_cases else "unconverged",
         "max_log10_residual": max_residual,
         "failed_cases": failed_cases,
         "negative_drag_cases": negative_drag_cases,
         "actions": actions,
-        "evidence_scope": "Preliminary/diagnostic coefficients only; verified convergence requires complete native residuals at or below -2.",
+        "evidence_scope": "Standard convergence requires all native residuals at or below -2. If the task accepts exploration, apply its residual threshold and disclose the grade without changing required settings.",
     }
 
 

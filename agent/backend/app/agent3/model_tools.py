@@ -61,7 +61,7 @@ class ProviderSchemaMiddleware(AgentMiddleware):
 DESCRIPTIONS = {
     'vsp_inspect': 'Read live geometry or a frozen candidate. Batch exact parameter_names. Use dotted artifact queries or read a contract field.',
     'vsp_base': 'Start an empty isolated vehicle (blank), or freeze the inspected live model (live, model_ref). Returns base_ref; never edits the live model.',
-    'vsp_design': 'Create from base_ref or edit by candidate_ref. Native operations read back exact values. Local refs follow add_geometry. Use contract member=kind or profile.family. Never applies live.',
+    'vsp_design': 'Create from base_ref or edit by candidate_ref. Native operations read back exact values. Local refs follow add_geometry. Batch parameters need target and values. set_airfoil needs section. Never applies live.',
     'vsp_compare': 'Compare two frozen candidates and optional paired aerodynamic, mass or mission evidence. Numerical deltas require matching snapshot lineage, solver, flow, references and convergence.',
     'flight_mechanics': 'SI flight mechanics with explicit sourced assumptions: constraint envelope, multi-segment mission/MTOW closure, native-evidence 6-DOF modes, tail-volume algebra or prior contracts. For nested mission or rotor inputs use vsp_inspect contract.',
     'engineering_math': 'Standard atmosphere from geopotential altitude and true airspeed, or bounded scalar arithmetic/assignments. Atmosphere returns SI Mach/Reynolds/dynamic pressure; calculator returns every assigned value. State units.',
@@ -172,6 +172,9 @@ _ON_DEMAND_DEFINITIONS = {
 def _wire_schema(name, raw):
     schema = compact_schema(raw, outline=True)
     definitions = schema.pop('$defs', {})
+    if name == 'ask_user':
+        options = raw['properties']['options']
+        schema['properties']['options'].update({key: options[key] for key in ('minItems', 'maxItems')})
     if name == 'vsp_design' and (operations := schema.get('properties', {}).get('operations')):
         items = _flatten_choices(operations['items'], definitions, 'kind')
         profile = items['properties']['profile']
@@ -275,6 +278,31 @@ def model_specs(registry):
     return result
 
 
+def _repair_inspection_scope(target, arguments):
+    # The compact provider schema shares properties across actions. Convert only
+    # an exact geometry ID filter into the candidate action's equivalent field.
+    geometry_filter = arguments.get('geometry_filter')
+    if (target == 'design_candidate_inspect' and isinstance(geometry_filter, dict)
+            and set(geometry_filter) == {'geometry_id'} and 'geometry_id' not in arguments):
+        arguments['geometry_id'] = arguments.pop('geometry_filter')['geometry_id']
+
+
+def _repair_batch_target(arguments):
+    operations = arguments.get('operations')
+    if not isinstance(operations, list):
+        return
+    targets = [op['target'] for op in operations if isinstance(op, dict) and isinstance(op.get('target'), dict)]
+    if not targets or 'geometry_id' not in targets[0] or any(target != targets[0] for target in targets):
+        return
+    # All accompanying edits identify a single existing part. The native batch
+    # still verifies ownership of every Parm ID before applying any writes.
+    arguments['operations'] = [
+        {**op, 'target': targets[0]} if isinstance(op, dict)
+        and op.get('kind') == 'batch_set_parameters' and 'target' not in op else op
+        for op in operations
+    ]
+
+
 def resolve_call(registry, call: ToolCall) -> ToolCall:
     choices = ACTIONS.get(call.name)
     contract = f'vsp_inspect(action="contract", tool_name="{call.name}"'
@@ -292,6 +320,11 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
     spec = registry.get(target)
     if spec is None:
         raise ToolError('This action requires a browser-bound run.', code='ACTION_UNAVAILABLE')
+    _repair_inspection_scope(target, arguments)
+    if target == 'design_component_edit' and 'candidate_ref' not in arguments and isinstance(arguments.get('base_ref'), str):
+        arguments['candidate_ref'] = arguments.pop('base_ref')
+    if target in {'design_candidate_create', 'design_component_edit'}:
+        _repair_batch_target(arguments)
     invalid_argument = dict(code='INVALID_ARGUMENT', solver_launches=0, solver_usage_verified=True,
                             effect_state='no_change', next_action=f'Use {contract}) for the exact inputs.')
     query = arguments.get('parameter_query')
@@ -303,6 +336,13 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
                         **invalid_argument)
     errors = sorted(Draft202012Validator(spec.parameters).iter_errors(arguments),
                     key=lambda error: str(list(error.path)))
+    if errors and target in {'design_candidate_create', 'design_component_edit'} and isinstance(arguments.get('operations'), list):
+        if any(isinstance(op, dict) and op.get('kind') == 'set_airfoil' and 'section' not in op
+               and 'target' in op and ('naca4' in op or 'profile' in op) for op in arguments['operations']):
+            invalid_argument['next_action'] = (
+                'Each set_airfoil needs section={surface_index,section_index}. Use the stations in semantic_summary.airfoils. '
+                'Omit set_airfoil if the requested profile already matches. Retry the complete batch.'
+            )
     if errors:
         detail = '; '.join(f"{'.'.join(map(str, error.path)) or 'arguments'}: {error.message}" for error in errors[:3])
         raise ToolError(detail[:1200], **invalid_argument)
