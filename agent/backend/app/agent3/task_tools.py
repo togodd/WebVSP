@@ -21,7 +21,7 @@ class Calculate(Schema):
 class AtmosphereArgs(Schema):
     delta_temperature_k: float = Field(default=0., ge=-100, le=100)
     altitude_m: float = Field(ge=-500, le=84852, description="Geopotential altitude in metres, US standard atmosphere.")
-    speed_mps: float = Field(ge=0, le=2000, description="True airspeed in the model's units (m/s).")
+    speed_mps: float = Field(default=0, ge=0, le=2000, description="True airspeed in the model's units (m/s). Optional for sea-level density only.")
     cref_m: float | None = Field(default=None, gt=0, le=1000, description="Reference chord, to return the Reynolds number directly.")
 
 

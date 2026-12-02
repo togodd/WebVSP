@@ -42,8 +42,8 @@ Pitch is first. Omit cs_group. Fins use rotate_x=90, sym="none". Vertical props 
 Use receipt IDs. Read frozen gain values with vsp_inspect(candidate, include=["summary"]). Omit clear, file writes, raw probes and vk.help() dumps.
 
 Thin-only VLM (set 3 has lifting parts only):
-`vk.configure_vspaero(mode="vlm", ThinGeomSet=3, Sref=Sref, bref=bref, cref=cref, Xcg=Xcg, MachStart=mach, ReCref=re, Vinf=speed, Rho=rho, RefFlag=0)`.
+`vk.configure_vspaero(mode="vlm", ThinGeomSet=3, Sref=Sref, bref=bref, cref=cref, Xcg=Xcg, MachStart=mach, ReCref=re, Vinf=speed, Rho=rho, RefFlag=0)`. Set alpha only in vsp_analyze conditions.
 
-Thin double-convex: airfoil={"type":"biconvex","tc":0.06}. Station 0 is root. rescale_wing couples span and area. Preserve hierarchy, controls and sets. Readback must match dimensions and profiles.
+Thin double-convex: airfoil={"type":"biconvex","tc":0.06}. For exact projected span use dihedral_deg=0 unless specified. Station 0 is root. Preserve hierarchy, controls and sets. Readback must match dimensions and profiles.
 
 References: parameters.md, geometry-patterns.md, recipes.md.
