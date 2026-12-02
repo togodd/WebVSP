@@ -29,7 +29,7 @@ class StudyVariable(Strict):
 
 
 class FlightSettings(Strict):
-    settings: dict[Literal['MachStart', 'Vinf', 'Rho', 'Xcg', 'Ycg', 'Zcg', 'Sref', 'bref', 'cref', 'RefFlag', 'BetaStart', 'ReCref', 'WakeNumIter'], Number] = Field(default_factory=dict, max_length=12)
+    settings: dict[Literal['MachStart', 'Vinf', 'Rho', 'Xcg', 'Ycg', 'Zcg', 'Sref', 'bref', 'cref', 'RefFlag', 'BetaStart', 'ReCref', 'WakeNumIter'], Number] = Field(default_factory=dict)
 
     @model_validator(mode='after')
     def physical_settings(self):
@@ -105,6 +105,8 @@ class StudyInput(FlightSettings):
                 raise ValueError('Grid search requires an explicit minimize/maximize objective or target')
             size = 2 if 'static_margin' in metrics else 1
             for v in self.variables: size *= v.points
+            if 'max_evaluations' not in self.model_fields_set:
+                self.max_evaluations = min(40, max(3, size))
             if size > self.max_evaluations: raise ValueError('Grid exceeds evaluation budget')
         return self
 
@@ -690,7 +692,10 @@ def execute(tools,args: StudyInput | TrimInput):
     output = _result('Completed bounded native study on the frozen model' if report['converged'] else 'Native study did not converge; retained samples and failure evidence',{'candidate_ref':result.data['candidate_ref'],
         'snapshot_sha256':result.data['snapshot_sha256'],'artifact':result.data['artifact'],'report':report,
         'evidence':_descriptor(evidence), 'run_id':evidence.id,
-        'solver_launches':result.data['solver_launches'], 'solver_usage_verified':True},effect='committed')
+        'solver_launches':result.data['solver_launches'], 'solver_usage_verified':True,
+        **({'next_action': 'Report the failed screen and distinguish rejected from accepted points. A failed bounded search '
+                           'does not establish infeasibility. Retry only with a justified change within remaining budget.'}
+           if not report['converged'] else {})},effect='committed')
     if not report['converged']:
         return output.model_copy(update={'ok':False,'error':'STUDY_NOT_CONVERGED: '+report.get('failure',{}).get('message','Native study did not converge')})
     return output

@@ -79,6 +79,8 @@ def tool_then_answer_model(tool_name: str, args: dict | None = None,
             return self
 
         def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
+            if messages and isinstance(messages[-1].content, str) and messages[-1].content.startswith("<runtime_data>\n"):
+                messages = messages[:-1]
             # Only the message right after a tool result means "the tool just ran";
             # an older ToolMessage from a previous turn must not end this turn.
             saw_tool = bool(messages) and isinstance(messages[-1], ToolMessage)

@@ -221,7 +221,7 @@ def register_workspace_tools(registry: Registry, browser_call: Any,
             raise ToolError("Candidate storage is unavailable in this runtime.", code="CANDIDATE_UNAVAILABLE")
         artifact = artifact_reader(parsed["candidate_ref"])
         if artifact is None:
-            raise ToolError("No such candidate in this project. Use vsp_inspect(action='candidates').",
+            raise ToolError("No such frozen base or candidate in this project. Use vsp_inspect(action='candidates').",
                             code="DESIGN_NOT_FOUND", candidate_ref=parsed["candidate_ref"])
         result = write_workspace_bytes(browser_call, path=parsed["path"], data=artifact["bytes"],
                                        sha256=artifact["sha256"], overwrite=parsed["overwrite"],
@@ -239,7 +239,7 @@ def register_workspace_tools(registry: Registry, browser_call: Any,
             result.summary = f"已保存候选到 {parsed['path']}{detail}"
         return result
 
-    register("workspace_save_candidate", "Use first when the user supplies candidate_ref and asks to save a .vsp3. "
+    register("workspace_save_candidate", "Save a frozen base or candidate .vsp3. Pass its ID as candidate_ref. "
              "Do not preview/inspect unless asked. Create folders as needed; omit overwrite or set false for a new path; use true only to replace. "
              "Quote the returned candidate block (label, derived_from, totals) for the exact saved bytes. "
              "Claim verified delivery only for the requested path with durability_status=verified and matching SHA-256; on unknown say durability is unconfirmed. "

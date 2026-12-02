@@ -122,6 +122,11 @@ def _compact_analysis_batch(batch: list, count: int) -> list:
                 for case in digest['cases'][:count] if isinstance(case, dict)
             ]
             compact['case_count'] = digest.get('case_count', len(digest['cases']))
+        if isinstance(digest.get('rows'), list):
+            compact['rows'] = digest['rows'][:min(count, 2)]
+            compact['row_count'] = digest.get('row_count', len(digest['rows']))
+        if isinstance(digest.get('products'), list) and digest['products'] and item.get('analysis') in {'blade_element', 'export_cad'}:
+            compact['products'] = digest['products'][:min(count, 2)]
         if isinstance(digest.get('convergence_hint'), dict):
             hint = digest['convergence_hint']
             compact['convergence_hint'] = {

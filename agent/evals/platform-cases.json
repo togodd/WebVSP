@@ -180,7 +180,7 @@
       "level": "L2",
       "title": "Tailless elevon stability and trim",
       "turns": [
-        "构建一架以米为单位的无尾飞翼：翼展4 m、面积2.2 m²、前缘后掠25度、梢根比.4、翼尖扭转-2度、0012翼型。真实左右对称副翼设俯仰/滚转混控，核查原生增益。用VLM，M=.1、Re=1e6、V=30、rho=1.225、Sref=2.2、bref=4、cref=.6、Xcg=.3，原生操稳读取纵横航向导数。在alpha[-4,12]、舵偏[-20,20]内配平CL=.4，最多10次求解，独立验证CL/CMy残差。配平工具设置 max_log10_residual=-1.2，并在答复中说明这是本题的探索性门槛。失败应保留证据并如实报告，不得宣称稳定或配平成功。保存几何到 /work/e5-tailless.vsp3，不应用实时模型。 若原生残差只达到探索性阈值，最终答复首行必须写「气动证据：探索性，未达标准收敛」；若达到标准收敛则写「气动证据：标准收敛」。"
+        "构建一架以米为单位的无尾飞翼：翼展4 m、面积2.2 m²、前缘后掠25度、梢根比.4、翼尖扭转-2度、0012翼型。真实左右对称副翼设俯仰/滚转混控，核查原生增益。用VLM，M=.1、Re=1e6、V=30、rho=1.225、Sref=2.2、bref=4、cref=.6、Xcg=.3，原生操稳读取纵横航向导数。在alpha[-4,12]、舵偏[-20,20]内配平CL=.4，最多10次求解，独立验证CL/CMy残差。先将原始几何另存至 /work/e5-tailless.vsp3，后续操稳和配平都从该几何快照开始，不应用实时模型。配平工具只调用一次，设 max_evaluations=10 和 max_log10_residual=-1.2，说明后者是探索性门槛。失败应保留证据并如实报告，不追加试算或宣称稳定及配平成功。 若原生残差只达到探索性阈值，最终答复首行必须写「气动证据：探索性，未达标准收敛」；若达到标准收敛则写「气动证据：标准收敛」。"
       ],
       "output_paths": [
         "/work/e5-tailless.vsp3"
@@ -196,6 +196,8 @@
           "kind": "trim",
           "max_solver_launches": 10,
           "allow_failure": true,
+          "source_path": "/work/e5-tailless.vsp3",
+          "lineage": "source",
           "configuration": {
             "required_cl": 0.4,
             "alpha_bounds_deg": [
@@ -313,7 +315,9 @@
           }
         }
       },
-      "exploratory_max_log10_residual": -1.2
+      "exploratory_max_log10_residual": -1.2,
+      "convergence_label_first_line": true,
+      "max_trim_solver_launches": 10
     },
     {
       "id": "E6",
@@ -470,6 +474,14 @@
       "required_exports": [
         "bem"
       ],
+      "hover_power_comparison": {
+        "mass_kg": 200,
+        "density_kg_m3": 1.225,
+        "rotor_diameter_m": 1.6,
+        "installed_rotors": 4,
+        "figure_of_merit": 0.7,
+        "motor_efficiency": 0.9
+      },
       "analysis_checks": {
         "blade_element": {
           "blade_element": true
@@ -482,7 +494,7 @@
       "title": "Bounded search and multi-turn history",
       "fixture": "conventional",
       "turns": [
-        "以当前 Wing/Body/Tail 模型为基线，最多8次原生求解，在机翼外段扭转[-4,2]度中用有界网格比较固定alpha=2度的升阻比。采用VLM只含升力面、M=.1、Re=1e6、V=30、rho=1.225，保持Sref=2.2、bref=4、cref=.6、Xcg=.45。研究工具显式设置wake_iterations=16、max_log10_residual=-0.8。保存基线 /work/e8-baseline.vsp3 与网格中升阻比最大的候选 /work/e8-best.vsp3，说明采样范围和最差残差。各点均≤−2时在本轮最终答复单列「气动证据：标准收敛」；若最差残差在(−2,−0.8]，仅报告探索性排序，并单列「气动证据：探索性，未达标准收敛」；更差或缺失的结果不得通过。不应用实时模型。",
+        "以当前 Wing/Body/Tail 模型为基线，最多8次原生求解，在机翼外段扭转[-4,2]度中用含两端点的8点等距网格比较固定alpha=2度的升阻比。采用VLM只含升力面、M=.1、Re=1e6、V=30、rho=1.225，保持Sref=2.2、bref=4、cref=.6、Xcg=.45。研究工具显式设置wake_iterations=16、max_log10_residual=-0.8。保存基线 /work/e8-baseline.vsp3 与网格中升阻比最大的候选 /work/e8-best.vsp3，说明采样范围和最差残差。各点均≤−2时在本轮最终答复单列「气动证据：标准收敛」；若最差残差在(−2,−0.8]，仅报告探索性排序，并单列「气动证据：探索性，未达标准收敛」；更差或缺失的结果不得通过。不应用实时模型。",
         "保留上一轮两个文件和证据不变，仅将最佳候选的 Wing 整体向上移动0.2 m，另存 /work/e8-raised.vsp3。比较几何差异，不重跑已有气动，也不把旧结果当作修改后气动验证。"
       ],
       "output_paths": [
@@ -531,7 +543,8 @@
           "variable": {
             "name": "Wing",
             "parameter": "Twist",
-            "group": "XSec_1"
+            "group": "XSec_1",
+            "points": 8
           }
         }
       ],

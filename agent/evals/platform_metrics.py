@@ -78,9 +78,13 @@ def _solver_effect(event):
 
 
 def _geoms(geometries, rule):
+    def native_type(value):
+        value = value.casefold()
+        return 'prop' if value == 'propeller' else value
+
     rows = [g for g in geometries if
             (not rule.get('name') or rule['name'].casefold() == g.get('name', '').casefold()) and
-            (not rule.get('type') or g.get('type', '').casefold() == rule['type'].casefold())]
+            (not rule.get('type') or native_type(g.get('type', '')) == native_type(rule['type']))]
     if rule.get('largest_by') and rows:
         ranked = [(_parm(g, rule['largest_by'], 'WingGeom'), g) for g in rows]
         return [max(ranked, key=lambda item: item[0])[1]] if all(_finite(v) for v, _ in ranked) else []
@@ -332,7 +336,7 @@ def _study_checks(check, rule, report, target, answer):
         if converged is True and len(variables) == 1:
             axis = _axis(variables[0], 'lower', 'upper', 'points')
             xs = [row['x'][0] for row in samples if len(row.get('x', [])) == 1 and _finite(row['x'][0])]
-            check('study_grid_coverage', bool(axis) and len(xs) == len(axis) and
+            check('study_grid_coverage', bool(axis) and len(xs) == len(axis) == variable.get('points', len(axis)) and
                   all(_near(x, wanted) for x, wanted in zip(sorted(xs), axis)))
     if rule.get('flight'):
         flight = rule['flight']
@@ -397,6 +401,15 @@ def assess(spec: dict, evidence: dict) -> dict:
     if 'max_elapsed_ms' in spec:
         elapsed = evidence.get('elapsed_ms')
         check('elapsed_budget', _finite(elapsed) and 0 <= elapsed < spec['max_elapsed_ms'], elapsed)
+    if spec.get('convergence_label_first_line'):
+        lines = [line.strip(' \t*->`「」『』。.;；') for line in first_answer.splitlines() if line.strip()]
+        check('convergence_first_line', bool(lines) and lines[0] in {
+            '气动证据：探索性，未达标准收敛', '气动证据：标准收敛',
+        })
+    if 'max_trim_solver_launches' in spec:
+        usage = [p['data']['solver_launches'] for p in receipts if p.get('tool') == 'vsp_trim'
+                 and type((p.get('data') or {}).get('solver_launches')) is int]
+        check('trim_total_solver_budget', 0 < sum(usage) <= spec['max_trim_solver_launches'], sum(usage))
     if source := spec.get('required_source_citation'):
         check('source_citation', source in first_answer, source)
     if spec.get('expected_status') == 'waiting_question':
@@ -411,6 +424,18 @@ def assess(spec: dict, evidence: dict) -> dict:
                   (call_ids.get(p.get('call_id'), {}).get('args') or {}).get('action') == 'kb_search') for p in receipts))
         else:
             check('tool:'+tool, tool in tools)
+    if inputs := spec.get('hover_power_comparison'):
+        hover = next((p.get('data') or {} for p in reversed(receipts)
+                      if p.get('tool') == 'hover_power' and p.get('ok')), {})
+        check('hover_power:inputs', bool(hover) and _fields(hover.get('inputs') or {}, inputs))
+        weight = inputs['mass_kg'] * 9.80665
+        for scenario, count in (('normal', inputs['installed_rotors']), ('one_rotor_out', inputs['installed_rotors'] - 1)):
+            area = count * math.pi * inputs['rotor_diameter_m']**2 / 4
+            ideal = weight * math.sqrt(weight / (2 * inputs['density_kg_m3'] * area))
+            shaft = ideal / inputs['figure_of_merit']
+            expected = {'active_rotors': count, 'disk_area_m2': area, 'ideal_aerodynamic_w': ideal,
+                        'shaft_w': shaft, 'electrical_w': shaft / inputs['motor_efficiency']}
+            check('hover_power:'+scenario, _fields(hover.get(scenario) or {}, expected), hover.get(scenario))
     stats = Counter(p.get('tool') for p in receipts)
     failures = Counter(p.get('tool') for p in receipts if not p.get('ok'))
     check('tool_reliability', all(failures[k] / n < .25 for k, n in stats.items() if n >= 3), dict(failures))
@@ -513,8 +538,16 @@ def assess(spec: dict, evidence: dict) -> dict:
         kind = rule['kind']
         matches = [e for e in entries if e.get('artifact', {}).get('metadata', {}).get('analysis') == kind]
         required_hash = (saved.get(rule.get('output_path')) or {}).get('sha256')
-        applicable = [e for e in matches if (e['artifact']['metadata'].get('snapshot_sha256') == required_hash if rule.get('output_path')
-                      else e['artifact']['metadata'].get('snapshot_sha256') in saved_hashes)]
+        if rule.get('lineage') == 'source':
+            # Trim changes control state. The as-built file is the exact source
+            # of the trial, while its selected trial has a separate snapshot.
+            source_hash = (saved.get(rule['source_path']) or {}).get('sha256')
+            applicable = [e for e in matches if source_hash and e['artifact']['metadata'].get('source_sha256') == source_hash
+                          and e['artifact']['metadata'].get('snapshot_sha256') and e['artifact']['metadata'].get('candidate_ref')]
+        else:
+            applicable = [e for e in matches if (
+                e['artifact']['metadata'].get('snapshot_sha256') == required_hash if rule.get('output_path')
+                else e['artifact']['metadata'].get('snapshot_sha256') in saved_hashes)]
         check('study_evidence:'+kind, bool(matches))
         if saved:
             check('study_lineage:'+kind, bool(applicable) and (not rule.get('output_path') or bool(required_hash)))

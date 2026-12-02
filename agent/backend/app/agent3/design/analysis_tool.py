@@ -235,11 +235,15 @@ def _normalize_native_options(options: NativeOptions) -> NativeOptions:
         return options
     inputs = dict(options.inputs)
     prop = inputs.get("PropID")
+    if prop is None and options.prop_id:
+        prop = inputs["PropID"] = NativeInput(type="string", values=[options.prop_id])
     if prop is None or prop.type != "string" or len(prop.values) != 1 or not isinstance(prop.values[0], str) or not prop.values[0]:
         raise ValueError(
             "blade_element requires inputs.PropID={type:'string',values:[native geometry ID]}. "
             "The tool supplies ExportBEMFlag=1 and a /work output path."
         )
+    if options.prop_id and prop.values[0] != options.prop_id:
+        raise ValueError("prop_id and inputs.PropID must identify the same native propeller")
     file_input = inputs.get("BEMFileName")
     if file_input is None:
         inputs["BEMFileName"] = NativeInput(type="string", values=["/work/blade_element.bem"])
@@ -392,7 +396,7 @@ def analysis_digest(evidence: dict[str, Any], products: list[dict[str, Any]]) ->
             rows.append({
                 "alpha_deg": value("FC_AoA_"), "beta_deg": value("FC_Beta_"),
                 "CL": value("CL_Total"), "CD": value("CD_Total"), "CMy": value("CMy_Total"),
-                "CL_alpha": value("CL_Alpha"), "CMy_alpha": value("CMy_Alpha"),
+                "CL_alpha": value("CL_Alpha"), "CMy_alpha": value("CMy_Alpha"), "CMm_alpha": value("CMm_Alpha"),
                 "X_np": value("X_np"), "SM": value("SM"),
                 "Cl_beta": value("CMl_Beta"), "Cn_beta": value("CMn_Beta"),
                 "Cmq": value("CMm_q"), "Cnr": value("CMn_r"),
@@ -457,6 +461,24 @@ def _verify_export_product(name: str, data: bytes) -> dict[str, Any]:
     """Inspect exported CAD bytes deterministically so callers get real non-empty proof."""
     ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
     size = len(data)
+    if ext == "bem":
+        header = dict(line.split(b":", 1) for line in data[:512].splitlines()[1:] if b":" in line)
+        try:
+            sections = int(header[b"Num_Sections"])
+            blades = int(header[b"Num_Blade"])
+            diameter = float(header[b"Diameter"])
+            normal = [float(value) for value in header[b"Normal"].split(b",")]
+        except (KeyError, ValueError):
+            return {"format": "bem", "valid_header": False, "size_bytes": size}
+        valid = (
+            data.startswith((b"...BEM Propeller...\n", b"...BEM Propeller...\r\n"))
+            and sections >= 2 and blades >= 1 and math.isfinite(diameter) and diameter > 0
+            and len(normal) == 3 and all(math.isfinite(value) for value in normal)
+        )
+        return {
+            "format": "bem", "valid_header": valid, "size_bytes": size,
+            **({"sections": sections, "blades": blades, "diameter": diameter, "normal": normal} if valid else {}),
+        }
     if ext == "stl":
         head = data[:256].lstrip()
         if head.startswith(b"solid") and b"facet normal" in data[:8192]:
@@ -537,7 +559,11 @@ def _analyze_one(tools, source, options: NativeOptions):
         raise _invalid_host(detail="Native analysis returned invalid JSON values") from error
     products = []
     for product, data in decoded:
-        verification = _verify_export_product(product.name, data) if receipt.analysis == "export_cad" else None
+        verification = (
+            _verify_export_product(product.name, data)
+            if receipt.analysis == "export_cad" or (receipt.analysis == "blade_element" and product.name.endswith(".bem"))
+            else None
+        )
         item = tools.save("native_analysis_product", data, {
             "name": product.name, "analysis": receipt.analysis,
             "source_ref": source.id, "snapshot_sha256": source.content_hash,
@@ -564,6 +590,8 @@ def _analyze_one(tools, source, options: NativeOptions):
             "Exported native CAD products are verified non-empty with SHA-256 and geometry counts in products[].verification; "
             "do not re-export or parse them in vsp_python."
             if receipt.analysis == "export_cad" and products
+            else "Use the BEM product receipt for bytes, hash and header. It describes geometry only. The file lives in the artifact, outside vsp_python."
+            if receipt.analysis == "blade_element" and products
             else "This analysis has no aerodynamic convergence grade."
         )
     )

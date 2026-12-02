@@ -47,7 +47,8 @@ def compact_python_data(data: dict[str, Any]) -> dict[str, Any]:
         for row in summary.get('wings', [])[:4]
     ]
     result['model_summary']['control_groups'] = [
-        {key: row[key] for key in ('id', 'name') if key in row}
+        {**{key: row[key] for key in ('id', 'name') if key in row},
+         'parameters': dict(list((row.get('parameters') or {}).items())[:6])}
         for row in summary.get('control_groups', [])[:4]
     ]
     stdout = data['stdout'].encode('utf-8')
@@ -100,10 +101,12 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
                     'vk.add_* returns a dict. Extract result["geom_id"] before passing it to controls, mass or sets. '
                     'Retry the whole build once on the same snapshot_ref.'
                 )
-            elif 'AttributeError' in message and "module 'openvsp'" in message:
+            elif 'AttributeError' in message and ("module 'openvsp'" in message or "'str' object has no attribute" in message):
                 error.next_action = (
-                    'Remove unsupported API calls and retry the complete build on the same snapshot_ref. '
-                    'Use vk.set_mass_props for all stored masses and vsp_inspect(action="candidate") for readback.'
+                    'Retry on the same snapshot_ref with the documented vk build calls and only required known native calls. '
+                    'Remove raw API probes, model clearing and file writes from the build. '
+                    'Read frozen controls and gains with vsp_inspect(action="candidate", include=["summary"]). '
+                    'For a mirrored pitch/roll surface build with vk.add_control_surface(..., mode="elevon").'
                 )
         raise
     if receipt.geometry_count != len(receipt.geometries):
@@ -127,6 +130,7 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
         "geometry_count": receipt.geometry_count, "geometries": metadata["geometries"],
         "stdout": receipt.stdout, "value": receipt.value, "profile": receipt.profile,
         "solver_launches": receipt.solver_launches,
+        "snapshot_unchanged": candidate.content_hash == source.content_hash,
         "model_summary": receipt.model_summary,
         "summary_error": receipt.summary_error,
         "artifact": _descriptor(candidate), "analysis_status": "not_run",

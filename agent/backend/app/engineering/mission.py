@@ -10,6 +10,7 @@ from typing import Literal
 from pydantic import Field, model_validator
 from .mission_types import Input, Positive, Nonnegative, Efficiency
 from .priors import EmptyMassRegression, empty_mass
+from .rotor import ideal_hover_power
 from app.agent3.atmosphere import standard_atmosphere
 
 G = 9.80665
@@ -185,7 +186,7 @@ def integrate_mission(a: MissionInput, mtow: float) -> dict:
                 shaft = thrust*segment.speed_mps/model.propeller_efficiency
             elif segment.mode == 'hover':
                 thrust = mass*G
-                shaft = thrust**1.5/math.sqrt(2*rho*segment.disk_area_m2)/segment.figure_of_merit
+                shaft = ideal_hover_power(thrust, rho, segment.disk_area_m2) / segment.figure_of_merit
             else:
                 thrust, shaft = 0.,segment.shaft_power_w
             max_power, max_thrust = max(max_power,shaft), max(max_thrust,thrust)

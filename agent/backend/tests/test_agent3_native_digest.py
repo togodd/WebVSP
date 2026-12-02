@@ -37,6 +37,7 @@ def _stability_evidence():
 def test_stability_digest_keeps_coefficients_and_stays_small():
     digest = analysis_digest(_stability_evidence(), [])
     assert digest["rows"][0]["CL"] == 0.12
+    assert digest["rows"][0]["CMm_alpha"] == 12.9
     assert digest["rows"][0]["X_np"] == 0.52
     assert digest["rows"][0]["Cmq"] == -64.0
     assert digest["convergence"]["max_log10_residual"] == -4.0
@@ -395,6 +396,35 @@ def test_export_cad_verification_populates_stl_counts_and_digest_metadata():
     assert digest["products"][0]["verification"]["triangle_count"] == 2
     assert digest["products"][0]["verification"]["nonempty"] is True
     assert digest["products"][0]["size_bytes"] == len(ascii_stl)
+
+
+def test_bem_product_reports_native_header_and_rejects_nonfinite_values():
+    from app.agent3.design.analysis_tool import _verify_export_product
+
+    data = (
+        b"...BEM Propeller...\nNum_Sections: 12\nNum_Blade: 3\nDiameter: 1.600000\n"
+        b"Normal: 0.000000, 0.000000, -1.000000\n"
+    )
+    assert _verify_export_product("blade_element.bem", data) == {
+        "format": "bem", "valid_header": True, "size_bytes": len(data),
+        "sections": 12, "blades": 3, "diameter": 1.6, "normal": [0., 0., -1.],
+    }
+    invalid = data.replace(b"-1.000000", b"nan")
+    assert _verify_export_product("blade_element.bem", invalid)["valid_header"] is False
+
+
+def test_blade_element_accepts_prop_id_and_rejects_conflicting_native_binding():
+    from app.agent3.design.analysis_tool import NativeOptions, _normalize_native_options
+
+    args = NativeOptions(analysis="blade_element", prop_id="native-prop")
+    resolved = _normalize_native_options(args)
+    assert resolved.inputs["PropID"].values == ["native-prop"]
+    assert resolved.inputs["ExportBEMFlag"].values == [1]
+    assert resolved.inputs["BEMFileName"].values == ["/work/blade_element.bem"]
+    conflict = NativeOptions(analysis="blade_element", prop_id="native-prop",
+                             inputs={"PropID": {"type": "string", "values": ["another-prop"]}})
+    with pytest.raises(ValueError, match="same native propeller"):
+        _normalize_native_options(conflict)
 
 
 

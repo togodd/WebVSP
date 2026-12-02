@@ -51,6 +51,51 @@ def test_identical_expensive_calls_are_refused_with_the_previous_result():
     assert "26f1027a3cfb" in repeat.error
 
 
+def test_verified_failed_trim_blocks_identical_solver_dispatch():
+    from app.agent3.models import ToolCall
+
+    registry = Registry()
+    dispatched = []
+
+    def trim(args):
+        dispatched.append(args)
+        return ToolResult(call_id="", ok=False, summary="Residual screen failed", data={
+            "run_id": "failed-trim", "solver_launches": 4, "solver_usage_verified": True,
+        })
+
+    registry.register(ToolSpec(name="vsp_trim", description="trim", family="test", effect="artifact"), trim)
+    registry.apply_run_guard(runtime())
+    first = ToolCall(id="trim1", name="vsp_trim", arguments={"wake_iterations": 8})
+    assert registry.execute(first, "t").data["solver_launches"] == 4
+    retry = registry.execute(first.model_copy(update={"id": "trim2"}), "t")
+    assert retry.data["code"] == "DUPLICATE_CALL"
+    assert retry.data["run_id"] == "failed-trim" and retry.data["solver_launches"] == 0
+    registry.execute(first.model_copy(update={"arguments": {"wake_iterations": 24}}), "t")
+    assert dispatched == [{"wake_iterations": 8}, {"wake_iterations": 24}]
+
+
+def test_identical_python_readback_on_unchanged_snapshot_is_not_dispatched_again():
+    from app.agent3.models import ToolCall
+
+    registry = Registry()
+    calls = []
+
+    def read(args):
+        calls.append(args)
+        return ToolResult(call_id="", ok=True, summary="Native readback", data={
+            "snapshot_unchanged": True, "solver_launches": 0, "candidate_ref": "frozen-readback",
+        })
+
+    registry.register(ToolSpec(name="vsp_python", description="Python", family="test", effect="artifact"), read)
+    registry.apply_run_guard(runtime())
+    call = ToolCall(name="vsp_python", arguments={"snapshot_ref": "base", "code": "print(vk.model_summary())"})
+    assert registry.execute(call, "t").ok
+    retry = registry.execute(call, "t")
+    assert retry.data["code"] == "DUPLICATE_CALL"
+    assert retry.data["candidate_ref"] == "frozen-readback"
+    assert calls == [call.arguments]
+
+
 def test_a_failed_expensive_call_does_not_consume_the_success_budget():
     run = runtime()
     attempts = []

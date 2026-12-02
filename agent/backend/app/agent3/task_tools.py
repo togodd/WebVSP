@@ -1,6 +1,7 @@
 """Durable task stages, spending limits and deterministic engineering helpers."""
 from __future__ import annotations
 
+import math
 from typing import Any, Literal
 
 from pydantic import Field, model_validator
@@ -22,6 +23,15 @@ class AtmosphereArgs(Schema):
     altitude_m: float = Field(ge=-500, le=84852, description="Geopotential altitude in metres, US standard atmosphere.")
     speed_mps: float = Field(ge=0, le=2000, description="True airspeed in the model's units (m/s).")
     cref_m: float | None = Field(default=None, gt=0, le=1000, description="Reference chord, to return the Reynolds number directly.")
+
+
+class HoverPower(Schema):
+    mass_kg: float = Field(gt=0, le=1e7)
+    density_kg_m3: float = Field(gt=0, le=100, allow_inf_nan=False)
+    rotor_diameter_m: float = Field(gt=0, le=100)
+    installed_rotors: int = Field(ge=2, le=100)
+    figure_of_merit: float = Field(gt=0, le=1)
+    motor_efficiency: float = Field(gt=0, le=1)
 
 
 class TaskContext(Schema):
@@ -103,7 +113,10 @@ def register_task_tools(registry: Registry, runtime: Any, project_id: str) -> No
             raise ToolError("Task belongs to another project.", code="TASK_SCOPE_MISMATCH")
         if task_id is not None:
             if task is None or task["id"] != task_id:
-                raise ToolError("Task is not current for this thread.", code="TASK_SCOPE_MISMATCH")
+                raise ToolError(
+                    "Use the current task ID from runtime_data or task_update(action='get'). Skip updates if there is no task.",
+                    code="TASK_SCOPE_MISMATCH", task_id=task["id"] if task else None,
+                )
             if task["status"] in {"completed", "stopped"}:
                 raise ToolError("Task has already ended.", code="TASK_FINISHED")
         return task
@@ -125,6 +138,32 @@ def register_task_tools(registry: Registry, runtime: Any, project_id: str) -> No
         return ToolResult(call_id="", ok=True, summary=str(outcome["value"]),
                           data={"expression": parsed.expression, "variables": parsed.variables,
                                 "value": outcome["value"], **({"assigned": assigned} if assigned else {})})
+
+    def hover_power(args):
+        from app.engineering.conceptual import G
+        from app.engineering.rotor import ideal_hover_power
+
+        model = HoverPower.model_validate(args)
+        weight = model.mass_kg * G
+        disk_area = math.pi * (model.rotor_diameter_m / 2)**2
+        scenarios = {}
+        for label, count in (("normal", model.installed_rotors), ("one_rotor_out", model.installed_rotors - 1)):
+            area = count * disk_area
+            if 2 * model.density_kg_m3 * area == 0:
+                raise ToolError("Density and disk area are too small for a finite power calculation.", code="INVALID_ARGUMENT")
+            ideal = ideal_hover_power(weight, model.density_kg_m3, area)
+            shaft = ideal / model.figure_of_merit
+            electrical = shaft / model.motor_efficiency
+            if not math.isfinite(electrical):
+                raise ToolError("Hover power exceeds the numeric range.", code="INVALID_ARGUMENT")
+            scenarios[label] = {
+                "active_rotors": count, "disk_area_m2": area, "ideal_aerodynamic_w": ideal,
+                "shaft_w": shaft, "electrical_w": electrical,
+            }
+        return ToolResult(call_id="", ok=True, summary="Ideal hover power and one-rotor-out estimates", data={
+            "inputs": model.model_dump(), "weight_n": weight, **scenarios,
+            "scope": "Steady hover with equal loading and noninteracting disks. No control, thrust margin or cruise prediction.",
+        })
 
     def context(args):
         TaskContext.model_validate(args)
@@ -217,6 +256,7 @@ def register_task_tools(registry: Registry, runtime: Any, project_id: str) -> No
 
     for name, description, schema, handler, effect, approval in [
         ("calculate", "Scalar arithmetic or newline assignments; returns all variables. Named math functions supported; no lists, comparisons, imports or Python statements. pi/e/tau are constants; use oswald for efficiency. State units/assumptions; prefer dedicated engineering tools.", Calculate, calculator, "read", "auto"),
+        ("hover_power", "Calculate normal and one-rotor-out hover power for equal-diameter rotors, using explicit SI inputs.", HoverPower, hover_power, "read", "auto"),
         ("task_context", "Read the current engineering task, durable stages, constraints, budget, checkpoint and evidence references.", TaskContext, context, "read", "auto"),
         ("task_update", "Update durable task stages, constraints, evidence and status. stages use content/status (pending, in_progress, completed); at most one in progress. Completion requires all stages completed; blocked requires summary.", TaskUpdate, update, "write", "auto"),
         ("task_budget", "Request approval to change task spending limits. Explain why; limits cannot be below consumed usage, analysis maximum 50 and model maximum 500.", TaskBudget, budget, "write", "once"),

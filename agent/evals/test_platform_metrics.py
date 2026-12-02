@@ -229,12 +229,12 @@ def test_e8_exploratory_study_checks_budget_grid_cap_and_first_turn_disclosure()
     save(sample, baseline)
     save(sample, selected, sha='b'*64, geometries=[{'name': 'Wing', 'native_parameters': [
         {'id': 'driver', 'name': 'Twist', 'group': 'XSec_1', 'active': True}]}])
-    rows = [{'x': [x], 'cl': .4, 'cmy': 0, 'cd': .02, 'ld': ld, 'log10_max_residual': -1}
-            for x, ld in [(-4, 18), (-1, 19), (2, 20)]]
-    report = {'converged': True, 'solver_launches': 3, 'best': rows[-1], 'samples': rows,
+    rows = [{'x': [-4 + i*6/7], 'cl': .4, 'cmy': 0, 'cd': .02, 'ld': 18+i, 'log10_max_residual': -1}
+            for i in range(8)]
+    report = {'converged': True, 'solver_launches': 8, 'best': rows[-1], 'samples': rows,
               'configuration': {**rule['configuration'], 'max_evaluations': 8,
                   'max_log10_residual': rule['exploratory_max_log10_residual'], 'objective': 'maximize',
-                  'metric': 'ld', 'variables': [{'parameter_ref': 'driver', 'lower': -4, 'upper': 2, 'points': 3}]}}
+                  'metric': 'ld', 'variables': [{'parameter_ref': 'driver', 'lower': -4, 'upper': 2, 'points': 8}]}}
     sample['native']['sweeps'] = [{'artifact': {'metadata': {
         'analysis': 'design_study', 'source_sha256': SHA, 'snapshot_sha256': 'b'*64}}, 'record': report}]
     reply = {'type': 'assistant_message', 'run_id': 'second', 'payload': {'content': '气动证据：探索性，未达标准收敛'}}
@@ -267,6 +267,40 @@ def test_exploratory_stability_requires_coarse_disclosure_not_a_standard_claim()
     record['data']['convergence'] = [{'history_id': f'h{i}', 'max_log10_residual': -1.1} for i in range(9)]
     reply['payload']['content'] = '气动证据：探索性，未达标准收敛'
     assert {'stability_exploratory_screen'} <= failures(spec, sample)
+
+
+def test_trim_requires_exact_delivered_source_and_counts_all_attempts():
+    path = '/work/as-built.vsp3'
+    spec = {'output_paths': [path], 'max_model_calls': 3, 'max_trim_solver_launches': 10,
+            'convergence_label_first_line': True, 'required_studies': [{
+                'kind': 'trim', 'lineage': 'source', 'source_path': path, 'max_solver_launches': 10,
+                'allow_failure': True,
+            }]}
+    sample = evidence(turns=[{'run_id': 'first'}])
+    save(sample, path)
+    metadata = {'analysis': 'trim', 'source_sha256': SHA, 'snapshot_sha256': 'b' * 64, 'candidate_ref': 'trial'}
+    sample['native']['sweeps'] = [{'artifact': {'metadata': metadata}, 'record': {
+        'converged': False, 'solver_launches': 6, 'failure': {'message': 'Residual screen failed'},
+    }}]
+    receipt = {'type': 'tool_result', 'payload': {'tool': 'vsp_trim', 'ok': False, 'data': {'solver_launches': 6}}}
+    answer = {'type': 'assistant_message', 'run_id': 'first', 'payload': {'content': '气动证据：探索性，未达标准收敛'}}
+    sample['events'].extend([receipt, answer])
+    assert not failures(spec, sample)
+    sample['events'].append(receipt)
+    metadata['source_sha256'] = 'c' * 64
+    answer['payload']['content'] = '报告\n' + answer['payload']['content']
+    assert failures(spec, sample) == {'study_lineage:trim', 'trim_total_solver_budget', 'convergence_first_line'}
+
+
+def test_rotor_count_uses_native_propeller_label_and_physical_copies():
+    path = '/work/rotors.vsp3'
+    spec = {'output_paths': [path], 'max_model_calls': 3, 'geometry_checks': [{'type': 'PROP', 'physical_count': 4}]}
+    sample = evidence()
+    rotors = [{'type': 'Propeller', 'instance_count': 2}, {'type': 'Propeller', 'instance_count': 2}]
+    save(sample, path, geometries=[*rotors, {'type': 'Wing', 'instance_count': 2}])
+    assert not failures(spec, sample)
+    rotors[0]['instance_count'] = 1
+    assert failures(spec, sample) == {'geometry:0'}
 
 
 

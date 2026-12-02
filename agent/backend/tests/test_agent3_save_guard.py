@@ -64,8 +64,8 @@ class ScriptedModel(BaseChatModel):
         return self._requests
 
 
-def _save_call(call_id="save", path=PATH):
-    return {"id": call_id, "name": "workspace", "args": {"action":"save_candidate", "candidate_ref": CANDIDATE, "path": path}}
+def _save_call(call_id="save", path=PATH, ref=CANDIDATE):
+    return {"id": call_id, "name": "workspace", "args": {"action":"save_candidate", "candidate_ref": ref, "path": path}}
 
 
 def _model(*calls):
@@ -108,6 +108,23 @@ def _turn(client, thread, text="Save the stored candidate only."):
 
 def _events(events, event_type):
     return [event for event in events if event["type"] == event_type]
+
+
+def test_save_frozen_baseline_uses_its_exact_bytes(bench):
+    from app.agent3.design_tools import _BASE_TYPE
+
+    client, state, thread, host = bench
+    project = state.a3store.get_thread(thread).project_id
+    base = "base_" + "a" * 32
+    state.database.save_artifact(state.artifacts.create(
+        artifact_id=base, project_id=project, artifact_type=_BASE_TYPE, data=BYTES,
+    ))
+    host.results[PAGE_SAVE] = VERIFIED
+    state.a3llm_override = _model(_save_call(ref=base))
+    _, events = _turn(client, thread)
+    (result,) = _events(events, "tool_result")
+    assert result["payload"]["data"]["candidate_ref"] == base
+    assert result["payload"]["data"]["durable_sha256"] == SHA256
 
 
 def _assert_notice(events, path=PATH):
@@ -213,8 +230,8 @@ def test_known_save_failures_still_reach_provider(bench, reply):
     _, events = _turn(client, thread)
 
     assert len(model.requests) == 2
-    assert isinstance(model.requests[1][-1], ToolMessage)
-    assert json.loads(model.requests[1][-1].content)["data"]["code"] == reply["code"]
+    (observation,) = [message for message in model.requests[1] if isinstance(message, ToolMessage)]
+    assert json.loads(observation.content)["data"]["code"] == reply["code"]
     (answer,) = _events(events, "assistant_message")
     assert answer["payload"]["content"] == MODEL_ANSWER
 

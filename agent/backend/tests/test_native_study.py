@@ -96,6 +96,18 @@ def test_grid_cannot_silently_choose_optimization_direction():
             variables=[{'parameter_ref':'twist', 'lower':-4., 'upper':2.}])
 
 
+def test_grid_defaults_to_the_exact_native_solve_budget():
+    from app.agent3.design.study_tool import StudyInput
+
+    args = dict(snapshot_ref='source', method='grid', metric='ld', objective='maximize', alpha_deg=2.,
+                variables=[{'parameter_ref': 'twist', 'lower': -4., 'upper': 2., 'points': 8}])
+    assert StudyInput(**args).max_evaluations == 8
+    args['metric'] = 'static_margin'
+    assert StudyInput(**args).max_evaluations == 16
+    with pytest.raises(ValueError, match='Grid exceeds evaluation budget'):
+        StudyInput(**args, max_evaluations=8)
+
+
 @pytest.mark.parametrize('residual', [-3., -1.])
 def test_complete_generated_trim_keeps_source_path_through_geometry_rebuilds(tmp_path, monkeypatch, capsys, residual):
     """Native API double exercises the full template, not a replacement solver."""

@@ -1,13 +1,13 @@
 ---
 name: openvsp-native-modeling
 description: Builds or edits native geometry, airfoils, control groups, mass and solver settings. Load before a new multi-part build or specialized geometry edits. Skip for read-only evidence or sizing.
-version: 6.5.0
+version: 6.6.0
 allowed-tools: []
 ---
 
 # Native OpenVSP modeling
 
-Use preimported vk. Build once on the blank base with the calls below. Enter lengths and masses in the declared units (no global setter), then save via workspace.
+Run only the required vk build calls on the blank base. Enter dimensions in the user's units. No unit setter. Deliver via workspace(save_candidate).
 
 Core signatures
 
@@ -27,6 +27,7 @@ Build pattern
 import openvsp as vsp
 wing = vk.add_wing("Wing", span=span, area=area)["geom_id"]
 tail = vk.add_wing("Tail", span=tail_span, area=tail_area, x=tail_x)["geom_id"]
+body = vk.add_fuselage("Body", length=length, max_width=width, max_height=height)["geom_id"]
 vk.add_control_surface(tail, "Elevator", mode="pitch")
 vk.set_mass_props(wing, mass_kg=wing_mass)
 vsp.SetSetName(3, "Lifting surfaces")
@@ -34,12 +35,15 @@ vsp.SetSetFlag(wing, 3, True)
 vsp.SetSetFlag(tail, 3, True)
 ```
 
-Use a string geom_id for controls, mass and sets. Omit cs_group for new groups. Use rotate_x=90 and sym="none" for a fin. For a specified projected span, keep dihedral_deg=0. Set all stored masses with vk.set_mass_props; CG uses local axes and mass_kg includes all copies. For kg use comp_mass with mass_mode="stored" and stored_mass_unit="kg".
+On a mirrored wing, bind both elevons with one call:
+`print(vk.add_control_surface(wing, "Elevon", mode="elevon")["groups"])`.
+Pitch is first. Omit cs_group. Fins use rotate_x=90, sym="none". Vertical props use normal=(0,0,1); omit rpm/ct/cp for BEM. Clear adjacent disks and wings. Stored mass includes all copies; CG is local.
 
-Use vsp_inspect for readback. Never call inspect.getsource(vk.*) or dump full vk.help()—all core signatures are above.
+Use receipt IDs. Read frozen gain values with vsp_inspect(candidate, include=["summary"]). Omit clear, file writes, raw probes and vk.help() dumps.
 
-For thin-only VLM use GeomSet=-1, ThinGeomSet=3 with just the lifting parts in set 3. Pass RefFlag=0, Sref, bref, cref, MachStart, ReCref, Vinf, Rho and WakeNumIter as needed. Set alpha range in vsp_analyze.
+Thin-only VLM (set 3 has lifting parts only):
+`vk.configure_vspaero(mode="vlm", ThinGeomSet=3, Sref=Sref, bref=bref, cref=cref, Xcg=Xcg, MachStart=mach, ReCref=re, Vinf=speed, Rho=rho, RefFlag=0)`.
 
-Station 0 is the root airfoil. rescale_wing couples projected_span and area. For leading edge use Sweep_Location=0; Sec_Sweep_Location must differ. Preserve protected parts, hierarchy, controls and sets. Readback must match dimensions and airfoils.
+Thin double-convex: airfoil={"type":"biconvex","tc":0.06}. Station 0 is root. rescale_wing couples span and area. Preserve hierarchy, controls and sets. Readback must match dimensions and profiles.
 
 References: parameters.md, geometry-patterns.md, recipes.md.

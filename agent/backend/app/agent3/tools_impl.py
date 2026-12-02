@@ -138,13 +138,13 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         from app.agent3.design_tools import register_design_tools
 
         def read_candidate(ref: str) -> dict[str, Any] | None:
-            """Bytes + digest of one stored design candidate, scoped to this project."""
-            from app.agent3.design_tools import CANDIDATE_TYPE
+            """Read one immutable design snapshot scoped to this project."""
+            from app.agent3.design_tools import CANDIDATE_TYPE, _BASE_TYPE
             artifacts = getattr(state, "artifacts", None)
             if artifacts is None:
                 return None
             for item in state.database.list_artifacts(project_id):
-                if item.id == ref and item.type == CANDIDATE_TYPE and item.project_id == project_id:
+                if item.id == ref and item.type in {CANDIDATE_TYPE, _BASE_TYPE} and item.project_id == project_id:
                     try:
                         data = artifacts.read_bytes(item.content_hash)
                     except OSError:

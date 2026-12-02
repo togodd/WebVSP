@@ -211,7 +211,10 @@ class EngineeringContextMiddleware(AgentMiddleware):
         if name == 'vsp_python':
             costs['solver'] = args.get('max_solver_launches', 0)
         if name in {'vsp_trim','vsp_study'}:
-            costs['solver']=args.get('max_evaluations',40)
+            from app.agent3.design.study_tool import StudyInput, TrimInput
+
+            study_type = TrimInput if name == 'vsp_trim' else StudyInput
+            costs['solver'] = study_type.model_validate(args).max_evaluations
             if name=='vsp_study' and {args.get('metric'),*(c.get('metric') for c in args.get('constraints',[]))} <= {'TotalArea','TotalSpan'}:
                 costs['solver']=0
         if name in {'vsp_analyze'}:

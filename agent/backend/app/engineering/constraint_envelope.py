@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 from app.agent3.atmosphere import standard_atmosphere
+from .rotor import ideal_hover_power
 
 G = 9.80665
 
@@ -37,9 +38,9 @@ def envelope(a, single_point):
         rho = standard_atmosphere(r.altitude_m)['density_kg_m3']
         weight = a.mass_kg * G * r.weight_fraction
         area = r.disk_area_m2
-        nominal = weight**1.5 / math.sqrt(2*rho*area) / r.figure_of_merit
+        nominal = ideal_hover_power(weight, rho, area) / r.figure_of_merit
         active_area = area * (r.rotor_count-1)/r.rotor_count
-        oei = weight**1.5/math.sqrt(2*rho*active_area)/r.figure_of_merit
+        oei = ideal_hover_power(weight, rho, active_area) / r.figure_of_merit
         available_oei = r.available_shaft_power_w * (r.rotor_count-1)/r.rotor_count * r.oei_power_factor
         transitions = []
         for point in r.transition_points:
@@ -47,7 +48,7 @@ def envelope(a, single_point):
             wing_lift = weight*point.wing_lift_fraction
             cl = wing_lift/(q*r.wing_area_m2)
             drag = q*r.wing_area_m2*(a.cd0+cl**2/(math.pi*a.oswald_efficiency*a.aspect_ratio))
-            rotor_power = (weight-wing_lift)**1.5/math.sqrt(2*rho*area)/r.figure_of_merit
+            rotor_power = ideal_hover_power(weight - wing_lift, rho, area) / r.figure_of_merit
             power = rotor_power+drag*point.speed_mps/a.propeller_efficiency
             transitions.append({'speed_mps':point.speed_mps,'wing_cl':cl,'shaft_power_w':power,
                                 'screening_feasible':cl<=a.cl_max and power<=r.available_shaft_power_w})

@@ -155,6 +155,20 @@ def _guarded(spec: ToolSpec, handler: Callable[[dict[str, Any]], ToolResult],
         # not by model_ref (a live model reference survives in-place edits).
         repeated = ((spec.cost == "expensive")
                     or spec.name in DETERMINISTIC_TOOLS or spec.name in STABLE_READS)
+        study = spec.name in {"vsp_trim", "vsp_study"}
+        if study and key in seen:
+            metrics["no_progress"] += 1
+            raise ToolError(
+                f"This exact native study already ran. Read its evidence with vsp_inspect(action='run', run_id={seen[key]!r}).",
+                code="DUPLICATE_CALL", run_id=seen[key], solver_launches=0, solver_usage_verified=True,
+            )
+        if spec.name == "vsp_python" and key in seen:
+            metrics["no_progress"] += 1
+            raise ToolError(
+                "The same Python already returned an unchanged snapshot. Use its readback or inspect the frozen candidate; "
+                "for native control gains, use vsp_inspect(action='candidate', include=['summary']).",
+                code="DUPLICATE_CALL", candidate_ref=seen[key], solver_launches=0, solver_usage_verified=True,
+            )
         build = spec.name in FAILURE_GUARDED_BUILDS
         # Successful no-change edits are replayable only for equivalent operations.
         no_change: dict[str, ToolResult] = runtime.__dict__.setdefault("_no_change_edits", {})
@@ -190,6 +204,13 @@ def _guarded(spec: ToolSpec, handler: Callable[[dict[str, Any]], ToolResult],
                 failures[failure_key] = failures.get(failure_key, 0) + 1
             raise
         changed = (result.data or {}).get("changed") if isinstance(result.data, dict) else None
+        if study and isinstance(result.data, dict) and result.data.get("solver_usage_verified") is True:
+            if run_id := result.data.get("run_id"):
+                seen[key] = run_id
+        if spec.name == "vsp_python" and result.ok and args.get("max_solver_launches", 0) == 0:
+            data = result.data or {}
+            if data.get("snapshot_unchanged") and data.get("solver_launches") == 0 and data.get("candidate_ref"):
+                seen[key] = data["candidate_ref"]
         if spec.name in MUTATIONS and result.ok and changed is not False:
             # A successful mutation can stale earlier reads; a reported no-op cannot.
             for stale in [item for item in seen if item.split("\0", 1)[0] in STABLE_READS]:

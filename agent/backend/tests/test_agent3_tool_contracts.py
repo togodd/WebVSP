@@ -168,12 +168,31 @@ def test_mass_sweep_batch_routes_aero_settings_to_the_sweep(tmp_path):
     assert sweep.analysis == 'vspaero_sweep' and sweep.settings['WakeNumIter'] == 16
 
 
+def test_hover_power_stages_use_each_area_and_efficiency_once(tmp_path):
+    reg = registry(tmp_path, False)
+    call = resolve_call(reg, ToolCall(name='engineering_math', arguments={
+        'action': 'hover_power', 'mass_kg': 200, 'density_kg_m3': 1.225,
+        'rotor_diameter_m': 1.6, 'installed_rotors': 4, 'figure_of_merit': .7, 'motor_efficiency': .9,
+    }))
+    result = reg.execute(call, 'thread')
+    assert result.ok, result
+    normal, oei = result.data['normal'], result.data['one_rotor_out']
+    assert (normal['active_rotors'], oei['active_rotors']) == (4, 3)
+    assert oei['disk_area_m2'] == pytest.approx(.75 * normal['disk_area_m2'])
+    assert normal['ideal_aerodynamic_w'] == pytest.approx(19568.07236)
+    assert normal['shaft_w'] == pytest.approx(27954.38909)
+    assert normal['electrical_w'] == pytest.approx(31060.43232)
+    assert oei['electrical_w'] == pytest.approx(35865.49792)
+
+
 def test_compact_shared_schema_resolves_unambiguous_inspection_and_batch_targets(tmp_path):
     reg = registry(tmp_path, True)
     read = resolve_call(reg, ToolCall(name='vsp_inspect', arguments={
         'action': 'candidate', 'candidate_ref': 'frozen', 'geometry_filter': {'geometry_id': 'wing'},
     }))
     assert read.arguments == {'candidate_ref': 'frozen', 'geometry_id': 'wing'}
+    aliased_read = resolve_call(reg, ToolCall(name='vsp_inspect', arguments={'action': 'geometry', **read.arguments}))
+    assert aliased_read.name == read.name and aliased_read.arguments == read.arguments
     edit = {'kind': 'rescale_wing', 'target': {'geometry_id': 'wing'}, 'projected_span': 5}
     batch = {'kind': 'batch_set_parameters', 'values': [{'parameter_ref': 'sweep', 'value': 15}]}
     args = {'action': 'edit', 'candidate_ref': 'frozen', 'operations': [edit, batch]}
