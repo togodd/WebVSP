@@ -177,6 +177,7 @@ def _shape_name(shape):
         'XS_ROUNDED_RECTANGLE', 'XS_FILE_AIRFOIL', 'XS_FOUR_SERIES',
         'XS_SIX_SERIES', 'XS_BICONVEX', 'XS_WEDGE', 'XS_CST_AIRFOIL',
         'XS_FIVE_DIGIT', 'XS_FIVE_DIGIT_MOD', 'XS_ONE_SIX_SERIES',
+        'XS_FOUR_DIGIT_MOD', 'XS_VKT_AIRFOIL', 'XS_AC25_773',
     ):
         if getattr(vsp, name, None) == shape:
             return name.removeprefix('XS_').lower()
@@ -345,13 +346,16 @@ def airfoil_profile(geom_id, station=None, include_points=False):
 
 
 def set_airfoil(geom_id, spec, stations=None):
-    """Apply a NACA 4/5/6, biconvex or wedge section and read it back.
+    """Apply a native airfoil family and read it back.
 
     ``stations`` selects native stations; the default is every station.
+    NACA 4/5/6, modified 4/5-digit, one-six-series, VKT, biconvex, wedge,
     CST, .dat files and explicit normalized upper/lower coordinates are supported.
+    File paths retain their original case inside the workspace.
     """
     requested_stations = stations
-    text = str(spec).strip().upper()
+    raw = str(spec).strip()
+    text = raw.upper()
     if isinstance(spec, dict):
         kind = str(spec.get("type", "")).lower()
         digits = str(spec.get("code", ""))
@@ -364,7 +368,7 @@ def set_airfoil(geom_id, spec, stations=None):
         kind = "naca" if text.startswith("NACA") else text.lower()
         digits = text[4:] if text.startswith("NACA") else text
         if kind.startswith("file:") or kind.endswith(".dat"):
-            spec = {"type": "dat_file", "path": text[5:] if kind.startswith("file:") else str(spec)}
+            spec = {"type": "dat_file", "path": raw[5:] if raw.lower().startswith("file:") else raw}
             kind = "dat_file"
     if kind in ("naca4", "4") or (kind == "naca" and len(digits) == 4) or (digits.isdigit() and len(digits) == 4):
         shape, thickness, camber, camber_loc = vsp.XS_FOUR_SERIES, int(digits[2:]) / 100.0, int(digits[0]) / 100.0, int(digits[1]) / 10.0
@@ -380,8 +384,24 @@ def set_airfoil(geom_id, spec, stations=None):
         shape, thickness, camber, camber_loc = vsp.XS_BICONVEX, float(spec.get("tc", 0.04)) if isinstance(spec, dict) else 0.04, 0.0, 0.4
     elif kind in ("wedge",):
         shape, thickness, camber, camber_loc = vsp.XS_WEDGE, float(spec.get("tc", 0.04)) if isinstance(spec, dict) else 0.04, 0.0, 0.4
+    elif kind in ("vkt", "vkt_airfoil"):
+        if not isinstance(spec, dict):
+            raise ValueError('VKT airfoil requires epsilon, kappa and tau_deg')
+        shape, thickness, camber, camber_loc = vsp.XS_VKT_AIRFOIL, None, None, None
+    elif kind in ("naca4_modified", "naca4_mod"):
+        if not isinstance(spec, dict):
+            raise ValueError('Modified four-digit airfoil requires a profile object')
+        shape, thickness, camber, camber_loc = vsp.XS_FOUR_DIGIT_MOD, None, None, None
+    elif kind in ("naca5_modified", "naca5_mod"):
+        if not isinstance(spec, dict):
+            raise ValueError('Modified five-digit airfoil requires a profile object')
+        shape, thickness, camber, camber_loc = vsp.XS_FIVE_DIGIT_MOD, None, None, None
+    elif kind in ("one_six_series", "1_six_series"):
+        if not isinstance(spec, dict):
+            raise ValueError('One-six-series airfoil requires a profile object')
+        shape, thickness, camber, camber_loc = vsp.XS_ONE_SIX_SERIES, None, None, None
     else:
-        raise ValueError("Unsupported airfoil profile %r; use NACA4/5/6, biconvex, wedge, or native coordinate loading." % (spec,))
+        raise ValueError("Unsupported airfoil profile %r; use a native family, VKT/CST definition, .dat file, or coordinate loading." % (spec,))
     expected_sides = None
     if kind == 'points':
         upper = []
@@ -411,6 +431,18 @@ def set_airfoil(geom_id, spec, stations=None):
             series = ['63','64','65','66','67','63A','64A','65A'].index(str(spec['series']))
             values.update(Series=series, IdealCl=camber)
             if series < 5: values['A'] = camber_loc
+        elif shape == vsp.XS_VKT_AIRFOIL:
+            values.update(Epsilon=spec['epsilon'], Kappa=spec['kappa'], Tau=spec['tau_deg'])
+        elif shape == vsp.XS_FOUR_DIGIT_MOD:
+            values.update(ThickChord=spec['thickness_ratio'], Camber=spec['camber'],
+                          CamberLoc=spec['camber_location'], ThickLoc=spec['thickness_location'],
+                          LERadIndx=spec['leading_edge_radius_index'])
+        elif shape == vsp.XS_FIVE_DIGIT_MOD:
+            values.update(ThickChord=spec['thickness_ratio'], IdealCl=spec['ideal_cl'],
+                          CamberLoc=spec['camber_location'], ThickLoc=spec['thickness_location'],
+                          LERadIndx=spec['leading_edge_radius_index'])
+        elif shape == vsp.XS_ONE_SIX_SERIES:
+            values.update(ThickChord=spec['thickness_ratio'], IdealCl=spec['ideal_cl'])
         for name, value in values.items():
             if value is None: continue
             parm = _api("GetXSecParm")(section, name)

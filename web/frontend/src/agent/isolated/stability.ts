@@ -28,6 +28,23 @@ export async function readStability(engine: IsolatedEngine, request: Extract<Wor
     if (lines.length !== 1 || !finite(value)) throw new Error(`Missing scalar stability setup ${name}`)
     return value
   }
+  // -acstab solves each requested alpha plus a one-degree perturbation and
+  // writes one aerodynamic-center block per alpha. Match those blocks back by
+  // the perturbed alpha instead of assuming a single alpha case.
+  const centers: Array<{ alpha: number; center: number[] }> = []
+  if (mode === 'pitch') {
+    const text = engine.fs.readFile(BASE + '.aerocenter.stab', { encoding: 'utf8' })
+    for (const block of text.split(/\*{20,}/)) {
+      const center = /Aerodynamic Center is at:\s*\(\s*([^,]+),\s*([^,]+),\s*([^)]+)\)/.exec(block)
+      if (!center) continue
+      const alpha = /AoA_\s+(-?\d+(?:\.\d+)?)\s+deg/.exec(block)
+      const values = center.slice(1).map(Number)
+      if (!alpha || !values.every(finite)) throw new Error('Invalid native aerodynamic center block')
+      centers.push({ alpha: Number(alpha[1]), center: values })
+    }
+    if (centers.length !== request.conditions.alpha_points)
+      throw new Error(`Expected ${request.conditions.alpha_points} native aerodynamic centers, found ${centers.length}`)
+  }
   const { value: ids } = await engine.call<{ value: string[] }>('liveResultValues', root, 'ResultsVec')
   const stability: IsolatedStabilityResult['stability'] = []
   const convergence: IsolatedStabilityResult['convergence'] = []
@@ -56,15 +73,13 @@ export async function readStability(engine: IsolatedEngine, request: Extract<Wor
         !near(scalar('FC_Bref_'), setup('Bref'), 1e-6) || !near(scalar('FC_Cref_'), setup('Cref'), 1e-6)) throw new Error('Stability flow/reference readback differs from native setup')
     if ((mode === '6dof' || mode === 'adjoint') && !names.some(name => /^CM[lmnxyz].*_(?:Alpha|Beta|p|q|r)$/i.test(name))) throw new Error('Native stability result contains no moment derivatives')
     if (mode === 'pitch') {
-      const text = engine.fs.readFile(BASE + '.aerocenter.stab', { encoding: 'utf8' })
-      const matches = [...text.matchAll(/Aerodynamic Center is at:\s*\(\s*([^,]+),\s*([^,]+),\s*([^)]+)\)/g)]
-      if (matches.length !== 1) throw new Error('Expected one unambiguous native aerodynamic center')
-      const center = matches[0].slice(1).map(Number)
-      if (!center.every(finite)) throw new Error('Nonfinite native aerodynamic center')
-      fields.AerodynamicCenter = center
+      const alpha = Number((fields.FC_AoA_ as number[])[0])
+      const matches = centers.filter(item => near(item.alpha, alpha, 2e-5))
+      if (matches.length !== 1) throw new Error('Native aerodynamic center has missing or duplicate alpha coverage')
+      fields.AerodynamicCenter = matches[0].center
       // CalculateAerodynamicCenter writes its header after the +1 degree
       // perturbation solve. Keep that native header and identify the base case.
-      fields.requested_alpha_deg = request.conditions.alpha_start_deg
+      fields.requested_alpha_deg = alpha - 1
       fields.alpha_perturbation_deg = 1
     }
     if (!['6dof', 'adjoint', 'pitch'].includes(mode) && !names.some(name => /CM|Cl|Cm|Cn/.test(name) && name !== 'FC_Cref_')) throw new Error('Missing native rate stability coefficients')

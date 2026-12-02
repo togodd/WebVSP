@@ -110,9 +110,15 @@ def sweep_record(result: Any, inputs: dict[str, Any]) -> dict[str, Any]:
     row_ids: set[str] = set()
     for index, row in enumerate(raw):
         expected = grid["alpha_start_deg"] + ((grid["alpha_end_deg"] - grid["alpha_start_deg"]) * index / max(points - 1, 1))
-        numeric = ("alpha_deg", "beta_deg", "mach", "reynolds", "cl", "cd", "ld", "log10_max_residual")
+        numeric = ("alpha_deg", "beta_deg", "mach", "reynolds", "cl", "cd", "log10_max_residual")
         if not isinstance(row, dict) or any(type(row.get(key)) not in {int, float} or not math.isfinite(row[key]) for key in numeric):
             raise ValueError("The isolated solver returned an invalid case")
+        # L/D is CL/CD. At a single zero-lift, inviscid point the native
+        # polar can contain 0/0; keep the row but leave L/D unknown rather
+        # than rejecting an otherwise valid coefficient set.
+        ld = row.get("ld")
+        if ld is not None and (type(ld) not in {int, float} or not math.isfinite(ld)):
+            raise ValueError("The isolated solver returned an invalid L/D")
         history = row.get("history_id")
         if not isinstance(history, str) or not history or history in row_ids or not math.isclose(row["alpha_deg"], expected, abs_tol=0.001):
             raise ValueError("The isolated solver history did not match the submitted grid")
@@ -123,7 +129,7 @@ def sweep_record(result: Any, inputs: dict[str, Any]) -> dict[str, Any]:
         forces = {key: row[key] for key in ("cfx", "cfy", "cfz", "cmx", "cmz") if key in row}
         if any(type(value) not in {int, float} or not math.isfinite(value) for value in forces.values()):
             raise ValueError("The isolated solver returned invalid force/moment components")
-        cases.append({"alpha": row["alpha_deg"], "cl": row["cl"], "cd": row["cd"], "ld": row["ld"], "cmy": cmy,
+        cases.append({"alpha": row["alpha_deg"], "cl": row["cl"], "cd": row["cd"], "ld": ld, "cmy": cmy,
                       **forces,
                       "mach": row["mach"], "beta": row["beta_deg"], "reynolds": row["reynolds"],
                       "residual": row["log10_max_residual"], "history_id": history,

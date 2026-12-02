@@ -47,6 +47,16 @@ def test_current_native_analysis_rejects_bad_physics_before_dispatch(tmp_path):
         assert error.value.data['effect_state'] == 'no_change'
 
 
+def test_bem_export_requires_an_explicit_propeller_id(tmp_path):
+    spec = next(s for s in model_specs(registry(tmp_path, True)) if s.name == 'vsp_analyze')
+    assert 'prop_id' in spec.parameters['$defs']['NativeOptions']['properties']
+    with pytest.raises(ToolError, match='BEM export requires'):
+        resolve_call(registry(tmp_path, True), ToolCall(name='vsp_analyze', arguments={
+            'snapshot_ref': 'frozen',
+            'options': {'analysis': 'export_cad', 'export_format': 'bem'},
+        }))
+
+
 def test_provider_schema_preserves_refs_and_all_action_constraints(tmp_path):
     from jsonschema import Draft202012Validator
     from langchain_core.utils.function_calling import convert_to_openai_tool

@@ -324,6 +324,30 @@ def test_stability_accepts_small_alpha_grids_while_combined_sweep_keeps_coverage
     assert stability.conditions.alpha_points == 1
 
 
+def test_pitch_aerocenter_accepts_multiple_alpha_cases_but_rate_modes_do_not():
+    from pydantic import ValidationError
+    from app.agent3.design.analysis_tool import AnalyzeInput
+
+    pitch = AnalyzeInput(snapshot_ref='source', options={
+        'analysis': 'vspaero_stability',
+        'stability_mode': 'pitch',
+        'conditions': {'alpha_start_deg': -2, 'alpha_end_deg': 4, 'alpha_points': 4},
+    })
+    assert pitch.options.conditions.alpha_points == 4
+    with pytest.raises(ValidationError, match='one native flight case'):
+        AnalyzeInput(snapshot_ref='source', options={
+            'analysis': 'vspaero_stability',
+            'stability_mode': 'roll_rate',
+            'conditions': {'alpha_start_deg': -2, 'alpha_end_deg': 4, 'alpha_points': 4},
+        })
+    with pytest.raises(ValidationError, match='Pitch aerodynamic-center mode'):
+        AnalyzeInput(snapshot_ref='source', options={
+            'analysis': 'vspaero_sweep',
+            'stability_mode': 'pitch',
+            'conditions': {'alpha_start_deg': 0, 'alpha_end_deg': 2, 'alpha_points': 2},
+        })
+
+
 def test_changed_wake_settings_do_not_reuse_a_coarse_receipt(monkeypatch):
     from types import SimpleNamespace
     from app.agent3.design import analysis_tool

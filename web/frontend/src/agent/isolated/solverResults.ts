@@ -15,7 +15,10 @@ export async function readSweepResults(
 ): Promise<IsolatedSweepResult> {
   const { call } = model
   const { conditions, settings = {}, name } = request
-  async function fields(id: string, names: readonly string[]) {
+  // VSPAERO writes L/D as CL/CD. At a single zero-lift, inviscid point it can
+  // be 0/0 and serialize as NaN even though every coefficient is valid.
+  const liftToDrag = (cl: number, cd: number) => finite(cl) && finite(cd) && cd !== 0 ? cl / cd : NaN
+  async function fields(id: string, names: readonly string[], lenient: readonly string[] = []) {
     const entries = await Promise.all(
       names.map(async (field) => {
         const { value } = await call<{ value: unknown[] }>('liveResultValues', id, field).catch(
@@ -25,7 +28,7 @@ export async function readSweepResults(
             )
           },
         )
-        if (Array.isArray(value) && value.length && !value.every(finite)) throw new Error(`VSPAERO non-finite result field ${field}`)
+        if (Array.isArray(value) && value.length && !value.every((item) => finite(item) || (lenient.includes(field) && typeof item === 'number'))) throw new Error(`VSPAERO non-finite result field ${field}`)
         if (!Array.isArray(value) || !value.length) {
           throw new Error(`Invalid VSPAERO result field ${field}`)
         }
@@ -145,7 +148,7 @@ export async function readSweepResults(
     'CMytot',
     'CFxtot', 'CFytot', 'CFztot', 'CMxtot', 'CMztot',
     'L_D',
-  ])
+  ], ['L_D'])
   if (Object.values(polar).some((column) => column.length !== count))
     throw new Error('VSPAERO polar is incomplete')
   const historyRows = await Promise.all(
@@ -175,7 +178,7 @@ export async function readSweepResults(
           'L/D',
           'log10( L2Residual )',
           'log10( MaxResidual )',
-        ])
+        ], ['L/D'])
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error)
         if (!/non-finite/.test(detail)) throw error
@@ -250,7 +253,7 @@ export async function readSweepResults(
         cdi_wake: h.CDiw[index],
         cmy: h.CMytot[index],
         cfx: h.CFxtot[index], cfy: h.CFytot[index], cfz: h.CFztot[index], cmx: h.CMxtot[index], cmz: h.CMztot[index],
-        ld: h['L/D'][index],
+        ld: finite(h['L/D'][index]) ? h['L/D'][index] : liftToDrag(h.CLtot[index], h.CDtot[index]),
         log10_l2_residual: h['log10( L2Residual )'][index],
         log10_max_residual: h['log10( MaxResidual )'][index],
         wake_iteration: h.WakeIter[index],
@@ -277,7 +280,8 @@ export async function readSweepResults(
       }
     }
     return { ...row, alpha_deg: wanted.alpha, beta_deg: wanted.beta, mach: polar.Mach[index], reynolds: wanted.reynolds,
-      cl: polar.CLtot[index], cd: polar.CDtot[index], cmy: polar.CMytot[index], ld: polar.L_D[index],
+      cl: polar.CLtot[index], cd: polar.CDtot[index], cmy: polar.CMytot[index],
+      ld: finite(polar.L_D[index]) ? polar.L_D[index] : liftToDrag(polar.CLtot[index], polar.CDtot[index]),
       cfx: polar.CFxtot[index], cfy: polar.CFytot[index], cfz: polar.CFztot[index], cmx: polar.CMxtot[index], cmz: polar.CMztot[index],
       force_recalculated: recalculated, convergence_reynolds: Number(sweepInputs.ReCref) }
   })

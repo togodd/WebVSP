@@ -80,18 +80,25 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
     const trim = nativeTrim
     nativeTrim = undefined
     if (trim) {
-      if (!pythonStudy || args.length !== 3) throw new Error('Native trim requires one ordinary isolated sweep')
-      const path = `${base}.vspaero`
-      let setup = fs.readFile(path, { encoding: 'utf8' })
-      for (const axis of ['Mach', 'AoA', 'Beta', 'ReCref']) {
-        const values = setup.split('\n').filter(line => line.startsWith(`${axis} = `))
-        if (values.length !== 1 || values[0].split('=')[1].split(',').length !== 1) throw new Error('Native trim requires a single flight case')
+      try {
+        if (!pythonStudy || args.length !== 3) throw new Error('Native trim requires one ordinary isolated sweep')
+        const path = `${base}.vspaero`
+        let setup = fs.readFile(path, { encoding: 'utf8' })
+        for (const axis of ['Mach', 'AoA', 'Beta', 'ReCref']) {
+          const values = setup.split('\n').filter(line => line.startsWith(`${axis} = `))
+          if (values.length !== 1 || values[0].split('=')[1].split(',').length !== 1) throw new Error('Native trim requires a single flight case')
+        }
+        for (const [key, value] of Object.entries({ TrimNumberOfIterations: trim.iterations, TrimCLRequired: trim.required_cl, TrimTolerance: trim.tolerance })) {
+          setup = setup.replace(new RegExp(`^${key}\\s*=.*$`, 'gm'), '') + `\n${key} = ${value}\n`
+        }
+        fs.writeFile(path, new TextEncoder().encode(setup))
+        args = ['-omp', '1', '-trim', base!]
+      } catch (error) {
+        // The Python study is waiting on this process ID. Without an explicit
+        // exit it would hang after a malformed trim setup or launch request.
+        vsp.processExit(id, 127)
+        throw error
       }
-      for (const [key, value] of Object.entries({ TrimNumberOfIterations: trim.iterations, TrimCLRequired: trim.required_cl, TrimTolerance: trim.tolerance })) {
-        setup = setup.replace(new RegExp(`^${key}\\s*=.*$`, 'gm'), '') + `\n${key} = ${value}\n`
-      }
-      fs.writeFile(path, new TextEncoder().encode(setup))
-      args = ['-omp', '1', '-trim', base!]
     }
     launches++
     const requestSettings = requestOptions()

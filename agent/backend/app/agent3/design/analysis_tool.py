@@ -49,6 +49,10 @@ class NativeOptions(Strict):
     fea_structure_id: Identifier | None = None
     inputs: dict[str, NativeInput] = Field(default_factory=dict, max_length=64)
     export_format: Literal["iges", "stl", "obj", "degen_geom", "svg", "dxf", "cart3d", "gmsh", "plot3d", "selig_airfoil", "iges_stitch", "bem"] | None = None
+    prop_id: Identifier | None = Field(
+        default=None,
+        description="Native PROP geometry ID written by export_cad with export_format='bem'.",
+    )
     set: int | None = Field(default=None, ge=0, le=999)
     flight_grid: FlightGrid | None = None
     stability_mode: Literal["6dof", "pitch", "adjoint", "roll_rate", "pitch_rate", "yaw_rate"] = "6dof"
@@ -69,6 +73,8 @@ class NativeOptions(Strict):
                     raise ValueError(f'Outside native VSPAERO limits: {key}')
         if self.settings and self.analysis not in {'vspaero_sweep', 'vspaero_stability', 'parasite_drag'}:
             raise ValueError(f'{self.analysis} does not accept options.settings; use typed options.inputs')
+        if self.analysis == 'export_cad' and self.export_format == 'bem' and not self.prop_id:
+            raise ValueError('BEM export requires options.prop_id (one native propeller geometry ID)')
         if self.settings and self.analysis == 'parasite_drag':
             known = {'GeomSet', 'UseModeFlag', 'LamCfEqnChoice', 'TurbCfEqnChoice',
                      'LengthUnit', 'VelocityUnit', 'TempUnit', 'AltLengthUnit', 'PresUnit',
@@ -118,9 +124,11 @@ class AnalyzeInput(Strict):
             count = math.prod(len(values or [0]) for values in [grid.beta_deg, grid.mach, grid.reynolds]) * (len(grid.control.deflection_deg) if grid.control else 1) * (self.options.conditions.alpha_points if self.options.conditions else 1)
             if count > 41:
                 raise ValueError('Flight grid exceeds 41 cases')
-        if self.options.stability_mode != '6dof':
+        if self.options.stability_mode not in {'6dof', 'pitch'}:
             if self.options.analysis != 'vspaero_stability' or (self.options.conditions and self.options.conditions.alpha_points != 1) or grid and any(len(values or [0]) > 1 for values in [grid.beta_deg, grid.mach, grid.reynolds]):
                 raise ValueError('Specialized stability modes require one native flight case')
+        if self.options.stability_mode == 'pitch' and self.options.analysis != 'vspaero_stability':
+            raise ValueError('Pitch aerodynamic-center mode requires vspaero_stability')
 
         requested = self.analyses or [self.options.analysis]
         aerodynamic = {"vspaero_sweep", "vspaero_stability"}

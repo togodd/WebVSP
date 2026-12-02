@@ -706,6 +706,30 @@ def test_scoped_report_previews_and_lists_missing_evidence_without_substitution(
     check_error(invoke(registry, "artifact_get", artifact_ref=report_ref, range={"start": 10_000}), "INVALID_RANGE")
 
 
+def test_sweep_record_keeps_zero_lift_case_with_undefined_ld():
+    from app.agent3.isolated_jobs import sweep_record
+    snapshot = 'a' * 64
+    record = sweep_record({
+        'snapshotSha256': snapshot,
+        'solverBuild': 'b' * 64,
+        'solver': {'exitCode': 0},
+        'rootId': 'root',
+        'sweepInputs': {},
+        'geometryInputs': {},
+        'cases': [{
+            'alpha_deg': 0, 'beta_deg': 0, 'mach': .1, 'reynolds': 1e6,
+            'cl': 0, 'cd': 0, 'ld': None, 'cmy': None,
+            'log10_max_residual': -4, 'history_id': 'history',
+        }],
+    }, {
+        'snapshot_sha256': snapshot, 'solver_build': 'b' * 64,
+        'conditions': {'alpha_start_deg': 0, 'alpha_end_deg': 0, 'alpha_points': 1},
+        'analysis_settings': {},
+    })
+    assert record['cases'][0]['ld'] is None
+    assert record['cases'][0]['cl'] == 0
+
+
 def test_unusable_sweep_record_cannot_serve_as_evidence(scope):
     state, _ = scope
     registry = registry_for(scope)

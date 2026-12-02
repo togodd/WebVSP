@@ -44,9 +44,18 @@ export async function applyAdvancedOperation(op: Advanced, model: ModelQueries, 
     await call('liveParmSetUpdate', span.id, '', op.projected_span)
     const [afterSpanArea, afterSpanChord] = await model.getParms([area.id, chord.id])
     if (!afterSpanArea?.value || !afterSpanChord?.value) throw new Error('Native wing rescale produced invalid dimensions')
-    await call('liveParmSetUpdate', chord.id, '', afterSpanChord.value * wantedArea / afterSpanArea.value)
+    const targetChord = afterSpanChord.value * wantedArea / afterSpanArea.value
+    await call('liveParmSetUpdate', chord.id, '', targetChord)
     const [actualSpan, actualArea, actualChord] = await model.getParms([span.id, area.id, chord.id])
-    if (!near(actualSpan.value!, op.projected_span, 1e-8) || !near(actualArea.value!, wantedArea, 1e-8)) throw new Error('Native wing span/area preservation failed')
+    const tolerance = (target: number) => 1e-5 * Math.max(1, Math.abs(target))
+    if (!finite(actualSpan.value) || !finite(actualArea.value) || !finite(actualChord.value) ||
+        !near(actualSpan.value, op.projected_span, tolerance(op.projected_span)) ||
+        !near(actualArea.value, wantedArea, tolerance(wantedArea)) || actualChord.value <= 0) {
+      throw new Error('Native wing span/area preservation failed')
+    }
+    state.checks.push({ id: span.id, name: 'TotalProjectedSpan', value: actualSpan.value })
+    state.checks.push({ id: area.id, name: 'TotalArea', value: actualArea.value })
+    state.checks.push({ id: chord.id, name: 'TotalChord', value: actualChord.value })
     details = { previous_projected_span: span.value, previous_area: area.value, projected_span: actualSpan.value, area: actualArea.value, total_chord: actualChord.value }
   } else if (op.kind === 'add_fea_struct') {
     const surfaceCount = await call<number>('liveNumMainSurfs', id)

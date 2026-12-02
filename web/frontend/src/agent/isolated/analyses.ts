@@ -91,6 +91,13 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
     const format = options.export_format ?? 'stl'
     const type = { iges: 14, stl: 2, obj: 20, svg: 18, dxf: 16, cart3d: 6, gmsh: 10, plot3d: 13, selig_airfoil: 21, iges_stitch: 26, bem: 15 }[format]
     if (type === undefined || !Number.isInteger(options.set ?? 0) || (options.set ?? 0) < 0) throw new Error('Invalid export format or set')
+    if (format === 'bem') {
+      if (!options.prop_id) throw new Error('BEM export requires an explicit native propeller geometry ID in prop_id')
+      const api = createModelQueries(call).api
+      await api('SetBEMPropID', 's', options.prop_id)
+      if (await api<string>('GetBEMPropID', 'S0') !== options.prop_id) throw new Error('Native BEM propeller binding did not read back')
+      inputs.PropID = options.prop_id
+    }
     await call('exportFile', `/work/model.${format}`, String(type), options.set ?? 0)
     inputs.Set = options.set ?? 0
   } else {
