@@ -43,12 +43,18 @@ try {
   assert.ok(names.some(n => n.endsWith('aero-case.adb')), 'VSPAERO wrote no .adb in /work: ' + names.join(','))
   console.log('PASS VSPAERO finished and wrote its results into /work')
 
-  await page.getByTestId('workspace-open').click()
-  await page.waitForSelector('.ws-row:has-text(".adb")', { timeout: 20000 })
+  const openWorkspace = async () => {
+    const button = page.getByTestId('workspace-open')
+    if (await button.getAttribute('aria-selected') !== 'true') await button.click()
+    await page.locator('#right-pane-workspace').waitFor({ state: 'visible', timeout: 20000 })
+  }
+  await openWorkspace()
   await page.reload()
   await page.waitForSelector('[data-ready="1"]', { timeout: 45000 })
-  await page.getByTestId('workspace-open').click()
-  await page.waitForSelector('.ws-row:has-text(".adb")', { timeout: 20000 })
+  await openWorkspace()
+  const afterReload = await files()
+  assert.ok(afterReload.some(name => name.endsWith('aero-case.adb')),
+    'The solver result did not survive a reload: ' + afterReload.join(','))
   console.log('PASS the solver result survives a reload')
   assert.deepEqual(errors, [])
 } finally {

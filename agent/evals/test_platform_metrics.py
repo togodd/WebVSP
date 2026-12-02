@@ -37,3 +37,24 @@ def test_exports_use_persisted_artifact_metadata_and_require_nonempty_hashes():
     product['size_bytes']=128
     product.pop('sha256')
     assert not assess(spec,evidence)['passed']
+
+def test_analysis_and_study_lineage_must_match_the_delivered_snapshot():
+    saved = 'a' * 64
+    spec = {'required_analyses': ['vspaero_sweep'], 'required_studies': [{'kind': 'trim', 'max_solver_launches': 10}], 'output_paths': ['/work/a.vsp3'], 'max_model_calls': 3}
+    evidence = {'status': 'done', 'audit': [{'kind': 'model_finished', 'metadata': {}}],
+        'events': [{'type': 'tool_result', 'payload': {'tool': 'workspace_save_candidate', 'ok': True,
+            'data': {'path': 'a.vsp3', 'durability_status': 'verified', 'effect_state': 'committed', 'durable_sha256': saved}}}],
+        'native': {
+            'sweeps': [
+                {'record': {'analysis': 'vspaero_sweep', 'snapshot_sha256': saved, 'data': {'cases': [{'cl': .4, 'cd': .02, 'log10_max_residual': -4}]}}},
+                {'artifact': {'metadata': {'analysis': 'trim', 'snapshot_sha256': saved}}, 'record': {'converged': True, 'solver_launches': 4,
+                    'configuration': {'tolerance': .001, 'alpha_bounds_deg': [-5, 10], 'deflection_bounds_deg': [-15, 15]},
+                    'residuals': {'cl': 0, 'cmy': 0}, 'alpha_deg': 2, 'deflection_deg': 0}},
+            ],
+            '/work/a.vsp3': {'geometry_count': 1, 'sha256': saved},
+        }}
+    assert assess(spec, evidence)['passed']
+    evidence['native']['sweeps'][0]['record']['snapshot_sha256'] = 'b' * 64
+    failed = {check['check'] for check in assess(spec, evidence)['checks'] if not check['passed']}
+    assert 'analysis_lineage:vspaero_sweep' in failed
+

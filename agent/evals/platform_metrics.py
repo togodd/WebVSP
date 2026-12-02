@@ -80,12 +80,20 @@ def assess(spec: dict, evidence: dict) -> dict:
         check('history_unchanged:'+path,bool(first) and first==(native.get('hashes_after') or {}).get(path))
     entries = native.get('sweeps',[])
     records = [r.get('record',{}) for r in entries]
+    saved_hashes = {item.get('sha256') for item in saved if item.get('sha256')}
     for analysis in spec.get('required_analyses',[]):
         matches = [r for r in records if r.get('analysis')==analysis]
         check('native_analysis:'+analysis, bool(matches) and all(r.get('snapshot_sha256') for r in matches))
+        if saved_hashes:
+            check('analysis_lineage:'+analysis,
+                  bool(matches) and all(r.get('snapshot_sha256') in saved_hashes for r in matches))
     for rule in spec.get('required_studies',[]):
         matches=[entry for entry in entries if entry.get('artifact',{}).get('metadata',{}).get('analysis')==rule['kind']]
         check('study_evidence:'+rule['kind'],bool(matches))
+        if saved_hashes:
+            check('study_lineage:'+rule['kind'], bool(matches) and all(
+                entry.get('artifact',{}).get('metadata',{}).get('snapshot_sha256') in saved_hashes
+                for entry in matches))
         for entry in matches:
             report=entry.get('record',{}); config=report.get('configuration',{})
             usage=report.get('solver_launches')
@@ -112,7 +120,10 @@ def assess(spec: dict, evidence: dict) -> dict:
         if r.get('analysis')=='vspaero_sweep':
             data = r.get('data') or {}
             rows = data.get('cases') or [row for run in data.get('runs',[]) for row in (run.get('data') or {}).get('cases',[])]
-            check('aero_finite_positive_drag',bool(rows) and all(type(row.get('cd')) in (int,float) and math.isfinite(row['cd']) and row['cd']>0 for row in rows))
+            check('aero_finite_positive_drag',bool(rows) and all(
+                type(row.get('cl')) in (int,float) and math.isfinite(row['cl'])
+                and type(row.get('cd')) in (int,float) and math.isfinite(row['cd']) and row['cd']>0
+                for row in rows))
             check('aero_convergence_evidence',bool(rows) and all(type(row.get('log10_max_residual')) in (int,float) and row['log10_max_residual']<=-2 for row in rows))
     return {'passed':all(c['passed'] for c in checks),'checks':checks,'model_calls':len(models),
         'solver_launches':sum(p.get('data',{}).get('solver_launches',0) or 0 for p in receipts if p.get('tool') in {'vsp_analyze','vsp_trim','vsp_study','vsp_python'}),

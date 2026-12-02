@@ -321,3 +321,36 @@ def test_builtin_skills_name_only_real_tools():
     for path in sorted(root.glob("*/SKILL.md")):
         seen.update(pattern.findall(path.read_text(encoding="utf-8")))
     assert seen - fields - tools == set(), f"skills name unknown tools: {sorted(seen - fields - tools)}"
+
+def test_every_executable_skill_recipe_matches_the_live_tool_contract(tmp_path):
+    """Skill JSON stays pasteable: validate it through the same resolver the model uses."""
+    import json
+    import re
+    from types import SimpleNamespace
+
+    from app.agent3.model_tools import resolve_call
+    from app.agent3.models import ToolCall
+    from app.agent3.store import AgentStore
+    from app.agent3.tools_impl import build_registry
+    from app.store.sqlite_store import Database
+
+    database = Database(tmp_path / "recipes.db")
+    database.init()
+    runtime = SimpleNamespace(
+        state=SimpleNamespace(database=database),
+        store=AgentStore(tmp_path / "agents.db"),
+        _browser_binding=True,
+        _browser_session="session",
+        browser_call=lambda *args, **kwargs: None,
+    )
+    registry = build_registry(runtime, "project")
+    recipes = []
+    for path in sorted((Path(__file__).resolve().parents[2] / "skills").glob("*/SKILL.md")):
+        text = path.read_text(encoding="utf-8")
+        for match in re.finditer(r'Recipe: ([a-z_]+)(?:\(action="([a-z_]+)"\))?\n```json\n(.*?)\n```', text, re.S):
+            recipes.append((path.parent.name, match.group(1), json.loads(match.group(3))))
+    assert len(recipes) >= 9
+    for skill, tool, payload in recipes:
+        resolved = resolve_call(registry, ToolCall(name=tool, arguments=payload))
+        assert resolved.name, skill
+
