@@ -1,7 +1,8 @@
 // Real provider + actual browser bridge. Requires a fresh temporary backend home.
 import assert from 'node:assert/strict'
 import { randomUUID, createHash } from 'node:crypto'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { performance } from 'node:perf_hooks'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from 'playwright-core'
 import { conventionalFixture, reopenModel } from './agent-platform-fixtures.mjs'
@@ -41,7 +42,7 @@ const selected = process.env.WEBVSP_EVAL_CASES?.split(',') ?? manifest.cases.map
 try {
   for (const input of manifest.cases.filter(c => selected.includes(c.id))) {
     const spec = input
-    const started = Date.now()
+    const started = performance.now()
     browser=await launch()
     const context = await browser.newContext({ serviceWorkers: 'block' })
     let thread, project, events = [], audit = [], status, page
@@ -77,6 +78,7 @@ try {
           await window.__webvspFileIO.openModel('/work/controlled-fixture.vsp3')
           return b64
         }, conventionalFixture())
+        await page.evaluate(() => window.__webvspIsolated.disposeIsolatedEngines())
         native.baseline = await reopenModel(context,origin,b64)
       }
       const session = await page.evaluate(() => window.__webvspFileIO.sessionId())
@@ -92,13 +94,13 @@ try {
       })
       native.hashes_before = await recordHashes()
       for (const text of spec.turns) {
-        const turnStarted=Date.now()
+        const turnStarted=performance.now()
         status = undefined
         const run = (await api(`/api/agent3/threads/${thread.id}/turns`, { text, browser_session_id: session, client_message_id: randomUUID() })).run
-        const deadline = Date.now() + Number(process.env.WEBVSP_EVAL_TIMEOUT_MS ?? 480000)
+        const deadline = performance.now() + Number(process.env.WEBVSP_EVAL_TIMEOUT_MS ?? 480000)
         const decided = new Set()
         let snapshot
-        while (Date.now() < deadline) {
+        while (performance.now() < deadline) {
           const row = await api(`/api/agent3/runs/${run.id}`)
           const task = (await api(`/api/agent3/threads/${thread.id}/engineering-task`)).task
           const currentThread=(await api(`/api/agent3/threads?project_id=${project.id}`)).find(t=>t.id===thread.id)
@@ -129,10 +131,12 @@ try {
           if (part.items.length < 250) break
           cursor = part.next_after
         }
-        turns.push({ run_id: run.id, status, elapsed_ms:Date.now()-turnStarted })
+        turns.push({ run_id: run.id, status, elapsed_ms:performance.now()-turnStarted })
         if(turns.length===1) native.hashes_after_turn_one=await recordHashes()
         if (status !== 'done') break
       }
+      // Release the agent's warm engines before opening the independent native oracle.
+      await page.evaluate(() => window.__webvspIsolated.disposeIsolatedEngines())
       // Read committed bytes from IDB, then reopen in a completely separate WASM module.
       const files = await page.evaluate(async () => {
         const db = await new Promise((resolve,reject) => { const r=indexedDB.open('webvsp-workspace'); r.onsuccess=()=>resolve(r.result); r.onerror=()=>reject(r.error) })
@@ -194,12 +198,14 @@ try {
       }
     } finally {
       const evidence = { case_id:spec.id, platform:'platform-v4', project_id:project?.id, thread_id:thread?.id,
-        elapsed_ms:Date.now()-started, status, turns, events, audit, native, approvals }
-      await writeFile(`${output}/${spec.id}.json`, JSON.stringify(evidence,null,2))
+        elapsed_ms:performance.now()-started, status, turns, events, audit, native, approvals }
+      const evidencePath = `${output}/${spec.id}.json`
+      await writeFile(`${evidencePath}.tmp`, JSON.stringify(evidence,null,2))
+      await rename(`${evidencePath}.tmp`, evidencePath)
       if (page && !page.isClosed()) await page.evaluate(() => window.__webvspIsolated?.disposeIsolatedEngines?.()).catch(() => {})
       await context.close()
       await browser.close()
-      console.log(`END ${spec.id} ${status} ${Math.round((Date.now()-started)/1000)}s`)
+      console.log(`END ${spec.id} ${status} ${Math.round((performance.now()-started)/1000)}s`)
       await delay(1000)
     }
   }

@@ -233,3 +233,36 @@ test('child exit files are transferred instead of cloned to the native worker', 
   await pending
   pool.dispose()
 })
+
+test('queued solver work starts only after the design heap and its Python child retire', async () => {
+  const designWorker = new FakeWorker(), solverWorker = new FakeWorker(), python = new FakeWorker()
+  const create = vi.fn()
+    .mockReturnValueOnce(designWorker as unknown as Worker)
+    .mockImplementationOnce(() => {
+      expect(designWorker.terminate).toHaveBeenCalledOnce()
+      expect(python.terminate).toHaveBeenCalledOnce()
+      return solverWorker as unknown as Worker
+    })
+  const pool = new IsolatedEnginePool(create, 60_000, () => python as unknown as Worker)
+  const design = pool.run(request(), 1000, undefined, undefined, { lane: 'design', recycleAfter: 8 })
+  designWorker.answer({ channel: 'child', type: 'open', id: 1, kind: 'python' })
+  const solve = pool.run(request(), 1000, undefined, undefined, { lane: 'solver', recycleAfter: 6 })
+  expect(create).toHaveBeenCalledOnce()
+  designWorker.answer()
+  await design
+  expect(create).toHaveBeenCalledTimes(2)
+  solverWorker.answer()
+  await solve
+  pool.dispose()
+})
+
+test('a queue of native snapshots is bounded by bytes as well as job count', async () => {
+  const worker = new FakeWorker()
+  const pool = new IsolatedEnginePool(() => worker as unknown as Worker)
+  const active = pool.run(request(), 1000).catch(() => {})
+  const bytes = new Uint8Array(32 * 1024 * 1024)
+  const waiting = Array.from({ length: 2 }, () => pool.run({ ...request(), bytes }, 1000).catch(() => {}))
+  await expect(pool.run({ ...request(), bytes: new Uint8Array(1) }, 1000)).rejects.toThrow('64 MiB')
+  pool.dispose()
+  await Promise.all([active, ...waiting])
+})

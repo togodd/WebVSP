@@ -144,6 +144,9 @@ def main():
             (args.output/'oom_guard.json').write_text(json.dumps({
                 'triggered': watchdog.reason is not None,
                 'reason': watchdog.reason,
+                'minimum_available_bytes': watchdog.min_available_observed,
+                'peak_process_tree_bytes': watchdog.peak_tree_bytes,
+                'peak_swap_growth_bytes': watchdog.peak_swap_growth_bytes,
             }, indent=2)+'\n')
             reports = []
             for spec in selected:

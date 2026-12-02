@@ -17,11 +17,11 @@ def test_meminfo_parser_rejects_missing_or_malformed_lines():
     assert parse_meminfo("MemAvailable: nope kB\n") is None
 
 
-def test_memory_guard_has_a_three_gib_threshold_and_fails_early(monkeypatch):
-    assert MIN_AVAILABLE_BYTES == int(3.5 * 1024 ** 3)
-    monkeypatch.setattr(guard, "available_memory_bytes", lambda: 4 * 1024 ** 3)
+def test_memory_guard_requires_more_than_four_gib(monkeypatch):
+    assert MIN_AVAILABLE_BYTES == 4 * 1024 ** 3 + 1
+    monkeypatch.setattr(guard, "available_memory_bytes", lambda: MIN_AVAILABLE_BYTES)
     guard.require_available_memory()
-    monkeypatch.setattr(guard, "available_memory_bytes", lambda: 1024 ** 3)
+    monkeypatch.setattr(guard, "available_memory_bytes", lambda: 4 * 1024 ** 3)
     with pytest.raises(SystemExit):
         guard.require_available_memory()
 
@@ -107,6 +107,8 @@ def test_memory_watchdog_triggers_on_low_memory_and_large_process_tree():
         swap=lambda: None,
     )
     assert healthy.check() is None
+    assert healthy.peak_tree_bytes == guard.WATCHDOG_MAX_TREE_RSS_BYTES - 1
+    assert healthy.min_available_observed == guard.WATCHDOG_MIN_AVAILABLE_BYTES * 2
 
 
 def test_overlong_tmp_paths_are_normalized():
@@ -204,7 +206,8 @@ def test_driver_failure_keeps_available_evidence_and_kills_before_cleanup(tmp_pa
     monkeypatch.setattr(case, "start_process", lambda *_a, **_kw: next(processes))
     monkeypatch.setattr(case, "wait_for_http", lambda *_a, **_kw: None)
     monkeypatch.setattr(case, "MemoryWatchdog", lambda *_a, **_kw: SimpleNamespace(
-        start=lambda: None, stop=lambda: steps.append("watchdog"), reason=None))
+        start=lambda: None, stop=lambda: steps.append("watchdog"), reason=None,
+        min_available_observed=5 * 1024 ** 3, peak_tree_bytes=100, peak_swap_growth_bytes=0))
     def terminate(active, timeout):
         assert active == [server, driver] and timeout == 40 and frozen.exists()
         steps.append("terminate")
@@ -227,3 +230,17 @@ def test_driver_failure_keeps_available_evidence_and_kills_before_cleanup(tmp_pa
     assert second['checks'][0]['detail'] == 'Browser driver exited 7'
     assert steps == ["watchdog", "terminate", "kill", "cleanup"]
     assert not frozen.exists()
+
+
+
+@pytest.mark.skipif(guard.sys.platform != "linux", reason="Linux parent-death signal")
+def test_native_child_guard_keeps_exit_status_and_process_group():
+    import subprocess
+    import sys
+
+    child = guard.start_process([sys.executable, "-c",
+        "import os, sys; print(os.getpid(), os.getpgrp()); sys.exit(3)"],
+        stdout=subprocess.PIPE, text=True)
+    output, _ = child.communicate(timeout=5)
+    assert child.returncode == 3
+    assert output.strip() == f"{child.pid} {child.pid}"

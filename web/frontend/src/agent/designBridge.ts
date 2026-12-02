@@ -1,3 +1,4 @@
+import { viewportEnabled } from '../viewport/renderPolicy'
 import { applyAgentDesignSnapshot, captureAgentDesignSnapshot, wasmRequest, WasmEngineError } from '../api/wasmEngine'
 import { createBrowserModelingService, ModelingError, type ModelIdentity } from '../modeling'
 import { runAgentAnalysis } from './analysisBridge'
@@ -169,7 +170,7 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
     const { buildIsolatedDesign, previewIsolatedDesign } = await import('./isolatedSweep')
         // Ask for the native tessellation in the same worker run so the viewport can
         // show every candidate as it is built, without a second job.
-        const result = await buildIsolatedDesign({ bytes, name }, args.operations as DesignOperation[], { display: true, signal })
+        const result = await buildIsolatedDesign({ bytes, name }, args.operations as DesignOperation[], { display: viewportEnabled(globalThis.location?.search ?? ''), signal })
         const snapshot = await encode(result.bytes)
         if (snapshot.snapshot_sha256 !== result.snapshotSha256) throw new Error('Candidate bytes failed integrity verification')
         if (result.meshes) {

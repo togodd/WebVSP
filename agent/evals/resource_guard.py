@@ -11,14 +11,15 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import threading
 import time
 import urllib.request
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
-MIN_AVAILABLE_BYTES = int(3.5 * 1024 ** 3)
-WATCHDOG_MIN_AVAILABLE_BYTES = int(3.5 * 1024 ** 3)
+MIN_AVAILABLE_BYTES = 4 * 1024 ** 3 + 1
+WATCHDOG_MIN_AVAILABLE_BYTES = MIN_AVAILABLE_BYTES
 WATCHDOG_MAX_TREE_RSS_BYTES = int(4.5 * 1024 ** 3)
 WATCHDOG_MIN_SWAP_FREE_BYTES = int(256 * 1024 ** 2)
 WATCHDOG_MAX_SWAP_GROWTH_BYTES = int(512 * 1024 ** 2)
@@ -54,24 +55,26 @@ def require_available_memory(minimum: int = MIN_AVAILABLE_BYTES) -> None:
         )
 
 
-def _die_with_parent() -> None:
-    """Linux child cleanup when the evaluation driver is killed abruptly."""
-    if os.name != "posix":
-        return
-    try:
-        import ctypes
-        import signal
-        ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, signal.SIGTERM)
-    except Exception:  # noqa: BLE001 - the group cleanup still applies on normal exits
-        pass
+def _exec_guarded_child(parent: int, command: list[str]) -> None:
+    """Arm parent-death handling after exec, outside the parent's Python threads."""
+    import ctypes
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(1, signal.SIGTERM, 0, 0, 0) != 0:  # PR_SET_PDEATHSIG
+        raise OSError(ctypes.get_errno(), "Could not set evaluation parent-death signal")
+    if os.getppid() != parent:
+        raise SystemExit(1)
+    os.execvpe(command[0], command, os.environ)
 
 
 def start_process(command: list[str], **kwargs) -> subprocess.Popen:
-    """Start a process in its own group so a timeout can reap it and its children."""
+    """Isolate each child group and arm Linux parent-death handling."""
     if os.name == "posix":
         kwargs.setdefault("start_new_session", True)
-        kwargs.setdefault("preexec_fn", _die_with_parent)
+    if sys.platform == "linux":
+        command = [sys.executable, str(Path(__file__).resolve()), str(os.getpid()), *command]
     return subprocess.Popen(command, **kwargs)
+
 
 
 def wait_for_http(process: subprocess.Popen, url: str, *, label: str, timeout: float,
@@ -140,7 +143,7 @@ def _children(pid: int) -> list[int]:
     """Children forked by any thread, not only the process leader."""
     found: set[int] = set()
     try:
-        tasks = Path(f"/proc/{pid}/task").iterdir()
+        tasks = list(Path(f"/proc/{pid}/task").iterdir())
     except OSError:
         return []
     for task in tasks:
@@ -159,7 +162,7 @@ def _group_members(pid: int) -> list[int]:
         return []
     members: list[int] = []
     try:
-        entries = Path("/proc").iterdir()
+        entries = list(Path("/proc").iterdir())
     except OSError:
         return members
     for entry in entries:
@@ -270,15 +273,22 @@ class MemoryWatchdog:
         self._swap_start = swap()
         self.on_trigger = on_trigger
         self.reason: str | None = None
+        self.min_available_observed: int | None = None
+        self.peak_tree_bytes = 0
+        self.peak_swap_growth_bytes = 0
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
     def check(self) -> str | None:
         available = self.memory()
-        if available is not None and available < self.min_available:
-            return f"MemAvailable {available / 1024 ** 3:.2f} GiB < {self.min_available / 1024 ** 3:.2f} GiB"
+        if available is not None:
+            previous = self.min_available_observed
+            self.min_available_observed = available if previous is None else min(previous, available)
+            if available < self.min_available:
+                return f"MemAvailable {available / 1024 ** 3:.2f} GiB is below the evaluation threshold"
         pids = [item.pid if hasattr(item, "pid") else int(item) for item in self.processes()]
         total = sum(self.rss(pid) for pid in pids)
+        self.peak_tree_bytes = max(self.peak_tree_bytes, total)
         if total > self.max_tree_rss:
             return f"process tree RSS {total / 1024 ** 3:.2f} GiB > {self.max_tree_rss / 1024 ** 3:.2f} GiB"
         swap = self.swap()
@@ -287,8 +297,11 @@ class MemoryWatchdog:
             if free < WATCHDOG_MIN_SWAP_FREE_BYTES:
                 return f"SwapFree {free / 1024 ** 2:.0f} MiB < {WATCHDOG_MIN_SWAP_FREE_BYTES / 1024 ** 2:.0f} MiB"
             start = self._swap_start
-            if start is not None and used - start[1] > WATCHDOG_MAX_SWAP_GROWTH_BYTES:
-                return f"swap use grew {(used - start[1]) / 1024 ** 2:.0f} MiB > {WATCHDOG_MAX_SWAP_GROWTH_BYTES / 1024 ** 2:.0f} MiB"
+            if start is not None:
+                growth = used - start[1]
+                self.peak_swap_growth_bytes = max(self.peak_swap_growth_bytes, growth)
+                if growth > WATCHDOG_MAX_SWAP_GROWTH_BYTES:
+                    return f"swap use grew {growth / 1024 ** 2:.0f} MiB > {WATCHDOG_MAX_SWAP_GROWTH_BYTES / 1024 ** 2:.0f} MiB"
         return None
 
     def start(self) -> None:
@@ -311,3 +324,7 @@ class MemoryWatchdog:
                 if self.on_trigger:
                     self.on_trigger(reason)
                 return
+
+
+if __name__ == "__main__":
+    _exec_guarded_child(int(sys.argv[1]), sys.argv[2:])

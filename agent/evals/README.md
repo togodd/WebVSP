@@ -51,6 +51,26 @@ require explicit `--repeat-cases E1 --repetitions 3`. Production backend ports a
 nonempty evaluation databases are refused. `--keep-frozen` preserves debugging data.
 Otherwise each child removes its own temporary home, including on startup failure.
 The driver waits for health to report that exact home before opening Chromium.
+Each case requires more than 4 GiB available before and after execution. Its
+`oom_guard.json` records the lowest available memory, peak process-tree memory
+and swap growth. Put `--output` on persistent storage to retain evidence across
+a restart.
+
+On Linux with a systemd user manager, the following scope caps memory, swap, tasks
+and CPU for the preview, browser, backend and their children.
+
+```sh
+systemd-run --user --scope -p MemoryHigh=2500M -p MemoryMax=3G \
+  -p MemorySwapMax=0 -p TasksMax=512 -p CPUQuota=300% \
+  agent/backend/.venv/bin/python agent/evals/run_platform_evals.py \
+  --cases E1,E2,E3,E4 --reasoning-effort none --timeout-ms 300000 \
+  --output ~/.local/state/webvsp/evals/platform-phase1
+```
+
+The provider-free [memory check](../../web/frontend/scripts/e2e/agent-platform-memory.mjs)
+runs native inspection and sweep requests concurrently against a built preview.
+It verifies one isolated engine at a time, matching snapshot hashes and zero
+isolated engines after disposal.
 
 [platform_metrics.py](platform_metrics.py) checks the manifest against actual events,
 durable hashes, independently reopened geometry, protected parts, native coefficients,

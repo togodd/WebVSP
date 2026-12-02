@@ -96,6 +96,7 @@ def main():
     results=[]
     for case in cases:
         for repetition in range(1,(args.repetitions if case in repeated else 1)+1):
+            require_available_memory()
             output=args.output/f'{case}-r{repetition}'
             print(f'BEGIN {case} repetition {repetition}',flush=True)
             command=platform_command(case, output, args.timeout_ms, source, keep_frozen=args.keep_frozen)+['--port',str(args.backend_port)]
@@ -107,6 +108,7 @@ def main():
             results.append({'case_id':case,'repetition':repetition,'driver_exit':code,'summary':summary,'directory':str(output)})
             (args.output/'matrix.json').write_text(json.dumps(results,ensure_ascii=False,indent=2)+'\n')
             print(f'END {case} repetition {repetition}: driver={code}',flush=True)
+            require_available_memory()
     cleanup_tree(source, keep=args.keep_frozen)
     if preview is not None:
         terminate_process(preview)

@@ -29,10 +29,14 @@ worker.onmessage = ({ data }) => {
   busy = true
   void run(data).then(
     (result) =>
-      { busy = false; worker.postMessage(
-        { result },
-        'bytes' in result ? [result.bytes.buffer] : 'meshes' in result ? result.meshes : [],
-      ) },
+      {
+        busy = false
+        const transfers = new Set<ArrayBuffer>()
+        if ('bytes' in result) transfers.add(result.bytes.buffer)
+        if ('meshes' in result) for (const mesh of result.meshes ?? []) transfers.add(mesh)
+        if ('products' in result) for (const product of result.products ?? []) transfers.add(product.bytes.buffer)
+        worker.postMessage({ result }, [...transfers])
+      },
     (error: unknown) =>
       { busy = false; worker.postMessage(serializeWorkerError(error)) },
   )

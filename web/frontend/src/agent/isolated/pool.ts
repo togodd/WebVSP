@@ -1,6 +1,10 @@
 import type { IsolatedResult, WorkerRequest, WorkerResponse, NativeProgress } from './types'
 import type { ChildCommand, ChildKind, ChildReply } from './childWorkers'
 
+const MAX_QUEUED_SNAPSHOT_BYTES = 64 * 1024 * 1024
+
+type WorkerPolicy = { lane: 'design' | 'solver'; recycleAfter: number }
+
 type Lease = {
   request: WorkerRequest
   resolve(result: IsolatedResult): void
@@ -10,6 +14,7 @@ type Lease = {
   timer: ReturnType<typeof setTimeout>
   timeoutMs: number
   onProgress?: (progress: NativeProgress) => void
+  policy?: WorkerPolicy
 }
 
 /** One warm native engine per lane. Execution deadlines start only after dispatch; queue waits are separately bounded.
@@ -18,6 +23,7 @@ type Lease = {
  */
 export class IsolatedEnginePool {
   private worker?: Worker
+  private lane?: WorkerPolicy['lane']
   private active?: Lease
   private queue: Lease[] = []
   private idle?: ReturnType<typeof setTimeout>
@@ -35,12 +41,15 @@ export class IsolatedEnginePool {
     this.recycleAfter = Math.max(1, Math.floor(recycleAfter))
   }
 
-  run(request: WorkerRequest, timeoutMs: number, signal?: AbortSignal, onProgress?: (progress: NativeProgress) => void): Promise<IsolatedResult> {
+  run(request: WorkerRequest, timeoutMs: number, signal?: AbortSignal, onProgress?: (progress: NativeProgress) => void, policy?: WorkerPolicy): Promise<IsolatedResult> {
     signal?.throwIfAborted()
     if (this.queue.length >= 16) return Promise.reject(new Error('Isolated engine queue is full'))
+    const queuedBytes = this.queue.reduce((total, lease) => total + lease.request.bytes.byteLength, 0)
+    if (queuedBytes + request.bytes.byteLength > MAX_QUEUED_SNAPSHOT_BYTES)
+      return Promise.reject(new Error('Isolated snapshot queue exceeds 64 MiB'))
     return new Promise((resolve, reject) => {
       const lease: Lease = {
-        request, resolve, reject, signal, onProgress,
+        request, resolve, reject, signal, onProgress, policy,
         abort: () => this.cancel(lease, signal?.reason ?? new DOMException('Isolated job cancelled', 'AbortError')),
         timeoutMs, timer: setTimeout(() => this.cancel(lease, new Error('Isolated engine queue deadline exceeded')), 240_000),
       }
@@ -71,12 +80,8 @@ export class IsolatedEnginePool {
     for (const child of this.children.values()) child.terminate()
     this.children.clear()
     this.worker = undefined
+    this.lane = undefined
     this.jobs = 0
-  }
-
-  /** Release an idle engine before another lane starts, without touching active work. */
-  retireIfIdle() {
-    if (!this.active && this.queue.length === 0) this.retire()
   }
 
   private cancel(lease: Lease, error: unknown) {
@@ -102,7 +107,7 @@ export class IsolatedEnginePool {
       this.jobs++
       lease.resolve(result!)
       // Native heaps cannot shrink. Bound retention even after successful jobs.
-      if (this.jobs >= this.recycleAfter) this.retire()
+      if (this.jobs >= (lease.policy?.recycleAfter ?? this.recycleAfter)) this.retire()
     }
   }
 
@@ -114,6 +119,8 @@ export class IsolatedEnginePool {
       this.idle = setTimeout(() => this.retire(), this.idleMs)
       return
     }
+    if (this.worker && this.lane !== lease.policy?.lane) this.retire()
+    this.lane = lease.policy?.lane
     this.active = lease
     clearTimeout(lease.timer)
     lease.timer = setTimeout(() => this.cancel(lease, new Error('Isolated job deadline exceeded')), lease.timeoutMs)
@@ -139,7 +146,7 @@ export class IsolatedEnginePool {
             this.active = undefined
             this.cleanup(lease)
             this.jobs += 1
-            if (this.jobs >= this.recycleAfter) this.retire()
+            if (this.jobs >= (lease.policy?.recycleAfter ?? this.recycleAfter)) this.retire()
             lease.reject(error)
           } else this.finish(undefined, error)
         }
