@@ -91,6 +91,8 @@ class InspectionReceipt(Strict):
     unmatched_parameter_names: list[Identifier] | None = Field(
         default=None, max_length=32
     )
+    # Native child geometry IDs when include=["children"] asked for them.
+    children: list[Identifier] | None = Field(default=None, max_length=128)
     # World-coordinate bounds of the queried geometry when include=["bbox"] asked for them.
     bbox: BBox | None = None
     # Every part's origin and headline totals, so one call describes the whole aircraft.

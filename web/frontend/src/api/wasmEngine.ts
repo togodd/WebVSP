@@ -415,6 +415,9 @@ export const GUARDED_OPS = [
   'guardedSetGeomName',
   'guardedDeleteGeom',
   'agentApplySnapshot',
+  'liveNumSets',
+  'liveSetName',
+  'liveGetSetFlag',
 ] as const
 export type GuardedOp = (typeof GUARDED_OPS)[number]
 

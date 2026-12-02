@@ -12,7 +12,11 @@ export async function runEngineeringRead(api: string, target: BrowserRunTarget, 
   if (api === GEOMETRY_INSPECT_V1_ROUTE) return runGeometryInspectV1(target, args, measurement)
   const service = createBrowserModelingService(measurement)
   try {
-    if (api === 'engineering_model_inspect') return await service.model.getInfo()
+    if (api === 'engineering_model_inspect') {
+      const info = await service.model.getInfo()
+      const sets = typeof service.sets === 'function' ? await service.sets(info.identity) : []
+      return { ...info, sets }
+    }
     if (api === 'engineering_model_open') {
       // Replacing the live model discards unsaved edits, so the tool that reaches
       // this asks for explicit approval and the path must be an existing /work file.

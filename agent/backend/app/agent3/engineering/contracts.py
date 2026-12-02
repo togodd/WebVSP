@@ -293,12 +293,19 @@ class BrowserGeometry(Strict):
     shown: bool
 
 
+class BrowserSet(Strict):
+    index: int = Field(ge=0, le=999)
+    name: str
+    geometry_ids: list[Identifier] = Field(default_factory=list, max_length=512)
+
+
 class BrowserModel(Strict):
     identity: BrowserIdentity
     context: BrowserContext
     fileName: str
     geometries: list[BrowserGeometry]
     selectedGeometryIds: list[Identifier]
+    sets: list[BrowserSet] | None = Field(default=None, max_length=64)
 
 
 class BrowserParameter(Strict):

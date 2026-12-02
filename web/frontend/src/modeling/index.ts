@@ -100,7 +100,21 @@ export function createBrowserModelingService(measurement?: NativeJobMeasurement)
     const parameterWrite = createParameterWriteService({
       set: (owner, ownerId, parameterId, value) => call<{ actual: number }>(owner === 'geometry' ? 'geomSetParm' : 'xsecSetParm', ownerId, parameterId, value),
     }, controller.signal)
-    return { read: readScoped, parameter, write, parameterWrite, wing: createWingService({ geometry: readScoped.geometry, parameters: parameter }), fuselage: createFuselageService(readScoped.geometry, parameter), dispose }
+    const sets = async () => {
+      const count = await call<number>('liveNumSets')
+      const tree = await model()
+      const result: Array<{ index: number; name: string; geometry_ids: string[] }> = []
+      for (let index = 0; index < count; index += 1) {
+        const name = await call<string>('liveSetName', '', '', index)
+        const geometry_ids: string[] = []
+        for (const geom of tree.geoms) {
+          if (await call<boolean>('liveGetSetFlag', geom.id, '', index)) geometry_ids.push(geom.id)
+        }
+        result.push({ index, name, geometry_ids })
+      }
+      return result
+    }
+    return { read: readScoped, parameter, write, parameterWrite, sets, wing: createWingService({ geometry: readScoped.geometry, parameters: parameter }), fuselage: createFuselageService(readScoped.geometry, parameter), dispose }
   }
   async function run<T>(token: ModelIdentity, fn: (scope: ReturnType<typeof scoped>, token: ModelIdentity) => Promise<T>): Promise<T> {
     const t = identity(token), scope = scoped(t)
@@ -138,6 +152,7 @@ export function createBrowserModelingService(measurement?: NativeJobMeasurement)
       getSelection: (token: ModelIdentity) => run(token, (s) => s.read.model.getSelection()),
       getVisibleSurfaceBounds: (token: ModelIdentity) => run(token, (s) => s.read.model.getVisibleSurfaceBounds()),
     },
+    sets: (token: ModelIdentity) => run(token, (s) => s.sets()),
     geometry: {
       listTypes: (token: ModelIdentity) => run(token, (s) => s.read.geometry.listTypes()),
       list: (token: ModelIdentity) => run(token, (s) => s.read.geometry.list()),

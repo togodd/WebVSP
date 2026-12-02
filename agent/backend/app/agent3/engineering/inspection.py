@@ -203,6 +203,7 @@ class InspectionTools:
                 "selected_count": len(selected),
                 "geometry_count": len(snapshot.geometries),
                 "matching_count": len(geoms),
+                **({"sets": [item.model_dump() for item in snapshot.sets]} if snapshot.sets else {}),
                 "next_offset": end if end < len(geoms) else None,
             },
         )

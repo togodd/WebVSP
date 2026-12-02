@@ -53,3 +53,19 @@ def test_extremely_wide_digest_and_batch_stays_bounded_and_marks_reduction():
     assert truncated and len(content.encode()) <= 3500
     data = json.loads(content)
     assert data['truncated'] and data['data']['artifact_ref']=='full'
+
+
+def test_model_sets_and_candidate_children_are_validated_receipts():
+    from app.agent3.design.receipt_schemas import InspectionReceipt
+    from app.agent3.engineering.contracts import BrowserModel
+    model = BrowserModel.model_validate({
+        'identity': {'sessionId': 's', 'modelEpoch': '1'},
+        'context': {'sessionId': 's', 'engineRevision': 1, 'engineVersion': 'v'},
+        'fileName': 'x.vsp3', 'geometries': [], 'selectedGeometryIds': [],
+        'sets': [{'index': 3, 'name': 'Wing', 'geometry_ids': ['g1']}],
+    })
+    assert model.sets[0].geometry_ids == ['g1']
+    receipt = InspectionReceipt.model_validate({
+        'snapshot_sha256': 'a' * 64, 'children': ['g2'], 'total': 0,
+    })
+    assert receipt.children == ['g2']
