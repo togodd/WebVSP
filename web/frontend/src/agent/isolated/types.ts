@@ -1,3 +1,4 @@
+import type { GeometrySummary, PartSummary, VehicleSummary } from './inspectionSummary'
 import type { WingPlanform } from '../wingPlanform'
 
 export interface IsolatedSweepConditions {
@@ -270,7 +271,10 @@ export interface IsolatedDesignInspection {
     bbox?: { min: number[]; max: number[] }
     bbox_missing?: boolean
   }>
-  geometries?: DesignGeometry[]
+  geometries?: (DesignGeometry & { summary?: PartSummary })[]
+  semantic_summary?: GeometrySummary
+  vehicle_summary?: VehicleSummary
+  missing?: string[]
   surfaces?: DesignSurface[]
   geometry?: DesignGeometry
   section_id?: string

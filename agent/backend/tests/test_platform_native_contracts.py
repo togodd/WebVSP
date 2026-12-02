@@ -88,3 +88,35 @@ def test_projection_keeps_section_ids_when_parameter_pages_are_large():
     assert truncated and data['sections'] == [{'id': 'surface', 'xsecs': ['root', 'tip']}]
     assert data['geometry']['id'] == 'wing'
 
+
+
+def test_compact_native_summary_contracts_survive_projection():
+    from app.agent3.design.receipt_schemas import InspectionReceipt
+    from app.agent3.engineering.contracts import ModelInspect, SemanticGeometry
+
+    assert ModelInspect(include=['sets']).include == ['sets']
+    semantic = SemanticGeometry.model_validate({
+        'type': 'Wing', 'dimensions': {'TotalProjectedSpan': 5, 'TotalArea': 2.2},
+        'mass_properties': {'PointMass': 2}, 'drivers': {'XSec_1': {'Sweep': 15}},
+        'airfoils': [{'surface': 0, 'station': 0, 'shape': 7, 'Camber': .02}],
+    })
+    assert semantic.drivers['XSec_1']['Sweep'] == 15
+    catalog = {
+        'id': 'wing', 'name': 'Wing', 'type': 'Wing',
+        'summary': {'type': 'Wing', 'dimensions': {'TotalArea': 2.2}, 'control_count': 1}
+    }
+    receipt = InspectionReceipt.model_validate({
+        'snapshot_sha256': 'a' * 64, 'total': 1, 'geometries': [catalog],
+        'vehicle_summary': {
+            'named_sets': [{'index': 3, 'name': 'Lifting surfaces', 'geometry_ids': ['wing']}],
+            'control_groups': [{'id': 'flaps', 'name': 'Flaps', 'ActiveFlag': 1, 'gains': {'Surf_flap_0_Gain': 1}}],
+            'vspaero_brief': {'Sref': 2.2}, 'mass_scope': 'Stored point mass in kg',
+        },
+    })
+    data = receipt.model_dump(exclude_none=True)
+    data['geometries'][0]['drivers'] = [{'id': str(i), 'name': 'long' * 100} for i in range(40)]
+    output, truncated = project_output({'ok': True, 'data': data})
+    projected = json.loads(output)['data']
+    assert truncated and len(output.encode()) <= 3500
+    assert projected['geometries'] == [catalog]
+    assert projected['vehicle_summary'] == data['vehicle_summary']

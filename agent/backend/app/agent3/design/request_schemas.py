@@ -253,7 +253,7 @@ class InspectCandidate(CandidateRef):
     )
     geometry_id: Identifier | None = Field(
         default=None,
-        description="If omitted, list the candidate's geometries. Pass a returned ID to discover parameters and sections.",
+        description="Omit for the aircraft summary. Pass one ID for a geometry semantic summary or exact parameter_names.",
     )
     section: Section | None = None
     parameter_query: Identifier | None = Field(
@@ -263,7 +263,7 @@ class InspectCandidate(CandidateRef):
     include: list[Identifier] | None = Field(
         default=None,
         max_length=8,
-        description="Optional extras for candidate reads: bbox, children and native named sets.",
+        description="Optional extras: bbox, children, sets, summary.",
     )
     parameter_names: list[Identifier] | None = Field(
         default=None,

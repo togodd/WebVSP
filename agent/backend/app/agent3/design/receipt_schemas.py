@@ -11,8 +11,18 @@ from app.agent3.engineering_tools import (
     Strict,
 )
 
+from app.agent3.engineering.contracts import InspectionAirfoil, SemanticGeometry
+
 from .limits import _LocalRef, _MAX_OPERATIONS
 from .operation_schemas import Section
+
+
+class PartSummary(Strict):
+    type: Identifier
+    dimensions: dict[str, Number]
+    airfoil_brief: list[InspectionAirfoil] | None = Field(default=None, max_length=2)
+    control_count: int = Field(ge=0)
+    stored_mass_kg: Number | None = None
 
 
 class CatalogGeometry(Strict):
@@ -30,6 +40,7 @@ class CatalogGeometry(Strict):
     # True when this part's bounding box misses its parent: the numbers place it in
     # space next to the aircraft instead of on it.
     detached: bool | None = None
+    summary: PartSummary | None = None
 
 
 class CatalogParameter(Strict):
@@ -80,6 +91,21 @@ class InspectionSet(Strict):
     geometry_ids: list[Identifier] = Field(default_factory=list, max_length=512)
 
 
+class InspectionControlGroup(Strict):
+    id: Identifier
+    name: str
+    ActiveFlag: Number | None = None
+    gains: dict[str, Number]
+
+
+class VehicleSummary(Strict):
+    named_sets: list[InspectionSet] = Field(max_length=64)
+    control_groups: list[InspectionControlGroup] = Field(max_length=32)
+    vspaero_brief: dict[str, Number]
+    mass_scope: str
+    truncated: bool | None = None
+
+
 class InspectionReceipt(Strict):
     snapshot_sha256: str
     container_id: Identifier | None = None
@@ -87,6 +113,9 @@ class InspectionReceipt(Strict):
     parts: list[InspectPart] | None = Field(default=None, max_length=12)
     geometries: list[CatalogGeometry] | None = Field(default=None, max_length=50)
     geometry: CatalogGeometry | None = None
+    semantic_summary: SemanticGeometry | None = None
+    vehicle_summary: VehicleSummary | None = None
+    missing: list[str] | None = Field(default=None, max_length=64)
     section_id: Identifier | None = None
     surfaces: list[CatalogSurface] | None = None
     parameters: list[CatalogParameter] | None = Field(default=None, max_length=50)

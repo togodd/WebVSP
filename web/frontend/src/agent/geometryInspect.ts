@@ -1,13 +1,16 @@
-import { agentGeometryInspectV1, WasmEngineError } from '../api/wasmEngine'
-import type { NativeJobMeasurement } from '../api/bridgeMeasurement'
+import { agentGeometryInspectV1, pythonEngineCall, WasmEngineError } from '../api/wasmEngine'
+import { measureNativeJob, type NativeJobMeasurement } from '../api/bridgeMeasurement'
 import type { Geometry, ModelContext, ModelIdentity } from '../modeling/contracts'
 import type { EngineParameter } from '../modeling/parameterService'
 import type { BrowserRunTarget } from './workspaceBridge'
+import { createModelQueries } from './isolated/model'
+import { boundGeometrySummary, inspectGeometrySummary, readInspectionSets, type GeometrySummary } from './isolated/inspectionSummary'
 
 export const GEOMETRY_INSPECT_V1_ROUTE = 'engineering_geometry_inspect_v1'
 
 interface GeometryReadFields {
   geometry: Geometry
+  semantic_summary?: GeometrySummary
   section_id: string | null
   sections?: { id: string; xsecs: (string | { id: string; shape?: number; index?: number; kind?: 'rootAirfoilStation' | 'wingSection' })[] }[]
   parameters?: EngineParameter[]
@@ -113,6 +116,31 @@ export async function runGeometryInspectV1(target: BrowserRunTarget, args: Recor
     geometry, section_id: reply.section_id as string | null, sections, parameters, dimensions,
     missing: include.includes('constraints') && !missing.includes('driver_constraints') ? [...missing, 'driver_constraints'] : missing,
     ambiguous_parameter_names, unmatched_parameters, parameter_id_sample,
+  }
+  if (!names.length && !refs.length && /^(Wing|Fuselage|Prop)$/i.test(geometry.type)) {
+    try {
+      const model = createModelQueries(<T>(op: string, a?: string, b?: string, value?: number) =>
+        measureNativeJob(measurement, () => pythonEngineCall(op, a, b, value) as Promise<T>))
+      const [{ summary }, sets] = await Promise.all([
+        inspectGeometrySummary(model, geometry), readInspectionSets(model, [geometry.id], true),
+      ])
+      // The deployed engine exposes these read-only API calls separately. Verify that
+      // they all sampled the original model, including its revision, before publishing.
+      const checkFields = ['none', '', '', '0', '0', '0', '', '0', '0']
+      const checkPacket = `${checkFields.length};${checkFields.map(field => `${field.length}:${field}`).join('')}`
+      const check = await agentGeometryInspectV1(geometry_id, checkPacket, measurement)
+      if (isRecord(check) && check.modelEpoch !== modelEpoch) {
+        return fail('STALE_MODEL', 'The model changed during the semantic geometry read.')
+      }
+      if (!isRecord(check) || check.ok === false || check.engineRevision !== reply.engineRevision) {
+        result.missing = [...result.missing, 'semantic_summary_revision_changed']
+      } else {
+        summary.sets = sets.filter(set => set.geometry_ids.includes(geometry.id)).map(set => set.name)
+        result.semantic_summary = boundGeometrySummary(summary)
+      }
+    } catch {
+      result.missing = [...result.missing, 'semantic_summary']
+    }
   }
   return result
 }

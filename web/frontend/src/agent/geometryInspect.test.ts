@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { agentGeometryInspectV1, WasmEngineError } from '../api/wasmEngine'
+import { agentGeometryInspectV1, pythonEngineCall, WasmEngineError } from '../api/wasmEngine'
 import { runGeometryInspectV1 } from './geometryInspect'
 
 vi.mock('../api/wasmEngine', () => ({
   agentGeometryInspectV1: vi.fn(),
+  pythonEngineCall: vi.fn().mockRejectedValue(new Error("No semantic read fixture")),
   WasmEngineError: class extends Error {
     readonly code: string | undefined
     constructor(_status: number, message: string, _outcome?: string, _actual?: number | null, code?: string) {
@@ -118,4 +119,29 @@ describe('Agent3 atomic geometry inspection', () => {
     await expect(runGeometryInspectV1(target, argumentsForRead)).resolves.toMatchObject({ ok: false, code: 'ENGINE_ERROR' })
     expect(native).toHaveBeenCalledTimes(4)
   })
+})
+
+it('publishes a live semantic card only if the native model revision still matches', async () => {
+  const calls = vi.mocked(pythonEngineCall)
+  calls.mockImplementation(async (op) => {
+    switch (op) {
+      case 'geomParmIDs': return ['span']
+      case 'batchParmInfo': return [{ name: 'TotalProjectedSpan', group: 'WingGeom', value: 5 }]
+      case 'liveSubSurfs': return []
+      case 'geomXSecs': return []
+      case 'liveNumSets': return 3
+      default: throw new Error(`Unexpected engine call ${op}`)
+    }
+  })
+  try {
+    await expect(runGeometryInspectV1(target, argumentsForRead)).resolves.toMatchObject({
+      semantic_summary: { dimensions: { TotalProjectedSpan: 5 } },
+    })
+    native.mockResolvedValueOnce(snapshot).mockResolvedValueOnce({ ...snapshot, engineRevision: 240 })
+    const changed = await runGeometryInspectV1(target, argumentsForRead)
+    expect(changed).toMatchObject({ missing: ['semantic_summary_revision_changed'] })
+    expect(changed).not.toHaveProperty('semantic_summary')
+  } finally {
+    calls.mockReset().mockRejectedValue(new Error('No semantic read fixture'))
+  }
 })

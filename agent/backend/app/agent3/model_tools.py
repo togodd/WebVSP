@@ -59,9 +59,9 @@ class ProviderSchemaMiddleware(AgentMiddleware):
         return handler(request.override(tools=[provider_tool_schema(tool) for tool in request.tools]))
 
 DESCRIPTIONS = {
-    'vsp_inspect': 'Read live or frozen geometry, native parameters, sets, sections, and analysis settings. Batch parameter_names. Use candidate for frozen refs and model_ref for live geometry. Query artifact fields by dotted path. contract reads exact fields or members by tool_name/action_name.',
+    'vsp_inspect': 'Read live geometry or a frozen candidate. Batch exact parameter_names. Use dotted artifact queries or read a contract field.',
     'vsp_base': 'Start an empty isolated vehicle (blank), or freeze the inspected live model (live, model_ref). Returns base_ref; never edits the live model.',
-    'vsp_design': 'Create from base_ref or derive a new version from candidate_ref with ordered native operations and exact readback. Local refs follow add_geometry. Select kind (and profile.family); read contract with member=kind or family for required fields. Never applies live.',
+    'vsp_design': 'Create from base_ref or edit by candidate_ref. Native operations read back exact values. Local refs follow add_geometry. Use contract member=kind or profile.family. Never applies live.',
     'vsp_compare': 'Compare two frozen candidates and optional paired aerodynamic, mass or mission evidence. Numerical deltas require matching snapshot lineage, solver, flow, references and convergence.',
     'flight_mechanics': 'SI flight mechanics with explicit sourced assumptions: constraint envelope, multi-segment mission/MTOW closure, native-evidence 6-DOF modes, tail-volume algebra or prior contracts. For nested mission or rotor inputs use vsp_inspect contract.',
     'engineering_math': 'Standard atmosphere from geopotential altitude and true airspeed, or bounded scalar arithmetic/assignments. Atmosphere returns SI Mach/Reynolds/dynamic pressure; calculator returns every assigned value. State units.',

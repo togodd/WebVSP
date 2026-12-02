@@ -152,3 +152,82 @@ describe('parameter query matching', () => {
     ])
   })
 })
+
+it('returns native semantic summaries for a wing and its frozen vehicle', async () => {
+  const parm = (name: string, group: string, value: number, active = true): DesignParameter => ({
+    id: group + name, name, group, groupName: group, value, active,
+    container: 'owner', lower: null, upper: null, type: 0,
+  })
+  const analysis = [parm('Sref', 'VSPAERO', 2.2), parm('GeomSet', 'VSPAERO', 3)]
+  const rows: Record<string, DesignParameter[]> = {
+    wing: [
+      parm('TotalProjectedSpan', 'WingGeom', 5), parm('TotalArea', 'WingGeom', 2.2),
+      parm('Sweep', 'XSec_1', 15), parm('Sweep_Location', 'XSec_1', 0),
+      parm('Span', 'XSec_1', 2.5, false), parm('Sweep', 'XSec_0', 90),
+      parm('PointMass', 'Mass_Props', 2),
+    ],
+    root: [parm('Camber', 'XSecCurve_0', .02), parm('CamberLoc', 'XSecCurve_0', .4), parm('ThickChord', 'XSecCurve_0', .12)],
+    tip: [parm('ThickChord', 'XSecCurve_1', .12)],
+    flap: [parm('UStart', 'SS_Control', .2), parm('UEnd', 'SS_Control', .8)],
+    body: [parm('Length', 'Design', 4)],
+    prop: [parm('Diameter', 'Design', 1.6), parm('NumBlade', 'Design', 3), parm('Y_Rel_Rotation', 'XForm', 90)],
+    settings: analysis,
+    group: [parm('ActiveFlag', 'ControlSurfaceGroup', 1), parm('Surf_flap_1_Gain', 'ControlSurfaceGroup', -1)],
+  }
+  const geoms = [
+    { id: 'wing', name: 'Wing', type: 'Wing', parent: 'body' },
+    { id: 'body', name: 'Body', type: 'Fuselage', parent: null },
+    { id: 'prop', name: 'Prop', type: 'Prop', parent: 'body' },
+  ]
+  const surfaces = (id: string) => [{ id: id + '-surface', xsecs: id === 'wing' ? ['root', 'tip'] : ['nose', 'cabin'] }]
+  const model = {
+    geometryTreeWithOrigins: async () => ({ geoms }),
+    getSurfaces: async (id: string) => surfaces(id),
+    parameterIds: async (id: string, section?: string) => [section ?? id],
+    getParms: async (ids: string[]) => ids.flatMap(id => rows[id] ?? []),
+    sweepSettingContainer: async () => 'settings',
+    containerParms: async (id: string) => rows[id],
+    api: async (name: string) => ({
+      GetControlSurfaceGroupIDVec: ['group'],
+      GetVSPAEROControlGroupNameByID: 'Flaps',
+      GetTotalNumSurfs: 2,
+    })[name],
+    call: async (op: string, id = '', _b = '', index = 0) => ({
+      liveNumSets: 5, liveSetName: index === 3 ? 'Lifting surfaces' : 'Set_1',
+      liveGeomSetAtIndex: index === 3 ? ['wing'] : [],
+      liveSubSurfs: id === 'wing' ? ['flap'] : [],
+      liveSubSurfType: 3, liveSubSurfName: 'Flap', liveSubSurfParmIDs: ['flap'],
+      liveNumMainSurfs: 1, liveXSecShape: 7,
+      liveXSecWidth: id === 'nose' ? 0 : .6, liveXSecHeight: id === 'nose' ? 0 : .7,
+      liveGeomBBoxMin: [0, 0, 0], liveGeomBBoxMax: [1, 1, 1],
+    })[op],
+  } as unknown as ModelQueries
+  const inspect = createInspector(model, 'a'.repeat(64))
+  const wing = await inspect({ geometry_id: 'wing', offset: 0, limit: 20 })
+  expect(wing.semantic_summary).toMatchObject({
+    dimensions: { TotalProjectedSpan: 5, TotalArea: 2.2 },
+    mass_properties: { PointMass: 2 },
+    drivers: { XSec_1: { Sweep: 15, Sweep_Location: 0 } },
+    airfoils: [{ station: 0, shape: 7, Camber: .02, CamberLoc: .4, ThickChord: .12 },
+      { station: 1, shape: 7, ThickChord: .12 }],
+    sets: ['Lifting surfaces'],
+    subsurfaces: [{ id: 'flap', name: 'Flap', range: { UStart: .2, UEnd: .8 } }],
+  })
+  expect(wing.semantic_summary?.drivers).toEqual({ XSec_1: { Sweep: 15, Sweep_Location: 0 } })
+  expect((await inspect({ geometry_id: 'wing', parameter_names: ['Sweep'], offset: 0, limit: 20 })).semantic_summary).toBeUndefined()
+
+  const vehicle = await inspect({ offset: 0, limit: 20 })
+  expect(vehicle.geometries).toMatchObject([
+    { id: 'wing', summary: { dimensions: { TotalArea: 2.2 }, control_count: 1, stored_mass_kg: 4 } },
+    { id: 'body', summary: { dimensions: { Length: 4, Width: .6, Height: .7 } } },
+    { id: 'prop', summary: { dimensions: { Diameter: 1.6, NumBlade: 3, Y_Rel_Rotation: 90 } } },
+  ])
+  expect(vehicle.vehicle_summary).toMatchObject({
+    named_sets: [{ index: 3, name: 'Lifting surfaces', geometry_ids: ['wing'] }],
+    control_groups: [{ id: 'group', name: 'Flaps', ActiveFlag: 1, gains: { Surf_flap_1_Gain: -1 } }],
+    vspaero_brief: { Sref: 2.2, GeomSet: 3 },
+  })
+  const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length
+  expect(bytes(wing.semantic_summary)).toBeLessThan(1800)
+  expect(bytes({ ...vehicle.vehicle_summary, geometries: vehicle.geometries?.map(({ id, summary }) => ({ id, summary })) })).toBeLessThan(2200)
+})

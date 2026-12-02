@@ -211,6 +211,9 @@ class InspectionTools:
     def read_geometry(
         self, args: GeometryInspect, parameter_refs: list[str] | None = None
     ) -> tuple[BrowserGeometryRead, str | None]:
+        if args.model_ref is None:
+            _, ref = self.current_model()
+            args = args.model_copy(update={"model_ref": ref})
         payload = args.model_dump(exclude_none=True)
         if parameter_refs is not None:
             payload["parameter_refs"] = parameter_refs
@@ -238,6 +241,11 @@ class InspectionTools:
         parameter_ids = [p.id for p in read.parameters or []]
         if (
             read.geometry.id != args.geometry_id
+            or (
+                read.semantic_summary is not None
+                and (read.semantic_summary.type.casefold() != read.geometry.type.casefold()
+                     or args.parameter_names is not None or parameter_refs is not None)
+            )
             or len(parameter_ids) != len(set(parameter_ids))
             or any(
                 (getattr(read, field) is not None) != (field in args.include)
@@ -420,13 +428,17 @@ class InspectionTools:
             "section_id": section_id,
             "engine_context": read.context.model_dump(),
             "consistency": (
-                "single native job, live model sample (not a frozen snapshot)"
+                "revision-checked live geometry sample"
+                if read.semantic_summary is not None
+                else "single native job, live model sample (not a frozen snapshot)"
                 if isinstance(read, BrowserBatchedGeometryRead)
                 else "identity-guarded, not a revisioned snapshot"
             ),
             "unit": None,
             "unit_source": "unknown globally; use explicitly labeled native fields and do not infer length units",
         }
+        if read.semantic_summary is not None:
+            data["semantic_summary"] = read.semantic_summary.model_dump(exclude_none=True)
         if args.section is not None:
             data["section"] = args.section.model_dump()
         for name in ("parameters", "dimensions", "sections"):

@@ -82,7 +82,7 @@ class ModelInspect(Strict):
     geometry_filter: GeometryFilter | None = None
     offset: int = Field(default=0, ge=0, le=100_000)
     limit: int = Field(default=50, ge=1, le=100)
-    include: list[GeometryField] | None = Field(
+    include: list[GeometryField | Literal["sets"]] | None = Field(
         default=None,
         max_length=4,
         description="Accepted for symmetry with geometry inspection; the live list always returns ids, hierarchy and named sets.",
@@ -109,9 +109,10 @@ class GeometryInspect(Strict):
         description="The target part's id from vsp_inspect(action='live').geometries."
     )
     include: list[GeometryField] = Field(
+        default_factory=lambda: ["sections"],
         min_length=1,
         max_length=4,
-        description="Use ['sections'] to locate stations; then ['parameters'] to read specific native fields at that station.",
+        description="Defaults to sections and a semantic summary. Include parameters and exact parameter_names for a targeted read.",
     )
     section: StationAddress | None = Field(
         default=None,
@@ -155,6 +156,8 @@ class GeometryInspect(Strict):
 
     @model_validator(mode="after")
     def one_station_selector(self) -> GeometryInspect:
+        if "include" not in self.model_fields_set and (self.parameter_names or self.parameter_query):
+            self.include = ["parameters"]
         if self.section is not None and self.section_id is not None:
             raise ValueError("Pass section or section_id, not both.")
         return self
@@ -344,10 +347,38 @@ class BrowserDimension(Strict):
     section_id: Identifier | None = None
 
 
+class InspectionAirfoil(Strict):
+    surface: int = Field(ge=0)
+    station: int = Field(ge=0)
+    shape: int
+    Camber: Number | None = None
+    CamberLoc: Number | None = None
+    ThickChord: Number | None = None
+
+
+class InspectionSubsurface(Strict):
+    id: Identifier
+    name: str
+    type: int
+    range: dict[str, Number]
+
+
+class SemanticGeometry(Strict):
+    type: Identifier
+    dimensions: dict[str, Number]
+    mass_properties: dict[str, Number]
+    drivers: dict[str, dict[str, Number]] | None = None
+    airfoils: list[InspectionAirfoil] | None = Field(default=None, max_length=32)
+    subsurfaces: list[InspectionSubsurface] | None = Field(default=None, max_length=32)
+    sets: list[str] | None = Field(default=None, max_length=64)
+    truncated: bool | None = None
+
+
 class BrowserGeometryRead(Strict):
     identity: BrowserIdentity
     context: BrowserContext
     geometry: BrowserGeometry
+    semantic_summary: SemanticGeometry | None = None
     parameters: list[BrowserParameter] | None = None
     # A requested name that occurs on several stations (for example Sweep on a wing).
     ambiguous_parameter_names: list[str] | None = None

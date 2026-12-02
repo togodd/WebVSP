@@ -143,6 +143,12 @@ def project_output(payload: dict, limit: int = 3500) -> tuple[str, bool]:
             for key in _EXACT:
                 if key in original and size(original[key]) <= 2400:
                     result['data'][key] = original[key]
+            if original.get('vehicle_summary') and original.get('geometries'):
+                geometries = [{k: v for k, v in row.items()
+                               if k in {'id', 'name', 'type', 'parent', 'origin', 'summary', 'detached'}}
+                              for row in original['geometries']]
+                if size(geometries) <= 2300:
+                    result['data']['geometries'] = geometries
             if short_stdout is not None:
                 result['data']['stdout'] = short_stdout
             if original.get('parameters') != result['data'].get('parameters'):
@@ -150,8 +156,9 @@ def project_output(payload: dict, limit: int = 3500) -> tuple[str, bool]:
         if size(result) <= limit:
             return dump(result), True
         if isinstance(result.get('data'), dict):
+            protected = _PROTECTED | ({'geometries'} if original.get('vehicle_summary') else set())
             result['data'] = {key: value for key, value in result['data'].items()
-                              if key in _PROTECTED or key in {'stdout','stderr','solver_launches','evidence','products','analyses','report',
+                              if key in protected or key in {'stdout','stderr','solver_launches','evidence','products','analyses','report',
                                   'parameters','hint','python_evidence'} or isinstance(value,(int,float,bool,type(None)))}
         # Remove duplicated raw text before reducing a structured engineering digest.
         for key in ('body','results','cases','parameters','readback'):

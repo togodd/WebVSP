@@ -114,6 +114,21 @@ class InspectionTools:
             )
         ):
             raise _invalid_host()
+        if reply.semantic_summary is not None and (
+            reply.geometry is None or args.parameter_names is not None
+            or reply.semantic_summary.type.casefold() != reply.geometry.type.casefold()
+        ):
+            raise _invalid_host(detail="Native semantic summary did not match the geometry")
+        if any(geom.summary and geom.summary.type.casefold() != geom.type.casefold() for geom in reply.geometries or []):
+            raise _invalid_host(detail="Native part summary did not match the geometry")
+        if reply.vehicle_summary is not None:
+            known_ids = {geom["id"] for geom in item.metadata.get("geometries", [])}
+            if reply.geometries is not None and len(reply.geometries) == reply.total:
+                known_ids = {geom.id for geom in reply.geometries}
+            if len(known_ids) == item.metadata["geometry_count"] and any(
+                not set(native_set.geometry_ids) <= known_ids for native_set in reply.vehicle_summary.named_sets
+            ):
+                raise _invalid_host(detail="Native named-set membership escaped the snapshot")
         result = reply.model_dump(exclude_none=True)
         if reply.parameters is not None:
             result["parameters"] = [

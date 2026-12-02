@@ -5,6 +5,7 @@ import type {
   DesignSurface,
   IsolatedDesignInspection,
 } from './types'
+import { boundGeometrySummary, boundVehicleSummary, inspectGeometrySummary, inspectVehicleSummary, readInspectionSets, type PartSummary } from './inspectionSummary'
 import { driverPattern } from './utils'
 
 const WING_SOURCE_STATION_PARAMETERS = new Set([
@@ -194,19 +195,11 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
     const page = <T>(items: T[]) => items.slice(query.offset, query.offset + query.limit)
     const next = (total: number) =>
       query.offset + query.limit < total ? query.offset + query.limit : null
-    let sets: IsolatedDesignInspection['sets']
-    if (query.include?.includes('sets')) {
-      const count = await call<number>('liveNumSets')
-      if (!Number.isInteger(count) || count < 0) throw new Error('Invalid native geometry set count')
-      const geometryIds = new Set(geoms.map(geom => geom.id))
-      sets = await Promise.all(Array.from({ length: Math.min(64, count) }, async (_, index) => {
-        const [name, members] = await Promise.all([
-          call<string>('liveSetName', '', '', index),
-          call<string[]>('liveGeomSetAtIndex', '', '', index),
-        ])
-        return { index, name, geometry_ids: members.filter(id => geometryIds.has(id)) }
-      }))
-    }
+    const geomIds = geoms.map(geom => geom.id)
+    const sets = query.include?.includes('sets') ? await readInspectionSets(model, geomIds, false) : undefined
+    const namedSets = () => readInspectionSets(model, geomIds, true)
+    const vehicleSummary = () => namedSets().then(sets => inspectVehicleSummary(model, sets))
+    const missing: string[] = []
     let analysis_settings: DesignParameter[] | undefined
     if (query.include_analysis_settings) {
       const container = await sweepSettingContainer()
@@ -285,6 +278,7 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
     if (!query.geometry_id) {
       // Listing the tree is the moment to answer "what can I set here?": probe each part
       // once and return its strongest drivers, so callers stop hunting names one by one.
+      const summaries = new Map<string, PartSummary>()
       const drivers = new Map<string, DesignParameter[]>()
       const boxes = new Map<string, { min: number[]; max: number[] }>()
       const detached = new Set<string>()
@@ -292,7 +286,13 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
         query.parameter_names?.map((name) => name.trim().toLowerCase()).filter(Boolean) ?? []
       for (const geom of page(geoms)) {
         try {
-          const rows = await getParms((await parameterIds(geom.id)))
+          const rows = await getParms(await parameterIds(geom.id))
+          try {
+            const { part } = await inspectGeometrySummary(model, geom, rows, false)
+            summaries.set(geom.id, part)
+          } catch {
+            missing.push(`geometry_summary:${geom.id}`)
+          }
           const usable = rows.filter(
             (p) => p.active && p.value !== null && driverPattern.test(p.name)
               && !isWingSourceStationParameter(geom.type, p),
@@ -309,7 +309,7 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
           }
           if (selected.length) drivers.set(geom.id, selected)
         } catch {
-          /* a part without a readable catalogue simply has no drivers */
+          missing.push(`geometry_summary:${geom.id}`)
         }
         try {
           const [min, max] = await Promise.all([
@@ -332,13 +332,18 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
         )
         if (!overlap) detached.add(geom.id)
       }
+      const geometries = page(geoms).map(geom => ({
+        ...geom,
+        ...(drivers.has(geom.id) ? { drivers: drivers.get(geom.id) } : {}),
+        ...(detached.has(geom.id) ? { detached: true } : {}),
+        summary: summaries.get(geom.id),
+      }))
+      const vehicle = await vehicleSummary().catch(() => { missing.push('vehicle_summary') })
       return {
         snapshot_sha256: snapshotSha256,
-        geometries: page(geoms).map((geom) => ({
-          ...geom,
-          ...(drivers.has(geom.id) ? { drivers: drivers.get(geom.id) } : {}),
-          ...(detached.has(geom.id) ? { detached: true } : {}),
-        })),
+        geometries,
+        ...(vehicle ? { vehicle_summary: boundVehicleSummary(vehicle, geometries) } : {}),
+        ...(missing.length ? { missing } : {}),
         analysis_settings,
         ...(sets ? { sets } : {}),
         total: geoms.length,
@@ -358,6 +363,7 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
     let total: number
     let ambiguousNames: string[] | undefined
     let unmatchedNames: string[] | undefined
+    let broadCatalogue: DesignParameter[] | undefined
     if (query.parameter_names) {
       const catalogue: DesignParameter[] = []
       for (let i = 0; i < ids.length; i += 64)
@@ -392,6 +398,7 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
       const catalogue: DesignParameter[] = []
       for (let i = 0; i < ids.length; i += 64)
         catalogue.push(...(await getParms(ids.slice(i, i + 64))))
+      if (!section_id) broadCatalogue = catalogue
       // Additive only: drivers first, then everything else (the previous behaviour),
       // so a geometry whose names the heuristic misses still lists its catalogue.
       const inputs = catalogue.filter(
@@ -463,9 +470,27 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
         ...(Object.keys(totals).length ? { totals } : {}),
       })
     }
+    let semantic_summary: IsolatedDesignInspection['semantic_summary']
+    if (!query.parameter_names?.length) {
+      try {
+        const [{ summary }, named] = await Promise.all([
+          inspectGeometrySummary(model, geometry, broadCatalogue), namedSets(),
+        ])
+        summary.sets = named.filter(set => set.geometry_ids.includes(geometry.id)).map(set => set.name)
+        semantic_summary = boundGeometrySummary(summary)
+      } catch {
+        missing.push('semantic_summary')
+      }
+    }
+    const vehicle = query.include?.includes('summary')
+      ? await vehicleSummary().catch(() => { missing.push('vehicle_summary') })
+      : undefined
     return {
       snapshot_sha256: snapshotSha256,
       geometry,
+      semantic_summary,
+      ...(vehicle ? { vehicle_summary: boundVehicleSummary(vehicle, []) } : {}),
+      ...(missing.length ? { missing } : {}),
       surfaces,
       section_id,
       parameters: parms,
