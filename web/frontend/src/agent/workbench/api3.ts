@@ -1,7 +1,7 @@
 /** Agent 3.0 client: durable threads, event stream, approvals and resources. */
 import { getEngineSessionId } from '../../api/wasmEngine'
 import { agentBase, request, upload } from '../httpClient'
-import { captureBrowserContext } from './browserContext'
+import type { UiContext } from './browserContext'
 
 export interface A3Event {
   thread_id: string
@@ -120,10 +120,10 @@ export const agent3 = {
     request<{ task: A3Task }>(`/api/agent3/threads/${threadId}/engineering-task/budget`, {
       method: 'PATCH', body: JSON.stringify(budget),
     }),
-  turn: async (threadId: string, text: string, clientMessageId?: string, attachmentIds: string[] = []) =>
+  turn: (threadId: string, text: string, clientMessageId?: string, attachmentIds: string[] = [], uiContext?: UiContext) =>
     request<{ run: { id: string }; thread_id: string; status: string; message?: A3Event }>(
       `/api/agent3/threads/${threadId}/turns`,
-      { method: 'POST', body: JSON.stringify({ text, browser_session_id: getEngineSessionId(), client_message_id: clientMessageId, attachment_ids: attachmentIds, browser_context: await captureBrowserContext() }) },
+      { method: 'POST', body: JSON.stringify({ text, browser_session_id: getEngineSessionId(), client_message_id: clientMessageId, attachment_ids: attachmentIds, ui_context: uiContext }) },
     ),
   run: (runId: string) =>
     request<{ id: string; status: string }>(`/api/agent3/runs/${runId}`),

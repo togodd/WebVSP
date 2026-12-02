@@ -34,7 +34,7 @@ export async function previewCandidate(projectId: string, candidateRef: string) 
   const { useCandidateApply } = await import('../candidateApply')
   useCandidateApply.getState().clearUndo()
   useCandidateView.getState().show({ label, digest, meshes: preview.meshes,
-    geometryMeshes: preview.geometry_meshes, snapshot: { snapshot_sha256: digest } })
+    geometryMeshes: preview.geometry_meshes, snapshot: { snapshot_sha256: digest, candidate_ref: candidateRef } })
   useCandidateView.getState().setMode('overlay')
   const { useStore } = await import('../../store')
   useStore.getState().refitAll()

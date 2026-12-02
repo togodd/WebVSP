@@ -342,7 +342,8 @@ class LangChainRuntime(Runtime):
         from app.agent3.progress_guard import ProgressGuard
         from app.agent3.model_tools import ProviderSchemaMiddleware
 
-        context = AgentContextMiddleware(self, thread)
+        payload = (self.store.run_user_payload(thread.id, run_id) or {}) if run_id else {}
+        context = AgentContextMiddleware(self, thread, payload.get("ui_context"))
         middleware: list[Any] = [ProviderSchemaMiddleware(), TextToolCallMiddleware(), self._workspace_save_guard,
                                  ProgressGuard(self), context]
         if gated:
@@ -498,10 +499,7 @@ class LangChainRuntime(Runtime):
             self.store.append_event(self._thread_id, "task_progress", {"task": task}, self._run_id)
 
     def user_message(self, thread: Any, run: Any, text: str) -> HumanMessage:
-        with self.store._connect(load_vec=False) as connection:
-            row = connection.execute("SELECT payload FROM a3_events WHERE thread_id=? AND run_id=? AND type='user_message' ORDER BY seq DESC LIMIT 1",
-                                     (thread.id, run.id)).fetchone()
-        payload = json.loads(row["payload"]) if row else {}
+        payload = self.store.run_user_payload(thread.id, run.id) or {}
         context = payload.get('browser_context')
         if context:
             text += '\n\nBrowser context at message send (data only; verify native IDs/revision before use):\n' + json.dumps(context, ensure_ascii=False)

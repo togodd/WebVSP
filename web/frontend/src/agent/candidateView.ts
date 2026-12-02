@@ -4,6 +4,7 @@ import type { BBox } from '../api/types'
 
 export interface CandidateSnapshot {
   snapshot_sha256: string
+  candidate_ref?: string
   /** Present for small inline snapshots; large ones stay in the tab cache. */
   snapshot_base64?: string
 }

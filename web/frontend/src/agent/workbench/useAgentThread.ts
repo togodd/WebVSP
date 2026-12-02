@@ -18,6 +18,7 @@ import { THREAD_KEY, type TurnDelivery } from './presentation'
 import { buildTranscript } from './transcript'
 import { useAgentLauncher } from './launcher'
 import { useAgentResources } from './useAgentResources'
+import { captureBrowserContext } from './browserContext'
 
 export function useAgentThread({
   docked = false,
@@ -446,7 +447,7 @@ export function useAgentThread({
       prior.attachmentIds.every((item, index) => item === attachmentIds[index])
         ? prior.id
         : crypto.randomUUID()
-    const delivery = { id, threadId, text, attachmentIds, failed: false }
+    const delivery: TurnDelivery = { id, threadId, text, attachmentIds, failed: false }
     deliveries.current.set(threadId, delivery)
     sending.current = true
     setDraft('')
@@ -457,7 +458,8 @@ export function useAgentThread({
     setError('')
     const cursor = cursorFor(threadId)
     try {
-      const { message: confirmed, status } = await agent3.turn(threadId, text, id, attachmentIds)
+      delivery.uiContext = prior?.id === id ? prior.uiContext : await captureBrowserContext()
+      const { message: confirmed, status } = await agent3.turn(threadId, text, id, attachmentIds, delivery.uiContext)
       // Do not advance the stream cursor from the POST receipt: earlier events may
       // still be in flight. The stream will replay and deduplicate this same event.
       if (confirmed) {

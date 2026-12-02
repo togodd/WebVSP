@@ -2,7 +2,7 @@ import { useLocale } from '../../i18n'
 import { selectionMetrics } from '../../viewport/selectionHud'
 import { useSelectedGeometry } from './useSelectedGeometry'
 
-export function LiveContextStrip() {
+export function LiveContextStrip({ onMention }: { onMention: (name: string) => void }) {
   const zh = useLocale(state => state.locale) === 'zh'
   const l = (cn: string, en: string) => zh ? cn : en
   const { selected, dimensions } = useSelectedGeometry()
@@ -12,6 +12,8 @@ export function LiveContextStrip() {
     <span>{l('当前选区', 'Selected')}</span>
     <b>{selected.name}</b>
     <code>{metrics.map(metric => `${metric.label} ${metric.value}`).join(' · ')}</code>
-    <span className="wb-live-context-tag">{l('原子同步', 'Atomic sync')}</span>
+    <button type="button" className="wb-live-context-mention" onClick={() => onMention(selected.name)}>
+      {l('提及当前部件', 'Mention selected part')}
+    </button>
   </div>
 }

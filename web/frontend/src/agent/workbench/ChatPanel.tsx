@@ -1,4 +1,4 @@
-import { Fragment } from 'react'
+import { Fragment, useRef } from 'react'
 import { InlineToolCall } from './InlineToolCall'
 import { formatTokens, statusText } from './presentation'
 import { ReplyEvent } from './ReplyEvent'
@@ -60,6 +60,11 @@ export function ChatPanel({
     totalTokens,
     contextPercent,
   } = controller
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+  const mention = (name: string) => {
+    setDraft(current => current.trim() ? `${current.trimEnd()} ${name}` : name)
+    inputRef.current?.focus()
+  }
   const starterGeometryCount = useStore(state => state.tree?.geoms.length ?? 0)
   const starterSelection = useStore(state => state.selectedId ? state.geomsById[state.selectedId] : undefined)
   const starters = workbenchStarters({
@@ -185,7 +190,7 @@ export function ChatPanel({
         </div>
       )}
       <footer className="wb-composer">
-        <LiveContextStrip />
+        <LiveContextStrip onMention={mention} />
         <div className="wb-composer-card">
           {attachments.length > 0 && (
             <div className="wb-compose-attachment">
@@ -220,6 +225,7 @@ export function ChatPanel({
             </div>
           )}
           <textarea
+            ref={inputRef}
             className="wb-compose-input"
             data-testid="agent-input"
             value={draft}

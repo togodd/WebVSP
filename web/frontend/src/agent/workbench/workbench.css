@@ -272,9 +272,10 @@
 .wb-todo-dock .wb-task-title b:empty { display: none; }
 .wb-composer { flex: none; position: relative; padding: 8px var(--wb-pad) 10px; background: var(--bg-2); border-top: 1px solid var(--line); }
 .wb-live-context { display: flex; align-items: center; gap: 6px; min-width: 0; margin-bottom: 6px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg-1); color: var(--fg-2); font-size: var(--text-meta); }
-.wb-live-context b { flex: none; color: var(--cad-amber); font-weight: 600; }
+.wb-live-context b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--cad-amber); font-weight: 600; }
 .wb-live-context code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-1); font: 10.5px var(--mono); }
-.wb-live-context-tag { margin-left: auto; flex: none; color: var(--cad-blue-fg); font-size: 10px; }
+.wb-live-context-mention { margin-left: auto; flex: none; padding: 2px 5px; border: 0; border-radius: 3px; background: transparent; color: var(--cad-blue-fg); font: inherit; cursor: pointer; }
+.wb-live-context-mention:hover, .wb-live-context-mention:focus-visible { background: var(--bg-2); }
 .wb-composer-card { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--bg-1); transition: border-color 120ms, box-shadow 120ms; }
 .wb-composer-card:focus-within { border-color: var(--fg-3); box-shadow: 0 0 0 2px var(--accent-soft); }
 .wb-compose-input { width: 100%; min-height: 58px; max-height: 180px; padding: 10px 12px 4px; resize: none; field-sizing: content; border: 0; border-radius: 10px 10px 0 0; background: transparent; color: var(--fg-0); font: var(--text-body)/1.55 var(--font); }

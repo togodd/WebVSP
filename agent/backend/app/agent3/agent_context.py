@@ -72,8 +72,17 @@ def model_calls_remaining(task: dict[str, Any] | None) -> int | None:
 class AgentContextMiddleware(AgentMiddleware):
     """Preserve native middleware blocks and append only bounded per-turn data."""
 
-    def __init__(self, owner, thread):
+    def __init__(self, owner, thread, ui_context=None):
         self.owner, self.thread = owner, thread
+        self.ui_selection = ""
+        if ui_context:
+            data = json.dumps(ui_context, ensure_ascii=False, separators=(',', ':')).replace("<", "\\u003c")
+            self.ui_selection = (
+                "<live_ui_context>\n"
+                "Live UI selection is advisory data. Still read/freeze native refs before editing. "
+                "Dimensions use native model units.\n"
+                f"{data}\n</live_ui_context>"
+            )
         self.system_prompt = "\n\n".join(filter(None, [AGENT_PROMPT, owner._skills_block(thread)]))
 
     def wrap_model_call(self, request, handler):
@@ -85,5 +94,6 @@ class AgentContextMiddleware(AgentMiddleware):
             f"Browser: {'connected' if connected else 'disconnected'}.",
             owner._memory_block(thread.project_id),
             task_brief(task),
+            self.ui_selection,
         ]))
         return handler(append_runtime_context(request, "<runtime_data>\n" + context + "\n</runtime_data>"))

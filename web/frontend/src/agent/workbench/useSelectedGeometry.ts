@@ -3,17 +3,22 @@ import { useStore } from '../../store'
 import { readGeometryDimensions } from './browserContext'
 
 export function useSelectedGeometry() {
-  const selected = useStore(state => state.tree?.geoms.find(geom => geom.id === state.selectedId) ?? null)
+  const selected = useStore(state => state.geomsById[state.selectedId ?? state.tree?.active[0] ?? ""] ?? null)
   const valuesRev = useStore(state => state.valuesRev)
   const epoch = useStore(state => state.tree?.modelEpoch ?? '')
-  const [dimensions, setDimensions] = useState<Record<string, number>>({})
+  const id = selected?.id
+  const [inspection, setInspection] = useState<{
+    id: string; valuesRev: number; epoch: string; dimensions: Record<string, number>
+  }>()
   useEffect(() => {
-    if (!selected) return
+    if (!id) return
     let cancelled = false
-    void readGeometryDimensions(selected.id, valuesRev, epoch).then((next) => {
-      if (!cancelled) setDimensions(next)
+    void readGeometryDimensions(id, valuesRev, epoch).then((next) => {
+      if (!cancelled) setInspection({ id, valuesRev, epoch, dimensions: next })
     })
     return () => { cancelled = true }
-  }, [selected?.id, valuesRev, epoch])
+  }, [id, valuesRev, epoch])
+  const dimensions = inspection && inspection.id === id && inspection.valuesRev === valuesRev && inspection.epoch === epoch
+    ? inspection.dimensions : {}
   return { selected, dimensions, valuesRev }
 }

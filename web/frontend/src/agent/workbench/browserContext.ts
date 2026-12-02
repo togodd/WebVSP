@@ -1,5 +1,6 @@
 import { useStore } from '../../store'
 import { agentGeometryInspectV1 } from '../../api/wasmEngine'
+import { useCandidateView } from '../candidateView'
 
 const DIMENSION_KEYS = new Set([
   'TotalSpan', 'TotalProjectedSpan', 'TotalArea', 'TotalAR', 'TotalChord', 'MAC',
@@ -49,35 +50,65 @@ export async function readGeometryDimensions(geometryId: string, revision: numbe
   return dimensions
 }
 
-/** Capture at send time; this is model context, never a write authorization. */
-export async function captureBrowserContext() {
+interface UiSelection {
+  id: string
+  name: string
+  type: string
+  dimensions?: Record<string, number>
+}
+
+export interface UiContext {
+  file_name?: string
+  selected_geometries: UiSelection[]
+  active_candidate_ref?: string
+}
+
+const UI_CONTEXT_LIMIT = 1024
+
+/** Capture at send time. Native tools still resolve and authorize all operations. */
+export async function captureBrowserContext(): Promise<UiContext | undefined> {
   const state = useStore.getState()
-  if (!state.tree) return undefined
-  const ids = [...new Set([...(state.tree.active ?? []), ...(state.selectedId ? [state.selectedId] : [])])]
-  const selectedId = state.selectedId
-  const epoch = state.tree.modelEpoch ?? ''
-  const selectedDimensions = selectedId
-    ? await readGeometryDimensions(selectedId, state.valuesRev, epoch)
-    : {}
-  const symmetry = selectedDimensions.Sym_Planar_Flag
-  return {
-    model_revision: state.tree.rev,
-    model_epoch: state.tree.modelEpoch?.slice(0, 128),
-    values_revision: state.valuesRev,
-    last_action: state.lastAction?.slice(0, 240),
-    geometry_count: state.tree.geoms.length,
-    length_unit: 'native',
-    active_selection: ids.slice(0, 16).flatMap(id => {
-      const geom = state.geomsById[id]
-      return geom ? [{
-        id: geom.id.slice(0, 128),
-        name: geom.name.slice(0, 160),
-        type: geom.type.slice(0, 80),
-        ...(id === selectedId && Object.keys(selectedDimensions).length ? {
-          dimensions: selectedDimensions,
-          symmetry_copies: symmetry === 0 ? 1 : 2,
-        } : {}),
-      }] : []
-    }),
+  const { tree, selectedId, valuesRev } = state
+  if (!tree) return undefined
+
+  const context: UiContext = { selected_geometries: [] }
+  const fits = () => encoder.encode(JSON.stringify(context)).length <= UI_CONTEXT_LIMIT
+  const selectedIds = new Set([selectedId, ...tree.active])
+  for (const id of selectedIds) {
+    if (!id || id.length > 128) continue
+    const geom = state.geomsById[id]
+    if (!geom) continue
+    context.selected_geometries.push({
+      id, name: geom.name.slice(0, 160), type: geom.type.slice(0, 80),
+    })
+    if (!fits()) context.selected_geometries.pop()
+    if (context.selected_geometries.length === 8) break
   }
+  if (tree.fileName) {
+    context.file_name = tree.fileName.slice(0, 160)
+    if (!fits()) delete context.file_name
+  }
+  const { mode, snapshot } = useCandidateView.getState()
+  if (mode !== 'current' && snapshot?.candidate_ref) {
+    context.active_candidate_ref = snapshot.candidate_ref
+    if (!fits()) delete context.active_candidate_ref
+  }
+
+  const selected = context.selected_geometries[0]
+  if (!selected) return context
+  const dimensions = await readGeometryDimensions(selected.id, valuesRev, tree.modelEpoch ?? '')
+  const current = useStore.getState()
+  if (current.tree !== tree || current.selectedId !== selectedId || current.valuesRev !== valuesRev) return undefined
+
+  for (const [key, value] of Object.entries(dimensions)) {
+    // The backend may serialize integers with a decimal suffix.
+    const previous = selected.dimensions
+    selected.dimensions = { ...previous, [key]: value }
+    const bytes = encoder.encode(JSON.stringify(context)).length
+    if (bytes + 4 * Object.keys(selected.dimensions).length > UI_CONTEXT_LIMIT) {
+      if (previous) selected.dimensions = previous
+      else delete selected.dimensions
+    }
+  }
+  return context
 }

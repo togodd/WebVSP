@@ -43,13 +43,11 @@ beforeEach(() => {
 test('captures native dimensions for the selected part without granting writes', async () => {
   const context = await captureBrowserContext()
   expect(context).toMatchObject({
-    model_revision: 7, values_revision: 4, geometry_count: 1, length_unit: 'native',
-    last_action: 'Set sweep',
+    file_name: 'uav.vsp3',
   })
-  expect(context?.active_selection[0]).toMatchObject({
+  expect(context?.selected_geometries[0]).toEqual({
     id: 'wing', name: 'Main wing', type: 'Wing',
     dimensions: { TotalSpan: 3, TotalArea: 1.5, TotalAR: 6, Sym_Planar_Flag: 2 },
-    symmetry_copies: 2,
   })
   expect(agentGeometryInspectV1).toHaveBeenCalledTimes(1)
 })
@@ -60,5 +58,35 @@ test('does not use a geometry reply from another model epoch', async () => {
     ok: true, modelEpoch: '41', parameters: [{ name: 'TotalSpan', value: 99 }],
   })
   const context = await captureBrowserContext()
-  expect(context?.active_selection[0]).not.toHaveProperty('dimensions')
+  expect(context?.selected_geometries[0]).not.toHaveProperty('dimensions')
+})
+
+test('keeps the primary selection first and bounds the selection count and UTF-8 size', async () => {
+  const state = useStore.getState()
+  const geoms = Array.from({ length: 12 }, (_, index) => ({ ...geom, id: `part-${index}` }))
+  const active = geoms.map(item => item.id)
+  useStore.setState({
+    tree: { ...state.tree!, active, geoms },
+    geomsById: Object.fromEntries(geoms.map(item => [item.id, item])),
+    selectedId: active[11],
+  })
+  const context = await captureBrowserContext()
+  expect(context?.selected_geometries).toHaveLength(8)
+  expect(context?.selected_geometries[0].id).toBe('part-11')
+
+  useStore.setState({
+    geomsById: Object.fromEntries(geoms.map(item => [item.id, { ...item, name: '机翼'.repeat(80) }])),
+  })
+  const bounded = await captureBrowserContext()
+  expect(bounded?.selected_geometries[0].id).toBe('part-11')
+  expect(new TextEncoder().encode(JSON.stringify(bounded)).length).toBeLessThanOrEqual(1024)
+})
+
+test('drops a snapshot when the live selection changes during native readback', async () => {
+  useStore.setState({ valuesRev: 20 })
+  vi.mocked(agentGeometryInspectV1).mockImplementationOnce(async () => {
+    useStore.setState({ selectedId: null })
+    return { ok: true, modelEpoch: '42', parameters: [{ name: 'TotalSpan', value: 10 }] }
+  })
+  expect(await captureBrowserContext()).toBeUndefined()
 })

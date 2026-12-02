@@ -100,13 +100,17 @@ class AuditRepo:
         )
 
     def run_user_message(self, thread_id: str, run_id: str) -> str | None:
-        with self._connect() as connection:
+        payload = self.run_user_payload(thread_id, run_id)
+        return str(payload.get("text", "")) if payload is not None else None
+
+    def run_user_payload(self, thread_id: str, run_id: str) -> dict | None:
+        with closing(self._connect(load_vec=False)) as connection:
             row = connection.execute(
                 "SELECT payload FROM a3_events WHERE thread_id = ? AND run_id = ? AND type = 'user_message' "
                 "ORDER BY seq DESC LIMIT 1",
                 (thread_id, run_id),
             ).fetchone()
-        return str(json.loads(row["payload"]).get("text", "")) if row else None
+        return json.loads(row["payload"]) if row else None
 
     def run_activity(self, thread_id: str, run_id: str) -> str | None:
         with closing(self._connect(load_vec=False)) as connection:

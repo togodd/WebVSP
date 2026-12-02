@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 
-from pydantic import BaseModel, Field, ConfigDict
+from typing import Annotated
+
+from pydantic import BaseModel, Field, ConfigDict, model_validator
 
 
 # A decision is acknowledged quickly; the graph turn continues on a worker.
@@ -43,11 +45,35 @@ class BrowserContextIn(BaseModel):
     active_selection: list[SelectionIn] = Field(default_factory=list, max_length=16)
 
 
+class UiSelectionIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    id: str = Field(min_length=1, max_length=128)
+    name: str = Field(max_length=160)
+    type: str = Field(max_length=80)
+    dimensions: dict[str, Annotated[float, Field(strict=True, allow_inf_nan=False)]] | None = Field(default=None, max_length=16)
+
+
+class UiContextIn(BaseModel):
+    """Bounded, advisory context captured from the live workbench."""
+    model_config = ConfigDict(extra='forbid')
+    file_name: str | None = Field(default=None, max_length=160)
+    selected_geometries: list[UiSelectionIn] = Field(default_factory=list, max_length=8)
+    active_candidate_ref: str | None = Field(default=None, max_length=160)
+
+    @model_validator(mode='after')
+    def serialized_size(self):
+        encoded = self.model_dump_json(exclude_none=True).encode('utf-8')
+        if len(encoded) > 1024:
+            raise ValueError('ui_context exceeds 1024 UTF-8 bytes')
+        return self
+
+
 class TurnIn(BrowserTargetIn):
     text: str = Field(min_length=1)
     client_message_id: str | None = Field(default=None, pattern=r"^[0-9a-f-]{36}$")
     attachment_ids: list[str] = Field(default_factory=list, max_length=8)
     browser_context: BrowserContextIn | None = None
+    ui_context: UiContextIn | None = None
 
 
 class TaskBudgetIn(BaseModel):

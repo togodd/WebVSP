@@ -1,4 +1,5 @@
 export { THREAD_KEY } from '../connectionStorage'
+import type { UiContext } from './browserContext'
 
 export type TurnDelivery = {
   id: string
@@ -6,6 +7,7 @@ export type TurnDelivery = {
   text: string
   attachmentIds: string[]
   failed: boolean
+  uiContext?: UiContext
 }
 
 /** The status shown under the composer, in the same words the thread uses. */

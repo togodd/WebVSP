@@ -20,13 +20,44 @@ const waitForPage = async (page, predicate, timeout = 30000) => {
 }
 try {
   const page = await browser.newPage()
+  const thread = { id: 'ui-thread', project_id: 'ui-test', title: 'Engineering UI', status: 'idle', last_seq: 0 }
+  const turns = []
+  await page.route(`${origin}/api/**`, async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    const endpoint = '/api/agent3/threads/ui-thread'
+    if (path === `${endpoint}/events`) return route.fulfill({
+      contentType: 'text/event-stream', body: ': ready\n\n',
+    })
+    if (path === `${endpoint}/turns`) {
+      const payload = request.postDataJSON()
+      turns.push(payload)
+      const message = { thread_id: thread.id, run_id: 'ui-run', seq: 1, type: 'user_message',
+        payload, created_at: new Date().toISOString() }
+      return route.fulfill({ status: 202, json: { run: { id: 'ui-run' }, status: 'idle', message } })
+    }
+    const json = {
+      '/api/health': { status: 'ok' },
+      '/api/projects': { id: 'ui-test' },
+      '/api/projects/ui-test': { id: 'ui-test' },
+      '/api/agent/model': { configured: true, model: 'deterministic-ui' },
+      '/api/agent3/provider': { configured: true, model: 'deterministic-ui', models: [], persisted: false },
+      '/api/agent3/usage': { calls: 0, prompt_tokens: 0, completion_tokens: 0 },
+      '/api/agent3/verifier': { ready: false, items: [] },
+      '/api/agent3/threads': [thread],
+      [endpoint]: { thread, events: [] },
+      [`${endpoint}/engineering-task`]: { task: null },
+    }[path] ?? []
+    return route.fulfill({ json })
+  })
   const pageErrors = []
   const consoleErrors = []
-  page.on('pageerror', error => pageErrors.push(error.message))
+  page.on('pageerror', error => { pageErrors.push(error.message); console.error(error) })
   page.on('console', message => {
     if (message.type() === 'error') consoleErrors.push(message.text())
   })
   await page.addInitScript(() => {
+    localStorage.setItem('webvsp.agent.base', window.location.origin)
     const request = window.requestAnimationFrame.bind(window)
     let count = 0
     window.requestAnimationFrame = callback => request(time => {
@@ -130,9 +161,8 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   })
   const context = await page.evaluate(async () =>
     (await import('/src/agent/workbench/browserContext.ts')).captureBrowserContext())
-  assert.equal(context.geometry_count, 2)
-  const selection = context.active_selection.find(item => item.id === selected.id)
-  assert.equal(selection.symmetry_copies, 2)
+  assert.equal(context.file_name.split('/').at(-1), 'stage3-live.vsp3')
+  const selection = context.selected_geometries.find(item => item.id === selected.id)
   assert.ok(Math.abs(selection.dimensions.TotalSpan - 4) < 1e-8)
   assert.ok(Math.abs(selection.dimensions.TotalArea - 2) < 1e-8)
   const hud = page.getByTestId('selection-hud')
@@ -166,6 +196,18 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   const firstStarter = page.locator('.wb-starters button').first()
   await firstStarter.waitFor()
   assert.match(await firstStarter.textContent(), /Optimize selection|优化选中部件/)
+  await input.fill('Compare')
+  await page.getByRole('button', { name: /Mention selected part|提及当前部件/ }).click()
+  assert.equal(await input.inputValue(), `Compare ${selected.name}`)
+  assert.equal(turns.length, 0)
+  // Ordinary messages still include selection without the explicit mention.
+  await input.fill('Compare the current selection')
+  const post = page.waitForResponse(response => response.url().endsWith('/ui-thread/turns'))
+  await input.press('Enter')
+  assert.equal((await post).status(), 202)
+  assert.equal(turns.length, 1)
+  assert.deepEqual(turns[0].ui_context, context)
+  assert.equal(turns[0].text, 'Compare the current selection')
 
   const beforeModel = await page.evaluate(async () => {
     const before = await window.__webvspEngine.request('GET', '/model')
