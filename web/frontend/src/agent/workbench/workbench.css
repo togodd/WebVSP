@@ -65,6 +65,14 @@
 .wb-dc-btn.primary:hover:not(:disabled) { background: var(--cad-blue-hi); }
 .wb-dc-btn.undo { border-color: var(--cad-amber-border); background: var(--cad-amber-soft); color: var(--cad-amber); font-weight: 600; }
 .wb-dc-btn.ghost { border-color: var(--line); background: transparent; color: var(--fg-1); }
+.wb-dc-btn[data-testid="delivery-export"] { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.wb-dc-btn[data-testid="delivery-export"] svg { margin: 0 5px 0 0; vertical-align: middle; }
+.wb-saved-files { display: grid; gap: 6px; list-style: none; margin: 0; padding: 6px 10px; }
+.wb-saved-files li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.wb-analysis-facts { padding: 6px 8px; border-top: 1px solid var(--line); }
+.wb-analysis-facts dl { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 5px 0 0; }
+.wb-analysis-facts dl > div { display: flex; flex-wrap: wrap; gap: 4px; }
+.wb-analysis-facts dd { margin: 0; color: var(--fg-0); font-family: var(--mono); }
 .wb-kpi-section { display: grid; gap: 6px; }
 .wb-kpi-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--fg-2); font-size: 10.5px; }
 .wb-kpi-head span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-3); font-family: var(--mono); }

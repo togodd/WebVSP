@@ -7,6 +7,7 @@ import { useStore } from '../store'
 /** The Agent's candidate: open it as the tab's own model, or save it as a file. */
 export function CandidateBanner() {
   const label = useCandidateView((state) => state.label)
+  const digest = useCandidateView(state => state.digest)
   const revision = useCandidateView((state) => state.revision)
   const opened = useCandidateView((state) => state.opened)
   const openedPath = useCandidateView((state) => state.openedPath)
@@ -16,7 +17,7 @@ export function CandidateBanner() {
   const [busy, setBusy] = useState<'open' | 'save' | 'apply' | 'undo' | null>(null)
   const [note, setNote] = useState('')
   const [failure, setFailure] = useState('')
-  const undo = useCandidateApply(state => state.undo)
+  const undo = useCandidateApply(state => state.undo?.digest === digest)
   const zh = useLocale((state) => state.locale) === 'zh'
   const l = (cn: string, en: string) => (zh ? cn : en)
   if (!label) return null
@@ -100,6 +101,6 @@ export function CandidateBanner() {
       disabled={busy !== null} onClick={() => void save()}>
       {busy === 'save' ? l('保存中…', 'Saving…') : l('保存到工作区', 'Save to workspace')}
     </button>}
-    <button type="button" className="candidate-banner-close" onClick={() => { clear(); useCandidateApply.getState().clearUndo() }} aria-label={l('关闭候选预览', 'Dismiss candidate preview')}>×</button>
+    <button type="button" className="candidate-banner-close" onClick={clear} aria-label={l('关闭候选预览', 'Dismiss candidate preview')}>×</button>
   </div>
 }

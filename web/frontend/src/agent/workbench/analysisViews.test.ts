@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest'
 import {
   analysisProducts,
   analysisReceipts,
+  analysisFacts,
   hydrateReceipt,
   needsEvidenceArtifact,
 } from './analysisViews'
+import { aeroProducts } from './aeroViewer'
 
 const sweep = {
   analysis: 'vspaero_sweep',
@@ -67,5 +69,33 @@ describe('batch analysis views', () => {
       { analysis: 'vspaero_sweep', products: [{ artifact_ref: 'base-adb', name: 'case.adb' }] },
       { analysis: 'vspaero_sweep', products: [{ artifact_ref: 'candidate-adb', name: 'case.adb' }] },
     ] })).toEqual([{ artifact_ref: 'candidate-adb', name: 'case.adb' }])
+  })
+
+  it('selects the candidate viewer bundle and never mixes same-name solver products', () => {
+    const bundle = (id: string, delivery_role: string) => ({ delivery_role, products: [
+      { artifact_ref: `${id}-adb`, name: 'case.adb' },
+      { artifact_ref: `${id}-cases`, name: 'case.adb.cases' },
+      { artifact_ref: `${id}-polar`, name: 'case.polar' },
+    ] })
+    const candidate = bundle('candidate', 'candidate')
+    const [viewer] = aeroProducts({ batch: [candidate, bundle('base', 'base')] })
+    expect(viewer.product.artifact_ref).toBe('candidate-adb')
+    expect(viewer.products).toEqual(candidate.products)
+  })
+
+  it('reads preserved trim samples and the best point on a bounded grid', () => {
+    expect(analysisFacts({ analysis: 'vsp_trim', report: {
+      converged: false, configuration: { required_cl: .4 }, best: { x: [3, -6], cl: .3, log10_max_residual: -1.2 },
+      rejected_samples: [{}],
+    } })).toEqual(expect.arrayContaining([
+      { label: 'Target CL', value: '0.4' }, { label: 'δ (°)', value: '-6' },
+      { label: 'log10(MaxResidual)', value: '-1.2' }, { label: 'Rejected', value: '1' },
+    ]))
+    expect(analysisFacts({ analysis: 'vsp_study', report: {
+      configuration: { method: 'grid', variables: [{ parameter_ref: 'twist', lower: -4, upper: 2, points: 8 }] },
+      metric: 'ld', best: { x: [2], ld: 15.32 },
+    } })).toEqual(expect.arrayContaining([
+      { label: 'x1 · twist', value: '[-4, 2] · 8 pts' }, { label: 'x1', value: '2' }, { label: 'ld', value: '15.32' },
+    ]))
   })
 })

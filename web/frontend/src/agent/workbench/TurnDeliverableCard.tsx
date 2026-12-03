@@ -1,26 +1,19 @@
 import { useState } from 'react'
 import { agentBase } from '../api'
 import { applyCandidateToLive, undoCandidateApply, useCandidateApply } from '../candidateApply'
-import { useCandidateView } from '../candidateView'
 import { useLocale } from '../../i18n'
-import { useStore } from '../../store'
 import { DesignSummary } from './DesignSummary'
 import { EngineeringEvidence } from './EngineeringEvidence'
 import { deliverableKpis, type TurnDeliverable } from './delivery'
 import { previewCandidate } from './candidatePreview'
-import { record } from './analysisViews'
-import { firstAeroProduct, openAeroProduct } from './aeroViewer'
+import { receiptProducts, type AnalysisProduct } from './analysisViews'
+import { aeroProducts, openAeroProduct } from './aeroViewer'
+import { convergenceLabel, STANDARD_MAX_LOG10_RESIDUAL } from './convergence'
 
-type Action = 'compare' | 'cp' | 'apply' | 'undo'
+type Action = 'compare' | 'cp' | 'apply' | 'undo' | 'download'
 type IconName = 'layers' | 'wake' | 'check' | 'undo' | 'download'
 
-const gradeLabel = (grade: TurnDeliverable['convergence'], zh: boolean) => {
-  if (grade === 'tight') return zh ? '严格收敛' : 'Tight'
-  if (grade === 'standard') return zh ? '标准收敛' : 'Standard'
-  if (grade === 'coarse') return zh ? '概念级收敛' : 'Concept'
-  if (grade === 'diverged') return zh ? '未收敛' : 'Not converged'
-  return zh ? '未记录残差' : 'Residual not recorded'
-}
+const EXPORT_FORMAT = /\.(?:stl|svg|bem|vsp3|csv|md|obj|step|stp|iges|igs|dxf|tri|dat|msh)$/i
 
 function ActionIcon({ name }: { name: IconName }) {
   const paths: Record<IconName, string> = {
@@ -39,19 +32,15 @@ export function TurnDeliverableCard({ deliverable, projectId }: {
 }) {
   const zh = useLocale(state => state.locale) === 'zh'
   const l = (cn: string, en: string) => zh ? cn : en
-  const undo = useCandidateApply(state => state.undo)
+  const applied = useCandidateApply(state => state.undo)
   const [busy, setBusy] = useState<Action | null>(null)
   const [message, setMessage] = useState('')
   const [failure, setFailure] = useState('')
   const candidate = typeof deliverable.payload.candidate_ref === 'string' ? deliverable.payload.candidate_ref : undefined
   const digest = typeof deliverable.payload.snapshot_sha256 === 'string' ? deliverable.payload.snapshot_sha256 : undefined
-  const products = Array.isArray(deliverable.payload.products) ? deliverable.payload.products.map(record) : []
-  const downloads = products.flatMap((product) =>
-    typeof product.artifact_ref === 'string' && typeof product.name === 'string'
-      ? [{ artifact_ref: product.artifact_ref, name: product.name }]
-      : [])
-  const stl = downloads.find((product) => product.name.endsWith('.stl'))
-  const aero = firstAeroProduct(deliverable.payload)
+  const undo = applied && applied.digest === digest
+  const downloads = receiptProducts(deliverable.payload).filter(product => EXPORT_FORMAT.test(product.name))
+  const aero = aeroProducts(deliverable.payload)[0]
   const kpis = deliverableKpis(deliverable.payload)
   const nativeKpis = kpis.native.filter((kpi) => kpi.value !== '—')
   const flightKpis = kpis.flight.filter((kpi) => kpi.value !== '—')
@@ -59,14 +48,35 @@ export function TurnDeliverableCard({ deliverable, projectId }: {
     ? deliverable.payload.file_name : candidate ? 'candidate.vsp3' : 'engineering-evidence'
   const shortHash = digest?.slice(0, 6) ?? 'native'
   const lengthUnit = typeof deliverable.payload.length_unit === 'string' ? deliverable.payload.length_unit : 'native'
+  if (candidate && !downloads.some(file => file.artifact_ref === candidate)) {
+    downloads.unshift({ artifact_ref: candidate, name: fileName })
+  }
+
+  const download = async (product: AnalysisProduct) => {
+    setBusy('download'); setFailure('')
+    try {
+      const url = `${agentBase()}/api/projects/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(product.artifact_ref)}/raw`
+      const response = await fetch(url, { cache: 'no-store', redirect: 'error' })
+      if (!response.ok) throw new Error(`Artifact HTTP ${response.status}`)
+      const blobUrl = URL.createObjectURL(await response.blob())
+      try {
+        const link = document.createElement('a')
+        link.href = blobUrl
+        link.download = product.name
+        link.click()
+      } finally {
+        window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000)
+      }
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : String(error))
+    } finally { setBusy(null) }
+  }
 
   const compare = async () => {
     if (!candidate) return
     setBusy('compare'); setFailure(''); setMessage('')
     try {
       await previewCandidate(projectId, candidate)
-      useCandidateView.getState().setMode('overlay')
-      useStore.getState().refitAll()
     } catch (error) {
       setFailure(error instanceof Error ? error.message : String(error))
     } finally { setBusy(null) }
@@ -76,7 +86,7 @@ export function TurnDeliverableCard({ deliverable, projectId }: {
     if (!aero) return
     setBusy('cp'); setFailure('')
     try {
-      await openAeroProduct(projectId, aero, downloads)
+      await openAeroProduct(projectId, aero.product, aero.products)
     } catch (error) {
       setFailure(error instanceof Error ? error.message : String(error))
     } finally { setBusy(null) }
@@ -116,8 +126,10 @@ export function TurnDeliverableCard({ deliverable, projectId }: {
         <span className="wb-deliverable-hash">#{shortHash}</span>
       </div>
       <span className={`wb-convergence g-${deliverable.convergence ?? 'unknown'}`}
-        title={deliverable.residual === undefined ? undefined : `log10(MaxResidual) = ${deliverable.residual}`}>
-        {gradeLabel(deliverable.convergence, zh)}
+        title={deliverable.residual === undefined ? undefined : l(
+          `最差 log10(MaxResidual) = ${deliverable.residual}，标准门槛 ≤ ${STANDARD_MAX_LOG10_RESIDUAL}`,
+          `Worst log10(MaxResidual) = ${deliverable.residual}. Standard gate ≤ ${STANDARD_MAX_LOG10_RESIDUAL}`)}>
+        {convergenceLabel(deliverable.convergence, zh)}
         {deliverable.residual !== undefined && <small>{deliverable.residual.toFixed(2)}</small>}
       </span>
       <p className="wb-deliverable-sub">
@@ -131,7 +143,7 @@ export function TurnDeliverableCard({ deliverable, projectId }: {
         <ActionIcon name="layers" />{busy === 'compare' ? l('准备中…', 'Preparing…') : l('3D 叠加对比', '3D compare')}
       </button>}
       {aero && <button type="button" className="wb-dc-btn" disabled={busy !== null} onClick={() => void openCp()}>
-        <ActionIcon name="wake" />{busy === 'cp' ? l('加载中…', 'Loading…') : l('3D Cp / 尾涡', '3D Cp / wake')}
+        <ActionIcon name="wake" />{busy === 'cp' ? l('加载中…', 'Loading…') : l('结果查看器 · 3D Cp / 尾涡', 'Results Viewer · 3D Cp / wake')}
       </button>}
       {candidate && !undo && <button type="button" className="wb-dc-btn primary" data-testid="delivery-apply"
         disabled={busy !== null} onClick={() => void apply()}>
@@ -141,11 +153,18 @@ export function TurnDeliverableCard({ deliverable, projectId }: {
         disabled={busy !== null} onClick={() => void undoApply()}>
         <ActionIcon name="undo" />{busy === 'undo' ? l('撤回中…', 'Undoing…') : l('撤回本次应用', 'Undo apply')}
       </button>}
-      {candidate && <a className="wb-dc-btn ghost" href={`${agentBase()}/api/projects/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(candidate)}/raw`}
-        download={fileName}><ActionIcon name="download" />.vsp3</a>}
-      {stl && <a className="wb-dc-btn ghost" href={`${agentBase()}/api/projects/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(stl.artifact_ref)}/raw`}
-        download={stl.name}><ActionIcon name="download" />.stl</a>}
     </div>
+    {downloads.length > 0 && <div className="wb-dc-actions" aria-label={l('导出文件', 'Exported files')}>
+      {downloads.map(product => <button key={product.artifact_ref} type="button" className="wb-dc-btn ghost"
+        data-testid="delivery-export" disabled={busy !== null} title={product.name} onClick={() => void download(product)}>
+        <ActionIcon name="download" />{product.name}
+      </button>)}
+    </div>}
+    {deliverable.savedFiles.length > 0 && <ul className="wb-saved-files" aria-label={l('已保存文件', 'Saved files')}>
+      {deliverable.savedFiles.map(file => <li key={file.path}>
+        <code>{file.path}</code>{file.sha256 && <span className="wb-deliverable-hash" title={file.sha256}>SHA-256 {file.sha256.slice(0, 8)}</span>}
+      </li>)}
+    </ul>}
     <div className="wb-kpi-section" data-testid="delivery-kpis">
       {nativeKpis.length > 0 && <>
         <div className="wb-kpi-head"><span>{l('原生几何与质量回读', 'Native geometry and mass')}</span><span>CompGeom + WingGeom</span></div>

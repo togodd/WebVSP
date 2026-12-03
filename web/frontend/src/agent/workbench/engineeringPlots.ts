@@ -1,4 +1,4 @@
-import { analysisReceipts, record, type AnalysisReceipt } from './analysisViews'
+import { analysisReceipts, nativeScalars, record, type AnalysisReceipt } from './analysisViews'
 import { acceptableConvergence } from './convergence'
 export { record } from './analysisViews'
 
@@ -62,7 +62,47 @@ export function engineeringPlots(
     }
     if (spanwise.length) add({ id: 'spanwise', title: 'Cl(y)', x: 'y (native length)', y: 'section cl', series: spanwise },
       role || receipt.analysis)
+    if (receipt.analysis === 'planar_slice') {
+      const slice = rows(record(receipt.results).objects).find(item => item.name === 'Slice')
+      const fields = rows(slice?.fields)
+      const positions = fields.find(item => item.name === 'Slice_Loc')?.value
+      const areas = fields.find(item => item.name === 'Slice_Area')?.value
+      if (Array.isArray(positions) && Array.isArray(areas) && positions.length === areas.length) {
+        const points = positions.flatMap((x, index) => numeric(x) && numeric(areas[index]) ? [{ x, y: areas[index] }] : [])
+        if (points.length) add({ id: 'slices', title: 'PlanarSlice', x: 'Position (native)', y: 'Area (native²)',
+          series: [{ label: role || 'PlanarSlice', points }] }, role)
+      }
+    }
+    const report = record(receipt.report)
+    if (receipt.analysis === 'vsp_study' || receipt.analysis === 'vsp_trim') {
+      const trim = receipt.analysis === 'vsp_trim'
+      const configuration = record(report.configuration)
+      const metric = trim ? 'cl' : String(report.metric ?? configuration.metric ?? '')
+      const groups = new Map<string, PlotSeries>()
+      for (const sample of rows(report.samples)) {
+        const vector = Array.isArray(sample.x) ? sample.x : []
+        const x = trim ? sample.alpha_deg : vector[0]
+        const y = sample[metric]
+        if (!numeric(x) || !numeric(y)) continue
+        const second = vector[1]
+        const label = numeric(second) ? `${trim ? 'δ' : 'x₂'}=${second}` : metric
+        const series = groups.get(label) ?? { label, points: [] }
+        series.points.push({ x, y })
+        groups.set(label, series)
+      }
+      if (groups.size) add({ id: trim ? 'trim' : 'study', title: trim ? 'Trim' : 'Study',
+        x: trim ? 'α (deg)' : 'x₁', y: metric,
+        series: [...groups.values()].map(item => ({ ...item, points: item.points.sort((a, b) => a.x - b.x) })),
+      }, role || receipt.analysis)
+    }
   }
+  const waveSeries = receipts.filter(item => item.analysis === 'wave_drag').flatMap(receipt => {
+    const fields = nativeScalars(receipt)
+    return numeric(fields.Mach) && numeric(fields.CDWave) ? [{
+      label: `M=${fields.Mach}`, points: [{ x: fields.Mach, y: fields.CDWave }],
+    }] : []
+  })
+  if (waveSeries.length) plots.push({ id: 'wave', title: 'WaveDrag', x: 'Mach', y: 'CDWave', series: waveSeries })
   const mission = Array.isArray(payload.segments) ? payload : record(receipts[0]?.data)
   const masses: [string, unknown][] = [['Empty', mission.empty_mass_kg], ['Battery', mission.battery_mass_kg], ['Fuel burn', mission.fuel_burn_kg], ['Reserve fuel', mission.reserve_fuel_kg]]
   const parts = masses.filter((item): item is [string, number] => numeric(item[1]) && item[1] >= 0)

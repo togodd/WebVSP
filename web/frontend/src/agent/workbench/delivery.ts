@@ -1,6 +1,7 @@
 import type { ToolRecord } from './transcript'
-import { analysisProducts, analysisReceipts, record, type AnalysisReceipt } from './analysisViews'
+import { analysisReceipts, receiptProducts, record, type AnalysisReceipt } from './analysisViews'
 import { convergenceGrade, type ConvergenceGrade } from './convergence'
+import { workspacePath } from '../../api/workspacePersistence'
 
 export type ComparisonRow = {
   key: string
@@ -18,6 +19,14 @@ export type TurnDeliverable = {
   residual?: number
   convergence?: ConvergenceGrade
   comparison: ComparisonRow[]
+  savedFiles: SavedWorkspaceFile[]
+}
+
+export type SavedWorkspaceFile = { path: string; sha256?: string }
+
+export function receiptWorkspacePath(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !value) return undefined
+  try { return workspacePath(value) } catch { return undefined }
 }
 
 const isAnalysis = (data: Record<string, unknown>) =>
@@ -73,9 +82,8 @@ export function deliverableKpis(payload: Record<string, unknown>): DeliverableKp
   const stabilityData = record(stability?.data)
   const rows = Array.isArray(stabilityData.rows) ? stabilityData.rows.map(record) : []
   const staticMargin = rows.map((row) => row.SM).find(finite)
-  const trim = receipts.find((receipt) => receipt.delivery_role === 'candidate' && (record(receipt.data).report || receipt.report)) ??
-    [...receipts].reverse().find((receipt) => record(receipt.data).report || receipt.report)
-  const trimReport = record(record(trim?.data).report ?? trim?.report)
+  const trim = preferred('vsp_trim') ?? receipts.find(receipt => record(receipt.report).deflection_deg !== undefined)
+  const trimReport = record(trim?.report)
   const firstCase = cases[0]
   const reference = {
     ...record(aeroData.reference),
@@ -102,7 +110,12 @@ export function deliverableKpis(payload: Record<string, unknown>): DeliverableKp
 function worstResidual(receipt: AnalysisReceipt): number | undefined {
   const data = record(receipt.data)
   const convergence = record(data.convergence)
-  const values: unknown[] = [convergence.max_log10_residual]
+  const values: unknown[] = [
+    convergence.max_log10_residual,
+    record(receipt.convergence).max_log10_residual,
+    record(record(receipt.digest).convergence).max_log10_residual,
+    record(record(receipt.report).flow_convergence).max_log10_residual,
+  ]
   if (Array.isArray(data.convergence)) for (const item of data.convergence) values.push(record(item).max_log10_residual)
   if (Array.isArray(data.cases)) for (const item of data.cases) values.push(record(item).log10_max_residual)
   if (Array.isArray(data.rows)) for (const item of data.rows) values.push(record(item).residual)
@@ -125,15 +138,34 @@ export function comparisonRows(metrics: unknown): ComparisonRow[] {
 
 /** Aggregate one reply's successful evidence into a single professional deliverable. */
 export function collectTurnDeliverable(parts: ToolRecord[]): TurnDeliverable | undefined {
-  const tools = parts.filter((part): part is Extract<ToolRecord, { result: NonNullable<ToolRecord['result']> }> =>
-    Boolean(part.result && part.result.payload.ok === true))
-  const data = tools.map((part) => record(part.result!.payload.data))
-  const candidate = [...data].reverse().find((item) => typeof item.candidate_ref === 'string')
-  const saved = [...data].reverse().find((item) => typeof item.path === 'string' && /\.vsp3$/i.test(item.path))
+  const results = parts.flatMap(part => part.result ? [{
+    tool: part.result.payload.tool,
+    ok: part.result.payload.ok === true,
+    data: record(part.result.payload.data),
+    args: record(part.call?.payload.args),
+  }] : [])
+  const successful = results.filter(item => item.ok)
+  const data = successful.map(item => item.data)
+  const candidate = [...successful].reverse().find(item =>
+    typeof item.data.candidate_ref === 'string' && item.tool !== 'workspace_save_candidate')?.data
+  const savedFiles = [...new Map(successful.flatMap(item => {
+    if (item.tool !== 'workspace_save_candidate' && item.tool !== 'workspace_write_text') return []
+    const path = receiptWorkspacePath(item.data.path ?? item.args.path)
+    if (!path) return []
+    const sha256 = item.data.durable_sha256 ?? item.data.sha256 ?? item.data.file_version
+    const saved: SavedWorkspaceFile = { path, sha256: typeof sha256 === 'string' && /^[a-f0-9]{64}$/i.test(sha256) ? sha256 : undefined }
+    return [[path, saved] as const]
+  })).values()]
+  const saved = [...savedFiles].reverse().find(item => /\.vsp3$/i.test(item.path))
   const candidateHash = typeof candidate?.snapshot_sha256 === 'string'
     ? candidate.snapshot_sha256
     : typeof candidate?.content_hash === 'string' ? candidate.content_hash : undefined
-  const receipts = data.flatMap((item) => isAnalysis(item) ? analysisReceipts(item) : []).map((receipt) => {
+  const receipts = results.flatMap(({ tool, ok, data }) => {
+    if ((tool === 'vsp_trim' || tool === 'vsp_study') && Object.keys(record(data.report)).length) {
+      return [{ ...data, analysis: tool }]
+    }
+    return ok && (Array.isArray(data.batch) || isAnalysis(data)) ? analysisReceipts(data) : []
+  }).map((receipt) => {
     const native = record(receipt.data)
     const digest = record(receipt.digest)
     const normalized = Object.keys(native).length ? receipt : {
@@ -147,42 +179,31 @@ export function collectTurnDeliverable(parts: ToolRecord[]): TurnDeliverable | u
       ? { ...normalized, delivery_role: hash === candidateHash ? 'candidate' : 'base' }
       : normalized
   })
-  const products = data.flatMap((item) => {
-    const digest = record(item.digest)
-    const batch = Array.isArray(item.batch) ? item.batch.map(record) : []
-    return [
-      ...analysisProducts(item),
-      ...(Array.isArray(item.products) ? item.products.map(record) : []),
-      ...(Array.isArray(digest.products) ? digest.products.map(record) : []),
-      ...batch.flatMap((row) => analysisProducts(row)),
-    ].flatMap((product) => typeof product.artifact_ref === 'string' && typeof product.name === 'string'
-      ? [{ artifact_ref: product.artifact_ref, name: product.name }]
-      : [])
-  })
-  // Baseline and candidate commonly emit the same viewer filenames; the latest
-  // successful receipt names the current candidate product.
-  const uniqueProducts = [...new Map(products.map((item) => [item.name, item])).values()]
+  const products = data.flatMap(item => [...receiptProducts(item), ...analysisReceipts(item).flatMap(receiptProducts)])
+  // Export filenames can repeat across different snapshots. Keep each artifact.
+  const uniqueProducts = [...new Map(products.map(item => [item.artifact_ref, item])).values()]
   const viewImage = [...data].reverse().map((item) => record(item.view_image)).find((item) => typeof item.artifact_ref === 'string')
   const comparison = [...data].reverse().map((item) => comparisonRows(item.metrics)).find((rows) => rows.length) ?? []
   const residuals = receipts.map(worstResidual).filter((value): value is number => value !== undefined)
   const residual = residuals.length ? Math.max(...residuals) : undefined
-  const hasEvidence = Boolean(candidate || receipts.length || uniqueProducts.length || viewImage || comparison.length)
+  const hasEvidence = Boolean(candidate || receipts.length || uniqueProducts.length || viewImage || comparison.length || savedFiles.length)
   if (!hasEvidence) return undefined
   return {
     payload: {
       ...(candidate ?? {}),
-      ...(saved ? { file_name: String(saved.path).split('/').pop() } : {}),
+      ...(saved && (!candidateHash || saved.sha256 === candidateHash) ? { file_name: saved.path.split('/').pop() } : {}),
       ...(candidate && !candidate.snapshot_sha256 && typeof candidate.content_hash === 'string'
         ? { snapshot_sha256: candidate.content_hash } : {}),
       ...(receipts.length ? { batch: receipts } : {}),
       ...(uniqueProducts.length ? { products: uniqueProducts } : {}),
       ...(viewImage ? { view_image: viewImage } : {}),
     },
-    toolCount: tools.length,
+    toolCount: successful.length,
     analysisCount: receipts.length,
     productCount: uniqueProducts.length,
     residual,
     convergence: convergenceGrade(residual),
     comparison,
+    savedFiles,
   }
 }

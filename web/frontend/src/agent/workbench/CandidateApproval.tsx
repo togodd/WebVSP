@@ -6,6 +6,14 @@ import { engineeringMetrics, type Metric } from './engineeringMetrics'
 type Parameter = { name: string; previous: number; actual: number }
 /** Read-only approval evidence is generated from saved base/candidate bytes. */
 export function CandidateApproval({ projectId, candidateRef }: { projectId: string; candidateRef: string }) {
+  const [open, setOpen] = useState(false)
+  return <details onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>Before / after · native geometry and parameter changes</summary>
+    {open && <CandidateApprovalEvidence key={`${projectId}:${candidateRef}`} projectId={projectId} candidateRef={candidateRef} />}
+  </details>
+}
+
+function CandidateApprovalEvidence({ projectId, candidateRef }: { projectId: string; candidateRef: string }) {
   const [result, setResult] = useState<{ images: { label: string; url: string }[]; parameters: Parameter[]; metrics?: { base: Metric[]; candidate: Metric[] }; error?: string }>()
   useEffect(() => {
     const abort = new AbortController(), urls: string[] = []
@@ -63,11 +71,14 @@ export function CandidateApproval({ projectId, candidateRef }: { projectId: stri
       }
       if (mounted) setResult({ images, parameters, metrics })
     }
-    void load().catch(error => { if (mounted && !abort.signal.aborted) setResult({ images: [], parameters: [], error: String(error) }) })
+    void load().catch(error => {
+      for (const url of urls.splice(0)) URL.revokeObjectURL(url)
+      if (mounted && !abort.signal.aborted) setResult({ images: [], parameters: [], error: String(error) })
+    })
     return () => { mounted = false; abort.abort(); for (const url of urls) URL.revokeObjectURL(url) }
   }, [projectId, candidateRef])
   if (!result) return <p role="status">Preparing native before/after views…</p>
-  return <details><summary>Before / after · native geometry and parameter changes</summary>
+  return <>
     {result.error && <p role="alert">{result.error}</p>}
     {result.images.map(image => <figure key={image.label}><figcaption>{image.label}</figcaption><img src={image.url} alt={`${image.label} engineering views`} style={{ width: '100%', maxWidth: 520 }} /></figure>)}
     {result.metrics && <><p>Recorded evidence only. Δ requires identical units, references and flight inputs.</p>
@@ -78,5 +89,5 @@ export function CandidateApproval({ projectId, candidateRef }: { projectId: stri
         })}
       </tbody></table></>}
     {result.parameters.length > 0 && <table><thead><tr><th>Parameter</th><th>Previous</th><th>Actual</th></tr></thead><tbody>{result.parameters.map((row,index) => <tr key={index}><td>{row.name}</td><td>{row.previous}</td><td>{row.actual}</td></tr>)}</tbody></table>}
-  </details>
+  </>
 }

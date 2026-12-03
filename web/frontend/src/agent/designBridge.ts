@@ -179,8 +179,6 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
             if (/no previewable native surfaces/i.test(String(error))) return { meshes: [] }
             throw error
           })
-          const { useCandidateApply } = await import('./candidateApply')
-          useCandidateApply.getState().clearUndo()
           const { useCandidateView } = await import('./candidateView')
           useCandidateView.getState().show({
             label: typeof args.label === 'string' && args.label ? args.label : name || 'candidate',

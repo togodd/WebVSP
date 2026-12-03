@@ -4,15 +4,14 @@ import { agentBase } from '../api'
 import { useLocale } from '../../i18n'
 import { engineeringPlots, type EvidencePlot } from './engineeringPlots'
 import {
-  analysisProducts,
+  analysisFacts,
   analysisReceipts,
   evidenceArtifactId,
   hydrateReceipt,
   needsEvidenceArtifact,
   record,
-  type AnalysisProduct,
 } from './analysisViews'
-import { loadAeroMetadata, openAeroProduct, type AeroBest } from './aeroViewer'
+import { aeroProducts, loadAeroMetadata, openAeroProduct, type AeroBest } from './aeroViewer'
 
 const rawUrl = (projectId: string, id: string) =>
   `${agentBase()}/api/projects/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(id)}/raw`
@@ -66,8 +65,8 @@ export function EngineeringEvidence({ data, projectId, showViewerButtons = true 
   const [imageOpen, setImageOpen] = useState(false)
   const [loaded, setLoaded] = useState<Record<string, Record<string, unknown>>>({})
   const [best, setBest] = useState<AeroBest>()
-  const products = analysisProducts(data)
-  const adbs = products.filter((product) => product.name.endsWith('.adb'))
+  const adbs = aeroProducts(data)
+  const primary = adbs[0]
   const receipts = useMemo(() => analysisReceipts(data), [data])
   const pendingKey = useMemo(() => [...new Set(receipts
     .filter(needsEvidenceArtifact)
@@ -79,7 +78,15 @@ export function EngineeringEvidence({ data, projectId, showViewerButtons = true 
     return evidence ? hydrateReceipt(receipt, evidence) : receipt
   })
   const plots = engineeringPlots(data, hydrated)
-  const plot = plots.find((item) => item.id === selected)
+  const tab = selected === 'views' && image.artifact_ref ? 'views'
+    : plots.find(item => item.id === selected)?.id ?? (image.artifact_ref ? 'views' : plots[0]?.id)
+  const plot = plots.find((item) => item.id === tab)
+  const facts = hydrated.flatMap(receipt => {
+    const values = analysisFacts(receipt)
+    const report = record(receipt.report)
+    const failure = record(report.failure).message
+    return values.length || typeof failure === 'string' ? [{ receipt, values, failure }] : []
+  })
   useEffect(() => {
     if (!pendingKey) return
     let cancelled = false
@@ -95,23 +102,22 @@ export function EngineeringEvidence({ data, projectId, showViewerButtons = true 
     return () => { cancelled = true }
   }, [pendingKey, projectId])
   useEffect(() => {
-    const product = adbs[0]
-    if (!product) return
+    if (!primary) return
     let cancelled = false
-    void loadAeroMetadata(projectId, product, products).then((metadata) => {
+    void loadAeroMetadata(projectId, primary.product, primary.products).then((metadata) => {
       if (!cancelled) setBest(metadata.best)
     }).catch((caught) => {
       if (!cancelled) setError(caught instanceof Error ? caught.message : String(caught))
     })
     return () => { cancelled = true }
-  }, [projectId, adbs[0]?.artifact_ref])
+  }, [projectId, primary?.products.map(product => product.artifact_ref).join('|')])
   useEffect(() => {
     if (!imageOpen) return
     const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setImageOpen(false) }
     window.addEventListener('keydown', close)
     return () => window.removeEventListener('keydown', close)
   }, [imageOpen])
-  async function view(product: AnalysisProduct) {
+  async function view({ product, products }: (typeof adbs)[number]) {
     setBusy(true); setError('')
     try {
       const opened = await openAeroProduct(projectId, product, products)
@@ -120,19 +126,24 @@ export function EngineeringEvidence({ data, projectId, showViewerButtons = true 
       setError(caught instanceof Error ? caught.message : String(caught))
     } finally { setBusy(false) }
   }
-  if (!image.artifact_ref && !plots.length && !adbs.length) return null
+  if (!image.artifact_ref && !plots.length && !adbs.length && !facts.length && !pendingKey) return null
+  const analysisLabels: Record<string, string> = {
+    wave_drag: 'WaveDrag', planar_slice: 'PlanarSlice', projection: 'Projection',
+    blade_element: l('叶素几何 (BEM)', 'Blade element geometry (BEM)'),
+    export_cad: l('CAD 导出', 'CAD exports'), vsp_trim: l('配平检查', 'Trim check'), vsp_study: l('参数研究', 'Parameter study'),
+  }
   return <div className="wb-engineering-evidence">
-    <div className="wb-evidence-tabs">
+    {(image.artifact_ref || plots.length > 0) && <div className="wb-evidence-tabs">
       <div role="tablist" aria-label="Native engineering evidence">
-        {typeof image.artifact_ref === 'string' && <button type="button" role="tab" aria-selected={selected === 'views'}
+        {typeof image.artifact_ref === 'string' && <button type="button" role="tab" aria-selected={tab === 'views'}
           onClick={() => setSelected('views')}>{l('工程四视图', 'Engineering views')}</button>}
-        {plots.map((item) => <button type="button" role="tab" key={item.id} aria-selected={selected === item.id}
+        {plots.map((item) => <button type="button" role="tab" key={item.id} aria-selected={tab === item.id}
           onClick={() => setSelected(item.id)}>{item.title}</button>)}
       </div>
       <span>{typeof image.artifact_ref === 'string' ? 'PNG' : ''}</span>
-    </div>
+    </div>}
     <div className="wb-evidence-stage">
-      {selected === 'views' && typeof image.artifact_ref === 'string' && <>
+      {tab === 'views' && typeof image.artifact_ref === 'string' && <>
         <button type="button" className="wb-evidence-image" onClick={() => setImageOpen(true)} aria-label={l('放大工程四视图', 'Enlarge engineering views')}>
           <img src={rawUrl(projectId, image.artifact_ref)} alt="Native top, side, front and isometric engineering views" loading="lazy" />
           <span>{l('点击放大四视图', 'Open larger view')}</span>
@@ -147,12 +158,17 @@ export function EngineeringEvidence({ data, projectId, showViewerButtons = true 
       {plot && best && <div className="wb-polar-best-bar">
         <span>{l('最佳 L/D', 'Best L/D')}: <b>α {best.alpha}°</b> · CL <b>{best.cl?.toFixed(4) ?? '—'}</b>
           {' '}· CDtot <b>{best.cdTotal?.toFixed(4) ?? '—'}</b> · L/D <b>{best.ld?.toFixed(2) ?? '—'}</b></span>
-        {adbs[0] && <button type="button" className="wb-link" disabled={busy} onClick={() => void view(adbs[0])}>3D Cp</button>}
+        {primary && <button type="button" className="wb-link" disabled={busy} onClick={() => void view(primary)}>3D Cp</button>}
       </div>}
     </div>
-    {showViewerButtons && adbs.map((product) => <button type="button" key={product.artifact_ref}
-      className="wb-link" disabled={busy} onClick={() => void view(product)}>
-      3D Cp / {l('尾涡', 'wake')} · {product.name}
+    {facts.map(({ receipt, values, failure }, index) => <div className="wb-analysis-facts" key={evidenceArtifactId(receipt) ?? index}>
+      <b>{analysisLabels[String(receipt.analysis)]}</b>
+      {typeof failure === 'string' && <p className="wb-note">{l('筛查未通过，已保留样本', 'Screen failed, samples retained')} · {failure}</p>}
+      <dl>{values.map(({ label, value }, i) => <div key={`${label}-${i}`}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+    </div>)}
+    {showViewerButtons && adbs.map((item) => <button type="button" key={item.product.artifact_ref}
+      className="wb-link" disabled={busy} onClick={() => void view(item)}>
+      3D Cp / {l('尾涡', 'wake')} · {item.product.name}
     </button>)}
     {error && <p role="alert">{error}</p>}
   </div>

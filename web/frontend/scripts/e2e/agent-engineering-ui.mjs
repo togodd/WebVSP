@@ -65,6 +65,16 @@ try {
       callback(time)
     })
     Object.defineProperty(window, '__webvspFrameCount', { get: () => count })
+    const create = URL.createObjectURL.bind(URL)
+    const revoke = URL.revokeObjectURL.bind(URL)
+    const imageUrls = new Set()
+    URL.createObjectURL = blob => {
+      const url = create(blob)
+      if (blob.type === 'image/png') imageUrls.add(url)
+      return url
+    }
+    URL.revokeObjectURL = url => { imageUrls.delete(url); revoke(url) }
+    window.__engineeringImageUrls = imageUrls
   })
   await page.goto(`${origin}/?python=1`)
   await page.waitForFunction(() => !!window.__webvspIsolated)
@@ -122,6 +132,13 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   assert.ok(fixture.analysis.data.spanwise_loads.length > 0)
 
   const prefix = '/api/projects/ui-test/artifacts'
+  const exports = [
+    { name: 'shape.stl', body: 'solid shape\nendsolid shape\n' },
+    { name: 'projection.svg', body: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>' },
+    { name: 'rotor.bem', body: '...BEM Propeller...\nNum_Sections: 12\nNum_Blade: 3\nDiameter: 1.6\nNormal: 0,0,1\n' },
+    { name: 'study.csv', body: 'twist,ld\n2,15.32\n' },
+    { name: 'report.md', body: '# Study report\n' },
+  ].map(({ name, body }, index) => ({ name, body, artifact_ref: `export-${index}` }))
   await page.route('**/api/projects/ui-test/artifacts**', async route => {
     const path = new URL(route.request().url()).pathname
     if (path === `${prefix}/candidate`) return route.fulfill({ json: {
@@ -131,11 +148,17 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
     if (path === `${prefix}/candidate/raw`) return route.fulfill({
       body: Buffer.from(fixture.candidate, 'base64'), contentType: 'application/octet-stream',
     })
+    if (path === `${prefix}/base/raw`) return route.fulfill({
+      body: Buffer.from(fixture.base, 'base64'), contentType: 'application/octet-stream',
+    })
+    if (path === prefix) return route.fulfill({ json: [] })
     if (path === `${prefix}/candidate-analysis/raw`) return route.fulfill({ json: fixture.analysis })
     if (path === `${prefix}/baseline-analysis/raw`) return route.fulfill({ json: fixture.baseline })
     if (path === `${prefix}/views/raw`) return route.fulfill({
       body: Buffer.from(fixture.views, 'base64'), contentType: 'image/png',
     })
+    const exported = exports.find(item => path === `${prefix}/${item.artifact_ref}/raw`)
+    if (exported) return route.fulfill({ body: exported.body, contentType: 'application/octet-stream' })
     const product = fixture.products.find(item => path === `${prefix}/${item.id}/raw`)
     if (product) return route.fulfill({
       body: Buffer.from(product.base64, 'base64'), contentType: 'application/octet-stream',
@@ -221,11 +244,12 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
     const { default: { createRoot } } = await import('/node_modules/.vite/deps/react-dom_client.js')
     const { TurnDeliverableCard } = await import('/src/agent/workbench/TurnDeliverableCard.tsx')
     const { InlineToolCall } = await import('/src/agent/workbench/InlineToolCall.tsx')
+    const { CandidateApproval } = await import('/src/agent/workbench/CandidateApproval.tsx')
     const { collectTurnDeliverable } = await import('/src/agent/workbench/delivery.ts')
-    const record = (seq, tool, data) => ({
+    const record = (seq, tool, data, ok = true) => ({
       kind: 'tool',
       call: { seq, type: 'tool_call', payload: { tool, call_id: `call-${seq}` }, run_id: 'ui', thread_id: 'ui', created_at: new Date().toISOString() },
-      result: { seq: seq + 1, type: 'tool_result', payload: { tool, call_id: `call-${seq}`, ok: true, data }, run_id: 'ui', thread_id: 'ui', created_at: new Date().toISOString() },
+      result: { seq: seq + 1, type: 'tool_result', payload: { tool, call_id: `call-${seq}`, ok, data }, run_id: 'ui', thread_id: 'ui', created_at: new Date().toISOString() },
     })
     const candidate = record(1, 'vsp_python', {
       candidate_ref: 'candidate', snapshot_sha256: evidence.candidateHash,
@@ -237,7 +261,22 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
       view_image: { artifact_ref: 'views', name: 'engineering-views.png' },
       products: [{ artifact_ref: 'views', name: 'engineering-views.png' }],
     })
-    const deliverable = collectTurnDeliverable([candidate, baseline, analysis, views])
+    const attributes = evidence.exports.map(({ name, artifact_ref }) => ({ name, artifact_ref }))
+    const product = ext => attributes.filter(item => item.name.endsWith(ext))
+    const batch = record(9, 'vsp_analyze', { batch: [
+      { analysis: 'wave_drag', digest: { native_fields: [{ name: 'WaveDrag', fields: { CDWave: .00055369, Mach: 1.6 } }] } },
+      { analysis: 'blade_element', digest: { native_fields: [{ name: 'PropBEM', fields: { Num_Blade: 3, Diameter: 1.6 } }] }, products: product('.bem') },
+      { analysis: 'export_cad', products: attributes.filter(item => !item.name.endsWith('.bem')) },
+    ] })
+    const trim = record(11, 'vsp_trim', { report: {
+      converged: false, configuration: { required_cl: .4 }, best: { alpha_deg: 3, x: [3, -6], cl: .3, log10_max_residual: -.8 },
+      flow_convergence: { max_log10_residual: -.8 }, failure: { message: 'Equilibrium tolerance not reached' },
+      samples: [{ x: [2, -6], alpha_deg: 2, cl: .2 }, { x: [3, -6], alpha_deg: 3, cl: .3 }],
+    } }, false)
+    const saved = record(13, 'workspace_save_candidate', {
+      path: 'delivered.vsp3', durable_sha256: evidence.candidateHash, candidate_ref: 'candidate',
+    })
+    const deliverable = collectTurnDeliverable([candidate, baseline, analysis, views, batch, trim, saved])
     const baseCase = evidence.baseline.data.cases.find(row => row.alpha_deg === 2)
     const candidateCase = evidence.analysis.data.cases.find(row => row.alpha_deg === 2)
     deliverable.comparison = [{
@@ -258,15 +297,28 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
         ended: true, l: (_cn, en) => en, onOpen: () => {}, projectId: 'ui-test',
       }),
       React.createElement(TurnDeliverableCard, { deliverable, projectId: 'ui-test' }),
+      React.createElement(CandidateApproval, { candidateRef: 'candidate', projectId: 'ui-test' }),
     ))
-  }, fixture)
+  }, { ...fixture, exports })
 
   const ui = page.locator('#engineering-ui-check')
   const delivery = ui.getByTestId('turn-deliverable')
   await delivery.waitFor()
   assert.equal(await ui.getByTestId('turn-deliverable').count(), 1)
   assert.equal(await ui.locator('.wb-design-summary').count(), 1, 'Only the turn card may render engineering summary')
-  assert.match(await delivery.locator('.wb-convergence').textContent(), /Tight|Standard|Concept|Not converged|未收敛|未记录残差/)
+  assert.match(await delivery.locator('.wb-convergence').textContent(), /Exploratory \(not standard\)|探索性（未达标准收敛）/)
+  assert.match(await delivery.locator('.wb-convergence').getAttribute('title'), /log10\(MaxResidual\) = -0.8.*≤ -2/)
+  assert.match(await delivery.textContent(), /Equilibrium tolerance not reached/)
+  assert.match(await delivery.textContent(), /CDWave.*0\.00055369/)
+  assert.match(await delivery.textContent(), /\/work\/delivered\.vsp3/)
+  assert.equal(await delivery.getByTestId('delivery-export').count(), 6)
+  for (const name of ['delivered.vsp3', ...exports.map(item => item.name)]) {
+    const [download] = await Promise.all([
+      page.waitForEvent('download'), delivery.getByTestId('delivery-export').filter({ hasText: name }).click(),
+    ])
+    assert.equal(download.suggestedFilename(), name)
+    assert.equal(await download.failure(), null)
+  }
   assert.match(await delivery.locator('.wb-deliverable-head').textContent(), /candidate\.vsp3|Engineering deliverable|工程交付/)
   assert.ok(await delivery.getByRole('row').count() >= 2)
   assert.equal(await delivery.getByTestId('delivery-actions').count(), 1)
@@ -298,6 +350,14 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   assert.ok(legend.some(text => text.startsWith('Candidate')))
   assert.equal(legend.some(text => /Candidate · Candidate/.test(text)), false)
   assert.equal(new Set(legend).size, legend.length, 'Cl(y) legend contains duplicate series')
+  const approval = ui.getByText('Before / after · native geometry and parameter changes')
+  for (let i = 0; i < 2; i++) {
+    await approval.click()
+    await ui.getByAltText('Candidate engineering views', { exact: true }).waitFor()
+    assert.equal(await page.evaluate(() => window.__engineeringImageUrls.size), 2)
+    await approval.click()
+    await page.waitForFunction(() => window.__engineeringImageUrls.size === 0)
+  }
 
   const wingChip = delivery.locator('.wb-part-chip').filter({ hasText: selected.name }).first()
   await wingChip.click()
@@ -462,6 +522,10 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
     },
     single_deliverable_card: true,
     plot_tabs: 4,
+    exploratory_badge: true,
+    retained_trim_evidence: true,
+    approval_image_urls_revoked: true,
+    verified_downloads: ['delivered.vsp3', ...exports.map(item => item.name)],
     lightbox: true,
     candidate_focus: true,
     preview_no_live_mutation: true,

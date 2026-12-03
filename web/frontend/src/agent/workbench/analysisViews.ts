@@ -25,7 +25,7 @@ export function analysisReceipts(payload: Record<string, unknown>): AnalysisRece
         data: digest,
         digest,
         products: Array.isArray(payload.products) ? payload.products : digest.products,
-        artifact_ref: payload.artifact_ref ?? digest.artifact_ref,
+        artifact_ref: payload.artifact_ref ?? digest.artifact_ref ?? record(payload.evidence).artifact_ref,
         effective_inputs: payload.effective_inputs ?? digest.effective_inputs,
       }]
     }
@@ -38,34 +38,37 @@ export function analysisReceipts(payload: Record<string, unknown>): AnalysisRece
       ...digest,
       ...item,
       analysis: item.analysis ?? digest.analysis,
-      data: Object.keys(digest).length ? digest : record(item.data),
+      data: Object.keys(record(item.data)).length ? item.data : digest,
       digest,
       products: Array.isArray(item.products) ? item.products : digest.products,
-      artifact_ref: digest.artifact_ref ?? item.artifact_ref,
+      artifact_ref: item.artifact_ref ?? digest.artifact_ref ?? record(item.evidence).artifact_ref,
       effective_inputs: digest.effective_inputs ?? item.effective_inputs,
     }
   })
 }
 
+export function receiptProducts(receipt: AnalysisReceipt): AnalysisProduct[] {
+  const products = receipt.products ?? record(receipt.digest).products
+  return Array.isArray(products) ? products.filter((value): value is AnalysisProduct => {
+    const item = record(value)
+    return typeof item.artifact_ref === 'string' && typeof item.name === 'string'
+  }) : []
+}
+
 export function analysisProducts(payload: Record<string, unknown>): AnalysisProduct[] {
-  const products = analysisReceipts(payload).flatMap((receipt) =>
-    Array.isArray(receipt.products)
-      ? receipt.products.filter((value): value is AnalysisProduct => {
-          const item = record(value)
-          return typeof item.artifact_ref === 'string' && typeof item.name === 'string'
-        })
-      : [],
-  )
+  const products = analysisReceipts(payload).flatMap(receiptProducts)
   return [...new Map(products.map((product) => [product.name, product])).values()]
 }
 
 export function evidenceArtifactId(receipt: AnalysisReceipt): string | undefined {
-  return typeof receipt.artifact_ref === 'string' ? receipt.artifact_ref : undefined
+  const id = receipt.artifact_ref ?? record(receipt.evidence).artifact_ref
+  return typeof id === 'string' ? id : undefined
 }
 
 /** The digest keeps spanwise counts but not coordinates; hydrate only when needed. */
 export function needsEvidenceArtifact(receipt: AnalysisReceipt): boolean {
   if (!evidenceArtifactId(receipt)) return false
+  if (receipt.analysis === 'planar_slice') return !receipt.results
   const native = record(receipt.data)
   if (Array.isArray(native.spanwise_loads) && native.spanwise_loads.length > 0) return false
   const spanwise = record(receipt.spanwise)
@@ -77,6 +80,83 @@ export function hydrateReceipt(
   evidence: Record<string, unknown>,
 ): AnalysisReceipt {
   const native = record(evidence.data)
-  if (!Object.keys(native).length) return receipt
-  return { ...receipt, data: native }
+  return {
+    ...receipt,
+    results: evidence.results ?? receipt.results,
+    data: { ...record(receipt.data), ...native },
+  }
+}
+
+/** Native scalar digests are small enough to show without downloading a result tree. */
+export function nativeScalars(receipt: AnalysisReceipt): Record<string, unknown> {
+  const fields = record(receipt.data).native_fields
+  if (!Array.isArray(fields)) return {}
+  return record(record(fields[0]).fields)
+}
+
+export function analysisFacts(receipt: AnalysisReceipt) {
+  const native = nativeScalars(receipt)
+  const report = record(receipt.report)
+  const configuration = record(report.configuration)
+  const best = record(report.best)
+  const fields: [string, unknown][] = []
+  const add = (label: string, value: unknown) => fields.push([label, value])
+  switch (receipt.analysis) {
+    case 'wave_drag':
+      add('Mach', native.Mach)
+      add('CDWave', native.CDWave)
+      break
+    case 'projection':
+      add('Area (native²)', native.Area)
+      break
+    case 'planar_slice':
+      add('Slices', native.Num_Slices)
+      add('Triangles', native.Num_Tris)
+      break
+    case 'blade_element':
+      add('Diameter (native)', native.Diameter)
+      add('Blades', native.Num_Blade)
+      add('Sections', native.Num_Sections)
+      break
+    case 'export_cad':
+      for (const product of receiptProducts(receipt)) {
+        const verification = record(record(product).verification)
+        add(product.name, typeof verification.size_bytes === 'number' ? `${verification.size_bytes} B` : undefined)
+      }
+      break
+    case 'vsp_trim': {
+      const coordinates = Array.isArray(best.x) ? best.x : []
+      add('Target CL', configuration.required_cl)
+      add('CL', best.cl)
+      add('α (°)', report.alpha_deg ?? best.alpha_deg ?? coordinates[0])
+      add('δ (°)', report.deflection_deg ?? coordinates[1])
+      add('log10(MaxResidual)', best.log10_max_residual)
+      break
+    }
+    case 'vsp_study': {
+      add('Search', report.search ?? configuration.method)
+      const variables = Array.isArray(configuration.variables) ? configuration.variables.map(record) : []
+      const coordinates = Array.isArray(best.x) ? best.x : []
+      variables.forEach((variable, i) => {
+        const range = [variable.lower, variable.upper]
+        if (range.every(value => typeof value === 'number' && Number.isFinite(value))) {
+          add(`x${i + 1} · ${String(variable.parameter_ref ?? '')}`, `[${range.join(', ')}] · ${variable.points ?? '—'} pts`)
+        }
+        add(`x${i + 1}`, coordinates[i])
+      })
+      const metric = report.metric ?? configuration.metric
+      if (typeof metric === 'string') add(metric, best[metric])
+      add('log10(MaxResidual)', best.log10_max_residual)
+      break
+    }
+  }
+  if (receipt.analysis === 'vsp_trim' || receipt.analysis === 'vsp_study') {
+    if (Array.isArray(report.samples)) add('Samples', report.samples.length)
+    if (Array.isArray(report.rejected_samples)) add('Rejected', report.rejected_samples.length)
+  }
+  return fields.flatMap(([label, value]) => {
+    if (typeof value === 'number' && Number.isFinite(value)) return [{ label, value: Number(value.toPrecision(6)).toString() }]
+    if (typeof value === 'string' && value) return [{ label, value }]
+    return []
+  })
 }

@@ -1,6 +1,6 @@
 import { agentBase } from '../api'
 import { bestLdCase, parseCases, parsePolar, polarRow } from '../../viewer/adb'
-import { analysisProducts, type AnalysisProduct } from './analysisViews'
+import { analysisReceipts, receiptProducts, type AnalysisProduct } from './analysisViews'
 
 export type AeroBest = {
   alpha: number
@@ -63,6 +63,18 @@ export async function openAeroProduct(projectId: string, product: AnalysisProduc
   return { best, cases, polar, summary: metadata.best }
 }
 
-export function firstAeroProduct(payload: Record<string, unknown>) {
-  return analysisProducts(payload).find((product) => product.name.endsWith('.adb'))
+/** Keep the ADB, case list and polar from the same solver invocation. */
+export function aeroProducts(payload: Record<string, unknown>) {
+  const receipts = analysisReceipts(payload).reverse()
+  const ranked = [...receipts.filter(item => item.delivery_role === 'candidate'),
+    ...receipts.filter(item => item.delivery_role !== 'candidate')]
+  const seen = new Set<string>()
+  return ranked.flatMap(receipt => {
+    const products = receiptProducts(receipt)
+    return products.flatMap(product => {
+      if (!product.name.endsWith('.adb') || seen.has(product.artifact_ref)) return []
+      seen.add(product.artifact_ref)
+      return [{ product, products }]
+    })
+  })
 }
