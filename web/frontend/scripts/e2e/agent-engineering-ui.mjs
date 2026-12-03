@@ -1,12 +1,15 @@
 // Self-contained real native Agent workbench regression. All project state is disposable.
 import assert from 'node:assert/strict'
 import { readFile, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 import { chromium } from 'playwright-core'
 
 const start = performance.now()
 const externalPage = process.env.WEBVSP_TEST_PAGE
+const evidencePath = process.env.WEBVSP_EVIDENCE_PATH ?? '/tmp/webvsp-engineering-ui.json'
+const screenshotPath = name => join(dirname(evidencePath), name)
 let server
 let browser
 const waitForPage = async (page, predicate, arg, timeout = 30000) => {
@@ -71,7 +74,7 @@ try {
   })
   const mockSkills = [
     builtinSkill('sk_builtin_1', 'aircraft-concept-design', 'Size a fixed-wing concept.',
-      '# Concept design\n\nCheck the constraints first.'),
+      '# Concept design\n\n- Check the constraints first.\n- Use `Sref`.\n\n```text\nSI units\n```'),
     builtinSkill('sk_builtin_2', 'openvsp-native-modeling', 'Build native OpenVSP geometry.',
       '# Native modeling\n\nUse vspkit and read parameters back.'),
     builtinSkill('sk_builtin_3', 'aero-stability-analysis', 'Run VSPAERO and stability checks.',
@@ -192,6 +195,11 @@ try {
     if (path === '/api/agent3/knowledge/embedder') {
       return route.fulfill({ json: { provider: 'lexical', dim: 0, vectors: false, rebuilt: false } })
     }
+    if (path === '/api/agent3/knowledge/sources/src_reference/content') {
+      return route.fulfill({ json: {
+        id: 'src_reference', name: 'standards.md', truncated: false, body: '# Sizing standard\n\n- Verify Sref.',
+      } })
+    }
     if (path === '/api/agent3/knowledge/search') {
       return route.fulfill({ json: {
         results: [{
@@ -251,6 +259,11 @@ try {
           raw_bytes: 128,
         } })
       }
+      if (action === 'reference') {
+        assert.equal(new URL(request.url()).searchParams.get('path'), 'parameters.md')
+        return route.fulfill({ json: { path: 'parameters.md', body: '# Parameter reference\n\nUse `Sref`.',
+          bytes: 35, sha256: '' } })
+      }
       if (action === 'toggle') {
         skill.enabled = request.postDataJSON().enabled
         skill.state = skill.enabled ? 'enabled' : 'revoked'
@@ -297,6 +310,9 @@ try {
   await page.addInitScript(() => {
     localStorage.setItem('webvsp.agent.base', window.location.origin)
     localStorage.setItem('webvsp-locale', 'en')
+    if (!localStorage.getItem('webvsp.rightDock')) {
+      localStorage.setItem('webvsp.rightDock', JSON.stringify({ tool: 'geometry', open: true, width: 360 }))
+    }
     const request = window.requestAnimationFrame.bind(window)
     let count = 0
     window.requestAnimationFrame = callback => request(time => {
@@ -326,6 +342,27 @@ try {
   const header = page.getByTestId('wb-cad-header')
   assert.equal((await header.boundingBox()).height, 36)
   assert.equal(await header.locator('select').count(), 0)
+  const setLocale = locale => page.evaluate(async next =>
+    (await import('/src/i18n/index.ts')).useLocale.getState().setLocale(next), locale)
+  const bounds = await header.evaluate(element => {
+    const drawer = element.closest('[data-testid="agent-drawer"]').getBoundingClientRect()
+    const dock = element.closest('.right-dock-content').getBoundingClientRect()
+    const picker = element.querySelector('[data-testid="wb-thread-picker"]').getBoundingClientRect()
+    const add = element.querySelector('[data-testid="wb-new-thread"]').getBoundingClientRect()
+    const settings = element.querySelector('[data-testid="wb-nav-settings"]').getBoundingClientRect()
+    return { dock_width_px: dock.width, drawer_width_px: drawer.width, plus_gap_px: add.left - picker.right,
+      settings_right_px: settings.right, drawer_right_px: drawer.right,
+      settings_clearance_px: drawer.right - settings.right }
+  })
+  assert.equal(bounds.dock_width_px, 360)
+  assert.ok(bounds.plus_gap_px >= 0 && bounds.plus_gap_px < 16, JSON.stringify(bounds))
+  assert.ok(bounds.settings_right_px <= bounds.drawer_right_px, JSON.stringify(bounds))
+  await setLocale('zh')
+  await page.getByTestId('wb-nav-trace').filter({ hasText: /^轨迹$/ }).waitFor()
+  await setLocale('en')
+  const dockResize = page.getByRole('separator', { name: 'Resize right dock' })
+  for (let i = 0; i < 5; i++) await dockResize.press('ArrowLeft')
+  assert.equal(await page.getByTestId('composer-meta').count(), 0)
   await page.getByTestId('wb-thread-picker').click()
   const threadSearch = page.getByRole('searchbox', { name: 'Search threads' })
   await threadSearch.fill('missing thread')
@@ -362,7 +399,12 @@ try {
   const referenceSources = page.getByTestId('knowledge-reference-sources')
   await referenceSources.waitFor()
   assert.ok(await referenceSources.getByText('Read-only').count() >= 1)
-  assert.equal(await referenceSources.getByRole('button').count(), 0, 'reference sources must not expose removal')
+  assert.equal(await referenceSources.getByRole('button', { name: 'Remove', exact: true }).count(), 0)
+  await referenceSources.getByRole('button', { name: 'View', exact: true }).click()
+  const standardPreview = page.getByRole('dialog', { name: 'standards.md' })
+  await standardPreview.getByRole('heading', { name: 'Sizing standard' }).waitFor()
+  await page.keyboard.press('Escape')
+  await standardPreview.waitFor({ state: 'detached' })
   await page.getByRole('button', { name: 'Index settings' }).waitFor()
 
   await page.getByTestId('wb-res-skills').click()
@@ -375,8 +417,25 @@ try {
       `built-in skills must not expose ${label}`)
   }
   await builtinSection.getByTestId('builtin-skill-card').first().getByRole('button', { name: 'View' }).click()
-  await page.getByRole('dialog', { name: /Aircraft concept design/ }).getByText('Check the constraints first.').waitFor()
-  await page.getByRole('dialog', { name: /Aircraft concept design/ }).getByRole('button', { name: 'Close' }).click()
+  const skillPreview = page.locator('dialog.cad-md-modal')
+  const markdown = skillPreview.getByTestId('markdown-viewer')
+  await markdown.locator('h1').filter({ hasText: /^Concept design$/ }).waitFor()
+  assert.equal(await markdown.locator('ul > li').count(), 2)
+  assert.match(await markdown.locator('ul code').first().textContent(), /Sref/)
+  await markdown.getByRole('button', { name: 'Copy code' }).waitFor()
+  await setLocale('zh')
+  await markdown.getByRole('button', { name: '原文', exact: true }).click()
+  assert.match(await markdown.getByTestId('markdown-source').textContent(), /^# Concept design/)
+  assert.equal(await markdown.locator('h1').count(), 0)
+  await markdown.getByRole('button', { name: '渲染', exact: true }).click()
+  await markdown.getByRole('heading', { name: 'Concept design' }).waitFor()
+  await skillPreview.getByRole('button', { name: 'parameters.md', exact: true }).click()
+  await markdown.getByRole('heading', { name: 'Parameter reference' }).waitFor()
+  await skillPreview.getByRole('button', { name: '正文', exact: true }).click()
+  await markdown.getByRole('heading', { name: 'Concept design' }).waitFor()
+  await page.keyboard.press('Escape')
+  await skillPreview.waitFor({ state: 'detached' })
+  await setLocale('en')
 
   await page.getByTestId('wb-create-skill').click()
   await page.getByTestId('wb-skill-name').fill('uav-sizing-rules')
@@ -393,6 +452,8 @@ try {
   await customCard.getByRole('button', { name: 'View' }).click()
   const customPreview = page.getByRole('dialog', { name: 'uav-sizing-rules' })
   await customPreview.waitFor()
+  await page.mouse.click(10, 10)
+  await customPreview.waitFor({ state: 'detached' })
   await customCard.getByRole('button', { name: 'Delete' }).click()
   await customCard.getByRole('button', { name: 'Confirm delete' }).click()
   await customCard.waitFor({ state: 'detached' })
@@ -584,7 +645,7 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   assert.equal(await page.locator('.wb-msg.user').count(), 0, 'AI launcher must only prefill')
   await page.getByTestId('live-context-strip').waitFor()
   assert.match(await page.getByTestId('live-context-strip').textContent(), new RegExp(selected.name))
-  await page.screenshot({ path: '/tmp/webvsp-r5-viewport-hud.png', fullPage: false })
+  await page.screenshot({ path: screenshotPath('viewport-hud.png'), fullPage: false })
   const firstStarter = page.locator('.wb-starters button').first()
   await firstStarter.waitFor()
   assert.match(await firstStarter.textContent(), /Optimize selected part|优化选中部件/)
@@ -681,6 +742,10 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   assert.match(await delivery.textContent(), /CDWave.*0\.00055369/)
   assert.match(await delivery.textContent(), /\/work\/delivered\.vsp3/)
   assert.equal(await delivery.getByTestId('delivery-export').count(), 6)
+  await delivery.getByTestId('delivery-preview').click()
+  const reportPreview = page.getByRole('dialog', { name: 'report.md', exact: true })
+  await reportPreview.getByRole('heading', { name: 'Study report', exact: true }).waitFor()
+  await reportPreview.getByRole('button', { name: 'Close' }).click()
   for (const name of ['delivered.vsp3', ...exports.map(item => item.name)]) {
     const [download] = await Promise.all([
       page.waitForEvent('download'), delivery.getByTestId('delivery-export').filter({ hasText: name }).click(),
@@ -784,8 +849,8 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   assert.equal(viewer.initialCase, viewer.best)
   assert.equal(await page.evaluate(async () => (await import('/src/workspace/store.ts')).useWorkspaceFiles.getState().open), false)
   await page.evaluate(async () => (await import('/src/viewer/store.ts')).useViewer.getState().close())
-  await page.screenshot({ path: '/tmp/webvsp-r5-workbench.png', fullPage: false })
-  await delivery.screenshot({ path: '/tmp/webvsp-stage3-deliverable.png' })
+  await page.screenshot({ path: screenshotPath('workbench.png'), fullPage: false })
+  await delivery.screenshot({ path: screenshotPath('deliverable.png') })
 
   page.once('dialog', dialog => dialog.accept())
   await delivery.getByTestId('delivery-apply').click()
@@ -913,6 +978,16 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   assert.equal(await deliveredRow.getAttribute('data-path'), deliveredPath)
   assert.equal(await deliveredRow.getAttribute('data-recent'), 'true')
 
+  await page.evaluate(async () => {
+    const workspace = (await import('/src/workspace/store.ts')).useWorkspaceFiles.getState()
+    await window.__webvspFileIO.put(`${workspace.root}/reading.md`, btoa('# Workspace guide\n\n- Native model'))
+    await workspace.refresh(true)
+  })
+  await page.getByTestId('ws-row-reading.md').dblclick()
+  const workspacePreview = page.locator('.ws-modal').getByTestId('markdown-viewer')
+  await workspacePreview.getByRole('heading', { name: 'Workspace guide', exact: true }).waitFor()
+  await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).first().click()
+
   await page.getByTestId('agent-open').click()
   emit('question_requested', {
     question_id: 'mass', question: 'Design mass', unit: 'kg', required: true,
@@ -984,6 +1059,26 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   await trace.getByTestId('wb-trace-export').click()
   assert.equal((await download).suggestedFilename(), 'webvsp-trace-ui-thread.json')
   await page.getByTestId('wb-nav-chat').click()
+  await page.getByTestId('wb-session-tokens').filter({ hasText: /^140 tokens$/ }).waitFor()
+  await setLocale('zh')
+  await page.getByTestId('wb-nav-trace').click()
+  await trace.getByText('Token 用量', { exact: true }).waitFor()
+  await trace.getByText('第 2 轮', { exact: true }).waitFor()
+  await trace.locator('.wb-trace-kind').filter({ hasText: /^模型$/ }).waitFor()
+  await page.getByTestId('wb-nav-chat').click()
+  const task = { id: 'ui-layout-task', thread_id: thread.id, version: 1, status: 'active', objective: 'Inspect wing',
+    budget: { analysis_limit: 5, analysis_used: 0 }, updated_at: new Date().toISOString() }
+  emit('run_state', { status: 'running' }, 'layout-run')
+  emit('task_progress', { task: { ...task, stages: [] } }, 'layout-run')
+  await page.getByTestId('composer-status').filter({ hasText: /^运行中$/ }).waitFor()
+  assert.equal(await page.getByTestId('task-progress').count(), 0)
+  emit('task_progress', { task: { ...task, stages: [{ content: '回读模型', status: 'in_progress' }] } }, 'layout-run')
+  const dockedTask = page.locator('.wb-docked-task').getByTestId('task-progress')
+  await dockedTask.getByText('任务清单', { exact: true }).waitFor()
+  await dockedTask.getByText('回读模型', { exact: true }).waitFor()
+  emit('run_state', { status: 'paused' }, 'layout-run')
+  await page.locator('.wb-resume-bar').getByTestId('wb-resume').filter({ hasText: /^继续$/ }).waitFor()
+  assert.equal(await header.getByTestId('wb-resume').count(), 0)
   assert.deepEqual(pageErrors, [], 'Browser page errors must stay empty')
   const fatalConsoleErrors = consoleErrors.filter(message =>
     !message.includes("ws://127.0.0.1:8765/ws/host") &&
@@ -994,7 +1089,7 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   const idleFrames = await page.evaluate(start => window.__webvspFrameCount - start, frameStart)
   assert.ok(idleFrames < 20, `Viewport kept rendering while idle: ${idleFrames} frames / 1.2s`)
 
-  await page.screenshot({ path: '/tmp/webvsp-stage3-engineering-ui.png', fullPage: false })
+  await page.screenshot({ path: screenshotPath('engineering-ui.png'), fullPage: false })
   const evidence = {
     fixture: {
       base_sha256: fixture.baseHash, candidate_sha256: fixture.candidateHash,
@@ -1024,6 +1119,13 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
     recommended_question_explicit_submit: true,
     aerospace_starters: 5,
     cad_header_px: 36,
+    header_bounds: bounds,
+    localized_trace: true,
+    hidden_empty_task_and_localized_checklist: true,
+    resume_in_composer: true,
+    scoped_session_tokens: 140,
+    markdown: { semantic_render: true, raw_toggle: true, skill_reference: true,
+      workspace_preview: true, report_preview: true, knowledge_preview: true, escape_and_backdrop: true },
     thread_search_and_new: true,
     grouped_composer_and_live_selection: true,
     trace_waterfall_filters_payload_export: true,
@@ -1047,8 +1149,7 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
     idle_frames_1_2s: idleFrames,
     scope: 'Real native model, VSPAERO and four-view products with disposable artifact routes.',
   }
-  await writeFile(process.env.WEBVSP_EVIDENCE_PATH ?? '/tmp/webvsp-stage3-engineering-ui.json',
-    JSON.stringify(evidence, null, 2))
+  await writeFile(evidencePath, JSON.stringify(evidence, null, 2))
   console.log(JSON.stringify(evidence))
 } finally {
   try { await browser?.close() } finally { await server?.close() }

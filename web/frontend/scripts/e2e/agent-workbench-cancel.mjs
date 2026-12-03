@@ -175,6 +175,8 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   }, before)
   assert.ok(measured.stop_to_last_terminate_ms < 1000, JSON.stringify(measured))
   assert.equal((await fetch(`${backendUrl}/api/agent3/runs/${run.id}`).then(res => res.json())).status, 'cancelled')
+  await page.locator('.wb-resume-bar').getByTestId('wb-resume').waitFor()
+  assert.equal(await page.getByTestId('wb-cad-header').getByTestId('wb-resume').count(), 0)
   const { events } = await fetch(`${backendUrl}/api/agent3/threads/${threadId}`).then(res => res.json())
   const analysis = events.find(event => event.type === 'tool_call' && event.payload.tool === 'vsp_analyze')
   assert.ok(events.some(event => event.type === 'tool_progress' && event.payload.stage === 'solver' &&
@@ -188,7 +190,7 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   assert.deepEqual(providerErrors, [])
   assert.deepEqual(pageErrors, [])
   assert.deepEqual(consoleErrors, [])
-  const result = { ...measured, backend_run: 'cancelled', folded_tools_expand: true, model_requests: requests,
+  const result = { ...measured, backend_run: 'cancelled', resume_in_composer: true, folded_tools_expand: true, model_requests: requests,
     elapsed_ms: Math.round(performance.now() - start), browser_page_errors: pageErrors, browser_console_errors: consoleErrors }
   const evidence = process.env.WEBVSP_EVIDENCE_PATH
   if (evidence) await writeFile(evidence, JSON.stringify(result, null, 2) + '\n')
