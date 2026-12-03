@@ -1,4 +1,4 @@
-import { CadIcon } from './CadIcon'
+import { CadIcon } from '../../components/CadIcon'
 import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { agentBase } from '../api'

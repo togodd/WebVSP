@@ -1,4 +1,6 @@
-import { CadIcon } from './CadIcon'
+import { useState } from 'react'
+import { MarkdownPreviewModal } from '../../components/MarkdownViewer'
+import { CadIcon } from '../../components/CadIcon'
 import { agent3 } from './api3'
 import { fileName } from './resourcePanel'
 import type { AgentThreadController } from './useAgentThread'
@@ -34,6 +36,21 @@ export function KnowledgeTab({ controller }: { controller: AgentThreadController
     pickFile,
     upload,
   } = controller
+  const [reading, setReading] = useState<string>()
+  const [preview, setPreview] = useState<Awaited<ReturnType<typeof agent3.sourceContent>>>()
+  const previewButton = (item: (typeof sources)[number]) => /\.(?:md|markdown|txt)$/i.test(item.path) && (
+    <button type="button" className="wb-ghost" disabled={!!reading} onClick={async () => {
+      if (!projectId) return
+      setReading(item.id)
+      try {
+        setPreview(await agent3.sourceContent(projectId, item.id))
+      } catch {
+        setError(l('资料读取失败', 'Could not read source'))
+      } finally {
+        setReading(undefined)
+      }
+    }}>{reading === item.id ? l('加载中…', 'Loading…') : l('查看', 'View')}</button>
+  )
   const projectSources = sources.filter((item) => item.project_id !== 'reference')
   const referenceSources = sources.filter((item) => item.project_id === 'reference')
   const search = async () => {
@@ -112,6 +129,7 @@ export function KnowledgeTab({ controller }: { controller: AgentThreadController
               <b className="wb-source-name">{fileName(item.path)}</b>
               <div className="wb-source-meta">
                 <span className="wb-note">{l('版本', 'Version')} {item.generation}</span>
+                {previewButton(item)}
                 <button className="wb-ghost" onClick={() => setRemoveSource(item)}>
                   {l('移除', 'Remove')}
                 </button>
@@ -139,6 +157,7 @@ export function KnowledgeTab({ controller }: { controller: AgentThreadController
                 <div className="wb-source-meta">
                   <span className="wb-note">{l('版本', 'Version')} {item.generation}</span>
                   <span className="wb-badge locked"><CadIcon name="lock" />{l('只读', 'Read-only')}</span>
+                  {previewButton(item)}
                 </div>
               </li>
             ))}
@@ -146,6 +165,9 @@ export function KnowledgeTab({ controller }: { controller: AgentThreadController
         </section>
       )}
 
+      {preview && <MarkdownPreviewModal title={preview.name} content={preview.body}
+        plainText={preview.name.toLowerCase().endsWith('.txt')}
+        subtitle={preview.truncated ? l('预览前 64 KB', 'First 64 KB') : undefined} onClose={() => setPreview(undefined)} />}
     </div>
   )
 }

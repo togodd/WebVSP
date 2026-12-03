@@ -327,6 +327,9 @@ export const agent3 = {
   sources: (projectId: string) =>
     request<{ id: string; project_id?: string; collection: string; path: string; status: string; generation: number }[]>(
       `/api/agent3/knowledge/sources?project_id=${encodeURIComponent(projectId)}&include_reference=true&include_inactive=false`),
+  sourceContent: (projectId: string, sourceId: string) =>
+    request<{ id: string; name: string; body: string; truncated: boolean }>(
+      `/api/agent3/knowledge/sources/${encodeURIComponent(sourceId)}/content?project_id=${encodeURIComponent(projectId)}`),
   removeSource: (sourceId: string) =>
     request<{ status: string }>(`/api/agent3/knowledge/remove?source_id=${encodeURIComponent(sourceId)}`,
       { method: 'POST' }),
@@ -344,6 +347,9 @@ export const agent3 = {
     request<{ id: string; name: string; version: string; builtin: boolean; readonly: boolean;
               description: string; body: string; references: string[]; raw_bytes: number }>(
       `/api/agent3/skills/${encodeURIComponent(skillId)}/content?project_id=${encodeURIComponent(projectId)}`),
+  skillReference: (projectId: string, skillId: string, path: string) =>
+    request<{ path: string; body: string; bytes: number; sha256: string }>(
+      `/api/agent3/skills/${encodeURIComponent(skillId)}/reference?${new URLSearchParams({ project_id: projectId, path })}`),
   toggleSkill: (projectId: string, skillId: string, enabled: boolean) =>
     request<A3Skill>(`/api/agent3/skills/${encodeURIComponent(skillId)}/toggle`, {
       method: 'POST', body: JSON.stringify({ project_id: projectId, enabled }),

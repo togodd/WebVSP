@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { agent3, type PermissionDomain, type PermissionPolicy, type PolicyChoice } from './api3'
-import { CadIcon } from './CadIcon'
+import { CadIcon } from '../../components/CadIcon'
 import { toolStage } from './toolTrail'
 import type { AgentThreadController } from './useAgentThread'
 

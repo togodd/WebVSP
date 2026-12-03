@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { agent3, type A3Thread } from './api3'
-import { CadIcon } from './CadIcon'
+import { CadIcon } from '../../components/CadIcon'
 import type { AgentThreadController } from './useAgentThread'
 
 function dateGroup(value: string | undefined, now: Date) {

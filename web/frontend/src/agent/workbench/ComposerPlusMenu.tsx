@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { listWorkspace } from '../../api/workspaceFiles'
-import { CadIcon } from './CadIcon'
+import { CadIcon } from '../../components/CadIcon'
 import type { AgentThreadController } from './useAgentThread'
 
 export function ComposerPlusMenu({ controller, selection, insert }: {

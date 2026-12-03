@@ -1,6 +1,8 @@
 // Preview a workspace file in the page: text and images inline, everything else
 // gets an explanation and a download button.
 import { useEffect, useState } from 'react'
+import { CadIcon } from '../components/CadIcon'
+import { MarkdownViewer } from '../components/MarkdownViewer'
 import {
   PREVIEW_LIMIT,
   formatSize,
@@ -63,7 +65,7 @@ export function FilePreview({ file, onClose }: { file: WorkspaceFile; onClose: (
           <span className="ws-icon">{file.rel.endsWith(file.name) ? glyphFor(file.kind) : '▪'}</span>
           <span className="ws-modal-name" title={file.path}>{file.rel}</span>
           <span className="ws-hint">{formatSize(file.size)}</span>
-          <button className="ghost" onClick={onClose} title={t('close')} aria-label={t('close')}>✕</button>
+          <button className="ghost" onClick={onClose} title={t('close')} aria-label={t('close')}><CadIcon name="close" /></button>
         </div>
 
         <div className="ws-modal-body">
@@ -75,7 +77,8 @@ export function FilePreview({ file, onClose }: { file: WorkspaceFile; onClose: (
           {loaded.state === 'image' && <img className="ws-preview-image" src={loaded.url} alt={file.name} />}
           {loaded.state === 'text' && (
             <>
-              <pre className="ws-preview-text">{loaded.text}</pre>
+              {/\.(?:md|markdown)$/i.test(file.name) ? <MarkdownViewer content={loaded.text} key={file.path} />
+                : <pre className="ws-preview-text">{loaded.text}</pre>}
               {loaded.truncated && (
                 <div className="ws-hint">{t('truncated', { limit: formatSize(PREVIEW_LIMIT), size: formatSize(loaded.size) })}</div>
               )}

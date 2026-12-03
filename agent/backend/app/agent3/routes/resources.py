@@ -1,6 +1,7 @@
 """Agent resources endpoints."""
 
 from __future__ import annotations
+from codecs import getincrementaldecoder
 from pathlib import Path
 from typing import Any
 import shutil
@@ -463,6 +464,36 @@ def build_router() -> APIRouter:
             ],
         }
 
+    @router.get("/knowledge/sources/{source_id}/content")
+    def knowledge_content(source_id: str, project_id: str, request: Request) -> dict[str, Any]:
+        _, store = ctx(request)
+        with store._connect() as connection:
+            row = connection.execute(
+                "SELECT path FROM a3_knowledge_sources WHERE id=? AND project_id IN (?, ?) AND status='active'",
+                (source_id, project_id, knowledge.REFERENCE_PROJECT),
+            ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Knowledge source not found")
+        path = store.resolve_data_path(row["path"])
+        if path.suffix.lower() not in {".md", ".markdown", ".txt"}:
+            raise HTTPException(status_code=415, detail="Only Markdown and plain text can be previewed")
+        limit = 64 * 1024
+        try:
+            if not path.is_file() or path.is_symlink():
+                raise FileNotFoundError
+            with path.open("rb") as stream:
+                raw = stream.read(limit + 1)
+        except OSError:
+            raise HTTPException(status_code=404, detail="Knowledge source file not found") from None
+        truncated = len(raw) > limit
+        try:
+            body = getincrementaldecoder("utf-8-sig")().decode(raw[:limit], final=not truncated)
+        except UnicodeDecodeError:
+            raise HTTPException(status_code=415, detail="Preview requires UTF-8 text") from None
+        if "\0" in body:
+            raise HTTPException(status_code=415, detail="Preview requires text")
+        return {"id": source_id, "name": path.name, "body": body, "truncated": truncated}
+
     @router.post("/skills/install")
     def install_skill(body: SkillInstallIn, request: Request) -> dict[str, Any]:
         _, store = ctx(request)
@@ -531,6 +562,16 @@ def build_router() -> APIRouter:
             raise _skill_http(error, fallback=error.status_code) from error
         except (OSError, ValueError) as error:
             raise _skill_http(error) from error
+
+    @router.get("/skills/{skill_id}/reference")
+    def skill_reference(skill_id: str, project_id: str, path: str, request: Request) -> dict[str, Any]:
+        _, store = ctx(request)
+        try:
+            return skills.read_skill_reference(store, project_id, skill_id, path)
+        except skills.SkillPolicyError as error:
+            raise _skill_http(error, fallback=error.status_code) from None
+        except (OSError, ValueError) as error:
+            raise _skill_http(error) from None
 
     @router.post("/skills/{skill_id}/toggle")
     def toggle_skill(

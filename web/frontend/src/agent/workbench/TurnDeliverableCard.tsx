@@ -2,7 +2,9 @@ import { useState } from 'react'
 import { agentBase } from '../api'
 import { applyCandidateToLive, undoCandidateApply, useCandidateApply } from '../candidateApply'
 import { useLocale } from '../../i18n'
-import { CadIcon } from './CadIcon'
+import { readTextPreview } from '../../api/workspaceFiles'
+import { MarkdownPreviewModal } from '../../components/MarkdownViewer'
+import { CadIcon } from '../../components/CadIcon'
 import { DesignSummary } from './DesignSummary'
 import { EngineeringEvidence } from './EngineeringEvidence'
 import { deliverableKpis, type SavedWorkspaceFile, type TurnDeliverable } from './delivery'
@@ -13,8 +15,8 @@ import { convergenceLabel, STANDARD_MAX_LOG10_RESIDUAL } from './convergence'
 import { useWorkspaceFiles } from '../../workspace/store'
 import { useCandidateView } from '../candidateView'
 
-type Action = 'compare' | 'cp' | 'apply' | 'undo' | 'download' | 'open'
-const EXPORT_FORMAT = /\.(?:stl|svg|bem|vsp3|csv|md|obj|step|stp|iges|igs|dxf|tri|dat|msh)$/i
+type Action = 'compare' | 'cp' | 'apply' | 'undo' | 'download' | 'open' | 'preview'
+const EXPORT_FORMAT = /\.(?:stl|svg|bem|vsp3|csv|md|markdown|obj|step|stp|iges|igs|dxf|tri|dat|msh)$/i
 
 export function TurnDeliverableCard({ deliverable, projectId, onWorkspace }: {
   deliverable: TurnDeliverable
@@ -26,6 +28,7 @@ export function TurnDeliverableCard({ deliverable, projectId, onWorkspace }: {
   const applied = useCandidateApply(state => state.undo)
   const [busy, setBusy] = useState<Action | null>(null)
   const [message, setMessage] = useState('')
+  const [reportPreview, setReportPreview] = useState<{ name: string; body: string; truncated?: boolean }>()
   const [failure, setFailure] = useState('')
   const candidate = typeof deliverable.payload.candidate_ref === 'string' ? deliverable.payload.candidate_ref : undefined
   const digest = typeof deliverable.payload.snapshot_sha256 === 'string' ? deliverable.payload.snapshot_sha256 : undefined
@@ -43,11 +46,25 @@ export function TurnDeliverableCard({ deliverable, projectId, onWorkspace }: {
     downloads.unshift({ artifact_ref: candidate, name: fileName })
   }
 
+  const artifactUrl = (ref: string) =>
+    `${agentBase()}/api/projects/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(ref)}/raw`
+
+  const previewReport = async (name: string, read: () => Promise<{ body: string; truncated?: boolean }>) => {
+    setBusy('preview')
+    setFailure('')
+    try {
+      setReportPreview({ name, ...await read() })
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : String(error))
+    } finally {
+      setBusy(null)
+    }
+  }
+
   const download = async (product: AnalysisProduct) => {
     setBusy('download'); setFailure('')
     try {
-      const url = `${agentBase()}/api/projects/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(product.artifact_ref)}/raw`
-      const response = await fetch(url, { cache: 'no-store', redirect: 'error' })
+      const response = await fetch(artifactUrl(product.artifact_ref), { cache: 'no-store', redirect: 'error' })
       if (!response.ok) throw new Error(`Artifact HTTP ${response.status}`)
       const blobUrl = URL.createObjectURL(await response.blob())
       try {
@@ -168,10 +185,18 @@ export function TurnDeliverableCard({ deliverable, projectId, onWorkspace }: {
       </button>}
     </div>
     {downloads.length > 0 && <div className="wb-dc-actions" aria-label={l('导出文件', 'Exported files')}>
-      {downloads.map(product => <button key={product.artifact_ref} type="button" className="wb-dc-btn ghost"
-        data-testid="delivery-export" disabled={busy !== null} title={product.name} onClick={() => void download(product)}>
-        <CadIcon name="download" />{product.name}
-      </button>)}
+      {downloads.map(product => <span className="wb-report-actions" key={product.artifact_ref}>
+        <button type="button" className="wb-dc-btn ghost" data-testid="delivery-export" disabled={busy !== null}
+          title={product.name} onClick={() => void download(product)}>
+          <CadIcon name="download" />{product.name}
+        </button>
+        {/\.(?:md|markdown)$/i.test(product.name) && <button type="button" data-testid="delivery-preview"
+          className="wb-dc-btn ghost" disabled={busy !== null} onClick={() => void previewReport(product.name, async () => {
+            const response = await fetch(artifactUrl(product.artifact_ref), { cache: 'no-store', redirect: 'error' })
+            if (!response.ok) throw new Error(`Artifact HTTP ${response.status}`)
+            return { body: await response.text() }
+          })}>{l('预览', 'Preview')}</button>}
+      </span>)}
     </div>}
     {deliverable.savedFiles.length > 0 && <ul className="wb-saved-files" aria-label={l('已保存文件', 'Saved files')}>
       {deliverable.savedFiles.map(file => <li key={file.path}>
@@ -180,6 +205,11 @@ export function TurnDeliverableCard({ deliverable, projectId, onWorkspace }: {
           onClick={() => void workspaceFileAction(file, 'open')}>
           {l('在实时模型中打开', 'Open as live model')}
         </button>}
+        {/\.(?:md|markdown)$/i.test(file.path) && <button type="button" className="wb-dc-btn ghost"
+          disabled={busy !== null} onClick={() => void previewReport(file.path.split('/').at(-1) ?? file.path, async () => {
+            const { text, truncated } = await readTextPreview(file.path)
+            return { body: text, truncated }
+          })}>{l('预览', 'Preview')}</button>}
         {onWorkspace && <button type="button" className="wb-dc-btn ghost" onClick={() => {
           onWorkspace()
           void useWorkspaceFiles.getState().locate(file.path)
@@ -190,6 +220,8 @@ export function TurnDeliverableCard({ deliverable, projectId, onWorkspace }: {
         </button>
       </li>)}
     </ul>}
+    {reportPreview && <MarkdownPreviewModal title={reportPreview.name} content={reportPreview.body}
+      subtitle={reportPreview.truncated ? l('预览前 64 KB', 'First 64 KB') : undefined} onClose={() => setReportPreview(undefined)} />}
     <div className="wb-kpi-section" data-testid="delivery-kpis">
       {nativeKpis.length > 0 && <>
         <div className="wb-kpi-head"><span>{l('原生几何与质量回读', 'Native geometry and mass')}</span><span>CompGeom + WingGeom</span></div>

@@ -1,4 +1,4 @@
-import { CadIcon } from './CadIcon'
+import { CadIcon } from '../../components/CadIcon'
 import { ThreadHistoryPopover } from './ThreadHistoryPopover'
 import { reconnectAgentBridge } from '../bridge'
 import type { AgentThreadController } from './useAgentThread'

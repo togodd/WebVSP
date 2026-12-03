@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { CadIcon } from './CadIcon'
+import { CadIcon } from '../../components/CadIcon'
 import type { A3Question, A3QuestionAnswer } from './api3'
 
 type Copy = (cn: string, en: string) => string

@@ -427,19 +427,23 @@ def list_references(skill_dir: Path) -> list[str]:
     )
 
 
-def load_reference(skill_dir: Path, relative: str) -> dict[str, Any]:
+def load_reference(skill_dir: Path, relative: str, *, max_bytes: int = 12_000) -> dict[str, Any]:
     """Read one text reference without allowing traversal or unbounded context."""
-    references = (skill_dir / "references").resolve()
-    target = (references / relative).resolve()
+    name = Path(relative)
+    if name.is_absolute() or ".." in name.parts:
+        raise ValueError("Skill reference must stay inside references/")
+    references = skill_dir.resolve() / "references"
+    target = (references / name).resolve()
     try:
         target.relative_to(references)
     except ValueError as error:
         raise ValueError("Skill reference must stay inside references/") from error
     if not target.is_file() or target.suffix.lower() not in {".md", ".txt"}:
-        raise ValueError(f"Skill reference does not exist: {relative}")
-    raw = target.read_bytes()
-    if len(raw) > 12_000:
-        raise ValueError("Skill reference exceeds the 12 KB model-loading bound")
+        raise ValueError("Skill reference does not exist")
+    with target.open("rb") as stream:
+        raw = stream.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise ValueError(f"Skill reference exceeds {max_bytes} bytes")
     text = raw.decode("utf-8")
     return {
         "path": target.relative_to(references).as_posix(),
@@ -709,9 +713,7 @@ def delete_custom_skill(
     return {"deleted": skill_id, "name": row["name"]}
 
 
-def read_skill_content(
-    store: AgentStore, project_id: str, skill_id: str
-) -> dict[str, Any]:
+def _readable_skill(store: AgentStore, project_id: str, skill_id: str):
     with store._connect() as connection:
         row = connection.execute(
             "SELECT * FROM a3_skills WHERE id = ? AND project_id IN (?, 'reference')",
@@ -719,7 +721,18 @@ def read_skill_content(
         ).fetchone()
     if row is None:
         raise SkillPolicyError("SKILL_NOT_FOUND", "未找到该 Skill", 404)
-    directory = store.resolve_data_path(row["path"])
+    return row, store.resolve_data_path(row["path"])
+
+
+def read_skill_reference(store: AgentStore, project_id: str, skill_id: str, relative: str) -> dict[str, Any]:
+    _, directory = _readable_skill(store, project_id, skill_id)
+    return load_reference(directory, relative, max_bytes=32 * 1024)
+
+
+def read_skill_content(
+    store: AgentStore, project_id: str, skill_id: str
+) -> dict[str, Any]:
+    row, directory = _readable_skill(store, project_id, skill_id)
     raw = (directory / "SKILL.md").read_text(encoding="utf-8")
     manifest = parse_skill(directory / "SKILL.md", allow_retired=True)
     builtin = _is_builtin_row(row)

@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { CadIcon } from './CadIcon'
+import { MarkdownPreviewModal } from '../../components/MarkdownViewer'
+import { CadIcon } from '../../components/CadIcon'
 import { agent3, type A3Skill } from './api3'
 import {
   builtinSkillTitle,
@@ -8,8 +9,43 @@ import {
   isValidSkillName,
   skillStatus,
   visibleSkills,
+  type Localize,
 } from './resourcePanel'
 import type { AgentThreadController } from './useAgentThread'
+
+type SkillPreviewData = Awaited<ReturnType<typeof agent3.skillContent>>
+
+function SkillPreview({ skill, projectId, l, onClose }: {
+  skill: SkillPreviewData
+  projectId: string
+  l: Localize
+  onClose: () => void
+}) {
+  const [reference, setReference] = useState<{ path: string; body: string }>()
+  const [loading, setLoading] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const open = async (path: string) => {
+    setFailed(false)
+    setLoading(true)
+    try {
+      setReference(await agent3.skillReference(projectId, skill.id, path))
+    } catch {
+      setFailed(true)
+    } finally {
+      setLoading(false)
+    }
+  }
+  return <MarkdownPreviewModal title={skill.builtin ? builtinSkillTitle(skill.name, l) : skill.name}
+    subtitle={reference?.path ?? (skill.readonly ? l('只读', 'Read-only') : undefined)}
+    content={reference?.body ?? skill.body} plainText={reference?.path.toLowerCase().endsWith('.txt')} onClose={onClose}
+    references={skill.references.length > 0 ? <>
+      <button type="button" className="cad-md-button" disabled={loading} aria-pressed={!reference}
+        onClick={() => { setReference(undefined); setFailed(false) }}>{l('正文', 'Main document')}</button>
+      {skill.references.map(path => <button key={path} type="button" className="cad-md-button" disabled={loading}
+        aria-pressed={reference?.path === path} onClick={() => void open(path)}>{path}</button>)}
+      {(loading || failed) && <span role="status">{loading ? l('加载中…', 'Loading…') : l('读取失败', 'Read failed')}</span>}
+    </> : undefined} />
+}
 
 export function SkillsTab({ controller }: { controller: AgentThreadController }) {
   const { projectId, l, setError, resource, refreshResources, pickFile, upload } = controller
@@ -19,13 +55,7 @@ export function SkillsTab({ controller }: { controller: AgentThreadController })
   const [body, setBody] = useState('')
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState('')
-  const [preview, setPreview] = useState<{
-    id: string
-    name: string
-    body: string
-    references: string[]
-    builtin: boolean
-  } | null>(null)
+  const [preview, setPreview] = useState<SkillPreviewData | null>(null)
   const [confirming, setConfirming] = useState('')
   const [busy, setBusy] = useState('')
   const skills = visibleSkills(resource.skills)
@@ -41,14 +71,7 @@ export function SkillsTab({ controller }: { controller: AgentThreadController })
     if (!projectId) return
     setBusy(skill.id)
     try {
-      const content = await agent3.skillContent(projectId, skill.id)
-      setPreview({
-        id: content.id,
-        name: content.name,
-        body: content.body,
-        references: content.references,
-        builtin: content.builtin,
-      })
+      setPreview(await agent3.skillContent(projectId, skill.id))
     } catch (caught) {
       setError(String(caught))
     } finally {
@@ -252,24 +275,8 @@ export function SkillsTab({ controller }: { controller: AgentThreadController })
         </ul>
       </section>
 
-      {preview && (
-        <div className="wb-skill-preview" role="dialog"
-          aria-label={preview.builtin ? builtinSkillTitle(preview.name, l) : preview.name}>
-          <div className="wb-skill-preview-head">
-            <b>{preview.builtin ? builtinSkillTitle(preview.name, l) : preview.name}</b>
-            <button className="wb-ghost" onClick={() => setPreview(null)}>{l('关闭', 'Close')}</button>
-          </div>
-          <pre>{preview.body}</pre>
-          {preview.references.length > 0 && (
-            <div>
-              <span className="wb-note">{l('参考文档', 'References')}</span>
-              <ul className="wb-reference-list">
-                {preview.references.map((reference) => <li key={reference}>{reference}</li>)}
-              </ul>
-            </div>
-          )}
-        </div>
-      )}
+      {preview && projectId && <SkillPreview key={preview.id} skill={preview} projectId={projectId}
+        l={l} onClose={() => setPreview(null)} />}
     </div>
   )
 }
