@@ -1,0 +1,14 @@
+project=webvsp-final-check
+port=8091
+data_dir=/tmp/webvsp-final-check-data.*
+agent_env_file=/dev/null
+web_image=webvsp:final-check
+web_digest=sha256:7290c44aba20114db722780321676ae45874c6a8311bda7783448136435996e3
+agent_image=webvsp-agent:final-check
+agent_digest=sha256:ec1730c25de37a4882996f0413b884d8a97227ef9ecc97e347ade779688a87cb
+packs_traits=9
+packs_blueprints=8
+http_smoke=passed
+browser_smoke=passed
+agent_vspkit=passed
+cleanup=docker compose -p webvsp-final-check down

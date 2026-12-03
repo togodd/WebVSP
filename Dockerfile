@@ -47,7 +47,7 @@ COPY --from=engine /src/src/python_api/packages/utilities/utilities/ /python-sou
 COPY --from=engine /src/examples/scripts/python_scripts/Constants.py /python-source/examples/scripts/python_scripts/Constants.py
 ENV VSP_API_DIR=/api-source VSP_PYTHON_PACKAGES_DIR=/python-source VSP_EXAMPLES_DIR=/python-source/examples
 COPY --from=engine /src/web/frontend/public/wasm/ public/wasm/
-RUN VITE_WEBVSP_AGENT_SAME_ORIGIN=1 npm run build
+RUN SAME_ORIGIN=1 VITE_WEBVSP_AGENT_SAME_ORIGIN=1 npm run build
 
 FROM nginx:1.27-alpine AS runtime-base
 COPY deploy/docker/nginx.conf /etc/nginx/conf.d/default.conf

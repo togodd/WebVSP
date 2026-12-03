@@ -213,3 +213,21 @@ def test_compact_shared_schema_resolves_unambiguous_inspection_and_batch_targets
         resolve_call(reg, ToolCall(name='vsp_design', arguments={**args, 'operations': [
             edit, {**edit, 'target': {'geometry_id': 'tail'}}, batch,
         ]}))
+
+
+def test_task_update_accepts_provider_json_string_lists_but_still_validates():
+    import json
+    import pytest
+    from pydantic import ValidationError
+    from app.agent3.task_tools import TaskUpdate
+
+    parsed = TaskUpdate.model_validate({
+        'stages': json.dumps([{'content': 'Confirm mission', 'status': 'in_progress'}]),
+        'constraints': json.dumps(['MTOW 1200 kg']),
+        'expected_version': '3',
+    })
+    assert parsed.expected_version == 3
+    assert parsed.stages[0].content == 'Confirm mission'
+    assert parsed.constraints == ['MTOW 1200 kg']
+    with pytest.raises(ValidationError):
+        TaskUpdate.model_validate({'stages': 'not-json'})

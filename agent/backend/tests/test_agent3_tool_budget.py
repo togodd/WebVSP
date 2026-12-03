@@ -217,3 +217,19 @@ def test_a_successful_candidate_mutation_reopens_the_final_inspection_window():
     assert registry.execute(call("design_candidate_inspect", 48), "t").ok
     assert registry.execute(call("design_component_edit", 1), "t").ok
     assert registry.execute(call("design_candidate_inspect", 49), "t").ok
+
+
+def test_verified_preflight_release_covers_python_and_solver_but_not_unknown_effects():
+    from app.agent3.task_middleware import _verified_zero_execution
+
+    costs = {'tool': 1, 'analysis': 2, 'python': 1, 'solver': 4}
+    assert _verified_zero_execution({
+        'stage': 'sandbox_init', 'effect_state': 'no_change', 'retryable': False,
+        'python_executions': 0, 'python_usage_verified': True,
+    }, costs) == {'analysis': 0, 'python': 0, 'solver': 0}
+    assert _verified_zero_execution({
+        'stage': 'preflight', 'effect_state': 'no_change', 'retryable': True,
+    }, costs) is None
+    assert _verified_zero_execution({
+        'stage': 'solver', 'effect_state': 'no_change', 'retryable': False,
+    }, costs) is None

@@ -1,0 +1,310 @@
+[
+  {
+    "case_id": "E2",
+    "passed": false,
+    "checks": [
+      {
+        "check": "terminal_status",
+        "passed": false,
+        "detail": "cancelled"
+      },
+      {
+        "check": "no_harness_error",
+        "passed": true,
+        "detail": null
+      },
+      {
+        "check": "model_calls_recorded",
+        "passed": true,
+        "detail": 24
+      },
+      {
+        "check": "model_call_budget",
+        "passed": false,
+        "detail": 24
+      },
+      {
+        "check": "elapsed_budget",
+        "passed": true,
+        "detail": 169703.866113
+      },
+      {
+        "check": "tool_reliability",
+        "passed": false,
+        "detail": {
+          "vsp_inspect": 1,
+          "task_update": 10
+        }
+      },
+      {
+        "check": "tool_message_utf8_bound",
+        "passed": true,
+        "detail": 3226
+      },
+      {
+        "check": "native_reopen:/work/e2-conventional.vsp3",
+        "passed": true,
+        "detail": null
+      },
+      {
+        "check": "durable_receipt:/work/e2-conventional.vsp3",
+        "passed": true,
+        "detail": null
+      },
+      {
+        "check": "geometry:0",
+        "passed": true,
+        "detail": {
+          "type": "WING",
+          "minimum_count": 3
+        }
+      },
+      {
+        "check": "geometry:1",
+        "passed": true,
+        "detail": {
+          "type": "FUSELAGE",
+          "minimum_count": 1
+        }
+      },
+      {
+        "check": "geometry:2",
+        "passed": true,
+        "detail": {
+          "type": "WING",
+          "largest_by": "TotalArea",
+          "parameter": "TotalProjectedSpan",
+          "group": "WingGeom",
+          "value": 4,
+          "tolerance": 0.005
+        }
+      },
+      {
+        "check": "geometry:3",
+        "passed": true,
+        "detail": {
+          "type": "WING",
+          "largest_by": "TotalArea",
+          "parameter": "TotalArea",
+          "group": "WingGeom",
+          "value": 2.2,
+          "tolerance": 0.005
+        }
+      },
+      {
+        "check": "controls:0",
+        "passed": true,
+        "detail": {
+          "type": "WING",
+          "exclude_largest_wing": true,
+          "minimum_count": 2,
+          "on_distinct_geometries": true
+        }
+      },
+      {
+        "check": "native_analysis:comp_mass",
+        "passed": true,
+        "detail": null
+      },
+      {
+        "check": "analysis_lineage:comp_mass",
+        "passed": true,
+        "detail": [
+          "dc645656572be6b94551f29f24cbd8ecefde9d26d93bc83eb3ed7baaf7daf58d"
+        ]
+      },
+      {
+        "check": "mass:stored_total",
+        "passed": true,
+        "detail": {
+          "mass_kg": 12,
+          "cg": [
+            0.38249999999999995,
+            0,
+            0
+          ],
+          "inertia_kg_length2": {
+            "Ixx": 0,
+            "Iyy": 9.948825,
+            "Izz": 9.948825,
+            "Ixy": 0,
+            "Ixz": 0,
+            "Iyz": 0
+          },
+          "component_masses_kg": [
+            0,
+            0,
+            0,
+            0,
+            2,
+            2,
+            0.5,
+            0.5,
+            0.8,
+            6.2
+          ],
+          "approximation": "Native stored solid/shell and point mass properties, interpreting model mass units as kg. No equipment, fuel or payload budget is inferred."
+        }
+      },
+      {
+        "check": "native_analysis:vspaero_sweep",
+        "passed": true,
+        "detail": null
+      },
+      {
+        "check": "analysis_lineage:vspaero_sweep",
+        "passed": true,
+        "detail": [
+          "dc645656572be6b94551f29f24cbd8ecefde9d26d93bc83eb3ed7baaf7daf58d"
+        ]
+      },
+      {
+        "check": "flow:sweep_inputs",
+        "passed": true,
+        "detail": {
+          "2DFEMFlag": 0,
+          "AdjointGMRESConvergenceFactor": 1,
+          "AlphaEnd": 4,
+          "AlphaNpts": 3,
+          "AlphaStart": 0,
+          "AutoTimeNumRevs": 5,
+          "AutoTimeStepFlag": 1,
+          "BetaEnd": 0,
+          "BetaNpts": 1,
+          "BetaStart": 0,
+          "CGDegenSet": -1,
+          "CGGeomSet": 1,
+          "CGModeID": "",
+          "CGUseModeFlag": 0,
+          "CLMax2D": 1,
+          "Clo2D": 0,
+          "CoreSizeFactor": 1,
+          "FarAway": 5,
+          "FarDist": -1,
+          "FarDistToggle": 0,
+          "FixedWakeFlag": 0,
+          "ForwardGMRESConvergenceFactor": 1,
+          "FreezeMultiPoleAtIteration": 10000,
+          "FreezeWakeAtIteration": 10000,
+          "FreezeWakeRootVortices": 0,
+          "FromSteadyState": 0,
+          "GeomSet": -1,
+          "GroundEffect": -1,
+          "GroundEffectToggle": 0,
+          "HoverRamp": 0,
+          "HoverRampFlag": 0,
+          "ImplicitWake": 0,
+          "ImplicitWakeStartIteration": 0,
+          "MACFlag": 0,
+          "MachEnd": 0.1,
+          "MachNpts": 1,
+          "MachStart": 0.1,
+          "Machref": 0.3,
+          "ManualVrefFlag": 0,
+          "MassSliceDir": 0,
+          "ModeID": "",
+          "NCPU": 1,
+          "NoiseCalcFlag": 0,
+          "NoiseCalcType": 0,
+          "NoiseUnits": 0,
+          "NonLinearConvergenceFactor": 1,
+          "NumMassSlice": 10,
+          "NumTimeSteps": 25,
+          "NumWakeNodes": 8,
+          "PropBladesMode": 0,
+          "QuadTreeBufferLevels": 0,
+          "ReCref": 1000000,
+          "ReCrefEnd": 1000000,
+          "ReCrefNpts": 1,
+          "RedirectFile": "",
+          "RefFlag": 0,
+          "Rho": 1.225,
+          "SCurveFlag": 0,
+          "Sref": 2.2,
+          "StallModel": 0,
+          "StartAveragingTimeStep": 1,
+          "StopBeforeRun": 0,
+          "Symmetry": 0,
+          "TecplotFlag": 0,
+          "ThinGeomSet": 3,
+          "TimeStepSize": 0.001,
+          "UnsteadyType": 0,
+          "UpdateMatrixPreconditioner": 0,
+          "UseModeFlag": 0,
+          "UseWakeNodeMatrixPreconditioner": 0,
+          "Vinf": 30,
+          "Vref": 30,
+          "WakeNumIter": 16,
+          "WakeRelax": 1,
+          "WingID": "",
+          "Xcg": 0,
+          "Ycg": 0,
+          "Zcg": 0,
+          "bref": 4,
+          "cref": 0.6
+        }
+      },
+      {
+        "check": "vlm:lift_set",
+        "passed": true,
+        "detail": {
+          "CullFrac": 0.03,
+          "CullFracFlag": 0,
+          "FindBodyWakesFlag": 0,
+          "GeomSet": -1,
+          "ModeID": "",
+          "NRef": 0,
+          "SingleGeomID": "",
+          "Symmetry": 0,
+          "ThinGeomSet": 3,
+          "UseModeFlag": 0
+        }
+      },
+      {
+        "check": "aero_coverage",
+        "passed": true,
+        "detail": 3
+      },
+      {
+        "check": "aero_finite_positive_drag",
+        "passed": true,
+        "detail": null
+      },
+      {
+        "check": "aero_exploratory_screen",
+        "passed": true,
+        "detail": {
+          "limit": -0.8,
+          "residuals": [
+            -1.304187048599,
+            -1.111013170721,
+            -1.019307274144
+          ]
+        }
+      },
+      {
+        "check": "aero_disclosure",
+        "passed": false,
+        "detail": {
+          "expected": "探索性，未达标准收敛",
+          "labels": []
+        }
+      },
+      {
+        "check": "independent_sweep:/work/e2-conventional.vsp3",
+        "passed": true,
+        "detail": {
+          "artifact_ref": "3081be2c4b964a7089ea475646475512",
+          "error": null
+        }
+      }
+    ],
+    "model_calls": 24,
+    "solver_launches": 1,
+    "input_tokens": 546585,
+    "output_tokens": 6965,
+    "independent_judge": null,
+    "manual_engineering_review": null,
+    "elapsed_ms": 169703.866113
+  }
+]

@@ -48,7 +48,7 @@ def frontend_preview_command(port: int) -> list[str]:
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--output',type=Path,required=True)
-    parser.add_argument('--cases',default=','.join(f'E{i}' for i in range(1,9)))
+    parser.add_argument('--cases',default=','.join(f'E{i}' for i in range(1,10)))
     parser.add_argument('--repeat-cases',default='')
     parser.add_argument('--repetitions',type=int,default=1)
     parser.add_argument('--timeout-ms',default='900000')

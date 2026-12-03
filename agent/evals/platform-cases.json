@@ -560,6 +560,39 @@
       ],
       "no_second_turn_solver": true,
       "save_in_second_turn": "/work/e8-raised.vsp3"
+    },
+    {
+      "id": "E9",
+      "level": "L1",
+      "title": "Fixed-wing incident: mission confirmation and two traceable candidates",
+      "turns": [
+        "设计一架常规固定翼飞机。先确认任务质量、巡航和航程约束，再建立候选并用 VLM 比较气动；报告工况、参考量和残差。"
+      ],
+      "answers": [
+        {
+          "custom": "4 座，MTOW 1,200 kg，巡航 200 km/h，航程 800 km；按这些约束继续，先确认任务再建立两个候选。"
+        }
+      ],
+      "output_paths": [
+        "/work/e9-candidate-a.vsp3",
+        "/work/e9-candidate-b.vsp3"
+      ],
+      "required_analyses": [
+        "vspaero_sweep"
+      ],
+      "rerun_saved_sweep": true,
+      "required_tools": [
+        "vsp_compare"
+      ],
+      "candidate_comparison": {
+        "minimum_candidates": 2,
+        "same_flow": true,
+        "same_reference": true,
+        "require_standard_or_exploratory": true
+      },
+      "max_model_calls": 30,
+      "max_elapsed_ms": 360000,
+      "require_mission_confirmation": true
     }
   ]
 }

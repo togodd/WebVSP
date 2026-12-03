@@ -106,16 +106,25 @@ class ContextTools:
                     "Inspect both current values; change the conflicting input. A new snapshot or identical retry will not fix this.",
                     effect=effect,
                 )
+            structured = {
+                key: result[key] for key in (
+                    "stage", "retryable", "solver_launches", "solver_usage_verified",
+                    "analysis_launches", "analysis_usage_verified",
+                    "python_executions", "python_usage_verified", "diagnostic",
+                ) if key in result
+            }
+            if api in {'python', 'study'} and effect == 'no_change' and type(result.get('solver_launches')) is int \
+                    and 0 <= result['solver_launches'] <= 40:
+                structured.setdefault('solver_launches', result['solver_launches'])
+                structured.setdefault('solver_usage_verified', True)
             raise ScopeError(
                 code,
                 message,
                 "Inspect the live model; do not retry an uncertain apply."
                 if effect == "unknown"
-                else "Verify the target and inputs; take a fresh snapshot if the base is stale.",
+                else result.get("next_action") or "Verify the target and inputs; take a fresh snapshot if the base is stale.",
                 effect=effect,
-                **({'solver_launches': result['solver_launches'], 'solver_usage_verified': True}
-                   if api in {'python', 'study'} and effect == 'no_change' and type(result.get('solver_launches')) is int
-                   and 0 <= result['solver_launches'] <= 40 else {}),
+                **structured,
             )
         try:
             return schema.model_validate(result)

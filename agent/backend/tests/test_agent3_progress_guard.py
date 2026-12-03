@@ -140,3 +140,25 @@ def test_geometry_guidance_is_scoped_to_consecutive_reads_of_the_same_snapshot_a
     assert repeated_geometry_reads(first_three + read(4, success=False))[0] == 0
     stopped = _wrap(first_three + read(4) + read(5))[1]
     assert isinstance(stopped, AIMessage) and 'Semantic fields obtained: dimensions' in stopped.content
+
+
+def test_two_deterministic_preflight_failures_give_repair_guidance_and_four_stop():
+    from app.agent3.progress_guard import deterministic_preflight_failures
+
+    def failure(i):
+        data = {'code': 'EMPTY_GEOM_SET', 'stage': 'preflight', 'effect_state': 'no_change',
+                'retryable': False, 'next_action': 'Add lifting surfaces to thin set 3.'}
+        return [AIMessage(content='', tool_calls=[{'id': f'f{i}', 'name': 'vsp_analyze', 'args': {}}]),
+                ToolMessage(content='{}', name='vsp_analyze', tool_call_id=f'f{i}',
+                            artifact={'ok': False, 'tool': 'vsp_analyze', 'data': data})]
+
+    two = [message for i in range(2) for message in failure(i)]
+    assert deterministic_preflight_failures(two) == ['Add lifting surfaces to thin set 3.'] * 2
+    request, advisory = _wrap(two)
+    assert advisory is not request
+    assert 'Do not request a larger analysis/solver budget' in advisory.messages[-1].content
+    four = [message for i in range(4) for message in failure(i)]
+    stopped = _wrap(four)[1]
+    # AIMessage is the terminal stop; four DUPLICATE_FAILURE-class batches are not needed
+    # because the same structured preflight signal already proves no progress.
+    assert isinstance(stopped, AIMessage)

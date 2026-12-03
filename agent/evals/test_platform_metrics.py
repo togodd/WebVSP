@@ -310,3 +310,38 @@ def test_phase_one_elapsed_limit_is_strict_and_missing_citation_fails():
     assert {'elapsed_budget', 'source_citation'} <= failures(spec, sample)
     sample['elapsed_ms'] -= 1
     assert 'elapsed_budget' not in failures(spec, sample)
+
+
+def test_e9_two_candidates_require_same_flow_reference_and_residuals():
+    from copy import deepcopy
+
+    path_a, path_b = '/work/e9-candidate-a.vsp3', '/work/e9-candidate-b.vsp3'
+    sha_a, sha_b = 'a' * 64, 'b' * 64
+    spec = CASES['E9']
+    sample = evidence(elapsed_ms=1, turns=[{'run_id': 'read'}],
+                      events=[{'type': 'question_answered', 'payload': {'question_id': 'q'}},
+                              {'type': 'tool_call', 'payload': {'tool': 'vsp_python', 'ok': True}},
+                              {'type': 'tool_result', 'payload': {'tool': 'vsp_compare', 'ok': True}}])
+    save(sample, path_a, sha=sha_a)
+    save(sample, path_b, sha=sha_b)
+    reference = {'Sref': 2.2, 'bref': 4, 'cref': .6, 'RefFlag': 0, 'Vinf': 30, 'Rho': 1.225}
+    record_a = sweep(sha=sha_a)
+    record_b = sweep(sha=sha_b)
+    record_a['effective_inputs']['sweep'].update(reference)
+    record_b['effective_inputs']['sweep'].update(reference)
+    truth_a = {**deepcopy(record_a), 'solver_launches': 1}
+    truth_b = {**deepcopy(record_b), 'solver_launches': 1}
+    sample['native'].update({
+        'sweeps': [entry(record_a, 'aero-a'), entry(record_b, 'aero-b')],
+        'independent_native_reruns': [
+            {'path': path_a, 'artifact_ref': 'aero-a', 'truth': truth_a},
+            {'path': path_b, 'artifact_ref': 'aero-b', 'truth': truth_b},
+        ],
+    })
+    assert not failures(spec, sample)
+    record_b['effective_inputs']['sweep']['Sref'] = 2.5
+    truth_b['effective_inputs']['sweep']['Sref'] = 2.5
+    assert 'candidate_same_reference' in failures(spec, sample)
+    record_b['effective_inputs']['sweep'].update(Sref=record_a['effective_inputs']['sweep']['Sref'], MachStart=.2)
+    truth_b['effective_inputs']['sweep'].update(Sref=record_a['effective_inputs']['sweep']['Sref'], MachStart=.2)
+    assert 'candidate_same_flow' in failures(spec, sample)

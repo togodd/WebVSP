@@ -120,7 +120,10 @@ def integrate_network_mission(a: NetworkMissionInput,mtow,energy_masses,*,native
                     capacity=source.mass_kg*source.specific_energy_wh_kg*source.usable_fraction*(1-source.reserve_fraction)
                     if consumed[source.id]>capacity+1e-8: segment_ok=False
                     rate=source.peak_c_rate if segment.use_peak_power and source.peak_c_rate and duration<=source.max_peak_duration_s else source.max_c_rate
-                    power_mass_required[source.id]=max(power_mass_required[source.id],report['source_input_power_w'][source.id]/(source.specific_energy_wh_kg*rate))
+                    if report['source_input_power_w'][source.id] > 0:
+                        if rate is None:
+                            raise ValueError('A discharging battery requires max_c_rate')
+                        power_mass_required[source.id]=max(power_mass_required[source.id],report['source_input_power_w'][source.id]/(source.specific_energy_wh_kg*rate))
                 elif source.kind!='solar_array':
                     initial_energy=energy_masses.get(source.id,source.mass_kg)
                     if burned[source.id]>initial_energy*(1-source.reserve_fraction)+1e-8: segment_ok=False

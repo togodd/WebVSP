@@ -60,6 +60,7 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
                         "PROJECT_REQUIRED",
                         "No project is bound.",
                         "Open a project in WebVSP.",
+                        stage="preflight",
                     )
                 )
             if schema is CreateCandidate:
@@ -70,6 +71,7 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
                             "BASE_REF_REQUIRED",
                             "A live model_ref is not a frozen base_ref.",
                             "Call vsp_base(action='live', model_ref=...), then pass its returned base_ref to vsp_design(action='create').",
+                            stage="preflight",
                         )
                     )
             try:
@@ -84,8 +86,13 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
                         "INVALID_ARGUMENT",
                         detail,
                         "Correct the arguments using the tool schema.",
+                        stage="preflight",
                         solver_launches=0,
                         solver_usage_verified=True,
+                        analysis_launches=0,
+                        analysis_usage_verified=True,
+                        python_executions=0,
+                        python_usage_verified=True,
                     )
                 )
             try:

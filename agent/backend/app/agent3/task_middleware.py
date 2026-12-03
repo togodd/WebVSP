@@ -17,6 +17,10 @@ from langchain_core.messages import AIMessage, ToolMessage
 
 from app.agent3.malformed_calls import bounded_tool_history
 from app.agent3.task_state import EngineeringTaskStore, TaskStateError, UsageLimitError
+from app.agent3.tools import (
+    FAILURE_STRATEGY_TOOLS, execution_failure_key, is_deterministic_failure,
+    learn_effective_geometry_sets,
+)
 
 
 class TaskBudgetExceeded(RuntimeError):
@@ -105,6 +109,68 @@ def _summary_ledger(messages, limit: int = 6000) -> str:
         return ""
     encoded = json.dumps(entries[-8:], ensure_ascii=False, sort_keys=True)
     return encoded[:limit]
+
+
+def _verified_zero_execution(data: Any, costs: dict[str, int]) -> dict[str, int] | None:
+    """Return the budget kinds a structured receipt proves never started.
+
+    Preflight and sandbox-init failures have no model or solver effect. A
+    geometry-preparation failure may still have consumed an analysis attempt, so
+    it releases only the solver reservation unless the receipt carries explicit
+    verified counts. Any missing or ambiguous evidence returns ``None`` and the
+    caller keeps the conservative settlement.
+    """
+    if not isinstance(data, dict) or data.get("effect_state") != "no_change":
+        return None
+    stage = data.get("stage")
+    if stage not in {"preflight", "sandbox_init", "compute_geometry"}:
+        return None
+    if data.get("retryable") is True:
+        return None
+    released = {}
+    for kind, count_key, verified_key in (
+        ("analysis", "analysis_launches", "analysis_usage_verified"),
+        ("python", "python_executions", "python_usage_verified"),
+        ("solver", "solver_launches", "solver_usage_verified"),
+    ):
+        if kind not in costs:
+            continue
+        count = data.get(count_key)
+        if data.get(verified_key) is True and type(count) is int and 0 <= count <= costs[kind]:
+            released[kind] = count
+        elif stage in {"preflight", "sandbox_init"}:
+            released[kind] = 0
+        elif kind == "solver" and stage == "compute_geometry":
+            released[kind] = 0
+    return released
+
+
+def _failure_receipt(record: dict, name: str) -> tuple[dict, str]:
+    previous = record.get("data") if isinstance(record.get("data"), dict) else {}
+    code = previous.get("code") or "DETERMINISTIC_FAILURE"
+    data = {
+        **previous,
+        "code": "DUPLICATE_FAILURE",
+        "previous_code": code,
+        "previous_error": record.get("summary") or previous.get("error"),
+        "attempts": record.get("attempts"),
+        "stage": "preflight",
+        "retryable": False,
+        "effect_state": "no_change",
+        "solver_launches": 0,
+        "solver_usage_verified": True,
+        "analysis_launches": 0,
+        "analysis_usage_verified": True,
+        "python_executions": 0,
+        "python_usage_verified": True,
+        "cached_failure": True,
+        "next_action": previous.get("next_action") or (
+            "Fix the frozen snapshot or normalized inputs; this deterministic failure was cached "
+            "and will not dispatch again. Do not request a larger budget."),
+    }
+    message = (f"{name} 对相同冻结快照与执行环境已确定失败两次，第三次未派发。"
+               f"上次原因：{data['previous_error'] or code}。{data['next_action']}")
+    return data, message
 
 
 class EngineeringContextMiddleware(AgentMiddleware):
@@ -215,8 +281,8 @@ class EngineeringContextMiddleware(AgentMiddleware):
         elif name in {'design_candidate_create','design_component_edit','vsp_python'}:
             self.owner._engineering_phase='design'
         task = self._active_task()
-        def refused(code,message):
-            data = {"code": code, "message": message, "task_status": task["status"]}
+        def refused(code,message,extra=None):
+            data = {"code": code, "message": message, "task_status": task["status"], **(extra or {})}
             return ToolMessage(content=json.dumps({"ok": False, **data}), tool_call_id=proposed["id"],
                                name=proposed["name"], status="error", artifact={"ok": False, "tool": name, "data": data})
         inactive = task["status"] != "active" and name not in {"task_context", "artifact_get"}
@@ -230,6 +296,27 @@ class EngineeringContextMiddleware(AgentMiddleware):
             if receipt.get('receipt_format')=='tool_message_v1':
                 self._record_allowed()
                 return ToolMessage(content=receipt['content'],artifact=receipt.get('artifact'),status=receipt.get('status','success'),tool_call_id=proposed['id'],name=proposed['name'])
+        failure_key = failure_aliases = None
+        if name in FAILURE_STRATEGY_TOOLS:
+            failure_key, failure_aliases = execution_failure_key(name, args, self.owner)
+            previous = self.tasks.failure(task['id'], failure_key)
+            if previous is None:
+                previous = next((item for alias in failure_aliases
+                                 if (item := self.tasks.failure(task['id'], alias))), None)
+            if previous and int(previous.get("attempts") or 0) >= 2:
+                data, message = _failure_receipt(previous, name)
+                self.owner.__dict__["_deterministic_failure_streak"] = int(
+                    self.owner.__dict__.get("_deterministic_failure_streak", 0)) + 1
+                return refused(data["code"], message, data)
+        if name == "task_budget" and int(self.owner.__dict__.get("_deterministic_failure_streak", 0)) >= 2:
+            return refused(
+                "BUDGET_REPAIR_REQUIRED",
+                "Two consecutive deterministic preflight failures are cached. Fix the reported input "
+                "or frozen snapshot first; a larger analysis or solver budget cannot make this failure succeed.",
+                {"stage": "preflight", "retryable": False, "effect_state": "no_change",
+                 "solver_launches": 0, "solver_usage_verified": True,
+                 "next_action": "Use the cached failure's next_action, then rerun the corrected request."},
+            )
         costs={'tool':1}
         analyses = None
         if name in {'vsp_analyze'} and isinstance(args.get('analyses'), list):
@@ -273,9 +360,33 @@ class EngineeringContextMiddleware(AgentMiddleware):
                 used.update(analysis=0,solver=0)
             actual=data.get('solver_launches')
             if type(actual) is int and 0<=actual<=costs.get('solver',0):used['solver']=actual
-        elif isinstance(data,dict) and data.get('solver_usage_verified') is True and data.get('effect_state') in {'no_change','committed'}:
-            actual=data.get('solver_launches')
-            if type(actual) is int and 0<=actual<=costs.get('solver',0):used['solver']=actual
+        elif isinstance(data,dict):
+            if data.get('solver_usage_verified') is True and data.get('effect_state') in {'no_change','committed'}:
+                actual=data.get('solver_launches')
+                if type(actual) is int and 0<=actual<=costs.get('solver',0):used['solver']=actual
+            if name in FAILURE_STRATEGY_TOOLS:
+                released = _verified_zero_execution(data, costs)
+                if released is not None:
+                    used.update(released)
+        deterministic = (not ok) and name in FAILURE_STRATEGY_TOOLS and is_deterministic_failure(data)
+        if deterministic and failure_key:
+            learn_effective_geometry_sets(name, args, self.owner, data)
+            previous = self.tasks.failure(task['id'], failure_key)
+            if previous is None and failure_aliases:
+                previous = next((item for alias in failure_aliases
+                                 if (item := self.tasks.failure(task['id'], alias))), None)
+            if previous and int(previous.get("attempts") or 0) >= 1:
+                # The same normalized failure has already entered execution once.
+                self.owner.__dict__["_deterministic_failure_streak"] = 2
+            else:
+                self.owner.__dict__["_deterministic_failure_streak"] = int(
+                    self.owner.__dict__.get("_deterministic_failure_streak", 0)) + 1
+            self.tasks.record_failure(task['id'], failure_key, name,
+                                      str(getattr(result, 'error', None) or data.get('next_action')
+                                          or data.get('code') or '')[:1200],
+                                      data, aliases=failure_aliases)
+        elif ok or not isinstance(data, dict) or not is_deterministic_failure(data):
+            self.owner.__dict__["_deterministic_failure_streak"] = 0
         self.tasks.settle_bundle(task['id'],reservation,'succeeded' if ok else 'failed',used)
         saved=json.dumps({'receipt_format':'tool_message_v1','content':result.content,'artifact':artifact,'status':getattr(result,'status','success')},ensure_ascii=False)
         # Failed receipts also prevent checkpoint replay from repeating writes.

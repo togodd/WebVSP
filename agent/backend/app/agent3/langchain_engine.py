@@ -405,6 +405,11 @@ class LangChainRuntime(Runtime):
             decision = decision_for(self.store.get_permission_policy(project_id), actual.name)
             # Budget edits have their own user-confirmed spending control.
             if actual.name in {"task_budget", "memory.propose"}:
+                if actual.name == "task_budget" and int(getattr(
+                        self, "_deterministic_failure_streak", 0)) >= 2:
+                    # Do not open an approval for a larger budget while the
+                    # repeated failure is deterministic and still uncorrected.
+                    return False
                 return action_needs_approval(self.registry, call, granted)
             if decision != "ask" or actual.name in granted:
                 return False

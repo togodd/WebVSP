@@ -1,0 +1,15 @@
+PASS native SDK construction/discovery/sets/mass/controls
+PASS skill recipe parameters and candidate named sets
+PASS B777 area-only rescale, native sets and child IDs
+PASS advanced declarative operations and native file reopen
+PASS comp_mass launches undefined products 0
+PASS planar_slice launches undefined products 1
+PASS projection launches undefined products 0
+PASS surface_patches launches undefined products 0
+PASS geometry_check launches undefined products 0
+PASS export_svg launches undefined products 1
+PASS export_stl launches undefined products 1
+PASS blade_element launches undefined products 1
+PASS native BEM export and actuator disk readback
+PASS native_cartesian_grid launches 1 products 4
+PASS stability launches 1 products 4

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import Counter
 from itertools import product
+import json
 import math
 
 # Internal names appear in durable events; public action names can also appear
@@ -417,6 +418,15 @@ def assess(spec: dict, evidence: dict) -> dict:
     if spec.get('forbid_design'):
         effects = [p.get('tool') for p in [*calls, *receipts] if not _read_only(p, call_ids)]
         check('read_only_task', not effects, effects)
+    if spec.get('require_mission_confirmation'):
+        answered = next((index for index, event in enumerate(events)
+                         if event.get('type') == 'question_answered'), None)
+        first_build = next((index for index, event in enumerate(events)
+                            if event.get('type') == 'tool_call' and (event.get('payload') or {}).get('tool') in {
+                                'vsp_python', 'vsp_analyze', 'vsp_design',
+                                'design_candidate_create', 'design_component_edit'}), None)
+        check('mission_confirmation', answered is not None and first_build is not None and answered < first_build,
+              {'question_answered_index': answered, 'first_build_index': first_build})
     for tool in spec.get('required_tools', []):
         if tool == 'knowledge.kb_search':
             check('tool:'+tool, any(p.get('ok') and (p.get('tool') == 'kb.search' or
@@ -556,6 +566,52 @@ def assess(spec: dict, evidence: dict) -> dict:
             truth = rerun.get('truth') or {}
             check('independent_sweep:'+path, bool(entry) and _rerun_matches(entry['record'], truth),
                   {'artifact_ref': rerun.get('artifact_ref'), 'error': truth.get('error')})
+
+    comparison = spec.get('candidate_comparison')
+    if comparison:
+        minimum = comparison.get('minimum_candidates', 2)
+        candidates = [(path, snapshot) for path, snapshot in saved.items() if snapshot.get('sha256')]
+        check('candidate_count', len(candidates) >= minimum and
+              len({snapshot['sha256'] for _, snapshot in candidates}) >= minimum,
+              [path for path, _ in candidates])
+        records = []
+        for path, snapshot in candidates:
+            entry = next((e for e in reversed(entries)
+                          if e.get('record', {}).get('analysis') == 'vspaero_sweep'
+                          and e['record'].get('snapshot_sha256') == snapshot['sha256']), None)
+            check('candidate_aero:'+path, bool(entry))
+            if entry:
+                records.append((path, entry['record']))
+        if len(records) >= minimum:
+            def comparison_fields(record):
+                sweep = (record.get('effective_inputs') or {}).get('sweep') or {}
+                keys = ('AlphaStart', 'AlphaEnd', 'AlphaNpts', 'BetaStart', 'BetaEnd', 'BetaNpts',
+                        'MachStart', 'MachEnd', 'MachNpts', 'ReCref', 'ReCrefEnd', 'ReCrefNpts',
+                        'Vinf', 'Rho', 'Sref', 'bref', 'cref', 'RefFlag', 'WakeNumIter')
+                return {key: sweep.get(key) for key in keys}
+            if comparison.get('same_flow'):
+                signatures = [json.dumps(comparison_fields(record), sort_keys=True) for _, record in records]
+                check('candidate_same_flow', len(set(signatures)) == 1, signatures)
+            if comparison.get('same_reference'):
+                references = [{key: comparison_fields(record).get(key)
+                               for key in ('Sref', 'bref', 'cref', 'RefFlag')} for _, record in records]
+                check('candidate_same_reference',
+                      all(all(_finite(value) for value in row.values()) for row in references)
+                      and len({json.dumps(row, sort_keys=True) for row in references}) == 1, references)
+            residuals = []
+            valid = True
+            for _, record in records:
+                for run in _sweep_runs(record):
+                    rows = _rows(run)
+                    valid = valid and bool(rows) and bool(_coverage(run)) and all(map(_valid_aero_row, rows))
+                    residuals.extend(row.get('log10_max_residual') for row in rows)
+            check('candidate_aero_rows', valid)
+            if comparison.get('require_standard_or_exploratory'):
+                limit = spec.get('exploratory_max_log10_residual')
+                if limit is None:
+                    check('candidate_residuals', bool(residuals) and all(map(_standard, residuals)), residuals)
+                else:
+                    _exploratory_flow(check, 'candidate', residuals, limit, first_answer)
 
     for rule in spec.get('required_studies', []):
         kind = rule['kind']

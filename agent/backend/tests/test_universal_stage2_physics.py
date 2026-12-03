@@ -300,3 +300,20 @@ def test_peak_budget_cannot_be_reset_by_splitting_contiguous_segments():
     report=close_network_mission(NetworkMissionInput.model_validate(a))
     assert report['segments'][0]['propulsion_feasible']
     assert not report['segments'][1]['propulsion_feasible']
+
+
+def test_zero_discharge_battery_without_c_rate_does_not_divide_by_none():
+    a=hybrid_mission().model_dump()
+    del a['network']['sources'][0]['max_c_rate']
+    a['mission']['segments'][0]['power_split']={'fuel':1.}
+    a['initial_energy_masses_kg']['fuel']=4.
+    report=close_network_mission(NetworkMissionInput.model_validate(a))
+    assert report['converged'] and report['propulsion_feasible']
+    assert report['source_energy_wh']['battery']==0.
+
+
+def test_discharging_battery_without_c_rate_is_a_clear_input_error():
+    a=hybrid_mission().model_dump()
+    del a['network']['sources'][0]['max_c_rate']
+    with pytest.raises(ValueError,match='C-rate'):
+        close_network_mission(NetworkMissionInput.model_validate(a))

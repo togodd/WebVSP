@@ -1,0 +1,13 @@
+[
+  {
+    "case_id": "E9",
+    "passed": false,
+    "checks": [
+      {
+        "check": "browser_evidence",
+        "passed": false,
+        "detail": "Browser driver exited 1"
+      }
+    ]
+  }
+]

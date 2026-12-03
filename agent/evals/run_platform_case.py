@@ -41,7 +41,7 @@ def case_health(response, expected_home):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--output', required=True, type=Path)
-    parser.add_argument('--cases', default='E1,E2,E3,E4,E5,E6,E7,E8')
+    parser.add_argument('--cases', default='E1,E2,E3,E4,E5,E6,E7,E8,E9')
     parser.add_argument('--manifest',type=Path,default=ROOT/'agent/evals/platform-cases.json')
     parser.add_argument('--source',type=Path,default=ROOT)
     parser.add_argument('--port',type=int,default=8766)
@@ -86,6 +86,8 @@ def main():
     try:
         shutil.copytree(args.source/'agent/backend/app',frozen/'agent/backend/app', ignore=shutil.ignore_patterns('__pycache__'))
         shutil.copytree(args.source/'agent/skills',frozen/'agent/skills')
+        shutil.copytree(args.source/'agent/packs',frozen/'agent/packs',
+                        ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
         env = {**os.environ,'PYTHONPATH':str(frozen/'agent/backend'),'WEBVSP_AGENT_HOME':str(frozen/'home'),
                'WEBVSP_EVAL_MANIFEST':str(args.manifest.resolve()),'WEBVSP_AGENT_VARIANT':'platform-v4','WEBVSP_AGENT_FIXED_PROVIDER':'1','WEBVSP_EMBED_PROVIDER':'lexical',
                'WEBVSP_AGENT_TRACE_AUDIT':'1','WEBVSP_AGENT_CORS_ORIGINS':os.environ.get('WEBVSP_EVAL_FRONTEND','http://127.0.0.1:5194'),

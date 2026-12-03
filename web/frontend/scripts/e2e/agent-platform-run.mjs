@@ -108,12 +108,24 @@ try {
         const deadline = performance.now() + Number(process.env.WEBVSP_EVAL_TIMEOUT_MS ?? 480000)
         const decided = new Set()
         let snapshot
+        let answerIndex = 0
         while (performance.now() < deadline) {
           const row = await api(`/api/agent3/runs/${run.id}`)
           const task = (await api(`/api/agent3/threads/${thread.id}/engineering-task`)).task
           const currentThread=(await api(`/api/agent3/threads?project_id=${project.id}`)).find(t=>t.id===thread.id)
           if (task?.status === 'waiting_question' || currentThread?.status === 'waiting_question') {
             snapshot = await api(`/api/agent3/threads/${thread.id}`)
+            const question = [...snapshot.events].reverse().find(event =>
+              event.type === 'question_requested' && event.payload?.question_id &&
+              !decided.has(event.payload.question_id))?.payload
+            const answer = spec.answers?.[answerIndex]
+            if (question?.question_id && answer) {
+              decided.add(question.question_id)
+              await api(`/api/agent3/questions/${question.question_id}/answer`, answer)
+              answerIndex += 1
+              await delay(500)
+              continue
+            }
             status = 'waiting_question'; break
           }
           if (['done','failed','cancelled','waiting_approval'].includes(row.status) || currentThread?.status === 'waiting_approval') {

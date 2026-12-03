@@ -115,6 +115,11 @@ CREATE TABLE IF NOT EXISTS a3_task_receipts (
     task_id TEXT NOT NULL, receipt_key TEXT NOT NULL, data TEXT NOT NULL,
     PRIMARY KEY(task_id, receipt_key)
 );
+CREATE TABLE IF NOT EXISTS a3_task_failures (
+    task_id TEXT NOT NULL, failure_key TEXT NOT NULL, tool TEXT NOT NULL,
+    attempts INTEGER NOT NULL, summary TEXT NOT NULL, data TEXT NOT NULL,
+    updated_at TEXT NOT NULL, PRIMARY KEY(task_id, failure_key)
+);
 CREATE TABLE IF NOT EXISTS a3_task_questions (
     seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,
     run_id TEXT NOT NULL, interrupt_id TEXT NOT NULL, status TEXT NOT NULL,
@@ -308,16 +313,24 @@ class EngineeringTaskStore:
             return {'acquired':True,'call_key':call_key,'task':task,'keys':keys}
 
     def settle_bundle(self, task_id, reservation, outcome, used=None):
-        """Release unstarted solver slots only when middleware supplies verified usage.
+        """Release only the slots the caller has verified were not executed.
 
-        Failed tools/Python/analyses still count. Unknown outcomes keep every slot.
+        ``used`` maps a kind to the number of confirmed executions. Failed
+        tools/Python/analyses normally still count; a verified zero-execution
+        preflight release passes zero for each released kind. Unknown outcomes
+        and unverified counts keep every slot.
         """
+        if outcome not in {'succeeded', 'failed', 'unknown'}:
+            raise TaskStateError('invalid usage outcome')
         with self._connection(write=True) as connection:
             task=self._task(connection,task_id)
             counts={}
             for kind,key in reservation['keys']:
                 index=counts.get(kind,0);counts[kind]=index+1
-                refund=(outcome=='succeeded' or outcome=='failed' and kind=='solver') and used is not None and kind in used and index>=used[kind]
+                confirmed = (outcome in {'succeeded','failed'} and isinstance(used, dict)
+                             and type(used.get(kind)) is int
+                             and 0 <= used[kind] <= counts[kind])
+                refund = confirmed and index >= used[kind]
                 updated=connection.execute("UPDATE a3_task_usage SET status=? WHERE task_id=? AND kind=? AND call_key=? AND status='reserved'",('reused' if refund else outcome,task_id,kind,key))
                 if refund and updated.rowcount:task['budget'][kind+'_used']-=1
             self._save_task(connection,task)
@@ -365,6 +378,51 @@ class EngineeringTaskStore:
             row = connection.execute("SELECT data FROM a3_task_receipts WHERE task_id = ? AND receipt_key = ?",
                                      (task_id, self.receipt_key(tool, args, model_ref))).fetchone()
             return json.loads(row["data"]) if row else None
+
+    def failure(self, task_id: str, failure_key: str) -> dict | None:
+        """Return the cached deterministic failure for this task and normalized key."""
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT data FROM a3_task_failures WHERE task_id = ? AND failure_key = ?",
+                (task_id, failure_key),
+            ).fetchone()
+            return json.loads(row["data"]) if row else None
+
+    def record_failure(self, task_id: str, failure_key: str, tool: str, summary: str,
+                       data: dict, aliases: list[str] | None = None) -> dict:
+        """Count one deterministic failure once, even through equivalent keys.
+
+        Equivalent requests share one attempt counter. Aliases let an omitted
+        geometry-set request join the explicit request that first resolved the
+        native default, without treating a corrected explicit set as a repeat.
+        """
+        keys = list(dict.fromkeys([failure_key, *(aliases or [])]))
+        with self._connection(write=True) as connection:
+            self._task(connection, task_id)
+            previous = 0
+            for key in keys:
+                row = connection.execute(
+                    "SELECT attempts FROM a3_task_failures WHERE task_id = ? AND failure_key = ?",
+                    (task_id, key),
+                ).fetchone()
+                if row:
+                    previous = max(previous, int(row["attempts"]))
+            record = {
+                "task_id": task_id, "failure_key": failure_key, "tool": tool,
+                "attempts": previous + 1, "summary": summary[:1200], "data": data,
+                "updated_at": utcnow().isoformat(),
+            }
+            encoded = _json(record)
+            for key in keys:
+                connection.execute(
+                    "INSERT INTO a3_task_failures(task_id,failure_key,tool,attempts,summary,data,updated_at) "
+                    "VALUES (?,?,?,?,?,?,?) ON CONFLICT(task_id,failure_key) DO UPDATE SET "
+                    "tool=excluded.tool,attempts=excluded.attempts,summary=excluded.summary,"
+                    "data=excluded.data,updated_at=excluded.updated_at",
+                    (task_id, key, tool, record["attempts"], record["summary"], encoded,
+                     record["updated_at"]),
+                )
+            return record
 
     @staticmethod
     def _question(connection, question_id):

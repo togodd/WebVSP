@@ -1,6 +1,7 @@
 """Durable task stages, spending limits and deterministic engineering helpers."""
 from __future__ import annotations
 
+import json
 import math
 from typing import Any, Literal
 
@@ -39,6 +40,30 @@ class TaskContext(Schema):
 
 
 class TaskUpdate(Schema):
+    @model_validator(mode="before")
+    @classmethod
+    def parse_wire_json(cls, value):
+        """Accept a provider's JSON-string form for list/version fields.
+
+        Some OpenAI-compatible models serialize nested tool arguments as a
+        string even when the published schema declares an array. The value is
+        still validated field by field after this boundary parse; malformed
+        strings remain INVALID_ARGUMENT and never reach the task store.
+        """
+        if not isinstance(value, dict):
+            return value
+        parsed = dict(value)
+        for field in ("stages", "constraints", "evidence_refs"):
+            if isinstance(parsed.get(field), str):
+                try:
+                    parsed[field] = json.loads(parsed[field])
+                except ValueError:
+                    pass
+        version = parsed.get("expected_version")
+        if isinstance(version, str) and version.isdigit():
+            parsed["expected_version"] = int(version)
+        return parsed
+
     task_id: str | None = Field(default=None, min_length=1)
     expected_version: int | None = Field(default=None, ge=1)
     objective: str | None = Field(default=None, min_length=1)

@@ -271,3 +271,13 @@ Stage 1 全类型原语与 Stage 2 通用多学科引擎仍以[总设计](UNIVER
 ## 2026-12-03 通用平台 Stage 2
 
 [Stage 2 交接](UNIVERSAL_STAGE2_HANDOFF.md)记录共享任务/推进/质量领域合同、通用物理能力的独立解析基准、9 Trait / 8 Blueprint 与真实 WASM 跨构型双重复开矩阵。新增计算复用 flight_mechanics，Schema 为 15 tools / 27,959 B；原生任务先核验匹配的气动回执再积分，公开外形参考仅验收几何。高保真物理、部署/provider 与 Stage 0 遗留项见交接边界清单。
+
+## 2026-12-04 最终收口：Stage 0 Phase 3 / 5 / 6
+
+[最终收口交接](UNIVERSAL_RELEASE_READINESS_HANDOFF.md)记录：
+
+- Phase 3：12 次空 Set 3 等价请求只真实派发 2 次，`analysis_used` / `solver_used` / `python_used` 增量均为 0，重复预算审批 0；确定失败在 `reserve_bundle` 之前命中缓存。
+- Phase 5：Docker 同源 Worker CSP 正例真实建模读回，缺失 CSP 返回 `CSP_MISSING`，网络歧义返回 `CSP_UNVERIFIED`，两者均 `python_executions=0`；Worker 响应保留 COOP/COEP/CORP 与 Pyodide 白名单。
+- Phase 6：临时项目 `webvsp-final-check`（端口 8091）通过 HTTP/浏览器/`agent-vspkit` 冒烟，Agent 镜像含 9 Trait / 8 Blueprint；真实 provider E1 通过，E2/E9 遇到 24 次调用超限、参数格式问题和后续 provider 502，未冒充通过。
+- 门禁：后端 572 passed，前端 92 文件 / 815 passed，Schema 15 tools / 27,959 B（≤ 28,000 B）。
+- 正式替换线上容器未执行；备份、停止写入、SQLite 完整性检查与镜像回滚顺序见交接清单。

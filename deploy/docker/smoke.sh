@@ -23,6 +23,32 @@ check /pyodide/pyodide.mjs must-revalidate application/javascript
 curl --fail --silent --show-error "$base/" > "$smoke_tmp/index.html"
 asset="$(python3 -c 'import re,sys; s=open(sys.argv[1]).read(); print(re.search(r"(?:src|href)=\"\.?(/assets/[^\"]+\.js)\"",s)[1])' "$smoke_tmp/index.html")"
 check "$asset" immutable application/javascript
+curl --fail --silent --show-error "$base$asset" > "$smoke_tmp/app.js"
+worker="$(python3 -c 'import re,sys; s=open(sys.argv[1]).read(); m=re.search(r"(?:assets/)?(sandbox\.worker-[\w-]+\.js)",s); print(m[1] if m else "")' "$smoke_tmp/app.js")"
+if [ -z "$worker" ]; then
+  for chunk in $(grep -oE '\./[A-Za-z0-9_.-]+\.js' "$smoke_tmp/app.js" | sed 's#^\./##' | sort -u); do
+    curl --fail --silent --show-error "$base/assets/$chunk" > "$smoke_tmp/chunk.js" 2>/dev/null || continue
+    worker="$(python3 -c 'import re,sys; s=open(sys.argv[1]).read(); m=re.search(r"(?:assets/)?(sandbox\.worker-[\w-]+\.js)",s); print(m[1] if m else "")' "$smoke_tmp/chunk.js")"
+    [ -n "$worker" ] && break
+  done
+fi
+if [ -n "$worker" ]; then
+  check "/assets/$worker" immutable application/javascript
+  curl --fail --silent --show-error --head "$base/assets/$worker" > "$smoke_tmp/worker-headers"
+  grep -Fiq "Content-Security-Policy:" "$smoke_tmp/worker-headers"
+  grep -Fqi "connect-src" "$smoke_tmp/worker-headers"
+  grep -Fqi "pyodide/" "$smoke_tmp/worker-headers"
+  grep -Fqi "worker-src 'none'" "$smoke_tmp/worker-headers"
+else
+  echo "sandbox worker asset was not discoverable in the main bundle" >&2
+  exit 1
+fi
+# A missing asset is still a non-200 response; the shared isolation headers must survive.
+curl --silent --show-error --head "$base/assets/missing-sandbox-worker.js" > "$smoke_tmp/missing-headers"
+grep -Fqi "HTTP/1.1 404" "$smoke_tmp/missing-headers"
+for header in 'Cross-Origin-Opener-Policy: same-origin' 'Cross-Origin-Embedder-Policy: require-corp' 'Cross-Origin-Resource-Policy: same-origin'; do
+  grep -Fiq "$header" "$smoke_tmp/missing-headers"
+done
 # health supports GET only; an expected 405 HEAD response still carries isolation headers.
 curl --silent --show-error --head "$base/api/health" > "$smoke_tmp/headers"
 for header in 'Cross-Origin-Opener-Policy: same-origin' 'Cross-Origin-Embedder-Policy: require-corp' 'Cross-Origin-Resource-Policy: same-origin'; do

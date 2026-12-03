@@ -508,3 +508,90 @@ def test_invalid_duplicates_never_replace_a_valid_long_call_or_raw_copy(malforme
     assert all(len(item['function']['arguments']) <= 512 for item in duplicates)
     assert failure.tool_call_id == message.invalid_tool_calls[0]['id'] != 'bad'
     assert bounded_tool_history(bounded) == bounded
+
+
+def test_twelve_equivalent_empty_set_replays_dispatch_twice_and_release_budgets(tmp_path):
+    from types import SimpleNamespace
+
+    from langchain_core.messages import ToolMessage
+
+    from app.agent3.models import ToolResult, ToolSpec
+    from app.agent3.store import AgentStore
+    from app.agent3.task_middleware import EngineeringContextMiddleware
+    from app.agent3.task_state import EngineeringTaskStore
+
+    store = AgentStore(tmp_path / 'replay.db')
+    thread = store.create_thread('Replay')
+    tasks = EngineeringTaskStore(store)
+    task = tasks.ensure_task(thread.id, thread.project_id, 'Replay empty Set 3')
+    dispatches = []
+
+    def analyze(request):
+        dispatches.append(request.tool_call['args'])
+        data = {
+            'code': 'EMPTY_GEOM_SET', 'stage': 'preflight', 'retryable': False,
+            'effect_state': 'no_change', 'solver_launches': 0, 'solver_usage_verified': True,
+            'analysis_launches': 0, 'analysis_usage_verified': True,
+            'diagnostic': {'GeomSet': -1, 'ThinGeomSet': 3, 'set_count': 1},
+            'next_action': 'Add the wing and tails to named thin set 3 or choose a nonempty set.',
+        }
+        return ToolMessage(content=json.dumps({'ok': False, **data}), tool_call_id=request.tool_call['id'],
+                           name='vsp_analyze', status='error',
+                           artifact={'ok': False, 'tool': 'vsp_analyze', 'data': data})
+
+    registry = __import__('app.agent3.tools', fromlist=['Registry']).Registry()
+    registry.register(ToolSpec(
+        name='vsp_analyze', description='native analysis', family='test', effect='artifact',
+        parameters={'type': 'object', 'properties': {
+            'snapshot_ref': {'type': 'string'}, 'options': {'type': 'object'},
+            'analyses': {'type': 'array', 'items': {'type': 'string'}}},
+            'required': ['snapshot_ref', 'options']},
+    ), lambda args: (_ for _ in ()).throw(AssertionError('Direct handler must not run')))
+    registry.register(ToolSpec(
+        name='task_budget', description='budget', family='test', effect='write',
+        parameters={'type': 'object', 'properties': {'task_id': {'type': 'string'},
+            'analysis_limit': {'type': 'integer'}, 'reason': {'type': 'string'}},
+            'required': ['task_id', 'analysis_limit', 'reason']},
+    ), lambda args: ToolResult(call_id='', ok=True, summary='changed'))
+    owner = SimpleNamespace(store=store, _thread_id=thread.id, _project_id=thread.project_id,
+                            _run_id='run-0', _request_text='Replay', registry=registry, tasks=tasks,
+                            _browser_session='session', _browser_run='browser-run',
+                            publish_task=lambda: None)
+    middleware = EngineeringContextMiddleware(owner)
+    common = {'snapshot_ref': 'synthetic-fixed-wing', 'options': {
+        'analysis': 'vspaero_sweep',
+        'conditions': {'alpha_start_deg': 0, 'alpha_end_deg': 4, 'alpha_points': 3},
+        'settings': {'ThinGeomSet': 3},
+    }}
+    for index in range(12):
+        owner._run_id = f'run-{index}'
+        args = json.loads(json.dumps(common))
+        if index == 0:
+            args['options']['settings']['GeomSet'] = -1
+        request = SimpleNamespace(tool_call={'id': f'call-{index}', 'name': 'vsp_analyze', 'args': args})
+        reply = middleware.wrap_tool_call(request, analyze if index < 2 else lambda _: (_ for _ in ()).throw(
+            AssertionError('Dispatcher must be pre-empted after two documented failures')))
+        payload = json.loads(reply.content)
+        assert payload['ok'] is False
+        if index < 2:
+            assert payload['code'] == 'EMPTY_GEOM_SET'
+        else:
+            assert payload['code'] == 'DUPLICATE_FAILURE'
+            assert payload['cached_failure'] is True
+    assert len(dispatches) == 2
+    budget = tasks.get(task['id'])['budget']
+    assert budget['tool_used'] == 2
+    assert budget['analysis_used'] == 0
+    assert budget['solver_used'] == 0
+    # A larger budget approval is refused before reservation while the deterministic repair is pending.
+    budget_request = SimpleNamespace(tool_call={'id': 'budget-1', 'name': 'task_update', 'args': {
+        'action': 'budget', 'task_id': task['id'], 'analysis_limit': 20,
+        'reason': 'Retry the same request'}})
+    refused = middleware.wrap_tool_call(budget_request, lambda _: (_ for _ in ()).throw(
+        AssertionError('Budget change must not dispatch')))
+    assert json.loads(refused.content)['code'] == 'BUDGET_REPAIR_REQUIRED'
+    assert tasks.get(task['id'])['budget']['analysis_limit'] == 12
+    print(json.dumps({'requests': 12, 'dispatches': len(dispatches),
+                      'tool_used': budget['tool_used'], 'analysis_used': budget['analysis_used'],
+                      'solver_used': budget['solver_used'], 'python_used': budget['python_used'],
+                      'budget_approvals': 0}, sort_keys=True))

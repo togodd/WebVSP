@@ -931,7 +931,20 @@ export async function runPythonSession(effects: PythonSessionEffects, mode: 'scr
         try { finish(undefined, JSON.parse(msg.value ?? '')) } catch { finish(new Error('Invalid sync result')) }
         return
       }
-      if (msg.type === 'failed') return finish(new Error(msg.error ?? 'Sync worker failed'))
+      if (msg.type === 'failed') {
+        const detail = msg as { code?: string; stage?: string; retryable?: boolean; effect_state?: string;
+          solver_launches?: number; solver_usage_verified?: boolean; python_executions?: number;
+          python_usage_verified?: boolean; next_action?: string; diagnostic?: unknown }
+        return finish(Object.assign(new Error(msg.error ?? 'Sync worker failed'), Object.fromEntries(
+          Object.entries({
+            code: detail.code, stage: detail.stage, retryable: detail.retryable,
+            effect_state: detail.effect_state, solver_launches: detail.solver_launches,
+            solver_usage_verified: detail.solver_usage_verified, python_executions: detail.python_executions,
+            python_usage_verified: detail.python_usage_verified, next_action: detail.next_action,
+            diagnostic: detail.diagnostic,
+          }).filter(([, value]) => value !== undefined),
+        )))
+      }
       if (msg.type === 'abandon') { poisoned = true; return }
       const capacity = typeof msg.capacity === 'number' ? msg.capacity : MAX_BYTES
       if (msg.type !== 'request' || !(msg.buffer instanceof SharedArrayBuffer) || msg.buffer.byteLength !== RESPONSE_HEADER_BYTES + capacity) return finish(new Error('Invalid sync request'))

@@ -153,8 +153,14 @@ def stalled_observations(messages):
             code = (data.get("code") or content.get("code")
                     or (detail.get("code") if isinstance(detail, dict) else None))
             tool = artifact.get("tool") or msg.name
+            deterministic_preflight = (
+                data.get("effect_state") == "no_change"
+                and data.get("retryable") is not True
+                and data.get("stage") in {"preflight", "sandbox_init", "compute_geometry"}
+            )
             no_progress = (
                 code in _BLOCKING_CODES
+                or deterministic_preflight
                 or (tool == "geometry_inspect" and code in _GEOMETRY_SCOPE_ERRORS)
                 or (tool in _BUILD_TOOLS and
                     (artifact.get("ok") is False or content.get("ok") is False or data.get("changed") is False))
@@ -168,6 +174,28 @@ def stalled_observations(messages):
             break
     return reasons
 
+
+
+def deterministic_preflight_failures(messages) -> list[str]:
+    """Return consecutive verified no-effect preflight failures, newest first."""
+    reasons = []
+    for _, result in _recent_tool_calls(messages):
+        artifact = result.artifact if isinstance(result.artifact, dict) else {}
+        data = artifact.get("data") if isinstance(artifact.get("data"), dict) else {}
+        if not data:
+            try:
+                content = json.loads(result.content) if isinstance(result.content, str) else {}
+            except ValueError:
+                content = {}
+            data = content.get("data") if isinstance(content, dict) and isinstance(content.get("data"), dict) else content
+        if not isinstance(data, dict) or data.get("effect_state") != "no_change" or data.get("retryable") is True:
+            break
+        if data.get("stage") not in {"preflight", "sandbox_init", "compute_geometry"}:
+            break
+        reasons.append(str(data.get("next_action") or data.get("previous_error") or data.get("code") or "")[:240])
+        if len(reasons) == 4:
+            break
+    return reasons
 
 
 def repeated_catalogue_reads(messages) -> int:
@@ -257,7 +285,14 @@ class ProgressGuard(AgentMiddleware):
                 "I stopped after repeated attempts produced no new evidence. Latest blocker: ",
                 "连续尝试没有取得新证据，本轮已停止。最近阻塞：", reasons[0],
             )
+        deterministic = deterministic_preflight_failures(messages)
         guidance = []
+        if len(deterministic) >= 2:
+            guidance.append(
+                "Two consecutive deterministic preflight failures are cached for this frozen snapshot. "
+                "Do not request a larger analysis/solver budget; apply this repair first: "
+                + (deterministic[0] or "correct the named invalid input.")
+            )
         if source_reads >= 2:
             guidance.append(_SOURCE_GUIDANCE)
         if geometry_reads >= 3:

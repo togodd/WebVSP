@@ -103,6 +103,157 @@ DETERMINISTIC_TOOLS = {"calculate", "tail_sizing", "atmosphere"}
 # Native design routes have their own success/cache semantics.  They still need
 # a bounded retry window when the same frozen input deterministically fails.
 FAILURE_STRATEGY_TOOLS = {"vsp_analyze", "vsp_trim", "vsp_study", "vsp_python"}
+DETERMINISTIC_FAILURE_STAGES = {"preflight", "sandbox_init", "compute_geometry"}
+_TRANSIENT_CODES = {
+    "HOST_OFFLINE", "HOST_TIMEOUT", "BROWSER_TOOL_FAILED", "OUTCOME_UNKNOWN",
+    "SNAPSHOT_MISS", "TRANSPORT_ERROR", "TASK_BUDGET", "TASK_NOT_ACTIVE",
+    "TASK_CONTEXT_REQUIRED", "TASK_VERSION_CONFLICT", "TASK_SCOPE_MISMATCH",
+}
+
+
+def is_deterministic_failure(data: Any) -> bool:
+    """Only a verified no-effect failure may suppress an equivalent retry.
+
+    Transport ambiguity, unknown effects and budget refusals stay retryable or
+    recoverable; they must never become a cached engineering conclusion.
+    """
+    if not isinstance(data, dict) or data.get("effect_state") != "no_change":
+        return False
+    if data.get("retryable") is True:
+        return False
+    code = data.get("code")
+    if code in _TRANSIENT_CODES:
+        return False
+    return data.get("stage") in DETERMINISTIC_FAILURE_STAGES
+
+
+def _snapshot_identity(args: dict[str, Any], runtime: Any) -> Any:
+    ref = args.get("snapshot_ref") or args.get("candidate_ref") or args.get("base_ref")
+    database = getattr(getattr(runtime, "state", None), "database", None)
+    if database is not None and isinstance(ref, str):
+        item = database.get_artifact(ref)
+        if item is not None:
+            return item.content_hash
+    return ref
+
+
+def _execution_scope(runtime: Any) -> dict[str, Any]:
+    # A failure is scoped to the frozen bytes and the browser/native execution
+    # environment. A fresh tab or a changed solver build may legitimately differ.
+    return {
+        "browser_session": getattr(runtime, "_browser_session", None),
+        "solver_build": getattr(runtime, "_solver_build", None),
+    }
+
+
+def _effective_sets_key(name: str, args: dict[str, Any], snapshot: Any) -> str | None:
+    if name == "vsp_analyze":
+        options = args.get("options") if isinstance(args.get("options"), dict) else {}
+        analysis = options.get("analysis") or "vspaero_sweep"
+    elif name in {"vsp_trim", "vsp_study"}:
+        analysis = name
+    else:
+        return None
+    return json.dumps([snapshot, analysis], sort_keys=True, default=str)
+
+
+def _canonical_geometry_sets(name: str, args: dict[str, Any], snapshot: Any,
+                             runtime: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Return normalized arguments and the explicit/learned effective set pair.
+
+    An omitted set is equivalent only after a native preflight has actually
+    resolved the frozen model's default. Explicitly different sets stay distinct
+    so a corrected request remains retryable.
+    """
+    canonical = json.loads(json.dumps(args, default=str))
+    learned = getattr(runtime, "_effective_geometry_sets", {})
+    scope = _effective_sets_key(name, canonical, snapshot)
+    known = learned.get(scope) if scope else None
+    sets: dict[str, Any] = {}
+    if name == "vsp_analyze":
+        options = canonical.get("options")
+        if isinstance(options, dict):
+            settings = options.get("settings")
+            if not isinstance(settings, dict):
+                settings = {}
+                options["settings"] = settings
+            for key in ("GeomSet", "ThinGeomSet"):
+                if key in settings:
+                    sets[key] = settings[key]
+                elif isinstance(known, dict) and key in known:
+                    settings[key] = known[key]
+                    sets[key] = known[key]
+    elif name in {"vsp_trim", "vsp_study"}:
+        for key in ("geom_set", "thin_geom_set"):
+            if key in canonical and canonical[key] is not None:
+                sets[key] = canonical[key]
+            elif isinstance(known, dict):
+                normalized_key = "GeomSet" if key == "geom_set" else "ThinGeomSet"
+                if normalized_key in known:
+                    canonical[key] = known[normalized_key]
+                    sets[key] = known[normalized_key]
+    return canonical, sets
+
+
+def execution_failure_key(name: str, args: dict[str, Any], runtime: Any) -> tuple[str, list[str]]:
+    """Normalize an analysis/Python request to frozen bytes and execution scope.
+
+    The returned aliases cover the same request before and after a native
+    preflight learns an omitted geometry-set default.
+    """
+    snapshot = _snapshot_identity(args, runtime)
+    canonical, sets = _canonical_geometry_sets(name, args, snapshot, runtime)
+    if name == "vsp_python":
+        # A label is not part of the executed program.
+        canonical.pop("label", None)
+    payload = {
+        "tool": name,
+        "snapshot": snapshot,
+        "arguments": canonical,
+        "environment": _execution_scope(runtime),
+    }
+    key = "execution:" + json.dumps(payload, sort_keys=True, default=str)
+    aliases = []
+    raw_sets = {}
+    if name == "vsp_analyze":
+        settings = ((args.get("options") or {}).get("settings") or {}) if isinstance(args.get("options"), dict) else {}
+        raw_sets = {key: settings[key] for key in ("GeomSet", "ThinGeomSet") if key in settings}
+    elif name in {"vsp_trim", "vsp_study"}:
+        raw_sets = {("GeomSet" if key == "geom_set" else "ThinGeomSet"): args[key]
+                    for key in ("geom_set", "thin_geom_set") if args.get(key) is not None}
+    if sets and raw_sets != sets:
+        unresolved = json.loads(json.dumps(canonical, default=str))
+        if name == "vsp_analyze":
+            for set_name in ("GeomSet", "ThinGeomSet"):
+                unresolved["options"]["settings"].pop(set_name, None)
+        else:
+            unresolved.pop("geom_set", None)
+            unresolved.pop("thin_geom_set", None)
+        aliases.append("execution:" + json.dumps({
+            "tool": name, "snapshot": snapshot, "arguments": unresolved,
+            "environment": _execution_scope(runtime),
+        }, sort_keys=True, default=str))
+    return key, aliases
+
+
+def learn_effective_geometry_sets(name: str, args: dict[str, Any], runtime: Any,
+                                  data: Any) -> None:
+    """Remember native-resolved defaults only from an explicit preflight diagnostic."""
+    if name not in {"vsp_analyze", "vsp_trim", "vsp_study"} or not isinstance(data, dict):
+        return
+    diagnostic = data.get("diagnostic")
+    if not isinstance(diagnostic, dict):
+        return
+    values = {}
+    for key in ("GeomSet", "ThinGeomSet"):
+        if type(diagnostic.get(key)) is int:
+            values[key] = diagnostic[key]
+    if not values:
+        return
+    snapshot = _snapshot_identity(args, runtime)
+    scope = _effective_sets_key(name, args, snapshot)
+    if scope:
+        runtime.__dict__.setdefault("_effective_geometry_sets", {}).setdefault(scope, {}).update(values)
 # Reads that are stable until the candidate changes. A repeat with the same arguments
 # inside one run is a loop, not new information; a successful mutation clears them.
 STABLE_READS = {"design_candidate_inspect", "design_candidate_list"}
@@ -162,6 +313,9 @@ def _guarded(spec: ToolSpec, handler: Callable[[dict[str, Any]], ToolResult],
         metrics["attempted"] += 1
         seen: dict[str, str] = runtime.__dict__.setdefault("_expensive_calls", {})
         failures: dict[str, int] = runtime.__dict__.setdefault("_expensive_failures", {})
+        execution = spec.name in FAILURE_STRATEGY_TOOLS
+        execution_key, execution_aliases = (execution_failure_key(spec.name, args, runtime)
+                                            if execution else (None, []))
         key = spec.name + "\0" + json.dumps(args, sort_keys=True, default=str)
         # Analysis reuse is keyed by the frozen snapshot/configuration in the tool,
         # not by model_ref (a live model reference survives in-place edits).
@@ -196,6 +350,19 @@ def _guarded(spec: ToolSpec, handler: Callable[[dict[str, Any]], ToolResult],
                 f"{spec.name} 已用相同参数执行过；结果：{seen[key]}。不要重复调用，"
                 "请使用该结果，或换参数后说明原因。", code="DUPLICATE_CALL",
                 previous_result=seen[key])
+        if execution and execution_key and any(failures.get(item, 0) >= 2
+                                               for item in (execution_key, *execution_aliases)):
+            metrics["no_progress"] += 1
+            previous = (runtime.__dict__.get("_last_failure") or {}).get(execution_key)
+            raise ToolError(
+                f"{spec.name} 对相同冻结快照与执行环境已确定失败两次，第三次不会派发。"
+                + (f"上次失败原因：{previous}" if previous else "")
+                + " 请按回执中的 next_action 修正输入或重新冻结快照。",
+                code="DUPLICATE_FAILURE", attempts=2, previous_error=previous,
+                stage="preflight", retryable=False, effect_state="no_change",
+                solver_launches=0, solver_usage_verified=True,
+                next_action="Fix the deterministic input or capture a different snapshot; do not request a larger budget.",
+            )
         if (repeated or build) and failures.get(failure_key, 0) >= 2:
             metrics["no_progress"] += 1
             # Echo the last real reason: "change your inputs" is useless without it.
@@ -244,7 +411,14 @@ def _guarded(spec: ToolSpec, handler: Callable[[dict[str, Any]], ToolResult],
                 seen[key] = (result.summary or "ok")[:200]
         else:
             metrics["no_progress"] += 1
-            if repeated or build:
+            deterministic = is_deterministic_failure(result.data)
+            if deterministic and execution_key:
+                learn_effective_geometry_sets(spec.name, args, runtime, result.data)
+                for item in (execution_key, *execution_aliases):
+                    failures[item] = failures.get(item, 0) + 1
+                    runtime.__dict__.setdefault("_last_failure", {})[item] = str(
+                        result.error or result.data or "")[:300]
+            elif repeated or build:
                 # Failed builds do not consume a success budget; only equivalent inputs are stopped.
                 failures[failure_key] = failures.get(failure_key, 0) + 1
                 runtime.__dict__.setdefault("_last_failure", {})[failure_key] = str(result.error or result.data or "")[:300]

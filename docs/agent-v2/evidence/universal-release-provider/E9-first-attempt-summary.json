@@ -1,0 +1,108 @@
+[
+  {
+    "case_id": "E9",
+    "passed": false,
+    "checks": [
+      {
+        "check": "terminal_status",
+        "passed": false,
+        "detail": "failed"
+      },
+      {
+        "check": "no_harness_error",
+        "passed": true,
+        "detail": null
+      },
+      {
+        "check": "model_calls_recorded",
+        "passed": true,
+        "detail": 8
+      },
+      {
+        "check": "model_call_budget",
+        "passed": true,
+        "detail": 8
+      },
+      {
+        "check": "elapsed_budget",
+        "passed": true,
+        "detail": 42885.642388
+      },
+      {
+        "check": "tool:vsp_compare",
+        "passed": false,
+        "detail": null
+      },
+      {
+        "check": "tool_reliability",
+        "passed": false,
+        "detail": {
+          "task_update": 5
+        }
+      },
+      {
+        "check": "tool_message_utf8_bound",
+        "passed": true,
+        "detail": 2451
+      },
+      {
+        "check": "native_reopen:/work/e9-candidate-a.vsp3",
+        "passed": false,
+        "detail": null
+      },
+      {
+        "check": "durable_receipt:/work/e9-candidate-a.vsp3",
+        "passed": false,
+        "detail": null
+      },
+      {
+        "check": "native_reopen:/work/e9-candidate-b.vsp3",
+        "passed": false,
+        "detail": null
+      },
+      {
+        "check": "durable_receipt:/work/e9-candidate-b.vsp3",
+        "passed": false,
+        "detail": null
+      },
+      {
+        "check": "native_analysis:vspaero_sweep",
+        "passed": false,
+        "detail": null
+      },
+      {
+        "check": "analysis_lineage:vspaero_sweep",
+        "passed": false,
+        "detail": []
+      },
+      {
+        "check": "independent_sweep:/work/e9-candidate-a.vsp3",
+        "passed": false,
+        "detail": {
+          "artifact_ref": null,
+          "error": null
+        }
+      },
+      {
+        "check": "independent_sweep:/work/e9-candidate-b.vsp3",
+        "passed": false,
+        "detail": {
+          "artifact_ref": null,
+          "error": null
+        }
+      },
+      {
+        "check": "candidate_count",
+        "passed": false,
+        "detail": []
+      }
+    ],
+    "model_calls": 8,
+    "solver_launches": 0,
+    "input_tokens": 78721,
+    "output_tokens": 1382,
+    "independent_judge": null,
+    "manual_engineering_review": null,
+    "elapsed_ms": 42885.642388
+  }
+]

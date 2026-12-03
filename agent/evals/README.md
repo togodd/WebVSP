@@ -34,10 +34,14 @@ WEBVSP_TEST_PAGE=http://127.0.0.1:5197 \
 Set `WEBVSP_D0_WAKE_MATRIX=1` to include the seven-budget wake matrix.
 
 L1 covers quantitative conflict/question handling (E1), conventional concept and
-engineering evidence (E2), protected existing-model edits (E3), and evidence/injection
-boundaries (E4). L2 covers tailless mixing/trim (E5), supersonic native analyses/exports
-(E6), eVTOL BEM and explicit power assumptions (E7), and bounded multi-turn exploration
-with preserved history (E8).
+engineering evidence (E2), protected existing-model edits (E3), evidence/injection
+boundaries (E4), and the fixed-wing incident replay (E9). E9 supplies a neutral
+four-seat / 1,200 kg MTOW / 200 km/h / 800 km answer through `answers`, requires the
+agent to confirm the mission before building, saves two distinct candidates, binds one
+native VLM sweep to each saved SHA, and checks identical flow/reference conventions,
+finite coefficients and per-point residuals. L2 covers tailless mixing/trim (E5),
+supersonic native analyses/exports (E6), eVTOL BEM and explicit power assumptions (E7),
+and bounded multi-turn exploration with preserved history (E8).
 
 ```sh
 agent/backend/.venv/bin/python agent/evals/run_platform_evals.py \
