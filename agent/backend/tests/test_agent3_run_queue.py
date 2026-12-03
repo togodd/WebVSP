@@ -34,11 +34,12 @@ def test_watchdog_handles_real_datetimes_and_ignores_human_waits(tmp_path):
                 connection.execute('UPDATE a3_runs SET started_at=? WHERE id=?', ((now-timedelta(seconds=age)).isoformat(), run.id))
                 connection.execute('UPDATE a3_events SET created_at=? WHERE run_id=?', ((now-timedelta(seconds=age)).isoformat(), run.id))
             rows[name] = (thread.id, run.id)
-        service._reap_stale(now)
         stale_t, stale_r = rows['stale']
+        active_token = Runtime(state, store)._cancel_token(stale_r)
+        service._reap_stale(now)
         assert store.get_run(stale_r).status == 'failed'
         assert store.get_thread(stale_t).status == 'paused'
-        assert state.a3cancel[stale_r].is_set()
+        assert active_token.is_set() and stale_r not in state.a3cancel
         assert not store.mark_execution_phase(stale_t, stale_r, 'running')
         for name in ('recent', 'waiting'):
             tid, rid = rows[name]
@@ -255,3 +256,24 @@ def test_startup_retires_unclaimed_run_but_preserves_turn_receipt(tmp_path):
         assert reopened.enqueue_run(tid)[2]
     finally:
         service.queue.stop()
+
+
+def test_cancel_tokens_released_on_completion_and_discard_only_terminal_overflow(tmp_path):
+    from app.agent3.langchain_engine import LangChainRuntime
+
+    store = AgentStore(tmp_path / "cancel.db")
+    state = SimpleNamespace()
+    runtime = LangChainRuntime(state, store)
+    thread = store.create_thread("project")
+    waiting = store.create_run(thread.id)
+    active = runtime._cancel_token(waiting.id)
+    for i in range(12):
+        run = store.create_run(thread.id)
+        with runtime._run_lifetime(run.id):
+            runtime._cancel_token(run.id)
+            store.finish_run(run.id, "cancelled" if i % 2 else "done")
+        assert run.id not in state.a3cancel
+    for i in range(runtime.MAX_CANCEL_TOKENS + 10):
+        runtime._cancel_token(f"unknown-{i}")
+    assert len(state.a3cancel) == runtime.MAX_CANCEL_TOKENS
+    assert state.a3cancel[waiting.id] is active

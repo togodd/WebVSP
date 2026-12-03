@@ -13,6 +13,20 @@ const dimensionCache = new Map<string, {
   epoch: string
   dimensions: Record<string, number>
 }>()
+export const MAX_DIMENSION_CACHE = 128
+let cachedEpoch: string | undefined
+let cacheGeneration = 0
+export function clearDimensionCache() {
+  dimensionCache.clear()
+  cachedEpoch = undefined
+  cacheGeneration++
+}
+export function dimensionCacheSize() { return dimensionCache.size }
+function cacheSet(key: string, value: { revision: number; epoch: string; dimensions: Record<string, number> }) {
+  dimensionCache.delete(key)
+  dimensionCache.set(key, value)
+  while (dimensionCache.size > MAX_DIMENSION_CACHE) dimensionCache.delete(dimensionCache.keys().next().value!)
+}
 
 type InspectionReply = {
   ok?: boolean
@@ -25,9 +39,17 @@ const packet = (fields: string[]) =>
   `${fields.length};${fields.map(field => `${encoder.encode(field).length}:${field}`).join('')}`
 
 export async function readGeometryDimensions(geometryId: string, revision: number, epoch: string) {
+  if (cachedEpoch !== epoch) {
+    clearDimensionCache()
+    cachedEpoch = epoch
+  }
+  const generation = cacheGeneration
   const key = `${epoch}:${revision}:${geometryId}`
   const cached = dimensionCache.get(key)
-  if (cached?.revision === revision && cached.epoch === epoch) return cached.dimensions
+  if (cached?.revision === revision && cached.epoch === epoch) {
+    cacheSet(key, cached)
+    return cached.dimensions
+  }
   const dimensions: Record<string, number> = {}
   try {
     const names = [...DIMENSION_KEYS]
@@ -46,7 +68,7 @@ export async function readGeometryDimensions(geometryId: string, revision: numbe
   } catch {
     /* Context enrichment is optional; native tools remain authoritative. */
   }
-  if (Object.keys(dimensions).length) dimensionCache.set(key, { revision, epoch, dimensions })
+  if (generation === cacheGeneration && Object.keys(dimensions).length) cacheSet(key, { revision, epoch, dimensions })
   return dimensions
 }
 

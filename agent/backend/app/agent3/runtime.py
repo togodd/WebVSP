@@ -21,7 +21,12 @@ Answer with tools; never invent a model value.
 """
 
 
+_CANCEL_LOCK = threading.Lock()
+
+
 class Runtime:
+    MAX_CANCEL_TOKENS = 256
+
     def __init__(self, state: Any, store: Any):
         self.state = state
         self.store = store
@@ -36,11 +41,32 @@ class Runtime:
         return getattr(self, "_active_token", None)
 
     def _cancel_token(self, run_id: str) -> threading.Event:
-        tokens = getattr(self.state, "a3cancel", None)
-        if tokens is None:
-            tokens = {}
-            self.state.a3cancel = tokens
-        return tokens.setdefault(run_id, threading.Event())
+        with _CANCEL_LOCK:
+            tokens = getattr(self.state, "a3cancel", None)
+            if tokens is None:
+                tokens = self.state.a3cancel = {}
+            token = tokens.setdefault(run_id, threading.Event())
+            if len(tokens) > self.MAX_CANCEL_TOKENS:
+                for candidate in list(tokens):
+                    if len(tokens) <= self.MAX_CANCEL_TOKENS:
+                        break
+                    if candidate == run_id:
+                        continue
+                    run = self.store.get_run(candidate)
+                    if run is None or run.status in {"done", "failed", "cancelled"}:
+                        tokens.pop(candidate, None)
+            return token
+
+    def _release_cancel_token(self, run_id: str) -> None:
+        with _CANCEL_LOCK:
+            getattr(self.state, "a3cancel", {}).pop(run_id, None)
+
+    def _signal_terminal_cancel(self, run_id: str) -> None:
+        """The durable stop won already; signal existing workers without allocating a token."""
+        with _CANCEL_LOCK:
+            token = getattr(self.state, "a3cancel", {}).pop(run_id, None)
+            if token is not None:
+                token.set()
 
     def _finish_cancelled(self, thread: Thread, run: Run) -> None:
         """Mark the run cancelled and stop the jobs it started."""

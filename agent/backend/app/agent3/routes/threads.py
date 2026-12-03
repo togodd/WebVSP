@@ -18,6 +18,7 @@ from app.agent3.routes.schemas import (
     ApprovalIn,
     ThreadUpdate,
 )
+from app.agent3.persistence.checkpoints import delete_thread_checkpoints
 from app.agent3.routes.context import ctx, service
 
 
@@ -63,15 +64,23 @@ def build_router() -> APIRouter:
 
     @router.delete("/threads/{thread_id}")
     def delete_thread(thread_id: str, request: Request) -> dict[str, Any]:
-        _, store = ctx(request)
+        state, store = ctx(request)
+        lock = service(request).graph_lock(thread_id)
+        if not lock.acquire(blocking=False):
+            raise HTTPException(status_code=409, detail={
+                "code": "THREAD_RUNNING", "message": "会话仍有活跃任务；请等当前作业停止后再删除",
+            })
         try:
             store.delete_thread(thread_id)
+            delete_thread_checkpoints(state.a3checkpointer, thread_id)
         except KeyError as error:
             raise HTTPException(status_code=404, detail="thread not found") from error
         except RunEnqueueConflict as error:
             raise HTTPException(
                 status_code=409, detail={"code": error.code, "message": str(error)}
             ) from error
+        finally:
+            lock.release()
         return {"deleted": thread_id}
 
     @router.get("/threads/{thread_id}/events")
@@ -316,7 +325,7 @@ def build_router() -> APIRouter:
         )
         runtime = Runtime(state, store)
         for run_id in cancelled:
-            runtime._cancel_token(run_id).set()
+            runtime._signal_terminal_cancel(run_id)
             cancel_run(state, run_id)
         for run_id in cancelled:
             run = store.get_run(run_id)

@@ -128,23 +128,9 @@ class AppState(ProjectEvidence):
 
 
 def _build_checkpointer(settings: Settings):
-    """A SQLite checkpointer beside the agent database; falls back to memory."""
-    connection = None
-    try:
-        import sqlite3
+    from app.agent3.persistence.checkpoints import open_checkpointer
 
-        from langgraph.checkpoint.sqlite import SqliteSaver
-
-        path = settings.database_path.parent / "checkpoints.db"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        connection = sqlite3.connect(str(path), check_same_thread=False)
-        return SqliteSaver(connection)
-    except Exception:  # noqa: BLE001 - the agent still works, just without persistence
-        if connection is not None:
-            connection.close()
-        from langgraph.checkpoint.memory import InMemorySaver
-
-        return InMemorySaver()
+    return open_checkpointer(settings.database_path.parent)
 
 
 def _worker_count() -> int:

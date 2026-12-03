@@ -9,7 +9,7 @@ vi.mock('../../api/wasmEngine', () => ({
 }))
 
 import { agentGeometryInspectV1 } from '../../api/wasmEngine'
-import { captureBrowserContext } from './browserContext'
+import { captureBrowserContext, clearDimensionCache, dimensionCacheSize, MAX_DIMENSION_CACHE, readGeometryDimensions } from './browserContext'
 
 const geom = {
   id: 'wing', name: 'Main wing', type: 'Wing', parent: null, children: [],
@@ -18,6 +18,7 @@ const geom = {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  clearDimensionCache()
   vi.mocked(agentGeometryInspectV1).mockResolvedValue({
     ok: true, modelEpoch: '42',
     parameters: [
@@ -98,4 +99,37 @@ test('prioritizes the native tree selection over an earlier local focus', async 
     geomsById: { wing: geom, tail },
   })
   expect((await captureBrowserContext())?.selected_geometries.map(item => item.id)).toEqual(['wing'])
+})
+
+
+test('evicts the least recent dimension sample and clears old model epochs', async () => {
+  for (let i = 0; i < MAX_DIMENSION_CACHE; i++) await readGeometryDimensions(String(i), 1, '42')
+  await readGeometryDimensions('0', 1, '42')
+  await readGeometryDimensions('overflow', 1, '42')
+  expect(dimensionCacheSize()).toBe(MAX_DIMENSION_CACHE)
+  vi.clearAllMocks()
+  await readGeometryDimensions('0', 1, '42')
+  expect(agentGeometryInspectV1).not.toHaveBeenCalled()
+  await readGeometryDimensions('1', 1, '42')
+  expect(agentGeometryInspectV1).toHaveBeenCalledOnce()
+  vi.mocked(agentGeometryInspectV1).mockResolvedValueOnce({
+    ok: true, modelEpoch: '43', parameters: [{ name: 'TotalSpan', value: 7 }],
+  })
+  await readGeometryDimensions('new', 1, '43')
+  expect(dimensionCacheSize()).toBe(1)
+})
+
+test('a late reply cannot repopulate the previous model cache', async () => {
+  const old = { ok: true, modelEpoch: '42', parameters: [{ name: 'TotalSpan', value: 3 }] }
+  let finish!: (reply: typeof old) => void
+  vi.mocked(agentGeometryInspectV1).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const pending = readGeometryDimensions('old', 1, '42')
+  vi.mocked(agentGeometryInspectV1).mockResolvedValueOnce({ ...old, modelEpoch: '43' })
+  await readGeometryDimensions('new', 1, '43')
+  finish(old)
+  await pending
+  expect(dimensionCacheSize()).toBe(1)
+  vi.clearAllMocks()
+  await readGeometryDimensions('new', 1, '43')
+  expect(agentGeometryInspectV1).not.toHaveBeenCalled()
 })

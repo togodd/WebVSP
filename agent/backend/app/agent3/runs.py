@@ -220,7 +220,7 @@ class RunService:
             if self.store.finish_execution(thread.id, run.id, "failed", "paused", reason=reason, task_status="paused",
                                            expected_activity=(run.started_at.isoformat(), last_text)):
                 runtime = self.runtime_factory(thread.id)
-                runtime._cancel_token(run.id).set()
+                runtime._signal_terminal_cancel(run.id)
                 cancel_run(runtime.state, run.id)
                 runtime.cancel_owned_jobs(thread, run)
 

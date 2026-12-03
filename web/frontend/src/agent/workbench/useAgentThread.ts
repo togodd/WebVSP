@@ -22,6 +22,8 @@ import { captureBrowserContext } from './browserContext'
 import { useReasoning } from './reasoning'
 import { useWorkspaceFiles } from '../../workspace/store'
 import { workspaceMutationPaths } from './delivery'
+import { MAX_PENDING_DELIVERIES, MAX_TRACKED_CURSORS, boundThreadEvents, mergeThreadEvents, setBoundedThreadEntry } from './eventBounds'
+export { MAX_THREAD_EVENTS, MAX_TRACKED_CURSORS, MAX_PENDING_DELIVERIES } from './eventBounds'
 
 export function useAgentThread({
   docked = false,
@@ -66,6 +68,12 @@ export function useAgentThread({
   // Echo the sent text immediately; the thread event replaces it a moment later.
   const [pendingUser, setPendingUser] = useState<TurnDelivery | null>(null)
   const deliveries = useRef(new Map<string, TurnDelivery>())
+  const deliveryProject = useRef(projectId)
+  useEffect(() => {
+    if (deliveryProject.current === projectId) return
+    deliveryProject.current = projectId
+    deliveries.current.clear()
+  }, [projectId])
   const activeThreadId = useRef<string | null>(null)
   const threadGeneration = useRef(0)
   const sending = useRef(false)
@@ -103,13 +111,7 @@ export function useAgentThread({
   const [connectionRevision, setConnectionRevision] = useState(0)
   const merge = useCallback((threadId: string, fresh: A3Event[]) => {
     if (activeThreadId.current !== threadId) return
-    setEvents((current) => {
-      const bySeq = new Map(
-        current.filter((event) => event.thread_id === threadId).map((event) => [event.seq, event]),
-      )
-      for (const event of fresh) if (event.thread_id === threadId) bySeq.set(event.seq, event)
-      return [...bySeq.values()].sort((a, b) => a.seq - b.seq)
-    })
+    setEvents(current => mergeThreadEvents(threadId, current, fresh))
   }, [])
   const confirmDelivery = (event: A3Event) => {
     const pending = deliveries.current.get(event.thread_id)
@@ -130,15 +132,16 @@ export function useAgentThread({
     setSendError(undefined)
     threadGeneration.current++
     activeThreadId.current = next.id
-    cursors.current.set(next.id, history.at(-1)?.seq ?? 0)
-    setEvents(history)
+    setBoundedThreadEntry(cursors.current, next.id, history.at(-1)?.seq ?? 0, MAX_TRACKED_CURSORS, next.id)
+    const retained = boundThreadEvents(history)
+    setEvents(retained)
     setThread(next)
     setRunActive(next.status === 'running' || next.status === 'active' || next.status === 'queued')
     const latestTask = [...history].reverse().find((event) => event.type === 'task_progress')
       ?.payload.task as A3Task | undefined
     setTask(latestTask && latestTask.thread_id === next.id ? latestTask : null)
     const answers: Record<string, A3QuestionAnswer> = {}
-    history
+    retained
       .filter((event) => event.type === 'question_answered')
       .forEach((event) => {
         const payload = event.payload as {
@@ -217,7 +220,7 @@ export function useAgentThread({
           event.seq <= cursorFor(threadId)
         )
           return
-        cursors.current.set(threadId, event.seq)
+        setBoundedThreadEntry(cursors.current, threadId, event.seq, MAX_TRACKED_CURSORS, threadId)
         if (event.type === 'tool_result') {
           const paths = workspaceMutationPaths(event.payload)
           if (paths) void useWorkspaceFiles.getState().refreshFromAgent(paths)
@@ -458,7 +461,7 @@ export function useAgentThread({
         : crypto.randomUUID()
     const effort = prior?.id === id ? prior.effort : useReasoning.getState().effort
     const delivery: TurnDelivery = { id, threadId, text, attachmentIds, failed: false, effort }
-    deliveries.current.set(threadId, delivery)
+    setBoundedThreadEntry(deliveries.current, threadId, delivery, MAX_PENDING_DELIVERIES, activeThreadId.current)
     sending.current = true
     setDraft('')
     setAtBottom(true)
@@ -492,7 +495,7 @@ export function useAgentThread({
         return
       }
       const failed = { ...delivery, failed: true }
-      deliveries.current.set(threadId, failed)
+      setBoundedThreadEntry(deliveries.current, threadId, failed, MAX_PENDING_DELIVERIES, activeThreadId.current)
       setRunActive(false)
       setPendingUser(failed)
       setDraft((current) => current || text)

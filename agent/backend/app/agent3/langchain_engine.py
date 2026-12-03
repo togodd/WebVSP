@@ -13,8 +13,8 @@ from __future__ import annotations
 
 import json
 import os
-import sqlite3
 import threading
+from contextlib import contextmanager
 from typing import Any
 
 import httpx
@@ -24,7 +24,6 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage
 from langchain_core.tools import StructuredTool
 from langchain.agents.middleware import ToolRetryMiddleware, ToolErrorMiddleware, ModelRetryMiddleware
-from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
 from app.agent3.observability import TraceMiddleware, active_tool_call, traced_turn
@@ -33,6 +32,7 @@ from app.agent3.agent_context import AgentContextMiddleware, model_calls_remaini
 from app.agent3.browser_target import READ_ONLY_CALLS, call_browser
 from app.agent3.models import Run, ToolCall
 from app.agent3.runtime import Runtime
+from app.agent3.persistence.checkpoints import get_checkpointer, prune_thread_checkpoints
 from app.agent3.tools import exposed_name
 from app.agent3.model_tools import ACTIONS, model_specs, resolve_call, needs_approval as action_needs_approval
 from app.agent3.task_state import EngineeringTaskStore, QuestionArgs
@@ -280,11 +280,7 @@ class LangChainRuntime(Runtime):
         self._thread_id = thread.id
         self._project_id = project_id
         self._request_text = getattr(self, "_request_text", thread.title)
-        saver = getattr(self.state, "a3checkpointer", None)
-        if saver is None:
-            path = self.store.path.with_name("agent-checkpoints.sqlite3")
-            saver = SqliteSaver(sqlite3.connect(path, check_same_thread=False, timeout=10))
-            self.state.a3checkpointer = saver
+        saver = get_checkpointer(self.state, self.store.path.parent)
         from app.agent3.tools_impl import build_registry
 
         run_id = getattr(self, "_run_id", None)
@@ -427,8 +423,21 @@ class LangChainRuntime(Runtime):
             text = "继续上一轮未完成的任务。先核对已有的操作回执和作业状态。"
         self.run_turn(thread, run, text, replay=True)
 
-    def run_turn(self, thread: Any, run: Any, text: str, replay: bool = False) -> None:
+    @contextmanager
+    def _run_lifetime(self, run_id: str):
+        try:
+            yield
+        finally:
+            cancel_run(self.state, run_id)
+            run = self.store.get_run(run_id)
+            if run is None or run.status in {"done", "failed", "cancelled"}:
+                self._release_cancel_token(run_id)
 
+    def run_turn(self, thread: Any, run: Any, text: str, replay: bool = False) -> None:
+        with self._run_lifetime(run.id):
+            self._run_turn(thread, run, text, replay)
+
+    def _run_turn(self, thread: Any, run: Any, text: str, replay: bool) -> None:
         token = self._cancel_token(run.id)
         self._active_token = token
         if token.is_set():
@@ -463,8 +472,6 @@ class LangChainRuntime(Runtime):
         except Exception as error:
             self._suspend_or_fail(thread, run, error)
             return
-        finally:
-            cancel_run(self.state, run.id)  # Also close on normal completion or an interrupt.
         self._finish_if_done(thread, run)
 
     def _suspend_or_fail(self, thread: Any, run: Any, error: Exception) -> None:
@@ -617,6 +624,10 @@ class LangChainRuntime(Runtime):
         question = self.tasks.get_question(question_id)
         if question is None:
             return
+        with self._run_lifetime(question["run_id"]):
+            self._resume_question(question)
+
+    def _resume_question(self, question: dict) -> None:
         token = self._cancel_token(question["run_id"])
         if token.is_set() or not self.store.can_dispatch(question["thread_id"], question["run_id"]):
             return
@@ -647,8 +658,6 @@ class LangChainRuntime(Runtime):
         except Exception as error:
             self._suspend_or_fail(thread, run, error)
             return
-        finally:
-            cancel_run(self.state, run.id)  # Also close on normal completion or an interrupt.
         self._finish_if_done(thread, run)
 
 
@@ -852,17 +861,25 @@ class LangChainRuntime(Runtime):
         guard = getattr(self, "_workspace_save_guard", None)
         if guard is not None and guard.stopped:
             active_task = bool(task and task["status"] == "active")
-            self.store.finish_execution(thread.id, run.id, "done", "paused" if active_task else "idle",
-                                        task_status="paused" if active_task else None)
+            self._finish_completed(thread, run, "paused" if active_task else "idle",
+                                   task_status="paused" if active_task else None)
             return
         if task and task["status"] in {"waiting_browser", "paused", "blocked"}:
             next_status = "waiting_browser" if task["status"] == "waiting_browser" else "paused"
             self.store.finish_execution(thread.id, run.id, "cancelled", next_status, reason="Task checkpoint suspended")
             return
         completed = bool(task and task["status"] == "active" and all(stage["status"] == "completed" for stage in task["stages"]))
-        self.store.finish_execution(thread.id, run.id, "done", "idle", task_status="completed" if completed else None)
+        self._finish_completed(thread, run, "idle", task_status="completed" if completed else None)
+
+    def _finish_completed(self, thread, run, status, *, task_status=None):
+        if self.store.finish_execution(thread.id, run.id, "done", status, task_status=task_status):
+            prune_thread_checkpoints(getattr(self.state, "a3checkpointer", None), thread.id)
 
     def resume(self, approval: Any, approved: bool, *, claimed: bool = False) -> bool:
+        with self._run_lifetime(approval.run_id):
+            return self._resume_approval(approval, approved, claimed=claimed)
+
+    def _resume_approval(self, approval: Any, approved: bool, *, claimed: bool) -> bool:
         token = self._cancel_token(approval.run_id)
         if token.is_set() or not self.store.can_dispatch(approval.thread_id, approval.run_id):
             return False
@@ -895,8 +912,6 @@ class LangChainRuntime(Runtime):
         except Exception as error:
             self._suspend_or_fail(thread, run, error)
             return True
-        finally:
-            cancel_run(self.state, run.id)
         self._finish_if_done(thread, run)
         return True
 

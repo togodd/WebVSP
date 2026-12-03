@@ -92,29 +92,6 @@ class AgentStore(ThreadsRepo, ResourcesRepo, AuditRepo):
         )
 
 
-    def prune_thread_checkpoints(self, thread_id: str) -> None:
-        """Remove a deleted thread's LangGraph checkpoints and truncate the WAL."""
-        path = self.path.parent / "checkpoints.db"
-        if not path.exists():
-            return
-        try:
-            connection = sqlite3.connect(path, timeout=10)
-            try:
-                tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-                for table in ("checkpoints", "writes", "checkpoint_blobs"):
-                    if table not in tables:
-                        continue
-                    columns = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
-                    if "thread_id" in columns:
-                        connection.execute(f"DELETE FROM {table} WHERE thread_id = ?", (thread_id,))
-                connection.commit()
-                connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-            finally:
-                connection.close()
-        except (OSError, sqlite3.Error):
-            # A missing/locked checkpointer is not a reason to keep the thread row.
-            return
-
     def resolve_data_path(self, raw: str | Path) -> Path:
         """Locate a stored file after the data directory moved (host ↔ container).
 
