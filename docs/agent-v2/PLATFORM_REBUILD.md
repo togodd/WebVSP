@@ -177,3 +177,77 @@ E4 复测 18.80 s、3 轮、全部通过，保留 30 s / 6 轮。
 - `/api/agent3/provider` 返回固定模型 `deepseek-v4.1-flash`、`fixed=true`、`configured=true`、`reasoning_effort=none`。
 - 通过本机 Agent 的 HTTPS 代理完成同源 provider 连通测试。代理配置保存在忽略跟踪的本机环境文件。
 - Docker 浏览器冒烟 cgroup 峰值 568 MiB，Swap 增长为 0。评测 cgroup 均未触发 `oom_kill`。
+
+## 2026-12-03 Phase 3–5 实测验收
+
+分支 `refactor/agent-v2-native`。Phase 3–5 的代码提交为 `72bb6c84`、`1ca80cc0`、`2bc289e8`、`fe300790`、`9d6f96bf`、`e5591aae`、`9e8feb94`、`93d1ce90`。真实模型均为 OpenCode Go `deepseek-v4.1-flash`、`reasoning_effort=none`；每条浏览器评测和真模型 case 独立进入 cgroup v2 scope（`MemorySwapMax=0`），严格串行，未重编 C++/WASM。
+
+### Phase 3：工作台上下文、交付卡与工作区联动
+
+| 任务 | 提交 | 实测结论 |
+| --- | --- | --- |
+| 实时选区上下文 | `72bb6c84` | T3.1 读取 Wing/Fuselage 原生 ID 与尺寸，注入下一轮请求；视图、候选聚焦、应用/撤销和持久化 2 个几何均通过。 |
+| 交付卡与导出 | `1ca80cc0` | T3.2 单卡汇总、4 个绘图页签、探索性徽标、保留的配平证据、6 个可验证下载、审批图片 URL 回收均通过。 |
+| 工作区联动 | `2bc289e8` | T3.3 SSE 刷新、交付文件打开/定位/下载、工作区重载均通过。 |
+| 端到端复验 | `fe300790` | T3.4 7 个绘图页签、重复开关浮层、30.7 s、cgroup 峰值 586 MiB、Swap 0。 |
+
+证据根目录：`/home/togo/.local/state/webvsp/evals/phase3-20261203`。T3.1–T3.4 的断言字段全部通过，`browser_page_errors` 与 `browser_console_errors` 均为空。
+
+### Phase 4：思考档位、工具阶段、实时取消与本地化恢复
+
+| 任务 | 提交 | 实测结论 |
+| --- | --- | --- |
+| 每轮思考开关与探针 | `9d6f96bf` | 固定/自定义 provider 两种部署均将 `medium` 持久化并随回合发送；探针只返回延迟和模型信息。T4.1 分别 18.25 s / 17.30 s。 |
+| 工具阶段映射与真机取消 | `e5591aae` | T4.2 在真实后端 + WASM + VSPAERO 运行中点击 Stop，46 ms 内双 Worker 终止，`active_workers=0`，后端 run 为 `cancelled`。 |
+| 航空 starter、恢复卡与 Skill 护栏 | `9e8feb94` | T4.3 覆盖 5 个模型感知 starter、5 类本地化恢复动作；取消回归 141 ms。 |
+
+证据根目录：`/home/togo/.local/state/webvsp/evals/phase4-20261203`。5 次运行的 cgroup 峰值为 549–990 MiB，Swap 和 OOM kill 均为 0。
+
+### Phase 5：长会话有界化、生产同步与最终门禁
+
+#### T5.1 长会话内存与持久化有界化
+
+- 前端事件流保留最新 2,000 条，并保留未决审批/提问；线程游标上限 64，待投递表上限 16；几何尺寸缓存为 128 条 LRU，切换 epoch 清理旧键。
+- 后端取消令牌在 `done`/`failed`/`cancelled` 终态释放，`a3cancel` 上限 256 并只淘汰终态 run。
+- LangGraph SQLite 路径统一为 `agent/.data/checkpoints.db`，`busy_timeout=10000`；删除线程级联删除 checkpoint/writes；完成回合按 `keep=20` 裁剪历史，WAL 超过 8 MiB 时截断。既有历史 checkpoint 未做破坏性压缩。
+- 提交 `93d1ce90`。后端新增 checkpoint/取消令牌回归后全量为 455 passed；前端新增边界测试后为 86 文件 / 778 passed。
+
+#### T5.2 生产容器同步与资源实测
+
+- 生产数据备份：`/home/togo/.local/state/webvsp/backups/phase5-20261203T015256Z/data`；`agent.db` 与 `checkpoints.db` 的 `PRAGMA integrity_check` 均为 `ok`。
+- 前端以 `SAME_ORIGIN=1` 构建，8 个 JS/WASM 产物非空；Web 镜像 `webvsp:agent-optimization`（`sha256:fea183f13f7c…`），Agent 镜像 `webvsp-agent:agent-optimization`（`sha256:ae1703836046…`），未重编 WASM。回滚镜像 `webvsp:phase2-rollback` 与 `webvsp-agent:phase2-rollback` 保留。
+- `webvsp-local-web-1` / `webvsp-local-agent-1` 健康，端口仅 `127.0.0.1:8090`；内存分别约 22 MiB / 256 MiB 与 108 MiB / 2 GiB。HTTP smoke 与生产浏览器 smoke 通过，provider 探针 `ok:true`、1.6 s、`via_proxy:true`。
+
+| 压测/回归 | 结果 | cgroup 峰值 | Swap / OOM |
+| --- | --- | ---: | --- |
+| 20 轮原生设计 + VSPAERO | 20/20，driver 0，52.03 s，RSS 预热增长 158.3 MiB（采样 RSS 峰值 896.9 MiB） | 224.6 MiB | 0 / 0 |
+| 生产浏览器 smoke | 跨源隔离、引擎、Python、host、Agent thread、workspace 全通过 | 544.9 MiB | 0 / 0 |
+| UI 全量回归 | 38.27 s，页面/控制台错误 0，5 个 starter | 603.6 MiB | 0 / 0 |
+| 实时取消回归 | Stop→最后 terminate 57 ms，`active_workers=0` | 660.6 MiB | 0 / 0 |
+
+真模型 4-Case 串行金丝雀（每 case 独立 `3.2 GiB / 0 Swap` scope）：
+
+| Case | 检查 | 模型轮次 | 求解器 | 耗时 s | 输入/输出 Token | 峰值 MiB | 结果 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| E1 | 9/9 | 2 | 0 | 10.09 | 20,216 / 1,018 | 979.5 | PASS |
+| E2 | 26/26 | 7 | 1 | 52.36 | 99,208 / 2,570 | 510.2 | PASS |
+| E3 | 18/18 | 8 | 0 | 49.01 | 101,272 / 1,778 | 474.2 | PASS |
+| E5 | 36/36 | 9 | 6 | 67.27 | 132,038 / 2,796 | 427.6 | PASS |
+
+4/4 的 `driver_exit` 均为 0，`memory.swap.peak` 和 `oom_kill` 均为 0。证据根目录：`/home/togo/.local/state/webvsp/evals/phase5-20261203`（含每次 `*.memory`）。
+
+#### T5.3 全仓库门禁
+
+| 门禁 | 结果 |
+| --- | --- |
+| 前端 typecheck / cycles / lint | 0 错误；215 个生产模块 0 循环；lint 仅保留既有 warning |
+| 前端单测 | 86 文件 / 778 passed |
+| 后端 ruff / pytest | ruff 0 错误；455 passed |
+| `test:python-live` | 全部 OK，cgroup 峰值 120.2 MiB、Swap 0 |
+| Native API 审计 | 780 bridged functions / 122 shapes / 0 problem |
+| 文档链接 | 64 个 Markdown 文件，0 断链 |
+| Python 循环 | 122 个模块，0 运行时循环 |
+| 工具 Schema | 15 tools / 27,899 B（≤ 28,000 B） |
+| Skill 体积 | 2,392 / 1,798 / 2,686 / 2,150 B（均 < 2,800 B） |
+
+本次只提交分支，不自动 push 或合并 `main`。
