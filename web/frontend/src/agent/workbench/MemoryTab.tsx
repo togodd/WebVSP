@@ -1,131 +1,125 @@
 import { useState } from 'react'
-import { agent3 } from './api3'
-import { groupMemory, memoryKindLabel } from './resourcePanel'
+import { agent3, type A3Memory, type MemoryKind } from './api3'
+import { groupMemory, memoryKindLabel, type Localize } from './resourcePanel'
 import type { AgentThreadController } from './useAgentThread'
 
-const KINDS = ['preference', 'decision', 'assumption', 'fact'] as const
+const kinds: readonly MemoryKind[] = ['preference', 'decision', 'assumption', 'fact']
+
+function KindPicker({ l, value, change }: { l: Localize; value: MemoryKind; change: (kind: MemoryKind) => void }) {
+  return <select value={value} aria-label={l('记忆类型', 'Memory kind')}
+    onChange={event => change(event.target.value as MemoryKind)}>
+    {kinds.map(kind => <option key={kind} value={kind}>{memoryKindLabel(kind, l)}</option>)}
+  </select>
+}
+
+function ProposedMemory({ item, l, refresh }: { item: A3Memory; l: Localize; refresh: () => Promise<void> }) {
+  const [text, setText] = useState(item.text)
+  const [kind, setKind] = useState(kinds.find(value => value === item.kind) ?? 'preference')
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const decide = async (approved: boolean) => {
+    setBusy(true)
+    setFailed(false)
+    try {
+      await agent3.decideMemory(item.id, approved, approved ? { text: text.trim(), kind } : undefined)
+      await refresh()
+    } catch {
+      setFailed(true)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return <li className="wb-memory-proposal">
+    <div className="wb-config-actions"><KindPicker l={l} value={kind} change={setKind} />
+      {item.source_thread_title && <span className="wb-memory-source" title={item.source_thread_title}>
+        {l(`来自「${item.source_thread_title}」`, `From “${item.source_thread_title}”`)}
+      </span>}
+    </div>
+    <textarea data-testid="wb-memory-proposal-text" value={text} rows={2} maxLength={1000}
+      aria-label={l('记忆正文', 'Memory text')} onChange={event => setText(event.target.value)} />
+    <div className="wb-actions">
+      <button type="button" className="wb-primary" data-testid="wb-memory-approve" disabled={busy || !text.trim()}
+        onClick={() => void decide(true)}>{l('批准', 'Approve')}</button>
+      <button type="button" className="wb-ghost" disabled={busy} onClick={() => void decide(false)}>{l('忽略', 'Ignore')}</button>
+      {failed && <span className="wb-form-error" role="status">{l('操作失败', 'Action failed')}</span>}
+    </div>
+  </li>
+}
 
 export function MemoryTab({ controller }: { controller: AgentThreadController }) {
-  const { projectId, l, setError, resource, refreshResources } = controller
-  const [kind, setKind] = useState<(typeof KINDS)[number]>('preference')
+  const { projectId, thread, l, resource, refreshMemory } = controller
+  const [kind, setKind] = useState<MemoryKind>('preference')
   const [text, setText] = useState('')
   const [saving, setSaving] = useState(false)
+  const [extracting, setExtracting] = useState(false)
+  const [status, setStatus] = useState('')
   const groups = groupMemory(resource.memory)
   const add = async () => {
     if (!projectId || !text.trim() || saving) return
     setSaving(true)
+    setStatus('')
     try {
       await agent3.addMemory(projectId, kind, text.trim())
       setText('')
-      await refreshResources()
-    } catch (caught) {
-      setError(String(caught))
+      await refreshMemory()
+    } catch {
+      setStatus(l('添加失败', 'Add failed'))
     } finally {
       setSaving(false)
     }
   }
-  const decide = async (id: string, approved: boolean) => {
-    await agent3.decideMemory(id, approved).catch((caught) => setError(String(caught)))
-    await refreshResources()
+  const extract = async () => {
+    if (!thread || extracting) return
+    setExtracting(true)
+    setStatus('')
+    try {
+      const { created } = await agent3.extractMemory(thread.id)
+      setStatus(created.length ? l(`已提炼 ${created.length} 条`, `Extracted ${created.length}`) : l('暂无新记忆', 'No new memory'))
+      await refreshMemory()
+    } catch {
+      setStatus(l('提炼失败', 'Extraction failed'))
+    } finally {
+      setExtracting(false)
+    }
   }
-  const forget = async (id: string) => {
-    await agent3.forgetMemory(id).catch((caught) => setError(String(caught)))
-    await refreshResources()
-  }
-  return (
-    <div className="wb-res-pane" data-testid="memory-tab">
-      <form className="wb-memory-form" data-testid="memory-add-form" onSubmit={(event) => {
-        event.preventDefault()
-        void add()
-      }}>
-        <div className="wb-memory-form-row">
-          <select
-            value={kind}
-            aria-label={l('记忆类型', 'Memory kind')}
-            onChange={(event) => setKind(event.target.value as (typeof KINDS)[number])}
-          >
-            {KINDS.map((value) => (
-              <option key={value} value={value}>
-                {memoryKindLabel(value, l)}
-              </option>
-            ))}
-          </select>
-          <button className="wb-primary" type="submit" data-testid="wb-memory-add" disabled={!text.trim() || saving}>
-            {saving ? l('添加中…', 'Adding…') : l('添加记忆', 'Add memory')}
-          </button>
-        </div>
-        <textarea
-          value={text}
-          onChange={(event) => setText(event.target.value)}
-          rows={2}
-          maxLength={1000}
-          placeholder={l('例如：默认使用 SI 单位，巡航高度 1500m，优先使用 NACA 4 位翼型',
-            'e.g. Use SI units, cruise at 1500 m, prefer NACA 4-digit airfoils')}
-        />
-      </form>
-
-      {groups.proposed.length > 0 && (
-        <section className="wb-res-section wb-memory-proposed" data-testid="memory-proposed">
-          <div className="wb-res-section-head">
-            <b>{l('Agent 建议记住以下内容', 'The agent suggests remembering')}</b>
-            <span className="wb-note">{groups.proposed.length}</span>
-          </div>
-          <ul className="wb-list">
-            {groups.proposed.map((item) => (
-              <li key={item.id}>
-                <span className="wb-memory-kind">{memoryKindLabel(item.kind, l)}</span>
-                <p>{item.text}</p>
-                <div className="wb-actions">
-                  <button className="wb-primary" onClick={() => void decide(item.id, true)}>
-                    {l('采纳', 'Accept')}
-                  </button>
-                  <button className="wb-ghost" onClick={() => void decide(item.id, false)}>
-                    {l('忽略', 'Ignore')}
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      <section className="wb-res-section" data-testid="memory-active">
-        <div className="wb-res-section-head">
-          <b>{l('已生效记忆', 'Active memory')}</b>
-          <span className="wb-note">{groups.approved.length}</span>
-        </div>
-        <ul className="wb-list">
-          {groups.approved.map((item) => (
-            <li key={item.id}>
-              <span className="wb-memory-kind">{memoryKindLabel(item.kind, l)}</span>
-              <p>{item.text}</p>
-              <button className="wb-ghost" onClick={() => void forget(item.id)}>
-                {l('忘记', 'Forget')}
-              </button>
-            </li>
-          ))}
-          {!groups.approved.length && (
-            <li className="wb-empty">
-              {l('还没有已生效记忆。添加一条工程偏好，下一轮对话就会遵守。',
-                'No active memory yet. Add an engineering preference and the next turn will use it.')}
-            </li>
-          )}
-        </ul>
-      </section>
-
-      {groups.history.length > 0 && (
-        <details className="wb-res-collapse">
-          <summary>{l(`已忽略 / 已遗忘 (${groups.history.length})`, `Ignored / forgotten (${groups.history.length})`)}</summary>
-          <ul className="wb-list wb-res-collapse-body">
-            {groups.history.map((item) => (
-              <li key={item.id}>
-                <span className="wb-memory-kind">{memoryKindLabel(item.kind, l)}</span>
-                <p>{item.text}</p>
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-    </div>
-  )
+  return <div className="wb-res-pane" data-testid="memory-tab">
+    <form className="wb-memory-form" data-testid="memory-add-form" onSubmit={event => {
+      event.preventDefault(); void add()
+    }}>
+      <KindPicker l={l} value={kind} change={setKind} />
+      <input value={text} maxLength={1000} data-testid="wb-memory-input" aria-label={l('长期偏好或约束', 'Long-term preference or constraint')}
+        placeholder={l('输入长期偏好或约束…', 'Add a long-term preference or constraint…')}
+        onChange={event => setText(event.target.value)} />
+      <button className="wb-primary" type="submit" data-testid="wb-memory-add" disabled={!text.trim() || saving}>{l('添加', 'Add')}</button>
+    </form>
+    <section className="wb-res-section" data-testid="memory-proposed">
+      <header className="wb-res-section-head">
+        <b>{l('待批准 · AI 提炼', 'Pending · AI extracted')}{groups.proposed.length > 0 && ` · ${groups.proposed.length}`}</b>
+        <button type="button" className="wb-ghost" data-testid="wb-memory-extract" disabled={!thread || extracting}
+          onClick={() => void extract()}>{extracting ? l('提炼中…', 'Extracting…') : l('从当前会话提炼', 'Extract from thread')}</button>
+      </header>
+      {status && <span role="status" className="wb-note">{status}</span>}
+      {groups.proposed.length > 0 && <ul className="wb-list">{groups.proposed.map(item =>
+        <ProposedMemory key={item.id} item={item} l={l} refresh={refreshMemory} />)}</ul>}
+    </section>
+    <section className="wb-res-section" data-testid="memory-active">
+      <header className="wb-res-section-head"><b>{l('已生效记忆', 'Active memory')}</b>
+        <span className="wb-note">{groups.approved.length}</span></header>
+      <ul className="wb-list">{groups.approved.map(item => <li key={item.id}>
+        <span className="wb-memory-kind">{memoryKindLabel(item.kind, l)}</span>
+        <p>{item.text}</p>
+        <button type="button" className="wb-ghost" onClick={() => {
+          void agent3.forgetMemory(item.id).then(refreshMemory).catch(() => setStatus(l('操作失败', 'Action failed')))
+        }}>{l('忘记', 'Forget')}</button>
+      </li>)}
+        {groups.approved.length === 0 && <li className="wb-empty">{l('暂无记忆', 'No memory')}</li>}
+      </ul>
+    </section>
+    {groups.history.length > 0 && <details className="wb-res-collapse">
+      <summary>{l('历史', 'History')} · {groups.history.length}</summary>
+      <ul className="wb-list wb-res-collapse-body">{groups.history.map(item => <li key={item.id}>
+        <span className="wb-memory-kind">{memoryKindLabel(item.kind, l)}</span><p>{item.text}</p>
+      </li>)}</ul>
+    </details>}
+  </div>
 }

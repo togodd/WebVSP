@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { agent3, type A3Grant, type A3Skill } from './api3'
 
-export type ResourceTab = 'knowledge' | 'skills' | 'memory' | 'provider'
+export type ResourceTab = 'knowledge' | 'skills' | 'memory'
 export type ResourceUploadKind = 'knowledge' | 'skill'
 
 /** Project resources have an independent lifetime from a conversation and its SSE stream. */
@@ -22,12 +22,6 @@ export function useAgentResources(projectId: string | null, open: boolean, view:
 
   const [sources, setSources] = useState<Awaited<ReturnType<typeof agent3.sources>>>([])
   const [grants, setGrants] = useState<A3Grant[]>([])
-
-  const [embedder, setEmbedder] = useState<{
-    provider: string
-    dim: number
-    vectors: boolean
-  } | null>(null)
 
   const [verification, setVerification] = useState<{
     items: { name: string; status: string; detail: string }[]
@@ -67,7 +61,7 @@ export function useAgentResources(projectId: string | null, open: boolean, view:
     const memory = await agent3.memory(projectId).catch(() => undefined)
     if (memory && activeProject.current === projectId) setResource(current => ({ ...current, memory }))
   }, [projectId])
-  const refreshResources = async () => {
+  const refreshResources = useCallback(async () => {
     if (!projectId) return
     const [skills, memory, sources, grants] = await Promise.all([
       agent3.skills(projectId).catch(() => []),
@@ -75,21 +69,22 @@ export function useAgentResources(projectId: string | null, open: boolean, view:
       agent3.sources(projectId).catch(() => []),
       agent3.grants(projectId).catch(() => []),
     ])
+    if (activeProject.current !== projectId) return
     setSources(sources.filter((item) => item.status === 'active'))
     setGrants(grants)
     setResource((current) => ({ ...current, skills, memory }))
-    setEmbedder(await agent3.embedder().catch(() => null))
     setVerification(await agent3.verifier(projectId).catch(() => null))
-    setUsage(await agent3.usage(projectId).catch(() => null))
-  }
+    const nextUsage = await agent3.usage(projectId).catch(() => null)
+    if (activeProject.current === projectId) setUsage(nextUsage)
+  }, [projectId])
 
   useEffect(() => {
-    if (open && view === 'resources') void refreshResources()
-  }, [open, view, resourceTab])
+    if (open && (view === 'resources' || view === 'settings')) void refreshResources()
+  }, [open, view, refreshResources])
 
   useEffect(() => {
     if (open && projectId) void refreshResources()
-  }, [open, projectId])
+  }, [open, projectId, refreshResources])
   const pendingKind = useRef<ResourceUploadKind>('knowledge')
 
   const pickFile = (kind: ResourceUploadKind) => {
@@ -155,7 +150,6 @@ export function useAgentResources(projectId: string | null, open: boolean, view:
     setSources,
     grants,
     setGrants,
-    embedder,
     verification,
     reportLink,
     setReportLink,

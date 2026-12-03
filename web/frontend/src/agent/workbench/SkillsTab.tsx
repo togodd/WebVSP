@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { CadIcon } from './CadIcon'
 import { agent3, type A3Skill } from './api3'
 import {
   builtinSkillTitle,
@@ -34,7 +35,7 @@ export function SkillsTab({ controller }: { controller: AgentThreadController })
     : !isValidSkillName(name.trim()) ? l('需为 2–64 位小写 kebab-case，例如 uav-sizing-rules', 'Use 2–64 lowercase kebab-case characters, e.g. uav-sizing-rules')
       : isReservedSkillName(name.trim(), skills) ? l('该名称属于系统内置方法，请换一个名称', 'That name belongs to a system method; choose another')
         : ''
-  const canSave = !nameInvalid && Boolean(description.trim()) && Boolean(body.trim()) && !saving
+  const canSave = !nameInvalid && Boolean(name.trim()) && Boolean(description.trim()) && Boolean(body.trim()) && !saving
 
   const view = async (skill: A3Skill) => {
     if (!projectId) return
@@ -97,6 +98,7 @@ export function SkillsTab({ controller }: { controller: AgentThreadController })
     try {
       await agent3.deleteSkill(projectId, skill.id)
       setConfirming('')
+      setPreview(current => current?.id === skill.id ? null : current)
       await refreshResources()
     } catch (caught) {
       setError(String(caught))
@@ -110,12 +112,11 @@ export function SkillsTab({ controller }: { controller: AgentThreadController })
       <section className="wb-res-section" data-testid="skills-custom-section">
         <div className="wb-res-section-head">
           <div>
-            <b>{l('我的自定义 Skills', 'My custom skills')}</b>
-            <p className="wb-note">{l('沉淀项目专属的设计规范、检查清单与计算方法。', 'Capture project-specific rules, checklists and methods.')}</p>
+            <b>{l('自定义 Skills', 'Custom skills')}</b>
           </div>
           <div className="wb-actions">
             <button className="wb-primary" data-testid="wb-create-skill" onClick={() => setCreating((value) => !value)}>
-              + {l('新建 Skill', 'New skill')}
+              <CadIcon name="plus" /> {l('新建 Skill', 'New skill')}
             </button>
             <button className="wb-ghost" data-testid="wb-upload-skill" onClick={() => pickFile('skill')}>
               {l('上传 .md / .zip', 'Upload .md / .zip')}
@@ -154,7 +155,6 @@ export function SkillsTab({ controller }: { controller: AgentThreadController })
                 data-testid="wb-skill-description"
                 value={description}
                 onChange={(event) => setDescription(event.target.value)}
-                placeholder={l('一句话说明 Agent 何时应该加载此 Skill', 'One sentence describing when the agent should load this skill')}
               />
             </label>
             <label>
@@ -164,7 +164,6 @@ export function SkillsTab({ controller }: { controller: AgentThreadController })
                 value={body}
                 onChange={(event) => setBody(event.target.value)}
                 rows={5}
-                placeholder={l('# 步骤\n1. 读取驱动与站位\n2. 检查约束\n\n# 约束\n- 使用 SI 单位', '# Steps\n1. Read drivers and stations\n2. Check constraints\n\n# Rules\n- Use SI units')}
               />
             </label>
             {formError && <p className="wb-form-error" role="alert">{formError}</p>}
@@ -219,8 +218,7 @@ export function SkillsTab({ controller }: { controller: AgentThreadController })
           })}
           {!custom.length && (
             <li className="wb-empty">
-              {l('还没有自定义 Skill。点击上方「新建 Skill」或上传 .md/.zip，即可沉淀你的专属设计规范与方法。',
-                'No custom skills yet. Create one above or upload .md/.zip to capture your own design rules.')}
+              {l('暂无自定义 Skill', 'No custom skills')}
             </li>
           )}
         </ul>
@@ -229,10 +227,9 @@ export function SkillsTab({ controller }: { controller: AgentThreadController })
       <section className="wb-res-section" data-testid="skills-builtin-section">
         <div className="wb-res-section-head">
           <div>
-            <b>{l('系统内置方法 · 只读', 'Built-in methods · Read-only')}</b>
-            <p className="wb-note">{l('由 WebVSP 核心维护，不可修改、停用或删除。', 'Maintained by WebVSP core; cannot be edited, disabled or removed.')}</p>
+            <b>{l('系统内置方法', 'Built-in methods')}</b>
           </div>
-          <span className="wb-badge locked">🔒 {l('只读', 'Read-only')}</span>
+          <span className="wb-badge locked"><CadIcon name="lock" />{l('只读', 'Read-only')}</span>
         </div>
         <ul className="wb-list wb-skill-list">
           {builtin.map((skill) => (
@@ -242,9 +239,8 @@ export function SkillsTab({ controller }: { controller: AgentThreadController })
                   <b>{builtinSkillTitle(skill.name, l)}</b>
                   <span className="wb-skill-id">{skill.name}</span>
                 </div>
-                <span className="wb-badge locked">🔒 {l('只读', 'Read-only')}</span>
+                <span className="wb-badge locked"><CadIcon name="lock" />{l('只读', 'Read-only')}</span>
               </div>
-              <p>{skill.description}</p>
               <div className="wb-actions">
                 <button className="wb-ghost" disabled={busy === skill.id} onClick={() => void view(skill)}>
                   {l('查看', 'View')}
@@ -252,7 +248,7 @@ export function SkillsTab({ controller }: { controller: AgentThreadController })
               </div>
             </li>
           ))}
-          {!builtin.length && <li className="wb-empty">{l('内置方法未加载', 'Built-in methods are not loaded')}</li>}
+          {!builtin.length && <li className="wb-empty">{l('暂无内置方法', 'No built-in methods')}</li>}
         </ul>
       </section>
 

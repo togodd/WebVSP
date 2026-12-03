@@ -1,6 +1,5 @@
 import { KnowledgeTab } from './KnowledgeTab'
 import { MemoryTab } from './MemoryTab'
-import { SettingsTab } from './SettingsTab'
 import { SkillsTab } from './SkillsTab'
 import type { AgentThreadController } from './useAgentThread'
 
@@ -10,7 +9,6 @@ export function ResourcePanel({ controller }: { controller: AgentThreadControlle
     ['knowledge', l('知识库', 'Knowledge')],
     ['skills', 'Skills'],
     ['memory', l('记忆', 'Memory')],
-    ['provider', l('设置', 'Settings')],
   ] as const
   return (
     <>
@@ -35,7 +33,6 @@ export function ResourcePanel({ controller }: { controller: AgentThreadControlle
         {resourceTab === 'knowledge' && <KnowledgeTab controller={controller} />}
         {resourceTab === 'skills' && <SkillsTab controller={controller} />}
         {resourceTab === 'memory' && <MemoryTab controller={controller} />}
-        {resourceTab === 'provider' && <SettingsTab controller={controller} />}
       </div>
     </>
   )

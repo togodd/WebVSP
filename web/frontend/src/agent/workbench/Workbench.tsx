@@ -64,7 +64,7 @@ export function AgentWorkbench({
       {view === 'resources' && <ResourcePanel controller={controller} />}
 
       {view === 'trace' && <TracePanel key={controller.thread?.id} controller={controller} />}
-      {view === 'settings' && <div className="wb-resource"><SettingsTab controller={controller} /></div>}
+      {view === 'settings' && <SettingsTab controller={controller} />}
 
       {removeSource && (
         <div
@@ -79,17 +79,6 @@ export function AgentWorkbench({
             onPointerDown={(event) => event.stopPropagation()}
           >
             <h3>{l('移除知识库资料？', 'Remove this source?')}</h3>
-            <p>
-              {removeSource.project_id === 'reference'
-                ? l(
-                    '这是参考库资料：移除后所有项目都无法再检索它。',
-                    'Reference library source: removing it hides it from every project.',
-                  )
-                : l(
-                    '移除后，这个文件不会再出现在检索结果里。',
-                    'It will no longer appear in search results.',
-                  )}
-            </p>
             <p className="wb-upload-file">
               {String(removeSource.path).split('/').pop()}
             </p>

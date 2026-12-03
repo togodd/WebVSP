@@ -1,190 +1,126 @@
-/**
- * One persisted model connection: card, inline editor, model catalog and the
- * knowledge embedder. The key never comes back from the server; the field shows a
- * hint and an empty value means "keep the saved key".
- */
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { agentApi } from '../api'
 import { useAgent } from '../store'
-import { agent3, type ProviderDraft, type ProviderInfo } from './api3'
+import { agent3, type CatalogModel, type ProviderCatalogItem } from './api3'
+import { CadIcon } from './CadIcon'
 import { ReasoningSwitch } from './ReasoningSwitch'
 import { useReasoning } from './reasoning'
 import { recoveryFromRequest } from './recovery'
+import type { Localize } from './resourcePanel'
 
-type Localize = (chinese: string, english: string) => string
-
-const RETRY_LABELS: Record<ProviderDraft['retry'], [string, string]> = {
-  default: ['默认（只读工具瞬时错误重试 2 次）', 'Default (2 retries for transient read failures)'],
-  never: ['不重试', 'Never retry'],
-  always: ['总是重试（所有只读工具）', 'Always retry (all read tools)'],
+export function ProviderSettings({ l }: { l: Localize }) {
+  const [catalog, setCatalog] = useState<ProviderCatalogItem[] | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [selected, setSelected] = useState<string>()
+  useEffect(() => {
+    let active = true
+    void agent3.providers().then(items => { if (active) setCatalog(items) })
+      .catch(() => { if (active) setLoadFailed(true) })
+    return () => { active = false }
+  }, [])
+  const provider = catalog?.find(item => item.id === selected) ?? catalog?.find(item => item.active) ?? catalog?.[0]
+  if (!provider) return <p className="wb-empty">{loadFailed ? l('加载失败', 'Load failed') : l('加载中…', 'Loading…')}</p>
+  return <div className="wb-res-pane">
+    <div className="wb-provider-grid" aria-label={l('服务商', 'Providers')}>
+      {catalog?.map(item => <button type="button" key={item.id} aria-pressed={provider.id === item.id}
+        data-testid={`wb-provider-${item.id}`} data-active={item.active} onClick={() => setSelected(item.id)}>
+        {item.active && <span className="wb-thread-dot" title={l('当前服务', 'Active provider')} />}
+        {item.id === 'custom' ? l('自定义', 'Custom') : item.id === 'anthropic_compat' ? l('Anthropic 兼容', 'Anthropic compatible') : item.name}
+      </button>)}
+    </div>
+    <ProviderCard provider={provider} key={provider.id} l={l} onSaved={saved => {
+      setCatalog(items => items?.map(item => item.id === saved.id ? saved : { ...item, active: !saved.active && item.active }) ?? [saved])
+    }} />
+  </div>
 }
 
-const emptyDraft = (info: ProviderInfo): ProviderDraft => ({
-  base_url: info.base_url,
-  model: info.model,
-  retry: info.retry,
-  models: info.models.map(({ id, label }) => ({ id, label })),
-})
-
-export function ProviderSettings({ l, onError }: { l: Localize; onError?: (message: string) => void }) {
-  const [info, setInfo] = useState<ProviderInfo | null>(null)
-  const [draft, setDraft] = useState<ProviderDraft | null>(null)
-  const [editing, setEditing] = useState(false)
-  const [apiKey, setApiKey] = useState('')
-  const [testing, setTesting] = useState(false)
-  const [saving, setSaving] = useState(false)
-  const [test, setTest] = useState<{ ok: boolean; text: string } | null>(null)
-  const [saved, setSaved] = useState(false)
-
-  const load = useCallback(async () => {
+function ProviderCard({ provider, l, onSaved }: {
+  provider: ProviderCatalogItem
+  l: Localize
+  onSaved: (saved: ProviderCatalogItem) => void
+}) {
+  const [editing, setEditing] = useState(!provider.active && !provider.fixed)
+  const [url, setUrl] = useState(provider.base_url)
+  const [model, setModel] = useState(provider.default_model)
+  const [key, setKey] = useState('')
+  const [models, setModels] = useState(provider.models)
+  const [listing, setListing] = useState(false)
+  const [busy, setBusy] = useState<'fetch' | 'test' | 'save'>()
+  const [status, setStatus] = useState<{ text: string; error?: boolean }>()
+  const editable = editing && !provider.fixed
+  const input = { provider_id: provider.id, base_url: url.trim(), api_key: key.trim() || undefined }
+  const select = (value: CatalogModel) => { setModel(value.id); setListing(false) }
+  const operate = async (action: 'fetch' | 'test' | 'save') => {
+    setBusy(action)
+    setStatus(undefined)
     try {
-      const next = await agent3.provider()
-      setInfo(next)
-      setDraft(emptyDraft(next))
+      if (action === 'fetch') {
+        const result = await agent3.fetchModels(input)
+        setModels(result.models)
+        setListing(true)
+      } else if (action === 'test') {
+        const result = await agent3.testProvider({ ...input, model, reasoning_effort: useReasoning.getState().effort })
+        setStatus({ text: `${result.latency_ms} ms${result.via_proxy ? l(' · 代理', ' · Proxy') : ''}` })
+      } else {
+        const saved = await agent3.saveNamedProvider(provider.id, {
+          name: provider.name, kind: provider.kind, enabled: true, activate: true,
+          default_model: model.trim(), base_url: input.base_url, api_key: input.api_key, models,
+        })
+        onSaved(saved)
+        setUrl(saved.base_url)
+        setModel(saved.default_model)
+        setModels(saved.models)
+        setKey('')
+        setListing(false)
+        setEditing(false)
+        setStatus({ text: l('已保存', 'Saved') })
+        const active = await agentApi.model().catch(() => null)
+        if (active) useAgent.setState({ model: active })
+      }
     } catch (error) {
-      onError?.(error instanceof Error ? error.message : String(error))
-    }
-  }, [onError])
-
-  useEffect(() => { void load() }, [load])
-
-  const patch = (values: Partial<ProviderDraft>) => setDraft((current) => current ? { ...current, ...values } : current)
-
-  async function runTest() {
-    if (!draft || !info || testing) return
-    setTesting(true)
-    setTest(null)
-    try {
-      const reasoning_effort = useReasoning.getState().effort
-      const target = editing && !info.fixed ? { base_url: draft.base_url, model: draft.model, api_key: apiKey || undefined } : {}
-      const result = await agent3.testProvider({ ...target, reasoning_effort })
-      setTest({ ok: true, text: `${l('已连接', 'Connected')} · ${Math.round(result.latency_ms)} ms · ${result.model} · ${result.reasoning_effort}${result.via_proxy ? l(' · 经代理', ' · via proxy') : ''}` })
-    } catch (error) {
-      const recovery = recoveryFromRequest(error, l)
-      setTest({ ok: false, text: recovery ? `${recovery.title} · ${recovery.message}` : (error instanceof Error ? error.message : String(error)) })
+      setStatus({ error: true, text: recoveryFromRequest(error, l)?.title ?? l('操作失败', 'Action failed') })
     } finally {
-      setTesting(false)
+      setBusy(undefined)
     }
   }
-
-  async function save() {
-    if (!draft || saving) return
-    setSaving(true)
-    try {
-      const next = await agent3.saveProvider({ ...draft, api_key: apiKey || undefined })
-      setInfo(next)
-      setDraft(emptyDraft(next))
-      setApiKey('')
-      setEditing(false)
-      setSaved(true)
-      setTest(null)
-      // The header badge and the composer's model chip read the agent store.
-      const active = await agentApi.model().catch(() => null)
-      if (active) useAgent.setState({ model: active })
-    } catch (error) {
-      setTest({ ok: false, text: error instanceof Error ? error.message : String(error) })
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  if (!info || !draft) return <p className="wb-empty">{l('正在读取模型连接…', 'Reading the model connection…')}</p>
-
-  const status = info.configured ? l('已配置', 'Configured') : l('未配置', 'Not configured')
-  return <div className="pp">
-    <div className="pp-head">
-      <h3>{l('模型连接', 'Model connection')}</h3>
-      {saved && <span className="pp-saved" role="status">{l('已保存', 'Saved')}</span>}
+  return <section className="wb-config-card" data-testid="provider-card">
+    <header className="wb-res-section-head">
+      <b>{provider.name}</b>
+      {provider.fixed && <span className="wb-badge locked"><CadIcon name="lock" />{l('部署固定', 'Deployment managed')}</span>}
+      {!provider.fixed && <button type="button" className="wb-ghost" data-testid="provider-edit" aria-expanded={editing}
+        onClick={() => {
+          setEditing(!editing); setStatus(undefined); setListing(false)
+          setUrl(provider.base_url); setModel(provider.default_model); setKey(''); setModels(provider.models)
+        }}>{editing ? l('收起', 'Close') : l('编辑', 'Edit')}</button>}
+    </header>
+    <label className="wb-config-field"><span>Base URL</span><input data-testid="provider-base" value={url}
+      readOnly={!editable} spellCheck={false} onChange={event => setUrl(event.target.value)} /></label>
+    <label className="wb-config-field"><span>API Key</span><input data-testid="provider-key" type="password"
+      value={key} readOnly={!editable} autoComplete="off" placeholder={provider.key_hint || (provider.key_present ? '••••' : '')}
+      onChange={event => setKey(event.target.value)} /></label>
+    <div className="wb-config-line">
+      <label className="wb-config-field"><span>{l('模型名', 'Model')}</span><input data-testid="provider-model"
+        value={model} readOnly={!editable} onChange={event => setModel(event.target.value)} /></label>
+      <button type="button" className="wb-ghost" data-testid="provider-fetch" disabled={!!busy || !editable || !url.trim()}
+        onClick={() => void operate('fetch')}>{busy === 'fetch' ? l('拉取中…', 'Fetching…') : l('拉取模型', 'Fetch models')}</button>
     </div>
-    <p className="pp-note">{l('用于对话与工具调用。保存后会写进 Agent 数据目录，重启仍生效。',
-      'Used for chat and tool calls. Saved in the agent data directory and applied after a restart.')}</p>
-
-    <section className={`pp-card${editing ? ' is-editing' : ''}`} data-testid="provider-card">
-      <div className="pp-card-head">
-        <span className={`pp-dot${info.configured ? ' on' : ''}`} aria-hidden="true" />
-        <div className="pp-card-title">
-          <b>{info.model}</b>
-          <span className="pp-muted">{status}{info.fixed ? l(' · 部署固定', ' · Deployment managed') : ''}{info.persisted ? ` · ${l('已持久化', 'persisted')}` : ''}</span>
-        </div>
-        {!info.fixed && <button type="button" className="wb-ghost" data-testid="provider-edit"
-          aria-expanded={editing} onClick={() => { setEditing((value) => !value); setTest(null) }}>
-          {editing ? l('收起', 'Close') : l('编辑', 'Edit')}
-        </button>}
-      </div>
-      <p className="pp-card-meta">{info.base_url}</p>
-      <div className="pp-test-row">
-        <ReasoningSwitch l={l} />
-        <button type="button" className="wb-ghost" data-testid="provider-test" disabled={testing} onClick={() => void runTest()}>
-          {testing ? l('检测中…', 'Testing…') : l('检测连接', 'Test connection')}
-        </button>
-        {test && <span className={`pp-test ${test.ok ? 'ok' : 'bad'}`} role="status">{test.text}</span>}
-      </div>
-    </section>
-
-    {editing && <section className="pp-editor" aria-label={l('编辑连接', 'Edit connection')}>
-      <label className="pp-field">
-        <span>{l('API Key', 'API key')}
-          <i className="pp-hint" title={l('Key 只保存在后端数据目录；页面只显示掩码与后四位。',
-            'The key stays in the agent data directory; the page only shows a mask and the last four characters.')}>?</i>
-        </span>
-        <input type="password" value={apiKey} autoComplete="off" data-testid="provider-key"
-          placeholder={info.key_present ? `${l('已保存', 'Saved')} ${info.key_hint} · ${l('留空则不修改', 'leave empty to keep')}` : 'sk-…'}
-          onChange={(event) => setApiKey(event.target.value)} />
-      </label>
-      <p className="pp-hint-line">{info.key_present
-        ? l('留空表示沿用已保存的 Key，仅修改其他设置。', 'Leave empty to keep the saved key and change other settings.')
-        : l('首次保存需要填写 Key。', 'A key is required for the first save.')}</p>
-
-      <label className="pp-field">
-        <span>Base URL</span>
-        <input value={draft.base_url} data-testid="provider-base" spellCheck={false}
-          onChange={(event) => patch({ base_url: event.target.value })} />
-      </label>
-
-      <label className="pp-field">
-        <span>{l('重试策略', 'Retry policy')}</span>
-        <select value={draft.retry} data-testid="provider-retry"
-          onChange={(event) => patch({ retry: event.target.value as ProviderDraft['retry'] })}>
-          {(Object.keys(RETRY_LABELS) as ProviderDraft['retry'][]).map((key) =>
-            <option key={key} value={key}>{l(...RETRY_LABELS[key])}</option>)}
-        </select>
-      </label>
-      <p className="pp-hint-line">{l('只对只读工具重试；写操作与结果未知的操作永不自动重试。',
-        'Only read tools retry. Writes and unknown outcomes are never retried.')}</p>
-
-      <div className="pp-models-head">
-        <span>{l('模型目录', 'Model catalog')}</span>
-        <button type="button" className="wb-ghost" data-testid="provider-add-model"
-          onClick={() => patch({ models: [...draft.models, { id: '', label: '' }] })}>
-          + {l('添加模型', 'Add model')}
-        </button>
-      </div>
-      <ul className="pp-models">
-        {draft.models.map((model, index) => <li key={index} className={model.id === draft.model ? 'is-default' : ''}>
-          <input type="radio" name="provider-default-model" checked={model.id === draft.model}
-            aria-label={l(`将 ${model.id || '新模型'} 设为默认`, `Use ${model.id || 'new model'} as default`)}
-            onChange={() => model.id && patch({ model: model.id })} />
-          <input className="pp-model-id" value={model.id} placeholder="model-id" spellCheck={false}
-            aria-label={l('模型 ID', 'Model id')}
-            onChange={(event) => patch({ models: draft.models.map((item, at) => at === index ? { ...item, id: event.target.value } : item) })} />
-          <input className="pp-model-label" value={model.label} placeholder={l('显示名（可选）', 'Label (optional)')}
-            aria-label={l('显示名', 'Label')}
-            onChange={(event) => patch({ models: draft.models.map((item, at) => at === index ? { ...item, label: event.target.value } : item) })} />
-          <button type="button" className="wb-ghost" aria-label={l('删除模型', 'Remove model')}
-            disabled={draft.models.length === 1}
-            onClick={() => patch({ models: draft.models.filter((_, at) => at !== index) })}>×</button>
-        </li>)}
-      </ul>
-
-      <div className="pp-actions">
-        <button type="button" className="wb-ghost" onClick={() => { setEditing(false); setDraft(emptyDraft(info)); setApiKey(''); setTest(null) }}>
-          {l('取消', 'Cancel')}
-        </button>
-        <button type="button" className="wb-primary" data-testid="provider-save" disabled={saving} onClick={() => void save()}>
-          {saving ? l('保存中…', 'Saving…') : l('保存并应用', 'Save and apply')}
-        </button>
-      </div>
-    </section>}
-
-  </div>
+    {editable && !listing && models.length > 0 && <button type="button" className="wb-ghost wb-model-list-toggle"
+      onClick={() => setListing(true)}>{l('模型目录', 'Model catalog')}</button>}
+    {editable && listing && <div className="wb-provider-models" aria-label={l('模型目录', 'Model catalog')}>
+      {models.map(item => <button type="button" key={item.id} aria-pressed={model === item.id} onClick={() => select(item)}>
+        <span>{item.label}</span><span>{item.capabilities.map(capability =>
+          <small className="wb-badge" key={capability}>{capability}</small>)}</span>
+      </button>)}
+      {models.length === 0 && <span className="wb-empty">{l('暂无模型', 'No models')}</span>}
+    </div>}
+    <div className="wb-config-actions">
+      <ReasoningSwitch l={l} />
+      <span className="wb-head-spacer" />
+      <button type="button" className="wb-ghost" data-testid="provider-test" disabled={!!busy || !url.trim() || !model.trim() || (provider.fixed && !provider.active)}
+        onClick={() => void operate('test')}>{busy === 'test' ? l('测试中…', 'Testing…') : l('测试', 'Test')}</button>
+      {editable && <button type="button" className="wb-primary" data-testid="provider-save"
+        disabled={!!busy || !url.trim() || !model.trim()} onClick={() => void operate('save')}>{l('保存', 'Save')}</button>}
+    </div>
+    {status && <span className={status.error ? 'wb-form-error' : 'wb-settings-status'} role="status">{status.text}</span>}
+  </section>
 }

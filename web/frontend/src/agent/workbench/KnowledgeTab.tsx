@@ -1,3 +1,4 @@
+import { CadIcon } from './CadIcon'
 import { agent3 } from './api3'
 import { fileName } from './resourcePanel'
 import type { AgentThreadController } from './useAgentThread'
@@ -27,9 +28,9 @@ export function KnowledgeTab({ controller }: { controller: AgentThreadController
     query,
     setQuery,
     sources,
-    embedder,
+    setView,
+    setSettingsTab,
     setRemoveSource,
-    refreshResources,
     pickFile,
     upload,
   } = controller
@@ -44,18 +45,15 @@ export function KnowledgeTab({ controller }: { controller: AgentThreadController
       setError(String(caught))
     }
   }
-  const embedderLabel = embedder
-    ? embedder.provider === 'lexical'
-      ? l('全文检索', 'Full-text search')
-      : l(`向量 + 全文检索 (${embedder.dim}d)`, `Vector + full-text search (${embedder.dim}d)`)
-    : l('不可用', 'Unavailable')
   return (
     <div className="wb-res-pane" data-testid="knowledge-tab">
       <div className="wb-upload-row">
         <button className="wb-primary" data-testid="wb-upload-knowledge" onClick={() => pickFile('knowledge')}>
-          + {l('添加资料', 'Add source')}
+          <CadIcon name="plus" /> {l('添加资料', 'Add source')}
         </button>
-        <span className="wb-note">PDF · Markdown · TXT · CSV</span>
+        <button className="wb-ghost" onClick={() => { setSettingsTab('embedder'); setView('settings') }}>
+          {l('索引设置', 'Index settings')}
+        </button>
       </div>
       {upload?.kind === 'knowledge' && (
         <p className={`wb-res-upload-status ${upload.phase}`} role="status">
@@ -71,7 +69,7 @@ export function KnowledgeTab({ controller }: { controller: AgentThreadController
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => { if (event.key === 'Enter') void search() }}
           aria-label={l('搜索资料', 'Search knowledge')}
-          placeholder={l('搜索资料，例如 Sref…', 'Search, e.g. Sref…')}
+          placeholder={l('搜索资料…', 'Search sources…')}
         />
         <button className="wb-primary" disabled={!query.trim()} onClick={() => void search()}>
           {l('检索', 'Search')}
@@ -122,8 +120,7 @@ export function KnowledgeTab({ controller }: { controller: AgentThreadController
           ))}
           {!projectSources.length && (
             <li className="wb-empty">
-              {l('还没有本项目资料。上传气动手册、翼型规范或设计要求，Agent 就能引用。',
-                'No project sources yet. Add a handbook, airfoil standard or requirements document.')}
+              {l('暂无资料', 'No sources')}
             </li>
           )}
         </ul>
@@ -133,7 +130,7 @@ export function KnowledgeTab({ controller }: { controller: AgentThreadController
         <section className="wb-res-section" data-testid="knowledge-reference-sources">
           <div className="wb-res-section-head">
             <b>{l('系统参考库', 'System reference library')}</b>
-            <span className="wb-badge locked">🔒 {l('系统只读', 'Read-only')}</span>
+            <span className="wb-badge locked"><CadIcon name="lock" />{l('只读', 'Read-only')}</span>
           </div>
           <ul className="wb-list">
             {referenceSources.map((item) => (
@@ -141,7 +138,7 @@ export function KnowledgeTab({ controller }: { controller: AgentThreadController
                 <b className="wb-source-name">{fileName(item.path)}</b>
                 <div className="wb-source-meta">
                   <span className="wb-note">{l('版本', 'Version')} {item.generation}</span>
-                  <span className="wb-badge locked">🔒 {l('系统只读', 'Read-only')}</span>
+                  <span className="wb-badge locked"><CadIcon name="lock" />{l('只读', 'Read-only')}</span>
                 </div>
               </li>
             ))}
@@ -149,29 +146,6 @@ export function KnowledgeTab({ controller }: { controller: AgentThreadController
         </section>
       )}
 
-      <details className="wb-res-collapse">
-        <summary>{l('检索索引状态', 'Index maintenance')}</summary>
-        <div className="wb-res-collapse-body">
-          <p className="wb-note" data-testid="wb-embedder">
-            {l('当前检索模式', 'Current search mode')}：{embedderLabel}
-          </p>
-          <button
-            className="wb-ghost"
-            data-testid="wb-reindex-knowledge"
-            onClick={async () => {
-              if (!projectId) return
-              try {
-                await agent3.reindex(projectId)
-                await refreshResources()
-              } catch (caught) {
-                setError(String(caught))
-              }
-            }}
-          >
-            {l('重建索引', 'Rebuild index')}
-          </button>
-        </div>
-      </details>
     </div>
   )
 }
