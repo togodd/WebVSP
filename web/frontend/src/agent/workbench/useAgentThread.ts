@@ -55,9 +55,6 @@ export function useAgentThread({
   const { usage, setUsage, startUpload, refreshMemory } = resources
   const [attachments, setAttachments] = useState<A3Attachment[]>([])
   const [attachMenu, setAttachMenu] = useState(false)
-  const [activityFilter, setActivityFilter] = useState<'all' | 'tools' | 'approvals' | 'errors'>(
-    'all',
-  )
   const [atBottom, setAtBottom] = useState(true)
   const streamRef = useRef<HTMLDivElement>(null)
 
@@ -582,16 +579,6 @@ export function useAgentThread({
       setError(caught instanceof Error ? caught.message : String(caught))
     }
   }
-  const filteredActivity = events.filter((event) =>
-    activityFilter === 'all'
-      ? true
-      : activityFilter === 'tools'
-        ? ['tool_call', 'tool_result', 'plan'].includes(event.type)
-        : activityFilter === 'approvals'
-          ? ['approval_requested', 'approval_decided'].includes(event.type)
-          : event.type === 'error',
-  )
-
   /** Every question raised by one paused turn, de-duplicated and in emit order. */
   const questionGroup = (event: A3Event): A3Question[] => {
     const same = events.filter(
@@ -667,8 +654,6 @@ export function useAgentThread({
     setAttachments,
     attachMenu,
     setAttachMenu,
-    activityFilter,
-    setActivityFilter,
     atBottom,
     setAtBottom,
     streamRef,
@@ -691,7 +676,6 @@ export function useAgentThread({
     answerQuestions,
     decide,
     onAttachChosen,
-    filteredActivity,
     questionGroup,
     running,
     dockableTask,

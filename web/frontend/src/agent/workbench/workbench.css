@@ -625,3 +625,30 @@
 .wb-plus-menu small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--cad-amber); }
 .wb-menu-choices { margin-inline-start: 13px; padding-inline-start: 3px; border-inline-start: 1px solid var(--line); color: var(--fg-2); }
 .wb-menu-choices button { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); }
+
+.wb-trace-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin: 0; }
+.wb-trace-metrics > div { min-width: 0; padding: 5px; border: 1px solid var(--line); border-radius: 3px; background: var(--bg-2); }
+.wb-trace-metrics dt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); }
+.wb-trace-metrics dd { margin: 3px 0 0; color: var(--fg-0); font: 600 12px var(--mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.wb-trace-metrics dd.wb-trace-hit { color: var(--success); }
+.wb-trace-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; }
+.wb .wb-trace-controls .wb-ghost { min-height: 23px; padding: 0 5px; border-radius: 3px; font-size: 11px; }
+.wb-trace-controls button[aria-pressed='true'] { color: var(--cad-blue-fg); border-color: var(--cad-blue-border); background: var(--cad-blue-soft); }
+.wb-trace-turn { min-width: 0; border: 1px solid var(--line); border-radius: 4px; background: var(--bg-1); }
+.wb-trace-turn > header { display: flex; align-items: baseline; gap: 7px; padding: 6px 7px; background: var(--bg-2); border-bottom: 1px solid var(--line); }
+.wb-trace-turn header span, .wb-trace-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.wb-trace-turn code, .wb-trace-kind { font: 10px var(--mono); font-variant-numeric: tabular-nums; color: var(--fg-2); white-space: nowrap; }
+.wb-trace-turn ol { list-style: none; padding: 0; margin: 5px 7px; border-inline-start: 1px solid var(--line-strong); }
+.wb-trace-step { --trace-color: var(--fg-2); margin: 2px 0 2px 6px; }
+.wb-trace-step[data-kind='llm'] { --trace-color: var(--cad-blue); }
+.wb-trace-step[data-kind='solver'], .wb-trace-step[data-kind='guard'] { --trace-color: var(--cad-amber); }
+.wb-trace-step[data-kind='error'], .wb-trace-step[data-status='error'] { --trace-color: var(--danger); }
+.wb-trace-step > button { position: relative; display: flex; align-items: baseline; width: 100%; gap: 5px; padding: 5px 5px 7px; border: 0; border-radius: 3px; text-align: start; background: transparent; color: var(--fg-0); font: inherit; cursor: pointer; }
+.wb-trace-step > button:hover, .wb-trace-step > button[aria-expanded='true'] { background: var(--bg-3); }
+.wb-trace-kind { width: 6ch; color: var(--trace-color); }
+.wb-trace-step meter { position: absolute; inset: auto 4px 2px; width: calc(100% - 8px); height: 2px; appearance: none; }
+.wb-trace-step meter::-webkit-meter-bar { background: var(--bg-3); border: 0; }
+.wb-trace-step meter::-webkit-meter-optimum-value { background: var(--trace-color); }
+.wb-trace-step meter::-moz-meter-bar { background: var(--trace-color); }
+.wb-trace-payload { margin: 3px 0 5px; border: 1px solid var(--line); border-radius: 3px; padding: 4px; background: var(--bg-0); }
+.wb-trace-payload pre { max-height: 230px; overflow: auto; margin: 5px 0 0; padding: 3px; white-space: pre-wrap; overflow-wrap: anywhere; font: var(--text-code)/1.5 var(--mono); color: var(--fg-1); }

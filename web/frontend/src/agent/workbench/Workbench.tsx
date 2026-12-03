@@ -1,4 +1,4 @@
-import { ActivityPanel } from './ActivityPanel'
+import { TracePanel } from './TracePanel'
 import { agent3 } from './api3'
 import { ChatPanel } from './ChatPanel'
 import { ResourcePanel } from './ResourcePanel'
@@ -63,7 +63,7 @@ export function AgentWorkbench({
 
       {view === 'resources' && <ResourcePanel controller={controller} />}
 
-      {view === 'trace' && <ActivityPanel controller={controller} />}
+      {view === 'trace' && <TracePanel key={controller.thread?.id} controller={controller} />}
       {view === 'settings' && <div className="wb-resource"><SettingsTab controller={controller} /></div>}
 
       {removeSource && (
