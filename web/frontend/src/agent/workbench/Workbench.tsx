@@ -2,6 +2,7 @@ import { ActivityPanel } from './ActivityPanel'
 import { agent3 } from './api3'
 import { ChatPanel } from './ChatPanel'
 import { ResourcePanel } from './ResourcePanel'
+import { SettingsTab } from './SettingsTab'
 import { ThreadHeader } from './ThreadHeader'
 import { useAgentThread } from './useAgentThread'
 import './workbench.css'
@@ -17,9 +18,10 @@ export function AgentWorkbench({
   const controller = useAgentThread({ docked, onApprovalCount })
   const {
     projectId,
+    error,
+    connected,
     l,
     view,
-    setView,
     setSources,
     removeSource,
     setRemoveSource,
@@ -54,38 +56,15 @@ export function AgentWorkbench({
       />
       <ThreadHeader controller={controller} />
 
-      <div
-        className="wb-nav"
-        role="tablist"
-        aria-label={l('工作台导航', 'Workbench views')}
-      >
-        {(
-          [
-            ['chat', l('对话', 'Chat')],
-            ['resources', l('资源', 'Resources')],
-            ['activity', l('活动', 'Activity')],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            role="tab"
-            aria-selected={view === id}
-            className={view === id ? 'is-active' : ''}
-            data-testid={`wb-nav-${id}`}
-            onClick={() => setView(id)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
+      {connected && error && view !== 'chat' && <p className="wb-error" role="status">{error}</p>}
       {view === 'chat' && (
         <ChatPanel controller={controller} onWorkspace={onWorkspace} />
       )}
 
       {view === 'resources' && <ResourcePanel controller={controller} />}
 
-      {view === 'activity' && <ActivityPanel controller={controller} />}
+      {view === 'trace' && <ActivityPanel controller={controller} />}
+      {view === 'settings' && <div className="wb-resource"><SettingsTab controller={controller} /></div>}
 
       {removeSource && (
         <div

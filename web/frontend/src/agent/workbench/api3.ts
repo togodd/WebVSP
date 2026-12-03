@@ -19,6 +19,7 @@ export interface A3Thread {
   title: string
   status: string
   last_seq: number
+  updated_at?: string
 }
 
 export type TaskStageStatus = 'pending' | 'in_progress' | 'completed'
@@ -132,6 +133,107 @@ export interface ProviderDraft {
   api_key?: string
   retry: 'default' | 'never' | 'always'
   models: { id: string; label: string }[]
+}
+
+export type MemoryKind = 'preference' | 'decision' | 'assumption' | 'fact'
+export interface A3Memory {
+  id: string
+  text: string
+  kind: string
+  status: string
+  source_thread_title?: string | null
+  created_at?: string
+}
+
+export type TraceKind = 'llm' | 'tool' | 'solver' | 'guard' | 'error'
+export interface TraceStep {
+  id: string
+  seq: number
+  kind: TraceKind
+  title: string
+  tool: string | null
+  status: string
+  duration_ms: number
+  tokens: number
+  cached_tokens: number
+  input: unknown
+  output: unknown
+  context: Record<string, unknown>
+}
+export interface TraceTurn {
+  index: number
+  run_id: string | null
+  user_text: string
+  started_at: string
+  duration_ms: number
+  llm_calls: number
+  tool_calls: number
+  solver_calls: number
+  steps: TraceStep[]
+}
+export interface TraceSummary {
+  total_duration_ms: number
+  turn_count: number
+  step_count: number
+  prompt_tokens: number
+  completion_tokens: number
+  cached_tokens: number
+  cache_hit_rate: number
+}
+export interface ThreadTrace {
+  thread_id: string
+  last_seq: number
+  turns: TraceTurn[]
+  summary: TraceSummary
+}
+export interface CatalogModel { id: string; label: string; capabilities: string[] }
+export interface ProviderCatalogItem {
+  id: string
+  name: string
+  kind: 'openai_compat' | 'ollama'
+  base_url: string
+  default_model: string
+  enabled: boolean
+  active: boolean
+  key_present: boolean
+  key_hint: string
+  models: CatalogModel[]
+  fixed: boolean
+}
+export type NamedProviderDraft = Pick<ProviderCatalogItem, 'name' | 'kind' | 'base_url' | 'default_model' | 'enabled'> & {
+  api_key?: string
+  models?: CatalogModel[]
+  activate?: boolean
+}
+export type EmbedderMode = 'openai_compat' | 'ollama' | 'lexical'
+export interface EmbedderDraft {
+  mode: EmbedderMode
+  base_url: string
+  model: string
+  dim?: number
+  api_key?: string
+  reuse_provider_id?: string
+}
+export interface EmbedderConfig extends Omit<EmbedderDraft, 'api_key' | 'reuse_provider_id'> {
+  dim: number
+  key_present: boolean
+  key_hint: string
+  active_provider: string
+  vectors: boolean
+  reindex_recommended?: boolean
+}
+export type PolicyChoice = 'allow' | 'ask' | 'deny'
+export interface PolicyDraft {
+  project_id: string
+  readonly_compute: 'allow'
+  isolated_modeling: 'allow' | 'ask'
+  workspace_write: PolicyChoice
+  live_model_edit: PolicyChoice
+}
+export type PermissionDomain = Exclude<keyof PolicyDraft, 'project_id'>
+export interface PermissionPolicy extends PolicyDraft {
+  domains: Record<PermissionDomain, { zh: string; en: string; capabilities: { zh: string[]; en: string[] } }>
+  grants_count: number
 }
 
 export const agent3 = {
@@ -279,7 +381,7 @@ export const agent3 = {
   saveProvider: (draft: ProviderDraft) =>
     request<ProviderInfo>('/api/agent3/provider',
       { method: 'PUT', body: JSON.stringify(draft) }),
-  testProvider: (draft: Partial<Pick<ProviderDraft, 'base_url' | 'model' | 'api_key'>> & { reasoning_effort?: ReasoningEffort } = {}) =>
+  testProvider: (draft: Partial<Pick<ProviderDraft, 'base_url' | 'model' | 'api_key'>> & { reasoning_effort?: ReasoningEffort; provider_id?: string } = {}) =>
     request<{ ok: boolean; latency_ms: number; model: string; reasoning_effort: string; via_proxy: boolean }>(
       '/api/agent3/provider/test', { method: 'POST', body: JSON.stringify(draft) }),
   switchProvider: (model: string) =>
@@ -288,15 +390,37 @@ export const agent3 = {
   forgetMemory: (id: string) =>
     request<{ ok: boolean }>(`/api/agent3/memory/${id}/forget`, { method: 'POST' }),
   memory: (projectId: string) =>
-    request<{ id: string; text: string; kind: string; status: string; created_at?: string }[]>(
+    request<A3Memory[]>(
       `/api/agent3/memory?project_id=${encodeURIComponent(projectId)}`),
   addMemory: (projectId: string, kind: string, text: string) =>
     request<{ id: string; text: string; kind: string; status: string }>('/api/agent3/memory', {
       method: 'POST',
       body: JSON.stringify({ project_id: projectId, kind, text, auto_approve: true }),
     }),
-  decideMemory: (id: string, approved: boolean) =>
+  decideMemory: (id: string, approved: boolean, edits?: { text: string; kind: MemoryKind }) =>
     request<{ ok: boolean }>(`/api/agent3/memory/${id}/decide`, {
-      method: 'POST', body: JSON.stringify({ approved }),
+      method: 'POST', body: JSON.stringify({ approved, ...edits }),
     }),
+  trace: (threadId: string) =>
+    request<ThreadTrace>(`/api/agent3/threads/${threadId}/trace`),
+  extractMemory: (threadId: string) =>
+    request<{ created: A3Memory[]; skipped: number }>(`/api/agent3/threads/${threadId}/extract-memory`, { method: 'POST' }),
+  providers: () => request<ProviderCatalogItem[]>('/api/agent3/providers'),
+  saveNamedProvider: (id: string, input: NamedProviderDraft) =>
+    request<ProviderCatalogItem>(`/api/agent3/providers/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(input) }),
+  fetchModels: (input: { provider_id?: string; base_url?: string; api_key?: string }) =>
+    request<{ models: CatalogModel[] }>('/api/agent3/provider/fetch-models', { method: 'POST', body: JSON.stringify(input) }),
+  embedderConfig: () => request<EmbedderConfig>('/api/agent3/embedder/config'),
+  saveEmbedder: (input: EmbedderDraft) =>
+    request<EmbedderConfig>('/api/agent3/embedder/config', { method: 'PUT', body: JSON.stringify(input) }),
+  testEmbedder: (input: EmbedderDraft) =>
+    request<{ ok: boolean; dim: number; latency_ms: number; mode: EmbedderMode; model: string }>(
+      '/api/agent3/embedder/test', { method: 'POST', body: JSON.stringify(input) }),
+  permissions: (projectId: string) =>
+    request<PermissionPolicy>(`/api/agent3/permissions?project_id=${encodeURIComponent(projectId)}`),
+  savePermissions: (input: PolicyDraft) =>
+    request<PermissionPolicy>('/api/agent3/permissions', { method: 'PUT', body: JSON.stringify(input) }),
+  resetPermissions: (projectId: string, clearGrants = false) =>
+    request<PermissionPolicy>(`/api/agent3/permissions/reset?project_id=${encodeURIComponent(projectId)}&clear_grants=${clearGrants}`, { method: 'POST' }),
+
 }

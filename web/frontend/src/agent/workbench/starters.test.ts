@@ -15,7 +15,7 @@ describe('contextual workbench starters', () => {
       geometryCount: 3, l, selected: { id: 'wing-1', name: 'Main wing', type: 'Wing' },
     })
     expect(starters[0].id).toBe('optimize-selected')
-    expect(starters[0].label).toContain('Main wing')
+    expect(starters[0].label).toBe('Optimize selected part')
     expect(starters[0].prompt).toContain('wing-1')
     expect(starters).toHaveLength(5)
     expect(starters[0].prompt).toMatch(/mass and aerodynamics/)

@@ -8,12 +8,15 @@ import { CollapsedToolGroup } from './CollapsedToolGroup'
 import { groupReplyParts } from './toolTrail'
 import { TurnDeliverableCard } from './TurnDeliverableCard'
 import { useStore } from '../../store'
+import { selectionMetrics } from '../../viewport/selectionHud'
+import { CadIcon } from './CadIcon'
+import { ComposerPlusMenu } from './ComposerPlusMenu'
+import { useSelectedGeometry } from './useSelectedGeometry'
 import { workbenchStarters } from './starters'
 import { LiveContextStrip } from './LiveContextStrip'
 import { recoveryFromParts, recoveryFromRequest, type Recovery } from './recovery'
 import { ErrorRecoveryCard } from './ErrorRecoveryCard'
 import type { AgentThreadController } from './useAgentThread'
-import { primaryGeometryId } from './browserContext'
 import { ReasoningSwitch } from './ReasoningSwitch'
 import { useReasoning } from './reasoning'
 import { useAgent } from '../store'
@@ -30,25 +33,20 @@ export function ChatPanel({
     projectId,
     l,
     thread,
-    events,
-    task,
     transcript,
     draft,
     setDraft,
     error,
     sendError,
     setView,
-    setResourceTab,
+    setSettingsTab,
+    connected,
     usage,
     attachments,
     setAttachments,
-    attachMenu,
-    setAttachMenu,
     atBottom,
     setAtBottom,
     streamRef,
-    attachRef,
-    attachScope,
     stopping,
     pendingUser,
     sending,
@@ -64,11 +62,10 @@ export function ChatPanel({
     turns,
     steps,
     totalTokens,
-    contextPercent,
   } = controller
   const inputRef = useRef<HTMLTextAreaElement>(null)
-  const openProvider = () => { setView('resources'); setResourceTab('provider') }
-  const openActivity = () => setView('activity')
+  const openProvider = () => { setSettingsTab('llm'); setView('settings') }
+  const openActivity = () => setView('trace')
   const handleRecovery = ({ action, suggestion }: Recovery) => {
     if (action === 'provider') return openProvider()
     if (action === 'activity') return openActivity()
@@ -90,7 +87,7 @@ export function ChatPanel({
     inputRef.current?.focus()
   }
   const starterGeometryCount = useStore(state => state.tree?.geoms.length ?? 0)
-  const starterSelection = useStore(state => state.geomsById[primaryGeometryId(state) ?? ''])
+  const { selected: starterSelection, dimensions } = useSelectedGeometry()
   const starters = workbenchStarters({
     geometryCount: starterGeometryCount,
     selected: starterSelection
@@ -112,14 +109,20 @@ export function ChatPanel({
           )
         }}
       >
-        {events.length === 0 && !task && (
-          <div className="wb-starters">
-            <b>{l('飞行器设计工作台', 'Aircraft design workbench')}</b>
-            <p>{l('选择一个起点，补充需求后发送。', 'Choose a starting point, add your requirements, then send.')}</p>
-            {starters.map((starter, index) => <button type="button" key={starter.id}
-              className={index === 0 ? 'is-priority' : ''} onClick={() => setDraft(starter.prompt)}>
-              <span><b>{starter.label}</b><small>{starter.prompt}</small></span><span aria-hidden="true">↗</span>
-            </button>)}
+        {!transcript.length && !pendingVisible && (
+          <div className="wb-starters" data-testid="wb-starters">
+            <div className="wb-starter-logo"><CadIcon name="cube" size={34} /><b>WebVSP Agent</b></div>
+            {starterSelection && <code className="wb-starter-selection">
+              {[starterSelection.name, ...selectionMetrics(starterSelection.type, dimensions, l)
+                .map(metric => `${metric.label}=${metric.value}`)].join(' · ')}
+            </code>}
+            <div className="wb-starter-grid">
+              {starters.map((starter, index) => <button type="button" key={starter.id}
+                className={index === 0 && starterGeometryCount > 0 ? 'is-priority' : ''}
+                onClick={() => { setDraft(starter.prompt); inputRef.current?.focus() }}>
+                <CadIcon name={starter.icon} /><span>{starter.label}</span>
+              </button>)}
+            </div>
           </div>
         )}
         {transcript.map((entry) => {
@@ -153,7 +156,7 @@ export function ChatPanel({
                     l={l}
                     projectId={projectId}
                     onWorkspace={onWorkspace}
-                    onOpen={() => setView('activity')}
+                    onOpen={() => setView('trace')}
                   />
                 ) : part.kind === 'tool' ? (
                   <InlineToolCall
@@ -167,7 +170,7 @@ export function ChatPanel({
                     l={l}
                     projectId={projectId}
                     onWorkspace={onWorkspace}
-                    onOpen={() => setView('activity')}
+                    onOpen={() => setView('trace')}
                   />
                 ) : (
                   <Fragment key={part.event.seq}>
@@ -200,7 +203,7 @@ export function ChatPanel({
         )}
       </div>
       {sendRecovery ? <ErrorRecoveryCard recovery={sendRecovery} l={l} onActivity={openActivity} onAction={handleRecovery} />
-        : error && <div className="wb-error">{error}</div>}
+        : connected && error && <div className="wb-error">{l('操作失败', 'Action failed')}</div>}
       {dockableTask && (
         <div className="wb-todo-dock" data-testid="wb-todo-dock">
           <TaskProgress
@@ -224,7 +227,7 @@ export function ChatPanel({
                   className="wb-compose-chip"
                   title={attachment.content_type}
                 >
-                  {attachment.kind === 'image' ? '◉ ' : ''}
+                  <CadIcon name="file" />
                   {attachment.name}
                   <button
                     type="button"
@@ -242,7 +245,7 @@ export function ChatPanel({
                       )
                     }
                   >
-                    ×
+                    <CadIcon name="close" />
                   </button>
                 </span>
               ))}
@@ -255,8 +258,8 @@ export function ChatPanel({
             value={draft}
             aria-label={l('Agent 消息', 'Message to agent')}
             placeholder={l(
-              '继续告诉 Agent 做什么，Enter 发送，Shift+Enter 换行…',
-              'Tell the agent what to do next. Enter sends, Shift+Enter adds a line.',
+              '输入设计任务或问题…',
+              'Ask or describe a design task…',
             )}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
@@ -271,58 +274,11 @@ export function ChatPanel({
             }}
           />
           <div className="wb-compose-actions">
-            <div className="wb-attach">
-              <button
-                type="button"
-                className="wb-attach-button"
-                aria-label={l('添加附件', 'Add attachment')}
-                title={l('附件或加入知识库', 'Attach or add to knowledge')}
-                aria-expanded={attachMenu}
-                onClick={() => setAttachMenu((value) => !value)}
-              >
-                <svg
-                  viewBox="0 0 20 20"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  aria-hidden="true"
-                >
-                  <path d="M10 4v12M4 10h12" />
-                </svg>
-              </button>
-              {attachMenu && (
-                <div className="wb-attach-menu" role="menu">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      attachScope.current = 'session'
-                      setAttachMenu(false)
-                      attachRef.current?.click()
-                    }}
-                  >
-                    {l('仅当前会话', 'This session only')}
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      attachScope.current = 'knowledge'
-                      setAttachMenu(false)
-                      attachRef.current?.click()
-                    }}
-                  >
-                    {l('加入知识库', 'Add to knowledge')}
-                  </button>
-                </div>
-              )}
-            </div>
-            <span className="wb-compose-hint">
-              {l('附件或加入知识库', 'Attach or add to knowledge')}
-            </span>
+            <ComposerPlusMenu controller={controller} selection={starterSelection?.name} insert={mention} />
             <span className="wb-compose-spacer" aria-hidden="true" />
-            <ReasoningSwitch l={l} />
+            <ReasoningSwitch l={l} compact />
+            <button type="button" className="wb-meta-model" onClick={openProvider}
+              title={l('打开模型设置', 'Open model settings')}>{model?.model ?? l('模型', 'Model')}</button>
             <button
               type="button"
               className={`wb-send${running ? ' is-running' : ''}`}
@@ -344,57 +300,20 @@ export function ChatPanel({
               }
               onClick={() => void (running ? stopRun() : send())}
             >
-              {running ? (
-                <span className="wb-send-stop" aria-hidden="true" />
-              ) : (
-                <svg
-                  viewBox="0 0 20 20"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M10 15V5m0 0-4 4m4-4 4 4" />
-                </svg>
-              )}
+              <CadIcon name={running ? 'stop' : 'send'} />
             </button>
           </div>
-          <div className="wb-compose-meta" data-testid="composer-meta">
-            <span
-              className={`wb-meta-status s-${statusKey}`}
-              data-testid="composer-status"
-            >
-              ● {l(...statusText(statusKey))}
-            </span>
-            <span className="wb-meta-item">
-              {l(`${turns} 轮`, `${turns} turns`)}
-            </span>
-            <span className="wb-meta-item">
-              {l(`${steps} 工具调用`, `${steps} tool calls`)}
-            </span>
-            <span className="wb-meta-item">{formatTokens(totalTokens)}</span>
-            {usage?.latency_p50_ms != null && (
-              <span className="wb-meta-item">
-                P50 {Math.round(usage.latency_p50_ms)} ms
+          {(running || turns > 0 || steps > 0) && (
+            <div className="wb-compose-meta" data-testid="composer-meta">
+              <span className={`wb-meta-status s-${statusKey}`} data-testid="composer-status">
+                {l(...statusText(statusKey))}
               </span>
-            )}
-            {contextPercent != null && (
-              <span className="wb-meta-item">
-                {l('上下文', 'Context')} {contextPercent}%
-              </span>
-            )}
-            <span className="wb-compose-spacer" aria-hidden="true" />
-            <button
-              type="button"
-              className="wb-meta-model"
-              onClick={openProvider}
-              title={l('打开模型设置', 'Open model settings')}
-            >
-              {model?.model ?? l('模型设置', 'Model')}
-            </button>
-          </div>
+              {turns > 0 && <span>{l(`${turns} 轮`, `${turns} turns`)}</span>}
+              {steps > 0 && <span>{l(`${steps} 工具调用`, `${steps} tool calls`)}</span>}
+              {turns > 0 && totalTokens > 0 && <span>{formatTokens(totalTokens)}</span>}
+              {turns > 0 && usage?.latency_p50_ms != null && <span>P50 {Math.round(usage.latency_p50_ms)} ms</span>}
+            </div>
+          )}
         </div>
       </footer>
     </>

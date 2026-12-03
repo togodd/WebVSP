@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { agent3, type A3Grant, type A3Skill } from './api3'
 
 export type ResourceTab = 'knowledge' | 'skills' | 'memory' | 'provider'
@@ -60,6 +60,13 @@ export function useAgentResources(projectId: string | null, open: boolean, view:
   >(null)
 
   const fileRef = useRef<HTMLInputElement>(null)
+  const activeProject = useRef(projectId)
+  useEffect(() => { activeProject.current = projectId }, [projectId])
+  const refreshMemory = useCallback(async () => {
+    if (!projectId) return
+    const memory = await agent3.memory(projectId).catch(() => undefined)
+    if (memory && activeProject.current === projectId) setResource(current => ({ ...current, memory }))
+  }, [projectId])
   const refreshResources = async () => {
     if (!projectId) return
     const [skills, memory, sources, grants] = await Promise.all([
@@ -160,6 +167,7 @@ export function useAgentResources(projectId: string | null, open: boolean, view:
     setRemoveSource,
     fileRef,
     refreshResources,
+    refreshMemory,
     pickFile,
     startUpload,
     onFileChosen,

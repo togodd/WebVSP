@@ -49,9 +49,10 @@ export function useAgentThread({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [sendError, setSendError] = useState<unknown>()
-  const [view, setView] = useState<'chat' | 'resources' | 'activity'>('chat')
+  const [view, setView] = useState<'chat' | 'trace' | 'resources' | 'settings'>('chat')
+  const [settingsTab, setSettingsTab] = useState<'llm' | 'embedder' | 'permissions'>('llm')
   const resources = useAgentResources(projectId, open, view)
-  const { usage, setUsage, startUpload } = resources
+  const { usage, setUsage, startUpload, refreshMemory } = resources
   const [attachments, setAttachments] = useState<A3Attachment[]>([])
   const [attachMenu, setAttachMenu] = useState(false)
   const [activityFilter, setActivityFilter] = useState<'all' | 'tools' | 'approvals' | 'errors'>(
@@ -226,6 +227,7 @@ export function useAgentThread({
           if (paths) void useWorkspaceFiles.getState().refreshFromAgent(paths)
         }
         if (event.type === 'user_message') confirmDelivery(event)
+        if (event.type === 'memory_proposed') void refreshMemory()
         if (event.type === 'error') setRunActive(false)
         else if (event.type === 'task_progress') {
           const nextTask = (event.payload as { task?: A3Task }).task
@@ -349,7 +351,7 @@ export function useAgentThread({
       source?.close()
       window.clearTimeout(retry)
     }
-  }, [open, thread?.id, merge, projectId, setUsage])
+  }, [open, thread?.id, merge, projectId, refreshMemory, setUsage])
   const loadThreads = useCallback(async () => {
     if (!projectId) return
     try {
@@ -360,6 +362,9 @@ export function useAgentThread({
   }, [projectId])
   const switchThread = async (next: A3Thread) => {
     if (activeThreadId.current === next.id || sending.current) return
+    setDraft('')
+    setAttachments([])
+    setAttachMenu(false)
     selectThread(next)
     const generation = threadGeneration.current
     localStorage.setItem(THREAD_KEY, next.id)
@@ -376,42 +381,37 @@ export function useAgentThread({
     void loadThreads()
   }
   const newThread = async () => {
-    if (!projectId) return
-    const created = await agent3.createThread(projectId, l('工程会话', 'Engineering thread'))
-    await switchThread(created)
+    if (!projectId || sending.current || busy) return
+    setBusy(true)
+    try {
+      const created = await agent3.createThread(projectId, l('新会话', 'New thread'))
+      await switchThread(created)
+      setView('chat')
+    } catch {
+      setError(l('会话创建失败', 'Could not create thread'))
+    } finally {
+      setBusy(false)
+    }
   }
-  const renameThread = async () => {
-    if (!thread) return
-    const next = window.prompt(l('会话名称', 'Thread name'), thread.title)
-    if (!next || !next.trim() || next.trim() === thread.title) return
-    const updated = await agent3.rename(thread.id, next.trim())
-    setThread(updated)
+  const renameThread = async (target: A3Thread, title: string) => {
+    const trimmed = title.trim()
+    if (!trimmed || trimmed === target.title) return
+    const updated = await agent3.rename(target.id, trimmed)
+    setThread(current => current?.id === updated.id ? updated : current)
     await loadThreads()
   }
-  const deleteThread = async () => {
-    if (!thread) return
-    if (
-      !window.confirm(
-        l(
-          `删除「${thread.title}」？事件记录也会删除。`,
-          `Delete "${thread.title}" and its events?`,
-        ),
-      )
-    )
-      return
+  const deleteThread = async (target: A3Thread) => {
+    if (!window.confirm(l(`删除「${target.title}」？`, `Delete “${target.title}”?`))) return
     try {
-      await agent3.remove(thread.id)
-      localStorage.removeItem(THREAD_KEY)
-      const remaining = await agent3.threads(projectId ?? '').catch(() => [])
+      await agent3.remove(target.id)
+      const remaining = await agent3.threads(projectId ?? '')
       setThreads(remaining)
-      if (remaining.length) {
-        await switchThread(remaining[0])
-      } else if (projectId) {
-        const created = await agent3.createThread(projectId, l('工程会话', 'Engineering thread'))
-        await switchThread(created)
-      }
-    } catch (caught) {
-      setError(String(caught))
+      if (activeThreadId.current !== target.id) return
+      saveConnection(THREAD_KEY, null)
+      if (remaining.length) await switchThread(remaining[0])
+      else if (projectId) await switchThread(await agent3.createThread(projectId, l('新会话', 'New thread')))
+    } catch {
+      setError(l('会话删除失败', 'Could not delete thread'))
     }
   }
   const resumeRun = async () => {
@@ -548,6 +548,13 @@ export function useAgentThread({
       setBusy(false)
     }
   }
+  const pickAttachment = (scope: 'session' | 'knowledge') => {
+    attachScope.current = scope
+    if (attachRef.current) {
+      attachRef.current.value = ''
+      attachRef.current.click()
+    }
+  }
   const onAttachChosen = async (files?: FileList | null) => {
     if (!files?.length) return
     // A fresh conversation has no thread yet; attachments belong to one, so create it
@@ -569,7 +576,7 @@ export function useAgentThread({
       const results = await Promise.all(
         Array.from(files).map((file) => agent3.attach(active.id, file)),
       )
-      setAttachments((current) => [...current, ...results])
+      if (activeThreadId.current === active.id) setAttachments((current) => [...current, ...results])
       setAttachMenu(false)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught))
@@ -653,6 +660,9 @@ export function useAgentThread({
     setError,
     view,
     setView,
+    settingsTab,
+    setSettingsTab,
+    connect,
     attachments,
     setAttachments,
     attachMenu,
@@ -663,7 +673,7 @@ export function useAgentThread({
     setAtBottom,
     streamRef,
     attachRef,
-    attachScope,
+    pickAttachment,
     stopping,
     pendingUser,
     sending,
