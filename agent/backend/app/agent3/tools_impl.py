@@ -128,7 +128,7 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         if task is None or task['project_id'] != project_id:
             raise ToolError('An active project task is required', code='PACK_TASK_REQUIRED')
         packs.verify_locks(task['locked_packs'])
-        names = {lock['id'] for lock in task['locked_packs']} | set(str(args['name']).split(','))
+        names = {lock['id'] for lock in task['locked_packs']} | {name.strip() for name in str(args['name']).split(',')}
         try:
             composed = packs.compose(names)
             task = tasks.lock_packs(task['id'], composed['locked_packs'], expected_version=task['version'])

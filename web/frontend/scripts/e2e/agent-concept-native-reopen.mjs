@@ -55,10 +55,12 @@ export async function nativeReopen(input) {
           for (const v of await readParameters(await call('xsecParmIDs', section))) {
             if (['Camber','CamberLoc','ThickChord'].includes(v.name)) values[v.name] = v.value
           }
-          airfoils.push({ surface_index, section_index, shape: await call('liveXSecShape', section), ...values })
+          const shape = await call('liveXSecShape', section)
+          const cst = shape === 13 ? { cst_coefficients: { upper: await api('GetUpperCSTCoefs','L',section), lower: await api('GetLowerCSTCoefs','L',section) } } : {}
+          airfoils.push({ surface_index, section_index, shape, ...values, ...cst })
         }
       }
-      if (g.type.toLowerCase() === 'fuselage') {
+      if (['fuselage', 'stack'].includes(g.type.toLowerCase())) {
         const surfaces = await call('geomXSecs', g.id)
         for (const surface of surfaces) for (const section of surface.xsecs) {
           const values = {}
@@ -69,7 +71,9 @@ export async function nativeReopen(input) {
           // section parameters are named Ellipse_Width / Ellipse_Height.
           const width = await call('liveXSecWidth', section).catch(() => null)
           const height = await call('liveXSecHeight', section).catch(() => null)
-          xsecs.push({ shape: await call('liveXSecShape', section), Width: width, Height: height, ...values })
+          const shape = await call('liveXSecShape', section)
+          const edit = shape === 11 ? { edit_curve: { u: await api('GetEditXSecUVec','L',section), points: await call('liveEditXSecCtrl',section,'1') } } : {}
+          xsecs.push({ id: section, shape, Width: width, Height: height, ...values, ...edit })
         }
       }
       const mainSurfaces = await call('liveNumMainSurfs', g.id)
@@ -82,7 +86,15 @@ export async function nativeReopen(input) {
         ])
         bounding_boxes.push({ min, max })
       }
-      geometry.push({ ...g, parameters, native_parameters, airfoils, subsurfaces, xsecs,
+      const extended = {}
+      if (g.type.toLowerCase() === 'gear') {
+        extended.bogies = []
+        for (const id of await api('GetAllBogies','Vs',g.id)) extended.bogies.push({ id, parameters: await readParameters(await api('FindContainerParmIDs','Vs',id)) })
+      }
+      if (g.type.toLowerCase() === 'stack' && native_parameters.some(p=>p.name==='GeomIOType'&&p.value!==0)) {
+        extended.engine_faces = Object.fromEntries(await Promise.all(['InletFace','InletLip','OutletFace','OutletLip'].map(async face=>[face,await api('GetEngine'+face+'XSecID','S',g.id)])))
+      }
+      geometry.push({ ...g, parameters, native_parameters, airfoils, subsurfaces, xsecs, ...extended,
         ...(bounds ? { bounding_boxes } : {}),
         instance_count: mainSurfaces > 0 && totalSurfaces % mainSurfaces === 0 ? totalSurfaces / mainSurfaces : null })
     }
@@ -99,11 +111,13 @@ export async function nativeReopen(input) {
       }
       controls.push({ id, name: await api('GetVSPAEROControlGroupNameByID', 'S', id), parameters })
     }
+    const actuator_disks=[]
+    for(const id of await api('GetActuatorDiskIDVec','V0')) actuator_disks.push({id,geom_id:await api('GetActuatorDiskGeomID','S',id),parameters:await readParameters(await api('FindContainerParmIDs','Vs',id))})
     const sets=[]
     const count=await call('liveNumSets')
     if(!Number.isInteger(count)||count<3||count>1000) throw Error('Invalid native set count')
     for(let i=3;i<count;i++) sets.push({index:i,name:await call('liveSetName','','',i),geometry_ids:(await call('liveGeomSetAtIndex','','',i)).sort()})
-    return { named_sets:sets, control_groups: controls, vspaero_settings: settings, geometry_count: geometry.length, geometries: geometry, oracle_version: 'native-reopen-all-parameters-sets-controls-v5' }
+    return { actuator_disks, named_sets:sets, control_groups: controls, vspaero_settings: settings, geometry_count: geometry.length, geometries: geometry, oracle_version: 'native-reopen-all-parameters-sets-controls-v5' }
   } finally {
     clearInterval(timer)
     for (const p of pending.values()) clearTimeout(p.timer)

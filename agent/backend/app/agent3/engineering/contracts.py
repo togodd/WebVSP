@@ -347,6 +347,11 @@ class BrowserDimension(Strict):
     section_id: Identifier | None = None
 
 
+class InspectionCst(Strict):
+    upper: list[Number] = Field(min_length=2, max_length=32)
+    lower: list[Number] = Field(min_length=2, max_length=32)
+
+
 class InspectionAirfoil(Strict):
     surface: int = Field(ge=0)
     station: int = Field(ge=0)
@@ -356,6 +361,8 @@ class InspectionAirfoil(Strict):
     Camber: Number | None = None
     CamberLoc: Number | None = None
     ThickChord: Number | None = None
+    parameters: dict[str, Number] | None = None
+    cst_coefficients: InspectionCst | None = None
 
 
 class InspectionSubsurface(Strict):
@@ -365,10 +372,44 @@ class InspectionSubsurface(Strict):
     range: dict[str, Number]
 
 
+class InspectionSection(Strict):
+    id: Identifier
+    surface: int = Field(ge=0)
+    station: int = Field(ge=0)
+    shape: int
+    width: Number = Field(ge=0)
+    height: Number = Field(ge=0)
+    parameters: dict[str, Number]
+
+
+class InspectionBounds(Strict):
+    min: list[Number] = Field(min_length=3, max_length=3)
+    max: list[Number] = Field(min_length=3, max_length=3)
+
+
+class InspectionJoint(Strict):
+    axis: int = Field(ge=0, le=2)
+    angle_deg: Number
+    translation: Number
+    children: list[Identifier] = Field(max_length=128)
+
+
+class InspectionBogie(Strict):
+    id: Identifier
+    parameters: dict[str, Number]
+
+
 class SemanticGeometry(Strict):
     type: Identifier
     dimensions: dict[str, Number]
     mass_properties: dict[str, Number]
+    sections: list[InspectionSection] | None = Field(default=None, max_length=32)
+    engine_model: dict[str, Number] | None = None
+    engine_faces: dict[str, str] | None = None
+    joint: InspectionJoint | None = None
+    bounds: list[InspectionBounds] | None = Field(default=None, max_length=16)
+    bogies: list[InspectionBogie] | None = Field(default=None, max_length=8)
+    scope: str | None = Field(default=None, max_length=400)
     drivers: dict[str, dict[str, Number]] | None = None
     airfoils: list[InspectionAirfoil] | None = Field(default=None, max_length=32)
     subsurfaces: list[InspectionSubsurface] | None = Field(default=None, max_length=32)

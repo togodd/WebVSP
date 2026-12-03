@@ -156,7 +156,9 @@ def test_zero_blueprint_composition_native_freeze_and_per_item_evidence(service,
     assert bundle.items[0].validity.fidelity=='native_reopen_verified'
 
 
-def test_public_knowledge_pack_binding_and_resumed_lock_guard(service, monkeypatch, tmp_path):
+@pytest.mark.parametrize('names', ['wing_body_blending,image_reference_alignment',
+                                  'wing_body_blending, image_reference_alignment'])
+def test_public_knowledge_pack_binding_and_resumed_lock_guard(service, monkeypatch, tmp_path, names):
     from app.agent3.tools_impl import build_registry
     from app.agent3.model_tools import resolve_call
     from app.agent3.models import ToolCall
@@ -164,7 +166,7 @@ def test_public_knowledge_pack_binding_and_resumed_lock_guard(service, monkeypat
     task = service.runtime.tasks.ensure_task(service.runtime._thread_id, 'p', 'Runtime binding')
     registry = build_registry(service.runtime, 'p')
     call = resolve_call(registry, ToolCall(name='knowledge', arguments={
-        'action':'pack_load','name':'wing_body_blending,image_reference_alignment'}))
+        'action':'pack_load','name':names}))
     result = registry.execute(call, service.runtime._thread_id)
     assert result.ok, result.error
     assert len(result.data['locked_packs']) == 2

@@ -49,7 +49,8 @@ class CapabilityRegistry:
 
 def builtin_capabilities():
     registry = CapabilityRegistry()
-    # Geometry entries expose actual current maturity, never promise an unbuilt wrapper.
+    # Promoted only after Stage 1's five real Chromium/WASM reopen oracles.
+    verified_geometry = {'loft_body', 'multi_wing', 'flow_duct', 'rotor_unit', 'joint', 'bay', 'audit'}
     groups = {
         'analysis': ['vspaero', 'bem', 'wave_drag', 'parasite_drag', 'geometry_intersection'],
         'physics': ['mission', 'validity', 'ducted_fan'],
@@ -63,5 +64,5 @@ def builtin_capabilities():
                 permissions=['artifact', 'native', 'solver'] if family == 'analysis' else ['artifact', 'native'] if family == 'geometry' else ['read', 'artifact'],
                 cost_class='expensive' if family == 'analysis' else 'native' if family == 'geometry' else 'cheap',
                 validity_contract='Per-item evidence; geometry and visual resemblance do not validate physics.',
-                connected=family != 'geometry' and not (family == 'physics' and name == 'ducted_fan')))
+                connected=(name in verified_geometry if family == 'geometry' else not (family == 'physics' and name == 'ducted_fan'))))
     return registry

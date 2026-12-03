@@ -4,7 +4,7 @@ import { encoder, finite } from './utils'
 
 const wingDimensions = ['TotalProjectedSpan', 'TotalArea', 'TotalChord', 'TotalAR']
 const wingDrivers = ['Span', 'Area', 'Root_Chord', 'Tip_Chord', 'Taper', 'Sweep',
-  'Sweep_Location', 'Dihedral', 'Twist']
+  'Sweep_Location', 'Dihedral', 'Twist', 'InLEMode', 'OutLEMode', 'InTEMode', 'OutTEMode']
 const massKeys = ['PointMass', 'Mass_Area', 'Density']
 const vspaeroKeys = ['GeomSet', 'ThinGeomSet', 'Sref', 'bref', 'cref', 'RefFlag',
   'MachStart', 'ReCref', 'Vinf', 'Rho', 'WakeNumIter']
@@ -24,8 +24,15 @@ export interface GeometrySummary {
   dimensions: Record<string, number>
   mass_properties: Record<string, number>
   drivers?: Record<string, Record<string, number>>
-  airfoils?: Array<{ surface: number; station: number; shape: number; naca4?: string; CamberInputFlag?: number; Camber?: number; CamberLoc?: number; ThickChord?: number }>
+  airfoils?: Array<{ surface: number; station: number; shape: number; naca4?: string; CamberInputFlag?: number; Camber?: number; CamberLoc?: number; ThickChord?: number; parameters?: Record<string, number>; cst_coefficients?: { upper: number[]; lower: number[] } }>
   subsurfaces?: Array<{ id: string; name: string; type: number; range: Record<string, number> }>
+  sections?: Array<{ id: string; surface: number; station: number; shape: number; width: number; height: number; parameters: Record<string, number> }>
+  engine_model?: Record<string, number>
+  engine_faces?: Record<string, string>
+  joint?: { axis: number; angle_deg: number; translation: number; children: string[] }
+  bounds?: Array<{ min: number[]; max: number[] }>
+  bogies?: Array<{ id: string; parameters: Record<string, number> }>
+  scope?: string
   sets?: string[]
   truncated?: boolean
 }
@@ -69,14 +76,15 @@ export async function readInspectionSets(model: ModelQueries, geomIds: string[],
 
 export async function inspectGeometrySummary(model: ModelQueries, geometry: { id: string; type: string },
   catalogue?: DesignParameter[], detailed = true) {
-  const type = geometry.type.toUpperCase()
+  const nativeType = geometry.type.toUpperCase()
+  const type = nativeType === 'PROPELLER' ? 'PROP' : nativeType
   const { id } = geometry
   const [rows, subs] = await Promise.all([
     catalogue ?? model.parameterIds(id).then(model.getParms),
     model.call<string[]>('liveSubSurfs', id),
   ])
   const summary: GeometrySummary = {
-    type, dimensions: {}, mass_properties: values(rows, massKeys, 'Mass_Props'),
+    type: nativeType, dimensions: {}, mass_properties: values(rows, massKeys, 'Mass_Props'),
   }
   if (type === 'PROP') {
     summary.dimensions = {
@@ -118,18 +126,86 @@ export async function inspectGeometrySummary(model: ModelQueries, geometry: { id
           (camber === 0 || position >= 1 && position <= 9) && thickness >= 1 && thickness <= 99
           ? `${camber}${camber === 0 ? 0 : position}${String(thickness).padStart(2, '0')}`
           : undefined
-        return { surface, station, shape, ...profile, naca4 }
+        const family = values(parms, ['ThickChord', 'IdealCl', 'Series', 'A'])
+        let cst_coefficients: { upper: number[]; lower: number[] } | undefined
+        if (shape === 13) {
+          const [upper, lower] = await Promise.all([
+            model.api<number[]>('GetUpperCSTCoefs', 'L', id), model.api<number[]>('GetLowerCSTCoefs', 'L', id),
+          ])
+          if (![...upper,...lower].every(finite)) throw new Error('Invalid native CST coefficients')
+          cst_coefficients = { upper: upper.slice(0,32), lower: lower.slice(0,32) }
+          if (upper.length > 32 || lower.length > 32) summary.truncated = true
+        }
+        return { surface, station, shape, ...profile, naca4, parameters: family, ...(cst_coefficients ? {cst_coefficients} : {}) }
       }))
     } else {
       summary.dimensions = values(rows, ['Length'], 'Design')
       const sizes = await Promise.all(selected.map(({ id }) => Promise.all([
         model.call<number>('liveXSecWidth', id), model.call<number>('liveXSecHeight', id),
       ])))
+      if (detailed) summary.sections = await Promise.all(selected.map(async (entry, i) => ({
+        ...entry, shape: await model.call<number>('liveXSecShape', entry.id), width: sizes[i][0], height: sizes[i][1], parameters: {},
+      })))
       if (sizes.length) {
         summary.dimensions.Width = number(Math.max(...sizes.map(([width]) => width)))
         summary.dimensions.Height = number(Math.max(...sizes.map(([, height]) => height)))
       }
     }
+  }
+  if (type === 'BODYOFREVOLUTION') {
+    summary.dimensions = values(rows, ['Diameter', 'Angle', 'Mode', 'A0', 'Amin', 'Ae', 'AminW'], 'Design')
+    if (summary.dimensions.Mode === 0 && summary.dimensions.Amin > 0 && finite(summary.dimensions.Ae)) {
+      summary.dimensions.sigma_geom = number(summary.dimensions.Ae / summary.dimensions.Amin)
+    }
+    summary.scope = 'Native BOR geometry; sigma_geom=Ae/Amin, not duct momentum or propulsion.'
+  }
+  if (type === 'HINGE') {
+    summary.dimensions = values(rows, ['PrimaryDir', 'JointRotate', 'JointTranslate', 'JointRotateFlag', 'JointTranslateFlag'], 'Hinge')
+    const { geoms } = await model.geometryTree()
+    summary.joint = { axis: summary.dimensions.PrimaryDir, angle_deg: summary.dimensions.JointRotate,
+      translation: summary.dimensions.JointTranslate, children: geoms.filter(g => g.parent === id).map(g => g.id) }
+  }
+  if (type === 'STACK') {
+    summary.dimensions = values(rows, ['OrderPolicy'], 'Design')
+    const surfaces = await model.getSurfaces(id)
+    const stations = surfaces.flatMap((s, surface) => s.xsecs.map((id, station) => ({ id, surface, station })))
+    if (stations.length > 32) summary.truncated = true
+    summary.sections = await Promise.all(stations.slice(0, 32).map(async entry => {
+      const [shape, width, height, parameters] = await Promise.all([
+        model.call<number>('liveXSecShape', entry.id), model.call<number>('liveXSecWidth', entry.id),
+        model.call<number>('liveXSecHeight', entry.id), model.parameterIds(id, entry.id).then(model.getParms),
+      ])
+      return { ...entry, shape, width, height, parameters: values(parameters, ['XDelta', 'YDelta', 'ZDelta', 'XAbs', 'YAbs', 'ZAbs', 'XRotate', 'YRotate', 'ZRotate']) }
+    }))
+    summary.engine_model = values(rows, rows.filter(p => p.group === 'EngineModel').map(p => p.name), 'EngineModel')
+    if (summary.engine_model.GeomIOType !== 0) {
+      summary.engine_faces = Object.fromEntries(await Promise.all(['InletFace', 'InletLip', 'OutletFace', 'OutletLip'].map(async face =>
+        [face, await model.api<string>(`GetEngine${face}XSecID`, 'S', id)])))
+    }
+    summary.scope = 'Native STACK sections/EngineModel stations; areas require explicit PlanarSlice estimates.'
+  }
+  if (type === 'CONFORMAL') {
+    summary.dimensions = values(rows, ['Offset', 'OffSetEnds', 'UTrimFlag', 'UTrimMin', 'UTrimMax', 'ChordTrimFlag', 'ChordTrimMin', 'ChordTrimMax'], 'Design')
+    summary.scope = 'Native conformal envelope; no structural strength or usable volume claim.'
+  }
+  if (type === 'COBRA') {
+    summary.dimensions = values(rows, ['XradN', 'YradN', 'PowX', 'ZradNL', 'ZradNU', 'PowNL', 'PowNU', 'XlenA', 'YradA', 'ZradAL', 'ZradAU', 'PowAL', 'PowAU', 'NoseULSymm', 'AftULSymm'], 'Design')
+    summary.scope = 'Native procedural COBRA surface; no editable XSecSurf.'
+  }
+  if (type === 'GEAR') {
+    const ids = await model.api<string[]>('GetAllBogies', 'Vs', id)
+    summary.dimensions = { ...values(rows, ['m_ModelLenUnits', 'GearConfigMode'], 'Gear'), bogie_count: ids.length }
+    summary.bogies = await Promise.all(ids.slice(0, 8).map(async id => ({ id,
+      parameters: values(await model.containerParms(id), ['NumAcross', 'NumTandem', 'Spacing', 'Pitch', 'XContactPt', 'YContactPt', 'ZAboveGround', 'TireDiameter', 'TireWidth']) })))
+    if (ids.length > 8) summary.truncated = true
+  }
+  if (detailed && ['BODYOFREVOLUTION', 'STACK', 'CONFORMAL', 'COBRA', 'GEAR'].includes(type)) {
+    const count = await model.call<number>('liveNumMainSurfs', id)
+    summary.bounds = await Promise.all(Array.from({ length: Math.min(16, count) }, async (_, surface) => ({
+      min: await model.call<number[]>('liveGeomBBoxMin', id, '1', surface),
+      max: await model.call<number[]>('liveGeomBBoxMax', id, '1', surface),
+    })))
+    if (count > 16) summary.truncated = true
   }
   let control_count = 0
   if (subs.length) {
@@ -146,7 +222,7 @@ export async function inspectGeometrySummary(model: ModelQueries, geometry: { id
       }))
     }
   }
-  const part: PartSummary = { type, dimensions: summary.dimensions, control_count }
+  const part: PartSummary = { type: nativeType, dimensions: summary.dimensions, control_count }
   if (summary.airfoils?.length) part.airfoil_brief = summary.airfoils
   if (!detailed && finite(summary.mass_properties.PointMass)) {
     const [total, primary] = await Promise.all([
@@ -165,6 +241,12 @@ export function boundGeometrySummary(summary: GeometrySummary): GeometrySummary 
       delete summary.drivers[Object.keys(summary.drivers).at(-1)!]
     } else if (summary.airfoils && summary.airfoils.length > 2) {
       summary.airfoils.pop()
+    } else if (summary.sections && summary.sections.length > 2) {
+      summary.sections.pop()
+    } else if (summary.bogies?.length) {
+      summary.bogies.pop()
+    } else if (summary.bounds && summary.bounds.length > 1) {
+      summary.bounds.pop()
     } else if (summary.sets?.length) {
       summary.sets.pop()
     } else if (summary.subsurfaces?.length) {

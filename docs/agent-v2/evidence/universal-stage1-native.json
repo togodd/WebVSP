@@ -1,0 +1,2481 @@
+{
+  "baseline": "aedc42b1",
+  "runtime": "Chromium / shipped WASM / production Vite preview on 127.0.0.1:5197",
+  "schema": {
+    "count": 15,
+    "bytes": 27850,
+    "sha256": "9a248f131a8c1ef1d19823c945530ec6a2cb8386b4e217127c6f3c84bbe9b6a2",
+    "encoding": "UTF-8 compact JSON, same separators as the HTTP request",
+    "default_separators_bytes": 30300,
+    "tools": [
+      {
+        "name": "vsp_inspect",
+        "bytes": 2636
+      },
+      {
+        "name": "vsp_base",
+        "bytes": 332
+      },
+      {
+        "name": "vsp_design",
+        "bytes": 5598
+      },
+      {
+        "name": "vsp_compare",
+        "bytes": 680
+      },
+      {
+        "name": "flight_mechanics",
+        "bytes": 6353
+      },
+      {
+        "name": "engineering_math",
+        "bytes": 767
+      },
+      {
+        "name": "workspace",
+        "bytes": 1419
+      },
+      {
+        "name": "knowledge",
+        "bytes": 577
+      },
+      {
+        "name": "task_update",
+        "bytes": 1660
+      },
+      {
+        "name": "vsp_python",
+        "bytes": 381
+      },
+      {
+        "name": "vsp_analyze",
+        "bytes": 3106
+      },
+      {
+        "name": "vsp_trim",
+        "bytes": 1067
+      },
+      {
+        "name": "vsp_study",
+        "bytes": 1722
+      },
+      {
+        "name": "vsp_render",
+        "bytes": 768
+      },
+      {
+        "name": "ask_user",
+        "bytes": 768
+      }
+    ],
+    "unavailable_actions": []
+  },
+  "cases": [
+    {
+      "case": "duct_rotor",
+      "snapshot_sha256": "8699156dbfd024ef40ecf9272189518e27eaa043c377692aa26c012adb8c1b6c",
+      "length_unit": "m",
+      "area_unit": "m2",
+      "metrics": {
+        "duct_id": "GRNETGFCYP",
+        "rotor_ids": [
+          "JSWKJABNQO",
+          "WMAZZJNYYT"
+        ],
+        "A0": 3.141592653589793,
+        "Amin": 2.9436928776161353,
+        "Ae": 3.141592653589793,
+        "sigma_geom": 1.0672284046608562,
+        "radial_tip_clearance": 0.030000000000000027,
+        "axial_location": 0.23980526479752431,
+        "negative_cases": [
+          "ROTOR_TIP_CLEARANCE: -0.020000000000000018 outside (0.02, 0.04) (native throat geometry)",
+          "ROTOR_TIP_CLEARANCE: 0.13 outside (0.02, 0.04) (native throat geometry)"
+        ],
+        "actuator_disk": {
+          "disk_id": "JLRWKIPDEV",
+          "RotorDiameter": 1.875981967719769,
+          "RotorRPM": 2500,
+          "RotorCT": 0.1,
+          "RotorCP": 0.03
+        }
+      },
+      "external_requests": [],
+      "construction_readbacks": [
+        {
+          "geom_id": "GRNETGFCYP",
+          "type": "BodyOfRevolution",
+          "parent": "NONE",
+          "children": [
+            "JSWKJABNQO",
+            "WMAZZJNYYT"
+          ],
+          "parameters": [
+            {
+              "id": "DNIWZRNDMSM",
+              "name": "Mode",
+              "group": "Design",
+              "value": 0
+            },
+            {
+              "id": "IYAMJVLKSJY",
+              "name": "AminW",
+              "group": "Design",
+              "value": 0.3469114567635072
+            },
+            {
+              "id": "KJKHIRTVLOA",
+              "name": "Angle",
+              "group": "Design",
+              "value": 0
+            },
+            {
+              "id": "LVPYXAXRVHF",
+              "name": "Y_Rel_Location",
+              "group": "XForm",
+              "value": 2
+            },
+            {
+              "id": "NNXYAPIQMHQ",
+              "name": "Z_Rel_Location",
+              "group": "XForm",
+              "value": 3
+            },
+            {
+              "id": "QQVMBRNONGH",
+              "name": "A0",
+              "group": "Design",
+              "value": 3.141592653589793
+            },
+            {
+              "id": "TXQRFSGOFAG",
+              "name": "ThickChord",
+              "group": "XSecCurve",
+              "value": 0.08
+            },
+            {
+              "id": "VWCYUOOAXUI",
+              "name": "X_Rel_Location",
+              "group": "XForm",
+              "value": 1
+            },
+            {
+              "id": "XFZSXUPGGLX",
+              "name": "Ae",
+              "group": "Design",
+              "value": 3.141592653589793
+            },
+            {
+              "id": "XSMQAEWZBTS",
+              "name": "Amin",
+              "group": "Design",
+              "value": 2.9436928776161353
+            },
+            {
+              "id": "ZAZQRMKOQTC",
+              "name": "Diameter",
+              "group": "Design",
+              "value": 2
+            }
+          ],
+          "bounding_boxes": [
+            {
+              "min": [
+                1,
+                0.9679614884917078,
+                1.9679614884917078
+              ],
+              "max": [
+                1.8,
+                3.032038511508292,
+                4.032038511508292
+              ]
+            }
+          ],
+          "sections": []
+        },
+        {
+          "geom_id": "JSWKJABNQO",
+          "type": "Propeller",
+          "parent": "GRNETGFCYP",
+          "children": [],
+          "parameters": [
+            {
+              "id": "BLOFUNSWAFW",
+              "name": "NumBlade",
+              "group": "Design",
+              "value": 3
+            },
+            {
+              "id": "DJZEUUEQOXB",
+              "name": "Diameter",
+              "group": "Design",
+              "value": 1.875981967719769
+            },
+            {
+              "id": "GOIHFEEBHFV",
+              "name": "PropMode",
+              "group": "Design",
+              "value": 0
+            },
+            {
+              "id": "HLVJXAWOAQG",
+              "name": "Z_Rel_Location",
+              "group": "XForm",
+              "value": 0
+            },
+            {
+              "id": "ONKLJZDEBJU",
+              "name": "ThickChord",
+              "group": "XSecCurve_2",
+              "value": 0.03
+            },
+            {
+              "id": "TBXHGOCBLYA",
+              "name": "Y_Rel_Location",
+              "group": "XForm",
+              "value": 0
+            },
+            {
+              "id": "TDPZMBOHGXB",
+              "name": "X_Rel_Location",
+              "group": "XForm",
+              "value": 0.23980526479752431
+            },
+            {
+              "id": "WHBAQWHOAUE",
+              "name": "ThickChord",
+              "group": "XSecCurve_1",
+              "value": 0.14407407407407405
+            }
+          ],
+          "bounding_boxes": [
+            {
+              "min": [
+                1.1923614369687092,
+                2.187598196771977,
+                2.908938550821512
+              ],
+              "max": [
+                1.2855919987061237,
+                2.9396810528529826,
+                3.091061418810481
+              ]
+            },
+            {
+              "min": [
+                1.1923614369687092,
+                1.4665278740042877,
+                2.157169998824768
+              ],
+              "max": [
+                1.2855919987061237,
+                1.9314219368315044,
+                2.852094380637871
+              ]
+            },
+            {
+              "min": [
+                1.1923614369687092,
+                1.466528273933285,
+                3.1479034326366238
+              ],
+              "max": [
+                1.2855919987061237,
+                1.931418149311827,
+                3.842830374600231
+              ]
+            }
+          ],
+          "sections": []
+        },
+        {
+          "geom_id": "WMAZZJNYYT",
+          "type": "Propeller",
+          "parent": "GRNETGFCYP",
+          "children": [],
+          "parameters": [
+            {
+              "id": "FORARENLLHY",
+              "name": "Z_Rel_Location",
+              "group": "XForm",
+              "value": 0
+            },
+            {
+              "id": "GPOKVBJNEAS",
+              "name": "ThickChord",
+              "group": "XSecCurve_2",
+              "value": 0.03
+            },
+            {
+              "id": "HAJGBTBWWVX",
+              "name": "NumBlade",
+              "group": "Design",
+              "value": 3
+            },
+            {
+              "id": "MYLVJFYAJOS",
+              "name": "ThickChord",
+              "group": "XSecCurve_1",
+              "value": 0.14407407407407405
+            },
+            {
+              "id": "NCJTDXQDRXU",
+              "name": "Y_Rel_Location",
+              "group": "XForm",
+              "value": 0
+            },
+            {
+              "id": "NHNFIQCCHGE",
+              "name": "Diameter",
+              "group": "Design",
+              "value": 1.875981967719769
+            },
+            {
+              "id": "SOBJFJXKJAW",
+              "name": "PropMode",
+              "group": "Design",
+              "value": 2
+            },
+            {
+              "id": "ZNEOYVILOPG",
+              "name": "X_Rel_Location",
+              "group": "XForm",
+              "value": 0.23980526479752431
+            }
+          ],
+          "bounding_boxes": [
+            {
+              "min": [
+                1.2398052647975244,
+                1.0620090161401154,
+                2.0620090161401157
+              ],
+              "max": [
+                1.2398052647975244,
+                2.9379909838598843,
+                3.9379909838598843
+              ]
+            }
+          ],
+          "sections": []
+        }
+      ],
+      "first_native_geom_ids": [
+        "GRNETGFCYP",
+        "JSWKJABNQO",
+        "WMAZZJNYYT"
+      ],
+      "second_native_geom_ids": [
+        "GRNETGFCYP",
+        "JSWKJABNQO",
+        "WMAZZJNYYT"
+      ],
+      "independent_readback_count": 2
+    },
+    {
+      "case": "joint_audit",
+      "snapshot_sha256": "2a78be11a8b6849fbb7fed084415c34446bcc75fe7c576504b15ec2037f726bd",
+      "length_unit": "m",
+      "area_unit": "m2",
+      "metrics": {
+        "joint_id": "TWJBRYGYKY",
+        "poses": {
+          "hover": {
+            "angle_deg": 90,
+            "bounds": [
+              {
+                "min": [
+                  -0.15,
+                  -0.15,
+                  -2
+                ],
+                "max": [
+                  0.15,
+                  0.15,
+                  0
+                ]
+              }
+            ]
+          },
+          "cruise": {
+            "angle_deg": 0,
+            "bounds": [
+              {
+                "min": [
+                  0,
+                  -0.15,
+                  -0.15
+                ],
+                "max": [
+                  2,
+                  0.15,
+                  0.15
+                ]
+              }
+            ]
+          }
+        },
+        "audit": {
+          "sample_poses": [
+            "hover",
+            "cruise"
+          ],
+          "pairs": [
+            {
+              "result_id": "DPTHNIB",
+              "min_distance": 3.8764137922504074,
+              "interference": false,
+              "method": "native_GeometryAnalysis_tessellated_3d",
+              "pose": "hover",
+              "part_a": "POZNCHVVES",
+              "part_b": "ZEXTLFEOCV",
+              "meets_bounds": true
+            },
+            {
+              "result_id": "BVSLLLH",
+              "min_distance": 2,
+              "interference": false,
+              "method": "native_GeometryAnalysis_tessellated_3d",
+              "pose": "cruise",
+              "part_a": "POZNCHVVES",
+              "part_b": "ZEXTLFEOCV",
+              "meets_bounds": true
+            }
+          ],
+          "area_distributions": [],
+          "edge_parallelism_deg": [
+            0,
+            45.00000000000001
+          ],
+          "edge_scope": "native surface endpoint secants or supplied 3D segments; not full curved-edge coincidence",
+          "scope": "discrete poses and explicit pairs only; no continuous collision proof"
+        }
+      },
+      "external_requests": [],
+      "construction_readbacks": [
+        {
+          "geom_id": "ZEXTLFEOCV",
+          "type": "Fuselage",
+          "parent": "NONE",
+          "children": [],
+          "parameters": [
+            {
+              "id": "AIRJHVSQAXP",
+              "name": "InletLipU",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "AZOVIZGHSNL",
+              "name": "OutletLipMode",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "BCUFPCFJGDW",
+              "name": "AutoExtensionSet",
+              "group": "EngineModel",
+              "value": 1
+            },
+            {
+              "id": "CAHMLERSYQD",
+              "name": "InletFaceIndex",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "EHDJQYYQBMO",
+              "name": "OrderPolicy",
+              "group": "Design",
+              "value": 0
+            },
+            {
+              "id": "ELLLGJWEJGC",
+              "name": "XLocPercent",
+              "group": "XSec_3",
+              "value": 1
+            },
+            {
+              "id": "FBIBMZXSJDC",
+              "name": "ExtensionDistance",
+              "group": "EngineModel",
+              "value": 10
+            },
+            {
+              "id": "FYGGNVUHJNZ",
+              "name": "OutletLipU",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "IRIUSSCJVRB",
+              "name": "GeomInType",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "IRLKIMQLYHI",
+              "name": "InletFaceU",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "JHSRZNUTSGQ",
+              "name": "GeomOutType",
+              "group": "EngineModel",
+              "value": 1
+            },
+            {
+              "id": "JXRRJHEPGWN",
+              "name": "Length",
+              "group": "Design",
+              "value": 2
+            },
+            {
+              "id": "KDYWKHZBHLV",
+              "name": "InletModeType",
+              "group": "EngineModel",
+              "value": 3
+            },
+            {
+              "id": "KJAMRZEGQVF",
+              "name": "Z_Rel_Location",
+              "group": "XForm",
+              "value": 0
+            },
+            {
+              "id": "KLWROAXVWTC",
+              "name": "OutletModeType",
+              "group": "EngineModel",
+              "value": 3
+            },
+            {
+              "id": "MFWQINCHMVU",
+              "name": "InletFaceMode",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "MIDBYKZRCOO",
+              "name": "X_Rel_Location",
+              "group": "XForm",
+              "value": 4
+            },
+            {
+              "id": "MPLMRTTIPFA",
+              "name": "OutletFaceU",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "OFCPAOEFYFH",
+              "name": "EngineShowStationsFlag",
+              "group": "EngineModel",
+              "value": 1
+            },
+            {
+              "id": "OSAMJAHCQRN",
+              "name": "XLocPercent",
+              "group": "XSec_1",
+              "value": 0.25
+            },
+            {
+              "id": "PDWWZPIKFML",
+              "name": "InletLipIndex",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "PSSZQQUJGWH",
+              "name": "OutletFaceIndex",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "RGTCXJIVCDR",
+              "name": "XLocPercent",
+              "group": "XSec_2",
+              "value": 0.75
+            },
+            {
+              "id": "RKIMFSPQZQI",
+              "name": "OutletFaceMode",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "ROHOTWMIERG",
+              "name": "XLocPercent",
+              "group": "XSec_0",
+              "value": 0
+            },
+            {
+              "id": "TEKFMIBJHSO",
+              "name": "OutletLipIndex",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "TPMLOCKIVRV",
+              "name": "Y_Rel_Location",
+              "group": "XForm",
+              "value": 0
+            },
+            {
+              "id": "UOVVDJNPZFD",
+              "name": "GeomIOType",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "XYAKXCMXZVP",
+              "name": "RotExtensionFlag",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "YBKJIVBKPPI",
+              "name": "InletLipMode",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "ZRGACEYEDIV",
+              "name": "AutoExtensionFlag",
+              "group": "EngineModel",
+              "value": 0
+            }
+          ],
+          "bounding_boxes": [
+            {
+              "min": [
+                4,
+                -0.15,
+                -0.15
+              ],
+              "max": [
+                6,
+                0.15,
+                0.15
+              ]
+            }
+          ],
+          "sections": [
+            {
+              "id": "TLPYYEVUXF",
+              "shape": 0,
+              "Width": 0,
+              "Height": 0
+            },
+            {
+              "id": "WUSERRMTGV",
+              "shape": 2,
+              "Width": 0.3,
+              "Height": 0.3
+            },
+            {
+              "id": "UWHIAJHDMQ",
+              "shape": 2,
+              "Width": 0.3,
+              "Height": 0.3
+            },
+            {
+              "id": "IVSRSIJBWG",
+              "shape": 0,
+              "Width": 0,
+              "Height": 0
+            }
+          ]
+        },
+        {
+          "geom_id": "TWJBRYGYKY",
+          "type": "Hinge",
+          "parent": "NONE",
+          "children": [
+            "POZNCHVVES"
+          ],
+          "parameters": [
+            {
+              "id": "FPNGEQVIEGA",
+              "name": "X_Rel_Location",
+              "group": "XForm",
+              "value": 0
+            },
+            {
+              "id": "KDOGRMGRZFQ",
+              "name": "PrimaryDir",
+              "group": "Hinge",
+              "value": 1
+            },
+            {
+              "id": "VKQQUODSUCK",
+              "name": "JointRotate",
+              "group": "Hinge",
+              "value": 0
+            },
+            {
+              "id": "YPWBJLSMWSZ",
+              "name": "Y_Rel_Location",
+              "group": "XForm",
+              "value": 0
+            },
+            {
+              "id": "YTTHNDBIJPJ",
+              "name": "Z_Rel_Location",
+              "group": "XForm",
+              "value": 0
+            },
+            {
+              "id": "ZMGKQYEHULE",
+              "name": "JointTranslate",
+              "group": "Hinge",
+              "value": 0
+            }
+          ],
+          "bounding_boxes": [],
+          "sections": []
+        },
+        {
+          "geom_id": "POZNCHVVES",
+          "type": "Fuselage",
+          "parent": "TWJBRYGYKY",
+          "children": [],
+          "parameters": [
+            {
+              "id": "AUDGWKIVNKF",
+              "name": "XLocPercent",
+              "group": "XSec_3",
+              "value": 1
+            },
+            {
+              "id": "BFFJMQFHKEX",
+              "name": "InletLipU",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "BOPKFAALLVH",
+              "name": "XLocPercent",
+              "group": "XSec_0",
+              "value": 0
+            },
+            {
+              "id": "BVNDZFILFZX",
+              "name": "OrderPolicy",
+              "group": "Design",
+              "value": 0
+            },
+            {
+              "id": "CQETAMJXYXI",
+              "name": "ExtensionDistance",
+              "group": "EngineModel",
+              "value": 10
+            },
+            {
+              "id": "DPMJPGGHTBC",
+              "name": "OutletLipMode",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "EGJPEYTHFLX",
+              "name": "OutletFaceIndex",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "FPYIVWLORPN",
+              "name": "OutletLipIndex",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "GENIWQMQULY",
+              "name": "Z_Rel_Location",
+              "group": "XForm",
+              "value": 0
+            },
+            {
+              "id": "GETBRGALQCM",
+              "name": "InletLipMode",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "HBAVNZIJMLU",
+              "name": "XLocPercent",
+              "group": "XSec_2",
+              "value": 0.75
+            },
+            {
+              "id": "HXDTCBGADSV",
+              "name": "OutletModeType",
+              "group": "EngineModel",
+              "value": 3
+            },
+            {
+              "id": "IAFIWIWDYVA",
+              "name": "EngineShowStationsFlag",
+              "group": "EngineModel",
+              "value": 1
+            },
+            {
+              "id": "IBFPSHLXQTL",
+              "name": "InletFaceU",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "ILYVARPSJBP",
+              "name": "InletModeType",
+              "group": "EngineModel",
+              "value": 3
+            },
+            {
+              "id": "IMYJZMHHIOZ",
+              "name": "GeomIOType",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "KACMMCRYWPM",
+              "name": "OutletFaceU",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "LPZEUCBMVJL",
+              "name": "InletFaceMode",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "NONITUTXJDX",
+              "name": "AutoExtensionSet",
+              "group": "EngineModel",
+              "value": 1
+            },
+            {
+              "id": "OAHZNOIDZBS",
+              "name": "Y_Rel_Location",
+              "group": "XForm",
+              "value": 0
+            },
+            {
+              "id": "OQWNPUFUHIK",
+              "name": "RotExtensionFlag",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "PAWNGSHMWTB",
+              "name": "AutoExtensionFlag",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "RCCZWWJMDEH",
+              "name": "OutletLipU",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "RUYWLFLRCOV",
+              "name": "GeomOutType",
+              "group": "EngineModel",
+              "value": 1
+            },
+            {
+              "id": "SUTRLERHQQS",
+              "name": "X_Rel_Location",
+              "group": "XForm",
+              "value": 0
+            },
+            {
+              "id": "VCNFNIKTDMH",
+              "name": "InletFaceIndex",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "XWLPDTUMPPB",
+              "name": "GeomInType",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "YDDPQEJKEZC",
+              "name": "OutletFaceMode",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "YMOBGWGDGAI",
+              "name": "XLocPercent",
+              "group": "XSec_1",
+              "value": 0.25
+            },
+            {
+              "id": "ZHURXQANUES",
+              "name": "InletLipIndex",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "ZJZSHUMVUKL",
+              "name": "Length",
+              "group": "Design",
+              "value": 2
+            }
+          ],
+          "bounding_boxes": [
+            {
+              "min": [
+                0,
+                -0.15,
+                -0.15
+              ],
+              "max": [
+                2,
+                0.15,
+                0.15
+              ]
+            }
+          ],
+          "sections": [
+            {
+              "id": "WLDUMMFAOK",
+              "shape": 0,
+              "Width": 0,
+              "Height": 0
+            },
+            {
+              "id": "SFFJXPOKCF",
+              "shape": 2,
+              "Width": 0.3,
+              "Height": 0.3
+            },
+            {
+              "id": "UGMDFGRGQM",
+              "shape": 2,
+              "Width": 0.3,
+              "Height": 0.3
+            },
+            {
+              "id": "FLUHKNSZDB",
+              "shape": 0,
+              "Width": 0,
+              "Height": 0
+            }
+          ]
+        }
+      ],
+      "first_native_geom_ids": [
+        "ZEXTLFEOCV",
+        "TWJBRYGYKY",
+        "POZNCHVVES"
+      ],
+      "second_native_geom_ids": [
+        "ZEXTLFEOCV",
+        "TWJBRYGYKY",
+        "POZNCHVVES"
+      ],
+      "independent_readback_count": 2
+    },
+    {
+      "case": "stack_engine",
+      "snapshot_sha256": "355940b6f51802041256d773ce0dbd9446c9fb31857df8e22db0787a9794838d",
+      "length_unit": "m",
+      "area_unit": "m2",
+      "metrics": {
+        "geom_id": "CVUIVXRTEG",
+        "engine_stations": {
+          "GeomIOType": 2,
+          "GeomInType": 0,
+          "GeomOutType": 0,
+          "InletFaceMode": 0,
+          "InletLipMode": 0,
+          "OutletFaceMode": 0,
+          "OutletLipMode": 0,
+          "InletFaceIndex": 0,
+          "InletLipIndex": 0,
+          "InletFaceU": 0,
+          "InletLipU": 0,
+          "OutletFaceIndex": 2,
+          "OutletLipIndex": 2,
+          "OutletFaceU": 1,
+          "OutletLipU": 1,
+          "EngineShowStationsFlag": 1,
+          "InletModeType": 3,
+          "OutletModeType": 3,
+          "RotExtensionFlag": 0,
+          "ExtensionDistance": 10,
+          "AutoExtensionSet": 1,
+          "AutoExtensionFlag": 0
+        },
+        "area_estimate": {
+          "result_id": "SNKPDJN",
+          "locations": [
+            -0.0001,
+            0.33326666666666677,
+            0.6666333333333335,
+            1.0000000000000002,
+            1.333366666666667,
+            1.6667333333333338,
+            2.0001
+          ],
+          "areas": [
+            0,
+            0.8395850649648998,
+            0.7107701381784515,
+            0.6127912499999999,
+            0.6126621503538968,
+            0.6124409761744608,
+            0
+          ],
+          "method": "native_PlanarSlice_tessellated_estimate",
+          "axis": [
+            1,
+            0,
+            0
+          ],
+          "measure_duct": false
+        },
+        "loop_geom_id": "XOKDMXBHZX"
+      },
+      "external_requests": [],
+      "construction_readbacks": [
+        {
+          "geom_id": "CVUIVXRTEG",
+          "type": "Stack",
+          "parent": "NONE",
+          "children": [],
+          "parameters": [
+            {
+              "id": "AHECHUOVZLA",
+              "name": "OutletModeType",
+              "group": "EngineModel",
+              "value": 3
+            },
+            {
+              "id": "AROXOAVVHXQ",
+              "name": "InletFaceMode",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "BCRDLDZAGIR",
+              "name": "InletLipU",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "CLDFAMQXXTT",
+              "name": "OutletLipMode",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "CTANLZZEDLH",
+              "name": "RotExtensionFlag",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "DCDLIHNSEIT",
+              "name": "X_Rel_Location",
+              "group": "XForm",
+              "value": 0
+            },
+            {
+              "id": "DGDNJWKYXRS",
+              "name": "InletLipMode",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "DJEFSDKAHWP",
+              "name": "InletModeType",
+              "group": "EngineModel",
+              "value": 3
+            },
+            {
+              "id": "DQNRMIZFVPY",
+              "name": "OutletFaceIndex",
+              "group": "EngineModel",
+              "value": 2
+            },
+            {
+              "id": "DZFYBUTVNKX",
+              "name": "OutletLipU",
+              "group": "EngineModel",
+              "value": 1
+            },
+            {
+              "id": "ERZANLVBKVT",
+              "name": "GeomInType",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "EWOQMFYNGFH",
+              "name": "AutoExtensionFlag",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "FBXGZBYLAML",
+              "name": "OutletFaceMode",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "FHDDJDDGUQB",
+              "name": "ZDelta",
+              "group": "XSec_2",
+              "value": 0
+            },
+            {
+              "id": "FYRUPRAESZD",
+              "name": "InletFaceU",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "GEHYKMYMDPG",
+              "name": "InletLipIndex",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "GRURDOZTHXW",
+              "name": "OrderPolicy",
+              "group": "Design",
+              "value": 0
+            },
+            {
+              "id": "GUBKALJBCQP",
+              "name": "XDelta",
+              "group": "XSec_2",
+              "value": 1
+            },
+            {
+              "id": "HDJIMTRFRUU",
+              "name": "XDelta",
+              "group": "XSec_0",
+              "value": 0
+            },
+            {
+              "id": "JEOWBJTKCLE",
+              "name": "OutletLipIndex",
+              "group": "EngineModel",
+              "value": 2
+            },
+            {
+              "id": "MKIWGBKSOGE",
+              "name": "YDelta",
+              "group": "XSec_0",
+              "value": 0
+            },
+            {
+              "id": "PDKWNEHFJGE",
+              "name": "GeomIOType",
+              "group": "EngineModel",
+              "value": 2
+            },
+            {
+              "id": "PPZJJNHVWZG",
+              "name": "Z_Rel_Location",
+              "group": "XForm",
+              "value": 0
+            },
+            {
+              "id": "QSRLEEEPMLM",
+              "name": "YDelta",
+              "group": "XSec_1",
+              "value": 0
+            },
+            {
+              "id": "QXZFUWTCFMP",
+              "name": "XDelta",
+              "group": "XSec_1",
+              "value": 1
+            },
+            {
+              "id": "RNSDGWFMRNK",
+              "name": "YDelta",
+              "group": "XSec_2",
+              "value": 0
+            },
+            {
+              "id": "STZLXHCGEXR",
+              "name": "Y_Rel_Location",
+              "group": "XForm",
+              "value": 0
+            },
+            {
+              "id": "SZXTNWYYQNE",
+              "name": "ExtensionDistance",
+              "group": "EngineModel",
+              "value": 10
+            },
+            {
+              "id": "TYPGTGJKFXU",
+              "name": "AutoExtensionSet",
+              "group": "EngineModel",
+              "value": 1
+            },
+            {
+              "id": "UJCRCRWPCWI",
+              "name": "GeomOutType",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "UPVKLYSYXUC",
+              "name": "InletFaceIndex",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "VAMLWMHSMRB",
+              "name": "EngineShowStationsFlag",
+              "group": "EngineModel",
+              "value": 1
+            },
+            {
+              "id": "WBDMYBACNZM",
+              "name": "ZDelta",
+              "group": "XSec_0",
+              "value": 0
+            },
+            {
+              "id": "WBGJSLSOMRA",
+              "name": "ZDelta",
+              "group": "XSec_1",
+              "value": 0
+            },
+            {
+              "id": "ZXEGCBSHAQM",
+              "name": "OutletFaceU",
+              "group": "EngineModel",
+              "value": 1
+            }
+          ],
+          "bounding_boxes": [
+            {
+              "min": [
+                0,
+                -0.6767766952966369,
+                -0.5767766952966369
+              ],
+              "max": [
+                2,
+                0.6767766952966369,
+                0.5767766952966369
+              ]
+            }
+          ],
+          "sections": [
+            {
+              "id": "NOETZGPRIX",
+              "shape": 3,
+              "Width": 1,
+              "Height": 0.8
+            },
+            {
+              "id": "UEMDIMFZFI",
+              "shape": 5,
+              "Width": 1,
+              "Height": 0.8
+            },
+            {
+              "id": "KGXJYJUUBY",
+              "shape": 2,
+              "Width": 1,
+              "Height": 0.8
+            }
+          ]
+        },
+        {
+          "geom_id": "XOKDMXBHZX",
+          "type": "Stack",
+          "parent": "NONE",
+          "children": [],
+          "parameters": [
+            {
+              "id": "BMTQJQVQJLI",
+              "name": "InletModeType",
+              "group": "EngineModel",
+              "value": 3
+            },
+            {
+              "id": "BQAGAJKBYOP",
+              "name": "OutletLipU",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "DKUITBBCYVR",
+              "name": "InletLipMode",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "ENYYVELDSIR",
+              "name": "OutletFaceMode",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "ETHBAKGNASJ",
+              "name": "InletLipIndex",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "GBBNJCGKEJQ",
+              "name": "OutletLipIndex",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "GMOJBXPCKJQ",
+              "name": "OutletModeType",
+              "group": "EngineModel",
+              "value": 3
+            },
+            {
+              "id": "GZPQGGGBVNW",
+              "name": "ZDelta",
+              "group": "XSec_2",
+              "value": 0
+            },
+            {
+              "id": "ILJGUICTCLZ",
+              "name": "XDelta",
+              "group": "XSec_3",
+              "value": -2
+            },
+            {
+              "id": "JHIWADBQNGN",
+              "name": "OutletLipMode",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "JIEJKXMPWNQ",
+              "name": "OutletFaceIndex",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "KNMFWCFIPLJ",
+              "name": "GeomInType",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "LBKGCXCEPKK",
+              "name": "ZDelta",
+              "group": "XSec_0",
+              "value": 0
+            },
+            {
+              "id": "LLDBJUROCOG",
+              "name": "AutoExtensionSet",
+              "group": "EngineModel",
+              "value": 1
+            },
+            {
+              "id": "LSVYKIIQPCK",
+              "name": "OrderPolicy",
+              "group": "Design",
+              "value": 1
+            },
+            {
+              "id": "LXXEQMWPXIY",
+              "name": "YDelta",
+              "group": "XSec_1",
+              "value": 0
+            },
+            {
+              "id": "MCGHKSJSHYW",
+              "name": "RotExtensionFlag",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "NAJEGWQNJUO",
+              "name": "GeomOutType",
+              "group": "EngineModel",
+              "value": 1
+            },
+            {
+              "id": "NHUSTKKACCP",
+              "name": "ExtensionDistance",
+              "group": "EngineModel",
+              "value": 10
+            },
+            {
+              "id": "NUMWWVVISVI",
+              "name": "YDelta",
+              "group": "XSec_0",
+              "value": 0
+            },
+            {
+              "id": "OFVTUCFEZYF",
+              "name": "XDelta",
+              "group": "XSec_4",
+              "value": 0
+            },
+            {
+              "id": "OKRLXVZOYXF",
+              "name": "YDelta",
+              "group": "XSec_2",
+              "value": 0
+            },
+            {
+              "id": "PBUPXGXGBOI",
+              "name": "InletLipU",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "PUWPCVZARLZ",
+              "name": "X_Rel_Location",
+              "group": "XForm",
+              "value": 0
+            },
+            {
+              "id": "PXEHWZZTKWJ",
+              "name": "InletFaceMode",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "QJKBIOATSBJ",
+              "name": "AutoExtensionFlag",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "QYYMPWBGSOH",
+              "name": "XDelta",
+              "group": "XSec_2",
+              "value": 0
+            },
+            {
+              "id": "RDHSYUMVFQN",
+              "name": "YDelta",
+              "group": "XSec_3",
+              "value": 0
+            },
+            {
+              "id": "REHTAIJVMNB",
+              "name": "InletFaceIndex",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "RGEBMRPCWWJ",
+              "name": "ZDelta",
+              "group": "XSec_4",
+              "value": 0
+            },
+            {
+              "id": "RSMYBTOXMTW",
+              "name": "YDelta",
+              "group": "XSec_4",
+              "value": 0
+            },
+            {
+              "id": "RTJKTXQDQVI",
+              "name": "XDelta",
+              "group": "XSec_1",
+              "value": 2
+            },
+            {
+              "id": "SSPSXTEEXDY",
+              "name": "OutletFaceU",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "UIGRHHYTSVO",
+              "name": "XDelta",
+              "group": "XSec_0",
+              "value": 0
+            },
+            {
+              "id": "VTKHGBWVBMH",
+              "name": "InletFaceU",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "WMRZSLOVIYO",
+              "name": "ZDelta",
+              "group": "XSec_3",
+              "value": 0
+            },
+            {
+              "id": "XIBGXPXCXUK",
+              "name": "GeomIOType",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "XMSQYDCZNBF",
+              "name": "Y_Rel_Location",
+              "group": "XForm",
+              "value": 3
+            },
+            {
+              "id": "YCQASKGQFQZ",
+              "name": "Z_Rel_Location",
+              "group": "XForm",
+              "value": 0
+            },
+            {
+              "id": "YREIBQIUDPE",
+              "name": "EngineShowStationsFlag",
+              "group": "EngineModel",
+              "value": 1
+            },
+            {
+              "id": "YWQSMEGDCSR",
+              "name": "ZDelta",
+              "group": "XSec_1",
+              "value": 0
+            }
+          ],
+          "bounding_boxes": [
+            {
+              "min": [
+                -0.033333333333333326,
+                2.0464466094067264,
+                -0.9535533905932737
+              ],
+              "max": [
+                2.033333333333333,
+                3.9535533905932736,
+                0.9535533905932737
+              ]
+            }
+          ],
+          "sections": [
+            {
+              "id": "WSJTSCEXYM",
+              "shape": 2,
+              "Width": 1.2,
+              "Height": 1.2
+            },
+            {
+              "id": "XCJBUPKUFJ",
+              "shape": 2,
+              "Width": 1.2,
+              "Height": 1.2
+            },
+            {
+              "id": "VPDATQSTGF",
+              "shape": 2,
+              "Width": 1,
+              "Height": 1
+            },
+            {
+              "id": "UHJSGOUKEP",
+              "shape": 2,
+              "Width": 1,
+              "Height": 1
+            },
+            {
+              "id": "SXTHZEBSSE",
+              "shape": 2,
+              "Width": 1.2,
+              "Height": 1.2
+            }
+          ]
+        }
+      ],
+      "first_native_geom_ids": [
+        "CVUIVXRTEG",
+        "XOKDMXBHZX"
+      ],
+      "second_native_geom_ids": [
+        "CVUIVXRTEG",
+        "XOKDMXBHZX"
+      ],
+      "independent_readback_count": 2
+    },
+    {
+      "case": "loft_wing_bay",
+      "snapshot_sha256": "a4a4c8bfbb267d80bb725295cc27ac2c3d0081b840f8c6a1a47ab3a0a7af43cc",
+      "length_unit": "m",
+      "area_unit": "m2",
+      "metrics": {
+        "body_id": "XCPPTPTCHC",
+        "bay_id": "KEGSVAYBOT",
+        "wing_id": "EWLVUXWUXN",
+        "span": 3.6,
+        "area": 2.7800000000000002,
+        "outer_bounds": {
+          "min": [
+            -1.850371707708594e-17,
+            -0.5,
+            -0.44852235342030666
+          ],
+          "max": [
+            3.0000000000000004,
+            0.5,
+            0.4000000000000001
+          ]
+        },
+        "bay_bounds": {
+          "min": [
+            0.552453467064877,
+            -0.4600000000000001,
+            -0.36000000000000004
+          ],
+          "max": [
+            1.3402560000000006,
+            0.4600000000000003,
+            0.36000000000000004
+          ]
+        },
+        "control_groups": [
+          {
+            "group_id": "ZACXJHJPMN",
+            "group_name": "Mixed control",
+            "role": "pitch",
+            "gains": [
+              1,
+              -1
+            ]
+          },
+          {
+            "group_id": "WKDIZKOZCC",
+            "group_name": "Mixed control_Roll",
+            "role": "roll",
+            "gains": [
+              1,
+              1
+            ]
+          }
+        ],
+        "native_edge_audit": {
+          "sample_poses": [
+            "cruise"
+          ],
+          "pairs": [],
+          "area_distributions": [],
+          "edge_parallelism_deg": [
+            29.05460409907714
+          ],
+          "edge_scope": "native surface endpoint secants or supplied 3D segments; not full curved-edge coincidence",
+          "scope": "discrete poses and explicit pairs only; no continuous collision proof"
+        }
+      },
+      "external_requests": [],
+      "construction_readbacks": [
+        {
+          "geom_id": "XCPPTPTCHC",
+          "type": "Fuselage",
+          "parent": "NONE",
+          "children": [
+            "KEGSVAYBOT"
+          ],
+          "parameters": [
+            {
+              "id": "AKNXMBIPJDG",
+              "name": "X_Rel_Location",
+              "group": "XForm",
+              "value": 0
+            },
+            {
+              "id": "AZCHDQPSZDD",
+              "name": "OutletLipIndex",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "BAEQAWFNEHQ",
+              "name": "XLocPercent",
+              "group": "XSec_0",
+              "value": 0
+            },
+            {
+              "id": "CHWICMHBBUI",
+              "name": "Y_Rel_Location",
+              "group": "XForm",
+              "value": 0
+            },
+            {
+              "id": "DMQYQZPWAMA",
+              "name": "InletLipMode",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "DMVBMNTCWCE",
+              "name": "OutletLipU",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "DVMSIBCJGML",
+              "name": "XLocPercent",
+              "group": "XSec_4",
+              "value": 1
+            },
+            {
+              "id": "DZSJTNADSEF",
+              "name": "AutoExtensionFlag",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "EFRTZIRAHZF",
+              "name": "InletFaceU",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "FEIQIBUQIYB",
+              "name": "GeomOutType",
+              "group": "EngineModel",
+              "value": 1
+            },
+            {
+              "id": "FPBRVSMTDWZ",
+              "name": "OutletFaceIndex",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "FUESCCUDFPE",
+              "name": "InletModeType",
+              "group": "EngineModel",
+              "value": 3
+            },
+            {
+              "id": "HACMGEGDKER",
+              "name": "GeomIOType",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "HTNCZEMOPQE",
+              "name": "ExtensionDistance",
+              "group": "EngineModel",
+              "value": 10
+            },
+            {
+              "id": "ICKVVSBGGDH",
+              "name": "GeomInType",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "IXFEBDAFSXU",
+              "name": "XLocPercent",
+              "group": "XSec_3",
+              "value": 0.7666666666666666
+            },
+            {
+              "id": "IZKRHHKODZO",
+              "name": "AutoExtensionSet",
+              "group": "EngineModel",
+              "value": 1
+            },
+            {
+              "id": "JUERWOVGGVF",
+              "name": "Length",
+              "group": "Design",
+              "value": 3
+            },
+            {
+              "id": "KMTIKNPHOVD",
+              "name": "OutletLipMode",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "KXVNNBEKELP",
+              "name": "InletLipU",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "NUQTRHPNLGE",
+              "name": "InletFaceIndex",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "OIBZSYYMTOD",
+              "name": "RotExtensionFlag",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "PCMEXQNVFWY",
+              "name": "InletLipIndex",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "PZIBBJYZHFB",
+              "name": "XLocPercent",
+              "group": "XSec_1",
+              "value": 0.2333333333333333
+            },
+            {
+              "id": "SARBMSKPEUU",
+              "name": "EngineShowStationsFlag",
+              "group": "EngineModel",
+              "value": 1
+            },
+            {
+              "id": "STNULLZVFNO",
+              "name": "Z_Rel_Location",
+              "group": "XForm",
+              "value": 0
+            },
+            {
+              "id": "UXSAOCREINA",
+              "name": "OutletFaceU",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "VUQCNVLMEHP",
+              "name": "XLocPercent",
+              "group": "XSec_2",
+              "value": 0.5
+            },
+            {
+              "id": "WCXNIYFOWQK",
+              "name": "OutletModeType",
+              "group": "EngineModel",
+              "value": 3
+            },
+            {
+              "id": "WVXZQXIKULX",
+              "name": "InletFaceMode",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "XFERBLIRNNJ",
+              "name": "OutletFaceMode",
+              "group": "EngineModel",
+              "value": 0
+            },
+            {
+              "id": "ZMWSWGKLJVM",
+              "name": "OrderPolicy",
+              "group": "Design",
+              "value": 0
+            }
+          ],
+          "bounding_boxes": [
+            {
+              "min": [
+                -1.850371707708594e-17,
+                -0.5,
+                -0.44852235342030666
+              ],
+              "max": [
+                3.0000000000000004,
+                0.5,
+                0.4000000000000001
+              ]
+            }
+          ],
+          "sections": [
+            {
+              "id": "TMOJMPXXSX",
+              "shape": 0,
+              "Width": 0,
+              "Height": 0
+            },
+            {
+              "id": "VYORERJRIU",
+              "shape": 3,
+              "Width": 1,
+              "Height": 0.8
+            },
+            {
+              "id": "WXIAAJWWEJ",
+              "shape": 5,
+              "Width": 1,
+              "Height": 0.8
+            },
+            {
+              "id": "NGFJBVBQUL",
+              "shape": 11,
+              "Width": 1,
+              "Height": 0.8,
+              "edit_curve": {
+                "u": [
+                  0,
+                  0.25,
+                  0.5,
+                  0.75,
+                  1
+                ],
+                "points": [
+                  [
+                    0.5,
+                    0,
+                    0
+                  ],
+                  [
+                    0,
+                    0.5,
+                    0
+                  ],
+                  [
+                    -0.5,
+                    0,
+                    0
+                  ],
+                  [
+                    0,
+                    -0.5,
+                    0
+                  ],
+                  [
+                    0.5,
+                    0,
+                    0
+                  ]
+                ]
+              }
+            },
+            {
+              "id": "YBTYTOZPYQ",
+              "shape": 0,
+              "Width": 0,
+              "Height": 0
+            }
+          ]
+        },
+        {
+          "geom_id": "KEGSVAYBOT",
+          "type": "Conformal",
+          "parent": "XCPPTPTCHC",
+          "children": [],
+          "parameters": [
+            {
+              "id": "AQMKHWHKLGS",
+              "name": "Z_Rel_Location",
+              "group": "XForm",
+              "value": 0
+            },
+            {
+              "id": "BWMXOPIDOLP",
+              "name": "UTrimMin",
+              "group": "Design",
+              "value": 0.2
+            },
+            {
+              "id": "DCRPFRRXHPI",
+              "name": "UTrimMax",
+              "group": "Design",
+              "value": 0.45
+            },
+            {
+              "id": "GEUENWNVTRJ",
+              "name": "UTrimFlag",
+              "group": "Design",
+              "value": 1
+            },
+            {
+              "id": "PJYIGMRHONS",
+              "name": "X_Rel_Location",
+              "group": "XForm",
+              "value": 0
+            },
+            {
+              "id": "QJGVBUFQHJH",
+              "name": "Y_Rel_Location",
+              "group": "XForm",
+              "value": 0
+            },
+            {
+              "id": "YKFPQZTJFYD",
+              "name": "Offset",
+              "group": "Design",
+              "value": 0.04
+            }
+          ],
+          "bounding_boxes": [
+            {
+              "min": [
+                0.552453467064877,
+                -0.4600000000000001,
+                -0.36000000000000004
+              ],
+              "max": [
+                1.3402560000000006,
+                0.4600000000000003,
+                0.36000000000000004
+              ]
+            }
+          ],
+          "sections": []
+        },
+        {
+          "geom_id": "EWLVUXWUXN",
+          "type": "Wing",
+          "parent": "NONE",
+          "children": [],
+          "parameters": [
+            {
+              "id": "AYFVCHJQBAG",
+              "name": "TotalChord",
+              "group": "WingGeom",
+              "value": 0.6333333333333334
+            },
+            {
+              "id": "BAQCETKLXUQ",
+              "name": "ThickChord",
+              "group": "XSecCurve_3",
+              "value": 0.09451230212626265
+            },
+            {
+              "id": "BYIAVNCWBRD",
+              "name": "ThickChord",
+              "group": "XSecCurve_1",
+              "value": 0.04
+            },
+            {
+              "id": "CJYSEPYOGOF",
+              "name": "Y_Rel_Location",
+              "group": "XForm",
+              "value": 0
+            },
+            {
+              "id": "CSXMEGOXZDP",
+              "name": "InTEMode",
+              "group": "XSec_0",
+              "value": 0
+            },
+            {
+              "id": "DHGIMPGFHVO",
+              "name": "Span",
+              "group": "XSec_3",
+              "value": 0.3
+            },
+            {
+              "id": "DRVTKFZSBYH",
+              "name": "Tip_Chord",
+              "group": "XSec_3",
+              "value": 0.2
+            },
+            {
+              "id": "EGRHGBKHXOX",
+              "name": "Root_Chord",
+              "group": "XSec_1",
+              "value": 1.2
+            },
+            {
+              "id": "EKAQDTELFIF",
+              "name": "Tip_Chord",
+              "group": "XSec_2",
+              "value": 0.4
+            },
+            {
+              "id": "FDIEOQGGZFL",
+              "name": "Span",
+              "group": "XSec_2",
+              "value": 0.5
+            },
+            {
+              "id": "FXHMLXVRBIP",
+              "name": "Z_Rel_Location",
+              "group": "XForm",
+              "value": 0
+            },
+            {
+              "id": "GBYRNKTNDDN",
+              "name": "InLEMode",
+              "group": "XSec_2",
+              "value": 0
+            },
+            {
+              "id": "LSYFALFNPYC",
+              "name": "Tip_Chord",
+              "group": "XSec_0",
+              "value": 1.2
+            },
+            {
+              "id": "LZVNICUNDOE",
+              "name": "InTEMode",
+              "group": "XSec_1",
+              "value": 1
+            },
+            {
+              "id": "MEDAECUJXXH",
+              "name": "Span",
+              "group": "XSec_1",
+              "value": 1
+            },
+            {
+              "id": "NEOFICWVVYH",
+              "name": "InLEMode",
+              "group": "XSec_1",
+              "value": 1
+            },
+            {
+              "id": "NOVHKDJOYNX",
+              "name": "Root_Chord",
+              "group": "XSec_2",
+              "value": 0.8
+            },
+            {
+              "id": "NRNZPGLXAWN",
+              "name": "ThickChord",
+              "group": "XSecCurve_2",
+              "value": 0.03
+            },
+            {
+              "id": "OIYHOYPUNVI",
+              "name": "OutLEMode",
+              "group": "XSec_1",
+              "value": 1
+            },
+            {
+              "id": "PGSLAOGXVXD",
+              "name": "TotalArea",
+              "group": "WingGeom",
+              "value": 2.7800000000000002
+            },
+            {
+              "id": "PMTIYMGMCKY",
+              "name": "Series",
+              "group": "XSecCurve_0",
+              "value": 0
+            },
+            {
+              "id": "QMJEPNFCVNP",
+              "name": "Root_Chord",
+              "group": "XSec_3",
+              "value": 0.4
+            },
+            {
+              "id": "QPYQYDLRSZA",
+              "name": "InLEMode",
+              "group": "XSec_0",
+              "value": 0
+            },
+            {
+              "id": "QUNCSWMCJHD",
+              "name": "TotalSpan",
+              "group": "WingGeom",
+              "value": 3.6
+            },
+            {
+              "id": "RXEMGTXYDYG",
+              "name": "OutTEMode",
+              "group": "XSec_2",
+              "value": 0
+            },
+            {
+              "id": "TJFTPGNCFKF",
+              "name": "OutTEMode",
+              "group": "XSec_3",
+              "value": 0
+            },
+            {
+              "id": "TTVFYTJHVPX",
+              "name": "InTEMode",
+              "group": "XSec_3",
+              "value": 0
+            },
+            {
+              "id": "UDBQZDNPLZM",
+              "name": "ThickChord",
+              "group": "XSecCurve_0",
+              "value": 0.06
+            },
+            {
+              "id": "UUNYCXIWEQY",
+              "name": "OutLEMode",
+              "group": "XSec_2",
+              "value": 0
+            },
+            {
+              "id": "WFLSZQGXKGF",
+              "name": "OutTEMode",
+              "group": "XSec_0",
+              "value": 0
+            },
+            {
+              "id": "WLABCYGFCIR",
+              "name": "OutTEMode",
+              "group": "XSec_1",
+              "value": 1
+            },
+            {
+              "id": "XMKCSIFZFOV",
+              "name": "InTEMode",
+              "group": "XSec_2",
+              "value": 0
+            },
+            {
+              "id": "XSUOAMUNUPR",
+              "name": "Span",
+              "group": "XSec_0",
+              "value": 1
+            },
+            {
+              "id": "YGRIOEAMCTC",
+              "name": "OutLEMode",
+              "group": "XSec_3",
+              "value": 0
+            },
+            {
+              "id": "YJPMOIMJAGW",
+              "name": "X_Rel_Location",
+              "group": "XForm",
+              "value": 0
+            },
+            {
+              "id": "YVTBQTQHROK",
+              "name": "Root_Chord",
+              "group": "XSec_0",
+              "value": 1
+            },
+            {
+              "id": "ZFOVGAQPBDN",
+              "name": "Tip_Chord",
+              "group": "XSec_1",
+              "value": 0.8
+            },
+            {
+              "id": "ZLKDUBPZCTI",
+              "name": "OutLEMode",
+              "group": "XSec_0",
+              "value": 0
+            },
+            {
+              "id": "ZLWPRBTYRBV",
+              "name": "InLEMode",
+              "group": "XSec_3",
+              "value": 0
+            }
+          ],
+          "bounding_boxes": [
+            {
+              "min": [
+                -8.069933610244107e-18,
+                -3.694822225952522e-16,
+                -0.03601810657496631
+              ],
+              "max": [
+                1.2000000000000002,
+                1.8000000000000005,
+                0.03601810657496631
+              ]
+            }
+          ],
+          "sections": [
+            {
+              "id": "MHVAWLPUQC",
+              "shape": 8,
+              "Width": 1.2,
+              "Height": 0.072
+            },
+            {
+              "id": "OHQWVMODIN",
+              "shape": 9,
+              "Width": 0.8,
+              "Height": 0.032
+            },
+            {
+              "id": "XIRFIKMHXQ",
+              "shape": 10,
+              "Width": 0.4,
+              "Height": 0.012
+            },
+            {
+              "id": "MNDTFLRNPA",
+              "shape": 13,
+              "Width": 0.2,
+              "Height": 0.01890246042525253
+            }
+          ]
+        }
+      ],
+      "first_native_geom_ids": [
+        "XCPPTPTCHC",
+        "KEGSVAYBOT",
+        "EWLVUXWUXN"
+      ],
+      "second_native_geom_ids": [
+        "XCPPTPTCHC",
+        "KEGSVAYBOT",
+        "EWLVUXWUXN"
+      ],
+      "independent_readback_count": 2
+    },
+    {
+      "case": "summary_types",
+      "snapshot_sha256": "2d5fa0b88ecdc057c61d2f24058308638fe5402e4939c079d1e4e74bd980221b",
+      "length_unit": "m",
+      "area_unit": "m2",
+      "metrics": {
+        "cobra_id": "VHCILDAZFB",
+        "gear_id": "ZRDDCZYYUW",
+        "bogie_id": "VUWNDXSDLW"
+      },
+      "external_requests": [],
+      "construction_readbacks": [
+        {
+          "geom_id": "VHCILDAZFB",
+          "type": "Cobra",
+          "parent": "NONE",
+          "children": [],
+          "parameters": [
+            {
+              "id": "FGXEEPTXADE",
+              "name": "XradN",
+              "group": "Design",
+              "value": 1.4
+            },
+            {
+              "id": "NJSEBYZPPJZ",
+              "name": "Y_Rel_Location",
+              "group": "XForm",
+              "value": 0
+            },
+            {
+              "id": "OZUCXHRSVKZ",
+              "name": "Z_Rel_Location",
+              "group": "XForm",
+              "value": 0
+            },
+            {
+              "id": "PQATDYZVKKH",
+              "name": "XlenA",
+              "group": "Design",
+              "value": 2
+            },
+            {
+              "id": "TAIETYEIZWO",
+              "name": "X_Rel_Location",
+              "group": "XForm",
+              "value": 0
+            },
+            {
+              "id": "UWLHOLXCBEU",
+              "name": "ZradNL",
+              "group": "Design",
+              "value": 0.4
+            },
+            {
+              "id": "ZNNUQPONVGK",
+              "name": "YradN",
+              "group": "Design",
+              "value": 0.6
+            }
+          ],
+          "bounding_boxes": [
+            {
+              "min": [
+                0,
+                -0.6,
+                -0.4
+              ],
+              "max": [
+                3.4,
+                0.6,
+                1
+              ]
+            }
+          ],
+          "sections": []
+        },
+        {
+          "geom_id": "ZRDDCZYYUW",
+          "type": "Gear",
+          "parent": "NONE",
+          "children": [],
+          "parameters": [
+            {
+              "id": "GCBPOYCHKCA",
+              "name": "NumAcross",
+              "group": "Bogie",
+              "value": 1
+            },
+            {
+              "id": "GTSCGNVIRHZ",
+              "name": "NumTandem",
+              "group": "Bogie",
+              "value": 1
+            },
+            {
+              "id": "LKZUWQATFNS",
+              "name": "Y_Rel_Location",
+              "group": "XForm",
+              "value": 0
+            },
+            {
+              "id": "PWUTCJGGXMS",
+              "name": "Z_Rel_Location",
+              "group": "XForm",
+              "value": 0
+            },
+            {
+              "id": "THPJJQQOPEB",
+              "name": "X_Rel_Location",
+              "group": "XForm",
+              "value": 0
+            }
+          ],
+          "bounding_boxes": [
+            {
+              "min": [
+                -4.37515859068635,
+                -4.37515859068635,
+                0
+              ],
+              "max": [
+                4.37515859068635,
+                4.37515859068635,
+                0
+              ]
+            },
+            {
+              "min": [
+                -0.5625,
+                -0.25,
+                -0.11057204366692103
+              ],
+              "max": [
+                0.5625,
+                0.25,
+                1.014427956333079
+              ]
+            }
+          ],
+          "sections": []
+        }
+      ],
+      "first_native_geom_ids": [
+        "VHCILDAZFB",
+        "ZRDDCZYYUW"
+      ],
+      "second_native_geom_ids": [
+        "VHCILDAZFB",
+        "ZRDDCZYYUW"
+      ],
+      "independent_readback_count": 2
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 import type { EngineMessage, FileCopy, ProcessRequest, VspModule } from './engineTypes'
 import type { WorkerRequest, NativeProgress } from './types'
-import { BASE, WORK } from './utils'
+import { BASE, WORK, packet } from './utils'
 import type { ChildKind } from './childWorkers'
 import { createPollLoop } from './pollLoop'
 import { ProgramOutputGuard } from './programOutputGuard'
@@ -302,6 +302,15 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
       launch = undefined
       launches = 0
       version = ''
+      // GearGeom's upstream destructor does not release its Bogie containers.
+      // Release them while their owning GEAR is still addressable, so pooled
+      // snapshot reloads do not remap otherwise stable native container IDs.
+      const previous = await call<{ geoms: { id: string; type: string }[] }>('model')
+      for (const geom of previous.geoms) if (geom.type.toUpperCase() === 'GEAR') {
+        await call('liveApi', 'DelAllBogies', `s\x1f${packet(geom.id)}`)
+        const remaining = await call<string[]>('liveApi', 'GetAllBogies', `Vs\x1f${packet(geom.id)}`)
+        if (remaining.length) throw new Error('Native GEAR bogie cleanup failed before snapshot reset')
+      }
       await call('newModel')
       await call('liveDeleteAllResults')
       fs.chdir('/')

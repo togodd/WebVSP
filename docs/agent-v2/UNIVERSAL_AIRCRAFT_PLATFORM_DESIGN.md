@@ -513,12 +513,14 @@ class EvidenceBundle(Strict):
 
 | Capability ID | OpenVSP 底座与源码实证 | 原生已有 | 工具已接通 | 复开已验证 | 工程边界与注意事项 |
 | --- | --- | :---: | :---: | :---: | --- |
-| `geometry.loft_body` | `FUSELAGE` / `STACK` / `COBRA`；截面含 `XS_ELLIPSE`、`XS_SUPER_ELLIPSE`、`XS_GENERAL_FUSE`、`XS_EDIT_CURVE`（[XSecSurf.cpp:143](../../src/geom_core/XSecSurf.cpp)） | 是 | 部分（仅 `add_fuselage`/`add_pod`） | 部分（仅椭圆机身） | 需在 `vspkit_components` 补齐超椭圆、`GeneralFuse` 与 `EditCurve` 放样及读回 |
-| `geometry.multi_wing` | `WING` + `BlendWingSect`（[WingGeom.h:37](../../src/geom_core/WingGeom.h)）+ NACA4/5/6、`Biconvex`、`Wedge`、`CST` + `SS_CONTROL` | 是 | 部分（缺 `BlendWingSect` 与超薄双弧/菱形便捷封装） | 部分（常规翼与舵面已验证） | `WingSect` 继承自 `BlendWingSect`，整翼属单一 `WING` 部件，**不可拆入不同几何集** |
-| `geometry.flow_duct` | `BODYOFREVOLUTION`（[BORGeom.cpp:16-52](../../src/geom_core/BORGeom.cpp)，`BOR_FLOWTHROUGH` + 原生 `A0`/`Amin`/`Ae`/`AminW`，已桥接 [live_api_table.inc:306](../../web/wasm/engine/live_api_table.inc)）；`STACK` + `GeomEngine`（[GeomEngine.cpp:18](../../src/geom_core/GeomEngine.cpp)，已桥接 `live_api_table.inc:479`） | 是 | 否（`vspkit` 与 `inspectionSummary` 尚未封装） | 否 | **严格区分**：仅 `BOR` 支持原生直接读回 `A0`/`Amin`/`Ae` 与**流道几何扩张比** $\sigma_{\text{geom}} = A_e / A_{\min}$；`STACK` 仅提供进排气站位，非圆流道面积须经 `PlanarSlice` 或截面积分估算并标明方法 |
-| `geometry.rotor_unit` | `PROP`（`PROP_BLADES`/`PROP_DISK`）+ `ActuatorDisk`（[VSPAEROMgr.h:231](../../src/geom_core/VSPAEROMgr.h)）+ `BladeElement` | 是 | 部分（`add_prop`、`configure_actuator_disk` 已有） | 部分（孤立旋翼/激励盘已验证） | 缺涵道内同轴安装、桨尖间隙校验及与 `BOR` 联动封装 |
-| `geometry.joint` & `geometry.bay` | `HINGE`（`JointRole`，[HingeGeom.h:16](../../src/geom_core/HingeGeom.h)）+ `CONFORMAL` + `GEAR` + `CLONE`（[Vehicle.cpp:442](../../src/geom_core/Vehicle.cpp)） | 是 | 否（仅支持底层 `AddGeom`） | 否 | 需在 `vspkit` 封装关节姿态切换与 `CONFORMAL` 保形腔体，并在 `inspectionSummary.ts` 补齐读回 |
-| `geometry.audit` | `GeometryAnalysis` + `SurfaceIntersection` + `PlanarSlice` + `WaveDrag` | 是 | 部分（单姿态分析已有） | 部分 | 多姿态净距审计按 `ClearancePair.sample_poses`（离散采样姿态集）与显式部件对范围执行，**不声称连续运动包络无碰撞** |
+| `geometry.loft_body` | `FUSELAGE` / `STACK` 截面放样（`XS_ELLIPSE`、`XS_SUPER_ELLIPSE`、`XS_GENERAL_FUSE`、`XS_EDIT_CURVE`）；`COBRA` 为独立程序化曲面（[CobraGeom.cpp](../../src/geom_core/CobraGeom.cpp)），没有可编辑 `XSecSurf` | 是 | 是 | 是 | `add_loft_body` 按原生类型封装；COBRA 使用半径/长度/幂次参数，拒绝虚构截面。四种截面放样及 COBRA 参数均有独立复开证据 |
+| `geometry.multi_wing` | `WING` + `BlendWingSect`（[WingGeom.h](../../src/geom_core/WingGeom.h)）+ NACA6 / Biconvex / Wedge / CST + `SS_CONTROL` | 是 | 是 | 是 | `add_multi_wing` 读回混合模式、翼型与控制组；同一 WING 不可拆入不同几何集 |
+| `geometry.flow_duct` | `BODYOFREVOLUTION`（[BORGeom.cpp](../../src/geom_core/BORGeom.cpp)）与 `STACK` + `GeomEngine`（[GeomEngine.cpp](../../src/geom_core/GeomEngine.cpp)） | 是 | 是 | 是 | 仅 BOR 原生读回 `A0/Amin/Ae/AminW` 与 `sigma_geom=Ae/Amin`；STACK 原生读回进排气站位，非圆面积仅作为显式 `PlanarSlice` 离散估算 |
+| `geometry.rotor_unit` | `PROP`（`PROP_BLADES`/`PROP_DISK`）+ `ActuatorDisk` | 是 | 是 | 是 | `add_ducted_rotor` 原生 BOR 喉道 `AminW` 同轴装配，径向桨尖间隙双侧限值校验；不提供涵道推力或效率验证 |
+| `geometry.joint` & `geometry.bay` | `HINGE`（[HingeGeom.h](../../src/geom_core/HingeGeom.h)）+ `CONFORMAL`；摘要另覆盖 `GEAR` | 是 | 是 | 是 | 90°/0° 姿态读回与正内缩 Offset 的 CONFORMAL 包围盒检查；包围盒包含关系不等于完整曲面包含或可用容积证明 |
+| `geometry.audit` | `GeometryAnalysis` + `PlanarSlice` + 原生曲面端点与显式边线角度 | 是 | 是 | 是 | `audit_geometry` 在显式 `sample_poses`/部件对上读回 3D 网格净距与干涉，恢复原姿态；原生曲面端点割线不等于整条曲边重合，离散审计不证明连续运动无碰撞 |
+
+Stage 1 的实际回放、冻结 SHA、数值与门禁见 [Stage 1 交接](UNIVERSAL_STAGE1_HANDOFF.md)。原生 `STACK_LOOP` 是 `StackGeom.h` 内部策略值，封装通过 `loop=True` 写入并读回 `OrderPolicy=1`，不伪造公开 API 枚举；COBRA 的原生程序化边界以本表为准。
 
 ### 4.3 通用物理能力清单（统一符号，消除歧义）
 

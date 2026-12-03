@@ -529,3 +529,18 @@ vsp.DeleteAllResults()                      # 清空
   原始 `get_wing_reference_quantities` 在单机翼上返回 `[45, 18, 2.5]`，与引擎独立读回一致（一个函数、一个模型，
   不代表整包兼容）。
 - 结论：可导入 ≠ 可用；文件、绘图、进程与外部求解器路径需要单独替代或明确不支持。这些判断已体现在上文清单中。
+
+
+## 通用原生组件（Stage 1）
+
+组件实现位于 [vspkit_components.py](python/vspkit_components.py)，由 `vspkit` 直接导出，并可通过 `vk.help("add_flow_duct")`、`vk.find_api("duct")` 查到签名。几何坐标沿用调用者明确声明的模型长度单位，不设置不存在的全局单位 API。
+
+- `add_loft_body(name, length, sections, kind="FUSELAGE")`：FUSELAGE/STACK 站位包含 `x/width/height/shape`，shape 支持 `ellipse/super_ellipse/general_fuse/edit_curve/point`。编辑曲线可传 `edit_curve={u,points,w}`；COBRA 是程序化曲面，使用 `kind="COBRA", parameters={...}`，没有可编辑截面或通用 Length 参数。
+- `add_multi_wing(name, panels, blends=..., controls=...)`：沿用 `add_wing_panels` 的面板和翼型规约，blends 按原生站位指定 In/Out + LE/TE 模式。整个 WING 是同一 geom_id，不拆分集合。
+- `add_flow_duct(name, diameter, kind="BODYOFREVOLUTION")`：读回 BOR 的 `A0/Amin/Ae/AminW`，仅输出几何比 `sigma_geom`。STACK 分支接受 `engine` 原生 EngineModel 字段和可选 `slice_count`，面积明确标注 PlanarSlice 估算。
+- `add_ducted_rotor(name, duct, diameter, mode="blades", clearance_bounds=(.005,.1))`：在原生 BOR 喉道安装同轴 PROP。间隙为径向长度，单位与模型一致；上限、下限均检查。`mode="disk"` 时可显式传 `actuator_disk={rpm,ct,cp}`。不预测推进性能。
+- `add_joint(..., poses_deg={"hover":90.,"cruise":0.}, children=[...])` 与 `pose_joint(joint,"hover")`：配置原生 HINGE，读回子件绝对包围盒。
+- `add_conformal_bay(name,parent,offset=.05,u_range=(.2,.8))`：原生正 Offset 表示内缩；返回前检查包围盒未超出父件。失败须调整 inset/trim，不把边界框校验解释为完整容积或结构验证。
+- `audit_geometry(pairs=[{part_a,part_b,min_clearance}], joints=[...], sample_poses=[...])`：原生 GeometryAnalysis 3D 网格净距/干涉，自动恢复原角度；可用 `slices=[{geom_ids,count}]` 请求离散面积分布。`edge_pairs` 接受两条三维线段，或原生曲面端点引用 `{geom_id,surface_index,uv:[[u0,w0],[u1,w1]]}`，计算端点割线夹角。
+
+[Stage 1 交接](../../../../docs/agent-v2/UNIVERSAL_STAGE1_HANDOFF.md)列出五组真实独立引擎复开证据。几何封装不验证气动、结构、推进，也不证明姿态之间的连续扫掠无碰撞。

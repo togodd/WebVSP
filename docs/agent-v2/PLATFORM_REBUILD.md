@@ -262,3 +262,8 @@ E4 复测 18.80 s、3 轮、全部通过，保留 30 s / 6 轮。
 - [Slice B 可插拔组合交接](UNIVERSAL_SLICE_B_HANDOFF.md)：声明式 Trait、版本锁定、逐项适用域与零 Blueprint 原生回放。
 
 Stage 1 全类型原语与 Stage 2 通用多学科引擎仍以[总设计](UNIVERSAL_AIRCRAFT_PLATFORM_DESIGN.md)为后续实施合同，以上切片不更改其成熟度验收状态。
+
+
+## 2026-12-03 通用平台 Stage 1
+
+[Stage 1 交接](UNIVERSAL_STAGE1_HANDOFF.md)记录通用原语、全类型原生摘要、五组真实 Chromium/WASM 独立复开和生产构建预览证据。已验证 geometry.* 能力接通；COBRA 保持原生程序化曲面边界，STACK 面积仅声明为 PlanarSlice 估算，physics.ducted_fan 留给 Stage 2。详见[更新后的三态成熟度表](UNIVERSAL_AIRCRAFT_PLATFORM_DESIGN.md#42-openvsp-通用几何与审计能力成熟度表严格区分三态)。
