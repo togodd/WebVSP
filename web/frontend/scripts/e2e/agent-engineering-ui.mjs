@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict'
 import { readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { once } from 'node:events'
+import { createServer as createHttpServer } from 'node:http'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 import { chromium } from 'playwright-core'
@@ -12,6 +14,8 @@ const evidencePath = process.env.WEBVSP_EVIDENCE_PATH ?? '/tmp/webvsp-engineerin
 const screenshotPath = name => join(dirname(evidencePath), name)
 let server
 let browser
+let liveSse
+const sseClients = new Set()
 const waitForPage = async (page, predicate, arg, timeout = 30000) => {
   const deadline = Date.now() + timeout
   while (Date.now() < deadline) {
@@ -41,10 +45,35 @@ try {
   const thread = { id: 'ui-thread', project_id: 'ui-test', title: 'Engineering UI', status: 'idle', last_seq: 0, updated_at: new Date().toISOString() }
   const turns = []
   const streamEvents = []
+  const durableFrame = event => `id: ${event.seq}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`
+  liveSse = createHttpServer((request, response) => {
+    const url = new URL(request.url, origin)
+    if (url.pathname !== '/api/agent3/threads/ui-thread/events') {
+      response.writeHead(404).end()
+      return
+    }
+    response.writeHead(200, {
+      'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', 'Access-Control-Allow-Origin': origin,
+    })
+    const after = Math.max(Number(url.searchParams.get('after')), Number(request.headers['last-event-id'] ?? 0))
+    response.write(': ready\n\n')
+    for (const event of streamEvents) if (event.seq > after) response.write(durableFrame(event))
+    sseClients.add(response)
+    response.on('close', () => sseClients.delete(response))
+  })
+  liveSse.listen(0, '127.0.0.1')
+  await once(liveSse, 'listening')
+  const streamOrigin = `http://127.0.0.1:${liveSse.address().port}`
+  const emitDraft = (type, text) => {
+    assert.ok(sseClients.size > 0, 'The transient frame requires an open SSE connection')
+    const payload = { thread_id: thread.id, run_id: 'ui-run', text }
+    for (const response of sseClients) response.write(`event: ${type}\ndata: ${JSON.stringify(payload)}\n\n`)
+  }
   const answers = []
   const probes = []
   const fixed = process.env.WEBVSP_E2E_CUSTOM_PROVIDER !== '1'
   const threadList = [thread]
+  const project = { id: 'ui-test', name: 'Engineering UI', stage: 'requirements', status: 'active' }
   const presets = ['opencode_go', 'deepseek', 'openai', 'anthropic_compat', 'siliconflow', 'openrouter', 'ollama', 'custom']
     .map((id, index) => ({ id, name: id, kind: id === 'ollama' ? 'ollama' : 'openai_compat', base_url: origin,
       default_model: index === 0 ? 'deterministic-ui' : '', enabled: true, active: index === 0,
@@ -60,6 +89,7 @@ try {
     const event = { thread_id: thread.id, run_id: runId, seq: streamEvents.length + 1,
       type, payload, created_at: new Date().toISOString() }
     streamEvents.push(event)
+    for (const response of sseClients) response.write(durableFrame(event))
     return event
   }
   const tool = (name, data, ok = true) => {
@@ -143,12 +173,6 @@ try {
       if (request.method() === 'PUT') policy = { ...policy, ...request.postDataJSON() }
       if (path.endsWith('/reset')) policy = { ...policy, ...defaults }
       return route.fulfill({ json: policy })
-    }
-    if (path === `${endpoint}/events`) {
-      const after = Number(new URL(request.url()).searchParams.get('after'))
-      const body = streamEvents.filter(event => event.seq > after)
-        .map(event => `id: ${event.seq}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join('')
-      return route.fulfill({ contentType: 'text/event-stream', body: body || ': ready\n\n' })
     }
     if (path === `${endpoint}/turns`) {
       const payload = request.postDataJSON()
@@ -283,8 +307,10 @@ try {
     }
     const json = {
       '/api/health': { status: 'ok' },
-      '/api/projects': { id: 'ui-test' },
-      '/api/projects/ui-test': { id: 'ui-test' },
+      '/api/projects': request.method() === 'POST' ? project : [project],
+      '/api/projects/ui-test': { project, requirements: null, concepts: [], sizing: null, comparison: null,
+        performance: null, geometry: null, assumptions: [], constraints: [], tasks: [], revisions: [],
+        pending_approval: null, events: [], tool_executions: [], constraints_summary: null },
       '/api/agent/model': { configured: true, model: 'deterministic-ui' },
       '/api/agent3/provider': { configured: true, model: 'deterministic-ui', base_url: origin, retry: 'default',
         models: [{ id: 'deterministic-ui', label: 'Engineering UI', default: true }], persisted: false, fixed },
@@ -307,7 +333,18 @@ try {
     sockets.push(socket)
     socket.onMessage(() => {})
   })
-  await page.addInitScript(() => {
+  await page.addInitScript(fixtureOrigin => {
+    const NativeEventSource = window.EventSource
+    window.EventSource = class extends NativeEventSource {
+      constructor(input, options) {
+        const url = new URL(input, window.location.origin)
+        if (url.pathname === '/api/agent3/threads/ui-thread/events') {
+          super(new URL(url.pathname + url.search, fixtureOrigin), options)
+        } else {
+          super(input, options)
+        }
+      }
+    }
     localStorage.setItem('webvsp.agent.base', window.location.origin)
     localStorage.setItem('webvsp-locale', 'en')
     if (!localStorage.getItem('webvsp.rightDock')) {
@@ -330,10 +367,22 @@ try {
     }
     URL.revokeObjectURL = url => { imageUrls.delete(url); revoke(url) }
     window.__engineeringImageUrls = imageUrls
-  })
+  }, streamOrigin)
+  const lazyRequests = new Set()
+  page.on('request', request => lazyRequests.add(new URL(request.url()).pathname))
   await page.goto(`${origin}/?python=1`, { waitUntil: 'domcontentloaded', timeout: 45000 })
   await page.waitForFunction(() => !!window.__webvspIsolated)
-  await page.getByTestId('agent-open').click()
+  const lazyPanels = [
+    ['console-open', 'console-window', '/src/console/PythonConsole.tsx'],
+    ['side-tab-inspector', 'engineering-inspector', '/src/agent/EngineeringInspector.tsx'],
+    ['agent-open', 'agent-drawer', '/src/agent/workbench/Workbench.tsx'],
+  ]
+  for (const [, , path] of lazyPanels) assert.ok(!lazyRequests.has(path), `${path} loaded before its panel opened`)
+  for (const [button, panel, path] of lazyPanels) {
+    await page.getByTestId(button).click()
+    await page.getByTestId(panel).waitFor()
+    assert.ok(lazyRequests.has(path), `${path} did not load when its panel opened`)
+  }
   const input = page.getByTestId('agent-input')
   const starters = page.locator('.wb-starters button')
   await starters.first().waitFor()
@@ -682,6 +731,23 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   assert.deepEqual(turns[0].ui_context, context)
   assert.equal(turns[0].text, 'Compare the current selection')
   assert.equal(turns[0].reasoning_effort, 'medium')
+
+  const liveDraft = page.getByTestId('wb-streaming-draft')
+  emitDraft('reasoning_delta', 'Checking the selected wing.')
+  emitDraft('assistant_delta', 'Live wing ')
+  emitDraft('assistant_delta', '**comparison**')
+  await liveDraft.getByText('Thinking', { exact: true }).waitFor()
+  await liveDraft.getByText('comparison', { exact: true }).waitFor()
+  assert.match(await liveDraft.textContent(), /Live wing comparison/)
+  emitDraft('stream_reset')
+  await liveDraft.waitFor({ state: 'detached' })
+  emitDraft('assistant_delta', 'Verified wing comparison.')
+  await liveDraft.getByText('Verified wing comparison.', { exact: true }).waitFor()
+  emit('assistant_message', { content: 'Verified wing comparison.' })
+  await liveDraft.waitFor({ state: 'detached' })
+  const verifiedReply = page.getByText('Verified wing comparison.', { exact: true })
+  await verifiedReply.waitFor()
+  assert.equal(await verifiedReply.count(), 1)
 
   const beforeModel = await page.evaluate(async () => {
     const before = await window.__webvspEngine.request('GET', '/model')
@@ -1099,6 +1165,8 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
     plot_tabs: 7,
     elapsed_ms: Math.round(performance.now() - start),
     sse_deliverable: true,
+    sse_streaming_draft_reset_and_final: true,
+    lazy_dock_panels: lazyPanels.map(([, panel]) => panel),
     reasoning_effort: { default: 'none', sent: turns[0].reasoning_effort, persisted: true, fixed_provider: fixed },
     overlay_repeated_open_close: true,
     exploratory_badge: true,
@@ -1152,5 +1220,11 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   await writeFile(evidencePath, JSON.stringify(evidence, null, 2))
   console.log(JSON.stringify(evidence))
 } finally {
-  try { await browser?.close() } finally { await server?.close() }
+  try {
+    await browser?.close()
+  } finally {
+    for (const response of sseClients) response.end()
+    liveSse?.close()
+    await server?.close()
+  }
 }
