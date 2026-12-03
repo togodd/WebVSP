@@ -115,16 +115,6 @@ def annotate(active, *, meta: dict | None = None, outputs: dict | None = None) -
         _LOG.warning("LangSmith annotation failed")
 
 
-def trace_origin() -> dict:
-    if not enabled():
-        return {}
-    try:
-        current = get_current_run_tree()
-        return {"headers": current.to_headers()} if current else {}
-    except Exception:
-        return {}
-
-
 def traced_turn(func):
     @functools.wraps(func)
     def wrapped(owner, agent, thread, run, inputs, config):

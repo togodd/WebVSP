@@ -18,16 +18,6 @@ from .schema import _json
 
 
 class AuditRepo:
-    def successful_skill_names(self, thread_id: str) -> set[str]:
-        """Recover method receipts without loading large/paginated geometry history."""
-        with closing(self._connect(load_vec=False)) as connection:
-            rows=connection.execute(
-                "SELECT json_extract(payload,'$.data.name') AS name FROM a3_events "
-                "WHERE thread_id=? AND type='tool_result' "
-                "AND json_extract(payload,'$.tool') IN ('skill.load','skill_load') "
-                "AND json_extract(payload,'$.ok')=1", (thread_id,)).fetchall()
-        return {r['name'] for r in rows if isinstance(r['name'],str) and r['name']}
-
     def append_event(
         self,
         thread_id: str,

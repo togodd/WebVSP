@@ -18,7 +18,7 @@ from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import AIMessage, ToolMessage
 
 from app.agent3.models import new_id
-from app.agent3.observability import span, enabled, trace_origin, annotate
+from app.agent3.observability import span, annotate
 from app.compute.bridge_metrics import bridge_measurement
 
 _VERSION = 1
@@ -101,17 +101,6 @@ def tool_event(kind: str, **metadata: Any) -> None:
     if active is not None:
         audit, call_id, tool, attempt_id = active
         audit.emit(kind, call_id=call_id, tool=tool, attempt_id=attempt_id, **metadata)
-
-
-def solver_audit_origin() -> dict[str, str]:
-    """Carry the submitting tool's identity across the task-queue boundary, only if audited."""
-    active = _TOOL_CONTEXT.get()
-    if active is None:
-        return {"trace_origin": trace_origin()} if enabled() else {}
-    _, call_id, tool, attempt_id = active
-    if call_id is None:
-        return {}
-    return {"call_id": call_id, "tool": tool, "attempt_id": attempt_id, "trace_origin": trace_origin()}
 
 
 def audited_browser_call(call, api: str, *, routed: bool):

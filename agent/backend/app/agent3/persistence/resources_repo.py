@@ -143,17 +143,6 @@ class ResourcesRepo:
             "models": [dict(item) for item in models],
         }
 
-    def save_provider(
-        self,
-        base_url: str,
-        api_key: str,
-        model: str,
-        retry: str,
-        models: list[dict[str, str]],
-    ) -> None:
-        with self._connect() as connection:
-            self._write_active_provider(connection, base_url, api_key, model, retry, models, None)
-
     @staticmethod
     def _write_active_provider(connection, base_url, api_key, model, retry, models, provider_id):
         connection.execute(

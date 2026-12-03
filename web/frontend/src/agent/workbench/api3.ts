@@ -113,28 +113,6 @@ export interface A3Grant {
   thread_id: string
 }
 
-export interface ProviderModel { id: string; label: string; default: boolean }
-
-export interface ProviderInfo {
-  configured: boolean
-  base_url: string
-  model: string
-  key_present: boolean
-  key_hint: string
-  retry: 'default' | 'never' | 'always'
-  persisted: boolean
-  fixed?: boolean
-  models: ProviderModel[]
-}
-
-export interface ProviderDraft {
-  base_url: string
-  model: string
-  api_key?: string
-  retry: 'default' | 'never' | 'always'
-  models: { id: string; label: string }[]
-}
-
 export type MemoryKind = 'preference' | 'decision' | 'assumption' | 'fact'
 export interface A3Memory {
   id: string
@@ -247,17 +225,11 @@ export const agent3 = {
     request<{ thread: A3Thread; events: A3Event[] }>(`/api/agent3/threads/${threadId}`),
   engineeringTask: (threadId: string) =>
     request<{ task: A3Task | null }>(`/api/agent3/threads/${threadId}/engineering-task`),
-  updateTaskBudget: (threadId: string, budget: { expected_version: number; analysis_limit: number; model_limit: number }) =>
-    request<{ task: A3Task }>(`/api/agent3/threads/${threadId}/engineering-task/budget`, {
-      method: 'PATCH', body: JSON.stringify(budget),
-    }),
   turn: (threadId: string, text: string, clientMessageId?: string, attachmentIds: string[] = [], uiContext?: UiContext, reasoningEffort?: ReasoningEffort) =>
     request<{ run: { id: string }; thread_id: string; status: string; message?: A3Event }>(
       `/api/agent3/threads/${threadId}/turns`,
       { method: 'POST', body: JSON.stringify({ text, browser_session_id: getEngineSessionId(), client_message_id: clientMessageId, attachment_ids: attachmentIds, ui_context: uiContext, reasoning_effort: reasoningEffort }) },
     ),
-  run: (runId: string) =>
-    request<{ id: string; status: string }>(`/api/agent3/runs/${runId}`),
   rename: (threadId: string, title: string) =>
     request<A3Thread>(`/api/agent3/threads/${threadId}`, {
       method: 'PATCH', body: JSON.stringify({ title }),
@@ -293,34 +265,17 @@ export const agent3 = {
     upload<A3Skill>(
       `/api/agent3/skills/upload?auto_enable=${autoEnable ? 'true' : 'false'}`,
       file, { project_id: projectId }),
-  uploadAsset: (projectId: string, file: File) =>
-    upload<{ id: string; name: string; revision: number }>(
-      '/api/agent3/assets/upload', file, { project_id: projectId }),
   attach: (threadId: string, file: File) =>
     upload<A3Attachment>(`/api/agent3/threads/${threadId}/attachments`, file),
-  ingest: (projectId: string, path: string, collection = 'default') =>
-    request<{ source_id: string; chunks: number; path: string }>('/api/agent3/knowledge/ingest', {
-      method: 'POST', body: JSON.stringify({ project_id: projectId, collection, path }),
-    }),
   search: (projectId: string, query: string) =>
     request<{
       results: { id: string; source_path: string; page: number | null; text: string; score: number; generation: number | null }[]
       citations: { chunk_id: string; source_path: string; page: number | null; heading: string; generation: number | null; quote: string }[]
     }>('/api/agent3/knowledge/search',
       { method: 'POST', body: JSON.stringify({ project_id: projectId, query }) }),
-  usage: (projectId: string) =>
-    request<{ calls: number; prompt_tokens: number; completion_tokens: number; errors: number;
-              cost: number; latency_p50_ms: number | null; latency_p95_ms: number | null }>(
-      `/api/agent3/usage?project_id=${encodeURIComponent(projectId)}`),
-  verifier: (projectId: string) =>
-    request<{ items: { name: string; status: string; detail: string }[]; ready: boolean }>(
-      `/api/agent3/verifier?project_id=${encodeURIComponent(projectId)}`),
   report: (projectId: string) =>
     request<{ html_artifact_id: string; pdf_artifact_id: string | null; verified: boolean }>(
       `/api/agent3/report?project_id=${encodeURIComponent(projectId)}`, { method: 'POST' }),
-  embedder: () =>
-    request<{ provider: string; dim: number; vectors: boolean; rebuilt: boolean }>(
-      '/api/agent3/knowledge/embedder'),
   reindex: (projectId?: string) =>
     request<{ chunks: number }>(`/api/agent3/knowledge/reindex${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ''}`,
       { method: 'POST' }),
@@ -358,41 +313,9 @@ export const agent3 = {
     request<{ deleted: string; name: string }>(
       `/api/agent3/skills/${encodeURIComponent(skillId)}?project_id=${encodeURIComponent(projectId)}`,
       { method: 'DELETE' }),
-  installSkill: (projectId: string, path: string) =>
-    request<{ id: string; name: string; enabled: boolean; state: string; allowed_tools: string[] }>(
-      '/api/agent3/skills/install',
-      { method: 'POST', body: JSON.stringify({ project_id: projectId, path }) }),
-  trialSkill: (projectId: string, name: string) =>
-    request<{ passed: boolean; fixtures: { fixture: string; expected: string }[] }>(
-      '/api/agent3/skills/trial',
-      { method: 'POST', body: JSON.stringify({ project_id: projectId, name }) }),
-  diffSkill: (projectId: string, name: string) =>
-    request<{ added_permissions: string[]; removed_permissions: string[]; installed: { version: string }; enabled: { version: string } | null }>(
-      '/api/agent3/skills/diff',
-      { method: 'POST', body: JSON.stringify({ project_id: projectId, name }) }),
-  enableSkill: (projectId: string, name: string) =>
-    request<{ enabled: boolean }>('/api/agent3/skills/enable',
-      { method: 'POST', body: JSON.stringify({ project_id: projectId, name }) }),
-  revokeSkill: (projectId: string, name: string) =>
-    request<{ enabled: boolean }>('/api/agent3/skills/revoke',
-      { method: 'POST', body: JSON.stringify({ project_id: projectId, name }) }),
-  assets: (projectId: string) =>
-    request<{ id: string; name: string; revision: number; units: string }[]>(
-      `/api/agent3/assets?project_id=${encodeURIComponent(projectId)}`),
-  assetFromProject: (projectId: string, name = '') =>
-    request<{ id: string; name: string; revision: number }>('/api/agent3/assets/from-project', {
-      method: 'POST', body: JSON.stringify({ project_id: projectId, name }),
-    }),
-  provider: () => request<ProviderInfo>('/api/agent3/provider'),
-  saveProvider: (draft: ProviderDraft) =>
-    request<ProviderInfo>('/api/agent3/provider',
-      { method: 'PUT', body: JSON.stringify(draft) }),
-  testProvider: (draft: Partial<Pick<ProviderDraft, 'base_url' | 'model' | 'api_key'>> & { reasoning_effort?: ReasoningEffort; provider_id?: string } = {}) =>
+  testProvider: (draft: { base_url?: string; model?: string; api_key?: string; reasoning_effort?: ReasoningEffort; provider_id?: string } = {}) =>
     request<{ ok: boolean; latency_ms: number; model: string; reasoning_effort: string; via_proxy: boolean }>(
       '/api/agent3/provider/test', { method: 'POST', body: JSON.stringify(draft) }),
-  switchProvider: (model: string) =>
-    request<Partial<ProviderInfo> & { model: string }>('/api/agent3/provider/switch',
-      { method: 'POST', body: JSON.stringify({ model }) }),
   forgetMemory: (id: string) =>
     request<{ ok: boolean }>(`/api/agent3/memory/${id}/forget`, { method: 'POST' }),
   memory: (projectId: string) =>

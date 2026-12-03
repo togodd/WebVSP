@@ -206,19 +206,6 @@ class ContextTools:
             **({"totals": metadata["totals"]} if metadata.get("totals") else {}),
         }
 
-    def lineage_root(self, item: Artifact) -> str:
-        seen: set[str] = set()
-        current = item
-        while True:
-            seen.add(current.id)
-            parent = (current.metadata or {}).get("derived_from")
-            if not isinstance(parent, str) or parent in seen:
-                return current.id
-            nxt = self.state.database.get_artifact(parent)
-            if nxt is None or nxt.project_id != self.project_id:
-                return current.id
-            current = nxt
-
     def payload(self, item: Artifact) -> dict[str, str]:
         if (
             not _SHA256.fullmatch(item.content_hash)

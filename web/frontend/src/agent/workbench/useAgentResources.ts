@@ -23,24 +23,7 @@ export function useAgentResources(projectId: string | null, open: boolean, view:
   const [sources, setSources] = useState<Awaited<ReturnType<typeof agent3.sources>>>([])
   const [grants, setGrants] = useState<A3Grant[]>([])
 
-  const [verification, setVerification] = useState<{
-    items: { name: string; status: string; detail: string }[]
-    ready: boolean
-  } | null>(null)
-
   const [reportLink, setReportLink] = useState('')
-
-  const [usage, setUsage] = useState<{
-    calls: number
-    prompt_tokens: number
-    completion_tokens: number
-    errors: number
-    cost: number
-    latency_p50_ms: number | null
-    latency_p95_ms: number | null
-    last_prompt_tokens?: number | null
-    context_budget?: number
-  } | null>(null)
 
   const [upload, setUpload] = useState<{
     kind: ResourceUploadKind
@@ -73,9 +56,6 @@ export function useAgentResources(projectId: string | null, open: boolean, view:
     setSources(sources.filter((item) => item.status === 'active'))
     setGrants(grants)
     setResource((current) => ({ ...current, skills, memory }))
-    setVerification(await agent3.verifier(projectId).catch(() => null))
-    const nextUsage = await agent3.usage(projectId).catch(() => null)
-    if (activeProject.current === projectId) setUsage(nextUsage)
   }, [projectId])
 
   useEffect(() => {
@@ -149,14 +129,9 @@ export function useAgentResources(projectId: string | null, open: boolean, view:
     sources,
     setSources,
     grants,
-    setGrants,
-    verification,
     reportLink,
     setReportLink,
-    usage,
-    setUsage,
     upload,
-    setUpload,
     removeSource,
     setRemoveSource,
     fileRef,

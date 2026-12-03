@@ -263,10 +263,6 @@ def _fuse_scores(rankings: list[list[tuple[str, int]]], k: int = 60) -> dict[str
     return dict(sorted(scores.items(), key=lambda item: item[1], reverse=True))
 
 
-def _fuse(rankings: list[list[tuple[str, int]]], k: int = 60) -> list[str]:
-    return list(_fuse_scores(rankings, k))
-
-
 def search(store: AgentStore, project_id: str, query: str, limit: int = 6, collection: str | None = None) -> list[KnowledgeChunk]:
     with store._connect(load_vec=store.vec_enabled) as connection:
         fused = _fuse_scores([_fts(connection, project_id, query, limit * 3, collection),

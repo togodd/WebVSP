@@ -1,5 +1,5 @@
 import { IsolatedEnginePool } from './isolated/pool'
-import type { CompMassOptions,IsolatedCompMass,DesignInspection,DesignOperation,IsolatedBlankBase,IsolatedDesignInspection,IsolatedDesignPreview,IsolatedDesignResult,IsolatedJob,IsolatedResult,IsolatedSweepConditions,IsolatedSweepResult,Snapshot,SweepSettings,WorkerOptions,WorkerRequest } from './isolated/types'
+import type { DesignInspection,DesignOperation,IsolatedBlankBase,IsolatedDesignInspection,IsolatedDesignPreview,IsolatedDesignResult,IsolatedJob,IsolatedResult,IsolatedSweepConditions,IsolatedSweepResult,Snapshot,SweepSettings,WorkerOptions,WorkerRequest } from './isolated/types'
 export type * from './isolated/types'
 
 /** Run a steady alpha sweep in a disposable worker with its own engine, filesystem and ResultsMgr. */
@@ -12,12 +12,6 @@ export function runIsolatedSweep(
     return Promise.reject(new Error('Invalid alpha sweep grid'))
   }
   return runIsolatedJob<IsolatedSweepResult>(snapshot, { kind: 'sweep', conditions: { ...conditions }, settings: options.settings, products: options.products }, options)
-}
-
-export function runIsolatedStability(snapshot: Snapshot, conditions: IsolatedSweepConditions, options: WorkerOptions & { settings?: SweepSettings } = {}) {
-  const { alpha_start_deg: start, alpha_end_deg: end, alpha_points: points } = conditions
-  if (!Number.isFinite(start) || !Number.isFinite(end) || start < -180 || end > 180 || !Number.isInteger(points) || points < 1 || points > 41 || (points === 1 ? start !== end : start >= end)) return Promise.reject(new Error('Invalid stability alpha grid'))
-  return runIsolatedJob<import('./isolated/types').IsolatedStabilityResult>(snapshot, { kind: 'sweep', conditions, settings: options.settings, stability: true }, { timeoutMs: 240_000, ...options })
 }
 
 /** Build and serialize a candidate without accessing the live engine or running a solver. */
@@ -49,15 +43,6 @@ export async function renderIsolatedViews(snapshot: Snapshot, annotations: impor
  */
 export function captureBlankDesignBase(options: WorkerOptions = {}) {
   return runIsolatedJob<IsolatedBlankBase>({ bytes: new Uint8Array(0), name: '' }, { kind: 'blank' }, options)
-}
-
-export function inspectCompMass(snapshot: Snapshot, options: CompMassOptions, workerOptions: WorkerOptions = {}) {
-  if (!['m', 'ft', 'native'].includes(options.length_unit) ||
-      (options.reference_area !== undefined && (!Number.isFinite(options.reference_area) || options.reference_area <= 0)) ||
-      (options.slices !== undefined && (!Number.isInteger(options.slices) || options.slices < 10 || options.slices > 200))) {
-    return Promise.reject(new Error('Invalid CompGeom/MassProps options'))
-  }
-  return runIsolatedJob<IsolatedCompMass>(snapshot, { kind: 'comp_mass', options }, { timeoutMs: 120_000, ...workerOptions })
 }
 
 function runIsolatedJob<T extends IsolatedResult>(snapshot: Snapshot, job: IsolatedJob, options: WorkerOptions): Promise<T> {

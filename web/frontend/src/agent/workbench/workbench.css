@@ -1,13 +1,8 @@
 .wb { position: absolute; left: 0; right: 0; bottom: 0; z-index: 25; height: min(420px, 56vh); display: flex; flex-direction: column; background: var(--bg-2); border-top: 1px solid var(--line-strong); box-shadow: 0 -8px 24px rgba(0,0,0,.35); }
 .wb-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 3px 10px; background: var(--bg-3); border-bottom: 1px solid var(--line-strong); font-size: 12px; }
-.wb-title { font-weight: 600; color: var(--fg-0); }
 .wb-starters { max-width: 560px; padding: 12px 4px; color: var(--fg-1); }
-.wb-starters > b { color: var(--fg-0); font-size: 14px; }
 .wb-starters button { display: flex; justify-content: space-between; gap: 12px; width: 100%; text-align: left; padding: 9px 10px; border: 1px solid var(--line); background: var(--bg-1); color: var(--fg-0); margin-top: 5px; border-radius: 3px; cursor: pointer; }
 .wb-starters button:hover { border-color: var(--accent); }
-.wb-starters button > span:first-child { display: grid; gap: 2px; min-width: 0; }
-.wb-starters button b { color: var(--fg-0); font-size: var(--text-body); }
-.wb-starters button small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); font-size: var(--text-meta); }
 .wb-starters button.is-priority { border-color: var(--cad-blue-border); background: var(--cad-blue-soft); }
 .wb-starters button:focus-visible, .candidate-mode button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .wb-design-summary { border-left: 2px solid var(--accent); margin: 7px 0 12px; padding: 8px 10px; background: var(--bg-2); min-width: 0; }
@@ -15,7 +10,7 @@
 .wb-metrics { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 6px 0; }
 .wb-metrics dt { color: var(--fg-2); font-size: 10px; }
 .wb-metrics dd { margin: 0; font-variant-numeric: tabular-nums; }
-.wb-summary-actions, .wb-geometry-links { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.wb-summary-actions { display: flex; flex-wrap: wrap; gap: 6px 14px; }
 .wb-native-progress { border-left: 2px solid var(--accent); padding: 3px 8px; color: var(--fg-1); font-size: 11px; }
 .wb-native-progress small { display: block; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 44px; overflow: hidden; font-variant-numeric: tabular-nums; }
 .wb-solver-stream { display: grid; gap: 5px; margin: 4px 0; padding: 7px 9px; border: 1px solid var(--cad-blue-border); border-radius: 4px; background: var(--bg-2); color: var(--fg-1); font-size: var(--text-meta); }
@@ -51,12 +46,6 @@
 .wb-convergence.g-standard { color: var(--cad-blue-fg); border-color: var(--cad-blue-border); background: var(--cad-blue-soft); }
 .wb-convergence.g-coarse { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 60%, var(--line)); }
 .wb-convergence.g-diverged { color: var(--danger); border-color: var(--danger); }
-.wb-deliverable-comparison { overflow-x: auto; }
-.wb-deliverable-comparison > b { font-size: var(--text-meta); }
-.wb-deliverable-comparison table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: var(--text-meta); }
-.wb-deliverable-comparison :is(th, td) { padding: 4px 6px; border-bottom: 1px solid var(--line); text-align: end; white-space: nowrap; }
-.wb-deliverable-comparison :is(th, td):first-child { text-align: start; }
-.wb-deliverable-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding-top: 2px; }
 .wb-dc-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; padding: 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg-1); }
 .wb-dc-btn { display: inline-flex; align-items: center; gap: 5px; min-height: 25px; padding: 0 9px; border-radius: 4px; border: 1px solid var(--line-strong); background: var(--bg-3); color: var(--fg-0); font-size: 11px; text-decoration: none; white-space: nowrap; }
 .wb-dc-btn:hover:not(:disabled) { background: var(--bg-4); }
@@ -269,12 +258,10 @@
 .wb-compose-actions { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 6px 6px 6px; }
 .wb-compose-spacer { flex: 1; min-width: 0; }
 .wb-attach { position: relative; display: flex; flex: none; }
-.wb-send { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: var(--accent); color: var(--bg-0); cursor: pointer; transition: background 120ms, opacity 120ms; }
-.wb-send svg { width: 18px; height: 18px; }
-.wb-send:hover:not(:disabled) { background: var(--accent-hover); }
+.wb-send { flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 3px; background: var(--cad-blue); color: var(--cad-blue-ink); cursor: pointer; transition: background 120ms, opacity 120ms; }
+.wb-send svg { width: 14px; height: 14px; }
+.wb-send:hover:not(:disabled) { background: var(--cad-blue-hi); }
 .wb-send:disabled { opacity: .4; cursor: default; }
-.wb-send.is-running { background: var(--bg-5); color: var(--fg-0); }
-.wb-send.is-running:hover:not(:disabled) { background: var(--danger); color: var(--fg-0); }
 .wb-reasoning-switch { display: inline-flex; flex: none; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg-1); }
 .wb-reasoning-switch button { padding: 2px 6px; border: 0; border-radius: 4px; background: transparent; color: var(--fg-2); font: inherit; font-size: var(--text-meta); cursor: pointer; }
 .wb-reasoning-switch button:hover { background: var(--bg-3); }
@@ -296,8 +283,6 @@
 .wb-source-name { display: block; margin-bottom: 4px; font-weight: 600; }
 .wb-source-meta > button { margin-left: auto; }
 .wb-badge.shared { color: var(--fg-1); background: var(--accent-soft); }
-.wb-upload-phase { color: var(--fg-1); }
-.wb-upload-phase.failed { color: var(--danger); }
 .wb-modal-backdrop { position: absolute; inset: 0; z-index: 8; display: grid; place-items: center; padding: 12px; background: #0007; }
 .wb-modal { width: min(100%, 360px); max-height: 100%; overflow: auto; display: grid; gap: 8px; padding: 16px; background: var(--bg-2); border: 1px solid var(--line-strong); border-radius: 4px; box-shadow: 0 12px 32px #0008; }
 .wb-modal h3 { margin: 0; font-size: var(--text-title); font-weight: 600; }
@@ -441,13 +426,11 @@
 .wb-memory-kind { display: inline-block; margin-bottom: 3px; padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 4px; color: var(--fg-2); font-size: 10px; }
 .wb-grant-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; min-width: 0; }
 .wb-grant-row > div:first-child { display: grid; gap: 1px; min-width: 0; }
-.wb-grant-actions { display: flex; align-items: center; gap: 6px; flex: none; }
 .wb-tab-count { display: inline-grid; place-items: center; min-width: 16px; height: 16px; margin-inline-start: 4px; padding: 0 4px; border-radius: 4px; background: var(--accent); color: var(--bg-0); font-size: 10px; line-height: 1; }
 .wb-danger { color: var(--danger); border-color: var(--danger-border, var(--danger)); }
 @media (max-width: 440px) {
   .wb-res-section-head { flex-direction: column; align-items: stretch; }
   .wb-grant-row { flex-direction: column; }
-  .wb-grant-actions { width: 100%; justify-content: flex-end; }
   .wb-skill-form input, .wb-skill-form textarea, .wb-memory-form textarea, .wb-memory-form select { font-size: 16px; }
 }
 
@@ -532,9 +515,6 @@
 .wb-composer-card, .wb-compose-input, .wb-compose-chip, .wb-live-context, .wb-reasoning-switch { border-radius: 4px; }
 .wb-compose-actions .wb-meta-model { max-width: 45%; }
 .wb-reasoning-select { flex: none; height: 24px; border: 1px solid var(--line); border-radius: 3px; padding: 0 3px; color: var(--fg-1); background: var(--bg-1); font: inherit; font-size: 11px; }
-.wb-send, .wb-send.is-running { width: 24px; height: 24px; border-radius: 3px; background: var(--cad-blue); color: var(--cad-blue-ink); }
-.wb-send:hover:not(:disabled), .wb-send.is-running:hover:not(:disabled) { background: var(--cad-blue-hi); color: var(--cad-blue-ink); }
-.wb-send svg { width: 14px; height: 14px; }
 .wb-plus-menu { z-index: 40; bottom: calc(100% + 5px); inset-inline-start: 0; width: min(235px, 72vw); max-height: min(48vh, 320px); overflow: auto; }
 .wb-plus-menu [role='group'] + [role='group'] { border-top: 1px solid var(--line); padding-top: 3px; }
 .wb-plus-menu button { display: flex; align-items: center; gap: 5px; width: 100%; min-height: 25px; text-align: start; border: 0; border-radius: 3px; padding: 3px 5px; background: transparent; color: var(--fg-1); font: inherit; font-size: 11px; cursor: pointer; }

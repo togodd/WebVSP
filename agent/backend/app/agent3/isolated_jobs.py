@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 
-import hashlib
 import json
 import math
 import time
@@ -13,7 +12,6 @@ from uuid import uuid4
 from app.agent3.browser_target import call_browser
 from app.agent3.models import new_id
 from app.agent3.run_audit import RunAudit, safe_id
-from app.domain.schemas import TaskStatus, TaskType
 from app.tasks.runner import TaskCancelled, TaskContext
 
 PROVENANCE = "isolated_browser_snapshot"
@@ -28,53 +26,6 @@ def _requested_overrides(inputs: dict[str, Any]) -> dict[str, Any]:
     if any(value is not None and not isinstance(value, dict) for value in (settings, overrides)):
         raise ValueError("Invalid stored solver overrides")
     return {**(settings or {}), **(overrides or {})}
-
-
-def compatible_sweep(state: Any, project_id: str, inputs: dict[str, Any]):
-    """Find a usable existing job, not merely a successful submit receipt."""
-    def key(value):
-        # Identical bytes can belong to distinct candidates (or a live model).
-        # Reuse returns the original receipt, so its design binding must also match.
-        return (value.get("snapshot_sha256"), value.get("solver_build"),
-                value.get("conditions"), _requested_overrides(value), value.get("candidate_ref"))
-
-    requested = key(inputs)
-    if not requested[0] or not requested[1]:
-        return None  # Historical records without a build identity cannot be reused here.
-    for task in sorted(state.database.list_tasks(project_id), key=lambda item: item.created_at, reverse=True):
-        if (task.project_id != project_id or task.task_type != TaskType.isolated_vspaero or task.payload.get("mode") != "sweep"
-                or getattr(task, "cancellation_requested", False)):
-            continue
-        other = task.payload.get("inputs")
-        if not isinstance(other, dict):
-            continue
-        try:
-            if key(other) != requested:
-                continue
-        except ValueError:
-            continue  # Malformed stored settings are not equivalent to defaults.
-        if task.status in (TaskStatus.queued, TaskStatus.running):
-            return task
-        if task.status != TaskStatus.succeeded:
-            continue
-        # A completed job without its exact evidence cannot satisfy a new request.
-        matches = [item for item in state.database.list_artifacts(project_id)
-                   if item.project_id == project_id and item.type == "aero_result"
-                   and item.metadata.get("mode") == "sweep" and item.metadata.get("task_id") == task.id]
-        if len(matches) != 1:
-            continue
-        artifact = matches[0]
-        try:
-            raw = state.artifacts.read_bytes(artifact.content_hash)
-            if len(raw) != artifact.size_bytes or hashlib.sha256(raw).hexdigest() != artifact.content_hash:
-                continue
-            record = json.loads(raw)
-        except (OSError, ValueError, RecursionError):
-            continue
-        if (isinstance(record, dict) and record.get("provenance") == PROVENANCE and record.get("mode") == "sweep"
-                and record.get("inputs") == other and isinstance(record.get("cases"), list) and record["cases"]):
-            return task
-    return None
 
 
 def sweep_record(result: Any, inputs: dict[str, Any]) -> dict[str, Any]:

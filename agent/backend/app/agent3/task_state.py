@@ -324,19 +324,6 @@ class EngineeringTaskStore:
                                (outcome, task_id, kind, call_key))
             return {"acquired": False, "call_key": call_key, "status": outcome, "task": task}
 
-    def release_usage(self, task_id: str, kind: UsageKind, call_key: str) -> None:
-        """Refund a reservation only when no new job was dispatched (evidence reuse)."""
-        with self._connection(write=True) as connection:
-            task = self._task(connection, task_id)
-            updated = connection.execute(
-                "UPDATE a3_task_usage SET status = 'reused' WHERE task_id = ? AND kind = ? AND call_key = ? AND status = 'reserved'",
-                (task_id, kind, call_key),
-            )
-            if updated.rowcount != 1:
-                raise TaskStateError("usage reservation is not active")
-            task["budget"][kind + "_used"] -= 1
-            self._save_task(connection, task)
-
     @staticmethod
     def receipt_key(tool: str, args: dict, model_ref: Any = None) -> str:
         """Include a model revision/content reference, not merely Python source."""
@@ -396,21 +383,6 @@ class EngineeringTaskStore:
             connection.execute("INSERT INTO a3_task_questions(id, run_id, interrupt_id, status, data) VALUES (?, ?, ?, ?, ?)",
                                (question["id"], run_id, interrupt_id, "pending", _json(question)))
             return question
-
-    def pending_question(self, thread_id: str) -> dict | None:
-        """Return the newest unclaimed question for the thread's current task."""
-        with self._connection() as connection:
-            task = self._current(connection, thread_id)
-            if task is None:
-                return None
-            rows = connection.execute(
-                "SELECT data FROM a3_task_questions WHERE status IN ('pending', 'answered') ORDER BY seq DESC"
-            )
-            for row in rows:
-                question = json.loads(row["data"])
-                if question["task_id"] == task["id"] and question["task_version"] == task["version"]:
-                    return question
-            return None
 
     def get_question(self, question_id: str) -> dict | None:
         with self._connection() as connection:
@@ -473,12 +445,6 @@ class EngineeringTaskStore:
             question["status"] = "claimed"
             return self._save_question(connection, question)
 
-    def questions_for_run(self, run_id: str) -> list[dict]:
-        """All questions in creation order, including claimed historical batches."""
-        with self._connection() as connection:
-            return [json.loads(row["data"]) for row in connection.execute(
-                "SELECT data FROM a3_task_questions WHERE run_id = ? ORDER BY seq", (run_id,))]
-
     def _answered_batch(self, connection, run_id):
         questions = [json.loads(row["data"]) for row in connection.execute(
             "SELECT data FROM a3_task_questions WHERE run_id = ? AND status IN ('pending', 'answered') ORDER BY seq",
@@ -491,16 +457,6 @@ class EngineeringTaskStore:
             return []
         return questions
 
-    def answered_batch(self, run_id: str) -> list[dict]:
-        """Peek only when every unclaimed question in this run has an answer.
-
-        The caller must first persist the entire native interrupt batch under one
-        task version. Use claim_answers before applying any native resume map.
-        """
-        with self._connection() as connection:
-            connection.execute("BEGIN")
-            return self._answered_batch(connection, run_id)
-
     def claim_answers(self, run_id: str) -> list[dict]:
         """Atomically claim a fully answered batch, or return [] without mutation."""
         with self._connection(write=True) as connection:
@@ -509,12 +465,3 @@ class EngineeringTaskStore:
                 question["status"] = "claimed"
                 self._save_question(connection, question)
             return questions
-
-    def pending_answer(self, run_id: str) -> dict | None:
-        """Peek at the oldest answered record. Call claim_answer before resuming."""
-        with self._connection() as connection:
-            row = connection.execute(
-                "SELECT data FROM a3_task_questions WHERE run_id = ? AND status = 'answered' ORDER BY seq LIMIT 1",
-                (run_id,),
-            ).fetchone()
-            return json.loads(row["data"]) if row else None

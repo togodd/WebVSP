@@ -34,9 +34,6 @@ class Runtime:
 
     # ------------------------------------------------------------ cancellation
 
-    def current_tool_timeout(self) -> float | None:
-        return getattr(self, "_tool_timeout", None)
-
     def current_cancel(self):
         return getattr(self, "_active_token", None)
 
