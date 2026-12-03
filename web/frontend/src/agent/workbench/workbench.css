@@ -171,6 +171,7 @@
 .wb-link { color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; }
 .wb-tool-body .wb-link { font-size: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .wb-reply code, .wb-reply pre { font-family: var(--mono); }
+.wb-tool-body pre {
   max-width: 100%;
   max-height: 24em;
   overflow: auto;
