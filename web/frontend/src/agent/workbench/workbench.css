@@ -137,6 +137,29 @@
 }
 .wb-reply > :is(.wb-markdown, .wb-approval, .wb-note, .wb-error):not(:first-child),
 .wb-reply > .wb-markdown + :is(.wb-tool, .wb-reasoning, .wb-plan) { margin-top: 6px; }
+.wb-streaming-draft {
+  border-inline-start: 2px solid var(--cad-blue);
+  padding: 2px 8px;
+}
+.wb-streaming-reasoning {
+  max-height: 10em;
+  overflow: auto;
+  color: var(--fg-2);
+  font: italic var(--text-meta)/1.5 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.wb-streaming-cursor {
+  display: inline-block;
+  width: 2px;
+  height: .85em;
+  background: var(--cad-blue);
+}
+.wb-streaming-text .wb-markdown { margin-bottom: 2px; }
+@media (prefers-reduced-motion: no-preference) {
+  .wb-streaming-cursor { animation: wb-cursor-pulse 1s ease-in-out infinite alternate; }
+}
+@keyframes wb-cursor-pulse { to { opacity: .35; } }
 .wb-reply .wb-error { padding-inline: 0; }
 .wb-inline-summary {
   display: flex;

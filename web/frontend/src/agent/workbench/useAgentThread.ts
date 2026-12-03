@@ -13,7 +13,8 @@ import {
   type A3Task,
   type A3Thread,
 } from './api3'
-import { AGENT_EVENT_TYPES } from './eventTypes'
+import { AGENT_EVENT_TYPES, EPHEMERAL_SSE_EVENTS, type EphemeralSseEvent } from './eventTypes'
+import { bufferStreamingDraft, type StreamingDraft } from './streaming'
 import { THREAD_KEY, type TurnDelivery } from './presentation'
 import { buildTranscript } from './transcript'
 import { useAgentLauncher } from './launcher'
@@ -48,6 +49,7 @@ export function useAgentThread({
   const [answeredQuestions, setAnsweredQuestions] = useState<Record<string, A3QuestionAnswer>>({})
   const transcript = useMemo(() => buildTranscript(events), [events])
   const [draft, setDraft] = useState('')
+  const [streamingDraft, setStreamingDraft] = useState<StreamingDraft | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [sendError, setSendError] = useState<unknown>()
@@ -130,6 +132,7 @@ export function useAgentThread({
   }
   const selectThread = (next: A3Thread, history: A3Event[] = []) => {
     setSendError(undefined)
+    setStreamingDraft(null)
     threadGeneration.current++
     activeThreadId.current = next.id
     setBoundedThreadEntry(cursors.current, next.id, history.at(-1)?.seq ?? 0, MAX_TRACKED_CURSORS, next.id)
@@ -189,6 +192,7 @@ export function useAgentThread({
     void Promise.resolve().then(async () => {
       if (cancelled) return
       setThread(null)
+      setStreamingDraft(null)
       setEvents([])
       setTask(null)
       setRunActive(false)
@@ -211,6 +215,15 @@ export function useAgentThread({
       !closed && activeThreadId.current === threadId && threadGeneration.current === generation
     let source: EventSource | undefined
     let retry: number | undefined
+    const liveDraft = bufferStreamingDraft(threadId, setStreamingDraft)
+    const ephemeralHandler = (raw: MessageEvent) => {
+      if (!active()) return
+      try {
+        liveDraft.onEphemeral(raw.type as EphemeralSseEvent, JSON.parse(raw.data))
+      } catch {
+        /* ignore malformed */
+      }
+    }
     const handler = (raw: MessageEvent) => {
       try {
         const event = JSON.parse(raw.data) as A3Event
@@ -222,6 +235,7 @@ export function useAgentThread({
         )
           return
         setBoundedThreadEntry(cursors.current, threadId, event.seq, MAX_TRACKED_CURSORS, threadId)
+        liveDraft.onDurable(event)
         if (event.type === 'tool_result') {
           const paths = workspaceMutationPaths(event.payload)
           if (paths) void useWorkspaceFiles.getState().refreshFromAgent(paths)
@@ -310,10 +324,12 @@ export function useAgentThread({
       const stream = new EventSource(agent3.streamUrl(threadId, cursorFor(threadId)))
       source = stream
       AGENT_EVENT_TYPES.forEach((type) => stream.addEventListener(type, handler as EventListener))
+      EPHEMERAL_SSE_EVENTS.forEach((type) => stream.addEventListener(type, ephemeralHandler as EventListener))
       stream.onerror = () => {
         // `error` is also an application SSE event. Only network errors reconnect.
         if (stream.readyState === EventSource.OPEN || !active()) return
         stream.close()
+        liveDraft.clear()
         window.clearTimeout(retry)
         // EventSource hides HTTP status. Check the record before reconnecting so
         // a server reset cannot leave this page polling a deleted thread forever.
@@ -336,6 +352,7 @@ export function useAgentThread({
     subscribe()
     return () => {
       closed = true
+      liveDraft.clear()
       source?.close()
       window.clearTimeout(retry)
     }
@@ -632,6 +649,7 @@ export function useAgentThread({
     task,
     answeredQuestions,
     transcript,
+    streamingDraft,
     draft,
     setDraft,
     busy,

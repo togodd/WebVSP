@@ -1,7 +1,8 @@
-import { Fragment, useRef } from 'react'
+import { Fragment, useLayoutEffect, useRef } from 'react'
 import { InlineToolCall } from './InlineToolCall'
 import { formatTokens, statusText } from './presentation'
 import { ReplyEvent } from './ReplyEvent'
+import { MarkdownMessage } from './MarkdownMessage'
 import { TaskProgress } from './TaskProgress'
 import { collectTurnDeliverable } from './delivery'
 import { CollapsedToolGroup } from './CollapsedToolGroup'
@@ -34,6 +35,7 @@ export function ChatPanel({
     l,
     thread,
     transcript,
+    streamingDraft,
     draft,
     setDraft,
     error,
@@ -64,6 +66,15 @@ export function ChatPanel({
     totalTokens,
   } = controller
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const lastScrollTop = useRef(0)
+  useLayoutEffect(() => {
+    if (!streamingDraft || !atBottom) return
+    const stream = streamRef.current
+    if (!stream) return
+    lastScrollTop.current = stream.scrollTop
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    stream.scrollTo({ top: stream.scrollHeight, behavior: reduceMotion ? 'instant' : 'smooth' })
+  }, [streamingDraft, atBottom, streamRef])
   const openProvider = () => { setSettingsTab('llm'); setView('settings') }
   const openActivity = () => setView('trace')
   const handleRecovery = ({ action, suggestion }: Recovery) => {
@@ -103,13 +114,13 @@ export function ChatPanel({
         ref={streamRef}
         onScroll={(event) => {
           const element = event.currentTarget
-          setAtBottom(
-            element.scrollHeight - element.scrollTop - element.clientHeight <
-              40,
-          )
+          const movingTowardBottom = element.scrollTop >= lastScrollTop.current
+          lastScrollTop.current = element.scrollTop
+          setAtBottom(element.scrollHeight - element.scrollTop - element.clientHeight < 40 ||
+            Boolean(atBottom && streamingDraft && movingTowardBottom))
         }}
       >
-        {!transcript.length && !pendingVisible && (
+        {!transcript.length && !pendingVisible && !streamingDraft && (
           <div className="wb-starters" data-testid="wb-starters">
             <div className="wb-starter-logo"><CadIcon name="cube" size={34} /><b>WebVSP Agent</b></div>
             {starterSelection && <code className="wb-starter-selection">
@@ -188,6 +199,21 @@ export function ChatPanel({
           <div className="wb-msg user is-pending" aria-busy="true">
             {pendingUser?.text}
           </div>
+        )}
+        {streamingDraft && (streamingDraft.text || streamingDraft.reasoning) && (
+          <article className="wb-reply wb-streaming-draft" data-testid="wb-streaming-draft"
+            aria-label={l('回复生成中', 'Streaming reply')} aria-busy="true">
+            {streamingDraft.reasoning && <details>
+              <summary className="wb-inline-summary"><span className="wb-disclosure" aria-hidden="true" />
+                {l('思考中', 'Thinking')}
+              </summary>
+              <div className="wb-streaming-reasoning">{streamingDraft.reasoning}</div>
+            </details>}
+            {streamingDraft.text && <div className="wb-streaming-text">
+              <MarkdownMessage content={streamingDraft.text} />
+              <span className="wb-streaming-cursor" aria-hidden="true" />
+            </div>}
+          </article>
         )}
         {!atBottom && (
           <button
