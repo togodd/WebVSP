@@ -25,6 +25,7 @@ class _Request:
     measurement: dict[str, int | float] | None
     progress: Any = None
     last_progress: float = 0
+    last_milestone: tuple[str, int | None] | None = None
     future: concurrent.futures.Future[Any] = field(default_factory=concurrent.futures.Future)
     possibly_dispatched: bool = False  # Access only under host lock.
 
@@ -171,19 +172,27 @@ class WebSocketHost(ComputeHost):
         stage = value.get('stage')
         if stage not in {'loading', 'model', 'solver', 'solver_output', 'completed'}:
             return
+        count = value.get('solver_launches')
+        count = count if type(count) is int and 0 <= count <= 40 else None
+        milestone = (stage, count) if stage != 'solver_output' else None
         now = time.monotonic()
         with self._lock:
             request = self._pending.get(call_id)
             if (request is None or request.future.done() or not request.possibly_dispatched
-                    or request.progress is None or now-request.last_progress < .5):
+                    or request.progress is None):
+                return
+            if milestone is not None:
+                if request.last_milestone == milestone:
+                    return
+                request.last_milestone = milestone
+            elif now - request.last_progress < .5:
                 return
             request.last_progress = now
             callback = request.progress
         payload = {'stage':stage}
         if isinstance(value.get('detail'), str):
             payload['detail'] = value['detail'][:240]
-        count = value.get('solver_launches')
-        if type(count) is int and 0 <= count <= 40:
+        if count is not None:
             payload['solver_launches'] = count
         try:
             callback(payload)

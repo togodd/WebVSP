@@ -5,6 +5,7 @@ import functools
 import logging
 import os
 from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware
@@ -13,6 +14,9 @@ from app.models.reasoning import configured_reasoning_effort
 
 _LOG = logging.getLogger(__name__)
 _CLIENT: Client | None = None
+active_tool_call: ContextVar[tuple[str | None, str | None]] = ContextVar(
+    "webvsp_active_tool_call", default=(None, None)
+)
 _PRIVATE = {"api_key", "authorization", "password", "token", "base64", "bytes", "meshes", "image_url", "data_url"}
 
 
@@ -135,12 +139,21 @@ def traced_turn(func):
     return wrapped
 
 
+@contextmanager
+def _bind_tool_call(call):
+    token = active_tool_call.set((call.get("id"), call.get("name")))
+    try:
+        yield
+    finally:
+        active_tool_call.reset(token)
+
+
 class TraceMiddleware(AgentMiddleware):
     """Join native tool spans, browser RPCs and background solver collections."""
 
     def wrap_tool_call(self, request, handler):
         call = request.tool_call
-        with span("webvsp.tool.dispatch", meta={"call_id": call.get("id"), "tool": call.get("name"),
+        with _bind_tool_call(call), span("webvsp.tool.dispatch", meta={"call_id": call.get("id"), "tool": call.get("name"),
                                                 "span_role": "tool_dispatch"}) as active:
             result = handler(request)
             artifact = getattr(result, "artifact", None) or {}

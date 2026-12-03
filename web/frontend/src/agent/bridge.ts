@@ -60,6 +60,9 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
     // Live writes cannot be rolled back by cancelling their transport. Isolated
     // operations can be terminated because they never own the page model.
     const queued = new Map<string, { cancelled: boolean; controller: AbortController; isolated: boolean }>()
+    const cancelledReceipt = {
+      ok: false, code: 'CANCELLED', effect_state: 'no_change', message: 'The browser call was cancelled.',
+    }
     connection.onmessage = async (event) => {
       const receivedAt = performance.now()
       let message: { type?: string; id?: string; api?: string; expires_at_ms?: number; measure_bridge?: boolean; args?: Record<string, unknown> }
@@ -128,14 +131,16 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
         if (!scoped && startedAt === undefined) {
           const rejected = value as { message: string }
           send({ id, ok: false, error: rejected.message })
-        } else send({ id, ok: true, value })
+        } else send({ id, ok: true, value: request.isolated && request.controller.signal.aborted ? cancelledReceipt : value })
       } catch (error) {
         finishedAt = performance.now()
         // A thrown plain object must not reach the agent as "[object Object]".
         const message = error instanceof Error ? error.message
           : typeof error === 'string' ? error
             : (() => { try { return JSON.stringify(error) } catch { return String(error) } })()
-        if (scoped) {
+        if (request.isolated && request.controller.signal.aborted) {
+          send({ id, ok: true, value: cancelledReceipt })
+        } else if (scoped) {
           const code = (error as { code?: string } | null)?.code ?? 'BROWSER_TOOL_FAILED'
           send({ id, ok: true, value: { ok: false, code, message, operation_ref: (error as { operation_ref?: string } | null)?.operation_ref } })
         } else send({ id, ok: false, error: message })

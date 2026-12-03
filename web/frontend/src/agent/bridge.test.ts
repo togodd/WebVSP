@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { startAgentBridge } from './bridge'
+import { IsolatedEnginePool } from './isolated/pool'
 
-const mocks = vi.hoisted(() => ({ read: vi.fn(), workspace: vi.fn() }))
+const mocks = vi.hoisted(() => ({ read: vi.fn(), workspace: vi.fn(), design: vi.fn() }))
 vi.mock('./engineeringBridge', () => ({ runEngineeringRead: mocks.read }))
 vi.mock('./workspaceBridge', () => ({ runAgentWorkspace: mocks.workspace }))
 vi.mock('./analysisBridge', () => ({ runAgentAnalysis: vi.fn() }))
-vi.mock('./designBridge', () => ({ runAgentDesign: vi.fn() }))
+vi.mock('./designBridge', () => ({ runAgentDesign: mocks.design }))
 vi.mock('../python/pythonConsole', () => ({ runInConsole: vi.fn() }))
 vi.mock('../api/wasmEngine', () => ({ getEngineSessionId: () => 'session' }))
 vi.mock('./store', () => ({ useAgent: { getState: () => ({ projectId: 'project' }) } }))
@@ -41,12 +42,35 @@ beforeEach(() => {
   Socket.opened = []
   mocks.read.mockReset().mockResolvedValue({ read: true })
   mocks.workspace.mockReset().mockResolvedValue({ effect_state: 'committed' })
+  mocks.design.mockReset()
   dispose = startAgentBridge({ url: 'ws://localhost/unused' })
   socket = Socket.opened[0]
 })
 afterEach(() => { dispose(); vi.useRealTimers(); vi.unstubAllGlobals() })
 
 describe('Agent bridge request lifecycle', () => {
+  it('aborts the active native worker and VSPAERO child synchronously on a socket cancellation', async () => {
+    const alive = new Set<object>()
+    const create = () => {
+      const worker = { onmessage: undefined as ((event: { data: unknown }) => void) | undefined,
+        terminate: vi.fn(() => alive.delete(worker)), postMessage: vi.fn() }
+      alive.add(worker)
+      return worker
+    }
+    const owner = create(), child = create()
+    const pool = new IsolatedEnginePool(() => owner as unknown as Worker, 1000, () => child as unknown as Worker)
+    mocks.design.mockImplementationOnce((_api, _target, _args, signal) =>
+      pool.run({ kind: 'blank', bytes: new Uint8Array(), name: '', assets: 'http://localhost/' }, 10000, signal))
+    const reply = socket.receive({ id: 'solve', api: 'engineering_design_native_analysis', args })
+    await Promise.resolve()
+    owner.onmessage?.({ data: { channel: 'child', type: 'open', id: 1, kind: 'program' } })
+    expect(alive.size).toBe(2)
+    const cancel = socket.receive({ type: 'cancel', id: 'solve' })
+    expect(alive.size).toBe(0)
+    await Promise.all([cancel, reply])
+    expect(socket.replies).toMatchObject([{ id: 'solve', ok: true, value: { code: 'CANCELLED', effect_state: 'no_change' } }])
+    pool.dispose()
+  })
   it('passes the verified scope and collects native measurements for the atomic geometry route', async () => {
     const api = 'engineering_geometry_inspect_v1'
     const request = { model_ref: 'model', geometry_id: 'wing', include: ['sections'], project_id: 'ignored' }

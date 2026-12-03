@@ -27,11 +27,11 @@ export function parseSolverProgress(detail: unknown): SolverProgressSummary {
   }
 }
 
-export function solverProgressText(summary: SolverProgressSummary) {
+export function solverProgressText(summary: SolverProgressSummary, l: (cn: string, en: string) => string = (_, en) => en) {
   const parts = []
-  if (summary.caseIndex !== undefined) parts.push(`case ${summary.caseIndex}${summary.caseCount !== undefined ? `/${summary.caseCount}` : ''}`)
+  if (summary.caseIndex !== undefined) parts.push(`${l('工况', 'case')} ${summary.caseIndex}${summary.caseCount !== undefined ? `/${summary.caseCount}` : ''}`)
   if (summary.alphaDeg !== undefined) parts.push(`α=${summary.alphaDeg}°`)
-  if (summary.wakeIteration !== undefined) parts.push(`wake ${summary.wakeIteration}`)
-  if (summary.residual !== undefined) parts.push(`log10 residual ${summary.residual}`)
+  if (summary.wakeIteration !== undefined) parts.push(`${l('尾涡迭代', 'wake')} ${summary.wakeIteration}`)
+  if (summary.residual !== undefined) parts.push(`${l('log10 残差', 'log10 residual')} ${summary.residual}`)
   return parts.join(' · ')
 }

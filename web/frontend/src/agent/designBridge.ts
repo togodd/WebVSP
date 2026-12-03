@@ -34,13 +34,14 @@ async function encode(bytes: Uint8Array<ArrayBuffer>) {
   return { snapshot_base64: btoa(binary), snapshot_sha256, snapshot_size: bytes.byteLength, snapshot_cache_protocol: 1 }
 }
 
-async function decode(args: Record<string, unknown>, target: BrowserRunTarget) {
+async function decode(args: Record<string, unknown>, target: BrowserRunTarget, signal?: AbortSignal) {
+  signal?.throwIfAborted()
   const { snapshot_base64, snapshot_sha256 } = args
   if (typeof snapshot_sha256 === 'string' && /^[a-f0-9]{64}$/.test(snapshot_sha256) && snapshot_base64 === undefined) {
     try { return candidateSnapshots.get(snapshot_sha256) }
     catch (error) { if (!(error instanceof SnapshotCacheMiss) || typeof args.snapshot_artifact !== 'string') throw error }
     const path = `/api/projects/${encodeURIComponent(target.project_id)}/artifacts/${encodeURIComponent(args.snapshot_artifact as string)}/raw`
-    const response = await fetch(`${agentBase()}${path}`, { cache: 'no-store', redirect: 'error' })
+    const response = await fetch(`${agentBase()}${path}`, { cache: 'no-store', redirect: 'error', signal })
     if (!response.ok || !response.body) throw new Error('Frozen snapshot artifact unavailable')
     const reader = response.body.getReader()
     const chunks: Uint8Array[] = []
@@ -125,7 +126,7 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
   if (api === 'engineering_design_candidate_create' ||
       api === 'engineering_design_candidate_inspect' || api === 'engineering_design_python' || api === 'engineering_design_study' || api === 'engineering_design_native_analysis' || api === 'engineering_design_render_views') {
     try {
-      const bytes = await decode(args, target)
+      const bytes = await decode(args, target, signal)
       const name = typeof args.model_name === 'string' ? args.model_name : ''
       if (api === 'engineering_design_render_views') {
         const { renderIsolatedViews } = await import('./isolatedSweep')
@@ -180,6 +181,7 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
             throw error
           })
           const { useCandidateView } = await import('./candidateView')
+          signal?.throwIfAborted()
           useCandidateView.getState().show({
             label: typeof args.label === 'string' && args.label ? args.label : name || 'candidate',
             digest: result.snapshotSha256,

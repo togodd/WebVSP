@@ -2,52 +2,9 @@ import { useEffect, useState } from 'react'
 import { restoreAgentWorkspaceBatch } from '../workspaceBridge'
 import type { ToolRecord } from './transcript'
 import { parseSolverProgress, solverProgressText } from './solverProgress'
+import { toolName, toolStage } from './toolTrail'
 
 type Localize = (chinese: string, english: string) => string
-
-const toolLabels: ReadonlyMap<string, readonly [string, string]> = new Map([
-  ['vsp_inspect', ['检查原生模型', 'Inspect native model']],
-  ['vsp_compare', ['对比工程证据', 'Compare engineering evidence']],
-  ['vsp_base', ['冻结设计基线', 'Freeze design base']],
-  ['vsp_design', ['构建候选构型', 'Build candidate design']],
-  ['flight_mechanics', ['飞行力学与任务闭合', 'Flight mechanics and mission']],
-  ['engineering_math', ['大气与工程计算', 'Atmosphere and engineering math']],
-  ['workspace', ['管理设计工作区', 'Manage design workspace']],
-  ['knowledge', ['查阅工程方法和资料', 'Read engineering methods and sources']],
-  ['task_update', ['更新设计任务', 'Update design task']],
-  ['vsp_render', ['渲染工程四视图', 'Render engineering views']],
-  ['vsp_study', ['执行有界设计探索', 'Run bounded design study']],
-  ['vsp_trim', ['求解控制面配平', 'Solve control trim']],
-  ['vsp_job_control', ['检索分析作业', 'Find analysis runs']],
-  ['aircraft_sizing', ['尺寸与任务闭合', 'Size aircraft and mission']],
-  ['vsp_apply_live', ['应用候选模型', 'Apply candidate model']],
-  ['workspace_io', ['读写工作区', 'Read/write workspace']],
-  ['workspace_manage', ['管理工作区', 'Manage workspace']],
-  ['knowledge_skill', ['查阅工程方法', 'Read engineering methods']],
-  ['task_workbench', ['更新设计任务', 'Update design task']],
-  ['vsp_analyze', ['运行原生工程分析', 'Run native engineering analysis']],
-  ['vsp_render_views', ['渲染工程四视图', 'Render engineering views']],
-  ['vsp_python', ['构建原生 Python 候选', 'Build native Python candidate']],
-  ['vsp_design_study', ['执行约束优化', 'Run constrained study']],
-  ['vsp_trim_solve', ['求解控制面配平', 'Solve control trim']],
-  ['artifact_get', ['读取工程产物', 'Read engineering artifact']],
-  ['workspace_save_candidate', ['保存候选模型', 'Save candidate model']],
-  ['vsp_dynamic_modes', ['分析动态模态', 'Analyse dynamic modes']],
-  ['atmosphere', ['计算大气条件', 'Calculate atmosphere']],
-  ['calculate', ['工程计算', 'Engineering calculation']],
-  ['ask_user', ['确认设计需求', 'Confirm design requirements']],
-  ['model.inspect', ['读取模型', 'Read model']],
-  ['model.read_params', ['读取几何参数', 'Read geometry parameters']],
-  ['model_inspect', ['读取模型', 'Read model']],
-  ['geometry_inspect', ['读取几何参数', 'Read geometry parameters']],
-  ['workspace_list', ['查看工作区', 'List workspace']],
-  ['workspace_plan_change', ['检查清理范围', 'Check cleanup scope']],
-  ['workspace_apply_change', ['移至回收站', 'Move to trash']],
-  ['workspace_restore', ['恢复文件', 'Restore files']],
-  ['analysis_submit', ['提交迎角扫描', 'Start alpha sweep']],
-  ['analysis_get_run', ['读取作业结果', 'Read analysis result']],
-  ['evidence_verify', ['核验证据', 'Verify evidence']],
-])
 
 const text = (value: unknown) => typeof value === 'string' ? value : ''
 
@@ -67,9 +24,8 @@ export function InlineToolCall({ record, ended, l, onOpen, projectId, onWorkspac
   }, [record.call, record.result, ended])
   const request = record.call?.payload
   const result = record.result?.payload
-  const tool = text(request?.tool) || text(result?.tool) || l('工具', 'Tool')
-  const label = toolLabels.get(tool)
-  const name = label ? l(...label) : tool
+  const tool = toolName(record) || l('工具', 'Tool')
+  const name = toolStage(tool, l)
   const failed = result?.ok === false
   const summary = text(result?.summary)
   const error = text(result?.error)
@@ -89,7 +45,7 @@ export function InlineToolCall({ record, ended, l, onOpen, projectId, onWorkspac
   const canUndo = tool === 'workspace_apply_change' && result?.ok === true && data?.effect_state === 'committed' && data?.receipt_state === 'trashed' && projectId && receiptId && workspaceId
   const stage = text(record.progress?.payload.stage)
   const solverProgress = parseSolverProgress(record.progress?.payload.detail)
-  const solverText = solverProgressText(solverProgress)
+  const solverText = solverProgressText(solverProgress, l)
   const solving = !result && !ended && (stage === 'solver' || stage === 'solver_output')
   const stageLabels: Record<string, string> = { loading: l('加载原生引擎', 'Loading native engine'), model: l('模型已载入', 'Model loaded'), solver: l('求解器运行中', 'Solver running'), solver_output: l('求解器输出', 'Solver output') }
   async function restore() {

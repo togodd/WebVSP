@@ -27,7 +27,7 @@ from langchain.agents.middleware import ToolRetryMiddleware, ToolErrorMiddleware
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
-from app.agent3.observability import TraceMiddleware, traced_turn
+from app.agent3.observability import TraceMiddleware, active_tool_call, traced_turn
 from app.agent3.text_tool_calls import TextToolCallMiddleware
 from app.agent3.agent_context import AgentContextMiddleware, model_calls_remaining
 from app.agent3.browser_target import READ_ONLY_CALLS, call_browser
@@ -233,12 +233,11 @@ class LangChainRuntime(Runtime):
 
     def browser_call(self, api: str, args: dict) -> Any:
         from app.compute.websocket_host import browser_progress
-        from app.agent3.run_audit import solver_audit_origin
-        origin = solver_audit_origin()
+        call_id, tool = active_tool_call.get()
         thread_id, run_id = getattr(self, '_thread_id', None), self._browser_run
         def publish_progress(payload):
             self.store.append_event(thread_id, 'tool_progress', {**payload, 'api':api,
-                'call_id':origin.get('call_id'), 'tool':origin.get('tool')}, run_id)
+                'call_id': call_id, 'tool': tool}, run_id)
         def dispatch(payload):
             token = browser_progress.set(publish_progress if thread_id else None)
             try:
