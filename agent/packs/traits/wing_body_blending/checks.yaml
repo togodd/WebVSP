@@ -1,0 +1,6 @@
+[
+  {
+    "id": "native_wing_set",
+    "assertion": "A single WING including BlendWingSect cannot be split across thick/thin sets."
+  }
+]

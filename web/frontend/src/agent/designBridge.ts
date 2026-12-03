@@ -1,3 +1,4 @@
+import { serializeWorkerError } from './isolated/workerErrors'
 import { viewportEnabled } from '../viewport/renderPolicy'
 import { applyAgentDesignSnapshot, captureAgentDesignSnapshot, wasmRequest, WasmEngineError } from '../api/wasmEngine'
 import { createBrowserModelingService, ModelingError, type ModelIdentity } from '../modeling'
@@ -13,7 +14,7 @@ const MAX_BYTES = 32 * 1024 * 1024
 const INLINE_BYTES = 3 * 1024 * 1024
 const SNAPSHOT_CHUNK_BYTES = 1024 * 1024
 const MAX_OPERATIONS = 128 // Keep in sync with design_tools.py.
-const fail = (code: string, message: string, effect_state: 'no_change' | 'unknown' = 'no_change') => ({
+const fail = (code: string, message: string, effect_state: 'no_change' | 'committed' | 'unknown' = 'no_change') => ({
   ok: false, code, message, effect_state,
 })
 
@@ -205,15 +206,13 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
       throw new Error('Unknown isolated design operation')
     } catch (error) {
       if (error instanceof SnapshotCacheMiss) return fail('SNAPSHOT_MISS', error.message)
-      return { ...fail(api === 'engineering_design_candidate_create' ? 'BUILD_FAILED' :
-        api === 'engineering_design_candidate_inspect' ? 'INSPECTION_FAILED' :
-        'ISOLATED_OPERATION_FAILED',
-        error instanceof Error
-          ? `${error.message}${error.stack ? ` | ${error.stack.split('\n').slice(0, 3).join(' <- ')}` : ''}`
-          : 'The isolated worker could not complete its request.'),
-        ...(['engineering_design_python', 'engineering_design_study'].includes(api) && error instanceof Error && 'solver_launches' in error
-          ? { solver_launches: error.solver_launches } : {}),
-      }
+      const { error: message, retire: _retire, ...failure } = serializeWorkerError(error)
+      const code = failure.code ?? (api === 'engineering_design_candidate_create' ? 'BUILD_FAILED' :
+        api === 'engineering_design_candidate_inspect' ? 'INSPECTION_FAILED' : 'ISOLATED_OPERATION_FAILED')
+      return { ...fail(code, message || 'The isolated worker could not complete its request.'),
+        stage: 'transport', retryable: false,
+        next_action: 'Inspect the frozen model and effective inputs or reconnect the original browser tab.',
+        ...failure }
     }
   }
   // Forward design starts from an empty vehicle, so promoting it must create the

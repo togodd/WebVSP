@@ -1,0 +1,9 @@
+{
+  "id": "wing_body_blending",
+  "version": "1.0.0",
+  "summary": "A single WING including BlendWingSect cannot be split across thick/thin sets.",
+  "required_capabilities": {
+    "geometry.multi_wing": "1.0.0"
+  },
+  "required_user_decisions": []
+}

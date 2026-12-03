@@ -89,6 +89,11 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
                     )
                 )
             try:
+                if name in {'vsp_analyze', 'vsp_trim', 'vsp_study'} or (
+                        name == 'vsp_python' and validated.max_solver_launches > 0):
+                    from app.agent3.vision_gate import require_visual_ready
+                    source = self.project_snapshot(validated.snapshot_ref)
+                    require_visual_ready(self.runtime, self.project_id, source.content_hash)
                 return handler(validated)
             except ScopeError as error:
                 return _failure(error)

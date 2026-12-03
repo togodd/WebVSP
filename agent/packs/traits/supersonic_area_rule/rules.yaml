@@ -1,0 +1,8 @@
+{
+  "numeric_bounds": {
+    "design_mach": [
+      1.01,
+      5.0
+    ]
+  }
+}

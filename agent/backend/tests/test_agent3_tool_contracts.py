@@ -8,14 +8,17 @@ from app.agent3.store import AgentStore
 from app.agent3.tools import ToolError
 from app.agent3.tools_impl import build_registry
 from app.store.sqlite_store import Database
+from app.artifacts.store import ArtifactStore
+from app.domain.schemas import Project
 
 
 def registry(tmp_path, connected):
     db = Database(tmp_path / 'a.db')
     db.init()
+    db.save_project(Project(id='p', name='Test project'))
     def browser(*_):
         pytest.fail('Schema validation must not dispatch browser work')
-    runtime = SimpleNamespace(state=SimpleNamespace(database=db), store=AgentStore(tmp_path / 'agent.db'),
+    runtime = SimpleNamespace(state=SimpleNamespace(database=db, artifacts=ArtifactStore(tmp_path / 'artifacts')), store=AgentStore(tmp_path / 'agent.db'),
         _browser_session=None, _browser_binding=connected, browser_call=browser)
     return build_registry(runtime, 'p')
 
@@ -51,7 +54,7 @@ def test_bem_export_requires_an_explicit_propeller_id(tmp_path):
     from jsonschema import Draft202012Validator
     reg = registry(tmp_path, True)
     spec = next(s for s in model_specs(reg) if s.name == 'vsp_analyze')
-    assert 'prop_id' in spec.parameters['$defs']['NativeOptions']['properties']
+    assert 'prop_id' in spec.parameters['properties']['options']['properties']
     args = {'snapshot_ref': 'frozen', 'options': {'analysis': 'export_cad', 'export_format': 'bem'}}
     assert Draft202012Validator(spec.parameters).is_valid(args)
     with pytest.raises(ToolError, match='BEM export requires') as error:
@@ -94,7 +97,7 @@ def test_wire_outline_does_not_weaken_native_validation_and_contract_is_discover
     design = next(spec for spec in model_specs(reg) if spec.name == 'vsp_design')
     outline = Draft202012Validator(design.parameters)
     incomplete = {'action': 'edit', 'candidate_ref': 'frozen', 'operations': [{'kind': 'set_airfoil'}]}
-    assert outline.is_valid(incomplete)
+    assert not outline.is_valid(incomplete)
     with pytest.raises(ToolError) as error:
         resolve_call(reg, ToolCall(name='vsp_design', arguments=incomplete))
     assert error.value.data['code'] == 'INVALID_ARGUMENT'

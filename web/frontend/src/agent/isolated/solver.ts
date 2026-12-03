@@ -7,16 +7,77 @@ import { BASE, DOUBLE, finite, INT, MESH, packet, sha256, STRING, SWEEP } from '
 import { nativeFlightGrid } from './flightGrid'
 import { vspGeomProblem } from './vspGeomGuard'
 
-export function geometrySetProblem(geomSet: number, thinGeomSet: number): string | null {
-  if (geomSet === -1 && thinGeomSet === -1) {
-    return 'Both GeomSet and ThinGeomSet are -1 (empty). Use GeomSet=0 (SET_ALL) or 1 (SET_SHOWN) ' +
-      'with ThinGeomSet=-1 for thick-only, or GeomSet=-1 with ThinGeomSet=0 for thin-only.'
+import { geometryFailure } from './workerErrors'
+
+export async function validateGeometrySets(model: ModelQueries, geomSet: number, thinSet: number) {
+  const { call } = model
+  const count = await call<number>('liveNumSets')
+  const requested = [geomSet, thinSet]
+  const diagnostic = { GeomSet: geomSet, ThinGeomSet: thinSet, set_count: count }
+  const valid = (index: number) => Number.isInteger(index) && index >= 0 && index < count
+  const members = new Map<number, string[]>()
+  for (const index of new Set(requested.filter(valid))) {
+    members.set(index, await call<string[]>('liveGeomSetAtIndex', '', '', index))
   }
-  if (geomSet === thinGeomSet) {
-    return `VSPAERO thick and thin geometry both use set ${geomSet}; ` +
-      'use a different thin set or -1 for thick-only before submitting.'
+  const thin = members.get(thinSet) ?? []
+  const thinIds = new Set(thin)
+  const overlap = (members.get(geomSet) ?? []).filter(id => thinIds.has(id))
+  const invalid = requested.filter(index => index !== -1 && !valid(index))
+  const empty = requested.filter(index => index !== -1 && members.get(index)?.length === 0)
+  const code = invalid.length ? 'INVALID_GEOM_SET'
+    : empty.length || requested.every(index => index === -1) ? 'EMPTY_GEOM_SET'
+    : overlap.length ? 'OVERLAPPING_GEOM_SETS' : undefined
+  const { geoms } = thin.length || overlap.length ? await model.geometryTree() : { geoms: [] }
+  const describe = (ids: string[]) => ids.slice(0, 12).map(id => {
+    const part = geoms.find(geom => geom.id === id)
+    return { id, name: part?.name.slice(0, 80), type: part?.type }
+  })
+  const thickBodies = geoms.filter(geom => thinIds.has(geom.id) && ['FUSELAGE', 'POD'].includes(geom.type.toUpperCase()))
+  const thin_body_warning = thickBodies.length ? {
+    geometry: describe(thickBodies.map(part => part.id)),
+    next_action: 'Check the surface representation. Move thick bodies to a disjoint GeomSet if they should be panelled.',
+  } : undefined
+  if (!code) return { ...diagnostic, thin_body_warning }
+
+  const nonempty_sets = []
+  for (let index = 0; index < count && nonempty_sets.length < 16; index++) {
+    const ids = members.get(index) ?? await call<string[]>('liveGeomSetAtIndex', '', '', index)
+    if (!ids.length) continue
+    const name = await call<string>('liveSetName', '', '', index)
+    nonempty_sets.push({ index, name: name.slice(0, 80), member_count: ids.length })
   }
-  return null
+  const message = code === 'INVALID_GEOM_SET' ? `Native geometry set index out of range: ${invalid.join(', ')}.`
+    : code === 'OVERLAPPING_GEOM_SETS' ? `Thick and thin geometry sets share ${overlap.length} part(s).`
+    : empty.length ? `Requested native set(s) ${empty.join(', ')} contain no geometry.`
+    : 'Both GeomSet and ThinGeomSet are -1 (disabled).'
+  throw geometryFailure(code, 'preflight', message,
+    'Use nonempty disjoint native sets or populate the requested set with vsp_design set_geom_set. Use -1 only for the unused representation.',
+    { ...diagnostic, nonempty_sets, overlap: describe(overlap), thin_body_warning })
+}
+
+export async function computeVspGeometry(engine: Pick<IsolatedEngine, 'fs' | 'call'>,
+  path: string, diagnostic: Record<string, unknown>) {
+  const { fs, call } = engine
+  const action = 'Check the effective thick and thin sets for valid, nonintersecting OpenVSP surfaces, then edit the geometry before retrying.'
+  const slash = path.lastIndexOf('/')
+  if (fs.readdir(path.slice(0, slash)).includes(path.slice(slash + 1))) fs.unlink(path)
+  let meshId: string
+  try {
+    meshId = await call<string>('liveAnalysisRun', MESH)
+  } catch {
+    throw geometryFailure('VSPGEOM_NOT_GENERATED', 'compute_geometry', 'OpenVSP failed while preparing the VSPAERO mesh.', action, diagnostic)
+  }
+  let mesh: Uint8Array<ArrayBuffer>
+  try {
+    mesh = new Uint8Array(fs.readFile(path))
+  } catch {
+    throw geometryFailure('VSPGEOM_NOT_GENERATED', 'compute_geometry', 'OpenVSP did not generate a readable VSPAERO mesh.', action, diagnostic)
+  }
+  if (!mesh.byteLength) throw geometryFailure('VSPGEOM_EMPTY', 'compute_geometry', 'OpenVSP generated an empty VSPAERO mesh.', action, diagnostic)
+  const problem = vspGeomProblem(mesh)
+  if (problem || !meshId) throw geometryFailure('VSPGEOM_INVALID', 'compute_geometry',
+    problem ?? 'OpenVSP did not return a VSPAERO geometry result ID.', action, diagnostic)
+  return { mesh, meshId }
 }
 
 export async function runSweep(
@@ -26,7 +87,6 @@ export async function runSweep(
   snapshotSha256: string,
 ): Promise<IsolatedSweepResult | IsolatedStabilityResult> {
   const { call, sweepSettingContainer, settingParm } = model
-  const { fs } = engine
   const analysisType = {
     [INT]: 'Int',
     [DOUBLE]: 'Double',
@@ -34,7 +94,7 @@ export async function runSweep(
   } as const
   async function bindInputs(
     analysis: string,
-    changes: (inputs: Record<string, number | string>) => Record<string, number | string>,
+    changes: (inputs: Record<string, number | string>) => Record<string, number | string> | Promise<Record<string, number | string>>,
   ) {
     await call('liveAnalysisDefaults', analysis)
     const names = await call<string[]>('liveAnalysisInputNames', analysis)
@@ -54,7 +114,7 @@ export async function runSweep(
       }),
     )
     const inputs = Object.fromEntries(bindings.map(({ input, value }) => [input, value]))
-    const overrides = changes(inputs)
+    const overrides = await changes(inputs)
     for (const [input, value] of Object.entries(overrides)) {
       const binding = bindings.find((item) => item.input === input)
       if (!binding) throw new Error(`Missing native input ${analysis}.${input}`)
@@ -102,18 +162,12 @@ export async function runSweep(
     )
       throw new Error(`Outside native VSPAERO limits: ${key}`)
   }
-  for (const [key, value] of [
-    ['GeomSet', geomSetOverride],
-    ['ThinGeomSet', thinSetOverride],
-  ] as const) {
-    if (value !== undefined && (!Number.isInteger(value) || value < -1 || value > 999)) {
-      throw new Error(`Invalid VSPAERO geometry set ${key}`)
-    }
-  }
   const slices = await call<number>('liveParmSet', container, 'VSPAERO\x1fCpSliceFlag', 0)
   if (slices !== 0) throw new Error('OpenVSP could not disable Cp slicing for this sweep')
 
-  const sweepInputs = await bindInputs(SWEEP, (inputs) => {
+  let diagnostic: Awaited<ReturnType<typeof validateGeometrySets>>
+  const sweepInputs = await bindInputs(SWEEP, async (inputs) => {
+    diagnostic = await validateGeometrySets(model, Number(geomSetOverride ?? inputs.GeomSet), Number(thinSetOverride ?? inputs.ThinGeomSet))
     if (inputs.UseModeFlag !== 0 || inputs.CGUseModeFlag !== 0) {
       throw new Error('Isolated alpha sweeps require VSPAERO geometry and CG sets instead of modes')
     }
@@ -154,26 +208,15 @@ export async function runSweep(
     ThinGeomSet: thinSetOverride ?? sweepInputs.ThinGeomSet,
     Symmetry: sweepInputs.Symmetry,
   }))
-  const setProblem = geometrySetProblem(Number(geometryInputs.GeomSet), Number(geometryInputs.ThinGeomSet))
-  if (setProblem) throw new Error(setProblem)
-  const meshId = await call<string>('liveAnalysisRun', MESH)
-  if (!meshId) throw new Error('OpenVSP did not return VSPAERO geometry results')
-  const mesh = new Uint8Array(fs.readFile(`${BASE}.vspgeom`))
-  if (!mesh.byteLength) throw new Error('OpenVSP generated an empty VSPAERO mesh')
-  const meshProblem = vspGeomProblem(mesh)
-  if (meshProblem) {
-    throw new Error(
-      `${meshProblem} GeomSet=${geometryInputs.GeomSet}, ThinGeomSet=${geometryInputs.ThinGeomSet}. ` +
-      'Check for thick bodies in ThinGeomSet or coincident/intersecting lifting surfaces.',
-    )
-  }
+  const { mesh } = await computeVspGeometry(engine, `${BASE}.vspgeom`, diagnostic!)
   const meshSha256 = await sha256(mesh)
   const rootId = await call<string>('liveAnalysisRun', SWEEP)
   if (!rootId || engine.launch?.code !== 0 || !engine.version)
     throw new Error('VSPAERO did not finish with a verifiable solver result')
   if ((await call('liveResultName', rootId)) !== 'VSPAERO_Wrapper')
     throw new Error('Unexpected VSPAERO result root')
-  if (request.stability) return readStability(engine, request, snapshotSha256, rootId, meshSha256, sweepInputs, geometryInputs)
+  if (request.stability) return { ...await readStability(engine, request, snapshotSha256, rootId, meshSha256, sweepInputs, geometryInputs),
+    geometry_diagnostic: diagnostic! }
   const result = await readSweepResults(
     engine,
     model,
@@ -185,5 +228,5 @@ export async function runSweep(
     geometryInputs,
   )
   if (request.products) result.products = await solverProducts(engine)
-  return result
+  return { ...result, geometry_diagnostic: diagnostic! }
 }

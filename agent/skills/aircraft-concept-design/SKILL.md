@@ -9,7 +9,7 @@ allowed-tools: []
 
 Quantify required mass, payload, speed, range/endurance, altitude, stall, field length and propulsion. Label sourced values and explicit assumptions. Resolve contradictions with engineering_math and flight_mechanics before geometry; ask only about decisions that change feasibility.
 
-Use flight_mechanics actions constraints and mission for W/S, T/W or shaft P/W envelopes, rotor hover/OEI/transition screening and mass/energy closure. Propulsion capability must be specified at the operating condition. Do not invent empty mass regressions, CLmax, efficiency or a validated polar. The priors action lists required provenance, not aircraft class defaults.
+Use flight_mechanics actions constraints and mission for W/S, T/W or shaft P/W envelopes, rotor hover/OEI/transition screening and mass/energy closure. Propulsion capability must be specified at the operating condition. Do not invent empty mass regressions, CLmax, efficiency or a validated polar. Call priors with only action. For mission, provide initial/maximum MTOW, payload, sourced empty mass, propulsion groups and segments. Use a declared propulsion_ref per segment. See recipes.md for complete inputs.
 
 Choose configuration from constraints: conventional, canard, twin boom, tailless/BWB, supersonic or rotorcraft. No configuration label grants stability, trim or performance. Use a blank vsp_base for new concepts and a frozen live base for existing models. Keep geometry, mass and aerodynamic evidence separate until they share a frozen snapshot and explicit units.
 

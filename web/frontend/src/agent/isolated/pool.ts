@@ -135,10 +135,7 @@ export class IsolatedEnginePool {
         }
         if ('progress' in data) { lease.onProgress?.(data.progress); return }
         if ('error' in data) {
-          const error = new Error(data.error)
-          if (Number.isInteger(data.solver_launches) && data.solver_launches! >= 0 && data.solver_launches! <= 40) {
-            Object.assign(error, { solver_launches: data.solver_launches })
-          }
+          const error = Object.assign(new Error(data.error), data)
           if (data.retire === false) {
             // A user-level Python/validation failure leaves the native engine
             // healthy, but repeated retries still grow the Wasm heap. Count the

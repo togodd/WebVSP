@@ -109,8 +109,13 @@ def _evaluate(expression: str, variables: dict[str, float] | None = None) -> tup
         tree = ast.parse(source, mode="exec")
         body = [node for node in tree.body if not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
                                                    and isinstance(node.value.value, str))]
-        if not body or len(body) > 40:
-            raise ValueError("provide 1–40 numeric lines")
+        if not body:
+            raise ValueError("provide at least one numeric statement")
+        if len(body) > 40:
+            raise ValueError(
+                f"当前 {len(body)} 条、上限 40 条，请合并中间变量或省略重复查询语句 "
+                f"({len(body)} numeric statements, limit 40; combine assignments or omit repeated queries)."
+            )
         if sum(1 for _ in ast.walk(tree)) > 3000:
             raise ValueError("expression is too complex")
 

@@ -1,0 +1,10 @@
+{
+  "id": "image_reference_alignment",
+  "version": "1.0.0",
+  "summary": "Complete bounded visual alignment before expensive analysis; confirm absolute scale.",
+  "required_capabilities": {
+    "vision.reference_extract": "1.0.0",
+    "vision.visual_diff": "1.0.0"
+  },
+  "required_user_decisions": []
+}

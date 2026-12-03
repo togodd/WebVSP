@@ -5,6 +5,7 @@ import { isSoftwareWebGL } from './renderPolicy'
 
 export interface ViewAnnotations {
   length_unit: 'm' | 'ft' | 'native'
+  silhouette_view?: 'top_ortho' | 'side_ortho' | 'front_ortho'
   cg?: [number, number, number]
   neutral_point?: [number, number, number]
 }
@@ -45,13 +46,16 @@ export async function renderEngineeringViews(buffers: ArrayBuffer[], annotations
   if (!Number.isInteger(tile) || tile < 256 || tile > 1024) throw new Error('View tile must be 256–1024 pixels')
   const renderer = engineeringRenderer()
   const scene = new THREE.Scene()
-  scene.background = new THREE.Color('#f5f7fa')
+  const silhouette = annotations.silhouette_view
+  scene.background = new THREE.Color(silhouette ? '#ffffff' : '#f5f7fa')
   scene.add(new THREE.HemisphereLight(0xffffff, 0x64748b, 2.8))
   const light = new THREE.DirectionalLight(0xffffff, 2)
   light.position.set(2, -3, 5)
   scene.add(light)
   const palette = ['#527f9c', '#ad684d', '#62865a', '#8669a6', '#aa872f', '#487f80']
-  const materials = buffers.map((_, index) => sharedSoftware
+  const materials = buffers.map((_, index) => silhouette
+    ? new THREE.MeshBasicMaterial({ color: '#000000', side: THREE.DoubleSide })
+    : sharedSoftware
     ? new THREE.MeshLambertMaterial({ color: palette[index % palette.length], side: THREE.DoubleSide })
     : new THREE.MeshStandardMaterial({ color: palette[index % palette.length], side: THREE.DoubleSide, roughness: .8 }))
   const baseMaterial = new THREE.MeshBasicMaterial({ color: '#79838d', wireframe: true, transparent: true, opacity: .28, depthWrite: false })
@@ -73,7 +77,7 @@ export async function renderEngineeringViews(buffers: ArrayBuffer[], annotations
     const bounds = new THREE.Box3()
     for (const item of scene.children) if (item instanceof THREE.Mesh) bounds.expandByObject(item)
     let controlPoints = 0
-    for (const control of controls) {
+    for (const control of silhouette ? [] : controls) {
       const points = control.segments.flat()
       controlPoints += control.segments.length
       if (controlPoints > 100000 || control.segments.length % 2 || !points.every(Number.isFinite)) throw new Error('Invalid native control outlines')
@@ -88,18 +92,19 @@ export async function renderEngineeringViews(buffers: ArrayBuffer[], annotations
     const radius = extent.length() / 2
     if (!Number.isFinite(radius) || radius <= 0) throw new Error('No finite geometry to render')
     const output = document.createElement('canvas')
-    output.width = output.height = tile * 2
+    output.width = output.height = silhouette ? tile : tile * 2
     const ctx = output.getContext('2d')
     if (!ctx) throw new Error('Engineering view canvas unavailable')
     renderer.setSize(tile, tile, false)
     const half = radius * 1.22
     const camera = new THREE.OrthographicCamera(-half, half, half, -half, radius / 100, radius * 20)
-    const views = [
+    const allViews = [
       { name: 'TOP · X/Y · nose −X up', dir: [0,0,1], up: [-1,0,0] },
       { name: 'SIDE · X/Z', dir: [0,-1,0], up: [0,0,1] },
       { name: 'FRONT · Y/Z', dir: [-1,0,0], up: [0,0,1] },
       { name: 'ISOMETRIC', dir: [1,-1,1], up: [0,0,1] },
     ]
+    const views = silhouette ? [allViews[{ top_ortho: 0, side_ortho: 1, front_ortho: 2 }[silhouette]]] : allViews
     // 1/2/5 grid intervals, with the exact scale written into every tile.
     const raw = 2 * half / 8, magnitude = 10 ** Math.floor(Math.log10(raw))
     const spacing = [1,2,5,10].find(value => value * magnitude >= raw)! * magnitude
@@ -112,6 +117,7 @@ export async function renderEngineeringViews(buffers: ArrayBuffer[], annotations
       camera.updateMatrixWorld()
       renderer.render(scene, camera)
       ctx.drawImage(renderer.domElement, x, y)
+      if (silhouette) continue
       ctx.save()
       ctx.beginPath(); ctx.rect(x,y,tile,tile); ctx.clip()
       ctx.strokeStyle = 'rgba(90,110,130,.18)'
@@ -165,7 +171,8 @@ export async function renderEngineeringViews(buffers: ArrayBuffer[], annotations
     }
     const blob = await new Promise<Blob>((resolve,reject) => output.toBlob(value => value ? resolve(value) : reject(new Error('PNG encoding failed')), 'image/png'))
     return { bytes: new Uint8Array(await blob.arrayBuffer()), width: output.width, height: output.height,
-      bounds: { min: bounds.min.toArray(), max: bounds.max.toArray() }, grid_spacing: spacing, length_unit: annotations.length_unit }
+      bounds: { min: bounds.min.toArray(), max: bounds.max.toArray() }, grid_spacing: spacing, length_unit: annotations.length_unit,
+      ...(silhouette ? { view_type: silhouette } : {}) }
   } finally {
     for (const geometry of geometries) geometry.dispose()
     for (const material of materials) material.dispose()

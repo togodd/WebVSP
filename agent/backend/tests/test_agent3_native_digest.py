@@ -295,7 +295,7 @@ def test_batch_mass_and_manual_reference_are_validated_before_browser_dispatch()
         'conditions': {'alpha_start_deg': 0, 'alpha_end_deg': 0, 'alpha_points': 1},
         'settings': {'GeomSet': 3, 'ThinGeomSet': 3},
     })
-    assert thin.options.settings == {'GeomSet': -1, 'ThinGeomSet': 3}
+    assert thin.options.settings == {'GeomSet': 3, 'ThinGeomSet': 3}  # Native preflight diagnoses explicit overlap.
 
 
 def test_stability_accepts_small_alpha_grids_while_combined_sweep_keeps_coverage():

@@ -58,6 +58,7 @@ class EngineeringTask(Schema):
     stages: list[Stage] = Field(default_factory=list)
     constraints: list[str] = Field(default_factory=list)
     budget: Budget = Field(default_factory=Budget)
+    locked_packs: list[dict[str, str]] = Field(default_factory=list)
     checkpoint: dict[str, Any] | None = None
     evidence_refs: list[str] = Field(default_factory=list)
     updated_at: str
@@ -200,6 +201,21 @@ class EngineeringTaskStore:
         with self._connection() as connection:
             row = connection.execute("SELECT data FROM a3_engineering_tasks WHERE id = ?", (task_id,)).fetchone()
             return EngineeringTask.model_validate_json(row['data']).model_dump(mode='json') if row else None
+
+    def lock_packs(self, task_id, locks, *, expected_version=None):
+        with self._connection(write=True) as connection:
+            task = self._task(connection, task_id)
+            if expected_version is not None and task['version'] != expected_version:
+                raise TaskStateError('PACK_TASK_CONFLICT: task changed during composition')
+            existing = {lock['id']: lock for lock in task['locked_packs']}
+            for lock in locks:
+                if lock['id'] in existing and existing[lock['id']] != lock:
+                    raise TaskStateError('PACK_LOCK_MISMATCH: ' + lock['id'])
+                existing[lock['id']] = lock
+            task['locked_packs'] = [existing[key] for key in sorted(existing)]
+            task['version'] += 1
+            task['updated_at'] = utcnow().isoformat()
+            return self._save_task(connection, task)
 
     def update_plan(self, task_id: str, todos: list[dict]) -> dict:
         return self.update(task_id, stages=todos)

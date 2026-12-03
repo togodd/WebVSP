@@ -3,6 +3,10 @@
 2026-12-01 用户批准实施、原生引擎重编与彻底删除废弃工具、Skills、测试。
 取代此前 OPTIMIZATION_EXECUTION 中的工具和技能目标。旧实验是失败基线，不能充当新版本验收。
 
+2026-12-03 常规固定翼任务的生产故障已完成证据复核。实施顺序、文件与验收命令见 [故障评审](FIXED_WING_INCIDENT_REVIEW.md) 和 [Phase 执行蓝图](FIXED_WING_EXECUTION_PLAN.md)。Batch 1 交接见 [Batch 1 交接](FIXED_WING_BATCH1_HANDOFF.md)。
+
+2026-12-03 通用多构型概念设计平台（含多模态参考图闭环、共享领域模型、Capability Registry 与正交 Trait Pack 体系）架构已定稿，见 [通用飞行器平台总设计](UNIVERSAL_AIRCRAFT_PLATFORM_DESIGN.md)（在 Batch 1–3 收口后进入 Stage 1–4 实施）。
+
 ## 实现约束
 
 - 方案列表实际为 15 个顶层工具（ask_user 与 task_update 分开计数）。发布 Schema 提供顶层和常用结构；通过 `vsp_inspect(action="contract")` 查询精确的嵌套合同。执行层在审批、预算和副作用前校验完整结构与语义。
@@ -251,3 +255,10 @@ E4 复测 18.80 s、3 轮、全部通过，保留 30 s / 6 轮。
 | Skill 体积 | 2,392 / 1,798 / 2,686 / 2,150 B（均 < 2,800 B） |
 
 本次只提交分支，不自动 push 或合并 `main`。
+
+## 2026-12-03 通用平台垂直切片
+
+- [Slice A 视觉闭环交接](UNIVERSAL_SLICE_A_HANDOFF.md)：逐图量测、三轮视觉预算、同视角正交轮廓与冻结原生文件独立复开。
+- [Slice B 可插拔组合交接](UNIVERSAL_SLICE_B_HANDOFF.md)：声明式 Trait、版本锁定、逐项适用域与零 Blueprint 原生回放。
+
+Stage 1 全类型原语与 Stage 2 通用多学科引擎仍以[总设计](UNIVERSAL_AIRCRAFT_PLATFORM_DESIGN.md)为后续实施合同，以上切片不更改其成熟度验收状态。

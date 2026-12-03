@@ -137,7 +137,30 @@ def _compact_analysis_batch(batch: list, count: int) -> list:
     return rows
 
 
-def project_output(payload: dict, limit: int = 3500) -> tuple[str, bool]:
+def _calculation_view(payload: dict, limit: int, dump, size) -> tuple[str, bool]:
+    raw = payload['data']
+    assigned = raw['assigned']
+    result = {**payload, 'data': {'assigned': assigned, 'value': raw['value']}}
+    if size(result) <= limit:
+        return dump(result), False
+    visible = {}
+    result['truncated'] = True
+    data = result['data'] = {'assigned': visible, 'value': raw['value'],
+                             'assigned_returned': 0, 'assigned_total': len(assigned)}
+    # Keep final value and the count even at smaller caller-provided budgets.
+    summary = result.get('summary')
+    if isinstance(summary, str) and len(summary.encode()) > limit // 4:
+        result['summary'] = summary.encode()[:limit // 4].decode('utf-8', errors='ignore') + '…'
+    for key, value in assigned.items():
+        visible[key] = value
+        data['assigned_returned'] = len(visible)
+        if size(result) > limit:
+            del visible[key]
+            data['assigned_returned'] = len(visible)
+    return dump(result), True
+
+
+def project_output(payload: dict, limit: int = 3500, *, calculation: bool = False) -> tuple[str, bool]:
     """Bound UTF-8 ToolMessages; the unchanged full receipt stays in the artifact.
 
     Prefer attributable digests and identifiers over raw solver arrays. Every reduction
@@ -147,6 +170,10 @@ def project_output(payload: dict, limit: int = 3500) -> tuple[str, bool]:
         return json.dumps(value, ensure_ascii=False, default=str, separators=(',', ':'))
     def size(value):
         return len(dump(value).encode('utf-8'))
+    if calculation:
+        if limit < 256:
+            raise ValueError('ToolMessage byte budget must be at least 256')
+        return _calculation_view(payload, limit, dump, size)
     if size(payload) <= limit:
         return dump(payload), False
     if limit < 256:

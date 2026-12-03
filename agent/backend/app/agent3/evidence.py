@@ -9,6 +9,19 @@ from typing import Any
 class ProjectEvidence:
     """Artifact-backed views of a project; no workflow state is mutated."""
 
+    def evidence_bundle(self, project_id, bundle, locked_packs):
+        """Assess each native/visual/assumed item against the locked trait versions."""
+        from app.engineering.domain.evidence import EvidenceBundle
+        from app.engineering.pack_loader import load_registry
+        from app.engineering.validity import ValidityEngine
+        parsed = EvidenceBundle.model_validate(bundle)
+        if parsed.locked_packs != locked_packs:
+            raise ValueError('PACK_LOCK_MISMATCH: evidence bundle locks differ')
+        packs = load_registry()
+        packs.verify_locks(locked_packs)
+        engine = ValidityEngine(packs.compose([lock['id'] for lock in locked_packs]))
+        return parsed.model_copy(update={'items': [engine.assess(item) for item in parsed.items]}).model_dump(mode='json')
+
     def _latest_geometry(self, project_id: str) -> dict[str, Any] | None:
         for artifact in reversed(self.database.list_artifacts(project_id)):
             if artifact.type == "geometry_vsp3":

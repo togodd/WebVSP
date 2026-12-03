@@ -20,7 +20,10 @@ Recipe: flight_mechanics(action="constraints")
   "oswald_efficiency": 0.8,
   "propeller_efficiency": 0.75,
   "available_power_weight_w_n": 0.09,
-  "wing_loadings_n_m2": [80, 120, 160, 200]
+  "wing_loadings_n_m2": [80, 120, 160, 200],
+  "operating_points": [
+    {"name": "cruise", "altitude_m": 500, "cruise_speed_mps": 25}
+  ]
 }
 ```
 

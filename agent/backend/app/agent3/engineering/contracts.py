@@ -430,7 +430,11 @@ def _failure(error: ScopeError) -> ToolResult:
         error=f"{error.code}: {error}",
         data={
             "status": "error",
+            "code": error.code,
+            "stage": error.details.get("stage", "transport"),
+            "retryable": error.retryable,
             "effect_state": error.effect,
+            "next_action": error.next_action,
             "error": {
                 "code": error.code,
                 "retryable": error.retryable,

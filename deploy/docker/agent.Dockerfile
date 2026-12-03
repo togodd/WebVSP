@@ -11,7 +11,8 @@ RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-ext
     && mkdir /data && chown webvsp:webvsp /data
 COPY --chown=webvsp:webvsp agent/backend/app/ ./app/
 COPY --chown=webvsp:webvsp agent/skills/ /app/skills/
-RUN chmod -R a+rX /app/app /app/skills
+COPY --chown=webvsp:webvsp agent/packs/ /app/packs/
+RUN chmod -R a+rX /app/app /app/skills /app/packs
 USER webvsp
 EXPOSE 8765
 HEALTHCHECK --interval=15s --timeout=5s --start-period=15s --retries=4 \

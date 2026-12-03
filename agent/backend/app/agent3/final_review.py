@@ -26,7 +26,8 @@ class FinalReviewMiddleware(AgentMiddleware):
         if effort:
             request = request.override(model_settings={**request.model_settings, 'reasoning_effort':effort})
         response = handler(request)
-        if repair and any(getattr(message, 'tool_calls', None) for message in response.result or []):
+        if repair and any(getattr(message, 'tool_calls', None) or getattr(message, 'invalid_tool_calls', None)
+                          for message in response.result or []):
             raise FinalRepairRejected('Output repair attempted a tool call; no action was dispatched.')
         return response
 

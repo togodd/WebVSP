@@ -11,16 +11,16 @@ from langchain_core.messages import AIMessage
 
 
 _INVOKE = re.compile(
-    r'<[\uff5c|]DSML[\uff5c|]\s+invoke\s+name="([^"]+)">(.*?)</[\uff5c|]DSML[\uff5c|]\s+invoke>',
+    r'<[\uff5c|]DSML[\uff5c|]\s*invoke\s+name="([^"]+)">(.*?)</[\uff5c|]DSML[\uff5c|]\s*invoke>',
     re.DOTALL,
 )
 _PARAMETER = re.compile(
-    r'<[\uff5c|]DSML[\uff5c|]\s+parameter\s+name="([^"]+)"\s+string="(true|false)">'
-    r'(.*?)</[\uff5c|]DSML[\uff5c|]\s+parameter>',
+    r'<[\uff5c|]DSML[\uff5c|]\s*parameter\s+name="([^"]+)"\s+string="(true|false)">'
+    r'(.*?)</[\uff5c|]DSML[\uff5c|]\s*parameter>',
     re.DOTALL,
 )
 _CALLS = re.compile(
-    r'<[\uff5c|]DSML[\uff5c|]\s+calls>.*?</[\uff5c|]DSML[\uff5c|]\s+calls>',
+    r'<[\uff5c|]DSML[\uff5c|]\s*(calls|tool_calls|function_calls)>.*?</[\uff5c|]DSML[\uff5c|]\s*\1>',
     re.DOTALL,
 )
 
@@ -39,8 +39,13 @@ def parse_dsml_tool_calls(content: str, allowed_names: set[str] | None = None) -
             continue
         args: dict[str, Any] = {}
         valid = True
+        cursor = 0
         for parameter in _PARAMETER.finditer(body):
             key, is_string, raw = parameter.groups()
+            if body[cursor:parameter.start()].strip() or key in args:
+                valid = False
+                break
+            cursor = parameter.end()
             value: Any = raw
             if is_string == "false" or raw.lstrip().startswith(("{", "[")):
                 try:
@@ -49,7 +54,7 @@ def parse_dsml_tool_calls(content: str, allowed_names: set[str] | None = None) -
                     valid = False
                     break
             args[key] = value
-        if valid:
+        if valid and not body[cursor:].strip():
             calls.append({
                 "name": name,
                 "args": args,
@@ -66,8 +71,11 @@ class TextToolCallMiddleware(AgentMiddleware):
 
     def wrap_model_call(self, request, handler):
         response = handler(request)
-        allowed = {getattr(tool, "name", "") for tool in (getattr(request, "tools", None) or [])}
-        allowed.discard("")
+        allowed = {
+            tool.get("function", {}).get("name") if isinstance(tool, dict) else getattr(tool, "name", None)
+            for tool in request.tools or []
+        }
+        allowed.discard(None)
         result = []
         for message in response.result:
             if not isinstance(message, AIMessage) or getattr(message, "tool_calls", None):

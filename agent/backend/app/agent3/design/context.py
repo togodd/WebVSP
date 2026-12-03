@@ -133,7 +133,7 @@ class ContextTools:
         if item is None or item.project_id != self.project_id or item.type != kind:
             # A label such as "v1_baseline" is not a reference. Resolve it when it is
             # unambiguous instead of failing with a message the caller cannot act on.
-            wanted = kind == _CANDIDATE_TYPE and str(ref).strip().casefold()
+            wanted = item is None and kind == _CANDIDATE_TYPE and str(ref).strip().casefold()
             if wanted:
                 matches = [
                     candidate

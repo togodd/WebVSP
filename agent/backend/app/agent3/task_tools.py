@@ -39,7 +39,7 @@ class TaskContext(Schema):
 
 
 class TaskUpdate(Schema):
-    task_id: str = Field(min_length=1)
+    task_id: str | None = Field(default=None, min_length=1)
     expected_version: int | None = Field(default=None, ge=1)
     objective: str | None = Field(default=None, min_length=1)
     constraints: list[str] | None = None
@@ -135,9 +135,14 @@ def register_task_tools(registry: Registry, runtime: Any, project_id: str) -> No
         except ValueError as error:
             raise ToolError(str(error), code="CALCULATION_ERROR") from error
         assigned = outcome["assigned"]
-        return ToolResult(call_id="", ok=True, summary=str(outcome["value"]),
+        preview = [f"{name if len(name) <= 32 else name[:31] + '…'}={value:.10g}"
+                   for name, value in list(assigned.items())[:6]]
+        if len(assigned) > len(preview):
+            preview.append(f"… ({len(assigned)} assigned)")
+        final = f"value={outcome['value']:.10g}"
+        return ToolResult(call_id="", ok=True, summary=", ".join([*preview, final]) if assigned else str(outcome["value"]),
                           data={"expression": parsed.expression, "variables": parsed.variables,
-                                "value": outcome["value"], **({"assigned": assigned} if assigned else {})})
+                                "value": outcome["value"], "assigned": assigned})
 
     def hover_power(args):
         from app.engineering.conceptual import G
@@ -172,8 +177,14 @@ def register_task_tools(registry: Registry, runtime: Any, project_id: str) -> No
     def update(args):
         parsed = TaskUpdate.model_validate(args)
         task = current(parsed.task_id)
+        if task is None:
+            raise ToolError("No active task in this thread.", code="TASK_CONTEXT_REQUIRED")
+        if task["status"] in {"completed", "stopped"}:
+            raise ToolError("Task has already ended.", code="TASK_FINISHED")
+        if parsed.task_id is None and task["status"] != "active":
+            raise ToolError("Pass the task ID explicitly to update a suspended task.", code="TASK_NOT_ACTIVE")
         fields = parsed.model_dump(exclude_unset=True)
-        fields.pop("task_id")
+        fields.pop("task_id", None)
         fields["expected_version"] = parsed.expected_version or task["version"]
         summary = fields.pop("summary", None)
         status = fields.get("status")
@@ -192,12 +203,17 @@ def register_task_tools(registry: Registry, runtime: Any, project_id: str) -> No
         except TaskStateError as error:
             if "stale task version" not in str(error):
                 raise
+            if parsed.expected_version is not None:
+                raise ToolError(
+                    "Task version changed. Read task_update(action='get') before retrying.",
+                    code="TASK_VERSION_CONFLICT",
+                ) from error
             # A concurrent plan update moved the version after the model read
             # it. These updates are field patches, so rebase on the current version
             # instead of failing the call and forcing a redundant task_context.
-            latest = tasks.get(task["id"])
-            if latest is None:
-                raise
+            latest = current(task["id"])
+            if parsed.task_id is None and latest["status"] != "active":
+                raise ToolError("The task is no longer active.", code="TASK_NOT_ACTIVE") from error
             fields["expected_version"] = latest["version"]
             updated = tasks.update(task["id"], **fields)
             emit(updated)

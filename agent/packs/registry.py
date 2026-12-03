@@ -1,0 +1,206 @@
+"""Strict data-only pack discovery and deterministic, attributed rule composition.
+
+Only safe YAML constructors and JSON-compatible data are accepted; no scripts or evaluation.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+import re
+import yaml
+
+from jsonschema import Draft202012Validator
+
+ALLOWED = {'.json', '.yaml', '.yml', '.md', '.txt', '.csv'}
+class DataLoader(yaml.SafeLoader):
+    def compose_node(self, parent, index):
+        if self.check_event(yaml.AliasEvent):
+            raise PackError('PACK_INVALID', 'YAML aliases are not allowed')
+        return super().compose_node(parent, index)
+
+    def construct_mapping(self, node, deep=False):
+        result = {}
+        for key_node, value_node in node.value:
+            key = self.construct_object(key_node, deep=deep)
+            if not isinstance(key, str) or key in result:
+                raise PackError('PACK_INVALID', 'Mapping keys must be unique strings')
+            result[key] = self.construct_object(value_node, deep=deep)
+        return result
+
+
+MANIFEST_KEYS = {'id', 'version', 'summary', 'required_capabilities', 'required_user_decisions'}
+RULE_KEYS = {'numeric_bounds', 'set_policy', 'method_assumptions', 'failure_modes'}
+
+
+class PackError(ValueError):
+    def __init__(self, code, message):
+        self.code = code
+        super().__init__(code + ': ' + message)
+
+
+def _read(path):
+    if path.stat().st_size > 128_000:
+        raise PackError('PACK_INVALID', 'Data file exceeds 128 KB')
+    try:
+        value = yaml.load(path.read_text(), Loader=DataLoader)
+        json.dumps(value, allow_nan=False)
+        return value
+    except (ValueError, TypeError, OSError, yaml.YAMLError) as error:
+        raise PackError('PACK_INVALID', f'{path.name}: expected JSON-compatible safe declarative YAML') from error
+
+
+class PackRegistry:
+    def __init__(self, root, capabilities):
+        self.root, self.capabilities = Path(root), capabilities
+        self.traits, self.blueprints = {}, {}
+        for path in sorted((self.root / 'traits').iterdir()):
+            if not path.is_dir() or path.is_symlink():
+                raise PackError('PACK_INVALID', 'Trait entries must be regular directories')
+            self._trait(path)
+        for path in (self.root / 'blueprints').rglob('*'):
+            if path.is_symlink() or (path.is_file() and (path.suffix not in ALLOWED or path.stat().st_mode & 0o111)):
+                raise PackError('PACK_EXECUTABLE_REJECTED', path.name)
+        for path in sorted((self.root / 'blueprints').glob('*.yaml')):
+            value = _read(path)
+            if set(value) != {'id', 'version', 'traits', 'capabilities', 'topology_skeleton', 'eval_case'}:
+                raise PackError('PACK_INVALID', 'Blueprint requires separate traits/capabilities/topology_skeleton')
+            if not isinstance(value['topology_skeleton'], dict):
+                raise PackError('PACK_INVALID', 'topology_skeleton must be declarative data')
+            self.compose(value['traits'])
+            for dep in value['capabilities']:
+                self.capabilities.require(dep)
+            self.blueprints[value['id']] = value
+
+    def _trait(self, directory):
+        files = sorted(directory.rglob('*'))
+        digest = hashlib.sha256()
+        for path in files:
+            if path.is_symlink() or (path.is_file() and (path.suffix not in ALLOWED or path.stat().st_mode & 0o111)):
+                raise PackError('PACK_EXECUTABLE_REJECTED', path.name)
+            if not path.is_file():
+                continue
+            if path.stat().st_size > 128_000:
+                raise PackError('PACK_INVALID', 'Pack resource exceeds 128 KB')
+            relative, data = path.relative_to(directory).as_posix().encode(), path.read_bytes()
+            digest.update(len(relative).to_bytes(8, 'big') + relative + len(data).to_bytes(8, 'big') + data)
+        manifest = _read(directory / 'pack.yaml')
+        if set(manifest) != MANIFEST_KEYS or manifest['id'] != directory.name or not re.fullmatch(r'[a-z][a-z0-9_]*', manifest['id']):
+            raise PackError('PACK_INVALID', 'Manifest fields/identity differ')
+        if not re.fullmatch(r'\d+\.\d+\.\d+', manifest['version']):
+            raise PackError('PACK_INVALID', 'Version must be SemVer')
+        try:
+            Draft202012Validator({'type':'object', 'properties': {
+                'id':{'type':'string'}, 'version':{'type':'string'}, 'summary':{'type':'string'},
+                'required_capabilities':{'type':'object','additionalProperties':{'type':'string'}},
+                'required_user_decisions':{'type':'array','items':{'type':'object','required':['id'],'properties':{'id':{'type':'string'}}}},
+            }}).validate(manifest)
+        except Exception as error:
+            raise PackError('PACK_INVALID', 'Invalid manifest field types') from error
+        for name, version in manifest['required_capabilities'].items():
+            self.capabilities.require(name, version)
+        schema = _read(directory / 'schema.json')
+        Draft202012Validator.check_schema(schema)
+        rules, checks, validity = (_read(directory / name) for name in ('rules.yaml', 'checks.yaml', 'validity.yaml'))
+        if set(rules) - RULE_KEYS or not isinstance(checks, list) or not isinstance(validity, list):
+            raise PackError('PACK_INVALID', 'Unknown rule category or invalid audit/validity list')
+        interval = {'type':'array','minItems':2,'maxItems':2,'items':{'type':'number'}}
+        try:
+            Draft202012Validator({'type':'object','properties':{
+                'numeric_bounds':{'type':'object','additionalProperties':interval},
+                'set_policy':{'type':'object'},'method_assumptions':{'type':'object'},
+                'failure_modes':{'type':'array','items':{'type':'object','required':['id']}},
+            }}).validate(rules)
+            for values in (checks, validity):
+                if any(not isinstance(v, dict) or not isinstance(v.get('id'), str) for v in values):
+                    raise ValueError('Audit and validity entries require string IDs')
+            for bounds in rules.get('numeric_bounds', {}).values():
+                if bounds[0] > bounds[1]:
+                    raise ValueError('Invalid numeric interval')
+            for rule in validity:
+                if any(bounds[0] > bounds[1] for bounds in rule.get('domains', {}).values()):
+                    raise ValueError('Invalid validity interval')
+                Draft202012Validator({'type':'object','required':['id','kind','domains','missing'],
+                    'additionalProperties':False,'properties':{
+                        'id':{'type':'string'},'kind':{'type':'string'},'method':{'type':'string'},
+                        'domains':{'type':'object','additionalProperties':interval},
+                        'missing':{'type':'array','items':{'type':'string'}},
+                    }}).validate(rule)
+        except Exception as error:
+            raise PackError('PACK_INVALID', 'Invalid declarative rule schema') from error
+        if (directory / 'guidance.md').stat().st_size > 2000:
+            raise PackError('PACK_INVALID', 'Guidance exceeds 2000 B')
+        self.traits[manifest['id']] = {**manifest, 'sha256': digest.hexdigest(),
+            'schema': schema, 'rules': rules, 'checks': checks, 'validity': validity}
+
+    def catalog(self):
+        return [{'id': p['id'], 'version': p['version'], 'sha256': p['sha256'], 'summary': p['summary']}
+                for p in self.traits.values()]
+
+    def compose(self, trait_ids):
+        result = {'locked_packs': [], 'numeric_bounds': {}, 'validity': [], 'checks': [],
+                  'set_policy': {}, 'method_assumptions': {}, 'failure_modes': [], 'required_user_decisions': [],
+                  'validity_domains': {}, 'unavailable_methods': []}
+        provenance = {}
+        def conflict(field, owner, other):
+            raise PackError('PACK_RULE_CONFLICT', f'{field}: {owner} versus {other}')
+        def union(category, values, owner):
+            for value in values:
+                key = (category, value['id'])
+                old = next((v for v in result[category] if v['id'] == value['id']), None)
+                if old is not None and old != value:
+                    conflict(str(key), provenance[key], owner)
+                if old is None:
+                    result[category].append(value)
+                    provenance[key] = owner
+        for name in sorted(set(trait_ids)):
+            if name not in self.traits:
+                raise PackError('PACK_NOT_FOUND', name)
+            pack = self.traits[name]
+            owner = f"{name}@{pack['version']}"
+            result['locked_packs'].append({key: pack[key] for key in ('id', 'version', 'sha256')})
+            for category in ('set_policy', 'method_assumptions'):
+                for field, value in pack['rules'].get(category, {}).items():
+                    key = (category, field)
+                    if field in result[category] and result[category][field] != value:
+                        conflict(str(key), provenance[key], owner)
+                    result[category][field] = value
+                    provenance.setdefault(key, owner)
+            for field, interval in pack['rules'].get('numeric_bounds', {}).items():
+                if not isinstance(interval, list) or len(interval) != 2 or interval[0] > interval[1]:
+                    raise PackError('PACK_INVALID', 'Invalid numeric interval ' + field)
+                old = result['numeric_bounds'].get(field)
+                value = [max(old[0], interval[0]), min(old[1], interval[1])] if old else interval
+                if value[0] > value[1]:
+                    side = 'upper' if interval[0] > old[1] else 'lower'
+                    conflict(field, provenance[('numeric_bounds', field, side)], owner)
+                for index, side in enumerate(('lower', 'upper')):
+                    if old is None or value[index] != old[index]:
+                        provenance[('numeric_bounds', field, side)] = owner
+                result['numeric_bounds'][field] = value
+            union('checks', pack['checks'], owner)
+            union('validity', pack['validity'], owner)
+            for rule in pack['validity']:
+                method = rule.get('method', rule['kind'])
+                for axis, interval in rule.get('domains', {}).items():
+                    key = method + '.' + axis
+                    old = result['validity_domains'].get(key)
+                    if key in result['validity_domains'] and old is None:
+                        continue
+                    value = [max(old[0], interval[0]), min(old[1], interval[1])] if old else interval
+                    if value[0] > value[1]:
+                        result['validity_domains'][key] = None
+                        result['unavailable_methods'].append({'method': method, 'axis': axis,
+                            'sources': [provenance[('validity_domains', key)], owner]})
+                    else:
+                        result['validity_domains'][key] = value
+                    provenance.setdefault(('validity_domains', key), owner)
+            for category in ('failure_modes', 'required_user_decisions'):
+                union(category, pack['rules'].get(category, []) if category == 'failure_modes' else pack[category], owner)
+        return result
+
+    def verify_locks(self, locks):
+        for lock in locks:
+            current = self.traits.get(lock['id'])
+            if current is None or any(current[key] != lock[key] for key in ('version', 'sha256')):
+                raise PackError('PACK_LOCK_MISMATCH', lock['id'])

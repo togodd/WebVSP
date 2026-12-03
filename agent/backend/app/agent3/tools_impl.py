@@ -113,7 +113,40 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         return ToolResult(call_id="", ok=True, summary="Read typed tool contract",
                           data=describe_contract(registry, args))
 
+    def pack_catalog(_):
+        from app.engineering.pack_loader import load_registry
+        packs = load_registry()
+        return ToolResult(call_id='', ok=True, summary='Declared trait catalog',
+                          data={'traits': packs.catalog(), 'blueprints': list(packs.blueprints)})
+
+    def pack_load(args):
+        from app.engineering.pack_loader import load_registry
+        from app.agent3.task_state import EngineeringTaskStore
+        packs = load_registry()
+        tasks = EngineeringTaskStore(store)
+        task = tasks.current(runtime._thread_id)
+        if task is None or task['project_id'] != project_id:
+            raise ToolError('An active project task is required', code='PACK_TASK_REQUIRED')
+        packs.verify_locks(task['locked_packs'])
+        names = {lock['id'] for lock in task['locked_packs']} | set(str(args['name']).split(','))
+        try:
+            composed = packs.compose(names)
+            task = tasks.lock_packs(task['id'], composed['locked_packs'], expected_version=task['version'])
+        except ValueError as error:
+            raise ToolError(str(error), code=getattr(error, 'code', 'PACK_INVALID')) from error
+        return ToolResult(call_id='', ok=True, summary='Locked declarative traits for task',
+                          data={**composed, 'task_id': task['id'], 'task_version': task['version']})
+
+    def vision(args):
+        from app.agent3.vision_tools import execute
+        return execute(runtime, project_id, args)
+
     entries = [
+        ("pack.catalog", pack_catalog, "List declarative packs.", _schema({}), "read", "auto"),
+        ("pack.load", pack_load, "Compose comma-separated trait names and lock versions.",
+         _schema({"name": {"type": "string"}}, ["name"]), "artifact", "auto"),
+        ("vision.run", vision, "Measure reference_extract or visual_diff. reference is typed JSON; appearance only.",
+         _schema({"name": {"type": "string"}, "reference": {"type": "string"}}, ["name", "reference"]), "artifact", "auto"),
         ("tool_contract", tool_contract, "Read a public tool's exact input rules.",
          _schema({key: {"type": "string", "minLength": 1, "maxLength": 80}
                   for key in ("tool_name", "action_name", "member", "field")}, ["tool_name"]), "read", "auto"),

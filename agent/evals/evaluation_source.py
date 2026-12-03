@@ -10,7 +10,7 @@ import tempfile
 
 def source_digest(root: Path) -> str:
     digest = hashlib.sha256()
-    for directory in ('agent/backend/app', 'agent/skills'):
+    for directory in ('agent/backend/app', 'agent/skills', 'agent/packs'):
         for path in sorted((root / directory).rglob('*')):
             if not path.is_file() or '__pycache__' in path.parts or path.suffix == '.pyc':
                 continue
@@ -24,7 +24,7 @@ def source_digest(root: Path) -> str:
 def freeze_source(root: Path) -> Path:
     frozen = Path(tempfile.mkdtemp(prefix='webvsp-eval-matrix-'))
     try:
-        for directory in ('agent/backend/app', 'agent/skills'):
+        for directory in ('agent/backend/app', 'agent/skills', 'agent/packs'):
             shutil.copytree(root / directory, frozen / directory, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
         revision = ((root / '.eval-revision').read_text().strip() if (root / '.eval-revision').exists()
                     else subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip())

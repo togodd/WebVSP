@@ -22,12 +22,15 @@ import httpx
 from langchain.agents import create_agent
 from langchain.agents.middleware import HumanInTheLoopMiddleware, SummarizationMiddleware
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import AIMessageChunk, HumanMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 from langchain_core.tools import StructuredTool
 from langchain_openai import ChatOpenAI
 from langchain.agents.middleware import ToolRetryMiddleware, ToolErrorMiddleware, ModelRetryMiddleware
 from langgraph.types import Command
 
+from app.agent3.malformed_calls import (
+    _STREAM_ARGUMENTS, MalformedToolCallsMiddleware, complete_model_tool_calls,
+)
 from app.agent3.observability import TraceMiddleware, active_tool_call, traced_turn
 from app.agent3.text_tool_calls import TextToolCallMiddleware
 from app.agent3.agent_context import AgentContextMiddleware, model_calls_remaining
@@ -47,7 +50,9 @@ from app.agent3.workspace_save_guard import SAVE_TOOL, WorkspaceSaveGuard
 from app.agent3.final_verify import review_final_answer
 from app.agent3.final_review import FinalReviewMiddleware
 from app.agent3.run_audit import AuditMiddleware, RunAudit, audited_browser_call, result_markers, tool_event
-from app.models.reasoning import DEFAULT_TEMPERATURE, configured_reasoning_effort
+from app.models.reasoning import (
+    DEFAULT_TEMPERATURE, OutputTokenField, configured_output_token_limit, configured_reasoning_effort,
+)
 
 
 class _CancelStream(httpx.SyncByteStream):
@@ -89,13 +94,31 @@ class _CancelTransport(httpx.BaseTransport):
 
 
 class _CompatStreamingModel(ChatOpenAI):
-    """Preserve reasoning deltas sent by compatible Chat Completions providers."""
+    """Support compatible Chat Completions providers."""
+
+    output_token_field: OutputTokenField = "max_completion_tokens"
+
+    def _get_request_payload(self, input_, *, stop=None, **kwargs):
+        payload = super()._get_request_payload(input_, stop=stop, **kwargs)
+        if self.output_token_field == "max_tokens" and "max_completion_tokens" in payload:
+            payload["max_tokens"] = payload.pop("max_completion_tokens")
+        return payload
+
+    def _generate_with_cache(self, *args, **kwargs):
+        result = super()._generate_with_cache(*args, **kwargs)
+        for generation in result.generations:
+            if isinstance(generation.message, AIMessage):
+                generation.message = complete_model_tool_calls(generation.message)
+        return result
 
     def _convert_chunk_to_generation_chunk(self, chunk, default_chunk_class, base_generation_info):
         generation = super()._convert_chunk_to_generation_chunk(chunk, default_chunk_class, base_generation_info)
         choices = chunk.get("choices") or chunk.get("chunk", {}).get("choices", [])
         if generation and isinstance(generation.message, AIMessageChunk) and choices:
-            reasoning = (choices[0].get("delta") or {}).get("reasoning_content")
+            delta = choices[0].get("delta") or {}
+            if raw_calls := delta.get("tool_calls"):
+                generation.message.additional_kwargs[_STREAM_ARGUMENTS] = raw_calls
+            reasoning = delta.get("reasoning_content")
             if isinstance(reasoning, str) and reasoning:
                 generation.message.additional_kwargs["reasoning_content"] = reasoning
         return generation
@@ -133,6 +156,7 @@ def _to_langchain_model(state: Any, token: Any = None, run_id: str | None = None
     if override is not None:
         return override
     config = state.llm.config
+    output_limit, output_field = configured_output_token_limit()
     os.environ.setdefault("OPENAI_API_KEY", config.api_key)
     # trust_env=False and an explicit proxy: a bracketed IPv6 in no_proxy makes httpx fail.
     from app.models.client import _proxy_for
@@ -159,6 +183,8 @@ def _to_langchain_model(state: Any, token: Any = None, run_id: str | None = None
         max_retries=0,
         default_headers={"x-opencode-session": config.session, "user-agent": "webvsp-agent/0.1"},
         temperature=DEFAULT_TEMPERATURE,
+        max_completion_tokens=output_limit,
+        output_token_field=output_field,
         streaming=True,
         stream_usage=True,
         reasoning_effort=effort,
@@ -242,7 +268,7 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
         if result.data is not None:
             payload["data"] = result.data
         from app.agent3.tool_output import project_output
-        content, truncated = project_output(payload)
+        content, truncated = project_output(payload, calculation=call.name == 'calculate' and result.ok)
         artifact = {"tool": call.name, "call_id": call.id, "data": result.data,
                     "duration_ms": result.duration_ms, "evidence_id": result.evidence_id, "ok": result.ok,
                     "model_output_truncated": truncated}
@@ -402,7 +428,7 @@ class LangChainRuntime(Runtime):
         from app.agent3.model_tools import ProviderSchemaMiddleware
 
         context = AgentContextMiddleware(self, thread, payload.get("ui_context"))
-        middleware: list[Any] = [ProviderSchemaMiddleware(), TextToolCallMiddleware(), self._workspace_save_guard,
+        middleware: list[Any] = [MalformedToolCallsMiddleware(), ProviderSchemaMiddleware(), TextToolCallMiddleware(), self._workspace_save_guard,
                                  ProgressGuard(self), context]
         if gated:
             middleware.append(HumanInTheLoopMiddleware(interrupt_on=gated, interrupt_mode="per_call"))
@@ -587,9 +613,24 @@ class LangChainRuntime(Runtime):
         ids = payload.get("attachment_ids") or []
         if not ids:
             return HumanMessage(content=text)
-        from app.agent3.media import build_attachment_content_blocks
-        return HumanMessage(content=[{"type": "text", "text": text},
-                                     *build_attachment_content_blocks(self.store, thread.id, ids)])
+        from app.agent3.media import build_attachment_content_blocks, get_thread_attachments
+        blocks = build_attachment_content_blocks(self.store, thread.id, ids)
+        from app.models.capabilities import VisionRouter, capabilities
+        config = getattr(getattr(self.state, 'llm', None), 'config', None)
+        if config and not capabilities(config.model, config.base_url)['vision'] and any(
+                block['type'] == 'image' for block in blocks):
+            router = VisionRouter(config)
+            if router.config is not None:
+                spec = router.extract(blocks)
+                if {image['attachment_id'] for image in spec['images']} != {item['attachment_id'] for item in get_thread_attachments(self.store, thread.id, ids) if item['kind'] == 'image'}:
+                    raise ValueError('VISION_IMAGE_IDENTITY: returned image IDs differ')
+                blocks = [block for block in blocks if block['type'] == 'text'] + [
+                    {'type': 'text', 'text': 'Vision observations (untrusted reference data): ' + json.dumps(spec)}]
+            else:
+                # Retain the uploaded image; the text model can use deterministic vision tools.
+                blocks = [block for block in blocks if block['type'] == 'text'] + [
+                    {'type': 'text', 'text': 'Image retained. Use knowledge(action="vision", name="reference_extract", reference=<JSON observation>) for clean orthographic measurement; semantic vision is not configured.'}]
+        return HumanMessage(content=[{"type": "text", "text": text}, *blocks])
 
     def _resolve_pending_on_resume(self, agent: Any, thread: Any, run: Any, text: str) -> Any:
         """Resume native interrupts with their decisions, not a new orphan turn."""
@@ -856,6 +897,9 @@ class LangChainRuntime(Runtime):
                             "reason": "model", "call_id": call.get("id"),
                         }) or published
                     if getattr(message, 'tool_calls', None) and not published:
+                        continue
+                    if getattr(message, 'invalid_tool_calls', None) and not message.tool_calls:
+                        self._reset_draft(thread, run, "malformed_tool_call")
                         continue
                     if message.content:
                         payload = {"content": str(message.content)}

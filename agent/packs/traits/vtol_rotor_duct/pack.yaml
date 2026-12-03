@@ -1,0 +1,11 @@
+{
+  "id": "vtol_rotor_duct",
+  "version": "1.0.0",
+  "summary": "sigma_geom=Ae/Amin is distinct from sigma_duct=Ae/Adisk. Check tip clearance and OEI.",
+  "required_capabilities": {
+    "geometry.flow_duct": "1.0.0",
+    "geometry.rotor_unit": "1.0.0",
+    "physics.ducted_fan": "1.0.0"
+  },
+  "required_user_decisions": []
+}

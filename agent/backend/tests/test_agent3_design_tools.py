@@ -1418,3 +1418,51 @@ def test_python_api_attribute_error_points_to_the_build_repair(fixture, method, 
     }), 'thread')
     assert not result.ok and repair in result.data['error']['next_action']
     assert result.data['solver_launches'] == 0
+
+
+def test_public_mass_edit_dispatch_and_frozen_reference_scoping(fixture, tmp_path):
+    from app.agent3.model_tools import resolve_call
+    from app.agent3.store import AgentStore
+    from app.agent3.tools import ToolError
+    from app.agent3.tools_impl import build_registry
+
+    runtime, browser, _ = fixture
+    runtime.store = AgentStore(tmp_path / 'agent.db')
+    runtime._browser_binding = True
+    registry = build_registry(runtime, 'p')
+    snapshot = browser('engineering_design_snapshot', {})
+    browser.override['engineering_design_snapshot'] = {**snapshot, 'geometry_count': 1, 'geometry_types': ['WING']}
+    live = browser('engineering_model_inspect', {})
+    browser.override['engineering_model_inspect'] = {**live, 'geometries': [
+        {'id': 'g', 'name': 'Wing', 'type': 'Wing', 'parentId': None, 'childIds': [], 'shown': True},
+    ]}
+    base = base_capture(registry)
+    kind = 'design_candidate_vsp3'
+    for ref, project in [('custom-frozen-id', 'p'), ('foreign-frozen-id', 'other')]:
+        artifact = runtime.state.artifacts.create(artifact_id=ref, project_id=project, artifact_type=kind, data=b'fixture')
+        runtime.state.database.save_artifact(artifact)
+        with pytest.raises(ToolError) as rejected:
+            resolve_call(registry, ToolCall(name='vsp_inspect', arguments={
+                'action': 'geometry', 'model_ref': ref, 'geometry_id': 'g',
+            }))
+        assert rejected.value.data['code'] == ('FROZEN_SNAPSHOT' if project == 'p' else 'DESIGN_NOT_FOUND')
+    with pytest.raises(ToolError, match='only one inspection reference'):
+        resolve_call(registry, ToolCall(name='vsp_inspect', arguments={
+            'action': 'geometry', 'model_ref': 'live', 'candidate_ref': base['base_ref'], 'geometry_id': 'g',
+        }))
+
+    def readback(args):
+        assert args['operations'][0]['properties'] == {'PointMass': 120.0}
+        return {**encoded(b'mass edit'), 'geometry_count': 1, 'readback': [{
+            'kind': 'set_mass_props', 'geometry_id': 'g', 'parameters': [
+                {'parameter_ref': 'mass', 'name': 'PointMass', 'previous': 0.0, 'actual': 120.0},
+            ],
+        }]}
+
+    browser.override['engineering_design_candidate_create'] = readback
+    call = resolve_call(registry, ToolCall(name='vsp_design', arguments={
+        'action': 'edit', 'candidate_ref': base['base_ref'], 'operations': [
+            {'kind': 'set_mass_props', 'target': {'geometry_id': 'g'}, 'properties': {'PointMass': 120.0}},
+        ],
+    }))
+    assert checked(registry.execute(call, 'thread'))['readback'][0]['parameters'][0]['actual'] == 120.0

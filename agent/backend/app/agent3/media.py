@@ -187,24 +187,18 @@ def _image_info(data: bytes) -> tuple[str, int, int]:
             or width * height > MAX_IMAGE_PIXELS):
         raise AttachmentError("IMAGE_DIMENSIONS", "Image dimensions exceed the supported limit")
 
-    # Pillow is optional. When installed, verify the full image stream and ensure its
-    # decoder agrees with the bounded, magic-derived header values.
+    from PIL import Image
     try:
-        from PIL import Image
-    except ImportError:
-        pass
-    else:
-        try:
-            with Image.open(io.BytesIO(data)) as image:
-                actual_format = (image.format or "").lower()
-                expected = "jpeg" if image_type == "jpeg" else image_type
-                if actual_format != expected or image.size != (width, height):
-                    raise AttachmentError("INVALID_IMAGE", "Image data does not match its header")
-                image.verify()
-        except AttachmentError:
-            raise
-        except Exception as error:  # noqa: BLE001 - decoder-specific errors are untrusted input
-            raise AttachmentError("INVALID_IMAGE", "Image data is corrupt or incomplete") from error
+        with Image.open(io.BytesIO(data)) as image:
+            actual_format = (image.format or "").lower()
+            expected = "jpeg" if image_type == "jpeg" else image_type
+            if actual_format != expected or image.size != (width, height):
+                raise AttachmentError("INVALID_IMAGE", "Image data does not match its header")
+            image.verify()
+    except AttachmentError:
+        raise
+    except Exception as error:  # noqa: BLE001 - untrusted decoder input
+        raise AttachmentError("INVALID_IMAGE", "Image data is corrupt or incomplete") from error
     return _IMAGE_TYPES[image_type][0], width, height
 
 
@@ -397,7 +391,7 @@ def build_attachment_content_blocks(
             mime_type, width, height = _image_info(raw)
             if mime_type != row["content_type"] or (width, height) != (row["width"], row["height"]):
                 raise AttachmentError("INVALID_IMAGE", "Stored image metadata failed validation")
-            blocks.append({"type": "text", "text": f"Attached image: {name} ({width}x{height})"})
+            blocks.append({"type": "text", "text": f"Attached image: {name} ({width}x{height}); attachment_id={row['id']}"})
             blocks.append({"type": "image", "base64": base64.b64encode(raw).decode("ascii"),
                            "mime_type": mime_type})
         else:
@@ -420,3 +414,13 @@ def engineering_image_block(state: Any, project_id: str, descriptor: dict) -> di
         raise AttachmentError('INVALID_IMAGE', 'Engineering image hash differs')
     mime, _, _ = _image_info(raw)
     return {'type': 'image', 'base64': base64.b64encode(raw).decode('ascii'), 'mime_type': mime}
+
+
+def read_image_attachment(store: AgentStore, thread_id: str, attachment_id: str) -> bytes:
+    """Explicit scoped read for deterministic measurements, with integrity checking."""
+    row = _fetch_rows(store, thread_id, [attachment_id])[0]
+    raw = bytes(row['content'])
+    if row['kind'] != 'image' or hashlib.sha256(raw).hexdigest() != row['sha256']:
+        raise AttachmentError('INVALID_IMAGE', 'Image integrity check failed')
+    _image_info(raw)
+    return raw

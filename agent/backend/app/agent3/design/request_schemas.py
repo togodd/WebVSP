@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 from typing import Annotated
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, ValidationError, field_validator, model_validator
 from app.agent3.engineering_tools import (
     Identifier,
     Number,
@@ -49,8 +49,10 @@ def _normalize_operation_input(value, index=0):
         operation["parameter"] = {
             "parameter_ref": operation.pop("parameter_ref"),
         }
+    if operation.get("kind") != "add_geometry":
+        return [operation]
     params = operation.pop("params", operation.pop("properties", None))
-    if operation.get("kind") != "add_geometry" or not isinstance(params, dict):
+    if not isinstance(params, dict):
         return [operation]
     ref = operation.get("ref") or f"auto_geometry_{index}"
     created = {
@@ -114,54 +116,51 @@ def _normalize_operations(value):
     return normalized
 
 
-class CreateCandidate(Strict):
-    base_ref: Identifier = Field(
-        pattern=r"^(?:base_)?[0-9a-f]{32}$",
-        description="The frozen base_… token returned by vsp_base(action='live') (current open model) or vsp_base(action='blank') (empty vehicle). Pass exactly that return value before building. Never pass a model_ref, geometry_id, or local ref.",
-    )
+class OperationBatch(Strict):
     operations: list[Operation] = Field(min_length=1, max_length=_MAX_OPERATIONS)
 
     @field_validator("operations", mode="before")
     @classmethod
-    def one_operation_is_a_list(cls, value):
-        # A single operation object is an obvious slip; wrapping it is unambiguous.
+    def normalize_batch(cls, value):
         return _normalize_operations(value)
 
+    @field_validator("operations")
+    @classmethod
+    def validate_order(cls, operations):
+        refs = set()
+        errors = []
+        for index, operation in enumerate(operations):
+            for field in ("target", "primary", "secondary", "parent"):
+                target = getattr(operation, field, None)
+                if isinstance(target, NewTarget) and target.ref not in refs:
+                    errors.append({
+                        "type": "value_error", "loc": (index, field, "ref"), "input": target.ref,
+                        "ctx": {"error": ValueError(
+                            "Local geometry refs must refer to a preceding add_geometry operation in this batch."
+                        )},
+                    })
+            if isinstance(operation, AddGeometry):
+                if operation.ref in refs:
+                    errors.append({
+                        "type": "value_error", "loc": (index, "ref"), "input": operation.ref,
+                        "ctx": {"error": ValueError("Every add_geometry ref must be unique.")},
+                    })
+                refs.add(operation.ref)
+        if errors:
+            raise ValidationError.from_exception_data(cls.__name__, errors)
+        return operations
+
+
+class CreateCandidate(OperationBatch):
+    base_ref: Identifier = Field(
+        pattern=r"^(?:base_)?[0-9a-f]{32}$",
+        description="The frozen base_… token returned by vsp_base(action='live') (current open model) or vsp_base(action='blank') (empty vehicle). Pass exactly that return value before building. Never pass a model_ref, geometry_id, or local ref.",
+    )
     label: _Name | None = None
 
-    @model_validator(mode="after")
-    def validate_order(self):
-        refs = set()
-        for op in self.operations:
-            if isinstance(op, AddGeometry):
-                if (
-                    op.parent is not None
-                    and isinstance(op.parent, NewTarget)
-                    and op.parent.ref not in refs
-                ):
-                    raise ValueError(
-                        "Local geometry refs must refer to a preceding add_geometry operation."
-                    )
-                if op.ref in refs:
-                    raise ValueError("Every add_geometry ref must be unique.")
-                refs.add(op.ref)
-                continue
-            for field in ("target", "primary", "secondary", "parent"):
-                target = getattr(op, field, None)
-                if isinstance(target, NewTarget) and target.ref not in refs:
-                    raise ValueError(
-                        "Local geometry refs must refer to a preceding add_geometry operation."
-                    )
-        return self
 
-
-class EditComponent(Strict):
+class EditComponent(OperationBatch):
     """Batch edits against an existing candidate, producing the next version."""
-
-    @field_validator("operations", mode="before")
-    @classmethod
-    def one_operation_is_a_list(cls, value):
-        return _normalize_operations(value)
 
     candidate_ref: Identifier = Field(
         description="Frozen base_ref or candidate_ref to edit. Returns a derived candidate."

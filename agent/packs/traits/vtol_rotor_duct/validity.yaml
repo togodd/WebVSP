@@ -1,0 +1,11 @@
+[
+  {
+    "id": "duct_no_cfd",
+    "kind": "propulsion",
+    "missing": [
+      "lip_separation",
+      "viscous_internal_flow"
+    ],
+    "domains": {}
+  }
+]

@@ -15,6 +15,7 @@ from uuid import uuid4
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import AIMessage, ToolMessage
 
+from app.agent3.malformed_calls import bounded_tool_history
 from app.agent3.task_state import EngineeringTaskStore, TaskStateError, UsageLimitError
 
 
@@ -304,6 +305,7 @@ class BudgetedSummarization:
         response = None
         error = None
         try:
+            messages = bounded_tool_history(messages)
             ledger = _summary_ledger(messages)
             prompt = [SystemMessage(content=(
                 'You are a Context Extraction Assistant. Summarize this earlier conversation for continuation. '

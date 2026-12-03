@@ -1,4 +1,5 @@
 import type { GeometrySummary, PartSummary, VehicleSummary } from './inspectionSummary'
+import type { WorkerFailure } from './workerErrors'
 import type { WingPlanform } from '../wingPlanform'
 
 export interface IsolatedSweepConditions {
@@ -29,6 +30,7 @@ export type SweepSettings = Partial<
 >
 
 export interface IsolatedSweepResult {
+  geometry_diagnostic?: Record<string, unknown>
   snapshotSha256: string
   modelName: string
   solver: {
@@ -81,6 +83,7 @@ export interface IsolatedSweepResult {
 }
 
 export interface IsolatedStabilityResult {
+  geometry_diagnostic?: Record<string, unknown>
   convergence: { history_id: string; max_log10_residual: number }[]
   snapshot_sha256: string
   native_analysis: 'VSPAEROSweep'
@@ -385,7 +388,7 @@ export type WorkerRequest = {
   assets: string
 } & IsolatedJob
 export type NativeProgress = { stage: 'loading' | 'model' | 'solver' | 'solver_output' | 'completed'; detail?: string; solver_launches?: number }
-export type WorkerResponse = { result: IsolatedResult } | { error: string; solver_launches?: number; retire?: boolean } | { progress: NativeProgress }
+export type WorkerResponse = { result: IsolatedResult } | (Omit<WorkerFailure, 'retire'> & { retire?: boolean }) | { progress: NativeProgress }
 export type WorkerOptions = {
   signal?: AbortSignal
   timeoutMs?: number

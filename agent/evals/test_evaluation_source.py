@@ -10,7 +10,7 @@ class SourceFreezeTests(unittest.TestCase):
     def test_whole_matrix_keeps_identical_sources_after_working_tree_changes(self):
         with tempfile.TemporaryDirectory() as home:
             root = Path(home)
-            for name in ('agent/backend/app', 'agent/skills'):
+            for name in ('agent/backend/app', 'agent/skills', 'agent/packs'):
                 (root / name).mkdir(parents=True)
                 (root / name / 'fixture.txt').write_text('before')
             (root / '.eval-revision').write_text('test-revision')

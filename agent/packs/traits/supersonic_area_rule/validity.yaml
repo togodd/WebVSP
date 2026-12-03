@@ -1,0 +1,15 @@
+[
+  {
+    "id": "wave_domain",
+    "kind": "wave_drag",
+    "missing": [
+      "transonic_shock_divergence"
+    ],
+    "domains": {
+      "mach": [
+        1.01,
+        5.0
+      ]
+    }
+  }
+]

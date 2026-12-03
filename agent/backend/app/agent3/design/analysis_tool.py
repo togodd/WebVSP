@@ -89,15 +89,6 @@ class NativeOptions(Strict):
                 self.settings["RefFlag"] = 0
             elif ref_flag != 0:
                 raise ValueError("Explicit Sref/bref/cref require RefFlag=0; omit RefFlag to select manual reference mode automatically")
-        if (
-            self.settings
-            and self.settings.get("GeomSet") is not None
-            and self.settings.get("GeomSet") == self.settings.get("ThinGeomSet")
-            and self.settings.get("ThinGeomSet") >= 0
-        ):
-            # A named lift set represents the thin surface set in VLM. Thick and
-            # thin sets must differ, so selecting VLM is the unambiguous repair.
-            self.settings["GeomSet"] = -1
         return self
 
 
@@ -230,7 +221,11 @@ class NativeReceipt(Strict):
 
 
 def _normalize_native_options(options: NativeOptions) -> NativeOptions:
-    """Apply the root-producing native BladeElement export contract."""
+    """Bind explicit thin-only intent while preserving inherited and explicit mixed sets."""
+    if options.analysis in _VSPAERO_ANALYSES:
+        settings = options.settings or {}
+        if settings.get("ThinGeomSet", -1) >= 0 and "GeomSet" not in settings:
+            return options.model_copy(update={"settings": {**settings, "GeomSet": -1.0}})
     if options.analysis != "blade_element":
         return options
     inputs = dict(options.inputs)

@@ -1,44 +1,45 @@
-/** Convert arbitrary worker failures into a bounded protocol-safe message. */
-
+/** JSON-safe failure fields shared by the isolated worker, pool and page bridge. */
 export interface WorkerFailure {
   error: string
   retire: boolean
+  code?: string
+  stage?: 'preflight' | 'sandbox_init' | 'compute_geometry' | 'solver' | 'transport'
+  retryable?: boolean
+  effect_state?: 'no_change' | 'committed' | 'unknown'
   solver_launches?: number
+  solver_usage_verified?: boolean
+  next_action?: string
+  diagnostic?: Record<string, unknown>
 }
 
 export function serializeWorkerError(error: unknown): WorkerFailure {
-  const record = error !== null && typeof error === 'object'
-    ? error as Record<string, unknown>
-    : undefined
-  const retire = record?.retire === false ? false : true
-  const launches = record?.solver_launches
-  const solver_launches = typeof launches === 'number' && Number.isInteger(launches) && launches >= 0
-    ? launches
-    : undefined
-  if (error instanceof Error) {
-    return {
-      error: `${error.message}${error.stack ? ` | ${error.stack.split('\n').slice(0, 3).join(' <- ')}` : ''}`,
-      retire,
-      ...(solver_launches === undefined ? {} : { solver_launches }),
-    }
+  const record = error && typeof error === 'object' ? error as Partial<WorkerFailure> & { message?: string; detail?: string } : {}
+  const code = typeof record.code === 'string' ? record.code.slice(0, 64) : undefined
+  const message = record.message || record.detail || record.error
+  const failure: WorkerFailure = {
+    error: (message ? (code && !(error instanceof Error) ? `${code}: ${message}` : message) : String(error)).slice(0, 2000),
+    retire: record.retire !== false,
   }
-  if (record) {
-    for (const key of ['message', 'detail', 'error']) {
-      const value = record[key]
-      if (typeof value === 'string' && value.trim()) {
-        const code = typeof record.code === 'string' && record.code.trim() ? `${record.code}: ` : ''
-        return { error: `${code}${value}`.slice(0, 2000), retire, ...(solver_launches === undefined ? {} : { solver_launches }) }
-      }
-    }
+  if (code) failure.code = code
+  if (record.stage && ['preflight', 'sandbox_init', 'compute_geometry', 'solver', 'transport'].includes(record.stage)) failure.stage = record.stage
+  if (typeof record.retryable === 'boolean') failure.retryable = record.retryable
+  if (record.effect_state && ['no_change', 'committed', 'unknown'].includes(record.effect_state)) failure.effect_state = record.effect_state
+  if (typeof record.solver_launches === 'number' && Number.isInteger(record.solver_launches) && record.solver_launches >= 0 && record.solver_launches <= 40) failure.solver_launches = record.solver_launches
+  if (typeof record.solver_usage_verified === 'boolean') failure.solver_usage_verified = record.solver_usage_verified
+  if (typeof record.next_action === 'string') failure.next_action = record.next_action.slice(0, 600)
+  if (record.diagnostic && typeof record.diagnostic === 'object' && !Array.isArray(record.diagnostic)) {
     try {
-      return {
-        error: JSON.stringify(error).slice(0, 2000),
-        retire,
-        ...(solver_launches === undefined ? {} : { solver_launches }),
-      }
+      const encoded = JSON.stringify(record.diagnostic)
+      failure.diagnostic = new TextEncoder().encode(encoded).length <= 8192 ? JSON.parse(encoded) : { truncated: true }
     } catch {
-      // Fall through to the primitive conversion below.
+      failure.diagnostic = { unavailable: true }
     }
   }
-  return { error: String(error).slice(0, 2000), retire, ...(solver_launches === undefined ? {} : { solver_launches }) }
+  return failure
+}
+
+export function geometryFailure(code: string, stage: 'preflight' | 'compute_geometry', message: string,
+  next_action: string, diagnostic: Record<string, unknown>) {
+  return Object.assign(new Error(message), { code, stage, retryable: false, effect_state: 'no_change',
+    solver_launches: 0, solver_usage_verified: true, next_action, diagnostic, retire: false })
 }

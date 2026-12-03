@@ -61,6 +61,8 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
     const result = await runSweep(engine, createModelQueries(call), { kind: 'sweep', bytes: new Uint8Array(), name: '', assets: '',
       conditions: grid, settings: options.settings, stability: options.analysis === 'vspaero_stability', stability_mode: options.stability_mode, flight_grid: options.flight_grid, products: true }, digest)
     const { products = [], ...data } = result
+    const bodyWarning = result.geometry_diagnostic?.thin_body_warning
+    if (bodyWarning) warnings.push('ThinGeomSet contains a fuselage or pod. Check geometry_diagnostic and use a disjoint thick set if needed.')
     return { solver_launches: engine.solverLaunches, analysis: options.analysis, native_analysis: 'VSPAEROSweep', snapshot_sha256: digest,
       effective_inputs: 'sweepInputs' in result ? { geometry: result.geometryInputs, sweep: result.sweepInputs } : { geometry: result.geometry_inputs, sweep: result.sweep_inputs },
       results: null, data, products, warnings }

@@ -100,6 +100,9 @@ class Registry:
 # Pure functions: identical arguments always give the identical answer, so repeating the
 # call cannot teach the caller anything. A model that loops on one of these burns the turn.
 DETERMINISTIC_TOOLS = {"calculate", "tail_sizing", "atmosphere"}
+# Native design routes have their own success/cache semantics.  They still need
+# a bounded retry window when the same frozen input deterministically fails.
+FAILURE_STRATEGY_TOOLS = {"vsp_analyze", "vsp_trim", "vsp_study", "vsp_python"}
 # Reads that are stable until the candidate changes. A repeat with the same arguments
 # inside one run is a loop, not new information; a successful mutation clears them.
 STABLE_READS = {"design_candidate_inspect", "design_candidate_list"}
@@ -146,6 +149,15 @@ def _guarded(spec: ToolSpec, handler: Callable[[dict[str, Any]], ToolResult],
     return something new. The budget lives on the runtime, so it resets per run.
     """
     def run(args: dict[str, Any]) -> ToolResult:
+        task_store = getattr(runtime, 'tasks', None)
+        thread_id = getattr(runtime, '_thread_id', None)
+        task = task_store.current(thread_id) if task_store and thread_id else None
+        if task and task.get('locked_packs'):
+            from app.engineering.pack_loader import load_registry
+            try:
+                load_registry().verify_locks(task['locked_packs'])
+            except ValueError as error:
+                raise ToolError(str(error), code='PACK_LOCK_MISMATCH') from error
         metrics = runtime.__dict__.setdefault("_tool_progress", {}).setdefault(spec.name, {"attempted": 0, "dispatched": 0, "succeeded": 0, "no_progress": 0})
         metrics["attempted"] += 1
         seen: dict[str, str] = runtime.__dict__.setdefault("_expensive_calls", {})
@@ -192,7 +204,10 @@ def _guarded(spec: ToolSpec, handler: Callable[[dict[str, Any]], ToolResult],
                 f"{spec.name} 对相同原生输入已失败两次，重复不会改变结果。"
                 + (f"上次失败原因：{previous}" if previous else "")
                 + " 请按该原因修改操作（参数名、站位、形状或数值），或换一个不同的快照。",
-                code="DUPLICATE_FAILURE", attempts=failures[failure_key], previous_error=previous)
+                code="DUPLICATE_FAILURE", attempts=failures[failure_key], previous_error=previous,
+                stage="preflight", retryable=False, effect_state="no_change",
+                solver_launches=0, solver_usage_verified=True,
+                next_action="Change the frozen snapshot or normalized inputs using the stated failure repair.")
         metrics["dispatched"] += 1
         try:
             result = handler(args)
@@ -232,7 +247,7 @@ def _guarded(spec: ToolSpec, handler: Callable[[dict[str, Any]], ToolResult],
             if repeated or build:
                 # Failed builds do not consume a success budget; only equivalent inputs are stopped.
                 failures[failure_key] = failures.get(failure_key, 0) + 1
-                runtime.__dict__.setdefault("_last_failure", {})[failure_key] = str(result.error or "")[:300]
+                runtime.__dict__.setdefault("_last_failure", {})[failure_key] = str(result.error or result.data or "")[:300]
         return result
     return run
 

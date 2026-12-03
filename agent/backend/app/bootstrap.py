@@ -47,6 +47,8 @@ class AppState(ProjectEvidence):
 
     def _initialize(self, settings: Settings):
         load_env_file()
+        from app.engineering.pack_loader import load_registry
+        self.packs = load_registry()
         self.settings = settings.ensure()
         self.database = Database(settings.database_path)
         self.database.init()

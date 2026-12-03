@@ -9,6 +9,26 @@ DEFAULT_TEMPERATURE = 0.0
 DEFAULT_REASONING_EFFORT = "none"
 VALID_REASONING_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high", "xhigh"})
 TurnReasoningEffort = Literal["none", "low", "medium"]
+OutputTokenField = Literal["max_completion_tokens", "max_tokens"]
+
+
+def configured_output_token_limit() -> tuple[int | None, OutputTokenField]:
+    """Leave the provider default intact unless the operator sets a limit."""
+    raw = os.environ.get("WEBVSP_AGENT_MAX_OUTPUT_TOKENS", "").strip()
+    if not raw:
+        return None, "max_completion_tokens"
+    try:
+        limit = int(raw)
+    except ValueError:
+        limit = 0
+    if limit <= 0:
+        raise ValueError("WEBVSP_AGENT_MAX_OUTPUT_TOKENS must be a positive integer")
+    field = os.environ.get("WEBVSP_AGENT_OUTPUT_TOKEN_FIELD", "max_completion_tokens").strip()
+    if field == "max_tokens":
+        return limit, "max_tokens"
+    if field == "max_completion_tokens":
+        return limit, "max_completion_tokens"
+    raise ValueError("WEBVSP_AGENT_OUTPUT_TOKEN_FIELD must be max_completion_tokens or max_tokens")
 
 
 def configured_reasoning_effort() -> str | None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 
 from collections.abc import Callable
+import re
 
 from typing import Any
 
@@ -14,7 +15,8 @@ from pydantic import BaseModel, ValidationError
 from app.agent3.models import ToolResult, ToolSpec
 
 
-from app.agent3.tools import Registry
+from app.agent3.tools import Registry, ToolError
+from app.agent3.design.limits import _BASE_TYPE, _CANDIDATE_TYPE
 
 
 from app.agent3.engineering.contracts import (
@@ -56,6 +58,7 @@ class EngineeringTools(InspectionTools, AnalysisTools, ReportsTools):
         approval: str = "default",
         cost: str = "cheap",
         max_per_run: int | None = None,
+        validator: Callable | None = None,
     ) -> None:
         def run(raw: dict[str, Any]) -> ToolResult:
             if not self.project_id:
@@ -97,8 +100,23 @@ class EngineeringTools(InspectionTools, AnalysisTools, ReportsTools):
                 max_per_run=max_per_run,
                 parameters=schema.model_json_schema(),
             ),
-            run, validator=schema.model_validate,
+            run, validator=validator or schema.model_validate,
         )
+
+    def validate_live_geometry(self, raw):
+        ref = GeometryInspect.model_validate(raw).model_ref
+        if not ref:
+            return
+        item = self.state.database.get_artifact(ref)
+        if item and item.project_id != self.project_id:
+            raise ToolError("That model reference is not available in this project.", code="DESIGN_NOT_FOUND")
+        if ((item and item.type in {_BASE_TYPE, _CANDIDATE_TYPE})
+                or re.fullmatch(r"(?:base_|candidate_).+|[0-9a-f]{32}", ref)):
+            raise ToolError(
+                'Frozen refs require vsp_inspect(action="candidate", candidate_ref=...).',
+                code="FROZEN_SNAPSHOT", effect_state="no_change",
+                next_action="Pass the frozen ID as candidate_ref, keeping geometry_id or parameter_names as needed.",
+            )
 
     def register_all(self):
         self.register(
@@ -128,6 +146,7 @@ class EngineeringTools(InspectionTools, AnalysisTools, ReportsTools):
             GeometryInspect,
             self.inspect_geometry,
             host="page",
+            validator=self.validate_live_geometry,
         )
 
 
