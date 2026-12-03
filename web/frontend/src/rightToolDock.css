@@ -173,3 +173,9 @@
   .ws-panel-docked { --ws-tracks: 16px minmax(0, 1fr) 88px; }
   .ws-panel-docked :is(.ws-head, .ws-row) > .ws-size { display: none; }
 }
+
+.dock-loading {
+  padding: 8px var(--dock-gutter);
+  color: var(--fg-2);
+  font-size: var(--text-meta);
+}

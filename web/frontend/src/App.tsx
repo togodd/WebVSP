@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { connectEvents } from './api/client'
 import { startAutosave } from './api/autosave'
 import type { ServerEvent } from './api/types'
@@ -14,12 +14,21 @@ import { LanguageSwitch } from './i18n/LanguageSwitch'
 import { useStore } from './store'
 import { Viewport } from './viewport/Viewport'
 import { viewportEnabled } from './viewport/renderPolicy'
-import { ResultsViewer } from './viewer/ResultsViewer'
+import { useViewer } from './viewer/store'
 import { useModelAssociation } from './workspace/modelAssociation'
 import { useConsole } from './console/consoleStore'
 import { WasmToolbar } from './WasmToolbar'
 import { startAgentBridge } from './agent/bridge'
 import { RightToolDock } from './RightToolDock'
+
+const ResultsViewer = lazy(() => import('./viewer/ResultsViewer').then(module => ({ default: module.ResultsViewer })))
+
+function DeferredResultsViewer() {
+  const open = useViewer(state => state.open)
+  const [visited, setVisited] = useState(false)
+  if (open && !visited) setVisited(true)
+  return (open || visited) && <Suspense fallback={null}><ResultsViewer /></Suspense>
+}
 
 /** The right end of the top bar: the last error, dismissible by clicking it. */
 function TopBarStatus() {
@@ -131,7 +140,7 @@ export default function App() {
         </div>
         <RightToolDock browser={browserWin} editor={editorWin} fullscreen={fullscreen} />
         {floating.map((w, i) => <FloatingWindow key={w.id} win={w} index={i} origin={mainWin} />)}
-        <ResultsViewer />
+        <DeferredResultsViewer />
       </div>
       <footer className="statusbar" aria-label={zh ? '状态栏' : 'Status bar'}>
         <div id="status-view-tools" />

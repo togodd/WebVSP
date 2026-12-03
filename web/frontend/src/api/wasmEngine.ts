@@ -77,12 +77,13 @@ let workspaceChanges: WorkspaceChanges | undefined
 let workspaceMutation = false
 let pythonRuns = 0
 
-const load = createModuleLoader({
+const { load, wakeDrain, markWorkspaceDirty, flushWorkspaceNow } = createModuleLoader({
   setPersistence: (value) => {
     workspacePersistence = value
   },
-  persistenceBlocked: () => !!workspacePersistence?.blocked,
-  persistWorkspaceNow,
+  persistenceBlocked: () => workspaceMutation || !!workspacePersistence?.blocked,
+  hasPendingWork: () => ready !== null || pending.size > 0 || programs.size > 0,
+  persistWorkspaceNow: async () => { await workspacePersistence?.save() },
   drain,
 })
 
@@ -106,7 +107,7 @@ export const {
   load,
   call,
   workspaceEngineFs,
-  persistWorkspaceNow,
+  persistWorkspaceNow: persistWorkspaceMutation,
   mutationActive: () => workspaceMutation,
   persistence: () => workspacePersistence,
 })
@@ -153,6 +154,7 @@ export async function withAgentWorkspaceMutation<T>(operation: () => Promise<T>)
       return await operation()
     } finally {
       workspaceMutation = false
+      markWorkspaceDirty()
     }
   }
   return workspaceMutations(run)
@@ -181,7 +183,12 @@ export async function workspaceEngineFs() {
   return (await load()).FS
 }
 export async function persistWorkspaceNow() {
-  await workspacePersistence?.save()
+  await flushWorkspaceNow()
+}
+
+async function persistWorkspaceMutation() {
+  markWorkspaceDirty()
+  await persistWorkspaceNow()
 }
 
 export async function readPersistedWorkspaceFile(
@@ -237,7 +244,7 @@ export async function uploadWorkspaceFiles(files: readonly File[]): Promise<stri
       }
     throw error
   }
-  await persistWorkspaceNow()
+  await persistWorkspaceMutation()
   return paths
 }
 
@@ -288,9 +295,12 @@ function drain(vsp: VspModule) {
         if (m.gui) {
           emit({ type: 'mirror_snapshot', enabled: true, windows: [], widgets: [], dialogs: [] })
           vsp.requestFull()
+          wakeDrain()
         }
         ready?.()
+        ready = null
       } else {
+        if (m.type === 'model_changed') markWorkspaceDirty()
         emit(m as unknown as SocketMessage)
       }
     },
@@ -298,6 +308,13 @@ function drain(vsp: VspModule) {
       emit({ type: 'mirror', msgs: mirror })
     },
   )
+  return batch.out.length > 0 || batch.mirror.length > 0 || batch.proc.length > 0
+}
+
+function submitEngine(id: number, submit: () => void): Promise<unknown> {
+  const result = submitPending(pending, id, submit)
+  wakeDrain()
+  return result
 }
 
 async function call(op: string, a = '', b = '', value = 0): Promise<unknown> {
@@ -305,7 +322,9 @@ async function call(op: string, a = '', b = '', value = 0): Promise<unknown> {
   await readyPromise
   if (workspaceMutation && op === 'writeFile') assertWorkspaceWritable()
   const id = nextId++
-  return submitPending(pending, id, () => vsp.call(id, op, a, b, value))
+  const result = await submitEngine(id, () => vsp.call(id, op, a, b, value))
+  if (op === 'writeFile') markWorkspaceDirty()
+  return result
 }
 
 /** Fixed diagnostic engine operation; not a general native API surface. */
@@ -319,7 +338,7 @@ export async function pythonEngineCall(op: string, a = '', b = '', value = 0): P
   // to watch the process instead of spinning on zero-delay timers.
   fastDrainDelay = op === 'liveAnalysisRun' || op === 'live_analysis_run' ? 50 : 0
   try {
-    const result = submitPending(pending, id, () => vsp.call(id, op, a, b, value))
+    const result = submitEngine(id, () => vsp.call(id, op, a, b, value))
     scheduleFastDrain()
     return await result
   } finally {
@@ -354,7 +373,7 @@ export async function discoverModel<T = unknown>(
   return facadeSubmit(signal, load, readyPromise, (vsp) =>
     measureNativeJob(measurement, () => {
       const id = nextId++
-      return submitPending(pending, id, () =>
+      return submitEngine(id, () =>
         vsp.call(id, 'modelDiscovery', '', '', 0),
       ) as Promise<T>
     }),
@@ -371,7 +390,7 @@ export async function agentGeometryInspectV1(
   await readyPromise
   const id = nextId++
   return measureNativeJob(measurement, () =>
-    submitPending(pending, id, () => vsp.call(id, 'agentGeometryInspectV1', geometryId, packet, 0)),
+    submitEngine(id, () => vsp.call(id, 'agentGeometryInspectV1', geometryId, packet, 0)),
   )
 }
 
@@ -379,7 +398,7 @@ export async function agentGeometryInspectV1(
 export async function discoverModelingProtocol(signal: AbortSignal): Promise<unknown> {
   return facadeSubmit(signal, load, readyPromise, (vsp) => {
     const id = nextId++
-    return submitPending(pending, id, () => vsp.call(id, 'modelingProtocol', '', '', 0))
+    return submitEngine(id, () => vsp.call(id, 'modelingProtocol', '', '', 0))
   })
 }
 
@@ -475,7 +494,7 @@ function submitGuardedTo<T>(
   return measureNativeJob(
     measurement,
     () =>
-      submitPending(pending, id, () =>
+      submitEngine(id, () =>
         vsp.callGuarded(id, op, a, b, value, expectedEpoch),
       ) as Promise<T>,
   )
@@ -522,7 +541,10 @@ export function wasmConnect(
       const flat: Record<string, string | number> = {}
       for (const [k, v] of Object.entries(m.event))
         flat[k] = typeof v === 'number' || typeof v === 'string' ? v : String(v)
-      void load().then((vsp) => vsp.mirrorEvent(JSON.stringify(flat)))
+      void load().then((vsp) => {
+        vsp.mirrorEvent(JSON.stringify(flat))
+        wakeDrain()
+      })
     },
   }
 }
@@ -598,6 +620,7 @@ export async function restoreModel(bytes: Uint8Array<ArrayBuffer>, name: string)
   const vsp = await load()
   vsp.FS.writeFile(RESTORE_PATH, bytes)
   await call('restoreSnapshot', RESTORE_PATH, name)
+  markWorkspaceDirty()
 }
 
 // ------------------------------------------------------------------ files
@@ -625,5 +648,5 @@ export function runProgram(
     openViewer,
   },
 ) {
-  return runProgramWithDeps(vsp, request, deps, { assertWorkspaceWritable, persistWorkspaceNow })
+  return runProgramWithDeps(vsp, request, deps, { assertWorkspaceWritable, persistWorkspaceNow: persistWorkspaceMutation })
 }

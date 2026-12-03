@@ -27,9 +27,16 @@ export function EngineeringInspector() {
       void connect()
       return
     }
-    void refresh()
-    const timer = setInterval(() => void refresh(), 4000)
-    return () => clearInterval(timer)
+    const refreshVisible = () => {
+      if (document.visibilityState !== 'hidden') void refresh()
+    }
+    refreshVisible()
+    const timer = setInterval(refreshVisible, 10000)
+    document.addEventListener('visibilitychange', refreshVisible)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', refreshVisible)
+    }
   }, [connected, connect, refresh])
 
   if (!project) {

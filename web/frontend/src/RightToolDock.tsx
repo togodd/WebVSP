@@ -1,8 +1,5 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { AgentWorkbench } from './agent/workbench/Workbench'
+import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useAgentLauncher } from './agent/workbench/launcher'
-import { EngineeringInspector } from './agent/EngineeringInspector'
-import { PythonConsole } from './console/PythonConsole'
 import { useConsole } from './console/consoleStore'
 import { useLocale } from './i18n'
 import { GeomBrowserFooter } from './mirror/GeomBrowserFooter'
@@ -11,6 +8,10 @@ import type { MWindow } from './mirror/types'
 import { sendMirror } from './mirror/store'
 import { WorkspacePanel } from './workspace/WorkspacePanel'
 import './rightToolDock.css'
+
+const PythonConsole = lazy(() => import('./console/PythonConsole').then(module => ({ default: module.PythonConsole })))
+const AgentWorkbench = lazy(() => import('./agent/workbench/Workbench').then(module => ({ default: module.AgentWorkbench })))
+const EngineeringInspector = lazy(() => import('./agent/EngineeringInspector').then(module => ({ default: module.EngineeringInspector })))
 
 const tools = [
   { id: 'geometry', zh: '几何', en: 'Geometry', test: 'geometry-open', icon: 'm10 2 7 4v8l-7 4-7-4V6l7-4Zm-7 4 7 4 7-4m-7 4v8M6.5 4 7 4.3' },
@@ -223,7 +224,9 @@ export function RightToolDock({ browser, editor, fullscreen }: { browser?: MWind
         </div>
       </header>
       {tools.map(tool => <section key={tool.id} className="right-dock-panel" role="tabpanel" id={`right-pane-${tool.id}`} aria-labelledby={`right-tool-${tool.id}`} hidden={!visible || dock.tool !== tool.id} inert={!visible || dock.tool !== tool.id}>
-        {visited.has(tool.id) ? contents[tool.id] : null}
+        {visited.has(tool.id) && <Suspense fallback={<div className="dock-loading" role="status">
+          {zh ? '加载中…' : 'Loading…'}
+        </div>}>{contents[tool.id]}</Suspense>}
       </section>)}
     </div>
     <div className="right-dock-rail" role="tablist" aria-orientation="vertical" aria-label={zh ? '右侧工具' : 'Right tools'}>

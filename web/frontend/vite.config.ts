@@ -10,6 +10,15 @@ const ISOLATION = {
   'Cross-Origin-Embedder-Policy': 'require-corp',
 }
 
+function vendorChunk(id: string) {
+  const packageName = id.match(/\/node_modules\/((?:@[^/]+\/)?[^/]+)/)?.[1]
+  if (!packageName) return
+  if (/^(?:three|three-stdlib|@react-three\/(?:fiber|drei))$/.test(packageName)) return 'vendor-three'
+  if (/^@(?:codemirror|lezer)\//.test(packageName)) return 'vendor-codemirror'
+  if (/^(?:react-markdown$|unified$|remark-|mdast-|micromark|hast-)/.test(packageName)) return 'vendor-markdown'
+  if (/^(?:react|react-dom|scheduler|zustand)$/.test(packageName)) return 'vendor-react'
+}
+
 export default defineConfig({
   // Relative asset paths: the same build works at / and under a sub-path
   // (e.g. https://<user>.github.io/WebVSP/).
@@ -34,6 +43,7 @@ export default defineConfig({
       })
     },
   }],
+  build: { rollupOptions: { output: { manualChunks: vendorChunk } } },
   preview: { headers: ISOLATION },
   server: { headers: ISOLATION },
 })
