@@ -5,12 +5,44 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
+from fastapi import HTTPException
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
+from httpx import URL, InvalidURL
+
 from pydantic import BaseModel, Field, ConfigDict, model_validator
 from app.models.reasoning import TurnReasoningEffort
 
 
 # A decision is acknowledged quickly; the graph turn continues on a worker.
 _APPROVAL_WAIT_SECONDS = 2.0
+
+
+class SafeSettingsRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def safe_handler(request):
+            try:
+                return await handler(request)
+            except RequestValidationError as error:
+                return JSONResponse(status_code=422, content={"detail": [
+                    {key: item[key] for key in ("loc", "type", "msg")} for item in error.errors()
+                ]})
+
+        return safe_handler
+
+
+def endpoint_url(raw: str) -> str:
+    try:
+        url = URL(raw.strip())
+        if (url.scheme in {"http", "https"} and url.host and not url.userinfo
+                and not url.query and not url.fragment):
+            return str(url).rstrip("/")
+    except InvalidURL:
+        pass
+    raise HTTPException(status_code=422, detail={"code": "INVALID_BASE_URL", "message": "请输入 HTTP 或 HTTPS 服务地址。"})
 
 
 class ThreadCreate(BaseModel):
@@ -92,6 +124,8 @@ class QuestionAnswerIn(BrowserTargetIn):
 class ApprovalIn(BaseModel):
     approved: bool
     scope: str = "once"  # once | thread | project
+    text: str | None = Field(default=None, min_length=1, max_length=1000)
+    kind: Literal['preference', 'decision', 'assumption', 'fact'] | None = None
 
 
 class IngestIn(BaseModel):
@@ -161,11 +195,13 @@ class TestModelIn(BaseModel):
     base_url: str | None = None
     model: str | None = None
     api_key: str | None = None
+    provider_id: str | None = Field(default=None, max_length=80)
 
 
 class ProviderModelIn(BaseModel):
     id: str = Field(min_length=1, max_length=120)
     label: str = Field(default="", max_length=120)
+    capabilities: list[Literal['chat', 'vision', 'reasoning', 'embedding', 'tools']] = Field(default_factory=list)
 
 
 class ProviderIn(BaseModel):
@@ -181,3 +217,37 @@ class MemoryIn(BaseModel):
     kind: Literal["preference", "decision", "assumption", "rejected", "fact"] = "preference"
     text: str = Field(min_length=1, max_length=1000)
     auto_approve: bool = False
+
+
+class NamedProviderIn(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    kind: Literal['openai_compat', 'ollama'] | None = None
+    base_url: str = Field(min_length=1, max_length=500)
+    api_key: str | None = Field(default=None, max_length=4096)
+    default_model: str = Field(default='', max_length=120)
+    enabled: bool = True
+    models: list[ProviderModelIn] | None = Field(default=None, max_length=4000)
+    activate: bool = False
+
+
+class FetchModelsIn(BaseModel):
+    provider_id: str | None = Field(default=None, max_length=80)
+    base_url: str | None = Field(default=None, max_length=500)
+    api_key: str | None = Field(default=None, max_length=4096)
+
+
+class EmbedderIn(BaseModel):
+    mode: Literal['openai_compat', 'ollama', 'lexical']
+    base_url: str = Field(default='', max_length=500)
+    api_key: str | None = Field(default=None, max_length=4096)
+    reuse_provider_id: str | None = Field(default=None, max_length=80)
+    model: str = Field(default='', max_length=120)
+    dim: int | None = Field(default=None, ge=1, le=16384)
+
+
+class PermissionPolicyIn(BaseModel):
+    project_id: str = Field(min_length=1)
+    readonly_compute: Literal['allow', 'ask', 'deny'] = 'allow'
+    isolated_modeling: Literal['allow', 'ask'] = 'allow'
+    workspace_write: Literal['allow', 'ask', 'deny'] = 'ask'
+    live_model_edit: Literal['allow', 'ask', 'deny'] = 'ask'

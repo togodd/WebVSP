@@ -55,6 +55,8 @@ class AppState(ProjectEvidence):
 
         ensure_builtin_skills(self.a3store)
         self.a3retry = "default"
+        self.a3provider_lock = threading.Lock()
+        self.a3embedder_lock = threading.Lock()
         import os
 
         self.a3provider_fixed = os.environ.get("WEBVSP_AGENT_FIXED_PROVIDER") == "1"
@@ -67,7 +69,7 @@ class AppState(ProjectEvidence):
             self.llm.config = dataclass_replace(  # type: ignore[misc]
                 self.llm.config,
                 base_url=saved_provider["base_url"],
-                api_key=saved_provider["api_key"],
+                api_key=saved_provider["api_key"] or ("ollama" if saved_provider["active_provider_id"] else ""),
                 model=saved_provider["model"],
             )
             self.llm = ChatClient(self.llm.config, recorder=self._record_model_call)

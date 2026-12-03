@@ -11,8 +11,11 @@ import hashlib
 import math
 import os
 import re
+import time
 
 import httpx
+
+from app.models.client import _proxy_for
 
 DEFAULT_BASE_URL = "http://127.0.0.1:11434"
 DEFAULT_MODEL = "bge-m3"
@@ -74,6 +77,34 @@ class OllamaEmbedder(Embedder):
         return vectors
 
 
+class OpenAICompatEmbedder(Embedder):
+    def __init__(self, base_url: str, api_key: str, model: str, dim: int):
+        self.name = f"openai:{model}"
+        self.base_url = base_url.rstrip("/")
+        self.api_key = api_key
+        self.model = model
+        self.dim = dim
+
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        vectors: list[list[float]] = []
+        headers = {'Authorization': f'Bearer {self.api_key}'} if self.api_key else {}
+        with httpx.Client(timeout=60, trust_env=False, proxy=_proxy_for(httpx.URL(self.base_url).host), headers=headers) as client:
+            for start in range(0, len(texts), 32):
+                batch = texts[start:start + 32]
+                response = client.post(f'{self.base_url}/embeddings', json={'model': self.model, 'input': batch})
+                response.raise_for_status()
+                items = response.json().get('data') or []
+                items.sort(key=lambda item: item.get('index', 0))
+                if len(items) != len(batch):
+                    raise RuntimeError('embedding count mismatch')
+                for item in items:
+                    vector = [float(value) for value in item["embedding"]]
+                    if len(vector) != self.dim or not all(map(math.isfinite, vector)):
+                        raise RuntimeError("invalid embedding vector")
+                    vectors.append(vector)
+        return vectors
+
+
 def probe(base_url: str, model: str) -> OllamaEmbedder | None:
     """Ask the server for one embedding; that also reveals the dimension."""
     try:
@@ -88,6 +119,26 @@ def probe(base_url: str, model: str) -> OllamaEmbedder | None:
             return OllamaEmbedder(base_url, model, len(vectors[0]))
     except Exception:  # noqa: BLE001 - no local server is a normal state
         return None
+
+
+def probe_ollama(base_url: str, model: str) -> tuple[int, float]:
+    started = time.monotonic()
+    found = probe(base_url, model)
+    if found is None:
+        raise RuntimeError('ollama probe failed')
+    return found.dim, (time.monotonic() - started) * 1000
+
+
+def probe_openai_compat(base_url: str, api_key: str, model: str) -> tuple[int, float]:
+    started = time.monotonic()
+    headers = {'Authorization': f'Bearer {api_key}'} if api_key else {}
+    with httpx.Client(timeout=60, trust_env=False, proxy=_proxy_for(httpx.URL(base_url).host), headers=headers) as client:
+        response = client.post(f'{base_url.rstrip("/")}/embeddings', json={'model': model, 'input': ['dimension probe']})
+        response.raise_for_status()
+        data = response.json().get('data') or []
+        if not data or not data[0].get('embedding'):
+            raise RuntimeError('embedding probe returned no vector')
+        return len(data[0]['embedding']), (time.monotonic() - started) * 1000
 
 
 def load() -> Embedder:
@@ -114,3 +165,12 @@ def set_embedder(embedder: Embedder) -> None:
     """Tests and re-indexing can swap the provider without restarting."""
     global _current
     _current = embedder
+
+
+def from_settings(settings: dict) -> Embedder:
+    mode = settings["mode"]
+    if mode == "ollama":
+        return OllamaEmbedder(settings["base_url"], settings["model"], settings["dim"])
+    if mode == "openai_compat":
+        return OpenAICompatEmbedder(settings["base_url"], settings["api_key"], settings["model"], settings["dim"])
+    return LexicalEmbedder()

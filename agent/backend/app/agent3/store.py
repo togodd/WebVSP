@@ -31,15 +31,19 @@ class AgentStore(ThreadsRepo, ResourcesRepo, AuditRepo):
             self.vec_available = True
         except Exception:  # noqa: BLE001 - retrieval falls back to FTS only
             pass
-        from app.agent3.embeddings import current as current_embedder
-
-        self.embedder = current_embedder()
+        from app.agent3 import embeddings
         self.vec_rebuilt = False
         self.vec_mismatch: dict[str, Any] | None = None
         with self._connect(load_vec=self.vec_enabled) as connection:
             connection.executescript(SCHEMA)
-            if self.vec_enabled:
-                self._ensure_vec_table(connection, self.embedder.dim)
+            columns = {row["name"] for row in connection.execute("PRAGMA table_info(a3_provider)")}
+            if "active_provider_id" not in columns:
+                connection.execute("ALTER TABLE a3_provider ADD COLUMN active_provider_id TEXT")
+        saved_embedder = self.embedder_settings()
+        self.embedder = embeddings.from_settings(saved_embedder) if saved_embedder else embeddings.current()
+        if saved_embedder:
+            embeddings.set_embedder(self.embedder)
+        self.apply_embedder(self.embedder)
         self.migrate_knowledge()
         self.migrate_skills()
         with closing(self._connect(load_vec=False)) as connection, connection:
@@ -52,6 +56,14 @@ class AgentStore(ThreadsRepo, ResourcesRepo, AuditRepo):
                 connection.execute(
                     "ALTER TABLE a3_threads ADD COLUMN active_run_id TEXT"
                 )
+
+    def apply_embedder(self, embedder) -> None:
+        self.embedder = embedder
+        self.vec_enabled = self.vec_available
+        self.vec_mismatch = None
+        if self.vec_enabled:
+            with self._connect(load_vec=True) as connection:
+                self._ensure_vec_table(connection, embedder.dim)
 
     def migrate_skills(self) -> None:
         with self._connect() as connection:

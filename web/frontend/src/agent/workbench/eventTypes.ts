@@ -5,4 +5,5 @@ export const AGENT_EVENT_TYPES = [
   'artifact', 'checkpoint', 'error', 'run_state', 'task_progress',
   'question_requested', 'question_answered', 'checkpoint_saved', 'waiting_browser', 'task_suspended',
   'verification_warning', 'tool_progress',
+  'memory_proposed', 'model_step',
 ] as const

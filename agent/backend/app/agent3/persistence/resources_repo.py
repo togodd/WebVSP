@@ -17,6 +17,85 @@ from .schema import _json
 
 
 class ResourcesRepo:
+    PROVIDER_PRESETS = {
+        "opencode_go": ("OpenCode Go", "openai_compat", "https://opencode.ai/inference/go/openai/v1"),
+        "deepseek": ("DeepSeek", "openai_compat", "https://api.deepseek.com/v1"),
+        "openai": ("OpenAI", "openai_compat", "https://api.openai.com/v1"),
+        "anthropic_compat": ("Anthropic 兼容", "openai_compat", ""),
+        "siliconflow": ("SiliconFlow", "openai_compat", "https://api.siliconflow.cn/v1"),
+        "openrouter": ("OpenRouter", "openai_compat", "https://openrouter.ai/api/v1"),
+        "ollama": ("Ollama", "ollama", "http://127.0.0.1:11434/v1"),
+        "custom": ("自定义", "openai_compat", ""),
+    }
+
+    def list_providers(self) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute("SELECT * FROM a3_providers ORDER BY updated_at DESC").fetchall()
+        return [dict(row) for row in rows]
+
+    def get_provider(self, provider_id: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute("SELECT * FROM a3_providers WHERE id=?", (provider_id,)).fetchone()
+        return dict(row) if row else None
+
+    def save_named_provider(self, provider_id: str, name: str, kind: str, base_url: str,
+                            api_key: str, default_model: str, enabled: bool,
+                            models: list[dict[str, Any]], *, activate_retry: str | None = None) -> dict[str, Any]:
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO a3_providers(id,name,kind,base_url,api_key,default_model,enabled,models_json,updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,kind=excluded.kind,"
+                "base_url=excluded.base_url,api_key=excluded.api_key,default_model=excluded.default_model,"
+                "enabled=excluded.enabled,models_json=excluded.models_json,updated_at=excluded.updated_at",
+                (provider_id, name, kind, base_url.rstrip("/"), api_key, default_model, int(enabled), _json(models), utcnow().isoformat()),
+            )
+            if activate_retry is not None:
+                self._write_active_provider(connection, base_url, api_key, default_model, activate_retry, models, provider_id)
+        return self.get_provider(provider_id) or {}
+
+    def embedder_settings(self) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute("SELECT * FROM a3_embedder_settings WHERE id=1").fetchone()
+        return dict(row) if row else None
+
+    def save_embedder_settings(self, mode: str, base_url: str, api_key: str, model: str, dim: int) -> dict[str, Any]:
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO a3_embedder_settings(id,mode,base_url,api_key,model,dim,updated_at) VALUES(1,?,?,?,?,?,?) "
+                "ON CONFLICT(id) DO UPDATE SET mode=excluded.mode,base_url=excluded.base_url,api_key=excluded.api_key,"
+                "model=excluded.model,dim=excluded.dim,updated_at=excluded.updated_at",
+                (mode, base_url.rstrip("/"), api_key, model, dim, utcnow().isoformat()),
+            )
+        return self.embedder_settings() or {}
+
+    def get_permission_policy(self, project_id: str) -> dict[str, Any]:
+        from app.agent3.permissions import DEFAULT_POLICY
+
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM a3_permission_policy WHERE project_id=?", (project_id,)
+            ).fetchone()
+        return {**DEFAULT_POLICY, **(dict(row) if row else {}), "readonly_compute": "allow"}
+
+    def save_permission_policy(
+        self, project_id: str, values: dict[str, str], *, clear_grants: bool = False,
+    ) -> dict[str, Any]:
+        from app.agent3.permissions import DEFAULT_POLICY
+
+        policy = {**DEFAULT_POLICY, **values, "readonly_compute": "allow"}
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO a3_permission_policy(project_id,readonly_compute,isolated_modeling,"
+                "workspace_write,live_model_edit,updated_at) VALUES(?,?,?,?,?,?)"
+                " ON CONFLICT(project_id) DO UPDATE SET readonly_compute='allow',"
+                " isolated_modeling=excluded.isolated_modeling,workspace_write=excluded.workspace_write,"
+                " live_model_edit=excluded.live_model_edit,updated_at=excluded.updated_at",
+                (project_id, *(policy[domain] for domain in DEFAULT_POLICY), utcnow().isoformat()),
+            )
+            if clear_grants:
+                connection.execute("DELETE FROM a3_grants WHERE project_id=?", (project_id,))
+        return policy
+
     def add_grant(
         self, project_id: str, thread_id: str | None, tool: str, scope: str
     ) -> dict[str, Any]:
@@ -60,6 +139,7 @@ class ResourcesRepo:
             "api_key": row["api_key"],
             "model": row["model"],
             "retry": row["retry"],
+            "active_provider_id": row["active_provider_id"],
             "models": [dict(item) for item in models],
         }
 
@@ -72,19 +152,22 @@ class ResourcesRepo:
         models: list[dict[str, str]],
     ) -> None:
         with self._connect() as connection:
-            connection.execute(
-                "INSERT INTO a3_provider (id, base_url, api_key, model, retry, updated_at)"
-                " VALUES (1, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET"
-                " base_url = excluded.base_url, api_key = excluded.api_key, model = excluded.model,"
-                " retry = excluded.retry, updated_at = excluded.updated_at",
-                (base_url, api_key, model, retry, utcnow().isoformat()),
-            )
-            connection.execute("DELETE FROM a3_provider_models")
-            for position, item in enumerate(models):
-                connection.execute(
-                    "INSERT OR REPLACE INTO a3_provider_models (model_id, label, position) VALUES (?, ?, ?)",
-                    (item["id"], item.get("label") or item["id"], position),
-                )
+            self._write_active_provider(connection, base_url, api_key, model, retry, models, None)
+
+    @staticmethod
+    def _write_active_provider(connection, base_url, api_key, model, retry, models, provider_id):
+        connection.execute(
+            "INSERT INTO a3_provider (id, base_url, api_key, model, retry, updated_at, active_provider_id)"
+            " VALUES (1, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET"
+            " base_url=excluded.base_url, api_key=excluded.api_key, model=excluded.model,"
+            " retry=excluded.retry, updated_at=excluded.updated_at, active_provider_id=excluded.active_provider_id",
+            (base_url, api_key, model, retry, utcnow().isoformat(), provider_id),
+        )
+        connection.execute("DELETE FROM a3_provider_models")
+        connection.executemany(
+            "INSERT OR REPLACE INTO a3_provider_models (model_id,label,position) VALUES (?,?,?)",
+            [(item["id"], item.get("label") or item["id"], position) for position, item in enumerate(models)],
+        )
 
     def granted_tools(self, project_id: str, thread_id: str) -> set[str]:
         with self._connect() as connection:
@@ -189,34 +272,31 @@ class ResourcesRepo:
                 return None
         return approval
 
+    @staticmethod
+    def _insert_memory(connection, item: MemoryItem) -> None:
+        connection.execute(
+            "INSERT INTO a3_memory (id, project_id, kind, text, status, source_thread, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (item.id, item.project_id, item.kind, item.text, item.status,
+             item.source_thread, item.created_at.isoformat()),
+        )
+
     def save_memory(self, item: MemoryItem) -> MemoryItem:
         with self._connect() as connection:
-            connection.execute(
-                "INSERT INTO a3_memory (id, project_id, kind, text, status, source_thread, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (
-                    item.id,
-                    item.project_id,
-                    item.kind,
-                    item.text,
-                    item.status,
-                    item.source_thread,
-                    item.created_at.isoformat(),
-                ),
-            )
+            self._insert_memory(connection, item)
         return item
 
     def list_memory(
         self, project_id: str, status: str | None = None
     ) -> list[MemoryItem]:
-        query = "SELECT * FROM a3_memory WHERE project_id = ?"
+        query = "SELECT a3_memory.*, a3_threads.title AS source_thread_title FROM a3_memory LEFT JOIN a3_threads ON a3_threads.id = a3_memory.source_thread WHERE a3_memory.project_id = ?"
         params: list[Any] = [project_id]
         if status:
-            query += " AND status = ?"
+            query += " AND a3_memory.status = ?"
             params.append(status)
         with self._connect() as connection:
             rows = connection.execute(
-                query + " ORDER BY created_at DESC", params
+                query + " ORDER BY a3_memory.created_at DESC", params
             ).fetchall()
         return [
             MemoryItem(
@@ -227,6 +307,7 @@ class ResourcesRepo:
                 status=row["status"],
                 source_thread=row["source_thread"],
                 created_at=row["created_at"],
+                source_thread_title=row["source_thread_title"] if "source_thread_title" in row.keys() else None,
             )
             for row in rows
         ]
@@ -235,4 +316,11 @@ class ResourcesRepo:
         with self._connect() as connection:
             connection.execute(
                 "UPDATE a3_memory SET status = ? WHERE id = ?", (status, item_id)
+            )
+
+    def decide_memory(self, item_id: str, status: str, text: str | None, kind: str | None) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                "UPDATE a3_memory SET status=?, text=COALESCE(?,text), kind=COALESCE(?,kind) WHERE id=?",
+                (status, text, kind, item_id),
             )

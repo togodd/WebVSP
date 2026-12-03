@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS a3_approvals (
 CREATE TABLE IF NOT EXISTS a3_provider (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     base_url TEXT NOT NULL, api_key TEXT NOT NULL, model TEXT NOT NULL,
-    retry TEXT NOT NULL DEFAULT 'default', updated_at TEXT NOT NULL
+    retry TEXT NOT NULL DEFAULT 'default', updated_at TEXT NOT NULL, active_provider_id TEXT
 );
 CREATE TABLE IF NOT EXISTS a3_provider_models (
     model_id TEXT PRIMARY KEY, label TEXT NOT NULL, position INTEGER NOT NULL
@@ -90,6 +90,21 @@ CREATE TABLE IF NOT EXISTS a3_knowledge_chunks (
     id TEXT PRIMARY KEY, source_id TEXT NOT NULL, project_id TEXT NOT NULL,
     path TEXT NOT NULL, page INTEGER, heading TEXT, text TEXT NOT NULL,
     generation INTEGER NOT NULL DEFAULT 1, ordinal INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS a3_providers (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'openai_compat',
+    base_url TEXT NOT NULL, api_key TEXT NOT NULL DEFAULT '', default_model TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1, models_json TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS a3_embedder_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1), mode TEXT NOT NULL DEFAULT 'lexical',
+    base_url TEXT NOT NULL DEFAULT '', api_key TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
+    dim INTEGER NOT NULL DEFAULT 256, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS a3_permission_policy (
+    project_id TEXT PRIMARY KEY, readonly_compute TEXT NOT NULL DEFAULT 'allow',
+    isolated_modeling TEXT NOT NULL DEFAULT 'allow', workspace_write TEXT NOT NULL DEFAULT 'ask',
+    live_model_edit TEXT NOT NULL DEFAULT 'ask', updated_at TEXT NOT NULL
 );
 """
 

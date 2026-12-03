@@ -27,6 +27,7 @@ EventType = Literal[
     "artifact", "checkpoint", "error", "run_state", "task_progress",
     "question_requested", "question_answered", "checkpoint_saved", "waiting_browser", "task_suspended",
     "verification_warning", "tool_progress",
+    "memory_proposed", "model_step",
 ]
 
 Effect = Literal["read", "write", "execute", "network", "model", "artifact"]
@@ -139,3 +140,4 @@ class MemoryItem(BaseModel):
     status: Literal["proposed", "approved", "rejected", "forgotten"] = "proposed"
     source_thread: str | None = None
     created_at: datetime = Field(default_factory=utcnow)
+    source_thread_title: str | None = None

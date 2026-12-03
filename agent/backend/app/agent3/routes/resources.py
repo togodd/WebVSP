@@ -7,7 +7,7 @@ import shutil
 import tempfile
 import zipfile
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
-from app.agent3 import knowledge, skills
+from app.agent3 import embeddings, knowledge, skills
 from app.agent3.models import MemoryItem, new_id
 
 from app.agent3.routes.schemas import (
@@ -20,7 +20,7 @@ from app.agent3.routes.schemas import (
     SkillToggleIn,
     AssetIn,
     AssetFromProjectIn,
-    MemoryIn,
+    MemoryIn, EmbedderIn, PermissionPolicyIn, SafeSettingsRoute, endpoint_url, _key_hint,
 )
 from app.agent3.routes.context import ctx
 
@@ -49,7 +49,7 @@ def _skill_http(error: Exception, *, fallback: int = 422) -> HTTPException:
 
 
 def build_router() -> APIRouter:
-    router = APIRouter()
+    router = APIRouter(route_class=SafeSettingsRoute)
 
     @router.post("/knowledge/ingest")
     def ingest(body: IngestIn, request: Request) -> dict[str, Any]:
@@ -74,6 +74,30 @@ def build_router() -> APIRouter:
         _, store = ctx(request)
         store.delete_grant(grant_id)
         return {"deleted": grant_id}
+
+    def permission_payload(store, project_id):
+        from app.agent3.permissions import DEFAULT_POLICY, DOMAINS
+
+        policy = store.get_permission_policy(project_id)
+        return {"project_id": project_id, **{domain: policy[domain] for domain in DEFAULT_POLICY},
+                "domains": DOMAINS, "grants_count": len(store.list_grants(project_id))}
+
+    @router.get("/permissions")
+    def permissions(project_id: str, request: Request) -> dict[str, Any]:
+        _, store = ctx(request)
+        return permission_payload(store, project_id)
+
+    @router.put("/permissions")
+    def save_permissions(body: PermissionPolicyIn, request: Request) -> dict[str, Any]:
+        _, store = ctx(request)
+        store.save_permission_policy(body.project_id, body.model_dump(exclude={"project_id"}))
+        return permission_payload(store, body.project_id)
+
+    @router.post("/permissions/reset")
+    def reset_permissions(project_id: str, request: Request, clear_grants: bool = False) -> dict[str, Any]:
+        _, store = ctx(request)
+        store.save_permission_policy(project_id, {}, clear_grants=clear_grants)
+        return permission_payload(store, project_id)
 
     def _uploads_dir(state: Any) -> Path:
         path = state.settings.home / "uploads"
@@ -288,12 +312,85 @@ def build_router() -> APIRouter:
             "revision": 1,
         }
 
+    def embedder_payload(store):
+        active = store.embedder
+        saved = store.embedder_settings()
+        key = (saved or {}).get("api_key", "")
+        mode = ("ollama" if isinstance(active, embeddings.OllamaEmbedder) else
+                "openai_compat" if isinstance(active, embeddings.OpenAICompatEmbedder) else "lexical")
+        return {"mode": mode, "base_url": getattr(active, "base_url", ""), "model": getattr(active, "model", ""),
+                "dim": active.dim, "key_present": bool(key), "key_hint": _key_hint(key),
+                "active_provider": active.name, "vectors": store.vec_enabled}
+
+    def embedder_draft(state, store, body):
+        if body.mode == "lexical":
+            return body.mode, "", "", "", embeddings.FALLBACK_DIM
+        saved = store.embedder_settings() or {}
+        url = endpoint_url(body.base_url or (saved.get("base_url", "") if saved.get("mode") == body.mode else ""))
+        model = body.model.strip() or (saved.get("model", "") if saved.get("mode") == body.mode else "")
+        if not model:
+            raise HTTPException(status_code=422, detail={"code": "NO_MODEL", "message": "请输入嵌入模型。"})
+        from app.agent3.routes.provider import _active_provider, _key_for
+
+        key = (body.api_key or "").strip() or _key_for(url, saved.get("base_url", ""), saved.get("api_key", ""))
+        if body.reuse_provider_id:
+            legacy = None if state.a3provider_fixed else store.provider_settings()
+            if body.reuse_provider_id == _active_provider(state, store, legacy):
+                selected = state.llm.config
+                key = _key_for(url, selected.base_url, selected.api_key)
+            else:
+                provider = store.get_provider(body.reuse_provider_id)
+                key = _key_for(url, provider["base_url"], provider["api_key"]) if provider else ""
+            if not key:
+                raise HTTPException(status_code=422, detail={
+                    "code": "PROVIDER_KEY_UNAVAILABLE", "message": "该地址没有可复用的服务密钥。",
+                })
+        return body.mode, url, key if body.mode == "openai_compat" else "", model, body.dim
+
+    def probe_embedder(mode, url, key, model):
+        from app.models.provider_failure import ProviderFailure, classify
+
+        try:
+            if mode == "lexical":
+                return embeddings.FALLBACK_DIM, 0
+            if mode == "ollama":
+                return embeddings.probe_ollama(url, model)
+            return embeddings.probe_openai_compat(url, key, model)
+        except Exception as error:
+            failure = classify(error) or ProviderFailure("EMBEDDER_TEST_FAILED", "嵌入模型连接失败。")
+            raise HTTPException(status_code=502, detail=failure.public()) from None
+
+    @router.get("/embedder/config")
+    def get_embedder(request: Request) -> dict[str, Any]:
+        _, store = ctx(request)
+        return embedder_payload(store)
+
+    @router.put("/embedder/config")
+    def save_embedder(body: EmbedderIn, request: Request) -> dict[str, Any]:
+        state, store = ctx(request)
+        mode, url, key, model, dim = embedder_draft(state, store, body)
+        if dim is None:
+            dim, _ = probe_embedder(mode, url, key, model)
+        with state.a3embedder_lock:
+            previous_dim = store.embedder.dim
+            saved = store.save_embedder_settings(mode, url, key, model, dim)
+            active = embeddings.from_settings(saved)
+            store.apply_embedder(active)
+            embeddings.set_embedder(active)
+            return {**embedder_payload(store), "reindex_recommended": dim != previous_dim or store.vec_mismatch is not None}
+
+    @router.post("/embedder/test")
+    def test_embedder(request: Request, body: EmbedderIn | None = None) -> dict[str, Any]:
+        state, store = ctx(request)
+        payload = embedder_payload(store)
+        mode, url, key, model, _ = embedder_draft(state, store, body or EmbedderIn.model_validate(payload))
+        dim, latency = probe_embedder(mode, url, key, model)
+        return {"ok": True, "dim": dim, "latency_ms": round(latency), "mode": mode, "model": model}
+
     @router.get("/knowledge/embedder")
     def embedder_info(request: Request) -> dict[str, Any]:
         _, store = ctx(request)
-        from app.agent3.embeddings import current
-
-        active = current()
+        active = store.embedder
         return {
             "provider": active.name,
             "dim": active.dim,
@@ -306,8 +403,10 @@ def build_router() -> APIRouter:
         _, store = ctx(request)
         try:
             return knowledge.reindex(store, project_id)
-        except ValueError as error:
-            raise HTTPException(status_code=502, detail=str(error)) from error
+        except ValueError:
+            raise HTTPException(status_code=502, detail={
+                "code": "REINDEX_FAILED", "message": "无法重建嵌入索引。",
+            }) from None
 
     @router.post("/knowledge/remove")
     def remove_source(source_id: str, request: Request) -> dict[str, Any]:
@@ -569,7 +668,11 @@ def build_router() -> APIRouter:
         item_id: str, body: ApprovalIn, request: Request
     ) -> dict[str, Any]:
         _, store = ctx(request)
-        store.set_memory_status(item_id, "approved" if body.approved else "rejected")
-        return {"ok": True, "status": "approved" if body.approved else "rejected"}
+        status = "approved" if body.approved else "rejected"
+        edited = body.text.strip() if body.text is not None else None
+        if body.approved and edited == "":
+            raise HTTPException(status_code=422, detail={"code": "EMPTY_MEMORY", "message": "请输入记忆正文。"})
+        store.decide_memory(item_id, status, edited if body.approved else None, body.kind if body.approved else None)
+        return {"ok": True, "status": status}
 
     return router

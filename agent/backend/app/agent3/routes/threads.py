@@ -52,6 +52,26 @@ def build_router() -> APIRouter:
             ],
         }
 
+    @router.get("/threads/{thread_id}/trace")
+    def thread_trace(thread_id: str, request: Request) -> dict[str, Any]:
+        _, store = ctx(request)
+        if store.get_thread(thread_id) is None:
+            raise HTTPException(status_code=404, detail="thread not found")
+        from app.agent3.trace import build_thread_trace
+
+        return build_thread_trace(store, thread_id)
+
+    @router.post("/threads/{thread_id}/extract-memory")
+    def extract_memory(thread_id: str, request: Request) -> dict[str, Any]:
+        state, store = ctx(request)
+        if store.get_thread(thread_id) is None:
+            raise HTTPException(status_code=404, detail="thread not found")
+        from app.agent3.memory_extractor import extract_thread_memory
+
+        skipped: list[int] = []
+        created = extract_thread_memory(state, store, thread_id, manual=True, skipped=skipped)
+        return {"created": created, "skipped": sum(skipped)}
+
     @router.patch("/threads/{thread_id}")
     def rename_thread(
         thread_id: str, body: ThreadUpdate, request: Request

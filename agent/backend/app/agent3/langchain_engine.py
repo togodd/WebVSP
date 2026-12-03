@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 from contextlib import contextmanager
 from typing import Any
 
@@ -32,6 +33,8 @@ from app.agent3.agent_context import AgentContextMiddleware, model_calls_remaini
 from app.agent3.browser_target import READ_ONLY_CALLS, call_browser
 from app.agent3.models import Run, ToolCall
 from app.agent3.runtime import Runtime
+from app.agent3.permissions import decision_for
+from app.agent3.trace import TraceStepMiddleware
 from app.agent3.persistence.checkpoints import get_checkpointer, prune_thread_checkpoints
 from app.agent3.tools import exposed_name
 from app.agent3.model_tools import ACTIONS, model_specs, resolve_call, needs_approval as action_needs_approval
@@ -152,13 +155,18 @@ def cancel_run(state: Any, run_id: str) -> bool:
 
 
 def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, active: Any = None,
-                    save_guard: WorkspaceSaveGuard | None = None, image_block: Any = None, vision_enabled: bool | None = None) -> StructuredTool:
+                    save_guard: WorkspaceSaveGuard | None = None, image_block: Any = None, vision_enabled: bool | None = None,
+                    permission: Any = None) -> StructuredTool:
     """Expose one registry tool to LangChain; the registry still enforces effects."""
+
+    from app.agent3.tools import ToolError
 
     def dispatch(call: ToolCall) -> Any:
         if active is not None and not active():
             from app.compute.host import Cancelled
             raise Cancelled("Agent run no longer owns tool dispatch")
+        if permission is not None and permission(call.name) == "deny":
+            raise ToolError("该类操作已被项目权限策略禁止。", code="PERMISSION_DENIED")
         actual_spec = registry.get(call.name)
         if save_guard is not None and actual_spec.effect in {"write", "execute", "artifact", "network"}:
             blocked = save_guard.blocked_result(call.id)
@@ -187,7 +195,6 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
 
     def run(**kwargs: Any) -> tuple[Any, dict[str, Any]]:
         from app.agent3.models import ToolResult
-        from app.agent3.tools import ToolError
         call = ToolCall(name=spec.name, arguments=kwargs)
         try:
             call = resolve_call(registry, call)
@@ -314,21 +321,41 @@ class LangChainRuntime(Runtime):
         from app.models.capabilities import capabilities
         connection=getattr(getattr(self.state,'llm',None),'config',None)
         vision=capabilities(getattr(connection,'model',''),getattr(connection,'base_url',''))['vision']
+        def permission(tool):
+            decision = decision_for(self.store.get_permission_policy(project_id), tool)
+            if decision == "deny" and run_id:
+                self.store.append_audit(thread.id, run_id, "permission_denied", {"tool": tool})
+            return decision
+
         tools = [_tool_from_spec(spec, self.registry, thread.id, self._mutation_lock, active,
                                  self._workspace_save_guard,
-                                 lambda descriptor: engineering_image_block(self.state, project_id, descriptor), vision_enabled=vision) for spec in specs]
+                                 lambda descriptor: engineering_image_block(self.state, project_id, descriptor), vision_enabled=vision, permission=permission) for spec in specs]
         # Events and receipts keep the readable registry spelling.
         self._display_names = {exposed_name(spec.name): spec.name for spec in specs}
-        # A tool the user already allowed for this thread (or project) is not gated again.
         granted = self.store.granted_tools(project_id, thread.id)
-        # A grant the user chose ("this thread" / "this project") outranks a per-call
-        # approval policy; otherwise "remember" would silently keep asking forever.
-        # Grants are stored under the registry spelling (see _display_names), so compare
-        # that spelling rather than the exposed one.
+
+        def needs_approval(spec, request):
+            from app.agent3.tools import ToolError
+
+            call = ToolCall(name=spec.name, arguments=request.tool_call.get("args") or {})
+            try:
+                actual = resolve_call(self.registry, call)
+            except ToolError:
+                return False
+            decision = decision_for(self.store.get_permission_policy(project_id), actual.name)
+            # Budget edits have their own user-confirmed spending control.
+            if actual.name in {"task_budget", "memory.propose"}:
+                return action_needs_approval(self.registry, call, granted)
+            if decision != "ask" or actual.name in granted:
+                return False
+            from app.agent3.permissions import TOOL_DOMAINS
+
+            return TOOL_DOMAINS.get(actual.name) == "isolated_modeling" or action_needs_approval(
+                self.registry, call, granted,
+            )
+
         gated = {exposed_name(spec.name): {"allowed_decisions": ["approve", "reject"],
-                 "when": lambda request, spec=spec: action_needs_approval(self.registry,
-                     ToolCall(name=spec.name, arguments=request.tool_call.get('args') or {}), granted)} for spec in specs
-                 if spec.name in ACTIONS or self.registry.needs_approval(spec) and spec.name not in granted}
+                 "when": lambda request, spec=spec: needs_approval(spec, request)} for spec in specs}
         def valid_question(request):
             try:
                 QuestionArgs.model_validate(request.tool_call.get("args") or {})
@@ -400,6 +427,8 @@ class LangChainRuntime(Runtime):
         # handler dispatch. Model attempts are observed inside LangChain model retry.
         if audit is not None:
             middleware.append(AuditMiddleware(audit))
+        if run_id:
+            middleware.append(TraceStepMiddleware(self.store, thread.id, run_id))
         middleware.append(TraceMiddleware())
         agent = create_agent(
             model,
@@ -676,6 +705,19 @@ class LangChainRuntime(Runtime):
         key = (kind, payload.get('call_id'))
         if key[1] and key in self._published_tool_events:
             return False
+        if getattr(self, "_tool_timing_run", None) != run.id:
+            self._tool_timing_run = run.id
+            self._tool_starts = {}
+        if key[1]:
+            if kind == "tool_call":
+                self._tool_starts[key[1]] = time.monotonic()
+            else:
+                started = self._tool_starts.pop(key[1], None)
+                measured = payload.get("duration_ms")
+                if measured is None and started is not None:
+                    measured = (time.monotonic() - started) * 1000
+                if isinstance(measured, (int, float)):
+                    payload["duration_ms"] = round(measured)
         self.store.append_event(thread.id, kind, payload, run.id)
         if key[1]:
             self._published_tool_events.add(key)
@@ -874,6 +916,10 @@ class LangChainRuntime(Runtime):
     def _finish_completed(self, thread, run, status, *, task_status=None):
         if self.store.finish_execution(thread.id, run.id, "done", status, task_status=task_status):
             prune_thread_checkpoints(getattr(self.state, "a3checkpointer", None), thread.id)
+            if status == "idle":
+                from app.agent3.memory_extractor import schedule_auto_extract
+
+                schedule_auto_extract(self.state, self.store, thread.id, run.id)
 
     def resume(self, approval: Any, approved: bool, *, claimed: bool = False) -> bool:
         with self._run_lifetime(approval.run_id):
