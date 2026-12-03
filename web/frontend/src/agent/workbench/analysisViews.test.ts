@@ -80,7 +80,8 @@ describe('batch analysis views', () => {
     const candidate = bundle('candidate', 'candidate')
     const [viewer] = aeroProducts({ batch: [candidate, bundle('base', 'base')] })
     expect(viewer.product.artifact_ref).toBe('candidate-adb')
-    expect(viewer.products).toEqual(candidate.products)
+    expect(viewer.casesRef).toBe('candidate-cases')
+    expect(viewer.polarRef).toBe('candidate-polar')
   })
 
   it('reads preserved trim samples and the best point on a bounded grid', () => {

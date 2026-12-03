@@ -65,6 +65,13 @@ export interface UiContext {
 
 const UI_CONTEXT_LIMIT = 1024
 
+export function primaryGeometryId({ tree, selectedId }: Pick<ReturnType<typeof useStore.getState>, 'tree' | 'selectedId'>) {
+  if (!tree?.active.length) return selectedId
+  return selectedId && tree.active.includes(selectedId) ? selectedId : tree.active[0]
+}
+
+const boundedString = (value: string, length: number) => Array.from(value).slice(0, length).join('')
+
 /** Capture at send time. Native tools still resolve and authorize all operations. */
 export async function captureBrowserContext(): Promise<UiContext | undefined> {
   const state = useStore.getState()
@@ -73,19 +80,19 @@ export async function captureBrowserContext(): Promise<UiContext | undefined> {
 
   const context: UiContext = { selected_geometries: [] }
   const fits = () => encoder.encode(JSON.stringify(context)).length <= UI_CONTEXT_LIMIT
-  const selectedIds = new Set([selectedId, ...tree.active])
+  const selectedIds = new Set([primaryGeometryId(state), ...tree.active])
   for (const id of selectedIds) {
     if (!id || id.length > 128) continue
     const geom = state.geomsById[id]
     if (!geom) continue
     context.selected_geometries.push({
-      id, name: geom.name.slice(0, 160), type: geom.type.slice(0, 80),
+      id, name: boundedString(geom.name, 160), type: boundedString(geom.type, 80),
     })
     if (!fits()) context.selected_geometries.pop()
     if (context.selected_geometries.length === 8) break
   }
   if (tree.fileName) {
-    context.file_name = tree.fileName.slice(0, 160)
+    context.file_name = boundedString(tree.fileName, 160)
     if (!fits()) delete context.file_name
   }
   const { mode, snapshot } = useCandidateView.getState()

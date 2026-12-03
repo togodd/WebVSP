@@ -90,3 +90,12 @@ test('drops a snapshot when the live selection changes during native readback', 
   })
   expect(await captureBrowserContext()).toBeUndefined()
 })
+
+test('prioritizes the native tree selection over an earlier local focus', async () => {
+  const tail = { ...geom, id: 'tail', name: 'Tail' }
+  useStore.setState({
+    selectedId: tail.id,
+    geomsById: { wing: geom, tail },
+  })
+  expect((await captureBrowserContext())?.selected_geometries.map(item => item.id)).toEqual(['wing'])
+})

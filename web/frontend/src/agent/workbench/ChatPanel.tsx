@@ -13,6 +13,7 @@ import { LiveContextStrip } from './LiveContextStrip'
 import { recoveryFromParts } from './recovery'
 import { ErrorRecoveryCard } from './ErrorRecoveryCard'
 import type { AgentThreadController } from './useAgentThread'
+import { primaryGeometryId } from './browserContext'
 export function ChatPanel({
   controller,
   onWorkspace,
@@ -66,7 +67,7 @@ export function ChatPanel({
     inputRef.current?.focus()
   }
   const starterGeometryCount = useStore(state => state.tree?.geoms.length ?? 0)
-  const starterSelection = useStore(state => state.selectedId ? state.geomsById[state.selectedId] : undefined)
+  const starterSelection = useStore(state => state.geomsById[primaryGeometryId(state) ?? ''])
   const starters = workbenchStarters({
     geometryCount: starterGeometryCount,
     selected: starterSelection

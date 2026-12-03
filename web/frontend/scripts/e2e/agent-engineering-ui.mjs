@@ -1,28 +1,55 @@
 // Self-contained real native Agent workbench regression. All project state is disposable.
 import assert from 'node:assert/strict'
 import { readFile, writeFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { createServer } from 'vite'
 import { chromium } from 'playwright-core'
 
-const origin = process.env.WEBVSP_TEST_PAGE ?? 'http://127.0.0.1:5197'
-const url = new URL(origin)
-assert.ok(['localhost', '127.0.0.1'].includes(url.hostname) && !['8090', '8765'].includes(url.port))
-const browser = await chromium.launch({
-  executablePath: process.env.WEBVSP_TEST_CHROMIUM,
-  args: ['--no-sandbox', '--disable-dev-shm-usage', '--enable-unsafe-swiftshader'],
-})
-const waitForPage = async (page, predicate, timeout = 30000) => {
+const start = performance.now()
+const externalPage = process.env.WEBVSP_TEST_PAGE
+let server
+let browser
+const waitForPage = async (page, predicate, arg, timeout = 30000) => {
   const deadline = Date.now() + timeout
   while (Date.now() < deadline) {
-    if (await page.evaluate(predicate)) return
+    if (await page.evaluate(predicate, arg)) return
     await new Promise(resolve => setTimeout(resolve, 100))
   }
   throw new Error(`Timed out waiting for browser state after ${timeout} ms`)
 }
 try {
+  if (!externalPage) {
+    server = await createServer({
+      root: fileURLToPath(new URL('../../', import.meta.url)),
+      logLevel: 'warn',
+      server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },
+    })
+    await server.listen()
+  }
+  const origin = new URL(externalPage ?? server.resolvedUrls.local[0]).origin
+  const { hostname, port } = new URL(origin)
+  assert.ok(['localhost', '127.0.0.1'].includes(hostname) && !['8090', '8765'].includes(port))
+  browser = await chromium.launch({
+    executablePath: process.env.WEBVSP_TEST_CHROMIUM,
+    args: ['--no-sandbox', '--disable-dev-shm-usage', '--enable-unsafe-swiftshader'],
+  })
   const page = await browser.newPage()
+  page.setDefaultTimeout(20000)
   const thread = { id: 'ui-thread', project_id: 'ui-test', title: 'Engineering UI', status: 'idle', last_seq: 0 }
   const turns = []
   const streamEvents = []
+  const answers = []
+  const emit = (type, payload, runId = 'ui-run') => {
+    const event = { thread_id: thread.id, run_id: runId, seq: streamEvents.length + 1,
+      type, payload, created_at: new Date().toISOString() }
+    streamEvents.push(event)
+    return event
+  }
+  const tool = (name, data, ok = true) => {
+    const call_id = `call-${streamEvents.length + 1}`
+    emit('tool_call', { tool: name, call_id })
+    emit('tool_result', { tool: name, call_id, ok, data })
+  }
   await page.route(`${origin}/api/**`, async route => {
     const request = route.request()
     const path = new URL(request.url()).pathname
@@ -36,9 +63,15 @@ try {
     if (path === `${endpoint}/turns`) {
       const payload = request.postDataJSON()
       turns.push(payload)
-      const message = { thread_id: thread.id, run_id: 'ui-run', seq: 1, type: 'user_message',
-        payload, created_at: new Date().toISOString() }
+      const message = emit('user_message', payload)
       return route.fulfill({ status: 202, json: { run: { id: 'ui-run' }, status: 'idle', message } })
+    }
+    if (path === '/api/agent3/questions/mass/answer') {
+      const answer = request.postDataJSON()
+      answers.push(answer)
+      emit('question_answered', { question_id: 'mass', answer }, 'question-run')
+      emit('run_state', { status: 'idle' }, 'question-run')
+      return route.fulfill({ json: { status: 'resumed', thread_id: thread.id } })
     }
     const json = {
       '/api/health': { status: 'ok' },
@@ -49,7 +82,7 @@ try {
       '/api/agent3/usage': { calls: 0, prompt_tokens: 0, completion_tokens: 0 },
       '/api/agent3/verifier': { ready: false, items: [] },
       '/api/agent3/threads': [thread],
-      [endpoint]: { thread, events: [] },
+      [endpoint]: { thread: { ...thread, last_seq: streamEvents.length }, events: streamEvents },
       [`${endpoint}/engineering-task`]: { task: null },
     }[path] ?? []
     return route.fulfill({ json })
@@ -60,8 +93,12 @@ try {
   page.on('console', message => {
     if (message.type() === 'error') consoleErrors.push(message.text())
   })
+  await page.routeWebSocket(`${origin.replace(/^http/, 'ws')}/ws/host**`, socket => {
+    socket.onMessage(() => {})
+  })
   await page.addInitScript(() => {
     localStorage.setItem('webvsp.agent.base', window.location.origin)
+    localStorage.setItem('webvsp-locale', 'en')
     const request = window.requestAnimationFrame.bind(window)
     let count = 0
     window.requestAnimationFrame = callback => request(time => {
@@ -80,7 +117,7 @@ try {
     URL.revokeObjectURL = url => { imageUrls.delete(url); revoke(url) }
     window.__engineeringImageUrls = imageUrls
   })
-  await page.goto(`${origin}/?python=1`)
+  await page.goto(`${origin}/?python=1`, { waitUntil: 'domcontentloaded', timeout: 45000 })
   await page.waitForFunction(() => !!window.__webvspIsolated)
   const fixtureCache = process.env.WEBVSP_E2E_FIXTURE_CACHE
   let fixture = fixtureCache ? await readFile(fixtureCache, 'utf8').then(JSON.parse).catch(() => undefined) : undefined
@@ -173,43 +210,31 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   await page.evaluate(async ({ base }) => {
     await window.__webvspFileIO.put('stage3-live.vsp3', base)
     await window.__webvspFileIO.openModel('/work/stage3-live.vsp3')
-    const { useStore } = await import('/src/store.ts')
-    await useStore.getState().loadTree()
-    const wing = useStore.getState().tree.geoms.find(geometry => geometry.type === 'Wing')
-    useStore.getState().select(wing.id)
+    await (await import('/src/store.ts')).useStore.getState().loadTree()
   }, { base: fixture.base })
-  await waitForPage(page, async () => {
-    const { useStore } = await import('/src/store.ts')
-    return useStore.getState().selectedId && useStore.getState().geomsById[useStore.getState().selectedId]?.type === 'Wing'
+  const tree = page.locator('.geom-tree')
+  await tree.getByText('Tail', { exact: true }).click()
+  const hud = page.getByTestId('selection-hud')
+  await hud.locator('b').filter({ hasText: /^Tail$/ }).waitFor()
+  const tailId = await page.evaluate(async () => {
+    const model = await window.__webvspEngine.request('GET', '/model')
+    return model.active[0]
   })
-  const selected = await page.evaluate(async () => {
-    const { useStore } = await import('/src/store.ts')
-    return useStore.getState().geomsById[useStore.getState().selectedId]
-  })
+  assert.ok(tailId)
+  await tree.getByText('Wing', { exact: true }).click()
+  await hud.locator('b').filter({ hasText: /^Wing$/ }).waitFor()
+  await hud.getByText('4.00', { exact: false }).first().waitFor()
+  const nativeModel = await page.evaluate(() => window.__webvspEngine.request('GET', '/model'))
+  const selected = nativeModel.geoms.find(geometry => geometry.id === nativeModel.active[0])
+  assert.equal(selected.name, 'Wing')
+  assert.notEqual(selected.id, tailId)
+  const liveContextSync = { tailId, wingId: selected.id }
   const context = await page.evaluate(async () =>
     (await import('/src/agent/workbench/browserContext.ts')).captureBrowserContext())
   assert.equal(context.file_name.split('/').at(-1), 'stage3-live.vsp3')
   const selection = context.selected_geometries.find(item => item.id === selected.id)
   assert.ok(Math.abs(selection.dimensions.TotalSpan - 4) < 1e-8)
   assert.ok(Math.abs(selection.dimensions.TotalArea - 2) < 1e-8)
-  const hud = page.getByTestId('selection-hud')
-  await hud.waitFor()
-  assert.match(await hud.textContent(), /Wing/)
-  assert.match(await hud.textContent(), /4\.00/)
-  const fuselageId = await page.evaluate(async () => {
-    const { useStore } = await import('/src/store.ts')
-    const id = useStore.getState().tree.geoms.find(geometry => geometry.name === 'Tail').id
-    useStore.getState().select(id)
-    return id
-  })
-  await page.waitForFunction(() => document.querySelector('[data-testid="selection-hud"]')?.textContent?.includes('Tail'))
-  const liveContextSync = await page.evaluate(async fuselageId => {
-    const { useStore } = await import('/src/store.ts')
-    const wing = useStore.getState().tree.geoms.find(geometry => geometry.type === 'Wing')
-    useStore.getState().select(wing.id)
-    return { fuselageId, wingId: wing.id }
-  }, fuselageId)
-  await page.waitForFunction(() => document.querySelector('[data-testid="selection-hud"]')?.textContent?.includes('Wing'))
 
   await page.getByTestId('selection-hud-ai').click()
   const input = page.getByTestId('agent-input')
@@ -243,74 +268,53 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
       value => value.toString(16).padStart(2, '0')).join('')
     return { before, bytes: Array.from(bytes), digest }
   })
-  await page.evaluate(async evidence => {
-    const { default: React } = await import('/node_modules/.vite/deps/react.js')
-    const { default: { createRoot } } = await import('/node_modules/.vite/deps/react-dom_client.js')
-    const { TurnDeliverableCard } = await import('/src/agent/workbench/TurnDeliverableCard.tsx')
-    const { InlineToolCall } = await import('/src/agent/workbench/InlineToolCall.tsx')
-    const { CandidateApproval } = await import('/src/agent/workbench/CandidateApproval.tsx')
-    const { collectTurnDeliverable } = await import('/src/agent/workbench/delivery.ts')
-    const record = (seq, tool, data, ok = true) => ({
-      kind: 'tool',
-      call: { seq, type: 'tool_call', payload: { tool, call_id: `call-${seq}` }, run_id: 'ui', thread_id: 'ui', created_at: new Date().toISOString() },
-      result: { seq: seq + 1, type: 'tool_result', payload: { tool, call_id: `call-${seq}`, ok, data }, run_id: 'ui', thread_id: 'ui', created_at: new Date().toISOString() },
-    })
-    const candidate = record(1, 'vsp_python', {
-      candidate_ref: 'candidate', snapshot_sha256: evidence.candidateHash,
-      model_summary: evidence.candidateSummary, geometries: evidence.candidateGeometries,
-    })
-    const baseline = record(3, 'vsp_analyze', { ...evidence.baseline, artifact_ref: 'baseline-analysis' })
-    const analysis = record(5, 'vsp_analyze', { ...evidence.analysis, artifact_ref: 'candidate-analysis' })
-    const views = record(7, 'vsp_render_views', {
-      view_image: { artifact_ref: 'views', name: 'engineering-views.png' },
-      products: [{ artifact_ref: 'views', name: 'engineering-views.png' }],
-    })
-    const attributes = evidence.exports.map(({ name, artifact_ref }) => ({ name, artifact_ref }))
-    const product = ext => attributes.filter(item => item.name.endsWith(ext))
-    const batch = record(9, 'vsp_analyze', { batch: [
-      { analysis: 'wave_drag', digest: { native_fields: [{ name: 'WaveDrag', fields: { CDWave: .00055369, Mach: 1.6 } }] } },
-      { analysis: 'blade_element', digest: { native_fields: [{ name: 'PropBEM', fields: { Num_Blade: 3, Diameter: 1.6 } }] }, products: product('.bem') },
-      { analysis: 'export_cad', products: attributes.filter(item => !item.name.endsWith('.bem')) },
-    ] })
-    const trim = record(11, 'vsp_trim', { report: {
-      converged: false, configuration: { required_cl: .4 }, best: { alpha_deg: 3, x: [3, -6], cl: .3, log10_max_residual: -.8 },
-      flow_convergence: { max_log10_residual: -.8 }, failure: { message: 'Equilibrium tolerance not reached' },
-      samples: [{ x: [2, -6], alpha_deg: 2, cl: .2 }, { x: [3, -6], alpha_deg: 3, cl: .3 }],
-    } }, false)
-    const saved = record(13, 'workspace_save_candidate', {
-      path: 'delivered.vsp3', durable_sha256: evidence.candidateHash, candidate_ref: 'candidate',
-    })
-    const deliverable = collectTurnDeliverable([candidate, baseline, analysis, views, batch, trim, saved])
-    const baseCase = evidence.baseline.data.cases.find(row => row.alpha_deg === 2)
-    const candidateCase = evidence.analysis.data.cases.find(row => row.alpha_deg === 2)
-    deliverable.comparison = [{
-      key: 'CL @ α=2°', base: baseCase.cl, candidate: candidateCase.cl,
-      delta: candidateCase.cl-baseCase.cl, comparable: true,
-    }]
-    deliverable.payload.metrics = {
-      CL_at_alpha_2: { base: baseCase.cl, candidate: candidateCase.cl, delta: candidateCase.cl-baseCase.cl, comparable: true },
-    }
-    window.__engineeringRecords = { candidate, baseline, analysis, views, deliverable }
-    const root = document.createElement('div')
-    root.id = 'engineering-ui-check'
-    document.body.append(root)
-    createRoot(root).render(React.createElement('section', {},
-      React.createElement(InlineToolCall, {
-        record: { ...analysis, result: { ...analysis.result, payload: { ...analysis.result.payload,
-          data: { analysis: 'vspaero_sweep', digest: evidence.analysis.digest } } } },
-        ended: true, l: (_cn, en) => en, onOpen: () => {}, projectId: 'ui-test',
-      }),
-      React.createElement(TurnDeliverableCard, { deliverable, projectId: 'ui-test' }),
-      React.createElement(CandidateApproval, { candidateRef: 'candidate', projectId: 'ui-test' }),
-    ))
-  }, { ...fixture, exports })
+  tool('vsp_python', {
+    candidate_ref: 'candidate', snapshot_sha256: fixture.candidateHash,
+    model_summary: fixture.candidateSummary, geometries: fixture.candidateGeometries,
+  })
+  tool('vsp_analyze', { ...fixture.baseline, artifact_ref: 'baseline-analysis' })
+  tool('vsp_analyze', { ...fixture.analysis, artifact_ref: 'candidate-analysis' })
+  tool('vsp_render_views', {
+    view_image: { artifact_ref: 'views', name: 'engineering-views.png' },
+    products: [{ artifact_ref: 'views', name: 'engineering-views.png' }],
+  })
+  const artifacts = exports.map(({ name, artifact_ref }) => ({ name, artifact_ref }))
+  tool('vsp_analyze', { batch: [
+    { analysis: 'wave_drag', digest: { native_fields: [{ name: 'WaveDrag', fields: { CDWave: .00055369, Mach: 1.6 } }] } },
+    { analysis: 'blade_element', digest: { native_fields: [{ name: 'PropBEM', fields: { Num_Blade: 3, Diameter: 1.6 } }] },
+      products: artifacts.filter(item => item.name.endsWith('.bem')) },
+    { analysis: 'export_cad', products: artifacts.filter(item => !item.name.endsWith('.bem')) },
+  ] })
+  tool('vsp_trim', { report: {
+    converged: false, configuration: { required_cl: .4 }, best: { alpha_deg: 3, x: [3, -6], cl: .3, log10_max_residual: -.8 },
+    flow_convergence: { max_log10_residual: -.8 }, failure: { message: 'Equilibrium tolerance not reached' },
+    samples: [{ x: [2, -6], alpha_deg: 2, cl: .2 }, { x: [3, -6], alpha_deg: 3, cl: .3 }],
+  } }, false)
+  tool('vsp_study', { report: {
+    converged: true, configuration: { method: 'grid', variables: [{ parameter_ref: 'Twist', lower: -4, upper: 2, points: 8 }] },
+    metric: 'ld', best: { x: [2], ld: 15.32 },
+    samples: [{ x: [-4], ld: 10 }, { x: [2], ld: 15.32 }],
+  } })
+  await page.evaluate(async candidate => window.__webvspFileIO.put('delivered.vsp3', candidate), fixture.candidate)
+  tool('workspace_save_candidate', { path: 'delivered.vsp3', durable_sha256: fixture.candidateHash, candidate_ref: 'candidate' })
+  const baseCl = fixture.baseline.data.cases.find(row => row.alpha_deg === 2).cl
+  const candidateCl = fixture.analysis.data.cases.find(row => row.alpha_deg === 2).cl
+  tool('vsp_compare', { metrics: { CL_at_alpha_2: {
+    base: baseCl, candidate: candidateCl, delta: candidateCl - baseCl, comparable: true,
+  } } })
+  emit('approval_requested', { approval_id: 'ui-approval', tool: 'design_candidate_apply', args: { candidate_ref: 'candidate' } })
 
-  const ui = page.locator('#engineering-ui-check')
+  const ui = page.getByTestId('wb-stream')
   const delivery = ui.getByTestId('turn-deliverable')
+  await ui.getByTestId('wb-approval').waitFor()
   await delivery.waitFor()
   assert.equal(await ui.getByTestId('turn-deliverable').count(), 1)
   assert.equal(await ui.locator('.wb-design-summary').count(), 1, 'Only the turn card may render engineering summary')
-  assert.match(await delivery.locator('.wb-convergence').textContent(), /Exploratory \(not standard\)|探索性（未达标准收敛）/)
+  const badge = delivery.locator('.wb-convergence')
+  assert.match(await badge.textContent(), /Exploratory \(not standard\)/)
+  await page.evaluate(async () => (await import('/src/i18n/index.ts')).useLocale.getState().setLocale('zh'))
+  await badge.getByText('探索性（未达标准收敛）', { exact: false }).waitFor()
+  await page.evaluate(async () => (await import('/src/i18n/index.ts')).useLocale.getState().setLocale('en'))
   assert.match(await delivery.locator('.wb-convergence').getAttribute('title'), /log10\(MaxResidual\) = -0.8.*≤ -2/)
   assert.match(await delivery.textContent(), /Equilibrium tolerance not reached/)
   assert.match(await delivery.textContent(), /CDWave.*0\.00055369/)
@@ -322,6 +326,9 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
     ])
     assert.equal(download.suggestedFilename(), name)
     assert.equal(await download.failure(), null)
+    const expected = exports.find(item => item.name === name)
+    assert.deepEqual(await readFile(await download.path()),
+      expected ? Buffer.from(expected.body) : Buffer.from(fixture.candidate, 'base64'))
   }
   assert.match(await delivery.locator('.wb-deliverable-head').textContent(), /candidate\.vsp3|Engineering deliverable|工程交付/)
   assert.ok(await delivery.getByRole('row').count() >= 2)
@@ -340,7 +347,7 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   await delivery.locator('.wb-evidence-image').click()
   await page.getByRole('dialog', { name: 'Native engineering views' }).waitFor()
   await page.getByRole('dialog', { name: 'Native engineering views' }).getByRole('button', { name: 'Close' }).click()
-  for (const label of ['CL–α', 'CD–CL', 'Cm–α', 'Cl(y)']) {
+  for (const label of ['CL–α', 'CD–CL', 'Cm–α', 'Trim', 'Study', 'WaveDrag', 'Cl(y)']) {
     await delivery.getByRole('tab', { name: label, exact: true }).click()
     assert.equal(await delivery.getByRole('tabpanel').getAttribute('aria-label'), label)
   }
@@ -363,13 +370,22 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
     await page.waitForFunction(() => window.__engineeringImageUrls.size === 0)
   }
 
+  for (let i = 0; i < 2; i++) {
+    await delivery.getByRole('button', { name: '3D compare' }).click()
+    const banner = page.getByTestId('candidate-banner')
+    await banner.waitFor()
+    assert.equal(await banner.getAttribute('data-state'), 'preview')
+    assert.equal(await banner.getByRole('button', { name: 'Overlay', exact: true }).getAttribute('aria-pressed'), 'true')
+    await banner.getByRole('button', { name: 'Dismiss candidate preview' }).click()
+    await banner.waitFor({ state: 'hidden' })
+    assert.equal(await page.evaluate(() => window.__engineeringImageUrls.size), 0)
+  }
   const wingChip = delivery.locator('.wb-part-chip').filter({ hasText: selected.name }).first()
   await wingChip.click()
-  await waitForPage(page, async () => {
+  await waitForPage(page, async id => {
     const { useCandidateView } = await import('/src/agent/candidateView.ts')
-    const { useStore } = await import('/src/store.ts')
-    return useCandidateView.getState().snapshot && useCandidateView.getState().highlightGeomId === useStore.getState().selectedId
-  })
+    return useCandidateView.getState().snapshot && useCandidateView.getState().highlightGeomId === id
+  }, selected.id)
   const candidatePreview = await page.evaluate(async () => {
     const { useCandidateView } = await import('/src/agent/candidateView.ts')
     const state = useCandidateView.getState()
@@ -386,7 +402,10 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   assert.equal(afterPreview.rev, beforeModel.before.rev)
   assert.deepEqual(afterPreview.geoms, beforeModel.before.geoms)
 
-  await page.evaluate(async () => (await import('/src/workspace/store.ts')).useWorkspaceFiles.getState().setOpen(true))
+  // Navigate through the real Workspace dock, then reopen Agent to follow its viewer link.
+  await page.getByTestId('workspace-open').click()
+  await page.getByTestId('workspace-panel').waitFor()
+  await page.getByTestId('agent-open').click()
   await delivery.getByTestId('delivery-actions').getByRole('button', { name: /3D Cp \/ wake/ }).click()
   await waitForPage(page, async () => {
     const { useViewer } = await import('/src/viewer/store.ts')
@@ -491,13 +510,9 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
     await engineMakeDir('/work/agent-delivery')
     await window.__webvspFileIO.put(deliveredPath, candidate)
   }, { candidate: fixture.candidate, deliveredPath })
-  streamEvents.push({
-    thread_id: thread.id, run_id: 'workspace-run', seq: 2, type: 'tool_result',
-    created_at: new Date().toISOString(),
-    payload: { tool: 'workspace_save_candidate', ok: true, data: {
-      path: 'agent-delivery/delivered.vsp3', durable_sha256: fixture.candidateHash,
-    } },
-  })
+  emit('tool_result', { tool: 'workspace_save_candidate', ok: true, data: {
+    path: 'agent-delivery/delivered.vsp3', durable_sha256: fixture.candidateHash,
+  } }, 'workspace-run')
   const savedCard = page.getByTestId('turn-deliverable').filter({ hasText: deliveredPath })
   await savedCard.waitFor()
   await waitForPage(page, async () => {
@@ -528,7 +543,7 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   assert.deepEqual((await page.evaluate(() => window.__webvspEngine.request('GET', '/model'))).geoms, currentModel.geoms)
   page.once('dialog', dialog => dialog.accept())
   await openModel.click()
-  await page.waitForFunction(() => window.__webvspEngine.request('GET', '/model')
+  await waitForPage(page, () => window.__webvspEngine.request('GET', '/model')
     .then(model => model.geoms.length === 2 && model.fileName.endsWith('delivered.vsp3')))
   await savedCard.getByRole('button', { name: /Locate in Workspace|在工作区定位/ }).click()
   const deliveredRow = page.getByTestId('ws-row-delivered.vsp3')
@@ -536,30 +551,20 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   assert.equal(await deliveredRow.getAttribute('data-path'), deliveredPath)
   assert.equal(await deliveredRow.getAttribute('data-recent'), 'true')
 
-  await page.evaluate(async () => {
-    const { default: React } = await import('/node_modules/.vite/deps/react.js')
-    const { default: { createRoot } } = await import('/node_modules/.vite/deps/react-dom_client.js')
-    const { QuestionCarousel } = await import('/src/agent/workbench/QuestionCarousel.tsx')
-    const root = document.createElement('div')
-    root.id = 'question-ui-check'
-    document.body.append(root)
-    window.__questionAnswers = []
-    createRoot(root).render(React.createElement(QuestionCarousel, {
-      questions: [{ question_id: 'mass', question: 'Design mass', unit: 'kg', required: true,
-        multi_select: false, allow_custom: true,
-        options: [{ id: 'small', label: '12', recommended: true }, { id: 'large', label: '20' }] }],
-      answered: {}, l: (_cn, en) => en,
-      onSubmit: answers => { window.__questionAnswers.push(answers) },
-    }))
-  })
-  const question = page.locator('#question-ui-check')
-  await question.getByText('Unit: kg').waitFor()
-  assert.equal(await question.getByRole('radio', { checked: true }).count(), 0)
-  await question.getByRole('button', { name: 'Use recommended values' }).click()
-  assert.equal(await question.getByRole('radio', { checked: true }).inputValue(), 'small')
-  assert.equal(await page.evaluate(() => window.__questionAnswers.length), 0)
-  await question.getByTestId('wb-question-submit').click()
-  assert.deepEqual(await page.evaluate(() => window.__questionAnswers[0][0].answer.selected), ['small'])
+  await page.getByTestId('agent-open').click()
+  emit('question_requested', {
+    question_id: 'mass', question: 'Design mass', unit: 'kg', required: true,
+    multi_select: false, allow_custom: true,
+    options: [{ id: 'small', label: '12', recommended: true }, { id: 'large', label: '20' }],
+  }, 'question-run')
+  await ui.getByText('Unit: kg').waitFor()
+  assert.equal(await ui.getByRole('radio', { checked: true }).count(), 0)
+  await ui.getByRole('button', { name: 'Use recommended values' }).click()
+  assert.equal(await ui.getByRole('radio', { checked: true }).inputValue(), 'small')
+  assert.equal(answers.length, 0)
+  await ui.getByTestId('wb-question-submit').click()
+  await ui.getByTestId('wb-answer-note').waitFor()
+  assert.deepEqual(answers.map(answer => answer.selected), [['small']])
   assert.deepEqual(pageErrors, [], 'Browser page errors must stay empty')
   const fatalConsoleErrors = consoleErrors.filter(message =>
     !message.includes("ws://127.0.0.1:8765/ws/host") &&
@@ -577,7 +582,10 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
       product_names: fixture.products.map(product => product.name),
     },
     single_deliverable_card: true,
-    plot_tabs: 4,
+    plot_tabs: 7,
+    elapsed_ms: Math.round(performance.now() - start),
+    sse_deliverable: true,
+    overlay_repeated_open_close: true,
     exploratory_badge: true,
     retained_trim_evidence: true,
     approval_image_urls_revoked: true,
@@ -604,5 +612,5 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
     JSON.stringify(evidence, null, 2))
   console.log(JSON.stringify(evidence))
 } finally {
-  await browser.close()
+  try { await browser?.close() } finally { await server?.close() }
 }

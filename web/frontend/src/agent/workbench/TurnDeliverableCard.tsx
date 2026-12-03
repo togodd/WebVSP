@@ -111,7 +111,7 @@ export function TurnDeliverableCard({ deliverable, projectId, onWorkspace }: {
     if (!aero) return
     setBusy('cp'); setFailure('')
     try {
-      await openAeroProduct(projectId, aero.product, aero.products)
+      await openAeroProduct(projectId, aero)
     } catch (error) {
       setFailure(error instanceof Error ? error.message : String(error))
     } finally { setBusy(null) }

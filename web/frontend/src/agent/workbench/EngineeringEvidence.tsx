@@ -67,6 +67,7 @@ export function EngineeringEvidence({ data, projectId, showViewerButtons = true 
   const [best, setBest] = useState<AeroBest>()
   const adbs = aeroProducts(data)
   const primary = adbs[0]
+  const { casesRef, polarRef } = primary ?? {}
   const receipts = useMemo(() => analysisReceipts(data), [data])
   const pendingKey = useMemo(() => [...new Set(receipts
     .filter(needsEvidenceArtifact)
@@ -102,25 +103,25 @@ export function EngineeringEvidence({ data, projectId, showViewerButtons = true 
     return () => { cancelled = true }
   }, [pendingKey, projectId])
   useEffect(() => {
-    if (!primary) return
+    if (!casesRef || !polarRef) return
     let cancelled = false
-    void loadAeroMetadata(projectId, primary.product, primary.products).then((metadata) => {
+    void loadAeroMetadata(projectId, casesRef, polarRef).then((metadata) => {
       if (!cancelled) setBest(metadata.best)
     }).catch((caught) => {
       if (!cancelled) setError(caught instanceof Error ? caught.message : String(caught))
     })
     return () => { cancelled = true }
-  }, [projectId, primary?.products.map(product => product.artifact_ref).join('|')])
+  }, [projectId, casesRef, polarRef])
   useEffect(() => {
     if (!imageOpen) return
     const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setImageOpen(false) }
     window.addEventListener('keydown', close)
     return () => window.removeEventListener('keydown', close)
   }, [imageOpen])
-  async function view({ product, products }: (typeof adbs)[number]) {
+  async function view(item: (typeof adbs)[number]) {
     setBusy(true); setError('')
     try {
-      const opened = await openAeroProduct(projectId, product, products)
+      const opened = await openAeroProduct(projectId, item)
       if (opened.summary) setBest(opened.summary)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught))
@@ -155,7 +156,7 @@ export function EngineeringEvidence({ data, projectId, showViewerButtons = true 
         </div>, document.body)}
       </>}
       {plot && <div role="tabpanel" aria-label={plot.title}><ReceiptPlot plot={plot} /></div>}
-      {plot && best && <div className="wb-polar-best-bar">
+      {plot && casesRef && polarRef && best && <div className="wb-polar-best-bar">
         <span>{l('最佳 L/D', 'Best L/D')}: <b>α {best.alpha}°</b> · CL <b>{best.cl?.toFixed(4) ?? '—'}</b>
           {' '}· CDtot <b>{best.cdTotal?.toFixed(4) ?? '—'}</b> · L/D <b>{best.ld?.toFixed(2) ?? '—'}</b></span>
         {primary && <button type="button" className="wb-link" disabled={busy} onClick={() => void view(primary)}>3D Cp</button>}

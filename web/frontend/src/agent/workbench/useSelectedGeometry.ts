@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useStore } from '../../store'
-import { readGeometryDimensions } from './browserContext'
+import { primaryGeometryId, readGeometryDimensions } from './browserContext'
 
 export function useSelectedGeometry() {
-  const selected = useStore(state => state.geomsById[state.selectedId ?? state.tree?.active[0] ?? ""] ?? null)
+  const selected = useStore(state => state.geomsById[primaryGeometryId(state) ?? ''] ?? null)
   const valuesRev = useStore(state => state.valuesRev)
   const epoch = useStore(state => state.tree?.modelEpoch ?? '')
   const id = selected?.id
