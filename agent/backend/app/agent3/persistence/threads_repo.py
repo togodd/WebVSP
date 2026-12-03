@@ -234,7 +234,8 @@ class ThreadsRepo:
                 if message is not None
                 else None
             )
-            return run, receipt, True
+        self.event_bus.notify_persisted(thread_id)
+        return run, receipt, True
 
     def claim_queued_run(self, thread_id: str, run_id: str) -> bool:
         """Take the first execution of a queued owner, never a duplicate queue item."""
@@ -304,7 +305,8 @@ class ThreadsRepo:
                 },
                 owner,
             )
-            return owner
+        self.event_bus.notify_persisted(thread_id)
+        return owner
 
     def finish_execution(
         self,
@@ -394,7 +396,8 @@ class ThreadsRepo:
                 {"status": thread_status, **({"reason": reason} if reason else {})},
                 run_id,
             )
-            return True
+        self.event_bus.notify_persisted(thread_id)
+        return True
 
     @staticmethod
     def _run_started(raw: str) -> str:
@@ -506,7 +509,9 @@ class ThreadsRepo:
                             {"task": task},
                             ids[-1],
                         )
-            return ids
+        if ids:
+            self.event_bus.notify_persisted(thread_id)
+        return ids
 
     @staticmethod
     def _set_run_host(

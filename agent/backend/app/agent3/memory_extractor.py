@@ -114,7 +114,9 @@ def _persist(store, thread, items, key):
             created.append(item.model_dump(mode="json"))
         if created:
             store._append_event(connection, thread.id, "memory_proposed", {"count": len(created), "items": created}, None)
-        return created
+    if created:
+        store.event_bus.notify_persisted(thread.id)
+    return created
 
 
 def should_auto_extract(thread_id: str) -> bool:

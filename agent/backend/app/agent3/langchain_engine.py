@@ -22,8 +22,9 @@ import httpx
 from langchain.agents import create_agent
 from langchain.agents.middleware import HumanInTheLoopMiddleware, SummarizationMiddleware
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessageChunk, HumanMessage
 from langchain_core.tools import StructuredTool
+from langchain_openai import ChatOpenAI
 from langchain.agents.middleware import ToolRetryMiddleware, ToolErrorMiddleware, ModelRetryMiddleware
 from langgraph.types import Command
 
@@ -87,6 +88,37 @@ class _CancelTransport(httpx.BaseTransport):
         self._inner.close()
 
 
+class _CompatStreamingModel(ChatOpenAI):
+    """Preserve reasoning deltas sent by compatible Chat Completions providers."""
+
+    def _convert_chunk_to_generation_chunk(self, chunk, default_chunk_class, base_generation_info):
+        generation = super()._convert_chunk_to_generation_chunk(chunk, default_chunk_class, base_generation_info)
+        choices = chunk.get("choices") or chunk.get("chunk", {}).get("choices", [])
+        if generation and isinstance(generation.message, AIMessageChunk) and choices:
+            reasoning = (choices[0].get("delta") or {}).get("reasoning_content")
+            if isinstance(reasoning, str) and reasoning:
+                generation.message.additional_kwargs["reasoning_content"] = reasoning
+        return generation
+
+
+def _draft_parts(message: AIMessageChunk) -> tuple[str, str]:
+    reasoning = message.additional_kwargs.get("reasoning_content")
+    reasoning = reasoning if isinstance(reasoning, str) else ""
+    if isinstance(message.content, str):
+        return message.content, reasoning
+    text_parts, reasoning_parts = [], []
+    for block in message.content:
+        if isinstance(block, str):
+            text_parts.append(block)
+        elif block.get("type") == "text" and isinstance(block.get("text"), str):
+            text_parts.append(block["text"])
+        elif block.get("type") in {"reasoning", "reasoning_content", "thinking"}:
+            value = block.get("reasoning") or block.get("thinking") or block.get("text")
+            if isinstance(value, str):
+                reasoning_parts.append(value)
+    return "".join(text_parts), reasoning or "".join(reasoning_parts)
+
+
 def _to_langchain_model(state: Any, token: Any = None, run_id: str | None = None,
                         *, reasoning_effort: str | None = None) -> BaseChatModel:
     """The provider as a real LangChain chat model, so tool schemas reach the model.
@@ -96,8 +128,6 @@ def _to_langchain_model(state: Any, token: Any = None, run_id: str | None = None
     not used here; the engine relies on LangChain's tool calling.
     """
     import os
-
-    from langchain_openai import ChatOpenAI
 
     override = getattr(state, "a3llm_override", None)
     if override is not None:
@@ -118,7 +148,7 @@ def _to_langchain_model(state: Any, token: Any = None, run_id: str | None = None
     )
     _register_client(state, http_client, run_id)
     effort = reasoning_effort if reasoning_effort is not None else configured_reasoning_effort()
-    return ChatOpenAI(
+    return _CompatStreamingModel(
         model=config.model,
         base_url=config.base_url,
         api_key=config.api_key,
@@ -129,6 +159,8 @@ def _to_langchain_model(state: Any, token: Any = None, run_id: str | None = None
         max_retries=0,
         default_headers={"x-opencode-session": config.session, "user-agent": "webvsp-agent/0.1"},
         temperature=DEFAULT_TEMPERATURE,
+        streaming=True,
+        stream_usage=True,
         reasoning_effort=effort,
         # Do not let langchain-openai replace our httpx transport just to apply
         # socket options; it disables proxy auto-detection and breaks OpenCode Go
@@ -510,6 +542,7 @@ class LangChainRuntime(Runtime):
         if self.current_cancel() is not None and self.current_cancel().is_set():
             self._finish_cancelled(thread, run)
             return
+        self._reset_draft(thread, run, "suspended")
         if isinstance(error, (WaitingForBrowser, TaskBudgetExceeded)):
             pending = getattr(self, '_pending_answer', None)
             if pending:
@@ -598,16 +631,56 @@ class LangChainRuntime(Runtime):
 
         def consume(graph_input):
             interrupts = []
-            for chunk in agent.stream(graph_input, config=config, stream_mode="updates"):
+            pending = {"assistant_delta": "", "reasoning_delta": ""}
+            last_flush = time.monotonic() - 0.04
+            floor = None
+
+            def check_running():
                 if self.current_cancel().is_set() or not self.store.can_dispatch(thread.id, run.id):
                     raise RuntimeError("cancelled")
+
+            def flush():
+                nonlocal last_flush
+                if not any(pending.values()):
+                    return
+                for event_type, text in pending.items():
+                    if text:
+                        self.store.event_bus.publish_ephemeral(thread.id, event_type, {
+                            "thread_id": thread.id, "run_id": run.id, "text": text, "_after": floor,
+                        })
+                        pending[event_type] = ""
+                last_flush = time.monotonic()
+
+            for frame in agent.stream(graph_input, config=config, stream_mode=["messages", "updates"]):
+                # Older test doubles may still yield bare update dictionaries.
+                mode, chunk = ("updates", frame) if isinstance(frame, dict) else frame
+                if self.current_cancel().is_set():
+                    raise RuntimeError("cancelled")
+                if mode == "messages":
+                    message, metadata = chunk
+                    if (metadata.get("langgraph_node", "model") != "model"
+                            or not isinstance(message, AIMessageChunk) or message.tool_call_chunks):
+                        continue
+                    text, reasoning = _draft_parts(message)
+                    if not (text or reasoning):
+                        continue
+                    if floor is None:
+                        check_running()
+                        floor = self.store.get_thread(thread.id).last_seq
+                    pending["assistant_delta"] += text
+                    pending["reasoning_delta"] += reasoning
+                    if time.monotonic() - last_flush >= 0.04 or sum(map(len, pending.values())) >= 32:
+                        flush()
+                    continue
+                check_running()
+                flush()
+                floor = None
                 # Hold approval publication until the sibling tool results are known.
                 if "__interrupt__" in chunk:
                     interrupts.append({"__interrupt__": chunk["__interrupt__"]})
                     chunk = {key: value for key, value in chunk.items() if key != "__interrupt__"}
                 self._record_chunk(thread, run, chunk)
-                if self.current_cancel().is_set():
-                    raise RuntimeError("cancelled")
+            flush()
             return False, interrupts
 
         batch = 0
@@ -868,6 +941,7 @@ class LangChainRuntime(Runtime):
         remaining = model_calls_remaining(task)
         repair_budget_available = remaining is None or remaining > 0
         if findings and not previous and repair_budget_available:
+            self._reset_draft(thread, run, "final_repair")
             self.store.append_event(thread.id, "verification_warning", {
                 "reason":"final_repair_requested", "attempt":1,
                 "findings":[item.as_dict() for item in findings]}, run.id)
@@ -903,6 +977,7 @@ class LangChainRuntime(Runtime):
         self._pending_answer = None
 
     def _finish_if_done(self, thread: Any, run: Any) -> None:
+        self._reset_draft(thread, run, "finished")
         if not self.store.can_dispatch(thread.id, run.id):
             return
         status = self.store.get_thread(thread.id).status

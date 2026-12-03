@@ -65,8 +65,14 @@ class Runtime:
             if token is not None:
                 token.set()
 
+    def _reset_draft(self, thread: Thread, run: Run, reason: str) -> None:
+        self.store.event_bus.publish_ephemeral(thread.id, "stream_reset", {
+            "thread_id": thread.id, "run_id": run.id, "reason": reason,
+        })
+
     def _finish_cancelled(self, thread: Thread, run: Run) -> None:
         """Mark the run cancelled and stop the jobs it started."""
+        self._reset_draft(thread, run, "cancelled")
         cancelled_tasks = self.cancel_owned_jobs(thread, run)
         payload = {"status": "cancelled"}
         if cancelled_tasks:

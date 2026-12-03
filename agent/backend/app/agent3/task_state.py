@@ -433,7 +433,9 @@ class EngineeringTaskStore:
                 self.store._append_event(connection, question["thread_id"], "question_answered", {
                     "question_id": question_id, "answer": answer,
                 }, question["run_id"])
-            return question
+        if publish:
+            self.store.event_bus.notify_persisted(question["thread_id"])
+        return question
 
     def claim_answer(self, question_id: str) -> dict | None:
         """Only one worker changes answered to claimed; there is no implicit retry."""

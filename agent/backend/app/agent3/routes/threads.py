@@ -113,28 +113,59 @@ def build_router() -> APIRouter:
 
         async def generator() -> AsyncIterator[bytes]:
             cursor = after
-            idle = 0
-            while idle < 60:
-                if once:
-                    for event in await asyncio.to_thread(store.list_events, thread_id, cursor, 100):
-                        yield f"id: {event.seq}\nevent: {event.type}\ndata: {json.dumps(event.model_dump(mode='json'), ensure_ascii=False)}\n\n".encode(
-                            "utf-8"
-                        )
-                    return  # 30s of silence ends the stream; the client reconnects with after=seq
-                if await request.is_disconnected():
-                    return
-                events = await asyncio.to_thread(store.list_events, thread_id, cursor, 100)
-                for event in events:
-                    cursor = event.seq
-                    yield f"id: {event.seq}\nevent: {event.type}\ndata: {json.dumps(event.model_dump(mode='json'), ensure_ascii=False)}\n\n".encode(
-                        "utf-8"
-                    )
-                if events:
+            if not once:
+                try:
+                    cursor = max(after, int(request.headers.get("last-event-id", "")))
+                except ValueError:
+                    pass
+            closed_draft_seq = 0
+
+            async def drain() -> AsyncIterator[bytes]:
+                nonlocal cursor, closed_draft_seq
+                while True:
+                    events = await asyncio.to_thread(store.list_events, thread_id, cursor, 100)
+                    for event in events:
+                        cursor = event.seq
+                        if event.type in {"assistant_message", "tool_call", "error", "question_requested", "approval_requested"} or (
+                            event.type == "run_state" and event.payload.get("status") not in {"running", "queued", "resumed"}
+                        ):
+                            closed_draft_seq = cursor
+                        data = json.dumps(event.model_dump(mode="json"), ensure_ascii=False)
+                        yield f"id: {event.seq}\nevent: {event.type}\ndata: {data}\n\n".encode()
+                    if once or len(events) < 100:
+                        return
+
+            if once:
+                async for frame in drain():
+                    yield frame
+                return
+
+            async with store.event_bus.subscribe(thread_id) as queue:
+                async for frame in drain():
+                    yield frame
+                idle = 0
+                while idle < 4:
+                    try:
+                        kind, item = await asyncio.wait_for(queue.get(), timeout=15.0)
+                    except TimeoutError:
+                        if await request.is_disconnected():
+                            return
+                        idle += 1
+                        yield b": keep-alive\n\n"
+                        continue
                     idle = 0
-                else:
-                    idle += 1
-                    yield b": keep-alive\n\n"
-                await asyncio.sleep(0.5)
+                    if kind == "persisted":
+                        async for frame in drain():
+                            yield frame
+                    elif item is not None:
+                        event_type, payload = item
+                        # A history read can overtake a queued delta. Never
+                        # recreate a draft already closed by that read.
+                        floor = payload.get("_after")
+                        if floor is not None and floor < closed_draft_seq:
+                            continue
+                        data = json.dumps({k: v for k, v in payload.items() if k != "_after"}, ensure_ascii=False)
+                        yield f"event: {event_type}\ndata: {data}\n\n".encode()
 
         return StreamingResponse(
             generator(),

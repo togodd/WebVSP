@@ -224,7 +224,8 @@ class ResourcesRepo:
                 "UPDATE a3_threads SET status='waiting_approval' WHERE id=?",
                 (approval.thread_id,),
             )
-            return True
+        self.event_bus.notify_persisted(approval.thread_id)
+        return True
 
     def get_approval(self, approval_id: str) -> Approval | None:
         with self._connect() as connection:

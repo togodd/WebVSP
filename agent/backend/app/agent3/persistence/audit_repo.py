@@ -37,6 +37,7 @@ class AuditRepo:
                 connection.execute("BEGIN IMMEDIATE")
                 event = self._append_event(connection, thread_id, type, payload, run_id)
                 connection.commit()
+                self.event_bus.notify_persisted(thread_id)
                 return event
             except sqlite3.IntegrityError:
                 connection.rollback()
@@ -123,7 +124,7 @@ class AuditRepo:
     def list_events(
         self, thread_id: str, after: int = 0, limit: int = 500
     ) -> list[Event]:
-        with self._connect() as connection:
+        with closing(self._connect()) as connection:
             rows = connection.execute(
                 "SELECT * FROM a3_events WHERE thread_id = ? AND seq > ? ORDER BY seq LIMIT ?",
                 (thread_id, after, limit),

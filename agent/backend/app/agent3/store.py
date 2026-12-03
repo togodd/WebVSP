@@ -7,6 +7,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from .event_bus import ThreadEventBus
 from .persistence.schema import SCHEMA, _vec_dim
 from .persistence.schema import RunEnqueueConflict as RunEnqueueConflict
 from .persistence.threads_repo import ThreadsRepo
@@ -16,6 +17,7 @@ from .persistence.audit_repo import AuditRepo
 
 class AgentStore(ThreadsRepo, ResourcesRepo, AuditRepo):
     def __init__(self, path: str | Path):
+        self.event_bus = ThreadEventBus()
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         # Validate/migrate the shared database before creating Agent tables.
