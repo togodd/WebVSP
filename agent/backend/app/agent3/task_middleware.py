@@ -8,13 +8,14 @@ from __future__ import annotations
 import json
 import os
 import time
+from threading import Lock
 from typing import Any
 from uuid import uuid4
 
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import AIMessage, ToolMessage
 
-from app.agent3.task_state import EngineeringTaskStore, UsageLimitError
+from app.agent3.task_state import EngineeringTaskStore, TaskStateError, UsageLimitError
 
 
 class TaskBudgetExceeded(RuntimeError):
@@ -23,6 +24,12 @@ class TaskBudgetExceeded(RuntimeError):
 
 class WaitingForBrowser(RuntimeError):
     pass
+
+
+class TaskNotActive(TaskStateError):
+    """Stop the graph after consecutive dispatches hit an inactive task."""
+
+    code = "TASK_NOT_ACTIVE"
 
 
 _LEDGER_KEYS = {
@@ -103,6 +110,27 @@ class EngineeringContextMiddleware(AgentMiddleware):
     def __init__(self, owner: Any):
         self.owner = owner
         self.tasks = EngineeringTaskStore(owner.store)
+        self._inactive_lock = Lock()
+        self._inactive_rejections = 0
+
+    def _active_task(self):
+        task = self.tasks.current(self.owner._thread_id)
+        if task is None or task["id"] == getattr(self.owner, "_previous_terminal_task_id", None):
+            return self.tasks.ensure_task(self.owner._thread_id, self.owner._project_id, self.owner._request_text)
+        return task
+
+    def _check_dispatch(self, inactive: bool) -> None:
+        # LangGraph can dispatch siblings concurrently. Keep the second rejection latched.
+        with self._inactive_lock:
+            if inactive:
+                self._inactive_rejections += 1
+            if self._inactive_rejections >= 2:
+                raise TaskNotActive("The engineering task stopped accepting work. Send a new instruction or start a new thread.")
+
+    def _record_allowed(self) -> None:
+        with self._inactive_lock:
+            if self._inactive_rejections < 2:
+                self._inactive_rejections = 0
 
     @staticmethod
     def _unique_tool_call_ids(request, response):
@@ -141,9 +169,7 @@ class EngineeringContextMiddleware(AgentMiddleware):
             database.save_model_call(self.owner._project_id, {"kind":"agent", "model":getattr(request.model, "model_name", "override"),
                 "prompt_tokens":usage.get("input_tokens"), "completion_tokens":usage.get("output_tokens"),
                 "latency_ms":round((time.perf_counter()-started)*1000,1), "ok":error is None, "error":str(error)[:300] if error else None})
-        task = self.tasks.current(self.owner._thread_id)
-        if task is None or task["id"] == getattr(self.owner, "_previous_terminal_task_id", None):
-            task = self.tasks.ensure_task(self.owner._thread_id, self.owner._project_id, self.owner._request_text)
+        task = self._active_task()
         if task and task["status"] == "waiting_browser":
             raise WaitingForBrowser("Browser connection required. Completed evidence and the native checkpoint are preserved.")
         if task:
@@ -187,18 +213,21 @@ class EngineeringContextMiddleware(AgentMiddleware):
             self.owner._engineering_phase='analysis'
         elif name in {'design_candidate_create','design_component_edit','vsp_python'}:
             self.owner._engineering_phase='design'
-        task=self.tasks.current(self.owner._thread_id)
-        if task is None or task['status'] in {'completed','stopped'} and task['id']==getattr(self.owner,'_previous_terminal_task_id',None):
-            task=self.tasks.ensure_task(self.owner._thread_id,self.owner._project_id,self.owner._request_text)
+        task = self._active_task()
         def refused(code,message):
-            return ToolMessage(content=json.dumps({'ok':False,'code':code,'message':message,'task_status':task['status']}),tool_call_id=proposed['id'],name=proposed['name'],status='error',artifact={'ok':False,'tool':name})
-        if task['status'] != 'active' and name not in {'task_context','artifact_get'}:
-            return refused('TASK_NOT_ACTIVE','Resolve the suspended task before dispatching work.')
+            data = {"code": code, "message": message, "task_status": task["status"]}
+            return ToolMessage(content=json.dumps({"ok": False, **data}), tool_call_id=proposed["id"],
+                               name=proposed["name"], status="error", artifact={"ok": False, "tool": name, "data": data})
+        inactive = task["status"] != "active" and name not in {"task_context", "artifact_get"}
+        self._check_dispatch(inactive)
+        if inactive:
+            return refused(TaskNotActive.code, "Resolve the suspended task before dispatching work.")
         key=f"{self.owner._run_id}:{proposed['id']}"
         saved=self.tasks.find_receipt(task['id'],name,args,key)
         if saved:
             receipt=json.loads(saved['result_summary'])
             if receipt.get('receipt_format')=='tool_message_v1':
+                self._record_allowed()
                 return ToolMessage(content=receipt['content'],artifact=receipt.get('artifact'),status=receipt.get('status','success'),tool_call_id=proposed['id'],name=proposed['name'])
         costs={'tool':1}
         analyses = None
@@ -228,6 +257,7 @@ class EngineeringContextMiddleware(AgentMiddleware):
             return refused('TASK_BUDGET',str(error)+'. Summarize evidence or request an approved task budget change.')
         if not reservation['acquired']:
             return refused('OUTCOME_UNKNOWN','This dispatch was already reserved. Read existing receipts; do not repeat an uncertain effect.')
+        self._record_allowed()
         try:
             result=handler(request)
         except BaseException:

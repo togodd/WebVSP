@@ -51,6 +51,13 @@ describe('workbench recovery state', () => {
       .toMatchObject({ action: 'provider' })
   })
 
+  it('recognizes a stopped task in a failed tool result and the terminal event', () => {
+    expect(recoveryFromParts([result({ code: 'TASK_NOT_ACTIVE' }, false)], zh))
+      .toMatchObject({ action: 'retry', title: '任务状态已停止' })
+    expect(recoveryFromParts([failure({ code: 'TASK_NOT_ACTIVE' })], en))
+      .toMatchObject({ action: 'retry', title: 'Task is no longer active' })
+  })
+
   it('offers receipts for uncertain writes and never turns cancellation into a retry', () => {
     expect(recoveryFromParts([result({ effect_state: 'unknown', code: 'HOST_OFFLINE' }, false)], en))
       .toMatchObject({ action: 'activity' })

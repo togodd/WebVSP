@@ -46,6 +46,12 @@ function classified(payload: Record<string, unknown>, l: Localize): Recovery | u
     ),
     action: 'retry',
   }
+  if (code === 'TASK_NOT_ACTIVE' || /\bTASK_NOT_ACTIVE\b/.test(text)) return {
+    title: l('任务状态已停止', 'Task is no longer active'),
+    message: l('发送一条新指令，或开启新会话。', 'Send a new instruction or start a new thread.'),
+    suggestion: l('重新开始任务，先核对当前模型与已保存的回执。', 'Start the task again and check the current model and saved receipts first.'),
+    action: 'retry',
+  }
   if (['TASK_BUDGET', 'TOOL_BUDGET'].includes(code) || /\b(?:TASK_BUDGET|TOOL_BUDGET)\b/.test(text)) return {
     title: l('本轮任务预算已用完', 'Task budget exhausted'),
     message: l('保留已验证结果，缩小剩余分析范围；继续求解前核对可用预算。', 'Keep verified results, narrow the remaining analysis, and check the available budget before solving again.'),

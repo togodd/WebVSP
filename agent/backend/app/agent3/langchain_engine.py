@@ -39,7 +39,9 @@ from app.agent3.persistence.checkpoints import get_checkpointer, prune_thread_ch
 from app.agent3.tools import exposed_name
 from app.agent3.model_tools import ACTIONS, model_specs, resolve_call, needs_approval as action_needs_approval
 from app.agent3.task_state import EngineeringTaskStore, QuestionArgs
-from app.agent3.task_middleware import EngineeringContextMiddleware, TaskBudgetExceeded, WaitingForBrowser, BudgetedSummarization
+from app.agent3.task_middleware import (
+    BudgetedSummarization, EngineeringContextMiddleware, TaskBudgetExceeded, TaskNotActive, WaitingForBrowser,
+)
 from app.agent3.workspace_save_guard import SAVE_TOOL, WorkspaceSaveGuard
 from app.agent3.final_verify import review_final_answer
 from app.agent3.final_review import FinalReviewMiddleware
@@ -483,14 +485,15 @@ class LangChainRuntime(Runtime):
         self._run_id = run.id
         self._active_run = run
         self._request_text = text
-        self._new_user_turn = self.store.run_user_message(thread.id, run.id) is not None
         task_store = EngineeringTaskStore(self.store)
         previous = task_store.current(thread.id)
         if previous and previous["status"] in {"paused", "waiting_browser", "blocked"}:
             # An explicit resume and a new turn both activate the task only after
             # the queue worker has claimed the thread.
             task_store.update(previous["id"], status="active")
-        self._previous_terminal_task_id = previous["id"] if self._new_user_turn and previous and previous["status"] in {"completed", "stopped"} else None
+        self._previous_terminal_task_id = (
+            previous["id"] if previous and previous["status"] in {"completed", "stopped"} else None
+        )
         if replay or self.store.run_host(run.id):
             self.bind_browser(thread, run.id)
         config = {"configurable": {"thread_id": thread.id}}
@@ -524,6 +527,13 @@ class LangChainRuntime(Runtime):
                                         failure_details={"code": "HOST_OFFLINE" if waiting else "TASK_BUDGET"})
             return
         from app.models.provider_failure import classify
+
+        if isinstance(error, TaskNotActive):
+            self.store.finish_execution(
+                thread.id, run.id, "failed", "failed", reason=str(error),
+                failure_details={"code": error.code},
+            )
+            return
 
         failure = classify(error)
         reason = failure.message if failure else str(error)[:800]
