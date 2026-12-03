@@ -26,6 +26,10 @@ def build_router() -> APIRouter:
             "home": str(current.settings.home),
             "database": str(current.settings.database_path),
             "host": current.hosts.available,
+            "storage": {
+                "housekeeping": current.housekeeper.running,
+                "last_housekeeping": current.housekeeper.last_result,
+            },
         }
 
     return router

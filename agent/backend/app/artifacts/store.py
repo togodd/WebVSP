@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 from app.domain.schemas import Artifact, RuntimeVersion
@@ -16,6 +18,7 @@ from app.domain.schemas import Artifact, RuntimeVersion
 
 class ArtifactStore:
     def __init__(self, root: Path):
+        self.lock = Lock()
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
 
@@ -24,11 +27,15 @@ class ArtifactStore:
     def write_bytes(self, data: bytes) -> tuple[str, Path]:
         digest = hashlib.sha256(data).hexdigest()
         target = self.root / digest[:2] / digest
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if not target.exists():
-            temporary = target.with_suffix(".part")
-            temporary.write_bytes(data)
-            temporary.replace(target)
+        with self.lock:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.exists():
+                # Renew the GC grace period before the caller saves a new reference.
+                os.utime(target, None)
+            else:
+                temporary = target.with_suffix(".part")
+                temporary.write_bytes(data)
+                temporary.replace(target)
         return digest, target
 
     def write_json(self, payload: Any) -> tuple[str, Path]:

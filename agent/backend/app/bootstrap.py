@@ -14,6 +14,7 @@ from app.domain.schemas import (
 )
 from app.agent3.evidence import ProjectEvidence
 from app.agent3.store import AgentStore
+from app.store.maintenance import Housekeeper
 from app.store.sqlite_store import Database
 from app.tasks.runner import TaskRunner
 
@@ -104,6 +105,7 @@ class AppState(ProjectEvidence):
             lambda context: collect_isolated_sweep(self, context),
         )
         self.runner.recover()
+        self.housekeeper = Housekeeper(self)
 
     def close(self) -> None:
         if self._closed:
@@ -119,6 +121,9 @@ class AppState(ProjectEvidence):
         runner = getattr(self, "runner", None)
         if runner is not None:
             runner.close()
+        housekeeper = getattr(self, "housekeeper", None)
+        if housekeeper is not None:
+            housekeeper.close()
         # A worker still inside a third-party call must not lose its checkpointer.
         # The process owns that final connection until the worker exits.
         connection = getattr(getattr(self, "a3checkpointer", None), "conn", None)

@@ -11,6 +11,8 @@ from langgraph.checkpoint import sqlite as checkpoint_sqlite
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.sqlite import SqliteSaver
 
+from app.store.connection import configure_sqlite, incremental_vacuum
+
 _LOG = logging.getLogger(__name__)
 _OPEN_LOCK = threading.Lock()
 _WAL_TRUNCATE_BYTES = 8 * 1024 * 1024
@@ -20,8 +22,9 @@ def open_checkpointer(directory: Path):
     conn = None
     try:
         directory.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(directory / "checkpoints.db", check_same_thread=False, timeout=10.0)
-        conn.execute("PRAGMA busy_timeout=10000")
+        path = directory / "checkpoints.db"
+        conn = sqlite3.connect(path, check_same_thread=False, timeout=10.0)
+        configure_sqlite(conn, path)
         return checkpoint_sqlite.SqliteSaver(conn)
     except Exception:  # noqa: BLE001 - keep the existing in-memory startup fallback
         if conn is not None:
@@ -91,6 +94,8 @@ def prune_thread_checkpoints(saver, thread_id: str, keep: int = 20) -> None:
                     (thread_id,),
                 )
         if removed:
+            with saver.lock:
+                incremental_vacuum(saver.conn, 100)
             _truncate_wal(saver)
     except Exception:  # noqa: BLE001 - checkpoint housekeeping cannot fail a completed run
         _LOG.warning("Could not prune graph checkpoints for thread %s", thread_id, exc_info=True)

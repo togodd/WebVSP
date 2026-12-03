@@ -171,7 +171,7 @@ class AgentStore(ThreadsRepo, ResourcesRepo, AuditRepo):
 
         connection = connect(self.path)
         # Ordinary thread/event/audit traffic must not load sqlite_vec on every
-        # SSE poll or write. Only explicit vector operations opt in.
+        # stream history read or write. Only explicit vector operations opt in.
         if load_vec is None:
             load_vec = False
         if load_vec:
