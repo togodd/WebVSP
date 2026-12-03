@@ -1,0 +1,313 @@
+[
+  {
+    "sha256": "752fd88d53e980fc8f50d45dad628a390a5ebc3a1a85fcd1a8efe3fd68801209",
+    "external_requests": [],
+    "case": "conventional-fixed-wing",
+    "metrics": {
+      "ids": {
+        "body": "ASPQAFSVMB",
+        "wing": "FQYTLTDQZL",
+        "tail": "HTQKUIASXK"
+      },
+      "ratios": {
+        "body_length_m": 6,
+        "span_m": 10,
+        "area_m2": 12,
+        "span_length": 1.6666666666666667
+      },
+      "ducts": [],
+      "scope": "geometry_only",
+      "source": "generic engineering layout fixture; no named-aircraft performance",
+      "uncertainty": "Public nominal overall dimensions only; J-20 dimensions/area are uncertain public estimates. Section shapes, stations, sweep and all other geometry are assumed schematic proportions. No photographic silhouette match claimed.",
+      "sets": {
+        "thin_lifting": [
+          "FQYTLTDQZL",
+          "HTQKUIASXK"
+        ],
+        "thick_body": [
+          "ASPQAFSVMB"
+        ],
+        "propulsor": [],
+        "internal_non_aero": []
+      }
+    }
+  },
+  {
+    "sha256": "c38f0c876b29509dbb95122844b60179a3d4101b9d06b4cb20ef0610e9bf2991",
+    "external_requests": [],
+    "case": "flying-wing-bwb",
+    "metrics": {
+      "ids": {
+        "wing": "GFXNTBYXAZ"
+      },
+      "ratios": {
+        "span_m": 14,
+        "area_m2": 32
+      },
+      "ducts": [],
+      "scope": "geometry_only",
+      "source": "generic engineering layout fixture; no named-aircraft performance",
+      "uncertainty": "Public nominal overall dimensions only; J-20 dimensions/area are uncertain public estimates. Section shapes, stations, sweep and all other geometry are assumed schematic proportions. No photographic silhouette match claimed.",
+      "sets": {
+        "thin_lifting": [
+          "GFXNTBYXAZ"
+        ],
+        "thick_body": [],
+        "propulsor": [],
+        "internal_non_aero": []
+      }
+    }
+  },
+  {
+    "sha256": "014b7a282129cc3bd8b4bd826578b2a9d4816bd597565022075dbd4a8bac0744",
+    "external_requests": [],
+    "case": "quadrotor-multirotor",
+    "metrics": {
+      "ids": {
+        "body": "AQXGIEJAEP",
+        "rotor_0": "MFSARBSXMB",
+        "rotor_1": "ONURXXNZYT",
+        "rotor_2": "PHUMIYJJXX",
+        "rotor_3": "XNBKOEMHYR"
+      },
+      "ratios": {
+        "body_length_m": 2
+      },
+      "ducts": [],
+      "scope": "geometry_only",
+      "source": "generic engineering layout fixture; no named-aircraft performance",
+      "uncertainty": "Public nominal overall dimensions only; J-20 dimensions/area are uncertain public estimates. Section shapes, stations, sweep and all other geometry are assumed schematic proportions. No photographic silhouette match claimed.",
+      "sets": {
+        "thin_lifting": [],
+        "thick_body": [
+          "AQXGIEJAEP"
+        ],
+        "propulsor": [
+          "MFSARBSXMB",
+          "ONURXXNZYT",
+          "PHUMIYJJXX",
+          "XNBKOEMHYR"
+        ],
+        "internal_non_aero": []
+      }
+    }
+  },
+  {
+    "sha256": "4e209c69c7244db88fc937fb79073bba3516c449e6bb71b515a104ec0f4123b3",
+    "external_requests": [],
+    "case": "lift-cruise-evtol",
+    "metrics": {
+      "ids": {
+        "body": "ZRWEMPIDSF",
+        "wing": "IYYGBUNQEE",
+        "tilt": "CUOXNLTSVP",
+        "rotor_0": "LHWVZOTUTY",
+        "rotor_1": "TYVXZITPLE",
+        "rotor_2": "LOGMOSZGFS",
+        "rotor_3": "EPSYOPIEPK"
+      },
+      "ratios": {
+        "body_length_m": 6,
+        "span_m": 10,
+        "area_m2": 12,
+        "span_length": 1.6666666666666667
+      },
+      "ducts": [],
+      "scope": "geometry_only",
+      "source": "generic engineering layout fixture; no named-aircraft performance",
+      "uncertainty": "Public nominal overall dimensions only; J-20 dimensions/area are uncertain public estimates. Section shapes, stations, sweep and all other geometry are assumed schematic proportions. No photographic silhouette match claimed.",
+      "sets": {
+        "thin_lifting": [
+          "IYYGBUNQEE"
+        ],
+        "thick_body": [
+          "ZRWEMPIDSF"
+        ],
+        "propulsor": [
+          "LHWVZOTUTY",
+          "TYVXZITPLE",
+          "LOGMOSZGFS",
+          "EPSYOPIEPK"
+        ],
+        "internal_non_aero": [
+          "CUOXNLTSVP"
+        ]
+      }
+    }
+  },
+  {
+    "sha256": "993866217b07583a258c2a4858016c93d14f5943ff373970ceb8e56cd255f16b",
+    "external_requests": [],
+    "case": "vbot-ducted-vtol-like",
+    "metrics": {
+      "ids": {
+        "body": "MBCMMZPYFW",
+        "duct": "DNZUCIRWCM",
+        "rotor_0": "XVZGJPAPTR"
+      },
+      "ratios": {
+        "body_length_m": 3
+      },
+      "ducts": [
+        {
+          "geom_id": "DNZUCIRWCM",
+          "A0": 3.141592653589793,
+          "Amin": 2.9436928776161353,
+          "Ae": 3.141592653589793,
+          "sigma_geom": 1.0672284046608562
+        }
+      ],
+      "scope": "geometry_only",
+      "source": "generic engineering layout fixture; no named-aircraft performance",
+      "uncertainty": "Public nominal overall dimensions only; J-20 dimensions/area are uncertain public estimates. Section shapes, stations, sweep and all other geometry are assumed schematic proportions. No photographic silhouette match claimed.",
+      "tip_clearance_m": 0.030000000000000027,
+      "rotor_diameter_m": 1.875981967719769,
+      "sets": {
+        "thin_lifting": [],
+        "thick_body": [
+          "MBCMMZPYFW",
+          "DNZUCIRWCM"
+        ],
+        "propulsor": [
+          "XVZGJPAPTR"
+        ],
+        "internal_non_aero": []
+      }
+    }
+  },
+  {
+    "sha256": "4a8cb0eb6c4c639d56417b7934fc0ceeb89998321c4e1ec4c48da17716757092",
+    "external_requests": [],
+    "case": "f16-like",
+    "metrics": {
+      "ids": {
+        "body": "WDBRYGZNMG",
+        "wing": "HKTOZBEESE",
+        "tail": "JGGJRYAZTH",
+        "inlet": "YYESMREZIW"
+      },
+      "ratios": {
+        "body_length_m": 15.06,
+        "span_m": 9.96,
+        "area_m2": 27.87,
+        "span_length": 0.6613545816733069
+      },
+      "ducts": [],
+      "scope": "geometry_only",
+      "source": "https://www.af.mil/About-Us/Fact-Sheets/Display/Article/104505/f-16-fighting-falcon/",
+      "uncertainty": "Public nominal overall dimensions only; J-20 dimensions/area are uncertain public estimates. Section shapes, stations, sweep and all other geometry are assumed schematic proportions. No photographic silhouette match claimed.",
+      "sets": {
+        "thin_lifting": [
+          "HKTOZBEESE",
+          "JGGJRYAZTH"
+        ],
+        "thick_body": [
+          "WDBRYGZNMG",
+          "YYESMREZIW"
+        ],
+        "propulsor": [],
+        "internal_non_aero": []
+      }
+    }
+  },
+  {
+    "sha256": "c0dcfb74e2b897cf997bf5a0c09c03cce8b743eca96bf3992daad01d6e361449",
+    "external_requests": [],
+    "case": "mirage2000-like",
+    "metrics": {
+      "ids": {
+        "body": "HCBZCWMZRJ",
+        "wing": "TBOJRRZYGB"
+      },
+      "ratios": {
+        "body_length_m": 14.36,
+        "span_m": 9.13,
+        "area_m2": 41.00000000000001,
+        "span_length": 0.6357938718662953
+      },
+      "ducts": [],
+      "scope": "geometry_only",
+      "source": "https://www.dassault-aviation.com/en/defense/mirage-2000/",
+      "uncertainty": "Public nominal overall dimensions only; J-20 dimensions/area are uncertain public estimates. Section shapes, stations, sweep and all other geometry are assumed schematic proportions. No photographic silhouette match claimed.",
+      "sets": {
+        "thin_lifting": [
+          "TBOJRRZYGB"
+        ],
+        "thick_body": [
+          "HCBZCWMZRJ"
+        ],
+        "propulsor": [],
+        "internal_non_aero": []
+      }
+    }
+  },
+  {
+    "sha256": "1a32a2a000558cc24b02da291393cdf5ef7a643832ede18b346035c75904afcf",
+    "external_requests": [],
+    "case": "j20-like",
+    "metrics": {
+      "ids": {
+        "body": "TUIUHARTPB",
+        "wing": "HPGYJUKPJZ",
+        "canard": "DUDVSKPAEA",
+        "bay": "VTVYIOMMMG"
+      },
+      "ratios": {
+        "body_length_m": 20.4,
+        "span_m": 13.5,
+        "area_m2": 65,
+        "span_length": 0.661764705882353
+      },
+      "ducts": [],
+      "scope": "geometry_only",
+      "source": "https://en.wikipedia.org/wiki/Chengdu_J-20",
+      "uncertainty": "Public nominal overall dimensions only; J-20 dimensions/area are uncertain public estimates. Section shapes, stations, sweep and all other geometry are assumed schematic proportions. No photographic silhouette match claimed.",
+      "sets": {
+        "thin_lifting": [
+          "HPGYJUKPJZ",
+          "DUDVSKPAEA"
+        ],
+        "thick_body": [
+          "TUIUHARTPB"
+        ],
+        "propulsor": [],
+        "internal_non_aero": [
+          "VTVYIOMMMG"
+        ]
+      }
+    }
+  },
+  {
+    "sha256": "45430263edfbf344194e02e563811dbad69a20fc70fc45254b40671fbdafd913",
+    "external_requests": [],
+    "case": "free-combination",
+    "metrics": {
+      "ids": {
+        "body": "HMDFMYBAAJ",
+        "wing": "RYUUKSIXCM",
+        "tail": "JNOXFQUTNR"
+      },
+      "ratios": {
+        "body_length_m": 4,
+        "span_m": 7,
+        "area_m2": 10,
+        "span_length": 1.75
+      },
+      "ducts": [],
+      "scope": "geometry_only",
+      "source": "generic engineering layout fixture; no named-aircraft performance",
+      "uncertainty": "Public nominal overall dimensions only; J-20 dimensions/area are uncertain public estimates. Section shapes, stations, sweep and all other geometry are assumed schematic proportions. No photographic silhouette match claimed.",
+      "sets": {
+        "thin_lifting": [
+          "RYUUKSIXCM",
+          "JNOXFQUTNR"
+        ],
+        "thick_body": [
+          "HMDFMYBAAJ"
+        ],
+        "propulsor": [],
+        "internal_non_aero": []
+      }
+    }
+  }
+]

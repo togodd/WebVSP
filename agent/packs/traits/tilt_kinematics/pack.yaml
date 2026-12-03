@@ -1,0 +1,15 @@
+{
+  "id": "tilt_kinematics",
+  "version": "1.0.0",
+  "summary": "Declare poses, explicit pairs and transition energy assumptions.",
+  "required_capabilities": {
+    "geometry.joint": "1.0.0",
+    "geometry.audit": "1.0.0"
+  },
+  "required_user_decisions": [
+    {
+      "id": "tilt_kinematics_inputs",
+      "question": "Confirm sourced parameters, operating domain and missing high-fidelity evidence."
+    }
+  ]
+}

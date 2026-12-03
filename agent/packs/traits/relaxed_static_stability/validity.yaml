@@ -1,0 +1,12 @@
+[
+  {
+    "id": "rss_no_controller",
+    "kind": "control_allocation",
+    "domains": {},
+    "missing": [
+      "closed_loop_controller",
+      "actuator_dynamics",
+      "flight_validation"
+    ]
+  }
+]

@@ -1,0 +1,30 @@
+{
+  "id": "mirage2000-like",
+  "version": "1.0.0",
+  "traits": [
+    "image_reference_alignment",
+    "vortex_lift_delta",
+    "supersonic_area_rule"
+  ],
+  "capabilities": [
+    "geometry.loft_body",
+    "geometry.multi_wing"
+  ],
+  "topology_skeleton": {
+    "parts": [
+      {
+        "id": "body",
+        "role": "body_fuselage",
+        "vsp_geom_type": "FUSELAGE",
+        "aero_set_role": "thick_body"
+      },
+      {
+        "id": "wing",
+        "role": "lifting_surface",
+        "vsp_geom_type": "WING",
+        "aero_set_role": "thin_lifting"
+      }
+    ]
+  },
+  "eval_case": "universal-stage2-mirage2000-like"
+}

@@ -70,7 +70,11 @@ class PackRegistry:
             self.compose(value['traits'])
             for dep in value['capabilities']:
                 self.capabilities.require(dep)
-            self.blueprints[value['id']] = value
+            from app.engineering.domain.topology import TopologyGraph
+            TopologyGraph.model_validate({'locked_packs':[],**value['topology_skeleton']})
+            if value['id'] in self.blueprints or value['id'] != path.stem or not re.fullmatch(r'\d+\.\d+\.\d+',value['version']):
+                raise PackError('PACK_INVALID','Blueprint identity/version differs or is duplicated')
+            self.blueprints[value['id']] = {**value,'sha256':hashlib.sha256(path.read_bytes()).hexdigest()}
 
     def _trait(self, directory):
         files = sorted(directory.rglob('*'))
@@ -199,8 +203,23 @@ class PackRegistry:
                 union(category, pack['rules'].get(category, []) if category == 'failure_modes' else pack[category], owner)
         return result
 
+    def load(self,names):
+        traits=set(); selected=[]
+        for name in sorted(set(names)):
+            if name in self.blueprints:
+                blueprint=self.blueprints[name]
+                selected.append(blueprint)
+                traits.update(blueprint['traits'])
+            else:
+                traits.add(name)
+        result=self.compose(traits)
+        result['blueprints']=selected
+        result['locked_packs'].extend({key:b[key] for key in ('id','version','sha256')} for b in selected)
+        result['locked_packs'].sort(key=lambda p:p['id'])
+        return result
+
     def verify_locks(self, locks):
         for lock in locks:
-            current = self.traits.get(lock['id'])
+            current = self.traits.get(lock['id']) or self.blueprints.get(lock['id'])
             if current is None or any(current[key] != lock[key] for key in ('version', 'sha256')):
                 raise PackError('PACK_LOCK_MISMATCH', lock['id'])

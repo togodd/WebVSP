@@ -1,0 +1,12 @@
+[
+  {
+    "id": "shaping_not_rcs",
+    "kind": "geometry_audit",
+    "domains": {},
+    "missing": [
+      "electromagnetic_RCS",
+      "materials_signatures",
+      "structural_FEM"
+    ]
+  }
+]

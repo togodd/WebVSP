@@ -19,7 +19,7 @@ class Input(BaseModel):
 
 class ConstraintPoint(Input):
     name: str = Field(min_length=1,max_length=80)
-    altitude_m: float = Field(ge=-500,le=20000)
+    altitude_m: float = Field(ge=-500,le=50000)
     weight_fraction: float = Field(default=1.0, gt=0, le=1)
     cruise_speed_mps: Positive | None = None
     available_thrust_weight: Positive | None = None
@@ -41,7 +41,7 @@ class TransitionPoint(Input):
 
 
 class RotorConstraint(Input):
-    altitude_m: float = Field(ge=-500,le=20000)
+    altitude_m: float = Field(ge=-500,le=50000)
     weight_fraction: float = Field(gt=0,le=1)
     disk_area_m2: Positive
     rotor_count: int = Field(ge=2,le=100)
@@ -57,7 +57,7 @@ class ConstraintInput(Input):
     operating_points: list[ConstraintPoint] | None = Field(default=None,min_length=1,max_length=16)
     rotor: RotorConstraint | None = None
     mass_kg: Positive | None = None
-    altitude_m: float = Field(default=0.0, ge=-500, le=20000)
+    altitude_m: float = Field(default=0.0, ge=-500, le=50000)
     cruise_speed_mps: Positive
     stall_speed_mps: Positive
     cl_max: Positive
@@ -120,7 +120,14 @@ def register_concept_tools(registry, runtime, project_id):
 
 
     from app.engineering.priors import PRIOR_METHODS
+    from app.agent3.design.physics_tool import PhysicsInput, execute as physics_execute
+    def physics_handler(args):
+        from app.agent3.design.tools import DesignTools
+        return physics_execute(DesignTools(registry,runtime,project_id),args)
+
     definitions=[
+        ('physics_compute',PhysicsInput,physics_handler,
+         'Generic SI physics(method, parameters); query method=contract for typed fields. Sourced screening is separate from native evidence closure.'),
         ('engineering_prior_catalog',Input,lambda _: {'method':'explicit_engineering_priors','priors':PRIOR_METHODS},
          'List explicit empirical method contracts and provenance requirements. No unverified literature table values or aircraft-class defaults. Empty-mass regression coefficients, calibration mass range, definition, units, uncertainty and exact source must be supplied explicitly and remain overridable.'),
         ('vsp_mission',MissionInput,mission_handler,
@@ -137,5 +144,5 @@ def register_concept_tools(registry, runtime, project_id):
             except ScopeError as error:
                 return _failure(error)
             except (ValueError,ValidationError) as error:
-                return ToolResult(call_id='',ok=False,summary='Invalid concept inputs',error=str(error)[:800],data={'code':'INVALID_CONCEPT_INPUT'})
-        registry.register(ToolSpec(name=name,family='engineering',description=description,effect='read',approval='auto',parameters=schema.model_json_schema()),execute,validator=schema.model_validate)
+                return ToolResult(call_id='',ok=False,summary='Invalid concept inputs',error=str(error)[:800],data={'code':getattr(error,'code','INVALID_CONCEPT_INPUT'),**getattr(error,'report',{})})
+        registry.register(ToolSpec(name=name,family='engineering',description=description,effect='artifact' if name=='physics_compute' else 'read',approval='auto',parameters=schema.model_json_schema()),execute,validator=schema.model_validate)

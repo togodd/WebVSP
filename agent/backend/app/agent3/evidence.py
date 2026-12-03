@@ -19,7 +19,7 @@ class ProjectEvidence:
             raise ValueError('PACK_LOCK_MISMATCH: evidence bundle locks differ')
         packs = load_registry()
         packs.verify_locks(locked_packs)
-        engine = ValidityEngine(packs.compose([lock['id'] for lock in locked_packs]))
+        engine = ValidityEngine(packs.load([lock['id'] for lock in locked_packs]))
         return parsed.model_copy(update={'items': [engine.assess(item) for item in parsed.items]}).model_dump(mode='json')
 
     def _latest_geometry(self, project_id: str) -> dict[str, Any] | None:

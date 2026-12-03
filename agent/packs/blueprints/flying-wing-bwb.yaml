@@ -1,0 +1,23 @@
+{
+  "id": "flying-wing-bwb",
+  "version": "1.0.0",
+  "traits": [
+    "wing_body_blending",
+    "relaxed_static_stability"
+  ],
+  "capabilities": [
+    "geometry.multi_wing",
+    "physics.control_allocation"
+  ],
+  "topology_skeleton": {
+    "parts": [
+      {
+        "id": "wing",
+        "role": "lifting_surface",
+        "vsp_geom_type": "WING",
+        "aero_set_role": "thin_lifting"
+      }
+    ]
+  },
+  "eval_case": "universal-stage2-flying-wing-bwb"
+}

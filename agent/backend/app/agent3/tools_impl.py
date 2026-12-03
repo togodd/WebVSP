@@ -130,7 +130,7 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         packs.verify_locks(task['locked_packs'])
         names = {lock['id'] for lock in task['locked_packs']} | {name.strip() for name in str(args['name']).split(',')}
         try:
-            composed = packs.compose(names)
+            composed = packs.load(names)
             task = tasks.lock_packs(task['id'], composed['locked_packs'], expected_version=task['version'])
         except ValueError as error:
             raise ToolError(str(error), code=getattr(error, 'code', 'PACK_INVALID')) from error

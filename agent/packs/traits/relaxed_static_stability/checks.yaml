@@ -1,0 +1,6 @@
+[
+  {
+    "id": "relaxed_static_stability_audit",
+    "assertion": "Distinguish natural static stability and RSS; disclose open-loop doubling time and saturation."
+  }
+]

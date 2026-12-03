@@ -1,0 +1,14 @@
+{
+  "id": "vortex_lift_delta",
+  "version": "1.0.0",
+  "summary": "Use sourced Polhamus Kp/Kv; no vortex breakdown or separated stall prediction.",
+  "required_capabilities": {
+    "physics.vortex_lift": "1.0.0"
+  },
+  "required_user_decisions": [
+    {
+      "id": "vortex_lift_delta_inputs",
+      "question": "Confirm sourced parameters, operating domain and missing high-fidelity evidence."
+    }
+  ]
+}

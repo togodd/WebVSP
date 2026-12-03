@@ -1,0 +1,6 @@
+[
+  {
+    "id": "vortex_lift_delta_audit",
+    "assertion": "Use sourced Polhamus Kp/Kv; no vortex breakdown or separated stall prediction."
+  }
+]

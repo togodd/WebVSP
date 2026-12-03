@@ -1,0 +1,14 @@
+{
+  "id": "relaxed_static_stability",
+  "version": "1.0.0",
+  "summary": "Distinguish natural static stability and RSS; disclose open-loop doubling time and saturation.",
+  "required_capabilities": {
+    "physics.control_allocation": "1.0.0"
+  },
+  "required_user_decisions": [
+    {
+      "id": "relaxed_static_stability_inputs",
+      "question": "Confirm sourced parameters, operating domain and missing high-fidelity evidence."
+    }
+  ]
+}

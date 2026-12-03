@@ -56,7 +56,7 @@ class Segment(Input):
     name: str = Field(min_length=1, max_length=100)
     mode: Literal['wing', 'hover', 'prescribed']
     duration_s: Positive
-    altitude_m: float = Field(ge=-500, le=20000)
+    altitude_m: float = Field(ge=-500, le=50000)
     propulsion_ref: str
     speed_mps: Nonnegative = 0
     climb_rate_mps: float = 0
@@ -171,7 +171,7 @@ def integrate_mission(a: MissionInput, mtow: float) -> dict:
         dt = segment.duration_s/count
         for i in range(count):
             altitude = segment.altitude_m + segment.climb_rate_mps*(i+.5)*dt
-            if not -500 <= altitude <= 20000:
+            if not -500 <= altitude <= 50000:
                 raise ValueError('Segment altitude exits the supported atmosphere')
             atmosphere = standard_atmosphere(altitude)
             rho = atmosphere['density_kg_m3']

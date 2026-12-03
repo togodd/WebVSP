@@ -1,0 +1,36 @@
+{
+  "id": "conventional-fixed-wing",
+  "version": "1.0.0",
+  "traits": [
+    "wing_body_blending"
+  ],
+  "capabilities": [
+    "geometry.loft_body",
+    "geometry.multi_wing",
+    "analysis.vspaero",
+    "physics.mission"
+  ],
+  "topology_skeleton": {
+    "parts": [
+      {
+        "id": "body",
+        "role": "body_fuselage",
+        "vsp_geom_type": "FUSELAGE",
+        "aero_set_role": "thick_body"
+      },
+      {
+        "id": "wing",
+        "role": "lifting_surface",
+        "vsp_geom_type": "WING",
+        "aero_set_role": "thin_lifting"
+      },
+      {
+        "id": "tail",
+        "role": "lifting_surface",
+        "vsp_geom_type": "WING",
+        "aero_set_role": "thin_lifting"
+      }
+    ]
+  },
+  "eval_case": "universal-stage2-conventional-fixed-wing"
+}

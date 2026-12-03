@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 Positive = Annotated[float, Field(gt=0)]
 Nonnegative = Annotated[float, Field(ge=0)]
+Efficiency = Annotated[float, Field(gt=0, le=1)]
 
 
 class Strict(BaseModel):

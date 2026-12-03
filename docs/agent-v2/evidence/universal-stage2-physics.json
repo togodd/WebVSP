@@ -1,0 +1,130 @@
+[
+  {
+    "quantity": "duct_ideal_power",
+    "actual": 14285.714285714284,
+    "reference": 14285.714285714284,
+    "absolute_error": 0.0,
+    "relative_error": 0.0,
+    "unit": "W"
+  },
+  {
+    "quantity": "duct_shaft_power",
+    "actual": 18601.190476190473,
+    "reference": 18601.190476190473,
+    "absolute_error": 0.0,
+    "relative_error": 0.0,
+    "unit": "W"
+  },
+  {
+    "quantity": "hybrid_electrical_energy",
+    "actual": 6249.999999999992,
+    "reference": 6250.0,
+    "absolute_error": 8.185452315956354e-12,
+    "relative_error": 1.3096723705530167e-15,
+    "unit": "Wh"
+  },
+  {
+    "quantity": "hybrid_fuel_burn",
+    "actual": 1.4999999999999967,
+    "reference": 1.5,
+    "absolute_error": 3.3306690738754696e-15,
+    "relative_error": 2.220446049250313e-15,
+    "unit": "kg"
+  },
+  {
+    "quantity": "hybrid_battery_mass",
+    "actual": 30.864201475072747,
+    "reference": 30.864197530864196,
+    "absolute_error": 3.944208550876738e-06,
+    "relative_error": 1.277923570484063e-07,
+    "unit": "kg"
+  },
+  {
+    "quantity": "hybrid_fuel_mass",
+    "actual": 1.6666679382324183,
+    "reference": 1.6666666666666665,
+    "absolute_error": 1.2715657518036494e-06,
+    "relative_error": 7.629394510821897e-07,
+    "unit": "kg"
+  },
+  {
+    "quantity": "hybrid_MTOW",
+    "actual": 142.53087132065383,
+    "reference": 142.53086419753086,
+    "absolute_error": 7.123122969687756e-06,
+    "relative_error": 4.997600351188465e-08,
+    "unit": "kg"
+  },
+  {
+    "quantity": "control_max_command_error",
+    "actual": 8.881784197001252e-16,
+    "reference": 0.0,
+    "absolute_error": 8.881784197001252e-16,
+    "relative_error": 0.0,
+    "unit": "command"
+  },
+  {
+    "quantity": "control_weighted_residual",
+    "actual": 8.881784197001252e-16,
+    "reference": 0.0,
+    "absolute_error": 8.881784197001252e-16,
+    "relative_error": 0.0,
+    "unit": "weighted N/Nm"
+  },
+  {
+    "quantity": "polhamus_potential_CL",
+    "actual": 0.75,
+    "reference": 0.75,
+    "absolute_error": 0.0,
+    "relative_error": 0.0,
+    "unit": "1"
+  },
+  {
+    "quantity": "polhamus_vortex_CL",
+    "actual": 0.6495190528383289,
+    "reference": 0.649519052838329,
+    "absolute_error": 1.1102230246251565e-16,
+    "relative_error": 1.709300165674279e-16,
+    "unit": "1"
+  },
+  {
+    "quantity": "structural_penalty",
+    "actual": 4.0,
+    "reference": 4.0,
+    "absolute_error": 0.0,
+    "relative_error": 0.0,
+    "unit": "kg"
+  },
+  {
+    "quantity": "MTOW_CG_x",
+    "actual": 0.2222222222222222,
+    "reference": 0.2222222222222222,
+    "absolute_error": 0.0,
+    "relative_error": 0.0,
+    "unit": "m"
+  },
+  {
+    "quantity": "MTOW_Iyy",
+    "actual": 19.11111111111111,
+    "reference": 19.11111111111111,
+    "absolute_error": 0.0,
+    "relative_error": 0.0,
+    "unit": "kg m2"
+  },
+  {
+    "quantity": "fwd_most_CG_x",
+    "actual": 0.375,
+    "reference": 0.375,
+    "absolute_error": 0.0,
+    "relative_error": 0.0,
+    "unit": "m"
+  },
+  {
+    "quantity": "aft_most_CG_x",
+    "actual": -0.125,
+    "reference": -0.125,
+    "absolute_error": 0.0,
+    "relative_error": 0.0,
+    "unit": "m"
+  }
+]

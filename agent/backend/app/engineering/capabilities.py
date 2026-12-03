@@ -51,18 +51,27 @@ def builtin_capabilities():
     registry = CapabilityRegistry()
     # Promoted only after Stage 1's five real Chromium/WASM reopen oracles.
     verified_geometry = {'loft_body', 'multi_wing', 'flow_duct', 'rotor_unit', 'joint', 'bay', 'audit'}
+    verified_physics = {'mission','validity','ducted_fan','propulsion_network','mass_cg','control_allocation','vortex_lift'}
     groups = {
         'analysis': ['vspaero', 'bem', 'wave_drag', 'parasite_drag', 'geometry_intersection'],
-        'physics': ['mission', 'validity', 'ducted_fan'],
+        'physics': ['mission', 'validity', 'ducted_fan', 'propulsion_network', 'mass_cg', 'control_allocation', 'vortex_lift'],
         'vision': ['reference_extract', 'visual_diff'],
         'geometry': ['loft_body', 'multi_wing', 'flow_duct', 'rotor_unit', 'joint', 'bay', 'audit'],
     }
+    from .physics_models import DuctedFanInput, VortexLiftInput, ControlAllocationInput, MassCgInput, NetworkInput, NetworkMissionInput
+    from .domain.evidence import EvidenceItem
+    physics_models={'ducted_fan':DuctedFanInput,'vortex_lift':VortexLiftInput,'control_allocation':ControlAllocationInput,
+                    'mass_cg':MassCgInput,'propulsion_network':NetworkInput,'mission':NetworkMissionInput}
+    item_schema=EvidenceItem.model_json_schema()
+    definitions=item_schema.pop('$defs',{})
+    output={'type':'object','required':['evidence_item'],'properties':{'evidence_item':item_schema},'$defs':definitions}
     for family, names in groups.items():
         for name in names:
             registry.register(dict(capability_id=f'{family}.{name}', version='1.0.0',
-                input_schema={'type': 'object'}, output_schema={'type': 'object'},
+                input_schema=physics_models[name].model_json_schema() if family=='physics' and name in physics_models else {'type':'object'},
+                output_schema=output if family=='physics' and name in physics_models else {'type':'object'},
                 permissions=['artifact', 'native', 'solver'] if family == 'analysis' else ['artifact', 'native'] if family == 'geometry' else ['read', 'artifact'],
                 cost_class='expensive' if family == 'analysis' else 'native' if family == 'geometry' else 'cheap',
                 validity_contract='Per-item evidence; geometry and visual resemblance do not validate physics.',
-                connected=(name in verified_geometry if family == 'geometry' else not (family == 'physics' and name == 'ducted_fan'))))
+                connected=(name in verified_geometry if family == 'geometry' else name in verified_physics if family=='physics' else True)))
     return registry

@@ -1,0 +1,6 @@
+[
+  {
+    "id": "low_observable_shaping_audit",
+    "assertion": "Audit geometric edge directions and inset envelopes; no electromagnetic RCS claim."
+  }
+]

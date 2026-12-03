@@ -1,0 +1,5 @@
+{
+  "method_assumptions": {
+    "hybrid_energy": "explicit_conserved_output_split"
+  }
+}

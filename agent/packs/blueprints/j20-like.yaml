@@ -1,0 +1,47 @@
+{
+  "id": "j20-like",
+  "version": "1.0.0",
+  "traits": [
+    "image_reference_alignment",
+    "wing_body_blending",
+    "supersonic_area_rule",
+    "vortex_lift_delta",
+    "low_observable_shaping",
+    "relaxed_static_stability"
+  ],
+  "capabilities": [
+    "geometry.loft_body",
+    "geometry.multi_wing",
+    "geometry.bay"
+  ],
+  "topology_skeleton": {
+    "parts": [
+      {
+        "id": "body",
+        "role": "body_fuselage",
+        "vsp_geom_type": "FUSELAGE",
+        "aero_set_role": "thick_body"
+      },
+      {
+        "id": "wing",
+        "role": "lifting_surface",
+        "vsp_geom_type": "WING",
+        "aero_set_role": "thin_lifting"
+      },
+      {
+        "id": "canard",
+        "role": "lifting_surface",
+        "vsp_geom_type": "WING",
+        "aero_set_role": "thin_lifting"
+      },
+      {
+        "id": "bay",
+        "role": "internal_bay",
+        "vsp_geom_type": "CONFORMAL",
+        "aero_set_role": "internal_non_aero",
+        "parent_id": "body"
+      }
+    ]
+  },
+  "eval_case": "universal-stage2-j20-like"
+}

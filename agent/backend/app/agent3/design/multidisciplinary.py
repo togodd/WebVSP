@@ -20,7 +20,10 @@ def read_evidence(owner, ref: str, analysis: str) -> dict:
     receipt=json.loads(raw)
     if receipt.get('analysis')!=analysis or receipt.get('snapshot_sha256')!=item.metadata.get('snapshot_sha256'):
         raise ValueError('Native analysis type/snapshot differs from saved metadata')
-    owner.project_snapshot(item.metadata['source_ref'])
+    snapshot=owner.project_snapshot(item.metadata['source_ref'])
+    frozen=owner.state.artifacts.read_bytes(snapshot.content_hash)
+    if snapshot.content_hash!=receipt['snapshot_sha256'] or hashlib.sha256(frozen).hexdigest()!=snapshot.content_hash:
+        raise ValueError('Native evidence source snapshot hash differs')
     return receipt
 
 
@@ -44,9 +47,14 @@ def _near(actual,expected,label,rtol=.005):
 
 def couple_mission(a: MissionInput, load) -> tuple[MissionInput,list[dict]]:
     """Do not mix total CD with another parasite/wave model or extrapolate flow."""
+    resolved=a.model_copy(deep=True)
+    return resolved,couple_segments(resolved.segments,load)
+
+
+def couple_segments(segments,load):
     from app.agent3.atmosphere import standard_atmosphere
-    resolved=a.model_copy(deep=True); provenance=[]
-    for segment in resolved.segments:
+    provenance=[]
+    for segment in segments:
         binding=segment.aero_evidence
         if binding is None: continue
         if segment.mode!='wing' or segment.climb_rate_mps!=0:
@@ -95,7 +103,7 @@ def couple_mission(a: MissionInput, load) -> tuple[MissionInput,list[dict]]:
         segment.source='Native hash-bound '+binding.method+': '+','.join(evidence)
         provenance.append({'segment':segment.name,'snapshot_sha256':sweep['snapshot_sha256'],'artifacts':evidence,
             'method':binding.method,'decomposition_source':binding.decomposition_source,'incremental_cd':increment})
-    return resolved,provenance
+    return provenance
 
 
 def mission(owner,a):

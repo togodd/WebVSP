@@ -1,0 +1,44 @@
+{
+  "id": "f16-like",
+  "version": "1.0.0",
+  "traits": [
+    "image_reference_alignment",
+    "wing_body_blending",
+    "supersonic_area_rule",
+    "relaxed_static_stability"
+  ],
+  "capabilities": [
+    "geometry.loft_body",
+    "geometry.multi_wing",
+    "geometry.flow_duct"
+  ],
+  "topology_skeleton": {
+    "parts": [
+      {
+        "id": "body",
+        "role": "body_fuselage",
+        "vsp_geom_type": "FUSELAGE",
+        "aero_set_role": "thick_body"
+      },
+      {
+        "id": "wing",
+        "role": "lifting_surface",
+        "vsp_geom_type": "WING",
+        "aero_set_role": "thin_lifting"
+      },
+      {
+        "id": "tail",
+        "role": "lifting_surface",
+        "vsp_geom_type": "WING",
+        "aero_set_role": "thin_lifting"
+      },
+      {
+        "id": "inlet",
+        "role": "flow_duct",
+        "vsp_geom_type": "STACK",
+        "aero_set_role": "thick_body"
+      }
+    ]
+  },
+  "eval_case": "universal-stage2-f16-like"
+}

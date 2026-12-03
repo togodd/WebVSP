@@ -1,0 +1,70 @@
+{
+  "count": 15,
+  "bytes": 27959,
+  "sha256": "a92ed6a32d44c1b175273c716e4bf5e5d7601fad1fb73f4b162057276f9916a0",
+  "encoding": "UTF-8 compact JSON, same separators as the HTTP request",
+  "default_separators_bytes": 30425,
+  "tools": [
+    {
+      "name": "vsp_inspect",
+      "bytes": 2636
+    },
+    {
+      "name": "vsp_base",
+      "bytes": 332
+    },
+    {
+      "name": "vsp_design",
+      "bytes": 5598
+    },
+    {
+      "name": "vsp_compare",
+      "bytes": 680
+    },
+    {
+      "name": "flight_mechanics",
+      "bytes": 6462
+    },
+    {
+      "name": "engineering_math",
+      "bytes": 767
+    },
+    {
+      "name": "workspace",
+      "bytes": 1419
+    },
+    {
+      "name": "knowledge",
+      "bytes": 577
+    },
+    {
+      "name": "task_update",
+      "bytes": 1660
+    },
+    {
+      "name": "vsp_python",
+      "bytes": 381
+    },
+    {
+      "name": "vsp_analyze",
+      "bytes": 3106
+    },
+    {
+      "name": "vsp_trim",
+      "bytes": 1067
+    },
+    {
+      "name": "vsp_study",
+      "bytes": 1722
+    },
+    {
+      "name": "vsp_render",
+      "bytes": 768
+    },
+    {
+      "name": "ask_user",
+      "bytes": 768
+    }
+  ],
+  "unavailable_actions": []
+}

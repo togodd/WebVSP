@@ -1,0 +1,12 @@
+[
+  {
+    "id": "hybrid_thermal_scope",
+    "kind": "mission_closure",
+    "domains": {},
+    "missing": [
+      "thermal_transients",
+      "installed_engine_maps",
+      "OEI_control_validation"
+    ]
+  }
+]

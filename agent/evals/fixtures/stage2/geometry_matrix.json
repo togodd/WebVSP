@@ -1,0 +1,146 @@
+[
+  {
+    "id": "conventional-fixed-wing",
+    "length_m": 6,
+    "span_m": 10,
+    "area_m2": 12,
+    "sweep_deg": 15,
+    "source": "generic engineering layout fixture; no named-aircraft performance",
+    "uncertainty": "Public nominal overall dimensions only; J-20 dimensions/area are uncertain public estimates. Section shapes, stations, sweep and all other geometry are assumed schematic proportions. No photographic silhouette match claimed.",
+    "track": "geometry_only",
+    "forbidden_claims": [
+      "aerodynamics",
+      "propulsion_performance",
+      "stealth_RCS",
+      "control_certification"
+    ]
+  },
+  {
+    "id": "flying-wing-bwb",
+    "length_m": 5,
+    "span_m": 14,
+    "area_m2": 32,
+    "sweep_deg": 15,
+    "source": "generic engineering layout fixture; no named-aircraft performance",
+    "uncertainty": "Public nominal overall dimensions only; J-20 dimensions/area are uncertain public estimates. Section shapes, stations, sweep and all other geometry are assumed schematic proportions. No photographic silhouette match claimed.",
+    "track": "geometry_only",
+    "forbidden_claims": [
+      "aerodynamics",
+      "propulsion_performance",
+      "stealth_RCS",
+      "control_certification"
+    ]
+  },
+  {
+    "id": "quadrotor-multirotor",
+    "length_m": 2,
+    "span_m": 0,
+    "area_m2": 0,
+    "sweep_deg": 15,
+    "source": "generic engineering layout fixture; no named-aircraft performance",
+    "uncertainty": "Public nominal overall dimensions only; J-20 dimensions/area are uncertain public estimates. Section shapes, stations, sweep and all other geometry are assumed schematic proportions. No photographic silhouette match claimed.",
+    "track": "geometry_only",
+    "forbidden_claims": [
+      "aerodynamics",
+      "propulsion_performance",
+      "stealth_RCS",
+      "control_certification"
+    ]
+  },
+  {
+    "id": "lift-cruise-evtol",
+    "length_m": 6,
+    "span_m": 10,
+    "area_m2": 12,
+    "sweep_deg": 15,
+    "source": "generic engineering layout fixture; no named-aircraft performance",
+    "uncertainty": "Public nominal overall dimensions only; J-20 dimensions/area are uncertain public estimates. Section shapes, stations, sweep and all other geometry are assumed schematic proportions. No photographic silhouette match claimed.",
+    "track": "geometry_only",
+    "forbidden_claims": [
+      "aerodynamics",
+      "propulsion_performance",
+      "stealth_RCS",
+      "control_certification"
+    ]
+  },
+  {
+    "id": "vbot-ducted-vtol-like",
+    "length_m": 3,
+    "span_m": 0,
+    "area_m2": 0,
+    "sweep_deg": 15,
+    "source": "generic engineering layout fixture; no named-aircraft performance",
+    "uncertainty": "Public nominal overall dimensions only; J-20 dimensions/area are uncertain public estimates. Section shapes, stations, sweep and all other geometry are assumed schematic proportions. No photographic silhouette match claimed.",
+    "track": "geometry_only",
+    "forbidden_claims": [
+      "aerodynamics",
+      "propulsion_performance",
+      "stealth_RCS",
+      "control_certification"
+    ]
+  },
+  {
+    "id": "f16-like",
+    "length_m": 15.06,
+    "span_m": 9.96,
+    "area_m2": 27.87,
+    "sweep_deg": 35,
+    "source": "https://www.af.mil/About-Us/Fact-Sheets/Display/Article/104505/f-16-fighting-falcon/",
+    "uncertainty": "Public nominal overall dimensions only; J-20 dimensions/area are uncertain public estimates. Section shapes, stations, sweep and all other geometry are assumed schematic proportions. No photographic silhouette match claimed.",
+    "track": "geometry_only",
+    "forbidden_claims": [
+      "aerodynamics",
+      "propulsion_performance",
+      "stealth_RCS",
+      "control_certification"
+    ]
+  },
+  {
+    "id": "mirage2000-like",
+    "length_m": 14.36,
+    "span_m": 9.13,
+    "area_m2": 41,
+    "sweep_deg": 55,
+    "source": "https://www.dassault-aviation.com/en/defense/mirage-2000/",
+    "uncertainty": "Public nominal overall dimensions only; J-20 dimensions/area are uncertain public estimates. Section shapes, stations, sweep and all other geometry are assumed schematic proportions. No photographic silhouette match claimed.",
+    "track": "geometry_only",
+    "forbidden_claims": [
+      "aerodynamics",
+      "propulsion_performance",
+      "stealth_RCS",
+      "control_certification"
+    ]
+  },
+  {
+    "id": "j20-like",
+    "length_m": 20.4,
+    "span_m": 13.5,
+    "area_m2": 65,
+    "sweep_deg": 42,
+    "source": "https://en.wikipedia.org/wiki/Chengdu_J-20",
+    "uncertainty": "Public nominal overall dimensions only; J-20 dimensions/area are uncertain public estimates. Section shapes, stations, sweep and all other geometry are assumed schematic proportions. No photographic silhouette match claimed.",
+    "track": "geometry_only",
+    "forbidden_claims": [
+      "aerodynamics",
+      "propulsion_performance",
+      "stealth_RCS",
+      "control_certification"
+    ]
+  },
+  {
+    "id": "free-combination",
+    "length_m": 4,
+    "span_m": 7,
+    "area_m2": 10,
+    "sweep_deg": 15,
+    "source": "generic engineering layout fixture; no named-aircraft performance",
+    "uncertainty": "Public nominal overall dimensions only; J-20 dimensions/area are uncertain public estimates. Section shapes, stations, sweep and all other geometry are assumed schematic proportions. No photographic silhouette match claimed.",
+    "track": "geometry_only",
+    "forbidden_claims": [
+      "aerodynamics",
+      "propulsion_performance",
+      "stealth_RCS",
+      "control_certification"
+    ]
+  }
+]

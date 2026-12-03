@@ -43,4 +43,4 @@ def test_native_components_five_independent_reopen_groups(tmp_path, monkeypatch)
     from app.engineering.capabilities import builtin_capabilities
     registry=builtin_capabilities()
     assert all(item.connected for name,item in registry.entries.items() if name.startswith('geometry.'))
-    assert not registry.entries['physics.ducted_fan'].connected
+    assert registry.entries['physics.ducted_fan'].connected  # Promoted by Stage 2 independent momentum benchmarks.

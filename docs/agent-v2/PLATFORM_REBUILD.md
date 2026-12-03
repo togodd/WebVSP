@@ -267,3 +267,7 @@ Stage 1 全类型原语与 Stage 2 通用多学科引擎仍以[总设计](UNIVER
 ## 2026-12-03 通用平台 Stage 1
 
 [Stage 1 交接](UNIVERSAL_STAGE1_HANDOFF.md)记录通用原语、全类型原生摘要、五组真实 Chromium/WASM 独立复开和生产构建预览证据。已验证 geometry.* 能力接通；COBRA 保持原生程序化曲面边界，STACK 面积仅声明为 PlanarSlice 估算，physics.ducted_fan 留给 Stage 2。详见[更新后的三态成熟度表](UNIVERSAL_AIRCRAFT_PLATFORM_DESIGN.md#42-openvsp-通用几何与审计能力成熟度表严格区分三态)。
+
+## 2026-12-03 通用平台 Stage 2
+
+[Stage 2 交接](UNIVERSAL_STAGE2_HANDOFF.md)记录共享任务/推进/质量领域合同、通用物理能力的独立解析基准、9 Trait / 8 Blueprint 与真实 WASM 跨构型双重复开矩阵。新增计算复用 flight_mechanics，Schema 为 15 tools / 27,959 B；原生任务先核验匹配的气动回执再积分，公开外形参考仅验收几何。高保真物理、部署/provider 与 Stage 0 遗留项见交接边界清单。

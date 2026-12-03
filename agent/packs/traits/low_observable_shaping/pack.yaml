@@ -1,0 +1,17 @@
+{
+  "id": "low_observable_shaping",
+  "version": "1.0.0",
+  "summary": "Audit geometric edge directions and inset envelopes; no electromagnetic RCS claim.",
+  "required_capabilities": {
+    "geometry.loft_body": "1.0.0",
+    "geometry.multi_wing": "1.0.0",
+    "geometry.bay": "1.0.0",
+    "geometry.audit": "1.0.0"
+  },
+  "required_user_decisions": [
+    {
+      "id": "low_observable_shaping_inputs",
+      "question": "Confirm sourced parameters, operating domain and missing high-fidelity evidence."
+    }
+  ]
+}

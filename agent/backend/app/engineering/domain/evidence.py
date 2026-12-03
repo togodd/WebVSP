@@ -9,6 +9,7 @@ class ItemValidity(Strict):
         "analytical_polar", "vlm_potential", "panel_potential",
         "bem_geometry_only", "wave_drag_area_rule", "ducted_1d_momentum",
         "point_mass_closed", "hybrid_network_closed", "prescribed_transition",
+        "first_order_mass_cg", "bounded_control_allocation", "polhamus_vortex_lift",
     ]
     validity_domain: dict[str, str]
     convergence_status: Literal["standard_converged", "exploratory_bounded", "unconverged", "not_applicable"]

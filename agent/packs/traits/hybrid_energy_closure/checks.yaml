@@ -1,0 +1,6 @@
+[
+  {
+    "id": "hybrid_energy_closure_audit",
+    "assertion": "Close fuel and battery mass together with explicit C-rate, reserves and failures."
+  }
+]

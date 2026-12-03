@@ -1,0 +1,6 @@
+[
+  {
+    "id": "tilt_kinematics_audit",
+    "assertion": "Declare poses, explicit pairs and transition energy assumptions."
+  }
+]

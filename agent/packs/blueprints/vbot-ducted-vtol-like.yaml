@@ -1,0 +1,37 @@
+{
+  "id": "vbot-ducted-vtol-like",
+  "version": "1.0.0",
+  "traits": [
+    "vtol_rotor_duct",
+    "tilt_kinematics",
+    "hybrid_energy_closure"
+  ],
+  "capabilities": [
+    "geometry.flow_duct",
+    "geometry.rotor_unit",
+    "physics.ducted_fan"
+  ],
+  "topology_skeleton": {
+    "parts": [
+      {
+        "id": "body",
+        "role": "body_fuselage",
+        "vsp_geom_type": "FUSELAGE",
+        "aero_set_role": "thick_body"
+      },
+      {
+        "id": "duct",
+        "role": "flow_duct",
+        "vsp_geom_type": "BODYOFREVOLUTION",
+        "aero_set_role": "thick_body"
+      },
+      {
+        "id": "rotor_0",
+        "role": "rotor_propulsor",
+        "vsp_geom_type": "PROP",
+        "aero_set_role": "propulsor"
+      }
+    ]
+  },
+  "eval_case": "universal-stage2-vbot-ducted-vtol-like"
+}

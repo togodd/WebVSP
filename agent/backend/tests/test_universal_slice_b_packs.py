@@ -48,11 +48,11 @@ def test_pack_safety_capability_dependency_and_version(tmp_path):
 def test_set_policy_and_numeric_conflicts_name_both_pack_versions(tmp_path):
     root = clone_packs(tmp_path)
     change(root, 'image_reference_alignment', 'rules.yaml', lambda p: p.update(set_policy={'same_wing':'split_between_sets'}))
-    packs = registry_class()(root, builtin_capabilities())
     with pytest.raises(ValueError, match='PACK_RULE_CONFLICT') as exc:
-        packs.compose(['image_reference_alignment','wing_body_blending'])
+        registry_class()(root, builtin_capabilities()).compose(['image_reference_alignment','wing_body_blending'])
     assert 'image_reference_alignment@1.0.0' in str(exc.value)
     assert 'wing_body_blending@1.0.0' in str(exc.value)
+    change(root, 'image_reference_alignment', 'rules.yaml', lambda p: p.pop('set_policy'))
     change(root, 'wing_body_blending', 'rules.yaml', lambda p: p.update(numeric_bounds={'visual_iterations':[4,5]}))
     with pytest.raises(ValueError, match='PACK_RULE_CONFLICT'):
         registry_class()(root, builtin_capabilities()).compose(['image_reference_alignment','wing_body_blending'])
