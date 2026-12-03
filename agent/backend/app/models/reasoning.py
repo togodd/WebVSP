@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import os
+from typing import Literal
 
 
 DEFAULT_TEMPERATURE = 0.0
 DEFAULT_REASONING_EFFORT = "none"
 VALID_REASONING_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high", "xhigh"})
+TurnReasoningEffort = Literal["none", "low", "medium"]
 
 
 def configured_reasoning_effort() -> str | None:

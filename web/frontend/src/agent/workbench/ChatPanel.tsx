@@ -14,6 +14,7 @@ import { recoveryFromParts } from './recovery'
 import { ErrorRecoveryCard } from './ErrorRecoveryCard'
 import type { AgentThreadController } from './useAgentThread'
 import { primaryGeometryId } from './browserContext'
+import { ReasoningSwitch } from './ReasoningSwitch'
 export function ChatPanel({
   controller,
   onWorkspace,
@@ -299,6 +300,7 @@ export function ChatPanel({
               {l('附件或加入知识库', 'Attach or add to knowledge')}
             </span>
             <span className="wb-compose-spacer" aria-hidden="true" />
+            <ReasoningSwitch l={l} />
             <button
               type="button"
               className={`wb-send${running ? ' is-running' : ''}`}

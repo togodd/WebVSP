@@ -10,8 +10,9 @@ class FinalRepairRejected(RuntimeError):
 
 
 class FinalReviewMiddleware(AgentMiddleware):
-    def __init__(self, owner):
+    def __init__(self, owner, *, use_phase_effort=True):
         self.owner = owner
+        self.use_phase_effort = use_phase_effort
 
     def wrap_model_call(self, request, handler):
         repair = getattr(self.owner, '_final_repair_active', False)
@@ -21,7 +22,7 @@ class FinalReviewMiddleware(AgentMiddleware):
             self.owner._final_repair_calls = 1
             request = request.override(tools=[], tool_choice=None)
         phase = 'delivery' if repair else getattr(self.owner, '_engineering_phase', 'design')
-        effort = phase_reasoning_effort(phase)
+        effort = phase_reasoning_effort(phase) if self.use_phase_effort else None
         if effort:
             request = request.override(model_settings={**request.model_settings, 'reasoning_effort':effort})
         response = handler(request)

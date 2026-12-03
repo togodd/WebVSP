@@ -2,6 +2,7 @@
 import { getEngineSessionId } from '../../api/wasmEngine'
 import { agentBase, request, upload } from '../httpClient'
 import type { UiContext } from './browserContext'
+import type { ReasoningEffort } from './reasoning'
 
 export interface A3Event {
   thread_id: string
@@ -94,6 +95,7 @@ export interface ProviderInfo {
   key_hint: string
   retry: 'default' | 'never' | 'always'
   persisted: boolean
+  fixed?: boolean
   models: ProviderModel[]
 }
 
@@ -120,10 +122,10 @@ export const agent3 = {
     request<{ task: A3Task }>(`/api/agent3/threads/${threadId}/engineering-task/budget`, {
       method: 'PATCH', body: JSON.stringify(budget),
     }),
-  turn: (threadId: string, text: string, clientMessageId?: string, attachmentIds: string[] = [], uiContext?: UiContext) =>
+  turn: (threadId: string, text: string, clientMessageId?: string, attachmentIds: string[] = [], uiContext?: UiContext, reasoningEffort?: ReasoningEffort) =>
     request<{ run: { id: string }; thread_id: string; status: string; message?: A3Event }>(
       `/api/agent3/threads/${threadId}/turns`,
-      { method: 'POST', body: JSON.stringify({ text, browser_session_id: getEngineSessionId(), client_message_id: clientMessageId, attachment_ids: attachmentIds, ui_context: uiContext }) },
+      { method: 'POST', body: JSON.stringify({ text, browser_session_id: getEngineSessionId(), client_message_id: clientMessageId, attachment_ids: attachmentIds, ui_context: uiContext, reasoning_effort: reasoningEffort }) },
     ),
   run: (runId: string) =>
     request<{ id: string; status: string }>(`/api/agent3/runs/${runId}`),
@@ -231,8 +233,8 @@ export const agent3 = {
   saveProvider: (draft: ProviderDraft) =>
     request<ProviderInfo>('/api/agent3/provider',
       { method: 'PUT', body: JSON.stringify(draft) }),
-  testProvider: (draft: Partial<ProviderDraft> = {}) =>
-    request<{ ok: boolean; content: string; latency_ms: number; model: string }>(
+  testProvider: (draft: Partial<Pick<ProviderDraft, 'base_url' | 'model' | 'api_key'>> & { reasoning_effort?: ReasoningEffort } = {}) =>
+    request<{ ok: boolean; latency_ms: number; model: string; reasoning_effort: string; via_proxy: boolean }>(
       '/api/agent3/provider/test', { method: 'POST', body: JSON.stringify(draft) }),
   switchProvider: (model: string) =>
     request<Partial<ProviderInfo> & { model: string }>('/api/agent3/provider/switch',

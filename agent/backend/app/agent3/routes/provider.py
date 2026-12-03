@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from app.agent3.routes.schemas import ModelSwitchIn, TestModelIn, ProviderIn, _key_hint
 from app.agent3.routes.context import ctx
+from app.models.reasoning import configured_reasoning_effort
 
 
 def build_router() -> APIRouter:
@@ -110,7 +111,9 @@ def build_router() -> APIRouter:
         state, _ = ctx(request)
         import time
 
-        from app.models.client import ChatClient, LLMConfig, LLMError
+        import httpx
+
+        from app.models.client import ChatClient, LLMConfig, LLMError, _proxy_for
         from app.models.provider_failure import ProviderFailure
 
         current = state.llm.config
@@ -145,9 +148,13 @@ def build_router() -> APIRouter:
             )
         )
         started = time.perf_counter()
+        effort = body.reasoning_effort if body.reasoning_effort is not None else configured_reasoning_effort()
         try:
-            reply = draft.chat(
-                [{"role": "user", "content": body.prompt}], max_tokens=20
+            via_proxy = bool(_proxy_for(httpx.URL(base_url).host))
+            draft.chat(
+                [{"role": "user", "content": body.prompt}],
+                max_tokens=20 if effort == "none" else 512,
+                reasoning_effort=effort,
             )
         except (
             Exception
@@ -161,9 +168,10 @@ def build_router() -> APIRouter:
             raise HTTPException(status_code=502, detail=failure.public()) from error
         return {
             "ok": True,
-            "content": reply["content"].strip()[:120],
-            "latency_ms": round((time.perf_counter() - started) * 1000, 1),
-            "model": reply.get("model") or model,
+            "latency_ms": round((time.perf_counter() - started) * 1000),
+            "reasoning_effort": effort or "provider_default",
+            "via_proxy": via_proxy,
+            "model": model,
         }
 
     @router.post("/provider/switch")

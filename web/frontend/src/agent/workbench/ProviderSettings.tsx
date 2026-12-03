@@ -7,6 +7,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { agentApi } from '../api'
 import { useAgent } from '../store'
 import { agent3, type ProviderDraft, type ProviderInfo } from './api3'
+import { ReasoningSwitch } from './ReasoningSwitch'
+import { useReasoning } from './reasoning'
 
 type Localize = (chinese: string, english: string) => string
 
@@ -51,12 +53,14 @@ export function ProviderSettings({ l, projectId, onError }: { l: Localize; proje
   const patch = (values: Partial<ProviderDraft>) => setDraft((current) => current ? { ...current, ...values } : current)
 
   async function runTest() {
-    if (!draft || testing) return
+    if (!draft || !info || testing) return
     setTesting(true)
     setTest(null)
     try {
-      const result = await agent3.testProvider({ base_url: draft.base_url, model: draft.model, api_key: apiKey || undefined })
-      setTest({ ok: true, text: `${l('已连接', 'Connected')} · ${Math.round(result.latency_ms)} ms · ${result.model}` })
+      const reasoning_effort = useReasoning.getState().effort
+      const target = editing && !info.fixed ? { base_url: draft.base_url, model: draft.model, api_key: apiKey || undefined } : {}
+      const result = await agent3.testProvider({ ...target, reasoning_effort })
+      setTest({ ok: true, text: `${l('已连接', 'Connected')} · ${Math.round(result.latency_ms)} ms · ${result.model} · ${result.reasoning_effort}${result.via_proxy ? l(' · 经代理', ' · via proxy') : ''}` })
     } catch (error) {
       setTest({ ok: false, text: error instanceof Error ? error.message : String(error) })
     } finally {
@@ -114,14 +118,21 @@ export function ProviderSettings({ l, projectId, onError }: { l: Localize; proje
         <span className={`pp-dot${info.configured ? ' on' : ''}`} aria-hidden="true" />
         <div className="pp-card-title">
           <b>{info.model}</b>
-          <span className="pp-muted">{status}{info.persisted ? ` · ${l('已持久化', 'persisted')}` : ''}</span>
+          <span className="pp-muted">{status}{info.fixed ? l(' · 部署固定', ' · Deployment managed') : ''}{info.persisted ? ` · ${l('已持久化', 'persisted')}` : ''}</span>
         </div>
-        <button type="button" className="wb-ghost" data-testid="provider-edit"
+        {!info.fixed && <button type="button" className="wb-ghost" data-testid="provider-edit"
           aria-expanded={editing} onClick={() => { setEditing((value) => !value); setTest(null) }}>
           {editing ? l('收起', 'Close') : l('编辑', 'Edit')}
-        </button>
+        </button>}
       </div>
       <p className="pp-card-meta">{info.base_url}</p>
+      <div className="pp-test-row">
+        <ReasoningSwitch l={l} />
+        <button type="button" className="wb-ghost" data-testid="provider-test" disabled={testing} onClick={() => void runTest()}>
+          {testing ? l('检测中…', 'Testing…') : l('检测连接', 'Test connection')}
+        </button>
+        {test && <span className={`pp-test ${test.ok ? 'ok' : 'bad'}`} role="status">{test.text}</span>}
+      </div>
     </section>
 
     {editing && <section className="pp-editor" aria-label={l('编辑连接', 'Edit connection')}>
@@ -137,13 +148,6 @@ export function ProviderSettings({ l, projectId, onError }: { l: Localize; proje
       <p className="pp-hint-line">{info.key_present
         ? l('留空表示沿用已保存的 Key，仅修改其他设置。', 'Leave empty to keep the saved key and change other settings.')
         : l('首次保存需要填写 Key。', 'A key is required for the first save.')}</p>
-
-      <div className="pp-test-row">
-        <button type="button" className="wb-ghost" data-testid="provider-test" disabled={testing} onClick={() => void runTest()}>
-          {testing ? l('检测中…', 'Testing…') : l('检测连接', 'Test connection')}
-        </button>
-        {test && <span className={`pp-test ${test.ok ? 'ok' : 'bad'}`} role="status">{test.text}</span>}
-      </div>
 
       <label className="pp-field">
         <span>Base URL</span>

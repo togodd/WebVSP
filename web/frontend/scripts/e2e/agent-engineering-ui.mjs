@@ -39,6 +39,8 @@ try {
   const turns = []
   const streamEvents = []
   const answers = []
+  const probes = []
+  const fixed = process.env.WEBVSP_E2E_CUSTOM_PROVIDER !== '1'
   const emit = (type, payload, runId = 'ui-run') => {
     const event = { thread_id: thread.id, run_id: runId, seq: streamEvents.length + 1,
       type, payload, created_at: new Date().toISOString() }
@@ -66,6 +68,14 @@ try {
       const message = emit('user_message', payload)
       return route.fulfill({ status: 202, json: { run: { id: 'ui-run' }, status: 'idle', message } })
     }
+    if (path === '/api/agent3/provider/test') {
+      const payload = request.postDataJSON()
+      probes.push(payload)
+      return route.fulfill({ json: {
+        ok: true, model: 'deterministic-ui', latency_ms: 42,
+        reasoning_effort: payload.reasoning_effort, via_proxy: fixed,
+      } })
+    }
     if (path === '/api/agent3/questions/mass/answer') {
       const answer = request.postDataJSON()
       answers.push(answer)
@@ -78,7 +88,8 @@ try {
       '/api/projects': { id: 'ui-test' },
       '/api/projects/ui-test': { id: 'ui-test' },
       '/api/agent/model': { configured: true, model: 'deterministic-ui' },
-      '/api/agent3/provider': { configured: true, model: 'deterministic-ui', models: [], persisted: false },
+      '/api/agent3/provider': { configured: true, model: 'deterministic-ui', base_url: origin, retry: 'default',
+        models: [{ id: 'deterministic-ui', label: 'Engineering UI', default: true }], persisted: false, fixed },
       '/api/agent3/usage': { calls: 0, prompt_tokens: 0, completion_tokens: 0 },
       '/api/agent3/verifier': { ready: false, items: [] },
       '/api/agent3/threads': [thread],
@@ -252,6 +263,22 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   await page.getByRole('button', { name: /Mention selected part|提及当前部件/ }).click()
   assert.equal(await input.inputValue(), `Compare ${selected.name}`)
   assert.equal(turns.length, 0)
+  const depth = page.getByRole('group', { name: 'Reasoning depth for the next turn' })
+  assert.equal(await depth.getByRole('button', { name: 'Fast' }).getAttribute('aria-pressed'), 'true')
+  await depth.getByRole('button', { name: 'Standard' }).click()
+  await page.locator('.wb-meta-model').click()
+  const provider = page.getByTestId('provider-card')
+  await provider.waitFor()
+  assert.equal(await provider.getByTestId('provider-edit').count(), fixed ? 0 : 1)
+  if (!fixed) await provider.getByTestId('provider-edit').click()
+  assert.equal(await provider.getByRole('button', { name: 'Standard' }).getAttribute('aria-pressed'), 'true')
+  await provider.getByRole('button', { name: 'Deep' }).click()
+  await provider.getByTestId('provider-test').click()
+  await provider.getByRole('status').filter({ hasText: '42 ms · deterministic-ui · medium' }).waitFor()
+  assert.deepEqual(probes, [fixed ? { reasoning_effort: 'medium' } :
+    { base_url: origin, model: 'deterministic-ui', reasoning_effort: 'medium' }])
+  await page.getByTestId('wb-nav-chat').click()
+  assert.equal(await depth.getByRole('button', { name: 'Deep' }).getAttribute('aria-pressed'), 'true')
   // Ordinary messages still include selection without the explicit mention.
   await input.fill('Compare the current selection')
   const post = page.waitForResponse(response => response.url().endsWith('/ui-thread/turns'))
@@ -260,6 +287,7 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   assert.equal(turns.length, 1)
   assert.deepEqual(turns[0].ui_context, context)
   assert.equal(turns[0].text, 'Compare the current selection')
+  assert.equal(turns[0].reasoning_effort, 'medium')
 
   const beforeModel = await page.evaluate(async () => {
     const before = await window.__webvspEngine.request('GET', '/model')
@@ -505,6 +533,7 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
 
   const deliveredPath = '/work/agent-delivery/delivered.vsp3'
   await input.waitFor()
+  assert.equal(await depth.getByRole('button', { name: 'Deep' }).getAttribute('aria-pressed'), 'true')
   await page.evaluate(async ({ candidate, deliveredPath }) => {
     const { engineMakeDir } = await import('/src/api/wasmEngine.ts')
     await engineMakeDir('/work/agent-delivery')
@@ -585,6 +614,7 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
     plot_tabs: 7,
     elapsed_ms: Math.round(performance.now() - start),
     sse_deliverable: true,
+    reasoning_effort: { default: 'none', sent: turns[0].reasoning_effort, persisted: true, fixed_provider: fixed },
     overlay_repeated_open_close: true,
     exploratory_badge: true,
     retained_trim_evidence: true,

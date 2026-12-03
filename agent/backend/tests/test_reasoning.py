@@ -38,14 +38,16 @@ def test_langchain_transport_preserves_proxy_without_keepalive_warning(monkeypat
     from app.agent3.langchain_engine import _to_langchain_model
 
     monkeypatch.setenv('HTTPS_PROXY', 'http://localhost:1234')
+    monkeypatch.setenv('WEBVSP_AGENT_REASONING_EFFORT', 'low')
     monkeypatch.setenv('OPENAI_API_KEY', 'test-key')
     config = SimpleNamespace(model='test-model', base_url='https://provider.example/v1',
                              api_key='test-key', session='test-session')
     state = SimpleNamespace(llm=SimpleNamespace(config=config))
     caplog.set_level('WARNING')
-    model = _to_langchain_model(state, run_id='proxy-test')
+    model = _to_langchain_model(state, run_id='proxy-test', reasoning_effort='medium')
     try:
         assert model.http_socket_options == ()
+        assert model.reasoning_effort == 'medium'
         assert model.http_client is state.a3clients['proxy-test']
         messages = [record.getMessage() for record in caplog.records]
         assert not any('langchain-openai' in message and 'httpx transport' in message for message in messages)

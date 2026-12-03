@@ -82,7 +82,8 @@ class _CancelTransport(httpx.BaseTransport):
         self._inner.close()
 
 
-def _to_langchain_model(state: Any, token: Any = None, run_id: str | None = None) -> BaseChatModel:
+def _to_langchain_model(state: Any, token: Any = None, run_id: str | None = None,
+                        *, reasoning_effort: str | None = None) -> BaseChatModel:
     """The provider as a real LangChain chat model, so tool schemas reach the model.
 
     The OpenCode Go endpoint is OpenAI-compatible and supports function calling, so
@@ -111,11 +112,7 @@ def _to_langchain_model(state: Any, token: Any = None, run_id: str | None = None
         trust_env=False,
     )
     _register_client(state, http_client, run_id)
-    # Deterministic sampling reduces avoidable variation in tool selection and numeric
-    # reporting. Keep a bounded low reasoning budget for engineering planning; an
-    # explicit empty value asks the provider to choose, and phase overrides remain
-    # available through the per-phase environment variables.
-    effort = configured_reasoning_effort()
+    effort = reasoning_effort if reasoning_effort is not None else configured_reasoning_effort()
     return ChatOpenAI(
         model=config.model,
         base_url=config.base_url,
@@ -292,8 +289,14 @@ class LangChainRuntime(Runtime):
         from app.agent3.tools_impl import build_registry
 
         run_id = getattr(self, "_run_id", None)
+        payload = (self.store.run_user_payload(thread.id, run_id) or {}) if run_id else {}
+        effort = payload.get("reasoning_effort")
+        effective_effort = effort if effort is not None else configured_reasoning_effort()
         if run_id:
-            self.store.append_event(thread.id, "run_state", {"tool_surface": "platform-v4"}, run_id)
+            self.store.append_event(thread.id, "run_state", {
+                "tool_surface": "platform-v4",
+                "reasoning_effort": effective_effort or "provider_default",
+            }, run_id)
         self.registry = build_registry(self, project_id)
         # Rebuilding the registry must not drop the run guard: budgets and duplicate
         # detection are what stop a model from looping on one read for a whole turn.
@@ -338,11 +341,10 @@ class LangChainRuntime(Runtime):
             except ValueError:
                 return False  # The tool reports validation feedback for repair.
         gated["ask_user"] = {"allowed_decisions": ["respond"], "when": valid_question}
-        model = _to_langchain_model(self.state, token, getattr(self, "_run_id", None))
+        model = _to_langchain_model(self.state, token, run_id, reasoning_effort=effective_effort)
         from app.agent3.progress_guard import ProgressGuard
         from app.agent3.model_tools import ProviderSchemaMiddleware
 
-        payload = (self.store.run_user_payload(thread.id, run_id) or {}) if run_id else {}
         context = AgentContextMiddleware(self, thread, payload.get("ui_context"))
         middleware: list[Any] = [ProviderSchemaMiddleware(), TextToolCallMiddleware(), self._workspace_save_guard,
                                  ProgressGuard(self), context]
@@ -351,7 +353,7 @@ class LangChainRuntime(Runtime):
         from openai import APIConnectionError, APITimeoutError
         middleware.append(ModelRetryMiddleware(max_retries=1, retry_on=lambda error: isinstance(error, (httpx.TimeoutException, httpx.NetworkError, APIConnectionError, APITimeoutError)), on_failure="error", initial_delay=1))
         middleware.append(EngineeringContextMiddleware(self))
-        middleware.append(FinalReviewMiddleware(self))
+        middleware.append(FinalReviewMiddleware(self, use_phase_effort=effort is None))
         # Let LangChain handle transient tool errors and call budgets. The internal
         # registry still classifies STALE_BASE/UNKNOWN_EFFECT and those exceptions are
         # never retried by the selected tool list.

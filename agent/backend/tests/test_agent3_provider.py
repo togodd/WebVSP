@@ -128,9 +128,12 @@ def test_fixed_provider_ignores_persisted_settings_and_never_tests_a_draft(tmp_p
     seen = []
 
     def chat(self, messages, **kwargs):
-        seen.append((self.config.model, self.config.base_url, self.config.api_key))
-        return {'content': 'OK', 'model': self.config.model}
+        seen.append((self.config.model, self.config.base_url, self.config.api_key, kwargs['reasoning_effort']))
+        return {'content': 'private upstream content', 'model': 'private upstream model'}
 
+    monkeypatch.setenv('HTTPS_PROXY', 'http://user:proxy-test-secret@localhost:1234')
+    monkeypatch.delenv('no_proxy', raising=False)
+    monkeypatch.delenv('NO_PROXY', raising=False)
     monkeypatch.setattr(ChatClient, 'chat', chat)
     with TestClient(create_app(settings)) as client:
         path = '/api/agent3/provider'
@@ -144,8 +147,12 @@ def test_fixed_provider_ignores_persisted_settings_and_never_tests_a_draft(tmp_p
                          client.post(path + '/test', json=draft)):
             assert response.status_code == 409 and response.json()['detail']['code'] == 'FIXED_PROVIDER'
         assert not seen
-        assert client.post(path + '/test', json={'api_key': 'ignored-draft-key'}).json()['ok']
-        assert seen == [('deepseek-v4.1-flash', 'https://opencode.ai/inference/openai/v1', 'fixed-key-for-test')]
+        probe = client.post(path + '/test', json={'api_key': 'ignored-draft-key', 'reasoning_effort': 'low'}).json()
+        assert probe['ok'] and probe['reasoning_effort'] == 'low' and probe['via_proxy']
+        assert type(probe['latency_ms']) is int and probe['latency_ms'] >= 0
+        assert probe['model'] == values['WEBVSP_AGENT_LLM_MODEL']
+        assert 'private upstream' not in str(probe) and 'proxy-test-secret' not in str(probe)
+        assert seen == [('deepseek-v4.1-flash', 'https://opencode.ai/inference/openai/v1', 'fixed-key-for-test', 'low')]
 
 
 def test_switch_provider_persists_a_compatible_model_catalog(tmp_path):

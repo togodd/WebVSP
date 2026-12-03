@@ -311,6 +311,10 @@
 .wb-send.is-running { background: var(--bg-5); color: var(--fg-0); }
 .wb-send.is-running:hover:not(:disabled) { background: var(--danger); color: #fff; }
 .wb-send-stop { width: 10px; height: 10px; border-radius: 2px; background: currentColor; }
+.wb-reasoning-switch { display: inline-flex; flex: none; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg-1); }
+.wb-reasoning-switch button { padding: 2px 6px; border: 0; border-radius: 4px; background: transparent; color: var(--fg-2); font: inherit; font-size: var(--text-meta); cursor: pointer; }
+.wb-reasoning-switch button:hover { background: var(--bg-3); }
+.wb-reasoning-switch button[aria-pressed="true"] { background: var(--accent-soft); color: var(--fg-0); }
 .wb-compose-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; padding: 6px 12px; border-top: 1px solid var(--line); color: var(--fg-3); font-size: var(--text-meta); font-variant-numeric: tabular-nums; }
 .wb-meta-status { color: var(--fg-1); }
 .wb-meta-status.s-running { color: var(--warning); }

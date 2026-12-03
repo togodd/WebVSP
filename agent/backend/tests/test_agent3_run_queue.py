@@ -156,6 +156,21 @@ def test_client_id_replays_exact_original_message_before_busy_check(bench):
     assert len([e for e in store.list_events(tid) if e.type == "user_message"]) == 2
 
 
+def test_fixed_provider_preserves_turn_effort_across_retries(bench):
+    client, state, tid, published = bench
+    state.a3provider_fixed = True
+    url = f"/api/agent3/threads/{tid}/turns"
+    request = {"text": "hello", "client_message_id": str(uuid4()), "reasoning_effort": "medium"}
+    assert client.post(url, json={**request, "reasoning_effort": "high"}).status_code == 422
+    first = client.post(url, json=request)
+    retry = client.post(url, json={**request, "reasoning_effort": "none"})
+    assert first.status_code == retry.status_code == 202
+    assert first.json() == retry.json()
+    run_id = first.json()["run"]["id"]
+    assert published == [(tid, run_id)]
+    assert state.a3store.run_user_payload(tid, run_id)["reasoning_effort"] == "medium"
+
+
 def test_enqueue_failure_rolls_back_reservation_run_and_events(bench, monkeypatch):
     client, state, tid, published = bench
     store = state.a3store

@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import Annotated
 
 from pydantic import BaseModel, Field, ConfigDict, model_validator
+from app.models.reasoning import TurnReasoningEffort
 
 
 # A decision is acknowledged quickly; the graph turn continues on a worker.
@@ -74,6 +75,7 @@ class TurnIn(BrowserTargetIn):
     attachment_ids: list[str] = Field(default_factory=list, max_length=8)
     browser_context: BrowserContextIn | None = None
     ui_context: UiContextIn | None = None
+    reasoning_effort: TurnReasoningEffort | None = None
 
 
 class TaskBudgetIn(BaseModel):
@@ -141,6 +143,7 @@ class ModelSwitchIn(BaseModel):
 
 
 class TestModelIn(BaseModel):
+    reasoning_effort: TurnReasoningEffort | None = None
     prompt: str = "Reply with exactly: pong"
     base_url: str | None = None
     model: str | None = None

@@ -139,6 +139,8 @@ def build_router() -> APIRouter:
             payload['browser_context'] = body.browser_context.model_dump(mode='json')
         if body.ui_context is not None:
             payload['ui_context'] = body.ui_context.model_dump(mode='json', exclude_none=True)
+        if body.reasoning_effort is not None:
+            payload['reasoning_effort'] = body.reasoning_effort
         if body.client_message_id is not None:
             payload["client_message_id"] = body.client_message_id
         try:
