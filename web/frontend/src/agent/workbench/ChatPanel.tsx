@@ -41,7 +41,7 @@ export function ChatPanel({
     setView,
     setSettingsTab,
     connected,
-    usage,
+    newThread,
     attachments,
     setAttachments,
     atBottom,
@@ -204,19 +204,29 @@ export function ChatPanel({
       </div>
       {sendRecovery ? <ErrorRecoveryCard recovery={sendRecovery} l={l} onActivity={openActivity} onAction={handleRecovery} />
         : connected && error && <div className="wb-error">{l('操作失败', 'Action failed')}</div>}
-      {dockableTask && (
-        <div className="wb-todo-dock" data-testid="wb-todo-dock">
+      {dockableTask && dockableTask.stages.length > 0 && (
+        <div className="wb-todo-dock wb-docked-task" data-testid="wb-todo-dock">
           <TaskProgress
             compact
             task={dockableTask}
             l={l}
             onPause={() => void stopRunWithMode('pause')}
-            onResume={() => void resumeRun()}
             onStop={() => void stopRunWithMode('stop')}
           />
         </div>
       )}
       <footer className="wb-composer">
+        {thread && ['paused', 'failed', 'waiting_browser'].includes(thread.status) && !running && (
+          <div className="wb-resume-bar">
+            <span>{l('本轮已暂停', 'Turn paused')}</span>
+            <button type="button" className="wb-primary" data-testid="wb-resume" onClick={() => void resumeRun()}>
+              {l('继续', 'Resume')}
+            </button>
+            <button type="button" className="wb-ghost" onClick={() => void newThread()}>
+              {l('新会话', 'New thread')}
+            </button>
+          </div>
+        )}
         <LiveContextStrip onMention={mention} />
         <div className="wb-composer-card">
           {attachments.length > 0 && (
@@ -303,15 +313,14 @@ export function ChatPanel({
               <CadIcon name={running ? 'stop' : 'send'} />
             </button>
           </div>
-          {(running || turns > 0 || steps > 0) && (
+          {(running || turns > 0) && (
             <div className="wb-compose-meta" data-testid="composer-meta">
               <span className={`wb-meta-status s-${statusKey}`} data-testid="composer-status">
                 {l(...statusText(statusKey))}
               </span>
               {turns > 0 && <span>{l(`${turns} 轮`, `${turns} turns`)}</span>}
               {steps > 0 && <span>{l(`${steps} 工具调用`, `${steps} tool calls`)}</span>}
-              {turns > 0 && totalTokens > 0 && <span>{formatTokens(totalTokens)}</span>}
-              {turns > 0 && usage?.latency_p50_ms != null && <span>P50 {Math.round(usage.latency_p50_ms)} ms</span>}
+              {totalTokens > 0 && <span data-testid="wb-session-tokens">{formatTokens(totalTokens)}</span>}
             </div>
           )}
         </div>

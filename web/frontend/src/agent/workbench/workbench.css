@@ -266,6 +266,9 @@
 .wb-task-fold:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .wb-todo-dock .wb-task-title b:empty { display: none; }
 .wb-composer { flex: none; position: relative; padding: 8px var(--wb-pad) 10px; background: var(--bg-2); border-top: 1px solid var(--line); }
+.wb-resume-bar { display: flex; align-items: center; gap: 4px; margin-bottom: 6px; padding: 4px 6px; border-inline-start: 2px solid var(--cad-amber); border-radius: 3px; background: var(--bg-1); color: var(--fg-1); font-size: var(--text-meta); }
+.wb-resume-bar > span { margin-inline-end: auto; }
+.wb .wb-resume-bar button { min-height: 24px; padding: 0 6px; }
 .wb-live-context { display: flex; align-items: center; gap: 6px; min-width: 0; margin-bottom: 6px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg-1); color: var(--fg-2); font-size: var(--text-meta); }
 .wb-live-context b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--cad-amber); font-weight: 600; }
 .wb-live-context code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-1); font: 10.5px var(--mono); }
@@ -479,7 +482,7 @@
   height: 36px;
   min-height: 36px;
   gap: 4px;
-  padding: 0 6px;
+  padding: 0 8px;
 }
 .wb-head-spacer { flex: 1 0 0; }
 .wb-icon, .wb-thread-picker, .wb-reconnect, .wb-cad-seg button {
@@ -502,7 +505,7 @@
 .wb :is(.wb-icon, .wb-thread-picker, .wb-reconnect, .wb-cad-seg button):hover:not(:disabled),
 .wb :is(.wb-icon, .wb-thread-picker, .wb-cad-seg button)[aria-pressed='true'],
 .wb-thread-picker[aria-expanded='true'] { background: var(--bg-4); color: var(--fg-0); border-color: var(--line-strong); }
-.wb-thread-history { position: relative; flex: 0 1 45%; min-width: 36px; }
+.wb-thread-history { position: relative; flex: 0 1 auto; max-width: 44%; min-width: 44px; }
 .wb-thread-picker { max-width: 100%; justify-content: start; border-color: var(--line); }
 .wb-thread-picker span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; }
 .wb-thread-picker svg { flex: none; }
@@ -510,7 +513,7 @@
 .wb-thread-dot[data-state='busy'] { background: var(--cad-amber); }
 .wb-thread-dot[data-state='offline'] { background: var(--danger); }
 .wb-reconnect { color: var(--cad-amber); }
-.wb-cad-seg { display: flex; align-items: center; border: 1px solid var(--line); border-radius: 3px; background: var(--bg-1); }
+.wb-cad-seg { display: flex; flex: none; align-items: center; border: 1px solid var(--line); border-radius: 3px; background: var(--bg-1); }
 .wb-cad-seg button { height: 23px; }
 .wb-memory-badge { padding: 0 3px; border-radius: 3px; background: var(--cad-amber-soft); color: var(--cad-amber); font: 10px var(--mono); }
 .wb-thread-popover, .wb-plus-menu {

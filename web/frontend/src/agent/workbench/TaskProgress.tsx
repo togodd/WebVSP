@@ -14,6 +14,7 @@ export function TaskProgress({ task, l, onPause, onResume, onStop, compact = fal
   compact?: boolean
 }) {
   const [collapsed, setCollapsed] = useState(false)
+  if (!task.stages.length) return null
   const completed = task.stages.filter(stage => stage.status === 'completed').length
   const inProgress = task.stages.filter(stage => stage.status === 'in_progress').length
   const pending = task.stages.length - completed - inProgress
@@ -42,7 +43,7 @@ export function TaskProgress({ task, l, onPause, onResume, onStop, compact = fal
     {collapsed ? null : <>
     <div className="wb-task-todos" data-testid="task-todos">
       <div className="wb-task-todos-head">
-        <b>{l('To-dos', 'To-dos')}</b>
+        <b>{l('任务清单', 'To-dos')}</b>
         <span className="wb-task-todos-counts">
           {l(`${completed} 已完成 · ${inProgress} 进行中 · ${pending} 待办`,
              `${completed} completed · ${inProgress} in progress · ${pending} pending`)}

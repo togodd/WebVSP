@@ -9,6 +9,13 @@ const types = [
   ['all', '全部', 'All'], ['llm', '模型', 'LLM'], ['tool', '工具', 'Tool'],
   ['solver', '求解器', 'Solver'], ['guard', '审批', 'Guard'], ['error', '异常', 'Error'],
 ] as const
+const stepLabels: Record<TraceKind, [string, string]> = {
+  llm: ['模型', 'LLM'],
+  tool: ['工具', 'TOOL'],
+  solver: ['求解', 'SOLVER'],
+  guard: ['权限', 'GUARD'],
+  error: ['异常', 'ERROR'],
+}
 const duration = (ms: number) => ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`
 
 function PayloadInspector({ step, l }: { step: TraceStep; l: Localize }) {
@@ -65,7 +72,7 @@ export function TracePanel({ controller }: { controller: AgentThreadController }
       <div><dt>{l('步骤', 'Steps')}</dt><dd>{summary.step_count}</dd></div>
       <div title={l(`输入 ${summary.prompt_tokens} / 输出 ${summary.completion_tokens}`,
         `Input ${summary.prompt_tokens} / Output ${summary.completion_tokens}`)}>
-        <dt>Tokens</dt><dd>{(summary.prompt_tokens + summary.completion_tokens).toLocaleString()}</dd>
+        <dt>{l('Token 用量', 'Tokens')}</dt><dd>{(summary.prompt_tokens + summary.completion_tokens).toLocaleString()}</dd>
       </div>
       <div><dt>{l('缓存命中', 'Cache hit')}</dt><dd className="wb-trace-hit">{(summary.cache_hit_rate * 100).toFixed(0)}%</dd></div>
     </dl>
@@ -82,11 +89,11 @@ export function TracePanel({ controller }: { controller: AgentThreadController }
     {loadError === id && <p className="wb-error" role="status">{l('轨迹加载失败', 'Trace load failed')}</p>}
     {!turns.some(turn => turn.steps.length) && <p className="wb-empty">{l('暂无执行轨迹', 'No trace yet')}</p>}
     {turns.filter(turn => turn.steps.length).map(turn => <section className="wb-trace-turn" key={turn.index}>
-      <header><b>Turn #{turn.index}</b><span title={turn.user_text}>{turn.user_text}</span><code>{duration(turn.duration_ms)}</code></header>
+      <header><b>{l(`第 ${turn.index} 轮`, `Turn #${turn.index}`)}</b><span title={turn.user_text}>{turn.user_text}</span><code>{duration(turn.duration_ms)}</code></header>
       <ol>{turn.steps.map(step => <li key={step.id} className="wb-trace-step" data-kind={step.kind} data-status={step.status}>
         <button type="button" aria-expanded={openStep === step.id} data-testid="wb-trace-step"
           onClick={() => setOpenStep(openStep === step.id ? undefined : step.id)}>
-          <span className="wb-trace-kind">{step.kind.toUpperCase()}</span>
+          <span className="wb-trace-kind">{l(...stepLabels[step.kind])}</span>
           <span className="wb-trace-title">{step.tool ? toolStage(step.tool, l) : step.title}</span>
           <code>{step.status === 'running' ? '…' : duration(step.duration_ms)}</code>
           <meter min={0} max={maximum} value={step.duration_ms} aria-label={l('相对耗时', 'Relative duration')} />

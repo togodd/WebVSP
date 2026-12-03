@@ -13,6 +13,10 @@ const terminal = new Set(['idle', 'done', 'completed', 'failed', 'paused', 'canc
 const count = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : 0
 const elapsed = (start: string, end: string) => count(Date.parse(end) - Date.parse(start))
 
+export function modelStepTokens(payload: Record<string, unknown>): number {
+  return count(payload.prompt_tokens) + count(payload.completion_tokens)
+}
+
 function callKey(run: string | null, id: unknown) {
   return typeof id === 'string' ? JSON.stringify([run, id]) : undefined
 }
@@ -32,7 +36,7 @@ function stepFromEvent(event: A3Event): TraceStep | undefined {
     status: typeof payload.status === 'string' ? payload.status : kind === 'error' || payload.ok === false
       ? 'error' : event.type === 'tool_call' ? 'running' : 'ok',
     duration_ms: count(payload.duration_ms),
-    tokens: count(payload.prompt_tokens) + count(payload.completion_tokens),
+    tokens: modelStepTokens(payload),
     cached_tokens: count(payload.cached_tokens),
     input: payload.input ?? payload.args ?? null,
     output: payload.output ?? payload.data ?? payload.summary ?? null,

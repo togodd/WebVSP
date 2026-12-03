@@ -4,8 +4,8 @@ import { reconnectAgentBridge } from '../bridge'
 import type { AgentThreadController } from './useAgentThread'
 
 export function ThreadHeader({ controller }: { controller: AgentThreadController }) {
-  const { l, connected, connect, thread, newThread, view, setView, proposedCount, busy } = controller
-  const tabs = [['chat', l('对话', 'Chat')], ['trace', 'Trace'], ['resources', l('资料', 'Resources')]] as const
+  const { l, connected, connect, newThread, view, setView, proposedCount, busy } = controller
+  const tabs = [['chat', l('对话', 'Chat')], ['trace', l('轨迹', 'Trace')], ['resources', l('资料', 'Resources')]] as const
   return <header className="wb-head wb-cad-head" data-testid="wb-cad-header">
     <ThreadHistoryPopover controller={controller} />
     <button type="button" className="wb-icon" data-testid="wb-new-thread" disabled={!connected || busy}
@@ -28,7 +28,5 @@ export function ThreadHeader({ controller }: { controller: AgentThreadController
       title={l('设置', 'Settings')} aria-label={l('设置', 'Settings')} onClick={() => setView('settings')}>
       <CadIcon name="settings" />
     </button>
-    {thread && ['paused', 'failed', 'waiting_browser'].includes(thread.status) && <button type="button"
-      className="wb-reconnect" data-testid="wb-resume" onClick={() => void controller.resumeRun()}>{l('继续', 'Resume')}</button>}
   </header>
 }

@@ -20,6 +20,7 @@ import { useAgentLauncher } from './launcher'
 import { useAgentResources } from './useAgentResources'
 import { captureBrowserContext } from './browserContext'
 import { useReasoning } from './reasoning'
+import { modelStepTokens } from './trace'
 import { useWorkspaceFiles } from '../../workspace/store'
 import { workspaceMutationPaths } from './delivery'
 import { MAX_PENDING_DELIVERIES, MAX_TRACKED_CURSORS, boundThreadEvents, mergeThreadEvents, setBoundedThreadEntry } from './eventBounds'
@@ -41,6 +42,7 @@ export function useAgentThread({
   const l = (cn: string, en: string) => (zh ? cn : en)
   const [thread, setThread] = useState<A3Thread | null>(null)
   const [threads, setThreads] = useState<A3Thread[]>([])
+  const [totalTokens, setTotalTokens] = useState(0)
   const [events, setEvents] = useState<A3Event[]>([])
   const [task, setTask] = useState<A3Task | null>(null)
   const [answeredQuestions, setAnsweredQuestions] = useState<Record<string, A3QuestionAnswer>>({})
@@ -52,7 +54,7 @@ export function useAgentThread({
   const [view, setView] = useState<'chat' | 'trace' | 'resources' | 'settings'>('chat')
   const [settingsTab, setSettingsTab] = useState<'llm' | 'embedder' | 'permissions'>('llm')
   const resources = useAgentResources(projectId, open, view)
-  const { usage, setUsage, startUpload, refreshMemory } = resources
+  const { startUpload, refreshMemory } = resources
   const [attachments, setAttachments] = useState<A3Attachment[]>([])
   const [attachMenu, setAttachMenu] = useState(false)
   const [atBottom, setAtBottom] = useState(true)
@@ -133,6 +135,7 @@ export function useAgentThread({
     setBoundedThreadEntry(cursors.current, next.id, history.at(-1)?.seq ?? 0, MAX_TRACKED_CURSORS, next.id)
     const retained = boundThreadEvents(history)
     setEvents(retained)
+    setTotalTokens(history.reduce((total, event) => total + (event.type === 'model_step' ? modelStepTokens(event.payload) : 0), 0))
     setThread(next)
     setRunActive(next.status === 'running' || next.status === 'active' || next.status === 'queued')
     const latestTask = [...history].reverse().find((event) => event.type === 'task_progress')
@@ -224,6 +227,7 @@ export function useAgentThread({
           if (paths) void useWorkspaceFiles.getState().refreshFromAgent(paths)
         }
         if (event.type === 'user_message') confirmDelivery(event)
+        if (event.type === 'model_step') setTotalTokens(total => total + modelStepTokens(event.payload))
         if (event.type === 'memory_proposed') void refreshMemory()
         if (event.type === 'error') setRunActive(false)
         else if (event.type === 'task_progress') {
@@ -295,21 +299,8 @@ export function useAgentThread({
               return { ...current, status: nextStatus }
             })
           }
-          if (['idle', 'failed', 'cancelled'].includes(status) && projectId) {
-            void agent3
-              .usage(projectId)
-              .then(setUsage)
-              .catch(() => undefined)
-          }
         }
         merge(threadId, [event])
-        // One finished turn is the moment the cost changes; refresh the badge.
-        if (event.type === 'assistant_message' && projectId) {
-          void agent3
-            .usage(projectId)
-            .then(setUsage)
-            .catch(() => undefined)
-        }
       } catch {
         /* ignore malformed */
       }
@@ -348,7 +339,7 @@ export function useAgentThread({
       source?.close()
       window.clearTimeout(retry)
     }
-  }, [open, thread?.id, merge, projectId, refreshMemory, setUsage])
+  }, [open, thread?.id, merge, refreshMemory])
   const loadThreads = useCallback(async () => {
     if (!projectId) return
     try {
@@ -412,22 +403,29 @@ export function useAgentThread({
     }
   }
   const resumeRun = async () => {
-    if (!thread) return
+    if (!thread || busy) return
+    const { id } = thread
+    const cursor = cursorFor(id)
+    setBusy(true)
     try {
-      await agent3.resume(thread.id)
-      setThread({ ...thread, status: 'running' })
+      await agent3.resume(id)
+      setThread(current => current?.id === id && cursorFor(id) === cursor
+        ? { ...current, status: 'running' } : current)
     } catch (caught) {
-      setError(String(caught))
+      if (activeThreadId.current === id) setError(String(caught))
+    } finally {
+      setBusy(false)
     }
   }
   const stopRunWithMode = async (mode: 'pause' | 'stop' = 'stop') => {
     if (!thread) return
     try {
       const result = await agent3.stop(thread.id, mode)
+      if (activeThreadId.current !== thread.id) return
       setStopping(result.status === 'stopping')
       setRunActive(false)
       setThread((current) =>
-        current ? { ...current, status: mode === 'pause' ? 'paused' : 'stopped' } : current,
+        current ? { ...current, status: 'paused' } : current,
       )
       setTask((current) =>
         current ? { ...current, status: mode === 'pause' ? 'paused' : 'stopped' } : current,
@@ -619,13 +617,8 @@ export function useAgentThread({
       ? task
       : null
   const statusKey = running ? 'running' : (thread?.status ?? 'idle')
-  const turns = events.filter((event) => event.type === 'assistant_message').length
+  const turns = events.filter((event) => event.type === 'user_message').length
   const steps = events.filter((event) => event.type === 'tool_call').length
-  const totalTokens = usage ? usage.prompt_tokens + usage.completion_tokens : 0
-  const contextPercent =
-    usage?.last_prompt_tokens && usage.context_budget
-      ? Math.min(100, Math.round((usage.last_prompt_tokens / usage.context_budget) * 100))
-      : null
   return {
     ...resources,
     connected,
@@ -683,7 +676,6 @@ export function useAgentThread({
     turns,
     steps,
     totalTokens,
-    contextPercent,
     docked,
   }
 }
