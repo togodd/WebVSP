@@ -15,54 +15,54 @@ export function workbenchStarters({
   selected?: { id: string; name: string; type: string }
   l: Localize
 }): WorkbenchStarter[] {
-  const concept = {
-    id: 'concept',
-    label: l('从需求生成概念机', 'Design from requirements'),
-    prompt: l(
-      '帮我从任务需求设计概念机，先检查重量、航程、速度和布局约束。',
-      'Help design an aircraft from mission requirements; first check mass, range, speed and layout constraints.',
-    ),
-  }
-  const diagnose = {
-    id: 'diagnose',
-    label: l('诊断当前模型', 'Diagnose current model'),
-    prompt: l(
-      '检查当前 OpenVSP 模型，诊断重心、静稳定和配平；先核对模型单位与参考量。',
-      'Inspect the current OpenVSP model and diagnose CG, static stability and trim. Verify units and references first.',
-    ),
-  }
-  const optimize = selected ? {
+  const redesign = geometryCount > 0 && selected ? {
     id: 'optimize-selected',
     label: l(`优化选中部件 · ${selected.name}`, `Optimize selection · ${selected.name}`),
     prompt: l(
-      `分析当前选中的 ${selected.name}（${selected.type}，ID ${selected.id}）并给出有约束的优化建议；先读取实际尺寸与参考量，不要未经确认改实时模型。`,
-      `Analyze the selected ${selected.name} (${selected.type}, ID ${selected.id}) and propose a constrained optimization. Read actual dimensions and references first; do not modify the live model without confirmation.`,
+      `先回读选中的 ${selected.name}（${selected.type}，ID ${selected.id}）和全机参考量，再确认改型目标。在隔离副本上修改此部件，对比质量与气动并保存候选。`,
+      `Read back the selected ${selected.name} (${selected.type}, ID ${selected.id}) and aircraft references, then confirm the design goal. Edit the part on an isolated copy, compare mass and aerodynamics, and save the candidate.`,
     ),
-  } : undefined
-  const aerodynamic = {
-    id: 'aero',
-    label: l('气动与阻力分解', 'Aerodynamics and drag'),
+  } : {
+    id: 'redesign',
+    label: l('现有模型改型对比', 'Compare changes to an existing model'),
     prompt: l(
-      '为当前模型计算气动极曲线和阻力分解，说明工况、参考量和适用边界。',
-      'Compute a polar and drag breakdown for this model; state conditions, references and limits.',
+      '基于已有 .vsp3 做改型。请先确认源文件、目标部件和约束，再对比基线与候选的质量和同工况气动，保存候选。',
+      'Revise an existing .vsp3. Confirm the source file, target component and constraints, then compare baseline and candidate mass and aerodynamics at matched conditions and save the candidate.',
     ),
   }
-  const study = {
-    id: 'study',
-    label: l('参数约束优化', 'Constrained optimization'),
-    prompt: l(
-      '帮我优化当前构型，先确认目标、可变参数、约束和求解预算。',
-      'Optimize this design; first establish objective, variables, constraints and solve budget.',
-    ),
-  }
-  const exportCad = {
-    id: 'export',
-    label: l('翼型与 CAD 导出', 'Airfoil and CAD export'),
-    prompt: l(
-      '帮我替换翼型并导出 CAD，先确认翼型来源、目标部件和导出格式。',
-      'Replace an airfoil and export CAD; confirm the profile source, target component and format.',
-    ),
-  }
-  if (geometryCount <= 0) return [concept, diagnose, aerodynamic, study, exportCad]
-  return [...(optimize ? [optimize] : []), diagnose, aerodynamic, study, exportCad]
+  const concepts = [
+    {
+      id: 'concept',
+      label: l('固定翼概念设计与 VLM', 'Fixed-wing concept and VLM'),
+      prompt: l(
+        '设计一架常规固定翼飞机。先确认任务质量、巡航和航程约束，再建立候选并用 VLM 比较气动；报告工况、参考量和残差。',
+        'Design a conventional fixed-wing aircraft. Confirm mission mass, cruise and range constraints, then build a candidate and assess aerodynamics with VLM. Report flight conditions, references and residuals.',
+      ),
+    },
+    {
+      id: 'tailless',
+      label: l('无尾飞翼操稳与配平', 'Tailless stability and trim'),
+      prompt: l(
+        '为无尾飞翼设置副翼混控，回读俯仰与滚转增益。确认重心和目标 CL 后，检查六自由度操稳及配平，报告舵偏与残差。',
+        'Set up elevon mixing on a tailless wing and read back pitch and roll gains. Confirm CG and target CL, then check six-DOF stability and trim and report deflection and residuals.',
+      ),
+    },
+    {
+      id: 'supersonic',
+      label: l('超声速波阻与 CAD 导出', 'Supersonic wave drag and CAD'),
+      prompt: l(
+        '建立薄翼型超声速三角翼，按明确的马赫数检查波阻与截面积分布，并导出投影 SVG 和模型 STL。',
+        'Build a thin supersonic delta wing. Check wave drag and the sectional area distribution at a specified Mach number, then export a projection SVG and model STL.',
+      ),
+    },
+    {
+      id: 'evtol',
+      label: l('eVTOL 叶素几何与悬停功率', 'eVTOL blade geometry and hover power'),
+      prompt: l(
+        '建立多旋翼 eVTOL，回读旋翼数量、盘面方向和机翼净距并导出 BEM。按明确的质量和效率假设，对比全旋翼和单旋翼失效时的悬停气动、轴和电功率。',
+        'Build a multirotor eVTOL, verify rotor count, disk orientation and wing clearance, then export BEM geometry. State mass and efficiency assumptions and compare aerodynamic, shaft and electrical hover power with all rotors and with one inoperative.',
+      ),
+    },
+  ]
+  return geometryCount > 0 ? [redesign, ...concepts] : [...concepts, redesign]
 }

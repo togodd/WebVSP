@@ -9,6 +9,7 @@ import { useAgent } from '../store'
 import { agent3, type ProviderDraft, type ProviderInfo } from './api3'
 import { ReasoningSwitch } from './ReasoningSwitch'
 import { useReasoning } from './reasoning'
+import { recoveryFromRequest } from './recovery'
 
 type Localize = (chinese: string, english: string) => string
 
@@ -62,7 +63,8 @@ export function ProviderSettings({ l, projectId, onError }: { l: Localize; proje
       const result = await agent3.testProvider({ ...target, reasoning_effort })
       setTest({ ok: true, text: `${l('已连接', 'Connected')} · ${Math.round(result.latency_ms)} ms · ${result.model} · ${result.reasoning_effort}${result.via_proxy ? l(' · 经代理', ' · via proxy') : ''}` })
     } catch (error) {
-      setTest({ ok: false, text: error instanceof Error ? error.message : String(error) })
+      const recovery = recoveryFromRequest(error, l)
+      setTest({ ok: false, text: recovery ? `${recovery.title} · ${recovery.message}` : (error instanceof Error ? error.message : String(error)) })
     } finally {
       setTesting(false)
     }
@@ -104,7 +106,7 @@ export function ProviderSettings({ l, projectId, onError }: { l: Localize; proje
 
   if (!info || !draft) return <p className="wb-empty">{l('正在读取模型连接…', 'Reading the model connection…')}</p>
 
-  const status = info.configured ? l('已连接', 'Connected') : l('未配置', 'Not configured')
+  const status = info.configured ? l('已配置', 'Configured') : l('未配置', 'Not configured')
   return <div className="pp">
     <div className="pp-head">
       <h3>{l('模型连接', 'Model connection')}</h3>

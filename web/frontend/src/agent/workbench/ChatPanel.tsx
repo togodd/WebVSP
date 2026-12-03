@@ -10,11 +10,14 @@ import { TurnDeliverableCard } from './TurnDeliverableCard'
 import { useStore } from '../../store'
 import { workbenchStarters } from './starters'
 import { LiveContextStrip } from './LiveContextStrip'
-import { recoveryFromParts } from './recovery'
+import { recoveryFromParts, recoveryFromRequest, type Recovery } from './recovery'
 import { ErrorRecoveryCard } from './ErrorRecoveryCard'
 import type { AgentThreadController } from './useAgentThread'
 import { primaryGeometryId } from './browserContext'
 import { ReasoningSwitch } from './ReasoningSwitch'
+import { useReasoning } from './reasoning'
+import { useAgent } from '../store'
+import { reconnectAgentBridge } from '../bridge'
 export function ChatPanel({
   controller,
   onWorkspace,
@@ -33,6 +36,7 @@ export function ChatPanel({
     draft,
     setDraft,
     error,
+    sendError,
     setView,
     setResourceTab,
     usage,
@@ -63,6 +67,24 @@ export function ChatPanel({
     contextPercent,
   } = controller
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const openProvider = () => { setView('resources'); setResourceTab('provider') }
+  const openActivity = () => setView('activity')
+  const handleRecovery = ({ action, suggestion }: Recovery) => {
+    if (action === 'provider') return openProvider()
+    if (action === 'activity') return openActivity()
+    if (action === 'reconnect') {
+      reconnectAgentBridge()
+      void useAgent.getState().connect()
+      return
+    }
+    if (action === 'standard') useReasoning.getState().setEffort('low')
+    if (suggestion) {
+      setDraft(current => current.includes(suggestion) ? current
+        : [current.trimEnd(), suggestion].filter(Boolean).join('\n\n'))
+      inputRef.current?.focus()
+    }
+  }
+  const sendRecovery = error ? recoveryFromRequest(sendError, l) : undefined
   const mention = (name: string) => {
     setDraft(current => current.trim() ? `${current.trimEnd()} ${name}` : name)
     inputRef.current?.focus()
@@ -111,7 +133,7 @@ export function ChatPanel({
           }
           const deliverable = collectTurnDeliverable(entry.parts.filter(part => part.kind === 'tool'))
           const displayParts = groupReplyParts(entry.parts)
-          const recovery = recoveryFromParts(entry.parts)
+          const recovery = recoveryFromParts(entry.parts, l)
           return (
             <article
               key={entry.key}
@@ -149,14 +171,13 @@ export function ChatPanel({
                   />
                 ) : (
                   <Fragment key={part.event.seq}>
-                    {<ReplyEvent event={part.event} controller={controller} />}
+                    {(part.event.type !== 'error' || !recovery) && <ReplyEvent event={part.event} controller={controller} />}
                   </Fragment>
                 ),
               )}
               {projectId && deliverable && <TurnDeliverableCard deliverable={deliverable} projectId={projectId} onWorkspace={onWorkspace} />}
               {recovery && <ErrorRecoveryCard recovery={recovery} l={l}
-                onActivity={() => setView('activity')}
-                onSuggestion={(text) => setDraft(current => current.trim() ? current : text)} />}
+                onActivity={openActivity} onAction={handleRecovery} />}
             </article>
           )
         })}
@@ -178,7 +199,8 @@ export function ChatPanel({
           </button>
         )}
       </div>
-      {error && <div className="wb-error">{error}</div>}
+      {sendRecovery ? <ErrorRecoveryCard recovery={sendRecovery} l={l} onActivity={openActivity} onAction={handleRecovery} />
+        : error && <div className="wb-error">{error}</div>}
       {dockableTask && (
         <div className="wb-todo-dock" data-testid="wb-todo-dock">
           <TaskProgress
@@ -367,10 +389,7 @@ export function ChatPanel({
             <button
               type="button"
               className="wb-meta-model"
-              onClick={() => {
-                setView('resources')
-                setResourceTab('provider')
-              }}
+              onClick={openProvider}
               title={l('打开模型设置', 'Open model settings')}
             >
               {model?.model ?? l('模型设置', 'Model')}

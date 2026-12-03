@@ -171,6 +171,26 @@ def test_fixed_provider_preserves_turn_effort_across_retries(bench):
     assert state.a3store.run_user_payload(tid, run_id)["reasoning_effort"] == "medium"
 
 
+@pytest.mark.parametrize("exception_name,status,code", [
+    ("WaitingForBrowser", "waiting_browser", "HOST_OFFLINE"),
+    ("TaskBudgetExceeded", "paused", "TASK_BUDGET"),
+])
+def test_suspension_publishes_structured_recovery_in_same_run(bench, exception_name, status, code):
+    from app.agent3 import task_middleware
+    from app.agent3.langchain_engine import LangChainRuntime
+
+    _, state, thread_id, _ = bench
+    store = state.a3store
+    run, _, _ = store.enqueue_run(thread_id, message={"text": "Validate the frozen model"})
+    assert store.claim_queued_run(thread_id, run.id)
+    runtime = LangChainRuntime(state, store)
+    runtime._suspend_or_fail(store.get_thread(thread_id), run, getattr(task_middleware, exception_name)("suspend"))
+    events = store.list_events(thread_id)
+    event = next(item for item in events if item.type == "task_suspended")
+    assert event.run_id == run.id and event.payload == {"code": code, "status": status, "message": "suspend"}
+    assert events[-1].payload["status"] == status
+
+
 def test_enqueue_failure_rolls_back_reservation_run_and_events(bench, monkeypatch):
     client, state, tid, published = bench
     store = state.a3store

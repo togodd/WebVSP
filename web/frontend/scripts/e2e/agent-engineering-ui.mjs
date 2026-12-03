@@ -104,7 +104,9 @@ try {
   page.on('console', message => {
     if (message.type() === 'error') consoleErrors.push(message.text())
   })
+  const sockets = []
   await page.routeWebSocket(`${origin.replace(/^http/, 'ws')}/ws/host**`, socket => {
+    sockets.push(socket)
     socket.onMessage(() => {})
   })
   await page.addInitScript(() => {
@@ -130,6 +132,17 @@ try {
   })
   await page.goto(`${origin}/?python=1`, { waitUntil: 'domcontentloaded', timeout: 45000 })
   await page.waitForFunction(() => !!window.__webvspIsolated)
+  await page.getByTestId('agent-open').click()
+  const input = page.getByTestId('agent-input')
+  const starters = page.locator('.wb-starters button')
+  await starters.first().waitFor()
+  assert.match(await starters.first().textContent(), /Fixed-wing concept and VLM/)
+  assert.equal(await starters.count(), 5)
+  await starters.filter({ hasText: 'Tailless stability and trim' }).click()
+  assert.match(await input.inputValue(), /elevon mixing.*six-DOF/)
+  assert.equal(turns.length, 0)
+  await input.fill('')
+  await page.getByTestId('geometry-open').click()
   const fixtureCache = process.env.WEBVSP_E2E_FIXTURE_CACHE
   let fixture = fixtureCache ? await readFile(fixtureCache, 'utf8').then(JSON.parse).catch(() => undefined) : undefined
   fixture ??= await page.evaluate(async () => {
@@ -248,7 +261,6 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   assert.ok(Math.abs(selection.dimensions.TotalArea - 2) < 1e-8)
 
   await page.getByTestId('selection-hud-ai').click()
-  const input = page.getByTestId('agent-input')
   await input.waitFor({ timeout: 15000 })
   await page.waitForFunction(selectedName => document.querySelector('[data-testid="agent-input"]')?.value.includes(selectedName),
     selected.name)
@@ -259,6 +271,8 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   const firstStarter = page.locator('.wb-starters button').first()
   await firstStarter.waitFor()
   assert.match(await firstStarter.textContent(), /Optimize selection|优化选中部件/)
+  assert.equal(await starters.count(), 5)
+  assert.match(await starters.nth(4).textContent(), /eVTOL blade geometry and hover power/)
   await input.fill('Compare')
   await page.getByRole('button', { name: /Mention selected part|提及当前部件/ }).click()
   assert.equal(await input.inputValue(), `Compare ${selected.name}`)
@@ -594,6 +608,43 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   await ui.getByTestId('wb-question-submit').click()
   await ui.getByTestId('wb-answer-note').waitFor()
   assert.deepEqual(answers.map(answer => answer.selected), [['small']])
+  const recoveryCard = title => ui.getByTestId('error-recovery-card').filter({ hasText: title })
+  emit('error', { code: 'PROVIDER_PAYMENT_REQUIRED', provider_http_status: 402 }, 'payment-run')
+  const payment = recoveryCard('Model account requires payment')
+  await payment.getByRole('button', { name: 'Open Provider settings' }).click()
+  await page.getByTestId('provider-card').waitFor()
+  await page.getByTestId('wb-nav-chat').click()
+
+  emit('task_suspended', { code: 'HOST_OFFLINE', status: 'waiting_browser' }, 'offline-run')
+  const offline = recoveryCard('Browser engine disconnected')
+  await offline.waitFor()
+  const beforeReconnect = sockets.length
+  sockets.at(-1).close()
+  await offline.getByRole('button', { name: 'Reconnect browser engine' }).click()
+  await offline.getByRole('status').waitFor()
+  assert.equal(sockets.length, beforeReconnect + 1)
+
+  emit('task_suspended', { code: 'TOOL_BUDGET', status: 'paused' }, 'budget-run')
+  await recoveryCard('Task budget exhausted').getByRole('button', { name: 'Use Standard and narrow the scope' }).click()
+  assert.equal(await depth.getByRole('button', { name: 'Standard' }).getAttribute('aria-pressed'), 'true')
+  assert.match(await input.inputValue(), /Check the remaining budget/)
+  assert.equal(turns.length, 1)
+  await input.fill('')
+
+  emit('tool_result', { tool: 'vsp_analyze', ok: true, data: {
+    digest: { convergence_hint: { status: 'unconverged' } },
+  } }, 'convergence-run')
+  await recoveryCard('Standard convergence not reached').getByRole('button', { name: 'Retry with VLM' }).click()
+  assert.match(await input.inputValue(), /same frozen model and conditions/)
+  assert.equal(turns.length, 1)
+  await input.fill('')
+
+  emit('tool_result', { tool: 'vsp_analyze', ok: false, data: { code: 'WASM_OOM' } }, 'memory-run')
+  await recoveryCard('Browser solver ran out of memory').waitFor()
+  await page.evaluate(async () => (await import('/src/i18n/index.ts')).useLocale.getState().setLocale('zh'))
+  await recoveryCard('浏览器求解内存不足').getByRole('button', { name: '预填重试建议' }).click()
+  assert.match(await input.inputValue(), /把分析拆成单项顺序运行/)
+  assert.equal(turns.length, 1)
   assert.deepEqual(pageErrors, [], 'Browser page errors must stay empty')
   const fatalConsoleErrors = consoleErrors.filter(message =>
     !message.includes("ws://127.0.0.1:8765/ws/host") &&
@@ -632,6 +683,8 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
     workspace_delivery_open_locate_download: true,
     persisted_native_geometry_count: persistedAfter.geometryCount,
     recommended_question_explicit_submit: true,
+    aerospace_starters: 5,
+    localized_recovery_actions: ['provider', 'reconnect', 'standard', 'vlm', 'wasm_memory'],
     browser_page_errors: pageErrors,
     browser_console_errors: fatalConsoleErrors,
     optional_agent_backend_offline_events: consoleErrors.length - fatalConsoleErrors.length,

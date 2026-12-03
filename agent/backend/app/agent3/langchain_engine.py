@@ -484,7 +484,8 @@ class LangChainRuntime(Runtime):
             waiting = isinstance(error, WaitingForBrowser)
             status = "waiting_browser" if waiting else "paused"
             self.store.finish_execution(thread.id, run.id, "cancelled", status, reason=str(error),
-                                        task_status=status, checkpoint={"suspension_reason": str(error)})
+                                        task_status=status, checkpoint={"suspension_reason": str(error)},
+                                        failure_details={"code": "HOST_OFFLINE" if waiting else "TASK_BUDGET"})
             return
         from app.models.provider_failure import classify
 

@@ -383,6 +383,11 @@ class ThreadsRepo:
                     {**(failure_details or {}), "message": reason},
                     run_id,
                 )
+            elif thread_status in {"paused", "waiting_browser"} and failure_details:
+                self._append_event(
+                    connection, thread_id, "task_suspended",
+                    {**failure_details, "status": thread_status, "message": reason}, run_id,
+                )
             self._append_event(
                 connection,
                 thread_id,

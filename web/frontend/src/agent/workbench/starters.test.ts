@@ -6,7 +6,7 @@ const l = (_cn: string, en: string) => en
 describe('contextual workbench starters', () => {
   it('prioritizes idea generation for an empty model', () => {
     expect(workbenchStarters({ geometryCount: 0, l }).map(item => item.id)).toEqual([
-      'concept', 'diagnose', 'aero', 'study', 'export',
+      'concept', 'tailless', 'supersonic', 'evtol', 'redesign',
     ])
   })
 
@@ -17,10 +17,13 @@ describe('contextual workbench starters', () => {
     expect(starters[0].id).toBe('optimize-selected')
     expect(starters[0].label).toContain('Main wing')
     expect(starters[0].prompt).toContain('wing-1')
-    expect(starters[1].id).toBe('diagnose')
+    expect(starters).toHaveLength(5)
+    expect(starters[0].prompt).toMatch(/mass and aerodynamics/)
   })
 
-  it('puts current-model diagnosis first when no part is selected', () => {
-    expect(workbenchStarters({ geometryCount: 1, l })[0].id).toBe('diagnose')
+  it('puts redesign first for an open model and localizes all five scenarios', () => {
+    const starters = workbenchStarters({ geometryCount: 1, l: cn => cn })
+    expect(starters.map(item => item.id)).toEqual(['redesign', 'concept', 'tailless', 'supersonic', 'evtol'])
+    expect(starters.every(item => /[\u3400-\u9fff]/.test(item.label) && /[\u3400-\u9fff]/.test(item.prompt))).toBe(true)
   })
 })

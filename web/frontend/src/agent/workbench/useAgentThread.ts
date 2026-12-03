@@ -46,6 +46,7 @@ export function useAgentThread({
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [sendError, setSendError] = useState<unknown>()
   const [view, setView] = useState<'chat' | 'resources' | 'activity'>('chat')
   const resources = useAgentResources(projectId, open, view)
   const { usage, setUsage, startUpload } = resources
@@ -126,6 +127,7 @@ export function useAgentThread({
     }
   }
   const selectThread = (next: A3Thread, history: A3Event[] = []) => {
+    setSendError(undefined)
     threadGeneration.current++
     activeThreadId.current = next.id
     cursors.current.set(next.id, history.at(-1)?.seq ?? 0)
@@ -465,6 +467,7 @@ export function useAgentThread({
     setRunActive(true)
     setError('')
     const cursor = cursorFor(threadId)
+    setSendError(undefined)
     try {
       delivery.uiContext = prior?.id === id ? prior.uiContext : await captureBrowserContext()
       const { message: confirmed, status } = await agent3.turn(threadId, text, id, attachmentIds, delivery.uiContext, effort)
@@ -494,6 +497,7 @@ export function useAgentThread({
       setPendingUser(failed)
       setDraft((current) => current || text)
       setError(caught instanceof Error ? caught.message : String(caught))
+      setSendError(caught)
     } finally {
       sending.current = false
       setBusy(false)
@@ -642,6 +646,7 @@ export function useAgentThread({
     setDraft,
     busy,
     error,
+    sendError,
     setError,
     view,
     setView,

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { startAgentBridge } from './bridge'
+import { reconnectAgentBridge, startAgentBridge } from './bridge'
 import { IsolatedEnginePool } from './isolated/pool'
 
 const mocks = vi.hoisted(() => ({ read: vi.fn(), workspace: vi.fn(), design: vi.fn() }))
@@ -49,6 +49,15 @@ beforeEach(() => {
 afterEach(() => { dispose(); vi.useRealTimers(); vi.unstubAllGlobals() })
 
 describe('Agent bridge request lifecycle', () => {
+  it('reconnects a closed socket immediately without duplicating an already open bridge', async () => {
+    reconnectAgentBridge()
+    expect(Socket.opened).toHaveLength(1)
+    socket.close()
+    reconnectAgentBridge()
+    expect(Socket.opened).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(Socket.opened).toHaveLength(2)
+  })
   it('aborts the active native worker and VSPAERO child synchronously on a socket cancellation', async () => {
     const alive = new Set<object>()
     const create = () => {

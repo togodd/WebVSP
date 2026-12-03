@@ -21,7 +21,10 @@ export interface BridgeOptions {
   url?: string
 }
 
-
+let reconnectActiveBridge: (() => void) | undefined
+export function reconnectAgentBridge(): void {
+  reconnectActiveBridge?.()
+}
 
 /** Execute one API call in the page's Python session and return its value. */
 async function runBridgeCall(api: string, args: Record<string, unknown>): Promise<unknown> {
@@ -158,9 +161,16 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
     connection.onerror = () => connection.close()
   }
 
+  const reconnect = () => {
+    if (closed || socket !== null) return
+    clearTimeout(retry)
+    open()
+  }
+  reconnectActiveBridge = reconnect
   open()
   return () => {
     closed = true
+    if (reconnectActiveBridge === reconnect) reconnectActiveBridge = undefined
     if (retry) clearTimeout(retry)
     for (const controller of controllers) controller.abort()
     socket?.close()
