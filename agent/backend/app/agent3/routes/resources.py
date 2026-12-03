@@ -16,6 +16,8 @@ from app.agent3.routes.schemas import (
     SearchIn,
     SkillInstallIn,
     SkillActionIn,
+    SkillCreateIn,
+    SkillToggleIn,
     AssetIn,
     AssetFromProjectIn,
     MemoryIn,
@@ -35,6 +37,15 @@ async def _read_upload(file: UploadFile, limit: int, message: str) -> bytes:
     if len(data) > limit:
         raise HTTPException(status_code=413, detail={"code": "PAYLOAD_TOO_LARGE", "message": message})
     return data
+
+
+def _skill_http(error: Exception, *, fallback: int = 422) -> HTTPException:
+    if isinstance(error, skills.SkillPolicyError):
+        return HTTPException(
+            status_code=error.status_code,
+            detail={"code": error.code, "message": str(error)},
+        )
+    return HTTPException(status_code=fallback, detail={"code": "SKILL_INVALID", "message": str(error)[:300]})
 
 
 def build_router() -> APIRouter:
@@ -105,16 +116,89 @@ def build_router() -> APIRouter:
             )
         return result
 
+    def _installed_skill(store: Any, project_id: str, skill_id: str) -> dict[str, Any]:
+        for item in skills.list_skills(store, project_id, include_archived=True):
+            if item["id"] == skill_id:
+                return item
+        raise HTTPException(
+            status_code=500,
+            detail={"code": "SKILL_LOOKUP_FAILED", "message": "Skill 已安装但无法读回"},
+        )
+
+    def _install_uploaded(
+        store: Any, project_id: str, permanent: Path, auto_enable: bool
+    ) -> dict[str, Any]:
+        result = skills.install(store, project_id, permanent, enable=False)
+        if not auto_enable:
+            return {**result, "builtin": False, "readonly": False, "source": "custom"}
+        if result.get("scripts"):
+            return {
+                **result,
+                "builtin": False,
+                "readonly": False,
+                "source": "custom",
+                "message": "包含脚本，仅支持纯方法文档；已保留为待校验状态。",
+            }
+        trial = skills.trial(store, project_id, result["name"])
+        if not trial.get("passed"):
+            return {
+                **result,
+                "builtin": False,
+                "readonly": False,
+                "source": "custom",
+                "message": "包校验未通过，已保留为待校验状态。",
+            }
+        skills.enable(store, project_id, result["name"])
+        return _installed_skill(store, project_id, result["id"])
+
     @router.post("/skills/upload")
     async def upload_skill(
-        project_id: str, request: Request, file: UploadFile = File(...)
+        project_id: str,
+        request: Request,
+        file: UploadFile = File(...),
+        auto_enable: bool = True,
     ) -> dict[str, Any]:
         state, store = ctx(request)
-        if Path(file.filename or "").suffix.lower() != ".zip":
+        suffix = Path(file.filename or "").suffix.lower()
+        if suffix not in (".md", ".markdown", ".zip"):
             raise HTTPException(
                 status_code=415,
-                detail={"code": "UNSUPPORTED_TYPE", "message": "Skill 需要上传 zip 包"},
+                detail={"code": "UNSUPPORTED_TYPE", "message": "Skill 支持 .md、.markdown 或 .zip"},
             )
+        if suffix in (".md", ".markdown"):
+            raw = await _read_upload(file, 256 * 1024, "Skill Markdown 超过 256 KiB")
+            try:
+                text = raw.decode("utf-8")
+            except UnicodeDecodeError as error:
+                raise HTTPException(
+                    status_code=422,
+                    detail={"code": "SKILL_INVALID", "message": "Skill Markdown 必须是 UTF-8"},
+                ) from error
+            permanent = _uploads_dir(state) / project_id / new_id("skill_")
+            permanent.mkdir(parents=True, exist_ok=True)
+            try:
+                if text.startswith("---"):
+                    (permanent / "SKILL.md").write_text(text, encoding="utf-8")
+                else:
+                    name = skills._slug_name(file.filename or "skill.md")
+                    if not skills.NAME.match(name) or not 2 <= len(name) <= 64:
+                        raise ValueError("文件名需能转换为 2–64 位小写 kebab-case 名称")
+                    first = next((line.strip().lstrip("#").strip() for line in text.splitlines()
+                                  if line.strip()), "")
+                    description = (first or f"Methods imported from {Path(file.filename or 'skill.md').name}")[:300]
+                    (permanent / "SKILL.md").write_text(
+                        skills.build_skill_document(name, description, text), encoding="utf-8"
+                    )
+                result = _install_uploaded(store, project_id, permanent, auto_enable)
+            except skills.SkillPolicyError as error:
+                shutil.rmtree(permanent, ignore_errors=True)
+                raise _skill_http(error, fallback=error.status_code) from error
+            except (OSError, ValueError) as error:
+                shutil.rmtree(permanent, ignore_errors=True)
+                raise _skill_http(error) from error
+            result["path"] = str(permanent)
+            return result
+
         work = Path(tempfile.mkdtemp(prefix="skill-upload-"))
         archive = work / "skill.zip"
         archive.write_bytes(await _read_upload(file, MAX_SKILL_ZIP_BYTES, "Skill zip 超过 20 MiB"))
@@ -143,17 +227,36 @@ def build_router() -> APIRouter:
                 raise ValueError("zip 根目录需要 SKILL.md")
             permanent.mkdir(parents=True, exist_ok=True)
             shutil.copytree(package, permanent, dirs_exist_ok=True)
-            result = skills.install(store, project_id, permanent)
-        except (ValueError, zipfile.BadZipFile) as error:
+            result = _install_uploaded(store, project_id, permanent, auto_enable)
+        except skills.SkillPolicyError as error:
             shutil.rmtree(work, ignore_errors=True)
             shutil.rmtree(permanent, ignore_errors=True)
-            raise HTTPException(
-                status_code=422,
-                detail={"code": "SKILL_INVALID", "message": str(error)[:300]},
-            )
+            raise _skill_http(error, fallback=error.status_code) from error
+        except (OSError, ValueError, zipfile.BadZipFile) as error:
+            shutil.rmtree(work, ignore_errors=True)
+            shutil.rmtree(permanent, ignore_errors=True)
+            raise _skill_http(error) from error
         shutil.rmtree(work, ignore_errors=True)
         result["path"] = str(permanent)
         return result
+
+    @router.post("/skills/create")
+    def create_skill(body: SkillCreateIn, request: Request) -> dict[str, Any]:
+        state, store = ctx(request)
+        try:
+            return skills.create_inline_skill(
+                store,
+                _uploads_dir(state),
+                body.project_id,
+                name=body.name,
+                description=body.description,
+                body=body.body,
+                auto_enable=body.auto_enable,
+            )
+        except skills.SkillPolicyError as error:
+            raise _skill_http(error, fallback=error.status_code) from error
+        except (OSError, ValueError) as error:
+            raise _skill_http(error) from error
 
     @router.post("/assets/upload")
     async def upload_asset(
@@ -209,6 +312,15 @@ def build_router() -> APIRouter:
     @router.post("/knowledge/remove")
     def remove_source(source_id: str, request: Request) -> dict[str, Any]:
         _, store = ctx(request)
+        with store._connect() as connection:
+            row = connection.execute(
+                "SELECT project_id FROM a3_knowledge_sources WHERE id = ?", (source_id,)
+            ).fetchone()
+        if row is not None and row["project_id"] == knowledge.REFERENCE_PROJECT:
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "REFERENCE_SOURCE_IMMUTABLE", "message": "系统参考库资料为只读，不能移除。"},
+            )
         knowledge.remove(store, source_id)
         return {
             "source_id": source_id,
@@ -217,22 +329,28 @@ def build_router() -> APIRouter:
 
     @router.get("/knowledge/sources")
     def list_sources(
-        project_id: str, request: Request, include_reference: bool = False
+        project_id: str,
+        request: Request,
+        include_reference: bool = False,
+        include_inactive: bool = False,
     ) -> list[dict[str, Any]]:
         _, store = ctx(request)
+        query = (
+            "SELECT id, collection, project_id, path, status, generation, created_at"
+            " FROM a3_knowledge_sources WHERE project_id"
+        )
+        params: list[Any] = []
+        if include_reference:
+            query += " IN (?, ?)"
+            params.extend((project_id, knowledge.REFERENCE_PROJECT))
+        else:
+            query += " = ?"
+            params.append(project_id)
+        if not include_inactive:
+            query += " AND status = 'active'"
+        query += " ORDER BY created_at DESC"
         with store._connect() as connection:
-            if include_reference:
-                rows = connection.execute(
-                    "SELECT id, collection, project_id, path, status, generation, created_at"
-                    " FROM a3_knowledge_sources WHERE project_id IN (?, ?) ORDER BY created_at DESC",
-                    (project_id, knowledge.REFERENCE_PROJECT),
-                ).fetchall()
-            else:
-                rows = connection.execute(
-                    "SELECT id, collection, project_id, path, status, generation, created_at"
-                    " FROM a3_knowledge_sources WHERE project_id = ? ORDER BY created_at DESC",
-                    (project_id,),
-                ).fetchall()
+            rows = connection.execute(query, params).fetchall()
         return [dict(row) for row in rows]
 
     @router.post("/knowledge/search")
@@ -253,14 +371,18 @@ def build_router() -> APIRouter:
             return skills.install(
                 store, body.project_id, store.resolve_data_path(body.path), body.enable
             )
+        except skills.SkillPolicyError as error:
+            raise _skill_http(error, fallback=error.status_code) from error
         except (OSError, ValueError) as error:
-            raise HTTPException(status_code=422, detail=str(error)) from error
+            raise _skill_http(error) from error
 
     @router.post("/skills/trial")
     def trial_skill(body: SkillActionIn, request: Request) -> dict[str, Any]:
         _, store = ctx(request)
         try:
             return skills.trial(store, body.project_id, body.name)
+        except skills.SkillPolicyError as error:
+            raise _skill_http(error, fallback=error.status_code) from error
         except ValueError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
 
@@ -277,18 +399,65 @@ def build_router() -> APIRouter:
         _, store = ctx(request)
         try:
             return skills.enable(store, body.project_id, body.name)
+        except skills.SkillPolicyError as error:
+            raise _skill_http(error, fallback=error.status_code) from error
         except ValueError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
 
     @router.post("/skills/revoke")
     def revoke_skill(body: SkillActionIn, request: Request) -> dict[str, Any]:
         _, store = ctx(request)
-        return skills.revoke(store, body.project_id, body.name)
+        try:
+            return skills.revoke(store, body.project_id, body.name)
+        except skills.SkillPolicyError as error:
+            raise _skill_http(error, fallback=error.status_code) from error
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
 
     @router.get("/skills")
-    def list_skills(project_id: str, request: Request) -> list[dict[str, Any]]:
+    def list_skills(
+        project_id: str, request: Request, include_archived: bool = False
+    ) -> list[dict[str, Any]]:
         _, store = ctx(request)
-        return skills.list_skills(store, project_id)
+        return skills.list_skills(store, project_id, include_archived=include_archived)
+
+    @router.get("/skills/{skill_id}/content")
+    def skill_content(
+        skill_id: str, project_id: str, request: Request
+    ) -> dict[str, Any]:
+        _, store = ctx(request)
+        try:
+            return skills.read_skill_content(store, project_id, skill_id)
+        except skills.SkillPolicyError as error:
+            raise _skill_http(error, fallback=error.status_code) from error
+        except (OSError, ValueError) as error:
+            raise _skill_http(error) from error
+
+    @router.post("/skills/{skill_id}/toggle")
+    def toggle_skill(
+        skill_id: str, body: SkillToggleIn, request: Request
+    ) -> dict[str, Any]:
+        _, store = ctx(request)
+        try:
+            return skills.set_custom_skill_enabled(
+                store, body.project_id, skill_id, body.enabled
+            )
+        except skills.SkillPolicyError as error:
+            raise _skill_http(error, fallback=error.status_code) from error
+        except (OSError, ValueError) as error:
+            raise _skill_http(error) from error
+
+    @router.delete("/skills/{skill_id}")
+    def delete_skill(
+        skill_id: str, project_id: str, request: Request
+    ) -> dict[str, Any]:
+        _, store = ctx(request)
+        try:
+            return skills.delete_custom_skill(store, project_id, skill_id)
+        except skills.SkillPolicyError as error:
+            raise _skill_http(error, fallback=error.status_code) from error
+        except (OSError, ValueError) as error:
+            raise _skill_http(error) from error
 
     @router.post("/assets")
     def add_asset(body: AssetIn, request: Request) -> dict[str, Any]:
@@ -371,7 +540,12 @@ def build_router() -> APIRouter:
     @router.post("/memory")
     def propose_memory(body: MemoryIn, request: Request) -> dict[str, Any]:
         _, store = ctx(request)
-        item = MemoryItem(project_id=body.project_id, kind=body.kind, text=body.text)  # type: ignore[arg-type]
+        item = MemoryItem(
+            project_id=body.project_id,
+            kind=body.kind,
+            text=body.text,
+            status="approved" if body.auto_approve else "proposed",
+        )
         return store.save_memory(item).model_dump(mode="json")
 
     @router.get("/memory")

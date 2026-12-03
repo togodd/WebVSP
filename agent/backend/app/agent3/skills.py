@@ -20,6 +20,18 @@ from app.agent3.models import new_id
 from app.agent3.store import AgentStore
 
 NAME = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+MAX_INLINE_BODY_BYTES = 24_000
+MAX_DESCRIPTION_CHARS = 300
+
+
+class SkillPolicyError(ValueError):
+    """A skill write was refused by an immutable-name or ownership policy."""
+
+    def __init__(self, code: str, message: str, status_code: int = 403):
+        super().__init__(message)
+        self.code = code
+        self.status_code = status_code
+
 
 # Historical Python sources can be stored and reviewed. Current methods never
 # execute package scripts; trial/enable enforce that policy separately.
@@ -80,6 +92,58 @@ def _is_builtin_path(store: AgentStore, target_root: Path, raw: str) -> bool:
     return any(_is_under(target_root, path) for path in _builtin_candidates(store, raw))
 
 
+def _builtin_source() -> Path:
+    """Return the bundled skill source directory for this checkout or image."""
+    module = Path(__file__).resolve()
+    sources = (module.parents[3] / "skills", module.parents[2] / "skills")
+    return next(
+        (path for path in sources if (path / "aircraft-concept-design" / "SKILL.md").is_file()),
+        sources[0],
+    )
+
+
+def _is_builtin_row(row: Any) -> bool:
+    return str(row["project_id"]) == "reference"
+
+
+def _builtin_names(store: AgentStore) -> set[str]:
+    """Names reserved by the trusted catalogue, including not-yet-migrated installs."""
+    names = {
+        path.name
+        for path in _builtin_source().iterdir()
+        if (path / "SKILL.md").is_file()
+    } if _builtin_source().is_dir() else set()
+    with store._connect() as connection:
+        rows = connection.execute(
+            "SELECT DISTINCT name FROM a3_skills"
+            " WHERE project_id = 'reference' AND enabled = 1 AND state != 'archived'"
+        ).fetchall()
+    names.update(row["name"] for row in rows)
+    return names
+
+
+def _reserved_name(name: str) -> SkillPolicyError:
+    return SkillPolicyError(
+        "BUILTIN_SKILL_NAME_RESERVED",
+        f"系统内置 Skill「{name}」不可覆盖，请使用其他名称。",
+        status_code=409,
+    )
+
+
+def _immutable(name: str) -> SkillPolicyError:
+    return SkillPolicyError(
+        "BUILTIN_SKILL_IMMUTABLE",
+        f"系统内置 Skill「{name}」为只读锁定，不能修改、停用或删除。",
+        status_code=403,
+    )
+
+
+def _skill_entry(store: AgentStore, project_id: str, skill_id: str) -> dict[str, Any]:
+    for item in list_skills(store, project_id, include_archived=True):
+        if item["id"] == skill_id:
+            return item
+    raise SkillPolicyError("SKILL_NOT_FOUND", "未找到该 Skill", 404)
+
 
 def _prune_builtin_history(store: AgentStore, target_root: Path, bundled: set[str]) -> None:
     """Archive generated versions so existing digest pins remain reviewable/loadable.
@@ -98,9 +162,7 @@ def _prune_builtin_history(store: AgentStore, target_root: Path, bundled: set[st
 
 def ensure_builtin_skills(store: AgentStore) -> None:
     """Publish trusted, method-only packages bundled with this installation."""
-    module = Path(__file__).resolve()
-    sources = (module.parents[3] / "skills", module.parents[2] / "skills")
-    source = next((path for path in sources if (path / "aircraft-concept-design" / "SKILL.md").is_file()), sources[0])
+    source = _builtin_source()
     target_root = store.path.parent / "builtin-skills"
     target_root.mkdir(exist_ok=True)
     # Publish every bundled package: a hardcoded list silently drops new skills.
@@ -317,6 +379,8 @@ def model_sections(body: str, section: int | str | None = None) -> dict[str, Any
 def install(store: AgentStore, project_id: str, skill_dir: Path, enable: bool = False) -> dict[str, Any]:
     validate_package(skill_dir)
     manifest = parse_skill(skill_dir / "SKILL.md")
+    if manifest["name"] in _builtin_names(store):
+        raise _reserved_name(manifest["name"])
     if enable:
         # Enabling requires a passing trial first; installation alone grants nothing.
         raise ValueError("安装后先试跑包校验，通过后再启用")
@@ -385,18 +449,28 @@ def load_reference(skill_dir: Path, relative: str) -> dict[str, Any]:
     }
 
 
-def list_skills(store: AgentStore, project_id: str) -> list[dict[str, Any]]:
+def list_skills(
+    store: AgentStore, project_id: str, *, include_archived: bool = False
+) -> list[dict[str, Any]]:
+    query = "SELECT * FROM a3_skills WHERE project_id IN (?, 'reference')"
+    if not include_archived:
+        query += " AND state != 'archived'"
+    query += " ORDER BY CASE WHEN project_id='reference' THEN 1 ELSE 0 END, name, rowid DESC"
     with store._connect() as connection:
-        rows = connection.execute(
-            "SELECT * FROM a3_skills WHERE project_id IN (?, 'reference')"
-            " ORDER BY CASE WHEN project_id='reference' THEN 1 ELSE 0 END, name, rowid DESC", (project_id,)).fetchall()
+        rows = connection.execute(query, (project_id,)).fetchall()
     out = []
     for row in rows:
         item = dict(row)
-        item["shared"] = row["project_id"] == "reference"
+        builtin = _is_builtin_row(row)
+        item["shared"] = builtin
+        item["builtin"] = builtin
+        item["readonly"] = builtin
+        item["source"] = "builtin" if builtin else "custom"
+        item["enabled"] = bool(row["enabled"])
         item["permissions"] = json.loads(item.get("permissions") or "[]")
         directory = store.resolve_data_path(row["path"])
         item["path"] = str(directory)
+        item.setdefault("description", "")
         try:
             manifest = parse_skill(directory / "SKILL.md", allow_retired=True)
             item["description"] = manifest["description"]
@@ -437,9 +511,11 @@ def trial(store: AgentStore, project_id: str, name: str) -> dict[str, Any]:
     """Validate the installed method package; never fabricate engineering trials."""
     with store._connect() as connection:
         row = connection.execute(
-            "SELECT * FROM a3_skills WHERE project_id IN (?, 'reference') AND name = ?"
+            "SELECT * FROM a3_skills WHERE project_id = ? AND name = ?"
             " ORDER BY rowid DESC LIMIT 1", (project_id, name)).fetchone()
         if row is None:
+            if name in _builtin_names(store):
+                raise _immutable(name)
             raise ValueError(f"No installed Skill named {name}")
         directory = store.resolve_data_path(row['path'])
         validate_package(directory)
@@ -459,9 +535,11 @@ def trial(store: AgentStore, project_id: str, name: str) -> dict[str, Any]:
 def enable(store: AgentStore, project_id: str, name: str) -> dict[str, Any]:
     with store._connect() as connection:
         row = connection.execute(
-            "SELECT * FROM a3_skills WHERE project_id IN (?, 'reference') AND name = ?"
+            "SELECT * FROM a3_skills WHERE project_id = ? AND name = ?"
             " AND state = 'trialled' ORDER BY rowid DESC LIMIT 1", (project_id, name)).fetchone()
         if row is None:
+            if name in _builtin_names(store):
+                raise _immutable(name)
             raise ValueError("先试跑包校验，通过后才能启用")
         directory = store.resolve_data_path(row["path"])
         manifest = parse_skill(directory / "SKILL.md")
@@ -469,7 +547,7 @@ def enable(store: AgentStore, project_id: str, name: str) -> dict[str, Any]:
         if manifest["digest"] != row["digest"] or list_scripts(directory):
             raise ValueError("Skill package changed or contains executable scripts; validate it again.")
         connection.execute("UPDATE a3_skills SET enabled = 0"
-                           " WHERE project_id IN (?, 'reference') AND name = ?", (project_id, name))
+                           " WHERE project_id = ? AND name = ?", (project_id, name))
         connection.execute("UPDATE a3_skills SET enabled = 1, state = 'enabled' WHERE id = ?",
                            (row["id"],))
     return {"name": name, "enabled": True, "id": row["id"], "digest": row["digest"]}
@@ -477,9 +555,185 @@ def enable(store: AgentStore, project_id: str, name: str) -> dict[str, Any]:
 
 def revoke(store: AgentStore, project_id: str, name: str) -> dict[str, Any]:
     with store._connect() as connection:
-        connection.execute("UPDATE a3_skills SET enabled = 0, state = 'revoked'"
-                           " WHERE project_id IN (?, 'reference') AND name = ?", (project_id, name))
+        row = connection.execute(
+            "SELECT id FROM a3_skills WHERE project_id = ? AND name = ?"
+            " ORDER BY rowid DESC LIMIT 1", (project_id, name)).fetchone()
+        if row is None:
+            if name in _builtin_names(store):
+                raise _immutable(name)
+        else:
+            connection.execute("UPDATE a3_skills SET enabled = 0, state = 'revoked'"
+                               " WHERE project_id = ? AND name = ?", (project_id, name))
     return {"name": name, "enabled": False}
+
+
+def _skill_row(store: AgentStore, skill_id: str) -> Any:
+    with store._connect() as connection:
+        return connection.execute(
+            "SELECT * FROM a3_skills WHERE id = ?", (skill_id,)
+        ).fetchone()
+
+
+def build_skill_document(name: str, description: str, body: str) -> str:
+    """Build a SKILL.md without allowing frontmatter injection through the form."""
+    return (
+        "---\n"
+        f"name: {name}\n"
+        f"description: {json.dumps(description, ensure_ascii=False)}\n"
+        "version: 1.0.0\n"
+        "allowed-tools: []\n"
+        "---\n\n"
+        f"{body.strip()}\n"
+    )
+
+
+def _slug_name(filename: str) -> str:
+    stem = Path(filename or "skill.md").stem.lower()
+    name = re.sub(r"[^a-z0-9]+", "-", stem).strip("-")
+    return name[:64].strip("-")
+
+
+def create_inline_skill(
+    store: AgentStore,
+    uploads_root: Path,
+    project_id: str,
+    *,
+    name: str,
+    description: str,
+    body: str,
+    auto_enable: bool = True,
+) -> dict[str, Any]:
+    name = name.strip()
+    description = description.strip()
+    body = body.strip()
+    if not NAME.match(name) or not 2 <= len(name) <= 64:
+        raise SkillPolicyError(
+            "SKILL_NAME_INVALID",
+            "Skill 名称必须为 2–64 位小写 kebab-case（字母、数字和连字符）。",
+            422,
+        )
+    if name in _builtin_names(store):
+        raise _reserved_name(name)
+    if not description or len(description) > MAX_DESCRIPTION_CHARS:
+        raise SkillPolicyError("SKILL_DESCRIPTION_INVALID", "适用场景需为 1–300 个字符。", 422)
+    if not body:
+        raise SkillPolicyError("SKILL_BODY_REQUIRED", "方法正文不能为空。", 422)
+    if len(body.encode("utf-8")) > MAX_INLINE_BODY_BYTES:
+        raise SkillPolicyError("SKILL_BODY_TOO_LARGE", "方法正文不能超过 24,000 字节。", 422)
+    directory = uploads_root / project_id / new_id("skill_")
+    directory.mkdir(parents=True, exist_ok=False)
+    (directory / "SKILL.md").write_text(
+        build_skill_document(name, description, body), encoding="utf-8"
+    )
+    installed = None
+    try:
+        installed = install(store, project_id, directory, enable=False)
+        if auto_enable:
+            trial_result = trial(store, project_id, name)
+            if not trial_result.get("passed"):
+                raise SkillPolicyError(
+                    "SKILL_TRIAL_FAILED",
+                    "Skill 包校验未通过，已保留为待校验状态。",
+                    422,
+                )
+            enable(store, project_id, name)
+        return _skill_entry(store, project_id, installed["id"])
+    except Exception:
+        shutil.rmtree(directory, ignore_errors=True)
+        if installed is not None:
+            with store._connect() as connection:
+                connection.execute("DELETE FROM a3_skills WHERE id = ?", (installed["id"],))
+        raise
+
+
+def set_custom_skill_enabled(
+    store: AgentStore, project_id: str, skill_id: str, enabled: bool
+) -> dict[str, Any]:
+    row = _skill_row(store, skill_id)
+    if row is None:
+        raise SkillPolicyError("SKILL_NOT_FOUND", "未找到该 Skill", 404)
+    if _is_builtin_row(row):
+        raise _immutable(row["name"])
+    if row["project_id"] != project_id:
+        raise SkillPolicyError("SKILL_NOT_FOUND", "未找到该 Skill", 404)
+    if enabled:
+        directory = store.resolve_data_path(row["path"])
+        try:
+            validate_package(directory)
+            manifest = parse_skill(directory / "SKILL.md")
+        except (OSError, ValueError) as error:
+            raise SkillPolicyError("SKILL_INVALID", str(error)[:300], 422) from error
+        if list_scripts(directory):
+            raise SkillPolicyError(
+                "SKILL_HAS_SCRIPTS", "包含脚本的 Skill 仅支持安装后手动审阅，不能自动启用。", 422
+            )
+        if manifest["digest"] != row["digest"]:
+            raise SkillPolicyError("SKILL_DIGEST_MISMATCH", "Skill 包已变化，请重新上传。", 409)
+        with store._connect() as connection:
+            connection.execute(
+                "UPDATE a3_skills SET enabled = 0 WHERE project_id = ? AND name = ?",
+                (project_id, row["name"]),
+            )
+            connection.execute(
+                "UPDATE a3_skills SET enabled = 1, state = 'enabled' WHERE id = ?",
+                (skill_id,),
+            )
+    else:
+        with store._connect() as connection:
+            connection.execute(
+                "UPDATE a3_skills SET enabled = 0, state = 'revoked' WHERE id = ?",
+                (skill_id,),
+            )
+    return _skill_entry(store, project_id, skill_id)
+
+
+def delete_custom_skill(
+    store: AgentStore, project_id: str, skill_id: str
+) -> dict[str, Any]:
+    row = _skill_row(store, skill_id)
+    if row is None:
+        raise SkillPolicyError("SKILL_NOT_FOUND", "未找到该 Skill", 404)
+    if _is_builtin_row(row):
+        raise _immutable(row["name"])
+    if row["project_id"] != project_id:
+        raise SkillPolicyError("SKILL_NOT_FOUND", "未找到该 Skill", 404)
+    directory = store.resolve_data_path(row["path"])
+    with store._connect() as connection:
+        connection.execute("DELETE FROM a3_skills WHERE id = ?", (skill_id,))
+        remaining = connection.execute(
+            "SELECT 1 FROM a3_skills WHERE path = ? LIMIT 1", (row["path"],)
+        ).fetchone()
+    uploads = store.path.parent / "uploads"
+    if remaining is None and _is_under(uploads, directory) and directory != uploads.resolve():
+        shutil.rmtree(directory, ignore_errors=True)
+    return {"deleted": skill_id, "name": row["name"]}
+
+
+def read_skill_content(
+    store: AgentStore, project_id: str, skill_id: str
+) -> dict[str, Any]:
+    with store._connect() as connection:
+        row = connection.execute(
+            "SELECT * FROM a3_skills WHERE id = ? AND project_id IN (?, 'reference')",
+            (skill_id, project_id),
+        ).fetchone()
+    if row is None:
+        raise SkillPolicyError("SKILL_NOT_FOUND", "未找到该 Skill", 404)
+    directory = store.resolve_data_path(row["path"])
+    raw = (directory / "SKILL.md").read_text(encoding="utf-8")
+    manifest = parse_skill(directory / "SKILL.md", allow_retired=True)
+    builtin = _is_builtin_row(row)
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "version": row["version"],
+        "builtin": builtin,
+        "readonly": builtin,
+        "description": manifest["description"],
+        "body": manifest["body"][:32_000],
+        "references": list_references(directory),
+        "raw_bytes": len(raw.encode("utf-8")),
+    }
 
 
 def load(store: AgentStore, project_id: str, name: str,

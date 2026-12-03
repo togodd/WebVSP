@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, ConfigDict, model_validator
 from app.models.reasoning import TurnReasoningEffort
@@ -122,6 +122,19 @@ class SkillActionIn(BaseModel):
     name: str
 
 
+class SkillCreateIn(BaseModel):
+    project_id: str
+    name: str = Field(min_length=2, max_length=64)
+    description: str = Field(min_length=1, max_length=300)
+    body: str = Field(min_length=1, max_length=24000)
+    auto_enable: bool = True
+
+
+class SkillToggleIn(BaseModel):
+    project_id: str
+    enabled: bool
+
+
 class AssetIn(BaseModel):
     project_id: str
     name: str
@@ -165,5 +178,6 @@ class ProviderIn(BaseModel):
 
 class MemoryIn(BaseModel):
     project_id: str
-    text: str = Field(min_length=1)
-    kind: str = "preference"
+    kind: Literal["preference", "decision", "assumption", "rejected", "fact"] = "preference"
+    text: str = Field(min_length=1, max_length=1000)
+    auto_approve: bool = False

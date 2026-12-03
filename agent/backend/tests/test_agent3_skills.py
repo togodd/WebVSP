@@ -420,3 +420,150 @@ def test_native_modeling_skill_documents_current_core_signatures():
         signature = next(line.removeprefix('vk.') for line in text.splitlines() if line.startswith(f'vk.{name}('))
         documented = ast.parse(f'def {signature}: ...').body[0]
         assert ast.dump(documented.args) == ast.dump(helpers[name].args)
+
+
+def test_builtin_catalogue_is_read_only_and_hides_archived_history():
+    with _client() as client:
+        pid = client.post("/api/projects", json={"name": "builtins"}).json()["id"]
+        listed = client.get("/api/agent3/skills", params={"project_id": pid}).json()
+        builtins = [item for item in listed if item["builtin"]]
+        assert len(builtins) == 4
+        assert {item["name"] for item in builtins} == {
+            "aircraft-concept-design", "openvsp-native-modeling",
+            "aero-stability-analysis", "verification-and-delivery",
+        }
+        assert all(item["readonly"] and item["source"] == "builtin" and item["enabled"] for item in builtins)
+        store = client.app.state.agent.a3store
+        archived = client.post("/api/agent3/skills/create", json={
+            "project_id": pid, "name": "archived-rules",
+            "description": "Historical package.", "body": "Old method.", "auto_enable": False,
+        }).json()
+        with store._connect() as connection:
+            connection.execute("UPDATE a3_skills SET state='archived' WHERE id=?", (archived["id"],))
+        visible = client.get("/api/agent3/skills", params={"project_id": pid}).json()
+        assert archived["id"] not in {item["id"] for item in visible}
+        history = client.get("/api/agent3/skills", params={
+            "project_id": pid, "include_archived": "true",
+        }).json()
+        assert archived["id"] in {item["id"] for item in history}
+
+
+def test_builtin_skill_writes_are_refused_with_policy_codes():
+    with _client() as client:
+        pid = client.post("/api/projects", json={"name": "immutable"}).json()["id"]
+        builtin = next(item for item in client.get("/api/agent3/skills", params={"project_id": pid}).json()
+                       if item["builtin"])
+        for action in ("trial", "enable", "revoke"):
+            response = client.post(f"/api/agent3/skills/{action}",
+                                   json={"project_id": pid, "name": builtin["name"]})
+            assert response.status_code == 403
+            assert response.json()["detail"]["code"] == "BUILTIN_SKILL_IMMUTABLE"
+        toggle = client.post(f"/api/agent3/skills/{builtin['id']}/toggle",
+                             json={"project_id": pid, "enabled": False})
+        assert toggle.status_code == 403
+        assert toggle.json()["detail"]["code"] == "BUILTIN_SKILL_IMMUTABLE"
+        deleted = client.delete(f"/api/agent3/skills/{builtin['id']}", params={"project_id": pid})
+        assert deleted.status_code == 403
+        assert deleted.json()["detail"]["code"] == "BUILTIN_SKILL_IMMUTABLE"
+
+
+def test_builtin_names_are_reserved_for_inline_create_and_markdown_upload():
+    with _client() as client:
+        pid = client.post("/api/projects", json={"name": "reserved"}).json()["id"]
+        created = client.post("/api/agent3/skills/create", json={
+            "project_id": pid, "name": "openvsp-native-modeling",
+            "description": "Attempt to replace a builtin.", "body": "No.", "auto_enable": False,
+        })
+        assert created.status_code == 409
+        assert created.json()["detail"]["code"] == "BUILTIN_SKILL_NAME_RESERVED"
+        uploaded = client.post(
+            "/api/agent3/skills/upload", params={"project_id": pid},
+            files={"file": ("rules.md", (
+                "---\nname: openvsp-native-modeling\ndescription: Replace builtin.\n---\nNo.\n"
+            ), "text/markdown")},
+        )
+        assert uploaded.status_code == 409
+        assert uploaded.json()["detail"]["code"] == "BUILTIN_SKILL_NAME_RESERVED"
+
+
+def test_custom_skill_lifecycle_toggle_content_and_directory_cleanup():
+    with _client() as client:
+        pid = client.post("/api/projects", json={"name": "custom"}).json()["id"]
+        created = client.post("/api/agent3/skills/create", json={
+            "project_id": pid, "name": "uav-sizing-rules",
+            "description": "Use when sizing a UAV wing.",
+            "body": "# Sizing\n\nUse SI units and check span loading.",
+        }).json()
+        assert created["builtin"] is False and created["readonly"] is False
+        assert created["enabled"] is True and created["state"] == "enabled"
+        content = client.get(f"/api/agent3/skills/{created['id']}/content",
+                             params={"project_id": pid}).json()
+        assert "span loading" in content["body"]
+        assert content["readonly"] is False
+        disabled = client.post(f"/api/agent3/skills/{created['id']}/toggle",
+                               json={"project_id": pid, "enabled": False}).json()
+        assert disabled["enabled"] is False and disabled["state"] == "revoked"
+        enabled = client.post(f"/api/agent3/skills/{created['id']}/toggle",
+                              json={"project_id": pid, "enabled": True}).json()
+        assert enabled["enabled"] is True and enabled["state"] == "enabled"
+        path = Path(created["path"])
+        assert path.is_dir()
+        deleted = client.delete(f"/api/agent3/skills/{created['id']}", params={"project_id": pid})
+        assert deleted.status_code == 200
+        assert deleted.json()["deleted"] == created["id"]
+        assert not path.exists()
+        remaining = client.get("/api/agent3/skills", params={"project_id": pid}).json()
+        assert created["id"] not in {item["id"] for item in remaining}
+
+
+def test_markdown_upload_accepts_frontmatter_and_plain_files():
+    with _client() as client:
+        pid = client.post("/api/projects", json={"name": "markdown"}).json()["id"]
+        with_front = client.post(
+            "/api/agent3/skills/upload", params={"project_id": pid},
+            files={"file": ("with-front.md", (
+                "---\nname: with-front\ndescription: Explicit frontmatter.\n---\n\nUse the checklist.\n"
+            ), "text/markdown")},
+        ).json()
+        assert with_front["name"] == "with-front" and with_front["enabled"] is True
+        plain = client.post(
+            "/api/agent3/skills/upload", params={"project_id": pid},
+            files={"file": ("my_wing_rules.md", (
+                "# Wing rules\n\nUse NACA 4-digit airfoils.\n"
+            ), "text/markdown")},
+        ).json()
+        assert plain["name"] == "my-wing-rules" and plain["enabled"] is True
+        assert plain["description"] == "Wing rules"
+        content = client.get(f"/api/agent3/skills/{plain['id']}/content",
+                             params={"project_id": pid}).json()
+        assert "NACA 4-digit" in content["body"]
+
+
+def test_reference_knowledge_source_cannot_be_removed():
+    from app.agent3 import knowledge
+
+    with _client() as client:
+        pid = client.post("/api/projects", json={"name": "knowledge"}).json()["id"]
+        path = Path(tempfile.mkdtemp()) / "reference.md"
+        path.write_text("# Reference\n\nKeep this shared source.\n", encoding="utf-8")
+        source = knowledge.ingest(client.app.state.agent.a3store, "reference", "default", path)
+        response = client.post("/api/agent3/knowledge/remove", params={"source_id": source["source_id"]})
+        assert response.status_code == 403
+        assert response.json()["detail"]["code"] == "REFERENCE_SOURCE_IMMUTABLE"
+        assert client.get("/api/agent3/knowledge/sources", params={
+            "project_id": pid, "include_reference": "true",
+        }).json()[0]["project_id"] == "reference"
+
+
+def test_auto_approved_memory_reaches_the_runtime_block():
+    from app.agent3.runtime import Runtime
+
+    with _client() as client:
+        pid = client.post("/api/projects", json={"name": "memory"}).json()["id"]
+        item = client.post("/api/agent3/memory", json={
+            "project_id": pid, "kind": "preference", "text": "Use SI units.",
+            "auto_approve": True,
+        }).json()
+        assert item["status"] == "approved"
+        runtime = Runtime(client.app.state.agent, client.app.state.agent.a3store)
+        assert "Use SI units." in runtime._memory_block(pid)
