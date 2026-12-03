@@ -52,6 +52,38 @@ try {
     emit('tool_call', { tool: name, call_id })
     emit('tool_result', { tool: name, call_id, ok, data })
   }
+  const builtinSkill = (id, name, description, body) => ({
+    id, name, version: '1.0.0', path: `/data/builtin-skills/${name}`, state: 'enabled',
+    digest: `${id}-digest`, permissions: [], builtin: true, readonly: true, source: 'builtin',
+    enabled: true, description, scripts: [], references: ['parameters.md'], body,
+  })
+  const mockSkills = [
+    builtinSkill('sk_builtin_1', 'aircraft-concept-design', 'Size a fixed-wing concept.',
+      '# Concept design\n\nCheck the constraints first.'),
+    builtinSkill('sk_builtin_2', 'openvsp-native-modeling', 'Build native OpenVSP geometry.',
+      '# Native modeling\n\nUse vspkit and read parameters back.'),
+    builtinSkill('sk_builtin_3', 'aero-stability-analysis', 'Run VSPAERO and stability checks.',
+      '# Aero analysis\n\nCheck alpha coverage and residuals.'),
+    builtinSkill('sk_builtin_4', 'verification-and-delivery', 'Verify evidence before delivery.',
+      '# Verification\n\nCite the saved model and analysis.'),
+    {
+      id: 'sk_archived_1', name: 'legacy-rules', version: '0.1.0', path: '/data/uploads/legacy',
+      state: 'archived', digest: 'legacy', permissions: [], enabled: false,
+      description: 'Archived history must not be shown.', scripts: [], references: [],
+    },
+  ]
+  let skillSequence = 0
+  const mockMemory = [
+    { id: 'mem_proposed', project_id: 'ui-test', kind: 'decision', text: 'Prefer a high wing.', status: 'proposed' },
+    { id: 'mem_active', project_id: 'ui-test', kind: 'preference', text: 'Use SI units.', status: 'approved' },
+  ]
+  const mockGrants = [
+    { id: 'grant_1', tool: 'workspace', scope: 'project', thread_id: '' },
+  ]
+  const mockSources = [
+    { id: 'src_project', project_id: 'ui-test', collection: 'default', path: '/work/handbook.pdf', status: 'active', generation: 1 },
+    { id: 'src_reference', project_id: 'reference', collection: 'default', path: '/data/reference/standards.md', status: 'active', generation: 1 },
+  ]
   await page.route(`${origin}/api/**`, async route => {
     const request = route.request()
     const path = new URL(request.url()).pathname
@@ -75,6 +107,103 @@ try {
         ok: true, model: 'deterministic-ui', latency_ms: 42,
         reasoning_effort: payload.reasoning_effort, via_proxy: fixed,
       } })
+    }
+    if (path === '/api/agent3/skills' && request.method() === 'GET') {
+      return route.fulfill({ json: mockSkills })
+    }
+    if (path === '/api/agent3/skills/create') {
+      const payload = request.postDataJSON()
+      skillSequence += 1
+      const created = {
+        id: `sk_custom_${skillSequence}`, name: payload.name, version: '1.0.0',
+        path: `/data/uploads/${payload.name}`, state: 'enabled', digest: `custom-${skillSequence}`,
+        permissions: [], enabled: true, builtin: false, readonly: false, source: 'custom',
+        description: payload.description, body: payload.body, scripts: [], references: [],
+      }
+      mockSkills.push(created)
+      return route.fulfill({ json: created })
+    }
+    if (path === '/api/agent3/skills/upload') {
+      const created = {
+        id: 'sk_uploaded_1', name: 'uploaded-rules', version: '1.0.0',
+        path: '/data/uploads/uploaded-rules', state: 'enabled', digest: 'uploaded',
+        permissions: [], enabled: true, builtin: false, readonly: false, source: 'custom',
+        description: 'Uploaded method.', body: '# Uploaded', scripts: [], references: [],
+      }
+      mockSkills.push(created)
+      return route.fulfill({ json: created })
+    }
+    if (path === '/api/agent3/knowledge/sources') {
+      return route.fulfill({ json: mockSources.filter((item) => item.status === 'active') })
+    }
+    if (path === '/api/agent3/knowledge/embedder') {
+      return route.fulfill({ json: { provider: 'lexical', dim: 0, vectors: false, rebuilt: false } })
+    }
+    if (path === '/api/agent3/knowledge/search') {
+      return route.fulfill({ json: {
+        results: [{
+          id: 'chunk_1', source_path: '/work/handbook.pdf', page: 2,
+          text: 'Use the same Sref before comparing lift.', score: 1, generation: 1,
+        }],
+        citations: [],
+      } })
+    }
+    if (path === '/api/agent3/knowledge/reindex') {
+      return route.fulfill({ json: { chunks: 3 } })
+    }
+    if (path === '/api/agent3/knowledge/remove') {
+      const source = mockSources.find((item) => item.id === new URL(request.url()).searchParams.get('source_id'))
+      if (source) source.status = 'removed'
+      return route.fulfill({ json: { status: 'removed' } })
+    }
+    if (path === '/api/agent3/memory' && request.method() === 'GET') {
+      return route.fulfill({ json: mockMemory })
+    }
+    if (path === '/api/agent3/memory' && request.method() === 'POST') {
+      const payload = request.postDataJSON()
+      const created = {
+        id: `mem_${mockMemory.length + 1}`, project_id: 'ui-test', kind: payload.kind,
+        text: payload.text, status: payload.auto_approve ? 'approved' : 'proposed',
+      }
+      mockMemory.push(created)
+      return route.fulfill({ json: created })
+    }
+    if (path.startsWith('/api/agent3/memory/')) {
+      const [, , , , id, action] = path.split('/')
+      const item = mockMemory.find((entry) => entry.id === id)
+      if (item) item.status = action === 'forget' ? 'forgotten'
+        : request.postDataJSON().approved ? 'approved' : 'rejected'
+      return route.fulfill({ json: { ok: true } })
+    }
+    if (path === '/api/agent3/grants') {
+      return route.fulfill({ json: mockGrants })
+    }
+    if (path.startsWith('/api/agent3/grants/')) {
+      const index = mockGrants.findIndex((item) => item.id === path.split('/').at(-1))
+      if (index >= 0) mockGrants.splice(index, 1)
+      return route.fulfill({ json: { deleted: 'grant_1' } })
+    }
+    if (path.startsWith('/api/agent3/skills/')) {
+      const [, , , , id, action] = path.split('/')
+      const skill = mockSkills.find((item) => item.id === id)
+      if (!skill) return route.fulfill({ status: 404, json: { detail: { code: 'SKILL_NOT_FOUND' } } })
+      if (action === 'content') {
+        return route.fulfill({ json: {
+          id: skill.id, name: skill.name, version: skill.version, builtin: Boolean(skill.builtin),
+          readonly: Boolean(skill.builtin), description: skill.description,
+          body: skill.body ?? '# Method\n\nRead the evidence.', references: skill.references ?? [],
+          raw_bytes: 128,
+        } })
+      }
+      if (action === 'toggle') {
+        skill.enabled = request.postDataJSON().enabled
+        skill.state = skill.enabled ? 'enabled' : 'revoked'
+        return route.fulfill({ json: skill })
+      }
+      if (request.method() === 'DELETE') {
+        mockSkills.splice(mockSkills.indexOf(skill), 1)
+        return route.fulfill({ json: { deleted: skill.id, name: skill.name } })
+      }
     }
     if (path === '/api/agent3/questions/mass/answer') {
       const answer = request.postDataJSON()
@@ -138,6 +267,71 @@ try {
   await starters.first().waitFor()
   assert.match(await starters.first().textContent(), /Fixed-wing concept and VLM/)
   assert.equal(await starters.count(), 5)
+
+  await page.getByTestId('wb-nav-resources').click()
+  const resourceTabs = page.locator('.wb-resnav [role="tab"]')
+  await resourceTabs.first().waitFor()
+  assert.equal(await resourceTabs.count(), 4)
+  for (const id of ['knowledge', 'skills', 'memory', 'provider']) {
+    assert.equal(await page.getByTestId(`wb-res-${id}`).count(), 1, `missing ${id} tab`)
+  }
+  assert.equal(await page.getByTestId('wb-res-assets').count(), 0, 'assets tab must be removed')
+  assert.equal(await page.getByTestId('embedder-card').count(), 0, 'embedder card must not be in settings')
+
+  await page.getByTestId('wb-res-knowledge').click()
+  await page.getByTestId('wb-upload-knowledge').waitFor()
+  const referenceSources = page.getByTestId('knowledge-reference-sources')
+  await referenceSources.waitFor()
+  assert.ok(await referenceSources.getByText('Read-only').count() >= 1)
+  assert.equal(await referenceSources.getByRole('button').count(), 0, 'reference sources must not expose removal')
+  assert.equal(await page.getByTestId('wb-reindex-knowledge').count(), 1)
+
+  await page.getByTestId('wb-res-skills').click()
+  const builtinSection = page.getByTestId('skills-builtin-section')
+  await builtinSection.waitFor()
+  assert.equal(await builtinSection.getByTestId('builtin-skill-card').count(), 4)
+  assert.equal(await page.getByTestId('custom-skill-card').count(), 0, 'archived skills must stay hidden')
+  for (const label of ['Trial', 'Enable', 'Disable', 'Revoke', 'Delete']) {
+    assert.equal(await builtinSection.getByRole('button', { name: label }).count(), 0,
+      `built-in skills must not expose ${label}`)
+  }
+  await builtinSection.getByTestId('builtin-skill-card').first().getByRole('button', { name: 'View' }).click()
+  await page.getByRole('dialog', { name: /Aircraft concept design/ }).getByText('Check the constraints first.').waitFor()
+  await page.getByRole('dialog', { name: /Aircraft concept design/ }).getByRole('button', { name: 'Close' }).click()
+
+  await page.getByTestId('wb-create-skill').click()
+  await page.getByTestId('wb-skill-name').fill('uav-sizing-rules')
+  await page.getByTestId('wb-skill-description').fill('Use when sizing a UAV wing.')
+  await page.getByTestId('wb-skill-body').fill('# Sizing\n\nUse SI units and check span loading.')
+  await page.getByTestId('wb-skill-save').click()
+  const customCard = page.getByTestId('custom-skill-card').filter({ hasText: 'uav-sizing-rules' })
+  await customCard.waitFor()
+  assert.match(await customCard.textContent(), /Enabled/)
+  await customCard.getByTestId('wb-skill-toggle').click()
+  await customCard.getByText('Disabled').waitFor()
+  await customCard.getByTestId('wb-skill-toggle').click()
+  await customCard.getByText('Enabled').waitFor()
+  await customCard.getByRole('button', { name: 'Delete' }).click()
+  await customCard.getByRole('button', { name: 'Confirm delete' }).click()
+  await customCard.waitFor({ state: 'detached' })
+
+  await page.getByTestId('wb-res-memory').click()
+  await page.getByTestId('memory-add-form').locator('textarea').fill('Cruise at 1500 m.')
+  await page.getByTestId('wb-memory-add').click()
+  await page.getByTestId('memory-active').getByText('Cruise at 1500 m.').waitFor()
+
+  await page.getByTestId('wb-res-provider').click()
+  await page.getByTestId('provider-card').waitFor()
+  assert.equal(await page.getByRole('group', { name: 'Reasoning depth for the next turn' }).count(), 1)
+  await page.getByTestId('provider-test').waitFor()
+  const grantsCard = page.getByTestId('grants-card')
+  await grantsCard.getByText('Save to workspace').waitFor()
+  await grantsCard.getByText('workspace', { exact: true }).waitFor()
+  await grantsCard.getByRole('button', { name: 'Revoke' }).click()
+  await grantsCard.getByText('No persistent grants. Every write will ask for confirmation first.').waitFor()
+
+  await page.getByTestId('wb-nav-chat').click()
+  await starters.first().waitFor()
   await starters.filter({ hasText: 'Tailless stability and trim' }).click()
   assert.match(await input.inputValue(), /elevon mixing.*six-DOF/)
   assert.equal(turns.length, 0)
@@ -684,6 +878,18 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
     persisted_native_geometry_count: persistedAfter.geometryCount,
     recommended_question_explicit_submit: true,
     aerospace_starters: 5,
+    resource_panel: {
+      tabs: 4,
+      assets_tab_removed: true,
+      embedder_card_removed: true,
+      builtin_skills: 4,
+      builtin_actions_absent: true,
+      archived_skills_hidden: true,
+      custom_skill_lifecycle: true,
+      direct_memory_add: true,
+      grants_revoke: true,
+      reference_sources_readonly: true,
+    },
     localized_recovery_actions: ['provider', 'reconnect', 'standard', 'vlm', 'wasm_memory'],
     browser_page_errors: pageErrors,
     browser_console_errors: fatalConsoleErrors,

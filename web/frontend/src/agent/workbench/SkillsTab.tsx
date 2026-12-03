@@ -257,7 +257,8 @@ export function SkillsTab({ controller }: { controller: AgentThreadController })
       </section>
 
       {preview && (
-        <div className="wb-skill-preview" role="dialog" aria-label={preview.name}>
+        <div className="wb-skill-preview" role="dialog"
+          aria-label={preview.builtin ? builtinSkillTitle(preview.name, l) : preview.name}>
           <div className="wb-skill-preview-head">
             <b>{preview.builtin ? builtinSkillTitle(preview.name, l) : preview.name}</b>
             <button className="wb-ghost" onClick={() => setPreview(null)}>{l('关闭', 'Close')}</button>
