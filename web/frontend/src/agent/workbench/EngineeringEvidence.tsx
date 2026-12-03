@@ -1,3 +1,4 @@
+import { CadIcon } from './CadIcon'
 import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { agentBase } from '../api'
@@ -151,7 +152,7 @@ export function EngineeringEvidence({ data, projectId, showViewerButtons = true 
         </button>
         {imageOpen && createPortal(<div className="wb-evidence-lightbox" role="dialog" aria-modal="true"
           aria-label={l('原生工程四视图', 'Native engineering views')} onClick={() => setImageOpen(false)}>
-          <button type="button" aria-label={l('关闭', 'Close')} onClick={() => setImageOpen(false)}>×</button>
+          <button type="button" aria-label={l('关闭', 'Close')} onClick={() => setImageOpen(false)}><CadIcon name="close" /></button>
           <img src={rawUrl(projectId, image.artifact_ref)} alt="Native top, side, front and isometric engineering views" />
         </div>, document.body)}
       </>}

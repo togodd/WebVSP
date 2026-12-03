@@ -11,6 +11,9 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from 'playwright-core'
 import { createServer } from 'vite'
 
+const start = performance.now()
+const pageErrors = []
+const consoleErrors = []
 const home = await mkdtemp(join(tmpdir(), 'webvsp-cancel-'))
 const backendRoot = fileURLToPath(new URL('../../../../agent/backend/', import.meta.url))
 const frontendRoot = fileURLToPath(new URL('../../', import.meta.url))
@@ -76,7 +79,7 @@ try {
     ...process.env, WEBVSP_AGENT_HOME: home, WEBVSP_AGENT_LLM_BASE_URL: providerUrl,
     WEBVSP_AGENT_LLM_MODEL: 'local-cancel-fixture', WEBVSP_AGENT_LLM_API_KEY: 'local-fixture',
     WEBVSP_AGENT_REASONING_EFFORT: 'none', WEBVSP_AGENT_REASONING_DESIGN: 'low',
-    WEBVSP_AGENT_TRACE_AUDIT: '0', LANGSMITH_TRACING: 'false',
+    WEBVSP_AGENT_TRACE_AUDIT: '0', LANGSMITH_TRACING: 'false', WEBVSP_DISABLE_AUTO_MEMORY: '1',
     WEBVSP_AGENT_FIXED_PROVIDER: '1', NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost',
   } })
   api.stderr.setEncoding('utf8').on('data', data => { backendLog = (backendLog + data).slice(-12000) })
@@ -93,6 +96,8 @@ try {
   browser = await chromium.launch({ executablePath: process.env.WEBVSP_TEST_CHROMIUM,
     args: ['--no-sandbox', '--disable-dev-shm-usage', '--enable-unsafe-swiftshader'] })
   page = await browser.newPage()
+  page.on('pageerror', error => pageErrors.push(error.message))
+  page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()) })
   await page.addInitScript(() => {
     localStorage.setItem('webvsp.agent.base', window.location.origin)
     localStorage.setItem('webvsp-locale', 'en')
@@ -181,7 +186,10 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   await group.locator('[data-tool="model_inspect"] summary').click()
   await group.getByText('Arguments', { exact: true }).waitFor()
   assert.deepEqual(providerErrors, [])
-  const result = { ...measured, backend_run: 'cancelled', folded_tools_expand: true, model_requests: requests }
+  assert.deepEqual(pageErrors, [])
+  assert.deepEqual(consoleErrors, [])
+  const result = { ...measured, backend_run: 'cancelled', folded_tools_expand: true, model_requests: requests,
+    elapsed_ms: Math.round(performance.now() - start), browser_page_errors: pageErrors, browser_console_errors: consoleErrors }
   const evidence = process.env.WEBVSP_EVIDENCE_PATH
   if (evidence) await writeFile(evidence, JSON.stringify(result, null, 2) + '\n')
   console.log(JSON.stringify(result))

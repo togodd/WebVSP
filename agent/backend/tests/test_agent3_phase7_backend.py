@@ -1,6 +1,7 @@
 """Phase 7 persistence, permission enforcement and event projections."""
 
 import json
+import threading
 from types import SimpleNamespace
 
 import httpx
@@ -15,6 +16,7 @@ from app.agent3.permissions import TOOL_DOMAINS, decision_for
 from app.agent3.tools import Registry
 from app.api.main import create_app
 from app.config import Settings
+from app.models.client import ChatClient, LLMConfig
 
 API = "/api/agent3"
 FAKE_KEY = "fixture-only-credential"
@@ -57,6 +59,10 @@ def test_named_provider_mirrors_active_connection_and_redacts_keys(client, monke
     ]
     bad = client.put(f"{API}/providers/fixture", json={"api_key": FAKE_KEY})
     assert bad.status_code == 422 and FAKE_KEY not in bad.text
+    switched = client.post(f"{API}/provider/switch", json={"model": "gpt-4o-mini"})
+    assert switched.status_code == 200
+    active, = [item for item in client.get(f"{API}/providers").json() if item["active"]]
+    assert (active["id"], active["default_model"]) == ("fixture", "gpt-4o-mini")
     client.app.state.agent.a3provider_fixed = True
     assert client.put(f"{API}/providers/custom", json=draft).status_code == 409
 
@@ -138,3 +144,48 @@ def test_trace_pairs_legacy_calls_and_sums_llm_usage(client):
     assert step["kind"] == "solver" and step["input"] == {"mode": "vlm"} and step["output"] == {"CL": 0.2}
     assert trace["summary"]["turn_count"] == trace["summary"]["step_count"] == 2
     assert trace["summary"]["cache_hit_rate"] == 0.6
+
+
+def test_automatic_memory_is_background_only_for_engineering_turns(client, monkeypatch):
+    monkeypatch.setenv("WEBVSP_DISABLE_AUTO_MEMORY", "0")
+    state = client.app.state.agent
+    store = state.a3store
+    thread = store.create_thread("p", "Repeatable engineering design")
+    state.llm = ChatClient(LLMConfig("http://fixture.invalid/v1", FAKE_KEY, "fixture", "fixture"))
+    started = threading.Event()
+    release = threading.Event()
+    completed = threading.Event()
+    calls = []
+
+    def chat(_client, messages, **kwargs):
+        calls.append((messages, kwargs))
+        started.set()
+        assert release.wait(3)
+        return {"content": '[{"kind":"decision","text":"Use SI for design work."}]'}
+
+    original = memory_extractor.extract_thread_memory
+
+    def extract(*args, **kwargs):
+        try:
+            return original(*args, **kwargs)
+        finally:
+            completed.set()
+
+    monkeypatch.setattr(ChatClient, "chat", chat)
+    monkeypatch.setattr(memory_extractor, "extract_thread_memory", extract)
+    for run, message in [("chitchat", "Hello"), ("design", "Use SI units for design.")]:
+        store.append_event(thread.id, "user_message", {"text": message}, run)
+        store.append_event(thread.id, "assistant_message", {"content": "Understood."}, run)
+    memory_extractor.schedule_auto_extract(state, store, thread.id, "chitchat")
+    assert not started.is_set()
+    memory_extractor.schedule_auto_extract(state, store, thread.id, "design")
+    try:
+        assert started.wait(3)
+        assert store.list_memory("p") == []
+        memory_extractor.schedule_auto_extract(state, store, thread.id, "design")
+    finally:
+        release.set()
+    assert completed.wait(3)
+    assert len(calls) == 1 and calls[0][1] == {"reasoning_effort": "none", "max_tokens": 400, "temperature": 0.0}
+    item, = store.list_memory("p")
+    assert item.status == "proposed" and item.source_thread == thread.id

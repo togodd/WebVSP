@@ -23,6 +23,7 @@ function PayloadInspector({ step, l }: { step: TraceStep; l: Localize }) {
           onClick={() => { select(id); setCopied(false); setCopyError(false) }}>{l(zh, en)}</button>)}
       <span className="wb-head-spacer" />
       <button type="button" className="wb-ghost" onClick={() => {
+        if (!navigator.clipboard) { setCopyError(true); return }
         void navigator.clipboard.writeText(payload).then(() => setCopied(true)).catch(() => setCopyError(true))
       }}>{copied ? l('已复制', 'Copied') : copyError ? l('复制失败', 'Copy failed') : l('复制', 'Copy')}</button>
     </div>

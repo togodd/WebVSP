@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { CadIcon } from './CadIcon'
 import type { A3Task } from './api3'
 
 type Copy = (cn: string, en: string) => string
@@ -34,10 +35,7 @@ export function TaskProgress({ task, l, onPause, onResume, onStop, compact = fal
           aria-label={collapsed ? l('展开待办', 'Show to-dos') : l('收起待办', 'Collapse to-dos')}
           title={collapsed ? l('展开待办', 'Show to-dos') : l('收起待办', 'Collapse to-dos')}
           onClick={() => setCollapsed(value => !value)}>
-          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6"
-            strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d={collapsed ? 'M4 10l4-4 4 4' : 'M4 6l4 4 4-4'} />
-          </svg>
+          <CadIcon name={collapsed ? 'collapse' : 'chevron'} />
         </button>
       </div>
     </div>
@@ -55,7 +53,7 @@ export function TaskProgress({ task, l, onPause, onResume, onStop, compact = fal
     </div>
     <ol className="wb-task-stages" data-testid="task-stages">
       {task.stages.map((stage, index) => <li key={`${index}-${stage.content}`} className={`is-${stage.status}`}>
-        <span className="wb-task-stage-icon" aria-hidden="true">{stage.status === 'completed' ? '✓' : stage.status === 'in_progress' ? '•' : '○'}</span>
+        <span className="wb-task-stage-icon" aria-hidden="true"><CadIcon name={stage.status === 'completed' ? 'check' : stage.status === 'in_progress' ? 'progress' : 'pending'} /></span>
         <span>{stage.content}</span>
       </li>)}
     </ol>

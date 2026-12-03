@@ -14,6 +14,9 @@ export default defineConfig({
   // Relative asset paths: the same build works at / and under a sub-path
   // (e.g. https://<user>.github.io/WebVSP/).
   base: './',
+  define: process.env.SAME_ORIGIN === '1' ? {
+    'import.meta.env.VITE_WEBVSP_AGENT_SAME_ORIGIN': JSON.stringify('1'),
+  } : {},
   plugins: [react(), {
     name: 'isolated-python-policy',
     configureServer(server) {

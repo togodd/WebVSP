@@ -3,6 +3,13 @@ import type { ReactNode } from 'react'
 const drawings = {
   plus: <path d="M8 3v10M3 8h10" />,
   chevron: <path d="m4 6 4 4 4-4" />,
+  collapse: <path d="m4 10 4-4 4 4" />,
+  check: <path d="m3.5 8.5 3 3 6-6.5" />,
+  pending: <circle cx="8" cy="8" r="4" />,
+  progress: <><circle cx="8" cy="8" r="4" /><path d="M8 6v2l1.5 1" /></>,
+  wake: <path d="M2 10c2-4 4-4 6 0s4 4 6 0M2 6c2-3 4-3 6 0s4 3 6 0" />,
+  undo: <path d="M4 6h6a3.5 3.5 0 0 1 0 7H7M4 6l2.5-2.5M4 6l2.5 2.5" />,
+  download: <path d="M8 2.5v7.5m0 0L5 7m3 3 3-3M3 13h10" />,
   settings: <><path d="m6 2-.6 2-2 .4-.8 1.5 1.3 1.6-.2 1.7-1.1 1.5.9 1.5 2-.1L6.8 14h1.9l1.1-1.9 2 .1.9-1.5-1.1-1.5-.2-1.7 1.3-1.6-.8-1.5-2-.4-.6-2z" /><circle cx="7.9" cy="8" r="1.7" /></>,
   search: <><circle cx="6.8" cy="6.8" r="3.7" /><path d="m9.6 9.6 3.4 3.4" /></>,
   edit: <path d="m3 10-.5 3.5L6 13l7-7-3-3zM9 4l3 3" />,

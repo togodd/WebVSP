@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { CadIcon } from './CadIcon'
 import type { A3Question, A3QuestionAnswer } from './api3'
 
 type Copy = (cn: string, en: string) => string
@@ -83,7 +84,7 @@ export function QuestionCarousel({ questions, answered, l, busy, onSubmit }: {
           data-testid={`wb-question-tab-${question.question_id}`}
           disabled={submitting || busy}
           onClick={() => setIndex(position)}>
-          <span className="wb-carousel-tab-mark" aria-hidden="true">{state === 'answered' ? '✓' : state === 'draft' ? '•' : position + 1}</span>
+          <span className="wb-carousel-tab-mark" aria-hidden="true">{state === 'answered' ? <CadIcon name="check" /> : state === 'draft' ? <CadIcon name="progress" /> : position + 1}</span>
           <span className="wb-carousel-tab-label">{label(question, position)}</span>
         </button>
       })}

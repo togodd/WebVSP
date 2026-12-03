@@ -35,12 +35,24 @@ try {
   })
   const page = await browser.newPage()
   page.setDefaultTimeout(20000)
-  const thread = { id: 'ui-thread', project_id: 'ui-test', title: 'Engineering UI', status: 'idle', last_seq: 0 }
+  const thread = { id: 'ui-thread', project_id: 'ui-test', title: 'Engineering UI', status: 'idle', last_seq: 0, updated_at: new Date().toISOString() }
   const turns = []
   const streamEvents = []
   const answers = []
   const probes = []
   const fixed = process.env.WEBVSP_E2E_CUSTOM_PROVIDER !== '1'
+  const threadList = [thread]
+  const presets = ['opencode_go', 'deepseek', 'openai', 'anthropic_compat', 'siliconflow', 'openrouter', 'ollama', 'custom']
+    .map((id, index) => ({ id, name: id, kind: id === 'ollama' ? 'ollama' : 'openai_compat', base_url: origin,
+      default_model: index === 0 ? 'deterministic-ui' : '', enabled: true, active: index === 0,
+      key_present: false, key_hint: '', models: [], fixed }))
+  const defaults = { readonly_compute: 'allow', isolated_modeling: 'allow', workspace_write: 'ask', live_model_edit: 'ask' }
+  const domains = Object.fromEntries(Object.keys(defaults).map(key => [key, {
+    zh: key, en: key, capabilities: { zh: ['模型'], en: ['Models'] },
+  }]))
+  let policy = { project_id: 'ui-test', ...defaults, domains, grants_count: 1 }
+  let embedder = { mode: 'lexical', base_url: '', model: '', dim: 256, active_provider: 'lexical-trigram',
+    key_present: false, key_hint: '', vectors: true }
   const emit = (type, payload, runId = 'ui-run') => {
     const event = { thread_id: thread.id, run_id: runId, seq: streamEvents.length + 1,
       type, payload, created_at: new Date().toISOString() }
@@ -88,6 +100,47 @@ try {
     const request = route.request()
     const path = new URL(request.url()).pathname
     const endpoint = '/api/agent3/threads/ui-thread'
+    if (path === '/api/agent3/threads' && request.method() === 'POST') {
+      const item = { ...thread, id: 'ui-new', title: 'New thread' }
+      threadList.unshift(item)
+      return route.fulfill({ json: item })
+    }
+    if (path === '/api/agent3/threads/ui-new/events') {
+      return route.fulfill({ contentType: 'text/event-stream', body: ': ready\n\n' })
+    }
+    if (path === '/api/agent3/threads/ui-new') return route.fulfill({ json: { thread: threadList[0], events: [] } })
+    if (path === `${endpoint}/trace`) {
+      return route.fulfill({ json: { thread_id: thread.id, last_seq: 0, turns: [], summary: {} } })
+    }
+    if (path === `${endpoint}/extract-memory`) {
+      const item = { id: 'extracted', project_id: 'ui-test', kind: 'assumption', text: 'Use steady flow.',
+        status: 'proposed', source_thread_title: thread.title }
+      mockMemory.push(item)
+      emit('memory_proposed', { count: 1, items: [item] })
+      return route.fulfill({ json: { created: [item], skipped: 0 } })
+    }
+    if (path === '/api/agent3/providers') return route.fulfill({ json: presets })
+    if (path.startsWith('/api/agent3/providers/')) {
+      const item = presets.find(entry => entry.id === path.split('/').at(-1))
+      presets.forEach(entry => { entry.active = entry === item })
+      Object.assign(item, request.postDataJSON())
+      return route.fulfill({ json: item })
+    }
+    if (path === '/api/agent3/provider/fetch-models') return route.fulfill({
+      json: { models: [{ id: 'deterministic-ui', label: 'Deterministic', capabilities: ['chat', 'reasoning', 'tools'] }] },
+    })
+    if (path === '/api/agent3/embedder/test') return route.fulfill({
+      json: { ok: true, dim: 1024, latency_ms: 86, mode: 'ollama', model: 'bge-m3' },
+    })
+    if (path === '/api/agent3/embedder/config') {
+      if (request.method() === 'PUT') embedder = { ...embedder, ...request.postDataJSON(), reindex_recommended: true }
+      return route.fulfill({ json: embedder })
+    }
+    if (path === '/api/agent3/permissions' || path === '/api/agent3/permissions/reset') {
+      if (request.method() === 'PUT') policy = { ...policy, ...request.postDataJSON() }
+      if (path.endsWith('/reset')) policy = { ...policy, ...defaults }
+      return route.fulfill({ json: policy })
+    }
     if (path === `${endpoint}/events`) {
       const after = Number(new URL(request.url()).searchParams.get('after'))
       const body = streamEvents.filter(event => event.seq > after)
@@ -171,8 +224,11 @@ try {
     if (path.startsWith('/api/agent3/memory/')) {
       const [, , , , id, action] = path.split('/')
       const item = mockMemory.find((entry) => entry.id === id)
-      if (item) item.status = action === 'forget' ? 'forgotten'
-        : request.postDataJSON().approved ? 'approved' : 'rejected'
+      if (item) {
+        const edits = action === 'decide' ? request.postDataJSON() : {}
+        item.status = action === 'forget' ? 'forgotten' : edits.approved ? 'approved' : 'rejected'
+        if (edits.approved && edits.text) Object.assign(item, { text: edits.text, kind: edits.kind })
+      }
       return route.fulfill({ json: { ok: true } })
     }
     if (path === '/api/agent3/grants') {
@@ -221,7 +277,7 @@ try {
         models: [{ id: 'deterministic-ui', label: 'Engineering UI', default: true }], persisted: false, fixed },
       '/api/agent3/usage': { calls: 0, prompt_tokens: 0, completion_tokens: 0 },
       '/api/agent3/verifier': { ready: false, items: [] },
-      '/api/agent3/threads': [thread],
+      '/api/agent3/threads': threadList,
       [endpoint]: { thread: { ...thread, last_seq: streamEvents.length }, events: streamEvents },
       [`${endpoint}/engineering-task`]: { task: null },
     }[path] ?? []
@@ -265,18 +321,41 @@ try {
   const input = page.getByTestId('agent-input')
   const starters = page.locator('.wb-starters button')
   await starters.first().waitFor()
-  assert.match(await starters.first().textContent(), /Fixed-wing concept and VLM/)
+  assert.match(await starters.first().textContent(), /Fixed-wing design/)
   assert.equal(await starters.count(), 5)
+  const header = page.getByTestId('wb-cad-header')
+  assert.equal((await header.boundingBox()).height, 36)
+  assert.equal(await header.locator('select').count(), 0)
+  await page.getByTestId('wb-thread-picker').click()
+  const threadSearch = page.getByRole('searchbox', { name: 'Search threads' })
+  await threadSearch.fill('missing thread')
+  await page.getByText('No threads', { exact: true }).waitFor()
+  await threadSearch.press('Escape')
+  await input.fill('Disposable draft')
+  await page.getByTestId('wb-new-thread').click()
+  await page.getByTestId('wb-thread-picker').getByText('New thread').waitFor()
+  assert.equal(await input.inputValue(), '')
+  await page.getByTestId('wb-thread-picker').click()
+  await page.getByRole('searchbox', { name: 'Search threads' }).fill('Engineering UI')
+  await page.getByRole('button', { name: 'Engineering UI', exact: true }).click()
+  await page.getByTestId('wb-thread-picker').getByText('Engineering UI').waitFor()
+  await page.getByTestId('wb-plus').click()
+  const plus = page.getByTestId('wb-plus-menu')
+  await plus.getByRole('group', { name: 'Attachments' }).waitFor()
+  await plus.getByRole('group', { name: 'Context' }).waitFor()
+  assert.equal(await plus.evaluate(element => getComputedStyle(element).isolation), 'isolate')
+  assert.equal(await plus.evaluate(element => getComputedStyle(element).zIndex), '40')
+  await page.keyboard.press('Escape')
+  await plus.waitFor({ state: 'detached' })
 
   await page.getByTestId('wb-nav-resources').click()
   const resourceTabs = page.locator('.wb-resnav [role="tab"]')
   await resourceTabs.first().waitFor()
-  assert.equal(await resourceTabs.count(), 4)
-  for (const id of ['knowledge', 'skills', 'memory', 'provider']) {
+  assert.equal(await resourceTabs.count(), 3)
+  for (const id of ['knowledge', 'skills', 'memory']) {
     assert.equal(await page.getByTestId(`wb-res-${id}`).count(), 1, `missing ${id} tab`)
   }
   assert.equal(await page.getByTestId('wb-res-assets').count(), 0, 'assets tab must be removed')
-  assert.equal(await page.getByTestId('embedder-card').count(), 0, 'embedder card must not be in settings')
 
   await page.getByTestId('wb-res-knowledge').click()
   await page.getByTestId('wb-upload-knowledge').waitFor()
@@ -284,7 +363,7 @@ try {
   await referenceSources.waitFor()
   assert.ok(await referenceSources.getByText('Read-only').count() >= 1)
   assert.equal(await referenceSources.getByRole('button').count(), 0, 'reference sources must not expose removal')
-  assert.equal(await page.getByTestId('wb-reindex-knowledge').count(), 1)
+  await page.getByRole('button', { name: 'Index settings' }).waitFor()
 
   await page.getByTestId('wb-res-skills').click()
   const builtinSection = page.getByTestId('skills-builtin-section')
@@ -311,28 +390,72 @@ try {
   await customCard.getByText('Disabled').waitFor()
   await customCard.getByTestId('wb-skill-toggle').click()
   await customCard.getByText('Enabled').waitFor()
+  await customCard.getByRole('button', { name: 'View' }).click()
+  const customPreview = page.getByRole('dialog', { name: 'uav-sizing-rules' })
+  await customPreview.waitFor()
   await customCard.getByRole('button', { name: 'Delete' }).click()
   await customCard.getByRole('button', { name: 'Confirm delete' }).click()
   await customCard.waitFor({ state: 'detached' })
+  await customPreview.waitFor({ state: 'detached' })
 
   await page.getByTestId('wb-res-memory').click()
-  await page.getByTestId('memory-add-form').locator('textarea').fill('Cruise at 1500 m.')
+  await page.getByTestId('wb-memory-input').fill('Cruise at 1500 m.')
   await page.getByTestId('wb-memory-add').click()
   await page.getByTestId('memory-active').getByText('Cruise at 1500 m.').waitFor()
 
-  await page.getByTestId('wb-res-provider').click()
+  await page.getByTestId('wb-memory-extract').click()
+  const proposal = page.locator('.wb-memory-proposal').filter({ hasText: 'Engineering UI' })
+  await proposal.getByTestId('wb-memory-proposal-text').fill('Assume steady flow for sizing.')
+  await proposal.getByTestId('wb-memory-approve').click()
+  await page.getByTestId('memory-active').getByText('Assume steady flow for sizing.').waitFor()
+  await page.getByTestId('wb-memory-badge').waitFor()
+
+  await page.getByTestId('wb-nav-settings').click()
   await page.getByTestId('provider-card').waitFor()
-  assert.equal(await page.getByRole('group', { name: 'Reasoning depth for the next turn' }).count(), 1)
-  await page.getByTestId('provider-test').waitFor()
+  assert.equal(await page.getByTestId('settings-tab').getByRole('tab').count(), 3)
+  assert.equal(await page.locator('.wb-provider-grid button').count(), 8)
+  await page.getByTestId('wb-provider-deepseek').click()
+  if (!fixed) {
+    await page.getByTestId('provider-fetch').click()
+    await page.getByRole('button', { name: /Deterministic.*reasoning/ }).click()
+    await page.getByTestId('provider-test').click()
+    await page.getByTestId('provider-card').getByRole('status').getByText('42 ms').waitFor()
+    await page.getByTestId('provider-save').click()
+    await waitForPage(page, () => document.querySelector('[data-testid="wb-provider-deepseek"]')?.dataset.active === 'true')
+  }
+  await page.getByTestId('wb-provider-opencode_go').click()
+  if (!fixed) {
+    await page.getByTestId('provider-save').click()
+    await waitForPage(page, () => document.querySelector('[data-testid="wb-provider-opencode_go"]')?.dataset.active === 'true')
+  }
+  await page.getByTestId('wb-settings-embedder').click()
+  await page.getByTestId('wb-embed-mode').selectOption('ollama')
+  await page.getByTestId('wb-embed-probe').click()
+  await page.getByTestId('embedder-settings').getByText('1024d · 86 ms').waitFor()
+  await page.getByTestId('wb-embed-save').click()
+  await page.getByTestId('embedder-settings').getByText('Applied').waitFor()
+  assert.equal(embedder.dim, 1024)
+  await page.getByTestId('wb-settings-permissions').click()
+  const permissions = page.getByTestId('permission-settings')
+  await permissions.waitFor()
+  assert.equal(await permissions.locator('.wb-permission-row').count(), 4)
+  assert.ok(await page.getByTestId('wb-permission-readonly_compute').getByRole('button', { name: 'Auto' }).isDisabled())
+  const write = page.getByTestId('wb-permission-workspace_write')
+  for (const [label, value] of [['Deny', 'deny'], ['Auto', 'allow'], ['Ask', 'ask']]) {
+    await write.getByRole('button', { name: label }).click()
+    await waitForPage(page, expected => [...document.querySelectorAll('[data-testid="wb-permission-workspace_write"] button')]
+      .some(button => button.textContent === expected && button.getAttribute('aria-pressed') === 'true'), label)
+    assert.equal(policy.workspace_write, value)
+  }
+  await page.getByTestId('wb-permissions-reset').click()
   const grantsCard = page.getByTestId('grants-card')
-  await grantsCard.getByText('Save to workspace').waitFor()
-  await grantsCard.getByText('workspace', { exact: true }).waitFor()
+  await grantsCard.locator('summary').click()
   await grantsCard.getByRole('button', { name: 'Revoke' }).click()
-  await grantsCard.getByText('No persistent grants. Every write will ask for confirmation first.').waitFor()
+  await grantsCard.waitFor({ state: 'detached' })
 
   await page.getByTestId('wb-nav-chat').click()
   await starters.first().waitFor()
-  await starters.filter({ hasText: 'Tailless stability and trim' }).click()
+  await starters.filter({ hasText: 'Tailless trim' }).click()
   assert.match(await input.inputValue(), /elevon mixing.*six-DOF/)
   assert.equal(turns.length, 0)
   await input.fill('')
@@ -464,16 +587,17 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   await page.screenshot({ path: '/tmp/webvsp-r5-viewport-hud.png', fullPage: false })
   const firstStarter = page.locator('.wb-starters button').first()
   await firstStarter.waitFor()
-  assert.match(await firstStarter.textContent(), /Optimize selection|优化选中部件/)
+  assert.match(await firstStarter.textContent(), /Optimize selected part|优化选中部件/)
   assert.equal(await starters.count(), 5)
-  assert.match(await starters.nth(4).textContent(), /eVTOL blade geometry and hover power/)
+  assert.match(await starters.nth(4).textContent(), /Hover power/)
   await input.fill('Compare')
-  await page.getByRole('button', { name: /Mention selected part|提及当前部件/ }).click()
+  await page.getByTestId('wb-plus').click()
+  await page.getByTestId('wb-plus-selection').click()
   assert.equal(await input.inputValue(), `Compare ${selected.name}`)
   assert.equal(turns.length, 0)
-  const depth = page.getByRole('group', { name: 'Reasoning depth for the next turn' })
-  assert.equal(await depth.getByRole('button', { name: 'Fast' }).getAttribute('aria-pressed'), 'true')
-  await depth.getByRole('button', { name: 'Standard' }).click()
+  const depth = page.getByRole('combobox', { name: 'Reasoning depth for the next turn' })
+  assert.equal(await depth.inputValue(), 'none')
+  await depth.selectOption('low')
   await page.locator('.wb-meta-model').click()
   const provider = page.getByTestId('provider-card')
   await provider.waitFor()
@@ -482,11 +606,12 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   assert.equal(await provider.getByRole('button', { name: 'Standard' }).getAttribute('aria-pressed'), 'true')
   await provider.getByRole('button', { name: 'Deep' }).click()
   await provider.getByTestId('provider-test').click()
-  await provider.getByRole('status').filter({ hasText: '42 ms · deterministic-ui · medium' }).waitFor()
-  assert.deepEqual(probes, [fixed ? { reasoning_effort: 'medium' } :
-    { base_url: origin, model: 'deterministic-ui', reasoning_effort: 'medium' }])
+  await provider.getByRole('status').filter({ hasText: '42 ms' }).waitFor()
+  assert.deepEqual(probes.at(-1), {
+    provider_id: 'opencode_go', base_url: origin, model: 'deterministic-ui', reasoning_effort: 'medium',
+  })
   await page.getByTestId('wb-nav-chat').click()
-  assert.equal(await depth.getByRole('button', { name: 'Deep' }).getAttribute('aria-pressed'), 'true')
+  assert.equal(await depth.inputValue(), 'medium')
   // Ordinary messages still include selection without the explicit mention.
   await input.fill('Compare the current selection')
   const post = page.waitForResponse(response => response.url().endsWith('/ui-thread/turns'))
@@ -741,7 +866,7 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
 
   const deliveredPath = '/work/agent-delivery/delivered.vsp3'
   await input.waitFor()
-  assert.equal(await depth.getByRole('button', { name: 'Deep' }).getAttribute('aria-pressed'), 'true')
+  assert.equal(await depth.inputValue(), 'medium')
   await page.evaluate(async ({ candidate, deliveredPath }) => {
     const { engineMakeDir } = await import('/src/api/wasmEngine.ts')
     await engineMakeDir('/work/agent-delivery')
@@ -820,7 +945,7 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
 
   emit('task_suspended', { code: 'TOOL_BUDGET', status: 'paused' }, 'budget-run')
   await recoveryCard('Task budget exhausted').getByRole('button', { name: 'Use Standard and narrow the scope' }).click()
-  assert.equal(await depth.getByRole('button', { name: 'Standard' }).getAttribute('aria-pressed'), 'true')
+  assert.equal(await depth.inputValue(), 'low')
   assert.match(await input.inputValue(), /Check the remaining budget/)
   assert.equal(turns.length, 1)
   await input.fill('')
@@ -839,6 +964,26 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   await recoveryCard('浏览器求解内存不足').getByRole('button', { name: '预填重试建议' }).click()
   assert.match(await input.inputValue(), /把分析拆成单项顺序运行/)
   assert.equal(turns.length, 1)
+  await page.evaluate(async () => (await import('/src/i18n/index.ts')).useLocale.getState().setLocale('en'))
+  emit('user_message', { text: 'Review the sizing assumptions' }, 'trace-second')
+  emit('model_step', { title: 'Trace fixture', prompt_tokens: 100, completion_tokens: 40,
+    cached_tokens: 80, duration_ms: 86 }, 'trace-second')
+  await page.getByTestId('wb-nav-trace').click()
+  const trace = page.getByTestId('wb-trace-panel')
+  await trace.getByText('80%', { exact: true }).waitFor()
+  assert.equal(await trace.getByTestId('wb-trace-telemetry').locator('dt').count(), 4)
+  await trace.getByTestId('wb-trace-filter-solver').click()
+  await trace.getByTestId('wb-trace-step').first().click()
+  await trace.getByTestId('wb-trace-payload').getByRole('button', { name: 'Raw JSON' }).click()
+  await trace.getByTestId('wb-trace-payload').getByText(/vsp_analyze/).waitFor()
+  await trace.getByTestId('wb-trace-filter-all').click()
+  assert.equal(await trace.locator('.wb-trace-turn').count(), 2)
+  await trace.getByTestId('wb-trace-latest').click()
+  assert.equal(await trace.locator('.wb-trace-turn').count(), 1)
+  const download = page.waitForEvent('download')
+  await trace.getByTestId('wb-trace-export').click()
+  assert.equal((await download).suggestedFilename(), 'webvsp-trace-ui-thread.json')
+  await page.getByTestId('wb-nav-chat').click()
   assert.deepEqual(pageErrors, [], 'Browser page errors must stay empty')
   const fatalConsoleErrors = consoleErrors.filter(message =>
     !message.includes("ws://127.0.0.1:8765/ws/host") &&
@@ -878,10 +1023,15 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
     persisted_native_geometry_count: persistedAfter.geometryCount,
     recommended_question_explicit_submit: true,
     aerospace_starters: 5,
+    cad_header_px: 36,
+    thread_search_and_new: true,
+    grouped_composer_and_live_selection: true,
+    trace_waterfall_filters_payload_export: true,
+    settings: { tabs: 3, providers: 8, provider_switched: !fixed, embedder_dim: 1024, permission_domains: 4 },
     resource_panel: {
-      tabs: 4,
+      tabs: 3,
       assets_tab_removed: true,
-      embedder_card_removed: true,
+      edited_memory_approval: true,
       builtin_skills: 4,
       builtin_actions_absent: true,
       archived_skills_hidden: true,

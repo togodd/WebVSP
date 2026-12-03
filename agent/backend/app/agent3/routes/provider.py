@@ -57,12 +57,34 @@ def _fixed():
     })
 
 
+def _same_origin(left, right):
+    if not left or not right:
+        return False
+    x, y = httpx.URL(left), httpx.URL(right)
+    return (x.scheme, x.host, x.port) == (y.scheme, y.host, y.port)
+
+
 def _key_for(base_url, stored_url, key):
     """Only reuse a credential with the same provider origin."""
-    if stored_url and httpx.URL(base_url).netloc == httpx.URL(stored_url).netloc:
-        if httpx.URL(base_url).scheme == httpx.URL(stored_url).scheme:
-            return key
-    return ""
+    return key if _same_origin(base_url, stored_url) else ""
+
+
+def _persist_compat(state, store, config, retry, models):
+    old = store.provider_settings()
+    active_id = old["active_provider_id"] if old else None
+    if not active_id or not _same_origin(config.base_url, old["base_url"]):
+        active_id = next((pid for pid, (_, _, url) in store.PROVIDER_PRESETS.items()
+                          if url and url == config.base_url), "custom")
+    saved = store.get_provider(active_id) or {}
+    name, kind, _ = store.PROVIDER_PRESETS.get(active_id, (active_id, "openai_compat", ""))
+    metadata = {item["id"]: item for item in json.loads(saved.get("models_json", "[]"))}
+    catalog = [{**metadata.get(item["id"], {}), **item} for item in models]
+    store.save_named_provider(
+        active_id, saved.get("name", name), saved.get("kind", kind),
+        config.base_url, config.api_key, config.model, True, catalog, activate_retry=retry,
+    )
+    state.llm = ChatClient(config, recorder=state._record_model_call)
+    state.a3retry = retry
 
 
 def build_router() -> APIRouter:
@@ -104,7 +126,7 @@ def build_router() -> APIRouter:
             name, kind, _ = store.PROVIDER_PRESETS.get(provider_id, (provider_id, "openai_compat", ""))
             kind = body.kind or existing.get("kind", kind)
             current = state.llm.config
-            old_url, old_key = ((current.base_url, current.api_key) if active else
+            old_url, old_key = ((current.base_url, existing.get("api_key", current.api_key)) if active else
                                 (existing.get("base_url", ""), existing.get("api_key", "")))
             key = (body.api_key or "").strip() or _key_for(url, old_url, old_key)
             model = body.default_model.strip()
@@ -218,19 +240,15 @@ def build_router() -> APIRouter:
         ]
         if not any(item["id"] == body.model for item in models):
             models.insert(0, {"id": body.model, "label": body.model})
-        from app.models.client import ChatClient, LLMConfig
-
-        updated = LLMConfig(
+        updated = replace(current,
             base_url=endpoint_url(body.base_url),
             api_key=key,
             model=body.model,
             session=current.session,
             timeout_s=current.timeout_s,
         )
-        store.save_provider(updated.base_url, key, body.model, body.retry, models)
-        state.llm.config = updated  # type: ignore[misc]
-        state.llm = ChatClient(updated, recorder=state._record_model_call)
-        state.a3retry = body.retry
+        with state.a3provider_lock:
+            _persist_compat(state, store, updated, body.retry, models)
         return {
             **updated.public(),
             "key_present": True,
@@ -313,7 +331,7 @@ def build_router() -> APIRouter:
                 "PROVIDER_TEST_FAILED",
                 "Could not verify the model provider connection.",
             )
-            raise HTTPException(status_code=502, detail=failure.public()) from error
+            raise HTTPException(status_code=502, detail=failure.public()) from None
         return {
             "ok": True,
             "latency_ms": round((time.perf_counter() - started) * 1000),
@@ -353,18 +371,9 @@ def build_router() -> APIRouter:
         models.insert(
             0, {"id": model, "label": existing["label"] if existing else model}
         )
-        store.save_provider(base_url, key, model, saved["retry"], models)
-        from app.models.client import ChatClient, LLMConfig
-
-        updated = LLMConfig(
-            base_url=base_url,
-            api_key=key,
-            model=model,
-            session=current.session,
-            timeout_s=current.timeout_s,
-        )
-        state.llm.config = updated  # type: ignore[misc]
-        state.llm = ChatClient(updated, recorder=state._record_model_call)
-        return state.llm.config.public()
+        updated = replace(current, base_url=base_url, api_key=key, model=model)
+        with state.a3provider_lock:
+            _persist_compat(state, store, updated, saved["retry"], models)
+        return updated.public()
 
     return router

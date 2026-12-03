@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { agentBase } from '../api'
 import { applyCandidateToLive, undoCandidateApply, useCandidateApply } from '../candidateApply'
 import { useLocale } from '../../i18n'
+import { CadIcon } from './CadIcon'
 import { DesignSummary } from './DesignSummary'
 import { EngineeringEvidence } from './EngineeringEvidence'
 import { deliverableKpis, type SavedWorkspaceFile, type TurnDeliverable } from './delivery'
@@ -13,20 +14,7 @@ import { useWorkspaceFiles } from '../../workspace/store'
 import { useCandidateView } from '../candidateView'
 
 type Action = 'compare' | 'cp' | 'apply' | 'undo' | 'download' | 'open'
-type IconName = 'layers' | 'wake' | 'check' | 'undo' | 'download'
-
 const EXPORT_FORMAT = /\.(?:stl|svg|bem|vsp3|csv|md|obj|step|stp|iges|igs|dxf|tri|dat|msh)$/i
-
-function ActionIcon({ name }: { name: IconName }) {
-  const paths: Record<IconName, string> = {
-    layers: 'M8 2l5.5 3v6L8 14l-5.5-3V5L8 2zM2.5 5L8 8l5.5-3M8 8v6',
-    wake: 'M2 10c2-4 4-4 6 0s4 4 6 0M2 6c2-3 4-3 6 0s4 3 6 0',
-    check: 'M3.5 8.5l3 3 6-6.5',
-    undo: 'M4 6h6a3.5 3.5 0 110 7H7M4 6l2.5-2.5M4 6l2.5 2.5',
-    download: 'M8 2.5v7.5m0 0L5 7m3 3l3-3M3 13h10',
-  }
-  return <svg viewBox="0 0 16 16" aria-hidden="true"><path d={paths[name]} /></svg>
-}
 
 export function TurnDeliverableCard({ deliverable, projectId, onWorkspace }: {
   deliverable: TurnDeliverable
@@ -165,24 +153,24 @@ export function TurnDeliverableCard({ deliverable, projectId, onWorkspace }: {
     </header>
     <div className="wb-dc-actions" data-testid="delivery-actions">
       {candidate && <button type="button" className="wb-dc-btn" disabled={busy !== null} onClick={() => void compare()}>
-        <ActionIcon name="layers" />{busy === 'compare' ? l('准备中…', 'Preparing…') : l('3D 叠加对比', '3D compare')}
+        <CadIcon name="cube" />{busy === 'compare' ? l('准备中…', 'Preparing…') : l('3D 叠加对比', '3D compare')}
       </button>}
       {aero && <button type="button" className="wb-dc-btn" disabled={busy !== null} onClick={() => void openCp()}>
-        <ActionIcon name="wake" />{busy === 'cp' ? l('加载中…', 'Loading…') : l('结果查看器 · 3D Cp / 尾涡', 'Results Viewer · 3D Cp / wake')}
+        <CadIcon name="wake" />{busy === 'cp' ? l('加载中…', 'Loading…') : l('结果查看器 · 3D Cp / 尾涡', 'Results Viewer · 3D Cp / wake')}
       </button>}
       {candidate && !undo && <button type="button" className="wb-dc-btn primary" data-testid="delivery-apply"
         disabled={busy !== null} onClick={() => void apply()}>
-        <ActionIcon name="check" />{busy === 'apply' ? l('应用中…', 'Applying…') : l('应用到当前模型', 'Apply to live model')}
+        <CadIcon name="check" />{busy === 'apply' ? l('应用中…', 'Applying…') : l('应用到当前模型', 'Apply to live model')}
       </button>}
       {undo && <button type="button" className="wb-dc-btn undo" data-testid="delivery-undo"
         disabled={busy !== null} onClick={() => void undoApply()}>
-        <ActionIcon name="undo" />{busy === 'undo' ? l('撤回中…', 'Undoing…') : l('撤回本次应用', 'Undo apply')}
+        <CadIcon name="undo" />{busy === 'undo' ? l('撤回中…', 'Undoing…') : l('撤回本次应用', 'Undo apply')}
       </button>}
     </div>
     {downloads.length > 0 && <div className="wb-dc-actions" aria-label={l('导出文件', 'Exported files')}>
       {downloads.map(product => <button key={product.artifact_ref} type="button" className="wb-dc-btn ghost"
         data-testid="delivery-export" disabled={busy !== null} title={product.name} onClick={() => void download(product)}>
-        <ActionIcon name="download" />{product.name}
+        <CadIcon name="download" />{product.name}
       </button>)}
     </div>}
     {deliverable.savedFiles.length > 0 && <ul className="wb-saved-files" aria-label={l('已保存文件', 'Saved files')}>

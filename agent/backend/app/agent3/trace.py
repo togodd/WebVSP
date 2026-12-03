@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 import time
 from datetime import datetime
 
@@ -40,7 +41,7 @@ class TraceStepMiddleware(AgentMiddleware):
         try:
             response = handler(request)
             payload["status"] = "ok"
-            for message in response.result:
+            for message in getattr(response, "result", ()) or ():
                 for key, value in usage_for(message).items():
                     payload[key] = payload.get(key, 0) + value
             return response
@@ -48,7 +49,7 @@ class TraceStepMiddleware(AgentMiddleware):
             payload["duration_ms"] = round((time.monotonic() - started) * 1000)
             try:
                 self.store.append_event(self.thread_id, "model_step", payload, self.run_id)
-            except (OSError, ValueError, KeyError):
+            except (OSError, ValueError, KeyError, sqlite3.Error):
                 pass
 
 

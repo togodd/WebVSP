@@ -1,14 +1,20 @@
 // Disposable browser context: verifies the production page without user profile data.
 // Requires npm ci in web/frontend and WEBVSP_TEST_CHROMIUM (or Playwright's installed browser).
 import assert from 'node:assert/strict'
+import { writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 const require = createRequire(new URL('../../web/frontend/package.json', import.meta.url))
 const { chromium } = require('playwright-core')
 const base = process.argv[2] ?? 'http://127.0.0.1:8090'
+const start = performance.now()
 const browser = await chromium.launch({ executablePath: process.env.WEBVSP_TEST_CHROMIUM, headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--enable-unsafe-swiftshader'] })
 try {
   const page = await browser.newPage()
   const errors = []
+  const consoleErrors = []
+  const sockets = []
+  page.on('websocket', socket => sockets.push(socket.url()))
+  page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()) })
   page.on('pageerror', error => errors.push(error.message))
   await page.goto(`${base}/?python=1`, { waitUntil: 'domcontentloaded' })
   await page.waitForFunction(() => window.crossOriginIsolated && window.__webvspEngine && window.__runPython, null, { timeout: 60000 })
@@ -49,6 +55,9 @@ try {
   assert.ok(await page.evaluate(() => window.__webvspFileIO.stat('/work/smoke-folder')))
   const health = await page.evaluate(async () => (await fetch('/api/health')).json())
   assert.equal(health.status, 'ok')
+  const hostSocket = new URL('/ws/host', base)
+  hostSocket.protocol = hostSocket.protocol === 'https:' ? 'wss:' : 'ws:'
+  assert.ok(sockets.includes(hostSocket.href), 'The native host bridge must connect through the page origin')
   await page.waitForFunction(async () => (await (await fetch('/api/health')).json()).host === true, null, { timeout: 30000 })
   const threadCheck = await page.evaluate(async () => {
     const projects = await (await fetch('/api/projects')).json()
@@ -66,7 +75,12 @@ try {
   })
   assert.equal(threadCheck.ok, true)
   assert.deepEqual(errors, [])
-  console.log(JSON.stringify({ crossOriginIsolated: true, engine: true, python: true, host: true, agentThread: true, workspace: true }))
+  assert.deepEqual(consoleErrors, [])
+  const result = { crossOriginIsolated: true, engine: true, python: true, host: true, agentThread: true,
+    workspace: true, sameOriginHost: true, elapsed_ms: Math.round(performance.now() - start), browser_page_errors: errors,
+    browser_console_errors: consoleErrors }
+  if (process.env.WEBVSP_EVIDENCE_PATH) await writeFile(process.env.WEBVSP_EVIDENCE_PATH, JSON.stringify(result, null, 2) + '\n')
+  console.log(JSON.stringify(result))
 } finally {
   await browser.close()
 }
