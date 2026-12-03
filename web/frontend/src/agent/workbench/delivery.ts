@@ -29,6 +29,33 @@ export function receiptWorkspacePath(value: unknown): string | undefined {
   try { return workspacePath(value) } catch { return undefined }
 }
 
+export function workspaceMutationPaths(payload: Record<string, unknown>): string[] | undefined {
+  if (payload.ok !== true) return undefined
+  const data = record(payload.data)
+  let paths: unknown[]
+  switch (payload.tool) {
+    case 'workspace_save_candidate':
+    case 'workspace_write_text':
+      paths = [data.path]
+      break
+    case 'workspace_mkdir':
+      paths = Array.isArray(data.created_paths) ? data.created_paths : [data.path]
+      break
+    case 'workspace_apply_change':
+      paths = Array.isArray(data.removed_paths) ? data.removed_paths : []
+      break
+    case 'workspace_restore':
+      paths = Array.isArray(data.restored_paths) ? data.restored_paths : []
+      break
+    default:
+      return undefined
+  }
+  return data.effect_state === 'no_change' ? [] : paths.flatMap(value => {
+    const path = receiptWorkspacePath(value)
+    return path ? [path] : []
+  })
+}
+
 const isAnalysis = (data: Record<string, unknown>) =>
   typeof data.analysis === 'string' || Object.keys(record(data.digest)).length > 0 ||
   Object.keys(record(data.convergence)).length > 0 ||

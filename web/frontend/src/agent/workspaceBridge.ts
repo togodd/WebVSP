@@ -131,7 +131,7 @@ export async function runAgentWorkspace(api: string, target: BrowserRunTarget, a
           return { ok: false, code: 'FILE_EXISTS', message: 'Choose a new path or use the versioned overwrite operation.', effect_state: 'no_change' }
         }
         await persistAgentText(fs, resolved, bytes)
-        return { summary: `已写入 ${String(args.path)}`, byte_count: bytes.length, file_version: await fingerprint(bytes), effect_state: 'committed' }
+        return { summary: `已写入 ${String(args.path)}`, path, byte_count: bytes.length, file_version: await fingerprint(bytes), effect_state: 'committed' }
       })
     }
     case 'agent_workspace_mkdir': {

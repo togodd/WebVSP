@@ -27,6 +27,7 @@ interface FileRowProps {
   commitRename: () => Promise<void>
   root: string
   associatedPath: string | null
+  recent: boolean
   viewLabel: (file: WorkspaceFile) => string
   actionBusy: boolean
   download: (file: WorkspaceFile) => Promise<void>
@@ -52,6 +53,7 @@ export function FileRow({
   commitRename,
   root,
   associatedPath,
+  recent,
   viewLabel,
   actionBusy,
   download,
@@ -72,6 +74,7 @@ export function FileRow({
       }
       data-testid={`ws-row-${file.name}`}
       data-path={file.path}
+      data-recent={recent || undefined}
       role="row"
       aria-selected={selected.has(file.path)}
       tabIndex={

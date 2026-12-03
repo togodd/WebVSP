@@ -30,6 +30,8 @@ export function WorkspacePanel({ docked = false, active = true }: { docked?: boo
   const open = useWorkspaceFiles((s) => s.open)
   const close = useWorkspaceFiles((s) => s.close)
   const files = useWorkspaceFiles((s) => s.files)
+  const recentPaths = useWorkspaceFiles((s) => s.recentPaths)
+  const locatedPath = useWorkspaceFiles((s) => s.locatedPath)
   const root = useWorkspaceFiles((s) => s.root)
   const enter = useWorkspaceFiles((s) => s.enter)
   const up = useWorkspaceFiles((s) => s.up)
@@ -77,6 +79,14 @@ export function WorkspacePanel({ docked = false, active = true }: { docked?: boo
     `${label}, ${t(sort === key ? (descending ? 'descending' : 'ascending') : 'unsorted')}`
   const shown = useMemo(() => visibleFiles({ files, query, sort, descending }), [files, query, sort, descending])
   const { selected, setSelected, focused, setFocused, anchor, rowEls, listRef, focusRow, pick, selectAll, move } = useWorkspaceSelection(shown)
+
+  useEffect(() => {
+    if (!active || !open || !locatedPath) return
+    const row = rowEls.current.get(locatedPath)
+    if (!row) return
+    row.scrollIntoView({ block: 'nearest' })
+    useWorkspaceFiles.setState({ locatedPath: null })
+  }, [active, open, locatedPath, rowEls])
 
   useEffect(() => {
     if (!docked) return
@@ -339,7 +349,7 @@ export function WorkspacePanel({ docked = false, active = true }: { docked?: boo
             <button className="ws-sort ws-time" aria-label={sortLabel('time', t('time'))} onClick={() => setSort('time')}>{t('time')}{sort === 'time' ? (descending ? ' ↓' : ' ↑') : ''}</button>
             <span className="ws-ops">{t('actions')}</span>
           </div>
-          {shown.map(file => <FileRow key={file.path} file={file} rowEls={rowEls} selected={selected} focused={focused} shown={shown} setFocused={setFocused} pick={pick} viewFile={viewFile} setSelected={setSelected} anchor={anchor} openMenu={openMenu} renaming={renaming} t={t} setRenaming={setRenaming} commitRename={commitRename} root={root} associatedPath={associatedPath} viewLabel={viewLabel} actionBusy={actionBusy} download={download} writeDisabled={writeDisabled} setPendingDelete={setPendingDelete} />)}
+          {shown.map(file => <FileRow key={file.path} file={file} rowEls={rowEls} selected={selected} focused={focused} shown={shown} setFocused={setFocused} pick={pick} viewFile={viewFile} setSelected={setSelected} anchor={anchor} openMenu={openMenu} renaming={renaming} t={t} setRenaming={setRenaming} commitRename={commitRename} root={root} associatedPath={associatedPath} recent={recentPaths.some(path => path === file.path || file.isDir && path.startsWith(`${file.path}/`))} viewLabel={viewLabel} actionBusy={actionBusy} download={download} writeDisabled={writeDisabled} setPendingDelete={setPendingDelete} />)}
           {shown.length === 0 && (
             <div className="ws-empty">
               {files.length === 0

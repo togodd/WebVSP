@@ -29,10 +29,14 @@ interface WorkspaceState {
   busy: boolean
   message: WorkspaceMessage
   loaded: boolean
+  recentPaths: readonly string[]
+  locatedPath: string | null
   toggle: () => void
   setOpen: (open: boolean) => void
   close: () => void
   refresh: (preserveMessage?: boolean) => Promise<void>
+  refreshFromAgent: (paths: string[]) => Promise<void>
+  locate: (path: string) => Promise<void>
   setQuery: (query: string) => void
   setSort: (sort: SortKey) => void
   /** Show another workspace folder (a folder row or the breadcrumb). */
@@ -50,6 +54,18 @@ let operation = 0
 let listTail: Promise<unknown> = Promise.resolve()
 let timer: ReturnType<typeof setTimeout> | undefined
 let generation = 0
+let highlightTimer: ReturnType<typeof setTimeout> | undefined
+
+function highlight(paths: string[]) {
+  if (!paths.length) return
+  const recent = new Set([...paths, ...useWorkspaceFiles.getState().recentPaths])
+  useWorkspaceFiles.setState({ recentPaths: [...recent].slice(0, 32) })
+  clearTimeout(highlightTimer)
+  highlightTimer = setTimeout(() => {
+    useWorkspaceFiles.setState({ recentPaths: [] })
+    highlightTimer = undefined
+  }, 5000)
+}
 
 // Serialize all listings, including manual and post-delete refreshes.
 function listSerial(root: string): Promise<WorkspaceFile[]> {
@@ -110,6 +126,8 @@ export const useWorkspaceFiles = create<WorkspaceState>((set, get) => ({
   busy: false,
   message: '',
   loaded: false,
+  recentPaths: [],
+  locatedPath: null,
 
   toggle: () => get().setOpen(!get().open),
 
@@ -134,6 +152,27 @@ export const useWorkspaceFiles = create<WorkspaceState>((set, get) => ({
     } catch (error) {
       if (token !== seq || owner !== operation) return
       set({ busy: false, message: wm('operationFailed', { error: error instanceof Error ? error.message : String(error) }) })
+    }
+  },
+
+  refreshFromAgent: async (paths) => {
+    highlight(paths)
+    const token = seq
+    const { root } = get()
+    try {
+      const files = await listSerial(root)
+      if (token === seq && get().root === root) set({ files, loaded: true })
+    } catch {
+      // Keep the current listing and status. A normal refresh can retry the read.
+    }
+  },
+
+  locate: async (path) => {
+    set({ query: '', locatedPath: null })
+    await get().enter(path.slice(0, path.lastIndexOf('/')))
+    if (get().files.some(file => file.path === path)) {
+      highlight([path])
+      set({ locatedPath: path })
     }
   },
 

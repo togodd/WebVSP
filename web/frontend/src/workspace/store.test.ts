@@ -195,6 +195,30 @@ describe('workspace store', () => {
     expect(useWorkspaceFiles.getState().message).toMatchObject({ key: 'deleted' })
   })
 
+  it('refreshes on an agent receipt, preserves status and expires the highlight', async () => {
+    vi.useFakeTimers()
+    const entry = { path: '/work/wing.vsp3', name: 'wing.vsp3', size: 5, mtime: 1, isDir: false }
+    vi.mocked(engineListEntries).mockResolvedValueOnce([entry])
+    const message = workspaceMessage('empty')
+    useWorkspaceFiles.setState({ message, root: '/work', recentPaths: [] })
+    await useWorkspaceFiles.getState().refreshFromAgent([entry.path])
+    expect(useWorkspaceFiles.getState().files.map(item => item.path)).toEqual([entry.path])
+    expect(useWorkspaceFiles.getState().message).toEqual(message)
+    expect(useWorkspaceFiles.getState().recentPaths).toEqual([entry.path])
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(useWorkspaceFiles.getState().recentPaths).toEqual([])
+  })
+
+  it('locates a delivered file inside its parent directory', async () => {
+    vi.useFakeTimers()
+    const entry = { path: '/work/cases/wing.vsp3', name: 'wing.vsp3', size: 5, mtime: 1, isDir: false }
+    vi.mocked(engineListEntries).mockResolvedValueOnce([entry])
+    useWorkspaceFiles.setState({ query: 'old search' })
+    await useWorkspaceFiles.getState().locate(entry.path)
+    expect(useWorkspaceFiles.getState()).toMatchObject({ root: '/work/cases', query: '', locatedPath: entry.path })
+    await vi.advanceTimersByTimeAsync(5000)
+  })
+
   it('downloads a copy by the base filename without initiating a write', async () => {
     vi.mocked(downloadEngineFile).mockResolvedValueOnce()
     const target = file('dir/wing.vsp3')

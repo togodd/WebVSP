@@ -4,13 +4,15 @@ import { applyCandidateToLive, undoCandidateApply, useCandidateApply } from '../
 import { useLocale } from '../../i18n'
 import { DesignSummary } from './DesignSummary'
 import { EngineeringEvidence } from './EngineeringEvidence'
-import { deliverableKpis, type TurnDeliverable } from './delivery'
+import { deliverableKpis, type SavedWorkspaceFile, type TurnDeliverable } from './delivery'
 import { previewCandidate } from './candidatePreview'
 import { receiptProducts, type AnalysisProduct } from './analysisViews'
 import { aeroProducts, openAeroProduct } from './aeroViewer'
 import { convergenceLabel, STANDARD_MAX_LOG10_RESIDUAL } from './convergence'
+import { useWorkspaceFiles } from '../../workspace/store'
+import { useCandidateView } from '../candidateView'
 
-type Action = 'compare' | 'cp' | 'apply' | 'undo' | 'download'
+type Action = 'compare' | 'cp' | 'apply' | 'undo' | 'download' | 'open'
 type IconName = 'layers' | 'wake' | 'check' | 'undo' | 'download'
 
 const EXPORT_FORMAT = /\.(?:stl|svg|bem|vsp3|csv|md|obj|step|stp|iges|igs|dxf|tri|dat|msh)$/i
@@ -26,9 +28,10 @@ function ActionIcon({ name }: { name: IconName }) {
   return <svg viewBox="0 0 16 16" aria-hidden="true"><path d={paths[name]} /></svg>
 }
 
-export function TurnDeliverableCard({ deliverable, projectId }: {
+export function TurnDeliverableCard({ deliverable, projectId, onWorkspace }: {
   deliverable: TurnDeliverable
   projectId: string
+  onWorkspace?: () => void
 }) {
   const zh = useLocale(state => state.locale) === 'zh'
   const l = (cn: string, en: string) => zh ? cn : en
@@ -77,6 +80,28 @@ export function TurnDeliverableCard({ deliverable, projectId }: {
     setBusy('compare'); setFailure(''); setMessage('')
     try {
       await previewCandidate(projectId, candidate)
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : String(error))
+    } finally { setBusy(null) }
+  }
+
+  const workspaceFileAction = async (file: SavedWorkspaceFile, action: 'open' | 'download') => {
+    if (action === 'open' && !window.confirm(l(
+      `打开 ${file.path}？当前模型未保存的改动会丢失。`,
+      `Open ${file.path}? Unsaved changes to the current model will be lost.`,
+    ))) return
+    setBusy(action); setFailure(''); setMessage('')
+    try {
+      if (action === 'open') {
+        const { openWorkspaceModel } = await import('../../api/openWorkspaceModel')
+        await openWorkspaceModel(file.path)
+        useCandidateView.getState().clear()
+        useCandidateApply.getState().clearUndo()
+        setMessage(l(`已打开 ${file.path}`, `Opened ${file.path}`))
+      } else {
+        const { downloadEngineFile } = await import('../../api/wasmEngine')
+        await downloadEngineFile(file.path, file.path.split('/').pop())
+      }
     } catch (error) {
       setFailure(error instanceof Error ? error.message : String(error))
     } finally { setBusy(null) }
@@ -163,6 +188,18 @@ export function TurnDeliverableCard({ deliverable, projectId }: {
     {deliverable.savedFiles.length > 0 && <ul className="wb-saved-files" aria-label={l('已保存文件', 'Saved files')}>
       {deliverable.savedFiles.map(file => <li key={file.path}>
         <code>{file.path}</code>{file.sha256 && <span className="wb-deliverable-hash" title={file.sha256}>SHA-256 {file.sha256.slice(0, 8)}</span>}
+        {/\.vsp3$/i.test(file.path) && <button type="button" className="wb-dc-btn ghost" disabled={busy !== null}
+          onClick={() => void workspaceFileAction(file, 'open')}>
+          {l('在实时模型中打开', 'Open as live model')}
+        </button>}
+        {onWorkspace && <button type="button" className="wb-dc-btn ghost" onClick={() => {
+          onWorkspace()
+          void useWorkspaceFiles.getState().locate(file.path)
+        }}>{l('在工作区定位', 'Locate in Workspace')}</button>}
+        <button type="button" className="wb-dc-btn ghost" disabled={busy !== null}
+          onClick={() => void workspaceFileAction(file, 'download')}>
+          {l('下载文件', 'Download file')}
+        </button>
       </li>)}
     </ul>}
     <div className="wb-kpi-section" data-testid="delivery-kpis">

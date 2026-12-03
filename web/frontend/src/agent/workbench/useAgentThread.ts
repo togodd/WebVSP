@@ -19,6 +19,8 @@ import { buildTranscript } from './transcript'
 import { useAgentLauncher } from './launcher'
 import { useAgentResources } from './useAgentResources'
 import { captureBrowserContext } from './browserContext'
+import { useWorkspaceFiles } from '../../workspace/store'
+import { workspaceMutationPaths } from './delivery'
 
 export function useAgentThread({
   docked = false,
@@ -213,6 +215,10 @@ export function useAgentThread({
         )
           return
         cursors.current.set(threadId, event.seq)
+        if (event.type === 'tool_result') {
+          const paths = workspaceMutationPaths(event.payload)
+          if (paths) void useWorkspaceFiles.getState().refreshFromAgent(paths)
+        }
         if (event.type === 'user_message') confirmDelivery(event)
         if (event.type === 'error') setRunActive(false)
         else if (event.type === 'task_progress') {

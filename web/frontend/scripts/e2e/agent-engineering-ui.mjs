@@ -22,13 +22,17 @@ try {
   const page = await browser.newPage()
   const thread = { id: 'ui-thread', project_id: 'ui-test', title: 'Engineering UI', status: 'idle', last_seq: 0 }
   const turns = []
+  const streamEvents = []
   await page.route(`${origin}/api/**`, async route => {
     const request = route.request()
     const path = new URL(request.url()).pathname
     const endpoint = '/api/agent3/threads/ui-thread'
-    if (path === `${endpoint}/events`) return route.fulfill({
-      contentType: 'text/event-stream', body: ': ready\n\n',
-    })
+    if (path === `${endpoint}/events`) {
+      const after = Number(new URL(request.url()).searchParams.get('after'))
+      const body = streamEvents.filter(event => event.seq > after)
+        .map(event => `id: ${event.seq}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join('')
+      return route.fulfill({ contentType: 'text/event-stream', body: body || ': ready\n\n' })
+    }
     if (path === `${endpoint}/turns`) {
       const payload = request.postDataJSON()
       turns.push(payload)
@@ -480,6 +484,58 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
   }))
   assert.equal(persistedAfter.geometryCount, 2)
 
+  const deliveredPath = '/work/agent-delivery/delivered.vsp3'
+  await input.waitFor()
+  await page.evaluate(async ({ candidate, deliveredPath }) => {
+    const { engineMakeDir } = await import('/src/api/wasmEngine.ts')
+    await engineMakeDir('/work/agent-delivery')
+    await window.__webvspFileIO.put(deliveredPath, candidate)
+  }, { candidate: fixture.candidate, deliveredPath })
+  streamEvents.push({
+    thread_id: thread.id, run_id: 'workspace-run', seq: 2, type: 'tool_result',
+    created_at: new Date().toISOString(),
+    payload: { tool: 'workspace_save_candidate', ok: true, data: {
+      path: 'agent-delivery/delivered.vsp3', durable_sha256: fixture.candidateHash,
+    } },
+  })
+  const savedCard = page.getByTestId('turn-deliverable').filter({ hasText: deliveredPath })
+  await savedCard.waitFor()
+  await waitForPage(page, async () => {
+    const { useWorkspaceFiles } = await import('/src/workspace/store.ts')
+    return useWorkspaceFiles.getState().files.some(file => file.path === '/work/agent-delivery')
+  })
+  assert.deepEqual(await page.evaluate(async () => {
+    const { useWorkspaceFiles } = await import('/src/workspace/store.ts')
+    const workspace = useWorkspaceFiles.getState()
+    return { open: workspace.open, recentPaths: workspace.recentPaths,
+      hasFolder: workspace.files.some(file => file.path === '/work/agent-delivery') }
+  }), { open: false, recentPaths: [deliveredPath], hasFolder: true })
+
+  const [savedDownload] = await Promise.all([
+    page.waitForEvent('download'), savedCard.getByRole('button', { name: /Download file|下载文件/ }).click(),
+  ])
+  assert.equal(savedDownload.suggestedFilename(), 'delivered.vsp3')
+  const savedBytes = await readFile(await savedDownload.path())
+  assert.deepEqual(savedBytes, Buffer.from(fixture.candidate, 'base64'))
+  const currentModel = await page.evaluate(() => window.__webvspEngine.request('GET', '/model'))
+  const openModel = savedCard.getByRole('button', { name: /Open as live model|在实时模型中打开/ })
+  const declined = page.waitForEvent('dialog')
+  const click = openModel.click()
+  const warning = await declined
+  assert.match(warning.message(), /Unsaved changes|未保存/)
+  await warning.dismiss()
+  await click
+  assert.deepEqual((await page.evaluate(() => window.__webvspEngine.request('GET', '/model'))).geoms, currentModel.geoms)
+  page.once('dialog', dialog => dialog.accept())
+  await openModel.click()
+  await page.waitForFunction(() => window.__webvspEngine.request('GET', '/model')
+    .then(model => model.geoms.length === 2 && model.fileName.endsWith('delivered.vsp3')))
+  await savedCard.getByRole('button', { name: /Locate in Workspace|在工作区定位/ }).click()
+  const deliveredRow = page.getByTestId('ws-row-delivered.vsp3')
+  await deliveredRow.waitFor()
+  assert.equal(await deliveredRow.getAttribute('data-path'), deliveredPath)
+  assert.equal(await deliveredRow.getAttribute('data-recent'), 'true')
+
   await page.evaluate(async () => {
     const { default: React } = await import('/node_modules/.vite/deps/react.js')
     const { default: { createRoot } } = await import('/node_modules/.vite/deps/react-dom_client.js')
@@ -534,6 +590,8 @@ vk.configure_vspaero(mode='vlm', sref=2, bref=4, cref=.52, xcg=.2, vinf=25, mach
     viewer,
     apply_undo: true,
     workspace_reload: true,
+    workspace_sse_refresh: true,
+    workspace_delivery_open_locate_download: true,
     persisted_native_geometry_count: persistedAfter.geometryCount,
     recommended_question_explicit_submit: true,
     browser_page_errors: pageErrors,

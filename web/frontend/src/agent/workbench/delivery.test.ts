@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { A3Event } from './api3'
-import { collectTurnDeliverable, deliverableKpis } from './delivery'
+import { collectTurnDeliverable, deliverableKpis, workspaceMutationPaths } from './delivery'
 import type { ToolRecord } from './transcript'
 
 const result = (seq: number, data: Record<string, unknown>, tool = 'vsp_analyze', ok = true, args = {}): ToolRecord => ({
@@ -10,6 +10,16 @@ const result = (seq: number, data: Record<string, unknown>, tool = 'vsp_analyze'
 })
 
 describe('turn deliverable aggregation', () => {
+  it('refreshes only successful workspace mutations and normalizes affected paths', () => {
+    expect(workspaceMutationPaths({ tool: 'workspace_write_text', ok: true, data: { path: 'report.md' } })).toEqual(['/work/report.md'])
+    expect(workspaceMutationPaths({ tool: 'workspace_save_candidate', ok: true, data: { path: '/work/candidate.vsp3' } })).toEqual(['/work/candidate.vsp3'])
+    expect(workspaceMutationPaths({ tool: 'workspace_mkdir', ok: true, data: { created_paths: ['new'] } })).toEqual(['/work/new'])
+    expect(workspaceMutationPaths({ tool: 'workspace_apply_change', ok: true, data: { removed_paths: ['old/a.md'] } })).toEqual(['/work/old/a.md'])
+    expect(workspaceMutationPaths({ tool: 'workspace_restore', ok: true, data: { restored_paths: ['/etc/passwd', 'old/a.md'] } })).toEqual(['/work/old/a.md'])
+    expect(workspaceMutationPaths({ tool: 'workspace_mkdir', ok: true, data: { path: 'existing', effect_state: 'no_change' } })).toEqual([])
+    expect(workspaceMutationPaths({ tool: 'workspace_save_candidate', ok: false })).toBeUndefined()
+    expect(workspaceMutationPaths({ tool: 'workspace_read', ok: true })).toBeUndefined()
+  })
   it('keeps one latest candidate and merges analyses, images, products and convergence', () => {
     const screenshot = { artifact_ref: 'views', name: 'views.png' }
     const deliverable = collectTurnDeliverable([

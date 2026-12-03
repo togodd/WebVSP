@@ -151,7 +151,7 @@ export function ChatPanel({
                   </Fragment>
                 ),
               )}
-              {projectId && deliverable && <TurnDeliverableCard deliverable={deliverable} projectId={projectId} />}
+              {projectId && deliverable && <TurnDeliverableCard deliverable={deliverable} projectId={projectId} onWorkspace={onWorkspace} />}
               {recovery && <ErrorRecoveryCard recovery={recovery} l={l}
                 onActivity={() => setView('activity')}
                 onSuggestion={(text) => setDraft(current => current.trim() ? current : text)} />}
