@@ -475,3 +475,60 @@
 .wb-answer-note p { margin: 0; }
 .wb-answer-note span { color: var(--fg-1); }
 .wb-answer-note p::after { content: ''; }
+
+/* ------------------------------------------------------------ resource panel */
+.wb-res-pane { display: grid; gap: 12px; min-width: 0; }
+.wb-res-section { display: grid; gap: 8px; min-width: 0; }
+.wb-res-section-head { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.wb-res-section-head > div { min-width: 0; }
+.wb-res-section-head b { color: var(--fg-0); font-size: var(--text-body); }
+.wb-res-section-head p { margin: 2px 0 0; line-height: 1.45; }
+.wb-res-upload-status { margin: 0; padding: 6px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg-1); color: var(--fg-1); font-size: var(--text-meta); overflow-wrap: anywhere; }
+.wb-res-upload-status.done { border-color: var(--success, #8fc97a); color: var(--success, #8fc97a); }
+.wb-res-upload-status.failed { border-color: var(--danger); color: var(--danger); }
+.wb-search-row { flex-wrap: wrap; }
+.wb-search-row input { min-width: 0; }
+.wb-search-results { display: grid; gap: 6px; }
+.wb-search-results mark { padding: 0 1px; border-radius: 2px; background: var(--accent-soft); color: var(--fg-0); }
+.wb-badge.locked { color: var(--fg-1); border-color: var(--line-strong); background: var(--bg-2); }
+.wb-res-collapse { border: 1px solid var(--line); border-radius: 6px; background: var(--bg-1); }
+.wb-res-collapse > summary { padding: 8px 10px; color: var(--fg-2); font-size: var(--text-meta); cursor: pointer; list-style: none; }
+.wb-res-collapse > summary::-webkit-details-marker { display: none; }
+.wb-res-collapse > summary::before { content: '▸'; display: inline-block; margin-inline-end: 6px; transition: transform .12s ease; }
+.wb-res-collapse[open] > summary::before { transform: rotate(90deg); }
+.wb-res-collapse-body { display: grid; gap: 8px; padding: 0 10px 10px; }
+.wb-skill-list { gap: 8px; }
+.wb-skill-card { display: grid; gap: 6px; min-width: 0; }
+.wb-skill-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; min-width: 0; }
+.wb-skill-card-head > div { display: grid; gap: 1px; min-width: 0; }
+.wb-skill-card-head b { overflow-wrap: anywhere; }
+.wb-skill-id { color: var(--fg-3); font: var(--text-code)/1.4 var(--mono); overflow-wrap: anywhere; }
+.wb-skill-form { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg-1); }
+.wb-skill-form label { display: grid; gap: 4px; min-width: 0; color: var(--fg-2); font-size: var(--text-meta); }
+.wb-skill-form input, .wb-skill-form textarea, .wb-memory-form textarea, .wb-memory-form select {
+  width: 100%; box-sizing: border-box; min-width: 0; padding: 6px 8px; border: 1px solid var(--line-strong);
+  border-radius: 5px; background: var(--bg-2); color: var(--fg-0); font: inherit; font-size: var(--text-body);
+}
+.wb-skill-form textarea, .wb-memory-form textarea { resize: vertical; line-height: 1.5; }
+.wb-form-error { margin: 0; color: var(--danger); font-size: var(--text-meta); overflow-wrap: anywhere; }
+.wb-skill-preview { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg-1); min-width: 0; }
+.wb-skill-preview-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.wb-skill-preview pre { max-height: 260px; overflow: auto; margin: 0; padding: 8px; border-radius: 5px; background: var(--bg-0, #14171c); color: var(--fg-1); font: var(--text-code)/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.wb-reference-list { margin: 4px 0 0; padding-inline-start: 18px; color: var(--fg-2); font-size: var(--text-meta); }
+.wb-memory-form { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg-1); }
+.wb-memory-form-row { display: flex; gap: 6px; align-items: center; }
+.wb-memory-form-row select { flex: 1 1 140px; width: auto; }
+.wb-memory-kind { display: inline-block; margin-bottom: 3px; padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 999px; color: var(--fg-2); font-size: 10px; }
+.wb-memory-proposed { padding: 9px 10px; border: 1px solid var(--accent); border-radius: 8px; background: var(--accent-soft); }
+.wb-grant-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; min-width: 0; }
+.wb-grant-row > div:first-child { display: grid; gap: 1px; min-width: 0; }
+.wb-grant-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.wb-tab-count { display: inline-grid; place-items: center; min-width: 16px; height: 16px; margin-inline-start: 4px; padding: 0 4px; border-radius: 999px; background: var(--accent); color: var(--bg-0, #14171c); font-size: 10px; line-height: 1; }
+.wb-danger { color: var(--danger); border-color: var(--danger-border, var(--danger)); }
+@media (max-width: 440px) {
+  .wb-res-section-head { flex-direction: column; align-items: stretch; }
+  .wb-memory-form-row { flex-wrap: wrap; }
+  .wb-grant-row { flex-direction: column; }
+  .wb-grant-actions { width: 100%; justify-content: flex-end; }
+  .wb-skill-form input, .wb-skill-form textarea, .wb-memory-form textarea, .wb-memory-form select { font-size: 16px; }
+}

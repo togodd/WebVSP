@@ -1,31 +1,32 @@
 import { useEffect, useRef, useState } from 'react'
-import { agent3 } from './api3'
+import { agent3, type A3Grant, type A3Skill } from './api3'
+
+export type ResourceTab = 'knowledge' | 'skills' | 'memory' | 'provider'
+export type ResourceUploadKind = 'knowledge' | 'skill'
 
 /** Project resources have an independent lifetime from a conversation and its SSE stream. */
 export function useAgentResources(projectId: string | null, open: boolean, view: string) {
-  const [resourceTab, setResourceTab] = useState<
-    'knowledge' | 'skills' | 'assets' | 'memory' | 'provider'
-  >('knowledge')
+  const [resourceTab, setResourceTab] = useState<ResourceTab>('knowledge')
 
   const [resource, setResource] = useState<{
     knowledge: Awaited<ReturnType<typeof agent3.search>>['results']
-    skills: Awaited<ReturnType<typeof agent3.skills>>
-    assets: Awaited<ReturnType<typeof agent3.assets>>
+    skills: A3Skill[]
     memory: Awaited<ReturnType<typeof agent3.memory>>
   }>({
     knowledge: [],
     skills: [],
-    assets: [],
     memory: [],
   })
 
   const [query, setQuery] = useState('')
 
   const [sources, setSources] = useState<Awaited<ReturnType<typeof agent3.sources>>>([])
+  const [grants, setGrants] = useState<A3Grant[]>([])
 
   const [embedder, setEmbedder] = useState<{
     provider: string
     dim: number
+    vectors: boolean
   } | null>(null)
 
   const [verification, setVerification] = useState<{
@@ -48,9 +49,9 @@ export function useAgentResources(projectId: string | null, open: boolean, view:
   } | null>(null)
 
   const [upload, setUpload] = useState<{
-    kind: 'knowledge' | 'skill' | 'asset'
+    kind: ResourceUploadKind
     file: File
-    phase: 'ready' | 'uploading' | 'processing' | 'done' | 'failed'
+    phase: 'uploading' | 'processing' | 'done' | 'failed'
     message?: string
   } | null>(null)
 
@@ -61,14 +62,15 @@ export function useAgentResources(projectId: string | null, open: boolean, view:
   const fileRef = useRef<HTMLInputElement>(null)
   const refreshResources = async () => {
     if (!projectId) return
-    const [skills, assets, memory, sources] = await Promise.all([
+    const [skills, memory, sources, grants] = await Promise.all([
       agent3.skills(projectId).catch(() => []),
-      agent3.assets(projectId).catch(() => []),
       agent3.memory(projectId).catch(() => []),
       agent3.sources(projectId).catch(() => []),
+      agent3.grants(projectId).catch(() => []),
     ])
-    setSources(sources)
-    setResource((current) => ({ ...current, skills, assets, memory }))
+    setSources(sources.filter((item) => item.status === 'active'))
+    setGrants(grants)
+    setResource((current) => ({ ...current, skills, memory }))
     setEmbedder(await agent3.embedder().catch(() => null))
     setVerification(await agent3.verifier(projectId).catch(() => null))
     setUsage(await agent3.usage(projectId).catch(() => null))
@@ -81,9 +83,9 @@ export function useAgentResources(projectId: string | null, open: boolean, view:
   useEffect(() => {
     if (open && projectId) void refreshResources()
   }, [open, projectId])
-  const pendingKind = useRef<'knowledge' | 'skill' | 'asset'>('knowledge')
+  const pendingKind = useRef<ResourceUploadKind>('knowledge')
 
-  const pickFile = (kind: 'knowledge' | 'skill' | 'asset') => {
+  const pickFile = (kind: ResourceUploadKind) => {
     pendingKind.current = kind
     if (fileRef.current) {
       fileRef.current.value = ''
@@ -91,15 +93,28 @@ export function useAgentResources(projectId: string | null, open: boolean, view:
     }
   }
 
-  const startUpload = async (file: File, kind: 'knowledge' | 'skill' | 'asset') => {
+  const startUpload = async (file: File, kind: ResourceUploadKind) => {
+    if (!projectId) return
     setUpload({ kind, file, phase: 'uploading' })
     try {
-      if (kind === 'knowledge' && projectId) await agent3.uploadKnowledge(projectId, file)
-      if (kind === 'skill' && projectId) await agent3.uploadSkill(projectId, file)
-      if (kind === 'asset' && projectId) await agent3.uploadAsset(projectId, file)
-      setUpload({ kind, file, phase: 'done' })
+      if (kind === 'knowledge') {
+        const result = await agent3.uploadKnowledge(projectId, file)
+        setUpload({
+          kind,
+          file,
+          phase: 'done',
+          message: `已索引 ${result.chunks} 个片段`,
+        })
+      } else {
+        const result = await agent3.uploadSkill(projectId, file)
+        setUpload({
+          kind,
+          file,
+          phase: 'done',
+          message: result.message || (result.enabled ? '已校验并启用' : '已安装，待校验'),
+        })
+      }
       await refreshResources()
-      if (kind === 'knowledge') setSources(await agent3.sources(projectId!).catch(() => []))
     } catch (caught) {
       setUpload({
         kind,
@@ -110,10 +125,17 @@ export function useAgentResources(projectId: string | null, open: boolean, view:
     }
   }
 
+  /**
+   * File pickers upload immediately. The old two-step modal made the most common
+   * action slower and hid the result; tabs now show the same status inline.
+   */
   const onFileChosen = (file?: File | null) => {
     if (!file) return
-    setUpload({ kind: pendingKind.current, file, phase: 'ready' })
+    setUpload({ kind: pendingKind.current, file, phase: 'uploading' })
+    void startUpload(file, pendingKind.current)
   }
+
+  const proposedCount = resource.memory.filter((item) => item.status === 'proposed').length
 
   return {
     resourceTab,
@@ -124,6 +146,8 @@ export function useAgentResources(projectId: string | null, open: boolean, view:
     setQuery,
     sources,
     setSources,
+    grants,
+    setGrants,
     embedder,
     verification,
     reportLink,
@@ -139,5 +163,6 @@ export function useAgentResources(projectId: string | null, open: boolean, view:
     pickFile,
     startUpload,
     onFileChosen,
+    proposedCount,
   }
 }

@@ -26,7 +26,7 @@ const emptyDraft = (info: ProviderInfo): ProviderDraft => ({
   models: info.models.map(({ id, label }) => ({ id, label })),
 })
 
-export function ProviderSettings({ l, projectId, onError }: { l: Localize; projectId?: string | null; onError?: (message: string) => void }) {
+export function ProviderSettings({ l, onError }: { l: Localize; onError?: (message: string) => void }) {
   const [info, setInfo] = useState<ProviderInfo | null>(null)
   const [draft, setDraft] = useState<ProviderDraft | null>(null)
   const [editing, setEditing] = useState(false)
@@ -35,15 +35,12 @@ export function ProviderSettings({ l, projectId, onError }: { l: Localize; proje
   const [saving, setSaving] = useState(false)
   const [test, setTest] = useState<{ ok: boolean; text: string } | null>(null)
   const [saved, setSaved] = useState(false)
-  const [embedder, setEmbedder] = useState<{ provider: string; dim: number } | null>(null)
-  const [reindexing, setReindexing] = useState(false)
 
   const load = useCallback(async () => {
     try {
       const next = await agent3.provider()
       setInfo(next)
       setDraft(emptyDraft(next))
-      setEmbedder(await agent3.embedder().catch(() => null))
     } catch (error) {
       onError?.(error instanceof Error ? error.message : String(error))
     }
@@ -88,19 +85,6 @@ export function ProviderSettings({ l, projectId, onError }: { l: Localize; proje
       setTest({ ok: false, text: error instanceof Error ? error.message : String(error) })
     } finally {
       setSaving(false)
-    }
-  }
-
-  async function reindex() {
-    if (reindexing) return
-    setReindexing(true)
-    try {
-      await agent3.reindex(projectId ?? undefined)
-      setEmbedder(await agent3.embedder().catch(() => null))
-    } catch (error) {
-      onError?.(error instanceof Error ? error.message : String(error))
-    } finally {
-      setReindexing(false)
     }
   }
 
@@ -202,19 +186,5 @@ export function ProviderSettings({ l, projectId, onError }: { l: Localize; proje
       </div>
     </section>}
 
-    <section className="pp-card" data-testid="embedder-card">
-      <div className="pp-card-head">
-        <span className={`pp-dot${embedder ? ' on' : ''}`} aria-hidden="true" />
-        <div className="pp-card-title">
-          <b>{l('知识库嵌入', 'Knowledge embeddings')}</b>
-          <span className="pp-muted">{embedder ? `${embedder.provider} · ${embedder.dim}d` : l('不可用', 'Unavailable')}</span>
-        </div>
-        <button type="button" className="wb-ghost" disabled={reindexing} onClick={() => void reindex()}>
-          {reindexing ? l('重建中…', 'Reindexing…') : l('重建索引', 'Reindex')}
-        </button>
-      </div>
-      <p className="pp-card-meta">{l('嵌入服务不可用时回退全文检索，不会删除已有向量。',
-        'Falls back to full-text search if the embedder is unavailable; stored vectors are kept.')}</p>
-    </section>
   </div>
 }

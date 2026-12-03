@@ -21,13 +21,10 @@ export function AgentWorkbench({
     view,
     setView,
     setSources,
-    upload,
-    setUpload,
     removeSource,
     setRemoveSource,
     fileRef,
     attachRef,
-    startUpload,
     onFileChosen,
     onAttachChosen,
   } = controller
@@ -42,6 +39,7 @@ export function AgentWorkbench({
         ref={fileRef}
         type="file"
         hidden
+        accept=".pdf,.md,.markdown,.txt,.rst,.csv,.zip"
         aria-hidden="true"
         onChange={(event) => void onFileChosen(event.target.files?.[0])}
       />
@@ -88,63 +86,6 @@ export function AgentWorkbench({
       {view === 'resources' && <ResourcePanel controller={controller} />}
 
       {view === 'activity' && <ActivityPanel controller={controller} />}
-
-      {upload && (
-        <div
-          className="wb-modal-backdrop"
-          onPointerDown={() => upload.phase !== 'uploading' && setUpload(null)}
-        >
-          <div
-            className="wb-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-label={l('上传资源', 'Upload resource')}
-            onPointerDown={(event) => event.stopPropagation()}
-          >
-            <h3>
-              {upload.kind === 'knowledge'
-                ? l('上传知识库资料', 'Upload knowledge')
-                : upload.kind === 'skill'
-                  ? l('上传 Skill 包', 'Upload Skill')
-                  : l('上传几何资产', 'Upload asset')}
-            </h3>
-            <p className="wb-upload-file">{upload.file.name}</p>
-            <p className={`wb-upload-phase ${upload.phase}`} role="status">
-              {upload.phase === 'ready' && l('准备上传', 'Ready')}
-              {upload.phase === 'uploading' && l('正在上传…', 'Uploading…')}
-              {upload.phase === 'done' &&
-                l('处理完成，资源已可用', 'Done, resource is ready')}
-              {upload.phase === 'failed' && l('上传失败', 'Upload failed')}
-            </p>
-            {upload.message && <p className="wb-error">{upload.message}</p>}
-            <div className="wb-actions">
-              {upload.phase === 'ready' && (
-                <button
-                  className="wb-primary"
-                  onClick={() => void startUpload(upload.file, upload.kind)}
-                >
-                  {l('上传文件', 'Upload')}
-                </button>
-              )}
-              {upload.phase === 'failed' && (
-                <button
-                  className="wb-primary"
-                  onClick={() => void startUpload(upload.file, upload.kind)}
-                >
-                  {l('重试上传', 'Retry')}
-                </button>
-              )}
-              <button
-                className="wb-ghost"
-                disabled={upload.phase === 'uploading'}
-                onClick={() => setUpload(null)}
-              >
-                {l('关闭', 'Close')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {removeSource && (
         <div

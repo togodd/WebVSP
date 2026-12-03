@@ -85,6 +85,33 @@ export interface A3Attachment {
   text?: string
 }
 
+export interface A3Skill {
+  id: string
+  name: string
+  version: string
+  path: string
+  state: string
+  digest: string
+  permissions: string[]
+  shared?: boolean
+  builtin?: boolean
+  readonly?: boolean
+  source?: 'builtin' | 'custom'
+  enabled: boolean | number
+  description?: string
+  scripts?: string[]
+  references?: string[]
+  created_at?: string
+  message?: string
+}
+
+export interface A3Grant {
+  id: string
+  tool: string
+  scope: string
+  thread_id: string
+}
+
 export interface ProviderModel { id: string; label: string; default: boolean }
 
 export interface ProviderInfo {
@@ -160,9 +187,10 @@ export const agent3 = {
   uploadKnowledge: (projectId: string, file: File, collection = 'default') =>
     upload<{ source_id: string; chunks: number; path: string }>(
       '/api/agent3/knowledge/upload', file, { project_id: projectId, collection }),
-  uploadSkill: (projectId: string, file: File) =>
-    upload<{ id: string; name: string; state: string }>(
-      '/api/agent3/skills/upload', file, { project_id: projectId }),
+  uploadSkill: (projectId: string, file: File, autoEnable = true) =>
+    upload<A3Skill>(
+      `/api/agent3/skills/upload?auto_enable=${autoEnable ? 'true' : 'false'}`,
+      file, { project_id: projectId }),
   uploadAsset: (projectId: string, file: File) =>
     upload<{ id: string; name: string; revision: number }>(
       '/api/agent3/assets/upload', file, { project_id: projectId }),
@@ -196,14 +224,32 @@ export const agent3 = {
       { method: 'POST' }),
   sources: (projectId: string) =>
     request<{ id: string; project_id?: string; collection: string; path: string; status: string; generation: number }[]>(
-      `/api/agent3/knowledge/sources?project_id=${encodeURIComponent(projectId)}&include_reference=true`),
+      `/api/agent3/knowledge/sources?project_id=${encodeURIComponent(projectId)}&include_reference=true&include_inactive=false`),
   removeSource: (sourceId: string) =>
     request<{ status: string }>(`/api/agent3/knowledge/remove?source_id=${encodeURIComponent(sourceId)}`,
       { method: 'POST' }),
-  skills: (projectId: string) =>
-    request<{ id: string; name: string; enabled: number; version: string; path: string;
-              state: string; digest: string; permissions: string[]; shared?: boolean }[]>(
-      `/api/agent3/skills?project_id=${encodeURIComponent(projectId)}`),
+  skills: (projectId: string, includeArchived = false) =>
+    request<A3Skill[]>(
+      `/api/agent3/skills?project_id=${encodeURIComponent(projectId)}&include_archived=${includeArchived ? 'true' : 'false'}`),
+  createSkill: (projectId: string, input: {
+    name: string; description: string; body: string; auto_enable?: boolean
+  }) =>
+    request<A3Skill>('/api/agent3/skills/create', {
+      method: 'POST',
+      body: JSON.stringify({ project_id: projectId, ...input }),
+    }),
+  skillContent: (projectId: string, skillId: string) =>
+    request<{ id: string; name: string; version: string; builtin: boolean; readonly: boolean;
+              description: string; body: string; references: string[]; raw_bytes: number }>(
+      `/api/agent3/skills/${encodeURIComponent(skillId)}/content?project_id=${encodeURIComponent(projectId)}`),
+  toggleSkill: (projectId: string, skillId: string, enabled: boolean) =>
+    request<A3Skill>(`/api/agent3/skills/${encodeURIComponent(skillId)}/toggle`, {
+      method: 'POST', body: JSON.stringify({ project_id: projectId, enabled }),
+    }),
+  deleteSkill: (projectId: string, skillId: string) =>
+    request<{ deleted: string; name: string }>(
+      `/api/agent3/skills/${encodeURIComponent(skillId)}?project_id=${encodeURIComponent(projectId)}`,
+      { method: 'DELETE' }),
   installSkill: (projectId: string, path: string) =>
     request<{ id: string; name: string; enabled: boolean; state: string; allowed_tools: string[] }>(
       '/api/agent3/skills/install',
@@ -242,8 +288,13 @@ export const agent3 = {
   forgetMemory: (id: string) =>
     request<{ ok: boolean }>(`/api/agent3/memory/${id}/forget`, { method: 'POST' }),
   memory: (projectId: string) =>
-    request<{ id: string; text: string; kind: string; status: string }[]>(
+    request<{ id: string; text: string; kind: string; status: string; created_at?: string }[]>(
       `/api/agent3/memory?project_id=${encodeURIComponent(projectId)}`),
+  addMemory: (projectId: string, kind: string, text: string) =>
+    request<{ id: string; text: string; kind: string; status: string }>('/api/agent3/memory', {
+      method: 'POST',
+      body: JSON.stringify({ project_id: projectId, kind, text, auto_approve: true }),
+    }),
   decideMemory: (id: string, approved: boolean) =>
     request<{ ok: boolean }>(`/api/agent3/memory/${id}/decide`, {
       method: 'POST', body: JSON.stringify({ approved }),
