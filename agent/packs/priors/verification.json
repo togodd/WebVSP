@@ -1,0 +1,48 @@
+{
+  "uiuc": {
+    "original_bytes": 387,
+    "original_sha256": "9d4f0434c5e31f6c53082e8551426d2dba40def4a60ee5aca5eeee60a514f2dd",
+    "header": "RPM    CT       CP",
+    "row": "2508   0.0914   0.0374",
+    "row_number": 2
+  },
+  "scholz": {
+    "original_sha256": "c6378dc059552f55f9ecd3937a87addcdc451435b67545a9a7dc65084c22cd1f",
+    "pdf_page": 7,
+    "printed_page": "155",
+    "table": "2",
+    "header": [
+      "Aircraft Category",
+      "average CH",
+      "own CV",
+      "average CV"
+    ],
+    "row": [
+      "Personal",
+      "0.593",
+      "0.0589",
+      "0.0601"
+    ],
+    "definition_pdf_page": 5
+  },
+  "p45b": {
+    "original_sha256": "45a2d0cb15df544400c4e95893698e79dfc4b7ae0e8a29cc535d2dc0aaff3409",
+    "fields": {
+      "Nominal Voltage (V)": "3.6V",
+      "Typical Capacity": "4.5Ah (16.2Wh)"
+    },
+    "energy_Wh": 16.2
+  },
+  "faa": {
+    "original_sha256": "98937bdab88302aa779a9e53d07c829e6ef0dbc358d4e2dd4455fd9a7b407c1b",
+    "pdf_pages": [
+      4,
+      5
+    ],
+    "printed_pages": [
+      "10-4",
+      "10-5"
+    ],
+    "edition": "standalone official chapter; exact edition not asserted"
+  }
+}

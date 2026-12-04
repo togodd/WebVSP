@@ -9,7 +9,8 @@ import io
 import math
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image
+from scipy.ndimage import binary_fill_holes
 
 from app.engineering.domain.vision import ReferenceImageObservation, ReferenceVisualSpec
 
@@ -39,11 +40,8 @@ def silhouette(data: bytes, observation: ReferenceImageObservation | None = None
                                expand=True, fillcolor=255)
         mask = np.array(gray) < 128
         # Close the foreground's enclosed interior, retaining exterior gaps between parts.
-        # Padding guarantees a background seed even when the crop touches the shape.
-        flood = Image.new('L', (gray.width + 2, gray.height + 2), 0)
-        flood.paste(Image.fromarray(mask.astype('uint8') * 255), (1, 1))
-        ImageDraw.floodfill(flood, (0, 0), 128)
-        mask = np.array(flood)[1:-1, 1:-1] != 128
+        # Border-connected background stays exterior; holes not touching the border fill.
+        mask = binary_fill_holes(mask)
     ys, xs = np.nonzero(mask)
     if len(xs) < 4:
         raise ValueError('VISION_EMPTY_FOREGROUND: expected a dark filled silhouette')

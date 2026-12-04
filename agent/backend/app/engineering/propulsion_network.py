@@ -8,24 +8,27 @@ change, never an implicit dispatch prior. BSFC refers to converter shaft output.
 from .physics_models import NetworkInput
 from .physics import evidence
 from app.agent3.atmosphere import standard_atmosphere
+import itertools
+import networkx as nx
 
 
 def active_paths(network,terminal,failed):
-    outgoing={item.id:[] for item in [*network.sources,*network.nodes,*network.propulsors]}
-    for edge in network.edges:
-        if edge.from_id not in failed and edge.to_id not in failed: outgoing[edge.from_id].append(edge)
-    memo={}
-    def paths(node):
-        if node in failed: return []
-        if node==terminal: return [[]]
-        if node in memo: return memo[node]
-        result=[]
-        for edge in outgoing[node]:
-            result.extend([[edge,*tail] for tail in paths(edge.to_id)])
-            if len(result)>1: break
-        memo[node]=result[:2]
-        return memo[node]
-    return {source.id:paths(source.id) for source in network.sources}
+    graph=nx.DiGraph()
+    graph.add_nodes_from(item.id for item in [*network.sources,*network.nodes,*network.propulsors] if item.id not in failed)
+    edges={(edge.from_id,edge.to_id):edge for edge in network.edges
+           if edge.from_id not in failed and edge.to_id not in failed}
+    graph.add_edges_from(edges.keys())
+    result={}
+    for source in network.sources:
+        if source.id==terminal and source.id in graph:
+            result[source.id]=[[]]
+        elif source.id not in graph or terminal not in graph:
+            result[source.id]=[]
+        else:
+            # A second simple path is enough to prove ambiguity; stop enumerating.
+            result[source.id]=[[edges[(a,b)] for a,b in zip(path,path[1:])]
+                               for path in itertools.islice(nx.all_simple_paths(graph,source.id,terminal),2)]
+    return result
 
 
 def failed_nodes(network,case_id):

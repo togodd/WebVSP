@@ -7,6 +7,7 @@ from .domain.mass import MassCgModel
 from .domain.propulsion import PropulsionNetwork
 from .domain.mission import MissionSpec
 from .mission import AeroEvidence, PolarPoint
+from .prior_adoption import PriorBinding, ExplicitAssumption
 
 
 class Context(Strict):
@@ -116,6 +117,8 @@ class SegmentPhysics(Strict):
 
 
 class NetworkMissionInput(Context):
+    prior_bindings: list[PriorBinding] = Field(default_factory=list, max_length=16)
+    assumptions: list[ExplicitAssumption] = Field(default_factory=list, max_length=100)
     mission: MissionSpec
     network: PropulsionNetwork
     segment_models: dict[str, SegmentPhysics]

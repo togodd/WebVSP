@@ -2,6 +2,7 @@
 import itertools
 import math
 import numpy as np
+from scipy.optimize import lsq_linear
 
 from .domain.evidence import EvidenceItem, ItemValidity
 from .domain.mass import MassItem, MassCgModel, CGEnvelopePoint
@@ -87,38 +88,21 @@ def mass_cg(a: MassCgInput,native_item=None):
              'envelope':'independent full/zero fuel and payload corners; common SI forward/right/down body frame'})}
 
 
-def _bounded_least_squares(matrix,target,lo,hi):
-    u=np.clip(np.linalg.lstsq(matrix,target,rcond=None)[0],lo,hi)
-    for _ in range(1000):
-        gradient=matrix.T@(matrix@u-target)
-        free=((u>lo+1e-11)&(u<hi-1e-11))|((u<=lo+1e-11)&(gradient<-1e-10))|((u>=hi-1e-11)&(gradient>1e-10))
-        # At lower bound, a negative gradient wants a positive step; vice versa at upper.
-        if not free.any(): return u
-        candidate=u.copy()
-        candidate[free]=np.linalg.lstsq(matrix[:,free],target-matrix[:,~free]@u[~free],rcond=None)[0]
-        delta=candidate-u
-        if np.max(np.abs(delta))<1e-11: return u
-        ratios=[1.]
-        for i in np.flatnonzero(free):
-            if delta[i]>0: ratios.append((hi[i]-u[i])/delta[i])
-            if delta[i]<0: ratios.append((lo[i]-u[i])/delta[i])
-        step=max(0.,min(ratios))
-        if step<=1e-13:
-            # Release one violating bound at a time to avoid a zero-step degeneracy.
-            scale=np.linalg.norm(matrix,2)**2
-            if scale==0: return u
-            candidate=np.clip(u-gradient/scale,lo,hi)
-            if np.max(abs(candidate-u))<1e-12: return u
-            u=candidate
-        else: u=np.clip(u+step*delta,lo,hi)
-    raise PhysicsError('CONTROL_ALLOCATION_NUMERICS','Bounded least-squares iteration budget exceeded')
-
-
 def control_allocation(a: ControlAllocationInput):
     matrix=np.asarray([e.column for e in a.effectors]).T
     weights=np.asarray(a.axis_weights); target=np.asarray(a.demand)
     hi=np.array([e.max_abs_command for e in a.effectors]); lo=np.array([e.lower_bound if e.lower_bound is not None else -e.max_abs_command for e in a.effectors])
-    u=_bounded_least_squares(weights[:,None]*matrix,weights*target,lo,hi)
+    weighted_matrix=weights[:,None]*matrix; weighted_target=weights*target
+    # The unconstrained solution is the unique minimum-norm solution and is
+    # returned unchanged when it is feasible, so redundant channels keep their
+    # minimum-norm split instead of a basic vertex from the bounded solver.
+    u=np.linalg.lstsq(weighted_matrix,weighted_target,rcond=None)[0]
+    if not (np.all(u>=lo-1e-10) and np.all(u<=hi+1e-10)):
+        fitted=lsq_linear(weighted_matrix,weighted_target,bounds=(lo,hi),method='bvls',tol=1e-14)
+        if fitted.status<=0 or not np.all(np.isfinite(fitted.x)):
+            raise PhysicsError('CONTROL_ALLOCATION_NUMERICS','Bounded least-squares solver failed to converge')
+        u=fitted.x
+    u=np.clip(u,lo,hi)
     residual=matrix@u-target
     feasible=bool(np.max(abs(weights*residual))<=a.residual_tolerance)
     margins=np.minimum(u-lo,hi-u)

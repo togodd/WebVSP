@@ -1,0 +1,463 @@
+[
+  {
+    "card_id": "prior.scholz.personal.ch",
+    "version": "1.0.0",
+    "source_id": "source.scholz.2021.tail-volume",
+    "metric": "horizontal tail volume class mean",
+    "definition": "3D Personal class mean C_H = S_tail*l_tail/(S_wing*MAC); lever arm between wing and tail aerodynamic centers (§1.4 Eq.1).",
+    "kind": "mean",
+    "value": 0.593,
+    "unit": "1",
+    "si_value": 0.593,
+    "si_unit": "1",
+    "object_level": "aircraft_class",
+    "locator": {
+      "section": "§2; definitions §1.4 Eq.(1)",
+      "printed_page": "155; definition 153",
+      "pdf_page": 7,
+      "table": "1, 2",
+      "row": "Personal",
+      "columns": [
+        "average CH"
+      ],
+      "lines": null
+    },
+    "applicability": {
+      "category": "Personal; FAR Part 23 / CS-23 Normal, Utility, Aerobatic",
+      "mtom_max_kg": 5700.0,
+      "passengers_max": 9.0
+    },
+    "limitations": [
+      "Mean across literature values, not bounds or a stability requirement.",
+      "Statistics dominated by conventional tails; no direct tailless/canard transfer."
+    ],
+    "uncertainty": "unknown",
+    "aliases": [
+      "尾容量",
+      "尾容量系数",
+      "平尾容量",
+      "平尾容量系数",
+      "tail volume",
+      "Personal",
+      "CH",
+      "C_H",
+      "V_H",
+      "horizontal tail"
+    ],
+    "derivation": null,
+    "card_sha256": "134f9cf13984f7dad0b8542eb650b3f4b49688ad9f12cb31f1534a76346b678c"
+  },
+  {
+    "card_id": "prior.scholz.personal.cv",
+    "version": "1.0.0",
+    "source_id": "source.scholz.2021.tail-volume",
+    "metric": "vertical tail volume class mean",
+    "definition": "3D Personal class mean C_V = S_tail*l_tail/(S_wing*wing span); lever arm between wing and tail aerodynamic centers (§1.4 Eq.1).",
+    "kind": "mean",
+    "value": 0.0601,
+    "unit": "1",
+    "si_value": 0.0601,
+    "si_unit": "1",
+    "object_level": "aircraft_class",
+    "locator": {
+      "section": "§2; definitions §1.4 Eq.(1)",
+      "printed_page": "155; definition 153",
+      "pdf_page": 7,
+      "table": "1, 2",
+      "row": "Personal",
+      "columns": [
+        "average CV"
+      ],
+      "lines": null
+    },
+    "applicability": {
+      "category": "Personal; FAR Part 23 / CS-23 Normal, Utility, Aerobatic",
+      "mtom_max_kg": 5700.0,
+      "passengers_max": 9.0
+    },
+    "limitations": [
+      "Mean across literature values, not bounds or a stability requirement.",
+      "Statistics dominated by conventional tails; no direct tailless/canard transfer."
+    ],
+    "uncertainty": "unknown",
+    "aliases": [
+      "尾容量",
+      "尾容量系数",
+      "垂尾容量",
+      "垂尾容量系数",
+      "tail volume",
+      "Personal",
+      "CV",
+      "C_V",
+      "V_V",
+      "vertical tail"
+    ],
+    "derivation": null,
+    "card_sha256": "139728aa73ab88f8b46606fb7c962c0133bbd4810a8f1cb71153822530ced533"
+  },
+  {
+    "card_id": "prior.uiuc.apce-10x5.2508.ct",
+    "version": "1.0.0",
+    "source_id": "source.uiuc.vol1.apce-10x5.pg0819",
+    "metric": "APC 10x5 static CT",
+    "definition": "CT dimensionless measured coefficient in the original static open-propeller table; exact column CT, RPM=2508.",
+    "kind": "single",
+    "value": 0.0914,
+    "unit": "1",
+    "si_value": 0.0914,
+    "si_unit": "1",
+    "object_level": "open_prop_static",
+    "locator": {
+      "section": "Static table",
+      "printed_page": null,
+      "pdf_page": null,
+      "table": null,
+      "row": "RPM=2508; line 2",
+      "columns": [
+        "RPM",
+        "CT"
+      ],
+      "lines": null
+    },
+    "applicability": {
+      "propeller": "APC Thin Electric 10x5",
+      "rpm": [
+        2508.0,
+        2508.0
+      ],
+      "inflow": "static, J=0",
+      "installation": "open propeller test stand"
+    },
+    "limitations": [
+      "No direct use for cruise inflow, ducted installation or another propeller.",
+      "Coefficient normalization and test uncertainty require experimental-method documentation before force/power conversion."
+    ],
+    "uncertainty": "unknown",
+    "aliases": [
+      "螺旋桨",
+      "静态",
+      "APC 10x5 2508 RPM",
+      "CT",
+      "open prop static"
+    ],
+    "derivation": null,
+    "card_sha256": "268439b47184784b3d9d41abe3024017ddfffd40ed8a5f4f2e2a76c538617c0e"
+  },
+  {
+    "card_id": "prior.uiuc.apce-10x5.2508.cp",
+    "version": "1.0.0",
+    "source_id": "source.uiuc.vol1.apce-10x5.pg0819",
+    "metric": "APC 10x5 static CP",
+    "definition": "CP dimensionless measured coefficient in the original static open-propeller table; exact column CP, RPM=2508.",
+    "kind": "single",
+    "value": 0.0374,
+    "unit": "1",
+    "si_value": 0.0374,
+    "si_unit": "1",
+    "object_level": "open_prop_static",
+    "locator": {
+      "section": "Static table",
+      "printed_page": null,
+      "pdf_page": null,
+      "table": null,
+      "row": "RPM=2508; line 2",
+      "columns": [
+        "RPM",
+        "CP"
+      ],
+      "lines": null
+    },
+    "applicability": {
+      "propeller": "APC Thin Electric 10x5",
+      "rpm": [
+        2508.0,
+        2508.0
+      ],
+      "inflow": "static, J=0",
+      "installation": "open propeller test stand"
+    },
+    "limitations": [
+      "No direct use for cruise inflow, ducted installation or another propeller.",
+      "Coefficient normalization and test uncertainty require experimental-method documentation before force/power conversion."
+    ],
+    "uncertainty": "unknown",
+    "aliases": [
+      "螺旋桨",
+      "静态",
+      "APC 10x5 2508 RPM",
+      "CP",
+      "open prop static"
+    ],
+    "derivation": null,
+    "card_sha256": "cdb4c2f496c9083ad473d7d3d2e56a21792319344d3e25b9e64a2c012651aa07"
+  },
+  {
+    "card_id": "prior.molicel.p45b.cell-voltage",
+    "version": "1.0.0",
+    "source_id": "source.molicel.p45b.product",
+    "metric": "P45B single-cell nominal voltage",
+    "definition": "INR-21700-P45B single cell nominal voltage; manufacturer product-page fields, not assembled pack performance.",
+    "kind": "nominal",
+    "value": 3.6,
+    "unit": "V",
+    "si_value": 3.6,
+    "si_unit": "V",
+    "object_level": "cell",
+    "locator": {
+      "section": "Product specifications",
+      "printed_page": null,
+      "pdf_page": null,
+      "table": null,
+      "row": null,
+      "columns": [
+        "Nominal Voltage (V)",
+        "Typical Capacity"
+      ],
+      "lines": null
+    },
+    "applicability": {
+      "model": "INR-21700-P45B",
+      "basis": "single cell; nominal voltage and typical capacity",
+      "test_conditions": "Not stated in product-page fields; verify datasheet before operating use."
+    },
+    "limitations": [
+      "Pack mass, cell count, assembly overhead and usable fraction require separate inputs.",
+      "No continuous power, discharge-current or thermal qualification inferred."
+    ],
+    "uncertainty": "unknown",
+    "aliases": [
+      "电芯",
+      "电池",
+      "P45B",
+      "Molicel",
+      "单芯",
+      "nominal voltage",
+      "V"
+    ],
+    "derivation": null,
+    "card_sha256": "8d405ecd603ba7454dfe5ee39bf3c496f34b56aea737d4db3c10adfcc463f7de"
+  },
+  {
+    "card_id": "prior.molicel.p45b.cell-capacity",
+    "version": "1.0.0",
+    "source_id": "source.molicel.p45b.product",
+    "metric": "P45B single-cell typical capacity",
+    "definition": "INR-21700-P45B single cell typical capacity; manufacturer product-page fields, not assembled pack performance.",
+    "kind": "typical",
+    "value": 4.5,
+    "unit": "Ah",
+    "si_value": 16200.0,
+    "si_unit": "C",
+    "object_level": "cell",
+    "locator": {
+      "section": "Product specifications",
+      "printed_page": null,
+      "pdf_page": null,
+      "table": null,
+      "row": null,
+      "columns": [
+        "Nominal Voltage (V)",
+        "Typical Capacity"
+      ],
+      "lines": null
+    },
+    "applicability": {
+      "model": "INR-21700-P45B",
+      "basis": "single cell; nominal voltage and typical capacity",
+      "test_conditions": "Not stated in product-page fields; verify datasheet before operating use."
+    },
+    "limitations": [
+      "Pack mass, cell count, assembly overhead and usable fraction require separate inputs.",
+      "No continuous power, discharge-current or thermal qualification inferred."
+    ],
+    "uncertainty": "unknown",
+    "aliases": [
+      "电芯",
+      "电池",
+      "P45B",
+      "Molicel",
+      "单芯",
+      "typical capacity",
+      "Ah"
+    ],
+    "derivation": null,
+    "card_sha256": "5318f47074e59045412a3f9534cd57da1791a085015721ede63b886bf463cc47"
+  },
+  {
+    "card_id": "prior.molicel.p45b.cell-energy",
+    "version": "1.0.0",
+    "source_id": "source.molicel.p45b.product",
+    "metric": "P45B single-cell nominal voltage × typical capacity energy",
+    "definition": "INR-21700-P45B single cell nominal voltage × typical capacity energy; manufacturer product-page fields, not assembled pack performance.",
+    "kind": "typical",
+    "value": 16.2,
+    "unit": "Wh",
+    "si_value": 58320.0,
+    "si_unit": "J",
+    "object_level": "cell",
+    "locator": {
+      "section": "Product specifications",
+      "printed_page": null,
+      "pdf_page": null,
+      "table": null,
+      "row": null,
+      "columns": [
+        "Nominal Voltage (V)",
+        "Typical Capacity"
+      ],
+      "lines": null
+    },
+    "applicability": {
+      "model": "INR-21700-P45B",
+      "basis": "single cell; nominal voltage and typical capacity",
+      "test_conditions": "Not stated in product-page fields; verify datasheet before operating use."
+    },
+    "limitations": [
+      "Pack mass, cell count, assembly overhead and usable fraction require separate inputs.",
+      "No continuous power, discharge-current or thermal qualification inferred."
+    ],
+    "uncertainty": "unknown",
+    "aliases": [
+      "电芯",
+      "电池",
+      "P45B",
+      "Molicel",
+      "单芯",
+      "nominal voltage × typical capacity energy",
+      "16.2 Wh"
+    ],
+    "derivation": "3.6 V × 4.5 Ah = 16.2 Wh; 1 Wh = 3600 J.",
+    "card_sha256": "3fb0cba7a277e7316eb3180deb755b9e51d91e0684df363484607eb3d1c2e0e2"
+  },
+  {
+    "card_id": "prior.webvsp.atmosphere.geopotential",
+    "version": "1.0.0",
+    "source_id": "source.webvsp.atmosphere.ussa1976",
+    "metric": "USSA 1976 lower-atmosphere implementation",
+    "definition": "Layered pressure and temperature method takes geopotential altitude in metres. Delta-T adjusts density and sound speed at unchanged ISA pressure.",
+    "kind": "method",
+    "value": null,
+    "unit": "method",
+    "si_value": null,
+    "si_unit": "method",
+    "object_level": "method",
+    "locator": {
+      "section": "standard_atmosphere; _LAYERS",
+      "printed_page": null,
+      "pdf_page": null,
+      "table": null,
+      "row": null,
+      "columns": [],
+      "lines": "30–59"
+    },
+    "applicability": {
+      "geopotential_altitude_m": [
+        -500.0,
+        84852.0
+      ],
+      "delta_temperature_K": [
+        -100.0,
+        100.0
+      ]
+    },
+    "limitations": [
+      "Software domain and equations only; no measured local weather or external standard certification.",
+      "Convert geometric altitude to geopotential altitude before use."
+    ],
+    "uncertainty": "unknown",
+    "aliases": [
+      "标准大气",
+      "位势高度",
+      "USSA 1976",
+      "ISA",
+      "atmosphere",
+      "geopotential"
+    ],
+    "derivation": null,
+    "card_sha256": "1d69d13de8f6b2f7e31190dcce84475337194b620225ea7ba2b62d11474751e3"
+  },
+  {
+    "card_id": "prior.openvsp.parasite.method",
+    "version": "1.0.0",
+    "source_id": "source.openvsp.3-55.parasite",
+    "metric": "Native laminar skin friction and drag-area normalization",
+    "definition": "CalcLamCf CF_LAM_BLASIUS uses Cf=1.32824/sqrt(Re); CalcDragAreaCD returns equivalent drag area divided by selected Sref in consistent area units.",
+    "kind": "method",
+    "value": null,
+    "unit": "method",
+    "si_value": null,
+    "si_unit": "method",
+    "object_level": "method",
+    "locator": {
+      "section": "CalcLamCf CF_LAM_BLASIUS; CalcDragAreaCD",
+      "printed_page": null,
+      "pdf_page": null,
+      "table": null,
+      "row": null,
+      "columns": [],
+      "lines": "1749–1772; 2527–2530"
+    },
+    "applicability": {
+      "flow": "selected laminar flat-plate branch",
+      "reference_area": "user/native selected Sref; consistent area units"
+    },
+    "limitations": [
+      "Software formula only; laminar branch is not total aircraft CD0.",
+      "Transition, roughness, component form factors and separation need explicit evidence."
+    ],
+    "uncertainty": "unknown",
+    "aliases": [
+      "寄生阻力",
+      "摩阻",
+      "参考面积",
+      "parasite drag",
+      "Cf",
+      "Sref"
+    ],
+    "derivation": null,
+    "card_sha256": "5d78edc0a9d2fbf81e2bf37fe89d6ca79cd50e38293976fd538b88e1332a991e"
+  },
+  {
+    "card_id": "prior.faa.phak.empty-weight-definition",
+    "version": "1.0.0",
+    "source_id": "source.faa.phak.ch10",
+    "metric": "GAMA standard and basic empty weight definitions",
+    "definition": "Standard empty weight includes airframe, engines, fixed operating equipment, fixed ballast, hydraulic fluid, unusable fuel and full engine oil. Basic empty weight adds installed optional and special equipment.",
+    "kind": "method",
+    "value": null,
+    "unit": "method",
+    "si_value": null,
+    "si_unit": "method",
+    "object_level": "method",
+    "locator": {
+      "section": "Weight and Balance Terminology",
+      "printed_page": "10-4–10-5",
+      "pdf_page": 4,
+      "table": null,
+      "row": null,
+      "columns": [
+        "Basic empty weight (GAMA)",
+        "Standard empty weight (GAMA)"
+      ],
+      "lines": null
+    },
+    "applicability": {
+      "definition": "GAMA aircraft empty weight terminology; chapter PDF pages 4 and 5"
+    },
+    "limitations": [
+      "Confirm aircraft-specific equipment list and consistent fuel/oil basis.",
+      "No empty-mass regression coefficient or electric battery inclusion convention inferred."
+    ],
+    "uncertainty": "unknown",
+    "aliases": [
+      "空重",
+      "基本空重",
+      "质量定义",
+      "empty weight",
+      "GAMA",
+      "FAA PHAK"
+    ],
+    "derivation": null,
+    "card_sha256": "2e48c52b3354885eb343f7ff8473942eea73c9e3def294990787f6efe315b4fe"
+  }
+]

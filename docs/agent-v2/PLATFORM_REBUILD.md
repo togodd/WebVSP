@@ -281,3 +281,14 @@ Stage 1 全类型原语与 Stage 2 通用多学科引擎仍以[总设计](UNIVER
 - Phase 6：临时项目 `webvsp-final-check`（端口 8091）通过 HTTP/浏览器/`agent-vspkit` 冒烟，Agent 镜像含 9 Trait / 8 Blueprint；真实 provider E1 通过，E2/E9 遇到 24 次调用超限、参数格式问题和后续 provider 502，未冒充通过。
 - 门禁：后端 572 passed，前端 92 文件 / 815 passed，Schema 15 tools / 27,959 B（≤ 28,000 B）。
 - 正式替换线上容器未执行；备份、停止写入、SQLite 完整性检查与镜像回滚顺序见交接清单。
+
+## 2026-12-04 Gate 0：文档状态、Schema 缓冲与专业科学计算包
+
+[Gate 0 交接](AUTODESIGN_GATE0_HANDOFF.md)记录基线 `3ff5e618` 上的收口结果：
+
+- **文档基线**：修正总设计中过时的 `27,770 B / 230 B` 描述，统一为 Gate 0 实测 `15 tools / 27,574 B`（28,000 B 门禁余量 426 B，低于 27,650 B 阶段目标）。
+- **Schema 缓冲**：无损精简 15 个顶层工具描述与 `ask_user` 文本；`knowledge` 显式覆盖 skills / packs / vision / KB / memory；工具参数、枚举与校验语义未改，`unavailable_actions = []`。
+- **专业包底座**：`scipy` 与 `networkx` 已写入 `pyproject.toml` 并由 `uv.lock` 锁定（Python 3.11：scipy 1.17.1 / networkx 3.6.1；Python 3.12 容器：scipy 1.18.1 / networkx 3.7）。本阶段不引入 `pymoo`，留待 Stage 3。
+- **手写算法替换**：控制分配改为 `scipy.optimize.lsq_linear`（保留无活跃约束时的最小范数解）、推进/拓扑图改用 `networkx.DiGraph`、极曲线改用 `numpy.interp`、视觉填洞改用 `scipy.ndimage.binary_fill_holes`。`atmosphere.py` 与 `units.py` 保持不动。
+- **门禁**：后端 **577 passed**（含新增 5 项 Stage 2 替换回归），评测器 **42 passed**，ruff、文档链接、Python 循环与 `git diff --check` 全部通过。
+- **状态边界**：E2/E9 仍为 `deterministic implementation passed / real provider acceptance pending`；本次未调用真实模型 provider。

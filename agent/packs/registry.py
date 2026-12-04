@@ -33,6 +33,47 @@ MANIFEST_KEYS = {'id', 'version', 'summary', 'required_capabilities', 'required_
 RULE_KEYS = {'numeric_bounds', 'set_policy', 'method_assumptions', 'failure_modes'}
 
 
+_UNIT_SUFFIXES = {'deg': 'deg', 'rad': 'rad', 'm': 'm', 'kg': 'kg', 's': 's',
+                  'n': 'N', 'w': 'W', 'pa': 'Pa', 'k': 'K', 'hz': 'Hz',
+                  'frac': 'fraction'}
+
+
+def _axis_unit(axis):
+    """Keep engineering units next to every applicability interval."""
+    if axis.endswith('_m_s'):
+        return 'm/s'
+    suffix = axis.rsplit('_', 1)[-1] if '_' in axis else ''
+    return _UNIT_SUFFIXES.get(suffix, 'dimensionless')
+
+
+def _applicability(validity):
+    """Flatten declared validity domains into complete interval records.
+
+    Numbers stay numbers so no projection can truncate one endpoint into a
+    plausible but wrong residual value.
+    """
+    rows = []
+    for rule in validity:
+        method = rule.get('method', rule['kind'])
+        for axis, interval in rule.get('domains', {}).items():
+            rows.append({'method': method, 'axis': axis,
+                         'min': interval[0], 'max': interval[1], 'unit': _axis_unit(axis)})
+    return sorted(rows, key=lambda row: (row['method'], row['axis']))
+
+
+def _missing(validity):
+    return sorted({item for rule in validity for item in rule.get('missing', [])})
+
+
+def _next_action(decisions, missing):
+    if decisions:
+        ids = ', '.join(str(item.get('id')) for item in decisions[:3])
+        return f'Confirm required decision(s) {ids} with the user, then apply this method inside its declared domains.'
+    if missing:
+        return f'Apply this method only inside its declared domains; report {missing[0]} as missing evidence.'
+    return 'Apply this method and check its declared rules before modeling.'
+
+
 class PackError(ValueError):
     def __init__(self, code, message):
         self.code = code
@@ -132,19 +173,45 @@ class PackRegistry:
                     }}).validate(rule)
         except Exception as error:
             raise PackError('PACK_INVALID', 'Invalid declarative rule schema') from error
-        if (directory / 'guidance.md').stat().st_size > 2000:
+        guidance_path = directory / 'guidance.md'
+        if guidance_path.stat().st_size > 2000:
             raise PackError('PACK_INVALID', 'Guidance exceeds 2000 B')
         self.traits[manifest['id']] = {**manifest, 'sha256': digest.hexdigest(),
-            'schema': schema, 'rules': rules, 'checks': checks, 'validity': validity}
+            'schema': schema, 'rules': rules, 'checks': checks, 'validity': validity,
+            'guidance': guidance_path.read_text()}
 
     def catalog(self):
         return [{'id': p['id'], 'version': p['version'], 'sha256': p['sha256'], 'summary': p['summary']}
                 for p in self.traits.values()]
 
+    def blueprint_catalog(self):
+        return [{'id': b['id'], 'traits': b['traits'], 'capabilities': b['capabilities'],
+                 'part_count': len(b['topology_skeleton'].get('parts') or [])}
+                for _, b in sorted(self.blueprints.items())]
+
+    def details(self, trait_ids):
+        """Full guidance and rules for one composition, in stable pack order."""
+        cards = []
+        for name in sorted(set(trait_ids)):
+            pack = self.traits.get(name)
+            if pack is None:
+                raise PackError('PACK_NOT_FOUND', name)
+            cards.append({
+                'id': pack['id'], 'version': pack['version'], 'sha256': pack['sha256'],
+                'summary': pack['summary'], 'guidance': pack['guidance'],
+                'required_user_decisions': pack['required_user_decisions'],
+                'rules': pack['rules'], 'checks': pack['checks'], 'validity': pack['validity'],
+                'applicability': _applicability(pack['validity']),
+                'missing': _missing(pack['validity']),
+                'next_action': _next_action(pack['required_user_decisions'], _missing(pack['validity'])),
+            })
+        return cards
+
     def compose(self, trait_ids):
         result = {'locked_packs': [], 'numeric_bounds': {}, 'validity': [], 'checks': [],
                   'set_policy': {}, 'method_assumptions': {}, 'failure_modes': [], 'required_user_decisions': [],
-                  'validity_domains': {}, 'unavailable_methods': []}
+                  'validity_domains': {}, 'unavailable_methods': [], 'trait_guidance': [],
+                  'applicability': [], 'missing': [], 'next_action': ''}
         provenance = {}
         def conflict(field, owner, other):
             raise PackError('PACK_RULE_CONFLICT', f'{field}: {owner} versus {other}')
@@ -163,6 +230,13 @@ class PackRegistry:
             pack = self.traits[name]
             owner = f"{name}@{pack['version']}"
             result['locked_packs'].append({key: pack[key] for key in ('id', 'version', 'sha256')})
+            decisions = pack['required_user_decisions']
+            missing = _missing(pack['validity'])
+            result['trait_guidance'].append({
+                'id': pack['id'], 'version': pack['version'], 'guidance': pack['guidance'],
+                'required_user_decisions': decisions, 'applicability': _applicability(pack['validity']),
+                'missing': missing, 'next_action': _next_action(decisions, missing),
+            })
             for category in ('set_policy', 'method_assumptions'):
                 for field, value in pack['rules'].get(category, {}).items():
                     key = (category, field)
@@ -201,6 +275,12 @@ class PackRegistry:
                     provenance.setdefault(('validity_domains', key), owner)
             for category in ('failure_modes', 'required_user_decisions'):
                 union(category, pack['rules'].get(category, []) if category == 'failure_modes' else pack[category], owner)
+        result['applicability'] = [
+            {'method': key.rsplit('.', 1)[0], 'axis': key.rsplit('.', 1)[1],
+             'min': interval[0], 'max': interval[1], 'unit': _axis_unit(key.rsplit('.', 1)[1])}
+            for key, interval in sorted(result['validity_domains'].items()) if interval is not None]
+        result['missing'] = sorted({item for card in result['trait_guidance'] for item in card['missing']})
+        result['next_action'] = _next_action(result['required_user_decisions'], result['missing'])
         return result
 
     def load(self,names):

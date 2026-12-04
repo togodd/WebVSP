@@ -279,6 +279,105 @@ def test_nonorthogonal_bounded_allocation_matches_independent_stationary_point()
     assert not result['feasible']
 
 
+def test_redundant_channels_with_active_bound_keep_minimum_norm_split():
+    # 3 axes, 5 effectors: duplicated x and y channels. The first x channel is
+    # tight at 0.5, so its twin carries 2.5; the free y pair splits 2.0 equally.
+    matrix=np.array([[1.,1.,0.,0.,0.],[0.,0.,1.,0.,1.],[0.,0.,0.,1.,0.],
+                     [0.,0.,0.,0.,0.],[0.,0.,0.,0.,0.],[0.,0.,0.,0.,0.]])
+    effectors=[
+        dict(id='x0',kind='aero_surface',column=matrix[:,0].tolist(),max_abs_command=.5,unit='frac'),
+        dict(id='x1',kind='differential_thrust',column=matrix[:,1].tolist(),max_abs_command=10.,unit='frac'),
+        dict(id='y0',kind='thrust_vector',column=matrix[:,2].tolist(),max_abs_command=10.,unit='frac'),
+        dict(id='z0',kind='tilt_angle',column=matrix[:,3].tolist(),max_abs_command=10.,unit='frac'),
+        dict(id='y1',kind='thrust_vector',column=matrix[:,4].tolist(),max_abs_command=10.,unit='frac')]
+    a=ControlAllocationInput(source='redundant channels with one active bound',effectors=effectors,
+        demand=[3.,2.,1.,0.,0.,0.],axis_weights=[1.]*6,require_trim=False)
+    result=control_allocation(a)
+    reduced=np.delete(matrix,0,axis=1)
+    reference=[.5,*np.linalg.lstsq(reduced,np.array([3.,2.,1.,0.,0.,0.])-matrix[:,0]*.5,rcond=None)[0]]
+    assert list(result['commands'].values())==pytest.approx(reference,abs=1e-12)
+    assert list(result['commands'].values())==pytest.approx([.5,2.5,1.,1.,1.],abs=1e-12)
+    assert result['force_moment_residual']==pytest.approx([0.]*6,abs=1e-12)
+
+
+def test_parallel_paths_cap_ambiguity_and_deep_cycle_rejection():
+    from app.engineering.propulsion_network import active_paths
+    raw=hybrid_network()
+    raw['edges'].append({'from_id':'battery','to_id':'shaft','transmission_efficiency':1.})
+    network=PropulsionNetwork.model_validate(raw)
+    a=NetworkInput(source='ambiguous parallel path fixture',network=network,demands={'prop':1000.},
+        power_split={'battery':1.},duration_s=10.)
+    with pytest.raises(ValueError,match='Ambiguous parallel source path'): propulsion_network(a)
+    raw['edges'].append({'from_id':'battery','to_id':'engine','transmission_efficiency':1.})
+    network=PropulsionNetwork.model_validate(raw)
+    paths=active_paths(network,'prop',set())
+    assert len(paths['battery'])==2  # Third path is never enumerated.
+    raw=hybrid_network()
+    raw['nodes'].append({'id':'extra','kind':'gearbox','rated_power_w':1000.,'efficiency':.9,'source':'deep cycle fixture'})
+    raw['edges'] += [{'from_id':'shaft','to_id':'extra','transmission_efficiency':1.},
+                     {'from_id':'extra','to_id':'motor','transmission_efficiency':1.}]
+    with pytest.raises(ValidationError,match='DAG'): PropulsionNetwork.model_validate(raw)
+
+
+def test_topology_parent_cycle_and_deep_chain_use_networkx():
+    import networkx as nx
+    from app.engineering.domain.topology import TopologyGraph
+    def part(name,parent=None):
+        return {'id':name,'role':'structural_boom','vsp_geom_type':'POD','parent_id':parent,'aero_set_role':'internal_non_aero'}
+    graph=TopologyGraph(locked_packs=[],parts=[part('root'),part('mid','root'),part('tip','mid')])
+    assert len(graph.parts)==3
+    with pytest.raises(ValidationError,match='Topology parent cycle'):
+        TopologyGraph(locked_packs=[],parts=[part('a','c'),part('b','a'),part('c','b')])
+    from app.engineering.domain.propulsion import nx as domain_nx
+    assert domain_nx is nx
+
+
+def test_scipy_and_networkx_back_the_replaced_algorithms(monkeypatch):
+    import networkx
+    import scipy.ndimage
+    import scipy.optimize
+    import app.engineering.physics as physics
+    import app.engineering.propulsion_network as propulsion_network_module
+    import app.engineering.vision as vision
+    assert physics.lsq_linear is scipy.optimize.lsq_linear
+    assert vision.binary_fill_holes is scipy.ndimage.binary_fill_holes
+    assert propulsion_network_module.nx is networkx
+    calls=[]
+    real=physics.lsq_linear
+    def counted(*args,**kwargs):
+        calls.append(1)
+        return real(*args,**kwargs)
+    monkeypatch.setattr(physics,'lsq_linear',counted)
+    tight=ControlAllocationInput(source='active bound uses scipy',effectors=[
+        dict(id='a',kind='aero_surface',column=[1.,1.,0.,0.,0.,0.],max_abs_command=1.,unit='deg'),
+        dict(id='b',kind='thrust_vector',column=[1.,-1.,0.,0.,0.,0.],max_abs_command=3.,unit='deg')],
+        demand=[3.,1.,0.,0.,0.,0.],axis_weights=[1.]*6,require_trim=False)
+    assert control_allocation(tight)['commands']==pytest.approx({'a':1.,'b':1.},abs=1e-12)
+    assert calls
+    calls.clear()
+    redundant=ControlAllocationInput(source='interior solution skips bounded solver',effectors=[
+        dict(id=f'e{i}',kind='aero_surface',column=column,max_abs_command=10.,unit='frac')
+        for i,column in enumerate(np.eye(6,dtype=float).tolist()+np.eye(6,dtype=float)[:,:2].T.tolist())],
+        demand=[1.,2.,3.,4.,5.,6.],axis_weights=[1.]*6,require_trim=False)
+    redundant_result=control_allocation(redundant)
+    assert not calls and redundant_result['weighted_max_residual']<1e-12
+
+
+def test_polar_interpolation_matches_linear_reference_and_rejects_outside_range():
+    from app.engineering.mission import Segment, _cd
+    from app.engineering.network_mission import _polar_cd
+    from app.engineering.physics_models import SegmentPhysics
+    points=[{'cl':0.,'cd':.02},{'cl':.5,'cd':.03},{'cl':1.,'cd':.06}]
+    segment=Segment(name='polar',mode='wing',duration_s=10.,altitude_m=0.,propulsion_ref='p',speed_mps=30.,
+        wing_area_m2=10.,polar=points,source='linear polar fixture')
+    model=SegmentPhysics(source='linear polar fixture',polar=points)
+    for cl,expected in [(0.,.02),(.25,.025),(.5,.03),(.75,.045),(1.,.06)]:
+        assert _cd(segment,cl)==pytest.approx(expected,rel=1e-15)
+        assert _polar_cd(model,cl)==pytest.approx(expected,rel=1e-15)
+    with pytest.raises(ValueError,match='polar coverage'): _cd(segment,1.1)
+    with pytest.raises(ValueError,match='polar coverage'): _polar_cd(model,-.1)
+
+
 def test_unresolved_or_failed_hard_constraints_do_not_report_closed():
     a=hybrid_mission()
     a.mission.constraints=[HardConstraint(metric='mtow_kg',op='<=',value=120.,unit='kg',source='user')]

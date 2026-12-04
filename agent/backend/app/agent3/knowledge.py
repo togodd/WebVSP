@@ -115,6 +115,10 @@ def _next_generation(store: AgentStore, project_id: str, collection: str) -> int
 
 
 def ingest(store: AgentStore, project_id: str, collection: str, path: Path) -> dict[str, Any]:
+    from app.agent3.prior_knowledge import BUILTIN_PROJECT
+
+    if project_id == BUILTIN_PROJECT:
+        raise ValueError("Built-in engineering priors are read-only")
     path = path.resolve()
     if path.suffix.lower() in TEXT_SUFFIXES:
         chunks = [(None, heading, body) for heading, body in
@@ -212,6 +216,10 @@ def reindex(store: AgentStore, project_id: str | None = None) -> dict[str, int]:
 
 
 def remove(store: AgentStore, source_id: str) -> None:
+    from app.agent3.prior_knowledge import is_builtin_id
+
+    if is_builtin_id(store, source_id):
+        raise ValueError("Built-in engineering priors are read-only")
     with store._connect(load_vec=store.vec_enabled) as connection:
         connection.execute("UPDATE a3_knowledge_sources SET status = 'removed' WHERE id = ?",
                            (source_id,))
@@ -250,7 +258,7 @@ def _dense(connection: sqlite3.Connection, project_id: str, query: str, limit: i
             " AND (? IS NULL OR collection = ?))"
             " ORDER BY distance",
             (vector, limit, *scopes, *scopes, collection, collection)).fetchall()
-    except sqlite3.OperationalError:
+    except Exception:  # noqa: BLE001 - optional embedding service must not break lexical retrieval
         return []
     return [(row["chunk_id"], index) for index, row in enumerate(rows, start=1)]
 
@@ -264,6 +272,10 @@ def _fuse_scores(rankings: list[list[tuple[str, int]]], k: int = 60) -> dict[str
 
 
 def search(store: AgentStore, project_id: str, query: str, limit: int = 6, collection: str | None = None) -> list[KnowledgeChunk]:
+    from app.agent3 import prior_knowledge
+
+    if collection == prior_knowledge.COLLECTION:
+        return prior_knowledge.search(store, query, max(1, min(limit, 50)))
     with store._connect(load_vec=store.vec_enabled) as connection:
         fused = _fuse_scores([_fts(connection, project_id, query, limit * 3, collection),
                        _dense(connection, project_id, query, limit * 3, collection)])
@@ -272,14 +284,14 @@ def search(store: AgentStore, project_id: str, query: str, limit: int = 6, colle
         out: list[KnowledgeChunk] = []
         for chunk_id in list(fused)[:limit]:
             row = connection.execute(
-                "SELECT c.id, c.source_id, c.path, c.page, c.heading, c.text, c.generation,"
+                "SELECT c.id, c.project_id, c.source_id, c.path, c.page, c.heading, c.text, c.generation,"
                 " c.ordinal, s.status FROM a3_knowledge_chunks c"
                 " JOIN a3_knowledge_sources s ON s.id = c.source_id WHERE c.id = ?",
                 (chunk_id,)).fetchone()
             if row is None:
                 continue
             out.append(KnowledgeChunk(
-                id=row["id"], source_id=row["source_id"],
+                id=row["id"], project_id=row["project_id"], source_id=row["source_id"],
                 source_path=_current_path(store, row["path"]),
                 page=row["page"], heading=row["heading"] or "", text=row["text"],
                 score=fused[chunk_id], generation=row["generation"], status=row["status"]))
@@ -297,13 +309,13 @@ def _substring(store: AgentStore, connection: sqlite3.Connection, project_id: st
         if len(term) < 2:
             continue
         rows = connection.execute(
-            "SELECT c.id, c.source_id, c.path, c.page, c.heading, c.text, c.generation, s.status"
+            "SELECT c.id, c.project_id, c.source_id, c.path, c.page, c.heading, c.text, c.generation, s.status"
             " FROM a3_knowledge_chunks c JOIN a3_knowledge_sources s ON s.id = c.source_id"
             " WHERE c.project_id IN (?, ?) AND s.status = 'active' AND c.text LIKE ?"
             " AND (? IS NULL OR s.collection = ?) LIMIT ?",
             (project_id, REFERENCE_PROJECT, f"%{term}%", collection, collection, limit)).fetchall()
         if rows:
-            return [KnowledgeChunk(id=row["id"], source_id=row["source_id"],
+            return [KnowledgeChunk(id=row["id"], project_id=row["project_id"], source_id=row["source_id"],
                                    source_path=_current_path(store, row["path"]), page=row["page"],
                                    heading=row["heading"] or "", text=row["text"],
                                    score=0.0, generation=row["generation"],

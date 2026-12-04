@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import math
 from typing import Literal
+import numpy as np
 from pydantic import Field, model_validator
 from .mission_types import Input, Positive, Nonnegative, Efficiency
 from .priors import EmptyMassRegression, empty_mass
@@ -153,12 +154,13 @@ def _cd(segment: Segment, cl: float) -> float:
     rows = segment.polar
     # Require a single strictly increasing lift branch; never extrapolate a
     # stall region or silently choose between multiple trim branches.
-    if any(b.cl <= a.cl for a,b in zip(rows, rows[1:])):
+    cl_grid = np.asarray([point.cl for point in rows], dtype=float)
+    cd_grid = np.asarray([point.cd for point in rows], dtype=float)
+    if np.any(np.diff(cl_grid) <= 0):
         raise ValueError('Polar must be one strictly increasing converged CL branch')
-    for a,b in zip(rows, rows[1:]):
-        if a.cl <= cl <= b.cl:
-            return a.cd + (b.cd-a.cd)*(cl-a.cl)/(b.cl-a.cl) + segment.additive_wave_cd
-    raise ValueError('Required CL is outside native polar coverage; expand the analysis')
+    if not np.isfinite(cl) or cl < cl_grid[0] or cl > cl_grid[-1]:
+        raise ValueError('Required CL is outside native polar coverage; expand the analysis')
+    return float(np.interp(cl, cl_grid, cd_grid)) + segment.additive_wave_cd
 
 
 def integrate_mission(a: MissionInput, mtow: float) -> dict:
@@ -213,6 +215,9 @@ def integrate_mission(a: MissionInput, mtow: float) -> dict:
 
 
 def close_mission(a: MissionInput) -> dict:
+    # Damped fixed point: preserves the per-iteration mtow/residual audit trail
+    # and the maximum_mtow guard; the residual is non-smooth and its root can
+    # lie below the initial MTOW, so a fixed brentq bracket is not robust.
     mtow, history, result = a.initial_mtow_kg, [], None
     for iteration in range(100):
         result = integrate_mission(a,mtow)

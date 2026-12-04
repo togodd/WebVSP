@@ -1,0 +1,92 @@
+[
+  {
+    "topic": "1_tail_volume",
+    "source_ids": [
+      "source.scholz.2021.tail-volume"
+    ],
+    "card_ids": [
+      "prior.scholz.personal.ch",
+      "prior.scholz.personal.cv"
+    ],
+    "pending": [
+      "Category coverage currently Personal only; more classes, uncertainty and unconventional-layout evidence remain pending."
+    ]
+  },
+  {
+    "topic": "2_aspect_wing_disk_loading",
+    "source_ids": [],
+    "card_ids": [],
+    "pending": [
+      "Pending matched civil type primary mass and geometry records, weight state, projected/reference areas and disk overlap convention; no class bounds available."
+    ]
+  },
+  {
+    "topic": "3_low_speed_airfoils",
+    "source_ids": [
+      "source.nrel.sr-500-34515"
+    ],
+    "card_ids": [],
+    "pending": [
+      "NREL/SR-500-34515 bibliographic only: verify original polar table, airfoil, Re, transition/roughness, angle coverage, measurement uncertainty and redistribution basis."
+    ]
+  },
+  {
+    "topic": "4_propeller_bench",
+    "source_ids": [
+      "source.uiuc.vol1.apce-10x5.pg0819"
+    ],
+    "card_ids": [
+      "prior.uiuc.apce-10x5.2508.ct",
+      "prior.uiuc.apce-10x5.2508.cp"
+    ],
+    "pending": [
+      "Only RPM=2508 CT/CP verified; experimental normalization/uncertainty and forward-flight/duct data pending."
+    ]
+  },
+  {
+    "topic": "5_cells_packs",
+    "source_ids": [
+      "source.molicel.p45b.product"
+    ],
+    "card_ids": [
+      "prior.molicel.p45b.cell-voltage",
+      "prior.molicel.p45b.cell-capacity",
+      "prior.molicel.p45b.cell-energy"
+    ],
+    "pending": [
+      "Datasheet revision/test conditions, continuous output, thermal limits, assembled pack mass and usable fraction pending."
+    ]
+  },
+  {
+    "topic": "6_motors_esc",
+    "source_ids": [],
+    "card_ids": [],
+    "pending": [
+      "Pending civil manufacturer model-specific efficiency maps, shaft output, voltage, cooling and duty duration; electrical input is not shaft power."
+    ]
+  },
+  {
+    "topic": "7_piston_turbofan",
+    "source_ids": [],
+    "card_ids": [],
+    "pending": [
+      "Pending civil manufacturer or type-certificate rated-condition power/thrust, BSFC/TSFC maps with units; no numerical record admitted."
+    ]
+  },
+  {
+    "topic": "8_mass_atmosphere_methods",
+    "source_ids": [
+      "source.webvsp.atmosphere.ussa1976",
+      "source.openvsp.3-55.parasite",
+      "source.faa.phak.ch10"
+    ],
+    "card_ids": [
+      "prior.webvsp.atmosphere.geopotential",
+      "prior.openvsp.parasite.method",
+      "prior.faa.phak.empty-weight-definition"
+    ],
+    "pending": [
+      "Empty-mass regression calibration, edition/page and coefficients remain user-supplied; no verified class regression. FAA standalone chapter edition number unresolved."
+    ]
+  }
+]

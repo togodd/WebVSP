@@ -59,19 +59,19 @@ class ProviderSchemaMiddleware(AgentMiddleware):
         return handler(request.override(tools=[provider_tool_schema(tool) for tool in request.tools]))
 
 DESCRIPTIONS = {
-    'vsp_inspect': 'Inspect live IDs, read geometry by model_ref/geometry_id, or inspect frozen candidate_ref. Exact parameter_names need geometry_id. Use contract for exact inputs.',
-    'vsp_base': 'Freeze a blank or inspected live model into base_ref.',
-    'vsp_design': 'Create from base_ref or edit candidate_ref. Local refs follow add_geometry in the same batch. Reads back writes without applying live.',
-    'vsp_compare': 'Compare frozen candidates. Numerical deltas require matching evidence and conditions.',
-    'flight_mechanics': 'SI constraints, mission, physics(method,parameters). Query physics contract. Native closure requires matched native aero.',
-    'engineering_math': 'SI atmosphere, scalar arithmetic with assignments, and hover/OEI power.',
-    'workspace': 'Read/write /work and manage reversible cleanup. Verify saved hashes. Use receipts after uncertain writes.',
-    'knowledge': 'Read a skill/reference, find cited project sources or propose memory.',
-    'task_update': 'Read/patch the current task. At most one active stage. Budget needs task_id and approval. Verify or report evidence.',
-    'vsp_python': 'Run native Python on a frozen snapshot. Declare max_solver_launches.',
-    'vsp_analyze': 'Run native analysis on a frozen snapshot. Preserve reference units and distinguish exploration from convergence. Use vsp_inspect contract for exact options.',
-    'vsp_trim': 'Trim a frozen candidate with explicit targets and bounded native runs.',
-    'vsp_study': 'Run a bounded frozen-candidate study. Compare sampled cases with attributable evidence.',
+    'vsp_inspect': 'Inspect live IDs or frozen candidate_ref; parameter_names need geometry_id; contract lists exact inputs.',
+    'vsp_base': 'Freeze blank or inspected live model as base_ref.',
+    'vsp_design': 'Create from base_ref or edit candidate_ref; local refs follow add_geometry, without live apply.',
+    'vsp_compare': 'Compare frozen candidates; deltas need matched evidence.',
+    'flight_mechanics': 'SI constraints, mission, physics(method,parameters); closure needs matched aero.',
+    'engineering_math': 'SI atmosphere, arithmetic with assignments, hover/OEI power.',
+    'workspace': 'Read/write /work, cleanup; verify hashes; receipts after uncertain writes.',
+    'knowledge': 'Load skills, packs, references; run vision; search KB/sources; propose memory.',
+    'task_update': 'Read/patch task; one active stage max; budget needs task_id+approval; verify.',
+    'vsp_python': 'Native Python on a frozen snapshot; declare max_solver_launches.',
+    'vsp_analyze': 'Native analysis on a frozen snapshot; keep units, flag convergence vs exploration; contract has options.',
+    'vsp_trim': 'Trim a frozen candidate to explicit targets; bounded runs.',
+    'vsp_study': 'Bounded frozen-candidate study; compare cases with attributable evidence.',
     'vsp_render': 'Render frozen orthographic views or silhouette PNG.',
 }
 

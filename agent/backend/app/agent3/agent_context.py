@@ -33,6 +33,65 @@ def append_runtime_context(request, text: str):
     return request.override(messages=[*request.messages, HumanMessage(content=text)])
 
 
+def _pack_brief(task: dict[str, Any]) -> dict[str, Any]:
+    """Remember locked methods and their open inputs after a reconnect."""
+    locked = [lock for lock in task.get("locked_packs") or []
+              if isinstance(lock, dict) and lock.get("id")]
+    if not locked:
+        return {}
+    result: dict[str, Any] = {
+        "locked_packs": [f"{lock['id']}@{lock.get('version', '?')}" for lock in locked][:12]
+    }
+    try:
+        from app.engineering.pack_loader import load_registry
+
+        packs = load_registry()
+        traits: set[str] = set()
+        for lock in locked:
+            blueprint = packs.blueprints.get(lock["id"])
+            if blueprint is not None:
+                traits.update(blueprint["traits"])
+            elif lock["id"] in packs.traits:
+                traits.add(lock["id"])
+        decisions, missing = [], []
+        for name in sorted(traits):
+            pack = packs.traits.get(name)
+            if pack is None:
+                continue
+            for item in pack.get("required_user_decisions") or []:
+                text = str(item.get("question") or item.get("id") or "")[:120]
+                if text and text not in decisions:
+                    decisions.append(text)
+            for rule in pack.get("validity") or []:
+                for item in rule.get("missing") or []:
+                    text = str(item)[:80]
+                    if text and text not in missing:
+                        missing.append(text)
+        hints: dict[str, Any] = {}
+        if decisions:
+            hints["decisions"] = decisions[:3]
+        if missing:
+            hints["missing"] = missing[:6]
+        if hints:
+            result["pack_hints"] = hints
+    except Exception:  # noqa: BLE001 - pack context is advisory, never fatal
+        pass
+    # Keep the per-turn suffix bounded even for a wide stale task record.
+    def encoded(value: dict[str, Any]) -> int:
+        return len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+    while encoded(result) > 1200:
+        hints = result.get("pack_hints") or {}
+        if hints.get("missing"):
+            hints["missing"].pop()
+        elif hints.get("decisions"):
+            hints["decisions"].pop()
+        elif result.get("locked_packs"):
+            result["locked_packs"].pop()
+        else:
+            break
+    return result
+
+
 def task_brief(task: dict[str, Any] | None) -> str:
     if not task:
         return "No active multistage task."
@@ -56,6 +115,7 @@ def task_brief(task: dict[str, Any] | None) -> str:
                 f"Task budget leaves {max(0, remaining)} model calls. Finish the requested artifact and "
                 "verified evidence without optional probes."
             )
+    result.update(_pack_brief(task))
     return json.dumps(result, ensure_ascii=False)
 
 

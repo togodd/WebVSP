@@ -1,4 +1,5 @@
 from typing import Literal
+import networkx as nx
 from pydantic import Field, model_validator
 from . import Strict, Nonnegative, Positive
 
@@ -64,14 +65,11 @@ class TopologyGraph(Strict):
         ids = {p.id for p in self.parts}
         if len(ids) != len(self.parts):
             raise ValueError("PartRoleNode IDs must be unique")
-        parents = {p.id: p.parent_id for p in self.parts}
-        for start in ids:
-            seen, current = set(), start
-            while current is not None and current in parents:
-                if current in seen:
-                    raise ValueError("Topology parent cycle")
-                seen.add(current)
-                current = parents[current]
+        graph = nx.DiGraph()
+        graph.add_nodes_from(ids)
+        graph.add_edges_from((part.id, part.parent_id) for part in self.parts if part.parent_id is not None)
+        if not nx.is_directed_acyclic_graph(graph):
+            raise ValueError("Topology parent cycle")
         for part in self.parts:
             if part.parent_id is not None and part.parent_id not in ids:
                 raise ValueError(f"Part {part.id!r} references unknown parent {part.parent_id!r}")

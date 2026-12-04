@@ -143,6 +143,13 @@ def register_concept_tools(registry, runtime, project_id):
                 return ToolResult(call_id='',ok=True,summary=data.get('method','Concept calculation'),data=data)
             except ScopeError as error:
                 return _failure(error)
-            except (ValueError,ValidationError) as error:
+            except ValidationError as error:
+                issues = [{'parameter_path': '.'.join(map(str, item['loc'])), 'code': item['type'],
+                           'reason': item['msg']} for item in error.errors(include_input=False, include_url=False)[:8]]
+                return ToolResult(call_id='',ok=False,summary='Invalid concept inputs',error=str(error)[:800],
+                                  data={'code':'INVALID_CONCEPT_INPUT','validation_status':'unverified',
+                                        'integration_performed':False,'issues':issues,
+                                        'next_action':'Query the physics contract field and correct the indicated parameter paths.'})
+            except ValueError as error:
                 return ToolResult(call_id='',ok=False,summary='Invalid concept inputs',error=str(error)[:800],data={'code':getattr(error,'code','INVALID_CONCEPT_INPUT'),**getattr(error,'report',{})})
         registry.register(ToolSpec(name=name,family='engineering',description=description,effect='artifact' if name=='physics_compute' else 'read',approval='auto',parameters=schema.model_json_schema()),execute,validator=schema.model_validate)

@@ -312,7 +312,7 @@ def register_task_tools(registry: Registry, runtime: Any, project_id: str) -> No
                         "returns tail span/chord. Advisory warnings flag out-of-range V_H, area ratio, span ratio or arm/MAC; "
                         "they never block a design. Inputs are caller units and must be consistent.",
          TailSizing, tail_sizing, "read", "auto"),
-        ("ask_user", "Pause for one decision. Send exactly 2 or 3 choices. Labels <= 80 chars, descriptions <= 240. Use required=false if the user may skip. Put context in question.", QuestionArgs, ask, "read", "auto"),
+        ("ask_user", "Pause for a decision with 2-3 choices (label <=80, description <=240); required=false allows skip.", QuestionArgs, ask, "read", "auto"),
     ]:
         registry.register(ToolSpec(name=name, description=description, family="task", effect=effect,
                                    approval=approval, parameters=schema.model_json_schema()), handler, validator=schema.model_validate)

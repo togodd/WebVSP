@@ -107,6 +107,10 @@ def build_router() -> APIRouter:
 
     def _upload_target(state: Any, project_id: str, filename: str) -> Path:
         """Keep the original file name inside a per-upload folder."""
+        from app.agent3.prior_knowledge import BUILTIN_PROJECT
+
+        if project_id == BUILTIN_PROJECT or Path(project_id).name != project_id or project_id in {"", ".", ".."}:
+            raise HTTPException(status_code=403, detail="Invalid or read-only project scope")
         safe = Path(filename or "upload").name.replace("\x00", "")[-120:] or "upload"
         folder = _uploads_dir(state) / project_id / new_id("up_")
         folder.mkdir(parents=True, exist_ok=True)
@@ -421,6 +425,10 @@ def build_router() -> APIRouter:
                 status_code=403,
                 detail={"code": "REFERENCE_SOURCE_IMMUTABLE", "message": "系统参考库资料为只读，不能移除。"},
             )
+        from app.agent3.prior_knowledge import is_builtin_id
+
+        if is_builtin_id(store, source_id):
+            raise HTTPException(status_code=403, detail={"code": "BUILTIN_SOURCE_IMMUTABLE", "message": "Built-in engineering priors are read-only"})
         knowledge.remove(store, source_id)
         return {
             "source_id": source_id,
@@ -457,7 +465,11 @@ def build_router() -> APIRouter:
     def search(body: SearchIn, request: Request) -> dict[str, Any]:
         _, store = ctx(request)
         chunks = knowledge.search(store, body.project_id, body.query, body.limit, collection=body.collection)
+        from app.agent3.prior_knowledge import COLLECTION, NEXT_ACTION, NO_MATCH
+
         return {
+            **({"collection": COLLECTION, "next_action": NEXT_ACTION if chunks else NO_MATCH}
+               if body.collection == COLLECTION else {}),
             "results": [chunk.model_dump(mode="json") for chunk in chunks],
             "citations": [
                 knowledge.cite(chunk).model_dump(mode="json") for chunk in chunks

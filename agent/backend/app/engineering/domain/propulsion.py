@@ -1,4 +1,5 @@
 from typing import Literal
+import networkx as nx
 from pydantic import Field, model_validator
 from . import Strict, Positive, Nonnegative, Efficiency
 
@@ -101,8 +102,8 @@ class PropulsionNetwork(Strict):
         known = set(all_ids)
         source_ids = {s.id for s in self.sources}
         propulsor_ids = {p.id for p in self.propulsors}
-        adjacency: dict[str, list[str]] = {nid: [] for nid in known}
-        indegree: dict[str, int] = {nid: 0 for nid in known}
+        graph = nx.DiGraph()
+        graph.add_nodes_from(known)
         for edge in self.edges:
             if edge.from_id not in known or edge.to_id not in known:
                 raise ValueError(f"Edge ({edge.from_id!r} -> {edge.to_id!r}) references unknown node")
@@ -112,31 +113,17 @@ class PropulsionNetwork(Strict):
                 raise ValueError(f"EnergySource {edge.to_id!r} cannot be a downstream edge target")
             if edge.from_id in propulsor_ids:
                 raise ValueError(f"PropulsorUnit {edge.from_id!r} cannot feed another node")
-            adjacency[edge.from_id].append(edge.to_id)
-            indegree[edge.to_id] += 1
-        # Kahn topological sort to reject cycles and confirm every propulsor is fed.
-        queue = [nid for nid, deg in indegree.items() if deg == 0]
-        visited = 0
-        while queue:
-            cur = queue.pop()
-            visited += 1
-            for nxt in adjacency[cur]:
-                indegree[nxt] -= 1
-                if indegree[nxt] == 0:
-                    queue.append(nxt)
-        if visited != len(known):
+            graph.add_edge(edge.from_id, edge.to_id)
+        # Every node and power edge must form one acyclic source-fed graph.
+        if not nx.is_directed_acyclic_graph(graph):
             raise ValueError("PropulsionNetwork edges must form an acyclic DAG")
         fed = {e.to_id for e in self.edges}
         unfed = [p.id for p in self.propulsors if p.id not in fed]
         if unfed:
             raise ValueError(f"Propulsors have no upstream power edge: {unfed}")
         reachable = set(source_ids)
-        pending = list(source_ids)
-        while pending:
-            for target in adjacency[pending.pop()]:
-                if target not in reachable:
-                    reachable.add(target)
-                    pending.append(target)
+        for source in source_ids:
+            reachable.update(nx.descendants(graph, source))
         if known - reachable:
             raise ValueError(f'Nodes not supplied by an energy source: {sorted(known-reachable)}')
         if len({(e.from_id,e.to_id) for e in self.edges}) != len(self.edges):

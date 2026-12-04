@@ -1,0 +1,164 @@
+[
+  {
+    "source_id": "source.scholz.2021.tail-volume",
+    "authors": [
+      "Dieter Scholz"
+    ],
+    "title": "Empennage sizing with the tail volume complemented with a method for dorsal fin layout",
+    "revision": "INCAS Bulletin 13(3), 2021, pp.149–164; DOI 10.13111/2066-8201.2021.13.3.13",
+    "location": "https://bulletin.incas.ro/files/scholz-d__vol_13_iss_3.pdf",
+    "retrieved": "2026-12-04",
+    "locator": {
+      "section": "§1.4 Eq.(1); §2 Tables 1–2",
+      "printed_page": "153, 155",
+      "pdf_page": 7,
+      "table": "1, 2",
+      "row": null,
+      "columns": [],
+      "lines": null
+    },
+    "original_sha256": "c6378dc059552f55f9ecd3937a87addcdc451435b67545a9a7dc65084c22cd1f",
+    "redistribution": "Original states CC BY-NC-ND 4.0. Bundle contains attributed numerical facts and our definitions only; full PDF and adapted figures omitted. Full-document redistribution requires license compliance.",
+    "status": "verified_primary"
+  },
+  {
+    "source_id": "source.uiuc.vol1.apce-10x5.pg0819",
+    "authors": [
+      "UIUC Applied Aerodynamics Group"
+    ],
+    "title": "UIUC Propeller Database Vol.1: APC Thin Electric 10x5 static pg0819",
+    "revision": "apce_10x5_static_pg0819.txt; 387 bytes",
+    "location": "https://m-selig.ae.illinois.edu/props/volume-1/data/apce_10x5_static_pg0819.txt",
+    "retrieved": "2026-12-04",
+    "locator": {
+      "section": "Static test data",
+      "printed_page": null,
+      "pdf_page": null,
+      "table": null,
+      "row": "RPM=2508 (line 2)",
+      "columns": [
+        "RPM",
+        "CT",
+        "CP"
+      ],
+      "lines": null
+    },
+    "original_sha256": "9d4f0434c5e31f6c53082e8551426d2dba40def4a60ee5aca5eeee60a514f2dd",
+    "redistribution": "Only attributed factual fields and bibliographic metadata are redistributed; full original omitted. No permission to redistribute the full original is claimed.",
+    "status": "verified_primary"
+  },
+  {
+    "source_id": "source.molicel.p45b.product",
+    "authors": [
+      "E-One Moli Energy / Molicel"
+    ],
+    "title": "INR-21700-P45B manufacturer product specifications",
+    "revision": "Product webpage snapshot; dateModified=2025-07-28T02:07:44+08:00",
+    "location": "https://www.molicel.com/inr-21700-p45b/",
+    "retrieved": "2026-12-04",
+    "locator": {
+      "section": "Product specifications",
+      "printed_page": null,
+      "pdf_page": null,
+      "table": null,
+      "row": null,
+      "columns": [
+        "Nominal Voltage (V)",
+        "Typical Capacity"
+      ],
+      "lines": null
+    },
+    "original_sha256": "45a2d0cb15df544400c4e95893698e79dfc4b7ae0e8a29cc535d2dc0aaff3409",
+    "redistribution": "Only attributed factual fields and bibliographic metadata are redistributed; full original omitted. No permission to redistribute the full original is claimed.",
+    "status": "verified_primary"
+  },
+  {
+    "source_id": "source.webvsp.atmosphere.ussa1976",
+    "authors": [
+      "WebVSP contributors"
+    ],
+    "title": "WebVSP lower-atmosphere implementation",
+    "revision": "Repository source snapshot 2026-12-04",
+    "location": "agent/backend/app/agent3/atmosphere.py",
+    "retrieved": "2026-12-04",
+    "locator": {
+      "section": "_LAYERS; standard_atmosphere",
+      "printed_page": null,
+      "pdf_page": null,
+      "table": null,
+      "row": null,
+      "columns": [],
+      "lines": "30–59"
+    },
+    "original_sha256": "0d0c02788f45b6fd337d726c4dc792bcb9b6e2b4cb143ff29f0f257c19fdafb1",
+    "redistribution": "Repository implementation cited by path, symbol and full file hash; no external USSA report reproduced.",
+    "status": "verified_primary"
+  },
+  {
+    "source_id": "source.openvsp.3-55.parasite",
+    "authors": [
+      "NASA / OpenVSP contributors"
+    ],
+    "title": "OpenVSP ParasiteDragMgr.cpp",
+    "revision": "OpenVSP 3.55.0 vendored source snapshot",
+    "location": "src/geom_core/ParasiteDragMgr.cpp",
+    "retrieved": "2026-12-04",
+    "locator": {
+      "section": "CalcLamCf; CalcDragAreaCD",
+      "printed_page": null,
+      "pdf_page": null,
+      "table": null,
+      "row": null,
+      "columns": [],
+      "lines": "1749–1772; 2527–2530"
+    },
+    "original_sha256": "0ed1038afaf1e442ca0be18656ae472be75b32f066c21e22253c296b6ed9e445",
+    "redistribution": "Source header declares NASA Open Source Agreement 1.3. Bundle cites implementation and formula; source remains in existing repository.",
+    "status": "verified_primary"
+  },
+  {
+    "source_id": "source.faa.phak.ch10",
+    "authors": [
+      "Federal Aviation Administration"
+    ],
+    "title": "Pilot’s Handbook of Aeronautical Knowledge, Chapter 10: Weight and Balance",
+    "revision": "Official standalone chapter file; PDF metadata creation August 2016. Edition number absent in chapter; do not infer 25C from current index.",
+    "location": "https://www.faa.gov/sites/faa.gov/files/12_phak_ch10.pdf",
+    "retrieved": "2026-12-04",
+    "locator": {
+      "section": "Weight and Balance Terminology",
+      "printed_page": "10-4–10-5",
+      "pdf_page": 4,
+      "table": null,
+      "row": null,
+      "columns": [],
+      "lines": null
+    },
+    "original_sha256": "98937bdab88302aa779a9e53d07c829e6ef0dbc358d4e2dd4455fd9a7b407c1b",
+    "redistribution": "US federal FAA-authored factual terminology, 17 USC 105; only definitions paraphrased. Third-party illustrations and complete PDF omitted.",
+    "status": "verified_primary"
+  },
+  {
+    "source_id": "source.nrel.sr-500-34515",
+    "authors": [
+      "Michael S. Selig",
+      "Bryan D. McGranahan"
+    ],
+    "title": "Wind Tunnel Aerodynamic Tests of Six Airfoils for Use on Small Wind Turbines",
+    "revision": "NREL/SR-500-34515, 2004",
+    "location": "https://m-selig.ae.illinois.edu/pubs/SeligMcGranahan-2004-NREL-SR-500-34515-SixNRLAirfoils.pdf",
+    "retrieved": "2026-12-04",
+    "locator": {
+      "section": "Pending primary table and test-condition verification",
+      "printed_page": null,
+      "pdf_page": null,
+      "table": null,
+      "row": null,
+      "columns": [],
+      "lines": null
+    },
+    "original_sha256": null,
+    "redistribution": "Bibliographic link only; no polar numbers or figures redistributed.",
+    "status": "bibliographic_only"
+  }
+]

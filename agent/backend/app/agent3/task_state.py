@@ -217,7 +217,12 @@ class EngineeringTaskStore:
                 if lock['id'] in existing and existing[lock['id']] != lock:
                     raise TaskStateError('PACK_LOCK_MISMATCH: ' + lock['id'])
                 existing[lock['id']] = lock
-            task['locked_packs'] = [existing[key] for key in sorted(existing)]
+            merged = [existing[key] for key in sorted(existing)]
+            if merged == task['locked_packs']:
+                # Replaying the same composition is idempotent: no version bump,
+                # no question lease invalidation and no duplicate write.
+                return task
+            task['locked_packs'] = merged
             task['version'] += 1
             task['updated_at'] = utcnow().isoformat()
             return self._save_task(connection, task)

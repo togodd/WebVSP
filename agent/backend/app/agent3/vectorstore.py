@@ -38,7 +38,7 @@ class WebVSPVectorStore(VectorStore):
             id=chunk.id,
             page_content=chunk.text,
             metadata={
-                "project_id": self.project_id,
+                "project_id": chunk.project_id,
                 "source_id": chunk.source_id,
                 "source_path": chunk.source_path,
                 "page": chunk.page,
@@ -46,6 +46,7 @@ class WebVSPVectorStore(VectorStore):
                 "generation": chunk.generation,
                 "status": chunk.status,
                 "score": chunk.score,
+                **chunk.metadata,
             },
         ) for chunk in chunks]
 

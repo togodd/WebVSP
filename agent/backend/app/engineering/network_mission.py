@@ -2,6 +2,8 @@
 import math
 from copy import deepcopy
 
+import numpy as np
+
 from app.agent3.atmosphere import standard_atmosphere
 from .physics import ducted_fan, evidence
 from .physics_models import NetworkMissionInput, NetworkInput, DuctedFanInput
@@ -14,10 +16,11 @@ def _polar_cd(model,cl):
     if model.aero_evidence is not None: raise ValueError('Resolve native aerodynamic evidence before integration')
     if model.polar is not None:
         if model.cd0 is not None or model.induced_k is not None: raise ValueError('Total polar cannot also receive CD0/induced drag')
-        if any(b.cl<=a.cl for a,b in zip(model.polar,model.polar[1:])): raise ValueError('Polar must be a unique increasing CL branch')
-        for a,b in zip(model.polar,model.polar[1:]):
-            if a.cl<=cl<=b.cl: return a.cd+(b.cd-a.cd)*(cl-a.cl)/(b.cl-a.cl)
-        raise ValueError('Required CL outside native/analytical polar coverage')
+        cl_grid=np.asarray([point.cl for point in model.polar],dtype=float)
+        cd_grid=np.asarray([point.cd for point in model.polar],dtype=float)
+        if np.any(np.diff(cl_grid)<=0): raise ValueError('Polar must be a unique increasing CL branch')
+        if not np.isfinite(cl) or cl<cl_grid[0] or cl>cl_grid[-1]: raise ValueError('Required CL outside native/analytical polar coverage')
+        return float(np.interp(cl,cl_grid,cd_grid))
     if model.cd0 is None or model.induced_k is None: raise ValueError('Wing segment requires a sourced polar or CD0/induced_k')
     return model.cd0+model.induced_k*cl*cl
 
@@ -149,7 +152,11 @@ def integrate_network_mission(a: NetworkMissionInput,mtow,energy_masses,*,native
 
 
 def close_network_mission(a: NetworkMissionInput,*,native_verified=False):
+    if a.prior_bindings:
+        raise ValueError('Resolve prior bindings through the project-scoped physics mission tool before integration')
     if a.stage=='native' and not native_verified: raise ValueError('Verify native aero before integration')
+    # Coupled damped fixed point: MTOW and every unsized energy mass are updated
+    # together, preserving the iteration audit trail and the maximum_mtow guard.
     masses={s.id:s.mass_kg if s.mass_kg is not None else a.initial_energy_masses_kg.get(s.id) for s in a.network.sources if s.kind!='solar_array'}
     if any(v is None for v in masses.values()): raise ValueError('Unsized energy sources require explicit initial_energy_masses_kg')
     mtow=a.initial_mtow_kg; history=[]

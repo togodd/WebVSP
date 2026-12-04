@@ -1,6 +1,6 @@
 # 通用飞行器概念设计平台架构总设计
 
-2026-12-03 · 状态：经复核修订，待 Stage 0 收口后按垂直切片启动 · 前置依赖：[常规固定翼执行蓝图](FIXED_WING_EXECUTION_PLAN.md) Batch 1–3 · 平台记录：[平台重构记录](PLATFORM_REBUILD.md)
+2026-12-04 · 状态：Stage 0–2 与 Gate 0 已收口；Gate 0 统一 Schema/文档并锁定 scipy / networkx 专业包底座；Stage 3 待启动，E2/E9 真实 provider 验收待完成 · 前置依赖：[常规固定翼执行蓝图](FIXED_WING_EXECUTION_PLAN.md) Batch 1–3 · 平台记录：[平台重构记录](PLATFORM_REBUILD.md)
 
 本文档定义 WebVSP 演进为**通用多构型飞行器概念设计平台**的总体架构。目标是用同一套领域模型、能力注册表、声明式扩展包和阶段门控流程，同时支撑**多模态参考图驱动建模闭环**与多类飞行器概念设计（四旋翼、复合/倾转 eVTOL、涵道垂起、无尾飞翼/BWB、常规/鸭式固定翼、超声速及公开资料约束下的现代战机外形参考，以及无预设蓝图的新构型）。
 
@@ -13,7 +13,7 @@
 3. **扩展包严格声明式、受安全策略与版本锁定约束**：Trait Pack 与 Blueprint 仅包含声明式配置、规则与精简方法文档，不携带任意可执行脚本，沿用 [skills.py](../../agent/backend/app/agent3/skills.py) 安全边界，并随任务持久化锁定 `pack_id + version + sha256`。
 4. **几何表达与物理性能严格解耦**：OpenVSP 的 `BODYOFREVOLUTION`、`STACK`、`PROP` 或 `CONFORMAL` 表达了概念几何，不等价于涵道风扇推力、进气道总压恢复、隐身 RCS 或结构强度验证。每项性能须经独立物理模型核算并按分析项绑定适用域。
 5. **视觉闭环只校准外形，绝不替代工程验证**：看图建模逐图记录投影类型、尺度锚点、相机假设、不确定度与人工确认项；`Visual-Diff` 仅产出外形相似度、尺度误差与几何置信度，并置于“几何定型阶段”（昂贵气动/操稳分析之前）。
-6. **保持 15 个正交顶层工具与 28,000 B Schema 门禁**：当前 Batch 1 基线为 `27,770 B / 28,000 B`（仅余 `230 B`）。扩展 Pack 加载能力必须优先复用现有 `knowledge` 参数位并压缩描述，严禁碎片化新增顶层工具。遵循 [AGENTS.md](../../AGENTS.md)。
+6. **保持 15 个正交顶层工具与 28,000 B Schema 门禁**：Gate 0 实测为 `27,574 B / 28,000 B`（余量 `426 B`，并低于 `27,650 B` 阶段目标）；`knowledge` 描述已显式覆盖 skills / packs / vision / KB / memory。扩展 Pack 加载能力必须优先复用现有 `knowledge` 参数位并继续压缩描述，严禁碎片化新增顶层工具。遵循 [AGENTS.md](../../AGENTS.md)。
 
 ---
 
@@ -537,7 +537,7 @@ Stage 1 的实际回放、冻结 SHA、数值与门禁见 [Stage 1 交接](UNIVE
 
 基于现有 [media.py](../../agent/backend/app/agent3/media.py) 与 [render_tool.py](../../agent/backend/app/agent3/design/render_tool.py) 扩展：
 
-1. **新增后端依赖**：[pyproject.toml](../../agent/backend/pyproject.toml) 当前仅包含 `numpy`，不含图像编解码库。实施 Slice A 时需显式向 `pyproject.toml` 与 `uv.lock` 添加 `pillow`（用于安全读取 PNG/JPEG 像素矩阵、确定性轮廓提取与红蓝叠加图生成），严禁在未锁依赖下隐式导入。
+1. **图像与科学计算依赖**：[pyproject.toml](../../agent/backend/pyproject.toml) 与 `uv.lock` 已锁定 `pillow`（Slice A 安全读取 PNG/JPEG/WebP、确定性轮廓提取与红蓝叠加）、`numpy`，以及 Gate 0 新增的 `scipy`（有界最小二乘、孔洞填充）与 `networkx`（推进 DAG/拓扑判环与路径枚举）。默认容器路径为 `uv sync --frozen`，不得在未锁依赖下隐式导入。
 2. **Vision Router**：扩展 [capabilities.py](../../agent/backend/app/models/capabilities.py)，支持主模型自带视觉（`WEBVSP_AGENT_VISION=1`）或独立配置视觉子模型（`WEBVSP_VISION_MODEL` / `WEBVSP_VISION_BASE_URL`），向纯文本主模型返回结构化 `ReferenceVisualSpec` 与 `VisualDiffReport`。
 3. **`vision.reference_extract`**：逐图构建 `ReferenceImageObservation`；正交三视图走确定性轮廓比例量测，透视照片/草图走 VLM 语义提取；无尺度草图允许先生成 `unscaled_proportional` 比例模型，在人工确认尺度后再解锁物理分析。
 4. **`vision.visual_diff`**：`vsp_render` 输出无透视畸变的正交轮廓图；后端按图归一化外接框计算 `silhouette_iou`，并**分开报告 `scale_error_frac`**；默认预算为 **3 轮**，达到预算时自动交付历史最优已验证候选并如实报告剩余误差，绝不陷入死循环。
@@ -615,7 +615,7 @@ capabilities:
   - physics.control_allocation
 ```
 
-**Schema 预算护栏（当前余量 230 B）**：[tools_impl.py:122-123](../../agent/backend/app/agent3/tools_impl.py) 的 `knowledge(action="skill_load")` 已具备 `name`、`section`、`reference` 字段。引入 Pack 加载时，优先采用极简设计（例如 `knowledge` 新增 `pack_load` 复用 `name`/`reference` 字段，仅增少量枚举字节，或同步压缩冗余描述），确保 `measure_tool_schemas.py` 始终通过 `15 tools` 与 `<= 28,000 B` 门禁。
+**Schema 预算护栏（Gate 0 实测余量 426 B）**：[tools_impl.py:122-123](../../agent/backend/app/agent3/tools_impl.py) 的 `knowledge(action="skill_load")` 已具备 `name`、`section`、`reference` 字段。Gate 0 已在 `knowledge` 描述中显式列出 skills / packs / vision / KB / memory，并保留 `pack_load` 复用 `name`/`reference` 字段的轻量设计。后续扩展仍须确保 `measure_tool_schemas.py` 始终通过 `15 tools`、`<= 27,650 B` 阶段目标与 `<= 28,000 B` 发布门禁。
 
 ---
 
@@ -659,7 +659,7 @@ Stage 4 [逐项适用域审查与交付]
 
 | 阶段 | 前置条件 | 核心范围与关键验证 |
 | --- | --- | --- |
-| **Stage 0（底座收口）** | 进行中 | 完成 [FIXED_WING_EXECUTION_PLAN.md](FIXED_WING_EXECUTION_PLAN.md) Batch 1（已通过）→ Batch 2 → Batch 3，确保工具契约、防复读、预算熔断、VSPAERO 集合诊断与沙箱稳定 |
+| **Stage 0（底座收口）** | 已完成（Gate 0） | 完成 [FIXED_WING_EXECUTION_PLAN.md](FIXED_WING_EXECUTION_PLAN.md) Batch 1（已通过）→ Batch 2 → Batch 3；Gate 0 统一文档/实测 Schema（15 tools / 27,574 B）并锁定 scipy / networkx 专业包底座 |
 | **Slice A（视觉闭环最小端到端切片）** | Stage 0 完成 | 引入 `pillow` 依赖；落地逐图 `ReferenceVisualSpec`、`PerViewVisualDiff`、Vision Router 与确定性正交三视图量测；用**一张带比例尺的正交参考图**完整贯通：`上传 → 量测 → 建模 → 同视角叠加(IoU 与尺度误差分报) → 冻结 → 独立复开` |
 | **Slice B（零蓝图可插拔最小切片）** | Stage 0 完成 | 落地 `CapabilityRegistry`、`PackRegistry`（含分类合并冲突报错、`locked_packs` 持久化、Docker 与 `evaluation_source.py` 打包冻结）、`knowledge` 轻量加载（守住 `<= 28,000 B`）与逐项 `EvidenceBundle`；用**一个无预设 Blueprint 的构型**验证纯 Trait 组合 + 通用原语建模 + 独立复开 |
 | **Stage 1（通用几何原语与全类型读回）** | Slice A + B 通过 | 落地 `vspkit_components.py`（`loft_body`/`multi_wing`/`flow_duct`/`rotor_unit`/`joint`/`bay`/`audit`）与 `inspectionSummary.ts` 全类型深读（如实区分 `BOR` 面积读回与 `STACK` 进排气站位）；补齐冻结模型独立复开回归 |

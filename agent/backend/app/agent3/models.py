@@ -109,6 +109,8 @@ class Approval(BaseModel):
 
 
 class KnowledgeChunk(BaseModel):
+    project_id: str = ""
+    metadata: dict[str, Any] = Field(default_factory=dict)
     id: str
     source_id: str
     source_path: str

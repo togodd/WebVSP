@@ -1,5 +1,6 @@
 """Knowledge services and composition of the typed platform action handlers."""
 from __future__ import annotations
+import hashlib
 import json
 
 from pathlib import Path
@@ -18,18 +19,23 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
     state, store = runtime.state, runtime.store
 
     def kb_search(args: dict[str, Any]) -> ToolResult:
-            from app.agent3.vectorstore import WebVSPVectorStore
+        from app.agent3.vectorstore import WebVSPVectorStore
+        from app.agent3.prior_knowledge import COLLECTION, NEXT_ACTION, NO_MATCH
 
-            documents = WebVSPVectorStore(store, project_id, collection=args.get("collection")).similarity_search(
-                str(args["query"]), int(args.get("limit", 5)))
-            return ToolResult(call_id="", ok=True, summary=f"Found {len(documents)} knowledge passages",
-                              data={"results": [{"id": doc.id, "text": doc.page_content,
-                                                 "metadata": doc.metadata} for doc in documents],
-                                    "citations": [{"chunk_id": doc.id,
-                                                   "source_path": doc.metadata.get("source_path"),
-                                                   "page": doc.metadata.get("page"),
-                                                   "generation": doc.metadata.get("generation"),
-                                                   "quote": doc.page_content[:160]} for doc in documents]})
+        documents = WebVSPVectorStore(store, project_id, collection=args.get("collection")).similarity_search(
+            str(args["query"]), int(args.get("limit", 5)))
+        data = {"results": [{"id": doc.id, "text": doc.page_content,
+                              "metadata": doc.metadata} for doc in documents],
+                "citations": [{"chunk_id": doc.id,
+                               "source_path": doc.metadata.get("source_path"),
+                               "page": doc.metadata.get("page"),
+                               "generation": doc.metadata.get("generation"),
+                               "quote": doc.page_content[:160]} for doc in documents]}
+        if args.get("collection") == COLLECTION:
+            data.update(collection=COLLECTION, next_action=NEXT_ACTION if documents else NO_MATCH)
+            if any(doc.metadata.get("applicability_status") == "out_of_domain" for doc in documents):
+                data["next_action"] = "Matched facts are outside the requested operating domain. Supply a matching primary measurement; keep this parameter unresolved."
+        return ToolResult(call_id="", ok=True, summary=f"Found {len(documents)} knowledge passages", data=data)
 
     def skill_load(args: dict[str, Any]) -> ToolResult:
             from app.agent3 import skills
@@ -117,25 +123,78 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         from app.engineering.pack_loader import load_registry
         packs = load_registry()
         return ToolResult(call_id='', ok=True, summary='Declared trait catalog',
-                          data={'traits': packs.catalog(), 'blueprints': list(packs.blueprints)})
+                          data={'traits': packs.catalog(), 'blueprints': list(packs.blueprints),
+                                'blueprint_summaries': packs.blueprint_catalog()})
+
+    def _pack_detail_artifact(packs, composed):
+        """Persist complete guidance/rules so an oversized receipt stays readable."""
+        database, artifacts = getattr(state, 'database', None), getattr(state, 'artifacts', None)
+        if database is None or artifacts is None:
+            return {}
+        trait_ids = [lock['id'] for lock in composed['locked_packs'] if lock['id'] in packs.traits]
+        cards = packs.details(trait_ids)
+        blueprints = [
+            {'id': item['id'], 'version': item['version'], 'traits': item['traits'],
+             'capabilities': item['capabilities'],
+             'part_count': len(item['topology_skeleton'].get('parts') or [])}
+            for item in sorted(composed.get('blueprints') or [], key=lambda row: row['id'])
+        ]
+        guidance = '\n\n'.join(f"{card['id']}@{card['version']}\n{card['guidance']}" for card in cards)
+        detail = {
+            'schema': 1,
+            'packs': cards,
+            'blueprints': blueprints,
+            'locked_packs': composed['locked_packs'],
+            'required_user_decisions': composed['required_user_decisions'],
+            'applicability': composed['applicability'],
+            'validity_domains': composed['validity_domains'],
+            'missing': composed['missing'],
+            'next_action': composed['next_action'],
+            'guidance': guidance,
+        }
+        payload = json.dumps(detail, ensure_ascii=False, sort_keys=True, indent=2).encode('utf-8')
+        digest = hashlib.sha256(payload).hexdigest()
+        artifact_id = 'pack_guidance_' + hashlib.sha256(project_id.encode() + b'\0' + payload).hexdigest()[:24]
+        # Keep the suggested read inside one bounded ToolMessage. Long selections
+        # point at one selected trait; the artifact still stores every trait.
+        query = 'guidance' if len(guidance.encode('utf-8')) <= 1600 else 'packs[0].guidance'
+        existing = database.get_artifact(artifact_id)
+        if existing is not None and existing.project_id == project_id:
+            return {'artifact_ref': existing.id, 'artifact_query': query,
+                    'artifact_sha256': digest, 'artifact_bytes': existing.size_bytes}
+        artifact = artifacts.create(
+            artifact_id=artifact_id, project_id=project_id, artifact_type='pack_guidance_json',
+            data=payload, metadata={'kind': 'pack_guidance', 'schema': 1, 'content_sha256': digest,
+                                    'packs': [card['id'] for card in cards]},
+        )
+        database.save_artifact(artifact)
+        return {'artifact_ref': artifact.id, 'artifact_query': query,
+                'artifact_sha256': digest, 'artifact_bytes': artifact.size_bytes}
 
     def pack_load(args):
         from app.engineering.pack_loader import load_registry
         from app.agent3.task_state import EngineeringTaskStore
+        from app.agent3.tool_output import MAX_TOOL_MESSAGE_BYTES
         packs = load_registry()
         tasks = EngineeringTaskStore(store)
         task = tasks.current(runtime._thread_id)
         if task is None or task['project_id'] != project_id:
             raise ToolError('An active project task is required', code='PACK_TASK_REQUIRED')
         packs.verify_locks(task['locked_packs'])
-        names = {lock['id'] for lock in task['locked_packs']} | {name.strip() for name in str(args['name']).split(',')}
+        names = {lock['id'] for lock in task['locked_packs']} | {
+            name.strip() for name in str(args['name']).split(',') if name.strip()}
         try:
             composed = packs.load(names)
             task = tasks.lock_packs(task['id'], composed['locked_packs'], expected_version=task['version'])
         except ValueError as error:
             raise ToolError(str(error), code=getattr(error, 'code', 'PACK_INVALID')) from error
-        return ToolResult(call_id='', ok=True, summary='Locked declarative traits for task',
-                          data={**composed, 'task_id': task['id'], 'task_version': task['version']})
+        data = {**composed, 'task_id': task['id'], 'task_version': task['version']}
+        envelope = {'ok': True, 'summary': 'Locked declarative traits for task',
+                    'warnings': None, 'data': data}
+        if len(json.dumps(envelope, ensure_ascii=False, default=str,
+                          separators=(',', ':')).encode('utf-8')) > MAX_TOOL_MESSAGE_BYTES:
+            data.update(_pack_detail_artifact(packs, composed))
+        return ToolResult(call_id='', ok=True, summary='Locked declarative traits for task', data=data)
 
     def vision(args):
         from app.agent3.vision_tools import execute

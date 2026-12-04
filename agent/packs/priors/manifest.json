@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "version": "1.0.0",
+  "files": {
+    "cards.json": "0da61d93f2178ffdf65111ed8fa271df037b06b54dc7e489874eaf0514dc75ed",
+    "coverage.json": "5df29d201b2a0b0de5220b2883906adabbb91f2ffb95419e4bcbf19ea005484a",
+    "prior.schema.json": "6eca7f3ea66c5019b3f272da3c8f4e4dde97a93bb8fefdc0d3d273b76fecf049",
+    "source.schema.json": "2dd5ff9ed33d381c7da01598bae940950feed2d24d1e711d63b36772de7c9c75",
+    "sources.json": "1976c8f9b0c1ca6dcb13f6cb41ddfce7f775435130bd3bf2552fcd7b96071ed9",
+    "verification.json": "2698ab1519617125bea1a2f9a2baecf489c56893ef7dfe2d3a9c2130d7d1713d"
+  },
+  "release_sha256": "1d7c2089907ad8b39c137e2b386b88daac1bcbf92b23e3278ff8a18cdbc17b81"
+}
