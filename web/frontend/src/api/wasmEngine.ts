@@ -90,6 +90,7 @@ const { load, wakeDrain, markWorkspaceDirty, flushWorkspaceNow } = createModuleL
 export const {
   filterExts,
   engineWriteFile,
+  saveWorkspaceCopy,
   engineListFiles,
   engineListEntries,
   engineDeletePath,

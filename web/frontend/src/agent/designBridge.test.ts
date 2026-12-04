@@ -13,7 +13,11 @@ vi.mock('../api/wasmEngine', () => ({
   wasmConnect: vi.fn(),
   wasmRequest: vi.fn(),
   WasmEngineError: class extends Error {},
-  engineWriteFile: mocks.write,
+  saveWorkspaceCopy: async (bytes: Uint8Array<ArrayBuffer>, label: string) => {
+    const path = `/work/${label}.vsp3`
+    await mocks.write(path, bytes)
+    return path
+  },
   readEngineFile: mocks.read,
 }))
 vi.mock('../api/openWorkspaceModel', () => ({ openWorkspaceModel: mocks.open }))

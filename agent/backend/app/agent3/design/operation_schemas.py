@@ -215,7 +215,7 @@ class AddSection(Strict):
     kind: Literal["add_section"]
     target: Target
     section: Section | None = Field(
-        default=None, description="Surface to add to; defaults to surface 0."
+        default=None, description="Surface selector. section_index anchors insertion after that station unless index is given."
     )
     shape: int | None = Field(
         default=None,
@@ -225,9 +225,9 @@ class AddSection(Strict):
     )
     index: int | None = Field(
         default=None,
-        ge=0,
+        ge=1,
         le=999,
-        description="Where to insert; default appends at the end.",
+        description="Index of new internal station. Default inserts before the final station.",
     )
     note: str | None = Field(default=None, max_length=200)
 
@@ -385,9 +385,15 @@ class BatchSetParameters(Strict):
 class SetGeomSet(Strict):
     kind: Literal["set_geom_set"]
     target: Target
-    set_index: int = Field(ge=3, le=999)
+    set_index: int | None = Field(default=None, ge=3, le=999)
     enabled: bool
     name: _Name | None = None
+
+    @model_validator(mode="after")
+    def require_set(self):
+        if self.set_index is None and self.name is None:
+            raise ValueError("Provide a native set index or a user set name")
+        return self
 
 
 class SetMassProps(Strict):

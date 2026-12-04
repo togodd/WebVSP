@@ -238,7 +238,7 @@ def test_pinned_builtin_skill_reference_has_verified_digest(tmp_path):
     catalogue = skills.list_skills(store, "project")
     digest = next(s["digest"] for s in catalogue if s["name"] == "openvsp-native-modeling")
     loaded = skills.load(store, "project", "openvsp-native-modeling", digest=digest)
-    assert loaded["digest"] == digest and "vk.help()" in loaded["body"]
+    assert loaded["digest"] == digest and 'action="python_api"' in loaded["body"]
     reference = skills.load_reference(Path(loaded["path"]), "parameters.md")
     assert reference["body"] and "parameters.md" in loaded["references"]
 
@@ -317,7 +317,7 @@ def test_builtin_skills_name_only_real_tools():
               "base_ref", "task_id", "run_id", "thread_id", "project_id", "call_id", "evidence_refs", "evidence_a", "evidence_b",
               "skill_id", "snapshot_sha256", "parameter_ref", "section_index", "surface_index",
                   "candidate_label", "model_summary", "artifact_ref", "engineering_physics_json", "engineering_priors", "kb_search"}
-    pattern = re.compile(r"\b(?:design|workspace|analysis|model|geometry|engineering|skill|kb|task|artifact|"
+    pattern = re.compile(r"(?<!\.)\b(?:design|workspace|analysis|model|geometry|engineering|skill|kb|task|artifact|"
                          r"evidence|candidate|context|capability)_[a-z][a-z0-9_]*\b")
     seen = set()
     for path in sorted(root.glob("*/SKILL.md")):
@@ -418,20 +418,19 @@ def test_native_modeling_skill_documents_current_core_signatures():
     helpers = {node.name: node for node in ast.parse(source.read_text()).body if isinstance(node, ast.FunctionDef)}
     skill = Path(__file__).resolve().parents[2] / 'skills/openvsp-native-modeling/SKILL.md'
     text = skill.read_text()
+    from app.agent3.design.python_api import inspect_python_api
+
     for name in ('add_wing', 'add_fuselage', 'add_control_surface', 'add_prop',
                  'set_mass_props', 'set_airfoil', 'configure_vspaero'):
-        signature = next(line.removeprefix('vk.') for line in text.splitlines() if line.startswith(f'vk.{name}('))
-        documented = ast.parse(f'def {signature}: ...').body[0]
-        assert ast.dump(documented.args) == ast.dump(helpers[name].args)
-    assert 'vk.add_wing("Wing"' in text
-    assert 'vsp.SetSetName(3, "Lifting surfaces")' in text
-    assert 'GeomSet=-1' in text and 'ThinGeomSet=3' in text
-    assert 'omit `AlphaStart`' in text
-    assert 'never call `vsp.GetGeom`' in text
-    assert all(marker in text for marker in ('import degen_geom', 'RefFlag=0', 'non-finite `CLtot`',
+        result = inspect_python_api({"module": "vspkit", "query": name})
+        signature = result["matches"][0]["signature"].removeprefix("vk.")
+        described = ast.parse(f"def {signature}: ...").body[0]
+        assert ast.dump(described.args) == ast.dump(helpers[name].args)
+    assert 'vk.add_wing("Wing"' in text and 'vk.geometry_set("Lifting surfaces"' in text
+    assert all(marker in text for marker in ('GeomSet=-1', 'ThinGeomSet=lifting', 'RefFlag=0',
                                               'workspace(action="save_candidate")', 'vsp_compare(action="candidates"',
-                                              'HINGE → BOR → PROP', 'references/component-primitives.md',
-                                              'TotalProjectedSpan', 'dihedral_deg=0.0', 'Do not call `workspace(action="receipt")`'))
+                                              'references/component-primitives.md', 'TotalProjectedSpan',
+                                              'python_api', 'traditional Python console'))
     concept = (skill.parents[1] / 'aircraft-concept-design/SKILL.md').read_text()
     assert all(marker in concept for marker in ('knowledge(action="kb_search"', 'workspace(action="read"',
                                                   'workspace(action="list"', 'collection="engineering_priors"'))

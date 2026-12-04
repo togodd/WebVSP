@@ -249,6 +249,7 @@ export async function runPythonSession(effects: PythonSessionEffects, mode: 'scr
           const packet = `${packed.length};` + packed.map(v => `${encoder.encode(v).length}:${v}`).join('')
           return live('liveApi', fn, `${shape}\x1f${packet}`, 0)
         }
+        if (op === 'live_vspaero_settings_id') return live('liveVSPAEROSettingsID')
         if (op === 'live_vspaero_ref_wing') return live('liveVSPAERORefWing')
         if (op === 'live_vspaero_set_ref_wing') return live('liveVSPAEROSetRefWing', text('geom_id'))
         if (op === 'live_vspaero_mode') return live('liveVSPAEROMode')

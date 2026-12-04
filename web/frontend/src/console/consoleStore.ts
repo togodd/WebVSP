@@ -32,6 +32,9 @@ interface ConsoleState {
   entries: ConsoleEntry[]
   history: string[]
   code: string
+  incomingScript: string | null
+  requestScript: (code: string) => void
+  consumeScript: () => void
   openConsole: () => void
   close: () => void
   setCode: (code: string) => void
@@ -48,6 +51,9 @@ export const useConsole = create<ConsoleState>((set, get) => ({
   entries: [],
   history: load(),
   code: (() => { try { return localStorage.getItem(DRAFT_KEY) ?? '' } catch { return '' } })(),
+  incomingScript: null,
+  requestScript: (incomingScript) => set({ incomingScript }),
+  consumeScript: () => set({ incomingScript: null }),
   openConsole: () => set({ open: true }),
   close: () => set({ open: false }),
   setCode: (code) => {

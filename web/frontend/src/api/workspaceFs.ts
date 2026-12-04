@@ -63,6 +63,21 @@ export function createWorkspaceFs(dependencies: {
     await persistWorkspaceNow()
   }
 
+  async function saveWorkspaceCopy(bytes: Uint8Array<ArrayBuffer>, label: string, extension: 'vsp3' | 'py') {
+    const name = label.replace(new RegExp(`\\.${extension}$`, 'i'), '')
+      .replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 60) || (extension === 'py' ? 'model' : 'candidate')
+    for (let index = 0; index < 50; index++) {
+      const path = `${WORKSPACE_ROOT}/${name}${index ? `-${index + 1}` : ''}.${extension}`
+      try {
+        await engineWriteFile(path, bytes, { exclusive: true })
+        return path
+      } catch (error) {
+        if (!(error instanceof WasmEngineError) || error.code !== 'FILE_EXISTS') throw error
+      }
+    }
+    throw new Error('No unused workspace filename is available.')
+  }
+
   /** List ordinary files below a directory of the engine file system. */
   async function engineListFiles(root: string): Promise<EngineFileInfo[]> {
     const vsp = await load()
@@ -216,6 +231,7 @@ export function createWorkspaceFs(dependencies: {
   return {
     filterExts,
     engineWriteFile,
+    saveWorkspaceCopy,
     engineListFiles,
     engineListEntries,
     engineDeletePath,

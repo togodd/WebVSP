@@ -312,7 +312,9 @@ def _verify_readback(operations: list[Operation], items: list[ReadOperation]) ->
         if op.kind in {"batch_set_parameters", "set_geom_set", "set_mass_props", "transform_geometry", "add_control_surface"}:
             details = item.details or {}
             if op.kind == "set_geom_set":
-                if details.get("set_index") != op.set_index or details.get("enabled") is not op.enabled or op.name is not None and details.get("name") != op.name:
+                index = details.get("set_index")
+                if (type(index) is not int or index < 3 or op.set_index is not None and index != op.set_index
+                        or details.get("enabled") is not op.enabled or op.name is not None and details.get("name") != op.name):
                     raise _invalid_host(detail="Native geometry set differs")
             elif op.kind == "add_control_surface":
                 if not details.get("subsurface_id") or details.get("name") != op.name or not details.get("groups"):

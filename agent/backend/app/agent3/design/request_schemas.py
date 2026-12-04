@@ -256,7 +256,7 @@ class InspectCandidate(CandidateRef):
     include: list[Identifier] | None = Field(
         default=None,
         max_length=8,
-        description="Optional extras: bbox, children, sets, summary.",
+        description="Extras: bbox, children, sets, summary. Use [links] alone to page native parameter links.",
     )
     parameter_names: list[Identifier] | None = Field(
         default=None,
@@ -273,6 +273,12 @@ class InspectCandidate(CandidateRef):
 
     @model_validator(mode="after")
     def geometry_scope(self):
+        if self.include and "links" in self.include and (
+            self.include != ["links"] or self.include_analysis_settings
+            or any((self.container_id, self.container_name, self.geometry_id, self.geometry_ids,
+                    self.section, self.parameter_query, self.parameter_names))
+        ):
+            raise ValueError("Use include=['links'] alone with optional offset and limit")
         if self.container_id is not None or self.container_name is not None:
             if ((self.container_id is not None and self.container_name is not None)
                     or self.geometry_id is not None or self.geometry_ids is not None or self.section is not None):

@@ -263,6 +263,11 @@ bool TryUtilityOps( const Job &j )
         }();
         return true;
     }
+    if ( j.op == "liveVSPAEROSettingsID" )
+    {
+        Result( j.id, "", Quote( VSPAEROMgr.GetID() ) );
+        return true;
+    }
     if ( j.op == "liveVSPAERORefWing" )
     {
         [&]() {

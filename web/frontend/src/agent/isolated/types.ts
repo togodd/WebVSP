@@ -117,7 +117,7 @@ export type DesignOperation =
   | { kind: 'add_fea_part'; target: DesignTarget; structure_index: number; part_type: number }
   | { kind: 'configure_actuator_disk'; target: DesignTarget; diameter: number; rpm: number; ct: number; cp: number }
   | { kind: 'batch_set_parameters'; target: DesignTarget; values: { parameter_ref: string; value: number }[] }
-  | { kind: 'set_geom_set'; target: DesignTarget; set_index: number; enabled: boolean; name?: string }
+  | { kind: 'set_geom_set'; target: DesignTarget; set_index?: number; enabled: boolean; name?: string }
   | { kind: 'set_mass_props'; target: DesignTarget; properties: Partial<Record<'Density' | 'Mass_Area' | 'Shell_Flag' | 'PointMass' | 'CGx' | 'CGy' | 'CGz' | 'Ixx' | 'Iyy' | 'Izz' | 'Ixy' | 'Ixz' | 'Iyz', number>> }
   | { kind: 'transform_geometry'; target: DesignTarget; translation?: [number, number, number]; rotation_deg?: [number, number, number] }
   | { kind: 'add_parm_link'; source: string; destination: string; scale: number; offset: number }
@@ -150,7 +150,7 @@ export type DesignOperation =
   | {
       kind: 'add_section'
       target: DesignTarget
-      section?: { surface_index: number }
+      section?: { surface_index: number; section_index?: number }
       shape?: number
       index?: number
     }
@@ -264,6 +264,7 @@ export type DesignParameter = {
   type: number
 }
 export type DesignSurface = { id: string; xsecs: string[] }
+export type DesignParmLink = { id: string; source: string; target: string; scale: number; offset: number }
 export interface IsolatedDesignInspection {
   snapshot_sha256: string
   container_id?: string
@@ -291,6 +292,7 @@ export interface IsolatedDesignInspection {
   analysis_settings?: DesignParameter[]
   /** Native named-set membership when include=["sets"] asked for it. */
   sets?: Array<{ index: number; name: string; geometry_ids: string[] }>
+  links?: DesignParmLink[]
   fleet?: Array<{
     id: string
     name: string

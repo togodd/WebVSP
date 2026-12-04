@@ -113,6 +113,14 @@ class VehicleSummary(Strict):
     truncated: bool | None = None
 
 
+class InspectionLink(Strict):
+    id: Identifier
+    source: Identifier
+    target: Identifier
+    scale: Number
+    offset: Number
+
+
 class InspectionReceipt(Strict):
     snapshot_sha256: str
     container_id: Identifier | None = None
@@ -137,6 +145,7 @@ class InspectionReceipt(Strict):
     children: list[Identifier] | None = Field(default=None, max_length=128)
     # Native named-set membership when include=["sets"] asked for it.
     sets: list[InspectionSet] | None = Field(default=None, max_length=64)
+    links: list[InspectionLink] | None = Field(default=None, max_length=50)
     # World-coordinate bounds of the queried geometry when include=["bbox"] asked for them.
     bbox: BBox | None = None
     # Every part's origin and headline totals, so one call describes the whole aircraft.

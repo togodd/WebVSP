@@ -21,7 +21,7 @@ ACTIONS = {
     'vsp_inspect': {'live': 'model_inspect', 'geometry': 'geometry_inspect',
         'candidate': 'design_candidate_inspect', 'candidates': 'design_candidate_list',
         'assets': 'asset.list', 'artifact': 'artifact_get',
-        'contract': 'tool_contract'},
+        'contract': 'tool_contract', 'python_api': 'python_api'},
     'vsp_base': {'blank': 'design_new_base', 'live': 'design_snapshot'},
     'vsp_design': {'create': 'design_candidate_create', 'edit': 'design_component_edit'},
     'vsp_compare': {'candidates': 'design_candidate_compare'},
@@ -59,7 +59,7 @@ class ProviderSchemaMiddleware(AgentMiddleware):
         return handler(request.override(tools=[provider_tool_schema(tool) for tool in request.tools]))
 
 DESCRIPTIONS = {
-    'vsp_inspect': 'Inspect live IDs or frozen candidate_ref; parameter_names need geometry_id; contract lists exact inputs.',
+    'vsp_inspect': 'Inspect live or frozen models. Search parameters by geometry or container, python_api by keyword, and contract for exact inputs.',
     'vsp_base': 'Freeze blank or inspected live model as base_ref.',
     'vsp_design': 'Create from base_ref or edit candidate_ref; local refs follow add_geometry, without live apply.',
     'vsp_compare': 'Compare frozen candidates; deltas need matched evidence.',

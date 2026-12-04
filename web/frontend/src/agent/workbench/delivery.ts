@@ -21,9 +21,11 @@ export type TurnDeliverable = {
   comparison: ComparisonRow[]
   comparisonNote?: string
   savedFiles: SavedWorkspaceFile[]
+  pythonScripts: DeliveredPythonScript[]
 }
 
 export type SavedWorkspaceFile = { path: string; sha256?: string }
+export type DeliveredPythonScript = { ref: string; candidateRef: string; candidateSha: string; label: string }
 
 export function receiptWorkspacePath(value: unknown): string | undefined {
   if (typeof value !== 'string' || !value) return undefined
@@ -180,8 +182,18 @@ export function collectTurnDeliverable(parts: ToolRecord[]): TurnDeliverable | u
   }] : [])
   const successful = results.filter(item => item.ok)
   const data = successful.map(item => item.data)
-  const candidate = [...successful].reverse().find(item =>
+  const latestCandidate = [...successful].reverse().find(item =>
     typeof item.data.candidate_ref === 'string' && item.tool !== 'workspace_save_candidate')?.data
+  const binding = latestCandidate && data.findLast(item => item.candidate_ref === latestCandidate.candidate_ref &&
+    (item.apply_mode === 'patch_edit' || item.apply_mode === 'full_model'))
+  const candidate = binding ? { ...latestCandidate, ...binding } : latestCandidate
+  const pythonScripts = [...new Map(data.flatMap(item => {
+    const ref = record(item.python_evidence).artifact_ref
+    if (typeof ref !== 'string' || typeof item.candidate_ref !== 'string' ||
+        typeof item.snapshot_sha256 !== 'string') return []
+    return [[ref, { ref, candidateRef: item.candidate_ref, candidateSha: item.snapshot_sha256,
+      label: typeof item.label === 'string' ? item.label : 'Python candidate' }]] as const
+  })).values()]
   const savedFiles = [...new Map(successful.flatMap(item => {
     if (item.tool !== 'workspace_save_candidate' && item.tool !== 'workspace_write_text') return []
     const path = receiptWorkspacePath(item.data.path ?? item.args.path)
@@ -247,5 +259,6 @@ export function collectTurnDeliverable(parts: ToolRecord[]): TurnDeliverable | u
     comparison,
     comparisonNote,
     savedFiles,
+    pythonScripts,
   }
 }

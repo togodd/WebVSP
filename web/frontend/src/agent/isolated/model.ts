@@ -15,6 +15,7 @@ export function createModelQueries(call: EngineCall) {
   const api = <T>(name: string, shape: string, ...args: (number | string)[]) =>
     call<T>('liveApi', name, `${shape}\x1f${packet(...args)}`)
   async function containerId(name: string) {
+    if (name === 'VSPAEROSettings') return sweepSettingContainer()
     const ids = await api<string[]>('FindContainersWithName', 'Vs', name)
     if (ids.length !== 1) throw new Error(`Container name ${name} matched ${ids.length} containers; inspect and use its exact ID`)
     return ids[0]
@@ -70,14 +71,7 @@ export function createModelQueries(call: EngineCall) {
     'RefFlag',
   ]
   async function sweepSettingContainer() {
-    const ids = await call<string[]>(
-      'liveApi',
-      'FindContainersWithName',
-      `Vs\x1f${packet('VSPAEROSettings')}`,
-    )
-    if (ids.length !== 1)
-      throw new Error('OpenVSP could not identify the captured VSPAERO settings')
-    return ids[0]
+    return call<string>('liveVSPAEROSettingsID')
   }
   async function settingParm(container: string, key: string) {
     const id = await call<string>('liveParmFind', container, `VSPAERO\x1f${key}`)

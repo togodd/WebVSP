@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { applyAgentDesignSnapshot, captureAgentDesignSnapshot, engineWriteFile, WasmEngineError } from '../api/wasmEngine'
+import { applyAgentDesignSnapshot, captureAgentDesignSnapshot, saveWorkspaceCopy } from '../api/wasmEngine'
 import { createBrowserModelingService, type ModelIdentity } from '../modeling'
 import { useStore } from '../store'
 import { associateWorkspaceModel, useModelAssociation } from '../workspace/modelAssociation'
@@ -146,16 +146,6 @@ export async function undoCandidateApply(forceBase?: Capture) {
   })
 }
 
-export async function saveDesignCopy(bytes: Uint8Array<ArrayBuffer>, label: string) {
-  const name = label.replace(/\.vsp3$/i, '').replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 60) || 'candidate'
-  for (let index = 0; index < 50; index++) {
-    const path = `/work/${name}${index ? `-${index + 1}` : ''}.vsp3`
-    try {
-      await engineWriteFile(path, bytes, { exclusive: true })
-      return path
-    } catch (error) {
-      if (!(error instanceof WasmEngineError) || error.code !== 'FILE_EXISTS') throw error
-    }
-  }
-  throw new Error('No unused workspace filename is available.')
+export function saveDesignCopy(bytes: Uint8Array<ArrayBuffer>, label: string) {
+  return saveWorkspaceCopy(bytes, label, 'vsp3')
 }

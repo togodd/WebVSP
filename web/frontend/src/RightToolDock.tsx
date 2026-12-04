@@ -124,6 +124,7 @@ export function RightToolDock({ browser, editor, fullscreen }: { browser?: MWind
   const [widthLimit, setWidthLimit] = useState(760)
   const [dragging, setDragging] = useState(false)
   const launch = useAgentLauncher(state => state.pending)
+  const incomingScript = useConsole(state => state.incomingScript)
   const host = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!launch) return
@@ -135,6 +136,16 @@ export function RightToolDock({ browser, editor, fullscreen }: { browser?: MWind
       return next
     })
   }, [launch])
+  useEffect(() => {
+    if (incomingScript === null) return
+    setVisited(old => new Set([...old, 'python']))
+    setDock(current => {
+      if (current.tool === 'python' && current.open) return current
+      const next = { ...current, tool: 'python' as const, open: true }
+      try { localStorage.setItem(KEY, JSON.stringify(next)) } catch { /* Storage is optional. */ }
+      return next
+    })
+  }, [incomingScript])
   const buttons = useRef<(HTMLButtonElement | null)[]>([])
   const drag = useRef<{ x: number; width: number } | null>(null)
   const restoreWidth = useRef<number | null>(null)

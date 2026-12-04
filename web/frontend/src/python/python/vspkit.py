@@ -1,4 +1,4 @@
-"""High-level, native OpenVSP helpers for isolated Agent Python.
+"""High-level native OpenVSP helpers shared by the console and isolated Python.
 
 The module is intentionally small and uses only the bound ``openvsp`` facade.
 It never guesses a parameter group silently: every write is followed by a
@@ -118,16 +118,34 @@ def _set(geom_id, name, group, value):
     return actual
 
 
+def _new_geometry(kind, name, parent="", symmetry=0):
+    if not isinstance(parent, str) or parent and parent not in vsp.FindGeoms():
+        raise ValueError('parent must be an existing geometry ID or an empty string')
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError('A geometry name is required')
+    geom = vsp.AddGeom(kind, parent)
+    if not geom:
+        raise ValueError('Native AddGeom failed: ' + kind)
+    try:
+        actual = vsp.GetGeomParent(geom)
+        if actual != parent and (parent or actual not in ('', 'NONE')):
+            raise ValueError('Native geometry parent differs: %s != %s' % (actual, parent))
+        vsp.SetGeomName(geom, name)
+        if vsp.GetGeomName(geom) != name:
+            raise ValueError('Native geometry name differs')
+        _set(geom, 'Sym_Planar_Flag', 'Sym', symmetry)
+        if parent:
+            _set(geom, 'Trans_Attach_Flag', 'Attach', vsp.ATTACH_TRANS_COMP)
+            _set(geom, 'Rots_Attach_Flag', 'Attach', vsp.ATTACH_ROT_COMP)
+    except Exception:
+        vsp.DeleteGeom(geom)
+        raise
+    return geom
+
+
 def _get(geom_id, name, group):
     parm = _api("FindParm")(geom_id, name, group)
     return _api("GetParmVal")(parm) if parm else None
-
-
-def _find_container(name):
-    found = vsp.FindContainersWithName(name)
-    if len(found) != 1:
-        raise ValueError('Expected one native %s container, got %d' % (name, len(found)))
-    return found[0]
 
 
 def _parm(container, name, group):
@@ -506,21 +524,36 @@ def set_airfoil(geom_id, spec, stations=None):
 
 def add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0,
              twist_tip_deg=0.0, airfoil="2412", sym="xz", x=0.0, y=0.0, z=0.0,
-             rotate_x=0.0, aspect=None):
-    """Create one wing and verify total span/area after the native update."""
+             rotate_x=0.0, aspect=None, parent="", projected_span=None):
+    """Create a wing with native span/area, or set its projected span at fixed area.
+
+    Positions are parent-relative when a parent is supplied. Use sym="none" for
+    one-sided surfaces such as a vertical tail. Aspect uses the final native span.
+    """
     if span <= 0 or area <= 0 or taper < 0 or not all(math.isfinite(v) for v in (span, area, taper)):
         raise ValueError('Wing span and area must be positive; taper must be finite and nonnegative')
-    if aspect is not None and not math.isclose(aspect, span*span/area, rel_tol=1e-6):
+    if projected_span is not None and (not math.isfinite(projected_span) or projected_span <= 0):
+        raise ValueError('projected_span must be finite and positive')
+    if aspect is not None and projected_span is None and not math.isclose(aspect, span*span/area, rel_tol=1e-6):
         raise ValueError('aspect conflicts with span squared / area')
     sym, symmetry = _symmetry_mask(sym)
-    g = _api("AddGeom")("WING", "")
-    _api("SetGeomName")(g, name)
-    _set(g, 'Sym_Planar_Flag', 'Sym', symmetry)
+    g = _new_geometry("WING", name, parent, symmetry)
     vsp.SetDriverGroup(g, 1, vsp.SPAN_WSECT_DRIVER, vsp.ROOTC_WSECT_DRIVER, vsp.TIPC_WSECT_DRIVER)
     root = 2*area/(span*(1+taper))
     for key,value in {'Span': span/(2 if sym != 'none' else 1), 'Root_Chord': root, 'Tip_Chord': root*taper,
                       'Sweep_Location': 0, 'Sweep': sweep_le_deg, 'Dihedral': dihedral_deg, 'Twist': twist_tip_deg}.items():
         _set(g, key, 'XSec_1', value)
+    if projected_span is not None:
+        native_projection = _get(g, 'TotalProjectedSpan', 'WingGeom')
+        if not native_projection or native_projection <= 1e-9:
+            raise ValueError('Wing has no usable native projected span')
+        ratio = projected_span / native_projection
+        span *= ratio
+        root /= ratio
+        if aspect is not None and not math.isclose(aspect, span*span/area, rel_tol=1e-6):
+            raise ValueError('aspect conflicts with the final span squared / area')
+        for key, value in [('Span', span/(2 if sym != 'none' else 1)), ('Root_Chord', root), ('Tip_Chord', root*taper)]:
+            _set(g, key, 'XSec_1', value)
     if airfoil:
         set_airfoil(g, airfoil)
     for key, value in (("X_Rel_Location", x), ("Y_Rel_Location", y), ("Z_Rel_Location", z),
@@ -528,6 +561,7 @@ def add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0,
         _set(g, key, "XForm", float(value))
     _api("Update")()
     actual_span = _get(g, "TotalSpan", "WingGeom")
+    actual_projection = _get(g, "TotalProjectedSpan", "WingGeom")
     actual_area = _get(g, "TotalArea", "WingGeom")
     actual_ar = _get(g, "TotalAR", "WingGeom")
     actual_root = _get(g, "Root_Chord", "XSec_1")
@@ -537,11 +571,15 @@ def add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0,
         raise ValueError("wing span readback %s != requested %s" % (actual_span, span))
     if actual_area is None or abs(actual_area - area) > 1e-6 * max(1.0, area):
         raise ValueError("wing area readback %s != requested %s" % (actual_area, area))
+    if projected_span is not None and (actual_projection is None or not math.isclose(actual_projection, projected_span, rel_tol=1e-6)):
+        raise ValueError("wing projected span readback %s != requested %s" % (actual_projection, projected_span))
     return {
         "geom_id": g,
         "id": g,
         "name": name,
         "span": actual_span,
+        "projected_span": actual_projection,
+        "parent": vsp.GetGeomParent(g),
         "area": actual_area,
         "aspect_ratio": actual_ar,
         "root_chord": actual_root,
@@ -552,7 +590,7 @@ def add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0,
     }
 
 
-def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0):
+def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, parent=""):
     """Create a multi-panel wing from contiguous trapezoids and verify its planform.
 
     ``panels`` is ordered root to tip. Every panel needs ``span``,
@@ -589,9 +627,7 @@ def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0):
         rows.append(values)
     span = sum(row['span'] for row in rows)
     area = sum(row['span'] * (row['root_chord'] + row['tip_chord']) / 2.0 for row in rows)
-    g = _api("AddGeom")("WING", "")
-    _api("SetGeomName")(g, name)
-    _set(g, 'Sym_Planar_Flag', 'Sym', symmetry)
+    g = _new_geometry("WING", name, parent, symmetry)
     surf = _api("GetXSecSurf")(g, 0)
     while _api("GetNumXSec")(surf) < len(rows) + 1:
         _api("InsertXSec")(g, 1, vsp.XS_FOUR_SERIES)
@@ -626,7 +662,8 @@ def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0):
 
 
 def add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=0.0,
-                 nose_type='point', tail_type='point', sections=None, sym='none'):
+                 nose_type='point', tail_type='point', sections=None, sym='none', parent=""):
+    """Create a native fuselage with optional loft sections and a parent-relative pose."""
     if nose_type != 'point' or tail_type != 'point':
         raise ValueError('Use native station editing for non-point nose/tail shapes')
     if length <= 0 or (sections is None and (max_width is None) != (max_height is None)) or any(
@@ -652,9 +689,7 @@ def add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=
         } for fraction, scale, shape in profile]
     rows = _fuselage_sections(length, sections) if sections is not None else None
     _, symmetry = _symmetry_mask(sym)
-    g = _api("AddGeom")("FUSELAGE", "")
-    _api("SetGeomName")(g, name)
-    _set(g, 'Sym_Planar_Flag', 'Sym', symmetry)
+    g = _new_geometry("FUSELAGE", name, parent, symmetry)
     _set(g, "Length", "Design", float(length))
     surf = _api("GetXSecSurf")(g, 0)
     if rows is not None:
@@ -728,7 +763,8 @@ def _fuselage_sections(length, sections):
 
 
 def add_prop(name, diameter, blades=2, x=0.0, y=0.0, z=0.0, normal=(1,0,0),
-             rpm=None, ct=None, cp=None):
+             rpm=None, ct=None, cp=None, parent=""):
+    """Create a propeller with a parent-local normal and optional prescribed actuator disk."""
     if not math.isfinite(diameter) or diameter <= 0 or not isinstance(blades,int) or blades < 1:
         raise ValueError('Positive diameter and integer blade count required')
     if any(v is not None for v in (rpm,ct,cp)) and any(v is None for v in (rpm,ct,cp)):
@@ -739,11 +775,9 @@ def add_prop(name, diameter, blades=2, x=0.0, y=0.0, z=0.0, normal=(1,0,0),
     nx,ny,nz = (float(value) for value in axis)
     if not all(math.isfinite(v) for v in (nx,ny,nz)) or nx*nx+ny*ny+nz*nz == 0:
         raise ValueError('A finite nonzero propeller normal is required')
-    g = _api("AddGeom")("PROP", "")
-    _api("SetGeomName")(g, name)
+    g = _new_geometry("PROP", name, parent)
     _set(g, "Diameter", "Design", float(diameter))
     _set(g, "NumBlade", "Design", int(blades))
-    _set(g, 'Sym_Planar_Flag', 'Sym', 0)
     _set(g, 'Y_Rel_Rotation', 'XForm', -math.degrees(math.atan2(nz,math.hypot(nx,ny))))
     _set(g, 'Z_Rel_Rotation', 'XForm', math.degrees(math.atan2(ny,nx)))
     for key, value in (("X_Rel_Location", x), ("Y_Rel_Location", y), ("Z_Rel_Location", z)):
@@ -881,9 +915,11 @@ def set_mass_props(geom_id, mass_kg=None, density=None, mass_area=None, cg=None,
     }
 
 
-def add_pod(name, length, max_width, x=0.0, y=0.0, z=0.0):
-    g = _api("AddGeom")("POD", "")
-    _api("SetGeomName")(g, name)
+def add_pod(name, length, max_width, x=0.0, y=0.0, z=0.0, parent=""):
+    """Create a native streamlined pod with an optional parent-relative pose."""
+    if any(not math.isfinite(value) or value <= 0 for value in (length, max_width)):
+        raise ValueError('Pod length and maximum width must be finite and positive')
+    g = _new_geometry("POD", name, parent)
     _set(g, "Length", "Design", float(length))
     _set(g, "FineRatio", "Design", float(length)/float(max_width))
     for key, value in (("X_Rel_Location", x), ("Y_Rel_Location", y), ("Z_Rel_Location", z)):
@@ -976,7 +1012,7 @@ def vspaero_settings(keys=None):
 
     Use this instead of probing containers or ordinary geometry parameters.
     """
-    container = _find_container("VSPAEROSettings")
+    container = vsp.GetVSPAEROSettingsID()
     names = tuple(keys) if keys is not None else _VSPAERO_SETTINGS
     settings = {}
     for name in names:
@@ -999,44 +1035,69 @@ def _classify_vspaero_geometry_types(types):
     return thin, thick
 
 
-def _reserve_vspaero_set(name, members):
-    """Create or refresh a named user set without overwriting another set."""
+def geometry_set(name, members=()):
+    """Find or allocate a named user set and add geometry IDs without removing members."""
+    return _reserve_vspaero_set(name, members, exact=False)
+
+
+def _reserve_vspaero_set(name, members, *, exact=True):
     names = [vsp.GetSetName(index) for index in range(vsp.GetNumSets())]
+    members = set(members)
+    first = vsp.SET_FIRST_USER
+    if not isinstance(name, str) or not name.strip() or name in names[:first]:
+        raise ValueError('A nonempty user geometry set name is required')
+    if members - set(vsp.FindGeoms()):
+        raise ValueError('Set members must be existing geometry IDs')
+    matches = [index for index in range(first, len(names)) if names[index] == name]
+    if len(matches) > 1:
+        raise ValueError('Ambiguous geometry set name: ' + name)
+    if matches:
+        index = matches[0]
+        previous = set(vsp.GetGeomSetAtIndex(index))
+        if not exact or members == previous:
+            for geom_id in sorted(members - previous):
+                vsp.SetSetFlag(geom_id, index, True)
+            if set(vsp.GetGeomSetAtIndex(index)) != members | previous:
+                raise ValueError('Geometry set membership did not read back')
+            return index
+    if exact:
+        index = next((index for index in range(first, len(names))
+                      if names[index].startswith(name + '_')
+                      and set(vsp.GetGeomSetAtIndex(index)) == members), None)
+        if index is not None:
+            return index
+    index = next((index for index in range(first, len(names))
+                  if names[index] == 'Set_%d' % (index - first)
+                  and not vsp.GetGeomSetAtIndex(index)), None)
+    if index is None:
+        raise ValueError('No unused native user set slot for ' + name)
     if name in names:
-        index = names.index(name)
-    else:
-        index = next((
-            candidate for candidate in range(3, vsp.GetNumSets())
-            if not vsp.GetGeomSetAtIndex(candidate)
-        ), None)
-        if index is None:
-            raise ValueError(
-                'VSPAERO VLM needs an empty user geometry set for %s; '
-                'create one or pass explicit GeomSet/ThinGeomSet.' % name)
-        vsp.SetSetName(index, name)
-    for geom_id in vsp.FindGeoms():
-        vsp.SetSetFlag(geom_id, index, False)
-    for geom_id in members:
+        name = next(candidate for suffix in range(2, len(names) + 2)
+                    if (candidate := '%s_%d' % (name, suffix)) not in names)
+    vsp.SetSetName(index, name)
+    for geom_id in sorted(members):
         vsp.SetSetFlag(geom_id, index, True)
     vsp.Update()
     actual = set(vsp.GetGeomSetAtIndex(index))
-    if actual != set(members):
+    if vsp.GetSetName(index) != name or actual != members:
         raise ValueError('Native geometry set %s did not read back exactly' % name)
     return index
 
 
 def configure_vspaero(mode=None, **values):
-    """Write normalized VSPAERO settings atomically and verify native readback.
+    """Configure normalized VSPAERO settings and verify native readback.
 
     Key case and underscores are ignored (``machstart``, ``MachStart`` and
     ``mach`` are equivalent). ``mode='vlm'`` selects only thin lifting
     surfaces, excluding thick bodies. ``mode='hybrid'`` explicitly couples thick
     bodies and thin surfaces; ``mode='panel'`` selects body panels. Explicit
-    geometry sets override automatic selection.
+    geometry sets override automatic selection. Keep existing actuator disks in
+    the selected sets to preserve their native RPM and coefficients.
     """
-    container = _find_container("VSPAEROSettings")
+    container = vsp.GetVSPAEROSettingsID()
     requests = {}
     explicit_sets = set()
+    selected = None
     if mode is not None:
         selected = str(mode).strip().lower().replace('-', '_')
         modes = {
@@ -1065,8 +1126,8 @@ def configure_vspaero(mode=None, **values):
         requests[canonical] = float(value)
     if not requests:
         raise ValueError('Provide at least one VSPAERO setting or mode')
-    selected = str(mode).strip().lower().replace('-', '_') if mode is not None else None
     geometry_sets = None
+    automatic_sets = {}
     if selected in {'vlm', 'thin', 'hybrid'} and not explicit_sets:
         types = {geom_id: vsp.GetGeomTypeName(geom_id) for geom_id in vsp.FindGeoms()}
         thin, thick = _classify_vspaero_geometry_types(types)
@@ -1075,22 +1136,12 @@ def configure_vspaero(mode=None, **values):
                 "VSPAERO lifting-surface modes require at least one WING; use mode='panel' "
                 'or provide explicit geometry sets for a thick-only model')
         if thick:
-            thin_index = _reserve_vspaero_set('WebVSP_VLM_Thin', thin)
-            thick_index = (_reserve_vspaero_set('WebVSP_VLM_Thick', thick)
-                           if selected == 'hybrid' else -1)
-            requests['GeomSet'] = float(thick_index)
-            requests['ThinGeomSet'] = float(thin_index)
-            geometry_sets = {
-                'strategy': 'hybrid' if selected == 'hybrid' else 'thin_only',
-                'thick': {'set': thick_index, 'geometries': thick if selected == 'hybrid' else []},
-                'excluded_thick_bodies': [] if selected == 'hybrid' else thick,
-                'reason': ('Explicit thick/thin potential-flow coupling.' if selected == 'hybrid'
-                           else 'Thick-body parasite drag requires ParasiteDrag; use hybrid for coupling.'),
-                'thin': {'set': thin_index, 'geometries': thin},
-            }
+            automatic_sets['ThinGeomSet'] = ('WebVSP_VLM_Thin', thin)
+            if selected == 'hybrid':
+                automatic_sets['GeomSet'] = ('WebVSP_VLM_Thick', thick)
         else:
             geometry_sets = {'strategy': 'thin_only', 'thin': {'set': 0, 'geometries': thin}}
-    if mode is not None and requests.get('GeomSet') == requests.get('ThinGeomSet'):
+    if mode is not None and not automatic_sets and requests.get('GeomSet') == requests.get('ThinGeomSet'):
         requests['GeomSet' if selected in {'vlm', 'thin', 'hybrid'} else 'ThinGeomSet'] = -1.0
     # Resolve every parameter before changing any setting.
     parameters = {name: _parm(container, name, 'VSPAERO') for name in requests}
@@ -1101,13 +1152,48 @@ def configure_vspaero(mode=None, **values):
         if value < lower or value > upper:
             raise ValueError('VSPAERO %s=%s is outside native limits %s..%s'
                              % (name, value, lower, upper))
-    written = {name: _write_parm(parm, requests[name]) for name, parm in parameters.items()}
+    set_keys = ('GeomSet', 'ThinGeomSet')
+    if requests.keys() & set(set_keys):
+        current = vspaero_settings(set_keys)
+        members = set()
+        for key in set_keys:
+            if key in automatic_sets:
+                members.update(automatic_sets[key][1])
+                continue
+            index = requests.get(key, current[key])
+            if index != int(index) or not vsp.SET_NONE <= index < vsp.GetNumSets():
+                raise ValueError('VSPAERO %s requires an existing native set index or SET_NONE' % key)
+            if index != vsp.SET_NONE:
+                members.update(vsp.GetGeomSetAtIndex(int(index)))
+        disk_geoms = {vsp.GetActuatorDiskGeomID(disk) for disk in vsp.GetActuatorDiskIDVec()}
+        excluded = disk_geoms - members
+        if excluded:
+            names = ', '.join(sorted(vsp.GetGeomName(geom) for geom in excluded))
+            raise ValueError('VSPAERO set selection would remove existing actuator disks: %s. '
+                             'Include their geometries in an explicit analysis set.' % names)
+    for key, (name, members) in automatic_sets.items():
+        requests[key] = _reserve_vspaero_set(name, members)
+    if automatic_sets:
+        geometry_sets = {
+            'strategy': 'hybrid' if selected == 'hybrid' else 'thin_only',
+            'thick': {'set': requests['GeomSet'], 'geometries': thick if selected == 'hybrid' else []},
+            'excluded_thick_bodies': [] if selected == 'hybrid' else thick,
+            'reason': ('Explicit thick/thin potential-flow coupling.' if selected == 'hybrid'
+                       else 'Thick-body parasite drag requires ParasiteDrag; use hybrid for coupling.'),
+            'thin': {'set': requests['ThinGeomSet'], 'geometries': thin},
+        }
+    # Publish the thick and thin indices in one native update so moving a disk
+    # between the two sets cannot temporarily exclude it.
+    for name, parm in parameters.items():
+        vsp.SetParmVal(parm, requests[name])
     _api("Update")()
+    written = {}
     for name, parm in parameters.items():
         current = _api("GetParmVal")(parm)
-        if not math.isclose(current, written[name], rel_tol=1e-6, abs_tol=1e-8):
+        if not math.isclose(current, requests[name], rel_tol=1e-6, abs_tol=1e-8):
             raise ValueError('VSPAERO %s changed after native update: %s != %s'
-                             % (name, current, written[name]))
+                             % (name, current, requests[name]))
+        written[name] = current
     if mode is not None:
         written['mode'] = selected
     if geometry_sets is not None:
@@ -1336,7 +1422,7 @@ def model_summary():
         result['control_groups'].append({'id': group, 'name': vsp.GetVSPAEROControlGroupNameByID(group),
                                          'parameters': parameters})
     try:
-        container = _find_container("VSPAEROSettings")
+        container = vsp.GetVSPAEROSettingsID()
         for key in ("Sref", "bref", "cref", "Xcg", "Ycg", "Zcg", "Vinf", "MachStart",
                     "ReCref", "RefFlag", "WakeNumIter", "GeomSet", "ThinGeomSet"):
             parm = _api("FindParm")(container, key, "VSPAERO")
@@ -1439,6 +1525,6 @@ def help(name=None):
 
 # Shared native components keep their implementation outside the established SDK.
 from vspkit_components import (  # noqa: E402,F401
-    add_loft_body, add_multi_wing, add_flow_duct, add_ducted_rotor,
-    add_joint, pose_joint, add_conformal_bay, audit_geometry, geometry_readback, planar_slices,
+    add_loft_body, add_multi_wing, add_flow_duct, add_duct, add_ducted_rotor,
+    add_hinge, add_joint, pose_joint, add_conformal, add_conformal_bay, audit_geometry, geometry_readback, planar_slices,
 )

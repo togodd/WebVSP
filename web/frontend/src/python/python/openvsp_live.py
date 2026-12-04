@@ -1780,6 +1780,11 @@ def GetVSPAEROFiles():
     return _call('live_vspaero_files')
 
 
+def GetVSPAEROSettingsID():
+    """Native settings container ID, independent of the name stored in a .vsp3."""
+    return _call('live_vspaero_settings_id')
+
+
 def GetVSPAERORefWingID():
     return _call('live_vspaero_ref_wing')
 

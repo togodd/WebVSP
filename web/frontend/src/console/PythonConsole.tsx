@@ -26,7 +26,7 @@ function clamp(b: Bounds, available: Bounds): Bounds {
 
 /** Nonmodal editor over the live model. Draft and Python session survive closing this window. */
 export function PythonConsole({ docked = false, active = true }: { docked?: boolean; active?: boolean }) {
-  const { open: floatingOpen, busy, entries, history, code, setCode, run, clear, restart, close } = useConsole()
+  const { open: floatingOpen, busy, entries, history, code, incomingScript, consumeScript, setCode, run, clear, restart, close } = useConsole()
   const open = docked ? active : floatingOpen
   const locale = useLocale(s => s.locale)
   const l = (zh: string, en: string) => locale === 'zh' ? zh : en
@@ -88,11 +88,17 @@ export function PythonConsole({ docked = false, active = true }: { docked?: bool
       pendingLine.current = null
     }
   }, [code, open])
-  const loadHistory = (script: string, line?: number) => {
+  function loadScript(script: string, line?: number) {
     setMenu(null)
     if (code && script !== code) setConfirm({ kind: 'history', code: script, line })
     else { pendingLine.current = line ?? null; setCode(script); if (script === code && line) editor.current?.goToLine(line); else editor.current?.focus() }
   }
+  useEffect(() => {
+    if (docked && open && !busy && !confirm && incomingScript !== null) {
+      consumeScript()
+      loadScript(incomingScript)
+    }
+  }, [docked, open, busy, confirm, incomingScript, consumeScript, code, setCode])
   const last = entries.at(-1)
   if (!docked && !open) return null
   return (
@@ -115,7 +121,7 @@ export function PythonConsole({ docked = false, active = true }: { docked?: bool
           <button aria-expanded={menu === 'history'} aria-haspopup="menu" onClick={() => setMenu(menu === 'history' ? null : 'history')}>{l('历史', 'History')} ▾</button>
           {menu === 'history' && <div className="python-dropdown python-history" role="menu" aria-label={l('运行历史', 'Run history')}>
             {!history.length && <p>{l('尚无运行历史', 'No run history yet')}</p>}
-            {history.map((script, i) => <button role="menuitem" key={i} title={script} onClick={() => loadHistory(script)}><span>#{history.length - i}</span> {script.split('\n').find(line => line.trim())}</button>)}
+            {history.map((script, i) => <button role="menuitem" key={i} title={script} onClick={() => loadScript(script)}><span>#{history.length - i}</span> {script.split('\n').find(line => line.trim())}</button>)}
           </div>}
         </div>
         <div className="python-menu-anchor">
@@ -141,7 +147,7 @@ export function PythonConsole({ docked = false, active = true }: { docked?: bool
               const line = e.error?.match(/File ["'](?:<exec>|<console>|<string>)["'], line (\d+)/g)?.at(-1)?.match(/line (\d+)/)?.[1]
               return <article className="python-output-entry" key={e.id}>
                 <div className={'python-result ' + (e.ok ? 'success' : 'error')}>{e.ok ? l('运行成功', 'Completed') : l('运行失败', 'Failed')} · {seconds(e.ms)} s
-                  {line && <button onClick={() => { if (code === e.code) editor.current?.goToLine(Number(line)); else loadHistory(e.code, Number(line)) }}>{l(`第 ${line} 行`, `Line ${line}`)}</button>}
+                  {line && <button onClick={() => { if (code === e.code) editor.current?.goToLine(Number(line)); else loadScript(e.code, Number(line)) }}>{l(`第 ${line} 行`, `Line ${line}`)}</button>}
                 </div>
                 {e.stdout && <pre>{e.stdout}</pre>}
                 {e.value && <pre className="python-value">{e.value}</pre>}
@@ -161,7 +167,7 @@ export function PythonConsole({ docked = false, active = true }: { docked?: bool
         else if (!e.shiftKey && document.activeElement === buttons[buttons.length - 1]) { e.preventDefault(); buttons[0].focus() }
       }}>
         <h3 id="python-confirm-title">{confirm.kind === 'restart' ? l('重启 Python 会话？', 'Restart Python session?') : l('替换当前草稿？', 'Replace current draft?')}</h3>
-        <p id="python-confirm-copy">{confirm.kind === 'restart' ? l('将清除 Python 变量与导入状态。编辑草稿、运行记录和当前 OpenVSP 模型保留。', 'Python variables and imports will reset. The draft, run records and current OpenVSP model are kept.') : l('载入历史脚本会替换当前编辑内容。', 'Loading this script will replace the current editor content.')}</p>
+        <p id="python-confirm-copy">{confirm.kind === 'restart' ? l('将清除 Python 变量与导入状态。编辑草稿、运行记录和当前 OpenVSP 模型保留。', 'Python variables and imports will reset. The draft, run records and current OpenVSP model are kept.') : l('载入脚本会替换当前编辑内容。', 'Loading this script will replace the current editor content.')}</p>
         <div><button ref={cancelButton} onClick={() => { setConfirm(null); editor.current?.focus() }}>{l('取消', 'Cancel')}</button><button className="python-run" disabled={confirm.kind === 'restart' && busy} onClick={() => { if (confirm.kind === 'restart') restart(); else { pendingLine.current = confirm.line ?? null; setCode(confirm.code) } setConfirm(null); editor.current?.focus() }}>{confirm.kind === 'restart' ? l('重启', 'Restart') : l('替换草稿', 'Replace draft')}</button></div>
       </section></div>}
     </div>

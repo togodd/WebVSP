@@ -4,6 +4,7 @@
 
 #include "engine_state.h"
 #include "LinkMgr.h"
+#include "AdvLink.h"
 
 namespace webvsp
 {
@@ -21,10 +22,36 @@ string ParmInfoJson( const string &id )
             ",\"upper\":" + Num( vsp::GetParmUpperLimit( id ) ) +
             ",\"value\":" + Num( vsp::GetParmVal( id ) ) + "}";
 }
+
+string ParmLinkJson( Link *link )
+{
+    return "{\"id\":" + Quote( link->GetID() ) + ",\"source\":" + Quote( link->GetParmA() ) +
+        ",\"target\":" + Quote( link->GetParmB() ) + ",\"scale\":" + Num( link->GetScaleFlag() ? link->m_Scale() : 1.0 ) +
+        ",\"offset\":" + Num( link->GetOffsetFlag() ? link->m_Offset() : 0.0 ) + "}";
+}
 }
 
 bool TryParameterOps( const Job &j )
 {
+    if ( j.op == "parmLinks" )
+    {
+        int offset, limit;
+        if ( !live_int_text( j.a, offset ) || !live_int_text( j.b, limit ) ||
+             offset < 0 || limit < 1 || limit > 50 )
+        {
+            Result( j.id, "Invalid native parameter link page", "" );
+            return true;
+        }
+        const int total = LinkMgr.GetNumLinks();
+        string data = "{\"total\":" + std::to_string( total ) + ",\"links\":[";
+        for ( int index = offset; index < total && index - offset < limit; ++index )
+        {
+            if ( index != offset ) data += ",";
+            data += ParmLinkJson( LinkMgr.GetLink( index ) );
+        }
+        Result( j.id, "", data + "]}" );
+        return true;
+    }
     if ( j.op == "batchSetParms" || j.op == "addParmLink" )
     {
 #ifdef VSP_WASM_GUI
@@ -57,6 +84,51 @@ bool TryParameterOps( const Job &j )
                 }
             }
             const int index = LinkMgr.GetNumLinks();
+            std::unordered_map<string, vector<string>> edges;
+            auto add_edge = [&]( const string &source, const string &target )
+            {
+                edges[source].push_back( target );
+                return target == items[1];
+            };
+            bool has_driver = false;
+            for ( int i = 0; i < index; ++i )
+            {
+                Link *link = LinkMgr.GetLink( i );
+                has_driver |= add_edge( link->GetParmA(), link->GetParmB() );
+            }
+            for ( AdvLink *link : AdvLinkMgr.GetLinks() )
+            {
+                const auto inputs = link->GetInputVars();
+                for ( const auto &output : link->GetOutputVars() )
+                {
+                    has_driver |= output.m_ParmID == items[1];
+                    for ( const auto &input : inputs )
+                        add_edge( input.m_ParmID, output.m_ParmID );
+                }
+            }
+            if ( has_driver )
+            {
+                Result( j.id, "Destination already has a native parameter link", "" );
+                return true;
+            }
+            std::set<string> visited;
+            vector<string> pending{ items[1] };
+            while ( !pending.empty() )
+            {
+                const string current = pending.back();
+                pending.pop_back();
+                if ( current == items[0] )
+                {
+                    Result( j.id, "Parameter link would create a native dependency cycle", "" );
+                    return true;
+                }
+                if ( visited.insert( current ).second )
+                {
+                    const auto found = edges.find( current );
+                    if ( found != edges.end() )
+                        pending.insert( pending.end(), found->second.begin(), found->second.end() );
+                }
+            }
             if ( !LinkMgr.AddLink( items[0], items[1], false ) )
             {
                 Result( j.id, "Native parameter link was refused", "" );

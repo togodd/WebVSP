@@ -10,7 +10,7 @@ function artifactRoot(projectId: string) {
   return `${agentBase()}/api/projects/${encodeURIComponent(projectId)}/artifacts`
 }
 
-async function loadArtifact(projectId: string, ref: string, kind: string) {
+export async function loadArtifact(projectId: string, ref: string, kind: string) {
   const url = `${artifactRoot(projectId)}/${encodeURIComponent(ref)}`
   const response = await fetch(url, { cache: 'no-store', redirect: 'error' })
   if (!response.ok) throw new Error(`Design artifact HTTP ${response.status}`)
@@ -121,7 +121,9 @@ function checkReplay(expected: DesignReadback[], actual: DesignReadback[]) {
     }
     if (old.kind === 'rename_geometry' && (old.details?.previous_name !== next.details?.previous_name || old.name !== next.name) ||
         old.kind === 'set_geom_set' && (old.details?.previous_enabled !== next.details?.previous_enabled ||
-          old.details?.previous_name !== next.details?.previous_name || old.details?.enabled !== next.details?.enabled)) {
+          (old.details?.previous_name !== undefined && old.details.previous_name !== next.details?.previous_name) ||
+          old.details?.enabled !== next.details?.enabled ||
+          old.details?.set_index !== next.details?.set_index || old.details?.name !== next.details?.name)) {
       throw new Error(`Rebase conflict at operation ${index + 1}: the original name or set membership changed.`)
     }
     if (old.kind === 'rescale_wing' && wingDimensions.some(key => !near(Number(old.details?.[key]), Number(next.details?.[key]))) ||

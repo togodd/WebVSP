@@ -129,6 +129,7 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
     candidate = tools.save(_CANDIDATE_TYPE, data, metadata, source.id)
     result_data = {
         "candidate_ref": candidate.id, "snapshot_sha256": candidate.content_hash,
+        "label": metadata["label"],
         "geometry_count": receipt.geometry_count, "geometries": metadata["geometries"],
         "apply_mode": "full_model",
         "stdout": receipt.stdout, "value": receipt.value, "profile": receipt.profile,
@@ -143,9 +144,10 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
         evidence = tools.save('native_python_json', json.dumps({
             **receipt.model_dump(exclude={'snapshot_base64'}),
             'candidate_ref': candidate.id,
+            'code': args.code,
         }, ensure_ascii=False, allow_nan=False).encode(), {
             'source_ref': source.id, 'candidate_ref': candidate.id,
-            'snapshot_sha256': candidate.content_hash,
+            'snapshot_sha256': candidate.content_hash, 'label': metadata['label'],
         }, source.id)
         result_data['python_evidence'] = _descriptor(evidence)
         result_data = compact_python_data(result_data)

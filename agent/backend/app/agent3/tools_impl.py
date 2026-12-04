@@ -120,6 +120,12 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         return ToolResult(call_id="", ok=True, summary="Read typed tool contract",
                           data=describe_contract(registry, args))
 
+    def python_api(args: dict[str, Any]) -> ToolResult:
+        from app.agent3.design.python_api import inspect_python_api
+
+        return ToolResult(call_id="", ok=True, summary="Read the shipped browser Python API",
+                          data=inspect_python_api(args))
+
     def vision(args):
         from app.agent3.vision_tools import execute
         return execute(runtime, project_id, args)
@@ -130,6 +136,9 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         ("tool_contract", tool_contract, "Read a public tool's exact input rules.",
          _schema({key: {"type": "string", "minLength": 1, "maxLength": 80}
                   for key in ("tool_name", "action_name", "member", "field")}, ["tool_name"]), "read", "auto"),
+        ("python_api", python_api, "Search the shipped Python API by name.",
+         _schema({"module": {"type": "string", "enum": ["vspkit", "openvsp"]},
+                  "query": {"type": "string", "maxLength": 80}}, ["module"]), "read", "auto"),
         ("kb.search", kb_search, "Search project knowledge with source citations.",
          _schema({"query": {"type": "string"}, "limit": {"type": "integer", "minimum": 1, "maximum": 20}, "collection": {"type": "string"}}, ["query"]), "read", "auto"),
         ("skill.load", skill_load, "Read one enabled skill or one listed reference; methods grant no permissions.",

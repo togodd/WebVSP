@@ -28,16 +28,7 @@ def _near(actual, expected, label):
 
 
 def _new(kind, name, parent=''):
-    geom = vsp.AddGeom(kind, parent)
-    if not geom or geom not in vsp.FindGeoms():
-        raise ValueError('Native AddGeom failed: ' + kind)
-    vsp.SetGeomName(geom, name)
-    if vsp.GetGeomName(geom) != name:
-        raise ValueError('Native geometry name differs')
-    if parent and vsp.GetGeomParent(geom) != parent:
-        raise ValueError('Native geometry parent differs')
-    _kit()._set(geom, 'Sym_Planar_Flag', 'Sym', 0)
-    return geom
+    return _kit()._new_geometry(kind, name, parent)
 
 
 def _named(container, name):
@@ -184,11 +175,8 @@ def add_multi_wing(name, panels, *, blends=None, controls=None, parent='', **pla
     blends maps station index to native mode/angle/strength parameter names.
     The entire returned geom_id belongs to one representation, never split sets.
     """
-    result = _kit().add_wing_panels(name, panels, **placement)
+    result = _kit().add_wing_panels(name, panels, parent=parent, **placement)
     geom = result['geom_id']
-    if parent:
-        vsp.SetGeomParent(geom, parent)
-        if vsp.GetGeomParent(geom) != parent: raise ValueError('Native wing parent differs')
     for index, values in (blends or {}).items():
         if not 0 <= int(index) <= len(panels): raise ValueError('Blend station out of range')
         for key,value in values.items():
@@ -268,6 +256,30 @@ def add_flow_duct(name, diameter=None, *, kind='BODYOFREVOLUTION', chord=1., thi
             'area_scope':'native BOR geometry only; not sigma_duct or a propulsion prediction'}
 
 
+def add_duct(name, diameter, length=None, parent="", geom_type="BODYOFREVOLUTION", x=0.0, y=0.0, z=0.0):
+    """Create a flowthrough BOR or closed annular STACK in native model units.
+
+    Diameter is the BOR baseline diameter or the STACK outer diameter.
+    Length is the axial chord; it defaults to half the diameter.
+    """
+    diameter = _finite(diameter, 'duct diameter', True)
+    length = diameter / 2 if length is None else _finite(length, 'duct length', True)
+    kind = geom_type.upper()
+    if kind in ('BODYOFREVOLUTION', 'BOR'):
+        result = add_flow_duct(name, diameter, chord=length, parent=parent, position=(x,y,z))
+        _near(result['Diameter'], diameter, 'duct diameter')
+        _near(vsp.GetParmVal(_named(result['geom_id'], 'Chord')), length, 'duct axial chord')
+        return result
+    if kind != 'STACK':
+        raise ValueError('geom_type must be BODYOFREVOLUTION or STACK')
+    inner = diameter * .9
+    sections = [{'x': station, 'width': size, 'height': size}
+                for station, size in ((0, diameter), (length, diameter), (length, inner), (0, inner), (0, diameter))]
+    result = add_flow_duct(name, kind='STACK', sections=sections, length=length, loop=True,
+                           parent=parent, position=(x,y,z))
+    return result
+
+
 def add_ducted_rotor(name, duct, diameter, *, mode='blades', blades=3, axial_fraction=None,
                      clearance_bounds=(.005,.1), actuator_disk=None):
     geom = duct['geom_id'] if isinstance(duct,dict) else duct
@@ -306,15 +318,29 @@ def add_ducted_rotor(name, duct, diameter, *, mode='blades', blades=3, axial_fra
             'axial_location':axial,'actuator_disk':disk,'clearance_scope':'coaxial rotor in BOR throat; native model length units'}
 
 
+def add_hinge(name, parent="", axis="y", angle_deg=0.0, x=0.0, y=0.0, z=0.0):
+    """Create a native rotational joint in the parent frame with a measured pose."""
+    if axis not in ('x', 'y', 'z') or not -360 <= _finite(angle_deg, 'hinge angle') <= 360:
+        raise ValueError('Hinge requires x/y/z and an angle within ±360 degrees')
+    geom = _new('HINGE', name, parent)
+    direction = 'xyz'.index(axis)
+    _kit()._set(geom, 'SecondaryDir', 'Hinge', 2 if axis == 'y' else 1)
+    _kit()._set(geom, 'PrimaryDir', 'Hinge', direction)
+    _place(geom, (x, y, z))
+    _kit()._set(geom, 'JointRotate', 'Hinge', angle_deg)
+    vsp.Update()
+    return {'geom_id': geom, 'id': geom, 'name': name, 'parent': vsp.GetGeomParent(geom),
+            'axis': 'xyz'[int(_near(_kit()._get(geom, 'PrimaryDir', 'Hinge'), direction, 'hinge axis'))],
+            'angle_deg': _near(_kit()._get(geom, 'JointRotate', 'Hinge'), angle_deg, 'hinge angle')}
+
+
 def add_joint(name, *, axis='y', poses_deg=None, parent='', position=(0,0,0), children=None):
     poses_deg = poses_deg or {'cruise':0.}
     if axis not in 'xyz' or len(axis) != 1 or not 1 <= len(poses_deg) <= 16:
         raise ValueError('Joint requires x/y/z axis and 1..16 discrete poses')
     for value in poses_deg.values():
         if not -360 <= _finite(value,'joint angle') <= 360: raise ValueError('Joint angle outside native limits')
-    geom = _new('HINGE',name,parent)
-    _kit()._set(geom,'PrimaryDir','Hinge','xyz'.index(axis))
-    _place(geom,position)
+    geom = add_hinge(name, parent, axis, 0., *position)['geom_id']
     for child in children or []:
         vsp.SetGeomParent(child,geom)
         if vsp.GetGeomParent(child) != geom: raise ValueError('Joint child parent differs')
@@ -332,12 +358,26 @@ def pose_joint(joint, pose):
             'children':[geometry_readback(child) for child in vsp.GetGeomChildren(joint['geom_id'])]}
 
 
+def add_conformal(name, parent, offset=0.05):
+    """Create a native inward-offset envelope with the parent's surface topology."""
+    return _conformal(name, parent, offset, None)
+
+
 def add_conformal_bay(name, parent, offset=.05, u_range=(.2,.8)):
+    """Create a native inward-offset envelope trimmed to the requested U interval."""
     if parent not in vsp.FindGeoms() or not 0 <= u_range[0] < u_range[1] < 1 or _finite(offset,'offset') <= 0:
         raise ValueError('Internal bay requires a native parent, positive native inward offset and 0 <= u_min < u_max < 1')
+    return _conformal(name, parent, offset, u_range)
+
+
+def _conformal(name, parent, offset, u_range):
+    if parent not in vsp.FindGeoms() or _finite(offset, 'offset') <= 0:
+        raise ValueError('Conformal geometry requires an existing parent and a positive inward offset')
     geom = _new('CONFORMAL',name,parent)
-    for key,value in [('Offset',offset),('UTrimMin',u_range[0]),('UTrimMax',u_range[1]),('UTrimFlag',1)]:
-        _kit()._set(geom,key,'Design',value)
+    _kit()._set(geom, 'Offset', 'Design', offset)
+    if u_range is not None:
+        for key,value in [('UTrimMin',u_range[0]),('UTrimMax',u_range[1]),('UTrimFlag',1)]:
+            _kit()._set(geom,key,'Design',value)
     readback = geometry_readback(geom)
     outer = geometry_readback(parent)['bounding_boxes']
     if not readback['bounding_boxes'] or len(readback['bounding_boxes']) != len(outer):

@@ -8,15 +8,17 @@ import { MarkdownPreviewModal } from '../../components/MarkdownViewer'
 import { CadIcon } from '../../components/CadIcon'
 import { DesignSummary } from './DesignSummary'
 import { EngineeringEvidence } from './EngineeringEvidence'
-import { deliverableKpis, type SavedWorkspaceFile, type TurnDeliverable } from './delivery'
-import { previewCandidate } from './candidatePreview'
+import { deliverableKpis, type DeliveredPythonScript, type SavedWorkspaceFile, type TurnDeliverable } from './delivery'
+import { loadArtifact, previewCandidate } from './candidatePreview'
 import { receiptProducts, type AnalysisProduct } from './analysisViews'
 import { aeroProducts, openAeroProduct } from './aeroViewer'
 import { convergenceLabel, STANDARD_MAX_LOG10_RESIDUAL } from './convergence'
 import { useWorkspaceFiles } from '../../workspace/store'
 import { useCandidateView } from '../candidateView'
+import { useConsole } from '../../console/consoleStore'
+import { saveWorkspaceCopy } from '../../api/wasmEngine'
 
-type Action = 'compare' | 'cp' | 'download' | 'open' | 'preview'
+type Action = 'compare' | 'cp' | 'download' | 'open' | 'preview' | 'script'
 const EXPORT_FORMAT = /\.(?:stl|svg|bem|vsp3|csv|md|markdown|obj|step|stp|iges|igs|dxf|tri|dat|msh)$/i
 
 export function TurnDeliverableCard({ deliverable, projectId, onWorkspace }: {
@@ -47,6 +49,35 @@ export function TurnDeliverableCard({ deliverable, projectId, onWorkspace }: {
 
   const artifactUrl = (ref: string) =>
     `${agentBase()}/api/projects/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(ref)}/raw`
+
+  async function scriptAction(script: DeliveredPythonScript, save: boolean) {
+    setBusy('script'); setFailure(''); setMessage('')
+    try {
+      const response = await fetch(artifactUrl(script.ref), { cache: 'no-store', redirect: 'error' })
+      if (!response.ok) throw new Error(`Python evidence HTTP ${response.status}`)
+      const evidence = await response.json()
+      const unavailable = l('此制品中没有与候选匹配的原始 Python 脚本。', 'This artifact has no original Python script for the candidate.')
+      if (evidence?.candidate_ref !== script.candidateRef) throw new Error(unavailable)
+      let { code } = evidence
+      let { label } = script
+      if (code === undefined) {
+        const candidate = await loadArtifact(projectId, script.candidateRef, 'design_candidate_vsp3')
+        if (candidate.digest !== script.candidateSha || candidate.metadata.source !== 'isolated_python') {
+          throw new Error(unavailable)
+        }
+        code = candidate.metadata.code
+        if (typeof candidate.metadata.label === 'string') label = candidate.metadata.label
+      }
+      if (typeof code !== 'string' || !code.trim() || code.length > 128_000) throw new Error(unavailable)
+      if (save) {
+        const path = await saveWorkspaceCopy(new TextEncoder().encode(code), label, 'py')
+        setMessage(l(`脚本已保存到 ${path}`, `Saved script to ${path}`))
+        void useWorkspaceFiles.getState().refresh(true).catch(() => {})
+      } else useConsole.getState().requestScript(code)
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : String(error))
+    } finally { setBusy(null) }
+  }
 
   const previewReport = async (name: string, read: () => Promise<{ body: string; truncated?: boolean }>) => {
     setBusy('preview')
@@ -150,6 +181,13 @@ export function TurnDeliverableCard({ deliverable, projectId, onWorkspace }: {
       {candidate && <CandidateActions projectId={projectId} candidateRef={candidate} label={fileName}
         mode={deliverable.payload.apply_mode === 'patch_edit' ? 'patch_edit' : 'full_model'} />}
     </div>
+    {(deliverable.pythonScripts ?? []).map(script => <div key={script.ref} className="wb-dc-actions">
+      <button type="button" className="wb-dc-btn" data-testid="delivery-python-open" disabled={busy !== null}
+        onClick={() => void scriptAction(script, false)}>{l('在 Python 控制台打开', 'Open in Python Console')}
+        {deliverable.pythonScripts.length > 1 && ` · ${script.label}`}</button>
+      <button type="button" className="wb-dc-btn" data-testid="delivery-python-save" disabled={busy !== null}
+        onClick={() => void scriptAction(script, true)}>{l('保存脚本到 /work', 'Save script to /work')}</button>
+    </div>)}
     {downloads.length > 0 && <div className="wb-dc-actions" aria-label={l('导出文件', 'Exported files')}>
       {downloads.map(product => <span className="wb-report-actions" key={product.artifact_ref}>
         <button type="button" className="wb-dc-btn ghost" data-testid="delivery-export" disabled={busy !== null}

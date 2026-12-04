@@ -95,6 +95,14 @@ class InspectionTools:
         ):
             raise _invalid_host()
         expected_length = min(args.limit, max(reply.total - args.offset, 0))
+        if (reply.links is not None) != ("links" in (args.include or [])):
+            raise _invalid_host(detail="Native link inspection scope mismatch")
+        if reply.links is not None:
+            if len(reply.links) != expected_length or len({link.id for link in reply.links}) != expected_length:
+                raise _invalid_host(detail="Native link page differs from the request")
+            return _result("Read native parameter links", {
+                **reply.model_dump(exclude_none=True), "candidate_ref": item.id,
+            })
         if args.container_id is not None or args.container_name is not None:
             if (not reply.container_id or reply.parameters is None or len(reply.parameters) != expected_length
                     or (args.container_id and reply.container_id != args.container_id)

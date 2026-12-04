@@ -1,6 +1,6 @@
 // Closure-free independent oracle: reopen actual saved bytes using native operations.
 export async function nativeReopen(input) {
-  const { b64, bounds, pose_requests = {} } = typeof input === 'string' ? { b64: input } : input
+  const { b64, bounds, include_links, pose_requests = {} } = typeof input === 'string' ? { b64: input } : input
   const { default: load } = await import('/wasm/vsp.js')
   const vsp = await load({ print: () => {}, printErr: () => {} })
   const pending = new Map()
@@ -99,9 +99,10 @@ export async function nativeReopen(input) {
         instance_count: mainSurfaces > 0 && totalSurfaces % mainSurfaces === 0 ? totalSurfaces / mainSurfaces : null })
     }
     const settings = {}
-    const containers = await api('FindContainersWithName','Vs','VSPAEROSettings')
-    if (containers.length===1) for (const p of await readParameters(await api('FindContainerParmIDs','Vs',containers[0]))) {
-      if(['Sref','bref','cref','Xcg','Ycg','Zcg','RefFlag','Vinf','Rho','MachStart','BetaStart','ReCref'].includes(p.name)) settings[p.name]=p.value
+    const settingsId = await call('liveVSPAEROSettingsID')
+    for (const p of await readParameters(await api('FindContainerParmIDs','Vs',settingsId))) {
+      if (p.group === 'VSPAERO' && ['Sref','bref','cref','Xcg','Ycg','Zcg','RefFlag','Vinf','Rho','MachStart',
+        'BetaStart','ReCref','GeomSet','ThinGeomSet','WakeNumIter'].includes(p.name)) settings[p.name] = p.value
     }
     const controls = []
     for (const id of await api('GetControlSurfaceGroupIDVec', 'V0')) {
@@ -153,7 +154,15 @@ export async function nativeReopen(input) {
       poses[logical] = { geom_id: request.geom_id, axis: request.axis,
         poses_deg: request.poses_deg, children: request.children, readbacks }
     }
-    return { poses, actuator_disks, named_sets:sets, control_groups: controls, vspaero_settings: settings, geometry_count: geometry.length, geometries: geometry, oracle_version: 'native-reopen-all-parameters-sets-controls-poses-v6' }
+    const links = []
+    if (include_links) {
+      const count = await api('GetNumParmLinks', 'I0')
+      for (let index = 0; index < count; ++index) {
+        const id = await api('GetParmLinkID', 'N', index)
+        links.push({ id, source: await api('GetParmLinkAParm', 'S', id), target: await api('GetParmLinkBParm', 'S', id) })
+      }
+    }
+    return { poses, actuator_disks, named_sets:sets, control_groups: controls, vspaero_settings: settings, geometry_count: geometry.length, geometries: geometry, ...(include_links ? { links } : {}), oracle_version: 'native-reopen-all-parameters-sets-controls-poses-v6' }
   } finally {
     clearInterval(timer)
     for (const p of pending.values()) clearTimeout(p.timer)

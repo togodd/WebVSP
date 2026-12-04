@@ -26,17 +26,37 @@ export async function applyNativeOperation(op: BasicOperation | Parameters<typeo
   const id = resolution.targetId(op.target)
   if (op.kind === 'set_geom_set') {
     const count = await call<number>('liveNumSets')
-    if (!Number.isInteger(op.set_index) || op.set_index < 3 || op.set_index >= count || typeof op.enabled !== 'boolean') throw new Error('A native user geometry set index is required')
-    const previousEnabled = await call<boolean>('liveGetSetFlag', id, '', op.set_index)
-    const previousName = await call<string>('liveSetName', '', '', op.set_index)
-    await call('liveSetSetFlag', id, op.enabled ? '1' : '0', op.set_index)
-    if (op.name !== undefined) await call('liveSetSetName', '', op.name, op.set_index)
-    const setName = await call<string>('liveSetName', '', '', op.set_index)
+    const names = await Promise.all(Array.from({ length: count }, (_, index) => call<string>('liveSetName', '', '', index)))
+    const matches = names.flatMap((name, index) => name === op.name ? [index] : [])
+    if (matches.length > 1 || matches.some(index => index < 3)) throw new Error('Use a unique native user set name')
+    let index = op.set_index ?? matches[0]
+    if (index === undefined && op.name && op.enabled) {
+      for (let slot = 3; slot < count; slot++) {
+        if (names[slot] === `Set_${slot - 3}` && !(await call<string[]>('liveGeomSetAtIndex', '', '', slot)).length) {
+          index = slot
+          break
+        }
+      }
+    }
+    if (index === undefined || !Number.isInteger(index) || index < 3 || index >= count || typeof op.enabled !== 'boolean')
+      throw new Error('No matching or unused native user set. Inspect the model sets before editing.')
+    if (matches.length && matches[0] !== index) throw new Error('Native set name belongs to another index')
+    const previousMembers = await call<string[]>('liveGeomSetAtIndex', '', '', index)
+    const previousName = names[index]
+    const naming = op.name !== undefined && previousName !== op.name
+    if (naming && (!op.enabled || previousMembers.length || previousName !== `Set_${index - 3}`))
+      throw new Error('Set naming requires an unused default slot; the existing set will be preserved')
+    if (naming) await call('liveSetSetName', '', op.name, index)
+    await call('liveSetSetFlag', id, op.enabled ? '1' : '0', index)
+    const setName = await call<string>('liveSetName', '', '', index)
     if (op.name !== undefined && setName !== op.name) throw new Error('Native set name readback mismatch')
-    const enabled = await call<boolean>('liveGetSetFlag', id, '', op.set_index)
-    if (enabled !== op.enabled) throw new Error('Native geometry set readback mismatch')
-    state.readback.push({ kind: op.kind, geometry_id: id, details: { set_index: op.set_index, enabled, name: setName,
-      previous_enabled: previousEnabled, ...(op.name !== undefined ? { previous_name: previousName } : {}) } })
+    const actual = await call<string[]>('liveGeomSetAtIndex', '', '', index)
+    const expected = new Set(previousMembers)
+    if (op.enabled) expected.add(id)
+    else expected.delete(id)
+    if (actual.length !== expected.size || actual.some(member => !expected.has(member))) throw new Error('Native geometry set membership differs')
+    state.readback.push({ kind: op.kind, geometry_id: id, details: { set_index: index, enabled: actual.includes(id), name: setName,
+      previous_enabled: previousMembers.includes(id), previous_name: previousName } })
     return
   }
   let owner = id

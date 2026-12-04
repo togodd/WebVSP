@@ -144,9 +144,7 @@ export async function applyDesignOperations(
           await applyParameterOperation(op, id, model, state, resolution, parameters)
           continue
         }
-        const station =
-          'section' in op && op.section && 'section_index' in op.section ? op.section : undefined
-        const section = station ? await sectionId(id, station) : undefined
+        const section = op.kind === 'set_section_shape' ? await sectionId(id, op.section) : undefined
         if (op.kind === 'rename_geometry') {
           const previous = geometryNames.get(id)
           await call('liveSetGeomName', id, op.name)
@@ -182,53 +180,43 @@ export async function applyDesignOperations(
           const surface = surfaces[surfaceIndex]
           if (!surface || !surface.xsecs.length)
             throw new Error(`Geometry has no sections on surface ${surfaceIndex}`)
-          // Anchor on a real section id: numeric indices shift as sections are cut and
-          // inserted, which is how "InsertXSec ... Out of Range" used to happen.
-          const shape = op.shape ?? 7 // four-series airfoil
-          let created = ''
-          for (let attempt = 0; attempt < 2; attempt += 1) {
-            const at =
-              surface.xsecs[
-                Math.max(
-                  0,
-                  Math.min(op.index ?? surface.xsecs.length - 1, surface.xsecs.length - 1) -
-                    attempt,
-                )
-              ]
-            try {
-              created = await call<string>('liveInsertXSecByID', at, String(shape))
-              break
-            } catch (error) {
-              if (attempt === 1) throw error
-            }
-          }
+          // The native insert API takes the preceding station on the primary surface.
+          if (surfaceIndex !== 0) throw new Error('Native insertion requires surface 0')
+          const index = op.index ?? (op.section?.section_index !== undefined
+            ? op.section.section_index + 1 : surface.xsecs.length - 1)
+          if (!Number.isInteger(index) || index < 1 || index >= surface.xsecs.length)
+            throw new Error('Insert a station between the existing endpoints')
+          const anchor = surface.xsecs[index - 1]
+          const shape = op.shape ?? await call<number>('liveXSecShape', surface.xsecs[index])
+          const newId = await call<string>('liveInsertXSecByID', anchor, String(shape))
           await call('liveUpdate')
           const after = (await call<DesignSurface[]>('geomXSecs', id))[surfaceIndex]
-          if (!after || after.xsecs.length !== surface.xsecs.length + 1) {
-            throw new Error('OpenVSP did not add a section')
+          const expected = [...surface.xsecs.slice(0, index), newId, ...surface.xsecs.slice(index)]
+          if (!newId || !after || after.xsecs.length !== expected.length ||
+              expected.some((stationId, position) => after.xsecs[position] !== stationId) ||
+              await call<number>('liveXSecShape', newId) !== shape) {
+            throw new Error('Native insertion changed the wrong station or shape')
           }
-          const newId =
-            typeof created === 'string' && created ? created : after.xsecs[after.xsecs.length - 1]
-          if (!after.xsecs.includes(newId))
-            throw new Error('The new section is missing from the geometry')
           readback.push({
             kind: op.kind,
             geometry_id: id,
             section_id: newId,
-            parameters: [],
+            details: { index, shape },
           })
         } else if (op.kind === 'delete_section') {
           const surfaces = await call<DesignSurface[]>('geomXSecs', id)
           const surface = surfaces[op.section.surface_index]
           const target = surface?.xsecs[op.section.section_index]
           if (!target) throw new Error('No such section to delete')
+          if (op.section.surface_index !== 0) throw new Error('Native deletion requires surface 0')
           if (surface.xsecs.length <= 1)
             throw new Error('A geometry must keep at least one section')
           await call('liveDeleteXSecByID', target)
           await call('liveUpdate')
           const after = (await call<DesignSurface[]>('geomXSecs', id))[op.section.surface_index]
-          if (!after || after.xsecs.length !== surface.xsecs.length - 1) {
-            throw new Error('OpenVSP did not remove the section')
+          const expected = surface.xsecs.filter(stationId => stationId !== target)
+          if (!after || after.xsecs.length !== expected.length || expected.some((stationId, index) => after.xsecs[index] !== stationId)) {
+            throw new Error('OpenVSP did not remove exactly the requested section')
           }
           readback.push({
             kind: op.kind,

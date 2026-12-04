@@ -2,6 +2,7 @@ import type { ModelQueries } from './model'
 import type {
   DesignInspection,
   DesignParameter,
+  DesignParmLink,
   IsolatedDesignInspection,
 } from './types'
 import { boundGeometrySummary, boundVehicleSummary, inspectGeometrySummary, inspectVehicleSummary, readInspectionSets, type PartSummary, type VehiclePart } from './inspectionSummary'
@@ -190,6 +191,11 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
     sweepConfigKeys,
   } = model
   async function inspect(query: DesignInspection): Promise<IsolatedDesignInspection> {
+    if (query.include?.includes('links')) {
+      const data = await call<{ total: number; links: DesignParmLink[] }>('parmLinks', String(query.offset), String(query.limit))
+      const end = query.offset + query.limit
+      return { snapshot_sha256: snapshotSha256, ...data, next_offset: end < data.total ? end : null }
+    }
     const { geoms } = await geometryTreeWithOrigins()
     const page = <T>(items: T[]) => items.slice(query.offset, query.offset + query.limit)
     const next = (total: number) =>
@@ -226,7 +232,8 @@ export function createInspector(model: ModelQueries, snapshotSha256: string) {
           matchesParameterQuery(p, query.parameter_query))
       }
       return { snapshot_sha256: snapshotSha256, container_id: id,
-        container_name: await model.api<string>('GetContainerName', 'S', id),
+        container_name: query.container_name === 'VSPAEROSettings'
+          ? query.container_name : await model.api<string>('GetContainerName', 'S', id),
         parameters: page(rows), analysis_settings, ...(sets ? { sets } : {}), total: rows.length, next_offset: next(rows.length) }
     }
     if (query.geometry_ids?.length) {
