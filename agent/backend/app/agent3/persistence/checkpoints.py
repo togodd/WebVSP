@@ -11,7 +11,6 @@ from langgraph.checkpoint import sqlite as checkpoint_sqlite
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.sqlite import SqliteSaver
 
-from app.agent3.malformed_calls import BoundedCheckpointSerializer
 from app.store.connection import configure_sqlite, incremental_vacuum
 
 _LOG = logging.getLogger(__name__)
@@ -26,12 +25,12 @@ def open_checkpointer(directory: Path):
         path = directory / "checkpoints.db"
         conn = sqlite3.connect(path, check_same_thread=False, timeout=10.0)
         configure_sqlite(conn, path)
-        return checkpoint_sqlite.SqliteSaver(conn, serde=BoundedCheckpointSerializer())
+        return checkpoint_sqlite.SqliteSaver(conn)
     except Exception:  # noqa: BLE001 - keep the existing in-memory startup fallback
         if conn is not None:
             conn.close()
         _LOG.warning("SQLite checkpointer unavailable; using memory")
-        return InMemorySaver(serde=BoundedCheckpointSerializer())
+        return InMemorySaver()
 
 
 def get_checkpointer(state, directory: Path):

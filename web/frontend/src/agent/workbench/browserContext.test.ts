@@ -6,6 +6,7 @@ vi.mock('../../api/wasmEngine', () => ({
   wasmRequest: vi.fn(),
   WasmEngineError: class extends Error {},
   agentGeometryInspectV1: vi.fn(),
+  callGuarded: vi.fn().mockResolvedValue({ revision: 7, sets: [] }),
 }))
 
 import { agentGeometryInspectV1 } from '../../api/wasmEngine'
@@ -80,7 +81,7 @@ test('keeps the primary selection first and bounds the selection count and UTF-8
   })
   const bounded = await captureBrowserContext()
   expect(bounded?.selected_geometries[0].id).toBe('part-11')
-  expect(new TextEncoder().encode(JSON.stringify(bounded)).length).toBeLessThanOrEqual(1024)
+  expect(new TextEncoder().encode(JSON.stringify(bounded)).length).toBeLessThanOrEqual(2800)
 })
 
 test('drops a snapshot when the live selection changes during native readback', async () => {

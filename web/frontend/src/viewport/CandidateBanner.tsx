@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { useCandidateView } from '../agent/candidateView'
-import { applyCandidateToLive, undoCandidateApply, useCandidateApply } from '../agent/candidateApply'
+import { useCandidateApply } from '../agent/candidateApply'
+import { CandidateActions } from '../agent/CandidateActions'
+import { useAgent } from '../agent/store'
 import { useLocale } from '../i18n'
 import { useStore } from '../store'
 
@@ -14,7 +16,9 @@ export function CandidateBanner() {
   const clear = useCandidateView((state) => state.clear)
   const mode = useCandidateView(state => state.mode)
   const setMode = useCandidateView(state => state.setMode)
-  const [busy, setBusy] = useState<'open' | 'save' | 'apply' | 'undo' | null>(null)
+  const [busy, setBusy] = useState<'open' | 'save' | null>(null)
+  const snapshot = useCandidateView(state => state.snapshot)
+  const projectId = useAgent(state => state.projectId ?? undefined)
   const [note, setNote] = useState('')
   const [failure, setFailure] = useState('')
   const undo = useCandidateApply(state => state.undo?.digest === digest)
@@ -45,28 +49,6 @@ export function CandidateBanner() {
     } finally { setBusy(null) }
   }
 
-  const apply = async () => {
-    if (!window.confirm(l('把候选应用到当前实时模型？当前模型会保留为可撤回快照。',
-                          'Apply this candidate to the live model? The current model will be kept as an undo snapshot.'))) return
-    setBusy('apply'); setFailure(''); setNote('')
-    try {
-      const result = await applyCandidateToLive()
-      if (!result.ok) setFailure(result.message ?? l('应用失败', 'Apply failed'))
-      else setNote(l('已应用到实时模型，可在下方撤回。', 'Applied to the live model; undo is available below.'))
-    } finally { setBusy(null) }
-  }
-
-  const undoApply = async () => {
-    if (!window.confirm(l('撤回会恢复到应用前的模型；应用后手动做的修改将丢失。继续？',
-                          'Undo restores the pre-apply model; manual edits made after applying will be lost. Continue?'))) return
-    setBusy('undo'); setFailure(''); setNote('')
-    try {
-      const result = await undoCandidateApply()
-      if (!result.ok) setFailure(result.message ?? l('撤回失败', 'Undo failed'))
-      else setNote(l('已撤回本次应用。', 'Restored the pre-apply model.'))
-    } finally { setBusy(null) }
-  }
-
   return <div className={`candidate-banner${undo ? ' is-applied' : opened ? ' is-opened' : ''}`}
     role="status" data-testid="candidate-banner" data-state={undo ? 'applied' : opened ? 'opened' : 'preview'}>
     <span className={`candidate-banner-dot${opened || undo ? ' is-open' : ''}`} aria-hidden="true" />
@@ -85,14 +67,7 @@ export function CandidateBanner() {
         {value === 'current' ? l('当前', 'Current') : value === 'candidate' ? l('候选', 'Candidate') : l('叠加', 'Overlay')}
       </button>)}
     </div>}
-    {!opened && <button type="button" className="candidate-banner-action" data-testid="candidate-apply"
-      disabled={busy !== null} onClick={() => void apply()}>
-      {busy === 'apply' ? l('应用中…', 'Applying…') : l('应用到当前模型', 'Apply to live model')}
-    </button>}
-    {undo && <button type="button" className="candidate-banner-action is-undo" data-testid="candidate-undo"
-      disabled={busy !== null} onClick={() => void undoApply()}>
-      {busy === 'undo' ? l('撤回中…', 'Undoing…') : l('撤回本次应用', 'Undo apply')}
-    </button>}
+    {!opened && <CandidateActions projectId={projectId} snapshot={snapshot} label={label} style="banner" />}
     {!opened && <button type="button" className="candidate-banner-action" data-testid="candidate-open"
       disabled={busy !== null} onClick={() => void open()}>
       {busy === 'open' ? l('打开中…', 'Opening…') : l('在 WebVSP 中打开', 'Open in WebVSP')}

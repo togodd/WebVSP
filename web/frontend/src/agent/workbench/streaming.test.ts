@@ -39,12 +39,12 @@ describe('Transient agent stream', () => {
     expect(draft()).toEqual({ runId: 'run-1', text: 'Wing sized', reasoning: 'Check units' })
   })
 
-  it('clears rendered and queued fragments before a final repair', () => {
+  it('clears rendered and queued fragments when the draft is reset', () => {
     const { stream, paint, draft } = harness()
     stream.onEphemeral('assistant_delta', { ...ids, text: 'Original' })
     paint()
     stream.onEphemeral('reasoning_delta', { ...ids, text: 'Queued' })
-    stream.onEphemeral('stream_reset', { ...ids, reason: 'final_repair' })
+    stream.onEphemeral('stream_reset', { ...ids, reason: 'malformed_tool_call' })
     paint()
     expect(draft()).toBeNull()
     stream.onEphemeral('assistant_delta', { ...ids, text: 'Corrected' })

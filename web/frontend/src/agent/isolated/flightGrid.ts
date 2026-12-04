@@ -11,14 +11,29 @@ export function nativeAxis(values: number[] | undefined, fallback: number, name:
   return axis
 }
 
-export function nativeFlightGrid(grid: NativeAnalysisOptions['flight_grid'], inputs: Record<string, string | number>, alphaCount: number) {
-  const beta = nativeAxis(grid?.beta_deg, Number(inputs.BetaStart), 'Beta', -90, 90)
-  const mach = nativeAxis(grid?.mach, Number(inputs.MachStart), 'Mach', 0, 5)
-  const reynolds = nativeAxis(grid?.reynolds, Number(inputs.ReCref), 'Reynolds', 1, 1e12)
-  if (beta.length * mach.length * reynolds.length * alphaCount > 41) throw new Error('Native flight grid exceeds 41 cases')
-  return { BetaStart: beta[0], BetaEnd: beta[beta.length - 1], BetaNpts: beta.length,
-    MachStart: mach[0], MachEnd: mach[mach.length - 1], MachNpts: mach.length,
-    ReCref: reynolds[0], ReCrefEnd: reynolds[reynolds.length - 1], ReCrefNpts: reynolds.length }
+export function nativeFlightGrid(grid: NativeAnalysisOptions['flight_grid'],
+  inputs: Record<string, string | number>, overrides: Record<string, number>, alphaCount: number) {
+  const result: Record<string, number> = {}
+  let count = alphaCount
+  const axes = [
+    [grid?.beta_deg, 'BetaStart', 'BetaEnd', 'BetaNpts', 'Beta', -90, 90],
+    [grid?.mach, 'MachStart', 'MachEnd', 'MachNpts', 'Mach', 0, 5],
+    [grid?.reynolds, 'ReCref', 'ReCrefEnd', 'ReCrefNpts', 'Reynolds', 1, 1e12],
+  ] as const
+  for (const [values, start, end, points, name, minimum, maximum] of axes) {
+    const wanted = { ...inputs, ...overrides }
+    const n = Number(wanted[points])
+    if (!values && (!Number.isInteger(n) || n < 1 || n > 41)) throw new Error(`Invalid native ${name} point count: ${n}.`)
+    const axis = nativeAxis(values ?? expandedAxis(wanted, start, end, points), Number(wanted[start]), name, minimum, maximum)
+    count *= axis.length
+    for (const [key, value] of [[start, axis[0]], [end, axis.at(-1)!], [points, axis.length]] as const) {
+      if (values && overrides[key] !== undefined && overrides[key] !== value)
+        throw new Error(`Explicit ${key}=${overrides[key]} conflicts with flight_grid ${name} value ${value}.`)
+      result[key] = value
+    }
+  }
+  if (count > 41) throw new Error(`Effective VSPAERO flight grid has ${count} cases; maximum is 41.`)
+  return result
 }
 
 export function expandedAxis(inputs: Record<string, string | number>, start: string, end: string, count: string) {

@@ -1,3 +1,0 @@
-{"analysis_used": 0, "budget_approvals": 0, "dispatches": 2, "python_used": 0, "requests": 12, "solver_used": 0, "tool_used": 2}
-.
-1 passed, 27 deselected in 0.46s

@@ -212,49 +212,6 @@ def test_parallel_approval_replay_does_not_duplicate_pending_cards():
         assert len(client.get('/api/agent3/memory', params={'project_id': pid}).json()) == 2
 
 
-def test_native_agent_stops_after_repeated_no_progress_without_using_the_batch_cap(monkeypatch):
-    from app.agent3.models import ToolResult, ToolSpec
-    from app.agent3.tools import Registry
-
-    class StuckModel(ToolThenAnswer):
-        def _generate(self, messages, **kwargs):
-            if not any(isinstance(message, ToolMessage) and message.name == "knowledge" for message in messages):
-                return ChatResult(generations=[ChatGeneration(message=AIMessage(content='', tool_calls=platform_calls([{
-                    'name': 'skill_load', 'id': 'load-method', 'args': {'name': 'openvsp-native-modeling'},
-                }])))])
-            attempts = sum(isinstance(message, ToolMessage) and message.name == "vsp_design"
-                           for message in messages)
-            return ChatResult(generations=[ChatGeneration(message=AIMessage(content='', tool_calls=platform_calls([{
-                'name': 'design_candidate_create', 'id': f'failed_{attempts}', 'args': {'base_ref': 'same'},
-            }])))])
-
-    dispatched = []
-    def registry_factory(runtime, project_id):
-        registry = Registry()
-        def fail(args):
-            dispatched.append(args)
-            return ToolResult(call_id='', ok=False, error='cannot fit panel', data={'code': 'BUILD_FAILED'})
-        registry.register(ToolSpec(name='design_candidate_create', family='design', effect='artifact', description='Build'), fail)
-        registry.register(ToolSpec(name='skill.load', family='skill', effect='read', description='Load method'),
-                          lambda args: ToolResult(call_id='', ok=True, summary='loaded',
-                                                  data={'name': 'openvsp-native-modeling'}))
-        return registry
-
-    monkeypatch.setattr('app.agent3.tools_impl.build_registry', registry_factory)
-    with _client(StuckModel()) as client:
-        pid, tid = _thread(client)
-        state = client.app.state.agent
-        run = state.a3store.create_run(tid)
-        runtime = LangChainRuntime(state, state.a3store)
-        runtime.run_turn(state.a3store.get_thread(tid), run, 'Try a candidate')
-        events = state.a3store.list_events(tid)
-        assert len(dispatched) == 2
-        assert runtime._tool_progress['design_candidate_create'] == {'attempted': 4, 'dispatched': 2, 'succeeded': 0, 'no_progress': 4}
-        assert any(event.type == 'assistant_message' and 'no new evidence' in event.payload['content'] for event in events)
-        assert state.a3store.get_run(run.id).status == 'cancelled'
-        assert state.a3store.get_thread(tid).status == 'paused'
-
-
 def test_closing_one_run_closes_its_underlying_transport_only():
     from types import SimpleNamespace
     import httpx

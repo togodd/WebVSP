@@ -9,9 +9,6 @@ from app.artifacts.store import ArtifactStore
 from app.compute.registry import HostRegistry
 from app.config import Settings, load_env_file
 from app.models.client import ChatClient, load_llm_config
-from app.domain.schemas import (
-    TaskType,
-)
 from app.agent3.evidence import ProjectEvidence
 from app.agent3.store import AgentStore
 from app.store.maintenance import Housekeeper
@@ -47,8 +44,6 @@ class AppState(ProjectEvidence):
 
     def _initialize(self, settings: Settings):
         load_env_file()
-        from app.engineering.pack_loader import load_registry
-        self.packs = load_registry()
         self.settings = settings.ensure()
         self.database = Database(settings.database_path)
         self.database.init()
@@ -89,9 +84,6 @@ class AppState(ProjectEvidence):
             runtime.registry = build_registry(
                 runtime, thread.project_id if thread else ""
             )
-            # Budgets and duplicate detection live on the run guard; without it a model can
-            # repeat one calculation for the whole turn.
-            runtime.registry.apply_run_guard(runtime)
             return runtime
 
         workers = _worker_count()
@@ -100,12 +92,6 @@ class AppState(ProjectEvidence):
         self.artifacts = ArtifactStore(settings.artifacts_dir)
         self.hosts = HostRegistry()
         self.runner = TaskRunner(self.database, workers=workers, hosts=self.hosts)
-        from app.agent3.isolated_jobs import collect_isolated_sweep
-
-        self.runner.register(
-            TaskType.isolated_vspaero,
-            lambda context: collect_isolated_sweep(self, context),
-        )
         self.runner.recover()
         self.housekeeper = Housekeeper(self)
 

@@ -26,7 +26,7 @@ from app.agent3.design.contracts import (
     EditComponent,
     ListCandidates,
     CompareCandidates,
-    CandidateRef,
+    ApplyCandidate,
     InspectCandidate,
     NewBase,
 )
@@ -155,7 +155,7 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
             "design_new_base",
             NewBase,
             self.new_base,
-            "Start a brand-new design from an EMPTY isolated vehicle. Use this for forward design from requirements so the currently open tab model is neither read nor treated as the baseline; then create candidates from the returned base_ref and promote one with workspace(action='apply_live').",
+            "Start a brand-new design from an empty isolated vehicle. Use the returned base_ref to build a full-model candidate, then save a workspace copy for review.",
             host="page",
             effect="artifact",
         )
@@ -195,7 +195,7 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
             "design_candidate_compare",
             CompareCandidates,
             self.compare,
-            "Diff frozen models numerically by geometry identity and hierarchy path. geometry_seen/complete report coverage. Pair evidence_a/b for native comp_mass, sweep, stability or native-coupled mission receipts; legacy sweeps use run_a/b. Coefficient deltas require matching solver builds, flow, references and convergence; incompatible evidence returns values and a reason without deltas.",
+            "Diff frozen models numerically by geometry identity and hierarchy path. geometry_seen/complete report coverage. Pair evidence_a/b for native comp_mass, sweep or stability receipts. Coefficient deltas require matching solver builds, flow, references and convergence; incompatible evidence returns values and a reason without deltas.",
             effect="read",
         )
 
@@ -212,9 +212,9 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
 
         self.register(
             "design_candidate_apply",
-            CandidateRef,
+            ApplyCandidate,
             self.apply,
-            "Apply the exact stored candidate to the live model only after approval and only if its original live base still matches. Replaces the live model as an unsaved edit; does not write a workspace file.",
+            "Apply an approved patch to its exact live base. For full-model replacement, pass a fresh live replacement_base_ref and request approval for replacing the entire model.",
             host="page",
             effect="write",
             approval="once",

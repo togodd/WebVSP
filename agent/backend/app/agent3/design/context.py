@@ -204,12 +204,23 @@ class ContextTools:
             return explicit
         return "baseline" if item.type == _BASE_TYPE else "improvement"
 
+    def apply_binding(self, base: Artifact, mode: str) -> dict[str, Any]:
+        identity = base.metadata.get("identity") or {}
+        return {
+            "apply_mode": mode,
+            "base_sha256": base.content_hash,
+            "base_epoch": identity.get("modelEpoch"),
+            "base_session": identity.get("sessionId"),
+            "base_revision": base.metadata.get("base_revision", 0),
+        }
+
     def candidate_summary(self, item: Artifact) -> dict[str, Any]:
         metadata = item.metadata or {}
         return {
             "candidate_ref": item.id,
             "label": self.snapshot_label(item),
             "role": self.candidate_role(item),
+            "apply_mode": metadata.get("apply_mode", "full_model"),
             "derived_from": metadata.get("derived_from"),
             "snapshot_sha256": item.content_hash,
             **({"totals": metadata["totals"]} if metadata.get("totals") else {}),

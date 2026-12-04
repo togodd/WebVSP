@@ -27,13 +27,16 @@ export async function applyNativeOperation(op: BasicOperation | Parameters<typeo
   if (op.kind === 'set_geom_set') {
     const count = await call<number>('liveNumSets')
     if (!Number.isInteger(op.set_index) || op.set_index < 3 || op.set_index >= count || typeof op.enabled !== 'boolean') throw new Error('A native user geometry set index is required')
+    const previousEnabled = await call<boolean>('liveGetSetFlag', id, '', op.set_index)
+    const previousName = await call<string>('liveSetName', '', '', op.set_index)
     await call('liveSetSetFlag', id, op.enabled ? '1' : '0', op.set_index)
     if (op.name !== undefined) await call('liveSetSetName', '', op.name, op.set_index)
     const setName = await call<string>('liveSetName', '', '', op.set_index)
     if (op.name !== undefined && setName !== op.name) throw new Error('Native set name readback mismatch')
     const enabled = await call<boolean>('liveGetSetFlag', id, '', op.set_index)
     if (enabled !== op.enabled) throw new Error('Native geometry set readback mismatch')
-    state.readback.push({ kind: op.kind, geometry_id: id, details: { set_index: op.set_index, enabled, name: setName } })
+    state.readback.push({ kind: op.kind, geometry_id: id, details: { set_index: op.set_index, enabled, name: setName,
+      previous_enabled: previousEnabled, ...(op.name !== undefined ? { previous_name: previousName } : {}) } })
     return
   }
   let owner = id

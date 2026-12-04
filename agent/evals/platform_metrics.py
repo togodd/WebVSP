@@ -9,27 +9,28 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
+from app.agent3.design.evidence_comparison import _sweep
+from app.agent3.sweep_comparison import compare_sweeps
 from app.agent3.tool_output import MAX_DOC_TOOL_MESSAGE_BYTES, MAX_TOOL_MESSAGE_BYTES, is_document_response
 
 # Internal names appear in durable events; public action names can also appear
 # when dispatch failed. A read-only case permits only known reads and task notes.
 READ_ONLY_ACTIONS = {
-    'vsp_inspect': {'live', 'geometry', 'candidate', 'candidates', 'assets', 'artifact', 'runs', 'run', 'contract'},
+    'vsp_inspect': {'live', 'geometry', 'candidate', 'candidates', 'assets', 'artifact', 'contract'},
     'vsp_compare': {'candidates'},
-    'flight_mechanics': {'constraints', 'tail_sizing', 'priors'},
     'engineering_math': {'atmosphere', 'calculate'},
     'workspace': {'list', 'read', 'receipt'},
     'knowledge': {'skill_load', 'kb_search'},
-    'task_update': {'get', 'update', 'verify'},
+    'task_update': {'get', 'update'},
 }
 READ_ONLY_INTERNAL = {
     'model_inspect', 'geometry_inspect', 'design_candidate_inspect', 'design_candidate_list', 'asset.list',
-    'artifact_get', 'analysis_list', 'analysis_get_run', 'tool_contract', 'design_candidate_compare',
-    'constraint_analysis', 'tail_sizing', 'engineering_prior_catalog', 'atmosphere', 'calculate',
+    'artifact_get', 'tool_contract', 'design_candidate_compare',
+    'atmosphere', 'calculate',
     'workspace_list', 'workspace_read', 'operation_get_receipt', 'skill.load', 'kb.search',
-    'task_context', 'task_update', 'evidence_verify', 'ask_user',
+    'task_context', 'task_update', 'ask_user',
 }
-SOLVER_TOOLS = {'vsp_analyze', 'vsp_python', 'vsp_trim', 'vsp_study', 'analysis_run', 'isolated_vspaero'}
+SOLVER_TOOLS = {'vsp_analyze', 'vsp_python', 'vsp_trim', 'vsp_study'}
 FLOW_AXES = (
     ('alpha_deg', 'AlphaStart', 'AlphaEnd', 'AlphaNpts', 2e-5),
     ('beta_deg', 'BetaStart', 'BetaEnd', 'BetaNpts', 2e-5),
@@ -386,6 +387,70 @@ def _study_checks(check, rule, report, target, answer):
               best.get(metric) == (max(values) if rule['objective'] == 'maximize' else min(values)))
 
 
+def _comparison_delivery(receipts, calls, entries, saved_hashes, minimum):
+    """Check result receipts against the exact frozen evidence and requested condition."""
+    by_ref = {entry['artifact']['id']: entry for entry in entries
+              if (entry.get('artifact') or {}).get('type') == 'native_analysis_json'
+              and entry['artifact'].get('id') and (entry.get('record') or {}).get('analysis') == 'vspaero_sweep'}
+    covered = set()
+    for receipt in receipts:
+        if receipt.get('tool') not in {'vsp_compare', 'design_candidate_compare'} or receipt.get('ok') is not True:
+            continue
+        args = (calls.get(receipt.get('call_id')) or {}).get('args') or {}
+        data = receipt.get('data') or {}
+        if not isinstance(data, dict) or any(
+            not args.get(key) or data.get(key) != args[key] for key in ('candidate_a', 'candidate_b')
+        ):
+            continue
+        engineering = data.get('engineering')
+        if not isinstance(engineering, dict):
+            continue
+        sources = engineering.get('sources')
+        if (engineering.get('analysis') != 'vspaero_sweep' or not isinstance(sources, list)
+                or len(sources) != 2 or any(not isinstance(source, dict) for source in sources)):
+            continue
+        refs = [args.get('evidence_a'), args.get('evidence_b')]
+        if not all(isinstance(ref, str) and ref in by_ref for ref in refs) or refs != [source.get('artifact_ref') for source in sources]:
+            continue
+        records = [by_ref[ref]['record'] for ref in refs]
+        hashes = [record.get('snapshot_sha256') for record in records]
+        if (len(set(hashes)) != 2 or not set(hashes) <= saved_hashes
+                or hashes != [source.get('snapshot_sha256') for source in sources]):
+            continue
+        expected_sources = [by_ref[ref]['artifact'] for ref in refs]
+        if any(
+            (artifact.get('content_hash') and artifact['content_hash'] != source.get('sha256'))
+            or ((artifact.get('metadata') or {}).get('source_ref') not in (None, args[key]))
+            for artifact, source, key in zip(expected_sources, sources, ('candidate_a', 'candidate_b'))
+        ):
+            continue
+        alpha, required_cl = args.get('alpha'), args.get('required_cl')
+        if ((alpha is not None and not _finite(alpha)) or
+                (required_cl is not None and (not _finite(required_cl) or required_cl <= 0 or alpha is not None))):
+            continue
+        if not all((record.get('data') or {}).get('cases') for record in records):
+            continue
+        point, reason = compare_sweeps(*(_sweep(record) for record in records),
+                                       alpha=alpha, lift_coefficient=required_cl)
+        metrics = engineering.get('metrics')
+        if point is None:
+            valid = engineering.get('comparable') is False and metrics is None and engineering.get('note') == reason
+        else:
+            fields = metrics.get('fields') if isinstance(metrics, dict) else None
+            valid = engineering.get('comparable') is True and isinstance(fields, dict) and _fields(metrics, {
+                'mode': point['mode'], 'alpha': point['alpha'], 'required_cl': point['required_cl'],
+                'alpha_by_candidate': point['alpha_by_candidate'],
+            }) and all(
+                isinstance(row := fields.get(key), dict)
+                and all(_finite(row.get(field)) for field in ('a', 'b', 'delta'))
+                and _fields(row, point['fields'][key])
+                for key in ('cl', 'cd', 'ld', 'residual')
+            )
+        if valid:
+            covered.update(hashes)
+    return len(covered) >= minimum
+
+
 def assess(spec: dict, evidence: dict) -> dict:
     checks = []
 
@@ -420,6 +485,22 @@ def assess(spec: dict, evidence: dict) -> dict:
         check('source_citation', source in first_answer, source)
     if spec.get('expected_status') == 'waiting_question' or spec.get('require_question'):
         check('durable_question', any(e.get('type') == 'question_requested' for e in events))
+    delivery = spec.get('delivery_requirements') or {}
+    if delivery:
+        answer = '\n'.join(
+            str((event.get('payload') or {}).get('content') or '')
+            for event in events if event.get('type') == 'assistant_message'
+            and (event.get('payload') or {}).get('source') != 'runtime'
+        )
+        normalized = answer.casefold()
+        missing = [text for text in delivery.get('must_include', []) if text.casefold() not in normalized]
+        forbidden = [text for text in delivery.get('forbidden_claims', []) if text.casefold() in normalized]
+        check('delivery_required_content', not missing, missing)
+        check('delivery_forbidden_claims', not forbidden, forbidden)
+        if delivery.get('same_energy_per_mass') is not None:
+            check('delivery_energy_per_mass', any(
+                token in normalized for token in ('162 wh/kg', '162 wh / kg', '162wh/kg')
+            ), '162 Wh/kg')
     if adoption := spec.get('require_prior_adoption'):
         adopted = None
         for payload in receipts:
@@ -459,7 +540,7 @@ def assess(spec: dict, evidence: dict) -> dict:
             check('tool:'+tool, any(p.get('ok') and (p.get('tool') == 'kb.search' or
                   p.get('tool') == 'knowledge' and
                   (call_ids.get(p.get('call_id'), {}).get('args') or {}).get('action') == 'kb_search') for p in receipts))
-        else:
+        elif tool != 'vsp_compare' or not spec.get('candidate_comparison'):
             check('tool:'+tool, tool in tools)
     if inputs := spec.get('hover_power_comparison'):
         hover = next((p.get('data') or {} for p in reversed(receipts)
@@ -607,6 +688,7 @@ def assess(spec: dict, evidence: dict) -> dict:
     comparison = spec.get('candidate_comparison')
     if comparison:
         minimum = comparison.get('minimum_candidates', 2)
+        check('tool:vsp_compare', _comparison_delivery(receipts, call_ids, entries, saved_hashes, minimum))
         candidates = [(path, snapshot) for path, snapshot in saved.items() if snapshot.get('sha256')]
         check('candidate_count', len(candidates) >= minimum and
               len({snapshot['sha256'] for _, snapshot in candidates}) >= minimum,
@@ -624,14 +706,14 @@ def assess(spec: dict, evidence: dict) -> dict:
                 sweep = (record.get('effective_inputs') or {}).get('sweep') or {}
                 keys = ('AlphaStart', 'AlphaEnd', 'AlphaNpts', 'BetaStart', 'BetaEnd', 'BetaNpts',
                         'MachStart', 'MachEnd', 'MachNpts', 'ReCref', 'ReCrefEnd', 'ReCrefNpts',
-                        'Vinf', 'Rho', 'Sref', 'bref', 'cref', 'RefFlag', 'WakeNumIter')
+                        'Vinf', 'Rho', 'Sref', 'bref', 'cref', 'Xcg', 'Ycg', 'Zcg', 'RefFlag', 'WakeNumIter')
                 return {key: sweep.get(key) for key in keys}
             if comparison.get('same_flow'):
                 signatures = [json.dumps(comparison_fields(record), sort_keys=True) for _, record in records]
                 check('candidate_same_flow', len(set(signatures)) == 1, signatures)
             if comparison.get('same_reference'):
                 references = [{key: comparison_fields(record).get(key)
-                               for key in ('Sref', 'bref', 'cref', 'RefFlag')} for _, record in records]
+                               for key in ('Sref', 'bref', 'cref', 'Xcg', 'Ycg', 'Zcg', 'RefFlag')} for _, record in records]
                 check('candidate_same_reference',
                       all(all(_finite(value) for value in row.values()) for row in references)
                       and len({json.dumps(row, sort_keys=True) for row in references}) == 1, references)

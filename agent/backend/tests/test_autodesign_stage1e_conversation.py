@@ -14,9 +14,9 @@ import pytest
 
 from app.agent3.tool_output import project_output
 from app.engineering.builtin_priors import load_bundle
-from app.engineering.pack_loader import pack_root
+from app.engineering.builtin_priors import prior_root
 from app.engineering.physics_models import NetworkMissionInput
-from tests.test_autodesign_stage1a_guidance import _call, _next_provider_messages, stage1a as stage1a
+from tests.prior_tool_fixture import _call, _next_provider_messages, prior_harness as prior_harness
 from tests.test_autodesign_stage1c_adoption import _binding, _parameters, _run, _saved
 
 
@@ -31,7 +31,7 @@ PROMPTS = {
 
 
 def _assert_ordinary_prompt(prompt: str):
-    forbidden = ("flight_mechanics", "pack_load", "pack_catalog", "prior.", "hybrid_energy_closure")
+    forbidden = ("flight_mechanics", "prior.")
     assert not any(token in prompt for token in forbidden)
 
 
@@ -41,102 +41,81 @@ def _messages(harness, content):
             assert len(message.content.encode("utf-8")) <= 12000
 
 
-def test_conversation_adoption_closes_verified_prior_and_artifact_chain(stage1a):
+def test_conversation_adoption_closes_verified_prior_and_artifact_chain(prior_harness):
     _assert_ordinary_prompt(PROMPTS["adoption"])
-    task = stage1a.tasks.ensure_task(stage1a.thread.id, "p", PROMPTS["adoption"])
-    loaded, content, _ = _call(stage1a, "knowledge", {"action": "pack_load", "name": "hybrid_energy_closure"})
-    assert loaded["ok"]
-    _messages(stage1a, content)
-    found, content, _ = _call(stage1a, "knowledge", {"action": "kb_search", "collection": "engineering_priors", "query": "prior.molicel.p45b.cell-energy"})
+    prior_harness.tasks.ensure_task(prior_harness.thread.id, "p", PROMPTS["adoption"])
+    found, content, _ = _call(prior_harness, "knowledge", {"action": "kb_search", "collection": "engineering_priors", "query": "prior.molicel.p45b.cell-energy"})
     assert found["ok"] and found["data"]["results"]
-    _messages(stage1a, content)
-    result, content, _ = _run(stage1a, _parameters(_binding(stage1a)))
+    _messages(prior_harness, content)
+    result, content, _ = _run(prior_harness, _parameters(_binding(prior_harness)))
     assert result["ok"] and result["data"]["validation_status"] == "screening"
-    _messages(stage1a, content)
-    saved, _ = _saved(stage1a, result)
+    _messages(prior_harness, content)
+    saved, _ = _saved(prior_harness, result)
     assert saved["prior_provenance"][0]["frozen_prior"]["card_id"] == "prior.molicel.p45b.cell-energy"
     assert saved["resolved_inputs"]["network"]["sources"][0]["specific_energy_wh_kg"] == 162.0
-    artifact, content, _ = _call(stage1a, "vsp_inspect", {"action": "artifact", "artifact_ref": result["data"]["artifact_ref"], "query": "prior_provenance[0].frozen_prior"})
+    artifact, content, _ = _call(prior_harness, "vsp_inspect", {"action": "artifact", "artifact_ref": result["data"]["artifact_ref"], "query": "prior_provenance[0].frozen_prior"})
     assert artifact["ok"] and "original_sha256" in artifact["data"]["content"]
-    assert stage1a.tasks.get(task["id"])["locked_packs"]
 
 
-def test_provider_json_string_parameters_is_decoded_before_strict_validation(stage1a):
+def test_provider_json_string_parameters_is_decoded_before_strict_validation(prior_harness):
     # Observed live provider transport: a free-form `parameters` object arrived
     # as a JSON string. It must reach the same strict mission contract instead
     # of consuming retries on INVALID_ARGUMENT.
-    stage1a.tasks.ensure_task(stage1a.thread.id, "p", PROMPTS["adoption"])
-    parameters = _parameters(_binding(stage1a))
+    prior_harness.tasks.ensure_task(prior_harness.thread.id, "p", PROMPTS["adoption"])
+    parameters = _parameters(_binding(prior_harness))
     stringified = json.loads(json.dumps(parameters), parse_int=str, parse_float=str)
-    result, content, _ = _call(stage1a, "flight_mechanics", {
+    result, content, _ = _call(prior_harness, "flight_mechanics", {
         "action": "physics", "method": "mission", "parameters": json.dumps(stringified)})
     assert result["ok"], result
     assert result["data"]["validation_status"] == "screening"
-    saved, _ = _saved(stage1a, result)
+    saved, _ = _saved(prior_harness, result)
     assert saved["requested_inputs"]["mission"]["objective"] == "P45B nominal-energy screening"
     assert len(content.encode("utf-8")) <= 12000
 
 
-def test_free_combination_does_not_read_blueprint_or_infer_unrequested_methods(stage1a):
-    _assert_ordinary_prompt(PROMPTS["free"])
-    task = stage1a.tasks.ensure_task(stage1a.thread.id, "p", PROMPTS["free"])
-    result, content, _ = _call(stage1a, "knowledge", {"action": "pack_load", "name": "wing_body_blending,image_reference_alignment"})
-    assert result["ok"]
-    _messages(stage1a, content)
-    locked = {row["id"] for row in stage1a.tasks.get(task["id"])["locked_packs"]}
-    assert locked == {"wing_body_blending", "image_reference_alignment"}
-    assert not any("blueprint" in json.dumps(row).lower() for row in result["data"].get("blueprints", []))
-    assert "tilt_kinematics" not in locked and "hybrid_energy_closure" not in locked
-    assert not any(item.type == "engineering_physics_json" for item in stage1a.database.list_artifacts("p"))
-
-
-def test_domain_mismatch_rejects_open_prop_prior_without_inapplicable_number(stage1a):
+def test_domain_mismatch_rejects_open_prop_prior_without_inapplicable_number(prior_harness):
     _assert_ordinary_prompt(PROMPTS["duct_domain"])
-    stage1a.tasks.ensure_task(stage1a.thread.id, "p", PROMPTS["duct_domain"])
-    result, content, _ = _call(stage1a, "knowledge", {"action": "kb_search", "collection": "engineering_priors", "query": "prior.uiuc.apce-10x5.2508 static propeller"})
+    prior_harness.tasks.ensure_task(prior_harness.thread.id, "p", PROMPTS["duct_domain"])
+    result, content, _ = _call(prior_harness, "knowledge", {"action": "kb_search", "collection": "engineering_priors", "query": "prior.uiuc.apce-10x5.2508 static propeller"})
     assert result["ok"] and any("prior.uiuc.apce-10x5.2508" in json.dumps(row) for row in result["data"]["results"])
     assert "outside" in result["data"]["next_action"].lower() or result["data"]["results"]
-    _messages(stage1a, content)
+    _messages(prior_harness, content)
     # No ducted-fan calculation is launched from an open-prop card.
-    assert not any(item.type == "engineering_physics_json" for item in stage1a.database.list_artifacts("p"))
+    assert not any(item.type == "engineering_physics_json" for item in prior_harness.database.list_artifacts("p"))
 
 
-def test_reweight_resume_preserves_old_artifact_and_recalculates_new_mass(stage1a):
+def test_reweight_resume_preserves_old_artifact_and_recalculates_new_mass(prior_harness):
     _assert_ordinary_prompt(PROMPTS["reweight"])
-    task = stage1a.tasks.ensure_task(stage1a.thread.id, "p", PROMPTS["adoption"])
-    _call(stage1a, "knowledge", {"action": "pack_load", "name": "hybrid_energy_closure"})
-    binding = _binding(stage1a)
-    first, _, _ = _run(stage1a, _parameters(binding))
-    old, _ = _saved(stage1a, first)
+    prior_harness.tasks.ensure_task(prior_harness.thread.id, "p", PROMPTS["adoption"])
+    binding = _binding(prior_harness)
+    first, _, _ = _run(prior_harness, _parameters(binding))
+    old, _ = _saved(prior_harness, first)
     changed = deepcopy(binding)
     changed["assembly"]["assembled_pack_mass_kg"] = 1.15
-    second, _, _ = _run(stage1a, _parameters(changed))
-    new, _ = _saved(stage1a, second)
+    second, _, _ = _run(prior_harness, _parameters(changed))
+    new, _ = _saved(prior_harness, second)
     assert old["resolved_inputs"]["network"]["sources"][0]["mass_kg"] == 1.0
     assert new["resolved_inputs"]["network"]["sources"][0]["mass_kg"] == 1.15
     assert first["data"]["artifact_ref"] != second["data"]["artifact_ref"]
-    assert len([item for item in stage1a.database.list_artifacts("p") if item.type == "engineering_physics_json"]) >= 2
-    brief = json.loads(__import__("app.agent3.agent_context", fromlist=["task_brief"]).task_brief(stage1a.tasks.get(task["id"])))
-    assert "hybrid_energy_closure@1.1.0" in brief["locked_packs"]
+    assert len([item for item in prior_harness.database.list_artifacts("p") if item.type == "engineering_physics_json"]) >= 2
 
 
-def test_short_paths_have_zero_pack_knowledge_and_solver_work(stage1a):
+def test_short_paths_have_no_knowledge_or_solver_work(prior_harness):
     _assert_ordinary_prompt(PROMPTS["scalar"])
-    task = stage1a.tasks.ensure_task(stage1a.thread.id, "p", PROMPTS["scalar"])
-    result, content, _ = _call(stage1a, "engineering_math", {"action": "calculate", "expression": "200/3.6"})
+    prior_harness.tasks.ensure_task(prior_harness.thread.id, "p", PROMPTS["scalar"])
+    result, content, _ = _call(prior_harness, "engineering_math", {"action": "calculate", "expression": "200/3.6"})
     assert result["ok"] and result["data"]["value"] == pytest.approx(55.5555555556)
-    _messages(stage1a, content)
-    files, content, _ = _call(stage1a, "vsp_inspect", {"action": "assets"})
+    _messages(prior_harness, content)
+    files, content, _ = _call(prior_harness, "vsp_inspect", {"action": "assets"})
     assert files["ok"] and files["data"]["assets"] == []
-    _messages(stage1a, content)
-    state = stage1a.tasks.get(task["id"])
-    assert state["locked_packs"] == [] and stage1a.database.list_artifacts("p") == []
+    _messages(prior_harness, content)
+    assert prior_harness.database.list_artifacts("p") == []
 
 
-def test_adversarial_integrity_units_sources_and_project_isolation(stage1a, tmp_path):
+def test_adversarial_integrity_units_sources_and_project_isolation(prior_harness, tmp_path):
     # Corrupt prior release bytes are rejected before any search/adoption.
     broken = tmp_path / "broken-priors"
-    shutil.copytree(pack_root() / "priors", broken)
+    shutil.copytree(prior_root(), broken)
     cards = broken / "cards.json"
     cards.write_text(cards.read_text() + "\n")
     with pytest.raises(ValueError, match="SHA-256 mismatch"):
@@ -147,23 +126,21 @@ def test_adversarial_integrity_units_sources_and_project_isolation(stage1a, tmp_
     with pytest.raises(Exception):
         NetworkMissionInput.model_validate(bad)
     # A project-scoped artifact cannot be read through another project context.
-    task = stage1a.tasks.ensure_task(stage1a.thread.id, "p", "isolated evidence")
-    private = stage1a.state.artifacts.create(artifact_id="private-evidence", project_id="p", artifact_type="engineering_physics_json", data=b"{}", metadata={})
-    stage1a.database.save_artifact(private)
-    from tests.test_autodesign_stage1a_guidance import _registry
-    other = _registry(stage1a, "q")
-    denied, _, _ = _call(type("H", (), {"registry": other, "thread": stage1a.thread})(), "vsp_inspect", {"action": "artifact", "artifact_ref": "private-evidence", "query": "context"})
+    prior_harness.tasks.ensure_task(prior_harness.thread.id, "p", "isolated evidence")
+    private = prior_harness.state.artifacts.create(artifact_id="private-evidence", project_id="p", artifact_type="engineering_physics_json", data=b"{}", metadata={})
+    prior_harness.database.save_artifact(private)
+    from tests.prior_tool_fixture import _registry
+    other = _registry(prior_harness, "q")
+    denied, _, _ = _call(type("H", (), {"registry": other, "thread": prior_harness.thread})(), "vsp_inspect", {"action": "artifact", "artifact_ref": "private-evidence", "query": "context"})
     assert not denied["ok"] and denied["data"]["code"] == "ARTIFACT_NOT_FOUND"
-    assert stage1a.tasks.get(task["id"])["locked_packs"] == []
 
 
-def test_skill_projection_and_digest_are_bounded_in_conversation(stage1a):
+def test_skill_projection_and_digest_are_bounded_in_conversation(prior_harness):
     from app.agent3.skills import ensure_builtin_skills
-    ensure_builtin_skills(stage1a.store)
-    task = stage1a.tasks.ensure_task(stage1a.thread.id, "p", "Load the method guide")
-    loaded, content, _ = _call(stage1a, "knowledge", {"action": "skill_load", "name": "aircraft-concept-design"})
+    ensure_builtin_skills(prior_harness.store)
+    prior_harness.tasks.ensure_task(prior_harness.thread.id, "p", "Load the method guide")
+    loaded, content, _ = _call(prior_harness, "knowledge", {"action": "skill_load", "name": "aircraft-concept-design"})
     assert loaded["ok"] and loaded["data"]["body"]
     projected, truncated = project_output(loaded)
     assert not truncated and json.loads(projected)["data"]["body"] == loaded["data"]["body"]
-    _messages(stage1a, content)
-    assert stage1a.tasks.get(task["id"])["locked_packs"] == []
+    _messages(prior_harness, content)

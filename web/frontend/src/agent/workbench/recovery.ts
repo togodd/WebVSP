@@ -32,6 +32,12 @@ function classified(payload: Record<string, unknown>, l: Localize): Recovery | u
     message: l('先查原始标签页或操作回执，再决定是否重试。', 'Check the original tab or operation receipt before retrying.'),
     action: 'activity',
   }
+  if (code === 'ISOLATED_INTERRUPTED') return {
+    title: l('浏览器断开，隔离作业已中断', 'Browser disconnected during isolated work'),
+    message: l('已完成的制品仍可回读。重新连接 WebVSP 后，继续会话以重跑未完成的作业。',
+      'Completed artifacts remain available. Reconnect WebVSP, then resume the conversation to rerun the unfinished job.'),
+    action: 'reconnect',
+  }
   if (code === 'HOST_OFFLINE' || /\bHOST_OFFLINE\b/.test(text)) return {
     title: l('浏览器引擎已断开', 'Browser engine disconnected'),
     message: l('保持目标 WebVSP 标签页打开，并重新连接其中的引擎。', 'Keep the target WebVSP tab open and reconnect its engine.'),

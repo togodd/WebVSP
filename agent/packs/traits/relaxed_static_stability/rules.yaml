@@ -1,5 +1,0 @@
-{
-  "method_assumptions": {
-    "rss_evidence_boundary": "geometry_and_local_trim_do_not_prove_closed_loop_safety"
-  }
-}

@@ -30,8 +30,7 @@ def test_public_vocabulary_and_permissions_match_exactly(tmp_path):
     assert {s.name for s in model_specs(registry(tmp_path, False))} <= names
 
 
-@pytest.mark.parametrize('name', ['analysis.submit','analysis_submit','design_candidate_analyze',
-    'design_candidate_preview','geometry_comp_mass','skill_run','workspace.write','tool_group_activate','__schema__'])
+@pytest.mark.parametrize('name', ['design_candidate_preview','geometry_comp_mass','skill_run','workspace.write','tool_group_activate','__schema__'])
 def test_retired_names_cannot_execute(tmp_path, name):
     with pytest.raises(ToolError, match='retired'):
         resolve_call(registry(tmp_path, True), ToolCall(name=name, arguments={}))

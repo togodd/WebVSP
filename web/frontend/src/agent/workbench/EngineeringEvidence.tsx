@@ -89,6 +89,16 @@ export function EngineeringEvidence({ data, projectId, showViewerButtons = true 
     const failure = record(report.failure).message
     return values.length || typeof failure === 'string' ? [{ receipt, values, failure }] : []
   })
+  const setups = hydrated.flatMap(receipt => {
+    const native = record(receipt.data)
+    const configuration = record(native.configuration)
+    if (!Object.keys(configuration).length) return []
+    const inputs = record(native.sweepInputs ?? native.sweep_inputs ?? native.effective_setup)
+    const overrides = record(configuration.overrides)
+    const reference = ['GeomSet', 'ThinGeomSet', 'RefFlag', 'Sref', 'bref', 'cref', 'Xcg', 'Ycg', 'Zcg', 'MachStart', 'BetaStart', 'ReCref']
+      .flatMap(key => typeof inputs[key] === 'number' ? [`${key} ${inputs[key]}`] : [])
+    return [{ receipt, reference, configuration, overrides }]
+  })
   useEffect(() => {
     if (!pendingKey) return
     let cancelled = false
@@ -168,6 +178,15 @@ export function EngineeringEvidence({ data, projectId, showViewerButtons = true 
       {typeof failure === 'string' && <p className="wb-note">{l('筛查未通过，已保留样本', 'Screen failed, samples retained')} · {failure}</p>}
       <dl>{values.map(({ label, value }, i) => <div key={`${label}-${i}`}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
     </div>)}
+    {setups.map(({ receipt, reference, configuration, overrides }, index) => <details className="wb-analysis-facts"
+      key={evidenceArtifactId(receipt) ?? index}>
+      <summary>{l('原生求解配置', 'Native solver setup')}{typeof receipt.snapshot_label === 'string' && ` · ${receipt.snapshot_label}`}</summary>
+      <dl>
+        <div><dt>α</dt><dd>{configuration.alpha_source === 'explicit' ? l('显式指定', 'Explicit') : l('沿用模型', 'From model')}</dd></div>
+        <div><dt>{l('显式覆写', 'Overrides')}</dt><dd>{Object.entries(overrides).map(([key, value]) => `${key} ${value}`).join(' · ') || l('无', 'None')}</dd></div>
+        <div><dt>{l('生效设置', 'Effective settings')}</dt><dd>{reference.join(' · ')}</dd></div>
+      </dl>
+    </details>)}
     {showViewerButtons && adbs.map((item) => <button type="button" key={item.product.artifact_ref}
       className="wb-link" disabled={busy} onClick={() => void view(item)}>
       3D Cp / {l('尾涡', 'wake')} · {item.product.name}

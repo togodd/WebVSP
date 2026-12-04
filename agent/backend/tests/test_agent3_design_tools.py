@@ -11,7 +11,7 @@ from app.agent3.engineering_tools import BrowserIdentity, _bind_model
 from app.agent3.models import ToolCall
 from app.agent3.tools import Registry
 from app.artifacts.store import ArtifactStore
-from app.domain.schemas import Project, TaskStatus, TaskType
+from app.domain.schemas import Project, TaskStatus
 from app.store.sqlite_store import Database
 
 IDENTITY = {"sessionId": "browser", "modelEpoch": "17"}
@@ -66,10 +66,6 @@ class Browser:
             ]}
         if api == "engineering_design_solver_build":
             return {"solver_build": "b" * 64}
-        if api == "engineering_design_candidate_analyze":
-            return {"job_ref": "d24dbac7-a362-4abc-b2fc-0d2f8648b26c", "status": "running",
-                    "model_name": args["model_name"], "snapshot_sha256": args["snapshot_sha256"],
-                    "solver_build": args["solver_build"]}
         if api == "agent_workspace_write_bytes":
             self.archived.append((args["path"], args["snapshot_sha256"] if "snapshot_sha256" in args else args.get("sha256")))
             digest = args["sha256"]
@@ -88,8 +84,6 @@ class Browser:
             assert args["base"] == encoded(b"base")
             assert args["snapshot_sha256"] == encoded(b"candidate")["snapshot_sha256"]
             return {"identity": {**IDENTITY, "modelEpoch": "19"}, "context": {**CONTEXT, "engineRevision": 22}, "geometry_count": 1}
-        if api == "engineering_analysis_cancel":
-            return {"status": "cancelled"}
         raise AssertionError(api)
 
 
@@ -394,7 +388,7 @@ def test_apply_requires_fresh_approval_and_reports_stale_no_effect(fixture):
     spec = registry.get("design_candidate_apply")
     assert registry.needs_approval(spec) and spec.approval == "once"
     browser.override["engineering_design_candidate_apply"] = {"ok": False, "code": "STALE_BASE", "effect_state": "no_change"}
-    args = {"candidate_ref": candidate["candidate_ref"]}
+    args = {"candidate_ref": candidate["candidate_ref"], "replacement_base_ref": candidate["base_ref"]}
     stale = run(registry, "candidate_apply", **args)
     assert not stale.ok and stale.data["error"]["code"] == "STALE_BASE" and stale.data["effect_state"] == "no_change"
     browser.override.pop("engineering_design_candidate_apply")
@@ -427,9 +421,6 @@ def test_forward_design_starts_from_an_empty_base_and_creates_a_new_model(fixtur
     assert [api for api, _ in browser.calls] == ["engineering_design_blank_base"]
     candidate = checked(run(registry, "candidate_create", base_ref=new_base["base_ref"], operations=OPS, label="Concept v1"))
     assert candidate["geometry_count"] == 1
-    applied = checked(run(registry, "candidate_apply", candidate_ref=candidate["candidate_ref"]))
-    assert applied["replaced_live_model"] is True and applied["source"] == "blank"
-    assert browser.calls[-1][0] == "engineering_design_candidate_apply_new_model"
 
 
 def test_new_base_rejects_a_host_that_returns_geometry(fixture):
@@ -1035,80 +1026,6 @@ def test_comparison_refuses_to_hide_an_unread_page(fixture):
     assert result.data["geometry_seen"] == {"a": 1, "b": 1, "matched": 1}
 
 
-def test_a_comparison_without_a_sweep_says_so(fixture):
-    runtime, browser, _ = fixture
-    registry = tools(runtime)
-    candidate = make_candidate(registry)
-    second = make_candidate(registry)
-    browser.override["engineering_design_candidate_inspect"] = lambda args: {
-        "snapshot_sha256": args["snapshot_sha256"],
-        "geometries": [{"id": "w", "type": "WING", "name": "Wing", "drivers": []}],
-        "total": 1, "next_offset": None}
-    result = run(registry, "candidate_compare", candidate_a=candidate["candidate_ref"],
-                 candidate_b=second["candidate_ref"])
-    assert result.ok, result
-    assert result.data["aero"] is None and "recorded sweep" in result.data["aero_note"]
-
-
-@pytest.mark.parametrize("mismatch", [None, "mach", "reynolds", "beta", "sref", "xcg", "solver", "unconverged"])
-def test_comparison_uses_explicit_snapshot_bound_sweeps(fixture, mismatch):
-    from app.agent3.isolated_jobs import PROVENANCE
-    from app.domain.schemas import Task
-
-    runtime, browser, _ = fixture
-    registry = tools(runtime)
-    candidates = [make_candidate(registry), make_candidate(registry)]
-    state = runtime.state
-    for index, candidate in enumerate(candidates):
-        run_id = f"run{index}"
-        inputs = {"snapshot_sha256": candidate["snapshot_sha256"], "solver_build": "b" * 64}
-        reference = {"sref": 1.6, "bref": 2.5, "cref": .85, "xcg": 0, "ycg": 0, "zcg": 0}
-        cases = [{"alpha": alpha, "cl": .1 * alpha + .025 * index, "cd": .02, "ld": 5 * alpha + 1.25 * index,
-                  "mach": .2, "beta": 0, "reynolds": 1e6, "converged": True} for alpha in (0, 2, 4)]
-        if index == 1:
-            if mismatch in ("mach", "beta", "reynolds"):
-                for row in cases:
-                    row[mismatch] *= 2
-                    if not row[mismatch]:
-                        row[mismatch] = 1
-            elif mismatch in ("sref", "xcg"):
-                reference[mismatch] += 1
-            elif mismatch == "solver":
-                inputs["solver_build"] = "c" * 64
-            elif mismatch == "unconverged":
-                cases[1]["converged"] = False
-        record = {"mode": "sweep", "provenance": PROVENANCE, "inputs": inputs, "cases": cases,
-                  "sweep_inputs": {"WakeNumIter": 15}, "reference": reference}
-        state.database.save_task(Task(id=run_id, project_id="p", task_type=TaskType.isolated_vspaero,
-                                      status=TaskStatus.succeeded, payload={"mode": "sweep", "inputs": inputs}))
-        state.database.save_artifact(state.artifacts.create(
-            artifact_id=f"aero{index}", project_id="p", artifact_type="aero_result",
-            json_payload=record, metadata={"task_id": run_id, "mode": "sweep"}))
-    browser.override["engineering_design_candidate_inspect"] = lambda args: {
-        "snapshot_sha256": args["snapshot_sha256"],
-        "geometries": [{"id": "w", "type": "WING", "name": "Wing", "drivers": []}],
-        "total": 1, "next_offset": None}
-    args = {"candidate_a": candidates[0]["candidate_ref"], "candidate_b": candidates[1]["candidate_ref"],
-            "run_a": "run0", "run_b": "run1"}
-    result = run(registry, "candidate_compare", **args, alpha=2)
-    assert result.ok, result
-    if mismatch:
-        assert result.data["aero"] is None
-        assert all(row["cases"] for row in result.data["aero_sources"])
-        return
-    assert result.data["aero"]["alpha"] == 2
-    assert result.data["aero"]["fields"]["cl"]["a"] == .2
-    matched = run(registry, "candidate_compare", **args, required_cl=.3).data["aero"]
-    assert matched["alpha_by_candidate"] == pytest.approx([3, 2.75])
-    assert matched["interpolation_range"] == {"axis": "cl", "a": [.2, .4], "b": [.225, .42500000000000004]}
-    assert run(registry, "candidate_compare", **args, alpha=20).data["aero"] is None
-    assert run(registry, "candidate_compare", **args).data["aero"]["alpha"] == 0
-    reversed_args = {"candidate_a": args["candidate_b"], "candidate_b": args["candidate_a"], "run_a": "run1", "run_b": "run0"}
-    assert run(registry, "candidate_compare", **reversed_args).data["aero"]["alpha"] == 0
-    bad = run(registry, "candidate_compare", **dict(args, run_a="run1"), alpha=2)
-    assert bad.data["error"]["code"] == "SWEEP_MISMATCH"
-
-
 def test_a_group_operation_without_a_geometry_is_not_a_bad_receipt(fixture):
     """vspaero_auto_group has no geometry; '' must read as absent, not as an invalid id."""
     runtime, browser, _ = fixture
@@ -1252,15 +1169,6 @@ def test_a_sweep_reference_write_may_move_its_partner(fixture):
          "parameter": {"name": "Sweep_Location"}, "value": 1}])
     assert result.ok, result
     assert len(result.data["readback"][1]["parameters"]) == 2
-
-
-def test_the_analysis_names_the_comparison_that_advances_the_round():
-    """A finished sweep must point at the lineage comparison, or a round stalls."""
-    import inspect as pyinspect
-    from app.agent3.engineering.analysis import AnalysisTools
-    source = pyinspect.getsource(AnalysisTools.get_run)
-    assert "compare_with" in source and "derived_from" in source
-    assert "design_candidate_compare(candidate_a=" in source
 
 
 def test_candidate_reference_check_compares_requested_values_to_stored_totals():

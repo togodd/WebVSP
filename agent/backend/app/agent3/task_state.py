@@ -1,4 +1,4 @@
-"""Durable task/UI state and stages updated through task_workbench.
+"""Durable task state, usage, receipts and questions.
 
 All public records are JSON dictionaries. Mutations serialize with BEGIN IMMEDIATE.
 Task versions change on task edits (including usage), never on question creation or
@@ -58,7 +58,7 @@ class EngineeringTask(Schema):
     stages: list[Stage] = Field(default_factory=list)
     constraints: list[str] = Field(default_factory=list)
     budget: Budget = Field(default_factory=Budget)
-    locked_packs: list[dict[str, str]] = Field(default_factory=list)
+    locked_packs: list[dict[str, str]] = Field(default_factory=list)  # Historical task metadata.
     checkpoint: dict[str, Any] | None = None
     evidence_refs: list[str] = Field(default_factory=list)
     updated_at: str
@@ -114,11 +114,6 @@ CREATE TABLE IF NOT EXISTS a3_task_usage (
 CREATE TABLE IF NOT EXISTS a3_task_receipts (
     task_id TEXT NOT NULL, receipt_key TEXT NOT NULL, data TEXT NOT NULL,
     PRIMARY KEY(task_id, receipt_key)
-);
-CREATE TABLE IF NOT EXISTS a3_task_failures (
-    task_id TEXT NOT NULL, failure_key TEXT NOT NULL, tool TEXT NOT NULL,
-    attempts INTEGER NOT NULL, summary TEXT NOT NULL, data TEXT NOT NULL,
-    updated_at TEXT NOT NULL, PRIMARY KEY(task_id, failure_key)
 );
 CREATE TABLE IF NOT EXISTS a3_task_questions (
     seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,
@@ -182,9 +177,8 @@ class EngineeringTaskStore:
         connection.execute("UPDATE a3_engineering_tasks SET data = ? WHERE id = ?", (_json(task), task["id"]))
         return task
 
-    def ensure_task(self, thread_id: str, project_id: str, objective: str,
-                    todos: list[dict] | None = None) -> dict:
-        """Reuse current task until completed/stopped. Only a new task consumes todos."""
+    def ensure_task(self, thread_id: str, project_id: str, objective: str) -> dict:
+        """Reuse the current task until it is completed or stopped."""
         with self._connection(write=True) as connection:
             current = self._current(connection, thread_id)
             if current and current["status"] not in {"completed", "stopped"}:
@@ -192,7 +186,7 @@ class EngineeringTaskStore:
                     raise TaskStateError("task project differs from thread project")
                 return current
             task = EngineeringTask(id="task_" + uuid4().hex, thread_id=thread_id,
-                                   project_id=project_id, objective=objective, stages=todos or [],
+                                   project_id=project_id, objective=objective,
                                    updated_at=utcnow().isoformat()).model_dump(mode="json")
             connection.execute("INSERT INTO a3_engineering_tasks(id, thread_id, data) VALUES (?, ?, ?)",
                                (task["id"], thread_id, _json(task)))
@@ -206,29 +200,6 @@ class EngineeringTaskStore:
         with self._connection() as connection:
             row = connection.execute("SELECT data FROM a3_engineering_tasks WHERE id = ?", (task_id,)).fetchone()
             return EngineeringTask.model_validate_json(row['data']).model_dump(mode='json') if row else None
-
-    def lock_packs(self, task_id, locks, *, expected_version=None):
-        with self._connection(write=True) as connection:
-            task = self._task(connection, task_id)
-            if expected_version is not None and task['version'] != expected_version:
-                raise TaskStateError('PACK_TASK_CONFLICT: task changed during composition')
-            existing = {lock['id']: lock for lock in task['locked_packs']}
-            for lock in locks:
-                if lock['id'] in existing and existing[lock['id']] != lock:
-                    raise TaskStateError('PACK_LOCK_MISMATCH: ' + lock['id'])
-                existing[lock['id']] = lock
-            merged = [existing[key] for key in sorted(existing)]
-            if merged == task['locked_packs']:
-                # Replaying the same composition is idempotent: no version bump,
-                # no question lease invalidation and no duplicate write.
-                return task
-            task['locked_packs'] = merged
-            task['version'] += 1
-            task['updated_at'] = utcnow().isoformat()
-            return self._save_task(connection, task)
-
-    def update_plan(self, task_id: str, todos: list[dict]) -> dict:
-        return self.update(task_id, stages=todos)
 
     def update(self, task_id: str, **fields) -> dict:
         """Patch mutable fields; optional expected_version provides compare-and-swap."""
@@ -383,51 +354,6 @@ class EngineeringTaskStore:
             row = connection.execute("SELECT data FROM a3_task_receipts WHERE task_id = ? AND receipt_key = ?",
                                      (task_id, self.receipt_key(tool, args, model_ref))).fetchone()
             return json.loads(row["data"]) if row else None
-
-    def failure(self, task_id: str, failure_key: str) -> dict | None:
-        """Return the cached deterministic failure for this task and normalized key."""
-        with self._connection() as connection:
-            row = connection.execute(
-                "SELECT data FROM a3_task_failures WHERE task_id = ? AND failure_key = ?",
-                (task_id, failure_key),
-            ).fetchone()
-            return json.loads(row["data"]) if row else None
-
-    def record_failure(self, task_id: str, failure_key: str, tool: str, summary: str,
-                       data: dict, aliases: list[str] | None = None) -> dict:
-        """Count one deterministic failure once, even through equivalent keys.
-
-        Equivalent requests share one attempt counter. Aliases let an omitted
-        geometry-set request join the explicit request that first resolved the
-        native default, without treating a corrected explicit set as a repeat.
-        """
-        keys = list(dict.fromkeys([failure_key, *(aliases or [])]))
-        with self._connection(write=True) as connection:
-            self._task(connection, task_id)
-            previous = 0
-            for key in keys:
-                row = connection.execute(
-                    "SELECT attempts FROM a3_task_failures WHERE task_id = ? AND failure_key = ?",
-                    (task_id, key),
-                ).fetchone()
-                if row:
-                    previous = max(previous, int(row["attempts"]))
-            record = {
-                "task_id": task_id, "failure_key": failure_key, "tool": tool,
-                "attempts": previous + 1, "summary": summary[:1200], "data": data,
-                "updated_at": utcnow().isoformat(),
-            }
-            encoded = _json(record)
-            for key in keys:
-                connection.execute(
-                    "INSERT INTO a3_task_failures(task_id,failure_key,tool,attempts,summary,data,updated_at) "
-                    "VALUES (?,?,?,?,?,?,?) ON CONFLICT(task_id,failure_key) DO UPDATE SET "
-                    "tool=excluded.tool,attempts=excluded.attempts,summary=excluded.summary,"
-                    "data=excluded.data,updated_at=excluded.updated_at",
-                    (task_id, key, tool, record["attempts"], record["summary"], encoded,
-                     record["updated_at"]),
-                )
-            return record
 
     @staticmethod
     def _question(connection, question_id):

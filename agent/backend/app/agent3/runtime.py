@@ -85,8 +85,7 @@ class Runtime:
         self.store.set_thread_status(thread.id, "paused")
 
     def cancel_owned_jobs(self, thread: Thread, run: Run) -> list[str]:
-        """Cancel by durable owner and fence browser starts whose receipt was lost."""
-        from app.agent3.browser_target import call_browser
+        """Cancel historical tasks by durable owner. Active browser calls observe the run cancel token."""
         from app.domain.schemas import TERMINAL_TASK_STATUSES
 
         database = getattr(self.state, "database", None)
@@ -99,12 +98,6 @@ class Runtime:
                             cancelled.append(task.id)
                     except Exception:  # Other owned tasks must still be cancelled.
                         continue
-        session = self.store.run_host(run.id)
-        if session and getattr(self.state, "hosts", None) and self.state.hosts.session(session):
-            try:
-                call_browser(self.state, session, thread.project_id, run.id, "engineering_analysis_stop_run", {})
-            except Exception:  # Browser may have disconnected; its worker dies with the page.
-                pass
         return cancelled
 
     # -------------------------------------------------------------- context

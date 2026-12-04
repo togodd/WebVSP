@@ -1,6 +1,6 @@
 import type { ToolRecord } from './transcript'
 import { analysisReceipts, receiptProducts, record, type AnalysisReceipt } from './analysisViews'
-import { convergenceGrade, type ConvergenceGrade } from './convergence'
+import { convergenceGrade, STANDARD_MAX_LOG10_RESIDUAL, type ConvergenceGrade } from './convergence'
 import { workspacePath } from '../../api/workspacePersistence'
 
 export type ComparisonRow = {
@@ -19,6 +19,7 @@ export type TurnDeliverable = {
   residual?: number
   convergence?: ConvergenceGrade
   comparison: ComparisonRow[]
+  comparisonNote?: string
   savedFiles: SavedWorkspaceFile[]
 }
 
@@ -104,7 +105,11 @@ export function deliverableKpis(payload: Record<string, unknown>): DeliverableKp
   const aero = preferred('vspaero_sweep')
   const aeroData = record(aero?.data)
   const cases = Array.isArray(aeroData.cases) ? aeroData.cases.map(record) : []
-  const bestCase = cases.filter((row) => finite(row.ld)).sort((a, b) => Number(b.ld) - Number(a.ld))[0]
+  const nativeBest = record(aeroData.max_ld_case)
+  const bestCase = finite(nativeBest.ld) ? nativeBest : aeroData.max_ld_case === null ? undefined
+    : cases.filter(row => finite(row.ld) && !row.invalid &&
+      (!finite(row.log10_max_residual) || row.log10_max_residual <= STANDARD_MAX_LOG10_RESIDUAL))
+      .sort((a, b) => Number(b.ld) - Number(a.ld))[0]
   const stability = preferred('vspaero_stability')
   const stabilityData = record(stability?.data)
   const rows = Array.isArray(stabilityData.rows) ? stabilityData.rows.map(record) : []
@@ -116,6 +121,7 @@ export function deliverableKpis(payload: Record<string, unknown>): DeliverableKp
     ...record(aeroData.reference),
     ...record(aeroData.sweep_inputs),
     ...record(aeroData.sweepInputs),
+    ...record(aeroData.effective_setup),
   }
   const conditions = [
     finite(reference.MachStart) ? `M=${reference.MachStart}` : '',
@@ -154,8 +160,9 @@ export function comparisonRows(metrics: unknown): ComparisonRow[] {
   const values = record(metrics)
   return Object.entries(values).flatMap(([key, raw]) => {
     const row = record(raw)
-    const base = typeof row.base === 'number' && Number.isFinite(row.base) ? row.base : undefined
-    const candidate = typeof row.candidate === 'number' && Number.isFinite(row.candidate) ? row.candidate : undefined
+    const a = row.base ?? row.a, b = row.candidate ?? row.b
+    const base = typeof a === 'number' && Number.isFinite(a) ? a : undefined
+    const candidate = typeof b === 'number' && Number.isFinite(b) ? b : undefined
     const delta = typeof row.delta === 'number' && Number.isFinite(row.delta) ? row.delta : undefined
     if (base === undefined && candidate === undefined) return []
     return [{ key, base, candidate, delta,
@@ -210,10 +217,17 @@ export function collectTurnDeliverable(parts: ToolRecord[]): TurnDeliverable | u
   // Export filenames can repeat across different snapshots. Keep each artifact.
   const uniqueProducts = [...new Map(products.map(item => [item.artifact_ref, item])).values()]
   const viewImage = [...data].reverse().map((item) => record(item.view_image)).find((item) => typeof item.artifact_ref === 'string')
-  const comparison = [...data].reverse().map((item) => comparisonRows(item.metrics)).find((rows) => rows.length) ?? []
+  const comparison = [...data].reverse().map((item) => {
+    const engineering = record(item.engineering)
+    const metrics = record(engineering.metrics)
+    return engineering.comparable === true ? comparisonRows(metrics.fields ?? metrics) : comparisonRows(item.metrics)
+  }).find(rows => rows.length) ?? []
+  const engineering = record([...data].reverse().find(item => typeof record(item.engineering).comparable === 'boolean')?.engineering)
+  const comparisonNote = !comparison.length && engineering.comparable === false && typeof engineering.note === 'string'
+    ? engineering.note : undefined
   const residuals = receipts.map(worstResidual).filter((value): value is number => value !== undefined)
   const residual = residuals.length ? Math.max(...residuals) : undefined
-  const hasEvidence = Boolean(candidate || receipts.length || uniqueProducts.length || viewImage || comparison.length || savedFiles.length)
+  const hasEvidence = Boolean(candidate || receipts.length || uniqueProducts.length || viewImage || comparison.length || comparisonNote || savedFiles.length)
   if (!hasEvidence) return undefined
   return {
     payload: {
@@ -231,6 +245,7 @@ export function collectTurnDeliverable(parts: ToolRecord[]): TurnDeliverable | u
     residual,
     convergence: convergenceGrade(residual),
     comparison,
+    comparisonNote,
     savedFiles,
   }
 }

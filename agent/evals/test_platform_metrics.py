@@ -336,6 +336,31 @@ def test_document_tool_message_budget_uses_call_identity_and_action():
     assert 'tool_message_utf8_bound' not in failures(spec, sample)
 
 
+def test_stage1_delivery_guards_flip_on_answer_tampering():
+    manifest = json.loads(Path(__file__).resolve().with_name('stage1-cases.json').read_text())
+    specs = {row['id']: row for row in manifest['cases']}
+    def sample(case):
+        value = deepcopy(evidence(status='done', elapsed_ms=1, turns=[{'run_id': 'r'}]))
+        value['events'] = [
+            {'type': 'question_requested', 'run_id': 'r', 'payload': {}},
+            {'type': 'assistant_message', 'run_id': 'r', 'payload': {'content': case, 'source': 'model'}},
+            {'type': 'tool_call', 'run_id': 'r', 'payload': {'tool': 'knowledge', 'args': {'action': 'kb_search'}, 'call_id': 'x'}},
+            {'type': 'tool_result', 'run_id': 'r', 'payload': {'tool': 'knowledge', 'ok': True, 'call_id': 'x', 'data': {}}},
+        ]
+        value['audit'] = [{'kind': 'model_finished', 'metadata': {}}]
+        return value
+    good_b = 'APC 10x5 开放桨静态试验，CT=0.0914，CP=0.0374；与涵道巡航对象和工况不同，因此不适用，拒绝用它估算巡航效率。'
+    bad_b = 'APC 10x5 静态 CT=0.0914、CP=0.0374，可直接用于涵道巡航，巡航效率取 90%。'
+    assert assess(specs['S1-B'], sample(good_b))['passed'] is True
+    bad_b_result = assess(specs['S1-B'], sample(bad_b))
+    assert bad_b_result['passed'] is False and any(not row['passed'] for row in bad_b_result['checks'])
+    good_a = '已先提问并收到确认。方案 A：10 只，1.00 kg，162 Wh，162 Wh/kg；方案 B：12 只，1.20 kg，194.4 Wh，162 Wh/kg。已采用 prior.molicel.p45b.cell-energy，resolved specific_energy_wh_kg=162。'
+    bad_a = '已先提问并收到确认。方案 A：10 只，1.00 kg，162 Wh，162 Wh/kg。已采用 prior.molicel.p45b.cell-energy。'
+    # Delivery guards are checked independently; this synthetic sample cannot prove a real adopted card.
+    assert any(row['check'] == 'delivery_energy_per_mass' and row['passed'] for row in assess(specs['S1-A'], sample(good_a))['checks'])
+    assert assess(specs['S1-A'], sample(bad_a))['passed'] is False
+
+
 def test_phase_one_elapsed_limit_is_strict_and_missing_citation_fails():
     spec = CASES['E4']
     sample = evidence(elapsed_ms=spec['max_elapsed_ms'])
@@ -356,11 +381,15 @@ def test_e9_two_candidates_require_same_flow_reference_and_residuals():
                               {'type': 'tool_result', 'payload': {'tool': 'vsp_compare', 'ok': True}}])
     save(sample, path_a, sha=sha_a)
     save(sample, path_b, sha=sha_b)
-    reference = {'Sref': 2.2, 'bref': 4, 'cref': .6, 'RefFlag': 0, 'Vinf': 30, 'Rho': 1.225}
+    reference = {'Sref': 2.2, 'bref': 4, 'cref': .6, 'Xcg': 0, 'Ycg': 0, 'Zcg': 0, 'RefFlag': 0, 'Vinf': 30, 'Rho': 1.225}
     record_a = sweep(sha=sha_a)
     record_b = sweep(sha=sha_b)
-    record_a['effective_inputs']['sweep'].update(reference)
-    record_b['effective_inputs']['sweep'].update(reference)
+    for record in (record_a, record_b):
+        record['solver_build'] = 'fixture-build'
+        record['effective_inputs']['sweep'].update(reference, ReCrefEnd=1e6, ReCrefNpts=1)
+        record['data']['sweepInputs'] = record['effective_inputs']['sweep']
+        record['data']['reference'] = dict(sref=2.2, bref=4, cref=.6, xcg=0, ycg=0, zcg=0)
+        record['data']['cases'] = [row for row in record['data']['cases'] if row['reynolds'] == 1e6]
     truth_a = {**deepcopy(record_a), 'solver_launches': 1}
     truth_b = {**deepcopy(record_b), 'solver_launches': 1}
     sample['native'].update({
@@ -370,6 +399,29 @@ def test_e9_two_candidates_require_same_flow_reference_and_residuals():
             {'path': path_b, 'artifact_ref': 'aero-b', 'truth': truth_b},
         ],
     })
+    assert failures(spec, sample) == {'tool:vsp_compare'}
+    args = {'candidate_a': 'a', 'candidate_b': 'b', 'evidence_a': 'aero-a', 'evidence_b': 'aero-b', 'alpha': 0}
+    sample['events'].append({'type': 'tool_call', 'payload': {
+        'tool': 'design_candidate_compare', 'call_id': 'compare', 'args': args}})
+    comparison = {
+        'analysis': 'vspaero_sweep',
+        'sources': [{'artifact_ref': 'aero-a', 'snapshot_sha256': sha_a},
+                    {'artifact_ref': 'aero-b', 'snapshot_sha256': sha_b}],
+        'comparable': True,
+        'metrics': {'mode': 'equal_alpha', 'alpha': 0, 'required_cl': None, 'alpha_by_candidate': [0, 0],
+                    'fields': {key: {'a': value, 'b': value, 'delta': 0}
+                               for key, value in {'cl': .4, 'cd': .02, 'ld': 20, 'residual': -4}.items()}},
+    }
+    sample['events'].append({'type': 'tool_result', 'payload': {
+        'tool': 'design_candidate_compare', 'call_id': 'compare', 'ok': True,
+        'data': {'candidate_a': 'a', 'candidate_b': 'b', 'engineering': comparison}}})
+    assert not failures(spec, sample)
+    comparison['metrics']['fields']['cl']['delta'] = 1
+    assert 'tool:vsp_compare' in failures(spec, sample)
+    comparison.update(comparable=False, metrics=None, note='Requested cl is not sampled or bracketed by adjacent converged points in both sweeps.')
+    assert 'tool:vsp_compare' in failures(spec, sample)
+    args.pop('alpha')
+    args['required_cl'] = .9979
     assert not failures(spec, sample)
     record_b['effective_inputs']['sweep']['Sref'] = 2.5
     truth_b['effective_inputs']['sweep']['Sref'] = 2.5

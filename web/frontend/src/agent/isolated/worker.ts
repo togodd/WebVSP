@@ -1,10 +1,8 @@
 import { createDesignBuilder } from './designBuilder'
-import { computeCompMass } from './compMass'
 import { createEngine } from './engine'
 import { createInspector } from './inspection'
 import { createMeasurements } from './measurements'
 import { createModelQueries } from './model'
-import { runSweep } from './solver'
 import type { IsolatedResult, WorkerRequest, WorkerResponse } from './types'
 import { BASE, WORK, sha256 } from './utils'
 import { createChildBroker, type ChildCommand, type ChildReply } from './childWorkers'
@@ -86,7 +84,6 @@ async function run(request: WorkerRequest): Promise<IsolatedResult> {
       python ??= createIsolatedPython(engine, kind => children.create(kind))
       return await python.run(request)
     }
-    if (request.kind === 'comp_mass') return await computeCompMass(engine, model, hash, request.options)
     if (request.kind === 'design')
       return await createDesignBuilder(model, measurements, fs, request)(request.operations)
     if (request.kind === 'inspect') return await createInspector(model, hash)(request.query)
@@ -107,7 +104,7 @@ async function run(request: WorkerRequest): Promise<IsolatedResult> {
         warnings,
       }
     }
-    return await runSweep(engine, model, request, hash)
+    throw new Error("Unknown isolated job")
   } catch (error) {
     if (request.kind === 'python' && resetComplete && error instanceof Error) {
       Object.assign(error, { solver_launches: engine.solverLaunches })

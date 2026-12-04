@@ -7,27 +7,22 @@ from typing import Any
 MAX_TOOL_MESSAGE_BYTES = 12_000
 MAX_DOC_TOOL_MESSAGE_BYTES = 16_000
 MAX_CALCULATION_MESSAGE_BYTES = 3500
-# Preserve existing project artifact readback for Pack payloads above the old inline budget.
-PACK_ARTIFACT_THRESHOLD_BYTES = 3500
-
-
 def is_document_response(tool: str, arguments: dict) -> bool:
     """Classify resolved tools and equivalent public audit call names."""
-    if tool in {'skill.load', 'pack.load', 'tool_contract'}:
+    if tool in {'skill.load', 'tool_contract'}:
         return True
     if tool == 'knowledge':
-        return arguments.get('action') in ('skill_load', 'pack_load')
+        return arguments.get('action') == 'skill_load'
     return (tool == 'physics_compute' or tool == 'flight_mechanics' and arguments.get('action') == 'physics') \
         and arguments.get('method') == 'contract'
 
 # Identifiers, evidence status and small scalars are never replaced by malformed JSON.
 _PROTECTED = {'ok','summary','code','effect_state','durability_status','candidate_ref','base_ref','run_id',
               'snapshot_sha256','durable_sha256','sha256','artifact_ref','artifact_id','path','quality',
-              'warnings','reference','totals','planform','design_binding','conditions','units','assumptions',
+              'warnings','reference','totals','planform','conditions','units','assumptions',
               'digest','batch','model_summary','summary_error','geometry','section_id','sections','section_semantics',
               'semantic_summary','vehicle_summary','dimensions','drivers','airfoils','controls','sets','missing',
-              'ambiguous_parameter_names','unmatched_parameter_names','next_action','locked_packs',
-              'trait_guidance','artifact_query','applicability','required_user_decisions'}
+              'ambiguous_parameter_names','unmatched_parameter_names','next_action'}
 _EXACT = ('semantic_summary', 'vehicle_summary', 'geometry', 'section_id', 'sections',
           'section_semantics', 'dimensions', 'drivers', 'airfoils', 'controls', 'sets', 'missing',
           'ambiguous_parameter_names', 'unmatched_parameter_names', 'next_action')
@@ -182,188 +177,6 @@ def _clip_text(value: Any, length: int) -> Any:
         return value
     raw = value.encode('utf-8')
     return value if len(raw) <= length else raw[:length].decode('utf-8', errors='ignore') + '…'
-
-
-def _pack_decisions(rows: Any, question: int) -> list[dict]:
-    result = []
-    for item in rows or []:
-        if not isinstance(item, dict):
-            continue
-        row = {key: item[key] for key in ('id',) if item.get(key) is not None}
-        if question > 0 and isinstance(item.get('question'), str):
-            row['question'] = _clip_text(item['question'], question)
-        if isinstance(item.get('when'), str):
-            row['when'] = item['when']
-        if row:
-            result.append(row)
-    return result
-
-
-def _pack_applicability(rows: Any, count: int) -> list[dict]:
-    """Keep whole intervals; dropping one endpoint could create a wrong limit."""
-    result = []
-    for row in (rows or [])[:count]:
-        if not isinstance(row, dict) or not all(key in row for key in ('method', 'axis', 'min', 'max')):
-            continue
-        result.append({key: row[key] for key in ('method', 'axis', 'min', 'max', 'unit') if key in row})
-    return result
-
-
-def _catalog_projection(payload: dict, limit: int, dump, size) -> tuple[str, bool]:
-    """Keep every trait and blueprint summary visible in one catalog read."""
-    data = payload.get('data') if isinstance(payload, dict) else None
-    if not (isinstance(data, dict) and isinstance(data.get('traits'), list)
-            and isinstance(data.get('blueprint_summaries'), list)
-            and isinstance(data.get('blueprints'), list)):
-        return '', False
-    for length in (160, 120, 80, 60, 40, 20, 0):
-        traits = []
-        for item in data['traits']:
-            if not isinstance(item, dict):
-                continue
-            row = dict(item)
-            if isinstance(row.get('summary'), str):
-                row['summary'] = _clip_text(row['summary'], length) if length else ''
-            traits.append(row)
-        result = {key: value for key, value in payload.items() if key != 'data'}
-        result.update(truncated=True, data={**data, 'traits': traits})
-        result['projection'] = {
-            'full_receipt': 'All trait IDs and blueprint summaries remain visible; only long summaries were shortened.',
-            'omitted_fields': ['Long trait summaries reduced to keep the UTF-8 budget.'],
-        }
-        if size(result) <= limit:
-            return dump(result), True
-    return '', False
-
-
-def _pack_projection(payload: dict, limit: int, dump, size) -> tuple[str, bool]:
-    """Keep IDs, lock versions, decisions, whole intervals and next steps visible.
-
-    Complete guidance and declarative rules are stored as a project artifact by
-    the handler before this projection runs. The compact message never truncates
-    one interval endpoint into a plausible but wrong residual value.
-    """
-    def is_pack(value: Any) -> bool:
-        data = value.get('data') if isinstance(value, dict) else None
-        return isinstance(data, dict) and isinstance(data.get('locked_packs'), list) \
-            and isinstance(data.get('trait_guidance'), list)
-
-    if not is_pack(payload):
-        return '', False
-    source = payload['data']
-
-    def build(guidance: int, question: int, missing: int, locks: str, cards: bool,
-              applicability: bool, intervals: int, blueprints: bool) -> dict:
-        data = {key: source[key] for key in ('task_id', 'task_version') if source.get(key) is not None}
-        key_names = ('id', 'version', 'sha256') if locks == 'full' else ('id', 'version')
-        data['locked_packs'] = [
-            {key: row[key] for key in key_names if row.get(key) is not None}
-            for row in source.get('locked_packs') or [] if isinstance(row, dict)
-        ]
-        if blueprints:
-            rows = []
-            for item in source.get('blueprints') or []:
-                if not isinstance(item, dict):
-                    continue
-                rows.append({
-                    'id': item.get('id'), 'version': item.get('version'), 'traits': item.get('traits'),
-                    'capabilities': item.get('capabilities'),
-                    'part_count': len((item.get('topology_skeleton') or {}).get('parts') or [])
-                    if isinstance(item.get('topology_skeleton'), dict) else 0,
-                })
-            if rows:
-                data['blueprints'] = rows
-        decisions = _pack_decisions(source.get('required_user_decisions'), question)
-        if decisions:
-            data['required_user_decisions'] = decisions
-        if applicability:
-            rows = _pack_applicability(source.get('applicability'), intervals)
-            if rows:
-                data['applicability'] = rows
-        rows = [str(item) for item in (source.get('missing') or [])][:missing]
-        if rows:
-            data['missing'] = rows
-        if source.get('next_action'):
-            data['next_action'] = _clip_text(str(source['next_action']), 320)
-        if cards:
-            visible = []
-            for card in source.get('trait_guidance') or []:
-                if not isinstance(card, dict):
-                    continue
-                row = {key: card[key] for key in ('id', 'version') if card.get(key) is not None}
-                if guidance and isinstance(card.get('guidance'), str):
-                    row['guidance'] = _clip_text(card['guidance'], guidance)
-                card_decisions = _pack_decisions(card.get('required_user_decisions'), question)
-                if card_decisions:
-                    row['required_user_decisions'] = card_decisions
-                card_intervals = _pack_applicability(card.get('applicability'), intervals)
-                if card_intervals:
-                    row['applicability'] = card_intervals
-                card_missing = [str(item) for item in (card.get('missing') or [])][:missing]
-                if card_missing:
-                    row['missing'] = card_missing
-                if guidance >= 400 and card.get('next_action'):
-                    row['next_action'] = _clip_text(str(card['next_action']), 240)
-                visible.append(row)
-            data['trait_guidance'] = visible
-        for key in ('artifact_ref', 'artifact_query', 'artifact_sha256', 'artifact_bytes'):
-            if source.get(key) is not None:
-                data[key] = source[key]
-        result = {key: value for key, value in payload.items() if key != 'data'}
-        result.update(truncated=True, data=data)
-        result['projection'] = {
-            'full_receipt': ('Complete guidance and rules are in the referenced project artifact.'
-                             if source.get('artifact_ref') else
-                             'Complete guidance and rules are unavailable; ask for a narrower pack selection.'),
-            'omitted_fields': ['Guidance/rule text and long lists reduced to keep the UTF-8 budget.'],
-        }
-        return result
-
-    stages = (
-        (1600, 320, 16, 'full', True, True, 16, True),
-        (900, 240, 12, 'full', True, True, 16, True),
-        (400, 200, 10, 'full', True, True, 16, False),
-        (180, 100, 2, 'id_version', True, True, 8, False),
-        (180, 0, 0, 'id_version', True, True, 8, False),
-        (0, 160, 8, 'full', True, True, 16, False),
-        (0, 120, 6, 'id_version', False, True, 12, False),
-        (0, 80, 4, 'id_version', False, True, 8, False),
-        (0, 60, 3, 'id_version', False, False, 0, False),
-    )
-    for args in stages:
-        result = build(*args)
-        if size(result) <= limit:
-            return dump(result), True
-    # Last resort: drop only the lowest-priority repeated rows, never an interval endpoint.
-    data = {
-        'locked_packs': [{'id': row.get('id'), 'version': row.get('version')}
-                         for row in source.get('locked_packs') or [] if isinstance(row, dict)],
-        'required_user_decisions': [row for row in _pack_decisions(source.get('required_user_decisions'), 60)],
-        'applicability': _pack_applicability(source.get('applicability'), 4),
-        'missing': [str(item) for item in (source.get('missing') or [])][:3],
-        'next_action': _clip_text(str(source.get('next_action') or ''), 160),
-    }
-    for key in ('artifact_ref', 'artifact_query', 'artifact_sha256', 'artifact_bytes'):
-        if source.get(key) is not None:
-            data[key] = source[key]
-    result = {key: value for key, value in payload.items() if key != 'data'}
-    result.update(truncated=True, data={key: value for key, value in data.items() if value not in ([], '', None)})
-    while size(result) > limit and result['data'].get('locked_packs'):
-        result['data']['locked_packs'] = result['data']['locked_packs'][:-1]
-    while size(result) > limit and result['data'].get('applicability'):
-        result['data']['applicability'] = result['data']['applicability'][:-1]
-    for key in ('missing', 'required_user_decisions', 'next_action'):
-        if size(result) > limit:
-            result['data'].pop(key, None)
-    for key in ('artifact_bytes', 'artifact_sha256'):
-        if size(result) > limit:
-            result['data'].pop(key, None)
-    if size(result) > limit and isinstance(result.get('summary'), str):
-        result['summary'] = _clip_text(result['summary'], max(24, limit // 4))
-    if size(result) > limit:
-        result.pop('warnings', None)
-    assert size(result) <= limit
-    return dump(result), True
 
 
 def _prior_projection(payload, limit, dump, size):
@@ -522,12 +335,6 @@ def project_output(payload: dict, limit: int = MAX_TOOL_MESSAGE_BYTES, *, calcul
         prior_message = _prior_projection(payload, limit, dump, size)
         if prior_message is not None:
             return prior_message
-        catalog_message, catalog_truncated = _catalog_projection(payload, limit, dump, size)
-        if catalog_truncated:
-            return catalog_message, True
-        pack_message, pack_truncated = _pack_projection(payload, limit, dump, size)
-        if pack_truncated:
-            return pack_message, True
     def text(value, length):
         raw = value.encode('utf-8')
         return value if len(raw) <= length else raw[:length].decode('utf-8', errors='ignore') + '…'

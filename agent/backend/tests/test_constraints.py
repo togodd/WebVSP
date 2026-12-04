@@ -1,6 +1,7 @@
-"""The merged constraint table is the design-freeze gate."""
+"""Project constraints can display historical evidence."""
 from __future__ import annotations
 
+from app.agent3.evidence import _LEGACY_SWEEP_TYPE
 from app.api.main import AppState
 from app.config import Settings
 from app.domain.schemas import Project
@@ -35,7 +36,7 @@ def _artifact(state, artifact_type, payload):
 def test_constraints_merge_sizing_aero_and_performance(tmp_path):
     state = _state(tmp_path)
     _sizing(state, ["satisfied", "satisfied"])
-    _artifact(state, "aero_result", {"mode": "sweep", "cases": [
+    _artifact(state, _LEGACY_SWEEP_TYPE, {"mode": "sweep", "cases": [
         {"alpha": 0, "cl": 0.1, "cd": 0.01, "converged": True},
         {"alpha": 2, "cl": 0.2, "cd": 0.02, "converged": True},
     ]})
@@ -57,7 +58,7 @@ def test_constraints_merge_sizing_aero_and_performance(tmp_path):
 def test_unconverged_sweep_blocks_the_freeze(tmp_path):
     state = _state(tmp_path)
     _sizing(state, ["satisfied", "satisfied"])
-    _artifact(state, "aero_result", {"mode": "sweep", "cases": [
+    _artifact(state, _LEGACY_SWEEP_TYPE, {"mode": "sweep", "cases": [
         {"alpha": 0, "cl": 0.1, "cd": 0.01, "converged": True},
         {"alpha": 2, "cl": 0.2, "cd": 0.02, "converged": False},
     ]})
@@ -71,7 +72,7 @@ def test_unconverged_sweep_blocks_the_freeze(tmp_path):
 def test_violated_performance_blocks_the_freeze(tmp_path):
     state = _state(tmp_path)
     _sizing(state, ["satisfied", "satisfied"])
-    _artifact(state, "aero_result", {"mode": "sweep", "cases": [
+    _artifact(state, _LEGACY_SWEEP_TYPE, {"mode": "sweep", "cases": [
         {"alpha": 0, "cl": 0.1, "cd": 0.01, "converged": True},
     ]})
     _artifact(state, "performance", {"constraints": [

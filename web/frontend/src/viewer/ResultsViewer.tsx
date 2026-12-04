@@ -317,8 +317,7 @@ const COEFFS: [string, string][] = [
 const usefulComment = (s?: string) => !!s && !/^(no comment|case:?\s*\d+\b.*)$/i.test(s.trim())
 
 export function ResultsViewer() {
-  const { open, name, adb, cases, polar, error, close, initialCase } = useViewer()
-  const [caseIdx, setCaseIdx] = useState(initialCase)
+  const { open, name, adb, cases, polar, error, close, caseIndex: caseIdx, setCaseIndex: setCaseIdx } = useViewer()
   const [quantity, setQuantity] = useState<Quantity>('cp')
   const [smooth, setSmooth] = useState(true)
   const [wireframe, setWireframe] = useState(false)
@@ -340,11 +339,10 @@ export function ResultsViewer() {
   useViewKeys(requestView, toggleOrtho, keysActive)
 
   useEffect(() => {
-    setCaseIdx(initialCase)
     setManual(null)
     setMirror(!!adb?.header.symmetry)
     setRequest((r) => ({ name: 'leftiso', n: r.n + 1 }))
-  }, [adb, initialCase])
+  }, [adb])
 
   useEffect(() => {
     const update = () => setRenderable(visibleViewport(body.current))
@@ -525,7 +523,7 @@ const MIN_H = 280
 
 /**
  * A window like the other floating windows: moved by its title bar, resized from its edges
- * and corners, brought to the front on click. Opens at 90% of the main area, centered;
+ * and corners, brought to the front on click. Opens at 90% of the viewport, centered;
  * double-click the title or use the button to maximize/restore.
  */
 function ViewerWindow({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
@@ -535,7 +533,7 @@ function ViewerWindow({ title, onClose, children }: { title: string; onClose: ()
   const [z, setZ] = useState(() => nextZ())
   const drag = useRef<{ edge: Edge | 'move'; x: number; y: number; start: Rect } | null>(null)
 
-  /** The area the window lives in (the main area, its offset parent). */
+  /** The viewport remains the window's offset parent when the right dock is open. */
   const area = () => {
     const p = ref.current?.offsetParent as HTMLElement | null
     return { w: p?.clientWidth ?? window.innerWidth, h: p?.clientHeight ?? window.innerHeight }

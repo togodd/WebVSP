@@ -184,11 +184,9 @@ try {
         native[file.path] = await reopenModel(context, origin, file.b64)
         native[file.path].sha256=createHash('sha256').update(Buffer.from(file.b64,'base64')).digest('hex')
       }
-      const projectEvidence=await api('/api/projects/'+project.id)
-      native.tasks=projectEvidence.tasks.filter(t=>t.task_type==='isolated_vspaero')
       const artifactIndex=await api(`/api/projects/${project.id}/artifacts`)
       native.sweeps=[]
-      for(const item of artifactIndex.filter(a=>['aero_result','native_analysis_json','mission_analysis_json','native_study_json','engineering_physics_json','pack_guidance_json'].includes(a.type))) {
+      for(const item of artifactIndex.filter(a=>['native_analysis_json','native_study_json','engineering_physics_json'].includes(a.type))) {
         const response=await fetch(`${backend}/api/artifacts/${item.id}/raw`, {signal:AbortSignal.timeout(30000)})
         const bytes=Buffer.from(await response.arrayBuffer())
         assert.ok(response.ok && bytes.length===item.size_bytes &&

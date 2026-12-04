@@ -1,5 +1,5 @@
 import type { IsolatedEngine } from './engine'
-import type { IsolatedStabilityResult, IsolatedSweepResult, WorkerRequest } from './types'
+import type { IsolatedStabilityResult, IsolatedSweepResult, SweepRequest } from './types'
 import { BASE, finite, near, sha256 } from './utils'
 
 export async function solverProducts(engine: IsolatedEngine): Promise<NonNullable<IsolatedSweepResult['products']>> {
@@ -16,7 +16,7 @@ export async function solverProducts(engine: IsolatedEngine): Promise<NonNullabl
   return products
 }
 
-export async function readStability(engine: IsolatedEngine, request: Extract<WorkerRequest, { kind: 'sweep' }>, digest: string,
+export async function readStability(engine: IsolatedEngine, request: SweepRequest & Required<Pick<SweepRequest, 'conditions'>>, digest: string,
   root: string, meshSha256: string, sweep: Record<string, string | number>, geometry: Record<string, string | number>): Promise<IsolatedStabilityResult> {
   const mode = request.stability_mode ?? '6dof'
   const flag = { '6dof': '-stab', pitch: '-acstab', adjoint: '-adjoint', roll_rate: '-pstab', pitch_rate: '-qstab', yaw_rate: '-rstab' }[mode]

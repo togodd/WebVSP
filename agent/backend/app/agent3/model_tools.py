@@ -20,22 +20,21 @@ from app.agent3.tools import ToolError
 ACTIONS = {
     'vsp_inspect': {'live': 'model_inspect', 'geometry': 'geometry_inspect',
         'candidate': 'design_candidate_inspect', 'candidates': 'design_candidate_list',
-        'assets': 'asset.list', 'artifact': 'artifact_get', 'runs': 'analysis_list', 'run': 'analysis_get_run',
+        'assets': 'asset.list', 'artifact': 'artifact_get',
         'contract': 'tool_contract'},
     'vsp_base': {'blank': 'design_new_base', 'live': 'design_snapshot'},
     'vsp_design': {'create': 'design_candidate_create', 'edit': 'design_component_edit'},
     'vsp_compare': {'candidates': 'design_candidate_compare'},
-    'flight_mechanics': {'physics':'physics_compute', 'constraints': 'constraint_analysis', 'mission': 'vsp_mission',
-        'dynamic_modes': 'vsp_dynamic_modes', 'tail_sizing': 'tail_sizing', 'priors': 'engineering_prior_catalog'},
+    'flight_mechanics': {'physics': 'physics_compute', 'dynamic_modes': 'vsp_dynamic_modes'},
     'engineering_math': {'atmosphere': 'atmosphere', 'calculate': 'calculate', 'hover_power': 'hover_power'},
     'workspace': {'list': 'workspace_list', 'read': 'workspace_read', 'mkdir': 'workspace_mkdir',
         'save_candidate': 'workspace_save_candidate', 'write_text': 'workspace_write_text',
         'plan_cleanup': 'workspace_plan_change', 'apply_cleanup': 'workspace_apply_change',
         'restore': 'workspace_restore', 'receipt': 'operation_get_receipt',
         'apply_live': 'design_candidate_apply', 'open_model': 'model_open'},
-    'knowledge': {'pack_catalog': 'pack.catalog', 'pack_load': 'pack.load', 'vision': 'vision.run', 'skill_load': 'skill.load', 'kb_search': 'kb.search', 'memory_propose': 'memory.propose'},
+    'knowledge': {'vision': 'vision.run', 'skill_load': 'skill.load', 'kb_search': 'kb.search', 'memory_propose': 'memory.propose'},
     'task_update': {'get': 'task_context', 'update': 'task_update', 'budget': 'task_budget',
-        'verify': 'evidence_verify', 'report': 'artifact_build_report'},
+        'report': 'artifact_build_report'},
 }
 DIRECT = ('vsp_python', 'vsp_analyze', 'vsp_trim', 'vsp_study', 'vsp_render', 'ask_user')
 
@@ -64,11 +63,11 @@ DESCRIPTIONS = {
     'vsp_base': 'Freeze blank or inspected live model as base_ref.',
     'vsp_design': 'Create from base_ref or edit candidate_ref; local refs follow add_geometry, without live apply.',
     'vsp_compare': 'Compare frozen candidates; deltas need matched evidence.',
-    'flight_mechanics': 'SI constraints, mission, physics(method,parameters); closure needs matched aero.',
+    'flight_mechanics': 'SI physics(method, parameters) and native dynamic modes.',
     'engineering_math': 'SI atmosphere, arithmetic with assignments, hover/OEI power.',
     'workspace': 'Read/write /work, cleanup; verify hashes; receipts after uncertain writes.',
-    'knowledge': 'Load skills, packs, references; run vision; search KB/sources; propose memory.',
-    'task_update': 'Read/patch task; one active stage max; budget needs task_id+approval; verify.',
+    'knowledge': 'Load skills and references; run vision; search KB/sources; propose memory.',
+    'task_update': 'Read/patch task; one active stage max; budget needs task_id+approval.',
     'vsp_python': 'Native Python on a frozen snapshot; declare max_solver_launches.',
     'vsp_analyze': 'Native analysis on a frozen snapshot; keep units, flag convergence vs exploration; contract has options.',
     'vsp_trim': 'Trim a frozen candidate to explicit targets; bounded runs.',
@@ -219,14 +218,6 @@ def _inline_single_use_definitions(schema):
     return result
 
 
-# These nested request records are rarely needed together. The model receives
-# their container types and can read any exact member via vsp_inspect contract.
-_ON_DEMAND_DEFINITIONS = {
-    'flight_mechanics': {'RotorConstraint', 'TransitionPoint', 'EmptyMassRegression'},
-    'task_update': {'CountCheck', 'GeometrySubject', 'ParameterCheck', 'RecordCheck', 'RunSubject'},
-}
-
-
 def _wire_schema(name, raw):
     schema = compact_schema(raw, outline=True)
     definitions = schema.pop('$defs', {})
@@ -258,9 +249,6 @@ def _wire_schema(name, raw):
                                {'required': ['profile'], 'properties': {'profile': {'type': 'object'}}}]},
         })
         operations['items'] = items
-    for member in _ON_DEMAND_DEFINITIONS.get(name, ()):
-        if member in definitions:
-            definitions[member] = {'type': 'object'}
     reachable = _reachable_definitions(schema, definitions)
     if reachable:
         schema['$defs'] = reachable

@@ -98,27 +98,3 @@ def test_stop_then_resume_rotates_task_and_executes_inspect_and_update(bench):
     tools = [event.payload for event in events if event.type == "tool_result"]
     assert [(item["tool"], item["ok"]) for item in tools] == [("asset.list", True), ("task_update", True)]
     assert "TASK_NOT_ACTIVE" not in str(events)
-
-
-def test_inactive_task_trips_circuit_breaker_on_second_denial(bench):
-    client, state, thread, tasks = bench
-    calls = []
-
-    def respond():
-        calls.append(len(calls) + 1)
-        if len(calls) == 1:
-            task = tasks.current(thread)
-            tasks.update(task["id"], status="stopped")
-        return _call("vsp_inspect", {"action": "assets"}, f"read_assets_{len(calls)}")
-
-    state.a3llm_override = _model(respond)
-    run_id = client.post(f"/api/agent3/threads/{thread}/turns",
-                         json={"text": "Inspect project assets"}).json()["run"]["id"]
-    run = _terminal(client, run_id)
-    assert run["status"] == "failed"
-    events = state.a3store.list_events(thread)
-    assert len(calls) == 2
-    assert any(event.type == "tool_result" and event.payload["data"]["code"] == "TASK_NOT_ACTIVE" for event in events)
-    error, = [event.payload for event in events if event.type == "error"]
-    assert error["code"] == "TASK_NOT_ACTIVE"
-    assert "Send a new instruction" in error["message"]

@@ -485,13 +485,16 @@ bool TryModelFiles( const Job &j )
                 return c == '-' || ( c >= '0' && c <= '9' ) || ( c >= 'a' && c <= 'f' );
             } );
         };
-        if ( !scratch( j.a, "-candidate.vsp3" ) || !scratch( j.b, "-expected.vsp3" ) )
+        const size_t separator = j.b.find( '\x1f' );
+        const string base_path = j.b.substr( 0, separator );
+        const string desired_name = separator == string::npos ? "" : j.b.substr( separator + 1 );
+        if ( !scratch( j.a, "-candidate.vsp3" ) || !scratch( base_path, "-expected.vsp3" ) || desired_name.size() > 4096 )
             return ParmWriteFailure( j.id, "Invalid Agent snapshot scratch path", "not_written", "null" );
         struct stat candidate_info{}, base_info{};
-        if ( lstat( j.a.c_str(), &candidate_info ) || lstat( j.b.c_str(), &base_info ) ||
+        if ( lstat( j.a.c_str(), &candidate_info ) || lstat( base_path.c_str(), &base_info ) ||
              !S_ISREG( candidate_info.st_mode ) || !S_ISREG( base_info.st_mode ) ||
              candidate_info.st_size <= 0 || base_info.st_size <= 0 ||
-             candidate_info.st_size > 3 * 1024 * 1024 || base_info.st_size > 3 * 1024 * 1024 )
+             candidate_info.st_size > 32 * 1024 * 1024 || base_info.st_size > 32 * 1024 * 1024 )
             return ParmWriteFailure( j.id, "Candidate or base snapshot is unavailable", "not_written", "null" );
         auto stale = [&]() {
             PublishResult( "{\"t\":\"result\",\"id\":" + std::to_string( j.id ) +
@@ -501,15 +504,24 @@ bool TryModelFiles( const Job &j )
         if ( j.value != static_cast<double>(g_Rev) ) return stale();
         const string name = vsp::GetVSPFileName();
         const bool dirty = g_Dirty;
+        const vector< string > selection = vsp::GetActiveGeoms();
+        std::unordered_map< string, bool > browser_branches;
+        if ( Vehicle *veh = VehicleMgr.GetVehicle() )
+            for ( const string &id : vsp::FindGeoms() )
+                if ( Geom *geom = veh->FindGeom( id ) )
+                    browser_branches.emplace( id, geom->m_GuiDraw.GetDisplayChildrenFlag() );
         const string path = "/tmp/webvsp-agent-design-base.vsp3";
         // Serialize using the same path as the original capture. This also picks up
         // native changes not yet observed by the model-event watcher (e.g. analysis settings).
         struct RemoveCopy { const string &path; ~RemoveCopy() { std::remove( path.c_str() ); } } cleanup{ path };
-        vsp::WriteVSPFile( path );
-        DrainedErrors captured = TakeWriteErrors();
-        vsp::SetVSP3FileName( name );
-        DrainedErrors restored = TakeWriteErrors();
-        if ( captured.had_errors || restored.had_errors )
+        auto capture = [&]( const string &restore_name ) {
+            vsp::WriteVSPFile( path );
+            DrainedErrors captured = TakeWriteErrors();
+            vsp::SetVSP3FileName( restore_name );
+            DrainedErrors restored = TakeWriteErrors();
+            return !captured.had_errors && !restored.had_errors;
+        };
+        if ( !capture( name ) )
             return ParmWriteFailure( j.id, "Unable to serialize the current model for comparison", "not_written", "null" );
         auto identical = []( const string &a, const string &b )
         {
@@ -526,32 +538,55 @@ bool TryModelFiles( const Job &j )
             if ( right ) fclose( right );
             return match;
         };
-        if ( j.value != static_cast<double>(g_Rev) || !identical( path, j.b ) ) return stale();
+        if ( j.value != static_cast<double>(g_Rev) || !identical( path, base_path ) ) return stale();
         if ( !BeginGuardedWrite() ) return;
-        auto load_copy = [&]( const string &source )
+        auto load_copy = [&]( const string &source, const string &file_name )
         {
             vsp::ClearVSPModel();
             if ( TakeWriteErrors().had_errors ) return false;
             vsp::ReadVSPFile( source );
             if ( TakeWriteErrors().had_errors ) return false;
-            vsp::SetVSP3FileName( name );
+            vsp::SetVSP3FileName( file_name );
             if ( TakeWriteErrors().had_errors ) return false;
             vsp::Update();
             return !TakeWriteErrors().had_errors;
         };
-        if ( !load_copy( j.a ) )
+        auto restore_browser = [&]() {
+            if ( Vehicle *veh = VehicleMgr.GetVehicle() )
+            {
+                for ( const auto &[id, open] : browser_branches )
+                    if ( Geom *geom = veh->FindGeom( id ) ) geom->m_GuiDraw.SetDisplayChildrenFlag( open );
+                vector< string > retained;
+                for ( const string &id : selection )
+                    if ( veh->FindGeom( id ) ) retained.push_back( id );
+                veh->SetActiveGeomVec( retained );
+            }
+        };
+        const string &applied_name = desired_name.empty() ? name : desired_name;
+        if ( !load_copy( j.a, applied_name ) )
         {
             // Only restore the snapshot taken by this very engine job. No other
             // engine or GUI job can run in the gap after the comparison.
-            const bool recovered = load_copy( path );
+            const bool recovered = load_copy( path, name );
+            if ( recovered ) restore_browser();
             Watch( "Candidate apply failed", true );
             g_Dirty = recovered ? dirty : true;
             return ParmWriteFailure( j.id, recovered ? "Candidate load failed; the base copy was restored" :
                 "Candidate load and base restore failed; inspect the current model", "unknown", "null" );
         }
         g_Dirty = true;
+        restore_browser();
+        // Capture before Watch publishes this replacement's revision and final guard result.
+        const bool captured = capture( applied_name ) && std::rename( path.c_str(), j.a.c_str() ) == 0;
         Watch( "Apply Agent candidate", true );
-        return Result( j.id, "", "{\"ok\":true}" );
+        Vehicle *veh = VehicleMgr.GetVehicle();
+        // Return the exact post-apply token and canonical bytes from this engine turn.
+        // A later page read could already include another manual edit.
+        if ( !veh || !veh->IsModelEpochValid() || !captured )
+            return ParmWriteFailure( j.id, "The candidate was loaded but the undo snapshot could not be confirmed", "unknown", "null" );
+        return Result( j.id, "", "{\"ok\":true,\"previousName\":" + Quote( name ) + ",\"epoch\":" + Quote( std::to_string( veh->GetModelEpoch() ) ) +
+            ",\"revision\":" + std::to_string( g_Rev ) + ",\"geometryCount\":" +
+            std::to_string( vsp::FindGeoms().size() ) + "}" );
     }
         }();
         return true;

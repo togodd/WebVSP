@@ -30,7 +30,6 @@ Identifier = Annotated[
 ]
 Number = Annotated[float, Field(allow_inf_nan=False)]
 GeometryField = Literal["dimensions", "sections", "parameters", "constraints"]
-RunField = Literal["inputs", "metrics", "artifacts", "cases"]
 _ROUTE_ERRORS = {
     "STALE_MODEL": "Call vsp_inspect(action=live) again and rediscover the geometry IDs.",
     "STALE_BASE": "Read the current model again and resubmit against the new snapshot.",
@@ -48,15 +47,7 @@ _ROUTE_ERRORS = {
     "BROWSER_TOOL_FAILED": "The browser did not complete the read. Reconnect and retry; change the scope instead of repeating the identical call.",
     "ENGINE_ERROR": "Read the model again or inspect it directly in the browser.",
 }
-_PAGE_SIZE = 20
 _MAX_TEXT_BYTES = 2 * 1024 * 1024
-
-
-class AnalysisCapture(BaseModel):
-    """An identity for the full frozen model/settings and the executing WASM build."""
-
-    snapshot_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
-    solver_build: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
 class Strict(BaseModel):
@@ -177,91 +168,6 @@ class AlphaSweep(Strict):
         raise ValueError(
             "Use equal endpoints for one point or increasing endpoints for multiple points."
         )
-
-
-class RunRef(Strict):
-    run_id: Identifier
-
-
-class RunList(Strict):
-    limit: int = Field(default=5, ge=1, le=20)
-    model_ref: Identifier | None = Field(
-        default=None,
-        description="Match the current model's exact snapshot digest before reusing results.",
-    )
-    required_metric: Literal["pitch_slope"] | None = Field(
-        default=None,
-        description="Only return completed runs with usable samples for this metric.",
-    )
-
-    @model_validator(mode="after")
-    def metric_requires_current_model(self):
-        if self.required_metric is not None and self.model_ref is None:
-            raise ValueError(
-                "Pass the current model_ref when looking for reusable metric results."
-            )
-        return self
-
-
-class RunGet(RunRef):
-    include: list[RunField] | None = Field(default=None, min_length=1, max_length=4)
-    cursor: Identifier | None = None
-    wait_seconds: int = Field(
-        default=0,
-        ge=0,
-        le=20,
-        description="Wait briefly for a running job before returning its current state.",
-    )
-
-
-class GeometrySubject(Strict):
-    kind: Literal["geometry"]
-    model_ref: Identifier
-    geometry_id: Identifier
-    section_id: Identifier | None = None
-
-
-class RunSubject(RunRef):
-    kind: Literal["analysis_run"]
-
-
-class ParameterCheck(Strict):
-    kind: Literal["parameter_value"]
-    parameter_ref: Identifier
-    expected: Number
-    tolerance: Annotated[Number, Field(ge=0)] = 0
-    unit: Identifier | None = Field(
-        default=None,
-        description="Use 'native' only for deliberate native-value comparison; physical units are not inferred.",
-    )
-
-
-class RecordCheck(Strict):
-    kind: Literal["results_present", "frozen_inputs", "best_ld"]
-
-
-class CountCheck(Strict):
-    kind: Literal["minimum_recorded_converged_cases"]
-    minimum: int = Field(ge=1, le=41)
-
-
-class EvidenceVerify(Strict):
-    subject: Annotated[GeometrySubject | RunSubject, Field(discriminator="kind")]
-    checks: list[ParameterCheck | RecordCheck | CountCheck] = Field(
-        min_length=1, max_length=16
-    )
-
-    @model_validator(mode="after")
-    def validate_scope(self):
-        if any(
-            isinstance(check, ParameterCheck)
-            != isinstance(self.subject, GeometrySubject)
-            for check in self.checks
-        ):
-            raise ValueError(
-                "Choose parameter_value checks for geometry or recorded analysis checks for an analysis_run."
-            )
-        return self
 
 
 class ReportBuild(Strict):
@@ -509,43 +415,6 @@ def _finite(value: Any) -> float | None:
         return float(value) if math.isfinite(value) else None
     except OverflowError:
         return None
-
-
-_COMPACT_SOLVER_KEYS = (
-    "AlphaStart",
-    "AlphaEnd",
-    "AlphaNpts",
-    "BetaStart",
-    "BetaEnd",
-    "BetaNpts",
-    "MachStart",
-    "MachEnd",
-    "MachNpts",
-    "ReCref",
-    "ReCrefEnd",
-    "ReCrefNpts",
-    "Vinf",
-    "Rho",
-    "Sref",
-    "bref",
-    "cref",
-    "Xcg",
-    "Ycg",
-    "Zcg",
-    "RefFlag",
-    "WakeNumIter",
-    "NCPU",
-    "GeomSet",
-    "ThinGeomSet",
-    "FixedWakeFlag",
-    "UseModeFlag",
-    "Symmetry",
-)
-
-MAX_LOG10_RESIDUAL_NOTE = (
-    "Residuals are a solver-quality signal, not a gate on reporting: "
-    "always publish the numbers with their residual."
-)
 
 
 def _sweep_consistency(cases: list[dict[str, Any]]) -> tuple[bool | None, list[str]]:

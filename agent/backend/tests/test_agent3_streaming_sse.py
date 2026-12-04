@@ -73,9 +73,10 @@ def test_persisted_append_wakes_sse_and_disconnect_unregisters(bench):
     asyncio.run(scenario())
 
 
-def test_native_stream_emits_deltas_and_resets_rejected_draft(bench):
+def test_native_stream_emits_deltas_and_persists_final_message(bench):
     client, store, thread_id = bench
-    release_draft, release_repair = Event(), Event()
+    release_draft = Event()
+    answer = "速度 20 m/s = 72 km/h，因为每秒一米等于每小时三点六公里。"
 
     class Model(BaseChatModel):
         @property
@@ -89,15 +90,11 @@ def test_native_stream_emits_deltas_and_resets_rejected_draft(bench):
             raise AssertionError("Expected LangGraph to invoke streaming")
 
         def _stream(self, messages, **kwargs):
-            if any("Deterministic delivery review" in str(message.content) for message in messages):
-                yield ChatGenerationChunk(message=AIMessageChunk(content="速度 20 m/s = 72 km/h。"))
-                assert release_repair.wait(5)
-            else:
-                yield ChatGenerationChunk(message=AIMessageChunk(
-                    content="", additional_kwargs={"reasoning_content": "Check dimensional consistency."},
-                ))
-                yield ChatGenerationChunk(message=AIMessageChunk(content="原始答案不正确。速度 20 m/s = 20 kt。请检查单位换算。"))
-                assert release_draft.wait(5)
+            yield ChatGenerationChunk(message=AIMessageChunk(
+                content="", additional_kwargs={"reasoning_content": "Check dimensional consistency."},
+            ))
+            yield ChatGenerationChunk(message=AIMessageChunk(content=answer))
+            assert release_draft.wait(5)
 
     client.app.state.agent.a3llm_override = Model()
 
@@ -112,16 +109,8 @@ def test_native_stream_emits_deltas_and_resets_rejected_draft(bench):
             reasoning = await read
             draft = await _read_until(frames, b"event: assistant_delta\n")
             assert b"Check dimensional consistency." in reasoning
-            assert "原始答案".encode() in draft
+            assert b"72 km/h" in draft
             release_draft.set()
-
-            reset = await _read_until(frames, b"event: stream_reset\n")
-            repaired = await _read_until(frames, b"event: assistant_delta\n")
-            assert b"final_repair" in reset
-            assert b"72 km/h" in repaired and "原始答案".encode() not in repaired
-            for frame in (reasoning, draft, reset, repaired):
-                assert b"\nid:" not in frame and frame.startswith(b"event:")
-            release_repair.set()
 
             final = await _read_until(frames, b"event: assistant_message\n")
             assert final.startswith(b"id: ") and b"72 km/h" in final
@@ -129,11 +118,10 @@ def test_native_stream_emits_deltas_and_resets_rejected_draft(bench):
             assert [event.seq for event in events] == list(range(1, len(events) + 1))
             assert not {"assistant_delta", "reasoning_delta", "stream_reset"}.intersection(event.type for event in events)
             assert [event.payload["content"] for event in events if event.type == "assistant_message"] == [
-                "速度 20 m/s = 72 km/h。"
+                answer
             ]
         finally:
             release_draft.set()
-            release_repair.set()
             if not read.done():
                 read.cancel()
                 await asyncio.gather(read, return_exceptions=True)

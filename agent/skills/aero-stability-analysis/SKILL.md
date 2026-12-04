@@ -8,7 +8,13 @@ allowed-tools: []
 # Aerodynamics and stability
 
 Use after a frozen snapshot exists and a flow, reference or stability question is explicit.
-First discover the nested contract with `flight_mechanics(action="physics", method="contract", parameters={"capability":"mission", ...})`; never use an internal Pack check name as a physics method. Keep `screening` and `native` evidence separate and record snapshot SHA, Sref/bref/cref, CG/moment reference, units, coverage, residuals and convergence.
+First discover the nested contract with `flight_mechanics(action="physics", method="contract", parameters={"capability":"mission", ...})`. Keep `screening` and `native` evidence separate and record snapshot SHA, Sref/bref/cref, CG/moment reference, units, coverage, residuals and convergence.
+
+For an existing `.vsp3`, inspect the saved VSPAERO geometry sets, reference and operating
+conditions first. Omit `conditions` to use the saved alpha grid and pass only requested
+overrides in `settings` or `flight_grid`. Report inherited and overridden values from
+the native receipt. Mode-based geometry or CG selection requires switching the model to
+sets before this workflow. In fixed-wake mode leave `WakeNumIter` unset.
 
 For a thin-only VLM, use `GeomSet=-1` and `ThinGeomSet=<lifting-only set>` with explicit
 `Sref/bref/cref` and `RefFlag=0`. Never put a thick fuselage/body into `GeomSet` for a
@@ -24,7 +30,7 @@ model and confirm `GeomSet=-1`, `ThinGeomSet=3` (or the actual lifting-only set)
 If those are already correct, inspect intersections and geometry before a new solve.
 Do not retry identical inputs or relax the residual gate.
 
-For candidate comparison, choose one explicit reference tuple (`Sref`, `bref`, `cref`, `Xcg`, `Ycg`, `Zcg`) for both candidates; do not recompute it separately from each wing. Use identical Mach, beta, Reynolds, speed, density and alpha conditions. When the user has not fixed sweep settings, start with a narrow grid around the intended operating point and `WakeNumIter=32`, `NumWakeNodes=16`; check every residual. Keep any user-specified grid and wake settings. If a point fails, do not compare its coefficients: inspect and rerun with a justified setting change only if the task allows it.
+For routine VLM sweeps use `WakeNumIter=16..32` (`24` for trim); values above 64 are rejected by the bounded WASM analysis contract rather than allowed to consume minutes of solver time. For candidate comparison, choose one explicit reference tuple (`Sref`, `bref`, `cref`, `Xcg`, `Ycg`, `Zcg`) for both candidates; do not recompute it separately from each wing. Use identical Mach, beta, Reynolds, speed, density and alpha conditions. When the user has not fixed sweep settings, start with a narrow grid around the intended operating point and `WakeNumIter=32`, `NumWakeNodes=16`; check every residual. Keep any user-specified grid and wake settings. If a point fails, do not compare its coefficients: inspect and rerun with a justified setting change only if the task allows it.
 
 Use `vsp_analyze` for bounded native analyses; `stability_mode="6dof"` returns native longitudinal, lateral and directional derivatives. For `vsp_trim`, use the zero-based control group index, explicit evaluation/residual limits and final CL/CMy checks. Use `vsp_study` for a capped grid. Keep same-snapshot mass properties and matching CG/moment reference for dynamics. Standard convergence is
 `log10(MaxResidual) <= -2` for every solve; exploratory thresholds remain exploratory.

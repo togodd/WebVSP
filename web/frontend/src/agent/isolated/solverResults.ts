@@ -1,12 +1,12 @@
 import type { IsolatedEngine } from './engine'
 import type { ModelQueries } from './model'
-import type { IsolatedSweepResult, SweepSettings, WorkerRequest } from './types'
+import type { IsolatedSweepResult, SweepSettings, SweepRequest } from './types'
 import { expectedFlightCases, expandedAxis, sameFlightCase } from './flightGrid'
 import { finite, near } from './utils'
 export async function readSweepResults(
   engine: IsolatedEngine,
   model: ModelQueries,
-  request: Extract<WorkerRequest, { kind: 'sweep' }>,
+  request: SweepRequest & Required<Pick<SweepRequest, 'conditions'>>,
   snapshotSha256: string,
   rootId: string,
   meshSha256: string,

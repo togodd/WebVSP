@@ -274,7 +274,7 @@ flowchart TD
 - **目标**：拆分 `design_tools.py`（1,504 行）、`engineering_tools.py`（1,240 行）、`agent3/api.py`（863 行）、`agent3/store.py`（789 行）。
 - **拆分方案**：
   - `app/agent3/design/`：`schemas.py`、`operations.py`、`comparison.py`、`tools.py`（原 `design_tools.py` 保留薄兼容导入或全部迁移）。
-  - `app/agent3/engineering/`：`schemas.py`、`inspection.py`、`analysis.py`、`quality.py`、`tools.py`。
+  - `app/agent3/engineering/` 包含检查与报告，原生分析位于 `app/agent3/design/analysis_tool.py`。
   - `app/agent3/routes/`：`threads.py`（会话/轮次/SSE/审批/问题）、`resources.py`（知识库/技能/资产/记忆/上传）、`provider.py`（模型配置/用量/校验/报告），由 `agent3/api.py` 聚合。
   - `app/agent3/persistence/`：按聚合拆出 `threads_repo.py`、`resources_repo.py`、`audit_repo.py`，统一复用 `store.py` 的连接与事务管理。
 - **验收**：`pytest -q` 全绿，且静态检查确认 backend 保持 0 循环依赖。

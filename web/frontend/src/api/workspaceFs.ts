@@ -41,7 +41,7 @@ export function createWorkspaceFs(dependencies: {
   }
 
   /** Engine file-system helpers used by the Python console and Agent workspace bridge. */
-  async function engineWriteFile(path: string, bytes: Uint8Array): Promise<void> {
+  async function engineWriteFile(path: string, bytes: Uint8Array, options?: { exclusive?: boolean }): Promise<void> {
     const vsp = await load()
     assertWorkspaceWritable()
     path = workspacePath(path)
@@ -55,10 +55,11 @@ export function createWorkspaceFs(dependencies: {
       parent = checkedWorkspacePath(vsp.FS, `${parent}/${part}`, { missingLeaf: true })
       vsp.FS.mkdirTree(parent)
     }
-    vsp.FS.writeFile(
-      checkedWorkspacePath(vsp.FS, path, { missingLeaf: true }),
-      new Uint8Array(bytes),
-    )
+    const target = checkedWorkspacePath(vsp.FS, path, { missingLeaf: true })
+    if (options?.exclusive && vsp.FS.analyzePath(target).exists) {
+      throw new WasmEngineError(409, 'The workspace file already exists.', 'not_written', null, 'FILE_EXISTS')
+    }
+    vsp.FS.writeFile(target, new Uint8Array(bytes))
     await persistWorkspaceNow()
   }
 

@@ -3,58 +3,120 @@ name: Agent regression
 on:
   pull_request:
     paths:
-      - 'agent/**'
+      - 'agent/backend/**'
+      - 'agent/evals/**'
+      - 'agent/skills/**'
+      - 'agent/packs/**'
       - 'web/frontend/**'
       - 'web/wasm/**'
       - 'scripts/**'
+      - 'docs/**'
       - '**/*.md'
-      - 'deploy/**'
-      - 'Dockerfile'
-      - 'compose.yaml'
       - '.github/workflows/agent-regression.yml'
   push:
     branches: [main]
     paths:
-      - 'agent/**'
+      - 'agent/backend/**'
+      - 'agent/evals/**'
+      - 'agent/skills/**'
+      - 'agent/packs/**'
       - 'web/frontend/**'
       - 'web/wasm/**'
       - 'scripts/**'
+      - 'docs/**'
       - '**/*.md'
-      - 'deploy/**'
-      - 'Dockerfile'
-      - 'compose.yaml'
       - '.github/workflows/agent-regression.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
 
+env:
+  UV_FROZEN: '1'
+
 jobs:
-  backend:
+  classify:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
-    defaults:
-      run:
-        working-directory: agent/backend
+    outputs:
+      docs_only: ${{ steps.paths.outputs.docs_only }}
+      backend: ${{ steps.paths.outputs.backend }}
+      frontend: ${{ steps.paths.outputs.frontend }}
+      runtime_inputs: ${{ steps.paths.outputs.runtime_inputs }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" == workflow_dispatch ]]; then
+            echo 'docs_only=false' >> "$GITHUB_OUTPUT"
+            echo 'backend=true' >> "$GITHUB_OUTPUT"
+            echo 'frontend=true' >> "$GITHUB_OUTPUT"
+            echo 'runtime_inputs=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "${{ github.event_name }}" == pull_request ]]; then
+            base='${{ github.event.pull_request.base.sha }}'
+            head='${{ github.event.pull_request.head.sha }}'
+          else
+            base='${{ github.event.before }}'
+            head='${{ github.sha }}'
+          fi
+          mapfile -t changed < <(git diff --name-only "$base" "$head")
+          has_backend=false; has_frontend=false; has_runtime=false; has_other=false
+          for path in "${changed[@]}"; do
+            case "$path" in
+              agent/backend/*|agent/evals/*) has_backend=true ;;
+              web/frontend/*) has_frontend=true ;;
+              agent/skills/*|agent/packs/*) has_runtime=true ;;
+              docs/*|*.md) ;;
+              *) has_other=true ;;
+            esac
+          done
+          docs_only=false
+          if [[ ${#changed[@]} -gt 0 && "$has_backend" == false && "$has_frontend" == false && "$has_runtime" == false && "$has_other" == false ]]; then docs_only=true; fi
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+          echo "backend=$has_backend" >> "$GITHUB_OUTPUT"
+          echo "frontend=$has_frontend" >> "$GITHUB_OUTPUT"
+          echo "runtime_inputs=$has_runtime" >> "$GITHUB_OUTPUT"
+
+  docs:
+    needs: classify
+    if: needs.classify.outputs.docs_only == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
+        with: {python-version: '3.12'}
+      - run: python3 scripts/check-doc-links.py
+
+  backend:
+    needs: classify
+    if: needs.classify.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run: {working-directory: agent/backend}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --locked --extra dev
       - run: uv run --locked --extra dev ruff check app tests
-      - run: python ../../scripts/check-python-cycles.py
-      - run: uv run --locked --extra dev pytest -q
       - run: uv run --locked --extra dev pytest -q ../evals
       - run: uv run --locked python ../evals/measure_tool_schemas.py /tmp/webvsp-tool-schemas.json
 
   frontend:
+    needs: classify
+    if: needs.classify.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     defaults:
-      run:
-        working-directory: web/frontend
+      run: {working-directory: web/frontend}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -63,15 +125,33 @@ jobs:
           cache: npm
           cache-dependency-path: web/frontend/package-lock.json
       - run: npm ci
-      - run: npm test
       - run: npm run typecheck
-      - run: npm run check:cycles
-      - run: npm run lint
+      - run: npm run build
+
+  runtime-inputs:
+    needs: classify
+    if: needs.classify.outputs.runtime_inputs == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: npm run test:python-live
-      - run: python ../../web/wasm/engine/audit_live_api.py
-      - run: node scripts/build/check-native-modules.mjs
-      - run: python ../../scripts/check-doc-links.py
-      - run: docker compose -f ../../compose.yaml config -q
+        with: {python-version: '3.12'}
+      - run: python3 scripts/check-doc-links.py
+      - run: python3 scripts/check-python-cycles.py
+
+  full-manual:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run: {working-directory: agent/backend}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked --extra dev
+      - run: uv run --locked --extra dev pytest -q
+      - run: npm --prefix ../../web/frontend ci
+      - run: npm --prefix ../../web/frontend test

@@ -1,18 +1,6 @@
 import { IsolatedEnginePool } from './isolated/pool'
-import type { DesignInspection,DesignOperation,IsolatedBlankBase,IsolatedDesignInspection,IsolatedDesignPreview,IsolatedDesignResult,IsolatedJob,IsolatedResult,IsolatedSweepConditions,IsolatedSweepResult,Snapshot,SweepSettings,WorkerOptions,WorkerRequest } from './isolated/types'
+import type { DesignInspection,DesignOperation,IsolatedBlankBase,IsolatedDesignInspection,IsolatedDesignPreview,IsolatedDesignResult,IsolatedJob,IsolatedResult,Snapshot,WorkerOptions,WorkerRequest } from './isolated/types'
 export type * from './isolated/types'
-
-/** Run a steady alpha sweep in a disposable worker with its own engine, filesystem and ResultsMgr. */
-export function runIsolatedSweep(
-  snapshot: Snapshot, conditions: IsolatedSweepConditions, options: WorkerOptions & { settings?: SweepSettings } = {},
-): Promise<IsolatedSweepResult> {
-  const { alpha_start_deg: start, alpha_end_deg: end, alpha_points: points } = conditions
-  if (!Number.isFinite(start) || !Number.isFinite(end) || start < -180 || end > 180 ||
-      !Number.isInteger(points) || points < 1 || points > 41 || (points === 1 ? start !== end : start >= end)) {
-    return Promise.reject(new Error('Invalid alpha sweep grid'))
-  }
-  return runIsolatedJob<IsolatedSweepResult>(snapshot, { kind: 'sweep', conditions: { ...conditions }, settings: options.settings, products: options.products }, options)
-}
 
 /** Build and serialize a candidate without accessing the live engine or running a solver. */
 export function buildIsolatedDesign(snapshot: Snapshot, operations: DesignOperation[], options: WorkerOptions = {}) {
@@ -46,7 +34,7 @@ export function captureBlankDesignBase(options: WorkerOptions = {}) {
 }
 
 function runIsolatedJob<T extends IsolatedResult>(snapshot: Snapshot, job: IsolatedJob, options: WorkerOptions): Promise<T> {
-  const timeoutMs = options.timeoutMs ?? (job.kind === 'sweep' ? 180_000 : 35_000)
+  const timeoutMs = options.timeoutMs ?? 35_000
   const { signal } = options
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted()
@@ -72,7 +60,7 @@ function runIsolatedJob<T extends IsolatedResult>(snapshot: Snapshot, job: Isola
     const assets = new URL(import.meta.env.BASE_URL, window.location.href).href
     const bytes = new Uint8Array(snapshot.bytes)
     const request: WorkerRequest = { ...job, bytes, name: snapshot.name, assets }
-    const solver = ['sweep', 'comp_mass', 'native_analysis'].includes(job.kind) || job.kind === 'python' && job.solver
+    const solver = job.kind === 'native_analysis' || job.kind === 'python' && job.solver
     const policy = solver ? { lane: 'solver', recycleAfter: 6 } as const : { lane: 'design', recycleAfter: 8 } as const
     void pool.run(request, timeoutMs, signal, options.onProgress, policy).then(result => resolve(result as T), reject)
   })

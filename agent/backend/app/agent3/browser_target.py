@@ -34,8 +34,15 @@ READ_ONLY_CALLS = frozenset({
     "engineering_design_python",
     "engineering_model_inspect", "engineering_geometry_inspect", "engineering_geometry_inspect_v1",
     "engineering_design_candidate_inspect", "engineering_design_snapshot_read",
-    "engineering_design_solver_build", "engineering_analysis_build", "engineering_analysis_status",
+    "engineering_design_solver_build",
     "agent_workspace_list", "agent_workspace_read", "agent_operation_get_receipt",
+})
+
+
+ISOLATED_BROWSER_CALLS = frozenset({
+    "engineering_design_blank_base", "engineering_design_candidate_create",
+    "engineering_design_candidate_inspect", "engineering_design_native_analysis",
+    "engineering_design_python", "engineering_design_study", "engineering_design_render_views",
 })
 
 
@@ -72,6 +79,12 @@ def call_browser(state: Any, session_id: str | None, project_id: str, run_id: st
         transport_code = ("HOST_TIMEOUT" if timed_out else "BROWSER_TOOL_FAILED"
                           if isinstance(error, CallError) else "HOST_OFFLINE")
         possibly_dispatched = not isinstance(error, HostError) or error.possibly_dispatched
+        if possibly_dispatched and transport_code == "HOST_OFFLINE" and api in ISOLATED_BROWSER_CALLS:
+            raise ToolError(
+                "The browser disconnected before returning the isolated job receipt. Completed artifacts remain available.",
+                code="ISOLATED_INTERRUPTED", effect_state="no_change", stage="transport",
+                next_action="Reconnect WebVSP and explicitly rerun the unfinished job on its frozen input.",
+            ) from error
         if possibly_dispatched and api not in READ_ONLY_CALLS:
             if api == "agent_workspace_write_bytes":
                 code = "OUTCOME_UNKNOWN" if transport_code == "HOST_OFFLINE" else transport_code

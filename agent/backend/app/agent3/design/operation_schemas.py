@@ -18,7 +18,7 @@ _NACA4 = re.compile(r"^(?:00|[1-9][1-9])(?:0[1-9]|[1-9][0-9])$")
 
 def _naca_code(value: str) -> str:
     """Validate a NACA designation, naming the real limitation when it is not four digits."""
-    text = str(value).strip()
+    text = re.sub(r"^naca(?:4:|-|\s+)", "", str(value).strip(), flags=re.IGNORECASE).strip()
     if _NACA4.fullmatch(text):
         return text
     if re.fullmatch(r"\d{5}", text):

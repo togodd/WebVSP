@@ -2,7 +2,6 @@ import { expect, it } from 'vitest'
 import type { IsolatedEngine } from './engine'
 import type { ModelQueries } from './model'
 import { readSweepResults } from './solverResults'
-import type { WorkerRequest } from './types'
 
 const setup = [
   'AoA = 0',
@@ -68,7 +67,7 @@ it('keeps a single-point inviscid polar when native L/D is 0/0', async () => {
   const result = await readSweepResults(
     mock,
     { call: mock.call } as unknown as ModelQueries,
-    { kind: 'sweep', conditions: { alpha_start_deg: 0, alpha_end_deg: 0, alpha_points: 1 }, settings: {}, name: 'Case' } as Extract<WorkerRequest, { kind: 'sweep' }>,
+    { conditions: { alpha_start_deg: 0, alpha_end_deg: 0, alpha_points: 1 }, settings: {}, name: 'Case' },
     'a'.repeat(64),
     'root',
     'b'.repeat(64),

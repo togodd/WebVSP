@@ -5,7 +5,6 @@ import { IsolatedEnginePool } from './isolated/pool'
 const mocks = vi.hoisted(() => ({ read: vi.fn(), workspace: vi.fn(), design: vi.fn() }))
 vi.mock('./engineeringBridge', () => ({ runEngineeringRead: mocks.read }))
 vi.mock('./workspaceBridge', () => ({ runAgentWorkspace: mocks.workspace }))
-vi.mock('./analysisBridge', () => ({ runAgentAnalysis: vi.fn() }))
 vi.mock('./designBridge', () => ({ runAgentDesign: mocks.design }))
 vi.mock('../python/pythonConsole', () => ({ runInConsole: vi.fn() }))
 vi.mock('../api/wasmEngine', () => ({ getEngineSessionId: () => 'session' }))

@@ -1,6 +1,0 @@
-{
-  "method_assumptions": {
-    "wave_mach_min": 1.2,
-    "wave_mach_min_class": "method_admission_policy_matches_native_mission_consumer"
-  }
-}

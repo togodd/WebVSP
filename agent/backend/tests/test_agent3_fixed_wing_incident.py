@@ -1,26 +1,20 @@
 """Deterministic replay of the fixed-wing incident, with disposable stores."""
 
 import json
-import re
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from jsonschema import Draft202012Validator
-from langchain.agents.middleware.types import ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage, HumanMessage
-from langchain_openai import ChatOpenAI
 
 from app.agent3.langchain_engine import _tool_from_spec
 from app.agent3.model_tools import (
-    ProviderSchemaMiddleware, model_specs, provider_tool_schema, resolve_call,
+    model_specs, provider_tool_schema, resolve_call,
 )
 from app.agent3.models import ToolCall
 from app.agent3.store import AgentStore
 from app.agent3.task_state import EngineeringTaskStore
 from app.agent3.task_tools import register_task_tools
-from app.agent3.task_middleware import BudgetedSummarization
-from app.agent3.text_tool_calls import TextToolCallMiddleware
 from app.agent3.tools import Registry, ToolError
 from tests.test_agent3_tool_contracts import registry
 
@@ -41,24 +35,6 @@ def wire(reg, name):
 
 def resolve(reg, name, arguments):
     return resolve_call(reg, ToolCall(name=name, arguments=arguments))
-
-
-def test_prior_catalogue_rejects_mission_only_fields(tools):
-    args = {'action': 'priors', 'aircraft_class': 'ga'}
-    with pytest.raises(ToolError) as error:
-        resolve(tools, 'flight_mechanics', args)
-    assert error.value.data['code'] == 'INVALID_ARGUMENT'
-    assert not wire(tools, 'flight_mechanics').is_valid(args)
-    assert 'mission' in error.value.data['next_action']
-
-
-def test_mission_missing_fields_agree_across_contracts(tools):
-    args = {'action': 'mission', 'aircraft_class': 'ga', 'initial_mtow_kg': 600}
-    with pytest.raises(ToolError) as error:
-        resolve(tools, 'flight_mechanics', args)
-    assert error.value.data['code'] == 'INVALID_ARGUMENT'
-    assert not wire(tools, 'flight_mechanics').is_valid(args)
-    assert 'maximum_mtow_kg' in error.value.data['required']
 
 
 def edit(tools, operations):
@@ -106,45 +82,6 @@ def malformed_message():
     ]}, response_metadata={'finish_reason': 'length'})
 
 
-def test_invalid_tool_call_is_bounded_before_summary_and_openai_payload(tmp_path, monkeypatch, malformed_message):
-    monkeypatch.setenv('WEBVSP_AGENT_TRACE_AUDIT', '0')
-    store = AgentStore(tmp_path / 'agent.db')
-    thread = store.create_thread('incident')
-    owner = SimpleNamespace(store=store, _thread_id=thread.id, _project_id=thread.project_id, _request_text='Replay')
-    captured = []
-    def invoke(prompt, **_):
-        captured.extend(prompt)
-        return AIMessage(content='summary')
-    assert BudgetedSummarization(owner, SimpleNamespace(invoke=invoke))([malformed_message]) == 'summary'
-    message = next(message for message in captured if isinstance(message, AIMessage))
-    assert len(message.invalid_tool_calls[0]['args']) <= 512
-    adapter = ChatOpenAI(api_key='test-only')
-    payload = adapter._get_request_payload(captured)
-    assert 'z' * 513 not in repr(payload)
-
-
-DSML = ('<｜DSML｜calls><｜DSML｜invoke name="flight_mechanics">'
-        '<｜DSML｜parameter name="action" string="true">priors</｜DSML｜parameter>'
-        '</｜DSML｜invoke></｜DSML｜calls>')
-
-
-def test_dsml_recovery_with_provider_schema_middleware_first(tools):
-    request = ModelRequest(model=None, messages=[HumanMessage('Read priors')], tools=[provider_tool(tools, 'flight_mechanics')])
-    response = ProviderSchemaMiddleware().wrap_model_call(request, lambda request:
-        TextToolCallMiddleware().wrap_model_call(request, lambda _: ModelResponse(result=[AIMessage(content=DSML)])))
-    recovered, = response.result[0].tool_calls
-    assert resolve(tools, recovered['name'], recovered['args']).name == 'engineering_prior_catalog'
-
-
-def test_dsml_recovery_accepts_base_tool_surface(tools):
-    request = ModelRequest(model=None, messages=[HumanMessage('Read priors')], tools=[provider_tool(tools, 'flight_mechanics')])
-    response = TextToolCallMiddleware().wrap_model_call(
-        request, lambda _: ModelResponse(result=[AIMessage(content=DSML)]))
-    recovered, = response.result[0].tool_calls
-    assert recovered['name'] == 'flight_mechanics' and recovered['args'] == {'action': 'priors'}
-    assert resolve(tools, recovered['name'], recovered['args']).name == 'engineering_prior_catalog'
-
-
 @pytest.fixture
 def empty_thin_set_replay():
     common = {'snapshot_ref': 'synthetic-fixed-wing', 'options': {'analysis': 'vspaero_sweep',
@@ -166,28 +103,6 @@ def test_empty_thin_set_replay_preserves_omission_and_unknown_start_count(tools,
         assert settings == ({'ThinGeomSet': 3, 'GeomSet': -1} if index == 0 else {'ThinGeomSet': 3})
         assert attempt['receipt'] == {'ok': False, 'error': 'ErrnoError 44'}
         assert attempt['solver_launches'] is None
-
-
-def test_concept_skill_recipes_match_wire_and_execute(tools):
-    recipe = Path(__file__).resolve().parents[2] / 'skills/aircraft-concept-design/references/recipes.md'
-    source = recipe.read_text(encoding='utf-8')
-    examples = re.findall(r'Recipe: (\w+)\([^\n]+\)\n```json\n(.*?)\n```', source, re.DOTALL)
-    assert {json.loads(raw)['action'] for _, raw in examples} == {'constraints', 'mission', 'blank'}
-    for name, raw in examples:
-        args = json.loads(raw)
-        assert wire(tools, name).is_valid(args)
-        call = resolve(tools, name, args)
-        if name == 'flight_mechanics':
-            result = tools.execute(call, 'thread')
-            assert result.ok, result
-            invalid = json.loads(raw)
-            if args['action'] == 'mission':
-                del invalid['segments'][0]['propulsion_ref']
-            else:
-                del invalid['operating_points'][0]['altitude_m']
-            assert not wire(tools, name).is_valid(invalid)
-            with pytest.raises(ToolError):
-                resolve(tools, name, invalid)
 
 
 @pytest.mark.parametrize(('operation', 'required'), [
@@ -345,8 +260,7 @@ def test_streamed_invalid_call_is_bounded_in_actual_next_request_and_checkpoint(
     assert {call['id'] for call in assistant['tool_calls']} == {'good', 'bad'}
     receipts = {message['tool_call_id']: json.loads(message['content'])
                 for message in second if message['role'] == 'tool'}
-    assert receipts['bad']['code'] == 'MALFORMED_TOOL_CALL'
-    assert receipts['bad']['_truncated_chars'] == len(raw)
+    assert receipts['bad']['data']['code'] == 'MALFORMED_TOOL_CALL'
     assert receipts['good']['data']['assigned'] == {'CL': .495, 'LD': 12.45}
     assert 'expression' not in receipts['good']['data']
 
@@ -364,104 +278,6 @@ def test_streamed_invalid_call_is_bounded_in_actual_next_request_and_checkpoint(
     results = [event.payload for event in state.a3store.list_events(thread.id) if event.type == 'tool_result']
     assert sum(result['ok'] for result in results) == 1
     assert sum((result.get('data') or {}).get('code') == 'MALFORMED_TOOL_CALL' for result in results) == 1
-
-
-def test_legacy_checkpoint_is_read_bounded_without_rewriting_bytes(incident_app, malformed_message):
-    from langgraph.checkpoint.base import empty_checkpoint
-    from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
-
-    _, state, thread = incident_app
-    saver = state.a3checkpointer
-    checkpoint = empty_checkpoint()
-    checkpoint['channel_values'] = {'messages': [malformed_message]}
-    kind, raw = JsonPlusSerializer().dumps_typed(checkpoint)
-    assert b'z' * 17_000 in raw
-    with saver.lock, saver.conn:
-        saver.setup()
-        saver.conn.execute('INSERT INTO checkpoints (thread_id,checkpoint_id,type,checkpoint) VALUES (?,?,?,?)',
-                           (thread.id, checkpoint['id'], kind, raw))
-    loaded = saver.get_tuple({'configurable': {'thread_id': thread.id}})
-    message = loaded.checkpoint['channel_values']['messages'][0]
-    assert len(message.invalid_tool_calls[0]['args']) <= 512
-    raw_copy = message.additional_kwargs['tool_calls'][0]['function']['arguments']
-    assert len(raw_copy) <= 512 and json.loads(raw_copy)['_truncated_chars'] > 17_000
-    with saver.lock:
-        assert saver.conn.execute('SELECT checkpoint FROM checkpoints WHERE thread_id=?',
-                                  (thread.id,)).fetchone()[0] == raw
-
-
-def test_malformed_only_stream_stops_with_bounded_retries(incident_app, monkeypatch, malformed_message):
-    from tests.test_agent3_task_resume import _terminal
-
-    client, state, thread = incident_app
-    raw = malformed_message.invalid_tool_calls[0]['args']
-
-    def respond(_):
-        return {'role': 'assistant', 'tool_calls': [{
-            'index': 0, 'id': 'reused', 'type': 'function',
-            'function': {'name': 'engineering_math', 'arguments': raw},
-        }]}, 'length'
-
-    requests, transport = provide_openai(monkeypatch, state, respond)
-    with transport:
-        run = client.post(f'/api/agent3/threads/{thread.id}/turns', json={'text': 'Calculate lift'}).json()['run']['id']
-        assert _terminal(client, run)['status'] == 'cancelled'
-    assert len(requests) == 4
-    assert all('z' * 513 not in repr(payload) for payload in requests)
-    task = EngineeringTaskStore(state.a3store).current(thread.id)
-    assert task['status'] == 'blocked' and task['budget']['model_used'] == 4
-    assert task['budget']['tool_used'] == 0
-    events = state.a3store.list_events(thread.id)
-    assert not any(event.type == 'tool_call' for event in events)
-    rejected = [event.payload['call_id'] for event in events if event.type == 'tool_result'
-                and (event.payload.get('data') or {}).get('code') == 'MALFORMED_TOOL_CALL']
-    assert len(set(rejected)) == len(rejected) == 4
-
-
-def dsml(name, args):
-    parameters = ''.join(f'<｜DSML｜parameter name="{key}" string="{str(isinstance(value, str)).lower()}">'
-                         f'{value if isinstance(value, str) else json.dumps(value)}</｜DSML｜parameter>'
-                         for key, value in args.items())
-    return (f'<｜DSML｜function_calls><｜DSML｜invoke name="{name}">{parameters}'
-            '</｜DSML｜invoke></｜DSML｜function_calls>')
-
-
-def test_dsml_in_actual_agent_validates_permissions_approval_and_usage(incident_app, monkeypatch):
-    from langgraph.types import Command
-
-    from app.agent3.langchain_engine import LangChainRuntime
-
-    _, state, thread = incident_app
-    store = state.a3store
-    store.save_permission_policy(thread.project_id, {'workspace_write': 'deny'})
-    tasks = EngineeringTaskStore(store)
-    task = tasks.ensure_task(thread.id, thread.project_id, 'Validate DSML')
-    runtime = LangChainRuntime(state, store)
-    runtime._run_id = None
-    runtime._browser_binding = True
-    runtime.browser_call = lambda *_: pytest.fail('Denied DSML must not reach the browser')
-    replies = iter([
-        dsml('flight_mechanics', {'action': 'priors', 'aircraft_class': 'ga'}),
-        dsml('workspace', {'action': 'mkdir', 'path': '/work/denied'}),
-        dsml('task_update', {'action': 'budget', 'task_id': task['id'], 'analysis_limit': 13, 'reason': 'Fixture'}),
-        'The budget review completed.',
-    ])
-    requests, transport = provide_openai(monkeypatch, state, lambda _: ({'role': 'assistant', 'content': next(replies)}, 'stop'))
-    agent, _ = runtime._agent(thread, thread.project_id)
-    config = {'configurable': {'thread_id': thread.id}}
-
-    with transport:
-        paused = agent.invoke({'messages': [HumanMessage('Validate DSML policy and budget')]}, config)
-        interruption, = paused['__interrupt__']
-        assert interruption.value['name'] == 'task_update'
-        assert tasks.current(thread.id)['budget']['analysis_limit'] != 13
-        agent.invoke(Command(resume={interruption.id: {'type': 'approve'}}), config)
-    budget = tasks.current(thread.id)['budget']
-    assert (budget['analysis_limit'], budget['model_used'], budget['tool_used']) == (13, 4, 2)
-    assert all(request['tools'] and request['tools'][0]['type'] == 'function' for request in requests)
-    codes = [json.loads(message['content']).get('data', {}).get('code')
-             for message in requests[-1]['messages'] if message['role'] == 'tool']
-    assert 'INVALID_ARGUMENT' in codes and 'PERMISSION_DENIED' in codes
 
 
 @pytest.mark.parametrize('output_field', ['max_completion_tokens', 'max_tokens', None])
@@ -483,115 +299,3 @@ def test_provider_output_limit_uses_configured_wire_field(monkeypatch, output_fi
         state.a3clients['fixture'].close()
     fields = {key: payload[key] for key in ('max_tokens', 'max_completion_tokens') if key in payload}
     assert fields == ({output_field: 12288} if output_field else {})
-
-
-def test_invalid_duplicates_never_replace_a_valid_long_call_or_raw_copy(malformed_message):
-    from app.agent3.malformed_calls import bounded_tool_history
-
-    raw_invalid = malformed_message.invalid_tool_calls[0]['args']
-    legal = {'coordinates': [[index, .1, 0] for index in range(2000)]}
-    raw_legal = json.dumps(legal)
-    valid_call = {'name': 'vsp_design', 'id': 'bad', 'args': legal}
-    msg = malformed_message.model_copy(update={
-        'tool_calls': [valid_call],
-        'additional_kwargs': {'tool_calls': [
-            {'id': 'bad', 'function': {'name': 'vsp_design', 'arguments': raw_legal}},
-            {'id': 'bad', 'function': {'name': 'vsp_python', 'arguments': raw_invalid}},
-            {'id': 'bad', 'function': {'name': 'vsp_python', 'arguments': raw_invalid}},
-        ]},
-    })
-    bounded = bounded_tool_history([msg])
-    message, failure = bounded
-    assert message.tool_calls == [valid_call] and len(raw_legal) > 17_000
-    first, *duplicates = message.additional_kwargs['tool_calls']
-    assert first['function']['arguments'] == raw_legal
-    assert all(len(item['function']['arguments']) <= 512 for item in duplicates)
-    assert failure.tool_call_id == message.invalid_tool_calls[0]['id'] != 'bad'
-    assert bounded_tool_history(bounded) == bounded
-
-
-def test_twelve_equivalent_empty_set_replays_dispatch_twice_and_release_budgets(tmp_path):
-    from types import SimpleNamespace
-
-    from langchain_core.messages import ToolMessage
-
-    from app.agent3.models import ToolResult, ToolSpec
-    from app.agent3.store import AgentStore
-    from app.agent3.task_middleware import EngineeringContextMiddleware
-    from app.agent3.task_state import EngineeringTaskStore
-
-    store = AgentStore(tmp_path / 'replay.db')
-    thread = store.create_thread('Replay')
-    tasks = EngineeringTaskStore(store)
-    task = tasks.ensure_task(thread.id, thread.project_id, 'Replay empty Set 3')
-    dispatches = []
-
-    def analyze(request):
-        dispatches.append(request.tool_call['args'])
-        data = {
-            'code': 'EMPTY_GEOM_SET', 'stage': 'preflight', 'retryable': False,
-            'effect_state': 'no_change', 'solver_launches': 0, 'solver_usage_verified': True,
-            'analysis_launches': 0, 'analysis_usage_verified': True,
-            'diagnostic': {'GeomSet': -1, 'ThinGeomSet': 3, 'set_count': 1},
-            'next_action': 'Add the wing and tails to named thin set 3 or choose a nonempty set.',
-        }
-        return ToolMessage(content=json.dumps({'ok': False, **data}), tool_call_id=request.tool_call['id'],
-                           name='vsp_analyze', status='error',
-                           artifact={'ok': False, 'tool': 'vsp_analyze', 'data': data})
-
-    registry = __import__('app.agent3.tools', fromlist=['Registry']).Registry()
-    registry.register(ToolSpec(
-        name='vsp_analyze', description='native analysis', family='test', effect='artifact',
-        parameters={'type': 'object', 'properties': {
-            'snapshot_ref': {'type': 'string'}, 'options': {'type': 'object'},
-            'analyses': {'type': 'array', 'items': {'type': 'string'}}},
-            'required': ['snapshot_ref', 'options']},
-    ), lambda args: (_ for _ in ()).throw(AssertionError('Direct handler must not run')))
-    registry.register(ToolSpec(
-        name='task_budget', description='budget', family='test', effect='write',
-        parameters={'type': 'object', 'properties': {'task_id': {'type': 'string'},
-            'analysis_limit': {'type': 'integer'}, 'reason': {'type': 'string'}},
-            'required': ['task_id', 'analysis_limit', 'reason']},
-    ), lambda args: ToolResult(call_id='', ok=True, summary='changed'))
-    owner = SimpleNamespace(store=store, _thread_id=thread.id, _project_id=thread.project_id,
-                            _run_id='run-0', _request_text='Replay', registry=registry, tasks=tasks,
-                            _browser_session='session', _browser_run='browser-run',
-                            publish_task=lambda: None)
-    middleware = EngineeringContextMiddleware(owner)
-    common = {'snapshot_ref': 'synthetic-fixed-wing', 'options': {
-        'analysis': 'vspaero_sweep',
-        'conditions': {'alpha_start_deg': 0, 'alpha_end_deg': 4, 'alpha_points': 3},
-        'settings': {'ThinGeomSet': 3},
-    }}
-    for index in range(12):
-        owner._run_id = f'run-{index}'
-        args = json.loads(json.dumps(common))
-        if index == 0:
-            args['options']['settings']['GeomSet'] = -1
-        request = SimpleNamespace(tool_call={'id': f'call-{index}', 'name': 'vsp_analyze', 'args': args})
-        reply = middleware.wrap_tool_call(request, analyze if index < 2 else lambda _: (_ for _ in ()).throw(
-            AssertionError('Dispatcher must be pre-empted after two documented failures')))
-        payload = json.loads(reply.content)
-        assert payload['ok'] is False
-        if index < 2:
-            assert payload['code'] == 'EMPTY_GEOM_SET'
-        else:
-            assert payload['code'] == 'DUPLICATE_FAILURE'
-            assert payload['cached_failure'] is True
-    assert len(dispatches) == 2
-    budget = tasks.get(task['id'])['budget']
-    assert budget['tool_used'] == 2
-    assert budget['analysis_used'] == 0
-    assert budget['solver_used'] == 0
-    # A larger budget approval is refused before reservation while the deterministic repair is pending.
-    budget_request = SimpleNamespace(tool_call={'id': 'budget-1', 'name': 'task_update', 'args': {
-        'action': 'budget', 'task_id': task['id'], 'analysis_limit': 20,
-        'reason': 'Retry the same request'}})
-    refused = middleware.wrap_tool_call(budget_request, lambda _: (_ for _ in ()).throw(
-        AssertionError('Budget change must not dispatch')))
-    assert json.loads(refused.content)['code'] == 'BUDGET_REPAIR_REQUIRED'
-    assert tasks.get(task['id'])['budget']['analysis_limit'] == 12
-    print(json.dumps({'requests': 12, 'dispatches': len(dispatches),
-                      'tool_used': budget['tool_used'], 'analysis_used': budget['analysis_used'],
-                      'solver_used': budget['solver_used'], 'python_used': budget['python_used'],
-                      'budget_approvals': 0}, sort_keys=True))

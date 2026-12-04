@@ -1,10 +1,14 @@
 import { create } from 'zustand'
 import { decodeMesh } from '../api/mesh'
 import type { BBox } from '../api/types'
+import type { ApplyBase, ApplyMode } from './candidateApply'
 
 export interface CandidateSnapshot {
   snapshot_sha256: string
   candidate_ref?: string
+  applyMode?: ApplyMode
+  applyBase?: ApplyBase
+  rebased?: boolean
   /** Present for small inline snapshots; large ones stay in the tab cache. */
   snapshot_base64?: string
 }

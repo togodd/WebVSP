@@ -9,7 +9,7 @@ import { nativeInputOverrides, verifyNativeInputs, verifyParasiteFlow } from './
 const analyses = { parasite_drag: 'ParasiteDrag', wave_drag: 'WaveDrag', blade_element: 'BladeElement',
   geometry_check: 'GeometryAnalysis', surface_intersection: 'SurfaceIntersection', fea_mesh: 'FeaMeshAnalysis', export_cad: 'DegenGeom', planar_slice: 'PlanarSlice', projection: 'Projection', degen_geom: 'DegenGeom', surface_patches: 'SurfacePatches', degen_geom_mesh: 'DegenGeomMesh' } as const
 
-export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, options: NativeAnalysisOptions): Promise<IsolatedNativeAnalysis> {
+export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, options: NativeAnalysisOptions, caseLimit = 41): Promise<IsolatedNativeAnalysis> {
   const { call, fs } = engine
   if (options.analysis === 'vspaero_stability' && [options.flight_grid?.beta_deg, options.flight_grid?.mach, options.flight_grid?.reynolds].some(axis => (axis?.length ?? 1) > 1)) throw new Error('Stability requires scalar Beta/Mach/Reynolds; use vspaero_sweep for Cartesian flow grids')
   if (options.flight_grid?.control) {
@@ -40,7 +40,7 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
         if (actual !== delta) throw new Error('Control deflection did not read back')
       }
       const single = { ...options, flight_grid: { ...grid, control: undefined } }
-      const result = await runNativeAnalysis(engine, digest, single)
+      const result = await runNativeAnalysis(engine, digest, single, Math.floor(caseLimit / deltas.length))
       solverLaunches += result.solver_launches ?? 0
       runs.push({ control: grid.control ? { group_index: grid.control.group_index, deflection_deg: delta } : null,
         data: result.data, effective_inputs: result.effective_inputs, warnings: result.warnings })
@@ -55,11 +55,8 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
   }
   const warnings = ['Raw native results in the configured model and analysis units. This receipt does not certify mesh quality, convergence, aircraft performance or structural strength.']
   if (options.analysis === 'vspaero_sweep' || options.analysis === 'vspaero_stability') {
-    const grid = options.conditions
-    if (!grid || !finite(grid.alpha_start_deg) || !finite(grid.alpha_end_deg) || grid.alpha_start_deg < -180 || grid.alpha_end_deg > 180 || !Number.isInteger(grid.alpha_points) || grid.alpha_points < 1 || grid.alpha_points > 41 ||
-        (grid.alpha_points === 1 ? grid.alpha_start_deg !== grid.alpha_end_deg : grid.alpha_start_deg >= grid.alpha_end_deg)) throw new Error('Invalid VSPAERO alpha grid')
-    const result = await runSweep(engine, createModelQueries(call), { kind: 'sweep', bytes: new Uint8Array(), name: '', assets: '',
-      conditions: grid, settings: options.settings, stability: options.analysis === 'vspaero_stability', stability_mode: options.stability_mode, flight_grid: options.flight_grid, products: true }, digest)
+    const result = await runSweep(engine, createModelQueries(call), { name: '', caseLimit,
+      conditions: options.conditions, settings: options.settings, stability: options.analysis === 'vspaero_stability', stability_mode: options.stability_mode, flight_grid: options.flight_grid }, digest)
     const { products = [], ...data } = result
     const bodyWarning = result.geometry_diagnostic?.thin_body_warning
     if (bodyWarning) warnings.push('ThinGeomSet contains a fuselage or pod. Check geometry_diagnostic and use a disjoint thick set if needed.')

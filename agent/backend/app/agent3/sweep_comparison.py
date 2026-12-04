@@ -4,16 +4,22 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from app.agent3.engineering_tools import _case, _finite, sweep_quality
+from app.agent3.engineering.contracts import _case, _finite, sweep_quality
 
 _FLOW = ("mach", "beta", "reynolds")
 _REFERENCE = ("sref", "bref", "cref", "xcg", "ycg", "zcg")
 _FIELDS = ("cl", "cd", "ld", "cmy", "residual")
-# These can vary as grid/end points or native geometry-selected quantities;
-# they are checked using actual cases and reference quantities below instead.
+
+# Grid endpoints may differ; the actual cases establish the common flow.
 _CASE_SETTINGS = {"AlphaStart", "AlphaEnd", "AlphaNpts", "BetaStart", "BetaEnd", "BetaNpts",
-                  "MachStart", "MachEnd", "MachNpts", "ReCref", "ReCrefEnd", "ReCrefNpts",
-                  "Sref", "bref", "cref", "Xcg", "Ycg", "Zcg", "RefGeomID"}
+                  "MachStart", "MachEnd", "MachNpts", "ReCref", "ReCrefEnd", "ReCrefNpts"}
+_REFERENCE_SETTINGS = dict(zip(_REFERENCE, ("Sref", "bref", "cref", "Xcg", "Ycg", "Zcg")))
+_REFERENCE_IDS = {"WingID", "RefGeomID"}
+
+
+def matching_manual_reference(a, b):
+    return all(type(settings.get("RefFlag")) in (int, float) and settings["RefFlag"] == 0
+               for settings in (a, b))
 
 
 def compare_sweeps(a: dict[str, Any], b: dict[str, Any], *, alpha: float | None,
@@ -29,14 +35,32 @@ def compare_sweeps(a: dict[str, Any], b: dict[str, Any], *, alpha: float | None,
     if any(not isinstance(ref, dict) or any(_finite(ref.get(k)) is None for k in _REFERENCE) for ref in refs):
         return None, "Reference dimensions and moment centers were not fully recorded."
     reference = [{k: ref[k] for k in _REFERENCE} for ref in refs]
-    if any(ref[k] <= 0 for ref in refs for k in _REFERENCE[:3]) or any(
-            not math.isclose(refs[0][k], refs[1][k], rel_tol=1e-7, abs_tol=1e-8) for k in _REFERENCE):
-        return None, "The reference dimensions or moment centers differ; coefficients are not directly comparable."
+    if any(ref[k] <= 0 for ref in refs for k in _REFERENCE[:3]):
+        return None, "Reference dimensions must be positive."
+    differences = [_REFERENCE_SETTINGS[key] for key in _REFERENCE
+                   if not math.isclose(reference[0][key], reference[1][key], rel_tol=1e-7, abs_tol=1e-8)]
+    if differences:
+        return None, "Reference dimensions or moment centers differ: " + ", ".join(differences) + "."
     settings = [record.get("sweep_inputs") for record in (a, b)]
-    if any(not isinstance(item, dict) or not item for item in settings) or (
-            {key: value for key, value in settings[0].items() if key not in _CASE_SETTINGS}
-            != {key: value for key, value in settings[1].items() if key not in _CASE_SETTINGS}):
-        return None, "Effective solver settings are missing or differ."
+    if any(not isinstance(item, dict) or not item for item in settings):
+        return None, "Effective solver settings are missing."
+    left_settings, right_settings = settings
+    ignored = _CASE_SETTINGS
+    if matching_manual_reference(*settings):
+        ignored = ignored | _REFERENCE_IDS
+    ref_setting_keys = set(_REFERENCE_SETTINGS.values())
+    missing = object()
+    differences = []
+    for key in sorted((left_settings.keys() | right_settings.keys()) - ignored):
+        left_value = left_settings.get(key, missing)
+        right_value = right_settings.get(key, missing)
+        if key in ref_setting_keys and _finite(left_value) is not None and _finite(right_value) is not None:
+            if not math.isclose(left_value, right_value, rel_tol=1e-7, abs_tol=1e-8):
+                differences.append(key)
+        elif left_value != right_value:
+            differences.append(key)
+    if differences:
+        return None, "Effective solver settings differ: " + ", ".join(differences[:8]) + "."
     # setup text carries control-surface deflections and other solver switches that
     # are not in sweep_inputs. Different text may be a different physical experiment.
     setups = [((record.get("solver") or {}).get("setup")
@@ -46,7 +70,9 @@ def compare_sweeps(a: dict[str, Any], b: dict[str, Any], *, alpha: float | None,
             return None, "Solver setup was not recorded for both sweeps."
         if " ".join(setups[0].split()) != " ".join(setups[1].split()):
             return None, "The solver setup differs (including control deflection or solver switches); coefficients are not directly comparable."
-    cases = [record["cases"] for record in (a, b)]
+    cases = [record.get("cases") for record in (a, b)]
+    if not all(cases):
+        return None, "Both sweeps need recorded aerodynamic cases."
     flow = [{key: _finite(rows[0].get(key)) for key in _FLOW} for rows in cases]
     if (any(value is None for row in flow for value in row.values()) or flow[0] != flow[1]
             or any(any(_finite(case.get(key)) != values[key] for key in _FLOW)

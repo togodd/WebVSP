@@ -1,7 +1,0 @@
-{
-  "set_policy": {
-    "same_wing": "one_native_geom_one_representation",
-    "bodies": "disjoint_thick",
-    "lifting_surfaces": "disjoint_thin"
-  }
-}

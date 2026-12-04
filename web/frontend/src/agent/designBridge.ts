@@ -1,8 +1,9 @@
 import { serializeWorkerError } from './isolated/workerErrors'
 import { viewportEnabled } from '../viewport/renderPolicy'
-import { applyAgentDesignSnapshot, captureAgentDesignSnapshot, wasmRequest, WasmEngineError } from '../api/wasmEngine'
+import { captureAgentDesignSnapshot, WasmEngineError } from '../api/wasmEngine'
+import { applyGuardedCandidate, CandidateConflict, saveDesignCopy, useCandidateApply } from './candidateApply'
 import { createBrowserModelingService, ModelingError, type ModelIdentity } from '../modeling'
-import { runAgentAnalysis } from './analysisBridge'
+import { solverBuild } from './solverBuild'
 import type { DesignInspection, DesignOperation } from './isolatedSweep'
 import type { BrowserRunTarget } from './workspaceBridge'
 import { agentBase } from './api'
@@ -13,7 +14,7 @@ const MAX_BYTES = 32 * 1024 * 1024
 // the page's content-addressed cache.
 const INLINE_BYTES = 3 * 1024 * 1024
 const SNAPSHOT_CHUNK_BYTES = 1024 * 1024
-const MAX_OPERATIONS = 128 // Keep in sync with design_tools.py.
+const MAX_OPERATIONS = 128 // Keep in sync with design/limits.py.
 const fail = (code: string, message: string, effect_state: 'no_change' | 'committed' | 'unknown' = 'no_change') => ({
   ok: false, code, message, effect_state,
 })
@@ -73,7 +74,7 @@ async function decode(args: Record<string, unknown>, target: BrowserRunTarget, s
 /** These routes are called only by the browser bridge after it checks the run target. */
 export async function runAgentDesign(api: string, target: BrowserRunTarget, args: Record<string, unknown>, signal?: AbortSignal,
   onProgress?: (progress: import('./isolated/types').NativeProgress) => void) {
-  if (api === 'engineering_design_solver_build') return runAgentAnalysis('engineering_analysis_build', target, {})
+  if (api === 'engineering_design_solver_build') return { solver_build: await solverBuild() }
   if (api === 'engineering_design_snapshot_read') {
     const digest = args.snapshot_sha256, offset = args.offset, length = args.length
     if (typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest) ||
@@ -215,72 +216,35 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
         ...failure }
     }
   }
-  // Forward design starts from an empty vehicle, so promoting it must create the
-  // new model rather than edit whatever the tab currently holds.
-  if (api === 'engineering_design_candidate_apply_new_model') {
-    const service = createBrowserModelingService()
-    let cleared = false
-    try {
-      const candidate = await decode(args, target)
-      const modelName = typeof args.model_name === 'string' ? args.model_name : ''
-      // An explicit new model discards the tab's unsaved state; the tool is approval-gated.
-      await wasmRequest('POST', '/file/new')
-      cleared = true
-      const blank = await captureAgentDesignSnapshot()
-      const blankBytes = new Uint8Array(blank.bytes)
-      const info = await service.model.getInfo()
-      await applyAgentDesignSnapshot(blankBytes, candidate, info.identity.modelEpoch, info.context.engineRevision)
-      const after = await service.model.getInfo()
-      if (after.identity.sessionId !== info.identity.sessionId || after.identity.modelEpoch === info.identity.modelEpoch
-          || after.context.engineRevision <= info.context.engineRevision) {
-        return fail('OUTCOME_UNKNOWN', 'The new model did not return a verified replacement identity.', 'unknown')
-      }
-      const { useCandidateView } = await import('./candidateView')
-      useCandidateView.getState().clear()
-      return { identity: after.identity, context: after.context, geometry_count: after.geometries.length,
-        model_name: modelName, replaced_live_model: true }
-    } catch (error) {
-      if (error instanceof SnapshotCacheMiss) return fail('SNAPSHOT_MISS', error.message)
-      if (error instanceof WasmEngineError && error.outcome === 'not_written') {
-        return fail(error.code ?? 'APPLY_UNAVAILABLE', error.message)
-      }
-      if (!cleared) return fail('INVALID_ARGUMENT', error instanceof Error ? error.message : 'Candidate validation failed.')
-      return fail('OUTCOME_UNKNOWN', 'The new model could not be confirmed; inspect the model before continuing.', 'unknown')
-    } finally { service.close() }
-  }
   if (api !== 'engineering_design_candidate_apply') return fail('INVALID_ARGUMENT', 'Unknown design operation.')
-
   const identity = args.identity as ModelIdentity | undefined
   const revision = args.base_revision
+  const mode = args.apply_mode
   if (!identity || identity.sessionId !== target.session_id || typeof identity.modelEpoch !== 'string' ||
-      typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0 || !args.base || typeof args.base !== 'object') {
+      typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0 ||
+      (mode !== 'patch_edit' && mode !== 'full_model') || !args.base || typeof args.base !== 'object') {
     return fail('INVALID_ARGUMENT', 'A bound model identity, revision and base snapshot are required.')
   }
-  const service = createBrowserModelingService()
-  let dispatched = false
+  let base: Uint8Array<ArrayBuffer>, candidate: Uint8Array<ArrayBuffer>
   try {
-    const [base, candidate] = await Promise.all([decode(args.base as Record<string, unknown>, target), decode(args, target)])
-    const before = await service.model.getInfo(identity)
-    if (before.context.engineRevision !== revision) return fail('STALE_BASE', 'The current model has changed since this candidate was built.')
-    dispatched = true
-    await applyAgentDesignSnapshot(base, candidate, identity.modelEpoch, revision)
-    const after = await service.model.getInfo()
-    if (after.identity.sessionId !== identity.sessionId || after.identity.modelEpoch === identity.modelEpoch || after.context.engineRevision <= revision) {
-      return fail('OUTCOME_UNKNOWN', 'The live model did not return a verified replacement identity.', 'unknown')
-    }
-    const { useCandidateView } = await import('./candidateView')
-    useCandidateView.getState().clear()
-    return { identity: after.identity, context: after.context, geometry_count: after.geometries.length }
+    [base, candidate] = await Promise.all([decode(args.base as Record<string, unknown>, target), decode(args, target)])
   } catch (error) {
-    if (error instanceof SnapshotCacheMiss) return fail('SNAPSHOT_MISS', error.message)
+    return fail(error instanceof SnapshotCacheMiss ? 'SNAPSHOT_MISS' : 'INVALID_ARGUMENT',
+      error instanceof Error ? error.message : 'Unable to verify snapshots before applying.')
+  }
+  try {
+    return await applyGuardedCandidate({ identity, revision, bytes: base }, candidate, {
+      snapshot_sha256: String(args.snapshot_sha256),
+      candidate_ref: typeof args.candidate_ref === 'string' ? args.candidate_ref : undefined,
+      applyMode: mode,
+    })
+  } catch (error) {
+    if (error instanceof CandidateConflict || error instanceof ModelingError) return fail('STALE_BASE', error.message)
     if (error instanceof WasmEngineError && error.outcome === 'not_written') {
-      const code = error.code ?? 'APPLY_UNAVAILABLE'
-      return fail(code, error.message)
+      return fail(error.code ?? 'APPLY_UNAVAILABLE', error.message)
     }
-    if (!dispatched) return fail(error instanceof ModelingError ? error.code : 'INVALID_ARGUMENT',
-      error instanceof Error ? error.message : 'Candidate validation failed.')
-    return fail('OUTCOME_UNKNOWN', 'The live write could not be confirmed; inspect the model before doing anything else.', 'unknown')
-  } finally { service.close() }
+    return fail('OUTCOME_UNKNOWN', 'The live write could not be confirmed. Inspect the model before continuing.', 'unknown')
+  }
 }
 
 
@@ -295,9 +259,7 @@ export async function openCandidateAsModel(): Promise<{ ok: boolean; path?: stri
   const { useCandidateView } = await import('./candidateView')
   const state = useCandidateView.getState()
   if (!state.snapshot || !state.label) return { ok: false, message: 'No candidate is being shown.' }
-  const { engineWriteFile, readEngineFile } = await import('../api/wasmEngine')
   const { openWorkspaceModel } = await import('../api/openWorkspaceModel')
-  const { WORKSPACE_ROOT } = await import('../api/workspacePersistence')
   let bytes: Uint8Array<ArrayBuffer>
   try {
     bytes = state.snapshot.snapshot_base64
@@ -307,21 +269,15 @@ export async function openCandidateAsModel(): Promise<{ ok: boolean; path?: stri
     if (error instanceof SnapshotCacheMiss) return { ok: false, code: 'SNAPSHOT_MISS', message: 'The candidate snapshot expired; build it again before opening.' }
     throw error
   }
-  const base = (state.label || 'candidate').replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 60) || 'candidate'
-  for (let index = 0; index < 50; index += 1) {
-    const path = `${WORKSPACE_ROOT}/${index ? `${base}-${index + 1}` : base}.vsp3`
-    const exists = await readEngineFile(path).then(() => true).catch(() => false)
-    if (exists) continue
-    try {
-      await engineWriteFile(path, bytes)
-      await openWorkspaceModel(path)
-      useCandidateView.getState().markOpened(path)
-      return { ok: true, path }
-    } catch (error) {
-      return { ok: false, message: error instanceof Error ? error.message : String(error) }
-    }
+  try {
+    const path = await saveDesignCopy(bytes, state.label)
+    await openWorkspaceModel(path)
+    useCandidateApply.getState().clearUndo()
+    useCandidateView.getState().markOpened(path)
+    return { ok: true, path }
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : String(error) }
   }
-  return { ok: false, message: 'Could not find a free file name.' }
 }
 
 /** Save the live model back to the file the candidate was opened from. */

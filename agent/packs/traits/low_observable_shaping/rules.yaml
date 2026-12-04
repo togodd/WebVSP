@@ -1,6 +1,0 @@
-{
-  "method_assumptions": {
-    "shaping_endpoint": "public_appearance_metadata_only",
-    "shaping_electromagnetic_RCS": "unknown"
-  }
-}

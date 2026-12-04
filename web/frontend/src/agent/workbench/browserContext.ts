@@ -1,6 +1,9 @@
 import { useStore } from '../../store'
-import { agentGeometryInspectV1 } from '../../api/wasmEngine'
+import { agentGeometryInspectV1, callGuarded, engineStatFile } from '../../api/wasmEngine'
 import { useCandidateView } from '../candidateView'
+import { useModelAssociation } from '../../workspace/modelAssociation'
+import { useViewer } from '../../viewer/store'
+import { bestLdCase, polarRow } from '../../viewer/adb'
 
 const DIMENSION_KEYS = new Set([
   'TotalSpan', 'TotalProjectedSpan', 'TotalArea', 'TotalAR', 'TotalChord', 'MAC',
@@ -79,13 +82,42 @@ interface UiSelection {
   dimensions?: Record<string, number>
 }
 
+type SetSummary = { index: number; name: string; member_count: number }
+type OperatingPoint = { alpha: number; beta: number; mach: number; ld?: number }
+type ViewerSummary = { name: string; current?: OperatingPoint; best?: OperatingPoint }
+
+function activeResults(): ViewerSummary | undefined {
+  const { open, name, adb, cases, polar, caseIndex } = useViewer.getState()
+  if (!open || !adb) return undefined
+  const point = (index: number): OperatingPoint | undefined => {
+    const row = cases[index]
+    let condition = row
+    if (!condition) {
+      try {
+        const native = adb.getCase(index)
+        condition = { alpha: native.alpha, beta: native.beta, mach: native.mach, comment: '' }
+      } catch { return undefined }
+    }
+    const { alpha, beta, mach } = condition
+    if (![alpha, beta, mach].every(Number.isFinite)) return undefined
+    const ld = polar ? polarRow(polar, mach, alpha, beta)?.['L/D'] : undefined
+    return { alpha, beta, mach, ...(typeof ld === 'number' && Number.isFinite(ld) ? { ld } : {}) }
+  }
+  return { name: boundedString(name, 160), current: point(caseIndex),
+    ...(polar && cases.length ? { best: point(bestLdCase(cases, polar)) } : {}) }
+}
+
 export interface UiContext {
   file_name?: string
   selected_geometries: UiSelection[]
   active_candidate_ref?: string
+  workspace_path?: string
+  dirty?: boolean
+  named_sets?: SetSummary[]
+  active_results?: ViewerSummary
 }
 
-const UI_CONTEXT_LIMIT = 1024
+const UI_CONTEXT_LIMIT = 2800
 
 export function primaryGeometryId({ tree, selectedId }: Pick<ReturnType<typeof useStore.getState>, 'tree' | 'selectedId'>) {
   if (!tree?.active.length) return selectedId
@@ -100,7 +132,17 @@ export async function captureBrowserContext(): Promise<UiContext | undefined> {
   const { tree, selectedId, valuesRev } = state
   if (!tree) return undefined
 
-  const context: UiContext = { selected_geometries: [] }
+  const context: UiContext = { selected_geometries: [], dirty: tree.dirty }
+  const association = useModelAssociation.getState()
+  const path = tree.rawFileName
+  const file = path && path.startsWith('/work/') && path.length <= 512 && !/[\\\0]/.test(path) &&
+    path.slice(6).split('/').every(part => part && part !== '.' && part !== '..')
+    ? path : undefined
+  const associated = file && association.path === file && association.epoch === tree.modelEpoch &&
+    association.vehicleId === tree.vehicleId && association.status === 'present'
+  // Native File > Open can set the engine filename without going through the Files panel.
+  if (file && (associated || await engineStatFile(file).catch(() => null))) context.workspace_path = file
+  context.active_results = activeResults()
   const fits = () => encoder.encode(JSON.stringify(context)).length <= UI_CONTEXT_LIMIT
   const selectedIds = new Set([primaryGeometryId(state), ...tree.active])
   for (const id of selectedIds) {
@@ -124,12 +166,17 @@ export async function captureBrowserContext(): Promise<UiContext | undefined> {
   }
 
   const selected = context.selected_geometries[0]
-  if (!selected) return context
-  const dimensions = await readGeometryDimensions(selected.id, valuesRev, tree.modelEpoch ?? '')
+  const [dimensions, sets] = await Promise.all([
+    selected ? readGeometryDimensions(selected.id, valuesRev, tree.modelEpoch ?? '') : ({} as Record<string, number>),
+    tree.modelEpoch && tree.modelEpochValid !== false
+      ? callGuarded<{ revision: number; sets: SetSummary[] }>('agentUiSets', '', '', 0, tree.modelEpoch).catch(() => null)
+      : null,
+  ])
   const current = useStore.getState()
   if (current.tree !== tree || current.selectedId !== selectedId || current.valuesRev !== valuesRev) return undefined
 
   for (const [key, value] of Object.entries(dimensions)) {
+    if (!selected) break
     // The backend may serialize integers with a decimal suffix.
     const previous = selected.dimensions
     selected.dimensions = { ...previous, [key]: value }
@@ -137,6 +184,13 @@ export async function captureBrowserContext(): Promise<UiContext | undefined> {
     if (bytes + 4 * Object.keys(selected.dimensions).length > UI_CONTEXT_LIMIT) {
       if (previous) selected.dimensions = previous
       else delete selected.dimensions
+    }
+  }
+  if (sets?.revision === tree.rev) {
+    context.named_sets = []
+    for (const item of sets.sets.slice(0, 16)) {
+      context.named_sets.push({ ...item, name: boundedString(item.name, 80) })
+      if (!fits()) context.named_sets.pop()
     }
   }
   return context

@@ -38,14 +38,3 @@ def empty_mass(prior: EmptyMassRegression, mtow_kg: float) -> float:
     fraction=prior.correction_factor*prior.coefficient_a*native**prior.exponent_c
     if not 0<fraction<1:raise ValueError('Empirical prior predicts a nonphysical empty mass fraction')
     return mtow_kg*fraction
-
-
-PRIOR_METHODS = [
-    {'id':'sourced_empty_power_law','equation':'We/W0 = correction * A * W0**C',
-     'required_source':'Exact edition/page, mass definition, coefficient units and calibration domain supplied explicitly.',
-     'defaults':None,'uncertainty':'Must be declared. Re-run MTOW closure at optimistic/pessimistic corrections.',
-     'limitations':'No automatic extrapolation to electric, hybrid, BWB, eVTOL or new materials.'},
-    {'id':'native_parasite_buildup','source':'OpenVSP 3.55.0 ParasiteDragMgr.cpp',
-     'required_source':'Native chosen laminar/turbulent skin-friction and component form-factor equations are returned in the native receipt.',
-     'defaults':None,'limitations':'Empirical equivalent flat-plate build-up; no transonic drag-rise or separation certification.'},
-]

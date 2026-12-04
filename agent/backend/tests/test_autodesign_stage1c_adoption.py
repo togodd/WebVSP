@@ -12,21 +12,18 @@ import pytest
 from app.agent3 import knowledge, prior_knowledge
 from app.agent3.design import physics_tool
 from app.agent3.design.tools import DesignTools
-from app.agent3.models import ToolCall
-from app.agent3.model_tools import resolve_call
-from app.agent3.tools import ToolError
 from app.engineering.builtin_priors import canonical, sha256
-from app.engineering.pack_loader import pack_root
+from app.engineering.builtin_priors import prior_root
 from app.engineering.physics_models import NetworkMissionInput
 from app.engineering.network_mission import close_network_mission
-from tests import test_autodesign_stage1a_guidance as guidance
-from tests.test_autodesign_stage1a_guidance import _call, _next_provider_messages, _registry
+from tests import prior_tool_fixture as guidance
+from tests.prior_tool_fixture import _call, _next_provider_messages, _registry
 from tests.test_autodesign_stage1b_priors import _rewrite_manifest
 
 
 @pytest.fixture
 def adoption(tmp_path):
-    harness = guidance.stage1a.__wrapped__(tmp_path)
+    harness = guidance.prior_harness.__wrapped__(tmp_path)
     harness.design = DesignTools(harness.registry, harness.runtime, 'p')
     harness.task = harness.tasks.ensure_task(harness.thread.id, 'p', 'Civil battery nominal-energy screening')
     return harness
@@ -91,9 +88,6 @@ def _read(harness, artifact_ref, path):
 def test_p45b_actual_solver_inputs_energy_conservation_and_readback(adoption, monkeypatch):
     binding = _binding(adoption)
     parameters = _parameters(binding)
-    # Freeze existing pack context along with the calculation.
-    pack, _, _ = _call(adoption, 'knowledge', {'action': 'pack_load', 'name': 'hybrid_energy_closure'})
-    assert pack['ok']
     before = adoption.tasks.current(adoption.thread.id)
     actual = []
     real = physics_tool.close_network_mission
@@ -124,7 +118,7 @@ def test_p45b_actual_solver_inputs_energy_conservation_and_readback(adoption, mo
     assert saved['required_energy_masses_kg']['battery'] == pytest.approx(max(energy / (162. * .85 * .9), (100. / .9) / (162. * 2.)))
     assert saved['context']['task_id'] == before['id']
     assert saved['context']['task_version'] == before['version']
-    assert saved['context']['project_id'] == 'p' and saved['context']['locked_packs'] == before['locked_packs']
+    assert saved['context']['project_id'] == 'p'
     assert saved['context']['method_version']
     ledger = {row['parameter_path']: row for row in saved['input_ledger']}
     for path, value in [('network.sources[id=battery].usable_fraction', .85),
@@ -314,7 +308,7 @@ def test_snapshot_scope_staleness_and_cross_project_override(adoption):
     assert not denied['ok'] and 'prior_provenance' not in denied['data']
 
 
-def test_native_gates_and_legacy_contracts_remain(adoption, monkeypatch):
+def test_native_gate_requires_a_frozen_snapshot(adoption):
     parameters = _parameters()
     parameters['network']['sources'][0].update(mass_kg=1., specific_energy_wh_kg=162.)
     legacy, _, _ = _run(adoption, parameters)
@@ -322,10 +316,6 @@ def test_native_gates_and_legacy_contracts_remain(adoption, monkeypatch):
     parameters['stage'] = 'native'
     refused, _, _ = _run(adoption, parameters)
     assert not refused['ok'] and 'snapshot_ref' in refused['warnings']
-    methods, _, _ = _call(adoption, 'flight_mechanics', {'action': 'priors'})
-    assert methods['ok']
-    with pytest.raises(ToolError):
-        resolve_call(adoption.registry, ToolCall(name='flight_mechanics', arguments={'action': 'priors', 'aircraft_class': 'ga'}))
     # Ordinary direct physics remains executable; unresolved binding objects cannot bypass the service resolver.
     bound = NetworkMissionInput.model_validate(_parameters(_binding(adoption)))
     with pytest.raises(ValueError, match='Resolve prior bindings'):
@@ -353,7 +343,7 @@ def _trusted_test_cards(tmp_path, monkeypatch, specs):
     from app.engineering.builtin_priors import load_bundle, Prior
 
     root = tmp_path / 'trusted-test-release'
-    shutil.copytree(pack_root() / 'priors', root)
+    shutil.copytree(prior_root(), root)
     sources = json.loads((root / 'sources.json').read_text())
     cards = json.loads((root / 'cards.json').read_text())
     created = []

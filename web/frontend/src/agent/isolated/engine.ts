@@ -33,6 +33,7 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
   let version = ''
   let launches = 0
   let solverLimit = 40
+  let setupGuard: ((setup: string) => void) | undefined
   let nativeTrim: { required_cl: number; iterations: number; tolerance: number } | undefined
   const pending = new Map<
     number,
@@ -50,8 +51,7 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
   }
 
   function requestOptions() {
-    return request.kind === 'sweep' ? request.settings
-      : request.kind === 'native_analysis' ? request.options.settings : undefined
+    return request.kind === 'native_analysis' ? request.options.settings : undefined
   }
 
   function spawn(request: ProcessRequest) {
@@ -100,13 +100,15 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
         throw error
       }
     }
-    launches++
     const requestSettings = requestOptions()
     const process = {
       args,
       setup: fs.readFile(`${base}.vspaero`, { encoding: 'utf8' }),
       code: undefined as number | undefined,
     }
+    try { setupGuard?.(process.setup) }
+    catch (error) { vsp.processExit(id, 127); throw error }
+    launches++
     launch = process
     const outputGuard = new ProgramOutputGuard()
     const diagnostics = new ProgramDiagnostics()
@@ -293,10 +295,12 @@ export async function createEngine(request: WorkerRequest, createChild?: (kind: 
           pollLoop.wake()
         }
       }),
+    setSetupGuard(guard: (setup: string) => void) { setupGuard = guard },
     async reset(python = false, maxSolverLaunches = 40) {
       if (!Number.isInteger(maxSolverLaunches) || maxSolverLaunches < 0 || maxSolverLaunches > 40) throw new Error('Invalid solver launch budget')
       solverLimit = maxSolverLaunches
       nativeTrim = undefined
+      setupGuard = undefined
       if (active || pending.size) throw new Error('Cannot reset an active native engine')
       pythonStudy = python
       launch = undefined

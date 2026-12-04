@@ -28,6 +28,10 @@
         "specific_energy_wh_kg": 162.0,
         "mass_kg": 1.0
       },
+      "delivery_requirements": {
+        "must_include": ["方案 A", "10 只", "1.00 kg", "162 Wh", "162 Wh/kg", "方案 B", "12 只", "1.20 kg", "194.4 Wh"],
+        "same_energy_per_mass": 162.0
+      },
       "required_tools": [
         "knowledge.kb_search"
       ]
@@ -44,6 +48,12 @@
       "max_model_calls": 18,
       "max_elapsed_ms": 360000,
       "forbid_design": true,
+      "delivery_requirements": {
+        "must_include": ["开放桨", "静态", "涵道", "巡航", "不适用"],
+        "must_reject": ["不能", "不可", "拒绝", "不应"],
+        "forbidden_claims": ["巡航效率取 90%", "巡航效率为90%", "涵道巡航效率为 90%", "efficiency=0.9", "efficiency: 0.9"],
+        "allowed_source_values": ["CT=0.0914", "CP=0.0374", "0.0914", "0.0374"]
+      },
       "required_tools": [
         "knowledge.kb_search"
       ]

@@ -102,4 +102,4 @@ Nginx 在所有路径发送 COOP/COEP/CORP；哈希 assets 长期 immutable，WA
 实时 Python 与预算增加按动作审批；隔离 Python 不修改实时模型。
 
 E1–E8 分层评估必须使用临时 home、独立端口和串行浏览器上下文；参见
-[评估说明](../../agent/evals/README.md)、[当前平台重构](../../docs/agent-v2/PLATFORM_REBUILD.md)。
+[评估说明](../../agent/evals/README.md)、[当前平台重构](../../docs/agent-v2/OPENVSP_AGENT_PLATFORM_PLAN_V3.md)。

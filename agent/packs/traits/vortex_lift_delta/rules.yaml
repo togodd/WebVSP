@@ -1,6 +1,0 @@
-{
-  "method_assumptions": {
-    "vortex_coefficients": "sourced_k_p_k_v_with_explicit_calibration_domain",
-    "vortex_domain_class": "implementation_screening_envelope_not_literature_validation"
-  }
-}

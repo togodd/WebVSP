@@ -4,7 +4,7 @@ import { candidateSnapshots } from './snapshotStore'
 import { useCandidateView } from './candidateView'
 
 const mocks = vi.hoisted(() => ({ python: vi.fn(), getInfo: vi.fn(), listTypes: vi.fn(), close: vi.fn(), capture: vi.fn(),
-  apply: vi.fn(), preview: vi.fn(), build: vi.fn(), analyze: vi.fn(), native: vi.fn(), inspect: vi.fn(), open: vi.fn(), write: vi.fn(), read: vi.fn(),
+  apply: vi.fn(), preview: vi.fn(), build: vi.fn(), native: vi.fn(), inspect: vi.fn(), open: vi.fn(), write: vi.fn(), read: vi.fn(),
   applyCapture: vi.fn() }))
 vi.mock('../api/wasmEngine', () => ({
   captureAgentDesignSnapshot: mocks.capture,
@@ -21,7 +21,6 @@ vi.mock('../modeling', () => ({
   createBrowserModelingService: () => ({ model: { getInfo: mocks.getInfo }, geometry: { listTypes: mocks.listTypes }, close: mocks.close }),
   ModelingError: class extends Error {},
 }))
-vi.mock('./analysisBridge', () => ({ startIsolatedAnalysis: mocks.analyze }))
 vi.mock('./isolatedSweep', () => ({ runIsolatedPython: mocks.python, buildIsolatedDesign: mocks.build, previewIsolatedDesign: mocks.preview, inspectIsolatedDesign: mocks.inspect, runIsolatedNativeAnalysis: mocks.native }))
 
 const target = { session_id: 'session', project_id: 'project', run_id: 'run' }
@@ -30,7 +29,7 @@ const context = { sessionId: 'session', engineRevision: 3, engineVersion: 'nativ
 const current = { identity, context, fileName: 'Test Wing.vsp3', geometries: [] }
 const bytes = new TextEncoder().encode('base')
 const snapshot = { snapshot_sha256: 'cae662172fd450bb0cd710a769079c05bfc5d8e35efa6576edc7d0377afdd4a2', snapshot_base64: 'YmFzZQ==' }
-const args = { ...snapshot, identity, base_revision: 3, base: snapshot }
+const args = { ...snapshot, identity, base_revision: 3, base: snapshot, apply_mode: 'patch_edit' }
 
 function assertChunk(result: unknown, size: number, eof: boolean) {
   expect(result).toMatchObject({ eof, size })
@@ -134,11 +133,9 @@ describe('Agent design bridge', () => {
   })
 
   it('requires a verified new epoch and revision after guarded apply', async () => {
-    mocks.getInfo.mockResolvedValueOnce(current).mockResolvedValueOnce({ ...current,
-      identity: { ...identity, modelEpoch: '2' }, context: { ...context, engineRevision: 4 }, geometries: [{ id: 'new' }],
-    })
+    mocks.apply.mockResolvedValueOnce({ epoch: '2', revision: 4, geometryCount: 1, bytes, previousName: current.fileName })
     expect(await runAgentDesign('engineering_design_candidate_apply', target, args)).toMatchObject({ geometry_count: 1 })
-    expect(mocks.apply).toHaveBeenCalledWith(bytes, bytes, '1', 3)
+    expect(mocks.apply).toHaveBeenCalledWith(bytes, bytes, '1', 3, undefined)
     expect(await runAgentDesign('engineering_design_candidate_apply', target, args))
       .toMatchObject({ ok: false, code: 'OUTCOME_UNKNOWN', effect_state: 'unknown' })
   })

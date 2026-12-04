@@ -1,6 +1,6 @@
 # Delivery evidence recipe
 
-Use the existing `vsp_inspect(action="artifact", artifact_ref=..., query=...)` route to read `engineering_physics_json` and `pack_guidance_json`. A `.vsp3` deliverable is written only by `workspace(action="save_candidate", candidate_ref=..., path=...)`; report the durable receipt and hash. Preserve older artifacts when a measured input is superseded and link the new calculation to the old artifact rather than overwriting it.
+Use the existing `vsp_inspect(action="artifact", artifact_ref=..., query=...)` route to read `engineering_physics_json` and `native_analysis_json`. A `.vsp3` deliverable is written only by `workspace(action="save_candidate", candidate_ref=..., path=...)`; report the durable receipt and hash. Preserve older artifacts when a measured input is superseded and link the new calculation to the old artifact rather than overwriting it.
 
 Recipe: vsp_inspect(action="artifact")
 ```json

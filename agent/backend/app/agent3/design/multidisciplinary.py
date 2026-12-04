@@ -6,7 +6,7 @@ import math
 from typing import Literal
 import numpy as np
 from pydantic import Field
-from app.engineering.mission import MissionInput, PolarPoint, close_mission
+from app.engineering.mission import PolarPoint
 from app.engineering.dynamics import DynamicsInput, native_derivatives, rigid_body_modes
 from app.agent3.convergence import standard_convergence
 from app.agent3.engineering_tools import Identifier, Number, Strict, _result, _descriptor
@@ -43,12 +43,6 @@ def scalar(fields: dict,name: str) -> float:
 def _near(actual,expected,label,rtol=.005):
     if not math.isfinite(actual) or abs(actual-expected)>rtol*max(abs(expected),1e-8):
         raise ValueError('Native evidence mismatch: '+label)
-
-
-def couple_mission(a: MissionInput, load) -> tuple[MissionInput,list[dict]]:
-    """Do not mix total CD with another parasite/wave model or extrapolate flow."""
-    resolved=a.model_copy(deep=True)
-    return resolved,couple_segments(resolved.segments,load)
 
 
 def couple_segments(segments,load):
@@ -104,13 +98,6 @@ def couple_segments(segments,load):
         provenance.append({'segment':segment.name,'snapshot_sha256':sweep['snapshot_sha256'],'artifacts':evidence,
             'method':binding.method,'decomposition_source':binding.decomposition_source,'incremental_cd':increment})
     return provenance
-
-
-def mission(owner,a):
-    resolved,provenance=couple_mission(a,lambda ref,kind:read_evidence(owner,ref,kind))
-    data=close_mission(resolved); data['native_coupling']=provenance
-    artifact=owner.save('mission_analysis_json',json.dumps(data,allow_nan=False).encode(),{'native_coupling':provenance})
-    return {**data,'evidence':_descriptor(artifact)}
 
 
 class NativeModesInput(Strict):

@@ -63,15 +63,6 @@ def build_router() -> APIRouter:
             ),
         }
 
-    @router.get("/verifier")
-    def verifier_state(project_id: str, request: Request) -> dict[str, Any]:
-        state, store = ctx(request)
-        from app.agent3 import verifier
-
-        report = verifier.verify_project(state, project_id)
-        verifier.save(store, report)
-        return report.model_dump(mode="json")
-
     @router.post("/report")
     def build_report(project_id: str, request: Request) -> dict[str, Any]:
         """Build the project report from its newest completed sweep evidence."""
@@ -79,24 +70,20 @@ def build_router() -> APIRouter:
         from app.agent3.engineering.contracts import ReportBuild
         from app.agent3.engineering.tools import EngineeringTools
 
-        sweep = next(
-            (
-                artifact
-                for artifact in reversed(state.database.list_artifacts(project_id))
-                if artifact.type == "aero_result"
-                and (artifact.metadata or {}).get("mode") == "sweep"
-            ),
-            None,
-        )
+        from app.agent3.engineering.contracts import ScopeError
+        from app.agent3.evidence import project_sweeps
+
+        sweep = next(project_sweeps(state, project_id), None)
         if sweep is None:
             raise HTTPException(
                 status_code=422,
                 detail="No completed sweep evidence is available for a report.",
             )
         tools = EngineeringTools(None, SimpleNamespace(state=state), project_id)
-        result = tools.build_report(
-            ReportBuild(evidence_refs=[sweep.id], format="html")
-        )
+        try:
+            result = tools.build_report(ReportBuild(evidence_refs=[sweep[0].id], format="html"), include_historical=True)
+        except ScopeError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
         if not result.ok:
             raise HTTPException(status_code=422, detail=result.error or "report failed")
         data = result.data or {}

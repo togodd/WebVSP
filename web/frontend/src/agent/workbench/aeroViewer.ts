@@ -11,7 +11,7 @@ export type AeroBest = {
   ld?: number
 }
 
-type AeroViewerFiles = { product: AnalysisProduct; casesRef?: string; polarRef?: string }
+type AeroViewerFiles = { product: AnalysisProduct; casesRef?: string; polarRef?: string; label?: string }
 
 export function aeroBestSummary(casesText: string, polarText: string): AeroBest | undefined {
   const cases = parseCases(casesText)
@@ -51,6 +51,7 @@ export async function loadAeroMetadata(projectId: string, casesRef?: string, pol
 export async function openAeroProduct(projectId: string, { product, casesRef, polarRef }: AeroViewerFiles) {
   const response = await fetch(rawUrl(projectId, product.artifact_ref), { cache: 'no-store', redirect: 'error' })
   if (!response.ok) throw new Error(`Artifact HTTP ${response.status}`)
+  if ((Number(response.headers.get('Content-Length')) || 0) > 32 * 1024 * 1024) throw new Error('Viewer artifact exceeds 32 MiB')
   const bytes = new Uint8Array(await response.arrayBuffer())
   if (!bytes.byteLength || bytes.byteLength > 32 * 1024 * 1024) throw new Error('Viewer artifact exceeds 32 MiB')
   const metadata = await loadAeroMetadata(projectId, casesRef, polarRef)
@@ -78,6 +79,7 @@ export function aeroProducts(payload: Record<string, unknown>): AeroViewerFiles[
       const base = product.name.slice(0, -4)
       return [{
         product,
+        label: typeof receipt.snapshot_label === 'string' ? receipt.snapshot_label : undefined,
         casesRef: products.find(item => item.name === `${base}.adb.cases`)?.artifact_ref,
         polarRef: products.find(item => item.name === `${base}.polar`)?.artifact_ref,
       }]

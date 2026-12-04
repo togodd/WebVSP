@@ -19,7 +19,7 @@ from app.agent3.models import ToolResult
 from app.agent3.design.contracts import (
     _BASE_TYPE,
     _CANDIDATE_TYPE,
-    CandidateRef,
+    ApplyCandidate,
     InspectCandidate,
     InspectionReceipt,
     _ANALYSIS_READBACK_KEYS,
@@ -157,55 +157,33 @@ class InspectionTools:
 
 
 
-    def apply(self, args: CandidateRef) -> ToolResult:
+    def apply(self, args: ApplyCandidate) -> ToolResult:
         item = self.project_artifact(args.candidate_ref, _CANDIDATE_TYPE)
-        base = self.project_artifact(item.metadata["base_ref"], _BASE_TYPE)
-        if base.metadata.get("source") == "blank":
-            receipt: ApplyReceipt = self.browser(
-                "candidate_apply_new_model",
-                {
-                    **self.payload(item),
-                    "model_name": item.metadata.get("label")
-                    or item.metadata["model_name"],
-                },
-                ApplyReceipt,
-                mutates=True,
-            )
-            if (
-                receipt.identity.sessionId != self.runtime._browser_session
-                or receipt.context.sessionId != self.runtime._browser_session
-                or receipt.geometry_count != item.metadata["geometry_count"]
-                or not getattr(receipt, "replaced_live_model", False)
-            ):
-                raise _invalid_host("unknown")
-            return _result(
-                "Created the approved design as a new model in the tab, as an unsaved edit; the previous model was replaced",
-                {
-                    "candidate_ref": item.id,
-                    "snapshot_sha256": item.content_hash,
-                    "source": "blank",
-                    "engine_context": receipt.context.model_dump(),
-                    "replaced_live_model": True,
-                    "model_ref": _bind_model(self.project_id, receipt.identity),
-                    "geometry_count": receipt.geometry_count,
-                    "design_identity": self.candidate_summary(item),
-                },
-                effect="committed",
-            )
-        if base.metadata["identity"]["sessionId"] != getattr(
-            self.runtime, "_browser_session", None
-        ):
-            raise ScopeError(
-                "STALE_MODEL",
-                "Candidate base is from a different browser session.",
-                "Capture a fresh base for the current model and rebuild the candidate.",
-            )
+        mode = item.metadata.get("apply_mode", "full_model")
+        if mode == "patch_edit":
+            if args.replacement_base_ref:
+                raise ScopeError("INVALID_ARGUMENT", "A patch uses its original live base.",
+                                 "Preview a rebase in the workbench if the live model changed.")
+            base_ref = item.metadata["base_ref"]
+        else:
+            if not args.replacement_base_ref:
+                raise ScopeError("REPLACEMENT_BASE_REQUIRED", "Full-model replacement needs explicit approval and a live base.",
+                                 "Save or open a copy, or freeze the current live model and request replacement.")
+            base_ref = args.replacement_base_ref
+        base = self.project_artifact(base_ref, _BASE_TYPE)
+        identity = base.metadata.get("identity") or {}
+        if identity.get("sessionId") != getattr(self.runtime, "_browser_session", None) or not identity.get("modelEpoch"):
+            raise ScopeError("STALE_MODEL", "The base is from a different browser session or has no live identity.",
+                             "Use the workbench to review a rebase or save a copy.")
         receipt: ApplyReceipt = self.browser(
             "candidate_apply",
             {
                 **self.payload(item),
+                "candidate_ref": item.id,
+                "label": self.snapshot_label(item),
+                "apply_mode": mode,
                 "base": self.payload(base),
-                "identity": base.metadata["identity"],
+                "identity": identity,
                 "base_revision": base.metadata["base_revision"],
             },
             ApplyReceipt,
@@ -214,7 +192,7 @@ class InspectionTools:
         if (
             receipt.identity.sessionId != self.runtime._browser_session
             or receipt.context.sessionId != self.runtime._browser_session
-            or receipt.identity.modelEpoch == base.metadata["identity"]["modelEpoch"]
+            or receipt.identity.modelEpoch == identity["modelEpoch"]
             or receipt.context.engineRevision <= base.metadata["base_revision"]
             or receipt.geometry_count != item.metadata["geometry_count"]
         ):
@@ -223,6 +201,7 @@ class InspectionTools:
             "Applied the approved candidate to the live model as an unsaved edit",
             {
                 "candidate_ref": item.id,
+                "apply_mode": mode,
                 "snapshot_sha256": item.content_hash,
                 "engine_context": receipt.context.model_dump(),
                 "model_ref": _bind_model(self.project_id, receipt.identity),

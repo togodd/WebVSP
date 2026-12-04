@@ -436,7 +436,7 @@ export const GUARDED_OPS = [
   'agentApplySnapshot',
   'liveNumSets',
   'liveSetName',
-  'liveGetSetFlag',
+  'liveGetSetFlag', 'agentUiSets',
 ] as const
 export type GuardedOp = (typeof GUARDED_OPS)[number]
 
@@ -569,40 +569,51 @@ export async function snapshotModel(): Promise<{ bytes: Uint8Array<ArrayBuffer>;
   return captureModelSnapshot(SNAPSHOT_PATH)
 }
 
-/** Agent bridge calls are serialized; a stable path keeps path-derived fields comparable. */
-export function captureAnalysisSnapshot() {
-  return captureModelSnapshot('/tmp/webvsp-analysis.vsp3', true)
-}
-
 // The native Agent apply compares a freshly serialized base at this same path,
 // because OpenVSP can derive export settings from the write path. Calls to this
 // helper are serialized by the Agent bridge.
 const AGENT_DESIGN_CAPTURE = '/tmp/webvsp-agent-design-base.vsp3'
+let agentSnapshotTurn: Promise<unknown> = Promise.resolve()
+function serializeAgentSnapshotIO<T>(work: () => Promise<T>): Promise<T> {
+  const result = agentSnapshotTurn.then(work)
+  agentSnapshotTurn = result.catch(() => {})
+  return result
+}
+
 export function captureAgentDesignSnapshot() {
-  return captureModelSnapshot(AGENT_DESIGN_CAPTURE, true)
+  return serializeAgentSnapshotIO(() => captureModelSnapshot(AGENT_DESIGN_CAPTURE, true))
 }
 
 /** A dedicated engine-thread compare-and-apply. Never fall back to unguarded restore. */
-export async function applyAgentDesignSnapshot(
+export function applyAgentDesignSnapshot(
   base: Uint8Array<ArrayBuffer>,
   candidate: Uint8Array<ArrayBuffer>,
   epoch: string,
   revision: number,
+  modelName?: string,
 ) {
-  const vsp = await load()
-  await readyPromise
-  const prefix = `/tmp/webvsp-agent-design-${crypto.randomUUID()}`
-  const expectedPath = `${prefix}-expected.vsp3`,
-    candidatePath = `${prefix}-candidate.vsp3`
-  try {
-    vsp.FS.writeFile(expectedPath, base)
-    vsp.FS.writeFile(candidatePath, candidate)
-    await submitGuardedTo(vsp, 'agentApplySnapshot', candidatePath, expectedPath, revision, epoch)
-  } finally {
-    for (const path of [expectedPath, candidatePath]) {
-      if (vsp.FS.analyzePath(path).exists) vsp.FS.unlink(path)
+  return serializeAgentSnapshotIO(async () => {
+    const vsp = await load()
+    await readyPromise
+    const prefix = `/tmp/webvsp-agent-design-${crypto.randomUUID()}`
+    const expectedPath = `${prefix}-expected.vsp3`, candidatePath = `${prefix}-candidate.vsp3`
+    try {
+      vsp.FS.writeFile(expectedPath, base)
+      vsp.FS.writeFile(candidatePath, candidate)
+      const receipt = await submitGuardedTo<{ epoch: string; revision: number; geometryCount: number; previousName: string }>(
+        vsp, 'agentApplySnapshot', candidatePath, modelName ? `${expectedPath}\x1f${modelName}` : expectedPath, revision, epoch,
+      )
+      if (!receipt?.epoch || !Number.isSafeInteger(receipt.revision) || !Number.isSafeInteger(receipt.geometryCount) ||
+          typeof receipt.previousName !== 'string') {
+        throw new Error('The engine did not return a verified apply receipt.')
+      }
+      return { ...receipt, bytes: new Uint8Array(vsp.FS.readFile(candidatePath)) }
+    } finally {
+      for (const path of [expectedPath, candidatePath]) {
+        if (vsp.FS.analyzePath(path).exists) vsp.FS.unlink(path)
+      }
     }
-  }
+  })
 }
 
 async function captureModelSnapshot(path: string, temporary = false) {

@@ -1,7 +1,6 @@
 """Projects endpoints."""
 
 from __future__ import annotations
-import json
 from typing import Any
 from fastapi import HTTPException, Request, WebSocket
 from app.domain.schemas import (
@@ -47,34 +46,8 @@ def build_router() -> APIRouter:
                 for concept in current.database.list_concepts(project_id)
             ],
             "sizing": current.database.get_sizing(project_id),
-            "performance": next(
-                (
-                    json.loads(
-                        current.artifacts.read_bytes(artifact.content_hash).decode(
-                            "utf-8"
-                        )
-                    )
-                    for artifact in reversed(
-                        current.database.list_artifacts(project_id)
-                    )
-                    if artifact.type == "performance"
-                ),
-                None,
-            ),
-            "comparison": next(
-                (
-                    json.loads(
-                        current.artifacts.read_bytes(artifact.content_hash).decode(
-                            "utf-8"
-                        )
-                    )
-                    for artifact in reversed(
-                        current.database.list_artifacts(project_id)
-                    )
-                    if artifact.type == "concept_comparison"
-                ),
-                None,
-            ),
+            "performance": current.latest_json_artifact(project_id, "performance"),
+            "comparison": current.latest_json_artifact(project_id, "concept_comparison"),
             "geometry": next(
                 (
                     artifact.model_dump(mode="json")

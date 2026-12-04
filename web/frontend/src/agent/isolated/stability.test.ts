@@ -1,7 +1,6 @@
 import { expect, it } from 'vitest'
 import type { IsolatedEngine } from './engine'
 import { readStability } from './stability'
-import type { WorkerRequest } from './types'
 
 const setup = ['Mach = 0.1', 'Beta = 0', 'Sref = 1', 'Bref = 1', 'Cref = 1'].join('\n')
 
@@ -54,12 +53,11 @@ it('maps every pitch alpha to its own native aerodynamic center', async () => {
   const result = await readStability(
     mock,
     {
-      kind: 'sweep',
       stability_mode: 'pitch',
       conditions: { alpha_start_deg: -2, alpha_end_deg: 4, alpha_points: 2 },
       settings: {},
       name: 'Case',
-    } as Extract<WorkerRequest, { kind: 'sweep' }>,
+    },
     'a'.repeat(64),
     'root',
     'b'.repeat(64),

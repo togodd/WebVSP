@@ -11,6 +11,6 @@ Use before claiming completion, feasibility, stability or a delivered model. Mat
 
 Source classes are exact: `verified_prior`, `derived_from_verified_prior`, `user_input`, `contract_default`, `explicit_assumption`, and `native_evidence`. Keep geometry, mass, aerodynamic, propulsion, control and electromagnetic claims in separate evidence items. A solver exit is not convergence; a preview is not a saved file; a static margin is not closed-loop safety.
 
-Read `engineering_physics_json` and `pack_guidance_json` with `vsp_inspect(action="artifact", artifact_ref=..., query=...)`. Deliver a `.vsp3` only through `workspace(action="save_candidate", candidate_ref=..., path=...)`; report its durable hash and receipt. Preserve old artifacts when a measured input is superseded, and state the new lineage.
+Read `engineering_physics_json` and `native_analysis_json` with `vsp_inspect(action="artifact", artifact_ref=..., query=...)`. Deliver a `.vsp3` only through `workspace(action="save_candidate", candidate_ref=..., path=...)`; report its durable hash and receipt. Preserve old artifacts when a measured input is superseded, and state the new lineage.
 
 References: evidence-ledger.md, delivery-checklist.md, recipes.md.

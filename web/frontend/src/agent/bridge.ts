@@ -10,7 +10,6 @@ import { runInConsole } from '../python/pythonConsole'
 import { getEngineSessionId } from '../api/wasmEngine'
 import { runEngineeringRead } from './engineeringBridge'
 import { GEOMETRY_INSPECT_V1_ROUTE } from './geometryInspect'
-import { runAgentAnalysis } from './analysisBridge'
 import { runAgentDesign } from './designBridge'
 import { runAgentWorkspace, type BrowserRunTarget } from './workspaceBridge'
 import { useAgent } from './store'
@@ -126,7 +125,6 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
             if (!request.cancelled && socket === connection && connection.readyState === WebSocket.OPEN)
               connection.send(JSON.stringify({ type: 'progress', id, progress }))
           })
-          if (api.startsWith('engineering_analysis_')) return runAgentAnalysis(api, target, args)
           return api.startsWith('engineering_') ? runEngineeringRead(api, target, args, native) : runAgentWorkspace(api, target, args)
         })
         finishedAt = performance.now()

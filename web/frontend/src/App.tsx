@@ -137,10 +137,10 @@ export default function App() {
       <div className="main">
         <div className="viewer">
           {showViewport && <Viewport />}
+          <DeferredResultsViewer />
         </div>
         <RightToolDock browser={browserWin} editor={editorWin} fullscreen={fullscreen} />
         {floating.map((w, i) => <FloatingWindow key={w.id} win={w} index={i} origin={mainWin} />)}
-        <DeferredResultsViewer />
       </div>
       <footer className="statusbar" aria-label={zh ? '状态栏' : 'Status bar'}>
         <div id="status-view-tools" />

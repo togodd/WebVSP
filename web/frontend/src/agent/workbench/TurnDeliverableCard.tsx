@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { agentBase } from '../api'
-import { applyCandidateToLive, undoCandidateApply, useCandidateApply } from '../candidateApply'
+import { useCandidateApply } from '../candidateApply'
+import { CandidateActions } from '../CandidateActions'
 import { useLocale } from '../../i18n'
 import { readTextPreview } from '../../api/workspaceFiles'
 import { MarkdownPreviewModal } from '../../components/MarkdownViewer'
@@ -15,7 +16,7 @@ import { convergenceLabel, STANDARD_MAX_LOG10_RESIDUAL } from './convergence'
 import { useWorkspaceFiles } from '../../workspace/store'
 import { useCandidateView } from '../candidateView'
 
-type Action = 'compare' | 'cp' | 'apply' | 'undo' | 'download' | 'open' | 'preview'
+type Action = 'compare' | 'cp' | 'download' | 'open' | 'preview'
 const EXPORT_FORMAT = /\.(?:stl|svg|bem|vsp3|csv|md|markdown|obj|step|stp|iges|igs|dxf|tri|dat|msh)$/i
 
 export function TurnDeliverableCard({ deliverable, projectId, onWorkspace }: {
@@ -25,16 +26,14 @@ export function TurnDeliverableCard({ deliverable, projectId, onWorkspace }: {
 }) {
   const zh = useLocale(state => state.locale) === 'zh'
   const l = (cn: string, en: string) => zh ? cn : en
-  const applied = useCandidateApply(state => state.undo)
   const [busy, setBusy] = useState<Action | null>(null)
   const [message, setMessage] = useState('')
   const [reportPreview, setReportPreview] = useState<{ name: string; body: string; truncated?: boolean }>()
   const [failure, setFailure] = useState('')
   const candidate = typeof deliverable.payload.candidate_ref === 'string' ? deliverable.payload.candidate_ref : undefined
   const digest = typeof deliverable.payload.snapshot_sha256 === 'string' ? deliverable.payload.snapshot_sha256 : undefined
-  const undo = applied && applied.digest === digest
   const downloads = receiptProducts(deliverable.payload).filter(product => EXPORT_FORMAT.test(product.name))
-  const aero = aeroProducts(deliverable.payload)[0]
+  const aero = aeroProducts(deliverable.payload)
   const kpis = deliverableKpis(deliverable.payload)
   const nativeKpis = kpis.native.filter((kpi) => kpi.value !== '—')
   const flightKpis = kpis.flight.filter((kpi) => kpi.value !== '—')
@@ -112,40 +111,12 @@ export function TurnDeliverableCard({ deliverable, projectId, onWorkspace }: {
     } finally { setBusy(null) }
   }
 
-  const openCp = async () => {
-    if (!aero) return
+  const openCp = async (files: (typeof aero)[number]) => {
     setBusy('cp'); setFailure('')
     try {
-      await openAeroProduct(projectId, aero)
+      await openAeroProduct(projectId, files)
     } catch (error) {
       setFailure(error instanceof Error ? error.message : String(error))
-    } finally { setBusy(null) }
-  }
-
-  const apply = async () => {
-    if (!candidate || !window.confirm(l(
-      '把候选应用到当前实时模型？当前模型会保留为字节级撤回快照。',
-      'Apply this candidate to the live model? The current model will be retained as a byte-exact undo snapshot.'))) return
-    setBusy('apply'); setFailure(''); setMessage('')
-    try {
-      await previewCandidate(projectId, candidate)
-      const result = await applyCandidateToLive()
-      if (result.ok) setMessage(l('已应用到实时模型，可原位撤回。', 'Applied to the live model; undo is available here.'))
-      else setFailure(result.message)
-    } catch (error) {
-      setFailure(error instanceof Error ? error.message : String(error))
-    } finally { setBusy(null) }
-  }
-
-  const undoApply = async () => {
-    if (!window.confirm(l(
-      '撤回会恢复应用前的模型；应用后手动修改将丢失。继续？',
-      'Undo restores the pre-apply model and discards manual edits made after applying. Continue?'))) return
-    setBusy('undo'); setFailure(''); setMessage('')
-    try {
-      const result = await undoCandidateApply()
-      if (result.ok) setMessage(l('已恢复应用前模型。', 'Restored the pre-apply model.'))
-      else setFailure(result.message)
     } finally { setBusy(null) }
   }
 
@@ -172,17 +143,12 @@ export function TurnDeliverableCard({ deliverable, projectId, onWorkspace }: {
       {candidate && <button type="button" className="wb-dc-btn" disabled={busy !== null} onClick={() => void compare()}>
         <CadIcon name="cube" />{busy === 'compare' ? l('准备中…', 'Preparing…') : l('3D 叠加对比', '3D compare')}
       </button>}
-      {aero && <button type="button" className="wb-dc-btn" disabled={busy !== null} onClick={() => void openCp()}>
-        <CadIcon name="wake" />{busy === 'cp' ? l('加载中…', 'Loading…') : l('结果查看器 · 3D Cp / 尾涡', 'Results Viewer · 3D Cp / wake')}
-      </button>}
-      {candidate && !undo && <button type="button" className="wb-dc-btn primary" data-testid="delivery-apply"
-        disabled={busy !== null} onClick={() => void apply()}>
-        <CadIcon name="check" />{busy === 'apply' ? l('应用中…', 'Applying…') : l('应用到当前模型', 'Apply to live model')}
-      </button>}
-      {undo && <button type="button" className="wb-dc-btn undo" data-testid="delivery-undo"
-        disabled={busy !== null} onClick={() => void undoApply()}>
-        <CadIcon name="undo" />{busy === 'undo' ? l('撤回中…', 'Undoing…') : l('撤回本次应用', 'Undo apply')}
-      </button>}
+      {aero.map((files, index) => <button type="button" className="wb-dc-btn" key={files.product.artifact_ref}
+        data-testid="delivery-adb" disabled={busy !== null} onClick={() => void openCp(files)}>
+        <CadIcon name="wake" />{l('3D 结果', '3D results')}{aero.length > 1 ? ` · ${files.label ?? index + 1}` : ''}
+      </button>)}
+      {candidate && <CandidateActions projectId={projectId} candidateRef={candidate} label={fileName}
+        mode={deliverable.payload.apply_mode === 'patch_edit' ? 'patch_edit' : 'full_model'} />}
     </div>
     {downloads.length > 0 && <div className="wb-dc-actions" aria-label={l('导出文件', 'Exported files')}>
       {downloads.map(product => <span className="wb-report-actions" key={product.artifact_ref}>
@@ -259,6 +225,7 @@ export function TurnDeliverableCard({ deliverable, projectId, onWorkspace }: {
         })}</tbody>
       </table>
     </div>}
+    {deliverable.comparisonNote && <p className="wb-note">{deliverable.comparisonNote}</p>}
     {(message || failure) && <p className={failure ? 'wb-error' : 'wb-note'} role={failure ? 'alert' : 'status'}>{failure || message}</p>}
   </section>
 }

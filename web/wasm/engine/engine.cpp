@@ -57,7 +57,7 @@
 //   newModel, readFile(a=path), writeFile(a=path)   (paths in the in-memory file system)
 //   snapshot(a=path): copy of the model for autosave, keeping its name and unsaved state
 //   restoreSnapshot(a=path, b=name): load an autosave copy as unnamed and mark it unsaved
-//   agentApplySnapshot(a=candidate scratch path, b=base scratch path, value=base rev):
+//   agentApplySnapshot(a=candidate scratch path, b=base scratch path + optional US and model name, value=base rev):
 //         guarded atomic revision/base comparison and application as an unsaved edit
 //   pick(a=geom id, b="1" to toggle)    select as if picked in the 3D view (shift/ctrl-click)
 //   origin(a=geom id)                   [x,y,z] of the geom's origin

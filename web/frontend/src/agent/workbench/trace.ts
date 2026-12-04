@@ -8,7 +8,7 @@ const kinds: Record<string, TraceKind> = {
   approval_decided: 'guard',
   error: 'error',
 }
-const solvers = new Set(['vsp_analyze', 'vsp_trim', 'vsp_study', 'analysis_run', 'vspaero_run'])
+const solvers = new Set(['vsp_analyze', 'vsp_trim', 'vsp_study'])
 const terminal = new Set(['idle', 'done', 'completed', 'failed', 'paused', 'cancelled', 'stopped'])
 const count = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : 0
 const elapsed = (start: string, end: string) => count(Date.parse(end) - Date.parse(start))

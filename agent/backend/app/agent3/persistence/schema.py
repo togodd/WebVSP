@@ -55,11 +55,6 @@ CREATE TABLE IF NOT EXISTS a3_grants (
     scope TEXT NOT NULL, created_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS a3_verifications (
-    project_id TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL,
-    detail TEXT NOT NULL, evidence TEXT, checked_at TEXT NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS a3_memory (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, kind TEXT NOT NULL,
     text TEXT NOT NULL, status TEXT NOT NULL, source_thread TEXT,

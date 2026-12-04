@@ -38,6 +38,7 @@ from .request_schemas import EditComponent as EditComponent
 from .request_schemas import ListCandidates as ListCandidates
 from .request_schemas import CompareCandidates as CompareCandidates
 from .request_schemas import CandidateRef as CandidateRef
+from .request_schemas import ApplyCandidate as ApplyCandidate
 from .request_schemas import InspectCandidate as InspectCandidate
 from .receipt_schemas import CatalogGeometry as CatalogGeometry
 from .receipt_schemas import CatalogParameter as CatalogParameter

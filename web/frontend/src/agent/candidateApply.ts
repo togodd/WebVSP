@@ -1,103 +1,161 @@
 import { create } from 'zustand'
-import { applyAgentDesignSnapshot, captureAgentDesignSnapshot } from '../api/wasmEngine'
-import { createBrowserModelingService } from '../modeling'
+import { applyAgentDesignSnapshot, captureAgentDesignSnapshot, engineWriteFile, WasmEngineError } from '../api/wasmEngine'
+import { createBrowserModelingService, type ModelIdentity } from '../modeling'
 import { useStore } from '../store'
-import { useCandidateView } from './candidateView'
-import { candidateSnapshots, SnapshotCacheMiss } from './snapshotStore'
+import { associateWorkspaceModel, useModelAssociation } from '../workspace/modelAssociation'
+import { useCandidateView, type CandidateSnapshot } from './candidateView'
+import { candidateSnapshots } from './snapshotStore'
 
-export interface CandidateUndo {
+export type ApplyMode = 'patch_edit' | 'full_model'
+export type ApplyBase = {
+  identity: ModelIdentity
+  revision: number
   bytes: Uint8Array<ArrayBuffer>
-  label: string
+}
+export type CandidateUndo = {
+  before: ApplyBase
+  after: ApplyBase
+  candidateRef?: string
   digest: string
-  appliedAt: number
+  path: string | null
+  previousName: string
 }
-
-interface CandidateApplyState {
-  undo: CandidateUndo | null
-  setUndo: (undo: CandidateUndo) => void
-  clearUndo: () => void
-}
-
-export const useCandidateApply = create<CandidateApplyState>((set) => ({
+type ApplyState = { undo: CandidateUndo | null; clearUndo: () => void }
+export const useCandidateApply = create<ApplyState>((set) => ({
   undo: null,
-  setUndo: (undo) => set({ undo }),
   clearUndo: () => set({ undo: null }),
 }))
 
-async function candidateBytes() {
-  const snapshot = useCandidateView.getState().snapshot
-  if (!snapshot) throw new Error('No candidate is being shown.')
-  if (snapshot.snapshot_base64) {
-    return Uint8Array.from(atob(snapshot.snapshot_base64), char => char.charCodeAt(0))
-  }
+export class CandidateConflict extends Error {
+  readonly code: 'patch' | 'undo'
+  constructor(code: 'patch' | 'undo', message: string) { super(message); this.code = code }
+}
+type Capture = Awaited<ReturnType<typeof captureLiveBase>>
+
+export async function captureLiveBase() {
+  const service = createBrowserModelingService()
   try {
-    return candidateSnapshots.get(snapshot.snapshot_sha256)
+    const info = await service.model.getInfo()
+    if (info.geometries.some(geom => /^(?:ngon|ngonmesh)$/i.test(geom.type))) {
+      throw new Error('A native NGon mesh cannot round-trip through .vsp3.')
+    }
+    const { bytes, name } = await captureAgentDesignSnapshot()
+    const after = await service.model.getInfo(info.identity)
+    if (after.context.engineRevision !== info.context.engineRevision) {
+      throw new Error('The live model changed during capture. Try again.')
+    }
+    return { identity: info.identity, revision: info.context.engineRevision, bytes, name }
+  } finally { service.close() }
+}
+
+let transactionActive = false
+async function transact<T>(work: () => Promise<T>): Promise<T> {
+  if (transactionActive) throw new Error('A candidate apply or undo is already running.')
+  transactionActive = true
+  try { return await work() }
+  finally { transactionActive = false }
+}
+
+function currentPath(base: ApplyBase) {
+  const association = useModelAssociation.getState()
+  return association.status === 'present' && association.epoch === base.identity.modelEpoch ? association.path : null
+}
+
+async function refreshLiveModel(path: string | null, epoch: string) {
+  useCandidateView.getState().setMode('current')
+  // The engine receipt already confirmed the write. A view refresh can fail independently.
+  await useStore.getState().loadTree().catch(() => {})
+  const tree = useStore.getState().tree
+  if (path && tree?.modelEpoch === epoch) associateWorkspaceModel(path, tree)
+  useStore.getState().refitAll()
+}
+
+async function applyNative(base: ApplyBase, bytes: Uint8Array<ArrayBuffer>, modelName?: string) {
+  const result = await applyAgentDesignSnapshot(base.bytes, bytes, base.identity.modelEpoch, base.revision, modelName)
+  if (result.epoch === base.identity.modelEpoch || result.revision <= base.revision) {
+    throw new Error('OpenVSP did not confirm the replacement identity. Inspect the live model.')
+  }
+  return { result, after: {
+    bytes: result.bytes,
+    revision: result.revision,
+    identity: { sessionId: base.identity.sessionId, modelEpoch: result.epoch },
+  } }
+}
+
+/** Both the approved browser RPC and the workbench use this transaction. */
+export async function applyGuardedCandidate(
+  base: ApplyBase, bytes: Uint8Array<ArrayBuffer>,
+  candidate: Pick<CandidateSnapshot, 'snapshot_sha256' | 'candidate_ref' | 'applyMode'>,
+) {
+  return transact(async () => {
+    const service = createBrowserModelingService()
+    try {
+      const live = await service.model.getInfo(base.identity)
+      if (live.context.engineRevision !== base.revision) throw new CandidateConflict('patch', 'The live model changed after this base was frozen.')
+      if (live.geometries.some(geom => /^(?:ngon|ngonmesh)$/i.test(geom.type))) {
+        throw new Error('A native NGon mesh cannot round-trip through .vsp3.')
+      }
+      const path = currentPath(base)
+      const { result, after } = await applyNative(base, bytes, candidate.applyMode === 'full_model' ? 'Untitled.vsp3' : undefined)
+      useCandidateApply.setState({ undo: { before: base, after, candidateRef: candidate.candidate_ref,
+        digest: candidate.snapshot_sha256, path, previousName: result.previousName } })
+      await refreshLiveModel(candidate.applyMode === 'patch_edit' ? path : null, result.epoch)
+      return { identity: after.identity, context: { ...live.context, engineRevision: result.revision },
+        geometry_count: result.geometryCount, replaced_live_model: candidate.applyMode !== 'patch_edit' }
+    } finally { service.close() }
+  })
+}
+
+function conflict(error: unknown) {
+  return error instanceof CandidateConflict || (typeof error === 'object' && error !== null && 'code' in error &&
+    (error.code === 'STALE_BASE' || error.code === 'STALE_MODEL'))
+}
+
+export async function applyCandidateToLive(snapshot: CandidateSnapshot, replacement?: Capture) {
+  if (snapshot.applyMode !== 'patch_edit' && !replacement) throw new Error('Choose explicit full-model replacement or save a copy.')
+  const base = snapshot.applyMode === 'patch_edit' ? snapshot.applyBase : replacement
+  if (!base) throw new CandidateConflict('patch', 'The original live baseline is unavailable.')
+  try {
+    await applyGuardedCandidate(base, candidateSnapshots.get(snapshot.snapshot_sha256), snapshot)
   } catch (error) {
-    if (error instanceof SnapshotCacheMiss) throw new Error('The candidate snapshot expired; build it again first.')
+    if (snapshot.applyMode === 'patch_edit' && conflict(error)) {
+      throw new CandidateConflict('patch', 'The live model changed after this candidate was generated. Rebase the patch or save a copy.')
+    }
     throw error
   }
 }
 
-async function refreshLiveModel() {
-  useCandidateView.getState().setMode('current')
-  await useStore.getState().loadTree()
-  useStore.getState().refitAll()
+/** Forced undo is guarded against the model the user actually reviewed in the warning. */
+export async function undoCandidateApply(forceBase?: Capture) {
+  await transact(async () => {
+    const undo = useCandidateApply.getState().undo
+    if (!undo) throw new Error('There is no applied candidate to undo.')
+    if (forceBase && (forceBase.identity.sessionId !== undo.after.identity.sessionId ||
+        forceBase.identity.modelEpoch !== undo.after.identity.modelEpoch)) {
+      throw new Error('A different model is open. Reopen a saved copy to recover the previous design.')
+    }
+    const base = forceBase ?? undo.after
+    try {
+      const { result } = await applyNative(base, undo.before.bytes, undo.previousName)
+      useCandidateApply.getState().clearUndo()
+      await refreshLiveModel(undo.path, result.epoch)
+    } catch (error) {
+      if (conflict(error)) throw new CandidateConflict('undo', 'The live model has edits made after applying. Save a copy or explicitly restore the previous snapshot.')
+      throw error
+    }
+  })
 }
 
-/** Apply the previewed candidate as an unsaved live edit, keeping a byte-exact undo. */
-export async function applyCandidateToLive() {
-  const view = useCandidateView.getState()
-  if (!view.snapshot || !view.label) return { ok: false as const, message: 'No candidate is being shown.' }
-  if (view.opened) return { ok: false as const, message: 'The candidate is already an opened model file.' }
-  const service = createBrowserModelingService()
-  try {
-    const candidate = await candidateBytes()
-    const before = await service.model.getInfo()
-    if (before.geometries.some(geom => /^(?:ngon|ngonmesh)$/i.test(geom.type))) {
-      return { ok: false as const, message: 'A native NGon mesh cannot round-trip through .vsp3.' }
+export async function saveDesignCopy(bytes: Uint8Array<ArrayBuffer>, label: string) {
+  const name = label.replace(/\.vsp3$/i, '').replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 60) || 'candidate'
+  for (let index = 0; index < 50; index++) {
+    const path = `/work/${name}${index ? `-${index + 1}` : ''}.vsp3`
+    try {
+      await engineWriteFile(path, bytes, { exclusive: true })
+      return path
+    } catch (error) {
+      if (!(error instanceof WasmEngineError) || error.code !== 'FILE_EXISTS') throw error
     }
-    const current = await captureAgentDesignSnapshot()
-    const base = new Uint8Array(current.bytes)
-    await applyAgentDesignSnapshot(base, candidate, before.identity.modelEpoch, before.context.engineRevision)
-    const after = await service.model.getInfo()
-    if (after.identity.sessionId !== before.identity.sessionId
-        || after.identity.modelEpoch === before.identity.modelEpoch
-        || after.context.engineRevision <= before.context.engineRevision) {
-      return { ok: false as const, message: 'The live model did not confirm the applied candidate.' }
-    }
-    useCandidateApply.getState().setUndo({
-      bytes: base,
-      label: view.label,
-      digest: view.snapshot.snapshot_sha256,
-      appliedAt: Date.now(),
-    })
-    await refreshLiveModel()
-    return { ok: true as const, message: 'Candidate applied as an unsaved live edit.' }
-  } catch (error) {
-    return { ok: false as const, message: error instanceof Error ? error.message : String(error) }
-  } finally { service.close() }
-}
-
-/** Restore the exact pre-apply live bytes through the same guarded path. */
-export async function undoCandidateApply() {
-  const undo = useCandidateApply.getState().undo
-  if (!undo) return { ok: false as const, message: 'There is no applied candidate to undo.' }
-  const service = createBrowserModelingService()
-  try {
-    const before = await service.model.getInfo()
-    const current = await captureAgentDesignSnapshot()
-    const base = new Uint8Array(current.bytes)
-    await applyAgentDesignSnapshot(base, undo.bytes, before.identity.modelEpoch, before.context.engineRevision)
-    const after = await service.model.getInfo()
-    if (after.identity.sessionId !== before.identity.sessionId
-        || after.identity.modelEpoch === before.identity.modelEpoch
-        || after.context.engineRevision <= before.context.engineRevision) {
-      return { ok: false as const, message: 'The live model did not confirm the restored snapshot.' }
-    }
-    useCandidateApply.getState().clearUndo()
-    await refreshLiveModel()
-    return { ok: true as const, message: 'Restored the pre-apply model.' }
-  } catch (error) {
-    return { ok: false as const, message: error instanceof Error ? error.message : String(error) }
-  } finally { service.close() }
+  }
+  throw new Error('No unused workspace filename is available.')
 }

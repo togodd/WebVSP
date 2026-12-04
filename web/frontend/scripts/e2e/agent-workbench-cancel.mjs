@@ -33,7 +33,7 @@ function nextTool(messages) {
     options: {
       analysis: 'vspaero_sweep',
       conditions: { alpha_start_deg: -4, alpha_end_deg: 16, alpha_points: 41 },
-      settings: { WakeNumIter: 80, RootWakeNodes: 64, GeomSet: -1, ThinGeomSet: 0 },
+      settings: { WakeNumIter: 64, RootWakeNodes: 64, GeomSet: -1, ThinGeomSet: 0 },
     },
   }]
   assert.fail('The scripted native solve completed before cancellation')
@@ -78,7 +78,7 @@ try {
   ], { cwd: backendRoot, stdio: ['ignore', 'ignore', 'pipe'], env: {
     ...process.env, WEBVSP_AGENT_HOME: home, WEBVSP_AGENT_LLM_BASE_URL: providerUrl,
     WEBVSP_AGENT_LLM_MODEL: 'local-cancel-fixture', WEBVSP_AGENT_LLM_API_KEY: 'local-fixture',
-    WEBVSP_AGENT_REASONING_EFFORT: 'none', WEBVSP_AGENT_REASONING_DESIGN: 'low',
+    WEBVSP_AGENT_REASONING_EFFORT: 'none',
     WEBVSP_AGENT_TRACE_AUDIT: '0', LANGSMITH_TRACING: 'false', WEBVSP_DISABLE_AUTO_MEMORY: '1',
     WEBVSP_AGENT_FIXED_PROVIDER: '1', NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost',
   } })

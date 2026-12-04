@@ -284,21 +284,21 @@ def test_retired_builtin_is_archived_and_digest_readable_without_executable_alia
     from app.agent3.store import AgentStore
 
     store = AgentStore(tmp_path / "agent.db")
-    package = _skill("name: aero-review\ndescription: Historical.\nallowed-tools: design_candidate_analyze\n")
+    package = _skill("name: aero-review\ndescription: Historical.\nallowed-tools: retired_fixture_tool\n")
     manifest = skills.parse_skill(package / "SKILL.md", allow_retired=True)
     archived = tmp_path / "builtin-skills" / ("aero-review-" + manifest["digest"])
     archived.parent.mkdir()
     package.rename(archived)
     with store._connect() as connection:
         connection.execute("INSERT INTO a3_skills(id,project_id,name,version,path,enabled,digest,permissions,created_at,state) VALUES('old','reference','aero-review','old',?,1,?,?,'now','enabled')",
-            (str(archived), manifest["digest"], json.dumps(["design_candidate_analyze"])))
+            (str(archived), manifest["digest"], json.dumps(["retired_fixture_tool"])))
     skills.ensure_builtin_skills(store)
     assert skills.load(store, "project", "aero-review") is None
     historical = skills.load(store, "project", "aero-review", digest=manifest["digest"])
     assert historical["allowed_tools"] == []
-    assert historical["unavailable_tools"] == ["design_candidate_analyze"]
+    assert historical["unavailable_tools"] == ["retired_fixture_tool"]
     assert archived.is_dir()
-    assert "design_candidate_analyze" not in skills.KNOWN_PERMISSIONS
+    assert "retired_fixture_tool" not in skills.KNOWN_PERMISSIONS
 
 
 
@@ -316,7 +316,7 @@ def test_builtin_skills_name_only_real_tools():
     fields = {"candidate_ref", "candidate_a", "candidate_b", "model_ref", "geometry_id", "geometry_ids",
               "base_ref", "task_id", "run_id", "thread_id", "project_id", "call_id", "evidence_refs", "evidence_a", "evidence_b",
               "skill_id", "snapshot_sha256", "parameter_ref", "section_index", "surface_index",
-                  "design_binding", "candidate_label", "model_summary", "artifact_ref", "engineering_physics_json", "engineering_priors", "kb_search"}
+                  "candidate_label", "model_summary", "artifact_ref", "engineering_physics_json", "engineering_priors", "kb_search"}
     pattern = re.compile(r"\b(?:design|workspace|analysis|model|geometry|engineering|skill|kb|task|artifact|"
                          r"evidence|candidate|context|capability)_[a-z][a-z0-9_]*\b")
     seen = set()
@@ -434,7 +434,7 @@ def test_native_modeling_skill_documents_current_core_signatures():
                                               'TotalProjectedSpan', 'dihedral_deg=0.0', 'Do not call `workspace(action="receipt")`'))
     concept = (skill.parents[1] / 'aircraft-concept-design/SKILL.md').read_text()
     assert all(marker in concept for marker in ('knowledge(action="kb_search"', 'workspace(action="read"',
-                                                  'do not probe missing files repeatedly', 'malformed nested XML/JSON'))
+                                                  'workspace(action="list"', 'collection="engineering_priors"'))
     aero = (skill.parents[1] / 'aero-stability-analysis/SKILL.md').read_text()
     assert all(marker in aero for marker in ('GeomSet=-1', 'ThinGeomSet', 'RefFlag=0', '`CLtot`',
                                               'Do not retry identical inputs', 'method="contract"', '`screening`', '`native`'))

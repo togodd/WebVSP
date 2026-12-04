@@ -20,11 +20,11 @@ describe('professional execution trail', () => {
     }
     for (const name of ['skill.load', 'kb.search', 'tool_contract', 'model_inspect', 'geometry_inspect',
       'design_candidate_inspect', 'design_candidate_list', 'design_new_base', 'design_snapshot', 'artifact_get',
-      'analysis_list', 'analysis_get_run', 'workspace_list', 'workspace_read', 'atmosphere', 'calculate',
+      'workspace_list', 'workspace_read', 'atmosphere', 'calculate',
       'task_context', 'task_update', 'vsp_inspect', 'vsp_base', 'knowledge', 'engineering_math']) {
       expect(isFoldable(tool(2, name))).toBe(true)
     }
-    for (const name of ['knowledge_skill', 'task_workbench', 'workspace_save_candidate', 'vsp_analyze'])
+    for (const name of ['workspace_save_candidate', 'vsp_analyze'])
       expect(isFoldable(tool(2, name))).toBe(false)
   })
   it('folds only consecutive successful lightweight calls', () => {

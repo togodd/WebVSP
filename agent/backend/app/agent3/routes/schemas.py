@@ -86,18 +86,51 @@ class UiSelectionIn(BaseModel):
     dimensions: dict[str, Annotated[float, Field(strict=True, allow_inf_nan=False)]] | None = Field(default=None, max_length=16)
 
 
+FiniteScalar = Annotated[float, Field(strict=True, allow_inf_nan=False)]
+
+
+class UiSetIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    index: int = Field(ge=3, le=999)
+    name: str = Field(max_length=80)
+    member_count: int = Field(ge=0)
+
+
+class UiFlightPointIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    alpha: FiniteScalar
+    beta: FiniteScalar
+    mach: FiniteScalar
+    ld: FiniteScalar | None = None
+
+
+class UiResultsIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    name: str = Field(max_length=160)
+    current: UiFlightPointIn | None = None
+    best: UiFlightPointIn | None = None
+
+
 class UiContextIn(BaseModel):
     """Bounded, advisory context captured from the live workbench."""
     model_config = ConfigDict(extra='forbid')
     file_name: str | None = Field(default=None, max_length=160)
     selected_geometries: list[UiSelectionIn] = Field(default_factory=list, max_length=8)
     active_candidate_ref: str | None = Field(default=None, max_length=160)
+    workspace_path: str | None = Field(default=None, min_length=7, max_length=512, pattern=r'^/work/')
+    dirty: bool | None = None
+    named_sets: list[UiSetIn] | None = Field(default=None, max_length=16)
+    active_results: UiResultsIn | None = None
 
     @model_validator(mode='after')
     def serialized_size(self):
         encoded = self.model_dump_json(exclude_none=True).encode('utf-8')
-        if len(encoded) > 1024:
-            raise ValueError('ui_context exceeds 1024 UTF-8 bytes')
+        if self.workspace_path and ('\\' in self.workspace_path or '\0' in self.workspace_path or any(
+            part in {'', '.', '..'} for part in self.workspace_path[6:].split('/')
+        )):
+            raise ValueError('workspace_path must be a canonical /work file path')
+        if len(encoded) > 3072:
+            raise ValueError('ui_context exceeds 3072 UTF-8 bytes')
         return self
 
 

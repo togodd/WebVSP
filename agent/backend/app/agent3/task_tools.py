@@ -8,7 +8,6 @@ from typing import Any, Literal
 from pydantic import Field, model_validator
 
 from app.agent3.calculator import calculate_all
-from app.agent3.tail_sizing import SizingError, size_tail
 from app.agent3.models import ToolResult, ToolSpec
 from app.agent3.task_state import EngineeringTaskStore, QuestionArgs, Schema, Stage, TaskStateError
 from app.agent3.tools import Registry, ToolError
@@ -101,27 +100,6 @@ class TaskBudget(Schema):
         if not self.reason.strip():
             raise ValueError("budget change requires a reason")
         return self
-
-
-class TailSizing(Schema):
-    """Solve one tail-sizing mode; every missing input is named, never invented."""
-
-    solve: Literal["tail_arm", "horizontal_area", "vertical_area", "both_areas", "evaluate"]
-    wing_area: float = Field(gt=0, description="Wing reference area S_w, in caller units squared.")
-    mac: float = Field(gt=0, description="Wing mean aerodynamic chord, same length unit.")
-    span: float = Field(gt=0, description="Wing span b, same length unit.")
-    target_v_h: float | None = Field(default=None, gt=0, le=3, description="Target horizontal tail volume V_H.")
-    target_v_v: float | None = Field(default=None, gt=0, le=0.5, description="Target vertical tail volume V_V.")
-    tail_arm: float | None = Field(default=None, gt=0, description="Horizontal tail arm l_h (wing to tail quarter chord).")
-    vertical_tail_arm: float | None = Field(default=None, gt=0, description="Vertical tail arm; defaults to tail_arm.")
-    horizontal_area: float | None = Field(default=None, gt=0)
-    vertical_area: float | None = Field(default=None, gt=0)
-    fuselage_length: float | None = Field(default=None, gt=0, description="Used to derive the arm when tail_arm is omitted and tail_arm_fraction is set.")
-    tail_arm_fraction: float | None = Field(default=None, gt=0, le=1, description="Arm as a fraction of fuselage length, e.g. 0.65.")
-    horizontal_aspect_ratio: float | None = Field(default=None, gt=0, le=20, description="If set, span/chord are derived from the solved area.")
-    vertical_aspect_ratio: float | None = Field(default=None, gt=0, le=20)
-    horizontal_taper: float | None = Field(default=None, gt=0, le=1)
-    vertical_taper: float | None = Field(default=None, gt=0, le=1)
 
 
 def register_task_tools(registry: Registry, runtime: Any, project_id: str) -> None:
@@ -284,17 +262,6 @@ def register_task_tools(registry: Registry, runtime: Any, project_id: str) -> No
             raise ToolError(str(error), code="INVALID_INPUT") from error
         return ToolResult(call_id="", ok=True, summary="Standard atmosphere and flight state", data={"values": values})
 
-    def tail_sizing(args):
-        parsed = TailSizing.model_validate(args)
-        try:
-            solved = size_tail(**parsed.model_dump(exclude_none=True))
-        except SizingError as error:
-            raise ToolError(str(error), code=error.code, **error.details) from error
-        data = solved.as_dict()
-        summary = "Tail sizing: " + ", ".join(
-            f"{key}={value:g}" for key, value in solved.values.items() if key.startswith(("tail_arm", "horizontal_area", "vertical_area", "volume")))
-        return ToolResult(call_id="", ok=True, summary=summary, data=data)
-
     for name, description, schema, handler, effect, approval in [
         ("calculate", "Scalar arithmetic or newline assignments; returns all variables. Named math functions supported; no lists, comparisons, imports or Python statements. pi/e/tau are constants; use oswald for efficiency. State units/assumptions; prefer dedicated engineering tools.", Calculate, calculator, "read", "auto"),
         ("hover_power", "Calculate normal and one-rotor-out hover power for equal-diameter rotors, using explicit SI inputs.", HoverPower, hover_power, "read", "auto"),
@@ -305,13 +272,6 @@ def register_task_tools(registry: Registry, runtime: Any, project_id: str) -> No
                        "viscosity, plus Mach, Reynolds per metre (or the Reynolds number when cref is given) and dynamic pressure. "
                        "Use it to fill VSPAERO's MachStart and ReCref from a cruise condition instead of guessing them.",
          AtmosphereArgs, atmosphere, "read", "auto"),
-        ("tail_sizing", "Size a tail from volume coefficients: V_H = S_h*l_h/(S_w*MAC), V_V = S_v*l_v/(S_w*b). "
-                        "Modes: tail_arm (needs horizontal_area), horizontal_area (needs tail_arm), vertical_area, "
-                        "both_areas, or evaluate (needs area+arm and returns the achieved V_H/V_V). "
-                        "An arm can be derived from fuselage_length × tail_arm_fraction. With an aspect ratio it also "
-                        "returns tail span/chord. Advisory warnings flag out-of-range V_H, area ratio, span ratio or arm/MAC; "
-                        "they never block a design. Inputs are caller units and must be consistent.",
-         TailSizing, tail_sizing, "read", "auto"),
         ("ask_user", "Pause for a decision with 2-3 choices (label <=80, description <=240); required=false allows skip.", QuestionArgs, ask, "read", "auto"),
     ]:
         registry.register(ToolSpec(name=name, description=description, family="task", effect=effect,

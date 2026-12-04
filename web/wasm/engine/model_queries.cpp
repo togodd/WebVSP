@@ -28,6 +28,26 @@ bool TryModelQueries( const Job &j )
         }();
         return true;
     }
+    if ( j.op == "agentUiSets" )
+    {
+        const vector< string > geometries = vsp::FindGeoms();
+        const int count = vsp::GetNumSets();
+        string sets = "[";
+        int emitted = 0;
+        for ( int index = vsp::SET_FIRST_USER; index < count && emitted < 16; ++index )
+        {
+            const string name = vsp::GetSetName( index );
+            size_t members = 0;
+            for ( const string &geometry : geometries )
+                if ( vsp::GetSetFlag( geometry, index ) ) ++members;
+            if ( !members && ( name.empty() || name == "Set_" + std::to_string( index - vsp::SET_FIRST_USER ) ) ) continue;
+            if ( emitted++ ) sets += ",";
+            sets += "{\"index\":" + std::to_string( index ) + ",\"name\":" + Quote( name ) +
+                ",\"member_count\":" + std::to_string( members ) + "}";
+        }
+        Result( j.id, "", "{\"revision\":" + std::to_string( g_Rev ) + ",\"sets\":" + sets + "]}" );
+        return true;
+    }
     if ( j.op == "fuselageLength" )
     {
         [&]() {

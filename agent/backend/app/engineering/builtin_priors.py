@@ -9,7 +9,6 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.engineering.pack_loader import pack_root
 from app.engineering.domain import Digest as Digest, StableID as StableID
 
 
@@ -108,9 +107,18 @@ def sha256(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
 
 
+def prior_root() -> Path:
+    module = Path(__file__).resolve()
+    for parent in (module.parents[3], module.parents[2]):
+        directory = parent / 'packs' / 'priors'
+        if (directory / 'manifest.json').is_file():
+            return directory
+    raise FileNotFoundError('Bundled engineering priors manifest is missing')
+
+
 def load_bundle(root: Path | None = None) -> dict:
     """Validate every file and reference before any database write or switch."""
-    root = root or pack_root() / 'priors'
+    root = root or prior_root()
     manifest = Manifest.model_validate_json((root / 'manifest.json').read_bytes())
     if sha256(canonical(manifest.model_dump(exclude={'release_sha256'}))) != manifest.release_sha256:
         raise ValueError('Prior release SHA-256 mismatch')

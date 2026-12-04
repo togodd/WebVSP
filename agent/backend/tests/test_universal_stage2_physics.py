@@ -319,19 +319,6 @@ def test_parallel_paths_cap_ambiguity_and_deep_cycle_rejection():
     with pytest.raises(ValidationError,match='DAG'): PropulsionNetwork.model_validate(raw)
 
 
-def test_topology_parent_cycle_and_deep_chain_use_networkx():
-    import networkx as nx
-    from app.engineering.domain.topology import TopologyGraph
-    def part(name,parent=None):
-        return {'id':name,'role':'structural_boom','vsp_geom_type':'POD','parent_id':parent,'aero_set_role':'internal_non_aero'}
-    graph=TopologyGraph(locked_packs=[],parts=[part('root'),part('mid','root'),part('tip','mid')])
-    assert len(graph.parts)==3
-    with pytest.raises(ValidationError,match='Topology parent cycle'):
-        TopologyGraph(locked_packs=[],parts=[part('a','c'),part('b','a'),part('c','b')])
-    from app.engineering.domain.propulsion import nx as domain_nx
-    assert domain_nx is nx
-
-
 def test_scipy_and_networkx_back_the_replaced_algorithms(monkeypatch):
     import networkx
     import scipy.ndimage

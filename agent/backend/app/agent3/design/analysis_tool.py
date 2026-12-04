@@ -43,7 +43,7 @@ class FlightGrid(Strict):
 
 class NativeOptions(Strict):
     analysis: Literal["vspaero_sweep", "vspaero_stability", "comp_mass", "parasite_drag", "wave_drag", "blade_element", "geometry_check", "surface_intersection", "fea_mesh", "export_cad", "planar_slice", "projection", "degen_geom", "surface_patches", "degen_geom_mesh"]
-    conditions: AlphaSweep | None = None
+    conditions: AlphaSweep | None = Field(default=None, description="Omit to use the frozen model’s native alpha grid.")
     settings: dict[str, float] | None = Field(default=None, max_length=32)
     mass: CompMassOptions | None = None
     fea_structure_id: Identifier | None = None
@@ -69,6 +69,8 @@ class NativeOptions(Strict):
             for key, value in self.settings.items():
                 if not math.isfinite(value) or key == 'Stability':
                     raise ValueError('Use finite native settings and select stability_mode explicitly')
+                if key == 'WakeNumIter' and value > 64:
+                    raise ValueError('WakeNumIter above 64 is not permitted for bounded WASM VSPAERO sweeps; use 16..32 (24 for trim).')
                 if key in limits and (not limits[key][0] <= value <= limits[key][1] or key in integers and not value.is_integer()):
                     raise ValueError(f'Outside native VSPAERO limits: {key}')
         if self.settings and self.analysis not in {'vspaero_sweep', 'vspaero_stability', 'parasite_drag'}:
@@ -139,20 +141,6 @@ class AnalyzeInput(Strict):
             raise ValueError('Pitch aerodynamic-center mode requires vspaero_stability')
 
         requested = self.analyses or [self.options.analysis]
-        if _VSPAERO_ANALYSES.intersection(requested) and self.options.conditions is None:
-            if "vspaero_sweep" not in requested:
-                self.options = self.options.model_copy(update={
-                    "conditions": AlphaSweep(
-                        alpha_start_deg=0.0,
-                        alpha_end_deg=0.0,
-                        alpha_points=1,
-                    )
-                })
-            else:
-                raise ValueError(
-                    "vspaero_sweep requires options.conditions; "
-                    "vspaero_stability defaults to alpha=0 when requested alone"
-                )
         if (
             "vspaero_stability" in requested
             and "vspaero_sweep" not in requested
@@ -222,10 +210,6 @@ class NativeReceipt(Strict):
 
 def _normalize_native_options(options: NativeOptions) -> NativeOptions:
     """Bind explicit thin-only intent while preserving inherited and explicit mixed sets."""
-    if options.analysis in _VSPAERO_ANALYSES:
-        settings = options.settings or {}
-        if settings.get("ThinGeomSet", -1) >= 0 and "GeomSet" not in settings:
-            return options.model_copy(update={"settings": {**settings, "GeomSet": -1.0}})
     if options.analysis != "blade_element":
         return options
     inputs = dict(options.inputs)
@@ -397,6 +381,13 @@ def analysis_digest(evidence: dict[str, Any], products: list[dict[str, Any]]) ->
         "artifact_ref": (evidence.get("evidence") or {}).get("artifact_ref"),
     }
     analysis = evidence.get("analysis")
+    if analysis in {"vspaero_sweep", "vspaero_stability"}:
+        digest["configuration"] = data.get("configuration")
+        sweep = (evidence.get("effective_inputs") or {}).get("sweep") or {}
+        digest["effective_setup"] = {key: sweep[key] for key in (
+            "GeomSet", "ThinGeomSet", "RefFlag", "Sref", "bref", "cref", "Xcg", "Ycg", "Zcg",
+            "AlphaStart", "AlphaEnd", "AlphaNpts", "MachStart", "BetaStart", "ReCref", "Vinf", "Rho",
+        ) if key in sweep}
     reference = digest["reference"]
     hint = _convergence_hint(analysis, data, reference if isinstance(reference, dict) else {})
     if hint:
@@ -532,7 +523,7 @@ def _analyze_one(tools, source, options: NativeOptions):
     from .receipt_schemas import SolverBuild
     build = (tools.browser("solver_build", {}, SolverBuild).solver_build
              if options.analysis in {"vspaero_sweep", "vspaero_stability"} else None)
-    cache_key = hashlib.sha256(json.dumps({'snapshot':source.content_hash,'build':build,
+    cache_key = hashlib.sha256(json.dumps({'configuration_contract': 1, 'snapshot':source.content_hash,'build':build,
         'options':options.model_dump(mode='json')},sort_keys=True).encode()).hexdigest()
     if build is not None:
         for item in tools.state.database.list_artifacts(tools.project_id):
@@ -550,6 +541,7 @@ def _analyze_one(tools, source, options: NativeOptions):
                 'analysis': cached['analysis'], 'snapshot_sha256': cached['snapshot_sha256'], 'solver_build': cached.get('solver_build'), 'evidence': descriptor, 'products': products, 'solver_launches': 0, 'cache_hit': True,
                 'digest': analysis_digest({**cached, 'evidence': descriptor}, products),
             }
+            payload['snapshot_label'] = tools.snapshot_label(source)
             return 'Reused the identical frozen-model native analysis', payload, 'no_change'
     try:
         receipt = tools.browser("native_analysis", {
@@ -620,6 +612,7 @@ def _analyze_one(tools, source, options: NativeOptions):
     )
     return 'Completed native analysis on the frozen model', {
         "analysis": receipt.analysis, "snapshot_sha256": receipt.snapshot_sha256,
+        "snapshot_label": tools.snapshot_label(source),
         "solver_launches": receipt.solver_launches, "solver_build": build,
         "digest": digest, "convergence": convergence, "next_action": guidance,
         "evidence": evidence_descriptor, "products": products,
@@ -642,6 +635,7 @@ def execute(tools, args: AnalyzeInput):
         items.append({
             'summary': summary, 'effect': effect, 'analysis': options.analysis,
             'digest': payload.get('digest'), 'evidence': payload.get('evidence'),
+            'snapshot_sha256': payload['snapshot_sha256'], 'snapshot_label': payload['snapshot_label'],
             'products': payload.get('products', []),
             'convergence': (payload.get('digest') or {}).get('convergence'),
             'next_action': payload.get('next_action'),

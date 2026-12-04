@@ -19,16 +19,16 @@ from app.config import Settings
 from app.engineering.builtin_priors import (
     Prior, Source, canonical, load_bundle, sha256,
 )
-from app.engineering.pack_loader import pack_root
-from tests import test_autodesign_stage1a_guidance as guidance
-from tests.test_autodesign_stage1a_guidance import _call, _next_provider_messages
+from app.engineering.builtin_priors import prior_root
+from tests import prior_tool_fixture as guidance
+from tests.prior_tool_fixture import _call, _next_provider_messages
 
 ROOT = Path(__file__).resolve().parents[3]
 
 
 @pytest.fixture
 def stage1b(tmp_path):
-    return guidance.stage1a.__wrapped__(tmp_path)
+    return guidance.prior_harness.__wrapped__(tmp_path)
 
 
 def _rewrite_manifest(root):
@@ -67,7 +67,7 @@ def test_strict_bundle_contract_and_four_primary_kinds():
     with pytest.raises(ValidationError):
         Source.model_validate({**source, 'original_sha256': None})
     for filename, model in [('source.schema.json', Source), ('prior.schema.json', Prior)]:
-        assert json.loads((pack_root() / 'priors' / filename).read_text()) == model.model_json_schema()
+        assert json.loads((prior_root() / filename).read_text()) == model.model_json_schema()
 
 
 def test_two_empty_homes_offline_concurrent_idempotent_install(tmp_path, monkeypatch):
@@ -94,7 +94,7 @@ def test_bad_release_and_partial_write_preserve_complete_old_version(tmp_path, m
     store = AgentStore(tmp_path / 'home' / 'agent.db')
     original = prior_knowledge.install(store)
     bundle = tmp_path / 'bundle'
-    shutil.copytree(pack_root() / 'priors', bundle)
+    shutil.copytree(prior_root(), bundle)
     path = bundle / 'cards.json'
     cards = json.loads(path.read_text())
     cards[0]['value'] = 999.
@@ -122,7 +122,7 @@ def test_bad_release_and_partial_write_preserve_complete_old_version(tmp_path, m
 
 
 def test_row_and_cell_units_independently_reproduced():
-    verification = json.loads((pack_root() / 'priors' / 'verification.json').read_text())
+    verification = json.loads((prior_root() / 'verification.json').read_text())
     uiuc = verification['uiuc']
     row = dict(zip(uiuc['header'].split(), map(float, uiuc['row'].split()), strict=True))
     assert row == {'RPM': 2508., 'CT': .0914, 'CP': .0374}
@@ -212,8 +212,6 @@ def test_projects_private_flood_and_actual_source_ownership(stage1b, tmp_path, m
     assert WebVSPVectorStore(stage1b.store, 'p', 'default').similarity_search('shared-origin-fixture')[0].metadata['project_id'] == 'reference'
     ordinary = WebVSPVectorStore(stage1b.store, 'p', 'default').similarity_search('private-p')[0]
     assert ordinary.metadata['project_id'] == 'p' and 'trust_level' not in ordinary.metadata
-    methods, _, _ = _call(stage1b, 'flight_mechanics', {'action': 'priors'})
-    assert methods['ok'] and methods['data']['method'] == 'explicit_engineering_priors'
 
 
 def test_resource_api_readonly_builtin_and_normal_project_lifecycle(tmp_path):
@@ -266,7 +264,7 @@ def test_evaluation_digest_and_docker_cover_bundle(tmp_path):
 
 def test_catalog_cannot_publish_unverified_card_or_executable(tmp_path):
     root = tmp_path / 'priors'
-    shutil.copytree(pack_root() / 'priors', root)
+    shutil.copytree(prior_root(), root)
     path = root / 'sources.json'
     sources = json.loads(path.read_text())
     sources[0]['status'] = 'bibliographic_only'
@@ -274,7 +272,7 @@ def test_catalog_cannot_publish_unverified_card_or_executable(tmp_path):
     _rewrite_manifest(root)
     with pytest.raises(ValueError, match='verified primary'):
         load_bundle(root)
-    path.write_bytes((pack_root() / 'priors/sources.json').read_bytes())
+    path.write_bytes((prior_root() / 'sources.json').read_bytes())
     _rewrite_manifest(root)
     (root / 'surprise.py').write_text('raise RuntimeError()')
     with pytest.raises(ValueError, match='Unmanifested'):
@@ -291,7 +289,7 @@ def test_atomic_switch_readers_see_only_complete_releases(tmp_path, monkeypatch)
     store = AgentStore(tmp_path / 'agent.db')
     old = prior_knowledge.install(store)
     root = tmp_path / 'updated'
-    shutil.copytree(pack_root() / 'priors', root)
+    shutil.copytree(prior_root(), root)
     path = root / 'cards.json'
     cards = json.loads(path.read_text())
     for card in cards:

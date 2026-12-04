@@ -1,7 +1,7 @@
 ---
 name: openvsp-native-modeling
 description: Builds native geometry, controls, mass and solver settings.
-version: 6.7.3
+version: 6.8.0
 allowed-tools: []
 ---
 
@@ -12,6 +12,13 @@ allowed-tools: []
 Never hand-loop `vsp.AddGeom("WING")`, guess XSec parameters, or
 `import degen_geom`. Preserve parentage, symmetry, controls and native readback; save
 only with `workspace(action="save_candidate")`. Do not call `vk.help()` during builds.
+
+For a local change to the open model, use `vsp_inspect(action="live")`, capture it with
+`vsp_base(action="live")`, and pass that `base_ref` as `candidate_ref` to
+`vsp_design(action="edit")`. The patch retains the exact live baseline. Ask the user to
+review and apply it. If the live base has changed, use the workbench's rebase preview
+or save a copy. For a full model, save a copy or use an explicitly approved replacement
+with `workspace(action="apply_live", replacement_base_ref=...)`.
 
 ```python
 vk.add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0, twist_tip_deg=0.0, airfoil="2412", sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, aspect=None)
@@ -25,7 +32,7 @@ vk.configure_vspaero(mode=None, **values)
 
 ## Build a conventional civil concept in one script
 
-Use `vsp_base` with `action="blank"`, then `vsp_python` with its `base_ref` as `snapshot_ref`. Adapt the illustrative dimensions, mass allocation and flow to the task; do not report them as sourced facts. Use `vk.add_wing`, `vk.add_fuselage`, `vk.add_control_surface` and `vk.set_mass_props` rather than raw parameter loops.
+Use `vsp_base(action="blank")` without a `model_ref`, then `vsp_python` with its `base_ref` as `snapshot_ref`. Adapt the illustrative dimensions, mass allocation and flow to the task; do not report them as sourced facts. Use `vk.add_wing`, `vk.add_fuselage`, `vk.add_control_surface` and `vk.set_mass_props` rather than raw parameter loops.
 
 ```python
 import openvsp as vsp
@@ -54,11 +61,11 @@ Save once with `workspace(action="save_candidate")`; the returned path, status a
 
 1. Confirm unresolved hard mission requirements before modeling. Freeze one blank base. Run the full script once on that base for A; run it independently again on the same base for B with the intended design changes. Do not continue building on A's result or reuse its geometry IDs for B.
 2. Call `workspace(action="save_candidate")` separately for each new candidate, with distinct user-requested paths. Keep both durable receipts and snapshot hashes.
-3. Run `vsp_analyze` with `analysis="vspaero_sweep"` on each saved candidate, using the same flow, alpha conditions, reference dimensions and thin-only geometry policy. Call `vsp_compare(action="candidates", candidate_a=..., candidate_b=..., evidence_a=..., evidence_b=...)` with both candidate refs and the corresponding sweep artifact refs. Choose only one target (`alpha` or `required_cl`, or omit both). Use `evidence_a/b` for native receipts, never also `run_a/b`. Report measured differences with residuals and limitations.
+3. Run `vsp_analyze` with `analysis="vspaero_sweep"` on each saved candidate, using the same flow, alpha conditions, reference dimensions and thin-only geometry policy. Call `vsp_compare(action="candidates", candidate_a=..., candidate_b=..., evidence_a=..., evidence_b=...)` with both candidate refs and the corresponding sweep artifact refs. Choose only one target (`alpha` or `required_cl`, or omit both). Report measured differences with residuals and limitations.
 
 ## Native readback and solver guardrails
 
-Use receipt IDs with `GetGeomName`/`GetGeomTypeName`; never call `vsp.GetGeom`. Resolve by name after reopen. Thin-only VLM uses `GeomSet=-1`, `ThinGeomSet=3` (lifting surfaces only), and `RefFlag=0` with explicit positive `Sref/bref/cref`. Never add the thick fuselage to `GeomSet` for this sweep. Set alpha only through `vsp_analyze` conditions (`alpha_start_deg`, `alpha_end_deg`, `alpha_points`); omit `AlphaStart` from `vk.configure_vspaero`. For non-finite `CLtot`, reject the result and check the effective sets, manual reference flag and positive reference values before a corrected rerun. Never resubmit identical inputs.
+Use receipt IDs with `GetGeomName`/`GetGeomTypeName`; never call `vsp.GetGeom`. Resolve by name after reopen. Thin-only VLM uses `GeomSet=-1`, `ThinGeomSet=3` (lifting surfaces only), and `RefFlag=0` with explicit positive `Sref/bref/cref`. Never add the thick fuselage to `GeomSet` for this sweep. When reference dimensions are prescribed, pass them in `options.settings` with `RefFlag=0`. Set alpha only through `vsp_analyze` conditions (`alpha_start_deg`, `alpha_end_deg`, `alpha_points`); omit `AlphaStart` from `vk.configure_vspaero`. Routine sweeps use `WakeNumIter=16..32`; the bounded WASM contract caps it at 64. For non-finite `CLtot`, reject the result and check the effective sets, manual reference flag and positive reference values before a corrected rerun. Never resubmit identical inputs.
 
 Use `mode="elevon"` for paired pitch/roll; fins use `rotate_x=90, sym="none"`, and vertical props use `normal=(0,0,1)`. The seven generic primitives are `add_loft_body`, `add_multi_wing`, `add_flow_duct`, `add_ducted_rotor`, `add_joint`, `add_conformal_bay`, and `audit_geometry`; signatures are in `references/component-primitives.md`. For `HINGE → BOR → PROP`, verify native parent, two poses, direction and clearance. If CSP rejects Python, use declarative `vsp_design` and report missing native evidence.
 

@@ -31,6 +31,7 @@ export type SweepSettings = Partial<
 
 export interface IsolatedSweepResult {
   geometry_diagnostic?: Record<string, unknown>
+  configuration?: Record<string, unknown>
   snapshotSha256: string
   modelName: string
   solver: {
@@ -84,6 +85,7 @@ export interface IsolatedSweepResult {
 
 export interface IsolatedStabilityResult {
   geometry_diagnostic?: Record<string, unknown>
+  configuration?: Record<string, unknown>
   convergence: { history_id: string; max_log10_residual: number }[]
   snapshot_sha256: string
   native_analysis: 'VSPAEROSweep'
@@ -356,28 +358,25 @@ export interface IsolatedCompMass {
 }
 
 export type IsolatedResult =
-  | IsolatedStabilityResult
   | IsolatedNativeAnalysis
   | IsolatedPythonResult
-  | IsolatedCompMass
-  | IsolatedSweepResult
   | IsolatedDesignResult
   | IsolatedDesignInspection
   | IsolatedDesignPreview
   | IsolatedBlankBase
+export interface SweepRequest {
+  caseLimit?: number
+  name: string
+  conditions?: IsolatedSweepConditions
+  settings?: SweepSettings
+  stability?: boolean
+  stability_mode?: NativeAnalysisOptions['stability_mode']
+  flight_grid?: NativeAnalysisOptions['flight_grid']
+}
+
 export type IsolatedJob =
   | { kind: 'native_analysis'; options: NativeAnalysisOptions }
   | { kind: 'python'; code: string; owner: string; solver?: boolean; max_solver_launches?: number }
-  | { kind: 'comp_mass'; options: CompMassOptions }
-  | {
-      kind: 'sweep'
-      conditions: IsolatedSweepConditions
-      settings?: SweepSettings
-      stability?: boolean
-      stability_mode?: NativeAnalysisOptions['stability_mode']
-      flight_grid?: NativeAnalysisOptions['flight_grid']
-      products?: boolean
-    }
   | { kind: 'design'; operations: DesignOperation[]; display?: boolean }
   | { kind: 'inspect'; query: DesignInspection }
   | { kind: 'preview' }
@@ -393,7 +392,6 @@ export type WorkerOptions = {
   signal?: AbortSignal
   timeoutMs?: number
   display?: boolean
-  products?: boolean
   onProgress?: (progress: NativeProgress) => void
 }
 export type Snapshot = { bytes: Uint8Array; name: string }

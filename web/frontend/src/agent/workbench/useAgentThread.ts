@@ -265,6 +265,9 @@ export function useAgentThread({
               [payload.question_id!]: payload.answer!,
             }))
         } else if (event.type === 'task_suspended') {
+          setRunActive(false)
+          setThread(current => current?.id === threadId
+            ? { ...current, status: String(event.payload.status ?? 'paused'), last_seq: event.seq } : current)
           setTask((current) =>
             current ? { ...current, status: String(event.payload.status ?? 'paused') } : current,
           )
@@ -333,7 +336,19 @@ export function useAgentThread({
         window.clearTimeout(retry)
         // EventSource hides HTTP status. Check the record before reconnecting so
         // a server reset cannot leave this page polling a deleted thread forever.
-        void agent3.thread(threadId).catch(async (caught) => {
+        void agent3.thread(threadId).then(loaded => {
+          if (!active()) return
+          merge(threadId, loaded.events)
+          setThread(current => current?.id === threadId && current.last_seq <= loaded.thread.last_seq ? loaded.thread : current)
+          if (cursorFor(threadId) <= loaded.thread.last_seq) {
+            setRunActive(['running', 'active', 'queued'].includes(loaded.thread.status))
+            const latestTask = loaded.events.findLast(event => event.type === 'task_progress')?.payload.task as A3Task | undefined
+            if (latestTask?.thread_id === threadId) {
+              setTask(current => current?.id === latestTask.id && (current.version ?? 0) > (latestTask.version ?? 0)
+                ? current : latestTask)
+            }
+          }
+        }).catch(async (caught) => {
           if (!active() || !(caught instanceof AgentHttpError) || caught.status !== 404) return
           if (storedConnection(THREAD_KEY) === threadId) saveConnection(THREAD_KEY, null)
           await useAgent.getState().refresh()

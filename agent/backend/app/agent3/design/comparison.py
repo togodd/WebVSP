@@ -3,29 +3,20 @@
 from __future__ import annotations
 
 
-import hashlib
-
-import json
-
-
 from typing import Any
 
 
 from app.agent3.engineering_tools import (
-    ScopeError,
     _result,
 )
-
-from app.agent3.isolated_jobs import PROVENANCE
 
 from app.agent3.models import ToolResult
 
 
-from app.agent3.sweep_comparison import compare_sweeps
 from app.agent3.design.evidence_comparison import compare_evidence
 
 
-from app.domain.schemas import Artifact, TaskStatus, TaskType
+from app.domain.schemas import Artifact
 
 
 from app.agent3.design.contracts import (
@@ -159,57 +150,6 @@ class ComparisonTools:
                 "complete": len(parts) >= reply.total,
             }
 
-        def sweep(item: Artifact, run_id: str) -> tuple[Artifact, dict[str, Any]]:
-            task = self.state.database.get_task(run_id)
-            if (
-                task is None
-                or task.project_id != self.project_id
-                or task.task_type != TaskType.isolated_vspaero
-                or task.status != TaskStatus.succeeded
-                or task.payload.get("mode") != "sweep"
-                or (task.payload.get("inputs") or {}).get("snapshot_sha256")
-                != item.content_hash
-            ):
-                raise ScopeError(
-                    "SWEEP_MISMATCH",
-                    "Run is not a completed isolated sweep for this candidate's snapshot.",
-                    "Pass the correct run_a and run_b from vsp_inspect(action='run').",
-                )
-            matches = [
-                evidence
-                for evidence in self.state.database.list_artifacts(self.project_id)
-                if evidence.project_id == self.project_id
-                and evidence.type == "aero_result"
-                and evidence.metadata.get("mode") == "sweep"
-                and evidence.metadata.get("task_id") == run_id
-            ]
-            if len(matches) == 1:
-                evidence = matches[0]
-                try:
-                    raw = self.state.artifacts.read_bytes(evidence.content_hash)
-                    if (
-                        len(raw) == evidence.size_bytes
-                        and hashlib.sha256(raw).hexdigest() == evidence.content_hash
-                    ):
-                        record = json.loads(raw)
-                        if (
-                            isinstance(record, dict)
-                            and record.get("mode") == "sweep"
-                            and record.get("provenance") == PROVENANCE
-                            and record.get("inputs") == task.payload["inputs"]
-                            and isinstance(record.get("cases"), list)
-                            and record["cases"]
-                            and all(isinstance(row, dict) for row in record["cases"])
-                        ):
-                            return evidence, record
-                except (OSError, ValueError, RecursionError):
-                    pass
-            raise ScopeError(
-                "INVALID_EVIDENCE",
-                "Run has missing, ambiguous or unbound solver evidence.",
-                "Choose a valid isolated sweep from vsp_inspect(action='run').",
-            )
-
         left, right = read(first), read(second)
         geometry: list[dict[str, Any]] = []
         used: set[str] = set()
@@ -285,27 +225,6 @@ class ComparisonTools:
                         }
                     )
 
-        aero = None
-        note = "Choose a recorded sweep for each candidate using run_a and run_b to compare aerodynamics."
-        sources = None
-        if args.run_a is not None and args.run_b is not None:
-            art_a, record_a = sweep(first, args.run_a)
-            art_b, record_b = sweep(second, args.run_b)
-            aero, note = compare_sweeps(
-                record_a, record_b, alpha=args.alpha, lift_coefficient=args.required_cl
-            )
-            sources = [
-                {
-                    "run_id": run_id,
-                    "artifact_ref": art.id,
-                    "reference": record.get("reference"),
-                    "cases": record["cases"] if aero is None else None,
-                }
-                for run_id, art, record in (
-                    (args.run_a, art_a, record_a),
-                    (args.run_b, art_b, record_b),
-                )
-            ]
         roles = {"a": self.candidate_role(first), "b": self.candidate_role(second)}
         engineering = (compare_evidence(self, first, second, args)
                        if args.evidence_a is not None else None)
@@ -341,9 +260,6 @@ class ComparisonTools:
                 },
                 "geometry_complete": bool(left["complete"] and right["complete"]),
                 "geometry": geometry,
-                "aero": aero,
-                "aero_note": note,
-                "aero_sources": sources,
                 "engineering": engineering,
                 "save_hint": f"workspace(action='save_candidate', candidate_ref='{second.id}', path='<project>/v<n>.vsp3') "
                 "keeps the version you just compared.",

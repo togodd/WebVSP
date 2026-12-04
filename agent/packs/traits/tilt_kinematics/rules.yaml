@@ -1,5 +1,0 @@
-{
-  "method_assumptions": {
-    "kinematic_audit": "discrete_sample_poses_only"
-  }
-}

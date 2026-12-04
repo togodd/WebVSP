@@ -23,9 +23,6 @@ from app.agent3.engineering.contracts import (
     ModelOpen,
     ModelInspect,
     GeometryInspect,
-    RunList,
-    RunGet,
-    EvidenceVerify,
     ReportBuild,
     ArtifactGet,
     ScopeError,
@@ -33,11 +30,10 @@ from app.agent3.engineering.contracts import (
 )
 
 from .inspection import InspectionTools
-from .analysis import AnalysisTools
 from .reports import ReportsTools
 
 
-class EngineeringTools(InspectionTools, AnalysisTools, ReportsTools):
+class EngineeringTools(InspectionTools, ReportsTools):
     def __init__(self, registry, runtime, project_id, browser_call=None):
         self.registry = registry
         self.runtime = runtime
@@ -57,7 +53,6 @@ class EngineeringTools(InspectionTools, AnalysisTools, ReportsTools):
         host: str = "backend",
         approval: str = "default",
         cost: str = "cheap",
-        max_per_run: int | None = None,
         validator: Callable | None = None,
     ) -> None:
         def run(raw: dict[str, Any]) -> ToolResult:
@@ -97,7 +92,6 @@ class EngineeringTools(InspectionTools, AnalysisTools, ReportsTools):
                 host=host,
                 approval=approval,
                 cost=cost,
-                max_per_run=max_per_run,
                 parameters=schema.model_json_schema(),
             ),
             run, validator=validator or schema.model_validate,
@@ -151,33 +145,8 @@ class EngineeringTools(InspectionTools, AnalysisTools, ReportsTools):
 
 
         self.register(
-            "analysis_get_run",
-            "Read one project-owned sweep by run_id, or a native-analysis receipt by artifact id. Returns design_binding, coefficient samples, reference values and metrics.pitch_slope directly.",
-            "analysis",
-            RunGet,
-            self.get_run,
-        )
-
-        self.register(
-            "analysis_list",
-            "Find reusable sweeps and native-analysis receipts. For the current model pass model_ref. For dCm/dalpha pass required_metric=pitch_slope. Native rows point to an artifact_ref for vsp_inspect(action='artifact'). If none match, submit a new sweep.",
-            "analysis",
-            RunList,
-            self.list_runs,
-        )
-
-
-        self.register(
-            "evidence_verify",
-            "Check explicit geometry parameter readback or a specific sweep record; report insufficient evidence when provenance or units are unknown.",
-            "verifier",
-            EvidenceVerify,
-            self.verify,
-        )
-
-        self.register(
             "artifact_build_report",
-            "Build HTML from explicitly selected completed sweep artifact references only; missing and unverified evidence stays marked.",
+            "Build HTML from explicitly selected native sweep artifact references only; missing and unverified evidence stays marked.",
             "report",
             ReportBuild,
             self.build_report,

@@ -164,7 +164,9 @@ export function EngineeringInspector() {
             <span className={`inspector-gate ${project.constraints_summary.ready_to_freeze ? 'ok' : 'blocked'}`}>
               {project.constraints_summary.ready_to_freeze
                 ? l('可冻结', 'ready to freeze')
-                : l(`${project.constraints_summary.blocking.length} 项阻塞`, `${project.constraints_summary.blocking.length} blocking`)}
+                : project.constraints_summary.blocking.length
+                  ? l(`${project.constraints_summary.blocking.length} 项阻塞`, `${project.constraints_summary.blocking.length} blocking`)
+                  : l('待验证', 'Unverified')}
             </span>
           </h3>
           <div className="inspector-table-scroll">

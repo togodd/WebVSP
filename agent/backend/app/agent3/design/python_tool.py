@@ -7,7 +7,7 @@ from typing import Any
 from pydantic import Field
 
 from app.agent3.engineering_tools import Identifier, ScopeError, Strict, _descriptor, _result
-from .limits import _CANDIDATE_TYPE, _Name
+from .limits import _BASE_TYPE, _CANDIDATE_TYPE, _Name
 from .receipt_schemas import CatalogGeometry
 
 
@@ -115,7 +115,9 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
     data = tools._snapshot_bytes(receipt)
     metadata = {
         "base_ref": source.metadata.get("base_ref", source.id),
-        "base_revision": source.metadata.get("base_revision", 0),
+        **tools.apply_binding(
+            tools.project_artifact(source.metadata.get("base_ref", source.id), _BASE_TYPE), "full_model",
+        ),
         "model_ref": source.metadata.get("model_ref", "blank"),
         "derived_from": source.id,
         "label": args.label or "Python candidate",
@@ -128,6 +130,7 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
     result_data = {
         "candidate_ref": candidate.id, "snapshot_sha256": candidate.content_hash,
         "geometry_count": receipt.geometry_count, "geometries": metadata["geometries"],
+        "apply_mode": "full_model",
         "stdout": receipt.stdout, "value": receipt.value, "profile": receipt.profile,
         "solver_launches": receipt.solver_launches,
         "snapshot_unchanged": candidate.content_hash == source.content_hash,

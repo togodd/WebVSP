@@ -26,11 +26,12 @@ export async function applyAdvancedOperation(op: Advanced, model: ModelQueries, 
     if (op.drivers.length !== 3 || new Set(op.drivers).size !== 3 || op.drivers.some(value => !Number.isInteger(value) || value < 0 || value > 7)) throw new Error('Three distinct native wing drivers are required')
     const sections = await model.getSurfaces(id)
     if (op.section_index < 1 || op.section_index >= (sections[0]?.xsecs.length ?? 0)) throw new Error('Unknown wing panel index')
+    const previous = await api<number[]>('GetDriverGroup', 'siVint', id, op.section_index)
     await api('SetDriverGroup', 'siiii', id, op.section_index, ...op.drivers)
     await call('liveUpdate')
     const actual = await api<number[]>('GetDriverGroup', 'siVint', id, op.section_index)
     if (actual.length !== 3 || actual.some((value, i) => value !== op.drivers[i])) throw new Error('Native driver combination is invalid or was recomputed')
-    details = { section_index: op.section_index, drivers: actual }
+    details = { section_index: op.section_index, drivers: actual, previous_drivers: previous }
   } else if (op.kind === 'rescale_wing') {
     const rows = await model.containerParms(id)
     const parm = (name: string) => {
@@ -58,7 +59,8 @@ export async function applyAdvancedOperation(op: Advanced, model: ModelQueries, 
     state.checks.push({ id: span.id, name: 'TotalProjectedSpan', value: actualSpan.value })
     state.checks.push({ id: area.id, name: 'TotalArea', value: actualArea.value })
     state.checks.push({ id: chord.id, name: 'TotalChord', value: actualChord.value })
-    details = { previous_projected_span: span.value, previous_area: area.value, projected_span: actualSpan.value, area: actualArea.value, total_chord: actualChord.value }
+    details = { previous_projected_span: span.value, previous_area: area.value, previous_total_chord: chord.value,
+      projected_span: actualSpan.value, area: actualArea.value, total_chord: actualChord.value }
   } else if (op.kind === 'add_fea_struct') {
     const surfaceCount = await call<number>('liveNumMainSurfs', id)
     if (op.surface_index >= surfaceCount) throw new Error('Unknown native FEA surface')

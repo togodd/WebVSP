@@ -272,7 +272,7 @@ class BuiltSnapshot(Strict):
     changed_after_write_airfoil: list[AirfoilDrift] = Field(
         default_factory=list, max_length=_MAX_OPERATIONS
     )
-    already_at_value: list[str] | None = Field(default=None, max_length=32)
+    already_at_value: list[str] | None = Field(default=None, max_length=_MAX_OPERATIONS)
     warnings: list[str] | None = Field(default=None, max_length=16)
     planform: list[MeasuredPlanform] | None = Field(default=None, max_length=24)
 

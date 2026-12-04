@@ -194,13 +194,7 @@ class CompareCandidates(Strict):
         max_length=12,
         description="Native parameters to compare per geometry, e.g. TotalSpan, TotalArea, Root_Chord.",
     )
-    run_a: Identifier | None = Field(
-        default=None, description="Completed analysis run ID for candidate A."
-    )
-    run_b: Identifier | None = Field(
-        default=None, description="Completed analysis run ID for candidate B."
-    )
-    evidence_a: Identifier | None = Field(default=None, description="Native analysis or native-coupled mission artifact for A; pair with evidence_b.")
+    evidence_a: Identifier | None = Field(default=None, description="Native analysis artifact for A; pair with evidence_b.")
     evidence_b: Identifier | None = Field(default=None, description="Same analysis type for B; incompatible conditions return no deltas.")
     alpha: Number | None = Field(
         default=None,
@@ -215,18 +209,12 @@ class CompareCandidates(Strict):
     def common_target(self):
         if (self.evidence_a is None) != (self.evidence_b is None):
             raise ValueError("Provide both evidence_a and evidence_b.")
-        if self.evidence_a is not None and self.run_a is not None:
-            raise ValueError("Choose native evidence refs or legacy run IDs, not both.")
-        if (self.run_a is None) != (self.run_b is None):
-            raise ValueError(
-                "Provide both run_a and run_b, or neither for a geometry-only comparison."
-            )
         if self.alpha is not None and self.required_cl is not None:
             raise ValueError("Compare at either equal alpha or required CL, not both.")
-        if self.run_a is None and self.evidence_a is None and (
+        if self.evidence_a is None and (
             self.alpha is not None or self.required_cl is not None
         ):
-            raise ValueError("Provide both run IDs to compare aerodynamics.")
+            raise ValueError("Provide both evidence refs to compare aerodynamics.")
         return self
 
 
@@ -237,6 +225,13 @@ class CandidateRef(Strict):
         default=None,
         max_length=200,
         description="Ignored; accepted for compatibility with candidate listings.",
+    )
+
+
+class ApplyCandidate(CandidateRef):
+    replacement_base_ref: Identifier | None = Field(
+        default=None,
+        description="For full-model replacement only, freeze the live model to guard the explicitly approved replacement.",
     )
 
 

@@ -46,7 +46,7 @@
 .chrome-menu button:hover { background: var(--bg-4); }
 
 .main { position: relative; display: flex; min-height: 0; overflow: hidden; }
-.viewer { position: relative; flex: 1; min-width: 0; display: flex; }
+.viewer { position: relative; flex: 1; min-width: 0; display: flex; isolation: isolate; overflow: hidden; }
 .viewport { position: relative; flex: 1; min-width: 0; background: var(--bg-0); }
 /* Always fill the box: while the panels slide, the drawing buffer catches up a frame later,
    and stretching that frame by a few pixels is invisible where a gap at the edge is not. */

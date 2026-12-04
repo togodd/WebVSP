@@ -6,41 +6,28 @@ import json
 import math
 
 from app.agent3.convergence import standard_convergence
-from app.agent3.engineering_tools import ScopeError
-from app.agent3.sweep_comparison import compare_sweeps
+from app.agent3.engineering.contracts import ScopeError
+from app.agent3.sweep_comparison import compare_sweeps, matching_manual_reference
 
 
 def _load(owner, ref, snapshot):
     item = owner.state.database.get_artifact(ref)
-    if item is None or item.project_id != owner.project_id or item.type not in {
-        'native_analysis_json', 'mission_analysis_json',
-    }:
-        raise ScopeError('INVALID_EVIDENCE', 'Choose an engineering receipt in this project.', 'Pass the evidence artifact_ref returned by the analysis.')
+    if item is None or item.project_id != owner.project_id or item.type != 'native_analysis_json':
+        raise ScopeError('INVALID_EVIDENCE', 'Choose a native analysis receipt in this project.',
+                         'Pass the evidence artifact_ref returned by vsp_analyze.')
     raw = owner.state.artifacts.read_bytes(item.content_hash)
     if len(raw) != item.size_bytes or hashlib.sha256(raw).hexdigest() != item.content_hash:
         raise ValueError('Engineering receipt size/hash differs')
     record = json.loads(raw)
-    if item.type == 'native_analysis_json':
-        if (record.get('snapshot_sha256') != snapshot.content_hash
-                or item.metadata.get('snapshot_sha256') != snapshot.content_hash
-                or record.get('analysis') != item.metadata.get('analysis')):
-            raise ValueError('Native receipt belongs to a different snapshot or analysis')
-        source = owner.project_snapshot(item.metadata['source_ref'])
-        if source.content_hash != snapshot.content_hash:
-            raise ValueError('Native receipt source differs')
-    else:
-        bindings = record.get('native_coupling') or []
-        if not bindings or bindings != item.metadata.get('native_coupling'):
-            raise ValueError('Mission comparison needs recorded native coupling')
-        from .multidisciplinary import read_evidence
-        for binding in bindings:
-            if binding.get('snapshot_sha256') != snapshot.content_hash or not binding.get('artifacts'):
-                raise ValueError('Mission coupling belongs to a different snapshot')
-            for ref in binding['artifacts']:
-                native = owner.project_artifact(ref, 'native_analysis_json')
-                receipt = read_evidence(owner, ref, native.metadata['analysis'])
-                if receipt['snapshot_sha256'] != snapshot.content_hash:
-                    raise ValueError('Mission native evidence snapshot differs')
+    if (not isinstance(record, dict) or record.get('snapshot_sha256') != snapshot.content_hash
+            or item.metadata.get('snapshot_sha256') != snapshot.content_hash
+            or record.get('analysis') != item.metadata.get('analysis')):
+        raise ScopeError('INVALID_EVIDENCE', 'Native receipt belongs to a different snapshot or analysis.',
+                         'Use the native receipt generated from the exact candidate version.')
+    source = owner.project_snapshot(item.metadata['source_ref'])
+    if source.content_hash != snapshot.content_hash:
+        raise ScopeError('INVALID_EVIDENCE', 'Native receipt source differs from the candidate version.',
+                         'Use the native receipt generated from the exact candidate version.')
     return item, record
 
 
@@ -70,6 +57,7 @@ def _sweep(record):
             'reference': data.get('reference'), 'sweep_inputs': data.get('sweepInputs'),
             'solver': data.get('solver'), 'cases': [
                 {**row, 'alpha': row.get('alpha_deg'), 'beta': row.get('beta_deg'),
+                 'residual': row.get('log10_max_residual'),
                  'converged': not row.get('invalid') and standard_convergence(row.get('log10_max_residual'))}
                 for row in data.get('cases', [])]}
 
@@ -95,8 +83,8 @@ def _stability(record):
 def compare_evidence(owner, first, second, args):
     left_item, a = _load(owner, args.evidence_a, first)
     right_item, b = _load(owner, args.evidence_b, second)
-    kind = a.get('analysis') if left_item.type == 'native_analysis_json' else 'mission'
-    other_kind = b.get('analysis') if right_item.type == 'native_analysis_json' else 'mission'
+    kind = a.get('analysis')
+    other_kind = b.get('analysis')
     result = {'analysis': kind, 'sources': [
         {'artifact_ref': item.id, 'sha256': item.content_hash, 'snapshot_sha256': snapshot.content_hash}
         for item, snapshot in ((left_item, first), (right_item, second))],
@@ -126,28 +114,23 @@ def compare_evidence(owner, first, second, args):
         values = [row[0] for row in parsed]
         if any(value is None for value in values):
             return refused('Select one stability point with converged base and six perturbations.', values)
+        effective = [r.get('effective_inputs') for r in (a, b)]
+        if parsed[0][1] == parsed[1][1] and all(isinstance(inputs, dict) for inputs in effective):
+            sweeps = [inputs.get('sweep', inputs) for inputs in effective]
+            if all(isinstance(sweep, dict) for sweep in sweeps) and matching_manual_reference(*sweeps):
+                normalized = [
+                    {key: value for key, value in sweep.items() if key not in {'WingID', 'RefGeomID'}}
+                    for sweep in sweeps
+                ]
+                effective = [
+                    {**inputs, 'sweep': sweep} if 'sweep' in inputs else sweep
+                    for inputs, sweep in zip(effective, normalized)
+                ]
         if (not a.get('solver_build') or a['solver_build'] != b.get('solver_build')
-                or parsed[0][1] != parsed[1][1] or a.get('effective_inputs') != b.get('effective_inputs')
+                or parsed[0][1] != parsed[1][1] or not effective[0] or effective[0] != effective[1]
                 or not (a.get('data') or {}).get('solver', {}).get('setup')
                 or a['data']['solver']['setup'] != (b.get('data') or {}).get('solver', {}).get('setup')):
             return refused('Stability solver build, flow, reference center or effective setup differs.', values)
-    elif kind == 'mission':
-        keys = ('mtow_kg', 'energy_wh', 'fuel_burn_kg', 'battery_mass_kg', 'empty_mass_kg')
-        values = [{key: r.get(key) for key in keys} for r in (a, b)]
-        contexts = []
-        for record in (a, b):
-            context = json.loads(json.dumps(record.get('inputs') or {}))
-            bound = {entry['segment']: entry for entry in record['native_coupling']}
-            for segment in context.get('segments', []):
-                segment.pop('source', None)
-                if segment.get('name') in bound:
-                    segment.pop('polar', None)
-                    segment['native_method'] = bound[segment['name']].get('method')
-            contexts.append(context)
-        if not contexts[0] or contexts[0] != contexts[1]:
-            return refused('Mission requirements, installed mass or propulsion assumptions differ.', values)
-        if any(r.get('status') != 'closed' or r.get('converged') is not True for r in (a, b)):
-            return refused('Both missions must be closed and propulsion-feasible.', values)
     else:
         return refused('This analysis has no maintained comparison adapter.')
     metrics = _delta(*values)

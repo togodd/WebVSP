@@ -85,15 +85,17 @@ For new work, use the smallest end-to-end scenario that exercises the changed
 user workflow. Inspect the delivered file, numerical result, or visible failure
 against an independent expectation. Reuse an existing scenario and its evidence
 across handoffs. Default to zero new unit tests and skip blanket local test and
-gate runs for routine changes. Use a focused lower-level check only for a
-specific failure that the workflow cannot reliably expose, such as a production
-build accepting a test macro. Run that check when its boundary changes.
+gate runs for routine changes. If an older internal unit test is invalidated by a
+refactor and the same behavior is covered by the corresponding E2E, delete the stale
+test rather than adding compatibility code solely to preserve it. Use a focused lower-level
+check only for a specific failure that the workflow cannot reliably expose, such as a
+production build accepting a test macro. Run that check when its boundary changes.
 
 For Agent changes, exercise model decisions with a real provider when evaluating
 those decisions. A provider-free browser/WASM replay can verify the native path.
 For documentation-only edits, check the edited content and links. Treat shipped
-Skills and Pack guidance as runtime inputs. The [reviewed Agent plan](docs/agent-v2/AUTODESIGN_EXECUTION_PLAN_V2.md)
-maps these choices to existing scenarios and the proposed CI changes.
+Skills and sourced prior cards as runtime inputs. The [Agent platform plan](docs/agent-v2/OPENVSP_AGENT_PLATFORM_PLAN_V3.md)
+records the current acceptance criteria.
 
 The commands below are available per task or for diagnosis.
 Run from repository root unless noted. Docker is the portable build/deployment path:

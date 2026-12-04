@@ -3,7 +3,7 @@
 The agent designs and evaluates frozen native OpenVSP models in the browser. One
 conversation is a thread, one user turn is a run, and public events form its durable
 history. Geometry, solver evidence and engineering assumptions have separate provenance.
-See the [implementation record](../../docs/agent-v2/PLATFORM_REBUILD.md) and
+See the [Agent platform plan](../../docs/agent-v2/OPENVSP_AGENT_PLATFORM_PLAN_V3.md) and
 [maintained evaluations](../evals/README.md).
 
 ## Current tool contract

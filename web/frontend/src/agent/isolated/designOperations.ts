@@ -44,8 +44,12 @@ export async function applyDesignOperations(
         if (matches.length !== 1) throw new Error(`Container parameter matched ${matches.length} native parameters`)
         const before = matches[0]
         if (before.value === null || !before.active || (before.lower !== null && op.value < before.lower) || (before.upper !== null && op.value > before.upper))
-          throw new Error('Container parameter is inactive or outside native limits')
+          throw new Error(`Container parameter ${before.name} is inactive or outside native limits ` +
+            `(active=${before.active}, value=${before.value}, limits=${before.lower}..${before.upper}, requested=${op.value})`)
         await call('liveParmSetUpdate', before.id, '', op.value)
+        // VSPAERO activation flags (Sref/bref/cref under RefFlag) are recomputed on
+        // Update; without it the next dependent parameter still looks inactive.
+        await call('liveUpdate')
         const after = await model.getParm(before.id)
         if (after.container !== id || after.value === null || Math.abs(after.value - op.value) > 1e-9 * Math.max(1, Math.abs(op.value)))
           throw new Error('Native container parameter readback mismatch')
@@ -144,6 +148,7 @@ export async function applyDesignOperations(
           'section' in op && op.section && 'section_index' in op.section ? op.section : undefined
         const section = station ? await sectionId(id, station) : undefined
         if (op.kind === 'rename_geometry') {
+          const previous = geometryNames.get(id)
           await call('liveSetGeomName', id, op.name)
           const renamed = (await call<Model>('model')).geoms.find((g) => g.id === id)
           if (!renamed || renamed.name !== op.name)
@@ -153,7 +158,7 @@ export async function applyDesignOperations(
             kind: op.kind,
             geometry_id: id,
             name: op.name,
-            parameters: [],
+            details: { previous_name: previous },
           })
         } else if (op.kind === 'reparent_geometry') {
           const parent = op.parent ? targetId(op.parent) : ''

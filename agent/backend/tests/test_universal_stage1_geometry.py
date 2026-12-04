@@ -39,8 +39,3 @@ def test_native_components_five_independent_reopen_groups(tmp_path, monkeypatch)
     assert stack['area_estimate']['method']=='native_PlanarSlice_tessellated_estimate'
     assert max(stack['area_estimate']['areas'])>0
     assert len(loft['control_groups'])==2 and types['bogie_id']
-    # Capability promotion is permitted only after the live construction and reopen oracle.
-    from app.engineering.capabilities import builtin_capabilities
-    registry=builtin_capabilities()
-    assert all(item.connected for name,item in registry.entries.items() if name.startswith('geometry.'))
-    assert registry.entries['physics.ducted_fan'].connected  # Promoted by Stage 2 independent momentum benchmarks.

@@ -1,4 +1,3 @@
-from copy import deepcopy
 
 import pytest
 
@@ -28,7 +27,7 @@ def test_native_aerodynamics_persists_solver_binary_digest(fixture):
     assert result['solver_build'] == saved['solver_build'] == 'b' * 64
 
 
-def _setup(fixture, records, kind='native_analysis_json'):
+def _setup(fixture, records):
     runtime, browser, _ = fixture
     registry = tools(runtime)
     candidates = [make_candidate(registry), make_candidate(registry)]
@@ -37,19 +36,10 @@ def _setup(fixture, records, kind='native_analysis_json'):
     }
     refs = []
     for index, (candidate, record) in enumerate(zip(candidates, records)):
-        if kind == 'native_analysis_json':
-            record['snapshot_sha256'] = candidate['snapshot_sha256']
-            metadata = {'source_ref': candidate['candidate_ref'], 'analysis': record['analysis'], 'snapshot_sha256': candidate['snapshot_sha256']}
-        else:
-            record['native_coupling'] = [{'segment': 'cruise', 'method': 'vspaero_total',
-                'snapshot_sha256': candidate['snapshot_sha256'], 'artifacts': ['polar' + str(index)]}]
-            polar = runtime.state.artifacts.create(artifact_id='polar' + str(index), project_id='p', artifact_type='native_analysis_json',
-                json_payload={'analysis': 'vspaero_sweep', 'snapshot_sha256': candidate['snapshot_sha256']},
-                metadata={'source_ref': candidate['candidate_ref'], 'analysis': 'vspaero_sweep', 'snapshot_sha256': candidate['snapshot_sha256']})
-            runtime.state.database.save_artifact(polar)
-            metadata = {'native_coupling': record['native_coupling']}
+        record['snapshot_sha256'] = candidate['snapshot_sha256']
+        metadata = {'source_ref': candidate['candidate_ref'], 'analysis': record['analysis'], 'snapshot_sha256': candidate['snapshot_sha256']}
         item = runtime.state.artifacts.create(artifact_id='receipt' + str(index), project_id='p',
-            artifact_type=kind, json_payload=record, metadata=metadata)
+            artifact_type="native_analysis_json", json_payload=record, metadata=metadata)
         runtime.state.database.save_artifact(item)
         refs.append(item.id)
     args = dict(candidate_a=candidates[0]['candidate_ref'], candidate_b=candidates[1]['candidate_ref'], evidence_a=refs[0], evidence_b=refs[1])
@@ -127,18 +117,3 @@ def test_stability_deltas_need_common_references_and_all_histories(fixture, faul
     assert data['comparable'] is (fault is None)
     if fault is None: assert data['metrics']['CMy_Alpha']['delta'] == pytest.approx(-.2)
     else: assert data['metrics'] is None
-
-
-@pytest.mark.parametrize('fault', [None, 'unclosed', 'requirements', 'uncoupled_polar'])
-def test_mission_comparison_requires_same_requirements_and_native_coupling(fixture, fault):
-    a = {'status': 'closed', 'converged': True, 'mtow_kg': 10,
-         'inputs': {'segments': [{'name': 'cruise', 'duration_s': 600, 'polar': [1, 2]},
-                                 {'name': 'explicit_other', 'polar': [3, 4]}]}}
-    b = deepcopy(a); b['mtow_kg'] = 9; b['inputs']['segments'][0]['polar'] = [2, 3]
-    if fault == 'unclosed': b['status'] = 'infeasible_or_unclosed'
-    if fault == 'requirements': b['inputs']['segments'][0]['duration_s'] = 1200
-    if fault == 'uncoupled_polar': b['inputs']['segments'][1]['polar'] = [5, 6]
-    registry, _, args = _setup(fixture, [a, b], 'mission_analysis_json')
-    data = checked(run(registry, 'candidate_compare', **args))['engineering']
-    assert data['comparable'] is (fault is None)
-    if fault is None: assert data['metrics']['mtow_kg']['delta'] == -1

@@ -12,9 +12,7 @@ export function bridgeLane(api: string): 'live' | 'isolated' | 'control' {
     'engineering_design_render_views',
   ]).has(api)) return 'isolated'
   if (new Set([
-    'engineering_analysis_cancel', 'engineering_analysis_stop_run',
-    'engineering_analysis_status', 'engineering_analysis_result',
-    'engineering_analysis_build', 'engineering_design_solver_build',
+    'engineering_design_solver_build',
     'engineering_design_snapshot_read',
   ]).has(api)) return 'control'
   return 'live'

@@ -1,10 +1,10 @@
 import { readSweepResults } from './solverResults'
 import type { IsolatedEngine } from './engine'
 import type { ModelQueries } from './model'
-import type { IsolatedSweepResult, IsolatedStabilityResult, WorkerRequest } from './types'
+import type { IsolatedSweepResult, IsolatedStabilityResult, SweepRequest } from './types'
 import { readStability, solverProducts } from './stability'
 import { BASE, DOUBLE, finite, INT, MESH, packet, sha256, STRING, SWEEP } from './utils'
-import { nativeFlightGrid } from './flightGrid'
+import { expandedAxis, nativeFlightGrid } from './flightGrid'
 import { vspGeomProblem } from './vspGeomGuard'
 
 import { geometryFailure } from './workerErrors'
@@ -37,7 +37,12 @@ export async function validateGeometrySets(model: ModelQueries, geomSet: number,
     geometry: describe(thickBodies.map(part => part.id)),
     next_action: 'Check the surface representation. Move thick bodies to a disjoint GeomSet if they should be panelled.',
   } : undefined
-  if (!code) return { ...diagnostic, thin_body_warning }
+  if (!code) return {
+    ...diagnostic,
+    thick_members: members.get(geomSet) ?? [],
+    thin_members: thin,
+    thin_body_warning,
+  }
 
   const nonempty_sets = []
   for (let index = 0; index < count && nonempty_sets.length < 16; index++) {
@@ -80,10 +85,36 @@ export async function computeVspGeometry(engine: Pick<IsolatedEngine, 'fs' | 'ca
   return { mesh, meshId }
 }
 
+function verifyLaunchSetup(setup: string, inputs: Record<string, number | string>) {
+  const fields = new Map(setup.split(/\r?\n/).flatMap(line => {
+    const [key, value] = line.split('=')
+    return value === undefined ? [] : [[key.trim(), value.trim().split(',').map(item => Number(item.trim()))] as const]
+  }))
+  const compare = (key: string, expected: number[]) => {
+    const actual = fields.get(key) ?? []
+    if (expected.length !== actual.length || expected.some((value, index) =>
+      !finite(actual[index]) || Math.abs(value - actual[index]) > 1e-9 * Math.max(1, Math.abs(value)))) {
+      throw geometryFailure('VSPAERO_SETUP_MISMATCH', 'preflight',
+        `VSPAERO setup ${key}: expected ${expected.join(', ')}, read ${actual.join(', ')}.`,
+        'Inspect the frozen model settings and use compatible explicit overrides.', {})
+    }
+  }
+  for (const [key, input] of [['Sref', 'Sref'], ['Bref', 'bref'], ['Cref', 'cref'],
+    ['X_cg', 'Xcg'], ['Y_cg', 'Ycg'], ['Z_cg', 'Zcg'], ['Vinf', 'Vinf'], ['Rho', 'Rho']]) {
+    compare(key, [Number(inputs[input])])
+  }
+  compare('WakeIters', [inputs.FixedWakeFlag ? 0 : Number(inputs.WakeNumIter)])
+  for (const [key, start, end, count] of [['AoA', 'AlphaStart', 'AlphaEnd', 'AlphaNpts'],
+    ['Beta', 'BetaStart', 'BetaEnd', 'BetaNpts'], ['Mach', 'MachStart', 'MachEnd', 'MachNpts'],
+    ['ReCref', 'ReCref', 'ReCrefEnd', 'ReCrefNpts']]) {
+    compare(key, expandedAxis(inputs, start, end, count))
+  }
+}
+
 export async function runSweep(
   engine: IsolatedEngine,
   model: ModelQueries,
-  request: Extract<WorkerRequest, { kind: 'sweep' }>,
+  request: SweepRequest,
   snapshotSha256: string,
 ): Promise<IsolatedSweepResult | IsolatedStabilityResult> {
   const { call, sweepSettingContainer, settingParm } = model
@@ -130,17 +161,26 @@ export async function runSweep(
     return inputs
   }
 
-  const { conditions, settings = {} } = request
+  const { settings = {} } = request
   const aliases: Record<string, string> = {
     WakeIters: 'WakeNumIter',
     RootWakeNodes: 'NumWakeNodes',
     WakeNodes: 'NumWakeNodes',
   }
-  const normalized = Object.fromEntries(Object.entries(settings).map(([key, value]) => [aliases[key] ?? key, value]))
+  const normalized: Record<string, number> = {}
+  for (const [key, value] of Object.entries(settings)) {
+    const input = aliases[key] ?? key
+    if (normalized[input] !== undefined && normalized[input] !== value)
+      throw new Error(`Conflicting overrides for ${input}.`)
+    normalized[input] = value
+  }
   await call('setVspFileName', `${BASE}.vsp3`)
   const container = await sweepSettingContainer()
   const { GeomSet: geomSetOverride, ThinGeomSet: thinSetOverride, ...sweepSettings } = normalized
   for (const [key, value] of Object.entries(sweepSettings)) {
+    if (['AlphaStart', 'AlphaEnd', 'AlphaNpts'].includes(key))
+      throw new Error(`Set ${key} through options.conditions.`)
+    if (key === 'WakeNumIter' && value > 64) throw new Error('WakeNumIter above 64 exceeds the isolated solver limit.')
     if (key === 'Stability') throw new Error("Select the 'stability' analysis mode; do not pass a VSPAERO override named Stability")
     if (!finite(value))
       throw new Error(`Unsupported VSPAERO override ${key}`)
@@ -165,41 +205,57 @@ export async function runSweep(
   const slices = await call<number>('liveParmSet', container, 'VSPAERO\x1fCpSliceFlag', 0)
   if (slices !== 0) throw new Error('OpenVSP could not disable Cp slicing for this sweep')
 
-  let diagnostic: Awaited<ReturnType<typeof validateGeometrySets>>
+  let captured: Record<string, string | number> = {}
+  let alpha = request.conditions
+  let diagnostic!: Awaited<ReturnType<typeof validateGeometrySets>>
   const sweepInputs = await bindInputs(SWEEP, async (inputs) => {
+    captured = { ...inputs }
+    const effective = { ...inputs, ...sweepSettings }
+    const modes = ['UseModeFlag', 'CGUseModeFlag'].filter(key => inputs[key] !== 0 || effective[key] !== 0)
+    if (modes.length) throw new Error(`VSPAERO Mode configuration is unsupported: ${modes.map(
+      key => `${key} (captured ${inputs[key]}, requested ${effective[key]})`).join(', ')}. Use geometry and CG sets in OpenVSP.`)
+    if (effective.PropBladesMode !== 0 || !request.stability && effective.UnsteadyType !== 0 || effective.NoiseCalcFlag !== 0) {
+      throw new Error('Use a steady, static-blade VSPAERO configuration with noise analysis disabled.')
+    }
+    if (['Sref', 'bref', 'cref'].some(key => sweepSettings[key] !== undefined) && effective.RefFlag !== 0)
+      throw new Error(`Reference dimension overrides require RefFlag=0; effective RefFlag is ${effective.RefFlag}.`)
+    if (sweepSettings.WakeNumIter !== undefined && effective.FixedWakeFlag !== 0)
+      throw new Error(`WakeNumIter=${sweepSettings.WakeNumIter} conflicts with effective FixedWakeFlag=${effective.FixedWakeFlag}.`)
+    if (effective.FixedWakeFlag === 0 && Number(effective.WakeNumIter) > 64)
+      throw new Error(`Inherited WakeNumIter=${effective.WakeNumIter} exceeds 64; explicitly request a smaller value.`)
+    if (effective.RefFlag !== 0 && effective.RefFlag !== 1) throw new Error('Unknown VSPAERO reference mode.')
+    for (const key of ['Sref', 'bref', 'cref', 'Vinf', 'Rho', 'Xcg', 'Ycg', 'Zcg']) {
+      const value = effective[key]
+      if (!finite(value) || (!['Xcg', 'Ycg', 'Zcg'].includes(key) && value <= 0))
+        throw new Error(`Invalid effective ${key}: ${value}.`)
+    }
+    if (effective.RefFlag === 1) {
+      const wing = (await model.geometryTree()).geoms.find(geom => geom.id === effective.WingID)
+      if (wing?.type.toUpperCase() !== 'WING') throw new Error('The captured component reference wing is missing.')
+    }
+    const capturedCount = Number(inputs.AlphaNpts)
+    const capturedStart = Number(inputs.AlphaStart)
+    alpha ??= { alpha_start_deg: capturedStart,
+      // The native one-point grid uses AlphaStart and ignores the saved endpoint.
+      alpha_end_deg: capturedCount === 1 ? capturedStart : Number(inputs.AlphaEnd), alpha_points: capturedCount }
+    const { alpha_start_deg: start, alpha_end_deg: end, alpha_points: count } = alpha
+    if (!finite(start) || !finite(end) || start < -180 || end > 180 || !Number.isInteger(count) || count < 1 ||
+      count > (request.stability ? 5 : 41) || (count === 1 ? start !== end : start >= end))
+      throw new Error(`Invalid effective VSPAERO alpha grid: ${start} to ${end} with ${count} points.`)
+    const flow = nativeFlightGrid(request.flight_grid, inputs, sweepSettings, count)
+    const caseCount = count * flow.BetaNpts * flow.MachNpts * flow.ReCrefNpts
+    if (caseCount > (request.caseLimit ?? 41)) throw new Error(`Effective flight grid exceeds ${request.caseLimit ?? 41} cases per control setting.`)
+    if (request.stability && (caseCount !== count || request.stability_mode && !['6dof', 'pitch'].includes(request.stability_mode) && count !== 1))
+      throw new Error('The requested stability mode requires a scalar flow grid.')
     diagnostic = await validateGeometrySets(model, Number(geomSetOverride ?? inputs.GeomSet), Number(thinSetOverride ?? inputs.ThinGeomSet))
-    if (inputs.UseModeFlag !== 0 || inputs.CGUseModeFlag !== 0) {
-      throw new Error('Isolated alpha sweeps require VSPAERO geometry and CG sets instead of modes')
-    }
-    if (inputs.PropBladesMode !== 0 || !request.stability && inputs.UnsteadyType !== 0 || inputs.NoiseCalcFlag !== 0) {
-      throw new Error(
-        'Isolated alpha sweeps require the captured steady, static-blade VSPAERO configuration',
-      )
-    }
-    if (
-      (settings.Sref !== undefined || settings.bref !== undefined || settings.cref !== undefined) &&
-      (settings.RefFlag ?? inputs.RefFlag) !== 0
-    ) {
-      throw new Error('Explicit reference dimensions require manual reference mode (RefFlag=0)')
-    }
-    if (settings.WakeNumIter !== undefined && inputs.FixedWakeFlag !== 0) {
-      throw new Error(
-        'A wake iteration override is not effective when the captured model uses a fixed wake',
-      )
-    }
     return {
       ...sweepSettings,
       GeomSet: geomSetOverride ?? inputs.GeomSet,
       ThinGeomSet: thinSetOverride ?? inputs.ThinGeomSet,
       UnsteadyType: request.stability ? ({ '6dof': 1, pitch: 5, adjoint: 6, roll_rate: 2, pitch_rate: 3, yaw_rate: 4 }[request.stability_mode ?? '6dof']) : 0,
-      NCPU: 1,
-      UseModeFlag: 0,
-      StopBeforeRun: 0,
-      RedirectFile: '',
-      AlphaStart: conditions.alpha_start_deg,
-      AlphaEnd: conditions.alpha_end_deg,
-      AlphaNpts: conditions.alpha_points,
-      ...nativeFlightGrid(request.flight_grid, { ...inputs, ...sweepSettings }, conditions.alpha_points),
+      NCPU: 1, UseModeFlag: 0, StopBeforeRun: 0, RedirectFile: '',
+      AlphaStart: start, AlphaEnd: end, AlphaNpts: count,
+      ...flow,
     }
   })
   const geometryInputs = await bindInputs(MESH, () => ({
@@ -210,23 +266,34 @@ export async function runSweep(
   }))
   const { mesh } = await computeVspGeometry(engine, `${BASE}.vspgeom`, diagnostic!)
   const meshSha256 = await sha256(mesh)
+  const configuration = {
+    alpha_source: request.conditions ? 'explicit' : 'captured',
+    captured: Object.fromEntries(Object.keys(sweepInputs).filter(key =>
+      ['GeomSet', 'ThinGeomSet', 'AlphaStart', 'AlphaEnd', 'AlphaNpts', 'RefFlag', 'WingID', 'Sref', 'bref', 'cref',
+        'Xcg', 'Ycg', 'Zcg', 'Vinf', 'Rho', 'MachStart', 'BetaStart', 'ReCref', 'WakeNumIter', 'FixedWakeFlag'].includes(key)
+        || key in normalized).map(key => [key, captured[key]])),
+    overrides: normalized,
+    flight_grid: request.flight_grid ?? null,
+  }
+  engine.setSetupGuard(setup => verifyLaunchSetup(setup, sweepInputs))
   const rootId = await call<string>('liveAnalysisRun', SWEEP)
+  const verifiedRequest = { ...request, conditions: alpha! }
   if (!rootId || engine.launch?.code !== 0 || !engine.version)
     throw new Error('VSPAERO did not finish with a verifiable solver result')
   if ((await call('liveResultName', rootId)) !== 'VSPAERO_Wrapper')
     throw new Error('Unexpected VSPAERO result root')
-  if (request.stability) return { ...await readStability(engine, request, snapshotSha256, rootId, meshSha256, sweepInputs, geometryInputs),
-    geometry_diagnostic: diagnostic! }
+  if (request.stability) return { ...await readStability(engine, verifiedRequest, snapshotSha256, rootId, meshSha256, sweepInputs, geometryInputs),
+    geometry_diagnostic: diagnostic, configuration }
   const result = await readSweepResults(
     engine,
     model,
-    request,
+    verifiedRequest,
     snapshotSha256,
     rootId,
     meshSha256,
     sweepInputs,
     geometryInputs,
   )
-  if (request.products) result.products = await solverProducts(engine)
-  return { ...result, geometry_diagnostic: diagnostic! }
+  result.products = await solverProducts(engine)
+  return { ...result, geometry_diagnostic: diagnostic, configuration }
 }

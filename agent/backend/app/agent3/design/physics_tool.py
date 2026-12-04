@@ -207,15 +207,6 @@ def execute(owner,args):
     parsed=MODELS[method].model_validate(payload)
     provenance=[]
     task=_task_context(owner)
-    composition=None
-    if task and task.get('locked_packs'):
-        from app.engineering.pack_loader import load_registry
-        packs=load_registry(); packs.verify_locks(task['locked_packs'])
-        composition=packs.load([p['id'] for p in task['locked_packs']])
-        method_id={'vortex_lift':'polhamus_vortex_lift'}.get(method,method)
-        unavailable=[entry for entry in composition['unavailable_methods'] if entry['method']==method_id]
-        if unavailable:
-            raise ValueError('PACK_METHOD_UNAVAILABLE: empty active applicability domain '+json.dumps(unavailable))
     if method=='mission':
         from app.engineering.prior_adoption import ledger_summary
         requested=parsed
@@ -249,30 +240,46 @@ def execute(owner,args):
                       resolved_inputs=resolved.model_dump(mode='json') if resolved is not None else None,
                       context={'project_id':owner.project_id,'thread_id':getattr(owner.runtime,'_thread_id',None),
                                'task_id':(task or {}).get('id'),'task_version':(task or {}).get('version'),
-                               'locked_packs':(task or {}).get('locked_packs',[]),
                                'method_version':'physics.mission@1.1.0','snapshot_sha256':requested.snapshot_sha256,
                                'snapshot_ref':ref})
     else:
         result=mass_cg(parsed,native) if method=='mass_cg' else FUNCTIONS[method](parsed)
-    if composition is not None:
-        from app.engineering.validity import ValidityEngine
-        from app.engineering.domain.evidence import EvidenceItem
-        selected={pin['id'] for pin in task['locked_packs']}
-        trait_parameters={}
-        if method=='vortex_lift' and 'vortex_lift_delta' in selected:
-            trait_parameters['vortex_lift_delta']={'selected':True,'physics_input':parsed.model_dump(mode='json')}
-            for key in ('coefficient_source','speed_m_s','calibration'):
-                value=parsed.model_dump(mode='json').get(key)
-                if value is not None:
-                    trait_parameters['vortex_lift_delta'][key]=value
-        if method=='mission' and 'hybrid_energy_closure' in selected:
-            from app.engineering.trait_checks import run_checks
-            trait_parameters['hybrid_energy_closure']={'mission_input':(resolved or parsed).model_dump(mode='json')}
-            result['trait_checks']=run_checks(composition,trait_parameters,kind='mission_closure')
-        if 'evidence_item' in result:
-            item=EvidenceItem.model_validate({**result['evidence_item'],'trait_parameters':trait_parameters})
-            result['evidence_item']=ValidityEngine(composition).assess(item).model_dump(mode='json')
     artifact=owner.save('engineering_physics_json',json.dumps(result,allow_nan=False).encode(),
         {'capability':'physics.'+method,'snapshot_sha256':parsed.snapshot_sha256,'native_coupling':provenance,
          **({'context':result['context']} if method=='mission' else {})},ref)
     return {**result,'artifact_ref':artifact.id,'artifact_sha256':artifact.content_hash}
+
+
+def register_physics_tool(registry, runtime, project_id):
+    from pydantic import ValidationError
+
+    from app.agent3.engineering.contracts import ScopeError, _failure
+    from app.agent3.models import ToolResult, ToolSpec
+
+    def compute(raw):
+        from .tools import DesignTools
+
+        try:
+            data = execute(DesignTools(registry, runtime, project_id), PhysicsInput.model_validate(raw))
+        except ScopeError as error:
+            return _failure(error)
+        except ValidationError as error:
+            issues = [
+                {'parameter_path': '.'.join(map(str, item['loc'])), 'code': item['type'], 'reason': item['msg']}
+                for item in error.errors(include_input=False, include_url=False)[:8]
+            ]
+            return ToolResult(call_id='', ok=False, summary='Invalid physics inputs', error=str(error)[:800],
+                              data={'code': 'INVALID_CONCEPT_INPUT', 'validation_status': 'unverified',
+                                    'integration_performed': False, 'issues': issues})
+        except ValueError as error:
+            return ToolResult(call_id='', ok=False, summary='Invalid physics inputs', error=str(error)[:800],
+                              data={'code': getattr(error, 'code', 'INVALID_CONCEPT_INPUT'),
+                                    **getattr(error, 'report', {})})
+        return ToolResult(call_id='', ok=True, summary=data.get('method', 'Physics calculation'), data=data)
+
+    registry.register(
+        ToolSpec(name='physics_compute', family='engineering', effect='artifact', approval='auto',
+                 description='SI physics(method, parameters). Use method=contract for typed inputs.',
+                 parameters=PhysicsInput.model_json_schema()),
+        compute, validator=PhysicsInput.model_validate,
+    )

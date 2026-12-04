@@ -174,7 +174,7 @@ class OperationsTools:
             effect="committed",
         )
 
-    def create(self, args: CreateCandidate) -> ToolResult:
+    def create(self, args: CreateCandidate, *, edit: bool = False) -> ToolResult:
         base = self.project_artifact(args.base_ref, _BASE_TYPE)
         metadata = base.metadata or {}
         hierarchy = metadata.get("geometries")
@@ -283,7 +283,7 @@ class OperationsTools:
             )
         description = {
             "base_ref": base.id,
-            "base_revision": base.metadata["base_revision"],
+            **self.apply_binding(base, "patch_edit" if edit and base.metadata.get("identity") else "full_model"),
             "model_ref": base.metadata["model_ref"],
             "label": args.label,
             "geometry_count": built.geometry_count,
@@ -382,7 +382,7 @@ class OperationsTools:
         """Apply parameter/airfoil changes on top of an existing candidate."""
         item = self.project_snapshot(args.candidate_ref)
         if item.type == _BASE_TYPE:
-            return self.create(CreateCandidate(base_ref=item.id, operations=args.operations, label=args.label))
+            return self.create(CreateCandidate(base_ref=item.id, operations=args.operations, label=args.label), edit=True)
         operations = [op.model_dump(exclude_none=True) for op in args.operations]
         built: BuiltSnapshot = self.browser(
             "candidate_create",
@@ -423,7 +423,10 @@ class OperationsTools:
         description = {
             "base_ref": item.metadata["base_ref"],
             "derived_from": item.id,
-            "base_revision": item.metadata.get("base_revision"),
+            **self.apply_binding(
+                self.project_artifact(item.metadata["base_ref"], _BASE_TYPE),
+                "patch_edit" if item.metadata.get("apply_mode") == "patch_edit" else "full_model",
+            ),
             "model_ref": item.metadata.get("model_ref"),
             "label": args.label,
             "geometry_count": built.geometry_count,
