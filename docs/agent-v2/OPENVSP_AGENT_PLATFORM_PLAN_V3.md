@@ -1,76 +1,86 @@
-# WebVSP × OpenVSP Agent 平台架构审查与实施计划（v3 · 第一性原理版）
+# WebVSP × OpenVSP Agent 平台架构与实施计划（v3.1 · 第一性原理与六边形解耦版）
 
-**平台目标**：打造一个通用、专业、且与 WebVSP 传统 OpenVSP 概念建模系统深度融合的工程平台。工程师在浏览器里使用真实的 OpenVSP 3.55.0（FLTK 镜像界面、3D 视口、VSPAERO 结果查看器、Pyodide Python 控制台）开展日常设计时，Agent 能读懂当前模型、选区、集合与分析结果，在隔离环境中提出可审阅、可复算、可安全合并的改型或新构型，并让所有模型、脚本与证据在传统界面与跨会话项目中完全互通。
+**平台目标**：打造一个通用、专业、低耦合高内聚、且与 WebVSP 传统 OpenVSP 概念建模系统深度融合的工程平台。工程师在浏览器中使用真实的 OpenVSP 3.55.0（FLTK 镜像、3D 视口、VSPAERO 查看器、Pyodide Python 控制台）开展日常设计时，Agent 通过极简正交工具与共享 `vspkit`（CodeAct）协同建模、分析、对比与决策，所有参数关系、构型状态、脚本与工程证据在传统界面、跨会话项目与 Docker 部署中 100% 互通。
 
-本文件为 `docs/agent-v2/` 下**唯一权威实施路线**。Phase 0 先做**最大化减法**，彻底清除历史代码债、双轨实现、过拟合中间件、硬编码蓝图与过时文档，不留任何尾巴，再在干净骨架上从第一性原理推进 Phase 1–4。[WebVSP 模块边界](../../AGENTS.md) · [架构地图](../architecture/map.md) · [架构决策](../architecture/decisions.md)
+截至 2026-12-05，前置清理与深度融合底座已完成并提交：`2ed4a08b`（Phase 0 彻底清债 + Phase 1 传统界面双向融合）与 `52a6538a`（Phase 2 共享 `vspkit`、API 自省与 Python 控制台一键互通）。本文在此基线上确立**不造轮子、低耦合高内聚、仅用 E2E 验真**的后续三步最终路线。[WebVSP 模块边界](../../AGENTS.md) · [架构地图](../architecture/map.md) · [架构决策](../architecture/decisions.md)
 
-## 一、第一性原理：平台公理与边界
+## 一、第一性原理与五条平台公理
 
-1. **OpenVSP 是唯一几何与物理权威。** 实时模型归主引擎（`PROXY_TO_PTHREAD`），所有分析与候选比较绑定不可变 `.vsp3` 字节哈希；模型修改与求解输入必须经原生读回校验。
-2. **两层建模收敛，绝不造第三套 DSL。** OpenVSP 原生涵盖 ~500 个 API、~30 类几何体、任意截面/子表面/参数链接/变体预设/FEA 与分析容器。任何 JSON 构型 DSL 都不可能通用，且对传统工程师是黑盒：
-   - **局部修改层（`vsp_inspect` + 原子 `vsp_edit`）**：面向已有 `.vsp3` 的精确读写、参数级 Diff、可 Rebase 应用与回退；
-   - **通用建模层（一等 `vsp_python` + 强读回 `vspkit`）**：面向从零构建任意拓扑、多截面放样、非传统组合与自定义参数化脚本，并与 WebVSP 传统 Python 控制台完全同源，生成即成为工程师可编辑、可复跑的 `/work/*.py` 资产。
-3. **单一证据契约。** 彻底废除旧 `run_a/run_b`（`aero_result`）双轨，所有分析统一产出带 `snapshot_sha256`、有效输入、收敛残差与适用域声明的 `native_analysis_json` 不可变证据。
-4. **安全协同，绝不静默覆盖手改。** 候选在数据契约上显式区分 `patch_edit`（可基于最新实时模型重演与冲突检测）和 `full_model`（另存/新开/明确整机替换）；撤回同样校验应用后是否被再次手工编辑。
-5. **硬合同取代过拟合软护栏。** 后端只强执领域不变量（哈希绑定、基线一致、单位/参考量显式、不收敛不输出伪结论、资源硬上限、写前确认与持久化保护），彻底清除面向历史题库（E1–E9）的启发式流程催促代码、文本刮取 hack 与硬编码机型蓝图目录。
+1. **OpenVSP 原生能力是一等公民，绝不在外部重造构型或物理轮子。** 遵循 NASA OpenVSP 官方概念设计工作流：参数联动用原生 `ParmLink`/`AdvLink`，设计变体用 `VarPreset`，飞行构型状态用 `Mode`，完整气动/阻力/质量真值用 `AnalysisMgr`（`MassProp` + `ParasiteDrag` + `VSPAERO` + `WaveDrag` + `PlanarSlice`/`Projection`/`FEAMesh`）。
+2. **极简工具 + CodeAct（Anthropic 2025–2026 范式）。** 工具越少、正交性越强、Schema 越轻，真实模型表现越稳。公开工具收敛至 **≤ 9–10 个、Schema ≤ 12 KB**：
+   - **原子补丁层（`vsp_edit`）**：仅保留 100% 支持精确读回与安全 XML Rebase 的已有模型局部改参操作；
+   - **通用 CodeAct 层（`vsp_python` + 共享 `vspkit`）**：覆盖从零构建任意拓扑、`AdvLink`/`VarPreset`/`Mode`、通用配平与有边界参数扫描，与 WebVSP 传统 Python 控制台 100% 同源，生成即成为可编辑的 `/work/*.py` 资产。
+3. **采用成熟开源航空 Python 库，拒绝手写低精度轮子。** 标准大气采用 **`ambiance`**（ICAO 1993，兼容后端与浏览器 Pyodide），单位量纲采用 **`pint`**，数值优化与求解采用 **`numpy`/`scipy`**；后端概念总体筛选、任务闭合与自动微分优化按需采用轻量 headless **`aerosandbox`**（仅装在后端 Docker Python，不进浏览器 Pyodide）。
+4. **六边形分层（低耦合、高内聚、开放封闭、高可用）。** 严格单向依赖、零循环导入、用 4 个极简 Port 协议隔离易变基础设施（执行端 WASM/原生多核、持久化存储、工程账本、知识源），编排层零航空/OpenVSP 知识；新增 OpenVSP 分析器通过插件 Codec 注册，不改核心编排与 UI。
+5. **E2E 唯一验真，彻底清理冗余内部单元测试。** 淘汰与重构强耦合的内部 Mock 单元测试（当前 `agent/backend/tests/` 与 `web/frontend/src/agent/**/*.test.ts*` 共 91 文件 / 11,969 行），全平台只保留 **4 条高信噪比真实端到端 E2E**（真实 Chromium/WASM + 真实 Docker Compose + 真实 LLM）与 **5 项轻量静态/构建硬守卫**。
 
-## 二、现有代码债与接缝审计（最大化减法依据）
-
-审计当前代码树：`agent/backend/app/agent3/` 已膨胀至 **91 个文件 / 22,701 行**，`agent/packs/` 达 **70 个文件 / 4,929 行**，`docs/agent-v2/` 堆积了 **30 份历史计划、交接与旧证据转储**。真正阻塞产品演进的不是缺功能，而是多套并存的遗留债：
-
-| 类别 | 已核实的历史债与缺陷 | 涉及范围 | 处置策略 |
-| --- | --- | --- | --- |
-| 减法 1 · 未提交的第三套建模 DSL | `assembly` JSON 构型编译器重复造轮且有损（丢失 `rpm/ct/cp`、阻断 `hinge`、硬编码覆盖 Set 3–6、schema 膨大），而 [vspkit.py](../../web/frontend/src/python/python/vspkit.py) 已原生支持上述能力与非侵入集合保留。 | 未提交的 `assembly_compiler.py`、`Assembly*` schema、`agent-assembly-native.mjs` 及对应引导。 | **Phase 0 彻底移除**；Phase 2 将已验证的物理规则沉淀回共享 `vspkit.py`。 |
-| 减法 2 · 遗留 pre-`vsp_analyze` 求解与双轨比较 | `run_a/run_b`、`aero_result`、`analysis_list`/`analysis_get_run` 在前端零调用，却保留了上千行代码并在 [comparison.py](../../agent/backend/app/agent3/design/comparison.py) 产生误导 `aero_note`。 | `engineering/analysis.py`、`isolated_jobs.py`、`run_index.py`、`pitch_metrics.py`、`comparison.py` 的 `run_a/run_b` 分支、`bootstrap.py` 旧 sweep collector。 | **Phase 0 彻底删除**（仅保留公开 `/api/projects/{id}/artifacts` 与 [evidence.py](../../agent/backend/app/agent3/evidence.py) 对历史库记录的只读兼容）。 |
-| 减法 3 · 1,300+ 行过拟合启发式中间件 | [langchain_engine.py](../../agent/backend/app/agent3/langchain_engine.py) 挂载了 17 层中间件，其中大量代码靠 AST 读代码检查、中英文正则扫描散文或固定流程催促来应付历史题库，开放式真实任务中易误杀。 | `progress_guard.py`、`final_verify.py`、`final_review.py`、`text_tool_calls.py`；臃肿的 `task_middleware.py` 与 `malformed_calls.py`。 | **Phase 0 彻底删除前 4 个文件**，把 `task_middleware` 缩为极简硬预算守卫、`malformed_calls` 缩为最小参数解析报错；保留真正保护持久化的 `workspace_save_guard.py`。 |
-| 减法 4 · 重复概念工具与硬编码机型蓝图/Trait 体系 | `flight_mechanics` 并存新旧多套重复动作；`agent/packs/blueprints/`（`f16-like`/`j20-like` 等 8 份）与 `agent/packs/traits/`（9 套 YAML 规则）前端零调用，背离“原生通用建模、不穷举机型目录”的第一性原理。 | `concept_tools.py`、`tail_sizing.py` 重复动作、`evidence_verify`；`agent/packs/blueprints/`、`agent/packs/traits/`、`agent/packs/registry.py`、`trait_checks.py`、`pack.catalog`/`pack.load`。 | **Phase 0 彻底删除**；保留有真实工程溯源价值的 `agent/packs/priors/`（物性先验数据卡）与 `app/engineering/` 纯物理库，由统一的 `flight_mechanics(action="physics")` 与 `knowledge(action="kb_search")` 服务。 |
-| 减法 5 · 过时历史文档与失效旧单测 | `docs/agent-v2/` 堆积 29 份过时计划、阶段交接与旧 JSON 转储；大量旧单测仅验证上述待删内部实现。 | `docs/agent-v2/` 除本文外全部历史文件；对应已删模块的内部单测。 | **Phase 0 彻底删除**，同步清理 `AGENTS.md`、`docs/architecture/` 与 `agent/skills/` 中失效链接与旧工具引用，绝不留兼容垫片。 |
-| 关键产品缺陷（P0） | ① [candidateApply.ts](../../web/frontend/src/agent/candidateApply.ts) 点击时刻捕获实时字节，会静默覆盖中途手改；② [sweep_comparison.py](../../agent/backend/app/agent3/sweep_comparison.py) 未在 `RefFlag=0` 下排除候选随机 `WingID`，且 [evidence_comparison.py](../../agent/backend/app/agent3/design/evidence_comparison.py) 漏映射 `residual`；③ 传统界面与 Agent 在上下文（[browserContext.ts](../../web/frontend/src/agent/workbench/browserContext.ts)）、ADB 查看器（[aeroViewer.ts](../../web/frontend/src/agent/workbench/aeroViewer.ts)）与 Python 控制台（[python_tool.py](../../agent/backend/app/agent3/design/python_tool.py)）上三条接缝割裂。 | 比较引擎与 NACA 校验在 Phase 0 立即修清；UI/传统界面三条接缝在 Phase 1–2 一次性打通。 | 零历史包袱上阵，每个模块职责单一、边界清晰。 |
-
-## 三、目标架构
+## 二、目标架构（六边形 Ports & Adapters）
 
 ```mermaid
 flowchart TB
-  subgraph UI["WebVSP 传统界面（FLTK Mirror + 3D Viewport + ADB Viewer + Python Console）"]
-    Live["OpenVSP WASM 主引擎（实时权威）"]
-    Ctx["统一实时上下文（选区 / 路径 / 脏状态 / 命名集合 / 活跃结果）"]
-    Apply["统一应用桥：patch_edit（Rebase与冲突检测）或 full_model（新开/另存/显式替换）"]
-    PyCon["Python Console（共享 /work 与 vspkit）"]
+  subgraph L3["Adapter 层（薄壳：零领域逻辑）"]
+    HTTP["HTTP / SSE 路由（按领域拆分：threads / ledger / resources / provider）"]
+    Tools["极简工具面（9 个正交工具，≤ 12 KB Schema，仅校验+转发+投影）"]
+    Runtime["薄编排层（拆分：model_factory / run_coordinator / event_projector，零航空知识）"]
   end
 
-  subgraph Exec["统一隔离执行层（默认 Browser WASM Worker，可扩展 Headless Native Worker）"]
-    Inspect["原生发现：树 / 参数 / 截面 / 集合 / 舵面 / 容器 / API自省"]
-    Edit["原子编辑层：vsp_edit（确定性操作序列 + 参数Diff）"]
-    Py["通用建模层：vsp_python + 强读回 vspkit"]
-    Solve["原生分析层：GUI配置捕获 / 显式覆写 → 不可变证据"]
+  subgraph L2["Cohesive Services 层（高内聚垂直领域，互不耦合底层）"]
+    Mod["ModelingService（100%可Rebase原子编辑 + vsp_python/vspkit + API自省）"]
+    Ana["AnalysisService（AnalysisCodec 插件注册表 + 传统 FLTK .polar 纳管 + 受控对比）"]
+    Led["LedgerService（Project 级航空工程账本 + Mass/CG/Aero/Mission 耦合失效 DAG）"]
+    Wsp["WorkspaceService（/work 文件 + 受保护 Apply/Undo 协调）"]
   end
 
-  subgraph Core["极简 Agent 后端（薄编排 + 硬不变量）"]
-    Compare["单一 evidence 对比引擎"]
-    Ledger["Project 级工程账本（约束 / 基线 / 失效DAG，跨会话持久）"]
-    Agent["薄 Agent 编排（意图 / 方案 / 解释，无过拟合中间件）"]
+  subgraph L1["Ports 协议层（4 个极简 Protocol，隔离底层变化）"]
+    P1["EngineExecutor Port（BrowserWasmExecutor | Docker NativeOpenVspExecutor）"]
+    P2["ArtifactRepo Port（内容寻址 .vsp3 / 不可变证据 JSON / .py 脚本）"]
+    P3["LedgerRepo Port（Project 级 SQLite 持久化）"]
+    P4["KnowledgePort（项目文档 + packs/priors 溯源卡 + 精简 Skill）"]
   end
 
-  UI <--> Exec
-  Exec <--> Core
-  PyCon -. "同源脚本互通" .- Py
+  subgraph L0["Pure Domain 层（纯模型与纯计算，零 IO / 零框架）"]
+    Dom["SnapshotRef / AnalysisEvidence / DesignSpec / ConstraintEval / CompareResult"]
+    OSS["成熟开源库：ambiance + pint + numpy/scipy（后端可选 headless aerosandbox）"]
+  end
+
+  L3 --> L2 --> L1 --> L0
 ```
 
-## 四、五阶段实施顺序（先彻底清零债务，再自底向上构建）
+### 架构健康红线（可量化、防回潮）
 
-每阶段默认新增单元测试数为 0（仅在端到端无法稳定覆盖的纯函数/安全边界保留最小定向自检），优先用真实工程工作流与反事实破坏验证。
+- **模块规模与耦合**：新重构模块单文件建议 ≤ 350 行，扇出 ≤ 8 个内部模块；禁止再出现类似 1,000 行 / 扇出 25 的上帝类；
+- **前端三层隔离**：`agent/transport/`（纯 WS RPC 与 Worker，无 React）→ `agent/engine/`（纯事务、XML Rebase、`browserContext`、FLTK 同步，无 JSX）→ `agent/ui/`（薄展示组件与直跳触发，无原始 WASM/XML 解析）；
+- **工具表面上限**：公开工具 ≤ 9–10 个，Schema ≤ 12 KB，`unavailable_actions=[]`；
+- **高可用与优雅降级**：LLM 离线/超时时传统 WebVSP（FLTK + 3D + Python 控制台 + VSPAERO）100% 独立运行；标签页断连/刷新进入可恢复态不丢已完成制品；
+- **零循环与零禁改**：`scripts/check-python-cycles.py` 与 `web/frontend run check:cycles` 恒为 0；`src/`、`Libraries/`、`agent/.data/`、`live_api_table.*` 保持 0 改动（Step 3 原生 Sidecar 仅在独立 `deploy/` 或适配层构建调用，不破坏上游源码）。
 
-| 阶段 | 核心目标 | 做什么 | 可观察准出条件 |
-| --- | --- | --- | --- |
-| **Phase 0 · 彻底清债与轻盈基线** | **最大化做减法，不留任何历史尾巴**，同时修清比较引擎 P0 Bug | ① 彻底执行第二节「减法 1–5」：清除未提交 `assembly` DSL、遗留 `run_a/aero_result` 求解与比较栈、4 个过拟合中间件并大幅瘦身 `task_middleware`/`malformed_calls`、重复概念工具、8 份硬编码蓝图与 9 套 Trait Pack、29 份过时 `docs/agent-v2` 文档与对应失效单测；<br>② 同步清理 `agent/skills/`、`agent_context.py`、`toolTrail.ts`、`AGENTS.md` 中的过时引用；<br>③ 修清 `sweep_comparison.py`（`RefFlag=0` 下忽略 `WingID` 并列差异键）、`evidence_comparison.py`（映射 `residual` 及稳定性 `WingID`）、`_naca_code`（兼容 `naca4:`）与 `platform_metrics.py`（拒绝伪通过比较）；<br>④ 保留已验证底座（CI 分流、`liveUpdate`、`already_at_value`、`WakeNumIter <= 64`、S1 防篡改、`packs/priors/`）。 | 仓库中零 `assembly` / `run_a` / `pack.load` / `progress_guard` / `final_verify` / 硬编码蓝图残留；工具数与 Schema 字节显著下降且 `unavailable_actions=[]`；用真实冻结扫角离线验证 `α=3°` 可比较且残差非空、改 `Xcg` 或超 `CL` 覆盖准确拒绝；`ruff`、前后端构建、保留测试、`check-doc-links.py` 全绿并形成干净提交。 |
-| **Phase 1 · 传统界面 × Agent 双向深度融合** | 打通最高频日常闭环：**已有 `.vsp3` ⇄ 传统手改/点选 ⇄ Agent 问答与局部改型 ⇄ 安全应用/撤回 ⇄ 原生 3D 结果查看** | ① 扩展 [browserContext.ts](../../web/frontend/src/agent/workbench/browserContext.ts)：传入工作区路径、未保存脏标记、命名集合与活跃 ADB 查看器摘要；<br>② 统一 [candidateApply.ts](../../web/frontend/src/agent/candidateApply.ts) 与 [designBridge.ts](../../web/frontend/src/agent/designBridge.ts)：显式区分 `patch_edit`（中途手改时报错冲突并支持在最新模型上 Rebase 预览再应用）与 `full_model`（新开/另存/显式替换），撤回校验应用后是否被再次手改；<br>③ 接通传统 VSPAERO 配置捕获/显式覆写、启动前读回成员与参考量、以及交付卡一键打开原生 3D ADB 查看器（[aeroViewer.ts](../../web/frontend/src/agent/workbench/aeroViewer.ts)）；<br>④ 明确浏览器断连/刷新时的隔离作业恢复状态。 | 在真实浏览器打开含多截面、同名件与既有集合的 `.vsp3`：① 传统界面点选并手改后问 Agent，只读零副作用；② Agent 提 `patch_edit` 后用户手改另一处，点击应用拒绝静默覆盖、经 Rebase 预览成功应用，撤回识别后续手改；③ 改前/改后在统一试验配置下完成原生分析并可在原生 3D 查看器打开；④ Docker 同源部署下刷新/重启可回读项目与证据。 |
-| **Phase 2 · 通用建模双层收敛（原子 Patch + 一等 `vspkit`）** | 实现不限拓扑的通用建模，且 Agent 产出与传统 Python 控制台 100% 同源互通 | ① 增强 [vspkit.py](../../web/frontend/src/python/python/vspkit.py)：补齐可选 `parent`、`projected_span` 精确缩尺、垂尾自动关对称、`add_hinge`/`add_duct`/`add_conformal` 原语与严格读回，确保不侵占已有项目集合；<br>② 在 `vsp_inspect` 暴露轻量 `vspkit`/原生 API 与参数元信息自省，根治模型猜名；<br>③ [TurnDeliverableCard.tsx](../../web/frontend/src/agent/workbench/TurnDeliverableCard.tsx) 增加「在传统 Python 控制台打开 / 保存为 `/work/*.py`」联动；<br>④ 补齐高频原子编辑（`ParmLink`、截面编辑、非侵入集合管理）。 | ① 留出非传统自由组合构型（机身+主翼+倾转铰链+升力/巡航桨）由 `vsp_python`/`vspkit` 从零建成，脚本可直接送入传统 Python 控制台 100% 复现同一冻结 `.vsp3`；② 在已有模型上追加部件不破坏原集合、原参数与原链接；③ 独立引擎复开 + 解析/物理基准验收通过。 |
-| **Phase 3 · Project 级工程账本与失效复算** | 把单次分析升级为跨会话、可审计的工程决策系统 | ① 新建 **Project 级 Design Ledger**（跨会话持久）：记录真实需求/约束（量纲、工况、上下限、实算值、余量、`pass/fail/stale/unverified`）与证据依赖 DAG（绑定快照哈希、载荷/工况与方法版本）；<br>② 改载荷、几何或工况后，自动将受影响约束标为 `stale`，未受影响证据继续复用；未验证/过期硬约束阻止“无条件推荐”；<br>③ 工作台提供轻量约束面板，新开线程直接继承项目账本，并彻底瘦身旧线程级 `task_state.py`。 | 在真实项目中锁定 3–4 条真实硬约束：修改载荷或翼面参数后，受影响项自动变 `stale`、无关证据保持有效；新开对话线程读取项目账本完成复算；第二位工程师独立复开项目并复算余量。 |
-| **Phase 4 · 有边界探索与执行端演进** | 仅在真实试点证明净收益后，扩展多候选探索与可选离线算力 | ① 复用 Phase 1–3 的 `vsp_edit`/`vspkit` 参数化脚本、单一对比引擎与工程账本，支持有限设计变量、物理上下界、批量缓存与断点续跑的小规模多候选权衡；<br>② 抽离 `EngineExecutor` 协议：若试点证实多点 DOE 超出单标签页 WASM 内存/保活边界，再接入同版本无头原生 OpenVSP Worker（共享同一证据契约）。 | 对比「人工基线」与「人机协同」在同等改型/双方案权衡任务下的总耗时、返工、独立复开通过率与结论正确率；所有推荐候选均可单点复开与独立复算。 |
+## 三、收敛后的极简工具面（9 个正交工具，≤ 12 KB）
 
-## 五、科学验收、Docker 持续验证与停止条件
+| 工具 | 唯一职责 |
+| --- | --- |
+| `vsp_inspect` | 读实时模型 / 冻结候选 / `AdvLink` / `VarPreset` / `Mode` / `Set` / `vspkit` 与 `openvsp` API 自省 / 制品路径 |
+| `vsp_edit` | 仅限 **100% 可安全 Rebase** 的已有模型原子补丁（数值参数、容器参数、质量、变换、重命名、集合、驱动组、翼面缩尺） |
+| `vsp_python` | CodeAct 核心：在隔离引擎运行 `openvsp` + `vspkit`（任意拓扑建模、`AdvLink`/`VarPreset`/`Mode`、通用 `vk.trim`/`vk.study`）+ `numpy`/`scipy`/`ambiance`，脚本直通传统 Python 控制台 |
+| `vsp_analyze` | 经 `AnalysisCodec` 注册表运行原生 `AnalysisMgr`（`MassProp`、`ParasiteDrag`、`VSPAERO`、`WaveDrag`、`PlanarSlice`、`Projection`、`FEAMesh`、`Export`），**或直接纳管传统 FLTK 跑出的 `/work/*.polar` + `.vspaero`** |
+| `vsp_compare` | 任意两份冻结模型与不可变证据（含传统 FLTK 基线 vs Agent 改型）的受控同条件对比 |
+| `workspace` | `/work` 读写、冻结/保存候选、打开模型、受保护的 `patch_edit` Rebase / `full_model` 应用 |
+| `design_ledger` | Project 级跨会话工程账本（需求/约束、基线、证据链接、耦合失效查询，取代线程级 `task_update`） |
+| `knowledge` | 项目文档、溯源先验卡（`agent/packs/priors/`）检索与精简 Skill 加载 |
+| `ask_user` | 仅当缺失关键工程拍板时向工程师提问（可选保留轻量 `vsp_render` 输出三视图） |
 
-- **三类独立真值**：几何/质量用解析基准 + 独立原生引擎复开；气动/物理用独立复算 + 收敛残差与适用域显式声明；协同/安全用反事实破坏测试（中途手改冲突、篡改参考量/`Xcg`、超升力覆盖、篡改错误结论），必须准确拒绝或掉分。
-- **区分准出与诊断**：发布准出只看工程有效性（可继续编辑、数值可复算、拒绝正确、不丢手改、重启可恢复）；轮次/耗时/Token/工具错误率作诊断信号，用于优化工具契约而非堆叠 prompt 补丁。
-- **Docker 全程随行**：从 Phase 1 起，在隔离 Compose 项目与临时数据目录运行 [smoke.sh](../../deploy/docker/smoke.sh) / [browser-smoke.mjs](../../deploy/docker/browser-smoke.mjs) 及该阶段核心工作流，验证同源入口、重启恢复与 Provider 离线时传统建模独立可用，同时保持 [Pages 工作流](../../.github/workflows/pages.yml) 独立建模不受影响。
-- **停止条件**：Phase 0 必须做到零残留债务再进 Phase 1；Phase 1 若仍存在静默覆盖手改或无法复开的问题，不得提前进入 Phase 2/3。
+## 四、三步最终落地计划
+
+| 阶段 | 核心目标 | 增量与开源复用 | 架构解耦与彻底减法 | 唯一验收（E2E + 硬守卫） |
+| --- | --- | --- | --- | --- |
+| **Step 1 · 极简架构收敛 + 清空旧单测 + 真实 LLM 校准** | 落地低耦合六边形骨架与 CodeAct 极简工具面，彻底扫清旧单元测试包袱，并用真实大模型现场校准 | ① 定义 `EngineExecutor` Port 与 `AnalysisCodec` 注册表；拆分 [langchain_engine.py](../../agent/backend/app/agent3/langchain_engine.py)（→ `model_factory` / `run_coordinator` / `event_projector`）与 [routes/resources.py](../../agent/backend/app/agent3/routes/resources.py)（按领域拆分）；<br>② 收窄 `vsp_design` 为 100% 可 Rebase 的 `vsp_edit`；<br>③ 在 [vspkit.py](../../web/frontend/src/python/python/vspkit.py) 补齐 `AdvLink`、`VarPreset`、`Mode`（同步放开 [solver.ts](../../web/frontend/src/agent/isolated/solver.ts) 对受控 `Mode` 的支持）与通用 `vk.trim()`/`vk.study()`；<br>④ 后端引入 **`ambiance`** + **`pint`** 替代手写大气与单位；<br>⑤ 新增**传统 FLTK `/work/*.polar`+`.vspaero` 纳管 Codec**，让手工求解结果可与 Agent 候选直接 `vsp_compare`；<br>⑥ **跑真实 LLM 现场校准**，按实测摩擦收口回执与 Skill。 | ① **彻底删除** 701 行字符串模板 `study_tool.py`（`vsp_trim`/`vsp_study`）；<br>② 删除碎片 `engineering_math`、手写 `atmosphere.py`/`units.py` 与 `p45b-*.md` 题库 Skill；<br>③ **一次性清理 `agent/backend/tests/` 与 `web/frontend/src/agent/**/*.test.ts*` 中全部冗余内部 Mock 单元测试**（不碰传统 WebVSP 非 agent 核心协议测试），同步精简 `.github/workflows/agent-regression.yml` 转向 E2E + 5 项硬守卫。 | **E2E-1（传统协同 + FLTK `.polar` 纳管对比）+ E2E-2（`vspkit` 含 `AdvLink`/`VarPreset`/`Mode` + Python 控制台复现）+ E2E-4（真实 LLM 现场验收）**；工具 ≤ 9–10，Schema ≤ 12 KB；5 项静态/构建守卫全绿。 |
+| **Step 2 · Project 级航空工程账本 + 多分析合成 + 反向跳转 UX** | 升级为跨会话、物理耦合的专业概念设计工作台 | ① 建立独立 `ledger/` 模块（`DesignSpec` → `ModelSnapshot`（`.vsp3` SHA + 质量/CG）→ 多分析证据合成 `MassProp + ParasiteDrag + VSPAERO + WaveDrag` + 传统 FLTK/外部 CSV → 自动 `stale` DAG，跨线程持久）；<br>② 后端引入轻量 headless **`aerosandbox`** 承接概念筛选、约束包线与任务闭合优化，取代手写低精度物理脚本；<br>③ 整理前端 `agent/` 为 `transport / engine / ui` 三层，交付卡增加「**点击变更零件直跳 FLTK 参数编辑器**」与阻力/质量/静裕度透明合成视图。 | 彻底淘汰线程级 `task_update` 清单（大幅瘦身 `task_state.py`/`task_tools.py` 仅留硬预算计数）；清理被 `aerosandbox` 与 OpenVSP 原生分析取代的手写 `app/engineering/` 冗余代码。 | **E2E-3（4 类耦合约束 + 载荷/几何变更自动失效 + 过期硬约束阻止推荐 + 新会话接续 + 反事实破坏全拒）+ Docker Compose 重启持久化验收**。 |
+| **Step 3 · 双执行端（Browser WASM + Docker 原生多核 Worker）与工程试点** | 在不破坏零安装与 GitHub Pages 独立可用性的前提下，为 Docker 部署突破单核 WASM 算力与断连上限 | ① 复用 Step 1 的 `EngineExecutor` Port，为 Docker Compose 新增可选的**同版本原生多核 OpenVSP 3.55.0 + VSPAERO Sidecar Worker**（基于本仓库 `src/`，`NCPU > 1`，10–30× 加速、不因标签页关闭中断）；<br>② 浏览器 WASM Worker 保持默认并确保 [Pages 工作流](../../.github/workflows/pages.yml) 独立可用；<br>③ 开展真实改型与双拓扑权衡的「纯人工 vs 人机协同」对照试点。 | 试点未证明净收益前，不引入黑盒全局大优化器或机型模板库。 | 同一冻结 `.vsp3` 在 Browser WASM 与 Docker Native 多核 Worker 上的几何复开与分析收据在规定容差内一致；试点证实有效降耗时与返工。 |
+
+## 五、精简验证体系（4 条 E2E + 5 项硬守卫）
+
+- **4 条核心 E2E**：
+  1. **E2E-1 传统界面深度协同**：复杂 `.vsp3` 点选/手改 → 只读问答零副作用 → `vsp_edit` 改型 → 中途手改冲突 → Rebase 预览与应用 → 脏撤回拦截 → 传统 FLTK 跑 VSPAERO 纳管证据 vs Agent 改型 `vsp_compare` → ADB 3D 查看器 → Docker 重启恢复；
+  2. **E2E-2 通用建模与控制台同源**：`vsp_python` + `vspkit` 构建含 `AdvLink`/`VarPreset`/`Mode`/`ParasiteDrag`/`MassProp`/`VSPAERO` 的非传统构型 → 一键打开传统 Python 控制台实跑 → 独立引擎复开 1:1 一致 + 解析基准核对；
+  3. **E2E-3 Project 工程账本与耦合失效**：4 类耦合约束锁定 → 改载荷/几何自动 `stale`、无关证据复用、过期阻止推荐 → 新会话接续闭环 + 反事实破坏（篡改 `Xcg`、超 `CL`、不收敛残差、篡改结论）全拒；
+  4. **E2E-4 真实 LLM 现场回归 + Docker 冒烟**：真实 Provider 在留出 `.vsp3` 上无脚本完成设计/改型交付；隔离 Compose 跑 [smoke.sh](../../deploy/docker/smoke.sh) 与 [browser-smoke.mjs](../../deploy/docker/browser-smoke.mjs) 及 Provider 离线传统建模验证。
+- **5 项静态与构建硬守卫**：`web/wasm/tests/production_guard/run.cmake`（改 WASM 边界时触发）、`web/frontend/scripts/build/check-native-modules.mjs`、`scripts/check-python-cycles.py`、`scripts/check-doc-links.py`、`agent/evals/measure_tool_schemas.py`（加 `ruff` 与前端 `typecheck / check:cycles / build`）。
