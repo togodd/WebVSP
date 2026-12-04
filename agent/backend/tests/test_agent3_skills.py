@@ -314,9 +314,9 @@ def test_builtin_skills_name_only_real_tools():
     tools = set(skills.KNOWN_PERMISSIONS) | set(ACTIONS) | set(DIRECT) | {exposed_name(name) for name in skills.KNOWN_PERMISSIONS}
     # Argument and identifier examples, not tool calls.
     fields = {"candidate_ref", "candidate_a", "candidate_b", "model_ref", "geometry_id", "geometry_ids",
-              "base_ref", "task_id", "run_id", "thread_id", "project_id", "call_id", "evidence_refs",
+              "base_ref", "task_id", "run_id", "thread_id", "project_id", "call_id", "evidence_refs", "evidence_a", "evidence_b",
               "skill_id", "snapshot_sha256", "parameter_ref", "section_index", "surface_index",
-                  "design_binding", "candidate_label", "model_summary"}
+                  "design_binding", "candidate_label", "model_summary", "artifact_ref", "engineering_physics_json", "engineering_priors", "kb_search"}
     pattern = re.compile(r"\b(?:design|workspace|analysis|model|geometry|engineering|skill|kb|task|artifact|"
                          r"evidence|candidate|context|capability)_[a-z][a-z0-9_]*\b")
     seen = set()
@@ -333,7 +333,7 @@ def test_every_executable_skill_recipe_matches_the_live_tool_contract(tmp_path):
     from app.agent3.model_tools import resolve_call
     from app.agent3.models import ToolCall
     from app.agent3.store import AgentStore
-    from app.agent3.tool_output import project_output
+    from app.agent3.tool_output import MAX_DOC_TOOL_MESSAGE_BYTES, project_output
     from app.agent3.tools_impl import build_registry
     from app.artifacts.store import ArtifactStore
     from app.domain.schemas import Project
@@ -349,18 +349,21 @@ def test_every_executable_skill_recipe_matches_the_live_tool_contract(tmp_path):
         _browser_session="session",
         browser_call=lambda *args, **kwargs: None,
     )
+    runtime._thread_id = runtime.store.create_thread("project").id
+    from app.agent3.task_state import EngineeringTaskStore
+    EngineeringTaskStore(runtime.store).ensure_task(runtime._thread_id, "project", "Validate published recipes")
     registry = build_registry(runtime, "project")
     recipes = []
     skills_root = Path(__file__).resolve().parents[2] / "skills"
     skills.ensure_builtin_skills(runtime.store)
     for path in skills_root.glob("*/SKILL.md"):
-        assert path.stat().st_size < 2800
+        assert path.stat().st_size <= 12_000
         call = resolve_call(registry, ToolCall(name="knowledge", arguments={
             "action": "skill_load", "name": path.parent.name,
         }))
         loaded = registry.execute(call, "thread")
         assert loaded.ok and loaded.data.get("body"), loaded
-        projected, truncated = project_output(loaded.model_dump())
+        projected, truncated = project_output(loaded.model_dump(), limit=MAX_DOC_TOOL_MESSAGE_BYTES)
         assert not truncated and json.loads(projected)["data"]["body"] == loaded.data["body"]
     for path in sorted([*skills_root.glob("*/SKILL.md"), *skills_root.glob("*/references/*.md")]):
         text = path.read_text(encoding="utf-8")
@@ -370,8 +373,8 @@ def test_every_executable_skill_recipe_matches_the_live_tool_contract(tmp_path):
     for skill, tool, payload in recipes:
         resolved = resolve_call(registry, ToolCall(name=tool, arguments=payload))
         assert resolved.name, skill
-        if tool == "flight_mechanics":
-            proof = registry.execute(resolved, "thread")
+        if tool in {"flight_mechanics", "knowledge"}:
+            proof = registry.execute(resolved, runtime._thread_id)
             assert proof.ok, proof
 
 
@@ -398,7 +401,7 @@ def test_agent_context_keeps_system_prompt_stable_and_appends_transient_state():
     first = middleware.wrap_model_call(request, lambda current: current)
     task['budget']['model_used'] = 2
     second = middleware.wrap_model_call(request, lambda current: current)
-    assert len(AGENT_PROMPT.encode()) < 2200
+    assert len(AGENT_PROMPT.encode()) <= 6000
     assert first.system_message is second.system_message is system
     assert system.content.endswith('Stable skill metadata')
     assert first.messages[:-1] == second.messages[:-1] == messages
@@ -420,6 +423,21 @@ def test_native_modeling_skill_documents_current_core_signatures():
         signature = next(line.removeprefix('vk.') for line in text.splitlines() if line.startswith(f'vk.{name}('))
         documented = ast.parse(f'def {signature}: ...').body[0]
         assert ast.dump(documented.args) == ast.dump(helpers[name].args)
+    assert 'vk.add_wing("Wing"' in text
+    assert 'vsp.SetSetName(3, "Lifting surfaces")' in text
+    assert 'GeomSet=-1' in text and 'ThinGeomSet=3' in text
+    assert 'omit `AlphaStart`' in text
+    assert 'never call `vsp.GetGeom`' in text
+    assert all(marker in text for marker in ('import degen_geom', 'RefFlag=0', 'non-finite `CLtot`',
+                                              'workspace(action="save_candidate")', 'vsp_compare(action="candidates"',
+                                              'HINGE → BOR → PROP', 'references/component-primitives.md',
+                                              'TotalProjectedSpan', 'dihedral_deg=0.0', 'Do not call `workspace(action="receipt")`'))
+    concept = (skill.parents[1] / 'aircraft-concept-design/SKILL.md').read_text()
+    assert all(marker in concept for marker in ('knowledge(action="kb_search"', 'workspace(action="read"',
+                                                  'do not probe missing files repeatedly', 'malformed nested XML/JSON'))
+    aero = (skill.parents[1] / 'aero-stability-analysis/SKILL.md').read_text()
+    assert all(marker in aero for marker in ('GeomSet=-1', 'ThinGeomSet', 'RefFlag=0', '`CLtot`',
+                                              'Do not retry identical inputs', 'method="contract"', '`screening`', '`native`'))
 
 
 def test_builtin_catalogue_is_read_only_and_hides_archived_history():
@@ -567,3 +585,20 @@ def test_auto_approved_memory_reaches_the_runtime_block():
         assert item["status"] == "approved"
         runtime = Runtime(client.app.state.agent, client.app.state.agent.a3store)
         assert "Use SI units." in runtime._memory_block(pid)
+
+
+def test_native_modeling_reference_primitives_match_component_source():
+    import ast
+    import re
+    source = Path(__file__).resolve().parents[3] / 'web/frontend/src/python/python/vspkit_components.py'
+    reference = Path(__file__).resolve().parents[2] / 'skills/openvsp-native-modeling/references/component-primitives.md'
+    source_nodes = {node.name: node for node in ast.parse(source.read_text()).body if isinstance(node, ast.FunctionDef)}
+    documented = {}
+    for signature in re.findall(r"^def ([a-z_]+\([^\n]+\)):", reference.read_text(), re.M):
+        node = ast.parse(f"def {signature}: ...").body[0]
+        documented[node.name] = node
+    names = ('add_loft_body', 'add_multi_wing', 'add_flow_duct', 'add_ducted_rotor',
+             'add_joint', 'add_conformal_bay', 'audit_geometry')
+    assert set(names) <= set(documented)
+    for name in names:
+        assert ast.dump(documented[name].args) == ast.dump(source_nodes[name].args), name

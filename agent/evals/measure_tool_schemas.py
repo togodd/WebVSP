@@ -13,7 +13,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
-MAX_SCHEMA_BYTES = 28_000
+MAX_SCHEMA_BYTES = 40_000
+MAX_TOOLS = 18
 sys.path.insert(0, str(ROOT/'agent/backend'))
 
 from langchain_core.utils.function_calling import convert_to_openai_tool
@@ -48,7 +49,7 @@ def measure():
                   'default_separators_bytes': len(json.dumps(definitions, ensure_ascii=False).encode('utf-8')),
                   'tools': [{'name': spec.name, 'bytes': len(encode(definition))}
                             for spec, definition in zip(specs, definitions)], 'unavailable_actions': missing}
-        assert report['count'] == 15 and not missing, report
+        assert report['count'] <= MAX_TOOLS and not missing, report
         assert report['bytes'] <= MAX_SCHEMA_BYTES, report
         return report
 

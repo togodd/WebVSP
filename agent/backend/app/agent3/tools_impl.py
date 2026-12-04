@@ -88,7 +88,9 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
             # The catalogue must fit the model-visible ToolMessage budget. If the
             # full body would force the projection to truncate the section index,
             # return the index alone and let the model request one section.
-            oversized = len(json.dumps(result_data, ensure_ascii=False).encode("utf-8")) > 3000
+            from app.agent3.tool_output import MAX_DOC_TOOL_MESSAGE_BYTES
+            envelope = {"ok": True, "summary": f"Loaded {loaded['name']}", "warnings": None, "data": result_data}
+            oversized = len(json.dumps(envelope, ensure_ascii=False, separators=(',', ':')).encode("utf-8")) > MAX_DOC_TOOL_MESSAGE_BYTES
             if oversized and requested is None:
                 index["body"] = None
                 index["next_action"] = "Call knowledge(action=\"skill_load\", name=..., section=<index>) next."
@@ -136,6 +138,7 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         blueprints = [
             {'id': item['id'], 'version': item['version'], 'traits': item['traits'],
              'capabilities': item['capabilities'],
+             'topology_skeleton': item['topology_skeleton'], 'eval_case': item['eval_case'],
              'part_count': len(item['topology_skeleton'].get('parts') or [])}
             for item in sorted(composed.get('blueprints') or [], key=lambda row: row['id'])
         ]
@@ -174,7 +177,7 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
     def pack_load(args):
         from app.engineering.pack_loader import load_registry
         from app.agent3.task_state import EngineeringTaskStore
-        from app.agent3.tool_output import MAX_TOOL_MESSAGE_BYTES
+        from app.agent3.tool_output import PACK_ARTIFACT_THRESHOLD_BYTES
         packs = load_registry()
         tasks = EngineeringTaskStore(store)
         task = tasks.current(runtime._thread_id)
@@ -192,7 +195,7 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         envelope = {'ok': True, 'summary': 'Locked declarative traits for task',
                     'warnings': None, 'data': data}
         if len(json.dumps(envelope, ensure_ascii=False, default=str,
-                          separators=(',', ':')).encode('utf-8')) > MAX_TOOL_MESSAGE_BYTES:
+                          separators=(',', ':')).encode('utf-8')) > PACK_ARTIFACT_THRESHOLD_BYTES:
             data.update(_pack_detail_artifact(packs, composed))
         return ToolResult(call_id='', ok=True, summary='Locked declarative traits for task', data=data)
 

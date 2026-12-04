@@ -4,7 +4,21 @@ from __future__ import annotations
 import json
 from typing import Any
 
-MAX_TOOL_MESSAGE_BYTES = 3500
+MAX_TOOL_MESSAGE_BYTES = 12_000
+MAX_DOC_TOOL_MESSAGE_BYTES = 16_000
+MAX_CALCULATION_MESSAGE_BYTES = 3500
+# Preserve existing project artifact readback for Pack payloads above the old inline budget.
+PACK_ARTIFACT_THRESHOLD_BYTES = 3500
+
+
+def is_document_response(tool: str, arguments: dict) -> bool:
+    """Classify resolved tools and equivalent public audit call names."""
+    if tool in {'skill.load', 'pack.load', 'tool_contract'}:
+        return True
+    if tool == 'knowledge':
+        return arguments.get('action') in ('skill_load', 'pack_load')
+    return (tool == 'physics_compute' or tool == 'flight_mechanics' and arguments.get('action') == 'physics') \
+        and arguments.get('method') == 'contract'
 
 # Identifiers, evidence status and small scalars are never replaced by malformed JSON.
 _PROTECTED = {'ok','summary','code','effect_state','durability_status','candidate_ref','base_ref','run_id',
@@ -176,8 +190,10 @@ def _pack_decisions(rows: Any, question: int) -> list[dict]:
         if not isinstance(item, dict):
             continue
         row = {key: item[key] for key in ('id',) if item.get(key) is not None}
-        if isinstance(item.get('question'), str):
+        if question > 0 and isinstance(item.get('question'), str):
             row['question'] = _clip_text(item['question'], question)
+        if isinstance(item.get('when'), str):
+            row['when'] = item['when']
         if row:
             result.append(row)
     return result
@@ -286,7 +302,7 @@ def _pack_projection(payload: dict, limit: int, dump, size) -> tuple[str, bool]:
                 card_missing = [str(item) for item in (card.get('missing') or [])][:missing]
                 if card_missing:
                     row['missing'] = card_missing
-                if card.get('next_action'):
+                if guidance >= 400 and card.get('next_action'):
                     row['next_action'] = _clip_text(str(card['next_action']), 240)
                 visible.append(row)
             data['trait_guidance'] = visible
@@ -307,6 +323,8 @@ def _pack_projection(payload: dict, limit: int, dump, size) -> tuple[str, bool]:
         (1600, 320, 16, 'full', True, True, 16, True),
         (900, 240, 12, 'full', True, True, 16, True),
         (400, 200, 10, 'full', True, True, 16, False),
+        (180, 100, 2, 'id_version', True, True, 8, False),
+        (180, 0, 0, 'id_version', True, True, 8, False),
         (0, 160, 8, 'full', True, True, 16, False),
         (0, 120, 6, 'id_version', False, True, 12, False),
         (0, 80, 4, 'id_version', False, True, 8, False),
@@ -479,7 +497,7 @@ def _physics_projection(payload, limit, dump, size):
     return dump(result), True
 
 
-def project_output(payload: dict, limit: int = 3500, *, calculation: bool = False) -> tuple[str, bool]:
+def project_output(payload: dict, limit: int = MAX_TOOL_MESSAGE_BYTES, *, calculation: bool = False) -> tuple[str, bool]:
     """Bound UTF-8 ToolMessages; the unchanged full receipt stays in the artifact.
 
     Prefer attributable digests and identifiers over raw solver arrays. Every reduction

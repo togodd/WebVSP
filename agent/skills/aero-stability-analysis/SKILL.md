@@ -1,24 +1,37 @@
 ---
 name: aero-stability-analysis
 description: Select and validate native VSPAERO, drag, section/projection, propeller and stability analyses, bounded trim/studies, and evidence coupled flight dynamics.
-version: 6.4.0
+version: 6.5.2
 allowed-tools: []
 ---
 
 # Aerodynamics and stability
 
-Analyze a frozen snapshot with explicit flow, Sref/bref/cref and moment reference. Use engineering_math atmosphere for Mach/Reynolds. Use consistent units and a separate viscous buildup. Thin-only VLM uses GeomSet=-1 and ThinGeomSet=the existing lifting-only set.
+Use after a frozen snapshot exists and a flow, reference or stability question is explicit.
+First discover the nested contract with `flight_mechanics(action="physics", method="contract", parameters={"capability":"mission", ...})`; never use an internal Pack check name as a physics method. Keep `screening` and `native` evidence separate and record snapshot SHA, Sref/bref/cref, CG/moment reference, units, coverage, residuals and convergence.
 
-vsp_analyze batches compatible modalities. Native flow axes are uniformly spaced. Reynolds recalculation shares the inviscid convergence history. Control angles need separate runs. Keep ParasiteDrag settings separate. BEM describes geometry only.
+For a thin-only VLM, use `GeomSet=-1` and `ThinGeomSet=<lifting-only set>` with explicit
+`Sref/bref/cref` and `RefFlag=0`. Never put a thick fuselage/body into `GeomSet` for a
+thin VLM sweep. Set alpha in `vsp_analyze` conditions; omit `AlphaStart` from the native
+configuration. Batch compatible `comp_mass` + `vspaero_sweep` with `analyses` and
+put mass options under `options.mass`, or run separately if a solver failure might
+hide the mass receipt. For stored masses declare `length_unit="m"`,
+`mass_mode="stored"`, and `stored_mass_unit="kg"` when those are the model units.
 
-Check finite coefficients, effective inputs, coverage, references and every residual. Standard convergence requires log10(MaxResidual) <= -2 for every solve. Coarse output supports preliminary trends only. Reuse identical hash-bound evidence. Potential flow cannot demonstrate stall. Decompose induced, parasite and wave drag consistently. WaveDrag alone cannot establish transonic performance. PlanarSlice/Projection describe geometry.
+If `CLtot` is non-finite, the returned coefficients are unusable. Inspect the frozen
+model and confirm `GeomSet=-1`, `ThinGeomSet=3` (or the actual lifting-only set),
+`RefFlag=0` and positive `Sref`, `bref`, `cref`; remove thick bodies from the sweep.
+If those are already correct, inspect intersections and geometry before a new solve.
+Do not retry identical inputs or relax the residual gate.
 
-Use vsp_analyze with analysis="vspaero_stability", stability_mode="6dof" for longitudinal, lateral and directional derivatives. Pitch/ac-center and adjoint modes supply different evidence. Dynamic modes require same-snapshot MassProps, trimmed native derivatives, CG equal to moment reference and consistent SI units.
+For candidate comparison, choose one explicit reference tuple (`Sref`, `bref`, `cref`, `Xcg`, `Ycg`, `Zcg`) for both candidates; do not recompute it separately from each wing. Use identical Mach, beta, Reynolds, speed, density and alpha conditions. When the user has not fixed sweep settings, start with a narrow grid around the intended operating point and `WakeNumIter=32`, `NumWakeNodes=16`; check every residual. Keep any user-specified grid and wake settings. If a point fails, do not compare its coefficients: inspect and rerun with a justified setting change only if the task allows it.
 
-vsp_trim selects the pitch group by zero-based control_group_index. Pass requested max_evaluations and max_log10_residual explicitly. Inherit frozen flight settings. When wake count is free, use 24 for trim to resolve deflected points. Native trim needs one group and case; otherwise use bounded trim. Judge final CL/CMy errors. Keep failed evidence and avoid identical reruns.
+Use `vsp_analyze` for bounded native analyses; `stability_mode="6dof"` returns native longitudinal, lateral and directional derivatives. For `vsp_trim`, use the zero-based control group index, explicit evaluation/residual limits and final CL/CMy checks. Use `vsp_study` for a capped grid. Keep same-snapshot mass properties and matching CG/moment reference for dynamics. Standard convergence is
+`log10(MaxResidual) <= -2` for every solve; exploratory thresholds remain exploratory.
+Keep WaveDrag, ParasiteDrag, BEM, PlanarSlice and Projection distinct. WaveDrag does not
+prove transonic performance; potential flow does not prove stall or closed-loop safety.
+For `WaveDrag`, pass `inputs.Mach={type:"double",values:[Mach]}`. BladeElement uses
+`inputs.PropID={type:"string",values:[prop_id]}` and its BEM receipt describes geometry
+only. Reuse only matching snapshot/flow/reference receipts and retain failures.
 
-Use separate calls for WaveDrag (inputs.Mach={type:"double",values:[Mach]}) and each export_format. BladeElement uses inputs.PropID={type:"string",values:[prop_id]}; read the returned BEM product receipt.
-
-For hover/OEI use engineering_math(action="hover_power") with the installed rotor count and each rotor's diameter. Report all three power levels from each receipt.
-
-References: vspaero-audit.md, airfoils-and-drag.md, trim-and-signs.md, dynamic-modes.md, recipes.md.
+References: recipes.md, contract-and-fidelity.md, vspaero-audit.md, airfoils-and-drag.md, trim-and-signs.md, dynamic-modes.md.

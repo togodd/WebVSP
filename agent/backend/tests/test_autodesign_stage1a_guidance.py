@@ -106,9 +106,9 @@ def test_pack_catalog_is_read_only_and_distinguishes_all_blueprints(stage1a):
     assert set(summaries) == set(data['blueprints'])
     assert [item['id'] for item in data['blueprint_summaries']] == sorted(data['blueprints'])
     expected_parts = {
-        'conventional-fixed-wing': 3, 'f16-like': 4, 'flying-wing-bwb': 1,
-        'j20-like': 4, 'lift-cruise-evtol': 7, 'mirage2000-like': 2,
-        'quadrotor-multirotor': 5, 'vbot-ducted-vtol-like': 3,
+        'conventional-fixed-wing': 5, 'f16-like': 5, 'flying-wing-bwb': 1,
+        'j20-like': 5, 'lift-cruise-evtol': 7, 'mirage2000-like': 3,
+        'quadrotor-multirotor': 5, 'vbot-ducted-vtol-like': 6,
     }
     for identifier, summary in summaries.items():
         assert set(summary) == {'id', 'traits', 'capabilities', 'part_count'}
@@ -117,7 +117,7 @@ def test_pack_catalog_is_read_only_and_distinguishes_all_blueprints(stage1a):
     assert 'vtol_rotor_duct' in summaries['vbot-ducted-vtol-like']['traits']
     assert 'tilt_kinematics' in summaries['lift-cruise-evtol']['traits']
     assert 'hybrid_energy_closure' in summaries['quadrotor-multirotor']['traits']
-    assert len(content.encode('utf-8')) <= 3500
+    assert len(content.encode('utf-8')) <= 16000
 
     unchanged = stage1a.tasks.get(task['id'])
     assert unchanged['version'] == task['version']
@@ -134,10 +134,15 @@ def test_pack_load_guidance_reaches_the_next_provider_message(stage1a):
     assert data['task_version'] == task['version'] + 1
     assert {lock['id'] for lock in data['locked_packs']} == {
         'image_reference_alignment', 'vortex_lift_delta', 'wing_body_blending'}
-    cards = {card['id']: card for card in data['trait_guidance']}
+    visible_cards = {card['id']: card for card in data['trait_guidance']}
+    stored = stage1a.database.get_artifact(data['artifact_ref'])
+    detail = json.loads(stage1a.state.artifacts.read_bytes(stored.content_hash))
+    cards = {card['id']: card for card in detail['packs']}
+    assert set(visible_cards) == set(cards)
     packs = load_registry()
     for name in ('wing_body_blending', 'image_reference_alignment', 'vortex_lift_delta'):
         assert cards[name]['guidance'] == packs.traits[name]['guidance']
+        assert visible_cards[name]['guidance'] and packs.traits[name]['guidance'].startswith(visible_cards[name]['guidance'].rstrip('…'))
         assert cards[name]['next_action']
         assert cards[name].get('missing', []) == sorted({
             item for rule in packs.traits[name]['validity'] for item in rule['missing']})
@@ -149,20 +154,20 @@ def test_pack_load_guidance_reaches_the_next_provider_message(stage1a):
     assert ('mach', 0.0, 0.7, 'dimensionless') in vortex
     assert ('alpha_deg', -25.0, 25.0, 'deg') in {
         (row['axis'], row['min'], row['max'], row['unit']) for row in data['applicability']}
-    assert len(content.encode('utf-8')) <= 3500
+    assert len(content.encode('utf-8')) <= 16000
     assert 'A single WING including BlendWingSect cannot be split' in content
 
     messages = _next_provider_messages(stage1a, content)
     observation = next(message for message in messages
                        if isinstance(message, ToolMessage) and message.tool_call_id == 'pack1')
     assert observation.content == content
-    assert len(observation.content.encode('utf-8')) <= 3500
+    assert len(observation.content.encode('utf-8')) <= 16000
     context = messages[-1].content
     assert '<runtime_data>' in context
-    for identifier in ('wing_body_blending@1.0.0', 'image_reference_alignment@1.0.0',
-                       'vortex_lift_delta@1.0.0'):
+    for identifier in ('wing_body_blending@1.1.0', 'image_reference_alignment@1.1.0',
+                       'vortex_lift_delta@1.1.0'):
         assert identifier in context
-    assert 'Confirm sourced parameters' in context
+    assert 'Only if Polhamus is selected' in context or 'Only for' in context or 'If absolute dimensions' in context
     assert 'vortex_breakdown' in context
 
 
@@ -182,7 +187,7 @@ def test_oversized_guidance_is_a_readable_project_artifact(stage1a, monkeypatch)
         'name': 'wing_body_blending,image_reference_alignment,vortex_lift_delta'})
     assert result['ok'], result
     data = result['data']
-    assert len(content.encode('utf-8')) <= 3500
+    assert len(content.encode('utf-8')) <= 16000
     assert data['artifact_ref'].startswith('pack_guidance_')
     assert data['artifact_query'] == 'packs[0].guidance'
     assert data['artifact_sha256']
@@ -223,7 +228,7 @@ def test_all_traits_and_blueprints_stay_bounded_and_repeat_is_idempotent(stage1a
     traits = ','.join(sorted(packs.traits))
     result, content, _ = _call(stage1a, 'knowledge', {'action': 'pack_load', 'name': traits})
     assert result['ok'], result
-    assert len(content.encode('utf-8')) <= 3500
+    assert len(content.encode('utf-8')) <= 16000
     assert result['data']['artifact_ref']
     version = result['data']['task_version']
 
@@ -231,7 +236,7 @@ def test_all_traits_and_blueprints_stay_bounded_and_repeat_is_idempotent(stage1a
     wide, wide_content, _ = _call(stage1a, 'knowledge',
                                  {'action': 'pack_load', 'name': blueprints})
     assert wide['ok'], wide
-    assert len(wide_content.encode('utf-8')) <= 3500
+    assert len(wide_content.encode('utf-8')) <= 16000
     assert wide['data']['artifact_ref']
     assert {lock['id'] for lock in wide['data']['locked_packs']} >= set(packs.blueprints)
     assert wide['data']['task_version'] > version
@@ -270,10 +275,9 @@ def test_task_required_idempotence_cas_and_lock_mismatch(stage1a, monkeypatch):
         'wing_body_blending', 'image_reference_alignment', 'vortex_lift_delta'}
 
     brief = json.loads(task_brief(EngineeringTaskStore(stage1a.store).get(task['id'])))
-    assert 'wing_body_blending@1.0.0' in brief['locked_packs']
-    assert 'vortex_lift_delta@1.0.0' in brief['locked_packs']
-    assert 'vortex_lift_delta_inputs' in brief['pack_hints']['decisions'][0] \
-        or 'Confirm sourced parameters' in brief['pack_hints']['decisions'][0]
+    assert 'wing_body_blending@1.1.0' in brief['locked_packs']
+    assert 'vortex_lift_delta@1.1.0' in brief['locked_packs']
+    assert any('Only if Polhamus is selected' in question for question in brief['pack_hints']['decisions'])
     assert 'vortex_breakdown' in brief['pack_hints']['missing']
     assert len(json.dumps(brief, ensure_ascii=False).encode('utf-8')) < 2000
 

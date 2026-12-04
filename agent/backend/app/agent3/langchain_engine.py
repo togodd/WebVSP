@@ -267,8 +267,16 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
         payload: dict[str, Any] = {"ok": result.ok, "summary": result.summary or result.error, "warnings": result.error}
         if result.data is not None:
             payload["data"] = result.data
-        from app.agent3.tool_output import project_output
-        content, truncated = project_output(payload, calculation=call.name == 'calculate' and result.ok)
+        from app.agent3.tool_output import (MAX_CALCULATION_MESSAGE_BYTES, MAX_DOC_TOOL_MESSAGE_BYTES,
+                                            MAX_TOOL_MESSAGE_BYTES, is_document_response, project_output)
+        is_calculation = call.name == 'calculate' and result.ok
+        if is_calculation:
+            limit = MAX_CALCULATION_MESSAGE_BYTES
+        elif is_document_response(call.name, call.arguments or {}):
+            limit = MAX_DOC_TOOL_MESSAGE_BYTES
+        else:
+            limit = MAX_TOOL_MESSAGE_BYTES
+        content, truncated = project_output(payload, limit=limit, calculation=is_calculation)
         artifact = {"tool": call.name, "call_id": call.id, "data": result.data,
                     "duration_ms": result.duration_ms, "evidence_id": result.evidence_id, "ok": result.ok,
                     "model_output_truncated": truncated}

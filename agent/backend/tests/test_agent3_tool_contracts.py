@@ -215,9 +215,8 @@ def test_compact_shared_schema_resolves_unambiguous_inspection_and_batch_targets
         ]}))
 
 
-def test_task_update_accepts_provider_json_string_lists_but_still_validates():
+def test_task_update_accepts_provider_json_string_lists_but_still_validates(tmp_path):
     import json
-    import pytest
     from pydantic import ValidationError
     from app.agent3.task_tools import TaskUpdate
 
@@ -229,5 +228,20 @@ def test_task_update_accepts_provider_json_string_lists_but_still_validates():
     assert parsed.expected_version == 3
     assert parsed.stages[0].content == 'Confirm mission'
     assert parsed.constraints == ['MTOW 1200 kg']
+    # The wire validator runs before dispatch and must perform the same repair;
+    # otherwise the JSON Schema rejects the string before the action model sees it.
+    call = resolve_call(registry(tmp_path, True), ToolCall(name='task_update', arguments={
+        'action': 'update',
+        'stages': json.dumps([{'content': 'Confirm mission', 'status': 'in_progress'}]),
+        'constraints': json.dumps(['MTOW 1200 kg']),
+        'expected_version': '3',
+    }))
+    assert call.name == 'task_update'
+    assert call.arguments['expected_version'] == 3
+    assert call.arguments['stages'][0]['content'] == 'Confirm mission'
+    assert call.arguments['constraints'] == ['MTOW 1200 kg']
     with pytest.raises(ValidationError):
         TaskUpdate.model_validate({'stages': 'not-json'})
+    with pytest.raises(ToolError):
+        resolve_call(registry(tmp_path, True), ToolCall(name='task_update', arguments={
+            'action': 'update', 'stages': 'not-json'}))

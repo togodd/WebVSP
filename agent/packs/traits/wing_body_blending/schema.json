@@ -1,4 +1,46 @@
 {
   "type": "object",
-  "additionalProperties": false
+  "additionalProperties": false,
+  "properties": {
+    "memberships": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "maxItems": 64
+      }
+    },
+    "wings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "geom_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "blend_entity_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "maxItems": 64
+          }
+        },
+        "required": [
+          "geom_id",
+          "blend_entity_ids"
+        ]
+      },
+      "maxItems": 64
+    }
+  }
 }

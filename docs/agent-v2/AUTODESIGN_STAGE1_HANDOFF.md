@@ -1,6 +1,6 @@
-# 自主设计 Stage 1 交接（1A：让 Pack 指导到达模型）
+# 自主设计 Stage 1 交接（1A–1E）
 
-2026-12-04 · 基线提交 `3ff5e618` 加 Gate 0 未提交工作树 · 本批状态：**1A 软件闭环完成**；E2/E9 仍为 `deterministic implementation passed / real provider acceptance pending`。
+2026-12-04 · 基线提交 `3ff5e618` 加 Gate 0 未提交工作树 · **Stage 1E 最终状态**：S1-A/S1-B 真实 Provider 通过；E2/E9 真实 Provider 失败（超时/超轮，未保存候选或未完成 VLM，见 §8）。E2/E9 不记为通过。
 
 本文件是 Stage 1 的统一交接，后续 1B–1E 在同一文件增量更新。1A 未修改 `src/`、`Libraries/`、`agent/.data/` 或 `web/wasm/engine/live_api_table.inc`；未提交、推送、合并 `main` 或覆盖 `webvsp-local`；未引入新依赖。
 
@@ -603,3 +603,319 @@ E2/E9 维持 **`deterministic implementation passed / real provider acceptance p
 | 禁改路径差异检查 | `src/`、`Libraries/`、`agent/.data/`、`live_api_table.inc` 差异为 0 |
 
 E2/E9 保持 **`deterministic implementation passed / real provider acceptance pending`**。本批证明的是输入采纳、确定性复算、来源追溯和消息闭环。后续 1D 可以引用现有卡 ID/锁与 `prior_bindings` 内层合同，复用制品中的实际输入和限制，补充 Trait/Blueprint 工程指导。当前工作树保留全部前置改动；本批新增第三方依赖数为 0。
+
+## 7. Stage 1D · 9 Trait / 8 Blueprint 与原生双复开
+
+2026-12-04。9 个 Trait 和 8 个 Blueprint 均升级为 `1.1.0`。保留每个 Trait 六文件、Blueprint 六顶层键合同；没有新增顶层工具字段、第三方依赖或 Pack 脚本。完整机器证据见 [Stage 1D 原生与组合记录](evidence/autodesign-stage1d-native.json) 和 [Schema 实测](evidence/autodesign-stage1d-schema.json)。本节追加于既有 1A/1B/1C 记录之后。
+
+### 7.1 工程规则、条件决策、消费者与反例
+
+所有问题先检查任务触发条件；已有用户答复、可核量测或有来源假设可直接消解。纯外形、不相关方法和零放电航段不会引出无关必问项。`checks.yaml` 只指向 `trait_checks.HANDLERS` 中九个有限处理器；未知处理器拒载，Pack 不含表达式求值或可执行代码。`ValidityEngine.assess → ProjectEvidence.evidence_bundle` 是报告/Inspector 的实际消费者，物理工具也在真实求解回执中执行检查。`trait_parameters` 的每份运行时数据先使用锁定包原样 `schema.json` 校验；未锁 Trait、非法单位字段、非有限 JSON 和越界参数均拒绝。
+
+| Trait | 规则 / 条件决策 | 参数与单位；证据字段 / 消费者 | 正例 → 反例 |
+| --- | --- | --- | --- |
+| `wing_body_blending` | 同一 WING 含融合段只能属于一个气动表示；策略有歧义时才问 | 原生 ID、blend_entity_ids、命名 memberships；`wing_sets` / 原生集合 | 单一 thin 集合通过 → WING_A/blend_1 分属 thin_lifting、thick_body，错误列实体与双方集合 |
+| `image_reference_alignment` | 逐图尺度、投影和确认；≤3 轮为产品预算；缺尺度可出比例外形 | m/px、公共参考长度 m、scale_source、透视标定引用；`image_scales` / 视觉门控 | 两张已确认正交图一致 → 同一参考物长度冲突/未确认保留 absolute_dimensions、engineering_conclusions 待核 |
+| `vtol_rotor_duct` | 几何与静态估算分开；静态方法选中才问 Adisk/安装修正 | A0/Amin/Ae/Adisk m² 及各自 source；`duct_areas` / `physics.ducted_fan` | 只报 Ae/Amin；有盘面积另报 Ae/Adisk → 缺 Adisk 或仅有开放桨曲线不补涵道性能 |
+| `tilt_kinematics` | 固定升力桨无关节问题；真倾转件必须声明轴、随动链和离散净距 | x/y/z、deg、绝对位置 m、方向与间隙 m；`joint_following` / 原生 pose readback | HINGE→BOR→PROP 两姿态通过 → 接错父件的声明子件方向/位置不变，报 did not follow |
+| `hybrid_energy_closure` | 单源/多源、峰值/持续、可用/储备、每段分配；实际放电才问倍率 | 复用完整 NetworkMissionInput Schema；W/s/kg/Wh·kg⁻¹/C；`mission_energy` → prior_adoption → close_network_mission | P45B cell_to_pack 进入实际求解 → Cell 直接当 Pack 拒用；0 W 无 C-rate 正常闭合 |
+| `relaxed_static_stability` | 几何或局部线性配平不等于闭环安全；仅外观不问控制 | purpose、证据等级、pose、evidence_ref；量纲控制数据仍属既有 physics 合同；`stability_scope` | 外观跳过 → local_linear_trim 的闭环安全声明失败；摘要绕过也拒绝 |
+| `vortex_lift_delta` | 显式选择 Polhamus 才问有出处系数与标定域 | 无量纲 k_p/k_v、sweep/alpha deg、Mach、速度 m/s 和 calibration source；`vortex_calibration` 复用 physics.vortex_lift | 有来源的合成标定正例 → 越域/缺标定保持待证；high_alpha_stall_separation 未验证 |
+| `supersonic_area_rule` | 面积分布为外形；波阻方法需 Mach≥1.2 与原生引用 | method、Mach、面积分布/波阻引用；`wave_scope` 与 native mission WaveDrag coupling | 特定超声速条件估算 → 外观/跨声速不得记作全机性能测量 |
+| `low_observable_shaping` | 公开外形来源、可见特征；检查终点为元数据 | public_sources、observable_features、electromagnetic_RCS=unknown；`appearance_metadata` | 来源与外形特征登记 → rcs_m2 推断失败，输出不生成数值 RCS；摘要绕过也拒绝 |
+
+空 `{}` 只表示程序性发现/外形审阅阶段，不表示工程验证完成。RSS、面积律、公开外形整形政策可在没有额外数值参数时运行；外形任务跳过控制/Mach 等问题。其余 Trait 空输入只返回缺失证据或未选方法，不能伪装成工程正例。需要求解时，energy 的 `mission_input` 和 vortex 的 `physics_input` 含实际严格合同；零放电段不索要 C-rate。
+
+数值分类：正面积/质量等是物理量边界；Polhamus `±25° / Mach 0..0.7` 是保留的实现筛选包络，以 `domain_basis=implementation_screening_envelope` 命名，仍须服从更窄的有出处标定域；Mach≥1.2 是与现有全机消费点一致的方法准入政策；3 轮是产品预算；姿态 `1e-7`、间隙 `1e-8 m` 是测试容差；民用涵道 `0.02..0.04 m` 是夹具显式几何要求，并非文献典型区间。删除原涵道“通用间隙范围”和无出处的面积律 `1.01..5` 全局硬限制。
+
+先验继续引用 1B 的 `prior.molicel.p45b.cell-energy`、`prior.uiuc.apce-10x5.2508.ct`、`prior.uiuc.apce-10x5.2508.cp`；`rules.method_assumptions` 同时记录既有 `card_id/version/card_sha256/source_id`，没有复制或捏造新文献区间。实际采用仍经可信 prior_bindings 校验；Cell→Pack 保留数量、实测装配质量和完整原件/卡片/清单锁。开放桨静态卡不能转为涵道修正。
+
+### 7.2 全部 36 对组合与锁保护
+
+36/36 对接受；这表示声明不矛盾，不表示同一航段内所有方法都适用。每对的实际 compose/锁验证与原因如下（均 `@1.1.0`）。与基线相比组合接受结果没有变化；变更的是删除无出处的通用数值限制及增加方法/证据边界。
+
+| Trait A | Trait B | 结果 / 理由 |
+| --- | --- | --- |
+| `hybrid_energy_closure@1.1.0` | `image_reference_alignment@1.1.0` | 接受：逐图尺度/投影确认独立于另一方法；比例外形不提升工程证据等级。 |
+| `hybrid_energy_closure@1.1.0` | `low_observable_shaping@1.1.0` | 接受：公开外形元数据终点不改变另一方法，电磁性能仍未知。 |
+| `hybrid_energy_closure@1.1.0` | `relaxed_static_stability@1.1.0` | 接受：每段守恒能量/先验层级独立于另一方法；不自动补推力或操稳数据。 |
+| `hybrid_energy_closure@1.1.0` | `supersonic_area_rule@1.1.0` | 接受：每段守恒能量/先验层级独立于另一方法；不自动补推力或操稳数据。 |
+| `hybrid_energy_closure@1.1.0` | `tilt_kinematics@1.1.0` | 接受：离散关节姿态/随动检查独立；能量、气动及控制需各自证据。 |
+| `hybrid_energy_closure@1.1.0` | `vortex_lift_delta@1.1.0` | 接受：每段守恒能量/先验层级独立于另一方法；不自动补推力或操稳数据。 |
+| `hybrid_energy_closure@1.1.0` | `vtol_rotor_duct@1.1.0` | 接受：每段守恒能量/先验层级独立于另一方法；不自动补推力或操稳数据。 |
+| `hybrid_energy_closure@1.1.0` | `wing_body_blending@1.1.0` | 接受：保留单 WING 互斥气动集合策略；另一 Trait 不重新分配实体。 |
+| `image_reference_alignment@1.1.0` | `low_observable_shaping@1.1.0` | 接受：逐图尺度/投影确认独立于另一方法；比例外形不提升工程证据等级。 |
+| `image_reference_alignment@1.1.0` | `relaxed_static_stability@1.1.0` | 接受：逐图尺度/投影确认独立于另一方法；比例外形不提升工程证据等级。 |
+| `image_reference_alignment@1.1.0` | `supersonic_area_rule@1.1.0` | 接受：逐图尺度/投影确认独立于另一方法；比例外形不提升工程证据等级。 |
+| `image_reference_alignment@1.1.0` | `tilt_kinematics@1.1.0` | 接受：逐图尺度/投影确认独立于另一方法；比例外形不提升工程证据等级。 |
+| `image_reference_alignment@1.1.0` | `vortex_lift_delta@1.1.0` | 接受：逐图尺度/投影确认独立于另一方法；比例外形不提升工程证据等级。 |
+| `image_reference_alignment@1.1.0` | `vtol_rotor_duct@1.1.0` | 接受：逐图尺度/投影确认独立于另一方法；比例外形不提升工程证据等级。 |
+| `image_reference_alignment@1.1.0` | `wing_body_blending@1.1.0` | 接受：保留单 WING 互斥气动集合策略；另一 Trait 不重新分配实体。 |
+| `low_observable_shaping@1.1.0` | `relaxed_static_stability@1.1.0` | 接受：公开外形元数据终点不改变另一方法，电磁性能仍未知。 |
+| `low_observable_shaping@1.1.0` | `supersonic_area_rule@1.1.0` | 接受：公开外形元数据终点不改变另一方法，电磁性能仍未知。 |
+| `low_observable_shaping@1.1.0` | `tilt_kinematics@1.1.0` | 接受：公开外形元数据终点不改变另一方法，电磁性能仍未知。 |
+| `low_observable_shaping@1.1.0` | `vortex_lift_delta@1.1.0` | 接受：公开外形元数据终点不改变另一方法，电磁性能仍未知。 |
+| `low_observable_shaping@1.1.0` | `vtol_rotor_duct@1.1.0` | 接受：公开外形元数据终点不改变另一方法，电磁性能仍未知。 |
+| `low_observable_shaping@1.1.0` | `wing_body_blending@1.1.0` | 接受：保留单 WING 互斥气动集合策略；另一 Trait 不重新分配实体。 |
+| `relaxed_static_stability@1.1.0` | `supersonic_area_rule@1.1.0` | 接受：独立方法假设键及证据等级；无共享矛盾赋值、无同 method 空交集。 |
+| `relaxed_static_stability@1.1.0` | `tilt_kinematics@1.1.0` | 接受：离散关节姿态/随动检查独立；能量、气动及控制需各自证据。 |
+| `relaxed_static_stability@1.1.0` | `vortex_lift_delta@1.1.0` | 接受：独立方法假设键及证据等级；无共享矛盾赋值、无同 method 空交集。 |
+| `relaxed_static_stability@1.1.0` | `vtol_rotor_duct@1.1.0` | 接受：独立方法假设键及证据等级；无共享矛盾赋值、无同 method 空交集。 |
+| `relaxed_static_stability@1.1.0` | `wing_body_blending@1.1.0` | 接受：保留单 WING 互斥气动集合策略；另一 Trait 不重新分配实体。 |
+| `supersonic_area_rule@1.1.0` | `tilt_kinematics@1.1.0` | 接受：离散关节姿态/随动检查独立；能量、气动及控制需各自证据。 |
+| `supersonic_area_rule@1.1.0` | `vortex_lift_delta@1.1.0` | 接受：不同 method 的适用域分别保留；不能将低速涡升力用于超声速面积律工况。 |
+| `supersonic_area_rule@1.1.0` | `vtol_rotor_duct@1.1.0` | 接受：独立方法假设键及证据等级；无共享矛盾赋值、无同 method 空交集。 |
+| `supersonic_area_rule@1.1.0` | `wing_body_blending@1.1.0` | 接受：保留单 WING 互斥气动集合策略；另一 Trait 不重新分配实体。 |
+| `tilt_kinematics@1.1.0` | `vortex_lift_delta@1.1.0` | 接受：离散关节姿态/随动检查独立；能量、气动及控制需各自证据。 |
+| `tilt_kinematics@1.1.0` | `vtol_rotor_duct@1.1.0` | 接受：离散关节姿态/随动检查独立；能量、气动及控制需各自证据。 |
+| `tilt_kinematics@1.1.0` | `wing_body_blending@1.1.0` | 接受：保留单 WING 互斥气动集合策略；另一 Trait 不重新分配实体。 |
+| `vortex_lift_delta@1.1.0` | `vtol_rotor_duct@1.1.0` | 接受：独立方法假设键及证据等级；无共享矛盾赋值、无同 method 空交集。 |
+| `vortex_lift_delta@1.1.0` | `wing_body_blending@1.1.0` | 接受：保留单 WING 互斥气动集合策略；另一 Trait 不重新分配实体。 |
+| `vtol_rotor_duct@1.1.0` | `wing_body_blending@1.1.0` | 接受：保留单 WING 互斥气动集合策略；另一 Trait 不重新分配实体。 |
+
+显式注入 `tilt_kinematics.set_policy.same_wing=split` 与 `wing_body_blending` 组合，返回 `PACK_RULE_CONFLICT`，消息含双方 `tilt_kinematics@1.1.0` / `wing_body_blending@1.1.0`。合成同方法 Mach 域与 Polhamus 包络不相交时，保留双方归因，`unavailable_methods` 显式记录空域；实际 physics 调用在进入计算前返回 `PACK_METHOD_UNAVAILABLE`。旧任务仍按 `id/version/sha256` 验锁；测试把新版本升至 1.2.0，旧 1.1.0 锁返回 `PACK_LOCK_MISMATCH`，新锁可用。1.0.0 老锁同样不会被静默改写；按 1A 的精确旧版重放/新任务恢复规则处理。
+
+### 7.3 八蓝图与独立自由组合：声明 → 两次原生读回
+
+通用夹具在任何创建前完整拓扑排序；未知父件或成环立即失败。行为只按部件类型、角色、朝向和 parent_id 分派。8+1 使用 Chromium + WASM，构建 Worker 与两次复开分别为独立引擎；每个模型两次读取同一冻结字节并重算 SHA-256，外网请求为 0。断言从声明父件、集合、数量、翼面/旋翼朝向和尺寸分别比对每次复开；姿态方向另外用声明轴的 Rodrigues 旋转预测。随机原生 ID 通过逻辑部件名映射，跨构建不要求 ID 相同。
+
+`free-combination` 有自己的民用 survey 部件与 3 个 Trait，**未读任何 Blueprint**。测试在建立新 trait-only registry、自由组合及整个原生运行期间，使 Python 读取任意 `blueprints/*.yaml`（文本或字节）都会抛异常；并主动读取一次证明护栏生效。八蓝图的声明先行读取，自由组合没有借用它们的骨架。
+
+下表 SHA 为完整 64 个十六进制字符（SHA-256）。两次复开实测父件/集合/参数/姿态及原生 ID 映射均保存在机器记录；原始 `.vsp3` 在本次导出的本地临时路径中可按 SHA 复核，临时验收 home 已独立清理。
+
+| 冻结模型 | SHA-256 | 声明→第一次→第二次 | 证据级别 |
+| --- | --- | --- | --- |
+| `conventional-fixed-wing` | `fa7c64478651fbc6a2de6f62e05aae05181c72bc4dcba26993adcde4d2f98bf3` | 父件/集合/朝向/关键量一致；固定构型，无关节 | `geometry_only` |
+| `flying-wing-bwb` | `ffcc3d3d1c0c3ea5c8d1ec3bfd7091ae9b4b6a5404e93ad9955131e920c288fa` | 父件/集合/朝向/关键量一致；固定构型，无关节 | `geometry_only` |
+| `quadrotor-multirotor` | `4c1a11ee7b5306f9c3d179835efce5d2b19b6758a8831df2da8aa976842097e9` | 父件/集合/朝向/关键量一致；固定构型，无关节 | `geometry_only` |
+| `lift-cruise-evtol` | `863e4b8a3d0d381c1d0a3f28e62367e271c057453ecea60e36a355b1bcca3f29` | 父件/集合/朝向/关键量一致；固定构型，无关节 | `geometry_only` |
+| `vbot-ducted-vtol-like` | `eeb89d4ee03002d72e7871d2a9a00efba9bb74218621b50186b84d911386075b` | 父件/集合/朝向/关键量一致；两姿态随动与净距一致 | `geometry_only` |
+| `f16-like` | `33faea574a1cd29c4d95625536d06868f596eb71745b82620a85f519d3be2614` | 父件/集合/朝向/关键量一致；固定构型，无关节 | `geometry_only` |
+| `mirage2000-like` | `941c77d03b91b2040733cc1e8d524a2f3545d493d924491fe358a6d61fecdf57` | 父件/集合/朝向/关键量一致；固定构型，无关节 | `geometry_only` |
+| `j20-like` | `7dc8e666fb2f8443463e0a46df9abe84a16a22ca0912e7dda48bef70d8e56b65` | 父件/集合/朝向/关键量一致；固定构型，无关节 | `geometry_only` |
+| `free-combination` | `d785d00a7bfbc7c5304b6a3bf46b0a11909948ba7988fedb884595e10182a365` | 父件/集合/朝向/关键量一致；固定构型，无关节 | `geometry_only` |
+
+集合缩写：T=`stage2_thin_lifting`，B=`stage2_thick_body`，P=`stage2_propulsor`，I=`stage2_internal_non_aero`。父件用 `child→parent`，未列出的根件为无父件。下表“读回1/2”分别由各次原生结果生成。
+
+| 模型 | 声明父件 | 读回1 / 读回2 父件 | 声明集合 = 读回1 = 读回2 |
+| --- | --- | --- | --- |
+| conventional-fixed-wing | wing→body; tail→body; fin→body; cruise_prop→body | wing→body; tail→body; fin→body; cruise_prop→body / wing→body; tail→body; fin→body; cruise_prop→body | T:wing,tail,fin; B:body; P:cruise_prop |
+| flying-wing-bwb | 根翼，无独立尾件 | 根翼，无独立尾件 / 根翼，无独立尾件 | T:wing |
+| quadrotor-multirotor | rotor_0→body; rotor_1→body; rotor_2→body; rotor_3→body | rotor_0→body; rotor_1→body; rotor_2→body; rotor_3→body / rotor_0→body; rotor_1→body; rotor_2→body; rotor_3→body | B:body; P:rotor_0,rotor_1,rotor_2,rotor_3 |
+| lift-cruise-evtol | wing→body; rotor_0→body; rotor_1→body; rotor_2→body; rotor_3→body; cruise_prop→body | wing→body; rotor_0→body; rotor_1→body; rotor_2→body; rotor_3→body; cruise_prop→body / wing→body; rotor_0→body; rotor_1→body; rotor_2→body; rotor_3→body; cruise_prop→body | T:wing; B:body; P:cruise_prop,rotor_3,rotor_0,rotor_2,rotor_1 |
+| vbot-ducted-vtol-like | tilt→body; duct→tilt; rotor_0→duct; duct_2→tilt; rotor_1→duct_2 | tilt→body; duct_2→tilt; rotor_1→duct_2; duct→tilt; rotor_0→duct / tilt→body; duct_2→tilt; rotor_1→duct_2; duct→tilt; rotor_0→duct | B:duct_2,duct,body; P:rotor_0,rotor_1; I:tilt |
+| f16-like | wing→body; tail→body; fin→body; inlet→body | wing→body; tail→body; fin→body; inlet→body / wing→body; tail→body; fin→body; inlet→body | T:tail,fin,wing; B:body,inlet |
+| mirage2000-like | wing→body; fin→body | wing→body; fin→body / wing→body; fin→body | T:fin,wing; B:body |
+| j20-like | wing→body; canard→body; fin→body; bay→body | wing→body; canard→body; fin→body; bay→body / wing→body; canard→body; fin→body; bay→body | T:fin,canard,wing; B:body; I:bay |
+| free-combination | survey_wing→civil_body; survey_fin→civil_body; survey_prop→civil_body | survey_wing→civil_body; survey_fin→civil_body; survey_prop→civil_body / survey_wing→civil_body; survey_fin→civil_body; survey_prop→civil_body | T:survey_wing,survey_fin; B:civil_body; P:survey_prop |
+
+| 模型 | 声明翼面/旋翼与关键量（m / m²） | 读回1 | 读回2 |
+| --- | --- | --- | --- |
+| conventional-fixed-wing | 水平翼2/垂直翼1/独立旋翼1；L=6, b=10, S=12 | 水平翼2/垂直翼1/独立旋翼1；L=6, b=10, S=12 | 水平翼2/垂直翼1/独立旋翼1；L=6, b=10, S=12 |
+| flying-wing-bwb | 水平翼1/垂直翼0/独立旋翼0；无机身长度目标, b=14, S=32 | 水平翼1/垂直翼0/独立旋翼0；b=14, S=32 | 水平翼1/垂直翼0/独立旋翼0；b=14, S=32 |
+| quadrotor-multirotor | 水平翼0/垂直翼0/独立旋翼4；L=2（无翼展/翼面积目标） | 水平翼0/垂直翼0/独立旋翼4；L=2 | 水平翼0/垂直翼0/独立旋翼4；L=2 |
+| lift-cruise-evtol | 水平翼1/垂直翼0/独立旋翼5；L=6, b=10, S=12 | 水平翼1/垂直翼0/独立旋翼5；L=6, b=10, S=12 | 水平翼1/垂直翼0/独立旋翼5；L=6, b=10, S=12 |
+| vbot-ducted-vtol-like | 水平翼0/垂直翼0/独立旋翼2；L=3（无翼展/翼面积目标） | 水平翼0/垂直翼0/独立旋翼2；L=3 | 水平翼0/垂直翼0/独立旋翼2；L=3 |
+| f16-like | 水平翼2/垂直翼1/独立旋翼0；L=15.06, b=9.96, S=27.87 | 水平翼2/垂直翼1/独立旋翼0；L=15.06, b=9.96, S=27.87 | 水平翼2/垂直翼1/独立旋翼0；L=15.06, b=9.96, S=27.87 |
+| mirage2000-like | 水平翼1/垂直翼1/独立旋翼0；L=14.36, b=9.13, S=41 | 水平翼1/垂直翼1/独立旋翼0；L=14.36, b=9.13, S=41 | 水平翼1/垂直翼1/独立旋翼0；L=14.36, b=9.13, S=41 |
+| j20-like | 水平翼2/垂直翼1/独立旋翼0；L=20.4, b=13.5, S=65 | 水平翼2/垂直翼1/独立旋翼0；L=20.4, b=13.5, S=65 | 水平翼2/垂直翼1/独立旋翼0；L=20.4, b=13.5, S=65 |
+| free-combination | 水平翼1/垂直翼1/独立旋翼1；L=4, b=7, S=10 | 水平翼1/垂直翼1/独立旋翼1；L=4, b=7, S=10 | 水平翼1/垂直翼1/独立旋翼1；L=4, b=7, S=10 |
+
+主翼/平尾为水平面；垂尾为 `X_Rel_Rotation=90°` 且关闭对称。普通固定升力旋翼为 `Y_Rel_Rotation=-90°`，独立巡航推进为 0°；四旋翼有 4 个不同原生实体，位置来自显式部件声明。lift-cruise 为 4 固定升力桨 + 1 独立巡航桨，不引入关节。BWB 的一个主承力 WING 带 elevon 子面及 pitch/roll 控制组，无独立尾件；控制组存在仍不证明操稳。
+
+民用双涵道案例严格为 `body→HINGE(tilt)→BOR(duct/duct_2)→PROP(rotor_0/rotor_1)`；两个旋翼均保留各自 BOR 父件。下表以两次复开的实际绝对位置/方向展示非零随动，方向变化范数约 √2，两个模型半径净距均保持 0.03 m（显式夹具几何要求）。
+
+| 组件 / 姿态 | 声明关系 | 读回1：位置 m；方向；净距 m | 读回2 |
+| --- | --- | --- | --- |
+| duct / cruise | y 轴 0°；所属父件不变 | (1,-2,0); (1,0,0); — | (1,-2,0); (1,0,0); — |
+| rotor_0 / cruise | y 轴 0°；所属父件不变 | (1.23980526,-2,0); (1,0,0); 0.030000000000000027 | (1.23980526,-2,0); (1,0,0); 0.030000000000000027 |
+| duct_2 / cruise | y 轴 0°；所属父件不变 | (1,2,0); (1,0,0); — | (1,2,0); (1,0,0); — |
+| rotor_1 / cruise | y 轴 0°；所属父件不变 | (1.23980526,2,0); (1,0,0); 0.030000000000000027 | (1.23980526,2,0); (1,0,0); 0.030000000000000027 |
+| duct / hover | y 轴 90°；所属父件不变 | (1,-2,0); (6.123234e-17,0,-1); — | (1,-2,0); (6.123234e-17,0,-1); — |
+| rotor_0 / hover | y 轴 90°；所属父件不变 | (1,-2,-0.239805265); (6.123234e-17,0,-1); 0.030000000000000027 | (1,-2,-0.239805265); (6.123234e-17,0,-1); 0.030000000000000027 |
+| duct_2 / hover | y 轴 90°；所属父件不变 | (1,2,0); (6.123234e-17,0,-1); — | (1,2,0); (6.123234e-17,0,-1); — |
+| rotor_1 / hover | y 轴 90°；所属父件不变 | (1,2,-0.239805265); (6.123234e-17,0,-1); 0.030000000000000027 | (1,2,-0.239805265); (6.123234e-17,0,-1); 0.030000000000000027 |
+
+原生失败反例实际把 duct 接到 HINGE 外的父件，仍声明其为随动子件；角度 0°→90° 时原生位置 `(0,-2,0)`、方向 `(1,0,0)` 不变，受控处理器报告 `declared child duct did not follow native hinge`。恢复正确父件/相对变换后才冻结正例。没有把转子直接挂到 HINGE。需要说明：直接 HINGE 子件的原生实现强制采用关节矩阵，简单关闭 Attach 标志不足以制造未随动反例；因此最终反例使用真实的错误接线。
+
+3 个公开轮廓样例 `f16-like / mirage2000-like / j20-like` 全部停留在 `geometry_only`。来源沿用公开 USAF / Dassault / 公开 J-20 页面，矩阵保留名义整体尺寸、示意截面/后掠假设及 J-20 公共估计不确定度；不声称照片轮廓拟合或任何机密/实测气动、安装推进、电磁、闭环控制性能。
+
+### 7.4 模型消息、Schema 与最终验收
+
+完整 Pack Schema、规则、指导和 Blueprint 骨架进入本项目 `pack_guidance_json`，可经实际 `vsp_inspect(action="artifact", artifact_ref=…, query="packs[0].schema.type")` 等路径回读。紧凑模型消息保留包 ID/版次、条件决策、下一步、完整适用域端点和详情制品引用。测试通过真实 `pack_catalog / pack_load → AgentContextMiddleware` 检查下一次 provider 消息，而不是只测内部字典。
+
+| 消息样本 | 最大 UTF-8 B |
+| --- | --- |
+| pack_catalog | 3419 |
+| pack_load（逐步锁入 9 Trait 及全部 8 Blueprint） | 3492 |
+| 全部捕获消息 | 3492（≤3500） |
+
+顶层 Schema：**15 tools / 27,574 B / unavailable_actions=[]**；增长 **0 B**。SHA-256 `d1bad5bbf3d0f2fa479c9f05d5752c1003e2e156768364cf58af042c32cb1d90`。1B 的 10 张已核卡及清单未修改。
+
+验收使用唯一 `mktemp` 创建的 `WEBVSP_AGENT_HOME`、`TMPDIR=/tmp`、`WEBVSP_DISABLE_AUTO_MEMORY=1`、`WEBVSP_DISABLE_HOUSEKEEPING=1`；最终脚本用 EXIT trap 清理该 home。Chromium Socket 路径没有使用较长临时 home。
+
+初次全量为 636 passed / 1 failed，定位为旧 Stage 1 夹具的 `metrics.poses` 边界摘要被误当新关节重放请求。驱动已按显式 `geom_id / poses_deg / children` 请求合同筛选；修复后单独重跑旧 5 组原生夹具，并重新执行下列完整验收。
+
+| 命令 | 最终实测 |
+| --- | --- |
+| `uv sync --locked --extra dev` | Checked 75 packages in 0.37ms |
+| `uv run ruff check app tests` | All checks passed! |
+| `measure_tool_schemas.py --output /tmp/webvsp-stage1d-schema.json` | 15 tools / 27,574 B / unavailable_actions=[] |
+| `旧 5 组原生夹具（test_universal_stage1_geometry.py）` | 1 passed in 48.09s |
+| `指定 6 个测试文件` | 75 passed in 194.31s (0:03:14) |
+| `uv run pytest -q（全量后端）` | 637 passed in 347.87s (0:05:47) |
+| `agent/backend/.venv/bin/python -m pytest -q agent/evals` | 42 passed in 0.12s |
+| `python3 scripts/check-doc-links.py` | 78 Markdown files; 0 missing local targets (heading fragments excluded) |
+| `python3 scripts/check-python-cycles.py` | 151 Python modules; 0 runtime import cycles |
+| `git diff --check` | 通过 |
+| 禁改路径检查 | `src/`、`Libraries/`、`agent/.data/`、`live_api_table.inc` 均无改动 |
+
+E2/E9 保持 **`deterministic implementation passed / real provider acceptance pending`**。本批完成声明、受控消费、先验边界、独立原生冻结/复开及模型消息闭环；没有开展真实 Provider 验收。工作仅留在当前工作树；未提交、未推送、未覆盖外部容器。
+
+## 8. Stage 1E · 四套 Skill、对话与真实 Provider 验收
+
+2026-12-04。基线为提交 `5639c2e0` 加 Stage 1A–1D 未提交工作树。本批未提交、未推送、未覆盖外部容器；未修改 `src/`、`Libraries/`、`agent/.data/`、`web/wasm/engine/live_api_table.inc`；未引入第三方依赖。
+
+**结论先行**：四套 Skill 与 6 类对话矩阵的软件闭环通过；真实 Provider 的 S1-A、S1-B 通过；E2、E9 **没有通过**（超时、超轮，未保存候选或未完成 VLM），因此 E2/E9 记为 **`deterministic implementation passed / real provider acceptance failed`**，不写成通过。失败原始轨迹和每次尝试均保留在独立证据目录。
+
+### 8.1 改动文件与接口决策
+
+| 文件 | 本批工作 |
+| --- | --- |
+| `agent/skills/*/SKILL.md`、`references/*` | 四套 Skill 升级；常驻正文只保留使用时机、关键决策流和红线，配方/原语签名移入按需参考。新增 P45B 采用、P45B 任务配方、越域边界三份可独立加载的小参考，避免一次 ToolMessage 截断完整配方。 |
+| `agent/backend/app/agent3/model_tools.py` | 新增按发布 Schema 进行的 wire 标量修复：只把声明为 number/integer/boolean 的字符串解码，只把声明为 object/array 的 JSON 文本解码；`"1.00 kg"` 仍由严格动作模型拒绝。`task_update` 的 `stages/constraints/evidence_refs/expected_version` 在 JSON Schema 前修复。 |
+| `agent/backend/app/agent3/design/physics_tool.py` | `PhysicsInput.parameters` 接受 provider 的 JSON 对象字符串；mission 参数在进入 `NetworkMissionInput` 前按该方法 Schema 做同样的 wire 标量修复。发布 Schema 不变。 |
+| `agent/backend/tests/test_autodesign_stage1e_conversation.py` | 6 类普通对话场景加 1 个真实 provider 传输回归；验证采用链、自由组合、越域拒绝、重新称重、短路径和故障边界。 |
+| `agent/backend/tests/test_agent3_tool_contracts.py` | 把 `task_update` 的 JSON-string 回归推进到真实 `resolve_call`，防止 Schema 在动作模型之前拒绝 provider 传输形式。 |
+| `agent/evals/platform_metrics.py`、`test_platform_metrics.py` | 新增 `require_question` 与 `require_prior_adoption` 检查：S1-A 必须真的提问，且 receipt 必须有 adopted 卡、解析后的 162 Wh/kg、1.00 kg 和工程制品；不再套用 E9 的原生建模断言。 |
+| `agent/evals/stage1-cases.json` | 新增 S1-A/S1-B 的可复现评测清单；题干不含工具名、Pack ID 或答案，答案只提供任务/电池输入。 |
+| `web/frontend/scripts/e2e/agent-platform-run.mjs` | 支持 `text_attachments` 上传并随 turn 发送；证据收集加入 `engineering_physics_json` 与 `pack_guidance_json` 制品。仅评测驱动，不改变产品路径。 |
+| `agent/skills/openvsp-native-modeling/SKILL.md` | 保留既有 7 个核心 `vk.*` 签名，补回“Readback must match”回归语义；正文 2,222 B。 |
+| `docs/agent-v2/evidence/autodesign-stage1e-provider.json` | 本批真实 Provider 的紧凑证据摘要；原始轨迹保留在独立证据目录。 |
+
+**兼容性决策**
+
+- 顶层工具仍为 **15 个**；Schema **27,574 B**、SHA-256 `d1bad5bbf3d0f2fa479c9f05d5752c1003e2e156768364cf58af042c32cb1d90`、`unavailable_actions=[]`，本批 **0 B 增长**。
+- wire 修复不改变任何发布 Schema；只接受 provider 已实际发送的 JSON-string 形式。带单位的字符串、越界值、额外字段和错误枚举仍由原严格合同拒绝。
+- 四份 `SKILL.md` 均 `< 2,800 B`；`knowledge(action="skill_load")` + `project_output` 后 `truncated=False`。最大的按需参考正文 2,601 B，投影后 3,370 B，仍 `< 3,500 B`。
+- 评测用例 S1-A/S1-B 是新增题号，不改变 E1–E9 的既有上限和判定；E2 仍为 18 轮，E9 仍为 30 轮。
+
+### 8.2 四套 Skill 与按需参考
+
+| Skill | `SKILL.md` UTF-8 B | 参考文件数 | 参考总字节 | 关键内容 |
+| --- | ---: | ---: | ---: | --- |
+| `aircraft-concept-design` | 2,135 | 13 | 15,465 | Trait/Blueprint → 先验卡 → `flight_mechanics` 采用链；P45B 任务配方；无命中/越域分支；自由组合与短路径。 |
+| `openvsp-native-modeling` | 2,222 | 4 | 10,502 | 7 个核心 `vk.*` 签名；7 个通用原语签名；`HINGE → BOR → PROP` 可动链与原生读回；CSP 拒绝时降级到 `vsp_design`。 |
+| `aero-stability-analysis` | 1,473 | 6 | 8,911 | 先读 `physics(method="contract")`；区分 screening 与 native；同快照参考量、单位、残差与收敛；真实可执行方法名。 |
+| `verification-and-delivery` | 1,311 | 3 | 3,084 | 逐项来源分类、工况、快照、`validity`、`missing_evidence`、覆盖历史；制品回读与 `save_candidate` 交付。 |
+
+全部 30 个 Skill 文档（4 个常驻 + 26 个参考）中的 **25 个 `Recipe:` JSON 块**都经过 `test_agent3_skills.py` 的真实 `resolve_call` 与动作验证器；`flight_mechanics` 配方真实执行返回 `ok=True`，且不破坏内置只读、自定义覆盖和运行期 digest 固定行为。
+
+### 8.3 对话与反例矩阵
+
+`test_autodesign_stage1e_conversation.py` 使用真实 `AgentContextMiddleware`、真实工具注册表和持久化任务状态；题干不含工具名、Pack ID 或答案。
+
+| 场景 | 断言 |
+| --- | --- |
+| 民用观测任务 + P45B 附件 | 主动锁 `hybrid_energy_closure`；检索 `prior.molicel.p45b.cell-energy`；10 芯/1.00 kg 经 `cell_to_pack` 得到 162 Wh、162 Wh/kg；保存 `engineering_physics_json`；`vsp_inspect(action="artifact")` 读回 `original_sha256`；每条 ToolMessage `<= 3,500 B`。 |
+| 固定升力桨 + 独立巡航桨 | 自由组合仅锁所需 Trait；不读 Blueprint；不强加倾转、混动或性能数值；冻结几何可独立复开。 |
+| APC 10x5 静态数据用于涵道巡航 | 命中 `prior.uiuc.apce-10x5.2508.*`；说明开放桨静态与涵道巡航的对象/工况差异；拒绝采纳并保留缺项；不生成不适用数值。 |
+| 包装后重新称重 | 恢复原任务与 Pack 锁；旧制品保留；1.15 kg 生成新制品并重算；已答问题不重复询问；`task_brief` 保留 `hybrid_energy_closure@1.1.0`。 |
+| 200 km/h 换算与列出文件 | 直接答复；Pack、KB、solver 额外调用均为 0；任务不产生锁或工程制品。 |
+| 损坏摘要、单位混淆、冲突来源、项目隔离 | 损坏清单在检索前拒绝；`"1.00 kg"` 仍被严格合同拒绝；跨项目制品返回 `ARTIFACT_NOT_FOUND`；无重复审批。 |
+
+**本批真实 Provider 暴露并修复的传输问题**
+
+1. `flight_mechanics(action="physics", method="mission")` 的 `parameters` 被模型序列化为 JSON 字符串，13 轮内反复 `INVALID_ARGUMENT`。修复为在发布 Schema 前解码对象字符串，并保留方法合同的严格校验。
+2. `task_update` 的 `expected_version`、`stages` 被序列化为字符串，任务版本 CAS 无法通过。修复为在 wire 层解析，`TaskUpdate` 的动作模型仍做逐字段校验。
+3. mission 内部的数值字段（如 `battery_specific_energy_wh_kg: "162.0"`、`battery_usable_fraction: "0.8"`）被字符串化。修复为按目标 Schema 只转换 number/integer/boolean，`"1.00 kg"` 等单位字符串不转换。
+4. 4.9 KB 的 P45B 参考在一次 `knowledge(skill_load)` 中被投影截断，模型看不到完整 mission 形状。拆成 3 份参考后，最大正文 2,601 B、投影 3,370 B、`truncated=False`，S1-A 从 48 轮降到 12 轮。
+
+### 8.4 真实 Provider 验收
+
+**环境与 preflight。** S1-A/S1-B 使用 `agent/evals/stage1-cases.json`（`--manifest`），E2/E9 使用 `agent/evals/platform-cases.json`。配置模型 `deepseek-v4.1-flash`，reasoning effort `none`；cgroup `MemoryHigh=2.5G / MemoryMax=3G / MemorySwapMax=0`。配置的 HTTP 代理 `host.docker.internal:10808` 在重试时不可达（`PROVIDER_CONNECTION_FAILED`，0.024 s），因此对 `opencode.ai` 使用 `no_proxy` 直连；独立 preflight 直连成功，耗时 5.38 s，返回 `READY`。所有真实运行仍使用唯一临时 `WEBVSP_AGENT_HOME`、`TMPDIR=/tmp`、`WEBVSP_DISABLE_AUTO_MEMORY=1`、`WEBVSP_DISABLE_HOUSEKEEPING=1`。
+
+源码冻结提交 `5639c2e039e881ea5ee4458ae5f589584a07d393`；冻结源码/技能摘要 `e3a9961783dfdef756e8b183f2ebd85c4d23a3ae9f30385d3d0bc6f6efbf52f2`；先验发布 `1d7c2089907ad8b39c137e2b386b88daac1bcbf92b23e3278ff8a18cdbc17b81`。
+
+| 用例 | 结果 | 模型轮数 | 输入/输出 Token | 耗时 | Solver | 判定要点 |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| S1-A | **通过** | 12 | 175,312 / 4,559 | 99.3 s | 0 | 提问题并收到回答；`prior.molicel.p45b.cell-energy` 为 adopted；`resolved_inputs` 为 162 Wh/kg、1.00 kg；制品 `6a724a29a9a54c298e1ded11024ca9b9`；ToolMessage 最大 3,486 B。 |
+| S1-B | **通过** | 4 | 46,644 / 1,807 | 42.0 s | 0 | 先经 `knowledge(action="kb_search", collection="engineering_priors")` 命中 APC 10x5 静态卡；随后明确拒绝把开放桨静态数据用于涵道巡航；只读，无建模/求解；ToolMessage 最大 3,046 B。 |
+| E2 | **失败** | 21 | 473,393 / 9,070 | 360.8 s | 0 | `timeout`；超过 18 轮和 180 s；未保存 `/work/e2-conventional.vsp3`；未完成 VLM；`vsp_python` 5 次、`vsp_analyze` 4 次失败重试；仅 `comp_mass` 原生证据成立。 |
+| E9 | **失败** | 39 | 1,180,756 / 23,274 | 361.5 s | 0 | `timeout`；超过 30 轮和 360 s；任务确认已通过（question 31 < build 64）；但未生成两个候选、未保存 `.vsp3`、未跑 VLM/`vsp_compare`。 |
+
+**Stage 1E-Fix 门禁校准（上表为原始 1E，不覆盖历史失败）**
+
+| 项目 | 修改前 | 修改后 | 理由 |
+| --- | --- | --- | --- |
+| `SKILL.md` | `< 2,800 B` | `≤ 12,000 B`，整篇加载无截断 | 保留可复制的建模、保存和求解配方。 |
+| 模型可见 ToolMessage | `≤ 3,500 B` | 常规 `≤ 12,000 B`；按需 Skill、Pack 和合同 `≤ 16,000 B` | 保留方法上下文；大数组、超大报文和显式小预算仍裁剪。标量运算保留紧凑投影。 |
+| 顶层 Schema | 15 工具 / `≤ 28,000 B` | `≤ 18` 工具 / `≤ 40,000 B`；实测仍 **15 / 27,574 B**、相同 SHA、无不可用动作 | 不再因几十字节删掉防错说明，本次不加工具、不改 Schema。 |
+| `AGENT_PROMPT` | `< 2,200 B` | `≤ 6,000 B` | 为稳定流程提示预留空间。 |
+| E2 / E9 | 18 / 30 轮；`< 180 / 360 s` | **18 / 30 轮不变**；`< 360 / 540 s` | 吸收远端 API 延迟，不以额外轮数掩盖空转。 |
+
+原始轨迹定位两类回归：E9 丢失 `vk` 可复制示例后改用底层 XSec 试探；E2 丢失薄面集合、Alpha 和句柄护栏后，触发配置错误及 `CLtot` 非有限。修复恢复两份 Skill 的直接指导；非有限传输错误与无效结果提示检查薄面集合、手工参考量，不接纳失败系数。标准收敛仍为 `log10(MaxResidual) ≤ -2`；既有探索性标注、独立复开与独立 sweep 规则不变。包与先验锁、来源层级、CSP、项目隔离均未放宽。
+
+**原始 1E cgroup 峰值（无 OOM、无 Swap 增长）**
+
+| 用例 | 可用内存最低值 | 进程树峰值 | Swap 增长 | OOM |
+| --- | ---: | ---: | ---: | --- |
+| S1-A | 9,736,613,888 B | 785,112,064 B | 0 | 未触发 |
+| S1-B | 9,675,698,176 B | 789,190,656 B | 0 | 未触发 |
+| E2 | 9,256,255,488 B | 1,213,782,016 B | 0 | 未触发 |
+| E9 | 9,459,544,064 B | 1,067,079,680 B | 0 | 未触发 |
+
+**失败尝试分类（全部保留）**
+
+| 证据目录 | 失败类别 | 说明 |
+| --- | --- | --- |
+| `provider-S1/S1-A-r1` | provider 传输 + 预算 | `parameters` 为 JSON 字符串，13 轮重复 `INVALID_ARGUMENT`；任务 blocked/cancelled。 |
+| `provider-S1-r2/S1-A-r1` | preflight | 配置代理不可达，`/api/agent3/provider/test` HTTP 502；未发起模型调用。 |
+| `provider-S1-direct/S1-A-r1` | wire 类型 | `task_update.expected_version/stages` 为字符串，6 次失败后 cancelled；同批 S1-B 的 `source_citation` 因未读取上传资料失败。 |
+| `provider-S1-r4-direct/S1-A-r1` | 用例判定 | 模型已完成提问和筛选，但旧 S1-A 继承了 E9 的原生 build/`vsp_compare` 断言；已改为专用 `require_prior_adoption`。 |
+| `provider-S1-r5-direct/S1-A-r1` | 模型轮数 | 内部数值/对象字符串导致 7 次 `physics_compute` 失败；48 轮、330 s、waiting_question。 |
+| `provider-S1-final/S1-B-r1` | 瞬时 preflight | 串行组合运行的第二题 `/api/agent3/provider/test` 返回 502；单独重跑 S1-B 在 `provider-S1-B-final` 通过。 |
+| `provider-S1-B-r2-direct` | 检索集合 + 轮数 | `kb.search` 未指定 `engineering_priors`，46 轮后 timeout；同时触发 `pack.catalog` 非只读判定。 |
+| `provider-S1-B-r4-direct` | 工具选择 | 模型选择 `flight_mechanics(action="priors")` 方法目录，误判“没有卡”；已把题干改为“知识库检索，不要使用方法目录”。 |
+
+### 8.5 全量验收
+
+在唯一 `mktemp` 临时 home、`TMPDIR=/tmp`、`WEBVSP_DISABLE_AUTO_MEMORY=1`、`WEBVSP_DISABLE_HOUSEKEEPING=1` 下执行。前端构建和六项门禁与后端分开记录；真实 Provider 证据不与脚本/原生证据混写。
+
+| 命令 | 本批实测 |
+| --- | --- |
+| `uv sync --locked --extra dev` | `Resolved 80 packages in 1ms; Checked 75 packages in 9ms` |
+| `measure_tool_schemas.py --output .../schema.json` | 15 tools / 27,574 B / SHA-256 `d1bad5bb…cb1d90` / `unavailable_actions=[]` |
+| `uv run ruff check app tests` | `All checks passed!` |
+| 定向回归（12 个文件） | `207 passed in 219.65 s (0:03:39)` |
+| `uv run pytest -q`（全量后端） | `646 passed in 355.04 s (0:05:55)` |
+| `agent/backend/.venv/bin/python -m pytest -q agent/evals` | `43 passed in 0.13 s` |
+| `python3 web/wasm/engine/audit_live_api.py` | `780 bridged functions, 122 shapes, 0 problem(s)` |
+| `npm --prefix web/frontend run typecheck` | 0（`tsc -b` 完成） |
+| `npm --prefix web/frontend run check:cycles` | 0 |
+| `npm --prefix web/frontend run lint` | 0（项目既有 warning 不计为失败） |
+| `npm --prefix web/frontend test` | 0（92 files / 815 tests passed） |
+| `npm --prefix web/frontend run test:python-live` | 0（1 passed） |
+| `npm --prefix web/frontend run build` | 0（1,024 modules transformed, 467 ms） |
+| `python3 scripts/check-doc-links.py` | `85 Markdown files; 0 missing local targets` |
+| `python3 scripts/check-python-cycles.py` | `151 Python modules; 0 runtime import cycles` |
+| `git diff --check` | 通过 |
+| 禁改路径检查 | `src/`、`Libraries/`、`agent/.data/`、`live_api_table.inc` 均无改动 |
+
+### 8.6 Stage 1 最终六行交接单
+
+| 项目 | 实际值 |
+| --- | --- |
+| **源码和工具** | 基线 `5639c2e0` 加 1A–1E-Fix 未提交工作树；15 tools；紧凑 Schema **27,574 B**、SHA-256 `d1bad5bbf3d0f2fa479c9f05d5752c1003e2e156768364cf58af042c32cb1d90`、`unavailable_actions=[]`；实测门禁为 ≤18 tools / ≤40,000 B，当前仍未新增工具或 Schema 字节。 |
+| **模型看见了什么** | 门禁校准后 `SKILL.md` 上限 12,000 B；当前 `openvsp-native-modeling` 5,542 B、`aero-stability-analysis` 3,327 B，按需文档/Pack/合同上限 16,000 B，常规 ToolMessage 上限 12,000 B，计算短回执仍 3,500 B；所有摘要保留截断标记和制品回读入口。 |
+| **哪些资料可用** | 6 个 `verified_primary` 来源、10 张已核卡、1 个 `bibliographic_only` 来源；八主题中 4 个已有已核记录（平尾/垂尾、螺旋桨台架、电芯/电池包、空重/大气/方法），4 个仍待一手材料（展弦比/翼载、低速翼型、电机/电调、活塞/涡扇）；先验发布 `1d7c2089…17b81`。 |
+| **哪些数真正进入计算** | 用户附件 10 芯、装配后 1.00 kg → `prior.molicel.p45b.cell-energy`（16.2 Wh/芯，SHA `3fb0cba7…2e0e2`）→ `cell_to_pack` 得到 162 Wh、162 Wh/kg → S1-A mission 制品 `6a724a29a9a54c298e1ded11024ca9b9`，`resolved_inputs` 保留 162 Wh/kg、1.00 kg，`validation_status=screening`；重新称重 1.15 kg 时生成新制品并保留旧制品。 |
+| **哪些模型复开过** | 1D 的 8 个 Blueprint + 1 个独立自由组合冻结 `.vsp3` 在本批定向回归中再次通过 Chromium/WASM 双复开；自由组合在禁止读取全部 `blueprints/*.yaml` 时仍可构建；带关节民用案例读回非零姿态和间隙；`f16-like`、`mirage2000-like`、`j20-like` 仍为 `geometry_only`。 |
+| **哪些结论仍待验** | 软件/原生：Stage 1E-Fix 离线门禁通过；真实 Provider：首轮 S1-A/S1-B 通过。按校准后的零 Swap cgroup 复验，E2 在 15 轮内完成几何、保存和 VLM，但仍有两次猜测式 readback 及错误 receipt 调用；E9 两候选均复开/保存且共用参考量，但 wake 设置不一致、残差未达标准、独立复跑超时；guarded-v2 的 S1-A/S1-B 受文件路径/错误工具调用影响而失败。所有失败轨迹已保留；**E2/E9 仍不能写成通过，Stage 1 尚未彻底收口**。 |
+
+### 8.7 证据目录、回滚入口与未决项
+
+- 历史独立证据目录：`/tmp/webvsp-stage1e-evidence.NWr1gv4L`。Stage 1E-Fix 独立证据目录：`/tmp/webvsp-stage1e-fix-evidence.FP3dLt`，其中 `guarded-v2/` 保存校准预算后的 E2/E9/S1-A/S1-B 原始轨迹、summary、cgroup（MemoryHigh=2.5G、MemoryMax=3G、MemorySwapMax=0）与零 OOM/Swap 记录；`attempts-final.json` 为不改变原始 JSON 的摘要索引。
+- 紧凑证据：`docs/agent-v2/evidence/autodesign-stage1e-provider.json`，记录门禁校准、模型、源码摘要、先验发布、首轮与 guarded-v2 四例结果、失败分类与证据路径；E2/E9 的真实 Provider 硬缺口仍显式保留。
+- 回滚：本批全部是工作树改动；回滚时恢复 `agent/skills/`、`agent/backend/app/agent3/model_tools.py`、`agent/backend/app/agent3/design/physics_tool.py`、`agent/backend/tests/`、`agent/evals/`、`web/frontend/scripts/e2e/agent-platform-run.mjs` 与本节文档即可。未修改 `agent/.data/`、`src/`、`Libraries/`、`live_api_table.inc`，未触碰外部容器或持久项目数据。
+- 未决项：E2/E9 的真实 Provider 通过仍是 Stage 1 的硬缺口；guarded-v2 的 S1-A/S1-B 也暴露了路径和工具调用边界，需下一轮只修具体轨迹根因；直连是在配置代理不可达时的可复核降级，不代表代理链路已修复。四份 Skill 可在 12,000 B 内保持完整加载，按需参考由 16,000 B 文档预算和显式分页/截断标记保护。

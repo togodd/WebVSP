@@ -157,7 +157,7 @@ def test_public_tool_messages_bilingual_exact_ids_and_empty(stage1b, monkeypatch
         result, content, artifact = _call(stage1b, 'knowledge', {
             'action': 'kb_search', 'collection': 'engineering_priors', 'query': query, 'limit': 5})
         assert result['ok'], result
-        assert len(content.encode('utf-8')) <= 3500
+        assert len(content.encode('utf-8')) <= 12000
         data = result['data']
         assert 'results' in data and 'citations' in data and data['next_action']
         assert {r['id'] for r in data['results']} == {r['chunk_id'] for r in data['citations']}
@@ -340,7 +340,7 @@ def test_prior_message_budget_retains_whole_intervals(stage1b):
     row = data['results'][0]
     row['metadata']['source']['title'] = '中文原始资料长标题' * 2000
     payload = {'ok': True, 'summary': '中文长回执' * 1000, 'data': data}
-    for limit in (3500, 256):
+    for limit in (12000, 3500, 256):
         content, truncated = project_output(payload, limit=limit)
         assert len(content.encode('utf-8')) <= limit and truncated
         result = json.loads(content)

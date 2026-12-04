@@ -1,6 +1,6 @@
 {
   "id": "flying-wing-bwb",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "traits": [
     "wing_body_blending",
     "relaxed_static_stability"
@@ -13,10 +13,29 @@
     "parts": [
       {
         "id": "wing",
-        "role": "lifting_surface",
         "vsp_geom_type": "WING",
-        "aero_set_role": "thin_lifting"
+        "role": "main_wing",
+        "aero_set_role": "thin_lifting",
+        "orientation": "horizontal",
+        "span_scale": 1.0,
+        "area_scale": 1.0,
+        "controls": [
+          {
+            "name": "elevon",
+            "u_start": 0.55,
+            "u_end": 0.9,
+            "mode": "elevon",
+            "chord_frac": 0.2
+          }
+        ]
       }
+    ],
+    "evidence_scope": "geometry_only",
+    "unknowns": [
+      "native_aerodynamic_performance",
+      "installed_propulsion",
+      "closed_loop_stability",
+      "electromagnetic_signature"
     ]
   },
   "eval_case": "universal-stage2-flying-wing-bwb"

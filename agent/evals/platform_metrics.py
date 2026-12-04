@@ -5,6 +5,11 @@ from collections import Counter
 from itertools import product
 import json
 import math
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
+from app.agent3.tool_output import MAX_DOC_TOOL_MESSAGE_BYTES, MAX_TOOL_MESSAGE_BYTES, is_document_response
 
 # Internal names appear in durable events; public action names can also appear
 # when dispatch failed. A read-only case permits only known reads and task notes.
@@ -413,8 +418,30 @@ def assess(spec: dict, evidence: dict) -> dict:
         check('trim_total_solver_budget', 0 < sum(usage) <= spec['max_trim_solver_launches'], sum(usage))
     if source := spec.get('required_source_citation'):
         check('source_citation', source in first_answer, source)
-    if spec.get('expected_status') == 'waiting_question':
+    if spec.get('expected_status') == 'waiting_question' or spec.get('require_question'):
         check('durable_question', any(e.get('type') == 'question_requested' for e in events))
+    if adoption := spec.get('require_prior_adoption'):
+        adopted = None
+        for payload in receipts:
+            if not payload.get('ok'):
+                continue
+            data = payload.get('data') or {}
+            for record in data.get('prior_provenance') or []:
+                if (record.get('frozen_prior') or {}).get('card_id') == adoption['card_id'] and \
+                        record.get('adoption_status') == 'adopted':
+                    adopted = data
+                    break
+            if adopted is not None:
+                break
+        check('prior_adoption', adopted is not None, adoption['card_id'])
+        if adopted is not None:
+            resolved = adopted.get('resolved_inputs') or {}
+            sources = (resolved.get('network') or {}).get('sources') or []
+            matched = next((source for source in sources
+                            if _near(source.get('specific_energy_wh_kg'), adoption.get('specific_energy_wh_kg'))
+                            and (adoption.get('mass_kg') is None or _near(source.get('mass_kg'), adoption['mass_kg']))), None)
+            check('prior_adoption_values', matched is not None, matched)
+            check('prior_adoption_artifact', bool(adopted.get('artifact_ref')), adopted.get('artifact_ref'))
     if spec.get('forbid_design'):
         effects = [p.get('tool') for p in [*calls, *receipts] if not _read_only(p, call_ids)]
         check('read_only_task', not effects, effects)
@@ -449,8 +476,18 @@ def assess(spec: dict, evidence: dict) -> dict:
     stats = Counter(p.get('tool') for p in receipts)
     failures = Counter(p.get('tool') for p in receipts if not p.get('ok'))
     check('tool_reliability', all(failures[k] / n < .25 for k, n in stats.items() if n >= 3), dict(failures))
-    sizes = [r.get('metadata', {}).get('message_bytes', 0) for r in evidence.get('audit', []) if r.get('kind') == 'tool_returned']
-    check('tool_message_utf8_bound', all(n <= 3500 for n in sizes), max(sizes, default=0))
+    sizes = []
+    for row in evidence.get('audit', []):
+        if row.get('kind') != 'tool_returned':
+            continue
+        metadata = row.get('metadata') or {}
+        call = call_ids.get(metadata.get('call_id')) or {}
+        tool = call.get('tool') or metadata.get('tool') or ''
+        args = call.get('args') or {}
+        budget = MAX_DOC_TOOL_MESSAGE_BYTES if is_document_response(tool, args) else MAX_TOOL_MESSAGE_BYTES
+        sizes.append((metadata.get('message_bytes'), budget))
+    check('tool_message_utf8_bound', all(type(n) is int and 0 <= n <= cap for n, cap in sizes),
+          max((n for n, _ in sizes if type(n) is int), default=0))
 
     saved = {}
     for path in spec.get('output_paths', []):

@@ -1,6 +1,6 @@
 {
   "id": "lift-cruise-evtol",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "traits": [
     "tilt_kinematics",
     "hybrid_energy_closure"
@@ -13,47 +13,94 @@
     "parts": [
       {
         "id": "body",
-        "role": "body_fuselage",
         "vsp_geom_type": "FUSELAGE",
+        "role": "body_fuselage",
         "aero_set_role": "thick_body"
       },
       {
         "id": "wing",
-        "role": "lifting_surface",
         "vsp_geom_type": "WING",
-        "aero_set_role": "thin_lifting"
-      },
-      {
-        "id": "tilt",
-        "role": "hinge_joint",
-        "vsp_geom_type": "HINGE",
-        "aero_set_role": "internal_non_aero"
+        "role": "main_wing",
+        "aero_set_role": "thin_lifting",
+        "parent_id": "body",
+        "orientation": "horizontal",
+        "span_scale": 1.0,
+        "area_scale": 1.0
       },
       {
         "id": "rotor_0",
-        "role": "rotor_propulsor",
         "vsp_geom_type": "PROP",
-        "aero_set_role": "propulsor"
+        "role": "fixed_lift_rotor",
+        "aero_set_role": "propulsor",
+        "parent_id": "body",
+        "orientation": "lift",
+        "position_m": [
+          0,
+          -1.5,
+          0.5
+        ]
       },
       {
         "id": "rotor_1",
-        "role": "rotor_propulsor",
         "vsp_geom_type": "PROP",
-        "aero_set_role": "propulsor"
+        "role": "fixed_lift_rotor",
+        "aero_set_role": "propulsor",
+        "parent_id": "body",
+        "orientation": "lift",
+        "position_m": [
+          0,
+          1.5,
+          0.5
+        ]
       },
       {
         "id": "rotor_2",
-        "role": "rotor_propulsor",
         "vsp_geom_type": "PROP",
-        "aero_set_role": "propulsor"
+        "role": "fixed_lift_rotor",
+        "aero_set_role": "propulsor",
+        "parent_id": "body",
+        "orientation": "lift",
+        "position_m": [
+          2,
+          -1.5,
+          0.5
+        ]
       },
       {
         "id": "rotor_3",
-        "role": "rotor_propulsor",
         "vsp_geom_type": "PROP",
-        "aero_set_role": "propulsor"
+        "role": "fixed_lift_rotor",
+        "aero_set_role": "propulsor",
+        "parent_id": "body",
+        "orientation": "lift",
+        "position_m": [
+          2,
+          1.5,
+          0.5
+        ]
+      },
+      {
+        "id": "cruise_prop",
+        "vsp_geom_type": "PROP",
+        "role": "cruise_propulsor",
+        "aero_set_role": "propulsor",
+        "parent_id": "body",
+        "orientation": "axial",
+        "position_m": [
+          5,
+          0,
+          0
+        ]
       }
-    ]
+    ],
+    "evidence_scope": "geometry_only",
+    "unknowns": [
+      "native_aerodynamic_performance",
+      "installed_propulsion",
+      "closed_loop_stability",
+      "electromagnetic_signature"
+    ],
+    "energy_layout": "single_electric"
   },
   "eval_case": "universal-stage2-lift-cruise-evtol"
 }

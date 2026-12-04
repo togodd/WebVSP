@@ -41,7 +41,7 @@ def test_large_unicode_python_output_keeps_stdout_identity_and_usage_within_byte
         'snapshot_sha256':'a'*64,'solver_launches':2,'other':[{'value':'中'*500}]*100}}
     content, truncated = project_output(payload)
     data = json.loads(content)['data']
-    assert truncated and len(content.encode()) <= 3500
+    assert truncated and len(content.encode()) <= 12000
     assert data['stdout'] and data['candidate_ref']=='candidate' and data['solver_launches']==2
     assert payload['data']['stdout'] == '飞机'*10000
 
@@ -50,7 +50,7 @@ def test_extremely_wide_digest_and_batch_stays_bounded_and_marks_reduction():
     payload = {'ok':True,'data':{'digest':{str(i):'中'*500 for i in range(100)},
         'analyses':[{'artifact_ref':'a','cases':list(range(400))}]*4,'artifact_ref':'full'}}
     content,truncated = project_output(payload)
-    assert truncated and len(content.encode()) <= 3500
+    assert truncated and len(content.encode()) <= 12000
     data = json.loads(content)
     assert data['truncated'] and data['data']['artifact_ref']=='full'
 
@@ -117,6 +117,6 @@ def test_compact_native_summary_contracts_survive_projection():
     data['geometries'][0]['drivers'] = [{'id': str(i), 'name': 'long' * 100} for i in range(40)]
     output, truncated = project_output({'ok': True, 'data': data})
     projected = json.loads(output)['data']
-    assert truncated and len(output.encode()) <= 3500
+    assert truncated and len(output.encode()) <= 12000
     assert projected['geometries'] == [catalog]
     assert projected['vehicle_summary'] == data['vehicle_summary']

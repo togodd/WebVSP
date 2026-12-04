@@ -10,7 +10,7 @@ from typing import Any, Literal, get_args
 from pydantic import Field, model_validator
 from app.agent3.convergence import standard_convergence, convergence_summary
 from app.agent3.engineering_tools import Identifier, Strict, _descriptor, _result
-from app.agent3.engineering.contracts import AlphaSweep
+from app.agent3.engineering.contracts import AlphaSweep, ScopeError
 from .comp_mass import CompMassOptions
 
 
@@ -282,10 +282,16 @@ def _reference(data):
     return data.get("reference")
 
 
+_THIN_SWEEP_REPAIR = (
+    "For thin-only VLM, use GeomSet=-1, ThinGeomSet=<lifting-only set>, RefFlag=0 and positive Sref, bref and cref. "
+    "Exclude thick fuselage/body, verify set membership and references, and do not repeat identical inputs."
+)
+
+
 def _convergence_hint(analysis: str, data: dict[str, Any], reference: dict[str, Any]) -> dict[str, Any] | None:
     """Turn failed native convergence into bounded, actionable diagnostics."""
     residuals: list[float | None] = []
-    failed_cases = negative_drag_cases = 0
+    failed_cases = negative_drag_cases = nonfinite_cases = 0
     if analysis == "vspaero_stability":
         histories = data.get("convergence") or []
         residuals = [row.get("max_log10_residual") if isinstance(row, dict) else None
@@ -305,6 +311,11 @@ def _convergence_hint(analysis: str, data: dict[str, Any], reference: dict[str, 
                      for row in cases]
         negative_drag_cases = sum(
             isinstance(row, dict) and isinstance(row.get("cd"), (int, float)) and row["cd"] < 0
+            for row in cases
+        )
+        nonfinite_cases = sum(
+            isinstance(row, dict) and isinstance(row.get("invalid"), str)
+            and "non-finite" in row["invalid"].lower()
             for row in cases
         )
         failed_cases = sum(
@@ -327,9 +338,16 @@ def _convergence_hint(analysis: str, data: dict[str, Any], reference: dict[str, 
     sweep_inputs = data.get("sweep_inputs") or {}
     merged = {**reference, **sweep_inputs}
     geom_set = merged.get("GeomSet")
+    ref_flag = merged.get("RefFlag", merged.get("ref_flag"))
+    sref = merged.get("Sref", merged.get("sref"))
     wake = merged.get("WakeNumIter")
     actions = []
-    if isinstance(geom_set, (int, float)) and geom_set >= 0:
+    if nonfinite_cases and (
+        geom_set != -1 or ref_flag not in (None, 0) or not isinstance(sref, (int, float))
+        or not math.isfinite(sref) or sref <= 0
+    ):
+        actions.append('VSPAERO returned non-finite coefficients. ' + _THIN_SWEEP_REPAIR)
+    elif isinstance(geom_set, (int, float)) and geom_set >= 0:
         actions.append(
             "Use VLM for uncut lifting surfaces: configure_vspaero(mode='vlm') "
             "(separate wing-only thin set, thick bodies excluded), or explicitly set "
@@ -350,6 +368,7 @@ def _convergence_hint(analysis: str, data: dict[str, Any], reference: dict[str, 
         "max_log10_residual": max_residual,
         "failed_cases": failed_cases,
         "negative_drag_cases": negative_drag_cases,
+        "nonfinite_cases": nonfinite_cases,
         "actions": actions,
         "evidence_scope": "Standard convergence requires all native residuals at or below -2. If the task accepts exploration, apply its residual threshold and disclose the grade without changing required settings.",
     }
@@ -532,10 +551,16 @@ def _analyze_one(tools, source, options: NativeOptions):
                 'digest': analysis_digest({**cached, 'evidence': descriptor}, products),
             }
             return 'Reused the identical frozen-model native analysis', payload, 'no_change'
-    receipt = tools.browser("native_analysis", {
-        **tools.payload(source), "model_name": tools.snapshot_label(source),
-        "options": options.model_dump(exclude_none=True),
-    }, NativeReceipt)
+    try:
+        receipt = tools.browser("native_analysis", {
+            **tools.payload(source), "model_name": tools.snapshot_label(source),
+            "options": options.model_dump(exclude_none=True),
+        }, NativeReceipt)
+    except ScopeError as error:
+        if (options.analysis == 'vspaero_sweep' and error.effect == 'no_change'
+                and 'vspaero' in str(error).lower() and 'non-finite' in str(error).lower()):
+            error.next_action = 'The returned coefficients are unusable. ' + _THIN_SWEEP_REPAIR
+        raise
     if receipt.snapshot_sha256 != source.content_hash or receipt.analysis != options.analysis:
         raise _invalid_host(detail="Native analysis did not bind to the requested frozen model")
     if sum(product.snapshot_size for product in receipt.products) > 32 * 1024 * 1024:
@@ -576,8 +601,11 @@ def _analyze_one(tools, source, options: NativeOptions):
     evidence_descriptor = _descriptor(artifact)
     digest = analysis_digest({**evidence, "evidence": evidence_descriptor}, products)
     convergence = digest.get("convergence")
+    hint = digest.get("convergence_hint") or {}
     guidance = (
-        "The standard residual gate passed. Check applicability and requested accuracy before using this evidence."
+        'The returned coefficients are unusable. ' + _THIN_SWEEP_REPAIR
+        if hint.get('nonfinite_cases')
+        else "The standard residual gate passed. Check applicability and requested accuracy before using this evidence."
         if isinstance(convergence, dict) and convergence.get("standard_converged") is True
         else "Follow convergence_hint before using coefficients; do not infer convergence from solver exit."
         if convergence is not None

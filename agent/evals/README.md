@@ -78,7 +78,11 @@ isolated engines after disposal.
 
 [platform_metrics.py](platform_metrics.py) checks the manifest against actual events,
 durable hashes, independently reopened geometry, protected parts, native coefficients,
-convergence, case coverage and the serialized 3500-byte UTF-8 ToolMessage budget.
+convergence, case coverage and serialized UTF-8 ToolMessage budgets: 12,000 bytes
+by default and 16,000 for Skill/Pack loads and input-contract reads. E2 allows at
+most 18 model calls and must finish in under 360 s; E9 allows at most 30 model
+calls and must finish in under 540 s. The wall-clock allowance covers provider
+latency; it does not change the engineering checks.
 For E2 it selects the newest native sweep bound to the delivered file hash, rebuilds
 the grid from native effective inputs, and compares a fresh solve by flight condition.
 Matching coefficients do not establish convergence. E2, E5 and E8 explicitly

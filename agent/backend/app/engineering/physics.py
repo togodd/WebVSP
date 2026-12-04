@@ -46,6 +46,13 @@ def vortex_lift(a: VortexLiftInput):
     item['operating_condition'].update(alpha_deg=a.alpha_deg,sweep_deg=a.sweep_deg,mach=a.mach)
     if a.mach>.7: item['validity']['out_of_domain_warnings'].append('Mach outside low-speed suction analogy; no compressibility model')
     if abs(a.alpha_deg)>a.max_valid_alpha_deg: item['validity']['out_of_domain_warnings'].append('alpha outside declared coefficient validity')
+    if a.calibration:
+        for key, value in (('alpha_deg', a.alpha_deg), ('mach', a.mach), ('speed_m_s', a.speed_m_s)):
+            limits = getattr(a.calibration, key)
+            if value is None or not limits[0] <= value <= limits[1]:
+                item['validity']['out_of_domain_warnings'].append('outside sourced coefficient calibration: '+key)
+    if not a.coefficient_source or not a.calibration or a.speed_m_s is None:
+        item['validity']['missing_evidence'].append('sourced_coefficient_calibration_and_speed')
     return {**metrics,'evidence_item':item}
 
 

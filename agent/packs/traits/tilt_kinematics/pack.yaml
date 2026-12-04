@@ -1,7 +1,7 @@
 {
   "id": "tilt_kinematics",
-  "version": "1.0.0",
-  "summary": "Declare poses, explicit pairs and transition energy assumptions.",
+  "version": "1.1.0",
+  "summary": "Distinguish fixed lift rotors from movable assemblies; verify declared descendants follow native HINGE poses without reparenting duct rotors.",
   "required_capabilities": {
     "geometry.joint": "1.0.0",
     "geometry.audit": "1.0.0"
@@ -9,7 +9,14 @@
   "required_user_decisions": [
     {
       "id": "tilt_kinematics_inputs",
-      "question": "Confirm sourced parameters, operating domain and missing high-fidelity evidence."
+      "when": "actual_movable_assembly",
+      "question": "Only for an actual tilting assembly resolve axis, native parent chain, following children, discrete poses and clearance pairs.",
+      "resolved_by": [
+        "existing_user_answer",
+        "verified_measurement",
+        "sourced_assumption"
+      ],
+      "skip_for": "unrelated method or geometry-only task unless geometry evidence is required"
     }
   ]
 }

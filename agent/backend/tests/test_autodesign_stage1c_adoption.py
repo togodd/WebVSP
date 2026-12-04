@@ -34,7 +34,7 @@ def adoption(tmp_path):
 
 def _binding(harness, card_id='prior.molicel.p45b.cell-energy'):
     result, content, _ = _call(harness, 'knowledge', {'action': 'kb_search', 'collection': 'engineering_priors', 'query': card_id})
-    assert result['ok'] and len(content.encode()) <= 3500
+    assert result['ok'] and len(content.encode()) <= 12000
     card = result['data']['results'][0]['metadata']
     binding = {key: card[key] for key in ('card_id', 'source_id', 'version', 'card_sha256', 'release_sha256')}
     binding.update(original_sha256=card['source']['original_sha256'], mode='cell_to_pack',
@@ -69,7 +69,7 @@ def _parameters(binding=None):
 def _run(harness, parameters):
     result, content, artifact = _call(harness, 'flight_mechanics', {
         'action': 'physics', 'method': 'mission', 'parameters': parameters})
-    assert len(content.encode('utf-8')) <= 3500
+    assert len(content.encode('utf-8')) <= 12000
     assert any(getattr(message, 'content', None) == content for message in _next_provider_messages(harness, content))
     return result, content, artifact
 
@@ -84,7 +84,7 @@ def _saved(harness, result):
 
 def _read(harness, artifact_ref, path):
     result, content, _ = _call(harness, 'vsp_inspect', {'action': 'artifact', 'artifact_ref': artifact_ref, 'query': path})
-    assert result['ok'] and result['data']['preview_available'] and len(content.encode()) <= 3500
+    assert result['ok'] and result['data']['preview_available'] and len(content.encode()) <= 12000
     return json.loads(result['data']['content'])
 
 
@@ -221,7 +221,7 @@ def test_missing_mass_returns_partial_energy_without_solving(adoption, monkeypat
     saved, _ = _saved(adoption, result)
     assert saved['resolved_inputs'] is None and 'evidence_item' not in saved
     assert _read(adoption, data['artifact_ref'], 'prior_provenance[0].nominal_pack_energy_wh') == 162.
-    assert len(content.encode()) <= 3500
+    assert len(content.encode()) <= 12000
 
 
 @pytest.mark.parametrize('field', ['card_sha256', 'original_sha256', 'release_sha256', 'version', 'source_id'])
@@ -339,7 +339,7 @@ def test_full_and_nested_contracts_are_provider_discoverable(adoption):
                   'prior_bindings.assembly.assembled_pack_mass_kg', 'prior_bindings.override', 'assumptions'):
         result, content, _ = _call(adoption, 'flight_mechanics', {
             'action': 'physics', 'method': 'contract', 'parameters': {'capability': 'mission', **({'field': field} if field else {})}})
-        assert result['ok'] and len(content.encode()) <= 3500
+        assert result['ok'] and len(content.encode()) <= 12000
         if field is None:
             assert 'prior_bindings' in result['data']['schema']['properties']
         if field == 'prior_bindings':
@@ -440,7 +440,7 @@ def test_conflicting_verified_facts_preserve_both_scenarios(adoption, tmp_path, 
     assert [row['value'] for row in saved['prior_provenance']] == [162., 180.]
     assert saved['conflicts'][0]['difference_wh_kg'] == 18.
     assert {row['card_id'] for row in saved['conflicts'][0]['alternatives']} == set(ids)
-    assert saved['resolved_inputs'] is None and len(content.encode()) <= 3500
+    assert saved['resolved_inputs'] is None and len(content.encode()) <= 12000
 
 
 def test_native_snapshot_aero_and_visual_gates_precede_integration(adoption, monkeypatch):
@@ -477,7 +477,7 @@ def test_bounded_chinese_and_multiple_bindings_keep_artifact_and_status(adoption
     saved, _ = _saved(adoption, result)
     assert len(saved['prior_provenance']) == 3
     payload = {'ok': True, 'data': artifact['data'], 'summary': '中文长回执' * 2000}
-    for limit in (3500, 256):
+    for limit in (12000, 3500, 256):
         projected, _ = project_output(payload, limit)
         receipt = json.loads(projected)
         assert len(projected.encode()) <= limit

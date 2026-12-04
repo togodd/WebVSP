@@ -1,4 +1,220 @@
 {
   "type": "object",
-  "additionalProperties": false
+  "additionalProperties": false,
+  "properties": {
+    "selected": {
+      "type": "boolean"
+    },
+    "physics_input": {
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Source",
+          "type": "string"
+        },
+        "snapshot_sha256": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Snapshot Sha256"
+        },
+        "mach": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Mach",
+          "type": "number"
+        },
+        "alpha_deg": {
+          "maximum": 35,
+          "minimum": -35,
+          "title": "Alpha Deg",
+          "type": "number"
+        },
+        "sweep_deg": {
+          "exclusiveMaximum": 90,
+          "minimum": 45,
+          "title": "Sweep Deg",
+          "type": "number"
+        },
+        "k_p": {
+          "minimum": 0,
+          "title": "K P",
+          "type": "number"
+        },
+        "k_v": {
+          "minimum": 0,
+          "title": "K V",
+          "type": "number"
+        },
+        "max_valid_alpha_deg": {
+          "exclusiveMinimum": 0,
+          "maximum": 35,
+          "title": "Max Valid Alpha Deg",
+          "type": "number"
+        },
+        "coefficient_source": {
+          "anyOf": [
+            {
+              "maxLength": 500,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Coefficient Source"
+        },
+        "speed_m_s": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Speed M S"
+        },
+        "calibration": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VortexCalibration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "source",
+        "alpha_deg",
+        "sweep_deg",
+        "k_p",
+        "k_v",
+        "max_valid_alpha_deg"
+      ],
+      "title": "VortexLiftInput",
+      "type": "object"
+    },
+    "coefficient_source": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000
+    },
+    "speed_m_s": {
+      "type": "number",
+      "description": "m/s",
+      "exclusiveMinimum": 0
+    },
+    "calibration": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "alpha_deg": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "description": "deg"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "mach": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "description": "dimensionless"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "speed_m_s": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "description": "m/s",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "required": [
+        "source",
+        "alpha_deg",
+        "mach",
+        "speed_m_s"
+      ]
+    }
+  },
+  "$defs": {
+    "VortexCalibration": {
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Source",
+          "type": "string"
+        },
+        "alpha_deg": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "title": "Alpha Deg",
+          "type": "array"
+        },
+        "mach": {
+          "items": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "title": "Mach",
+          "type": "array"
+        },
+        "speed_m_s": {
+          "items": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "title": "Speed M S",
+          "type": "array"
+        }
+      },
+      "required": [
+        "source",
+        "alpha_deg",
+        "mach",
+        "speed_m_s"
+      ],
+      "title": "VortexCalibration",
+      "type": "object"
+    }
+  }
 }

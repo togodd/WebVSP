@@ -81,8 +81,10 @@ residual checks. Other supported cases use a bounded search. A solver exit of ze
 a mesh image or finite coefficients alone never establishes convergence or stability.
 
 Each successful analysis stores a complete JSON evidence artifact and separately
-hashed native products. Model-facing ToolMessages are bounded to 3500 serialized
-UTF-8 bytes and identify omitted detail and the complete artifact. Invalid values,
+hashed native products. Model-facing ToolMessages allow up to 12,000 serialized
+UTF-8 bytes by default and 16,000 for on-demand Skills, Packs, and input contracts.
+Compact calculation previews retain their smaller budget. Truncated receipts identify
+omitted detail and point to complete evidence. Invalid values,
 incomplete/duplicate coverage, snapshot or reference mismatch fail validation. Failed
 or unconverged studies retain their evidence and must be reported as such. Aerodynamic
 comparison requires matching source lineage, solver/flow/reference settings and quality.

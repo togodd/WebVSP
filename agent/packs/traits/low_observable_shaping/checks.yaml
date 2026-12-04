@@ -1,6 +1,10 @@
 [
   {
     "id": "low_observable_shaping_audit",
-    "assertion": "Audit geometric edge directions and inset envelopes; no electromagnetic RCS claim."
+    "handler": "appearance_metadata",
+    "assertion": "Register public appearance sources and observable shape metadata only; electromagnetic_RCS stays unknown without separate physics evidence.",
+    "kinds": [
+      "geometry_audit"
+    ]
   }
 ]

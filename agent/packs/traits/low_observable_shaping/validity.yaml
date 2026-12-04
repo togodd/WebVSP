@@ -7,6 +7,7 @@
       "electromagnetic_RCS",
       "materials_signatures",
       "structural_FEM"
-    ]
+    ],
+    "domain_basis": "evidence_scope_only"
   }
 ]

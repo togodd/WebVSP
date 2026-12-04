@@ -1,6 +1,6 @@
 // Closure-free independent oracle: reopen actual saved bytes using native operations.
 export async function nativeReopen(input) {
-  const { b64, bounds } = typeof input === 'string' ? { b64: input } : input
+  const { b64, bounds, pose_requests = {} } = typeof input === 'string' ? { b64: input } : input
   const { default: load } = await import('/wasm/vsp.js')
   const vsp = await load({ print: () => {}, printErr: () => {} })
   const pending = new Map()
@@ -117,7 +117,43 @@ export async function nativeReopen(input) {
     const count=await call('liveNumSets')
     if(!Number.isInteger(count)||count<3||count>1000) throw Error('Invalid native set count')
     for(let i=3;i<count;i++) sets.push({index:i,name:await call('liveSetName','','',i),geometry_ids:(await call('liveGeomSetAtIndex','','',i)).sort()})
-    return { actuator_disks, named_sets:sets, control_groups: controls, vspaero_settings: settings, geometry_count: geometry.length, geometries: geometry, oracle_version: 'native-reopen-all-parameters-sets-controls-v5' }
+    const poses = {}
+    for (const [logical, request] of Object.entries(pose_requests)) {
+      const joint = geometry.find(g => g.id === request.geom_id)
+      if (!joint) throw Error('Missing declared native joint '+logical)
+      const angle = joint.native_parameters.find(p => p.name === 'JointRotate' && p.group === 'Hinge')
+      if (!angle) throw Error('Missing native joint angle')
+      const readbacks = {}
+      try {
+        for (const [pose, value] of Object.entries(request.poses_deg)) {
+          await call('setParm', angle.id, '', value)
+          readbacks[pose] = {}
+          for (const [child, geom] of Object.entries(request.children)) {
+            const parameters = await readParameters(await call('geomParmIDs', geom))
+            const val = name => {
+              const row = parameters.find(p => p.name === name && p.group === 'XForm')
+              if (!row) throw Error('Missing absolute native pose '+name)
+              return row.value
+            }
+            const rotation = ['X','Y','Z'].map(a => val(a+'_Rotation'))
+            const ry = rotation[1]*Math.PI/180, rz = rotation[2]*Math.PI/180
+            const row = { position_m: ['X','Y','Z'].map(a => val(a+'_Location')), rotation_deg: rotation,
+              direction: [Math.cos(ry)*Math.cos(rz), Math.cos(ry)*Math.sin(rz), -Math.sin(ry)] }
+            const original = geometry.find(g => g.id === geom)
+            const duct = geometry.find(g => g.id === original.parent && g.type.toUpperCase() === 'BODYOFREVOLUTION')
+            if (duct && ['PROP','PROPELLER'].includes(original.type.toUpperCase())) {
+              const throat = duct.native_parameters.find(p => p.name === 'Amin' && p.group === 'Design').value
+              const diameter = parameters.find(p => p.name === 'Diameter' && p.group === 'Design').value
+              row.clearance_m = (2*Math.sqrt(throat/Math.PI)-diameter)/2
+            }
+            readbacks[pose][child] = row
+          }
+        }
+      } finally { await call('setParm', angle.id, '', angle.value) }
+      poses[logical] = { geom_id: request.geom_id, axis: request.axis,
+        poses_deg: request.poses_deg, children: request.children, readbacks }
+    }
+    return { poses, actuator_disks, named_sets:sets, control_groups: controls, vspaero_settings: settings, geometry_count: geometry.length, geometries: geometry, oracle_version: 'native-reopen-all-parameters-sets-controls-poses-v6' }
   } finally {
     clearInterval(timer)
     for (const p of pending.values()) clearTimeout(p.timer)

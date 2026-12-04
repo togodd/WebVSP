@@ -59,6 +59,7 @@ def test_unconverged_stability_digest_suggests_vlm_and_more_wake_iterations():
     assert hint["negative_drag_cases"] == 1
     assert "mode='vlm'" in hint["actions"][0]
     assert "20-32" in hint["actions"][1]
+    assert hint["nonfinite_cases"] == 0
 
 
 def test_coarse_stability_is_labelled_instead_of_blocked():
@@ -86,6 +87,22 @@ def test_coarse_sweep_keeps_useful_metrics_despite_the_native_strict_flag():
     assert digest["max_ld_case"] is None
     assert digest["convergence"]["standard_converged"] is False
     assert digest["convergence_hint"]["status"] == "unconverged"
+
+
+def test_nonfinite_sweep_points_explain_thin_only_vlm_repair():
+    evidence = _stability_evidence()
+    evidence["analysis"] = "vspaero_sweep"
+    evidence["data"] = {
+        "cases": [{"alpha_deg": 0, "cl": None, "cd": None,
+                   "log10_max_residual": None,
+                   "invalid": "VSPAERO produced a non-finite coefficient for this case."}],
+        "sweep_inputs": {"GeomSet": 4, "ThinGeomSet": 3, "RefFlag": 1, "Sref": 0},
+    }
+    hint = analysis_digest(evidence, [])['convergence_hint']
+    assert hint['nonfinite_cases'] == 1
+    assert 'GeomSet=-1' in hint['actions'][0]
+    assert 'ThinGeomSet=<lifting-only set>' in hint['actions'][0]
+    assert 'RefFlag=0' in hint['actions'][0]
 
 
 def test_sweep_digest_flags_invalid_cases_and_has_no_hint_when_converged():
@@ -161,6 +178,32 @@ def test_four_alpha_native_digest_survives_extreme_projection():
     payload = {'data':{'digest':digest,'results':[{'x':'z'*2000}]*500},'body':'x'*200000}
     projected,_ = project_output(payload)
     assert json.loads(projected)['data']['digest'] == digest
+
+
+def test_nonfinite_browser_error_preserves_failure_and_repairs_next_action():
+    from types import SimpleNamespace
+    from app.agent3.design.analysis_tool import AnalyzeInput, execute
+    from app.agent3.engineering.contracts import ScopeError, _failure
+
+    def browser(api, args, schema):
+        if api == 'solver_build':
+            return SimpleNamespace(solver_build='b' * 64)
+        raise ScopeError('ISOLATED_OPERATION_FAILED', 'VSPAERO field CLtot: non-finite', 'Reconnect',
+                         solver_launches=1)
+
+    tools = SimpleNamespace(project_id='project', browser=browser,
+                            project_snapshot=lambda _: SimpleNamespace(content_hash='a' * 64),
+                            payload=lambda _: {}, snapshot_label=lambda _: 'Wing',
+                            state=SimpleNamespace(database=SimpleNamespace(list_artifacts=lambda _: [])))
+    with pytest.raises(ScopeError) as failed:
+        execute(tools, AnalyzeInput(snapshot_ref='source', options={
+            'analysis': 'vspaero_sweep', 'settings': {'GeomSet': 4, 'RefFlag': 1},
+            'conditions': {'alpha_start_deg': 0, 'alpha_end_deg': 0, 'alpha_points': 1},
+        }))
+    result = _failure(failed.value)
+    assert not result.ok and result.data['solver_launches'] == 1
+    assert 'GeomSet=-1' in result.data['next_action'] and 'RefFlag=0' in result.data['next_action']
+    assert 'do not repeat identical inputs' in result.data['next_action']
 
 
 def test_identical_native_solve_reuses_hash_verified_artifact():

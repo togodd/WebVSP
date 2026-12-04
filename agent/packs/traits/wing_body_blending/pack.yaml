@@ -1,9 +1,21 @@
 {
   "id": "wing_body_blending",
-  "version": "1.0.0",
-  "summary": "A single WING including BlendWingSect cannot be split across thick/thin sets.",
+  "version": "1.1.0",
+  "summary": "When blended WING representations are ambiguous, resolve one native WING and its blend segments into one aerodynamic representation. Existing native memberships resolve the question.",
   "required_capabilities": {
     "geometry.multi_wing": "1.0.0"
   },
-  "required_user_decisions": []
+  "required_user_decisions": [
+    {
+      "id": "wing_body_blending_inputs",
+      "when": "representation_ambiguous",
+      "question": "Only if a blended WING representation is ambiguous, choose a single thin/thick representation; reuse confirmed native sets.",
+      "resolved_by": [
+        "existing_user_answer",
+        "verified_measurement",
+        "sourced_assumption"
+      ],
+      "skip_for": "unrelated method or geometry-only task unless geometry evidence is required"
+    }
+  ]
 }

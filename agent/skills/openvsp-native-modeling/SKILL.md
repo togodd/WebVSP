@@ -1,15 +1,17 @@
 ---
 name: openvsp-native-modeling
-description: Builds or edits native geometry, airfoils, control groups, mass and solver settings. Load before a new multi-part build or specialized geometry edits. Skip for read-only evidence or sizing.
-version: 6.6.1
+description: Builds native geometry, controls, mass and solver settings.
+version: 6.7.3
 allowed-tools: []
 ---
 
-# Native OpenVSP modeling
+# Native modeling
 
-Use vk on the blank base in user units. No unit setter. Save via workspace(save_candidate).
-
-Signatures
+`vk` is pre-imported; use user units on a blank/frozen base (no unit setter). Prefer
+`vk.*` primitives. Readback must match the declared parentage, sets, controls and dimensions.
+Never hand-loop `vsp.AddGeom("WING")`, guess XSec parameters, or
+`import degen_geom`. Preserve parentage, symmetry, controls and native readback; save
+only with `workspace(action="save_candidate")`. Do not call `vk.help()` during builds.
 
 ```python
 vk.add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0, twist_tip_deg=0.0, airfoil="2412", sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, aspect=None)
@@ -21,29 +23,43 @@ vk.set_airfoil(geom_id, spec, stations=None)
 vk.configure_vspaero(mode=None, **values)
 ```
 
-Example
+## Build a conventional civil concept in one script
+
+Use `vsp_base` with `action="blank"`, then `vsp_python` with its `base_ref` as `snapshot_ref`. Adapt the illustrative dimensions, mass allocation and flow to the task; do not report them as sourced facts. Use `vk.add_wing`, `vk.add_fuselage`, `vk.add_control_surface` and `vk.set_mass_props` rather than raw parameter loops.
 
 ```python
 import openvsp as vsp
-wing = vk.add_wing("Wing", span=span, area=area)["geom_id"]
-tail = vk.add_wing("Tail", span=tail_span, area=tail_area, x=tail_x)["geom_id"]
-body = vk.add_fuselage("Body", length=length, max_width=width, max_height=height)["geom_id"]
+wing = vk.add_wing("Wing", span=4.0, area=2.2, taper=0.6, x=0.8, dihedral_deg=0.0)["geom_id"]
+tail = vk.add_wing("Tail", span=1.5, area=0.45, x=2.8)["geom_id"]
+fin = vk.add_wing("Fin", span=0.65, area=0.26, x=2.7, rotate_x=90, sym="none")["geom_id"]
+body = vk.add_fuselage("Body", length=3.3, max_width=0.25, max_height=0.30)["geom_id"]
 vk.add_control_surface(tail, "Elevator", mode="pitch")
-vk.set_mass_props(wing, mass_kg=wing_mass)
+vk.add_control_surface(fin, "Rudder", mode="yaw")
 vsp.SetSetName(3, "Lifting surfaces")
-vsp.SetSetFlag(wing, 3, True)
-vsp.SetSetFlag(tail, 3, True)
+for geom in (wing, tail, fin):
+    vsp.SetSetFlag(geom, 3, True)
+for geom, mass in ((wing, 3.0), (tail, 0.7), (fin, 0.3), (body, 8.0)):
+    vk.set_mass_props(geom, mass_kg=mass)
+vk.configure_vspaero(mode="vlm", GeomSet=-1, ThinGeomSet=3, Sref=2.2, bref=4.0, cref=0.6,
+                     Xcg=1.0, MachStart=0.1, ReCref=1e6, Vinf=30, Rho=1.225, RefFlag=0)
 ```
 
-Bind mirrored elevons in one call:
-`print(vk.add_control_surface(wing, "Elevon", mode="elevon")["groups"])`.
-Pitch first. Omit cs_group. Fins: rotate_x=90, sym="none". Vertical props: normal=(0,0,1); BEM: omit rpm/ct/cp. Verify disk spacing and vertical rotor-to-wing clearance. Mass includes all copies; CG is local.
+`add_wing(span=...)` verifies `TotalSpan`, **not** `TotalProjectedSpan`. When projected span is a hard requirement and dihedral is unspecified, explicitly keep `dihedral_deg=0.0`. Before saving, read `vsp.GetParmVal(wing, "TotalProjectedSpan", "WingGeom")` and `TotalArea`; compare both to the requested values, not just to the script inputs. When nonzero dihedral is required, use the documented aggregate-rescale recipe in `references/parameters.md` and reread both values. Never substitute solver `bref` for geometric span.
 
-Use receipt IDs with GetGeomName/GetGeomTypeName; no GetGeom. Read frozen gains via vsp_inspect(candidate, include=["summary"]). Omit clear, file writes, raw probes and vk.help().
+For readback in the build, use the exact projected-span/area queries above and `vsp.GetSetFlag(geom, 3)` for each receipt ID. Do not call `GetGeomSetVector` or query a guessed `Mass_Props/Mass` parameter; use native `comp_mass` after saving. Avoid redundant per-part probes when the candidate receipt already has the requested evidence. If a readback probe fails, do not repeat it with a guessed API; keep the valid build receipt and continue with the documented analysis tool.
 
-Thin-only VLM (set 3: lifting surfaces):
-`vk.configure_vspaero(mode="vlm", ThinGeomSet=3, Sref=Sref, bref=bref, cref=cref, Xcg=Xcg, MachStart=mach, ReCref=re, Vinf=speed, Rho=rho, RefFlag=0)`. Set alpha via vsp_analyze conditions; omit AlphaStart from configure_vspaero.
+Save once with `workspace(action="save_candidate")`; the returned path, status and durable SHA are the save evidence. Do not call `workspace(action="receipt")` with candidate/path fields; only use that action with its returned `operation_ref` if a write is genuinely uncertain. Run every requested analysis against the saved candidate snapshot, not the blank base or live model.
 
-Thin double-convex: airfoil={"type":"biconvex","tc":0.06}. Exact projected span: dihedral_deg=0 unless specified. Station 0=root. Preserve hierarchy, controls and sets. Readback must match dimensions and profiles.
+## Compare two candidates
 
-References: parameters.md, geometry-patterns.md, recipes.md.
+1. Confirm unresolved hard mission requirements before modeling. Freeze one blank base. Run the full script once on that base for A; run it independently again on the same base for B with the intended design changes. Do not continue building on A's result or reuse its geometry IDs for B.
+2. Call `workspace(action="save_candidate")` separately for each new candidate, with distinct user-requested paths. Keep both durable receipts and snapshot hashes.
+3. Run `vsp_analyze` with `analysis="vspaero_sweep"` on each saved candidate, using the same flow, alpha conditions, reference dimensions and thin-only geometry policy. Call `vsp_compare(action="candidates", candidate_a=..., candidate_b=..., evidence_a=..., evidence_b=...)` with both candidate refs and the corresponding sweep artifact refs. Choose only one target (`alpha` or `required_cl`, or omit both). Use `evidence_a/b` for native receipts, never also `run_a/b`. Report measured differences with residuals and limitations.
+
+## Native readback and solver guardrails
+
+Use receipt IDs with `GetGeomName`/`GetGeomTypeName`; never call `vsp.GetGeom`. Resolve by name after reopen. Thin-only VLM uses `GeomSet=-1`, `ThinGeomSet=3` (lifting surfaces only), and `RefFlag=0` with explicit positive `Sref/bref/cref`. Never add the thick fuselage to `GeomSet` for this sweep. Set alpha only through `vsp_analyze` conditions (`alpha_start_deg`, `alpha_end_deg`, `alpha_points`); omit `AlphaStart` from `vk.configure_vspaero`. For non-finite `CLtot`, reject the result and check the effective sets, manual reference flag and positive reference values before a corrected rerun. Never resubmit identical inputs.
+
+Use `mode="elevon"` for paired pitch/roll; fins use `rotate_x=90, sym="none"`, and vertical props use `normal=(0,0,1)`. The seven generic primitives are `add_loft_body`, `add_multi_wing`, `add_flow_duct`, `add_ducted_rotor`, `add_joint`, `add_conformal_bay`, and `audit_geometry`; signatures are in `references/component-primitives.md`. For `HINGE → BOR → PROP`, verify native parent, two poses, direction and clearance. If CSP rejects Python, use declarative `vsp_design` and report missing native evidence.
+
+References: parameters.md, geometry-patterns.md, component-primitives.md, recipes.md.

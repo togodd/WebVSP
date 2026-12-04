@@ -92,6 +92,15 @@ try {
       const session = await page.evaluate(() => window.__webvspFileIO.sessionId())
       for (let n = 0; n < 80 && !(await api('/api/health')).host; n++) await delay(250)
       thread = await api('/api/agent3/threads', { project_id: project.id, title: `${spec.id} ${spec.title}` })
+      const attachmentIds = []
+      for (const item of spec.text_attachments ?? []) {
+        const form = new FormData()
+        form.append('file', new Blob([item.text], { type: 'text/markdown' }), item.name)
+        const response = await fetch(`${backend}/api/agent3/threads/${thread.id}/attachments`, { method: 'POST', body: form })
+        assert.ok(response.ok, 'Civil task attachment upload failed')
+        const descriptor = await response.json()
+        attachmentIds.push(descriptor.attachment_id)
+      }
       const recordHashes = async () => page.evaluate(async () => {
         const db = await new Promise((resolve,reject)=>{const r=indexedDB.open('webvsp-workspace');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})
         try {
@@ -104,7 +113,7 @@ try {
       for (const text of spec.turns) {
         const turnStarted=performance.now()
         status = undefined
-        const run = (await api(`/api/agent3/threads/${thread.id}/turns`, { text, browser_session_id: session, client_message_id: randomUUID() })).run
+        const run = (await api(`/api/agent3/threads/${thread.id}/turns`, { text, attachment_ids: attachmentIds, browser_session_id: session, client_message_id: randomUUID() })).run
         const deadline = performance.now() + Number(process.env.WEBVSP_EVAL_TIMEOUT_MS ?? 480000)
         const decided = new Set()
         let snapshot
@@ -179,7 +188,7 @@ try {
       native.tasks=projectEvidence.tasks.filter(t=>t.task_type==='isolated_vspaero')
       const artifactIndex=await api(`/api/projects/${project.id}/artifacts`)
       native.sweeps=[]
-      for(const item of artifactIndex.filter(a=>['aero_result','native_analysis_json','mission_analysis_json','native_study_json'].includes(a.type))) {
+      for(const item of artifactIndex.filter(a=>['aero_result','native_analysis_json','mission_analysis_json','native_study_json','engineering_physics_json','pack_guidance_json'].includes(a.type))) {
         const response=await fetch(`${backend}/api/artifacts/${item.id}/raw`, {signal:AbortSignal.timeout(30000)})
         const bytes=Buffer.from(await response.arrayBuffer())
         assert.ok(response.ok && bytes.length===item.size_bytes &&

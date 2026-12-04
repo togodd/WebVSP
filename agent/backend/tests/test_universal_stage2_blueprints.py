@@ -1,5 +1,6 @@
 """Declarative reference topology is not a classified performance benchmark."""
 import json
+import base64
 import math
 from pathlib import Path
 import itertools
@@ -60,10 +61,10 @@ def test_conflicting_policy_still_reports_both_pack_versions(tmp_path):
     path.write_text(json.dumps({'set_policy':{'same_wing':'split_between_sets'}}))
     with pytest.raises(ValueError,match='PACK_RULE_CONFLICT') as error:
         registry_class()(root,builtin_capabilities()).compose(['tilt_kinematics','wing_body_blending'])
-    assert 'tilt_kinematics@1.0.0' in str(error.value) and 'wing_body_blending@1.0.0' in str(error.value)
+    assert 'tilt_kinematics@1.1.0' in str(error.value) and 'wing_body_blending@1.1.0' in str(error.value)
 
 
-def test_cross_configuration_geometry_only_native_reopen_matrix(tmp_path):
+def test_cross_configuration_geometry_only_native_reopen_matrix(tmp_path, monkeypatch):
     root=Path(__file__).resolve().parents[3]
     fixtures=root/'agent/evals/fixtures/stage2'
     matrix=json.loads((fixtures/'geometry_matrix.json').read_text())
@@ -72,11 +73,50 @@ def test_cross_configuration_geometry_only_native_reopen_matrix(tmp_path):
     common=root/'web/frontend/scripts/e2e/fixtures/stage1/common.py'
     (work/'common.py').write_text(common.read_text())
     builder=(fixtures/'build_geometry.py').read_text()
-    free=packs.blueprints['conventional-fixed-wing']['topology_skeleton']['parts']
-    packs.compose(['wing_body_blending','image_reference_alignment','hybrid_energy_closure'])
+    # Strong guard: a fresh trait-only registry must work even if every Blueprint read fails.
+    original_text, original_bytes = Path.read_text, Path.read_bytes
+    def deny_text(path, *args, **kwargs):
+        if path.parent.name == 'blueprints' and path.suffix == '.yaml':
+            raise AssertionError('Free combination read a Blueprint skeleton')
+        return original_text(path, *args, **kwargs)
+    def deny_bytes(path, *args, **kwargs):
+        if path.parent.name == 'blueprints' and path.suffix == '.yaml':
+            raise AssertionError('Free combination read a Blueprint skeleton')
+        return original_bytes(path, *args, **kwargs)
+    monkeypatch.setattr(Path, 'read_text', deny_text)
+    monkeypatch.setattr(Path, 'read_bytes', deny_bytes)
+    free_packs=registry_class()(pack_root(),builtin_capabilities(),include_blueprints=False)
+    free_config=next(c for c in matrix if c['id']=='free-combination')
+    free_composition=free_packs.compose(free_config['traits'])
+    with pytest.raises(AssertionError,match='Blueprint skeleton'):
+        (pack_root()/'blueprints/conventional-fixed-wing.yaml').read_text()
     for index,config in enumerate(matrix):
-        parts=free if config['id']=='free-combination' else packs.blueprints[config['id']]['topology_skeleton']['parts']
-        (work/f'case{index:02}.py').write_text('config='+repr(config)+'\nparts='+repr(parts)+'\n'+builder)
+        skeleton={'parts':config['parts']} if 'parts' in config else packs.blueprints[config['id']]['topology_skeleton']
+        parts=skeleton['parts']
+        code='config='+repr(config)+'\nparts='+repr(parts)+'\njoints='+repr(skeleton.get('joints',[]))+'\n'+builder
+        if skeleton.get('joints'):
+            # Actual native negative: miswired assembly retains its declaration but is parented outside the HINGE.
+            code += '''
+record = next(iter(metrics['poses'].values()))
+child, child_geom = next(iter(record['children'].items()))
+original_parent = vsp.GetGeomParent(child_geom)
+original_relative = {axis+suffix: vk._get(child_geom, axis+suffix, 'XForm') for axis in 'XYZ' for suffix in ('_Rel_Location', '_Rel_Rotation')}
+vsp.SetGeomParent(child_geom, vsp.GetGeomParent(record['geom_id']))
+vsp.Update()
+metrics['negative_actual_parent'] = vsp.GetGeomParent(child_geom)
+negative_poses = []
+for pose, angle in record['poses_deg'].items():
+    vk._set(record['geom_id'], 'JointRotate', 'Hinge', angle)
+    negative_poses.append({'angle_deg': angle, 'children': {child: native_pose(child_geom)}})
+metrics['negative_joint_following'] = {'layout': 'tilting', 'joints': [{'id': 'disconnected_native_child', 'axis': record['axis'], 'children': [child], 'poses': negative_poses}]}
+vk._set(record['geom_id'], 'JointRotate', 'Hinge', 0)
+vsp.SetGeomParent(child_geom, original_parent)
+for parameter, value in original_relative.items():
+    vk._set(child_geom, parameter, 'XForm', value)
+vsp.Update()
+finish(config['id'], metrics)
+'''
+        (work/f'case{index:02}.py').write_text(code)
     env={**os.environ,'TMPDIR':'/tmp'};env.pop('WEBVSP_STAGE1_CASE',None)
     if not env.get('WEBVSP_TEST_CHROMIUM'):
         candidates=sorted((Path.home()/'.cache/ms-playwright').glob('chromium-*/chrome-linux*/chrome'))
@@ -91,9 +131,31 @@ def test_cross_configuration_geometry_only_native_reopen_matrix(tmp_path):
         assert report['external_requests']==[] and len(report['sha256'])==64
         assert report['first']['named_sets']==report['second']['named_sets']
         metrics=report['check']['metrics'];groups=metrics['sets']
-        composition=packs.compose(['wing_body_blending','image_reference_alignment','hybrid_energy_closure']) if config['id']=='free-combination' else packs.load([config['id']])
+        composition=free_composition if config['id']=='free-combination' else packs.load([config['id']])
+        skeleton={'parts':config['parts']} if 'parts' in config else packs.blueprints[config['id']]['topology_skeleton']
+        assert_declared_native(config,skeleton,report)
+        if metrics.get('negative_joint_following'):
+            from app.engineering.trait_checks import run_checks
+            failed=run_checks(packs.compose(['tilt_kinematics']),{'tilt_kinematics':metrics['negative_joint_following']})
+            assert failed[0]['status']=='failed' and 'did not follow' in failed[0]['errors'][0]
+        for joint_id, record in report['first']['poses'].items():
+            from app.engineering.trait_checks import run_checks
+            parameters={'layout':'tilting','joints':[{'id':joint_id,'axis':record['axis'],
+                'children':list(record['children']), 'poses':[{'angle_deg':record['poses_deg'][pose],
+                'children':{child:{k:v for k,v in data.items() if k!='rotation_deg'} for child,data in children.items()}}
+                for pose,children in record['readbacks'].items()]}]}
+            checked=run_checks(packs.compose(['tilt_kinematics']),{'tilt_kinematics':parameters})
+            assert checked[0]['status']=='verified',checked
+        active={pin['id'] for pin in composition['locked_packs']}
+        trait_parameters={}
+        if 'wing_body_blending' in active:
+            trait_parameters['wing_body_blending']={'memberships':metrics['sets'],
+                'wings':[{'geom_id':metrics['ids'][p['id']],'blend_entity_ids':[]} for p in skeleton['parts'] if p['vsp_geom_type']=='WING']}
+        if 'tilt_kinematics' in active:
+            trait_parameters['tilt_kinematics']=parameters if report['first']['poses'] else {'layout':'fixed'}
         item=ValidityEngine(composition).assess(EvidenceItem(item_id='native_geometry',kind='geometry_audit',method='native_reopen',
-            snapshot_sha256=report['sha256'],validity=ItemValidity(fidelity='native_reopen_verified',validity_domain={'scope':'public proportions and legal native geometry sets'},convergence_status='not_applicable')))
+            snapshot_sha256=report['sha256'],trait_parameters=trait_parameters,
+            validity=ItemValidity(fidelity='native_reopen_verified',validity_domain={'scope':'public proportions and legal native geometry sets'},convergence_status='not_applicable')))
         bundle=EvidenceBundle(bundle_id=config['id'],snapshot_sha256=report['sha256'],locked_packs=composition['locked_packs'],
             blueprint_id=None if config['id']=='free-combination' else config['id'],items=[item],
             unknowns=['native_aerodynamic_performance','installed_propulsion','RCS'],overall_confidence='L1_geometry')
@@ -124,8 +186,14 @@ def test_cross_configuration_geometry_only_native_reopen_matrix(tmp_path):
             assert physics['evidence_item']['validity']['missing_evidence']
     # Optional local evidence export; the permanent report stores hashes/metrics, not full .vsp3 blobs.
     if os.environ.get('WEBVSP_STAGE2_EVIDENCE'):
-        evidence=[{k:r[k] for k in ('sha256','external_requests')}|{'case':r['check']['case'],'metrics':r['check']['metrics']} for r in reports]
-        Path(os.environ['WEBVSP_STAGE2_EVIDENCE']).write_text(json.dumps(evidence,indent=2)+'\n')
+        evidence=[{k:r[k] for k in ('sha256','external_requests','first','second')}|{'case':r['check']['case'],'metrics':r['check']['metrics']} for r in reports]
+        path=Path(os.environ['WEBVSP_STAGE2_EVIDENCE'])
+        frozen=path.with_suffix('');frozen.mkdir(exist_ok=True)
+        for record, report in zip(evidence,reports):
+            model=frozen/(record['sha256']+'.vsp3')
+            model.write_bytes(base64.b64decode(report['b64']))
+            record['frozen_model_path']=str(model)
+        path.write_text(json.dumps(evidence,indent=2)+'\n')
 
 
 from tests.test_universal_slice_a_vision import service as service
@@ -147,3 +215,88 @@ def test_runtime_blueprint_and_trait_locks_survive_restart(service):
     assert {'j20-like','hybrid_energy_closure'}<={p['id'] for p in pins}
     packs=load_registry();packs.verify_locks(pins)
     assert packs.load([p['id'] for p in pins])['locked_packs']==pins
+
+
+def assert_declared_native(config, skeleton, report):
+    """Independent declaration -> each reopened engine; never just reopen equality."""
+    parts=skeleton['parts']
+    metrics=report['check']['metrics']
+    for run in ('first','second'):
+        native=report[run]
+        by_name={g['name']:g for g in native['geometries']}
+        assert set(by_name)=={p['id'] for p in parts}
+        assert len({g['id'] for g in by_name.values()})==len(parts)
+        sets={row['name']:set(row['geometry_ids']) for row in native['named_sets']}
+        for role in ('thin_lifting','thick_body','propulsor','internal_non_aero'):
+            expected={by_name[p['id']]['id'] for p in parts if p['aero_set_role']==role}
+            assert sets.get('stage2_'+role,set())==expected
+        for part in parts:
+            g=by_name[part['id']]
+            assert {'PROPELLER':'PROP'}.get(g['type'].upper(),g['type'].upper())==part['vsp_geom_type']
+            expected_parent=by_name[part['parent_id']]['id'] if part.get('parent_id') else 'NONE'
+            assert (g.get('parent') or 'NONE')==expected_parent
+            def val(name,group):
+                return next(p['value'] for p in g['native_parameters'] if p['name']==name and p['group']==group)
+            if part['vsp_geom_type']=='WING':
+                vertical=part.get('orientation')=='vertical' or part['role']=='vertical_tail'
+                assert val('X_Rel_Rotation','XForm')==pytest.approx(90 if vertical else 0)
+                assert val('Sym_Planar_Flag','Sym')==(0 if vertical else 2)
+                assert val('TotalSpan','WingGeom')==pytest.approx(config['span_m']*part.get('span_scale',1.))
+                assert val('TotalArea','WingGeom')==pytest.approx(config['area_m2']*part.get('area_scale',1.))
+                assert len(g['subsurfaces'])==len(part.get('controls',[]))
+            if part['vsp_geom_type']=='PROP':
+                if part['id'] in metrics['rotors']:
+                    rotor=metrics['rotors'][part['id']]
+                    assert rotor['duct_id']==part['parent_id']
+                    duct=by_name[part['parent_id']]
+                    amin=next(p['value'] for p in duct['native_parameters'] if p['name']=='Amin' and p['group']=='Design')
+                    assert (2*math.sqrt(amin/math.pi)-val('Diameter','Design'))/2==pytest.approx(.03,abs=1e-8)
+                    assert val('Y_Rel_Rotation','XForm')==pytest.approx(0)
+                else:
+                    assert val('Diameter','Design')==pytest.approx(.8)
+                    assert val('Y_Rel_Rotation','XForm')==pytest.approx(-90 if part.get('orientation')=='lift' else 0)
+                    assert [val(a+'_Rel_Location','XForm') for a in 'XYZ']==pytest.approx(part.get('position_m',[0,0,0]))
+            if part['vsp_geom_type']=='FUSELAGE':
+                assert val('Length','Design')==pytest.approx(config['length_m'])
+        for joint in skeleton.get('joints',[]):
+            key=joint['node_id']
+            record=native['poses'][key]
+            assert record['axis']==joint['axis'] and record['poses_deg']==joint['poses_deg']
+            assert set(record['readbacks'])==set(joint['poses_deg'])
+            first_pose=next(iter(record['readbacks'].values()))
+            for pose,angle in joint['poses_deg'].items():
+                for child,readback in record['readbacks'][pose].items():
+                    construction=metrics['poses'][key]['readbacks'][pose][child]
+                    for field in ('position_m','rotation_deg','direction'):
+                        assert readback[field]==pytest.approx(construction[field],abs=1e-7)
+                    # The declared axis, rather than the construction receipt, predicts direction.
+                    expected=rotate_vector([1.,0.,0.],joint['axis'],angle)
+                    assert readback['direction']==pytest.approx(expected,abs=1e-7)
+                    joint_part=next(p for p in parts if p['id']==key)
+                    pivot=joint_part.get('position_m',[0,0,0])
+                    child_part=next(p for p in parts if p['id']==child)
+                    local=child_part.get('position_m',[0,0,0])
+                    if child in metrics['rotors']:
+                        rotor=metrics['rotors'][child]
+                        duct_part=next(p for p in parts if p['id']==rotor['duct_id'])
+                        local=[a+b for a,b in zip(duct_part.get('position_m',[0,0,0]),[rotor['axial_location'],0,0])]
+                        duct_read=record['readbacks'][pose][rotor['duct_id']]
+                        offset=[a-b for a,b in zip(readback['position_m'],duct_read['position_m'])]
+                        assert offset==pytest.approx([rotor['axial_location']*a for a in expected],abs=1e-7)
+                    expected_position=[a+b for a,b in zip(pivot,rotate_vector(local,joint['axis'],angle))]
+                    assert readback['position_m']==pytest.approx(expected_position,abs=1e-7)
+                    if 'clearance_m' in readback:
+                        assert readback['clearance_m']==pytest.approx(.03,abs=1e-8)
+                    if angle!=next(iter(joint['poses_deg'].values())):
+                        assert any(abs(a-b)>1e-6 for a,b in zip(readback['direction'],first_pose[child]['direction']))
+        if config.get('blueprint_reads')==0:
+            assert metrics['blueprint_reads']==0 and len(config['traits'])>=2
+
+
+def rotate_vector(vector,axis,angle):
+    """Rodrigues rotation from the declared kinematic axis, independent of native Euler reads."""
+    unit=[float(a==axis) for a in 'xyz']
+    c,s=math.cos(math.radians(angle)),math.sin(math.radians(angle))
+    dot=sum(a*b for a,b in zip(vector,unit))
+    cross=[unit[1]*vector[2]-unit[2]*vector[1],unit[2]*vector[0]-unit[0]*vector[2],unit[0]*vector[1]-unit[1]*vector[0]]
+    return [v*c+x*s+u*dot*(1-c) for v,x,u in zip(vector,cross,unit)]

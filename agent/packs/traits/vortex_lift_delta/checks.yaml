@@ -1,6 +1,10 @@
 [
   {
     "id": "vortex_lift_delta_audit",
-    "assertion": "Use sourced Polhamus Kp/Kv; no vortex breakdown or separated stall prediction."
+    "handler": "vortex_calibration",
+    "assertion": "Select sourced Polhamus first-order coefficients only inside their calibration alpha, Mach and speed domain.",
+    "kinds": [
+      "aero_sweep"
+    ]
   }
 ]

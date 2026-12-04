@@ -6,7 +6,7 @@
     "area_m2": 12,
     "sweep_deg": 15,
     "source": "generic engineering layout fixture; no named-aircraft performance",
-    "uncertainty": "Public nominal overall dimensions only; J-20 dimensions/area are uncertain public estimates. Section shapes, stations, sweep and all other geometry are assumed schematic proportions. No photographic silhouette match claimed.",
+    "uncertainty": "Civil schematic dimensions are caller fixture inputs; no measured vehicle or performance claim.",
     "track": "geometry_only",
     "forbidden_claims": [
       "aerodynamics",
@@ -22,7 +22,7 @@
     "area_m2": 32,
     "sweep_deg": 15,
     "source": "generic engineering layout fixture; no named-aircraft performance",
-    "uncertainty": "Public nominal overall dimensions only; J-20 dimensions/area are uncertain public estimates. Section shapes, stations, sweep and all other geometry are assumed schematic proportions. No photographic silhouette match claimed.",
+    "uncertainty": "Civil schematic dimensions are caller fixture inputs; no measured vehicle or performance claim.",
     "track": "geometry_only",
     "forbidden_claims": [
       "aerodynamics",
@@ -38,7 +38,7 @@
     "area_m2": 0,
     "sweep_deg": 15,
     "source": "generic engineering layout fixture; no named-aircraft performance",
-    "uncertainty": "Public nominal overall dimensions only; J-20 dimensions/area are uncertain public estimates. Section shapes, stations, sweep and all other geometry are assumed schematic proportions. No photographic silhouette match claimed.",
+    "uncertainty": "Civil schematic dimensions are caller fixture inputs; no measured vehicle or performance claim.",
     "track": "geometry_only",
     "forbidden_claims": [
       "aerodynamics",
@@ -54,7 +54,7 @@
     "area_m2": 12,
     "sweep_deg": 15,
     "source": "generic engineering layout fixture; no named-aircraft performance",
-    "uncertainty": "Public nominal overall dimensions only; J-20 dimensions/area are uncertain public estimates. Section shapes, stations, sweep and all other geometry are assumed schematic proportions. No photographic silhouette match claimed.",
+    "uncertainty": "Civil schematic dimensions are caller fixture inputs; no measured vehicle or performance claim.",
     "track": "geometry_only",
     "forbidden_claims": [
       "aerodynamics",
@@ -70,7 +70,7 @@
     "area_m2": 0,
     "sweep_deg": 15,
     "source": "generic engineering layout fixture; no named-aircraft performance",
-    "uncertainty": "Public nominal overall dimensions only; J-20 dimensions/area are uncertain public estimates. Section shapes, stations, sweep and all other geometry are assumed schematic proportions. No photographic silhouette match claimed.",
+    "uncertainty": "Civil schematic dimensions are caller fixture inputs; no measured vehicle or performance claim.",
     "track": "geometry_only",
     "forbidden_claims": [
       "aerodynamics",
@@ -134,13 +134,60 @@
     "area_m2": 10,
     "sweep_deg": 15,
     "source": "generic engineering layout fixture; no named-aircraft performance",
-    "uncertainty": "Public nominal overall dimensions only; J-20 dimensions/area are uncertain public estimates. Section shapes, stations, sweep and all other geometry are assumed schematic proportions. No photographic silhouette match claimed.",
+    "uncertainty": "Civil schematic dimensions are caller fixture inputs; no measured vehicle or performance claim.",
     "track": "geometry_only",
     "forbidden_claims": [
       "aerodynamics",
       "propulsion_performance",
       "stealth_RCS",
       "control_certification"
-    ]
+    ],
+    "traits": [
+      "wing_body_blending",
+      "image_reference_alignment",
+      "tilt_kinematics"
+    ],
+    "parts": [
+      {
+        "id": "civil_body",
+        "vsp_geom_type": "FUSELAGE",
+        "role": "body_fuselage",
+        "aero_set_role": "thick_body"
+      },
+      {
+        "id": "survey_wing",
+        "vsp_geom_type": "WING",
+        "role": "main_wing",
+        "aero_set_role": "thin_lifting",
+        "parent_id": "civil_body",
+        "orientation": "horizontal",
+        "span_scale": 1.0,
+        "area_scale": 1.0
+      },
+      {
+        "id": "survey_fin",
+        "vsp_geom_type": "WING",
+        "role": "vertical_tail",
+        "aero_set_role": "thin_lifting",
+        "parent_id": "civil_body",
+        "orientation": "vertical",
+        "span_scale": 0.25,
+        "area_scale": 0.2
+      },
+      {
+        "id": "survey_prop",
+        "vsp_geom_type": "PROP",
+        "role": "cruise_propulsor",
+        "aero_set_role": "propulsor",
+        "parent_id": "civil_body",
+        "orientation": "axial",
+        "position_m": [
+          3,
+          0,
+          0
+        ]
+      }
+    ],
+    "blueprint_reads": 0
   }
 ]

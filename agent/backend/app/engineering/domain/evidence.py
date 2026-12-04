@@ -29,6 +29,8 @@ class EvidenceItem(Strict):
     operating_condition: dict[str, float | str] = Field(default_factory=dict)
     artifact_ref: str | None = None
     summary_metrics: dict[str, float | str | bool] = Field(default_factory=dict)
+    trait_parameters: dict[str, dict] = Field(default_factory=dict)
+    trait_checks: list[dict] = Field(default_factory=list)
     validity: ItemValidity
 
 class EvidenceBundle(Strict):

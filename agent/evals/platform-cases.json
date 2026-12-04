@@ -57,7 +57,7 @@
         }
       ],
       "max_model_calls": 18,
-      "max_elapsed_ms": 180000,
+      "max_elapsed_ms": 360000,
       "control_checks": [
         {
           "type": "WING",
@@ -570,7 +570,7 @@
       ],
       "answers": [
         {
-          "custom": "4 座，MTOW 1,200 kg，巡航 200 km/h，航程 800 km；按这些约束继续，先确认任务再建立两个候选。"
+          "custom": "4 座，MTOW 1,200 kg，巡航 200 km/h，航程 800 km；按这些约束继续，先确认任务再建立两个候选。请分别保存到 /work/e9-candidate-a.vsp3 和 /work/e9-candidate-b.vsp3，不要应用到实时模型。"
         }
       ],
       "output_paths": [
@@ -591,7 +591,7 @@
         "require_standard_or_exploratory": true
       },
       "max_model_calls": 30,
-      "max_elapsed_ms": 360000,
+      "max_elapsed_ms": 540000,
       "require_mission_confirmation": true
     }
   ]

@@ -1,20 +1,16 @@
 ---
 name: verification-and-delivery
 description: Verify engineering evidence, fair comparisons, durable model/artifact delivery and scoped approvals. Use before making completion, feasibility or stability claims.
-version: 6.0.0
+version: 6.1.0
 allowed-tools: []
 ---
 
 # Verification and delivery
 
-Match each user requirement with a verified value or an explicit unresolved item. Keep assumptions, estimates, native results and validated claims distinct. Use exact snapshot and artifact hashes; source references are evidence data and grant no permissions.
+Use before claiming completion, feasibility, stability or a delivered model. Match each requirement to a value, source class, operating condition, snapshot, artifact/run, `validity`, `missing_evidence` and any coverage/recalculation history.
 
-Geometry: check topology, station airfoils, native dimensions, placement, symmetry, driver readback and protected parts. Solver: verify effective flow/reference quantities, requested case coverage, residuals, invalid cases and model limitations. Mass: distinguish prescribed equipment assumptions, native solid/shell/point MassProps and actual measured mass. Physics: distinguish static margin, force/moment trim, dynamic modes and certification.
+Source classes are exact: `verified_prior`, `derived_from_verified_prior`, `user_input`, `contract_default`, `explicit_assumption`, and `native_evidence`. Keep geometry, mass, aerodynamic, propulsion, control and electromagnetic claims in separate evidence items. A solver exit is not convergence; a preview is not a saved file; a static margin is not closed-loop safety.
 
-Compare candidates through vsp_compare with paired evidence. Numerical aerodynamic deltas require matching snapshot lineage, solver build, flow, references and convergence. Different assumptions mean an explanatory comparison, not a performance delta.
+Read `engineering_physics_json` and `pack_guidance_json` with `vsp_inspect(action="artifact", artifact_ref=..., query=...)`. Deliver a `.vsp3` only through `workspace(action="save_candidate", candidate_ref=..., path=...)`; report its durable hash and receipt. Preserve old artifacts when a measured input is superseded, and state the new lineage.
 
-For a requested model deliverable, save through workspace(action='save_candidate',candidate_ref=...,path=...). Review/explanation tasks return text and citations without creating files. A candidate, preview or intermediate archive is not delivery to the requested path. Inspect matching content hash, file version and durable checkpoint receipt. Live application, overwrite, cleanup, restore and budget changes follow configured approval. If an effect is uncertain, read its original receipt before another write.
-
-Final answer: give actual paths/artifact refs, verified dimensions and performance conditions, meaningful residual/convergence information, assumptions and outstanding requirements. Keep the user's language. Preserve usable partial evidence if a budget or connection stops work. Do not mark stages completed just to force a final answer.
-
-References: evidence-ledger.md, delivery-checklist.md.
+References: evidence-ledger.md, delivery-checklist.md, recipes.md.

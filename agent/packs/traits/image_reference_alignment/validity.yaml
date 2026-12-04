@@ -8,6 +8,7 @@
       "structure",
       "radar_cross_section"
     ],
-    "domains": {}
+    "domains": {},
+    "domain_basis": "evidence_scope_only"
   }
 ]

@@ -76,6 +76,20 @@ def test_evidence_case_requires_project_search_not_any_knowledge_call():
     assert not failures(spec, sample)
 
 
+def test_prior_adoption_requires_adopted_card_resolved_value_and_artifact():
+    spec = {'expected_status': 'done', 'max_model_calls': 3, 'require_question': True,
+            'require_prior_adoption': {'card_id': 'prior.a', 'specific_energy_wh_kg': 162., 'mass_kg': 1.}}
+    sample = evidence(events=[{'type': 'question_requested', 'payload': {}}])
+    assert {'prior_adoption'} <= failures(spec, sample)
+    adopted = {'prior_provenance': [{'adoption_status': 'adopted', 'frozen_prior': {'card_id': 'prior.a'}}],
+               'resolved_inputs': {'network': {'sources': [{'specific_energy_wh_kg': 162., 'mass_kg': 1.}]}},
+               'artifact_ref': 'a1'}
+    sample['events'].append({'type': 'tool_result', 'payload': {'tool': 'physics_compute', 'ok': True, 'data': adopted}})
+    assert not failures(spec, sample)
+    sample['events'][-1]['payload']['data']['resolved_inputs']['network']['sources'][0]['mass_kg'] = 1.15
+    assert failures(spec, sample) == {'prior_adoption_values'}
+
+
 def test_final_saved_sweep_is_selected_and_rerun_matches_physical_cases():
     path = '/work/a.vsp3'
     spec = {'required_analyses': ['vspaero_sweep'], 'output_paths': [path], 'rerun_saved_sweep': True, 'max_model_calls': 3}
@@ -302,6 +316,24 @@ def test_rotor_count_uses_native_propeller_label_and_physical_copies():
     rotors[0]['instance_count'] = 1
     assert failures(spec, sample) == {'geometry:0'}
 
+
+
+def test_document_tool_message_budget_uses_call_identity_and_action():
+    sample = evidence(events=[{'type': 'tool_call', 'payload': {
+        'tool': 'physics_compute', 'call_id': 'doc', 'args': {'method': 'contract'},
+    }}])
+    sample['audit'] = [{'kind': 'tool_returned', 'metadata': {
+        'tool': 'flight_mechanics', 'call_id': 'doc', 'message_bytes': 16_000,
+    }}]
+    spec = {'max_model_calls': 1}
+    assert 'tool_message_utf8_bound' not in failures(spec, sample)
+    sample['audit'][0]['metadata']['message_bytes'] += 1
+    assert 'tool_message_utf8_bound' in failures(spec, sample)
+    sample['audit'][0]['metadata']['message_bytes'] = 12_001
+    sample['events'][0]['payload']['args']['method'] = 'mission'
+    assert 'tool_message_utf8_bound' in failures(spec, sample)
+    sample['audit'][0]['metadata']['message_bytes'] = 12_000
+    assert 'tool_message_utf8_bound' not in failures(spec, sample)
 
 
 def test_phase_one_elapsed_limit_is_strict_and_missing_citation_fails():

@@ -68,7 +68,7 @@ def _missing(validity):
 def _next_action(decisions, missing):
     if decisions:
         ids = ', '.join(str(item.get('id')) for item in decisions[:3])
-        return f'Confirm required decision(s) {ids} with the user, then apply this method inside its declared domains.'
+        return f'Check triggers for {ids}; reuse existing answers, measurements or sourced assumptions. Ask only unresolved relevant decisions.'
     if missing:
         return f'Apply this method only inside its declared domains; report {missing[0]} as missing evidence.'
     return 'Apply this method and check its declared rules before modeling.'
@@ -92,13 +92,15 @@ def _read(path):
 
 
 class PackRegistry:
-    def __init__(self, root, capabilities):
+    def __init__(self, root, capabilities, *, include_blueprints=True):
         self.root, self.capabilities = Path(root), capabilities
         self.traits, self.blueprints = {}, {}
         for path in sorted((self.root / 'traits').iterdir()):
             if not path.is_dir() or path.is_symlink():
                 raise PackError('PACK_INVALID', 'Trait entries must be regular directories')
             self._trait(path)
+        if not include_blueprints:
+            return
         for path in (self.root / 'blueprints').rglob('*'):
             if path.is_symlink() or (path.is_file() and (path.suffix not in ALLOWED or path.stat().st_mode & 0o111)):
                 raise PackError('PACK_EXECUTABLE_REJECTED', path.name)
@@ -159,6 +161,10 @@ class PackRegistry:
             for values in (checks, validity):
                 if any(not isinstance(v, dict) or not isinstance(v.get('id'), str) for v in values):
                     raise ValueError('Audit and validity entries require string IDs')
+            from app.engineering.trait_checks import HANDLERS
+            for check in checks:
+                if 'handler' in check and check['handler'] not in HANDLERS:
+                    raise ValueError('Unknown controlled check handler')
             for bounds in rules.get('numeric_bounds', {}).values():
                 if bounds[0] > bounds[1]:
                     raise ValueError('Invalid numeric interval')
@@ -169,6 +175,7 @@ class PackRegistry:
                     'additionalProperties':False,'properties':{
                         'id':{'type':'string'},'kind':{'type':'string'},'method':{'type':'string'},
                         'domains':{'type':'object','additionalProperties':interval},
+                        'domain_basis':{'enum':['implementation_screening_envelope','evidence_scope_only','sourced_calibration','method_admission_policy']},
                         'missing':{'type':'array','items':{'type':'string'}},
                     }}).validate(rule)
         except Exception as error:
@@ -199,6 +206,7 @@ class PackRegistry:
             cards.append({
                 'id': pack['id'], 'version': pack['version'], 'sha256': pack['sha256'],
                 'summary': pack['summary'], 'guidance': pack['guidance'],
+                'schema': pack['schema'],
                 'required_user_decisions': pack['required_user_decisions'],
                 'rules': pack['rules'], 'checks': pack['checks'], 'validity': pack['validity'],
                 'applicability': _applicability(pack['validity']),
@@ -234,6 +242,7 @@ class PackRegistry:
             missing = _missing(pack['validity'])
             result['trait_guidance'].append({
                 'id': pack['id'], 'version': pack['version'], 'guidance': pack['guidance'],
+                'schema': pack['schema'], 'checks': pack['checks'],
                 'required_user_decisions': decisions, 'applicability': _applicability(pack['validity']),
                 'missing': missing, 'next_action': _next_action(decisions, missing),
             })

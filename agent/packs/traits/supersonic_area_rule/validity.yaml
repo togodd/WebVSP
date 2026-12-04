@@ -3,13 +3,11 @@
     "id": "wave_domain",
     "kind": "wave_drag",
     "missing": [
-      "transonic_shock_divergence"
+      "transonic_shock_divergence",
+      "full_aircraft_performance_measurement",
+      "installed_propulsion"
     ],
-    "domains": {
-      "mach": [
-        1.01,
-        5.0
-      ]
-    }
+    "domains": {},
+    "domain_basis": "evidence_scope_only"
   }
 ]

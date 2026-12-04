@@ -1,5 +1,14 @@
 {
   "method_assumptions": {
-    "hybrid_energy": "explicit_conserved_output_split"
+    "hybrid_energy": "explicit_conserved_output_split",
+    "battery_prior_level": "cell_requires_count_and_measured_pack_mass",
+    "hybrid_energy_closure_verified_prior_refs": [
+      {
+        "card_id": "prior.molicel.p45b.cell-energy",
+        "version": "1.0.0",
+        "card_sha256": "3fb0cba7a277e7316eb3180deb755b9e51d91e0684df363484607eb3d1c2e0e2",
+        "source_id": "source.molicel.p45b.product"
+      }
+    ]
   }
 }

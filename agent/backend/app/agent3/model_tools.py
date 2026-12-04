@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections import Counter
 from copy import deepcopy
 import json
+import re
 
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
@@ -378,6 +379,74 @@ def _repair_batch_target(arguments):
     ]
 
 
+_WIRE_NUMBER = re.compile(r'[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?')
+
+
+def _wire_number(text, kind):
+    if not _WIRE_NUMBER.fullmatch(text):
+        return None
+    value = float(text)
+    if kind == 'integer' and value.is_integer():
+        return int(value)
+    return value if kind == 'number' else None
+
+
+def _coerce_wire_value(value, schema, definitions):
+    """Decode only scalar strings that the declared schema says are numbers.
+
+    Some OpenAI-compatible providers send every numeric argument as a string.
+    The published schema stays numeric; this boundary conversion preserves unit
+    strings such as ``"1.00 kg"`` for the strict action model to reject.
+    """
+    if not isinstance(schema, dict):
+        return value
+    if isinstance(ref := schema.get('$ref'), str) and ref.startswith('#/$defs/'):
+        return _coerce_wire_value(value, definitions.get(ref.removeprefix('#/$defs/'), {}), definitions)
+    for keyword in ('anyOf', 'oneOf'):
+        branches = schema.get(keyword)
+        if isinstance(branches, list):
+            for branch in branches:
+                converted = _coerce_wire_value(value, branch, definitions)
+                if converted is not value:
+                    return converted
+            return value
+    kind = schema.get('type')
+    if kind == 'object' and isinstance(value, dict):
+        properties = schema.get('properties') or {}
+        additional = schema.get('additionalProperties')
+        result = {}
+        for key, child in value.items():
+            target = properties.get(key)
+            if target is None and isinstance(additional, dict):
+                target = additional
+            result[key] = _coerce_wire_value(child, target, definitions) if target else child
+        return result
+    if kind == 'array' and isinstance(value, list):
+        items = schema.get('items')
+        return [_coerce_wire_value(child, items, definitions) if isinstance(items, dict) else child
+                for child in value]
+    if isinstance(value, str) and kind in ('object', 'array'):
+        try:
+            decoded = json.loads(value)
+        except ValueError:
+            return value
+        if (kind == 'object' and isinstance(decoded, dict)) or (kind == 'array' and isinstance(decoded, list)):
+            return _coerce_wire_value(decoded, schema, definitions)
+        return value
+    if isinstance(value, str) and kind in ('number', 'integer'):
+        converted = _wire_number(value.strip(), kind)
+        if converted is not None:
+            return converted
+    if isinstance(value, str) and kind == 'boolean' and value.strip().lower() in ('true', 'false'):
+        return value.strip().lower() == 'true'
+    return value
+
+
+def _coerce_wire_arguments(schema, arguments):
+    definitions = schema.get('$defs') or {}
+    return _coerce_wire_value(arguments, schema, definitions)
+
+
 def resolve_call(registry, call: ToolCall) -> ToolCall:
     choices = ACTIONS.get(call.name)
     contract = f'vsp_inspect(action="contract", tool_name="{call.name}"'
@@ -405,10 +474,34 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
     if spec is None:
         raise ToolError('This action requires a browser-bound run.', code='ACTION_UNAVAILABLE')
     _repair_inspection_scope(target, arguments)
+    if target == 'physics_compute' and isinstance(arguments.get('parameters'), str):
+        try:
+            decoded = json.loads(arguments['parameters'])
+        except ValueError:
+            decoded = None
+        if isinstance(decoded, dict):
+            arguments['parameters'] = decoded
+    if target == 'task_update':
+        # The provider may stringify nested task fields even though the
+        # published schema declares arrays and an integer. Decode only when
+        # the result has the declared shape; the typed action model still
+        # validates every value and rejects malformed content.
+        for field in ('stages', 'constraints', 'evidence_refs'):
+            if isinstance(arguments.get(field), str):
+                try:
+                    decoded = json.loads(arguments[field])
+                except ValueError:
+                    continue
+                if isinstance(decoded, list):
+                    arguments[field] = decoded
+        version = arguments.get('expected_version')
+        if isinstance(version, str) and version.isdigit():
+            arguments['expected_version'] = int(version)
     if target == 'design_component_edit' and 'candidate_ref' not in arguments and isinstance(arguments.get('base_ref'), str):
         arguments['candidate_ref'] = arguments.pop('base_ref')
     if target in {'design_candidate_create', 'design_component_edit'}:
         _repair_batch_target(arguments)
+    arguments = _coerce_wire_arguments(spec.parameters, arguments)
     allowed = list(spec.parameters.get('properties', {}))
     required = spec.parameters.get('required', [])
     extra = arguments.keys() - set(allowed)

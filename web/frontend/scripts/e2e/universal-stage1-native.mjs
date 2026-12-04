@@ -47,6 +47,11 @@ try {
     return { b64: btoa(text), sha256: result.snapshotSha256, stdout: result.stdout, inspection, summaries }
   }, code)
   assert.equal(createHash('sha256').update(Buffer.from(built.b64, 'base64')).digest('hex'), built.sha256)
+  let check = {}; try { check = JSON.parse(built.stdout.trim().split('\n').at(-1)) } catch { /* diagnostic fixture */ }
+  // Earlier fixtures use metrics.poses for angle/bounds summaries. Only the
+  // explicit native joint request contract can authorize pose replay.
+  const poseRequests = Object.fromEntries(Object.entries(check.metrics?.poses ?? {})
+    .filter(([, row]) => row && typeof row.geom_id === 'string' && row.poses_deg && row.children))
   const oracle = async () => {
     const tab = await context.newPage()
     try {
@@ -56,7 +61,7 @@ try {
         return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data))).map(v => v.toString(16).padStart(2, '0')).join('')
       }, built.b64)
       assert.equal(sha, built.sha256)
-      return await tab.evaluate(nativeReopen, { b64: built.b64, bounds: true })
+      return await tab.evaluate(nativeReopen, { b64: built.b64, bounds: true, pose_requests: poseRequests })
     } finally { await tab.close() }
   }
   // Two separately created module lifetimes, independent from the construction Worker.
@@ -65,7 +70,6 @@ try {
     parameters: [...g.native_parameters].sort((a,b) => a.id.localeCompare(b.id)), bounding_boxes: g.bounding_boxes })).sort((a,b) => a.id.localeCompare(b.id))
   assert.deepEqual(canonical(first.geometries), canonical(second.geometries))
   assert.equal(external.length, 0)
-  let check = {}; try { check = JSON.parse(built.stdout.trim().split('\n').at(-1)) } catch { /* diagnostic fixture */ }
   if (check.expected) for (const expected of check.expected) {
     const actual = first.geometries.find(g=>g.id===expected.geom_id)
     assert.ok(actual, expected.geom_id)

@@ -1,7 +1,7 @@
 import json
 
 from app.agent3.design.python_tool import compact_python_data
-from app.agent3.tool_output import _compact_model_summary, project_output
+from app.agent3.tool_output import MAX_TOOL_MESSAGE_BYTES, _compact_model_summary, project_output
 
 
 def test_wide_model_summary_fits_its_budget():
@@ -28,7 +28,7 @@ def test_projection_keeps_semantic_card_and_actionable_parameter_preview():
                                    'semantic_summary': semantic}}
     message, truncated = project_output(payload)
     data = json.loads(message)['data']
-    assert truncated and len(message.encode()) <= 3500
+    assert truncated and len(message.encode()) <= MAX_TOOL_MESSAGE_BYTES
     assert data['semantic_summary'] == semantic
     assert data['parameters_truncated'] and 'parameters_count' not in data
     assert data['parameters'][0] == {k: parameters[0][k] for k in ('id', 'name', 'group', 'value', 'active')}
@@ -46,7 +46,7 @@ def test_short_unicode_stdout_survives_python_and_message_compaction():
     assert compact['stdout'] == stdout and not compact['stdout_truncated']
     message, truncated = project_output({'ok': True, 'data': {**compact, 'digest': raw}})
     data = json.loads(message)['data']
-    assert truncated and len(message.encode()) <= 3500
+    assert truncated and len(message.encode()) <= MAX_TOOL_MESSAGE_BYTES
     assert data['stdout'] == stdout
     assert data['python_evidence']['artifact_ref'] == 'receipt'
 
@@ -62,7 +62,7 @@ def test_batch_projection_keeps_both_mass_and_all_short_sweep_cases():
          'evidence': {'artifact_ref': 'sweep'}},
     ]
     output, truncated = project_output({'ok': True, 'data': {'batch': batch, 'solver_launches': 1}})
-    assert truncated and len(output.encode()) <= 3500
+    assert truncated and len(output.encode()) <= MAX_TOOL_MESSAGE_BYTES
     mass, sweep = json.loads(output)['data']['batch']
     assert mass['digest']['mass_properties']['mass_kg'] == 12
     assert sweep['digest']['cases'] == cases

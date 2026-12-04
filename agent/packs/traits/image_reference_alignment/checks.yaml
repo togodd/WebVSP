@@ -1,6 +1,10 @@
 [
   {
-    "id": "image_before_freeze",
-    "assertion": "Complete bounded visual alignment before expensive analysis; confirm absolute scale."
+    "id": "image_reference_alignment_audit",
+    "handler": "image_scales",
+    "assertion": "Track each public image projection, scale source and confirmation; permit proportional geometry before absolute scale is resolved.",
+    "kinds": [
+      "visual_alignment"
+    ]
   }
 ]

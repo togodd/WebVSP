@@ -50,8 +50,8 @@ def test_set_policy_and_numeric_conflicts_name_both_pack_versions(tmp_path):
     change(root, 'image_reference_alignment', 'rules.yaml', lambda p: p.update(set_policy={'same_wing':'split_between_sets'}))
     with pytest.raises(ValueError, match='PACK_RULE_CONFLICT') as exc:
         registry_class()(root, builtin_capabilities()).compose(['image_reference_alignment','wing_body_blending'])
-    assert 'image_reference_alignment@1.0.0' in str(exc.value)
-    assert 'wing_body_blending@1.0.0' in str(exc.value)
+    assert 'image_reference_alignment@1.1.0' in str(exc.value)
+    assert 'wing_body_blending@1.1.0' in str(exc.value)
     change(root, 'image_reference_alignment', 'rules.yaml', lambda p: p.pop('set_policy'))
     change(root, 'wing_body_blending', 'rules.yaml', lambda p: p.update(numeric_bounds={'visual_iterations':[4,5]}))
     with pytest.raises(ValueError, match='PACK_RULE_CONFLICT'):
@@ -60,6 +60,10 @@ def test_set_policy_and_numeric_conflicts_name_both_pack_versions(tmp_path):
 
 def test_validity_domains_take_intersection_and_empty_domain_is_explicit(tmp_path):
     root = clone_packs(tmp_path)
+    # A synthetic finite interval tests merge mechanics. The shipped area-rule
+    # policy no longer invents a universal upper-Mach calibration boundary.
+    change(root, 'supersonic_area_rule', 'validity.yaml', lambda rows: rows.append({
+        'id':'synthetic_wave_interval','kind':'wave_drag','domains':{'mach':[1.2,5.]},'missing':[]}))
     rule = {'id':'lower_mach','kind':'wave_drag','domains':{'mach':[1.5,3.]},'missing':[]}
     path=root/'traits/wing_body_blending/validity.yaml'
     path.write_text(json.dumps([rule]))
@@ -70,7 +74,7 @@ def test_validity_domains_take_intersection_and_empty_domain_is_explicit(tmp_pat
     path.write_text(json.dumps([rule]))
     merged=registry_class()(root,builtin_capabilities()).compose(['wing_body_blending','supersonic_area_rule'])
     assert merged['validity_domains']['wave_drag.mach'] is None
-    assert merged['unavailable_methods'][0]['sources']==['supersonic_area_rule@1.0.0','wing_body_blending@1.0.0']
+    assert merged['unavailable_methods'][0]['sources']==['supersonic_area_rule@1.1.0','wing_body_blending@1.1.0']
 
 
 def test_task_pins_survive_checkpoint_restart_and_reject_changed_pack(service, tmp_path):

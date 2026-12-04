@@ -7,6 +7,17 @@
       "closed_loop_controller",
       "actuator_dynamics",
       "flight_validation"
-    ]
+    ],
+    "domain_basis": "evidence_scope_only"
+  },
+  {
+    "id": "rss_geometry_scope",
+    "kind": "geometry_audit",
+    "domains": {},
+    "missing": [
+      "closed_loop_controller",
+      "flight_validation"
+    ],
+    "domain_basis": "evidence_scope_only"
   }
 ]

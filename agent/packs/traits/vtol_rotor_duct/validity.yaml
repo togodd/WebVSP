@@ -6,6 +6,7 @@
       "lip_separation",
       "viscous_internal_flow"
     ],
-    "domains": {}
+    "domains": {},
+    "domain_basis": "evidence_scope_only"
   }
 ]

@@ -1362,7 +1362,7 @@ def test_python_receipt_is_compact_and_full_output_is_retrievable(fixture):
     }
     data = checked(registry.execute(ToolCall(name='vsp_python', arguments={
         'snapshot_ref': base['base_ref'], 'code': 'pass'}), 'thread'))
-    assert len(json.dumps(data, ensure_ascii=False).encode()) < 3500
+    assert len(json.dumps(data, ensure_ascii=False).encode()) < 12000
     assert 'geometries' not in data['model_summary']
     artifact = runtime.state.database.get_artifact(data['python_evidence']['artifact_ref'])
     full = json.loads(runtime.state.artifacts.read_bytes(artifact.content_hash))

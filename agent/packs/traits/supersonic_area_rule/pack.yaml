@@ -1,9 +1,21 @@
 {
   "id": "supersonic_area_rule",
-  "version": "1.0.0",
-  "summary": "Report area rule; explicitly flag transonic shock divergence and absent propulsion data.",
+  "version": "1.1.0",
+  "summary": "Separate native area distribution from condition-specific supersonic wave-drag estimates; no transonic full-aircraft performance inference.",
   "required_capabilities": {
     "analysis.wave_drag": "1.0.0"
   },
-  "required_user_decisions": []
+  "required_user_decisions": [
+    {
+      "id": "supersonic_area_rule_inputs",
+      "when": "wave_drag_method_selected",
+      "question": "Only for wave-drag estimation resolve method, Mach >=1.2, native area/flow references; outline-only tasks need no Mach.",
+      "resolved_by": [
+        "existing_user_answer",
+        "verified_measurement",
+        "sourced_assumption"
+      ],
+      "skip_for": "unrelated method or geometry-only task unless geometry evidence is required"
+    }
+  ]
 }

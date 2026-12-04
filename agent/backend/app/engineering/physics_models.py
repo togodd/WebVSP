@@ -31,6 +31,19 @@ class DuctedFanInput(Context):
         return self
 
 
+class VortexCalibration(Strict):
+    source: str = Field(min_length=1, max_length=500)
+    alpha_deg: list[float] = Field(min_length=2, max_length=2)
+    mach: list[Nonnegative] = Field(min_length=2, max_length=2)
+    speed_m_s: list[Nonnegative] = Field(min_length=2, max_length=2)
+
+    @model_validator(mode='after')
+    def domains(self):
+        if any(values[0] > values[1] for values in (self.alpha_deg, self.mach, self.speed_m_s)):
+            raise ValueError('Empty coefficient calibration domain')
+        return self
+
+
 class VortexLiftInput(Context):
     mach: Nonnegative = 0.
     alpha_deg: float = Field(ge=-35,le=35)
@@ -38,6 +51,9 @@ class VortexLiftInput(Context):
     k_p: Nonnegative
     k_v: Nonnegative
     max_valid_alpha_deg: Positive = Field(le=35)
+    coefficient_source: str | None = Field(default=None, min_length=1, max_length=500)
+    speed_m_s: Positive | None = None
+    calibration: VortexCalibration | None = None
 
 
 class StructuralPenalty(Strict):

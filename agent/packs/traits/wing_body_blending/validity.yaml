@@ -1,1 +1,12 @@
-[]
+[
+  {
+    "id": "blend_geometry_scope",
+    "kind": "geometry_audit",
+    "domains": {},
+    "missing": [
+      "native_aerodynamic_performance",
+      "stability_validation"
+    ],
+    "domain_basis": "evidence_scope_only"
+  }
+]

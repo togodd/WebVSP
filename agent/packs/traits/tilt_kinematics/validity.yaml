@@ -6,6 +6,7 @@
     "missing": [
       "continuous_swept_volume",
       "transition_inflow"
-    ]
+    ],
+    "domain_basis": "evidence_scope_only"
   }
 ]

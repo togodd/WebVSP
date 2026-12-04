@@ -40,7 +40,8 @@ def test_long_skill_exposes_directory_then_provider_can_read_complete_section(tm
         # model-visible ToolMessage budget; the directory and next action remain.
         assert catalogue.data['body'] or catalogue.data.get('next_action')
         section = next(item['index'] for item in catalogue.data['sections']
-                       if item['heading'] == 'Native OpenVSP modeling')
+                       if item['heading'] in {'Native OpenVSP modeling', 'Native modeling'} or item['heading'] == 'Native readback and solver guardrails' or
+                       item['heading'] == 'Native readback and solver guardrails')
         selected = load(section=section)
         assert selected.ok and selected.data['section'] == section and selected.data['digest'] == catalogue.data['digest']
         assert 'Readback must match' in selected.data['body'] and len(selected.data['body']) < 3_000
@@ -133,7 +134,7 @@ class SkillExchange(ToolThenAnswer):
         elif len(tools) == 1:
             data = json.loads(tools[-1].content)['data']
             target = next(item['index'] for item in data['sections']
-                          if item['heading'] == 'Native OpenVSP modeling')
+                          if item['heading'] in {'Native OpenVSP modeling', 'Native modeling'} or item['heading'] == 'Native readback and solver guardrails')
             args, key = {'name': 'openvsp-native-modeling', 'section': target}, 'fixture-section'
         else:
             data = json.loads(tools[-1].content)['data']

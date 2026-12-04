@@ -1,10 +1,22 @@
 {
   "id": "image_reference_alignment",
-  "version": "1.0.0",
-  "summary": "Complete bounded visual alignment before expensive analysis; confirm absolute scale.",
+  "version": "1.1.0",
+  "summary": "Track each public image projection, scale source and confirmation; permit proportional geometry before absolute scale is resolved.",
   "required_capabilities": {
     "vision.reference_extract": "1.0.0",
     "vision.visual_diff": "1.0.0"
   },
-  "required_user_decisions": []
+  "required_user_decisions": [
+    {
+      "id": "image_reference_alignment_inputs",
+      "when": "absolute_scale_unresolved",
+      "question": "If absolute dimensions are needed and a reference scale/projection is unresolved, confirm it; proportion-only geometry can proceed.",
+      "resolved_by": [
+        "existing_user_answer",
+        "verified_measurement",
+        "sourced_assumption"
+      ],
+      "skip_for": "unrelated method or geometry-only task unless geometry evidence is required"
+    }
+  ]
 }

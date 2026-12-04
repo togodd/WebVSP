@@ -1,0 +1,233 @@
+{
+  "schema_version": 2,
+  "batch": "Stage 1E-Fix",
+  "previous_provider_evidence": "/tmp/webvsp-stage1e-evidence.NWr1gv4L",
+  "calibration": {
+    "skill_bytes_max": 12000,
+    "tool_message_bytes_default": 12000,
+    "tool_message_bytes_documents": 16000,
+    "schema_bytes_max": 40000,
+    "top_level_tools_max": 18,
+    "agent_prompt_bytes_max": 6000,
+    "e2_max_model_calls": 18,
+    "e2_max_elapsed_ms": 360000,
+    "e9_max_model_calls": 30,
+    "e9_max_elapsed_ms": 540000,
+    "physics_and_security_gates_unchanged": true
+  },
+  "date": "2026-12-04",
+  "baseline_commit": "5639c2e039e881ea5ee4458ae5f589584a07d393",
+  "source_sha256": "e3a9961783dfdef756e8b183f2ebd85c4d23a3ae9f30385d3d0bc6f6efbf52f2",
+  "prior_release_sha256": "1d7c2089907ad8b39c137e2b386b88daac1bcbf92b23e3278ff8a18cdbc17b81",
+  "model": "deepseek-v4.1-flash",
+  "reasoning_effort": "none",
+  "tool_surface": "platform-v4",
+  "manifests": {
+    "S1-A/S1-B": "agent/evals/stage1-cases.json",
+    "E2/E9": "agent/evals/platform-cases.json"
+  },
+  "preflight": {
+    "status": "connected",
+    "elapsed_s": 5.379055013996549,
+    "reply": "READY",
+    "configured_proxy": "host.docker.internal:10808",
+    "proxy_status": "PROVIDER_CONNECTION_FAILED after 0.024 s",
+    "route": "direct via no_proxy for opencode.ai",
+    "cgroup": {
+      "memory.max": "3221225472",
+      "memory.high": "2621440000",
+      "memory.swap.max": "0",
+      "memory.peak": "43388928",
+      "memory.swap.peak": "0",
+      "oom_kill": 0
+    }
+  },
+  "attempts": "/tmp/webvsp-stage1e-fix-evidence.FP3dLt/attempts-final.json",
+  "final_guarded_attempts": {
+    "evidence_root": "/tmp/webvsp-stage1e-fix-evidence.FP3dLt/guarded-v2",
+    "status": "E2/E9/S1-A/S1-B all retained; no complete four-case pass",
+    "reason": "The calibrated budgets exposed remaining provider behavior and strict engineering failures; none were hidden or relaxed."
+  },
+  "cases": [
+    {
+      "id": "S1-A",
+      "title": "civil observation prior adoption",
+      "status": "passed",
+      "evidence_dir": "/tmp/webvsp-stage1e-evidence.NWr1gv4L/provider-S1-final/S1-A-r1",
+      "model_calls": 12,
+      "input_tokens": 175312,
+      "output_tokens": 4559,
+      "elapsed_ms": 99280.92013200001,
+      "solver_launches": 0,
+      "artifact_ref": "6a724a29a9a54c298e1ded11024ca9b9",
+      "adopted_card": "prior.molicel.p45b.cell-energy",
+      "resolved_specific_energy_wh_kg": 162.0,
+      "resolved_mass_kg": 1.0,
+      "source_energy_wh": 11.111111111111109,
+      "max_tool_message_bytes": 3486,
+      "oom_guard": {
+        "triggered": false,
+        "peak_process_tree_bytes": 785112064,
+        "peak_swap_growth_bytes": 0,
+        "minimum_available_bytes": 9736613888
+      }
+    },
+    {
+      "id": "S1-B",
+      "title": "open-prop prior domain rejection",
+      "status": "passed",
+      "evidence_dir": "/tmp/webvsp-stage1e-evidence.NWr1gv4L/provider-S1-B-final/S1-B-r1",
+      "model_calls": 4,
+      "input_tokens": 46644,
+      "output_tokens": 1807,
+      "elapsed_ms": 42015.150299999994,
+      "solver_launches": 0,
+      "max_tool_message_bytes": 3046,
+      "oom_guard": {
+        "triggered": false,
+        "peak_process_tree_bytes": 789190656,
+        "peak_swap_growth_bytes": 0,
+        "minimum_available_bytes": 9675698176
+      }
+    },
+    {
+      "id": "E2",
+      "title": "conventional concept and evidence",
+      "status": "failed",
+      "failure_class": "timeout_model_budget_no_save_no_vlm",
+      "evidence_dir": "/tmp/webvsp-stage1e-evidence.NWr1gv4L/provider-E2-direct/E2-r1",
+      "model_calls": 21,
+      "input_tokens": 473393,
+      "output_tokens": 9070,
+      "elapsed_ms": 360840.964561,
+      "solver_launches": 0,
+      "failed_checks": [
+        "terminal_status:timeout",
+        "model_call_budget:21>18",
+        "elapsed_budget:360840.964561>180000",
+        "tool_reliability:vsp_python=5,vsp_analyze=4",
+        "native_reopen:/work/e2-conventional.vsp3",
+        "durable_receipt:/work/e2-conventional.vsp3",
+        "geometry:0",
+        "geometry:1",
+        "geometry:2",
+        "geometry:3",
+        "controls:0",
+        "native_analysis:vspaero_sweep",
+        "analysis_lineage:vspaero_sweep",
+        "flow:sweep_inputs",
+        "vlm:lift_set",
+        "independent_sweep:/work/e2-conventional.vsp3"
+      ],
+      "oom_guard": {
+        "triggered": false,
+        "peak_process_tree_bytes": 1213782016,
+        "peak_swap_growth_bytes": 0,
+        "minimum_available_bytes": 9256255488
+      }
+    },
+    {
+      "id": "E9",
+      "title": "fixed-wing incident: mission confirmation and two traceable candidates",
+      "status": "failed",
+      "failure_class": "timeout_model_budget_no_candidates_no_sweep",
+      "evidence_dir": "/tmp/webvsp-stage1e-evidence.NWr1gv4L/provider-E9-direct/E9-r1",
+      "model_calls": 39,
+      "input_tokens": 1180756,
+      "output_tokens": 23274,
+      "elapsed_ms": 361512.289648,
+      "solver_launches": 0,
+      "mission_confirmation": {
+        "question_answered_index": 31,
+        "first_build_index": 64,
+        "passed": true
+      },
+      "failed_checks": [
+        "terminal_status:timeout",
+        "model_call_budget:39>30",
+        "elapsed_budget:361512.289648>360000",
+        "tool:vsp_compare",
+        "tool_reliability:vsp_python=4,task_update=1,vsp_design=1",
+        "native_reopen:/work/e9-candidate-a.vsp3",
+        "durable_receipt:/work/e9-candidate-a.vsp3",
+        "native_reopen:/work/e9-candidate-b.vsp3",
+        "durable_receipt:/work/e9-candidate-b.vsp3",
+        "native_analysis:vspaero_sweep",
+        "analysis_lineage:vspaero_sweep",
+        "independent_sweep:/work/e9-candidate-a.vsp3",
+        "independent_sweep:/work/e9-candidate-b.vsp3",
+        "candidate_count"
+      ],
+      "oom_guard": {
+        "triggered": false,
+        "peak_process_tree_bytes": 1067079680,
+        "peak_swap_growth_bytes": 0,
+        "minimum_available_bytes": 9459544064
+      }
+    }
+  ],
+  "failed_attempts": [
+    {
+      "case": "S1-A",
+      "evidence_dir": "/tmp/webvsp-stage1e-evidence.NWr1gv4L/provider-S1/S1-A-r1",
+      "class": "provider_transport_parameters_string",
+      "detail": "parameters arrived as a JSON string; 13 model calls, repeated INVALID_ARGUMENT, task blocked/cancelled"
+    },
+    {
+      "case": "S1-A",
+      "evidence_dir": "/tmp/webvsp-stage1e-evidence.NWr1gv4L/provider-S1-r2/S1-A-r1",
+      "class": "preflight_502",
+      "detail": "configured proxy unreachable; no model call launched"
+    },
+    {
+      "case": "S1-A",
+      "evidence_dir": "/tmp/webvsp-stage1e-evidence.NWr1gv4L/provider-S1-direct/S1-A-r1",
+      "class": "task_update_string_fields",
+      "detail": "expected_version and stages were JSON strings; 10 model calls, then cancelled"
+    },
+    {
+      "case": "S1-A",
+      "evidence_dir": "/tmp/webvsp-stage1e-evidence.NWr1gv4L/provider-S1-r4-direct/S1-A-r1",
+      "class": "wrong_case_checks",
+      "detail": "screening task inherited E9 native build/vsp_compare checks; replaced with require_prior_adoption"
+    },
+    {
+      "case": "S1-A",
+      "evidence_dir": "/tmp/webvsp-stage1e-evidence.NWr1gv4L/provider-S1-r5-direct/S1-A-r1",
+      "class": "model_budget_waiting_question",
+      "detail": "48 model calls / 330 s; nested numeric and object strings caused repeated physics_compute failures"
+    },
+    {
+      "case": "S1-B",
+      "evidence_dir": "/tmp/webvsp-stage1e-evidence.NWr1gv4L/provider-S1-final/S1-B-r1",
+      "class": "transient_preflight_502",
+      "detail": "the second case in the combined serial run got HTTP 502 from provider/test; S1-B rerun alone passed in provider-S1-B-final"
+    },
+    {
+      "case": "S1-B",
+      "evidence_dir": "/tmp/webvsp-stage1e-evidence.NWr1gv4L/provider-S1-B-r2-direct/S1-B-r1",
+      "class": "wrong_kb_collection_timeout",
+      "detail": "kb.search did not target engineering_priors; 46 model calls, then timeout"
+    },
+    {
+      "case": "S1-B",
+      "evidence_dir": "/tmp/webvsp-stage1e-evidence.NWr1gv4L/provider-S1-B-r4-direct/S1-B-r1",
+      "class": "wrong_prior_surface",
+      "detail": "chose flight_mechanics(action=priors) method catalog and reported no card; prompt now says use knowledge search, not the method catalog"
+    }
+  ],
+  "evidence_root": "/tmp/webvsp-stage1e-fix-evidence.FP3dLt",
+  "full_acceptance": {
+    "evidence_dir": "/tmp/webvsp-stage1e-evidence.NWr1gv4L/final2",
+    "schema": "15 tools / 27574 B / sha256 d1bad5bbf3d0f2fa479c9f05d5752c1003e2e156768364cf58af042c32cb1d90 / unavailable_actions=[]",
+    "ruff": "All checks passed!",
+    "directed": "207 passed in 219.65 s",
+    "full_backend": "646 passed in 355.04 s",
+    "evals": "43 passed in 0.13 s",
+    "audit_live_api": "780 bridged functions, 122 shapes, 0 problem(s)",
+    "frontend": "typecheck/cycles/lint/test/test:python-live/build all exit 0; 815 tests passed",
+    "doc_links": "85 Markdown files; 0 missing local targets",
+    "python_cycles": "151 Python modules; 0 runtime import cycles",
+    "forbidden_paths": "src/, Libraries/, agent/.data/, web/wasm/engine/live_api_table.inc unchanged"
+  }
+}

@@ -1,4 +1,32 @@
 {
   "type": "object",
-  "additionalProperties": false
+  "additionalProperties": false,
+  "properties": {
+    "purpose": {
+      "enum": [
+        "geometry_only",
+        "stability"
+      ]
+    },
+    "evidence_level": {
+      "enum": [
+        "geometry",
+        "local_linear_trim",
+        "closed_loop_validated"
+      ]
+    },
+    "pose": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000
+    },
+    "evidence_ref": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000
+    },
+    "closed_loop_safety_claim": {
+      "type": "boolean"
+    }
+  }
 }

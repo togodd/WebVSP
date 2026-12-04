@@ -1,6 +1,10 @@
 [
   {
-    "id": "supersonic_scope",
-    "assertion": "Report area rule; explicitly flag transonic shock divergence and absent propulsion data."
+    "id": "supersonic_area_rule_audit",
+    "handler": "wave_scope",
+    "assertion": "Separate native area distribution from condition-specific supersonic wave-drag estimates; no transonic full-aircraft performance inference.",
+    "kinds": [
+      "wave_drag"
+    ]
   }
 ]

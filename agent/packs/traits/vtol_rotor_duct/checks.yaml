@@ -1,6 +1,11 @@
 [
   {
-    "id": "duct_symbols",
-    "assertion": "sigma_geom=Ae/Amin is distinct from sigma_duct=Ae/Adisk. Check tip clearance and OEI."
+    "id": "vtol_rotor_duct_audit",
+    "handler": "duct_areas",
+    "assertion": "Keep sourced native inlet/throat/exit/disk areas separate from static duct propulsion assumptions.",
+    "kinds": [
+      "geometry_audit",
+      "propulsion"
+    ]
   }
 ]

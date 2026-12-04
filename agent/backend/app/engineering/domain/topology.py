@@ -10,11 +10,18 @@ class PartRoleNode(Strict):
         "lifting_surface", "control_surface_body", "body_fuselage", "flow_duct",
         "rotor_propulsor", "hinge_joint", "internal_bay", "landing_gear",
         "canopy_fairing", "store_pylon", "structural_boom",
+        "main_wing", "horizontal_tail", "vertical_tail", "canard",
+        "fixed_lift_rotor", "cruise_propulsor",
     ]
     vsp_geom_type: str
     geom_id: str | None = None
     parent_id: str | None = None
     aero_set_role: Literal["thin_lifting", "thick_body", "propulsor", "internal_non_aero"]
+    orientation: Literal["horizontal", "vertical", "axial", "lift"] | None = None
+    position_m: list[float] | None = Field(default=None, min_length=3, max_length=3)
+    span_scale: Positive = 1.
+    area_scale: Positive = 1.
+    controls: list[dict] = Field(default_factory=list)
 
 class KinematicJoint(Strict):
     node_id: str
@@ -59,6 +66,10 @@ class TopologyGraph(Strict):
     joints: list[KinematicJoint] = Field(default_factory=list)
     effectors: list[ControlEffector] = Field(default_factory=list)
     clearance_pairs: list[ClearancePair] = Field(default_factory=list)
+    evidence_scope: Literal["geometry_only"] = "geometry_only"
+    public_sources: list[str] = Field(default_factory=list)
+    unknowns: list[str] = Field(default_factory=list)
+    energy_layout: Literal["unspecified", "single_electric", "multi_source"] = "unspecified"
 
     @model_validator(mode="after")
     def check_part_references(self):

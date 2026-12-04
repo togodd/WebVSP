@@ -1,4 +1,78 @@
 {
   "type": "object",
-  "additionalProperties": false
+  "additionalProperties": false,
+  "properties": {
+    "images": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "projection": {
+            "enum": [
+              "orthographic",
+              "perspective",
+              "unknown"
+            ]
+          },
+          "confirmed": {
+            "type": "boolean"
+          },
+          "scale_m_per_px": {
+            "type": "number",
+            "description": "m/px",
+            "exclusiveMinimum": 0
+          },
+          "reference_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "reference_length_m": {
+            "type": "number",
+            "description": "m",
+            "exclusiveMinimum": 0
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "scale_source": {
+            "type": "string",
+            "minLength": 1
+          },
+          "camera_calibration_ref": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id",
+          "projection",
+          "confirmed",
+          "source"
+        ]
+      },
+      "maxItems": 64
+    },
+    "absolute_dimensions_requested": {
+      "type": "boolean"
+    },
+    "visual_iterations": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 3
+    },
+    "scale_relative_tolerance": {
+      "type": "number",
+      "description": "dimensionless test/measurement tolerance, caller declared",
+      "minimum": 0
+    }
+  }
 }

@@ -1,6 +1,10 @@
 [
   {
     "id": "tilt_kinematics_audit",
-    "assertion": "Declare poses, explicit pairs and transition energy assumptions."
+    "handler": "joint_following",
+    "assertion": "Distinguish fixed lift rotors from movable assemblies; verify declared descendants follow native HINGE poses without reparenting duct rotors.",
+    "kinds": [
+      "geometry_audit"
+    ]
   }
 ]

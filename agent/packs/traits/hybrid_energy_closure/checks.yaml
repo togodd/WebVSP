@@ -1,6 +1,10 @@
 [
   {
     "id": "hybrid_energy_closure_audit",
-    "assertion": "Close fuel and battery mass together with explicit C-rate, reserves and failures."
+    "handler": "mission_energy",
+    "assertion": "Close single or multiple sources with per-segment power allocation; distinguish continuous/peak rating, usable energy and reserves.",
+    "kinds": [
+      "mission_closure"
+    ]
   }
 ]

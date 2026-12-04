@@ -3,7 +3,7 @@ import json
 import hashlib
 from copy import deepcopy
 import numpy as np
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from app.engineering.domain import Strict
 from app.engineering.physics_models import (DuctedFanInput, VortexLiftInput, ControlAllocationInput,
@@ -24,6 +24,22 @@ FUNCTIONS={'ducted_fan':ducted_fan,'vortex_lift':vortex_lift,'mass_cg':mass_cg,
 class PhysicsInput(Strict):
     method: str = Field(min_length=1,max_length=80)
     parameters: dict
+
+    @field_validator('parameters', mode='before')
+    @classmethod
+    def parse_parameters_object(cls, value):
+        # Some providers stringify a free-form object argument. Accept the
+        # JSON object form rather than burning retries on a transport quirk;
+        # the published schema remains an object and the decoded value still
+        # passes the same strict method contract below.
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except json.JSONDecodeError as error:
+                raise ValueError('parameters must be a JSON object, not a string') from error
+        if not isinstance(value, dict):
+            raise ValueError('parameters must be a JSON object')
+        return value
 
 
 def _native_mass(owner,ref):
@@ -153,6 +169,8 @@ def execute(owner,args):
                 'context':'Optional parameters.snapshot_ref binds owned frozen bytes; native mission requires it. Query nested fields with dotted names.'}
     if method not in MODELS: raise ValueError('Unknown physics method; query physics contract')
     payload=dict(args.parameters); ref=payload.pop('snapshot_ref',None)
+    from app.agent3.model_tools import _coerce_wire_arguments
+    payload=_coerce_wire_arguments(MODELS[method].model_json_schema(), payload)
     def invalid_snapshot(reason):
         if method=='mission' and payload.get('prior_bindings'):
             from app.engineering.prior_adoption import PriorAdoptionError
@@ -189,6 +207,15 @@ def execute(owner,args):
     parsed=MODELS[method].model_validate(payload)
     provenance=[]
     task=_task_context(owner)
+    composition=None
+    if task and task.get('locked_packs'):
+        from app.engineering.pack_loader import load_registry
+        packs=load_registry(); packs.verify_locks(task['locked_packs'])
+        composition=packs.load([p['id'] for p in task['locked_packs']])
+        method_id={'vortex_lift':'polhamus_vortex_lift'}.get(method,method)
+        unavailable=[entry for entry in composition['unavailable_methods'] if entry['method']==method_id]
+        if unavailable:
+            raise ValueError('PACK_METHOD_UNAVAILABLE: empty active applicability domain '+json.dumps(unavailable))
     if method=='mission':
         from app.engineering.prior_adoption import ledger_summary
         requested=parsed
@@ -227,13 +254,24 @@ def execute(owner,args):
                                'snapshot_ref':ref})
     else:
         result=mass_cg(parsed,native) if method=='mass_cg' else FUNCTIONS[method](parsed)
-    if 'evidence_item' in result:
-        if task and task.get('locked_packs'):
-            from app.engineering.pack_loader import load_registry
-            from app.engineering.validity import ValidityEngine
-            from app.engineering.domain.evidence import EvidenceItem
-            packs=load_registry(); packs.verify_locks(task['locked_packs'])
-            result['evidence_item']=ValidityEngine(packs.load([p['id'] for p in task['locked_packs']])).assess(EvidenceItem.model_validate(result['evidence_item'])).model_dump(mode='json')
+    if composition is not None:
+        from app.engineering.validity import ValidityEngine
+        from app.engineering.domain.evidence import EvidenceItem
+        selected={pin['id'] for pin in task['locked_packs']}
+        trait_parameters={}
+        if method=='vortex_lift' and 'vortex_lift_delta' in selected:
+            trait_parameters['vortex_lift_delta']={'selected':True,'physics_input':parsed.model_dump(mode='json')}
+            for key in ('coefficient_source','speed_m_s','calibration'):
+                value=parsed.model_dump(mode='json').get(key)
+                if value is not None:
+                    trait_parameters['vortex_lift_delta'][key]=value
+        if method=='mission' and 'hybrid_energy_closure' in selected:
+            from app.engineering.trait_checks import run_checks
+            trait_parameters['hybrid_energy_closure']={'mission_input':(resolved or parsed).model_dump(mode='json')}
+            result['trait_checks']=run_checks(composition,trait_parameters,kind='mission_closure')
+        if 'evidence_item' in result:
+            item=EvidenceItem.model_validate({**result['evidence_item'],'trait_parameters':trait_parameters})
+            result['evidence_item']=ValidityEngine(composition).assess(item).model_dump(mode='json')
     artifact=owner.save('engineering_physics_json',json.dumps(result,allow_nan=False).encode(),
         {'capability':'physics.'+method,'snapshot_sha256':parsed.snapshot_sha256,'native_coupling':provenance,
          **({'context':result['context']} if method=='mission' else {})},ref)
