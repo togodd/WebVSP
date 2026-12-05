@@ -2,6 +2,7 @@ import type { IsolatedEngine } from './engine'
 import type { ModelQueries } from './model'
 import type { IsolatedSweepResult, SweepSettings, SweepRequest } from './types'
 import { expectedFlightCases, expandedAxis, sameFlightCase } from './flightGrid'
+import { readSpanwiseLoads } from './spanwiseLoads'
 import { finite, near } from './utils'
 export async function readSweepResults(
   engine: IsolatedEngine,
@@ -292,19 +293,12 @@ export async function readSweepResults(
     modelName: name,
     rootId,
     cases: rows,
-    spanwise_loads: await Promise.all(childNames.filter(child => child.name === 'VSPAERO_Load').map(async ({ id }) => {
-      // Rotor-only efficiency fields can be undefined on a fixed wing. Read the
-      // native dimensional coordinates and sectional coefficients explicitly.
-      const available = await call<string[]>('liveResultNames', id)
-      const names = ['FC_AoA_', 'FC_Beta_', 'FC_Mach_', 'VortexSheet', 'TrailVort', 'Xavg', 'Yavg', 'Zavg', 'dSpan', 'Chord', 'dArea', 'cl', 'cd', 'cs', 'cx', 'cy', 'cz', 'cmx', 'cmy', 'cmz'].filter(name => available.includes(name))
-      const entries = await Promise.all(names.map(async name => {
-        const { value } = await call<{ value: unknown[] }>('liveResultValues', id, name)
-        if (!Array.isArray(value) || value.some(item => typeof item === 'number' && !finite(item))) throw new Error(`Invalid spanwise load ${name}`)
-        return [name, value] as const
-      }))
-      if (!names.includes('Yavg') || !names.includes('cl')) throw new Error('Missing sectional load coordinates or lift')
-      return { id, fields: Object.fromEntries(entries) }
-    })),
+    spanwise_loads: await readSpanwiseLoads(
+      model,
+      childNames.filter(child => child.name === 'VSPAERO_Load').map(child => child.id),
+      setupReference.sref,
+      setupReference.bref,
+    ),
     reference: setupReference,
     solver: {
       exitCode: 0,

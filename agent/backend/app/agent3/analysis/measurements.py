@@ -27,6 +27,18 @@ def result_fields(record, result_name):
     return {item["name"]: scalar(item.get("value")) for item in rows[0].get("fields", [])}
 
 
+_INERTIA_KEYS = ("Ixx", "Iyy", "Izz", "Ixy", "Ixz", "Iyz")
+_STANDARD_STAB_SUFFIXES = frozenset({"Alpha", "Beta", "Mach", "Total", "U", "p", "q", "r"})
+
+
+def _validated_inertia(raw):
+    if not isinstance(raw, dict):
+        return None
+    if not all(finite(raw.get(k)) for k in _INERTIA_KEYS):
+        return None
+    return {k: float(raw[k]) for k in _INERTIA_KEYS}
+
+
 def mass(record):
     data = record.get("data") or {}
     measured = data.get("mass_properties") or {}
@@ -35,10 +47,38 @@ def mass(record):
     if (units not in {"m", "ft"} or not finite(measured.get("mass_kg")) or measured["mass_kg"] <= 0
             or not isinstance(cg, list) or len(cg) != 3 or not all(map(finite, cg))):
         return None
-    return {"mass_kg": measured["mass_kg"], "cg": cg, "length_unit": units,
-            "inertia_kg_length2": measured.get("inertia_kg_length2"),
-            "approximation": measured.get("approximation"),
-            "wetted_area": (data.get("totals") or {}).get("wet_area")}
+    inertia = _validated_inertia(measured.get("inertia_kg_length2"))
+    components = []
+    for item in (measured.get("components") or []):
+        if not isinstance(item, dict):
+            continue
+        comp_cg = item.get("cg")
+        if (isinstance(item.get("name"), str) and finite(item.get("mass_kg"))
+                and isinstance(comp_cg, list) and len(comp_cg) == 3 and all(map(finite, comp_cg))
+                and finite(item.get("volume"))):
+            comp_inertia = _validated_inertia(item.get("inertia_kg_length2"))
+            components.append({
+                "name": item["name"],
+                "geom_id": item.get("geom_id"),
+                "mass_kg": float(item["mass_kg"]),
+                "cg": [float(c) for c in comp_cg],
+                "volume": float(item["volume"]),
+                **({"inertia_kg_length2": comp_inertia} if comp_inertia else {}),
+            })
+    out = {
+        "mass_kg": float(measured["mass_kg"]),
+        "cg": [float(c) for c in cg],
+        "length_unit": units,
+        "inertia_unit": measured.get("inertia_unit") or (f"kg*{units}^2"),
+        "inertia_kg_length2": inertia,
+        "approximation": measured.get("approximation"),
+        "wetted_area": (data.get("totals") or {}).get("wet_area"),
+    }
+    if finite(measured.get("total_volume")):
+        out["total_volume"] = float(measured["total_volume"])
+    if components:
+        out["components"] = components
+    return out
 
 
 def sweep(record, alpha_deg, required_cl):
@@ -120,4 +160,36 @@ def static_margin(record, reference, flow, aft_cg):
     if not finite(margin) or not match(neutral, observed["xcg"] + margin * observed["cref"]):
         raise ValueError("Native neutral point and static margin disagree")
     return {"status": "pass", "neutral_point": neutral, "static_margin_at_aft_cg": margin,
-            "reference": observed, "finite_difference_cases": len(histories)}
+            "reference": observed, "finite_difference_cases": len(histories),
+            "derivatives": _stability_derivatives(selected, fields)}
+
+
+def _stability_derivatives(selected, fields):
+    if isinstance(selected.get("derivatives"), dict):
+        return selected["derivatives"]
+    def _opt(key):
+        val = scalar(fields.get(key))
+        return float(val) if finite(val) else None
+    static_d = {
+        "CL_alpha": _opt("CL_Alpha"), "CD_alpha": _opt("CD_Alpha"),
+        "CMm_alpha": _opt("CMm_Alpha") if _opt("CMm_Alpha") is not None else _opt("CMy_Alpha"),
+        "CMy_alpha": _opt("CMy_Alpha") if _opt("CMy_Alpha") is not None else _opt("CMm_Alpha"),
+        "CS_beta": _opt("CS_Beta"), "Cl_beta": _opt("CMl_Beta"), "Cn_beta": _opt("CMn_Beta"),
+        "CL_mach": _opt("CL_Mach"), "CD_mach": _opt("CD_Mach"), "CMm_mach": _opt("CMm_Mach"),
+        "X_np": _opt("X_np"), "SM": _opt("SM"),
+    }
+    damping_d = {
+        "Cl_p": _opt("CMl_p"), "Cm_q": _opt("CMm_q") if _opt("CMm_q") is not None else _opt("CMy_q"),
+        "Cn_r": _opt("CMn_r"), "Cl_r": _opt("CMl_r"), "Cn_p": _opt("CMn_p"),
+        "CL_q": _opt("CL_q"), "CD_q": _opt("CD_q"), "CS_p": _opt("CS_p"), "CS_r": _opt("CS_r"),
+    }
+    controls = []
+    for idx, k in enumerate(sorted(k for k in fields if k.startswith("CL_") and k[3:] not in _STANDARD_STAB_SUFFIXES)):
+        g = k[3:]
+        controls.append({
+            "index": idx, "id": None, "name": g,
+            "CL_d": _opt(f"CL_{g}"), "CD_d": _opt(f"CD_{g}"), "CS_d": _opt(f"CS_{g}"),
+            "CMm_d": _opt(f"CMm_{g}") if _opt(f"CMm_{g}") is not None else _opt(f"CMy_{g}"),
+            "CMl_d": _opt(f"CMl_{g}"), "CMn_d": _opt(f"CMn_{g}"),
+        })
+    return {"static": static_d, "damping": damping_d, "control_surfaces": controls}

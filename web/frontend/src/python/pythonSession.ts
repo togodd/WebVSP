@@ -24,7 +24,7 @@ const LIVE_WRITES = new Set([
   'live_parm_set_descript', 'live_parm_set_limits', 'live_clone_geom_vec', 'live_delete_geom_vec',
   'live_copy_paste_set',
   'live_vspaero_kill',
-  'live_api_write', 'native_trim_prepare',
+  'live_api_write', 'live_api_batch', 'native_trim_prepare',
   'live_fea_mesh', 'live_fea_mesh_by_id',
   'live_attribute_set_matrix', 'live_attribute_add',
   'live_add_probe', 'live_add_rst_probe', 'live_add_ruler', 'live_add_protractor',
@@ -248,6 +248,67 @@ export async function runPythonSession(effects: PythonSessionEffects, mode: 'scr
           })
           const packet = `${packed.length};` + packed.map(v => `${encoder.encode(v).length}:${v}`).join('')
           return live('liveApi', fn, `${shape}\x1f${packet}`, 0)
+        }
+        if (op === 'live_api_batch') {
+          const calls = args.calls
+          if (!Array.isArray(calls) || !calls.length || calls.length > 512) {
+            throw new WasmEngineError(400, 'live_api_batch expects 1 to 512 calls', 'not_written')
+          }
+          const encoder = new TextEncoder()
+          const encodePacket = (items: string[]) => `${items.length};` + items.map(v => `${encoder.encode(v).length}:${v}`).join('')
+          const reqStr = (obj: Record<string, unknown>, key: string) => {
+            const v = obj[key]
+            if (typeof v !== 'string' || !v) throw new WasmEngineError(400, `Invalid batch ${key}`, 'not_written')
+            return v
+          }
+          const reqNum = (obj: Record<string, unknown>, key: string) => {
+            const v = obj[key]
+            if (typeof v !== 'number' || !Number.isFinite(v)) throw new WasmEngineError(400, `Invalid batch ${key}`, 'not_written')
+            return String(v)
+          }
+          const encodedCalls = calls.map((raw, idx) => {
+            if (!raw || typeof raw !== 'object') throw new WasmEngineError(400, `Invalid batch entry ${idx}`, 'not_written')
+            const entry = raw as Record<string, unknown>
+            const subOp = reqStr(entry, 'op')
+            if (subOp === 'live_parm_get') return encodePacket(['liveParmGet', reqStr(entry, 'geom_id'), reqStr(entry, 'key'), '0'])
+            if (subOp === 'live_parm_set') return encodePacket(['liveParmSet', reqStr(entry, 'geom_id'), reqStr(entry, 'key'), reqNum(entry, 'value')])
+            if (subOp === 'live_parm_set_by_id') return encodePacket(['liveParmSetById', reqStr(entry, 'parm_id'), '', reqNum(entry, 'value')])
+            if (subOp === 'live_parm_set_update') return encodePacket(['liveParmSetUpdate', reqStr(entry, 'parm_id'), '', reqNum(entry, 'value')])
+            if (subOp === 'live_parm_value_by_id') return encodePacket(['liveParmValueById', reqStr(entry, 'parm_id'), '', '0'])
+            if (subOp === 'live_parm_find') return encodePacket(['liveParmFind', reqStr(entry, 'container_id'), reqStr(entry, 'key'), '0'])
+            if (subOp === 'live_parm_info') return encodePacket(['liveParmInfo', reqStr(entry, 'parm_id'), '', '0'])
+            if (subOp === 'live_parm_limits') return encodePacket(['liveParmLimits', reqStr(entry, 'parm_id'), '', '0'])
+            if (subOp === 'live_parm_active') return encodePacket(['liveParmActive', reqStr(entry, 'parm_id'), '', '0'])
+            if (subOp === 'live_parm_name') return encodePacket(['liveParmName', reqStr(entry, 'parm_id'), '', '0'])
+            if (subOp === 'live_parm_group') return encodePacket(['liveParmGroup', reqStr(entry, 'parm_id'), '', '0'])
+            if (subOp === 'live_parm_display_group') return encodePacket(['liveParmDisplayGroup', reqStr(entry, 'parm_id'), '', '0'])
+            if (subOp === 'live_set_geom_name') return encodePacket(['liveSetGeomName', reqStr(entry, 'geom_id'), reqStr(entry, 'name'), '0'])
+            if (subOp === 'live_update') return encodePacket(['liveUpdate', '', '', '0'])
+            if (subOp === 'live_update_geom') return encodePacket(['liveUpdateGeom', reqStr(entry, 'geom_id'), '', '0'])
+            if (subOp === 'live_set_geom_parent') return encodePacket(['liveSetGeomParent', reqStr(entry, 'geom_id'), typeof entry.parent_id === 'string' ? entry.parent_id : '', '0'])
+            if (subOp === 'live_set_set_flag') return encodePacket(['liveSetSetFlag', reqStr(entry, 'geom_id'), entry.flag ? '1' : '0', reqNum(entry, 'set_index')])
+            if (subOp === 'live_set_set_name') return encodePacket(['liveSetSetName', '', reqStr(entry, 'name'), reqNum(entry, 'index')])
+            if (subOp === 'live_xsec_set_width_height') return encodePacket(['liveXSecSetWidthHeight', reqStr(entry, 'xsec_id'), reqNum(entry, 'height'), reqNum(entry, 'width')])
+            if (subOp === 'live_change_xsec_shape') return encodePacket(['liveChangeXSecShape', reqStr(entry, 'xsec_id'), reqNum(entry, 'shape'), '0'])
+            if (subOp === 'live_xsec_shape') return encodePacket(['liveXSecShape', reqStr(entry, 'xsec_id'), '', '0'])
+            if (subOp === 'live_xsec_width') return encodePacket(['liveXSecWidth', reqStr(entry, 'xsec_id'), '', '0'])
+            if (subOp === 'live_xsec_height') return encodePacket(['liveXSecHeight', reqStr(entry, 'xsec_id'), '', '0'])
+            if (subOp === 'live_xsec_parm') return encodePacket(['liveXSecParm', reqStr(entry, 'xsec_id'), reqStr(entry, 'name'), '0'])
+            if (subOp === 'live_api' || subOp === 'live_api_write') {
+              const fn = reqStr(entry, 'fn'), shape = reqStr(entry, 'shape'), values = entry.args
+              if (!Array.isArray(values) || values.length > 8) throw new WasmEngineError(400, `Invalid batch API args at ${idx}`, 'not_written')
+              const packed = values.map(value => {
+                if (typeof value === 'string') return value
+                if (typeof value === 'boolean') return value ? '1' : '0'
+                if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+                if (Array.isArray(value)) return value.map(e => Array.isArray(e) ? e.join(',') : String(e)).join('\n')
+                throw new WasmEngineError(400, `Invalid batch API argument at ${idx}`, 'not_written')
+              })
+              return encodePacket(['liveApi', fn, `${shape}\x1f${encodePacket(packed)}`, '0'])
+            }
+            throw new WasmEngineError(400, `Unsupported batch operation: ${subOp}`, 'not_written')
+          })
+          return live('liveApiBatch', '', encodePacket(encodedCalls), 0)
         }
         if (op === 'live_vspaero_settings_id') return live('liveVSPAEROSettingsID')
         if (op === 'live_vspaero_ref_wing') return live('liveVSPAERORefWing')

@@ -1,0 +1,247 @@
+"""Core native OpenVSP helpers, readback primitives, and batch execution context."""
+from __future__ import annotations
+
+from contextlib import nullcontext
+import difflib
+import math
+import sys
+
+import openvsp as _openvsp
+
+
+class _VspProxy:
+    def _target(self):
+        facade = sys.modules.get("vspkit")
+        return getattr(facade, "vsp", _openvsp) if facade is not None else _openvsp
+
+    def __getattr__(self, name):
+        return getattr(self._target(), name)
+
+    def __dir__(self):
+        return dir(self._target())
+
+
+vsp = _VspProxy()
+
+
+def _api(name):
+    fn = getattr(vsp, name, None)
+    if fn is None:
+        matches = difflib.get_close_matches(name, dir(vsp), n=5, cutoff=0.55)
+        hint = (" Did you mean: " + ", ".join(matches)) if matches else ""
+        raise AttributeError("openvsp has no %s.%s" % (name, hint))
+    return fn
+
+
+def _vspaero_settings_id():
+    fn = getattr(vsp, "GetVSPAEROSettingsID", None)
+    return fn() if callable(fn) else vsp.FindContainer("VSPAEROSettings", 0)
+
+
+def _batch_active():
+    fn = getattr(vsp, "_batch_active", None)
+    return bool(fn()) if callable(fn) else False
+
+
+def batch():
+    """Buffer consecutive independent OpenVSP calls into liveApiBatch RPCs.
+
+    On Pyodide/WASM, collapses cross-thread Atomics.wait round-trips into single
+    engine turns while preserving sequential consistency and error reporting.
+    On native/desktop OpenVSP, degrades seamlessly to direct native execution.
+    """
+    fn = getattr(vsp, "batch", None)
+    return fn() if callable(fn) else nullcontext()
+
+
+def _symmetry_mask(sym):
+    aliases = {'x': 'xz', 'y': 'xy', 'z': 'yz'}
+    normalized = aliases.get(str(sym).strip().lower(), str(sym).strip().lower())
+    masks = {'none': 0, 'xz': vsp.SYM_XZ, 'xy': vsp.SYM_XY, 'yz': vsp.SYM_YZ}
+    if normalized not in masks:
+        raise ValueError('sym must be none, x/xz, y/xy or z/yz')
+    return normalized, masks[normalized]
+
+
+def _unwrap_geom_id(item):
+    if isinstance(item, dict) and isinstance(item.get('geom_id'), str):
+        return item['geom_id']
+    return item
+
+
+def _geometry_copies(geom_id):
+    mains = _api("GetNumMainSurfs")(geom_id)
+    total = _api("GetTotalNumSurfs")(geom_id)
+    if not isinstance(mains, int) or not isinstance(total, int) or mains <= 0 or total < mains:
+        raise ValueError('Could not read native symmetry copy count')
+    return total // mains
+
+
+def _set(geom_id, name, group, value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError('A finite numeric parameter value is required')
+    val = float(value)
+    if _batch_active() and hasattr(vsp, "_batch_execute"):
+        vsp.SetParmVal(geom_id, name, group, val)
+        return val
+    parm = _api("FindParm")(geom_id, name, group)
+    if not parm:
+        raise ValueError("native parameter not found: %s/%s" % (group, name))
+    _api("SetParmValUpdate")(parm, val)
+    actual = _api("GetParmVal")(parm)
+    if not isinstance(actual, (int, float)) or abs(actual - val) > 1e-6 * max(1.0, abs(val)):
+        raise ValueError("native readback mismatch for %s/%s: requested %s, got %s" % (group, name, val, actual))
+    return actual
+
+
+def _set_many(geom_id, items, *, update=True, verify=True):
+    """Write a sequence of (name, group, value) tuples and verify native readback."""
+    validated = []
+    for name, group, value in items:
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise ValueError('A finite numeric parameter value is required for %s/%s' % (group, name))
+        validated.append((name, group, float(value)))
+    if not validated:
+        return {}
+    if _batch_active() and hasattr(vsp, "_batch_execute"):
+        pids = vsp._batch_execute([
+            {'op': 'live_parm_find', 'container_id': geom_id, 'key': '%s\x1f%s' % (group, name)}
+            for name, group, _ in validated
+        ])
+        for (name, group, _), pid in zip(validated, pids):
+            if not pid:
+                raise ValueError("native parameter not found: %s/%s" % (group, name))
+        calls = [
+            {'op': 'live_parm_set_update' if update else 'live_parm_set_by_id', 'parm_id': pid, 'value': val}
+            for pid, (_, _, val) in zip(pids, validated)
+        ]
+        if verify:
+            calls.extend({'op': 'live_parm_value_by_id', 'parm_id': pid} for pid in pids)
+        res = vsp._batch_execute(calls)
+        offset = len(validated)
+        out = {}
+        for i, (name, group, val) in enumerate(validated):
+            actual = res[offset + i] if verify else res[i]
+            if verify and (not isinstance(actual, (int, float)) or abs(actual - val) > 1e-6 * max(1.0, abs(val))):
+                raise ValueError("native readback mismatch for %s/%s: requested %s, got %s" % (group, name, val, actual))
+            out[(group, name)] = actual
+        return out
+    out = {}
+    for name, group, val in validated:
+        out[(group, name)] = _set(geom_id, name, group, val)
+    return out
+
+
+def _get(geom_id, name, group):
+    parm = _api("FindParm")(geom_id, name, group)
+    return _api("GetParmVal")(parm) if parm else None
+
+
+def _get_many(geom_id, items):
+    """Read a sequence of (name, group) pairs in minimal bridge round-trips."""
+    pairs = list(items)
+    if not pairs:
+        return {}
+    if _batch_active() and hasattr(vsp, "_batch_execute"):
+        find_calls = [
+            {'op': 'live_parm_find', 'container_id': geom_id, 'key': '%s\x1f%s' % (group, name)}
+            for name, group in pairs
+        ]
+        parm_ids = vsp._batch_execute(find_calls)
+        present = [(i, pid) for i, pid in enumerate(parm_ids) if pid]
+        values = {}
+        if present:
+            read_calls = [{'op': 'live_parm_value_by_id', 'parm_id': pid} for _, pid in present]
+            read_vals = vsp._batch_execute(read_calls)
+            for (idx, _), val in zip(present, read_vals):
+                values[idx] = val
+        return {(group, name): values.get(i) for i, (name, group) in enumerate(pairs)}
+    return {(group, name): _get(geom_id, name, group) for name, group in pairs}
+
+
+def _parm(container, name, group):
+    parm = _api("FindParm")(container, name, group)
+    if not parm:
+        raise ValueError("native parameter not found: %s/%s" % (group, name))
+    return parm
+
+
+def _write_parm(parm, value):
+    if not parm or isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value):
+        raise ValueError('Missing parameter or non-finite value')
+    val = float(value)
+    vsp.SetParmValUpdate(parm, val)
+    actual = vsp.GetParmVal(parm)
+    if not math.isclose(actual, val, rel_tol=1e-6, abs_tol=1e-8):
+        raise ValueError('Native parameter readback differs: %s != %s' % (actual, val))
+    return actual
+
+
+def _write_parms_many(pairs, *, update=True, verify=True):
+    """Write (parm_id, value) pairs in one batch and verify readback."""
+    validated = []
+    for parm, value in pairs:
+        if not parm or isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value):
+            raise ValueError('Missing parameter or non-finite value')
+        validated.append((parm, float(value)))
+    if not validated:
+        return []
+    if _batch_active() and hasattr(vsp, "_batch_execute"):
+        calls = [
+            {'op': 'live_parm_set_update' if update else 'live_parm_set_by_id', 'parm_id': p, 'value': v}
+            for p, v in validated
+        ]
+        if verify:
+            calls.extend({'op': 'live_parm_value_by_id', 'parm_id': p} for p, _ in validated)
+        res = vsp._batch_execute(calls)
+        offset = len(validated)
+        actuals = res[offset:] if verify else res[:len(validated)]
+        if verify:
+            for (_, val), actual in zip(validated, actuals):
+                if not math.isclose(actual, val, rel_tol=1e-6, abs_tol=1e-8):
+                    raise ValueError('Native parameter readback differs: %s != %s' % (actual, val))
+        return actuals
+    actuals = []
+    for parm, val in validated:
+        vsp.SetParmVal(parm, val)
+    if update:
+        _api("Update")()
+    for parm, val in validated:
+        actual = vsp.GetParmVal(parm)
+        if verify and not math.isclose(actual, val, rel_tol=1e-6, abs_tol=1e-8):
+            raise ValueError('Native parameter readback differs: %s != %s' % (actual, val))
+        actuals.append(actual)
+    return actuals
+
+
+def _section(geom_id, index):
+    surf = _api("GetXSecSurf")(geom_id, 0)
+    return _api("GetXSec")(surf, index)
+
+
+def _new_geometry(kind, name, parent="", symmetry=0):
+    if not isinstance(parent, str) or parent and parent not in vsp.FindGeoms():
+        raise ValueError('parent must be an existing geometry ID or an empty string')
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError('A geometry name is required')
+    geom = vsp.AddGeom(kind, parent)
+    if not geom:
+        raise ValueError('Native AddGeom failed: ' + kind)
+    try:
+        actual = vsp.GetGeomParent(geom)
+        if actual != parent and (parent or actual not in ('', 'NONE')):
+            raise ValueError('Native geometry parent differs: %s != %s' % (actual, parent))
+        vsp.SetGeomName(geom, name)
+        if vsp.GetGeomName(geom) != name:
+            raise ValueError('Native geometry name differs')
+        init_parms = [('Sym_Planar_Flag', 'Sym', symmetry)]
+        if parent:
+            init_parms.extend([
+                ('Trans_Attach_Flag', 'Attach', vsp.ATTACH_TRANS_COMP),
+                ('Rots_Attach_Flag', 'Attach', vsp.ATTACH_ROT_COMP),
+            ])
+        _set_many(geom, init_parms)
+    except Exception:
+        vsp.DeleteGeom(geom)
+        raise
+    return geom

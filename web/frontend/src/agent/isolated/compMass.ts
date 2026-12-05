@@ -89,13 +89,61 @@ export async function computeCompMass(
     const massScale = options.mass_mode === 'stored' && options.stored_mass_unit === 'lbm' ? .45359237 : 1
     const mass = (await numbers(massId, 'Total_Mass'))[0] * massScale
     const cg = (await values<number[]>(massId, 'Total_CG'))[0]
-    if (!finite(mass) || mass <= 0 || cg.length !== 3 || !cg.every(finite)) throw new Error('Invalid native mass/CG')
-    const inertia = Object.fromEntries(await Promise.all(['Ixx','Iyy','Izz','Ixy','Ixz','Iyz'].map(async k => [k, (await numbers(massId, `Total_${k}`))[0] * massScale])))
-    output.mass_properties = { mass_kg: mass, cg, inertia_kg_length2: inertia,
-      component_masses_kg: (await numbers(massId, 'Comp_Mass')).map(value => value * massScale),
+    const totalVolume = (await numbers(massId, 'Total_Volume'))[0]
+    if (!finite(mass) || mass <= 0 || cg.length !== 3 || !cg.every(finite) || !finite(totalVolume) || totalVolume < 0)
+      throw new Error('Invalid native mass/CG')
+    const inertiaKeys = ['Ixx', 'Iyy', 'Izz', 'Ixy', 'Ixz', 'Iyz'] as const
+    const inertia = Object.fromEntries(await Promise.all(inertiaKeys.map(async k => [k, (await numbers(massId, `Total_${k}`))[0] * massScale])))
+    const compMasses = (await numbers(massId, 'Comp_Mass')).map(value => value * massScale)
+    const compNames = await values<string>(massId, 'Comp_Name')
+    const compIds = await values<string>(massId, 'Comp_ID')
+    const compCgs = await values<number[]>(massId, 'Comp_CG')
+    const compVols = await numbers(massId, 'Comp_Vol')
+    const compInertiaCols = Object.fromEntries(
+      await Promise.all(inertiaKeys.map(async k => [k, (await numbers(massId, `Comp_${k}`)).map(value => value * massScale)])),
+    ) as Record<typeof inertiaKeys[number], number[]>
+    if (
+      compNames.length !== compMasses.length ||
+      compIds.length !== compMasses.length ||
+      compCgs.length !== compMasses.length ||
+      compVols.length !== compMasses.length ||
+      inertiaKeys.some(k => compInertiaCols[k].length !== compMasses.length)
+    ) {
+      throw new Error('Native MassProp component arrays disagree')
+    }
+    const massComponents = compNames.map((name, i) => {
+      const compCg = compCgs[i]
+      if (!Array.isArray(compCg) || compCg.length !== 3 || !compCg.every(finite))
+        throw new Error(`Invalid native component CG for ${name}`)
+      return {
+        name,
+        geom_id: compIds[i],
+        mass_kg: compMasses[i],
+        cg: [compCg[0], compCg[1], compCg[2]] as [number, number, number],
+        volume: compVols[i],
+        inertia_kg_length2: {
+          Ixx: compInertiaCols.Ixx[i],
+          Iyy: compInertiaCols.Iyy[i],
+          Izz: compInertiaCols.Izz[i],
+          Ixy: compInertiaCols.Ixy[i],
+          Ixz: compInertiaCols.Ixz[i],
+          Iyz: compInertiaCols.Iyz[i],
+        },
+      }
+    })
+    output.mass_properties = {
+      mass_kg: mass,
+      cg,
+      total_volume: totalVolume,
+      length_unit: options.length_unit,
+      inertia_unit: options.length_unit === 'ft' ? 'kg*ft^2' : options.length_unit === 'm' ? 'kg*m^2' : 'kg*native^2',
+      inertia_kg_length2: inertia,
+      component_masses_kg: compMasses,
+      components: massComponents,
       approximation: options.mass_mode === 'stored'
         ? `Native stored solid/shell and point mass properties, interpreting model mass units as ${options.stored_mass_unit}. No equipment, fuel or payload budget is inferred.`
-        : 'Effective homogeneous solid densities override stored shell/material settings in this Worker only. Stored point masses are excluded. No equipment, fuel or payload budget is inferred.' }
+        : 'Effective homogeneous solid densities override stored shell/material settings in this Worker only. Stored point masses are excluded. No equipment, fuel or payload budget is inferred.',
+    }
   }
   return output
 }

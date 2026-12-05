@@ -8,6 +8,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'src/python/python'))
 sys.modules.setdefault('openvsp', types.ModuleType('openvsp'))
 import vspkit
+import vspkit_inspect
 
 
 class Discovery(unittest.TestCase):
@@ -18,7 +19,7 @@ class Discovery(unittest.TestCase):
                           side_effect=[native, [{**native[0], 'value': 4.}], None]) as bulk:
             self.assertEqual(vspkit.find_parms('wing', 'SPAN'), native)
             self.assertEqual(vspkit.find_parms('wing', 'span')[0]['value'], 4.)
-            with patch.object(vspkit, '_api', return_value=lambda geom: []):
+            with patch.object(vspkit_inspect, '_api', return_value=lambda geom: []):
                 self.assertEqual(vspkit.find_parms('wing'), [])
         self.assertEqual(bulk.call_args_list[0].args, ('wing', 'span'))
 
@@ -31,7 +32,7 @@ class Discovery(unittest.TestCase):
             'GetParmActiveFlag': lambda p: p == 'panel',
             'GetParmVal': lambda p: 1.,
         }
-        with patch.object(vspkit, '_api', side_effect=api.__getitem__):
+        with patch.object(vspkit_inspect, '_api', side_effect=api.__getitem__):
             rows = vspkit.find_parms('wing', 'span')
         self.assertEqual([r['display_group'] for r in rows], ['XSec_0', 'XSec_1'])
         self.assertEqual([r['active'] for r in rows], [False, True])

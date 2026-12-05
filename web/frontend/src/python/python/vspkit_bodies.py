@@ -1,0 +1,243 @@
+"""Native propulsion, pod/boom, mass-properties, and hierarchy translation helpers."""
+from __future__ import annotations
+
+import math
+
+from vspkit_core import (
+    _api,
+    _batch_active,
+    _geometry_copies,
+    _get,
+    _get_many,
+    _new_geometry,
+    _parm,
+    _set,
+    _set_many,
+    _unwrap_geom_id,
+    _write_parm,
+    _write_parms_many,
+    vsp,
+)
+
+
+def configure_actuator_disk(geom_id, rpm, ct, cp):
+    """Steady actuator disk, coefficients use native VSPAERO conventions."""
+    if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in (rpm, ct, cp)) or rpm == 0:
+        raise ValueError('Finite nonzero rpm and finite ct/cp required')
+    _set(geom_id, 'PropMode', 'Design', vsp.PROP_DISK)
+    vsp.Update()
+    disk = vsp.FindActuatorDiskByGeom(geom_id, 0)
+    if not disk or vsp.GetActuatorDiskGeomID(disk) != geom_id:
+        raise ValueError('Native actuator disk was not created in the active geometry sets')
+    diameter = _get(geom_id, 'Diameter', 'Design')
+    if diameter is None or not math.isfinite(diameter) or diameter <= 0:
+        raise ValueError('Propeller geometry has no positive native diameter')
+    values = {'RotorDiameter': diameter, 'RotorRPM': rpm, 'RotorCT': ct, 'RotorCP': cp}
+    actual = {name: _write_parm(_parm(disk, name, 'Rotor'), value) for name, value in values.items()}
+    if not math.isclose(actual['RotorDiameter'], diameter, rel_tol=1e-6, abs_tol=1e-9):
+        raise ValueError('Actuator disk diameter did not match its propeller geometry')
+    return {'disk_id': disk, **actual}
+
+
+def add_prop(name, diameter, blades=2, x=0.0, y=0.0, z=0.0, normal=(1, 0, 0),
+             rpm=None, ct=None, cp=None, parent=""):
+    """Create a propeller with a parent-local normal and optional prescribed actuator disk."""
+    if not math.isfinite(diameter) or diameter <= 0 or not isinstance(blades, int) or blades < 1:
+        raise ValueError('Positive diameter and integer blade count required')
+    if any(v is not None for v in (rpm, ct, cp)) and any(v is None for v in (rpm, ct, cp)):
+        raise ValueError('Actuator disk requires explicit rpm, ct and cp together')
+    axis = {'x': (1, 0, 0), 'y': (0, 1, 0), 'z': (0, 0, 1)}.get(normal.lower()) if isinstance(normal, str) else normal
+    if not isinstance(axis, (list, tuple)) or len(axis) != 3:
+        raise ValueError('Propeller normal must be one of x/y/z or a three-value vector')
+    nx, ny, nz = (float(value) for value in axis)
+    if not all(math.isfinite(v) for v in (nx, ny, nz)) or nx * nx + ny * ny + nz * nz == 0:
+        raise ValueError('A finite nonzero propeller normal is required')
+    g = _new_geometry("PROP", name, parent)
+    items = [
+        ("Diameter", "Design", float(diameter)),
+        ("NumBlade", "Design", int(blades)),
+        ("Y_Rel_Rotation", "XForm", -math.degrees(math.atan2(nz, math.hypot(nx, ny)))),
+        ("Z_Rel_Rotation", "XForm", math.degrees(math.atan2(ny, nx))),
+    ]
+    for key, value in (("X_Rel_Location", x), ("Y_Rel_Location", y), ("Z_Rel_Location", z)):
+        if value:
+            items.append((key, "XForm", float(value)))
+    _set_many(g, items)
+    _api("Update")()
+    result = {"geom_id": g, "id": g, "name": name}
+    if rpm is not None:
+        result['actuator_disk'] = configure_actuator_disk(g, rpm, ct, cp)
+    return result
+
+
+def set_mass_props(geom_id, mass_kg=None, density=None, mass_area=None, cg=None,
+                   shell=False, inertia=None):
+    """Set stored point or distributed mass and verify every native readback."""
+    geom_id = _unwrap_geom_id(geom_id)
+    copies = _geometry_copies(geom_id)
+    if isinstance(mass_kg, bool) or mass_kg is not None and (
+        not isinstance(mass_kg, (int, float)) or not math.isfinite(mass_kg) or mass_kg <= 0
+    ):
+        raise ValueError('mass_kg must be a positive finite component mass')
+    if density is not None and mass_kg is not None:
+        raise ValueError('Use either whole-component mass_kg or distributed density, not both')
+    if mass_area is not None and (mass_kg is not None or density is not None):
+        raise ValueError('mass_area is mutually exclusive with mass_kg and density')
+    if density is None and mass_area is None and mass_kg is None:
+        raise ValueError('Provide mass_kg, density or mass_area')
+    if mass_kg is None and shell and mass_area is None:
+        raise ValueError('shell=True requires mass_area; Volume density uses shell=False')
+    if mass_area is not None:
+        shell = True
+    for label, value in (('density', density), ('mass_area', mass_area)):
+        if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0):
+            raise ValueError('%s must be a positive finite native value' % label)
+    requests = {}
+    if mass_kg is not None:
+        requests.update(PointMass=mass_kg / copies, Density=0.0, Mass_Area=0.0, Shell_Flag=0.0)
+    elif density is not None:
+        requests.update(PointMass=0.0, Density=density, Shell_Flag=1.0 if shell else 0.0)
+    else:
+        requests.update(PointMass=0.0, Mass_Area=mass_area, Shell_Flag=1.0)
+    if cg is not None:
+        vec = [cg.get(axis) for axis in ('x', 'y', 'z')] if isinstance(cg, dict) else cg
+        if not isinstance(vec, (list, tuple)) or len(vec) != 3 or any(isinstance(i, bool) or not isinstance(i, (int, float)) or not math.isfinite(i) for i in vec):
+            raise ValueError('cg needs three finite native values')
+        for axis, item in zip(('x', 'y', 'z'), vec):
+            requests['CG' + axis] = float(item)
+    if inertia is not None:
+        names = ('Ixx', 'Iyy', 'Izz', 'Ixy', 'Ixz', 'Iyz')
+        if isinstance(inertia, dict) and set(inertia) != set(names):
+            raise ValueError('inertia needs Ixx,Iyy,Izz,Ixy,Ixz,Iyz')
+        vals = [inertia[name] for name in names] if isinstance(inertia, dict) else inertia
+        if not isinstance(vals, (list, tuple)) or len(vals) != 6 or any(isinstance(i, bool) or not isinstance(i, (int, float)) or not math.isfinite(i) for i in vals):
+            raise ValueError('inertia needs Ixx,Iyy,Izz,Ixy,Ixz,Iyz')
+        requests.update(dict(zip(names, (float(item) for item in vals))))
+    if _batch_active():
+        written = _set_many(geom_id, [(n, 'Mass_Props', v) for n, v in requests.items()])
+        actual = {n: written[('Mass_Props', n)] for n in requests}
+    else:
+        parameters = {name: _parm(geom_id, name, 'Mass_Props') for name in requests}
+        actuals = _write_parms_many([(parm, requests[name]) for name, parm in parameters.items()])
+        actual = dict(zip(parameters.keys(), actuals))
+    return {
+        'geom_id': geom_id, 'copies': copies,
+        'point_mass_per_copy': actual.get('PointMass'),
+        'total_point_mass': actual.get('PointMass', 0.0) * copies,
+        'density': actual.get('Density'), 'mass_area': actual.get('Mass_Area'),
+        'shell': bool(actual.get('Shell_Flag', 0)),
+        'cg': [actual.get('CGx', 0.0), actual.get('CGy', 0.0), actual.get('CGz', 0.0)],
+        'units': 'Native model mass and length units; component mass is divided across symmetry copies.',
+    }
+
+
+def add_pod(name, length, max_width, x=0.0, y=0.0, z=0.0, parent=""):
+    """Create a native streamlined pod with an optional parent-relative pose."""
+    if any(not math.isfinite(value) or value <= 0 for value in (length, max_width)):
+        raise ValueError('Pod length and maximum width must be finite and positive')
+    g = _new_geometry("POD", name, parent)
+    items = [("Length", "Design", float(length)), ("FineRatio", "Design", float(length) / float(max_width))]
+    for key, value in (("X_Rel_Location", x), ("Y_Rel_Location", y), ("Z_Rel_Location", z)):
+        if value:
+            items.append((key, "XForm", float(value)))
+    _set_many(g, items)
+    _api("Update")()
+    return {"geom_id": g, "id": g, "name": name}
+
+
+add_boom = add_pod
+
+
+def _direct_children(geom_id):
+    try:
+        return [str(child) for child in (_api('GetGeomChildren')(geom_id) or [])]
+    except Exception:
+        return []
+
+
+def _descendants(geom_id):
+    result, pending, seen = [], list(_direct_children(geom_id)), set()
+    while pending:
+        child = pending.pop(0)
+        if child in seen:
+            raise ValueError('Native geometry hierarchy contains a cycle at %s' % child)
+        seen.add(child)
+        result.append(child)
+        pending.extend(_direct_children(child))
+    return result
+
+
+def _xform_readback(geom_id):
+    names = ('X_Rel_Location', 'Y_Rel_Location', 'Z_Rel_Location',
+             'X_Rel_Rotation', 'Y_Rel_Rotation', 'Z_Rel_Rotation')
+    reads = _get_many(geom_id, [(n, 'XForm') for n in names])
+    return {n: reads[('XForm', n)] for n in names}
+
+
+def _bbox_readback(geom_id):
+    try:
+        lower = _api('GetGeomBBoxMin')(geom_id, 0, True)
+        upper = _api('GetGeomBBoxMax')(geom_id, 0, True)
+        return {'min': [float(value) for value in lower],
+                'max': [float(value) for value in upper], 'scope': 'main_surface_0'}
+    except Exception:
+        return None
+
+
+def translate_geometry(geom_id, dx=0.0, dy=0.0, dz=0.0, include_details=False):
+    """Translate one native geometry and report attached descendants unchanged in topology."""
+    if geom_id not in set(_api('FindGeoms')()):
+        raise ValueError('translate_geometry needs a geom_id from model_summary/FindGeoms')
+    deltas = {'X_Rel_Location': float(dx), 'Y_Rel_Location': float(dy), 'Z_Rel_Location': float(dz)}
+    if not all(math.isfinite(value) for value in deltas.values()):
+        raise ValueError('Translation values must be finite')
+    if not any(deltas.values()):
+        raise ValueError('Provide a nonzero translation')
+    try:
+        parent = str(_api('GetGeomParent')(geom_id) or '')
+    except Exception:
+        parent = ''
+    descendants = _descendants(geom_id)
+    topology = {child: _direct_children(child) for child in descendants}
+    before = {child: {'xform': _xform_readback(child), 'bbox': _bbox_readback(child)} for child in descendants}
+    requested, parameters = {}, {}
+    for name, delta in deltas.items():
+        parameter = _parm(geom_id, name, 'XForm')
+        current = _api('GetParmVal')(parameter)
+        if not isinstance(current, (int, float)) or not math.isfinite(current):
+            raise ValueError('Native %s is not a finite translation' % name)
+        requested[name] = current + delta
+        parameters[name] = parameter
+    actuals = _write_parms_many([(p, requested[n]) for n, p in parameters.items()])
+    actual = dict(zip(parameters.keys(), actuals))
+    try:
+        after_parent = str(_api('GetGeomParent')(geom_id) or '')
+    except Exception:
+        after_parent = ''
+    if parent != after_parent or topology != {child: _direct_children(child) for child in descendants}:
+        raise ValueError('Native geometry topology changed during translation')
+    expected_bbox_delta = [float(dx), float(dy), float(dz)]
+    descendant_rows = []
+    for child in descendants:
+        after = {'xform': _xform_readback(child), 'bbox': _bbox_readback(child)}
+        before_bbox, after_bbox = before[child]['bbox'], after['bbox']
+        followed, actual_delta = None, None
+        if before_bbox and after_bbox:
+            actual_delta = [after_bbox['min'][axis] - before_bbox['min'][axis] for axis in range(3)]
+            followed = all(math.isclose(actual_delta[axis], expected_bbox_delta[axis], rel_tol=1e-6, abs_tol=1e-7) for axis in range(3))
+        row = {'geom_id': child, 'bbox_delta': actual_delta, 'followed_parent': followed}
+        if include_details:
+            row.update(before=before[child], after=after)
+        descendant_rows.append(row)
+    followed_rows = [row for row in descendant_rows if row['followed_parent'] is True]
+    unfollowed_ids = [row['geom_id'] for row in descendant_rows if row['followed_parent'] is not True]
+    return {
+        'geom_id': geom_id, 'requested_delta': {'x': float(dx), 'y': float(dy), 'z': float(dz)},
+        'location': actual, 'parent_id': parent, 'descendant_geometries': followed_rows,
+        'followed_count': len(followed_rows), 'unfollowed_descendant_ids': unfollowed_ids,
+        'descendant_policy': (
+            'Only listed descendant_geometries followed the native translation. '
+            'unfollowed_descendant_ids retained their native transforms and must not be moved manually.'
+        ),
+        'topology_preserved': True,
+    }

@@ -2,13 +2,14 @@
 
 **平台目标**：从第一性原理打造通用、专业、低耦合高内聚、且与 WebVSP 传统 OpenVSP 3.55.0 深度融合的 AI 赋能飞机概念设计平台。浏览器中的 **OpenVSP 3.55.0 C++/WASM 引擎、FLTK 镜像、3D 视口、VSPAERO ADB 查看器、Pyodide Python WASM 控制台**，可选的 **Linux 原生多核 OpenMP Sidecar**，以及后端 **极简 CodeAct Agent（≤ 9 工具 / ≤ 9 KB）** 构成统一全栈系统：不造轮子、不绑死机型、全栈释放原生引擎与开源航空生态能力，验证体系彻底收口为真实端到端 E2E。
 
-## 进展基线（截至 2026-12-05，HEAD = `ba2906c5`）
+## 进展基线（截至 2026-12-05）
 
 - **`2ed4a08b`（Phase 0 + Phase 1）**：清债 −2 万行、传统界面双向融合、原子事务 Rebase 与安全撤回、断连与 Docker 重启持久化。
 - **`52a6538a`（Phase 2）**：共享 `vspkit` 强化、`python_api` 自省、交付卡与传统 Python 控制台一键互通、`LinkMgr`/`AdvLinkMgr` 环检测。
 - **`f64349d0`（Step 1）**：六边形解耦（`EngineExecutor` Port、`AnalysisCodec`、上帝类拆解）、9 工具 / 11.95 KB、传统 FLTK `.polar` 纳管对比、`ambiance`+`pint`、95.8% 冗余测试清理与真实 LLM 现场校准。
 - **`1cb328e5`（Step 2）**：C++/WASM 解除 `UseModeFlag=0` 并新增 `agentParmSnapshot`/`agentVspaeroMeta`/`focusGeomEditor`（全仓零 `.vsp3` XML 抓取）；Project 级 5 对象工程账本（`SCHEMA_VERSION=4`）以 `design_ledger` 取代 `task_update`；引入后端 headless `AeroSandbox 4.2.10` 删除 18 个手写 `app/engineering/` 文件。
 - **`ba2906c5`（Step 3）**：浏览器 WASM `-msimd128`（6,012 SIMD 指令）+ WorkerPool 并行 + 快照句柄复用；Linux 原生 OpenMP Sidecar（修复上游 `ProcessUtil.cpp` 无头管道瓶颈，5-AoA 实测 540 ms、较 WASM 提速 **13.32×**、数值差 `0`）；`AeroSandbox` 反向 AD 敏感度 + 2D Pareto + 纯 SVG [LedgerCharts.tsx](../../web/frontend/src/agent/ui/LedgerCharts.tsx)；清理 `agent/evals/` 12 份历史旧评测；E2E-4 与真实大模型双候选权衡闭环通过。
+- **Step 4（已完成）**：从 OpenVSP 原生 `ResultsMgr` 零损耗直出 `MassProp`（6 惯量分量 `Ixx..Iyz` + 部件明细）、`VSPAERO_Load`（展向载荷与翼根弯矩系数）与 `VSPAERO_Stab`（静/阻尼/舵面导数）；C++/WASM 新增 `liveApiBatch` + `vk.batch()`（批量写往返压缩 13.0×）；1,545L `vspkit.py` 拆分为 8 个 ≤ 291L 模块并原生兼容 AeroSandbox Kulfan CST；739L `vsp_runner.py` 拆分为 8 个 ≤ 341L 模块并使 `NativeOpenVspExecutor` 覆盖全部 15 项分析与 6 类核心操作实现双端 100% 能力对等。
 
 相关边界与决策：[WebVSP 模块边界](../../AGENTS.md) · [架构地图](../architecture/map.md) · [架构决策](../architecture/decisions.md)
 

@@ -1,0 +1,171 @@
+"""Shared OpenVSP native helpers for the isolated Linux OpenMP worker."""
+from __future__ import annotations
+
+import base64
+import hashlib
+import math
+import os
+from typing import Any
+
+import openvsp as vsp
+
+if not hasattr(vsp, "GetVSPAEROSettingsID"):
+    vsp.GetVSPAEROSettingsID = lambda: vsp.FindContainer("VSPAEROSettings", 0)
+
+MAX_PRODUCT_BYTES = 32 * 1024 * 1024
+DEFAULT_NCPU = max(1, min(int(os.environ.get("WEBVSP_NATIVE_NCPU", "8")), os.cpu_count() or 4))
+
+RAW_NATIVE_WARNING = (
+    "Raw native results in the configured model and analysis units. "
+    "This receipt does not certify mesh quality, convergence, aircraft performance or structural strength."
+)
+
+
+def finite(val: Any) -> bool:
+    return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val)
+
+
+def near(a: float, b: float, tol: float = 1e-9) -> bool:
+    return finite(a) and finite(b) and abs(a - b) <= tol * max(1.0, abs(b))
+
+
+def sanitize_json(obj: Any) -> Any:
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, list):
+        return [sanitize_json(v) for v in obj]
+    if isinstance(obj, dict):
+        return {k: sanitize_json(v) for k, v in obj.items()}
+    return obj
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def encode_product(name: str, data: bytes) -> dict[str, Any]:
+    return {
+        "name": name,
+        "snapshot_sha256": sha256_bytes(data),
+        "snapshot_size": len(data),
+        "snapshot_base64": base64.b64encode(data).decode("ascii"),
+    }
+
+
+def collect_analysis_inputs(analysis: str) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for name in vsp.GetAnalysisInputNames(analysis):
+        t = vsp.GetAnalysisInputType(analysis, name)
+        if t == vsp.INT_DATA:
+            out[name] = list(vsp.GetIntAnalysisInput(analysis, name))
+        elif t == vsp.DOUBLE_DATA:
+            out[name] = list(vsp.GetDoubleAnalysisInput(analysis, name))
+        elif t == vsp.STRING_DATA:
+            out[name] = list(vsp.GetStringAnalysisInput(analysis, name))
+    return out
+
+
+def set_analysis_input(analysis: str, name: str, value: Any, explicit_type: str | None = None) -> None:
+    t = vsp.GetAnalysisInputType(analysis, name)
+    if explicit_type == "int" or (explicit_type is None and t == vsp.INT_DATA):
+        vals = [int(v) for v in (value if isinstance(value, list) else [value])]
+        vsp.SetIntAnalysisInput(analysis, name, vals)
+    elif explicit_type == "double" or (explicit_type is None and t == vsp.DOUBLE_DATA):
+        vals = [float(v) for v in (value if isinstance(value, list) else [value])]
+        vsp.SetDoubleAnalysisInput(analysis, name, vals)
+    elif explicit_type == "string" or (explicit_type is None and t == vsp.STRING_DATA):
+        vals = [str(v) for v in (value if isinstance(value, list) else [value])]
+        vsp.SetStringAnalysisInput(analysis, name, vals)
+    else:
+        raise ValueError(f"Unsupported native input {analysis}.{name}")
+
+
+def result_object(res_id: str) -> dict[str, Any]:
+    name = vsp.GetResultsName(res_id)
+    fields = []
+    for key in vsp.GetAllDataNames(res_id):
+        dtype = vsp.GetResultsType(res_id, key)
+        if dtype == vsp.INT_DATA:
+            val: Any = list(vsp.GetIntResults(res_id, key))
+        elif dtype == vsp.DOUBLE_DATA:
+            val = list(vsp.GetDoubleResults(res_id, key))
+        elif dtype == vsp.STRING_DATA:
+            val = list(vsp.GetStringResults(res_id, key))
+        elif dtype == vsp.VEC3D_DATA:
+            val = [[p.x(), p.y(), p.z()] for p in vsp.GetVec3dResults(res_id, key)]
+        elif dtype == vsp.DOUBLE_MATRIX_DATA:
+            val = [list(row) for row in vsp.GetDoubleMatResults(res_id, key)]
+        elif dtype == vsp.INT_MATRIX_DATA:
+            val = [list(row) for row in vsp.GetIntMatResults(res_id, key)]
+        else:
+            continue
+        fields.append({"name": key, "type": int(dtype), "index": 0, "value": val})
+    return {"id": res_id, "name": name, "fields": fields}
+
+
+def collect_result_tree(root_id: str) -> dict[str, Any]:
+    seen: set[str] = set()
+    objs: list[dict[str, Any]] = []
+
+    def _walk(rid: str, depth: int = 0) -> None:
+        if not rid or rid in seen or depth > 8:
+            return
+        seen.add(rid)
+        obj = result_object(rid)
+        objs.append(obj)
+        names = set(vsp.GetAllDataNames(rid))
+        for child_key in ("ResultsVec", "components", "surfaces", "patches"):
+            if child_key in names and vsp.GetResultsType(rid, child_key) == vsp.STRING_DATA:
+                for cid in vsp.GetStringResults(rid, child_key):
+                    if cid and vsp.GetResultsName(cid):
+                        _walk(cid, depth + 1)
+
+    _walk(root_id)
+    return {"root": root_id, "objects": objs}
+
+
+def geom_tree() -> list[dict[str, Any]]:
+    geoms = []
+    for gid in vsp.FindGeoms():
+        name = vsp.GetGeomName(gid)
+        gtype = vsp.GetGeomTypeName(gid)
+        parent = vsp.GetGeomParent(gid) or None
+        if parent == "NONE":
+            parent = None
+        origin = []
+        for axis in ("X_Rel_Location", "Y_Rel_Location", "Z_Rel_Location"):
+            pid = vsp.FindParm(gid, axis, "XForm")
+            origin.append(float(vsp.GetParmVal(pid)) if pid else 0.0)
+        geoms.append({"id": gid, "type": gtype, "name": name, "parent": parent, "origin": origin})
+    return geoms
+
+
+def resolve_mode(mode_id: str | None) -> tuple[int | None, int | None]:
+    if not mode_id:
+        return None, None
+    modes = list(vsp.GetAllModes())
+    if mode_id not in modes:
+        raise ValueError(f"Unknown native Mode: {mode_id}")
+    normal_pid = vsp.FindParm(mode_id, "NormalSet", "Sets")
+    degen_pid = vsp.FindParm(mode_id, "DegenSet", "Sets")
+    normal_set = int(round(vsp.GetParmVal(normal_pid))) if normal_pid else -1
+    degen_set = int(round(vsp.GetParmVal(degen_pid))) if degen_pid else -1
+    return normal_set, degen_set
+
+
+def parm_info(pid: str) -> dict[str, Any]:
+    val = vsp.GetParmVal(pid)
+    lo = vsp.GetParmLowerLimit(pid)
+    hi = vsp.GetParmUpperLimit(pid)
+    return {
+        "id": pid,
+        "name": vsp.GetParmName(pid),
+        "group": vsp.GetParmDisplayGroupName(pid),
+        "groupName": vsp.GetParmGroupName(pid),
+        "container": vsp.GetParmContainer(pid),
+        "type": int(vsp.GetParmType(pid)),
+        "active": bool(vsp.GetParmActiveFlag(pid)),
+        "lower": float(lo) if finite(lo) else None,
+        "upper": float(hi) if finite(hi) else None,
+        "value": float(val) if finite(val) else None,
+    }

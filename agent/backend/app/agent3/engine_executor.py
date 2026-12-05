@@ -22,8 +22,25 @@ NATIVE_SUPPORTED_ANALYSES = frozenset({
     "wave_drag",
     "vspaero_sweep",
     "vspaero_stability",
+    "blade_element",
+    "geometry_check",
+    "surface_intersection",
+    "fea_mesh",
+    "export_cad",
+    "planar_slice",
+    "projection",
+    "degen_geom",
+    "surface_patches",
+    "degen_geom_mesh",
 })
-NATIVE_SUPPORTED_OPS = frozenset({"solver_build", "blank_base", "python", "native_analysis"})
+NATIVE_SUPPORTED_OPS = frozenset({
+    "solver_build",
+    "blank_base",
+    "python",
+    "native_analysis",
+    "candidate_inspect",
+    "candidate_create",
+})
 
 
 class EngineExecutor(Protocol):

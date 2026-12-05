@@ -79,8 +79,58 @@ export interface IsolatedSweepResult {
   rootId: string
   geometryInputs: Record<string, number | string>
   sweepInputs: Record<string, number | string>
-  spanwise_loads?: { id: string; fields: Record<string, unknown> }[]
+  spanwise_loads?: SpanwiseLoadEntry[]
   products?: { name: string; bytes: Uint8Array<ArrayBuffer>; sha256: string }[]
+}
+
+export interface SpanwiseSurfaceSummary {
+  vortex_sheet: number
+  points: number
+  y_min: number | null
+  y_max: number | null
+  eta_min: number | null
+  eta_max: number | null
+  cl_min: number | null
+  cl_max: number | null
+  cd_min: number | null
+  cd_max: number | null
+  cmy_min: number | null
+  cmy_max: number | null
+  cl_c_cref_max: number | null
+  root_bending_moment_coeff: number | null
+}
+
+export interface SpanwiseLoadEntry {
+  id: string
+  alpha_deg: number | null
+  beta_deg: number | null
+  mach: number | null
+  fields: Record<string, unknown>
+  surfaces: SpanwiseSurfaceSummary[]
+}
+
+export interface StabilityControlSurfaceDerivative {
+  index: number
+  id: string | null
+  name: string
+  CL_d: number | null
+  CD_d: number | null
+  CS_d: number | null
+  CMm_d: number | null
+  CMl_d: number | null
+  CMn_d: number | null
+  CFx_d: number | null
+  CFy_d: number | null
+  CFz_d: number | null
+  CMx_d: number | null
+  CMy_d: number | null
+  CMz_d: number | null
+}
+
+export interface StabilityDerivatives {
+  static: Record<string, number | null>
+  damping: Record<string, number | null>
+  control_surfaces: StabilityControlSurfaceDerivative[]
 }
 
 export interface IsolatedStabilityResult {
@@ -89,7 +139,7 @@ export interface IsolatedStabilityResult {
   convergence: { history_id: string; max_log10_residual: number }[]
   snapshot_sha256: string
   native_analysis: 'VSPAEROSweep'
-  stability: { id: string; fields: Record<string, unknown> }[]
+  stability: { id: string; fields: Record<string, unknown>; derivatives?: StabilityDerivatives }[]
   solver: IsolatedSweepResult['solver']
   geometry_inputs: Record<string, string | number>
   sweep_inputs: Record<string, string | number>
@@ -348,12 +398,31 @@ export interface CompMassOptions {
   half_mesh?: boolean
   slice_dir?: 0 | 1 | 2
 }
+export interface MassComponentEntry {
+  name: string
+  geom_id: string
+  mass_kg: number
+  cg: [number, number, number]
+  volume: number
+  inertia_kg_length2: Record<'Ixx' | 'Iyy' | 'Izz' | 'Ixy' | 'Ixz' | 'Iyz', number>
+}
+
 export interface IsolatedCompMass {
   snapshot_sha256: string
   length_unit: CompMassOptions['length_unit']
   components: Array<{ name: string; wet_area: number; theoretical_area: number; wet_volume: number; theoretical_volume: number }>
   totals: { wet_area: number; theoretical_area: number; wet_volume: number; theoretical_volume: number }
-  mass_properties: null | { mass_kg: number; cg: number[]; inertia_kg_length2: Record<string, number>; component_masses_kg: number[]; approximation: string }
+  mass_properties: null | {
+    mass_kg: number
+    cg: number[]
+    total_volume: number
+    length_unit: CompMassOptions['length_unit']
+    inertia_unit: string
+    inertia_kg_length2: Record<string, number>
+    component_masses_kg: number[]
+    components: MassComponentEntry[]
+    approximation: string
+  }
   density_assumptions: Record<string, number>
   wetted_reference_ratio: number | null
   warnings: string[]

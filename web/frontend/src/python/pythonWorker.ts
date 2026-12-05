@@ -8,6 +8,13 @@ import exampleConstants from './python/Constants.py?raw'
 import liveImports from './python/live_imports.py?raw'
 import webvspFiles from './python/webvsp_files.py?raw'
 import vspkit from './python/vspkit.py?raw'
+import vspkitCore from './python/vspkit_core.py?raw'
+import vspkitAirfoilCoords from './python/vspkit_airfoil_coords.py?raw'
+import vspkitAirfoil from './python/vspkit_airfoil.py?raw'
+import vspkitBodies from './python/vspkit_bodies.py?raw'
+import vspkitGeometry from './python/vspkit_geometry.py?raw'
+import vspkitAero from './python/vspkit_aero.py?raw'
+import vspkitInspect from './python/vspkit_inspect.py?raw'
 import vspkitConfiguration from './python/vspkit_configuration.py?raw'
 import vspkitStudies from './python/vspkit_studies.py?raw'
 import vspkitComponents from './python/vspkit_components.py?raw'
@@ -71,7 +78,7 @@ function getBridgeStats(reset = false): BridgeStats {
 }
 
 function request(op: string, args: string): string | Uint8Array {
-  const capacity = op === 'live_api' ? LIVE_API_BYTES
+  const capacity = (op === 'live_api' || op === 'live_api_batch') ? LIVE_API_BYTES
     : op.startsWith('live_result') ? RESULTS_BYTES
     : MAX_BYTES
   const buffer = responseBuffers.get(capacity) ?? new SharedArrayBuffer(RESPONSE_HEADER_BYTES + capacity)
@@ -120,6 +127,13 @@ async function setupLive(pyodide: PyodideInterface): Promise<void> {
     // Example scripts do `import Constants`; keep it importable at top level.
     'Constants.py': exampleConstants,
     'vspkit.py': vspkit,
+    'vspkit_core.py': vspkitCore,
+    'vspkit_airfoil_coords.py': vspkitAirfoilCoords,
+    'vspkit_airfoil.py': vspkitAirfoil,
+    'vspkit_bodies.py': vspkitBodies,
+    'vspkit_geometry.py': vspkitGeometry,
+    'vspkit_aero.py': vspkitAero,
+    'vspkit_inspect.py': vspkitInspect,
     'vspkit_configuration.py': vspkitConfiguration,
     'vspkit_studies.py': vspkitStudies,
     'vspkit_components.py': vspkitComponents,

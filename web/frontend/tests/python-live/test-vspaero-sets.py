@@ -10,9 +10,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src/python/python"))
 sys.modules.setdefault("openvsp", types.ModuleType("openvsp"))
 import vspkit
+import vspkit_aero
 
 
 class FakeVsp:
+    SET_FIRST_USER = 3
+    SET_NONE = -1
+
     def __init__(self):
         self.names = ["All", "Shown", "Not_Shown"] + [f"Set_{index}" for index in range(4)]
         self.sets = [set() for _ in self.names]
@@ -40,6 +44,9 @@ class FakeVsp:
     def Update(self):
         pass
 
+    def GetActuatorDiskIDVec(self):
+        return []
+
 
 class VspaeroSetSelection(unittest.TestCase):
     def test_classifier_separates_wings_from_thick_bodies(self):
@@ -57,10 +64,12 @@ class VspaeroSetSelection(unittest.TestCase):
             settings[parm] = value
             return value
         with patch.object(vspkit, 'vsp', fake), \
-             patch.object(vspkit, '_find_container', return_value='container'), \
-             patch.object(vspkit, '_parm', side_effect=lambda c, n, g: n), \
-             patch.object(vspkit, '_write_parm', side_effect=write), \
-             patch.object(vspkit, '_api', side_effect=lambda name: {
+             patch.object(vspkit_aero, '_vspaero_settings_id', return_value='container'), \
+             patch.object(vspkit_aero, '_parm', side_effect=lambda c, n, g: n), \
+             patch.object(vspkit_aero, '_write_parm', side_effect=write), \
+             patch.object(vspkit_aero, '_write_parms_many', side_effect=lambda pairs, **kw: [write(p, v) for p, v in pairs]), \
+             patch.object(vspkit_aero, '_api', side_effect=lambda name: {
+                 'FindParm': lambda c, n, g: n,
                  'GetParmLowerLimit': lambda p: -1,
                  'GetParmUpperLimit': lambda p: 999,
                  'GetParmVal': settings.__getitem__, 'Update': fake.Update,

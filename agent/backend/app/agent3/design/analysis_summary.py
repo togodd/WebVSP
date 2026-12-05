@@ -170,16 +170,40 @@ def analysis_digest(evidence: dict[str, Any], products: list[dict[str, Any]]) ->
         rows = []
         for item in (data.get("stability") or [])[:12]:
             fields = item.get("fields") or {}
+            derivs = item.get("derivatives") if isinstance(item.get("derivatives"), dict) else None
             def value(key):
                 return _compact_scalar(fields.get(key))
-            rows.append({
+            cs_list = []
+            if derivs and isinstance(derivs.get("control_surfaces"), list):
+                for cs in derivs["control_surfaces"][:6]:
+                    cs_list.append({
+                        k: cs.get(k) for k in ("name", "index", "CL_d", "CD_d", "CMm_d", "CMl_d", "CMn_d")
+                        if cs.get(k) is not None
+                    })
+            else:
+                std = {"Alpha", "Beta", "Mach", "Total", "U", "p", "q", "r"}
+                for k in sorted(fields):
+                    if k.startswith("CL_") and k[3:] not in std:
+                        g = k[3:]
+                        cs_list.append({
+                            "name": g,
+                            "CL_d": value(f"CL_{g}"), "CD_d": value(f"CD_{g}"),
+                            "CMm_d": value(f"CMm_{g}") if value(f"CMm_{g}") is not None else value(f"CMy_{g}"),
+                            "CMl_d": value(f"CMl_{g}"), "CMn_d": value(f"CMn_{g}"),
+                        })
+            row = {
                 "alpha_deg": value("FC_AoA_"), "beta_deg": value("FC_Beta_"),
                 "CL": value("CL_Total"), "CD": value("CD_Total"), "CMy": value("CMy_Total"),
                 "CL_alpha": value("CL_Alpha"), "CMy_alpha": value("CMy_Alpha"), "CMm_alpha": value("CMm_Alpha"),
                 "X_np": value("X_np"), "SM": value("SM"),
-                "Cl_beta": value("CMl_Beta"), "Cn_beta": value("CMn_Beta"),
+                "CS_beta": value("CS_Beta"), "Cl_beta": value("CMl_Beta"), "Cn_beta": value("CMn_Beta"),
+                "Cl_p": value("CMl_p"), "Cm_q": value("CMm_q"), "Cn_r": value("CMn_r"),
+                "Cl_r": value("CMl_r"), "Cn_p": value("CMn_p"), "CL_q": value("CL_q"),
                 "Cmq": value("CMm_q"), "Cnr": value("CMn_r"),
-            })
+            }
+            if cs_list:
+                row["control_surfaces"] = cs_list[:6]
+            rows.append(row)
         digest["rows"] = rows
         digest["row_count"] = len(data.get("stability") or [])
         digest["convergence"] = _convergence(data.get("convergence"))
@@ -196,24 +220,53 @@ def analysis_digest(evidence: dict[str, Any], products: list[dict[str, Any]]) ->
             [{"max_log10_residual": row.get("log10_max_residual")}
              for row in (data.get("cases") or [])]
         )
-        eligible = [r for r in data.get("cases", [])
+        eligible = [r for r in cases
                     if not r.get("invalid") and standard_convergence(r.get("log10_max_residual"))
                     and isinstance(r.get("ld"), (int, float))]
-        digest["max_ld_case"] = max(eligible, key=lambda r:r['ld']) if eligible else None
+        digest["max_ld_case"] = max(eligible, key=lambda r: r['ld']) if eligible else None
         sections = []
-        for item in (data.get("spanwise_loads") or [])[:8]:
+        for item in (data.get("spanwise_loads") or [])[:6]:
             fields = item.get("fields") or {}
-            cl = [value for value in (fields.get("cl") or []) if isinstance(value, (int, float))]
-            sections.append({"id": item.get("id"), "points": len(fields.get("cl") or []),
-                             "cl_min": min(cl) if cl else None, "cl_max": max(cl) if cl else None})
+            cl = [v for v in (fields.get("cl") or []) if isinstance(v, (int, float)) and math.isfinite(v)]
+            cd = [v for v in (fields.get("cd") or []) if isinstance(v, (int, float)) and math.isfinite(v)]
+            cmy = [v for v in (fields.get("cmy") or []) if isinstance(v, (int, float)) and math.isfinite(v)]
+            entry: dict[str, Any] = {
+                "id": item.get("id"),
+                "alpha_deg": item.get("alpha_deg") if item.get("alpha_deg") is not None else _compact_scalar(fields.get("FC_AoA_")),
+                "points": len(fields.get("cl") or []),
+                "cl_min": round(min(cl), 5) if cl else None, "cl_max": round(max(cl), 5) if cl else None,
+                "cd_min": round(min(cd), 5) if cd else None, "cd_max": round(max(cd), 5) if cd else None,
+                "cmy_min": round(min(cmy), 5) if cmy else None, "cmy_max": round(max(cmy), 5) if cmy else None,
+            }
+            if isinstance(item.get("surfaces"), list) and item["surfaces"]:
+                entry["surfaces"] = [
+                    {
+                        k: (round(s[k], 5) if isinstance(s.get(k), float) else s.get(k))
+                        for k in ("vortex_sheet", "points", "y_min", "y_max", "cl_max", "root_bending_moment_coeff")
+                        if k in s
+                    }
+                    for s in item["surfaces"][:4]
+                ]
+            sections.append(entry)
         digest["spanwise"] = {"section_count": len(data.get("spanwise_loads") or []), "sections": sections}
         digest["solver"] = {key: data["solver"].get(key) for key in ("exitCode", "version", "args") if isinstance(data.get("solver"), dict) and key in data["solver"]}
     elif analysis == "comp_mass":
         digest["totals"] = data.get("totals")
-        digest["mass_properties"] = data.get("mass_properties")
+        mp = data.get("mass_properties")
+        if isinstance(mp, dict):
+            compact_mp = {k: mp[k] for k in ("mass_kg", "cg", "total_volume", "length_unit", "inertia_unit",
+                                             "inertia_kg_length2", "component_masses_kg", "approximation") if k in mp}
+            if isinstance(mp.get("components"), list):
+                compact_mp["components"] = [
+                    {k: c[k] for k in ("name", "geom_id", "mass_kg", "cg", "volume") if k in c}
+                    for c in mp["components"][:12]
+                ]
+            digest["mass_properties"] = compact_mp
+        else:
+            digest["mass_properties"] = mp
         digest["wetted_reference_ratio"] = data.get("wetted_reference_ratio")
         digest["components"] = [
-            {key: item.get(key) for key in ("name", "type", "wet_area", "theoretical_area", "volume", "mass") if key in item}
+            {key: item.get(key) for key in ("name", "type", "wet_area", "theoretical_area", "wet_volume", "theoretical_volume", "volume", "mass") if key in item}
             for item in (data.get("components") or [])[:12]
         ]
         digest["component_count"] = len(data.get("components") or [])
@@ -270,6 +323,12 @@ def analysis_digest(evidence: dict[str, Any], products: list[dict[str, Any]]) ->
     for key in ('rows','cases','components','native_fields','products','warnings'):
         while len(json.dumps(digest,ensure_ascii=False,default=str).encode()) > 3800 and len(digest.get(key,[])) > 1:
             digest[key].pop()
+    if isinstance(digest.get("spanwise"), dict) and isinstance(digest["spanwise"].get("sections"), list):
+        while len(json.dumps(digest,ensure_ascii=False,default=str).encode()) > 3800 and len(digest["spanwise"]["sections"]) > 1:
+            digest["spanwise"]["sections"].pop()
+    if isinstance(digest.get("mass_properties"), dict) and isinstance(digest["mass_properties"].get("components"), list):
+        while len(json.dumps(digest,ensure_ascii=False,default=str).encode()) > 3800 and len(digest["mass_properties"]["components"]) > 1:
+            digest["mass_properties"]["components"].pop()
     if len(json.dumps(digest,ensure_ascii=False,default=str).encode()) > 4000:
         digest = {key:digest[key] for key in ('analysis','snapshot_sha256','artifact_ref','reference','warnings')}
         digest['details'] = 'Read the artifact JSON path for this large analysis; no solver rerun is needed.'

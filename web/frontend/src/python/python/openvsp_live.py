@@ -168,12 +168,22 @@ _LIVE_WRITES = frozenset({
     'live_point_cloud',
     'live_edit_xsec_set_pnts', 'live_edit_xsec_split', 'live_edit_xsec_move_pnt',
     'live_edit_xsec_set_fixed_u',
-    'live_api_write', 'live_fea_mesh', 'live_fea_mesh_by_id', 'live_set_xsec_surf_xform',
+    'live_api_write', 'live_api_batch', 'live_fea_mesh', 'live_fea_mesh_by_id', 'live_set_xsec_surf_xform',
     'live_attribute_set_matrix', 'live_attribute_add',
 })
 
+_BATCH_DEPTH = 0
+_BATCH_QUEUE = []
+_BATCH_MAX_SIZE = 480
+_BATCH_BUFFERED_OPS = frozenset({
+    'live_parm_set', 'live_parm_set_by_id', 'live_parm_set_update',
+    'live_set_geom_name', 'live_update', 'live_update_geom', 'live_set_geom_parent',
+    'live_set_set_flag', 'live_set_set_name',
+    'live_xsec_set_width_height', 'live_change_xsec_shape',
+})
 
-def _call(operation, **arguments):
+
+def _call_direct(operation, **arguments):
     write = operation in _LIVE_WRITES
     try:
         payload = json.dumps(arguments, allow_nan=False)
@@ -197,6 +207,75 @@ def _call(operation, **arguments):
     if 'value' not in response:
         raise OpenVSPError('Successful synchronous response has no value', 'unknown' if write else None, code='INVALID_RESPONSE')
     return response['value']
+
+
+def _flush_batch():
+    global _BATCH_QUEUE
+    if not _BATCH_QUEUE:
+        return []
+    pending = _BATCH_QUEUE
+    _BATCH_QUEUE = []
+    results = []
+    for start in range(0, len(pending), _BATCH_MAX_SIZE):
+        chunk = pending[start:start + _BATCH_MAX_SIZE]
+        results.extend(_call_direct('live_api_batch', calls=chunk))
+    return results
+
+
+def _batch_active():
+    return _BATCH_DEPTH > 0
+
+
+def _batch_execute(calls):
+    """Execute an explicit list of bridge call dicts in minimal liveApiBatch RPCs."""
+    global _BATCH_QUEUE
+    prefix = _BATCH_QUEUE
+    _BATCH_QUEUE = []
+    combined = prefix + list(calls or [])
+    if not combined:
+        return []
+    out = []
+    for start in range(0, len(combined), _BATCH_MAX_SIZE):
+        out.extend(_call_direct('live_api_batch', calls=combined[start:start + _BATCH_MAX_SIZE]))
+    return out[len(prefix):]
+
+
+class _BatchContext:
+    def __enter__(self):
+        global _BATCH_DEPTH
+        _BATCH_DEPTH += 1
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        global _BATCH_DEPTH, _BATCH_QUEUE
+        _BATCH_DEPTH = max(0, _BATCH_DEPTH - 1)
+        if exc_type is not None:
+            if _BATCH_DEPTH == 0:
+                _BATCH_QUEUE = []
+            return False
+        if _BATCH_DEPTH == 0 and _BATCH_QUEUE:
+            _flush_batch()
+        return False
+
+
+def batch():
+    """Context manager buffering consecutive independent writes into liveApiBatch."""
+    return _BatchContext()
+
+
+def _call(operation, **arguments):
+    void_write = bool(arguments.pop('_batch_void', False))
+    if _BATCH_DEPTH > 0:
+        if operation in _BATCH_BUFFERED_OPS or (operation == 'live_api_write' and void_write):
+            _BATCH_QUEUE.append({'op': operation, **arguments})
+            if len(_BATCH_QUEUE) >= _BATCH_MAX_SIZE:
+                _flush_batch()
+            if operation in ('live_parm_set', 'live_parm_set_by_id', 'live_parm_set_update'):
+                return arguments.get('value')
+            return None
+        if _BATCH_QUEUE:
+            _flush_batch()
+    return _call_direct(operation, **arguments)
 
 
 def get_instance(instance=None):
@@ -1653,7 +1732,8 @@ def _api_wrappers():
                 else:
                     values.append(float(value))
             result = _call('live_api_write' if write else 'live_api',
-                           fn=name, shape=shape, args=values)
+                           fn=name, shape=shape, args=values,
+                           _batch_void=(write and returns == 'void'))
             if returns == 'vec3d':
                 return _Vec3d(result)
             if returns == 'vector<vec3d>':

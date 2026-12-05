@@ -7,8 +7,168 @@
 
 namespace webvsp
 {
+namespace
+{
+constexpr size_t LIVE_BATCH_MAX_OPS = 512;
+
+enum class BatchRoute { None, Bridge, Parameter, Utility, Section };
+
+BatchRoute ClassifyBatchOp( const string &op, bool &is_write )
+{
+    if ( op == "liveParmGet" ) { is_write = false; return BatchRoute::Bridge; }
+    if ( op == "liveParmSet" ) { is_write = true; return BatchRoute::Bridge; }
+    if ( op == "liveApi" ) { is_write = true; return BatchRoute::Bridge; }
+    if ( op == "liveParmValueById" || op == "liveParmFind" || op == "liveParmInfo" ||
+         op == "liveParmLimits" || op == "liveParmActive" || op == "liveParmName" ||
+         op == "liveParmGroup" || op == "liveParmDisplayGroup" )
+    {
+        is_write = false;
+        return BatchRoute::Parameter;
+    }
+    if ( op == "liveParmSetById" || op == "liveParmSetUpdate" )
+    {
+        is_write = true;
+        return BatchRoute::Parameter;
+    }
+    if ( op == "liveSetGeomName" || op == "liveUpdate" || op == "liveUpdateGeom" ||
+         op == "liveSetGeomParent" )
+    {
+        is_write = true;
+        return BatchRoute::Utility;
+    }
+    if ( op == "liveXSecShape" || op == "liveXSecWidth" || op == "liveXSecHeight" ||
+         op == "liveXSecParm" )
+    {
+        is_write = false;
+        return BatchRoute::Section;
+    }
+    if ( op == "liveSetSetFlag" || op == "liveSetSetName" ||
+         op == "liveXSecSetWidthHeight" || op == "liveChangeXSecShape" )
+    {
+        is_write = true;
+        return BatchRoute::Section;
+    }
+    return BatchRoute::None;
+}
+
+void HandleLiveApiBatch( const Job &j )
+{
+    if ( asGetActiveContext() )
+        return Result( j.id, "UNSAFE_SCRIPT_CONTEXT", "" );
+    if ( j.b.size() > LIVE_MAX_CHARS )
+        return Result( j.id, "Batch payload exceeds transport limit", "" );
+
+    vector< string > raw_entries;
+    if ( !LivePacket( j.b, raw_entries ) || raw_entries.empty() || raw_entries.size() > LIVE_BATCH_MAX_OPS )
+        return Result( j.id, "liveApiBatch expects 1 to 512 encoded calls", "" );
+
+    struct SubCall
+    {
+        Job job;
+        BatchRoute route;
+        bool is_write;
+    };
+    vector< SubCall > calls;
+    calls.reserve( raw_entries.size() );
+    bool any_write = false;
+
+    for ( size_t i = 0; i < raw_entries.size(); ++i )
+    {
+        vector< string > fields;
+        if ( !LivePacket( raw_entries[i], fields ) || fields.size() != 4 )
+            return Result( j.id, "liveApiBatch[" + std::to_string( i ) + "] malformed call packet", "" );
+        bool is_write = false;
+        BatchRoute route = ClassifyBatchOp( fields[0], is_write );
+        if ( route == BatchRoute::None )
+            return Result( j.id, "liveApiBatch[" + std::to_string( i ) + "] unsupported batch op: " + fields[0], "" );
+        double val = 0.0;
+        if ( !fields[3].empty() )
+        {
+            char *end = nullptr;
+            val = std::strtod( fields[3].c_str(), &end );
+            if ( end != fields[3].c_str() + fields[3].size() || !std::isfinite( val ) )
+                return Result( j.id, "liveApiBatch[" + std::to_string( i ) + "] non-finite numeric value", "" );
+        }
+        any_write = any_write || is_write;
+        calls.push_back( { { j.id, std::move( fields[0] ), std::move( fields[1] ), std::move( fields[2] ), val, false, "" }, route, is_write } );
+    }
+
+    if ( any_write && !BeginGuardedWrite() )
+        return Result( j.id, "SCRIPT_REENTRY_BLOCKED", "" );
+
+    string out = "[";
+    size_t out_chars = 2;
+    bool mutated = false;
+    string failure;
+
+    {
+        struct RestoreCapture
+        {
+            BatchResultCapture *prev;
+            explicit RestoreCapture( BatchResultCapture *p ) : prev( p ) {}
+            ~RestoreCapture() { g_BatchCapture = prev; }
+        } restore( g_BatchCapture );
+
+        for ( size_t i = 0; i < calls.size(); ++i )
+        {
+            BatchResultCapture cap;
+            g_BatchCapture = &cap;
+            TakeErrors();
+            bool handled = false;
+            switch ( calls[i].route )
+            {
+            case BatchRoute::Bridge:    handled = TryLiveApiBridge( calls[i].job ); break;
+            case BatchRoute::Parameter: handled = TryParameterOps( calls[i].job ); break;
+            case BatchRoute::Utility:   handled = TryUtilityOps( calls[i].job ); break;
+            case BatchRoute::Section:   handled = TrySectionOps( calls[i].job ); break;
+            default: break;
+            }
+            if ( g_GuardedWrite && g_GuardedWrite->guard.Attempted() )
+            {
+                failure = "SCRIPT_REENTRY_BLOCKED at liveApiBatch[" + std::to_string( i ) + "]";
+                break;
+            }
+            if ( !handled )
+            {
+                failure = "liveApiBatch[" + std::to_string( i ) + "] unhandled op: " + calls[i].job.op;
+                break;
+            }
+            if ( !cap.ok )
+            {
+                failure = "liveApiBatch[" + std::to_string( i ) + "] " + calls[i].job.op +
+                          ( calls[i].job.a.empty() ? string() : "(" + calls[i].job.a + ")" ) +
+                          ": " + ( cap.error.empty() ? string( "failed" ) : cap.error );
+                break;
+            }
+            if ( calls[i].is_write ) mutated = true;
+            if ( i ) { out += ","; ++out_chars; }
+            out_chars += cap.value_json.size();
+            if ( out_chars > LIVE_MAX_CHARS )
+            {
+                failure = "liveApiBatch[" + std::to_string( i ) + "] response exceeds transport limit";
+                break;
+            }
+            out += cap.value_json;
+        }
+    }
+
+    if ( mutated )
+        Watch( failure.empty() ? "Batch live API" : "Batch live API partial", true );
+    if ( g_GuardedWrite && g_GuardedWrite->guard.Attempted() )
+        return Result( j.id, "SCRIPT_REENTRY_BLOCKED", "" );
+    if ( !failure.empty() )
+        return Result( j.id, failure, "" );
+    return Result( j.id, "", out + "]" );
+}
+} // namespace
+
 bool TryLiveApiBridge( const Job &j )
 {
+    if ( j.op == "liveApiBatch" )
+    {
+        HandleLiveApiBatch( j );
+        return true;
+    }
 
     if ( j.op == "liveParmGet" || j.op == "liveParmSet" )
     {

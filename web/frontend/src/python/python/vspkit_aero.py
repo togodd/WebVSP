@@ -1,0 +1,289 @@
+"""Native VSPAERO setup, geometry set management, and control-surface helpers."""
+from __future__ import annotations
+
+import math
+import re
+
+from vspkit_core import (
+    _api,
+    _batch_active,
+    _parm,
+    _unwrap_geom_id,
+    _vspaero_settings_id,
+    _write_parm,
+    _write_parms_many,
+    vsp,
+)
+
+
+_VSPAERO_SETTINGS = (
+    'Sref', 'bref', 'cref', 'Xcg', 'Ycg', 'Zcg', 'Vinf',
+    'MachStart', 'BetaStart', 'ReCref', 'Rho', 'RefFlag', 'WakeNumIter',
+    'm_FreezeWakeAtIteration', 'GeomSet', 'ThinGeomSet',
+)
+_VSPAERO_BY_NORMALIZED = {
+    re.sub(r'[^a-z0-9]', '', name.lower()): name for name in _VSPAERO_SETTINGS
+}
+_VSPAERO_ALIASES = {
+    'mach': 'MachStart', 'beta': 'BetaStart', 'betastart': 'BetaStart',
+    'rec': 'ReCref', 'rec_ref': 'ReCref', 'reynolds': 'ReCref',
+    'wake_iters': 'WakeNumIter', 'wakeiter': 'WakeNumIter', 'wakeiters': 'WakeNumIter',
+    'freezewakeatiteration': 'm_FreezeWakeAtIteration',
+    'freeze_wake_at_iteration': 'm_FreezeWakeAtIteration',
+    'geomset': 'GeomSet', 'geometry_set': 'GeomSet',
+    'thin_geom_set': 'ThinGeomSet', 'ref': 'RefFlag',
+}
+
+
+def add_control_surface(geom_id, name, u_start=0.2, u_end=0.8, chord_frac=0.25,
+                        mode="pitch", group_name=None, cs_group=None):
+    """Create a control SubSurf and bind it to one or two VSPAERO groups."""
+    if not 0 <= u_start < u_end <= 1 or not 0 < chord_frac < 1:
+        raise ValueError('Invalid control surface bounds')
+    aliases = {
+        'elevator': 'pitch', 'aileron': 'roll', 'rudder': 'yaw',
+        'flap': 'pitch', 'symmetric': 'pitch', 'antisymmetric': 'roll',
+    }
+    mode = aliases.get(str(mode).strip().lower(), str(mode).strip().lower())
+    if mode not in ('pitch', 'roll', 'yaw', 'elevon'):
+        raise ValueError('Unknown control mode')
+    if mode == 'elevon' and cs_group is not None:
+        raise ValueError('An elevon needs two new groups; do not pass cs_group')
+    copies = vsp.GetTotalNumSurfs(geom_id) // vsp.GetNumMainSurfs(geom_id)
+    if copies > 2:
+        raise ValueError('Multiple symmetry planes need explicit native per-copy gains')
+    ss = _api("AddSubSurf")(geom_id, vsp.SS_CONTROL, 0)
+    vsp.SetSubSurfName(ss, name)
+    for key, value in {'UStart': u_start, 'UEnd': u_end, 'Length_C_Start': chord_frac}.items():
+        _write_parm(_parm(ss, key, 'SS_Control'), value)
+    label = group_name or name
+    definitions = [('pitch', label), ('roll', label + '_Roll')] if mode == 'elevon' else [(mode, label)]
+    groups = []
+    for role, group_label in definitions:
+        group = cs_group or _api("AddVSPAEROControlSurfaceGroup")()
+        for copy in range(copies):
+            _api("AddSubSurfToCSGroup")(group, ss, copy)
+        _api("SetVSPAEROControlGroupNameByID")(group_label, group)
+        vsp.Update()
+        gains = []
+        for copy in range(copies):
+            gain = -1 if copy == 1 and role not in ('roll', 'antisymmetric') else 1
+            _write_parm(_parm(group, 'Surf_%s_%d_Gain' % (ss, copy), 'ControlSurfaceGroup'), gain)
+            gains.append(gain)
+        groups.append({'group_id': group, 'group_name': group_label, 'role': role, 'gains': gains})
+    _api("Update")()
+    first = groups[0]
+    return {
+        "geom_id": geom_id, "id": geom_id, "subsurface_id": ss,
+        "group_id": first['group_id'], "group_name": first['group_name'],
+        "mode": mode, "gains": first['gains'], "groups": groups,
+        "u_start": u_start, "u_end": u_end, "chord_frac": chord_frac,
+    }
+
+
+def vspaero_settings(keys=None):
+    """Read VSPAERO reference/CG/flight settings with native readback."""
+    container = _vspaero_settings_id()
+    names = tuple(keys) if keys is not None else _VSPAERO_SETTINGS
+    settings = {}
+    for name in names:
+        parm = _api("FindParm")(container, name, "VSPAERO")
+        if parm:
+            settings[name] = _api("GetParmVal")(parm)
+    if not settings:
+        raise ValueError('No requested VSPAERO settings exist in the native container')
+    return settings
+
+
+def _classify_vspaero_geometry_types(types):
+    """Split native geometry types into thin lifting surfaces and thick bodies."""
+    thin, thick = [], []
+    for geom_id, geom_type in types.items():
+        if str(geom_type).upper() == 'WING':
+            thin.append(geom_id)
+        else:
+            thick.append(geom_id)
+    return thin, thick
+
+
+def geometry_set(name, members=()):
+    """Find or allocate a named user set and add geometry IDs without removing members."""
+    return _reserve_vspaero_set(name, members, exact=False)
+
+
+def _reserve_vspaero_set(name, members, *, exact=True):
+    names = [vsp.GetSetName(index) for index in range(vsp.GetNumSets())]
+    members = {_unwrap_geom_id(item) for item in members}
+    first = vsp.SET_FIRST_USER
+    if not isinstance(name, str) or not name.strip() or name in names[:first]:
+        raise ValueError('A nonempty user geometry set name is required')
+    if members - set(vsp.FindGeoms()):
+        raise ValueError('Set members must be existing geometry IDs')
+    matches = [index for index in range(first, len(names)) if names[index] == name]
+    if len(matches) > 1:
+        raise ValueError('Ambiguous geometry set name: ' + name)
+    if matches:
+        index = matches[0]
+        previous = set(vsp.GetGeomSetAtIndex(index))
+        if not exact or members == previous:
+            for geom_id in sorted(members - previous):
+                vsp.SetSetFlag(geom_id, index, True)
+            if set(vsp.GetGeomSetAtIndex(index)) != members | previous:
+                raise ValueError('Geometry set membership did not read back')
+            return index
+    if exact:
+        index = next((index for index in range(first, len(names))
+                      if names[index].startswith(name + '_')
+                      and set(vsp.GetGeomSetAtIndex(index)) == members), None)
+        if index is not None:
+            return index
+    index = next((index for index in range(first, len(names))
+                  if names[index] == 'Set_%d' % (index - first)
+                  and not vsp.GetGeomSetAtIndex(index)), None)
+    if index is None:
+        raise ValueError('No unused native user set slot for ' + name)
+    if name in names:
+        name = next(candidate for suffix in range(2, len(names) + 2)
+                    if (candidate := '%s_%d' % (name, suffix)) not in names)
+    vsp.SetSetName(index, name)
+    for geom_id in sorted(members):
+        vsp.SetSetFlag(geom_id, index, True)
+    vsp.Update()
+    actual = set(vsp.GetGeomSetAtIndex(index))
+    if vsp.GetSetName(index) != name or actual != members:
+        raise ValueError('Native geometry set %s did not read back exactly' % name)
+    return index
+
+
+def configure_vspaero(mode=None, **values):
+    """Configure normalized VSPAERO settings and verify native readback."""
+    container = _vspaero_settings_id()
+    requests = {}
+    explicit_sets = set()
+    selected = None
+    if mode is not None:
+        selected = str(mode).strip().lower().replace('-', '_')
+        modes = {
+            'vlm': {'GeomSet': -1.0, 'ThinGeomSet': 0.0},
+            'thin': {'GeomSet': -1.0, 'ThinGeomSet': 0.0},
+            'hybrid': {'GeomSet': -1.0, 'ThinGeomSet': 0.0},
+            'panel': {'GeomSet': 0.0, 'ThinGeomSet': -1.0},
+            'thick': {'GeomSet': 0.0, 'ThinGeomSet': -1.0},
+        }
+        if selected not in modes:
+            raise ValueError("VSPAERO mode must be 'vlm', 'hybrid' or 'panel'")
+        requests.update(modes[selected])
+    for key, value in values.items():
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise ValueError('VSPAERO setting %s needs a finite numeric value' % key)
+        normalized = re.sub(r'[^a-z0-9]', '', str(key).lower())
+        canonical = _VSPAERO_ALIASES.get(str(key).lower(), _VSPAERO_BY_NORMALIZED.get(normalized))
+        if canonical is None:
+            raise ValueError('VSPAERO setting not found: %s. Available: %s' % (key, ', '.join(_VSPAERO_SETTINGS)))
+        if canonical in requests and canonical not in {'GeomSet', 'ThinGeomSet'} and not math.isclose(requests[canonical], float(value)):
+            raise ValueError('Conflicting VSPAERO values for %s' % canonical)
+        if canonical in {'GeomSet', 'ThinGeomSet'}:
+            explicit_sets.add(canonical)
+        requests[canonical] = float(value)
+    if not requests:
+        raise ValueError('Provide at least one VSPAERO setting or mode')
+    geometry_sets = None
+    automatic_sets = {}
+    thin, thick = [], []
+    if selected in {'vlm', 'thin', 'hybrid'} and not explicit_sets:
+        types = {geom_id: vsp.GetGeomTypeName(geom_id) for geom_id in vsp.FindGeoms()}
+        thin, thick = _classify_vspaero_geometry_types(types)
+        if not thin:
+            raise ValueError(
+                "VSPAERO lifting-surface modes require at least one WING; use mode='panel' "
+                'or provide explicit geometry sets for a thick-only model')
+        if thick:
+            automatic_sets['ThinGeomSet'] = ('WebVSP_VLM_Thin', thin)
+            if selected == 'hybrid':
+                automatic_sets['GeomSet'] = ('WebVSP_VLM_Thick', thick)
+        else:
+            geometry_sets = {'strategy': 'thin_only', 'thin': {'set': 0, 'geometries': thin}}
+    if mode is not None and not automatic_sets and requests.get('GeomSet') == requests.get('ThinGeomSet'):
+        requests['GeomSet' if selected in {'vlm', 'thin', 'hybrid'} else 'ThinGeomSet'] = -1.0
+    if _batch_active() and hasattr(vsp, '_batch_execute'):
+        req_names = list(requests.keys())
+        pids = vsp._batch_execute([
+            {'op': 'live_parm_find', 'container_id': container, 'key': 'VSPAERO\x1f%s' % n}
+            for n in req_names
+        ])
+        parameters = {}
+        for n, pid in zip(req_names, pids):
+            if not pid:
+                raise ValueError('native parameter not found: VSPAERO/%s' % n)
+            parameters[n] = pid
+        lims = vsp._batch_execute([{'op': 'live_parm_limits', 'parm_id': pid} for pid in pids])
+        for n, lim in zip(req_names, lims):
+            lower, upper = lim['lower'], lim['upper']
+            value = requests[n]
+            if value < lower or value > upper:
+                raise ValueError('VSPAERO %s=%s is outside native limits %s..%s' % (n, value, lower, upper))
+    else:
+        parameters = {name: _parm(container, name, 'VSPAERO') for name in requests}
+        for name, parm in parameters.items():
+            lower = _api("GetParmLowerLimit")(parm)
+            upper = _api("GetParmUpperLimit")(parm)
+            value = requests[name]
+            if value < lower or value > upper:
+                raise ValueError('VSPAERO %s=%s is outside native limits %s..%s' % (name, value, lower, upper))
+    set_keys = ('GeomSet', 'ThinGeomSet')
+    if requests.keys() & set(set_keys):
+        needed = tuple(k for k in set_keys if k not in requests and k not in automatic_sets)
+        current = vspaero_settings(needed) if needed else {}
+        members = set()
+        for key in set_keys:
+            if key in automatic_sets:
+                members.update(automatic_sets[key][1])
+                continue
+            index = requests[key] if key in requests else current[key]
+            if index != int(index) or not vsp.SET_NONE <= index < vsp.GetNumSets():
+                raise ValueError('VSPAERO %s requires an existing native set index or SET_NONE' % key)
+            if index != vsp.SET_NONE:
+                members.update(vsp.GetGeomSetAtIndex(int(index)))
+        disk_geoms = {vsp.GetActuatorDiskGeomID(disk) for disk in vsp.GetActuatorDiskIDVec()}
+        excluded = disk_geoms - members
+        if excluded:
+            names = ', '.join(sorted(vsp.GetGeomName(geom) for geom in excluded))
+            raise ValueError('VSPAERO set selection would remove existing actuator disks: %s. '
+                             'Include their geometries in an explicit analysis set.' % names)
+    for key, (name, members) in automatic_sets.items():
+        requests[key] = _reserve_vspaero_set(name, members)
+    if automatic_sets:
+        geometry_sets = {
+            'strategy': 'hybrid' if selected == 'hybrid' else 'thin_only',
+            'thick': {'set': requests['GeomSet'], 'geometries': thick if selected == 'hybrid' else []},
+            'excluded_thick_bodies': [] if selected == 'hybrid' else thick,
+            'reason': ('Explicit thick/thin potential-flow coupling.' if selected == 'hybrid'
+                       else 'Thick-body parasite drag requires ParasiteDrag; use hybrid for coupling.'),
+            'thin': {'set': requests['ThinGeomSet'], 'geometries': thin},
+        }
+    actuals = _write_parms_many([(parm, requests[name]) for name, parm in parameters.items()])
+    written = dict(zip(parameters.keys(), actuals))
+    if mode is not None:
+        written['mode'] = selected
+    if geometry_sets is not None:
+        written['geometry_sets'] = geometry_sets
+    return written
+
+
+def set_control_deflections(angles):
+    """Apply simultaneous group-ID or unique group-name commands, in degrees."""
+    groups = vsp.GetControlSurfaceGroupIDVec()
+    resolved = {}
+    for key, value in angles.items():
+        matches = [g for g in groups if g == key or vsp.GetVSPAEROControlGroupNameByID(g) == key]
+        if len(matches) != 1:
+            raise ValueError('Control group ID/name must resolve uniquely: %s' % key)
+        if matches[0] in resolved:
+            raise ValueError('Duplicate command for the same control group')
+        resolved[matches[0]] = value
+    for group, value in resolved.items():
+        if isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value) or abs(value) > 90:
+            raise ValueError('Control command must be finite degrees within +/-90')
+    pairs = [(_parm(group, 'DeflectionAngle', 'ControlSurfaceGroup'), value) for group, value in resolved.items()]
+    _write_parms_many(pairs)
+    return resolved

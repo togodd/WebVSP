@@ -11,6 +11,7 @@ namespace webvsp
 // Only results are staged: watcher events must remain observable as they happen.
 
 thread_local GuardedWriteState *g_GuardedWrite = nullptr;
+thread_local BatchResultCapture *g_BatchCapture = nullptr;
 
 #ifdef WEBVSP_SCRIPT_GUARD_TEST
 // Test-only rendezvous uses a separate lock: take() must remain usable while
@@ -89,6 +90,13 @@ bool BeginGuardedWrite()
 
 void Result( int id, const string &error, const string &value_json, bool binary  )
 {
+    if ( g_BatchCapture && !binary )
+    {
+        g_BatchCapture->ok = error.empty();
+        g_BatchCapture->error = error;
+        g_BatchCapture->value_json = value_json.empty() ? string( "null" ) : value_json;
+        return;
+    }
     if ( !error.empty() )
     {
         PublishResult( "{\"t\":\"result\",\"id\":" + std::to_string( id ) + ",\"ok\":false,\"error\":" + Quote( error ) + "}" );

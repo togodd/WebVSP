@@ -118,6 +118,7 @@ void TestWriteBarrier( int phase );
 // Every ~150 ms, and right after each edit: report what the GUI or a request changed.
 void Watch( const string &label , bool force  )
 {
+    if ( g_BatchCapture ) return;
 #ifdef WEBVSP_SCRIPT_GUARD_TEST
     InjectGuardedWriteScript( "post" );
     TestWriteBarrier( 1 ); // guarded Watch entry, after optional post injection

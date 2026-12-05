@@ -1,6 +1,100 @@
 import type { IsolatedEngine } from './engine'
-import type { IsolatedStabilityResult, IsolatedSweepResult, SweepRequest } from './types'
+import type { IsolatedStabilityResult, IsolatedSweepResult, StabilityControlSurfaceDerivative, StabilityDerivatives, SweepRequest } from './types'
+import { createModelQueries } from './model'
 import { BASE, finite, near, sha256 } from './utils'
+
+const STANDARD_STAB_SUFFIXES = new Set(['Alpha', 'Beta', 'Mach', 'Total', 'U', 'p', 'q', 'r'])
+
+function optScalar(fields: Record<string, unknown>, key: string): number | null {
+  const value = fields[key]
+  if (Array.isArray(value) && value.length === 1 && finite(value[0])) return Number(value[0])
+  return null
+}
+
+function extractStabilityDerivatives(
+  fields: Record<string, unknown>,
+  controlGroups: Array<{ index: number; id: string | null; name: string }>,
+): StabilityDerivatives {
+  const staticDerivs: Record<string, number | null> = {
+    CL_Total: optScalar(fields, 'CL_Total'),
+    CD_Total: optScalar(fields, 'CD_Total'),
+    CS_Total: optScalar(fields, 'CS_Total'),
+    CMl_Total: optScalar(fields, 'CMl_Total'),
+    CMm_Total: optScalar(fields, 'CMm_Total') ?? optScalar(fields, 'CMy_Total'),
+    CMn_Total: optScalar(fields, 'CMn_Total'),
+    CL_alpha: optScalar(fields, 'CL_Alpha'),
+    CD_alpha: optScalar(fields, 'CD_Alpha'),
+    CMm_alpha: optScalar(fields, 'CMm_Alpha') ?? optScalar(fields, 'CMy_Alpha'),
+    CMy_alpha: optScalar(fields, 'CMy_Alpha') ?? optScalar(fields, 'CMm_Alpha'),
+    CS_beta: optScalar(fields, 'CS_Beta'),
+    Cl_beta: optScalar(fields, 'CMl_Beta'),
+    Cn_beta: optScalar(fields, 'CMn_Beta'),
+    CL_mach: optScalar(fields, 'CL_Mach'),
+    CD_mach: optScalar(fields, 'CD_Mach'),
+    CMm_mach: optScalar(fields, 'CMm_Mach') ?? optScalar(fields, 'CMy_Mach'),
+    CL_u: optScalar(fields, 'CL_U'),
+    CD_u: optScalar(fields, 'CD_U'),
+    CMm_u: optScalar(fields, 'CMm_U'),
+    X_np: optScalar(fields, 'X_np'),
+    SM: optScalar(fields, 'SM'),
+  }
+  const dampingDerivs: Record<string, number | null> = {
+    Cl_p: optScalar(fields, 'CMl_p'),
+    Cm_q: optScalar(fields, 'CMm_q') ?? optScalar(fields, 'CMy_q'),
+    Cn_r: optScalar(fields, 'CMn_r'),
+    Cl_r: optScalar(fields, 'CMl_r'),
+    Cn_p: optScalar(fields, 'CMn_p'),
+    CL_q: optScalar(fields, 'CL_q'),
+    CD_q: optScalar(fields, 'CD_q'),
+    CL_p: optScalar(fields, 'CL_p'),
+    CL_r: optScalar(fields, 'CL_r'),
+    CS_p: optScalar(fields, 'CS_p'),
+    CS_r: optScalar(fields, 'CS_r'),
+    Cm_p: optScalar(fields, 'CMm_p'),
+    Cm_r: optScalar(fields, 'CMm_r'),
+    Cl_q: optScalar(fields, 'CMl_q'),
+    Cn_q: optScalar(fields, 'CMn_q'),
+  }
+  const seenNames = new Set<string>()
+  const groups = [...controlGroups]
+  for (const key of Object.keys(fields)) {
+    if (!key.startsWith('CL_')) continue
+    const suffix = key.slice(3)
+    if (!suffix || STANDARD_STAB_SUFFIXES.has(suffix)) continue
+    if (!groups.some((g) => g.name === suffix)) {
+      groups.push({ index: groups.length, id: null, name: suffix })
+    }
+  }
+  const controlSurfaces: StabilityControlSurfaceDerivative[] = []
+  for (const group of groups) {
+    if (seenNames.has(group.name)) continue
+    const entry: StabilityControlSurfaceDerivative = {
+      index: group.index,
+      id: group.id,
+      name: group.name,
+      CL_d: optScalar(fields, `CL_${group.name}`),
+      CD_d: optScalar(fields, `CD_${group.name}`),
+      CS_d: optScalar(fields, `CS_${group.name}`),
+      CMm_d: optScalar(fields, `CMm_${group.name}`) ?? optScalar(fields, `CMy_${group.name}`),
+      CMl_d: optScalar(fields, `CMl_${group.name}`),
+      CMn_d: optScalar(fields, `CMn_${group.name}`),
+      CFx_d: optScalar(fields, `CFx_${group.name}`),
+      CFy_d: optScalar(fields, `CFy_${group.name}`),
+      CFz_d: optScalar(fields, `CFz_${group.name}`),
+      CMx_d: optScalar(fields, `CMx_${group.name}`),
+      CMy_d: optScalar(fields, `CMy_${group.name}`),
+      CMz_d: optScalar(fields, `CMz_${group.name}`),
+    }
+    if (
+      entry.CL_d !== null || entry.CD_d !== null || entry.CMm_d !== null ||
+      entry.CMl_d !== null || entry.CMn_d !== null
+    ) {
+      seenNames.add(group.name)
+      controlSurfaces.push(entry)
+    }
+  }
+  return { static: staticDerivs, damping: dampingDerivs, control_surfaces: controlSurfaces }
+}
 
 export async function solverProducts(engine: IsolatedEngine): Promise<NonNullable<IsolatedSweepResult['products']>> {
   const products: NonNullable<IsolatedSweepResult['products']> = []
@@ -45,6 +139,20 @@ export async function readStability(engine: IsolatedEngine, request: SweepReques
     if (centers.length !== request.conditions.alpha_points)
       throw new Error(`Expected ${request.conditions.alpha_points} native aerodynamic centers, found ${centers.length}`)
   }
+  const model = createModelQueries(engine.call)
+  let controlGroups: Array<{ index: number; id: string | null; name: string }> = []
+  try {
+    const groupIds = await model.api<string[]>('GetControlSurfaceGroupIDVec', 'V0')
+    controlGroups = await Promise.all(
+      groupIds.map(async (gid, index) => ({
+        index,
+        id: gid,
+        name: await model.api<string>('GetVSPAEROControlGroupNameByID', 'S', gid),
+      })),
+    )
+  } catch {
+    controlGroups = []
+  }
   const { value: ids } = await engine.call<{ value: string[] }>('liveResultValues', root, 'ResultsVec')
   const stability: IsolatedStabilityResult['stability'] = []
   const convergence: IsolatedStabilityResult['convergence'] = []
@@ -84,7 +192,7 @@ export async function readStability(engine: IsolatedEngine, request: SweepReques
     }
     if (!['6dof', 'adjoint', 'pitch'].includes(mode) && !names.some(name => /CM|Cl|Cm|Cn/.test(name) && name !== 'FC_Cref_')) throw new Error('Missing native rate stability coefficients')
     fields.mode = mode
-    stability.push({ id, fields })
+    stability.push({ id, fields, derivatives: extractStabilityDerivatives(fields, controlGroups) })
   }
   if (stability.length !== request.conditions.alpha_points) throw new Error('Stability result does not cover every requested alpha')
   stability.sort((a, b) => Number((a.fields.FC_AoA_ as number[])[0]) - Number((b.fields.FC_AoA_ as number[])[0]))

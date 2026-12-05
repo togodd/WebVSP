@@ -51,6 +51,13 @@ def build(snapshot_sha256, length_unit, records, sources, request, loaded, valid
             )
     summary.update(reference=reference, condition=flow, log10_max_residual=case["log10_max_residual"],
                    lift=case["cl"], pitching_moment=case.get("cmy"))
+    loads = (records["vspaero_sweep"].get("data") or {}).get("spanwise_loads") or []
+    matched_load = next(
+        (entry for entry in loads if isinstance(entry, dict) and match(entry.get("alpha_deg"), flow["alpha_deg"])),
+        None,
+    )
+    if matched_load and isinstance(matched_load.get("surfaces"), list):
+        summary["spanwise"] = matched_load["surfaces"]
     drag = summary["drag"]
     if finite(case.get("cdi")) and case["cdi"] >= 0:
         drag["induced"] = case["cdi"]

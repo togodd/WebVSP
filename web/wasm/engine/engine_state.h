@@ -125,6 +125,13 @@ struct GuardedWriteState
     GuardedWriteState() : guard( ScriptMgrSingleton::getInstance() ) {}
 };
 
+struct BatchResultCapture
+{
+    bool ok = false;
+    string error;
+    string value_json;
+};
+
 enum class MissingParmOwner { None, Geom, XSec };
 
 constexpr size_t LIVE_MAX_VALUES = 400000;
@@ -154,6 +161,7 @@ extern string g_TreeSig;
 extern std::unordered_map< string, size_t > g_Fingerprints;
 extern const char *NO_UNDO;
 extern thread_local GuardedWriteState *g_GuardedWrite;
+extern thread_local BatchResultCapture *g_BatchCapture;
 #ifdef WEBVSP_SCRIPT_GUARD_TEST
 extern std::mutex g_TestBarrierMutex;
 #endif
