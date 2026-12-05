@@ -75,4 +75,11 @@ Use receipt IDs with `GetGeomName`/`GetGeomTypeName`; never call `vsp.GetGeom`. 
 
 Use `mode="elevon"` for paired pitch/roll; fins use `rotate_x=90, sym="none"`, and vertical props use `normal=(0,0,1)`. For richer component modeling use `add_loft_body`, `add_multi_wing`, `add_flow_duct`, `add_ducted_rotor`, `add_joint`, `add_conformal_bay`, and `audit_geometry`; signatures are in `references/component-primitives.md`. For `HINGE → BOR → PROP`, verify native parent, two poses, direction and clearance. If CSP rejects Python, use a local `vsp_edit` and report missing native evidence.
 
+## Batching, Kulfan CST airfoils, and native OpenVSP 3.55.0 caveats
+
+- Wrap multi-wing/multi-section/mass/VSPAERO setup inside `with vk.batch():` to collapse Pyodide↔WASM cross-thread roundtrips into C++ `liveApiBatch` calls (degrades transparently to direct native calls on Native Sidecar / desktop OpenVSP).
+- Pass `kulfan_parameters` from `design_ledger(action="airfoil")` directly to `vk.set_airfoil(geom, kulfan_parameters)` or wing `airfoil=kulfan_parameters`. If editing `XS_CST_AIRFOIL` with low-level `vsp` APIs, always set `ContLERad=0` via `vsp.GetXSecParm(xsec_id, "ContLERad")` before `SetUpperCST`/`SetLowerCST` so OpenVSP `CheckLERad()` does not overwrite asymmetric lower leading-edge weights.
+- Structural wing parameters (`Sym_Planar_Flag` before `SetDriverGroup`) require `vsp.SetParmValUpdate` (`SetFromDevice`) rather than bare `SetParmVal`.
+- Native SWIG `openvsp` does not expose `GetVSPAEROSettingsID()`; always use `vk.vspaero_settings()` / `vk.configure_vspaero()` or `vsp.FindContainer("VSPAEROSettings", 0)`.
+
 References: parameters.md, geometry-patterns.md, component-primitives.md, recipes.md.

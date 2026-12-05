@@ -7,6 +7,7 @@ from app.agent3.analysis.buildup import BuildupInput
 from app.agent3.models import ToolResult, ToolSpec
 from app.agent3.tools import Registry, ToolError
 from .contracts import ExternalCurveInput, LedgerBind, LedgerUpdate, ScreenInput, TradeoffInput
+from .contracts_physics import AirfoilActionInput, DynamicsActionInput, LoadsWeightActionInput
 from .repo import SQLiteLedgerRepo
 from .service import LedgerService
 
@@ -31,6 +32,9 @@ def register(registry: Registry, runtime, project_id: str) -> None:
         ("buildup", BuildupInput.model_json_schema(), "artifact", lambda args: service.buildup(project_id, args)),
         ("screen", ScreenInput.model_json_schema(), "artifact", lambda args: service.screen(project_id, args)),
         ("tradeoff", TradeoffInput.model_json_schema(), "artifact", lambda args: service.tradeoff(project_id, args)),
+        ("airfoil", AirfoilActionInput.model_json_schema(), "artifact", lambda args: service.airfoil(project_id, args)),
+        ("loads_weight", LoadsWeightActionInput.model_json_schema(), "artifact", lambda args: service.loads_weight(project_id, args)),
+        ("dynamics", DynamicsActionInput.model_json_schema(), "artifact", lambda args: service.dynamics(project_id, args)),
         ("bind", LedgerBind.model_json_schema(), "artifact", lambda args: service.bind(project_id, args)),
         ("import_csv", ExternalCurveInput.model_json_schema(), "artifact", lambda args: service.import_csv(project_id, args)),
         ("report", _EMPTY_SCHEMA, "read", lambda args: service.report(project_id)),

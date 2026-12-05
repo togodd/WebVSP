@@ -25,8 +25,10 @@ def invalidate(ledger, changes):
             row.update(status="stale", reason=reason)
     for key, dependencies in {
         "buildup": {"geometry"}, "weight_balance": {"geometry", "loading"},
-        "constraint_envelope": {"geometry", "loading", "mission"},
-        "mission_closure": {"geometry", "loading", "mission"},
+        "constraint_envelope": {"geometry", "loading", "mission", "airfoil"},
+        "mission_closure": {"geometry", "loading", "mission", "airfoil"},
+        "loads_weight": {"geometry", "loading", "mission", "airfoil"},
+        "dynamics": {"geometry", "loading"},
     }.items():
         if ledger.get(key) and changes & dependencies:
             ledger[key].update(status="stale", reason=reason)

@@ -6,17 +6,19 @@ from math import isclose
 from typing import Any
 
 from app.agent3.analysis.buildup import BuildupInput, build as build_analysis
-from app.engineering.screening import (
+from app.engineering.sizing import (
     constraint_envelope as run_screening,
     mission_closure as run_mission_closure,
-    pareto_tradeoff as run_pareto_tradeoff,
 )
+from app.engineering.sizing_opti import pareto_tradeoff as run_pareto_tradeoff
+from app.engineering.stability_dynamics import analyze_dynamics
 from app.engineering.units import convert
 from .contracts import ExternalCurveInput, LedgerBind, LedgerUpdate, ScreenInput, TradeoffInput
 from .csv_import import parse_external_csv
 from .dependencies import DEPENDENCIES, evaluate, invalidate, validate_units
 from .loading import combine_cases, weight_balance
 from .repo import LedgerRepo
+from .service_physics import run_airfoil_action, run_dynamics_action, run_loads_weight_action
 from .snapshots import SNAPSHOT_TYPES, baseline_from, owned_artifact
 
 
@@ -142,13 +144,20 @@ class LedgerService:
             if cl_max is None:
                 closure = {"status": "unverified", "reason": "Declare CLmax on MissionSpec or run constraint screening"}
             else:
-                closure = run_mission_closure(mission, built, loaded, cl_max)
+                closure = run_mission_closure(mission, built, loaded, cl_max, baseline=baseline)
+        auto_dyn = None
+        if built.get("mass") and built.get("stability"):
+            dyn_try = analyze_dynamics(built, wb)
+            dyn_try["snapshot_sha256"] = baseline["snapshot_sha256"]
+            auto_dyn = dyn_try
 
         def edit(ledger: dict) -> None:
             ledger["buildup"] = built
             ledger["weight_balance"] = wb
             if closure is not None:
                 ledger["mission_closure"] = closure
+            if auto_dyn is not None:
+                ledger["dynamics"] = auto_dyn
             self._refresh_derived_specs(ledger)
 
         self.repo.change(project_id, edit)
@@ -169,7 +178,7 @@ class LedgerService:
         closure = None
         if current.get("mission"):
             loaded = combine_cases(buildup.get("mass"), current.get("load_cases", []))
-            closure = run_mission_closure(current["mission"], buildup, loaded, request.cl_max)
+            closure = run_mission_closure(current["mission"], buildup, loaded, request.cl_max, baseline=baseline)
 
         def edit(ledger: dict) -> None:
             ledger["constraint_envelope"] = envelope
@@ -309,6 +318,18 @@ class LedgerService:
         self.repo.change(project_id, edit)
         return self.report(project_id)
 
+    def airfoil(self, project_id: str, payload: dict) -> dict:
+        run_airfoil_action(self.repo, project_id, payload)
+        return self.report(project_id)
+
+    def loads_weight(self, project_id: str, payload: dict) -> dict:
+        run_loads_weight_action(self.repo, project_id, payload)
+        return self.report(project_id)
+
+    def dynamics(self, project_id: str, payload: dict) -> dict:
+        run_dynamics_action(self.repo, project_id, payload)
+        return self.report(project_id)
+
     def report(self, project_id: str) -> dict:
         ledger = self.repo.read(project_id)
         evidence = ledger.get("evidence", {})
@@ -320,7 +341,7 @@ class LedgerService:
                     reason = (row.get("reason") or row.get("stale_reason") or row.get("status")) if row else "missing evidence"
                     blocking.append({"spec_id": spec_id, "name": spec.get("name"), "status": row.get("status") if row else "unverified", "reason": reason})
         stale = [{"kind": "spec", "spec_id": key, **row} for key, row in evidence.items() if row.get("status") == "stale"]
-        for section in ("buildup", "weight_balance", "constraint_envelope", "mission_closure"):
+        for section in ("buildup", "weight_balance", "constraint_envelope", "mission_closure", "loads_weight", "dynamics"):
             obj = ledger.get(section)
             if isinstance(obj, dict) and obj.get("status") == "stale":
                 stale.append({"kind": section, "reason": obj.get("reason")})
@@ -334,7 +355,12 @@ class LedgerService:
         if mission.get("cl_max") is not None:
             return mission["cl_max"]
         envelope = ledger.get("constraint_envelope") or {}
-        return (envelope.get("assumptions") or {}).get("cl_max")
+        if (envelope.get("assumptions") or {}).get("cl_max") is not None:
+            return envelope["assumptions"]["cl_max"]
+        studies = ledger.get("airfoil_studies") or []
+        if studies and isinstance(studies[-1], dict):
+            return (studies[-1].get("summary") or {}).get("cl_max_3d_est")
+        return None
 
     def _refresh_derived_specs(self, ledger: dict) -> None:
         evidence = ledger.setdefault("evidence", {})

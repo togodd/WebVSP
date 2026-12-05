@@ -30,8 +30,9 @@ ACTIONS = {
         'apply_live': 'design_candidate_apply', 'open_model': 'model_open'},
     'knowledge': {'vision': 'vision.run', 'skill_load': 'skill.load', 'kb_search': 'kb.search', 'memory_propose': 'memory.propose'},
     'design_ledger': {'get': 'ledger_get', 'update': 'ledger_update', 'buildup': 'ledger_buildup',
-        'screen': 'ledger_screen', 'tradeoff': 'ledger_tradeoff', 'bind': 'ledger_bind',
-        'import_csv': 'ledger_import_csv', 'report': 'ledger_report'},
+        'screen': 'ledger_screen', 'tradeoff': 'ledger_tradeoff',
+        'airfoil': 'ledger_airfoil', 'loads_weight': 'ledger_loads_weight', 'dynamics': 'ledger_dynamics',
+        'bind': 'ledger_bind', 'import_csv': 'ledger_import_csv', 'report': 'ledger_report'},
 }
 DIRECT = ('vsp_edit', 'vsp_python', 'vsp_analyze', 'ask_user')
 DEFAULT_RETRY_TOOLS = ('vsp_inspect', 'vsp_compare', 'knowledge')
@@ -58,14 +59,14 @@ class ProviderSchemaMiddleware(AgentMiddleware):
         return handler(request.override(tools=[provider_tool_schema(tool) for tool in request.tools]))
 
 DESCRIPTIONS = {
-    'vsp_inspect': 'Inspect live or frozen models. Search parameters by geometry or container, python_api by keyword, and contract for exact inputs.',
-    'vsp_edit': 'Rebaseable atomic edits on an existing frozen model. Read the contract for operation details.',
+    'vsp_inspect': 'Inspect live/frozen models, parameters, python_api, or exact tool contracts.',
+    'vsp_edit': 'Rebaseable atomic edits on a frozen model; inspect contract for ops.',
     'vsp_compare': 'Compare frozen candidates; deltas need matched evidence.',
-    'workspace': 'Freeze live (needs model_ref) or blank models. Read/write /work and verify durable receipts.',
-    'knowledge': 'Load skills and references; run vision; search KB/sources; propose memory.',
-    'design_ledger': 'Read and update the project engineering ledger, evidence bindings and stale dependency gates.',
+    'workspace': 'Freeze live/blank models, read/write /work, and verify receipts.',
+    'knowledge': 'Load skills/references, run vision, search KB, propose memory.',
+    'design_ledger': 'Project engineering ledger: constraints, buildup, sizing/IPOPT Pareto, NeuralFoil 2D, Class II/V-n, and 4-DOF dynamics.',
     'vsp_python': 'Native Python on a frozen snapshot; declare max_solver_launches.',
-    'vsp_analyze': 'Run native analysis on a frozen snapshot, or import .polar with polar_path. Inspect contract for options.',
+    'vsp_analyze': 'Run native analysis on a frozen snapshot or import .polar.',
 }
 
 
@@ -229,12 +230,13 @@ def _wire_schema(name, raw):
             'mass': {'type': 'object'}, 'inputs': {'type': 'object'},
         }}
     if name == 'design_ledger' and isinstance(schema.get('properties'), dict):
-        # Nested specs/mission/load_cases/conditions/study/candidates shapes are discoverable via vsp_inspect(action='contract').
+        # Nested shapes are discoverable via vsp_inspect(action='contract').
         for field, kind in (('specs', 'array'), ('load_cases', 'array'), ('conditions', 'array'),
                             ('mission', 'object'), ('evidence', 'object'),
-                            ('study', 'object'), ('candidates', 'array')):
+                            ('study', 'object'), ('candidates', 'array'), ('options', 'object'),
+                            ('airfoil', 'object'), ('loads', 'object'), ('dynamics', 'object')):
             if field in schema['properties']:
-                schema['properties'][field] = {'type': [kind, 'null']} if field in ('specs', 'load_cases', 'mission', 'study', 'candidates') else {'type': kind}
+                schema['properties'][field] = {'type': [kind, 'null']} if field in ('specs', 'load_cases', 'mission', 'study', 'candidates', 'options', 'dynamics') else {'type': kind}
     reachable = _reachable_definitions(schema, definitions)
     if reachable:
         schema['$defs'] = reachable

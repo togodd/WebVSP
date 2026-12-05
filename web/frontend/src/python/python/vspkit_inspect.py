@@ -20,7 +20,7 @@ _VSPKIT_MODULES = frozenset({
 def model_summary():
     """Native geometry and key dimensions; no aerodynamic claims."""
     result = {"geometries": [], "wing": None, "wings": [], "control_surfaces": [], "vspaero": {}, 'warnings': []}
-    result['sets'] = [{'index': i, 'name': vsp.GetSetName(i), 'geometry_ids': list(vsp.GetGeomSet(i))}
+    result['sets'] = [{'index': i, 'name': vsp.GetSetName(i), 'geometry_ids': list(vsp.GetGeomSetAtIndex(i))}
                       for i in range(vsp.GetNumSets())]
     result['units'] = 'native/unspecified; caller must state physical interpretation'
     surfaces = []
@@ -115,6 +115,13 @@ def model_summary():
          **{name: _get(disk, name, 'Rotor') for name in ('RotorRPM', 'RotorCT', 'RotorCP')}}
         for disk in vsp.GetActuatorDiskIDVec()
     ]
+    try:
+        result['modes'] = [
+            {'id': mid, 'name': vsp.GetModeName(mid)}
+            for mid in vsp.GetAllModes()
+        ]
+    except Exception:
+        result['modes'] = []
     return result
 
 

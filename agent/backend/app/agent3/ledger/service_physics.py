@@ -1,0 +1,66 @@
+"""Step 5 conceptual physics ledger operations (airfoil_2d, loads_weight, stability_dynamics)."""
+from __future__ import annotations
+
+from typing import Any
+
+from app.engineering.airfoil_2d import analyze_airfoil_2d
+from app.engineering.loads_weight import analyze_loads_weight
+from app.engineering.stability_dynamics import analyze_dynamics
+from .contracts_physics import AirfoilActionInput, DynamicsActionInput, LoadsWeightActionInput
+from .dependencies import invalidate
+
+
+def run_airfoil_action(repo: Any, project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    request = AirfoilActionInput.model_validate(payload)
+    current = repo.read(project_id)
+    if request.version != current["version"]:
+        raise ValueError("Ledger version changed. Read the project ledger before running airfoil analysis.")
+    result = analyze_airfoil_2d(request.airfoil.model_dump(mode="json", exclude_none=True), current.get("buildup"))
+
+    def edit(ledger: dict[str, Any]) -> None:
+        studies = [s for s in ledger.get("airfoil_studies", []) if s.get("airfoil") != result["airfoil"]]
+        studies.append(result)
+        ledger["airfoil_studies"] = studies[-8:]
+        invalidate(ledger, {"airfoil"})
+
+    repo.change(project_id, edit)
+    return result
+
+
+def run_loads_weight_action(repo: Any, project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    request = LoadsWeightActionInput.model_validate(payload)
+    current = repo.read(project_id)
+    if request.version != current["version"]:
+        raise ValueError("Ledger version changed. Read the project ledger before running loads/weight analysis.")
+    result = analyze_loads_weight(
+        request.loads.model_dump(mode="json", exclude_none=True),
+        current.get("buildup"),
+        current.get("weight_balance"),
+    )
+    baseline = current.get("baseline")
+    if baseline:
+        result["snapshot_sha256"] = baseline["snapshot_sha256"]
+
+    def edit(ledger: dict[str, Any]) -> None:
+        ledger["loads_weight"] = result
+
+    repo.change(project_id, edit)
+    return result
+
+
+def run_dynamics_action(repo: Any, project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    request = DynamicsActionInput.model_validate(payload)
+    current = repo.read(project_id)
+    if request.version != current["version"]:
+        raise ValueError("Ledger version changed. Read the project ledger before running dynamics analysis.")
+    opts = request.dynamics.model_dump(mode="json", exclude_none=True) if request.dynamics is not None else {}
+    result = analyze_dynamics(current.get("buildup"), current.get("weight_balance"), opts)
+    baseline = current.get("baseline")
+    if baseline:
+        result["snapshot_sha256"] = baseline["snapshot_sha256"]
+
+    def edit(ledger: dict[str, Any]) -> None:
+        ledger["dynamics"] = result
+
+    repo.change(project_id, edit)
+    return result

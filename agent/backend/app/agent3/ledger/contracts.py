@@ -54,9 +54,9 @@ class LoadCase(Strict):
 
 class FlightCondition(Strict):
     name: str = Field(min_length=1, max_length=80)
-    altitude_m: float = Field(ge=-500, le=20000)
-    speed_m_s: float = Field(gt=0, le=350)
-    climb_m_s: float = Field(default=0, ge=0, le=100)
+    altitude_m: float = Field(ge=-500, le=25000)
+    speed_m_s: float = Field(gt=0, le=900)
+    climb_m_s: float = Field(default=0, ge=0, le=200)
 
     @model_validator(mode="after")
     def climb(self):
@@ -65,16 +65,40 @@ class FlightCondition(Strict):
         return self
 
 
-class Segment(FlightCondition):
+class Segment(Strict):
+    name: str = Field(min_length=1, max_length=80)
+    altitude_m: float = Field(ge=-500, le=25000)
+    speed_m_s: float = Field(ge=0, le=900)
+    climb_m_s: float = Field(default=0, ge=0, le=200)
     duration_s: float = Field(gt=0, le=604800)
+    kind: Literal["cruise", "climb", "hover", "transition"] = "cruise"
+
+    @model_validator(mode="after")
+    def validate_segment(self):
+        if self.kind != "hover":
+            if self.speed_m_s <= 0:
+                raise ValueError("Non-hover segment requires positive speed_m_s")
+            if self.climb_m_s >= self.speed_m_s:
+                raise ValueError("Climb rate must be lower than true airspeed")
+        return self
 
 
 class MissionSpec(Strict):
     name: str = Field(min_length=1, max_length=120)
+    propulsion_type: Literal["electric", "fuel", "evtol"] = "electric"
+    engine_type: Literal["jet", "turboprop", "piston"] | None = None
     segments: list[Segment] = Field(default_factory=list, max_length=16)
     reserve_fraction: float = Field(default=0, ge=0, lt=1)
     energy_available_wh: float | None = Field(default=None, gt=0)
+    fuel_available_kg: float | None = Field(default=None, gt=0)
+    tsfc_kg_n_hr: float | None = Field(default=None, gt=0, le=5)
+    bsfc_kg_kw_hr: float | None = Field(default=None, gt=0, le=5)
     propulsive_efficiency: float | None = Field(default=None, gt=0, le=1)
+    hover_disk_loading_pa: float | None = Field(default=None, gt=0, le=5000)
+    figure_of_merit: float | None = Field(default=None, gt=0.1, le=1.0)
+    hover_drivetrain_efficiency: float | None = Field(default=None, gt=0.1, le=1.0)
+    cd_wave: float | None = Field(default=None, ge=0, le=2.0)
+    mode_binding: dict[str, str] | None = None
     cl_max: float | None = Field(default=None, gt=0, le=6)
     assumption_source: str | None = Field(default=None, min_length=1, max_length=240)
 
@@ -133,6 +157,14 @@ class ExternalCurveInput(Strict):
     mach: float | None = Field(default=None, ge=0, le=5)
 
 
+class ScreenOptions(Strict):
+    propulsion_type: Literal["electric", "fuel", "evtol"] = "electric"
+    cd_wave: float | None = Field(default=None, ge=0, le=2.0)
+    hover_disk_loading_pa: float | None = Field(default=None, gt=0, le=5000)
+    figure_of_merit: float | None = Field(default=None, gt=0.1, le=1.0)
+    hover_power_weight_available_w_n: float | None = Field(default=None, gt=0, le=500)
+
+
 class ScreenInput(Strict):
     version: int = Field(ge=0)
     conditions: list[FlightCondition] = Field(min_length=1, max_length=16)
@@ -141,11 +173,27 @@ class ScreenInput(Strict):
     induced_factor: float = Field(gt=0, le=1)
     thrust_weight_available: float = Field(gt=0, le=5)
     assumption_source: str = Field(min_length=1, max_length=240)
+    options: ScreenOptions | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_options(cls, data):
+        if isinstance(data, dict):
+            extra_keys = ("propulsion_type", "cd_wave", "hover_disk_loading_pa", "figure_of_merit", "hover_power_weight_available_w_n")
+            if any(k in data for k in extra_keys):
+                data = dict(data)
+                opts = dict(data.get("options") or {})
+                for k in extra_keys:
+                    if k in data:
+                        opts[k] = data.pop(k)
+                data["options"] = opts
+        return data
 
 
 class TradeoffStudy(Strict):
-    altitude_m: float = Field(ge=-500, le=20000)
-    speed_m_s: float = Field(gt=0, le=350)
+    propulsion_type: Literal["electric", "fuel", "evtol"] = "electric"
+    altitude_m: float = Field(ge=-500, le=25000)
+    speed_m_s: float = Field(gt=0, le=900)
     duration_s: float = Field(gt=0, le=604800)
     payload_mass_kg: float = Field(gt=0, le=1e6)
     ar_bounds: tuple[float, float] = (5.0, 16.0)
@@ -156,9 +204,14 @@ class TradeoffStudy(Strict):
     oswald_e: float = Field(default=0.8, gt=0.1, le=1.2)
     empty_weight_fraction: float = Field(default=0.45, gt=0.05, lt=0.9)
     battery_specific_energy_wh_kg: float = Field(default=220.0, gt=20, le=2000)
+    tsfc_kg_n_hr: float | None = Field(default=None, gt=0, le=5)
+    hover_duration_s: float | None = Field(default=None, ge=0, le=7200)
+    hover_disk_loading_pa: float | None = Field(default=None, gt=0, le=5000)
+    figure_of_merit: float | None = Field(default=None, gt=0.1, le=1.0)
     propulsive_efficiency: float = Field(default=0.72, gt=0.1, le=1.0)
     reserve_fraction: float = Field(default=0.15, ge=0, lt=0.8)
     cd0: float | None = Field(default=None, gt=0, le=2.0)
+    cd_wave: float | None = Field(default=None, ge=0, le=2.0)
     assumption_source: str = Field(min_length=1, max_length=240)
 
     @model_validator(mode="after")

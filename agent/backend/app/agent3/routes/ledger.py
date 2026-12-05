@@ -46,6 +46,18 @@ def build_router() -> APIRouter:
     def tradeoff_ledger(project_id: str, body: dict[str, Any], request: Request) -> dict[str, Any]:
         return _run(lambda: _service(request).tradeoff(project_id, body))
 
+    @router.post("/ledger/airfoil")
+    def airfoil_ledger(project_id: str, body: dict[str, Any], request: Request) -> dict[str, Any]:
+        return _run(lambda: _service(request).airfoil(project_id, body))
+
+    @router.post("/ledger/loads-weight")
+    def loads_weight_ledger(project_id: str, body: dict[str, Any], request: Request) -> dict[str, Any]:
+        return _run(lambda: _service(request).loads_weight(project_id, body))
+
+    @router.post("/ledger/dynamics")
+    def dynamics_ledger(project_id: str, body: dict[str, Any], request: Request) -> dict[str, Any]:
+        return _run(lambda: _service(request).dynamics(project_id, body))
+
     @router.post("/ledger/bind")
     def bind_ledger(project_id: str, body: dict[str, Any], request: Request) -> dict[str, Any]:
         return _run(lambda: _service(request).bind(project_id, body))

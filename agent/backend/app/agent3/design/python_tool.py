@@ -132,6 +132,8 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
         "source": "isolated_python",
         "code": args.code,
     }
+    if isinstance(receipt.model_summary, dict) and receipt.model_summary.get("modes"):
+        metadata["configuration"] = {"modes": receipt.model_summary["modes"]}
     candidate = tools.save(_CANDIDATE_TYPE, data, metadata, source.id)
     result_data = {
         "candidate_ref": candidate.id, "snapshot_sha256": candidate.content_hash,

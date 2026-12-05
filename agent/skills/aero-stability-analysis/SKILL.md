@@ -40,4 +40,6 @@ For `WaveDrag`, pass `inputs.Mach={type:"double",values:[Mach]}`. BladeElement u
 `inputs.PropID={type:"string",values:[prop_id]}` and its BEM receipt describes geometry
 only. Reuse only matching snapshot/flow/reference receipts and retain failures.
 
+Native `MassProp` returns the full 6-component inertia tensor (`Ixx..Iyz`) and component breakdown; `vspaero_sweep` returns `VSPAERO_Load` spanwise distributions and `root_bending_moment_coeff`; `vspaero_stability` (`stability_mode="6dof"`) returns static, damping (`Cl_p, Cm_q, Cn_r, Cl_r, Cn_p`), and control surface group derivatives (`CL_d, CD_d, CMm_d, CMl_d, CMn_d`). Feed these into `design_ledger(action="buildup")` and `design_ledger(action="dynamics")` for MIL-F-8785C 4-DOF modal eigenvalues and full-envelope trim—never substitute fabricated inertia or damping values.
+
 References: recipes.md, contract-and-fidelity.md, vspaero-audit.md, airfoils-and-drag.md, trim-and-signs.md, dynamic-modes.md.

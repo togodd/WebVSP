@@ -58,6 +58,34 @@ def build(snapshot_sha256, length_unit, records, sources, request, loaded, valid
     )
     if matched_load and isinstance(matched_load.get("surfaces"), list):
         summary["spanwise"] = matched_load["surfaces"]
+        lfields = matched_load.get("fields") or {}
+        ys, cls = lfields.get("Yavg") or [], lfields.get("cl") or []
+        sheets = lfields.get("VortexSheet") or []
+        chords = lfields.get("Chord") or []
+        clcc = lfields.get("cl*c/cref") or []
+        bref = float(reference.get("bref") or 0.0)
+        cref = float(reference.get("cref") or 0.0)
+        if ys and cls and len(ys) == len(cls):
+            primary_sheet = matched_load["surfaces"][0].get("vortex_sheet") if matched_load["surfaces"] else None
+            idxs = [i for i in range(len(ys)) if primary_sheet is None or (i < len(sheets) and sheets[i] == primary_sheet)]
+            idxs.sort(key=lambda i: float(ys[i]))
+            if len(idxs) > 48:
+                step = max(1, len(idxs) // 48)
+                idxs = idxs[::step]
+            half_b = bref / 2.0 if bref > 0 else max((abs(float(ys[i])) for i in idxs), default=1.0)
+            summary["spanwise_profile"] = [
+                {
+                    "y": round(float(ys[i]), 5),
+                    "eta": round(float(ys[i]) / max(half_b, 1e-6), 5),
+                    "cl": round(float(cls[i]), 5),
+                    "cl_c_cref": round(
+                        float(clcc[i]) if i < len(clcc) and finite(clcc[i])
+                        else (float(cls[i]) * float(chords[i]) / cref if (i < len(chords) and cref > 0) else float(cls[i])),
+                        5,
+                    ),
+                }
+                for i in idxs
+            ]
     drag = summary["drag"]
     if finite(case.get("cdi")) and case["cdi"] >= 0:
         drag["induced"] = case["cdi"]

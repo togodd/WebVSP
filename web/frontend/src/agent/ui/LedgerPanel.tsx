@@ -1,6 +1,13 @@
 /** High-density Project Engineering Ledger view (5 coupled conceptual design objects + decision SVGs). */
 import type { LedgerStatus, LedgerVerifiedCandidate, ProjectLedger } from '../transport/ledgerClient'
-import { CgStaticMarginSvg, ConstraintEnvelopeSvg, TradeoffComparisonView } from './LedgerCharts'
+import {
+  CgPotatoSvg,
+  ConstraintEnvelopeSvg,
+  DynamicsModesView,
+  SpanwiseLoadSvg,
+  TradeoffComparisonView,
+  VnEnvelopeSvg,
+} from './LedgerCharts'
 import './ledger.css'
 
 const STATUS_LABELS: Record<LedgerStatus, [string, string]> = {
@@ -45,6 +52,9 @@ export function LedgerPanel({
   const mc = ledger?.mission_closure ?? null
   const curves = ledger?.external_curves ?? []
   const tradeoff = ledger?.tradeoff ?? null
+  const airfoils = ledger?.airfoil_studies ?? []
+  const loadsWeight = ledger?.loads_weight ?? null
+  const dynamics = ledger?.dynamics ?? null
 
   return (
     <div className="wb-ledger" data-testid="wb-ledger-panel">
@@ -163,6 +173,7 @@ export function LedgerPanel({
               <div><dt>{l('空机质量', 'Empty Mass')}</dt><dd><code>{fmt(buildup.mass?.mass_kg)} kg</code></dd></div>
               {buildup.reference?.sref && <div><dt>Sref</dt><dd><code>{fmt(buildup.reference.sref)} {buildup.length_unit}²</code></dd></div>}
             </dl>
+            <SpanwiseLoadSvg buildup={buildup} l={l} />
             {buildup.gaps && Object.keys(buildup.gaps).length > 0 && (
               <ul className="wb-led-gaps">
                 {Object.entries(buildup.gaps).map(([k, msg]) => <li key={k}><code>{k}</code>: {msg}</li>)}
@@ -188,21 +199,32 @@ export function LedgerPanel({
               <div><dt>{l('中性点 Xnp', 'Xnp')}</dt><dd><code>{fmt(wb.neutral_point_m)} m</code></dd></div>
               <div><dt>{l('最小静裕度', 'Min SM')}</dt><dd><code>{wb.min_static_margin != null ? `${(wb.min_static_margin * 100).toFixed(2)}%` : '—'}</code></dd></div>
             </dl>
-            <CgStaticMarginSvg wb={wb} l={l} />
+            <CgPotatoSvg wb={wb} potato={loadsWeight?.cg_potato} l={l} />
             {wb.reason && <p className="wb-led-reason">{wb.reason}</p>}
           </>
+        ) : loadsWeight?.cg_potato?.points?.length ? (
+          <CgPotatoSvg potato={loadsWeight.cg_potato} l={l} />
         ) : <p className="wb-note">{l('需要 MassProp 基准与装载工况。', 'Requires MassProp baseline and load cases.')}</p>}
       </section>
 
       <section className="wb-led-card" data-testid="wb-ledger-envelope">
         <div className="wb-led-card-head">
-          <span>5. {l('约束包线、灵敏度与多候选权衡 (AeroSandbox)', 'Constraint Envelope, AD & Tradeoff')}</span>
+          <span>5. {l('约束包线、多推进任务闭合与 IPOPT 权衡', 'Constraints, Mission Closure & IPOPT Tradeoff')}</span>
           <Pill status={mc?.status ?? env?.status ?? tradeoff?.status} l={l} />
         </div>
         <dl className="wb-led-kv">
           <div><dt>{l('Raymer T/W-W/S', 'Raymer T/W-W/S')}</dt><dd>{env ? <Pill status={env.status} l={l} /> : '—'}</dd></div>
-          <div><dt>{l('任务能量闭合', 'Mission Energy')}</dt><dd>{mc ? <code>{fmt(mc.energy_wh)} / {fmt(mc.available_after_reserve_wh)} Wh</code> : '—'}</dd></div>
-          {mc?.margin_wh != null && <div><dt>{l('能量余量', 'Energy Margin')}</dt><dd><code>{mc.margin_wh >= 0 ? '+' : ''}{fmt(mc.margin_wh)} Wh</code></dd></div>}
+          {mc?.propulsion_type === 'fuel' ? (
+            <>
+              <div><dt>{l('燃油消耗 (Breguet)', 'Fuel Burn (Breguet)')}</dt><dd><code>{fmt(mc.fuel_required_kg)} / {fmt(mc.fuel_available_after_reserve_kg)} kg</code></dd></div>
+              {mc.range_km != null && <div><dt>{l('任务航程', 'Mission Range')}</dt><dd><code>{fmt(mc.range_km)} km</code></dd></div>}
+            </>
+          ) : (
+            <>
+              <div><dt>{l('任务能量闭合', 'Mission Energy')}</dt><dd>{mc ? <code>{fmt(mc.energy_wh)} / {fmt(mc.available_after_reserve_wh)} Wh</code> : '—'}</dd></div>
+              {mc?.margin_wh != null && <div><dt>{l('能量余量', 'Energy Margin')}</dt><dd><code>{mc.margin_wh >= 0 ? '+' : ''}{fmt(mc.margin_wh)} Wh</code></dd></div>}
+            </>
+          )}
           {(env?.aerosandbox_version || tradeoff?.aerosandbox_version) && (
             <div><dt>AeroSandbox</dt><dd><code>v{env?.aerosandbox_version ?? tradeoff?.aerosandbox_version}</code></dd></div>
           )}
@@ -219,6 +241,43 @@ export function LedgerPanel({
         )}
         {(mc?.reason || env?.reason) && <p className="wb-led-reason">{mc?.reason || env?.reason}</p>}
       </section>
+
+      {(airfoils.length > 0 || loadsWeight) && (
+        <section className="wb-led-card" data-testid="wb-ledger-loads">
+          <div className="wb-led-card-head">
+            <span>6. {l('2D 翼型 (NeuralFoil) · Class II 重量与 V-n 包线', '2D Airfoil · Class II Weight & V-n Loads')}</span>
+            <Pill status={loadsWeight?.status ?? airfoils.at(-1)?.status} l={l} />
+          </div>
+          {airfoils.length > 0 && (
+            <dl className="wb-led-kv" data-testid="wb-airfoil-summary">
+              {airfoils.slice(-1).map(af => (
+                <div key={af.airfoil} style={{ gridColumn: '1 / -1' }}>
+                  <dt>NeuralFoil · {af.airfoil} (Re={fmt(af.condition.reynolds, 2)}, M={fmt(af.condition.mach, 3)})</dt>
+                  <dd><code>Clmax={fmt(af.summary.cl_max)} · Cdmin={fmt(af.summary.cd_min, 4)} · Mdd={fmt(af.summary.mach_dd)} · CLmax3D≈{fmt(af.summary.cl_max_3d_est)}</code></dd>
+                </div>
+              ))}
+            </dl>
+          )}
+          {loadsWeight?.class2_weights && (
+            <dl className="wb-led-kv" data-testid="wb-class2-weights">
+              <div><dt>{l('Class II 空重', 'Class II Empty')}</dt><dd><code>{fmt(loadsWeight.class2_weights.breakdown_kg.empty_total)} kg ({(loadsWeight.class2_weights.empty_weight_fraction * 100).toFixed(1)}%)</code></dd></div>
+              <div><dt>{l('机翼 / 机身', 'Wing / Fuse')}</dt><dd><code>{fmt(loadsWeight.class2_weights.breakdown_kg.wing)} / {fmt(loadsWeight.class2_weights.breakdown_kg.fuselage)} kg</code></dd></div>
+            </dl>
+          )}
+          {loadsWeight?.vn_envelope && <VnEnvelopeSvg vn={loadsWeight.vn_envelope} l={l} />}
+          {loadsWeight?.reason && <p className="wb-led-reason">{loadsWeight.reason}</p>}
+        </section>
+      )}
+
+      {dynamics && (
+        <section className="wb-led-card" data-testid="wb-ledger-dynamics">
+          <div className="wb-led-card-head">
+            <span>7. {l('4-DOF 动态模态与舵面配平 (MIL-F-8785C)', '4-DOF Dynamic Modes & Trim (MIL-F-8785C)')}</span>
+            <Pill status={dynamics.status} l={l} />
+          </div>
+          <DynamicsModesView dynamics={dynamics} l={l} />
+        </section>
+      )}
     </div>
   )
 }

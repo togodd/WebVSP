@@ -18,7 +18,7 @@ from vspkit_airfoil_coords import (  # noqa: F401
     _xyz_rows,
     airfoil_profile,
 )
-from vspkit_core import _api, _batch_active, _write_parm, _write_parms_many
+from vspkit_core import _api, _batch_active, _unwrap_geom_id, _write_parm, _write_parms_many
 
 
 def _extract_cst_spec(spec):
@@ -99,6 +99,7 @@ def _parse_airfoil_spec(spec):
 
 def set_airfoil(geom_id, spec, stations=None):
     """Apply a native airfoil family (including Kulfan CST) and read it back."""
+    geom_id = _unwrap_geom_id(geom_id)
     requested_stations = stations
     spec, kind, shape, thickness, camber, camber_loc = _parse_airfoil_spec(spec)
     cst_parsed = _extract_cst_spec(spec) if kind == 'cst' else None
