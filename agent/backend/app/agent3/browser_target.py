@@ -34,7 +34,7 @@ READ_ONLY_CALLS = frozenset({
     "engineering_design_python",
     "engineering_model_inspect", "engineering_geometry_inspect", "engineering_geometry_inspect_v1",
     "engineering_design_candidate_inspect", "engineering_design_snapshot_read",
-    "engineering_design_solver_build",
+    "engineering_design_solver_build", "engineering_design_fltk_files",
     "agent_workspace_list", "agent_workspace_read", "agent_operation_get_receipt",
 })
 

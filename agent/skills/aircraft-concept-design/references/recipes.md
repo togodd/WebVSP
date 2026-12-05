@@ -6,10 +6,10 @@ Pass the returned `base_ref` as `snapshot_ref` to `vsp_python` when building a n
 {"action":"blank","name":"concept"}
 ```
 
-Read the mission input contract before calculating mass and energy closure with `flight_mechanics`.
+Use a reusable Python script for mass and energy closure, and cite the prior data cards that supply model inputs.
 
 ```json
 {"action":"physics","method":"contract","parameters":{"capability":"mission"}}
 ```
 
-See [the mission example](p45b-mission.md) for prior bindings and [constraint relationships](constraints.md) for preliminary sizing.
+See [mission closure](mission-closure.md) and [constraint relationships](constraints.md) for preliminary sizing.

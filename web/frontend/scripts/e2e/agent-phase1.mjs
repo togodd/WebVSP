@@ -57,14 +57,14 @@ const provider = createServer(async (req, res) => {
   }
 })
 const geometry = id => ({ geometry_id: id })
-const candidateEdit = base => ['vsp_design', { action: 'edit', candidate_ref: base, label: 'Wing incidence patch',
+const candidateEdit = base => ['vsp_edit', { candidate_ref: base, label: 'Wing incidence patch',
   operations: [{ kind: 'set_parameter', target: geometry(patchTarget.id),
     parameter: { parameter_ref: patchTarget.parm }, value: patchValue }] }]
 function sweep(snapshot_ref, settings = {}, conditions) {
   return ['vsp_analyze', { snapshot_ref, options: { analysis: 'vspaero_sweep', ...(conditions ? { conditions } : {}), settings } }]
 }
-const compare = (a, b, target = {}) => ['vsp_compare', { action: 'candidates', candidate_a: refs.base,
-  candidate_b: refs.changed, evidence_a: a, evidence_b: b, ...target }]
+const compare = (a, b, target = {}, candA = refs.base, candB = refs.changed) => ['vsp_compare', { action: 'candidates',
+  candidate_a: candA, candidate_b: candB, evidence_a: a, evidence_b: b, ...target }]
 function plan(receipts) {
   if (receipts.some(receipt => !receipt.ok)) return
   const count = receipts.length
@@ -75,14 +75,14 @@ function plan(receipts) {
   }
   if (mode === 'viewer' && !count) return ['vsp_inspect', { action: 'live' }]
   if (mode === 'full') {
-    if (count === 0) return ['vsp_base', { action: 'blank', name: 'Replacement fixture' }]
-    if (count === 1) return ['vsp_design', { action: 'create', base_ref: receipts[0].data.base_ref, label: 'Replacement fixture',
-      operations: [{ kind: 'add_geometry', ref: 'wing', type: 'WING' }] }]
+    if (count === 0) return ['workspace', { action: 'freeze_blank', name: 'Replacement fixture' }]
+    if (count === 1) return ['vsp_python', { snapshot_ref: receipts[0].data.base_ref, label: 'Replacement fixture',
+      code: "import vspkit as vk\nvk.add_wing('Replacement wing', 4, 2.1)" }]
     return
   }
   if (mode === 'edit' || mode === 'mergebase') {
     if (!count) return ['vsp_inspect', { action: 'live' }]
-    if (count === 1) return ['vsp_base', { action: 'live', model_ref: receipts[0].data.model_ref }]
+    if (count === 1) return ['workspace', { action: 'freeze_live', model_ref: receipts[0].data.model_ref }]
     if (mode === 'edit' && count === 2) return candidateEdit(receipts[1].data.base_ref)
     return
   }
@@ -102,6 +102,13 @@ function plan(receipts) {
     if (count === 1) return compare(refs.evidence[0], receipts[0].data.evidence.artifact_ref)
     if (count === 2) return compare(...refs.evidence, { required_cl: 10 })
     if (count === 3) return compare(...[...refs.evidence].reverse())
+  }
+  if (mode === 'fltk_import') {
+    if (count === 0) return ['vsp_analyze', { snapshot_ref: refs.fltkBase, polar_path: '/work/fltk-baseline.polar' }]
+    if (count === 1) return compare(receipts[0].data.evidence.artifact_ref, refs.evidence[1], {}, refs.fltkBase, refs.changed)
+    if (count === 2) return compare(receipts[0].data.evidence.artifact_ref, refs.xcgEvidence, {}, refs.fltkBase, refs.changed)
+    if (count === 3) return compare(receipts[0].data.evidence.artifact_ref, refs.evidence[1], { required_cl: 10 }, refs.fltkBase, refs.changed)
+    return
   }
   if (mode === 'disconnect' && !count) return sweep(refs.changed, { ...settings, WakeNumIter: 64, Xcg: 1 },
     { alpha_start_deg: -4, alpha_end_deg: 12, alpha_points: 41 })
@@ -249,7 +256,7 @@ body = ${JSON.stringify(body.id)}
 
   mode = 'edit'
   const edit = await completion(await startTurn('Prepare a small isolated change on the selected wing.'))
-  const patch = receipts(edit, 'design_component_edit')[0]
+  const patch = receipts(edit, 'vsp_edit')[0]
   assert.equal(patch?.data?.apply_mode, 'patch_edit', JSON.stringify(patch))
   const unchanged = [...initial]
   await consoleWrite(manualParm, initial[1] + .25)
@@ -333,7 +340,7 @@ body = ${JSON.stringify(body.id)}
   await latest.getByTestId('candidate-force-undo').click()
   await latest.getByText('Restored the pre-apply snapshot.').waitFor()
   assert.deepEqual(await readValues(), [initial[0], manual, initial[2]])
-  refs.changed = receipts(second, 'design_component_edit')[0]?.data?.candidate_ref
+  refs.changed = receipts(second, 'vsp_edit')[0]?.data?.candidate_ref
   assert.ok(refs.changed)
 
   if (process.env.WEBVSP_PHASE1_GEOMETRY_ONLY !== '1') {
@@ -374,6 +381,8 @@ body = ${JSON.stringify(body.id)}
     refs.evidence = analyses.map(receipt => receipt.data.evidence.artifact_ref)
     mode = 'refusals'
     const refused = await completion(await startTurn('Verify the comparison rejects incompatible native evidence.'))
+    refs.xcgEvidence = receipts(refused, 'vsp_analyze')[0]?.data?.evidence?.artifact_ref
+    assert.ok(refs.xcgEvidence)
     const failures = receipts(refused, 'design_candidate_compare')
     assert.equal(failures.length, 3, JSON.stringify(failures))
     assert.equal(failures[0].data.engineering.comparable, false)
@@ -382,6 +391,90 @@ body = ${JSON.stringify(body.id)}
     assert.match(failures[1].data.engineering.note, /bracketed/)
     assert.equal(failures[2].ok, false)
     assert.equal(failures[2].data.error?.code ?? failures[2].data.code, 'INVALID_EVIDENCE')
+
+    // Run traditional workspace VSPAERO on the live model, import /work/*.polar + .vspaero
+    // via fltk_workspace_import, and verify controlled vsp_compare + counterfactual refusals.
+    const fltkSettings = process.env.WEBVSP_PHASE1_SETTINGS ? JSON.parse(process.env.WEBVSP_PHASE1_SETTINGS) : {
+      GeomSet: -1, ThinGeomSet: 3, RefFlag: 0, Sref: 100, bref: 50, cref: 5, Xcg: 0, MachStart: .1,
+      WakeNumIter: 24, NumWakeNodes: 8,
+    }
+    const fltkAlpha = process.env.WEBVSP_PHASE1_ALPHA ? JSON.parse(process.env.WEBVSP_PHASE1_ALPHA) : null
+    await page.evaluate(async ({ settings, alpha }) => {
+      const containerParms = { ...settings, CpSliceFlag: 0 }
+      if ('NumWakeNodes' in containerParms) {
+        containerParms.RootWakeNodes = containerParms.NumWakeNodes
+        delete containerParms.NumWakeNodes
+      }
+      if (alpha) {
+        containerParms.AlphaStart = alpha.alpha_start_deg
+        containerParms.AlphaEnd = alpha.alpha_end_deg
+        containerParms.AlphaNpts = alpha.alpha_points
+      }
+      await window.__runPython(`
+import openvsp as vsp
+cid = vsp.GetVSPAEROSettingsID()
+for name, val in ${JSON.stringify(containerParms)}.items():
+    p = vsp.FindParm(cid, name, 'VSPAERO')
+    if p:
+        vsp.SetParmVal(p, val)
+vsp.Update()
+vsp.WriteVSPFile('/work/fltk-baseline.vsp3')
+vsp.SetVSP3FileName('/work/fltk-baseline.vsp3')
+1
+`)
+    }, { settings: fltkSettings, alpha: fltkAlpha })
+    mode = 'mergebase'
+    const fltkFreeze = await completion(await startTurn('Freeze the live workspace model for traditional FLTK VSPAERO import.'))
+    refs.fltkBase = receipts(fltkFreeze, 'design_snapshot')[0]?.data?.base_ref
+    assert.ok(refs.fltkBase)
+    const fltkBytesResp = await fetch(new URL(`/api/projects/${fltkFreeze.thread.project_id}/artifacts/${refs.fltkBase}/raw`, base))
+    assert.ok(fltkBytesResp.ok)
+    const fltkBase64 = Buffer.from(await fltkBytesResp.arrayBuffer()).toString('base64')
+    await page.evaluate(async ({ b64, settings, alpha }) => {
+      await window.__webvspFileIO.put('fltk-baseline.vsp3', b64)
+      await window.__runPython(`
+import openvsp as vsp
+vsp.ClearVSPModel()
+vsp.ReadVSPFile('/work/fltk-baseline.vsp3')
+vsp.SetVSP3FileName('/work/fltk-baseline.vsp3')
+vsp.SetAnalysisInputDefaults('VSPAEROComputeGeometry')
+settings = ${JSON.stringify(settings)}
+if 'GeomSet' in settings: vsp.SetIntAnalysisInput('VSPAEROComputeGeometry', 'GeomSet', [int(settings['GeomSet'])])
+if 'ThinGeomSet' in settings: vsp.SetIntAnalysisInput('VSPAEROComputeGeometry', 'ThinGeomSet', [int(settings['ThinGeomSet'])])
+vsp.ExecAnalysis('VSPAEROComputeGeometry')
+vsp.SetAnalysisInputDefaults('VSPAEROSweep')
+int_keys = {'GeomSet', 'ThinGeomSet', 'RefFlag', 'WakeNumIter', 'NumWakeNodes'}
+for k, v in settings.items():
+    if k in int_keys:
+        vsp.SetIntAnalysisInput('VSPAEROSweep', k, [int(v)])
+    else:
+        vsp.SetDoubleAnalysisInput('VSPAEROSweep', k, [float(v)])
+${alpha ? `vsp.SetDoubleAnalysisInput('VSPAEROSweep', 'AlphaStart', [${alpha.alpha_start_deg}])
+vsp.SetDoubleAnalysisInput('VSPAEROSweep', 'AlphaEnd', [${alpha.alpha_end_deg}])
+vsp.SetIntAnalysisInput('VSPAEROSweep', 'AlphaNpts', [${alpha.alpha_points}])` : ''}
+vsp.ExecAnalysis('VSPAEROSweep')
+1
+`)
+    }, { b64: fltkBase64, settings: fltkSettings, alpha: fltkAlpha })
+    mode = 'fltk_import'
+    const fltkTurn = await completion(await startTurn('Import the traditional FLTK VSPAERO polar and compare against the Agent candidate.'))
+    const fltkImport = receipts(fltkTurn, 'vsp_analyze')[0]
+    assert.equal(fltkImport?.ok, true, JSON.stringify(fltkImport))
+    assert.equal(fltkImport.data.source, 'fltk_workspace_import')
+    assert.equal(fltkImport.data.solver_launches, 0)
+    const fltkComparisons = receipts(fltkTurn, 'design_candidate_compare')
+    assert.equal(fltkComparisons.length, 3, JSON.stringify(fltkComparisons))
+    const fltkPos = fltkComparisons[0].data.engineering
+    assert.equal(fltkPos.comparable, true, JSON.stringify(fltkPos))
+    assert.ok(Number.isFinite(fltkPos.metrics.fields.residual.a) && Number.isFinite(fltkPos.metrics.fields.residual.b) &&
+      Math.abs(fltkPos.metrics.fields.cl.delta) > 1e-6, JSON.stringify(fltkPos))
+    assert.equal(fltkComparisons[1].data.engineering.comparable, false)
+    assert.match(fltkComparisons[1].data.engineering.note, /Xcg/i)
+    assert.equal(fltkComparisons[2].data.engineering.comparable, false)
+    assert.match(fltkComparisons[2].data.engineering.note, /bracketed/)
+    refs.fltkComparison = { source: fltkImport.data.source, solver_launches: fltkImport.data.solver_launches,
+      metrics: fltkPos.metrics, xcg_refused: true, cl_refused: true }
+
     mode = 'disconnect'
     const interrupted = await startTurn('Run a new native analysis and interrupt the host transport.')
     await page.waitForFunction(() => document.querySelector('.wb-solver-stream')?.textContent?.includes('VSPAERO solving'), null, { timeout: 40000 })
@@ -407,7 +500,7 @@ body = ${JSON.stringify(body.id)}
     mode = 'full'
     await page.getByTestId('agent-open').click()
     const turn = await completion(await startTurn('Prepare a separate replacement model with one wing.'))
-    const candidate = receipts(turn, 'design_candidate_create')[0]
+    const candidate = receipts(turn, 'vsp_python')[0]
     assert.equal(candidate?.data?.apply_mode, 'full_model', JSON.stringify(candidate))
     const replacement = cards.filter({ has: page.getByTestId('delivery-apply') }).last()
       .getByRole('button', { name: 'Replace live model…' })
@@ -427,6 +520,7 @@ body = ${JSON.stringify(body.id)}
     ...(branch.verified ? { collapsed_branch_preserved: true } : {}), ...(!refs.evidence ? { full_model_replacement: true } : {}),
     ...(refs.evidence ? { analyses: refs.evidence, thread_id: second.thread.id,
       project_id: second.thread.project_id, comparison: verifiedComparison, incompatible_comparisons_refused: 3,
+      fltk_workspace_import: refs.fltkComparison,
       adb: true, active_viewer_context: true, interrupted: true } : {}),
     elapsed_ms: Math.round(performance.now() - start) }
   if (process.env.WEBVSP_EVIDENCE_PATH) await writeFile(process.env.WEBVSP_EVIDENCE_PATH, JSON.stringify(evidence, null, 2) + '\n')

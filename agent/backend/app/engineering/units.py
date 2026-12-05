@@ -9,56 +9,59 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from pint import UnitRegistry
+
 from app.domain.schemas import Confidence, Quantity, QuantityStatus, Source
 
 NUMBER = r"(?P<value>\d+(?:[.,]\d+)?)"
-_UNIT_ALIASES: dict[str, tuple[str, float, str]] = {
+_UNITS = UnitRegistry()
+_UNIT_ALIASES: dict[str, tuple[str, str]] = {
     # mass -> kg
-    "kg": ("kg", 1.0, "kg"),
-    "kgs": ("kg", 1.0, "kg"),
-    "千克": ("kg", 1.0, "kg"),
-    "公斤": ("kg", 1.0, "kg"),
-    "g": ("g", 0.001, "kg"),
-    "克": ("g", 0.001, "kg"),
-    "lb": ("lb", 0.45359237, "kg"),
-    "lbs": ("lb", 0.45359237, "kg"),
-    "磅": ("lb", 0.45359237, "kg"),
+    "kg": ("kg", "kg"),
+    "kgs": ("kg", "kg"),
+    "千克": ("kg", "kg"),
+    "公斤": ("kg", "kg"),
+    "g": ("g", "kg"),
+    "克": ("g", "kg"),
+    "lb": ("lb", "kg"),
+    "lbs": ("lb", "kg"),
+    "磅": ("lb", "kg"),
     # speed -> m/s
-    "km/h": ("km/h", 1 / 3.6, "m/s"),
-    "kmh": ("km/h", 1 / 3.6, "m/s"),
-    "kph": ("km/h", 1 / 3.6, "m/s"),
-    "公里/小时": ("km/h", 1 / 3.6, "m/s"),
-    "m/s": ("m/s", 1.0, "m/s"),
-    "米/秒": ("m/s", 1.0, "m/s"),
-    "kt": ("kt", 0.514444, "m/s"),
-    "kts": ("kt", 0.514444, "m/s"),
-    "knot": ("kt", 0.514444, "m/s"),
-    "节": ("kt", 0.514444, "m/s"),
-    "mph": ("mph", 0.44704, "m/s"),
+    "km/h": ("km/h", "m/s"),
+    "kmh": ("km/h", "m/s"),
+    "kph": ("km/h", "m/s"),
+    "公里/小时": ("km/h", "m/s"),
+    "m/s": ("m/s", "m/s"),
+    "米/秒": ("m/s", "m/s"),
+    "kt": ("knot", "m/s"),
+    "kts": ("knot", "m/s"),
+    "knot": ("knot", "m/s"),
+    "节": ("knot", "m/s"),
+    "mph": ("mph", "m/s"),
     # duration -> s
-    "h": ("h", 3600.0, "s"),
-    "hr": ("h", 3600.0, "s"),
-    "hrs": ("h", 3600.0, "s"),
-    "hour": ("h", 3600.0, "s"),
-    "hours": ("h", 3600.0, "s"),
-    "小时": ("h", 3600.0, "s"),
-    "min": ("min", 60.0, "s"),
-    "mins": ("min", 60.0, "s"),
-    "分钟": ("min", 60.0, "s"),
+    "h": ("h", "s"),
+    "hr": ("h", "s"),
+    "hrs": ("h", "s"),
+    "hour": ("h", "s"),
+    "hours": ("h", "s"),
+    "小时": ("h", "s"),
+    "min": ("min", "s"),
+    "mins": ("min", "s"),
+    "分钟": ("min", "s"),
     # distance -> m
-    "m": ("m", 1.0, "m"),
-    "米": ("m", 1.0, "m"),
-    "km": ("km", 1000.0, "m"),
-    "公里": ("km", 1000.0, "m"),
-    "nm": ("nm", 1852.0, "m"),
-    "nmi": ("nm", 1852.0, "m"),
-    "海里": ("nm", 1852.0, "m"),
+    "m": ("m", "m"),
+    "米": ("m", "m"),
+    "km": ("km", "m"),
+    "公里": ("km", "m"),
+    "nm": ("nautical_mile", "m"),
+    "nmi": ("nautical_mile", "m"),
+    "海里": ("nautical_mile", "m"),
     # energy -> Wh
-    "wh": ("Wh", 1.0, "Wh"),
-    "kwh": ("kWh", 1000.0, "Wh"),
+    "wh": ("Wh", "Wh"),
+    "kwh": ("kWh", "Wh"),
     # power -> W
-    "w": ("W", 1.0, "W"),
-    "kw": ("kW", 1000.0, "W"),
+    "w": ("W", "W"),
+    "kw": ("kW", "W"),
 }
 
 UNIT_PATTERN = "|".join(sorted((re.escape(unit) for unit in _UNIT_ALIASES), key=len, reverse=True))
@@ -78,7 +81,7 @@ def normalize_number(text: str, unit: str) -> ParsedNumber | None:
     alias = _UNIT_ALIASES.get(key)
     if alias is None:
         return None
-    _, factor, normalized_unit = alias
+    canonical, normalized_unit = alias
     raw = text.strip()
     # "1,200" is a thousands separator; "12,5" is a decimal comma. Reject neither
     # silently: only a comma group of exactly three digits is read as thousands.
@@ -90,7 +93,7 @@ def normalize_number(text: str, unit: str) -> ParsedNumber | None:
         value = float(raw)
     except ValueError:
         return None
-    return ParsedNumber(value, unit.strip(), value * factor, normalized_unit)
+    return ParsedNumber(value, unit.strip(), _UNITS.Quantity(value, canonical).to(normalized_unit).magnitude, normalized_unit)
 
 
 def find_number(text: str, unit: str) -> ParsedNumber | None:
@@ -98,7 +101,7 @@ def find_number(text: str, unit: str) -> ParsedNumber | None:
     alias = _UNIT_ALIASES.get(unit.lower())
     if alias is None:
         return None
-    canonical, factor, normalized_unit = alias
+    _, normalized_unit = alias
     pattern = re.compile(NUMBER + r"\s*(?P<unit>" + UNIT_PATTERN + r")(?![A-Za-z0-9])", re.IGNORECASE)
     for match in pattern.finditer(text):
         parsed = normalize_number(match.group("value"), match.group("unit"))

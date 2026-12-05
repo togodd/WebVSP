@@ -107,7 +107,8 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --locked --extra dev
       - run: uv run --locked --extra dev ruff check app tests
-      - run: uv run --locked --extra dev pytest -q ../evals
+      - run: python3 ../../scripts/check-python-cycles.py
+      - run: uv run --locked --extra dev pytest -q ../evals tests
       - run: uv run --locked python ../evals/measure_tool_schemas.py /tmp/webvsp-tool-schemas.json
 
   frontend:
@@ -125,7 +126,9 @@ jobs:
           cache: npm
           cache-dependency-path: web/frontend/package-lock.json
       - run: npm ci
+      - run: node scripts/build/check-native-modules.mjs
       - run: npm run typecheck
+      - run: npm run check:cycles
       - run: npm run build
 
   runtime-inputs:

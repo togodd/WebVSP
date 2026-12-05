@@ -12,7 +12,7 @@ from pydantic import Field, model_validator
 from .mission_types import Input, Positive, Nonnegative, Efficiency
 from .priors import EmptyMassRegression, empty_mass
 from .rotor import ideal_hover_power
-from app.agent3.atmosphere import standard_atmosphere
+from app.engineering.atmosphere import standard_atmosphere
 
 G = 9.80665
 class PropulsionModel(Input):

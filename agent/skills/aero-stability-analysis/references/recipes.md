@@ -31,76 +31,14 @@ Recipe: vsp_analyze
 }
 ```
 
-Recipe: vsp_trim
-```json
-{
-  "snapshot_ref": "candidate_0123456789abcdef0123456789abcdef",
-  "control_group_index": 0,
-  "required_cl": 0.35,
-  "alpha_bounds_deg": [-5, 10],
-  "deflection_bounds_deg": [-15, 15],
-  "initial_alpha_deg": 2,
-  "initial_deflection_deg": 0,
-  "tolerance": 0.001,
-  "max_evaluations": 10,
-  "wake_iterations": 24,
-  "max_log10_residual": -2
-}
-```
+## Bounded trim and parameter studies
 
-For exploratory trim, use the user's explicit residual screen. Keep the standard
-threshold for any verified convergence claim. A mixed elevon's pitch group is
-the first group returned by `vk.add_control_surface(..., mode="elevon")`.
+Use `vsp_python` on a frozen snapshot. Declare `max_solver_launches` for the callback's total native solves.
+`vk.trim(variables, residuals, max_evaluations=..., tolerance=...)` takes native control
+Parm IDs mapped to bounds and a callback returning scaled residuals. A residual can include
+lift, moments or other verified outputs. Check each analysis case and its native residual
+before passing it into the optimizer.
 
-Recipe: vsp_study
-```json
-{
-  "snapshot_ref": "base_0123456789abcdef0123456789abcdef",
-  "method": "grid",
-  "objective": "maximize",
-  "metric": "ld",
-  "variables": [{"parameter_ref": "NATIVEPARMID", "lower": -3, "upper": 1, "points": 5}],
-  "alpha_deg": 3,
-  "geom_set": -1,
-  "thin_geom_set": 3,
-  "wake_iterations": 24,
-  "max_evaluations": 5
-}
-```
-
-Inspect the live model and use an active section parameter ID. Reuse its named
-lifting set. Save the frozen base with workspace(save_candidate) before editing,
-and use the same base ID for the study.
-
-Recipe: vsp_analyze
-```json
-{
-  "snapshot_ref": "candidate_0123456789abcdef0123456789abcdef",
-  "options": {"analysis": "wave_drag", "inputs": {"Mach": {"type": "double", "values": [1.6]}}}
-}
-```
-
-Recipe: vsp_analyze
-```json
-{
-  "snapshot_ref": "candidate_0123456789abcdef0123456789abcdef",
-  "options": {"analysis": "planar_slice"},
-  "analyses": ["planar_slice", "projection"]
-}
-```
-
-Recipe: vsp_analyze
-```json
-{
-  "snapshot_ref": "candidate_0123456789abcdef0123456789abcdef",
-  "options": {"analysis": "export_cad", "export_format": "svg"}
-}
-```
-
-Recipe: vsp_analyze
-```json
-{
-  "snapshot_ref": "candidate_0123456789abcdef0123456789abcdef",
-  "options": {"analysis": "blade_element", "inputs": {"PropID": {"type": "string", "values": ["PROPID"]}}}
-}
-```
+`vk.study(variables, evaluate, presets=..., max_evaluations=...)` scans bounded native parameter
+and variable-preset axes. Return finite named metrics. Compare selected cases using separately
+frozen models and `vsp_analyze` receipts.

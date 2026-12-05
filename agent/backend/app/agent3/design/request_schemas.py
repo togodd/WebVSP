@@ -10,7 +10,7 @@ from app.agent3.engineering_tools import (
 )
 
 from .limits import _MAX_OPERATIONS, _Name
-from .operation_schemas import AddGeometry, NewTarget, Operation, Section
+from .operation_schemas import AddGeometry, AtomicOperation, NewTarget, Operation, Section
 
 
 _OPERATION_PARAMETER_ALIASES = {
@@ -154,22 +154,21 @@ class OperationBatch(Strict):
 class CreateCandidate(OperationBatch):
     base_ref: Identifier = Field(
         pattern=r"^(?:base_)?[0-9a-f]{32}$",
-        description="The frozen base_… token returned by vsp_base(action='live') (current open model) or vsp_base(action='blank') (empty vehicle). Pass exactly that return value before building. Never pass a model_ref, geometry_id, or local ref.",
+        description="The frozen base_… token returned by workspace(action='freeze_live') (current open model) or workspace(action='freeze_blank') (empty vehicle). Pass exactly that return value before building. Never pass a model_ref, geometry_id, or local ref.",
     )
     label: _Name | None = None
 
 
-class EditComponent(OperationBatch):
+class EditComponent(Strict):
     """Batch edits against an existing candidate, producing the next version."""
 
     candidate_ref: Identifier = Field(
         description="Frozen base_ref or candidate_ref to edit. Returns a derived candidate."
     )
-    operations: list[Operation] = Field(
+    operations: list[AtomicOperation] = Field(
         min_length=1,
         max_length=_MAX_OPERATIONS,
-        description="Native operations against a frozen candidate, including topology edits. "
-        "Every target is a geometry_id (or a local ref declared earlier in this list).",
+        description="Atomic edits against existing native geometry or parameter IDs.",
     )
     label: _Name | None = Field(
         default=None, description="Label for the new version, e.g. v2_washout."

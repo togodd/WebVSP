@@ -7,10 +7,10 @@ allowed-tools: []
 
 # Native modeling
 
-Use `vsp_base(action="live")` and `vsp_design(action="edit", candidate_ref=base_ref)`
+Use `workspace(action="freeze_live")` and `vsp_edit(candidate_ref=base_ref)`
 for localized changes on an open model. Review the native readback and apply in the
 workbench. When the live model changes, rebase edits that have verifiable previous
-values. Topology and parameter link creation require a fresh patch or an isolated copy.
+values. Rebase checks both endpoint values and the native dependency graph before replaying a parameter link. Use isolated Python for topology changes.
 
 Use `vsp_python` with the shared `vspkit` for new topology and complex additions to a
 frozen model. Start from a blank base for new designs. Include explicit imports so
@@ -26,7 +26,7 @@ native links with `include=["links"]`, and inspect geometry sets with `include=[
 
 ## Build a conventional civil concept in one script
 
-Use `vsp_base(action="blank")` without a `model_ref`, then `vsp_python` with its `base_ref` as `snapshot_ref`. Adapt the illustrative dimensions, mass allocation and flow to the task; do not report them as sourced facts. Use `vk.add_wing`, `vk.add_fuselage`, `vk.add_control_surface` and `vk.set_mass_props` rather than raw parameter loops.
+Use `workspace(action="freeze_blank")` without a `model_ref`, then `vsp_python` with its `base_ref` as `snapshot_ref`. Adapt the illustrative dimensions, mass allocation and flow to the task; do not report them as sourced facts. Use `vk.add_wing`, `vk.add_fuselage`, `vk.add_control_surface` and `vk.set_mass_props` rather than raw parameter loops.
 
 ```python
 import openvsp as vsp
@@ -41,6 +41,13 @@ vk.add_control_surface(fin, "Rudder", mode="yaw")
 lifting = vk.geometry_set("Lifting surfaces", (wing, tail, fin))
 for geom, mass in ((wing, 3.0), (tail, 0.7), (fin, 0.3), (body, 8.0)):
     vk.set_mass_props(geom, mass_kg=mass)
+# Native AdvLink, VarPreset and Mode helpers (all verify readback):
+tail_x = vsp.FindParm(tail, "X_Rel_Location", "XForm")
+body_p = vsp.FindParm(body, "Length", "Design")
+vk.add_adv_link("TailArmLink", {"L": body_p}, {"x": tail_x}, "x = 0.85 * L;")
+preset = vk.add_var_preset("Variants", {"baseline": {body_p: 3.3}, "long": {body_p: 3.6}})
+mode = vk.add_mode("CruiseMode", -1, lifting, {preset["id"]: preset["settings"][0]["id"]})
+vk.bind_vspaero_mode(mode["id"])
 vk.configure_vspaero(mode="vlm", GeomSet=-1, ThinGeomSet=lifting, Sref=2.2, bref=4.0, cref=0.6,
                      Xcg=1.0, MachStart=0.1, ReCref=1e6, Vinf=30, Rho=1.225, RefFlag=0)
 ```
@@ -66,6 +73,6 @@ Save once with `workspace(action="save_candidate")`; the returned path, status a
 
 Use receipt IDs with `GetGeomName`/`GetGeomTypeName`; never call `vsp.GetGeom`. Resolve by name after reopen. Thin-only VLM uses `GeomSet=-1`, `ThinGeomSet=<lifting-only set>`, and `RefFlag=0` with explicit positive `Sref/bref/cref`. Never add the thick fuselage to `GeomSet` for this sweep. When reference dimensions are prescribed, pass them in `options.settings` with `RefFlag=0`. Set alpha only through `vsp_analyze` conditions (`alpha_start_deg`, `alpha_end_deg`, `alpha_points`); omit `AlphaStart` from `vk.configure_vspaero`. Routine sweeps use `WakeNumIter=16..32`; the bounded WASM contract caps it at 64. For non-finite `CLtot`, reject the result and check the effective sets, manual reference flag and positive reference values before a corrected rerun. Never resubmit identical inputs.
 
-Use `mode="elevon"` for paired pitch/roll; fins use `rotate_x=90, sym="none"`, and vertical props use `normal=(0,0,1)`. For richer component modeling use `add_loft_body`, `add_multi_wing`, `add_flow_duct`, `add_ducted_rotor`, `add_joint`, `add_conformal_bay`, and `audit_geometry`; signatures are in `references/component-primitives.md`. For `HINGE → BOR → PROP`, verify native parent, two poses, direction and clearance. If CSP rejects Python, use declarative `vsp_design` and report missing native evidence.
+Use `mode="elevon"` for paired pitch/roll; fins use `rotate_x=90, sym="none"`, and vertical props use `normal=(0,0,1)`. For richer component modeling use `add_loft_body`, `add_multi_wing`, `add_flow_duct`, `add_ducted_rotor`, `add_joint`, `add_conformal_bay`, and `audit_geometry`; signatures are in `references/component-primitives.md`. For `HINGE → BOR → PROP`, verify native parent, two poses, direction and clearance. If CSP rejects Python, use a local `vsp_edit` and report missing native evidence.
 
 References: parameters.md, geometry-patterns.md, component-primitives.md, recipes.md.

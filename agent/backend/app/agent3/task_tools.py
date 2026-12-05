@@ -2,36 +2,13 @@
 from __future__ import annotations
 
 import json
-import math
 from typing import Any, Literal
 
 from pydantic import Field, model_validator
 
-from app.agent3.calculator import calculate_all
 from app.agent3.models import ToolResult, ToolSpec
 from app.agent3.task_state import EngineeringTaskStore, QuestionArgs, Schema, Stage, TaskStateError
 from app.agent3.tools import Registry, ToolError
-
-
-class Calculate(Schema):
-    expression: str = Field(min_length=1, max_length=8000)
-    variables: dict[str, float] = Field(default_factory=dict)
-
-
-class AtmosphereArgs(Schema):
-    delta_temperature_k: float = Field(default=0., ge=-100, le=100)
-    altitude_m: float = Field(ge=-500, le=84852, description="Geopotential altitude in metres, US standard atmosphere.")
-    speed_mps: float = Field(default=0, ge=0, le=2000, description="True airspeed in the model's units (m/s). Optional for sea-level density only.")
-    cref_m: float | None = Field(default=None, gt=0, le=1000, description="Reference chord, to return the Reynolds number directly.")
-
-
-class HoverPower(Schema):
-    mass_kg: float = Field(gt=0, le=1e7)
-    density_kg_m3: float = Field(gt=0, le=100, allow_inf_nan=False)
-    rotor_diameter_m: float = Field(gt=0, le=100)
-    installed_rotors: int = Field(ge=2, le=100)
-    figure_of_merit: float = Field(gt=0, le=1)
-    motor_efficiency: float = Field(gt=0, le=1)
 
 
 class TaskContext(Schema):
@@ -129,50 +106,6 @@ def register_task_tools(registry: Registry, runtime: Any, project_id: str) -> No
         run_id = getattr(active_run, "id", active_run)
         runtime.store.append_event(runtime._thread_id, "task_progress", {"task": task}, run_id)
 
-    def calculator(args):
-        parsed = Calculate.model_validate(args)
-        try:
-            # Return every name the working line assigned: one call should settle the
-            # numbers instead of the caller re-running it to read the intermediates.
-            outcome = calculate_all(parsed.expression, parsed.variables)
-        except ValueError as error:
-            raise ToolError(str(error), code="CALCULATION_ERROR") from error
-        assigned = outcome["assigned"]
-        preview = [f"{name if len(name) <= 32 else name[:31] + '…'}={value:.10g}"
-                   for name, value in list(assigned.items())[:6]]
-        if len(assigned) > len(preview):
-            preview.append(f"… ({len(assigned)} assigned)")
-        final = f"value={outcome['value']:.10g}"
-        return ToolResult(call_id="", ok=True, summary=", ".join([*preview, final]) if assigned else str(outcome["value"]),
-                          data={"expression": parsed.expression, "variables": parsed.variables,
-                                "value": outcome["value"], "assigned": assigned})
-
-    def hover_power(args):
-        from app.engineering.conceptual import G
-        from app.engineering.rotor import ideal_hover_power
-
-        model = HoverPower.model_validate(args)
-        weight = model.mass_kg * G
-        disk_area = math.pi * (model.rotor_diameter_m / 2)**2
-        scenarios = {}
-        for label, count in (("normal", model.installed_rotors), ("one_rotor_out", model.installed_rotors - 1)):
-            area = count * disk_area
-            if 2 * model.density_kg_m3 * area == 0:
-                raise ToolError("Density and disk area are too small for a finite power calculation.", code="INVALID_ARGUMENT")
-            ideal = ideal_hover_power(weight, model.density_kg_m3, area)
-            shaft = ideal / model.figure_of_merit
-            electrical = shaft / model.motor_efficiency
-            if not math.isfinite(electrical):
-                raise ToolError("Hover power exceeds the numeric range.", code="INVALID_ARGUMENT")
-            scenarios[label] = {
-                "active_rotors": count, "disk_area_m2": area, "ideal_aerodynamic_w": ideal,
-                "shaft_w": shaft, "electrical_w": electrical,
-            }
-        return ToolResult(call_id="", ok=True, summary="Ideal hover power and one-rotor-out estimates", data={
-            "inputs": model.model_dump(), "weight_n": weight, **scenarios,
-            "scope": "Steady hover with equal loading and noninteracting disks. No control, thrust margin or cruise prediction.",
-        })
-
     def context(args):
         TaskContext.model_validate(args)
         return ToolResult(call_id="", ok=True, summary="Current engineering task.", data={"task": current()})
@@ -252,26 +185,10 @@ def register_task_tools(registry: Registry, runtime: Any, project_id: str) -> No
         raise ToolError("ask_user must be intercepted by LangChain human-in-the-loop middleware.",
                         code="ASK_USER_INTERRUPT_REQUIRED")
 
-    def atmosphere(args):
-        from app.agent3.atmosphere import AtmosphereError, flight_state
-
-        parsed = AtmosphereArgs.model_validate(args)
-        try:
-            values = flight_state(parsed.altitude_m, parsed.speed_mps, parsed.cref_m, parsed.delta_temperature_k)
-        except AtmosphereError as error:
-            raise ToolError(str(error), code="INVALID_INPUT") from error
-        return ToolResult(call_id="", ok=True, summary="Standard atmosphere and flight state", data={"values": values})
-
     for name, description, schema, handler, effect, approval in [
-        ("calculate", "Scalar arithmetic or newline assignments; returns all variables. Named math functions supported; no lists, comparisons, imports or Python statements. pi/e/tau are constants; use oswald for efficiency. State units/assumptions; prefer dedicated engineering tools.", Calculate, calculator, "read", "auto"),
-        ("hover_power", "Calculate normal and one-rotor-out hover power for equal-diameter rotors, using explicit SI inputs.", HoverPower, hover_power, "read", "auto"),
         ("task_context", "Read the current engineering task, durable stages, constraints, budget, checkpoint and evidence references.", TaskContext, context, "read", "auto"),
         ("task_update", "Update durable task stages, constraints, evidence and status. stages use content/status (pending, in_progress, completed); at most one in progress. Completion requires all stages completed; blocked requires summary.", TaskUpdate, update, "write", "auto"),
         ("task_budget", "Request approval to change task spending limits. Explain why; limits cannot be below consumed usage, analysis maximum 50 and model maximum 500.", TaskBudget, budget, "write", "once"),
-        ("atmosphere", "ISA standard atmosphere: from altitude and true airspeed return temperature, density, speed of sound, "
-                       "viscosity, plus Mach, Reynolds per metre (or the Reynolds number when cref is given) and dynamic pressure. "
-                       "Use it to fill VSPAERO's MachStart and ReCref from a cruise condition instead of guessing them.",
-         AtmosphereArgs, atmosphere, "read", "auto"),
         ("ask_user", "Pause for a decision with 2-3 choices (label <=80, description <=240); required=false allows skip.", QuestionArgs, ask, "read", "auto"),
     ]:
         registry.register(ToolSpec(name=name, description=description, family="task", effect=effect,

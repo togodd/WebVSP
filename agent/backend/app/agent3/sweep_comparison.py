@@ -44,6 +44,15 @@ def compare_sweeps(a: dict[str, Any], b: dict[str, Any], *, alpha: float | None,
     settings = [record.get("sweep_inputs") for record in (a, b)]
     if any(not isinstance(item, dict) or not item for item in settings):
         return None, "Effective solver settings are missing."
+    cross_workspace = any(record.get('source') == 'fltk_workspace_import' for record in (a, b))
+    if cross_workspace:
+        # Workspace files describe the actual solver switches in the setup,
+        # while AnalysisMgr also returns UI/dispatch inputs. Match the native
+        # geometry selectors here and the complete solver setup below.
+        keys = ('GeomSet', 'ThinGeomSet', 'RefFlag')
+        if any(any(key not in item for key in keys) or item['RefFlag'] != 0 for item in settings):
+            return None, "Workspace comparisons require measured geometry sets and manual reference quantities."
+        settings = [{key: item[key] for key in keys} for item in settings]
     left_settings, right_settings = settings
     ignored = _CASE_SETTINGS
     if matching_manual_reference(*settings):
@@ -65,7 +74,7 @@ def compare_sweeps(a: dict[str, Any], b: dict[str, Any], *, alpha: float | None,
     # are not in sweep_inputs. Different text may be a different physical experiment.
     setups = [((record.get("solver") or {}).get("setup")
                if isinstance(record.get("solver"), dict) else None) for record in (a, b)]
-    if any(item is not None for item in setups):
+    if cross_workspace or any(item is not None for item in setups):
         if not all(isinstance(item, str) and item.strip() for item in setups):
             return None, "Solver setup was not recorded for both sweeps."
         if " ".join(setups[0].split()) != " ".join(setups[1].split()):

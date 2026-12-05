@@ -89,7 +89,7 @@ class AddGeometry(Strict):
     kind: Literal["add_geometry"]
     ref: _LocalRef
     type: Identifier = Field(
-        description="An exact type name from vsp_base(action='live').geometry_types (the engine's own list), e.g. WING, FUSELAGE, POD, STACK, PROP."
+        description="An exact type name from workspace(action='freeze_live').geometry_types (the engine's own list), e.g. WING, FUSELAGE, POD, STACK, PROP."
     )
     name: _Name | None = None
     parent: Target | None = None
@@ -516,5 +516,12 @@ Operation = Annotated[
     | VspaeroAddAll
     | VspaeroRefWing
     | SetSectionShape,
+    Field(discriminator="kind"),
+]
+
+AtomicOperation = Annotated[
+    SetParameter | BatchSetParameters | SetContainerParameter | SetMassProps |
+    TransformGeometry | RenameGeometry | SetGeomSet | SetDriverGroup |
+    RescaleWing | AddParmLink,
     Field(discriminator="kind"),
 ]

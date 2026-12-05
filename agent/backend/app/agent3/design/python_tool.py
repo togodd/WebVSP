@@ -77,6 +77,12 @@ def compact_python_data(data: dict[str, Any]) -> dict[str, Any]:
     while not short_stdout and size() > 3400 and len(result['stdout']) > 160:
         result['stdout'] = result['stdout'][:max(160, len(result['stdout']) - 80)]
     result['stdout_truncated'] = len(result['stdout']) < len(data['stdout'])
+    if result['stdout_truncated']:
+        result['next_action'] = (
+            'stdout was truncated; do NOT re-run the same script to see more output. '
+            'Read full stdout via vsp_inspect(action="artifact", artifact_ref=python_evidence.artifact_ref, query="stdout") '
+            'or use vsp_inspect(action="python_api") for signatures.'
+        )
     return result
 
 

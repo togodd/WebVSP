@@ -57,7 +57,17 @@ class ContextTools:
             )
         effect = "unknown" if mutates else "no_change"
         try:
-            result = self.runtime.browser_call("engineering_design_" + api, args)
+            executor = self.runtime.executor
+            if api == "python":
+                result = executor.run_python(args)
+            elif api == "native_analysis":
+                result = executor.run_analysis(args)
+            elif api == "render_views":
+                result = executor.render_views(args)
+            elif api in {"candidate_create", "candidate_apply", "blank_base"}:
+                result = executor.apply_patch(api, args)
+            else:
+                result = executor.inspect(api, args)
         except Cancelled:
             raise
         except ToolError as error:
@@ -163,7 +173,7 @@ class ContextTools:
             raise ScopeError(
                 "DESIGN_NOT_FOUND",
                 "That snapshot or candidate is not in this project.",
-                "Use the base_ref from vsp_base(action='live') or a candidate_ref from vsp_inspect(action='candidates').",
+                "Use the base_ref from workspace(action='freeze_live') or a candidate_ref from vsp_inspect(action='candidates').",
             )
         return item
 
@@ -184,7 +194,7 @@ class ContextTools:
             raise ScopeError(
                 "DESIGN_NOT_FOUND",
                 "That snapshot or candidate is not in this project.",
-                "Use the base_ref from vsp_base(action='live') or a candidate_ref from vsp_inspect(action='candidates').",
+                "Use the base_ref from workspace(action='freeze_live') or a candidate_ref from vsp_inspect(action='candidates').",
             ) from error
 
     def snapshot_label(self, item: Artifact) -> str:

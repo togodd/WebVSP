@@ -8,6 +8,8 @@ import exampleConstants from './python/Constants.py?raw'
 import liveImports from './python/live_imports.py?raw'
 import webvspFiles from './python/webvsp_files.py?raw'
 import vspkit from './python/vspkit.py?raw'
+import vspkitConfiguration from './python/vspkit_configuration.py?raw'
+import vspkitStudies from './python/vspkit_studies.py?raw'
 import vspkitComponents from './python/vspkit_components.py?raw'
 // Bundled upstream files keep the src/python_api package layout so gaps stay visible.
 import openvspUtilities from './python/packages/openvsp/openvsp/utilities.py?raw'
@@ -118,6 +120,8 @@ async function setupLive(pyodide: PyodideInterface): Promise<void> {
     // Example scripts do `import Constants`; keep it importable at top level.
     'Constants.py': exampleConstants,
     'vspkit.py': vspkit,
+    'vspkit_configuration.py': vspkitConfiguration,
+    'vspkit_studies.py': vspkitStudies,
     'vspkit_components.py': vspkitComponents,
     'openvsp/utilities.py': openvspUtilities,
     'openvsp/degen_geom_parse.py': openvspDegenParser,
@@ -155,7 +159,7 @@ if not hasattr(_webvsp_numpy, 'trapz') and hasattr(_webvsp_numpy, 'trapezoid'):
 // pandas ~5 MB, and most sessions never touch them. The trigger is a static scan
 // of the submitted code for the modules each package provides.
 const OPTIONAL_PACKAGES = [
-  { pkg: 'scipy', size: '14 MB', modules: ['scipy', 'utilities.atmosphere', 'utilities.simple_rotor_calcs'] },
+  { pkg: 'scipy', size: '14 MB', modules: ['scipy', 'ambiance', 'vspkit.trim', 'utilities.atmosphere', 'utilities.simple_rotor_calcs'] },
   { pkg: 'matplotlib', size: '10 MB', modules: ['matplotlib', 'mpl_toolkits', 'openvsp.surface_patches', 'degen_geom.degen_geom', 'Constants'] },
   { pkg: 'pandas', size: '5 MB', modules: ['pandas'] },
 ]
@@ -169,6 +173,8 @@ def _webvsp_import_roots(source):
         return set()
     roots = set()
     for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr == 'trim':
+            roots.add('vspkit.trim')
         if isinstance(node, ast.Import):
             for alias in node.names:
                 roots.add(alias.name)
@@ -215,6 +221,10 @@ async function ensureImportedPackages(pyodide: PyodideInterface, code: string): 
   const roots = await importedRoots(pyodide, code)
   const wanted = OPTIONAL_PACKAGES.filter(entry => entry.modules.some(name => roots.has(name)))
   for (const entry of wanted) await ensureOptional(pyodide, entry.pkg)
+  if (roots.has('ambiance')) {
+    const wheel = new URL('ambiance-1.3.1-py3-none-any.whl', packageAssets).href
+    await ensureOptional(pyodide, wheel)
+  }
 }
 
 /** Map an "No module named" message onto the optional package that provides it. */
@@ -276,6 +286,7 @@ async function runConsole(pyodide: PyodideInterface, message: ConsoleMessage): P
 type ConsoleMessage = { assets?: string; mode?: 'script' | 'console'; sandbox?: boolean; script?: string; type?: string; id?: number; code?: string; profile?: boolean; value?: unknown; error?: string }
 let consoleReady: PyodideInterface | null = null
 let sandbox = false
+let packageAssets = ''
 
 export function handlePythonMessage(event: MessageEvent<ConsoleMessage>) {
   if (event.data.type === 'run' && consoleReady) {
@@ -286,6 +297,7 @@ export function handlePythonMessage(event: MessageEvent<ConsoleMessage>) {
     sandbox = event.data.sandbox === true
     const base = event.data.assets
     if (!base) throw new Error('Missing Pyodide asset base')
+    packageAssets = base
     const url = new URL('pyodide.mjs', base).href
     const { loadPyodide } = await import(/* @vite-ignore */ url) as { loadPyodide: (options: { indexURL: string }) => Promise<PyodideInterface> }
     const pyodide = await loadPyodide({ indexURL: base })

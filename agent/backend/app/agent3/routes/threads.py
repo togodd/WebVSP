@@ -366,7 +366,7 @@ def build_router() -> APIRouter:
             raise HTTPException(status_code=404, detail="thread not found")
         if mode not in {"pause", "stop"}:
             raise HTTPException(status_code=422, detail="mode must be pause or stop")
-        from app.agent3.langchain_engine import cancel_run
+        from app.agent3.model_factory import cancel_run
         from app.agent3.runtime import Runtime
 
         cancelled = store.stop_runs(

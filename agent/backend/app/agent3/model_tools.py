@@ -21,13 +21,9 @@ ACTIONS = {
     'vsp_inspect': {'live': 'model_inspect', 'geometry': 'geometry_inspect',
         'candidate': 'design_candidate_inspect', 'candidates': 'design_candidate_list',
         'assets': 'asset.list', 'artifact': 'artifact_get',
-        'contract': 'tool_contract', 'python_api': 'python_api'},
-    'vsp_base': {'blank': 'design_new_base', 'live': 'design_snapshot'},
-    'vsp_design': {'create': 'design_candidate_create', 'edit': 'design_component_edit'},
+        'contract': 'tool_contract', 'python_api': 'python_api', 'render': 'vsp_render'},
     'vsp_compare': {'candidates': 'design_candidate_compare'},
-    'flight_mechanics': {'physics': 'physics_compute', 'dynamic_modes': 'vsp_dynamic_modes'},
-    'engineering_math': {'atmosphere': 'atmosphere', 'calculate': 'calculate', 'hover_power': 'hover_power'},
-    'workspace': {'list': 'workspace_list', 'read': 'workspace_read', 'mkdir': 'workspace_mkdir',
+    'workspace': {'freeze_live': 'design_snapshot', 'freeze_blank': 'design_new_base', 'list': 'workspace_list', 'read': 'workspace_read', 'mkdir': 'workspace_mkdir',
         'save_candidate': 'workspace_save_candidate', 'write_text': 'workspace_write_text',
         'plan_cleanup': 'workspace_plan_change', 'apply_cleanup': 'workspace_apply_change',
         'restore': 'workspace_restore', 'receipt': 'operation_get_receipt',
@@ -36,7 +32,9 @@ ACTIONS = {
     'task_update': {'get': 'task_context', 'update': 'task_update', 'budget': 'task_budget',
         'report': 'artifact_build_report'},
 }
-DIRECT = ('vsp_python', 'vsp_analyze', 'vsp_trim', 'vsp_study', 'vsp_render', 'ask_user')
+DIRECT = ('vsp_edit', 'vsp_python', 'vsp_analyze', 'ask_user')
+DEFAULT_RETRY_TOOLS = ('vsp_inspect', 'vsp_compare', 'knowledge')
+CONTEXT_PRESERVE_TOOLS = ('task_update', 'ask_user', 'vsp_edit', 'vsp_analyze', 'vsp_inspect', 'workspace')
 
 
 def provider_tool_schema(tool):
@@ -60,19 +58,13 @@ class ProviderSchemaMiddleware(AgentMiddleware):
 
 DESCRIPTIONS = {
     'vsp_inspect': 'Inspect live or frozen models. Search parameters by geometry or container, python_api by keyword, and contract for exact inputs.',
-    'vsp_base': 'Freeze blank or inspected live model as base_ref.',
-    'vsp_design': 'Create from base_ref or edit candidate_ref; local refs follow add_geometry, without live apply.',
+    'vsp_edit': 'Rebaseable atomic edits on an existing frozen model. Read the contract for operation details.',
     'vsp_compare': 'Compare frozen candidates; deltas need matched evidence.',
-    'flight_mechanics': 'SI physics(method, parameters) and native dynamic modes.',
-    'engineering_math': 'SI atmosphere, arithmetic with assignments, hover/OEI power.',
-    'workspace': 'Read/write /work, cleanup; verify hashes; receipts after uncertain writes.',
+    'workspace': 'Freeze live (needs model_ref) or blank models. Read/write /work and verify durable receipts.',
     'knowledge': 'Load skills and references; run vision; search KB/sources; propose memory.',
     'task_update': 'Read/patch task; one active stage max; budget needs task_id+approval.',
     'vsp_python': 'Native Python on a frozen snapshot; declare max_solver_launches.',
-    'vsp_analyze': 'Native analysis on a frozen snapshot; keep units, flag convergence vs exploration; contract has options.',
-    'vsp_trim': 'Trim a frozen candidate to explicit targets; bounded runs.',
-    'vsp_study': 'Bounded frozen-candidate study; compare cases with attributable evidence.',
-    'vsp_render': 'Render frozen orthographic views or silhouette PNG.',
+    'vsp_analyze': 'Run native analysis on a frozen snapshot, or import .polar with polar_path. Inspect contract for options.',
 }
 
 
@@ -224,31 +216,17 @@ def _wire_schema(name, raw):
     if name == 'ask_user':
         options = raw['properties']['options']
         schema['properties']['options'].update({key: options[key] for key in ('minItems', 'maxItems')})
-    if name == 'vsp_design' and (operations := schema.get('properties', {}).get('operations')):
-        items = _flatten_choices(operations['items'], definitions, 'kind', require_members={
-            'set_mass_props', 'set_geom_set', 'set_airfoil', 'batch_set_parameters',
-        })
-        profile = items['properties']['profile']
-        items['properties']['profile'] = {'anyOf': [
-            _flatten_choices(branch, definitions, 'family') if 'oneOf' in branch else branch
-            for branch in profile['anyOf']
-        ]}
-        # A selector's exact-one rule is enforced by the native action model.
-        # Share the same fields across all operation kinds and keep the union
-        # for existing-only versus new-parent operations in runtime validation.
-        definitions['ExistingTarget'] = {'type': 'object', 'properties': {
-            **definitions['ExistingTarget']['properties'], **definitions['NewTarget']['properties'],
-            **definitions['NamedTarget']['properties'],
-        }, 'additionalProperties': False}
-        selector = {'$ref': '#/$defs/ExistingTarget'}
-        for key in ('target', 'parent', 'primary', 'secondary'):
-            items['properties'][key] = {'anyOf': [selector, {'type': 'null'}]} if key in {'target', 'parent'} else selector
-        items['allOf'].append({
-            'if': {'properties': {'kind': {'const': 'set_airfoil'}}},
-            'then': {'oneOf': [{'required': ['naca4'], 'properties': {'naca4': {'type': 'string'}}},
-                               {'required': ['profile'], 'properties': {'profile': {'type': 'object'}}}]},
-        })
-        operations['items'] = items
+    if name == 'vsp_edit':
+        schema['properties']['operations']['items'] = _flatten_choices(
+            schema['properties']['operations']['items'], definitions, 'kind')
+    if name == 'vsp_analyze':
+        # The exact native option contract is discoverable without sending every
+        # modality's nested schema on each model turn.
+        schema['properties']['options'] = {'type': ['object', 'null'], 'properties': {
+            'analysis': definitions['NativeOptions']['properties']['analysis'], 'mode_id': {'type': 'string'},
+            'conditions': {'type': 'object'}, 'settings': {'type': 'object'},
+            'mass': {'type': 'object'}, 'inputs': {'type': 'object'},
+        }}
     reachable = _reachable_definitions(schema, definitions)
     if reachable:
         schema['$defs'] = reachable
@@ -311,20 +289,10 @@ def _typed_actions(registry, name, choices):
                 raise ValueError(f'Conflicting schema definition {name}.{key}')
             definitions[key] = value
         for key, value in schema.get('properties', {}).items():
-            if key != 'action' and name != 'flight_mechanics':
+            if key != 'action':
                 properties[key] = _merge_property(properties.get(key), value)
     parameters = {'type': 'object', 'properties': properties,
                   'required': ['action'], 'additionalProperties': False}
-    if name == 'flight_mechanics':
-        # Use the action objects directly inside the union. Duplicating their
-        # property names in a merged outline made the wire contract larger.
-        parameters['properties'] = {'action': properties['action']}
-        parameters.pop('additionalProperties')
-        parameters['allOf'] = [{'oneOf': [
-            {'properties': {'action': {'const': action}, **schema.get('properties', {})},
-             **({'required': schema['required']} if schema.get('required') else {}), 'additionalProperties': False}
-            for action, schema in schemas.items()
-        ]}]
     if name == 'task_update' and 'budget' in schemas:
         parameters['allOf'] = [_requires_for('action', 'budget', schemas['budget']['required'])]
     if definitions:
@@ -462,13 +430,6 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
     if spec is None:
         raise ToolError('This action requires a browser-bound run.', code='ACTION_UNAVAILABLE')
     _repair_inspection_scope(target, arguments)
-    if target == 'physics_compute' and isinstance(arguments.get('parameters'), str):
-        try:
-            decoded = json.loads(arguments['parameters'])
-        except ValueError:
-            decoded = None
-        if isinstance(decoded, dict):
-            arguments['parameters'] = decoded
     if target == 'task_update':
         # The provider may stringify nested task fields even though the
         # published schema declares arrays and an integer. Decode only when
@@ -485,9 +446,9 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
         version = arguments.get('expected_version')
         if isinstance(version, str) and version.isdigit():
             arguments['expected_version'] = int(version)
-    if target == 'design_component_edit' and 'candidate_ref' not in arguments and isinstance(arguments.get('base_ref'), str):
+    if target == 'vsp_edit' and 'candidate_ref' not in arguments and isinstance(arguments.get('base_ref'), str):
         arguments['candidate_ref'] = arguments.pop('base_ref')
-    if target in {'design_candidate_create', 'design_component_edit'}:
+    if target == 'vsp_edit':
         _repair_batch_target(arguments)
     arguments = _coerce_wire_arguments(spec.parameters, arguments)
     allowed = list(spec.parameters.get('properties', {}))
@@ -512,7 +473,7 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
                         **invalid_argument)
     errors = sorted(Draft202012Validator(spec.parameters).iter_errors(arguments),
                     key=lambda error: str(list(error.path)))
-    if errors and target in {'design_candidate_create', 'design_component_edit'} and isinstance(arguments.get('operations'), list):
+    if errors and target == 'vsp_edit' and isinstance(arguments.get('operations'), list):
         if any(isinstance(op, dict) and op.get('kind') == 'set_airfoil' and 'section' not in op
                and 'target' in op and ('naca4' in op or 'profile' in op) for op in arguments['operations']):
             invalid_argument['next_action'] = (

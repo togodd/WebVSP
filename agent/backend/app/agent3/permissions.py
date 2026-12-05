@@ -33,9 +33,9 @@ DOMAINS = {
 }
 
 _PUBLIC_DOMAINS = {
-    "readonly_compute": {"vsp_inspect", "vsp_compare", "vsp_render", "flight_mechanics",
-                         "engineering_math", "knowledge", "task_update", "ask_user", "workspace"},
-    "isolated_modeling": {"vsp_base", "vsp_design", "vsp_python", "vsp_analyze", "vsp_trim", "vsp_study"},
+    "readonly_compute": {"vsp_inspect", "vsp_compare", "vsp_render",
+                         "knowledge", "task_update", "ask_user", "workspace"},
+    "isolated_modeling": {"vsp_edit", "vsp_python", "vsp_analyze"},
 }
 TOOL_DOMAINS = {
     name: domain
@@ -44,6 +44,7 @@ TOOL_DOMAINS = {
     for name in (tool, *ACTIONS.get(tool, {}).values())
 }
 TOOL_DOMAINS.update({
+    "design_snapshot": "isolated_modeling", "design_new_base": "isolated_modeling",
     "workspace_mkdir": "workspace_write", "workspace_save_candidate": "workspace_write",
     "workspace_write_text": "workspace_write", "workspace_plan_change": "workspace_write",
     "workspace_apply_change": "workspace_write", "workspace_restore": "workspace_write",

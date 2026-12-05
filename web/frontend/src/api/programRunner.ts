@@ -1,3 +1,4 @@
+import { captureVspaeroCase } from './vspaeroRunFiles'
 import type { VspModule } from './engineTypes'
 import { useViewer } from '../viewer/store'
 import { WORKSPACE_ROOT, workspacePath } from './workspacePersistence'
@@ -65,7 +66,7 @@ export function runProgramWithDeps(vsp: VspModule, r: ProcRequest, deps: Program
       ? checkedWorkspacePath(vsp.FS, r.cwd) : WORKSPACE_ROOT
     const argumentDirs = args.filter(a => a.startsWith('/')).map(a => dirname(workspacePath(a)))
     const dirs = [...new Set([cwd, ...argumentDirs])]
-    const files: { path: string; data: Uint8Array }[] = []
+    const files: { path: string; data: Uint8Array<ArrayBuffer> }[] = []
     // A live solver only needs the case/geometry files named by its arguments,
     // not every historical .adb/.stl/.vsp3 in the workspace. Stem matching keeps
     // related inputs (base.vspaero, base.vsp3, base.mass) together.
@@ -73,7 +74,9 @@ export function runProgramWithDeps(vsp: VspModule, r: ProcRequest, deps: Program
       .map(arg => arg.slice(arg.lastIndexOf('/') + 1).replace(/\.[^.]+$/, ''))
       .filter(Boolean))
     const keep = (name: string) => stems.size === 0 ||
-      stems.has(name.replace(/\.[^.]+$/, '')) || args.some(arg => arg.endsWith('/' + name))
+      stems.has(name.replace(/\.[^.]+$/, '')) ||
+      [...stems].some(stem => name.startsWith(stem + '.')) ||
+      args.some(arg => arg.endsWith('/' + name))
     for (const dir of dirs) {
       if (!vsp.FS.analyzePath(dir).exists) continue
       for (const name of vsp.FS.readdir(dir)) {
@@ -83,6 +86,7 @@ export function runProgramWithDeps(vsp: VspModule, r: ProcRequest, deps: Program
       }
     }
 
+    const captureCase = cmd === 'vspaero' ? captureVspaeroCase(args, files) : undefined
     worker = deps.createWorker()
     const spawnedWorker = worker
     const outputGuard = new ProgramOutputGuard()
@@ -112,7 +116,11 @@ export function runProgramWithDeps(vsp: VspModule, r: ProcRequest, deps: Program
             vsp.FS.writeFile(path, f.data)
           }
           // Keep solver output even if the page is closed before the periodic checkpoint.
-          void workspace.persistWorkspaceNow().catch(() => {})
+          const persist = async () => {
+            if (data.code === 0 && captureCase) await captureCase(vsp.FS, data.files).catch(() => {})
+            await workspace.persistWorkspaceNow()
+          }
+          void persist().catch(() => {})
           code = data.code
         }
       } catch {

@@ -151,9 +151,7 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
         registry.register(ToolSpec(name=name, family="knowledge", description=description,
             parameters=parameters, effect=effect, approval=approval), handler)
     from app.agent3.task_tools import register_task_tools
-    from app.agent3.design.physics_tool import register_physics_tool
     register_task_tools(registry, runtime, project_id)
-    register_physics_tool(registry, runtime, project_id)
     if getattr(runtime, "_browser_binding", False):
         from app.agent3.workspace_tools import register_workspace_tools
         from app.agent3.engineering_tools import register_engineering_tools

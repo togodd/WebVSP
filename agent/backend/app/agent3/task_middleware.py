@@ -24,9 +24,10 @@ class WaitingForBrowser(RuntimeError):
 def _tool_cost(name, args):
     costs = {'tool': 1}
     if name == 'vsp_analyze':
-        from app.agent3.design.analysis_tool import AnalyzeInput
+        from app.agent3.design.analysis_options import AnalyzeInput
 
-        options = AnalyzeInput.model_validate(args).resolved()
+        query = AnalyzeInput.model_validate(args)
+        options = query.resolved() if query.polar_path is None else []
         costs['analysis'] = len(options)
         launches = 0
         for option in options:
@@ -36,17 +37,8 @@ def _tool_cost(name, args):
             # VSPAERO evaluates the flight grid in one process per control deflection.
             launches += len(grid.control.deflection_deg) if grid and grid.control else 1
         costs['solver'] = launches
-    elif name in {'vsp_trim', 'vsp_study'}:
-        from app.agent3.design.study_tool import StudyInput, TrimInput
-
-        study = (TrimInput if name == 'vsp_trim' else StudyInput).model_validate(args)
-        costs.update(analysis=1, python=1, solver=study.max_evaluations)
-        if name == 'vsp_study' and {study.metric, *(item.metric for item in study.constraints)} <= {'TotalArea', 'TotalSpan'}:
-            costs['solver'] = 0
     elif name == 'vsp_python':
         costs.update(python=1, solver=args.get('max_solver_launches', 0))
-    elif name == 'vsp_dynamic_modes':
-        costs['analysis'] = 1
     return costs
 
 

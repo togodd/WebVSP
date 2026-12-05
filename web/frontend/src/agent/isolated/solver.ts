@@ -1,5 +1,6 @@
 import { readSweepResults } from './solverResults'
 import type { IsolatedEngine } from './engine'
+import { useGeometryMode } from './geometryMode'
 import type { ModelQueries } from './model'
 import type { IsolatedSweepResult, IsolatedStabilityResult, SweepRequest } from './types'
 import { readStability, solverProducts } from './stability'
@@ -56,7 +57,7 @@ export async function validateGeometrySets(model: ModelQueries, geomSet: number,
     : empty.length ? `Requested native set(s) ${empty.join(', ')} contain no geometry.`
     : 'Both GeomSet and ThinGeomSet are -1 (disabled).'
   throw geometryFailure(code, 'preflight', message,
-    'Use nonempty disjoint native sets or populate the requested set with vsp_design set_geom_set. Use -1 only for the unused representation.',
+    'Use nonempty disjoint native sets or populate the requested set with vsp_edit set_geom_set. Use -1 only for the unused representation.',
     { ...diagnostic, nonempty_sets, overlap: describe(overlap), thin_body_warning })
 }
 
@@ -177,6 +178,9 @@ export async function runSweep(
   await call('setVspFileName', `${BASE}.vsp3`)
   const container = await sweepSettingContainer()
   const { GeomSet: geomSetOverride, ThinGeomSet: thinSetOverride, ...sweepSettings } = normalized
+  const mode = await useGeometryMode(model, container, request.mode_id, geomSetOverride, thinSetOverride)
+  const thickSet = mode?.geomSet ?? geomSetOverride
+  const thinSet = mode?.thinGeomSet ?? thinSetOverride
   for (const [key, value] of Object.entries(sweepSettings)) {
     if (['AlphaStart', 'AlphaEnd', 'AlphaNpts'].includes(key))
       throw new Error(`Set ${key} through options.conditions.`)
@@ -211,9 +215,10 @@ export async function runSweep(
   const sweepInputs = await bindInputs(SWEEP, async (inputs) => {
     captured = { ...inputs }
     const effective = { ...inputs, ...sweepSettings }
-    const modes = ['UseModeFlag', 'CGUseModeFlag'].filter(key => inputs[key] !== 0 || effective[key] !== 0)
-    if (modes.length) throw new Error(`VSPAERO Mode configuration is unsupported: ${modes.map(
-      key => `${key} (captured ${inputs[key]}, requested ${effective[key]})`).join(', ')}. Use geometry and CG sets in OpenVSP.`)
+    if (inputs.CGUseModeFlag !== 0 || effective.CGUseModeFlag !== 0)
+      throw new Error('VSPAERO CG Mode is unsupported. Use a fixed moment center or an explicit native CG set.')
+    if (effective.UseModeFlag !== 0)
+      throw new Error('Select geometry Mode with options.mode_id or the model binding.')
     if (effective.PropBladesMode !== 0 || !request.stability && effective.UnsteadyType !== 0 || effective.NoiseCalcFlag !== 0) {
       throw new Error('Use a steady, static-blade VSPAERO configuration with noise analysis disabled.')
     }
@@ -247,11 +252,11 @@ export async function runSweep(
     if (caseCount > (request.caseLimit ?? 41)) throw new Error(`Effective flight grid exceeds ${request.caseLimit ?? 41} cases per control setting.`)
     if (request.stability && (caseCount !== count || request.stability_mode && !['6dof', 'pitch'].includes(request.stability_mode) && count !== 1))
       throw new Error('The requested stability mode requires a scalar flow grid.')
-    diagnostic = await validateGeometrySets(model, Number(geomSetOverride ?? inputs.GeomSet), Number(thinSetOverride ?? inputs.ThinGeomSet))
+    diagnostic = await validateGeometrySets(model, Number(thickSet ?? inputs.GeomSet), Number(thinSet ?? inputs.ThinGeomSet))
     return {
       ...sweepSettings,
-      GeomSet: geomSetOverride ?? inputs.GeomSet,
-      ThinGeomSet: thinSetOverride ?? inputs.ThinGeomSet,
+      GeomSet: thickSet ?? inputs.GeomSet,
+      ThinGeomSet: thinSet ?? inputs.ThinGeomSet,
       UnsteadyType: request.stability ? ({ '6dof': 1, pitch: 5, adjoint: 6, roll_rate: 2, pitch_rate: 3, yaw_rate: 4 }[request.stability_mode ?? '6dof']) : 0,
       NCPU: 1, UseModeFlag: 0, StopBeforeRun: 0, RedirectFile: '',
       AlphaStart: start, AlphaEnd: end, AlphaNpts: count,
@@ -260,8 +265,8 @@ export async function runSweep(
   })
   const geometryInputs = await bindInputs(MESH, () => ({
     UseModeFlag: 0,
-    GeomSet: geomSetOverride ?? sweepInputs.GeomSet,
-    ThinGeomSet: thinSetOverride ?? sweepInputs.ThinGeomSet,
+    GeomSet: thickSet ?? sweepInputs.GeomSet,
+    ThinGeomSet: thinSet ?? sweepInputs.ThinGeomSet,
     Symmetry: sweepInputs.Symmetry,
   }))
   const { mesh } = await computeVspGeometry(engine, `${BASE}.vspgeom`, diagnostic!)
@@ -273,6 +278,7 @@ export async function runSweep(
         'Xcg', 'Ycg', 'Zcg', 'Vinf', 'Rho', 'MachStart', 'BetaStart', 'ReCref', 'WakeNumIter', 'FixedWakeFlag'].includes(key)
         || key in normalized).map(key => [key, captured[key]])),
     overrides: normalized,
+    ...(mode ? { mode } : {}),
     flight_grid: request.flight_grid ?? null,
   }
   engine.setSetupGuard(setup => verifyLaunchSetup(setup, sweepInputs))

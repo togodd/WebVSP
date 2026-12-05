@@ -8,7 +8,7 @@ from datetime import datetime
 
 from langchain.agents.middleware import AgentMiddleware
 
-_SOLVERS = {"vsp_analyze", "vsp_trim", "vsp_study"}
+_SOLVERS = {"vsp_analyze"}
 _TERMINAL = {"idle", "done", "completed", "failed", "paused", "cancelled", "stopped"}
 
 

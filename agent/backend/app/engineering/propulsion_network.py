@@ -7,7 +7,7 @@ change, never an implicit dispatch prior. BSFC refers to converter shaft output.
 """
 from .physics_models import NetworkInput
 from .physics import evidence
-from app.agent3.atmosphere import standard_atmosphere
+from app.engineering.atmosphere import standard_atmosphere
 import itertools
 import networkx as nx
 

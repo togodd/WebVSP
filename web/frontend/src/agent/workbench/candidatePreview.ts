@@ -83,7 +83,7 @@ export async function previewCandidate(projectId: string, ref: string) {
 }
 
 type ReplayStep = { operations: DesignOperation[]; readback: DesignReadback[] }
-const numericOperations = new Set(['set_parameter', 'batch_set_parameters', 'set_container_parameter', 'set_mass_props', 'transform_geometry'])
+const numericOperations = new Set(['set_parameter', 'batch_set_parameters', 'set_container_parameter', 'set_mass_props', 'transform_geometry', 'add_parm_link'])
 const wingDimensions = ['previous_projected_span', 'previous_area', 'previous_total_chord', 'projected_span', 'area', 'total_chord']
 const near = (a: number, b: number) => Number.isFinite(a) && Number.isFinite(b) &&
   Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b))

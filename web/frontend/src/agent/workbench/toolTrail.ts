@@ -17,7 +17,7 @@ const stages: [names: string[], label: [string, string], fold?: true][] = [
   [['vsp_base', 'design_new_base', 'design_snapshot'], ['建立隔离副本', 'Prepare isolated model'], true],
   [['asset.list', 'artifact_get', 'operation_get_receipt'],
     ['查阅工程证据', 'Read engineering evidence'], true],
-  [['vsp_design', 'vsp_python', 'design_candidate_create', 'design_component_edit'],
+  [['vsp_edit', 'vsp_design', 'vsp_python', 'design_candidate_create', 'design_component_edit'],
     ['构建或修改几何', 'Build or edit geometry']],
   [['vsp_analyze'], ['运行原生分析', 'Run native analysis']],
   [['vsp_trim'], ['求解控制面配平', 'Solve control trim']],

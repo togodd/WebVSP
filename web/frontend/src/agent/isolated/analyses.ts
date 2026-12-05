@@ -55,7 +55,7 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
   }
   const warnings = ['Raw native results in the configured model and analysis units. This receipt does not certify mesh quality, convergence, aircraft performance or structural strength.']
   if (options.analysis === 'vspaero_sweep' || options.analysis === 'vspaero_stability') {
-    const result = await runSweep(engine, createModelQueries(call), { name: '', caseLimit,
+    const result = await runSweep(engine, createModelQueries(call), { name: '', caseLimit, mode_id: options.mode_id,
       conditions: options.conditions, settings: options.settings, stability: options.analysis === 'vspaero_stability', stability_mode: options.stability_mode, flight_grid: options.flight_grid }, digest)
     const { products = [], ...data } = result
     const bodyWarning = result.geometry_diagnostic?.thin_body_warning

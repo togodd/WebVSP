@@ -4,9 +4,9 @@
 
 Replace the candidate/geometry IDs with values returned by the preceding call. A blank base returns `base_…`; pass that exact token to `create`.
 
-Recipe: vsp_base(action="blank")
+Recipe: workspace(action="freeze_blank")
 ```json
-{"action": "blank", "name": "concept"}
+{"action": "freeze_blank", "name": "concept"}
 ```
 
 Recipe: vsp_python
@@ -27,25 +27,6 @@ Recipe: vsp_inspect(action="candidate")
 }
 ```
 
-Recipe: vsp_design(action="create")
-```json
-{
-  "action": "create",
-  "base_ref": "base_0123456789abcdef0123456789abcdef",
-  "label": "v1",
-  "operations": [
-    {"kind": "add_geometry", "ref": "wing", "type": "WING", "name": "Main wing"},
-    {"kind": "set_parameter", "target": {"ref": "wing"}, "parameter": {"name": "TotalSpan", "group": "WingGeom"}, "value": 3.0},
-    {"kind": "set_parameter", "target": {"ref": "wing"}, "parameter": {"name": "TotalArea", "group": "WingGeom"}, "value": 0.75}
-  ]
-}
-```
-
-Recipe: workspace(action="save_candidate")
-```json
-{
-  "action": "save_candidate",
-  "candidate_ref": "candidate_0123456789abcdef0123456789abcdef",
-  "path": "/work/concept.vsp3"
-}
-```
+Use `vsp_edit(candidate_ref=..., operations=[...])` for local numeric and relationship edits.
+Discover accepted operation members using `vsp_inspect(action="contract", tool_name="vsp_edit")`.
+Use `vsp_python` with vspkit for new geometry, profiles and topology changes.

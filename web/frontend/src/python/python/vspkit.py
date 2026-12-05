@@ -1480,7 +1480,7 @@ def find_api(keyword=""):
     helpers = {
         'vk.' + name for name, value in globals().items()
         if callable(value) and not name.startswith('_')
-        and getattr(value, '__module__', '') in {__name__, 'vspkit_components'} and text in name.lower()
+        and getattr(value, '__module__', '') in {__name__, 'vspkit_components', 'vspkit_configuration', 'vspkit_studies'} and text in name.lower()
     }
     return sorted(native | helpers)
 
@@ -1509,7 +1509,7 @@ def help(name=None):
     """Return actual helper signatures; use the modeling skill for worked examples."""
     functions = {key: value for key, value in globals().items()
                  if callable(value) and not key.startswith('_')
-                 and getattr(value, '__module__', '') in {__name__, 'vspkit_components'} and key != 'help'}
+                 and getattr(value, '__module__', '') in {__name__, 'vspkit_components', 'vspkit_configuration', 'vspkit_studies'} and key != 'help'}
     if name is not None:
         key = str(name).removeprefix('vk.')
         if key not in functions:
@@ -1528,3 +1528,9 @@ from vspkit_components import (  # noqa: E402,F401
     add_loft_body, add_multi_wing, add_flow_duct, add_duct, add_ducted_rotor,
     add_hinge, add_joint, pose_joint, add_conformal, add_conformal_bay, audit_geometry, geometry_readback, planar_slices,
 )
+
+from vspkit_configuration import (  # noqa: E402,F401
+    add_adv_link, adv_links, add_var_preset, apply_var_preset, var_presets,
+    add_mode, bind_vspaero_mode, modes,
+)
+from vspkit_studies import study, trim  # noqa: E402,F401

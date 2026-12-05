@@ -1,9 +1,9 @@
 import { serializeWorkerError } from './isolated/workerErrors'
 import { viewportEnabled } from '../viewport/renderPolicy'
-import { captureAgentDesignSnapshot, WasmEngineError } from '../api/wasmEngine'
+import { captureAgentDesignSnapshot, workspaceEngineFs, WasmEngineError } from '../api/wasmEngine'
 import { applyGuardedCandidate, CandidateConflict, saveDesignCopy, useCandidateApply } from './candidateApply'
 import { createBrowserModelingService, ModelingError, type ModelIdentity } from '../modeling'
-import { solverBuild } from './solverBuild'
+import { solverBuild } from '../api/solverBuild'
 import type { DesignInspection, DesignOperation } from './isolatedSweep'
 import type { BrowserRunTarget } from './workspaceBridge'
 import { agentBase } from './api'
@@ -74,6 +74,10 @@ async function decode(args: Record<string, unknown>, target: BrowserRunTarget, s
 /** These routes are called only by the browser bridge after it checks the run target. */
 export async function runAgentDesign(api: string, target: BrowserRunTarget, args: Record<string, unknown>, signal?: AbortSignal,
   onProgress?: (progress: import('./isolated/types').NativeProgress) => void) {
+  if (api === 'engineering_design_fltk_files') {
+    const { readVspaeroCase } = await import('../api/vspaeroRunFiles')
+    return readVspaeroCase(await workspaceEngineFs(), String(args.polar_path), String(args.snapshot_sha256))
+  }
   if (api === 'engineering_design_solver_build') return { solver_build: await solverBuild() }
   if (api === 'engineering_design_snapshot_read') {
     const digest = args.snapshot_sha256, offset = args.offset, length = args.length

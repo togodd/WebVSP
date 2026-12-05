@@ -1,0 +1,188 @@
+"""Compose the graph with approval, tool dispatch and budget middleware."""
+from __future__ import annotations
+import os
+import threading
+from typing import Any
+import httpx
+from langchain.agents import create_agent
+from langchain.agents.middleware import HumanInTheLoopMiddleware, SummarizationMiddleware
+from langchain.agents.middleware import ToolRetryMiddleware, ToolErrorMiddleware, ModelRetryMiddleware
+from app.agent3.malformed_calls import (
+    MalformedToolCallsMiddleware,
+)
+from app.agent3.observability import TraceMiddleware
+from app.agent3.agent_context import AgentContextMiddleware
+from app.agent3.models import ToolCall
+from app.agent3.permissions import decision_for
+from app.agent3.trace import TraceStepMiddleware
+from app.agent3.persistence.checkpoints import get_checkpointer
+from app.agent3.tools import exposed_name
+from app.agent3.model_tools import (
+    ACTIONS,
+    CONTEXT_PRESERVE_TOOLS,
+    DEFAULT_RETRY_TOOLS,
+    model_specs,
+    resolve_call,
+    needs_approval as action_needs_approval,
+)
+from app.agent3.task_state import EngineeringTaskStore, QuestionArgs
+from app.agent3.task_middleware import TaskBudgetMiddleware
+from app.agent3.workspace_save_guard import SAVE_TOOL, WorkspaceSaveGuard
+from app.agent3.run_audit import AuditMiddleware, RunAudit
+from app.models.reasoning import (
+    configured_reasoning_effort,
+)
+from app.agent3.model_factory import _to_langchain_model
+from app.agent3.tool_adapter import _tool_from_spec
+
+
+def build_agent(self, thread: Any, project_id: str, token: Any = None) -> tuple[Any, Any]:
+    self._thread_id = thread.id
+    self._project_id = project_id
+    self._request_text = getattr(self, "_request_text", thread.title)
+    saver = get_checkpointer(self.state, self.store.path.parent)
+    from app.agent3.tools_impl import build_registry
+
+    run_id = getattr(self, "_run_id", None)
+    payload = (self.store.run_user_payload(thread.id, run_id) or {}) if run_id else {}
+    effort = payload.get("reasoning_effort")
+    effective_effort = effort if effort is not None else configured_reasoning_effort()
+    if run_id:
+        self.store.append_event(thread.id, "run_state", {
+            "tool_surface": "platform-v4",
+            "reasoning_effort": effective_effort or "provider_default",
+        }, run_id)
+    self.registry = build_registry(self, project_id)
+    specs = model_specs(self.registry)
+    self.tasks = EngineeringTaskStore(self.store)
+    self._mutation_lock = threading.Lock()
+    def active():
+        run_id = getattr(self, "_run_id", None)
+        return ((token is None or not token.is_set()) and
+                (run_id is None or self.store.can_dispatch(thread.id, run_id)))
+
+    run_id = getattr(self, "_run_id", None)
+    audit = RunAudit(self.store, thread.id, run_id) if run_id and os.environ.get("WEBVSP_AGENT_TRACE_AUDIT") == "1" else None
+    if audit is not None:
+        audit.emit("runtime_ready", tool_count=len(specs), browser_bound=bool(getattr(self, "_browser_binding", False)))
+    receipts = self.store.run_tool_results(thread.id, run_id, SAVE_TOOL) if run_id else ()
+    self._workspace_save_guard = WorkspaceSaveGuard(getattr(self, "_request_text", ""), receipts)
+    from app.agent3.media import engineering_image_block
+    from app.models.capabilities import capabilities
+    connection=getattr(getattr(self.state,'llm',None),'config',None)
+    vision=capabilities(getattr(connection,'model',''),getattr(connection,'base_url',''))['vision']
+    def permission(tool):
+        decision = decision_for(self.store.get_permission_policy(project_id), tool)
+        if decision == "deny" and run_id:
+            self.store.append_audit(thread.id, run_id, "permission_denied", {"tool": tool})
+        return decision
+
+    tools = [_tool_from_spec(spec, self.registry, thread.id, self._mutation_lock, active,
+                             self._workspace_save_guard,
+                             lambda descriptor: engineering_image_block(self.state, project_id, descriptor), vision_enabled=vision, permission=permission) for spec in specs]
+    # Events and receipts keep the readable registry spelling.
+    self._display_names = {exposed_name(spec.name): spec.name for spec in specs}
+    granted = self.store.granted_tools(project_id, thread.id)
+
+    def needs_approval(spec, request):
+        from app.agent3.tools import ToolError
+
+        call = ToolCall(name=spec.name, arguments=request.tool_call.get("args") or {})
+        try:
+            actual = resolve_call(self.registry, call)
+        except ToolError:
+            return False
+        decision = decision_for(self.store.get_permission_policy(project_id), actual.name)
+        # Budget edits have their own user-confirmed spending control.
+        if actual.name in {"task_budget", "memory.propose"}:
+            return action_needs_approval(self.registry, call, granted)
+        if decision != "ask" or actual.name in granted:
+            return False
+        from app.agent3.permissions import TOOL_DOMAINS
+
+        return TOOL_DOMAINS.get(actual.name) == "isolated_modeling" or action_needs_approval(
+            self.registry, call, granted,
+        )
+
+    gated = {exposed_name(spec.name): {"allowed_decisions": ["approve", "reject"],
+             "when": lambda request, spec=spec: needs_approval(spec, request)} for spec in specs}
+    def valid_question(request):
+        try:
+            QuestionArgs.model_validate(request.tool_call.get("args") or {})
+            return True
+        except ValueError:
+            return False  # The tool reports validation feedback for repair.
+    gated["ask_user"] = {"allowed_decisions": ["respond"], "when": valid_question}
+    model = _to_langchain_model(self.state, token, run_id, reasoning_effort=effective_effort)
+    from app.agent3.model_tools import ProviderSchemaMiddleware
+
+    context = AgentContextMiddleware(self, thread, payload.get("ui_context"))
+    middleware: list[Any] = [MalformedToolCallsMiddleware(), ProviderSchemaMiddleware(),
+                             self._workspace_save_guard, context]
+    if gated:
+        middleware.append(HumanInTheLoopMiddleware(interrupt_on=gated, interrupt_mode="per_call"))
+    from openai import APIConnectionError, APITimeoutError
+    middleware.append(ModelRetryMiddleware(max_retries=1, retry_on=lambda error: isinstance(error, (httpx.TimeoutException, httpx.NetworkError, APIConnectionError, APITimeoutError)), on_failure="error", initial_delay=1))
+    budget = TaskBudgetMiddleware(self, audit)
+    middleware.append(budget)
+    # Let LangChain handle transient tool errors and call budgets. The internal
+    # registry still classifies STALE_BASE/UNKNOWN_EFFECT and those exceptions are
+    # never retried by the selected tool list.
+    middleware.append(ToolErrorMiddleware(
+        on_error=lambda error, request: f"Tool failed: {error}. Treat this as an observation; do not claim success."
+    ))
+    def retryable(error: BaseException) -> bool:
+        text = str(error)
+        # Stale/revision/write outcomes are deterministic and must never be retried.
+        return not any(code in text for code in ("STALE_BASE", "UNKNOWN_EFFECT",
+                                                 "APPROVAL", "Cancelled", "cancelled"))
+
+    # The connection's retry policy decides the scope. Writes never retry, whatever
+    # the setting: a repeated write can duplicate a workspace or solver effect.
+    policy = getattr(self.state, "a3retry", "default")
+    read_tools = [exposed_name(spec.name) for spec in specs
+                  if spec.effect in ("read", "model") and spec.name not in ACTIONS]
+    default_retry = [name for name in DEFAULT_RETRY_TOOLS
+                     if name in read_tools]
+    retry_tools = {"default": default_retry, "always": read_tools}.get(policy)
+    if policy != "never" and retry_tools:
+        middleware.append(ToolRetryMiddleware(max_retries=2, tools=retry_tools,
+                                               retry_on=retryable))
+    # A single persisted task budget bounds all continuations and HITL resumes.
+    # Compaction is LangChain's own middleware: it summarizes older messages when
+    # the thread nears the token budget and keeps the recent tail intact.
+
+    # Keep a substantial recent working set. The previous 60k/12-message
+    # threshold repeatedly summarized long native runs and erased active refs.
+    trigger_tokens = int(os.environ.get("WEBVSP_CONTEXT_TOKENS", "60000"))
+    keep_messages = int(os.environ.get("WEBVSP_CONTEXT_KEEP", "16"))
+    from langchain.agents.middleware import ContextEditingMiddleware, ClearToolUsesEdit
+    middleware.append(ContextEditingMiddleware(edits=[ClearToolUsesEdit(
+        trigger=int(os.environ.get("WEBVSP_CONTEXT_EDIT_TOKENS", "48000")),
+        keep=8, clear_tool_inputs=False,
+        # Preserve the design/evidence ledger; only bulky observations may
+        # be replaced, and their arguments remain available for a re-read.
+        exclude_tools=list(CONTEXT_PRESERVE_TOOLS),
+        placeholder="[Earlier observation cleared; retrieve a bounded page for the same reference if needed.]",
+    )]))
+    from langchain_core.runnables import RunnableLambda
+    middleware.append(SummarizationMiddleware(
+        model=model, summarizer=RunnableLambda(lambda messages: budget.summarize(model, messages)),
+        trigger=("tokens", trigger_tokens),
+        keep=("messages", keep_messages),
+    ))
+    # Place audit after guards: a native approval rejection or replay is not a
+    # handler dispatch. Model attempts are observed inside LangChain model retry.
+    if audit is not None:
+        middleware.append(AuditMiddleware(audit))
+    if run_id:
+        middleware.append(TraceStepMiddleware(self.store, thread.id, run_id))
+    middleware.append(TraceMiddleware())
+    agent = create_agent(
+        model,
+        tools=tools,
+        system_prompt=context.system_prompt,
+        middleware=middleware,
+        checkpointer=saver,
+    )
+    return agent, saver

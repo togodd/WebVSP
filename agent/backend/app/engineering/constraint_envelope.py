@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import math
-from app.agent3.atmosphere import standard_atmosphere
+from app.engineering.atmosphere import standard_atmosphere
 from .rotor import ideal_hover_power
 
 G = 9.80665

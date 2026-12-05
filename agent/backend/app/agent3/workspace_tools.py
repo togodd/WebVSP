@@ -96,7 +96,7 @@ class MakeDir(Input):
 
 
 class SaveCandidate(Input):
-    candidate_ref: Ref = Field(description="candidate_ref from vsp_design(action='create') or vsp_inspect(action='candidates').")
+    candidate_ref: Ref = Field(description="candidate_ref from vsp_python or vsp_inspect(action='candidates').")
     path: Path = Field(description="Workspace-relative .vsp3 path. Its folders are created as needed.")
     overwrite: bool = Field(default=False, description="Replace an existing file at that path.")
     expected_file_version: str | None = Field(default=None, max_length=128,

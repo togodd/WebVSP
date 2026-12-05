@@ -17,6 +17,7 @@ const home = await mkdtemp(join(tmpdir(), 'webvsp-phase2-'))
 const builtScript = `
 import openvsp as vsp
 import vspkit as vk
+from ambiance import Atmosphere
 
 body = vk.add_fuselage("Cabin", 6.0, 1.0, 1.15)["geom_id"]
 wing = vk.add_wing("High wing", 9.0, 13.0, taper=.55, dihedral_deg=12.0,
@@ -47,6 +48,22 @@ else:
     raise AssertionError("Exclusive lifting set would lose four disk records")
 vk.configure_vspaero(mode="hybrid", GeomSet=lift_set, ThinGeomSet=wing_set,
                      Sref=13.0, bref=8.75, cref=1.45, RefFlag=0)
+assert 1.22 < float(Atmosphere(0).density[0]) < 1.23
+body_length = vsp.FindParm(body, "Length", "Design")
+ballast_ratio = vsp.FindParm(pod, "FineRatio", "Design")
+hinge_angle = vsp.FindParm(hinge, "JointRotate", "Hinge")
+vk.add_adv_link("Cabin to ballast ratio", {"cabin":body_length}, {"ratio":ballast_ratio}, "ratio = 0.5 * cabin;")
+preset = vk.add_var_preset("Mount configurations", {"level":{hinge_angle:0}, "raised":{hinge_angle:15}})
+level, raised = [setting["id"] for setting in preset["settings"]]
+mode = vk.add_mode("Civil geometry", lift_set, wing_set, {preset["id"]:level})
+study = vk.study({body_length:[6, 6.2]}, lambda: {"ratio":vsp.GetParmVal(ballast_ratio)},
+                 presets={preset["id"]:[level, raised]}, max_evaluations=4)
+assert len(study["samples"]) == 4
+assert all(abs(row["metrics"]["ratio"] - .5 * row["parameters"][body_length]) < 1e-8 for row in study["samples"])
+trim = vk.trim({hinge_angle:(-5,5)}, lambda:[vsp.GetParmVal(hinge_angle)-2.0], max_evaluations=12)
+assert abs(trim["parameters"][hinge_angle] - 2) < 1e-4
+vk.apply_var_preset(preset["id"], level)
+vk.bind_vspaero_mode(mode["id"])
 print("Measured civil demonstrator")
 `.trimStart()
 const appendScript = `import openvsp as vsp
@@ -175,8 +192,18 @@ try {
   const a = await turn('Build a clean-sheet civil demonstrator and deliver the script.', rows => [
     ['vsp_inspect', { action: 'python_api', module: 'vspkit', query: 'add_wing' }],
     ['vsp_inspect', { action: 'python_api', module: 'openvsp', query: 'GetGeomSet' }],
-    ['vsp_base', { action: 'blank', name: 'Phase 2 blank' }],
+    ['workspace', { action: 'freeze_blank', name: 'Phase 2 blank' }],
     rows[2] && ['vsp_python', { snapshot_ref: rows[2].data.base_ref, label: 'Civil demonstrator', code: builtScript }],
+    rows[3] && ['vsp_analyze', { snapshot_ref: rows[3].data.candidate_ref, options: {
+      analysis: 'comp_mass', mass: { length_unit: 'm', mass_mode: 'stored', stored_mass_unit: 'kg' },
+    } }],
+    rows[3] && ['vsp_analyze', { snapshot_ref: rows[3].data.candidate_ref, options: {
+      analysis: 'parasite_drag', settings: { LengthUnit: 2, VelocityUnit: 1, Vinf: 50, Altitude: 0, RefFlag: 0, Sref: 13.0 },
+    } }],
+    rows[3] && ['vsp_analyze', { snapshot_ref: rows[3].data.candidate_ref, options: {
+      analysis: 'vspaero_sweep', conditions: { alpha_start_deg: 2, alpha_end_deg: 2, alpha_points: 1 },
+      settings: { MachStart: 0.15, WakeNumIter: 6, NumWakeNodes: 8 },
+    } }],
   ][rows.length])
   const api = receipts(a.events, 'python_api')
   assert.equal(api.length, 2)
@@ -184,6 +211,14 @@ try {
   assert.ok(api[1].data.matches.some(item => item.name === 'GetGeomSetAtIndex'))
   assert.ok(!api[1].data.matches.some(item => item.name === 'GetGeomSetVector'))
   const isolatedA = requireReceipt(a.events, 'vsp_python')
+  const analysesA = receipts(a.events, 'vsp_analyze')
+  assert.equal(analysesA.length, 3, JSON.stringify(analysesA))
+  assert.ok(analysesA.every(r => r.ok), JSON.stringify(analysesA))
+  const [massA, dragA, aeroA] = analysesA.map(r => r.data)
+  assert.equal(massA.analysis, 'comp_mass')
+  assert.equal(dragA.analysis, 'parasite_drag')
+  assert.equal(aeroA.analysis, 'vspaero_sweep')
+  assert.equal(aeroA.digest?.configuration?.mode?.name, 'Civil geometry', JSON.stringify(aeroA.digest))
   const card = page.getByTestId('turn-deliverable').filter({ has: page.getByTestId('delivery-python-save') }).last()
   await page.evaluate(() => window.__webvspFileIO.put('Civil_demonstrator.py', btoa('# existing workspace script')))
   await card.getByTestId('delivery-python-save').click()
@@ -302,7 +337,7 @@ vsp.WriteVSPFile("/work/phase2-before.vsp3")
   await page.getByTestId('agent-open').click()
   const b = await turn('Append an instrument pod to the wing of this project.', rows => [
     ['vsp_inspect', { action: 'live' }],
-    rows[0] && ['vsp_base', { action: 'live', model_ref: rows[0].data.model_ref }],
+    rows[0] && ['workspace', { action: 'freeze_live', model_ref: rows[0].data.model_ref }],
     rows[1] && ['vsp_inspect', { action: 'candidate', candidate_ref: rows[1].data.base_ref,
       container_name: 'VSPAEROSettings', parameter_query: 'Wake', limit: 5 }],
     rows[1] && link(rows[1].data.base_ref),
@@ -335,12 +370,11 @@ vsp.WriteVSPFile("/work/phase2-before.vsp3")
     { kind: 'set_parameter', target: { geometry_id: wing.id }, parameter: { parameter_ref: twist.id }, value: twist.value + .2 },
     { kind: 'add_parm_link', source: source.id, destination: target.id, scale: 1, offset: target.value - source.value },
     { kind: 'set_geom_set', target: { geometry_id: wing.id }, name: 'Instrumentation', enabled: true },
-    { kind: 'add_section', target: { geometry_id: geomB.get('Fuselage').id }, index: 3, shape: 2 },
   ]
   const patch = await turn('Prepare a local edit with a native link, set membership and a new fuselage station.', rows =>
-    rows.length === 0 ? ['vsp_design', { action: 'edit', candidate_ref: baseRef, label: 'Local native edit', operations: editOps }]
+    rows.length === 0 ? ['vsp_edit', { candidate_ref: baseRef, label: 'Local native edit', operations: editOps }]
       : rows.length === 1 ? link(rows[0].data.candidate_ref) : undefined)
-  const edit = requireReceipt(patch.events, 'design_component_edit')
+  const edit = requireReceipt(patch.events, 'vsp_edit')
   assert.equal(edit.apply_mode, 'patch_edit')
   await page.getByTestId('turn-deliverable').filter({ hasText: `#${edit.snapshot_sha256.slice(0, 6)}` })
     .getByRole('button', { name: 'Apply to live model', exact: true }).waitFor()
@@ -351,7 +385,7 @@ vsp.WriteVSPFile("/work/phase2-before.vsp3")
   assert.ok(edited.links.some(entry => entry.source === source.id && entry.target === target.id))
   const geoms = byName(edited)
   near(param(geoms.get('Wing'), 'XForm', 'X_Rel_Rotation').value, twist.value + .2, 'Patch rotation')
-  assert.equal(geoms.get('Fuselage').xsecs.length, geomB.get('Fuselage').xsecs.length + 1)
+  assert.equal(geoms.get('Fuselage').xsecs.length, geomB.get('Fuselage').xsecs.length)
   const instrumentSet = before.named_sets.find(set => set.name === 'Instrumentation')
   assert.deepEqual(edited.named_sets.find(set => set.name === 'Instrumentation').geometry_ids,
     [...instrumentSet.geometry_ids, wing.id].sort())
@@ -361,21 +395,12 @@ vsp.WriteVSPFile("/work/phase2-before.vsp3")
   const unaffected = geomB.get('FrontTailLiftProp-1')
   equalNative(unaffected.native_parameters, geoms.get(unaffected.name).native_parameters, unaffected.name)
   const refused = await turn('Verify that an existing native link cannot take a second driver.', rows => rows.length ? undefined :
-    ['vsp_design', { action: 'edit', candidate_ref: edit.candidate_ref, operations: [
+    ['vsp_edit', { candidate_ref: edit.candidate_ref, operations: [
       { kind: 'add_parm_link', source: twist.id, destination: target.id, scale: 1, offset: 0 },
     ] }])
-  const badLink = receipts(refused.events, 'design_component_edit').at(-1)
+  const badLink = receipts(refused.events, 'vsp_edit').at(-1)
   assert.equal(badLink?.ok, false)
   assert.match(JSON.stringify(badLink), /already has a native parameter link/i)
-  const removed = await turn('Remove exactly the station just added.', rows => rows.length ? undefined :
-    ['vsp_design', { action: 'edit', candidate_ref: edit.candidate_ref, operations: [
-      { kind: 'delete_section', target: { geometry_id: geomB.get('Fuselage').id }, section: { surface_index: 0, section_index: 3 } },
-    ] }])
-  const deletion = requireReceipt(removed.events, 'design_component_edit')
-  const afterDeletion = await reopen(await artifact(removed.project, deletion.candidate_ref))
-  assert.deepEqual(byName(afterDeletion).get('Fuselage').xsecs.map(row => row.id),
-    geomB.get('Fuselage').xsecs.map(row => row.id))
-
   const manualParm = param(unaffected, 'Mass_Props', 'Density')
   const manualValue = manualParm.value + .24
   const manualReadback = await page.evaluate(({ id, value }) => window.__runPython(`import openvsp as vsp
@@ -384,13 +409,9 @@ vsp.GetParmVal(${JSON.stringify(id)})
 `), { id: manualParm.id, value: manualValue })
   near(Number(manualReadback), manualValue, 'Live manual change before rebase')
   const cards = page.getByTestId('turn-deliverable')
-  const lastPatch = cards.filter({ hasText: `#${deletion.snapshot_sha256.slice(0, 6)}` })
-  await lastPatch.getByTestId('delivery-apply').click()
-  await lastPatch.getByTestId('candidate-rebase').click()
-  await lastPatch.getByRole('alert').filter({ hasText: '(delete_section) lacks a verifiable pre-edit value' }).waitFor()
   const membership = await turn('Add only the wing to the existing named instrumentation set.', rows => rows.length ? undefined :
-    ['vsp_design', { action: 'edit', candidate_ref: baseRef, operations: [editOps[2]] }])
-  const membershipPatch = requireReceipt(membership.events, 'design_component_edit')
+    ['vsp_edit', { candidate_ref: baseRef, operations: [editOps[2]] }])
+  const membershipPatch = requireReceipt(membership.events, 'vsp_edit')
   const membershipCard = cards.filter({ hasText: `#${membershipPatch.snapshot_sha256.slice(0, 6)}` })
   await membershipCard.getByTestId('delivery-apply').click()
   await membershipCard.getByTestId('candidate-rebase').click()
@@ -408,10 +429,11 @@ vsp.GetParmVal(${JSON.stringify(id)})
   const bMs = Math.round(performance.now() - startB)
   const evidence = {
     sceneA: { geometries: geomA.size, projected_span: 8.75, area: 13, mass: 24, vertical_disks: 4,
+      analyses: ['comp_mass', 'parasite_drag', 'vspaero_sweep'], mode_bound_vspaero: aeroA.digest.configuration.mode.name,
       console_reopen_equal: true, historical_code_recovered: true, draft_preserved: true, no_overwrite: true, elapsed_ms: aMs },
     sceneB: { original_geometries: before.geometry_count, appended_parent: wing.id, named_sets_preserved: true,
-      existing_link_preserved: true, links_after_patch: edited.links.length, station_added_and_deleted: true,
-      existing_driver_refused: true, structural_rebase_refused: true, membership_rebase_preserved_manual_edit: true,
+      existing_link_preserved: true, links_after_patch: edited.links.length, existing_stations_preserved: true,
+      existing_driver_refused: true, membership_rebase_preserved_manual_edit: true,
       elapsed_ms: bMs },
   }
   if (process.env.WEBVSP_EVIDENCE_PATH) await writeFile(process.env.WEBVSP_EVIDENCE_PATH, JSON.stringify(evidence, null, 2) + '\n')

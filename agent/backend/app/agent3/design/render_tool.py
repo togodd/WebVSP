@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
 from app.agent3.engineering_tools import Identifier, Number, Strict, _descriptor, _result
-from .analysis_tool import NativeProduct
+from .analysis_options import NativeProduct
 
 
 class Annotations(Strict):

@@ -34,11 +34,12 @@ def _catalogue():
                 "description": description.split("\n\n", 1)[0][:180]}
 
     kit = parse("vspkit")
-    components = _public_functions(parse("vspkit_components"))
+    modules = {name: _public_functions(parse(name)) for name in
+               ("vspkit_components", "vspkit_configuration", "vspkit_studies")}
     helpers = _public_functions(kit)
     for node in kit.body:
-        if isinstance(node, ast.ImportFrom) and node.module == "vspkit_components":
-            helpers.update((item.asname or item.name, components[item.name]) for item in node.names)
+        if isinstance(node, ast.ImportFrom) and node.module in modules:
+            helpers.update((item.asname or item.name, modules[node.module][item.name]) for item in node.names)
         if isinstance(node, ast.Assign) and isinstance(node.value, ast.Name) and node.value.id in helpers:
             helpers.update((target.id, helpers[node.value.id]) for target in node.targets
                            if isinstance(target, ast.Name) and not target.id.startswith("_"))
@@ -54,7 +55,25 @@ def _catalogue():
 
 def inspect_python_api(args):
     catalogue = _catalogue()[args["module"]]
-    query = args.get("query", "").strip().removeprefix("vk.").removeprefix("vsp.").casefold()
-    names = sorted((name for name in catalogue if query in name.casefold()),
-                   key=lambda name: (name.casefold() != query, not name.casefold().startswith(query), name))
-    return {"module": args["module"], "matches": [catalogue[name] for name in names[:12]], "total": len(names)}
+    raw = args.get("query", "").strip().removeprefix("vk.").removeprefix("vsp.").casefold()
+    names = sorted((name for name in catalogue if raw in name.casefold()),
+                   key=lambda name: (name.casefold() != raw, not name.casefold().startswith(raw), name))
+    if not names and raw:
+        tokens = [tok for tok in raw.replace(",", " ").split() if len(tok) >= 2]
+        if tokens:
+            scored = []
+            for name, entry in catalogue.items():
+                hay = f"{name} {entry.get('description', '')}".casefold()
+                hits = sum(1 for tok in tokens if tok in hay)
+                if hits:
+                    scored.append((-hits, not any(name.casefold().startswith(tok) for tok in tokens), name))
+            names = [name for _, _, name in sorted(scored)]
+    limit = 32 if args["module"] == "vspkit" else 12
+    result = {"module": args["module"], "matches": [catalogue[name] for name in names[:limit]], "total": len(names)}
+    if not names and args["module"] == "vspkit":
+        result["available_names"] = sorted(catalogue)
+        result["hint"] = (
+            "No vspkit helper matched this query. Do not retry synonyms; "
+            "run native analyses (comp_mass, parasite_drag, vspaero_sweep, wave_drag) via vsp_analyze."
+        )
+    return result

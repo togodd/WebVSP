@@ -8,7 +8,7 @@ import math
 import re
 from typing import Any
 
-from app.agent3.design.evidence_comparison import _sweep
+from app.agent3.design.analysis_comparators import _sweep
 
 
 # Historical artifacts are read through this module; newer sweeps use native receipts.

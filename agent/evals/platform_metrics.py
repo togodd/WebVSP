@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
-from app.agent3.design.evidence_comparison import _sweep
+from app.agent3.design.analysis_comparators import _sweep
 from app.agent3.sweep_comparison import compare_sweeps
 from app.agent3.tool_output import MAX_DOC_TOOL_MESSAGE_BYTES, MAX_TOOL_MESSAGE_BYTES, is_document_response
 

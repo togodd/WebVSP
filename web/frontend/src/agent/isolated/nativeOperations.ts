@@ -20,7 +20,13 @@ export async function applyNativeOperation(op: BasicOperation | Parameters<typeo
     const details = await call<{ source: string; target: string; scale: number; offset: number; actual: number }>('addParmLink', packet(op.source, op.destination, op.scale, op.offset))
     if (details.source !== op.source || details.target !== op.destination || !near(details.scale, op.scale) || !near(details.offset, op.offset) ||
         !finite(details.actual) || !near(details.actual, source.value * op.scale + op.offset)) throw new Error('Native link readback mismatch or target limits clamped the relation')
-    state.readback.push({ kind: op.kind, details })
+    const parameters = [
+      { parameter_ref: source.id, name: source.name, previous: source.value, requested: source.value, actual: source.value },
+      { parameter_ref: destination.id, name: destination.name, previous: destination.value!,
+        requested: source.value * op.scale + op.offset, actual: details.actual },
+    ]
+    if (!finite(destination.value)) throw new Error('Missing pre-edit link target value')
+    state.readback.push({ kind: op.kind, details, parameters })
     return
   }
   const id = resolution.targetId(op.target)

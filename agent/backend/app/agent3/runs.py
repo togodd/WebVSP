@@ -124,7 +124,7 @@ class RunService:
         return event, outcome
 
     def close(self, state: Any, timeout: float = 5.0) -> bool:
-        from app.agent3.langchain_engine import cancel_run
+        from app.agent3.model_factory import cancel_run
 
         self._stop.set()
         with self._approval_lock:
@@ -198,7 +198,7 @@ class RunService:
 
     def _reap_stale(self, now=None) -> None:
         from datetime import datetime, timezone
-        from app.agent3.langchain_engine import cancel_run
+        from app.agent3.model_factory import cancel_run
 
         now = now or datetime.now(timezone.utc)
 

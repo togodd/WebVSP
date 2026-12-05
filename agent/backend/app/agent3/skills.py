@@ -61,9 +61,8 @@ def validate_package(skill_dir: Path) -> None:
 # step with the registered specs; names that do not exist teach the model to call
 # tools that will fail.
 KNOWN_PERMISSIONS = {
-    'vsp_inspect', 'vsp_base', 'vsp_design', 'vsp_compare', 'vsp_python',
-    'vsp_analyze', 'vsp_trim', 'vsp_study', 'vsp_render', 'flight_mechanics',
-    'engineering_math', 'workspace', 'knowledge', 'task_update', 'ask_user',
+    'vsp_inspect', 'vsp_edit', 'vsp_compare', 'vsp_python', 'vsp_analyze',
+    'workspace', 'knowledge', 'task_update', 'ask_user',
 }
 
 

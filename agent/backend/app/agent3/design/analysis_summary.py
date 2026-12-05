@@ -1,0 +1,236 @@
+"""Bound renderer-independent projections of native evidence."""
+from __future__ import annotations
+import json
+import math
+from typing import Any
+from app.agent3.convergence import standard_convergence, convergence_summary
+
+
+def _one(value):
+    if isinstance(value, list) and len(value) == 1:
+        return value[0]
+    return value
+
+
+def _compact_scalar(value):
+    value = _one(value)
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, (int, float, str, bool)) or value is None:
+        return value
+    return None
+
+
+def _convergence(rows):
+    return convergence_summary(
+        row.get("max_log10_residual") if isinstance(row, dict) else None
+        for row in (rows or [])
+    )
+
+
+def _reference(data):
+    sweep = data.get("sweep_inputs") or {}
+    keys = ("AlphaStart", "AlphaEnd", "AlphaNpts", "BetaStart", "BetaEnd", "BetaNpts",
+            "MachStart", "MachEnd", "MachNpts", "ReCref", "ReCrefEnd", "ReCrefNpts",
+            "Sref", "bref", "cref", "Xcg", "Ycg", "Zcg", "Vinf", "Rho",
+            "WakeNumIter", "RefFlag", "GeomSet", "ThinGeomSet")
+    compact = {key: sweep[key] for key in keys if key in sweep}
+    if compact:
+        return compact
+    return data.get("reference")
+
+
+_THIN_SWEEP_REPAIR = (
+    "For thin-only VLM, use GeomSet=-1, ThinGeomSet=<lifting-only set>, RefFlag=0 and positive Sref, bref and cref. "
+    "Exclude thick fuselage/body, verify set membership and references, and do not repeat identical inputs."
+)
+
+
+def _convergence_hint(analysis: str, data: dict[str, Any], reference: dict[str, Any]) -> dict[str, Any] | None:
+    """Turn failed native convergence into bounded, actionable diagnostics."""
+    residuals: list[float | None] = []
+    failed_cases = negative_drag_cases = nonfinite_cases = 0
+    if analysis == "vspaero_stability":
+        histories = data.get("convergence") or []
+        residuals = [row.get("max_log10_residual") if isinstance(row, dict) else None
+                     for row in histories]
+        for case in data.get("stability") or []:
+            fields = case.get("fields") if isinstance(case, dict) else None
+            values = (fields or {}).get("CD_Total")
+            if isinstance(values, list) and values and isinstance(values[0], (int, float)) and values[0] < 0:
+                negative_drag_cases += 1
+        failed_cases = max(
+            sum(not standard_convergence(value) for value in residuals),
+            negative_drag_cases,
+        )
+    elif analysis == "vspaero_sweep":
+        cases = data.get("cases") or []
+        residuals = [row.get("log10_max_residual") if isinstance(row, dict) else None
+                     for row in cases]
+        negative_drag_cases = sum(
+            isinstance(row, dict) and isinstance(row.get("cd"), (int, float)) and row["cd"] < 0
+            for row in cases
+        )
+        nonfinite_cases = sum(
+            isinstance(row, dict) and isinstance(row.get("invalid"), str)
+            and "non-finite" in row["invalid"].lower()
+            for row in cases
+        )
+        failed_cases = sum(
+            not isinstance(row, dict)
+            or bool(row.get("invalid"))
+            or not standard_convergence(row.get("log10_max_residual"))
+            or isinstance(row.get("cd"), (int, float)) and row["cd"] < 0
+            for row in cases
+        )
+    else:
+        return None
+
+    numeric = [value for value in residuals if isinstance(value, (int, float)) and math.isfinite(value)]
+    missing = len(numeric) != len(residuals)
+    max_residual = max(numeric) if numeric else None
+    unconverged = missing or not residuals or not standard_convergence(max_residual)
+    if not unconverged and failed_cases == 0:
+        return None
+
+    sweep_inputs = data.get("sweep_inputs") or {}
+    merged = {**reference, **sweep_inputs}
+    geom_set = merged.get("GeomSet")
+    ref_flag = merged.get("RefFlag", merged.get("ref_flag"))
+    sref = merged.get("Sref", merged.get("sref"))
+    wake = merged.get("WakeNumIter")
+    actions = []
+    if nonfinite_cases and (
+        geom_set != -1 or ref_flag not in (None, 0) or not isinstance(sref, (int, float))
+        or not math.isfinite(sref) or sref <= 0
+    ):
+        actions.append('VSPAERO returned non-finite coefficients. ' + _THIN_SWEEP_REPAIR)
+    elif isinstance(geom_set, (int, float)) and geom_set >= 0:
+        actions.append(
+            "Use VLM for uncut lifting surfaces: configure_vspaero(mode='vlm') "
+            "(separate wing-only thin set, thick bodies excluded), or explicitly set "
+            "GeomSet=-1 and ThinGeomSet=<wing_set>, then freeze and rerun."
+        )
+    if isinstance(wake, (int, float)) and wake < 15:
+        actions.append(
+            "If wake settings may change, try WakeNumIter 20-32 and NumWakeNodes 16 with the same flow settings."
+        )
+    if negative_drag_cases:
+        actions.append(
+            "Do not use negative-drag evidence; inspect geometry-set selection and intersections before rerunning."
+        )
+    if not actions:
+        actions.append("Rerun with more wake iterations only if the task permits changing settings and requires stronger convergence.")
+    return {
+        "status": "invalid_nonphysical" if negative_drag_cases else "unconverged",
+        "max_log10_residual": max_residual,
+        "failed_cases": failed_cases,
+        "negative_drag_cases": negative_drag_cases,
+        "nonfinite_cases": nonfinite_cases,
+        "actions": actions,
+        "evidence_scope": "Standard convergence requires all native residuals at or below -2. If the task accepts exploration, apply its residual threshold and disclose the grade without changing required settings.",
+    }
+
+
+def analysis_digest(evidence: dict[str, Any], products: list[dict[str, Any]]) -> dict[str, Any]:
+    """A stable, <4 KiB engineering view; the full receipt stays in the artifact."""
+    data = evidence.get("data") or {}
+    digest: dict[str, Any] = {
+        "analysis": evidence.get("analysis"),
+        "native_analysis": evidence.get("native_analysis"),
+        "snapshot_sha256": evidence.get("snapshot_sha256"),
+        "solver_launches": evidence.get("solver_launches"),
+        "reference": _reference(data),
+        "warnings": [str(item)[:240] for item in (evidence.get("warnings") or [])[:8]],
+        "products": [
+            {
+                "name": str(item.get("name", ""))[:128],
+                "artifact_ref": item.get("artifact_ref"),
+                **({"size_bytes": item["size_bytes"]} if "size_bytes" in item else {}),
+                **({"sha256": item["sha256"]} if "sha256" in item else {}),
+                **({"verification": item["verification"]} if "verification" in item else {}),
+            }
+            for item in products[:6]
+        ],
+        "artifact_ref": (evidence.get("evidence") or {}).get("artifact_ref"),
+    }
+    analysis = evidence.get("analysis")
+    if analysis in {"vspaero_sweep", "vspaero_stability"}:
+        digest["configuration"] = data.get("configuration")
+        sweep = (evidence.get("effective_inputs") or {}).get("sweep") or {}
+        digest["effective_setup"] = {key: sweep[key] for key in (
+            "GeomSet", "ThinGeomSet", "RefFlag", "Sref", "bref", "cref", "Xcg", "Ycg", "Zcg",
+            "AlphaStart", "AlphaEnd", "AlphaNpts", "MachStart", "BetaStart", "ReCref", "Vinf", "Rho",
+        ) if key in sweep}
+    reference = digest["reference"]
+    hint = _convergence_hint(analysis, data, reference if isinstance(reference, dict) else {})
+    if hint:
+        digest["convergence_hint"] = hint
+    if analysis == "vspaero_stability":
+        rows = []
+        for item in (data.get("stability") or [])[:12]:
+            fields = item.get("fields") or {}
+            def value(key):
+                return _compact_scalar(fields.get(key))
+            rows.append({
+                "alpha_deg": value("FC_AoA_"), "beta_deg": value("FC_Beta_"),
+                "CL": value("CL_Total"), "CD": value("CD_Total"), "CMy": value("CMy_Total"),
+                "CL_alpha": value("CL_Alpha"), "CMy_alpha": value("CMy_Alpha"), "CMm_alpha": value("CMm_Alpha"),
+                "X_np": value("X_np"), "SM": value("SM"),
+                "Cl_beta": value("CMl_Beta"), "Cn_beta": value("CMn_Beta"),
+                "Cmq": value("CMm_q"), "Cnr": value("CMn_r"),
+            })
+        digest["rows"] = rows
+        digest["row_count"] = len(data.get("stability") or [])
+        digest["convergence"] = _convergence(data.get("convergence"))
+        digest["solver"] = {key: data["solver"].get(key) for key in ("exitCode", "version", "args") if isinstance(data.get("solver"), dict) and key in data["solver"]}
+    elif analysis == "vspaero_sweep":
+        cases = []
+        for item in (data.get("cases") or [])[:16]:
+            cases.append({key: item.get(key) for key in (
+                "alpha_deg", "beta_deg", "mach", "reynolds", "cl", "cd", "cdi", "cdi_wake",
+                "cmy", "cmz", "ld", "log10_max_residual", "converged") if key in item})
+        digest["cases"] = cases
+        digest["case_count"] = len(data.get("cases") or [])
+        digest["convergence"] = _convergence(
+            [{"max_log10_residual": row.get("log10_max_residual")}
+             for row in (data.get("cases") or [])]
+        )
+        eligible = [r for r in data.get("cases", [])
+                    if not r.get("invalid") and standard_convergence(r.get("log10_max_residual"))
+                    and isinstance(r.get("ld"), (int, float))]
+        digest["max_ld_case"] = max(eligible, key=lambda r:r['ld']) if eligible else None
+        sections = []
+        for item in (data.get("spanwise_loads") or [])[:8]:
+            fields = item.get("fields") or {}
+            cl = [value for value in (fields.get("cl") or []) if isinstance(value, (int, float))]
+            sections.append({"id": item.get("id"), "points": len(fields.get("cl") or []),
+                             "cl_min": min(cl) if cl else None, "cl_max": max(cl) if cl else None})
+        digest["spanwise"] = {"section_count": len(data.get("spanwise_loads") or []), "sections": sections}
+        digest["solver"] = {key: data["solver"].get(key) for key in ("exitCode", "version", "args") if isinstance(data.get("solver"), dict) and key in data["solver"]}
+    elif analysis == "comp_mass":
+        digest["totals"] = data.get("totals")
+        digest["mass_properties"] = data.get("mass_properties")
+        digest["wetted_reference_ratio"] = data.get("wetted_reference_ratio")
+        digest["components"] = [
+            {key: item.get(key) for key in ("name", "type", "wet_area", "theoretical_area", "volume", "mass") if key in item}
+            for item in (data.get("components") or [])[:12]
+        ]
+        digest["component_count"] = len(data.get("components") or [])
+    else:
+        objects = (evidence.get('results') or {}).get('objects') or []
+        digest['native_fields'] = []
+        for obj in objects[:4]:
+            fields = {field['name']:_compact_scalar(field.get('value')) for field in obj.get('fields',[])
+                      if _compact_scalar(field.get('value')) is not None}
+            digest['native_fields'].append({'name':obj.get('name'),'fields':dict(list(fields.items())[:20])})
+        digest['effective_inputs'] = evidence.get('effective_inputs')
+    # Preserve the full receipt in its artifact, while bounding every modality,
+    # including large flight grids and native result trees.
+    for key in ('rows','cases','components','native_fields','products','warnings'):
+        while len(json.dumps(digest,ensure_ascii=False,default=str).encode()) > 3800 and len(digest.get(key,[])) > 1:
+            digest[key].pop()
+    if len(json.dumps(digest,ensure_ascii=False,default=str).encode()) > 4000:
+        digest = {key:digest[key] for key in ('analysis','snapshot_sha256','artifact_ref','reference','warnings')}
+        digest['details'] = 'Read the artifact JSON path for this large analysis; no solver rerun is needed.'
+    return digest

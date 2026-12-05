@@ -133,7 +133,8 @@ def _verify_readback(operations: list[Operation], items: list[ReadOperation]) ->
         if op.kind == "add_parm_link":
             details = item.details or {}
             if (details.get("source") != op.source or details.get("target") != op.destination
-                    or details.get("scale") != op.scale or details.get("offset") != op.offset):
+                    or details.get("scale") != op.scale or details.get("offset") != op.offset
+                    or {parameter.parameter_ref for parameter in item.parameters or []} != {op.source, op.destination}):
                 raise _invalid_host(detail="Native link endpoints or coefficients differ")
             continue
         if isinstance(op, AddGeometry):

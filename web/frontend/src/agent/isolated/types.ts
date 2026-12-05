@@ -367,6 +367,7 @@ export type IsolatedResult =
   | IsolatedDesignPreview
   | IsolatedBlankBase
 export interface SweepRequest {
+  mode_id?: string
   caseLimit?: number
   name: string
   conditions?: IsolatedSweepConditions
@@ -399,6 +400,7 @@ export type WorkerOptions = {
 export type Snapshot = { bytes: Uint8Array; name: string }
 
 export interface NativeAnalysisOptions {
+  mode_id?: string
   analysis: 'vspaero_sweep' | 'vspaero_stability' | 'comp_mass' | 'parasite_drag' | 'wave_drag' | 'blade_element' | 'geometry_check' | 'surface_intersection' | 'fea_mesh' | 'export_cad' | 'planar_slice' | 'projection' | 'degen_geom' | 'surface_patches' | 'degen_geom_mesh'
   conditions?: IsolatedSweepConditions
   settings?: Record<string, number>

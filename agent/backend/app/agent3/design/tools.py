@@ -22,7 +22,6 @@ from app.agent3.tools import Registry
 
 from app.agent3.design.contracts import (
     Snapshot,
-    CreateCandidate,
     EditComponent,
     ListCandidates,
     CompareCandidates,
@@ -63,17 +62,6 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
                         stage="preflight",
                     )
                 )
-            if schema is CreateCandidate:
-                ref = raw.get("base_ref")
-                if isinstance(ref, str) and ref.strip().startswith("model_"):
-                    return _failure(
-                        ScopeError(
-                            "BASE_REF_REQUIRED",
-                            "A live model_ref is not a frozen base_ref.",
-                            "Call vsp_base(action='live', model_ref=...), then pass its returned base_ref to vsp_design(action='create').",
-                            stage="preflight",
-                        )
-                    )
             try:
                 validated = schema.model_validate(raw)
             except ValidationError as error:
@@ -96,7 +84,7 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
                     )
                 )
             try:
-                if name in {'vsp_analyze', 'vsp_trim', 'vsp_study'} or (
+                if (name == 'vsp_analyze' and validated.polar_path is None) or (
                         name == 'vsp_python' and validated.max_solver_launches > 0):
                     from app.agent3.vision_gate import require_visual_ready
                     source = self.project_snapshot(validated.snapshot_ref)
@@ -118,22 +106,12 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
         )
 
     def register_all(self):
-        from .multidisciplinary import NativeModesInput, modes
-        self.register("vsp_dynamic_modes", NativeModesInput, lambda a: modes(self,a),
-            "Compute local rigid-body 6-DOF modes from project-owned, identical-snapshot native MassProps and VSPAERO -stab evidence. Requires SI interpretation, actual mass CG equal to moment reference, all perturbations converged and force/moment trim. Returns state matrix and modal participation; refuses untrimmed/ambiguous data. No flight-control/aeroelastic or certification claim.",
-            effect="artifact", approval="auto")
-        from .study_tool import StudyInput, TrimInput, execute as study
-        self.register("vsp_study", StudyInput, lambda a: study(self, a),
-            "Study frozen native parameters. Grid requires objective and variables[].points; set points to the requested grid size. VLM: geom_set=-1, thin_geom_set=named lifting set; inherit valid frozen settings. Use native parameter IDs. Metrics: cl/cd/cmy/ld, two-alpha static_margin, or TotalArea/TotalSpan with metric_geometry_id (no solves). Returns samples, residuals and selected candidate without applying live.",
-            host="page", effect="artifact", approval="auto", timeout_s=300)
-        self.register("vsp_trim", TrimInput, lambda a: study(self, a),
-            "Solve CL=required_cl and CMy=0 by bounded alpha and native pitch-group deflection. Inherit valid frozen flow and sets. Use requested max_evaluations and max_log10_residual. When wake is unspecified, try wake_iterations=24 for trim. Return independent residuals and preserve failures. Avoid identical reruns.",
-            host="page", effect="artifact", approval="auto", timeout_s=180)
         from .render_tool import RenderInput, execute as render_views
         self.register("vsp_render", RenderInput, lambda a: render_views(self, a),
             "Render a frozen snapshot as native top/side/front/isometric orthographic PNG with a dimension grid. Explicit length units required. Optional CG/NP are supplied native coordinates, not inferred physics. Returns an image artifact for human review; does not edit the live model.",
             host="page", effect="artifact", approval="auto", timeout_s=180)
-        from .analysis_tool import AnalyzeInput, execute as analyze_native
+        from .analysis_options import AnalyzeInput
+        from .analysis_tool import execute as analyze_native
         self.register("vsp_analyze", AnalyzeInput, lambda a: analyze_native(self, a),
             "Analyze frozen snapshot. Use options.analysis alone for one modality. Batch comp_mass + vspaero_sweep with options.mass and conditions. Sweep conditions={alpha_start_deg,alpha_end_deg,alpha_points}; MachStart/BetaStart go in settings. Stability defaults to alpha=0, up to five points. Explicit Sref/bref/cref imply RefFlag=0. comp_mass needs mass (stored: length_unit='m', mass_mode='stored', stored_mass_unit='kg'; effective_solid: density per geometry ID). Keep parasite_drag settings separate (SI: LengthUnit=2, VelocityUnit=1, AltLengthUnit=1, FreestreamPropChoice=0, Vinf/Altitude/Sref). For wave_drag use only inputs.Mach={type:'double',values:[Mach]} unless other native inputs are requested. Planar_slice/projection can use defaults. Do not invent unit setters or Sref for these. Blade_element uses inputs.PropID={type:'string',values:[geom_id]}. Each CAD export uses export_format. Read verified products and digests; identical flow solves reuse.",
             host="page", effect="artifact", approval="auto", timeout_s=300)
@@ -146,7 +124,7 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
             "design_snapshot",
             Snapshot,
             self.snapshot,
-            "Freeze the model currently open in the tab (even when empty) without changing it. Use this only when the user wants to modify or analyse that open model; for a brand-new design from requirements use vsp_base(action='blank') instead. Pass model_ref from vsp_inspect(action='live').",
+            "Freeze the model currently open in the tab (even when empty) without changing it. Use this only when the user wants to modify or analyse that open model; for a brand-new design from requirements use workspace(action='freeze_blank') instead. Pass model_ref from vsp_inspect(action='live').",
             host="page",
             effect="artifact",
         )
@@ -161,23 +139,10 @@ class DesignTools(ContextTools, OperationsTools, ComparisonTools, InspectionTool
         )
 
         self.register(
-            "design_candidate_create",
-            CreateCandidate,
-            self.create,
-            "Build an isolated .vsp3 variant using ordered native operations. No live model edit or solver; displays the candidate and attempts an intermediate workspace archive. Read back the exact requested part, station, parameter, previous and actual value before saving. A recomputed value can differ from the request; an archive is not delivery to the user's path.",
-            host="page",
-            effect="artifact",
-        )
-
-        self.register(
-            "design_component_edit",
+            "vsp_edit",
             EditComponent,
             self.edit,
-            "Edit an existing candidate in place and get a NEW version: batch up to 32 set_parameter / set_airfoil / "
-            "add_section / delete_section operations "
-            "against the geometries that already exist, in one isolated build with per-value readback. Use vsp_inspect(action='candidate') "
-            "first to read the exact parameter names, groups, active flags and limits; a failure names the offending parameter and "
-            "its native limits. The result keeps lineage (derived_from) and is archived to the workspace.",
+            "Apply atomic numeric or relationship edits to a frozen model with exact native readback.",
             host="page",
             effect="artifact",
         )
