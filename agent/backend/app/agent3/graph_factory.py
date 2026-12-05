@@ -94,7 +94,7 @@ def build_agent(self, thread: Any, project_id: str, token: Any = None) -> tuple[
             return False
         decision = decision_for(self.store.get_permission_policy(project_id), actual.name)
         # Budget edits have their own user-confirmed spending control.
-        if actual.name in {"task_budget", "memory.propose"}:
+        if actual.name == "memory.propose":
             return action_needs_approval(self.registry, call, granted)
         if decision != "ask" or actual.name in granted:
             return False

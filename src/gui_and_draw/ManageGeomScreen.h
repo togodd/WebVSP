@@ -72,9 +72,9 @@ public:
         m_NeedsShowHideGeoms = true;
     }
 
-    void SetVehSelectedFlag()
+    void SetVehSelectedFlag( bool flag = true )
     {
-        m_VehSelected = true;
+        m_VehSelected = flag;
     }
 
     void UpdateGeomScreens();

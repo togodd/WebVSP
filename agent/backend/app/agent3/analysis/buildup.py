@@ -1,0 +1,113 @@
+"""Combine attributable native measurements at a common frozen flight point."""
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from .measurements import finite, mass, match, result_fields, scalar, static_margin, sweep
+
+METHOD = "native-buildup/1"
+KINDS = ("comp_mass", "parasite_drag", "vspaero_sweep", "vspaero_stability", "wave_drag")
+
+
+class BuildupInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    version: int = Field(ge=0)
+    evidence: dict[str, str] = Field(min_length=1, max_length=5)
+    alpha_deg: float | None = None
+    required_cl: float | None = None
+
+    @model_validator(mode="after")
+    def known(self):
+        if set(self.evidence) - set(KINDS):
+            raise ValueError("Evidence keys must be comp_mass, parasite_drag, vspaero_sweep, vspaero_stability or wave_drag")
+        if (self.alpha_deg is None) == (self.required_cl is None):
+            raise ValueError("Specify exactly one aerodynamic target")
+        return self
+
+
+def build(snapshot_sha256, length_unit, records, sources, request, loaded, valid_cgs=None):
+    gaps = {}
+    summary = {"method_version": METHOD, "snapshot_sha256": snapshot_sha256,
+               "length_unit": length_unit, "sources": sources, "gaps": gaps,
+               "status": "unverified", "reason": None,
+               "mass": None, "drag": {}, "stability": None}
+    measured = mass(records.get("comp_mass", {}))
+    if not measured or measured["length_unit"] != length_unit:
+        gaps["comp_mass"] = "Use stored or explicit-density MassProp with the declared model length unit."
+    else:
+        summary["mass"] = measured
+    if "vspaero_sweep" not in records:
+        gaps["vspaero_sweep"] = "Supply a converged steady sweep at the requested point."
+        summary["reason"] = "Missing converged steady sweep"
+        return summary
+    if not records["vspaero_sweep"].get("solver_build"):
+        raise ValueError("Use a native sweep with recorded solver build provenance")
+    reference, case, flow = sweep(records["vspaero_sweep"], request.alpha_deg, request.required_cl)
+    if measured:
+        candidates = [measured["cg"], *(valid_cgs or [])]
+        if not any(all(match(value, reference[key]) for key, value in zip(("xcg", "ycg", "zcg"), cg)) for cg in candidates):
+            raise ValueError("Sweep moment center differs from the native MassProp baseline or declared load cases")
+    summary.update(reference=reference, condition=flow, log10_max_residual=case["log10_max_residual"],
+                   lift=case["cl"], pitching_moment=case.get("cmy"))
+    drag = summary["drag"]
+    if finite(case.get("cdi")) and case["cdi"] >= 0:
+        drag["induced"] = case["cdi"]
+    else:
+        gaps["induced_drag"] = "Use a receipt with the native CDi column."
+    if not finite(flow["vinf"]) or not finite(flow["rho"]) or flow["vinf"] <= 0 or flow["rho"] <= 0:
+        gaps["freestream"] = "Supply verified positive airspeed and density."
+    if "parasite_drag" in records:
+        parasite = records["parasite_drag"]
+        fields = result_fields(parasite, "Parasite_Drag")
+        inputs = parasite.get("effective_inputs") or {}
+        if length_unit != "m" or scalar(inputs.get("LengthUnit")) != 2 or scalar(inputs.get("VelocityUnit")) != 1:
+            raise ValueError("ParasiteDrag buildup requires consistent SI length and speed units")
+        diffs = []
+        for key, label, value in (
+            ("FC_Sref", "sref", reference["sref"]),
+            ("FC_Mach", "mach", flow["mach"]),
+            ("FC_Vinf", "vinf", flow["vinf"]),
+            ("FC_Rho", "rho", flow["rho"]),
+        ):
+            if not match(fields.get(key), value):
+                diffs.append(f"{label} (parasite={fields.get(key)!r} vs sweep={value!r})")
+        re_expected = fields["Re_L"] * reference["cref"] if finite(fields.get("Re_L")) else None
+        if not finite(re_expected) or not match(re_expected, flow["reynolds"]):
+            diffs.append(f"reynolds (parasite Re_L*cref={re_expected!r} vs sweep={flow['reynolds']!r})")
+        if diffs:
+            raise ValueError(
+                "ParasiteDrag reference area, Mach, Reynolds, airspeed or density differs: "
+                f"{'; '.join(diffs)}. Re-run vsp_analyze so vspaero_sweep uses ParasiteDrag's solved "
+                "freestream (Mach, Vinf, Rho, and ReCref = Re_L * cref)."
+            )
+        cd0 = fields.get("Total_CD_Total")
+        if not finite(cd0) or cd0 < 0:
+            raise ValueError("ParasiteDrag did not return a finite CD0")
+        drag["parasite"] = cd0
+    else:
+        gaps["parasite_drag"] = "Supply matching ParasiteDrag CD0."
+    if "wave_drag" in records:
+        wave = records["wave_drag"]
+        fields = result_fields(wave, "WaveDrag")
+        sref = scalar((wave.get("effective_inputs") or {}).get("NativeReferenceArea"))
+        if flow["mach"] <= 1 or not match(fields.get("Mach"), flow["mach"]) or not match(sref, reference["sref"]):
+            raise ValueError("WaveDrag needs the same supersonic Mach and reference area")
+        value = fields.get("CDWave")
+        if not finite(value) or value < 0:
+            raise ValueError("WaveDrag did not return a finite coefficient")
+        drag["wave"] = value
+    elif flow["mach"] >= 0.7:
+        gaps["wave_drag"] = "Wave contribution unresolved at this Mach"
+    else:
+        summary["wave_applicability"] = "Low-subsonic buildup assumes no wave contribution (Mach < 0.7)"
+    if {"induced", "parasite"} <= drag.keys() and "freestream" not in gaps:
+        summary["drag"]["sub_total"] = drag["induced"] + drag["parasite"]
+        if "wave_drag" not in gaps:
+            drag["total"] = drag["sub_total"] + drag.get("wave", 0)
+    if "vspaero_stability" in records:
+        if records["vspaero_stability"].get("solver_build") != records["vspaero_sweep"].get("solver_build"):
+            raise ValueError("Stability and sweep solver builds differ")
+        summary["stability"] = static_margin(records["vspaero_stability"], reference, flow, loaded)
+    else:
+        gaps["vspaero_stability"] = "Supply a matching converged native 6-DOF stability point at the aft loaded CG."
+    summary["status"] = "pass" if not gaps else "unverified"
+    summary["reason"] = None if not gaps else "; ".join(f"{k}: {v}" for k, v in gaps.items())
+    return summary

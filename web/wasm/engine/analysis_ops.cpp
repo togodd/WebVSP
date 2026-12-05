@@ -3,6 +3,7 @@
 #endif
 
 #include "engine_state.h"
+#include "ModeMgr.h"
 
 namespace webvsp
 {
@@ -131,8 +132,6 @@ return Result( j.id, "", LiveStringArray( vsp::ListAnalysis() ) );
 {
         const bool degen = j.a == "DegenGeom", patches = j.a == "SurfacePatches", mass = j.a == "MassProp", comp = j.a == "CompGeom",
                    aeroGeom = j.a == "VSPAEROComputeGeometry", aero = j.a == "VSPAEROSweep",
-                   // In-process analyses: they compute inside the engine and write
-                   // nothing, so only the set/mode/file inputs need forcing.
                    parasite = j.a == "ParasiteDrag", wave = j.a == "WaveDrag", planar = j.a == "PlanarSlice",
                    projection = j.a == "Projection", bem = j.a == "BladeElement",
                    dgMesh = j.a == "DegenGeomMesh", intersection = j.a == "SurfaceIntersection",
@@ -168,13 +167,24 @@ return Result( j.id, "", LiveStringArray( vsp::ListAnalysis() ) );
             if ( vsp::GetAnalysisInputType( j.a, name ) == vsp::STRING_DATA )
                 vsp::SetStringAnalysisInput( j.a, name, { value }, 0 );
         };
+        const vector< string > names = vsp::GetAnalysisInputNames( j.a );
+        for ( const auto &binding : { std::make_pair( "UseModeFlag", "ModeID" ),
+                                     std::make_pair( "CGUseModeFlag", "CGModeID" ) } )
+        {
+            if ( std::find( names.begin(), names.end(), binding.first ) == names.end() ) continue;
+            const vector< int > flags = vsp::GetIntAnalysisInput( j.a, binding.first, 0 );
+            if ( flags.size() != 1 || ( flags[0] != 0 && flags[0] != 1 ) )
+                return Result( j.id, string( "Invalid " ) + binding.first + " for " + j.a, "" );
+            if ( flags[0] == 0 ) continue;
+            const vector< string > ids = vsp::GetStringAnalysisInput( j.a, binding.second, 0 );
+            if ( ids.size() != 1 || !ModeMgr.GetMode( ids[0] ) )
+                return Result( j.id, string( "Unknown native " ) + binding.second + " for " + j.a, "" );
+        }
         bool aeroStopBeforeRun = false;
         if ( aeroGeom || aero )
         {
-            // The browser solver is single threaded and has no GUI to pick sets or
-            // modes, so the thick set is the whole model and modes are always off.
+            // The browser solver executable is single threaded.
             setIntIfPresent( "NCPU", 1 );
-            setIntIfPresent( "UseModeFlag", 0 );
             // GeomSet / ThinGeomSet stay as the caller set them: VLM runs need the
             // thin set even though the browser has no set-picking UI. The native
             // "meshed twice" error covers the case where both name the same set.
@@ -188,21 +198,11 @@ return Result( j.id, "", LiveStringArray( vsp::ListAnalysis() ) );
             // per-op long timeout.
             if ( aero && !aeroStopBeforeRun ) GetSolverLog().Clear();
         }
-        else if ( mass )
-        {
-            // Honour the caller's Set; never use modes (ModeID is a string input).
-            setIntIfPresent( "UseModeFlag", 0 );
-        }
         else if ( parasite )
         {
             // ExportSubCompFlag controls the native result breakdown, not a
             // permission to write outside the browser workspace. Honour it.
-            setIntIfPresent( "UseModeFlag", 0 );
             setStringIfPresent( "FileName", "" );
-        }
-        else if ( wave || planar )
-        {
-            setIntIfPresent( "UseModeFlag", 0 );
         }
         else if ( bem )
         {
@@ -224,15 +224,11 @@ return Result( j.id, "", LiveStringArray( vsp::ListAnalysis() ) );
                     return Result( j.id, "BladeElement output must be a regular workspace file", "" );
             }
         }
-        else if ( dgMesh )
-        {
-        }
         else if ( comp )
         {
-            // Honour Set/DegenSet/HalfMesh/SubSurf; never write TXT/CSV or use modes.
+            // Preserve native selectors and suppress browser TXT/CSV output.
             setIntIfPresent( "WriteTXTFlag", 0 );
             setIntIfPresent( "WriteCSVFlag", 0 );
-            setIntIfPresent( "UseModeFlag", 0 );
         }
         else
         {
@@ -241,7 +237,6 @@ return Result( j.id, "", LiveStringArray( vsp::ListAnalysis() ) );
             if ( degen ) setIntIfPresent( "WriteCSVFlag", 0 );
             if ( degen ) setIntIfPresent( "WriteMFileFlag", 0 );
 #endif
-            setIntIfPresent( "UseModeFlag", 0 );
         }
         if ( errors.GetNumTotalErrors() ) return Result( j.id, errors.PopLastError().GetErrorString(), "" );
         const string root = vsp::ExecAnalysis( j.a );

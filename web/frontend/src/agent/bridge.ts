@@ -1,12 +1,10 @@
-import PRELUDE from './legacyBridge.py?raw'
 /**
- * The page side of the host bridge: run API calls the agent asks for.
+ * The page side of the host bridge: run scoped API calls the agent asks for.
  *
- * The page owns the engine and the Python bridge. This module connects to the
- * agent backend over a WebSocket and executes each requested `vsp.*` call in the
- * existing Python session, so the agent operates the same model the user sees.
+ * The page owns the engine and isolated Workers. This module connects to the
+ * agent backend over a WebSocket and dispatches scoped workspace, inspection,
+ * and isolated design operations.
  */
-import { runInConsole } from '../python/pythonConsole'
 import { getEngineSessionId } from '../api/wasmEngine'
 import { runEngineeringRead } from './engineeringBridge'
 import { GEOMETRY_INSPECT_V1_ROUTE } from './geometryInspect'
@@ -23,23 +21,6 @@ export interface BridgeOptions {
 let reconnectActiveBridge: (() => void) | undefined
 export function reconnectAgentBridge(): void {
   reconnectActiveBridge?.()
-}
-
-/** Execute one API call in the page's Python session and return its value. */
-async function runBridgeCall(api: string, args: Record<string, unknown>): Promise<unknown> {
-  const literal = JSON.stringify(args).replace(/'''/g, "\\'\\'\\'")
-  const code = [
-    PRELUDE,
-    `__bridge_result = __bridge(${JSON.stringify(api)}, json.loads(r'''${literal}'''))`,
-    '__bridge_result',
-  ].join('\n')
-  const run = await runInConsole(code)
-  if (!run.ok) throw new Error(run.error ?? 'python failed')
-  const match = run.value.match(/\{[\s\S]*\}/)
-  if (!match) throw new Error(`unexpected bridge output: ${run.value.slice(0, 120)}`)
-  const reply = JSON.parse(match[0]) as { ok: boolean; value?: unknown; error?: string }
-  if (!reply.ok) throw new Error(reply.error ?? 'bridge call failed')
-  return reply.value
 }
 
 /** Connect the page to the agent backend and serve its API calls until disposed. */
@@ -116,7 +97,7 @@ export function startAgentBridge(options: BridgeOptions = {}): () => void {
           }
           startedAt = performance.now()
           const { __target, ...args } = message.args ?? {}
-          if (!scoped) return runBridgeCall(api, args)
+          if (!scoped) throw new Error(`Unsupported legacy bridge API: ${api}`)
           const target = __target as BrowserRunTarget | undefined
           if (!target || target.session_id !== getEngineSessionId() || target.project_id !== useAgent.getState().projectId || !/^run_[a-f0-9]{16}$/.test(target.run_id)) {
             return { ok: false, code: 'WORKSPACE_MISMATCH', message: 'Run is not bound to this browser project.' }

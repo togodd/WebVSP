@@ -137,6 +137,19 @@ export function RightToolDock({ browser, editor, fullscreen }: { browser?: MWind
     })
   }, [launch])
   useEffect(() => {
+    const onFocusGeom = () => {
+      setVisited(old => new Set([...old, 'geometry']))
+      setDock(current => {
+        if (current.tool === 'geometry' && current.open) return current
+        const next = { ...current, tool: 'geometry' as const, open: true }
+        try { localStorage.setItem(KEY, JSON.stringify(next)) } catch { /* Storage is optional. */ }
+        return next
+      })
+    }
+    window.addEventListener('webvsp:focus-geom-editor', onFocusGeom)
+    return () => window.removeEventListener('webvsp:focus-geom-editor', onFocusGeom)
+  }, [])
+  useEffect(() => {
     if (incomingScript === null) return
     setVisited(old => new Set([...old, 'python']))
     setDock(current => {

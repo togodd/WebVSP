@@ -37,7 +37,7 @@ export function captureVspaeroCase(args: string[], inputs: NativeFiles) {
   }
 }
 
-export async function readVspaeroCase(fs: VspModule['FS'], polarPath: string, expected: string) {
+export async function readVspaeroCase(fs: VspModule['FS'], polarPath: string, expected: string, signal?: AbortSignal) {
   const polar = workspacePath(polarPath)
   if (!polar.endsWith('.polar')) throw new Error('Select a .polar file within /work.')
   const stem = polar.slice(0, -'.polar'.length)
@@ -66,9 +66,11 @@ export async function readVspaeroCase(fs: VspModule['FS'], polarPath: string, ex
   const verified = proof?.snapshot_sha256 === snapshot && proof?.setup_sha256 === setupHash &&
     proof?.polar_sha256 === polarHash && proof?.history_sha256 === historyHash && /^[a-f0-9]{64}$/.test(proof.solver_build)
   if (manifest && !verified) throw new Error('Workspace solver provenance does not match the current files.')
+  const { snapshotVspaeroMeta } = await import('../agent/isolatedSweep')
+  const selectors = await snapshotVspaeroMeta(model, { signal })
   return {
     setup: decoder.decode(setup), polar: decoder.decode(polarBytes), history: history ? decoder.decode(history) : null,
-    source_ref: polar, snapshot_sha256: snapshot, solver_build: verified ? proof.solver_build : null,
+    selectors, source_ref: polar, snapshot_sha256: snapshot, solver_build: verified ? proof.solver_build : null,
     hashes: { setup: setupHash, polar: polarHash, history: historyHash },
   }
 }

@@ -150,7 +150,9 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
     for name, handler, description, parameters, effect, approval in entries:
         registry.register(ToolSpec(name=name, family="knowledge", description=description,
             parameters=parameters, effect=effect, approval=approval), handler)
+    from app.agent3.ledger.tools import register as register_ledger
     from app.agent3.task_tools import register_task_tools
+    register_ledger(registry, runtime, project_id)
     register_task_tools(registry, runtime, project_id)
     if getattr(runtime, "_browser_binding", False):
         from app.agent3.workspace_tools import register_workspace_tools

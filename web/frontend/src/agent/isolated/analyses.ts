@@ -69,8 +69,8 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
   }
   if (options.analysis === 'comp_mass') {
     if (!options.mass || !['m','ft','native'].includes(options.mass.length_unit)) throw new Error('Explicit mass/length options are required')
-    const data = await computeCompMass(engine, createModelQueries(call), digest, options.mass)
-    return { analysis: options.analysis, native_analysis: 'CompGeom+MassProp', snapshot_sha256: digest, effective_inputs: { ...options.mass }, results: null, data, products: [], warnings }
+    const data = await computeCompMass(engine, createModelQueries(call), digest, options.mass, options.mode_id)
+    return { analysis: options.analysis, native_analysis: 'CompGeom+MassProp', snapshot_sha256: digest, effective_inputs: { ...options.mass, mode_id: options.mode_id ?? null }, results: null, data, products: [], warnings }
   }
   const analysis = analyses[options.analysis]
   if (!analysis || options.inputs && Object.keys(options.inputs).length > 64) throw new Error('Invalid native analysis options')
@@ -103,6 +103,12 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
     await call('liveAnalysisDefaults', analysis)
     const names = await call<string[]>('liveAnalysisInputNames', analysis)
     const override = await nativeInputOverrides(options, names, name => call<number>('liveAnalysisInputType', analysis, name))
+    if (options.mode_id) {
+      if ('ModeID' in override || 'UseModeFlag' in override)
+        throw new Error('Provide native Mode through mode_id or typed inputs')
+      override.ModeID = { type: 'string', values: [options.mode_id] }
+      override.UseModeFlag = { type: 'int', values: [1] }
+    }
     if (options.analysis === 'blade_element') {
       if (override.PropID?.type !== 'string' || override.PropID.values.length !== 1 ||
           typeof override.PropID.values[0] !== 'string' || !override.PropID.values[0]) {

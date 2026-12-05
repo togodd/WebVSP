@@ -4,8 +4,13 @@ import { reconnectAgentBridge } from '../bridge'
 import type { AgentThreadController } from './useAgentThread'
 
 export function ThreadHeader({ controller }: { controller: AgentThreadController }) {
-  const { l, connected, connect, newThread, view, setView, proposedCount, busy } = controller
-  const tabs = [['chat', l('对话', 'Chat')], ['trace', l('轨迹', 'Trace')], ['resources', l('资料', 'Resources')]] as const
+  const { l, connected, connect, newThread, view, setView, proposedCount, ledgerAlertCount, busy } = controller
+  const tabs = [
+    ['chat', l('对话', 'Chat')],
+    ['ledger', l('账本', 'Ledger')],
+    ['trace', l('轨迹', 'Trace')],
+    ['resources', l('资料', 'Resources')],
+  ] as const
   return <header className="wb-head wb-cad-head" data-testid="wb-cad-header">
     <ThreadHistoryPopover controller={controller} />
     <button type="button" className="wb-icon" data-testid="wb-new-thread" disabled={!connected || busy}
@@ -21,6 +26,7 @@ export function ThreadHeader({ controller }: { controller: AgentThreadController
       {tabs.map(([id, label]) => <button type="button" key={id} aria-pressed={view === id}
         data-testid={`wb-nav-${id}`} onClick={() => setView(id)}>
         {label}
+        {id === 'ledger' && ledgerAlertCount > 0 && <span className="wb-memory-badge" data-testid="wb-ledger-badge">{ledgerAlertCount}</span>}
         {id === 'resources' && proposedCount > 0 && <span className="wb-memory-badge" data-testid="wb-memory-badge">{proposedCount}</span>}
       </button>)}
     </nav>

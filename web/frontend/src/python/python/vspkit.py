@@ -822,6 +822,12 @@ def _geometry_copies(geom_id):
     return total // mains
 
 
+def _unwrap_geom_id(item):
+    if isinstance(item, dict) and isinstance(item.get('geom_id'), str):
+        return item['geom_id']
+    return item
+
+
 def set_mass_props(geom_id, mass_kg=None, density=None, mass_area=None, cg=None,
                    shell=False, inertia=None):
     """Set stored point or distributed mass and verify every native readback.
@@ -833,6 +839,7 @@ def set_mass_props(geom_id, mass_kg=None, density=None, mass_area=None, cg=None,
     ``cg`` is relative to the geometry origin in its local axes (including rotation),
     not an absolute aircraft-frame CG. ``inertia`` uses the same local axes.
     """
+    geom_id = _unwrap_geom_id(geom_id)
     copies = _geometry_copies(geom_id)
     if isinstance(mass_kg, bool) or mass_kg is not None and (
         not isinstance(mass_kg, (int, float)) or not math.isfinite(mass_kg) or mass_kg <= 0
@@ -987,7 +994,7 @@ def add_control_surface(geom_id, name, u_start=0.2, u_end=0.8, chord_frac=0.25,
 
 _VSPAERO_SETTINGS = ('Sref', 'bref', 'cref', 'Xcg', 'Ycg', 'Zcg', 'Vinf',
                      'MachStart', 'BetaStart', 'ReCref', 'Rho', 'RefFlag', 'WakeNumIter',
-                     'GeomSet', 'ThinGeomSet')
+                     'm_FreezeWakeAtIteration', 'GeomSet', 'ThinGeomSet')
 _VSPAERO_BY_NORMALIZED = {re.sub(r'[^a-z0-9]', '', name.lower()): name
                           for name in _VSPAERO_SETTINGS}
 _VSPAERO_ALIASES = {
@@ -998,6 +1005,8 @@ _VSPAERO_ALIASES = {
     'rec_ref': 'ReCref',
     'reynolds': 'ReCref',
     'wake_iters': 'WakeNumIter',
+    'freezewakeatiteration': 'm_FreezeWakeAtIteration',
+    'freeze_wake_at_iteration': 'm_FreezeWakeAtIteration',
     'wakeiter': 'WakeNumIter',
     'wakeiters': 'WakeNumIter',
     'geomset': 'GeomSet',
@@ -1042,7 +1051,7 @@ def geometry_set(name, members=()):
 
 def _reserve_vspaero_set(name, members, *, exact=True):
     names = [vsp.GetSetName(index) for index in range(vsp.GetNumSets())]
-    members = set(members)
+    members = {_unwrap_geom_id(item) for item in members}
     first = vsp.SET_FIRST_USER
     if not isinstance(name, str) or not name.strip() or name in names[:first]:
         raise ValueError('A nonempty user geometry set name is required')
@@ -1531,6 +1540,6 @@ from vspkit_components import (  # noqa: E402,F401
 
 from vspkit_configuration import (  # noqa: E402,F401
     add_adv_link, adv_links, add_var_preset, apply_var_preset, var_presets,
-    add_mode, bind_vspaero_mode, modes,
+    add_mode, bind_vspaero_mode, modes, read_des, write_des,
 )
 from vspkit_studies import study, trim  # noqa: E402,F401

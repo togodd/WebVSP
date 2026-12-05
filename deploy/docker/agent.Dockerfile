@@ -3,7 +3,7 @@ FROM ${UV_IMAGE} AS uv
 FROM python:3.12-slim
 COPY --from=uv /uv /usr/local/bin/uv
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 UV_LINK_MODE=copy \
-    UV_PYTHON_DOWNLOADS=never PATH="/app/.venv/bin:$PATH" WEBVSP_AGENT_HOME=/data
+    UV_PYTHON_DOWNLOADS=never PATH="/app/.venv/bin:$PATH" WEBVSP_AGENT_HOME=/data MPLBACKEND=Agg
 WORKDIR /app
 COPY agent/backend/pyproject.toml agent/backend/uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-extra dev --no-install-project \

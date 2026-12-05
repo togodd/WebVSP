@@ -17,10 +17,10 @@ def _public_functions(module: ast.Module):
 
 @lru_cache(maxsize=1)
 def _catalogue():
-    paths = (
-        Path(__file__).with_name("python_surface"),
-        Path(__file__).resolve().parents[5] / "web/frontend/src/python/python",
-    )
+    here = Path(__file__).resolve()
+    paths = [here.with_name("python_surface")]
+    if len(here.parents) > 5:
+        paths.append(here.parents[5] / "web/frontend/src/python/python")
     root = next((path for path in paths if path.is_dir()), None)
     if root is None:
         raise ToolError("The browser Python API sources are unavailable.", code="ACTION_UNAVAILABLE")

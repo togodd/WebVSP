@@ -1,5 +1,5 @@
 import { IsolatedEnginePool } from './isolated/pool'
-import type { DesignInspection,DesignOperation,IsolatedBlankBase,IsolatedDesignInspection,IsolatedDesignPreview,IsolatedDesignResult,IsolatedJob,IsolatedResult,Snapshot,WorkerOptions,WorkerRequest } from './isolated/types'
+import type { DesignInspection,DesignOperation,IsolatedBlankBase,IsolatedDesignInspection,IsolatedDesignPreview,IsolatedDesignResult,IsolatedJob,IsolatedResult,NativeParmSnapshot,NativeVspaeroMeta,Snapshot,WorkerOptions,WorkerRequest } from './isolated/types'
 export type * from './isolated/types'
 
 /** Build and serialize a candidate without accessing the live engine or running a solver. */
@@ -15,6 +15,16 @@ export function inspectIsolatedDesign(snapshot: Snapshot, query: DesignInspectio
 
 export function previewIsolatedDesign(snapshot: Snapshot, options: WorkerOptions = {}) {
   return runIsolatedJob<IsolatedDesignPreview>(snapshot, { kind: 'preview' }, options)
+}
+
+export async function snapshotParameters(bytes: Uint8Array) {
+  const result = await runIsolatedJob<{ parameters: NativeParmSnapshot }>({ bytes, name: '' }, { kind: 'parm_snapshot' }, {})
+  return new Map(Object.entries(result.parameters))
+}
+
+export async function snapshotVspaeroMeta(bytes: Uint8Array, options: WorkerOptions = {}) {
+  const result = await runIsolatedJob<{ vspaero: NativeVspaeroMeta }>({ bytes, name: '' }, { kind: 'vspaero_meta' }, options)
+  return result.vspaero
 }
 
 export async function renderIsolatedViews(snapshot: Snapshot, annotations: import('../viewport/renderEngineeringViews').ViewAnnotations, options: WorkerOptions = {}) {

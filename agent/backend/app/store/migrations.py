@@ -49,6 +49,7 @@ MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     0: _composite_keys,
     1: _composite_keys,
     2: _additive,
+    3: _additive,
 }
 
 

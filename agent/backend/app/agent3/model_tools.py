@@ -29,12 +29,12 @@ ACTIONS = {
         'restore': 'workspace_restore', 'receipt': 'operation_get_receipt',
         'apply_live': 'design_candidate_apply', 'open_model': 'model_open'},
     'knowledge': {'vision': 'vision.run', 'skill_load': 'skill.load', 'kb_search': 'kb.search', 'memory_propose': 'memory.propose'},
-    'task_update': {'get': 'task_context', 'update': 'task_update', 'budget': 'task_budget',
-        'report': 'artifact_build_report'},
+    'design_ledger': {'get': 'ledger_get', 'update': 'ledger_update', 'buildup': 'ledger_buildup',
+        'screen': 'ledger_screen', 'bind': 'ledger_bind', 'import_csv': 'ledger_import_csv', 'report': 'ledger_report'},
 }
 DIRECT = ('vsp_edit', 'vsp_python', 'vsp_analyze', 'ask_user')
 DEFAULT_RETRY_TOOLS = ('vsp_inspect', 'vsp_compare', 'knowledge')
-CONTEXT_PRESERVE_TOOLS = ('task_update', 'ask_user', 'vsp_edit', 'vsp_analyze', 'vsp_inspect', 'workspace')
+CONTEXT_PRESERVE_TOOLS = ('design_ledger', 'ask_user', 'vsp_edit', 'vsp_analyze', 'vsp_inspect', 'workspace')
 
 
 def provider_tool_schema(tool):
@@ -62,7 +62,7 @@ DESCRIPTIONS = {
     'vsp_compare': 'Compare frozen candidates; deltas need matched evidence.',
     'workspace': 'Freeze live (needs model_ref) or blank models. Read/write /work and verify durable receipts.',
     'knowledge': 'Load skills and references; run vision; search KB/sources; propose memory.',
-    'task_update': 'Read/patch task; one active stage max; budget needs task_id+approval.',
+    'design_ledger': 'Read and update the project engineering ledger, evidence bindings and stale dependency gates.',
     'vsp_python': 'Native Python on a frozen snapshot; declare max_solver_launches.',
     'vsp_analyze': 'Run native analysis on a frozen snapshot, or import .polar with polar_path. Inspect contract for options.',
 }
@@ -227,6 +227,12 @@ def _wire_schema(name, raw):
             'conditions': {'type': 'object'}, 'settings': {'type': 'object'},
             'mass': {'type': 'object'}, 'inputs': {'type': 'object'},
         }}
+    if name == 'design_ledger' and isinstance(schema.get('properties'), dict):
+        # Nested specs/mission/load_cases/conditions shapes are discoverable via vsp_inspect(action='contract').
+        for field, kind in (('specs', 'array'), ('load_cases', 'array'), ('conditions', 'array'),
+                            ('mission', 'object'), ('evidence', 'object')):
+            if field in schema['properties']:
+                schema['properties'][field] = {'type': [kind, 'null']} if field in ('specs', 'load_cases', 'mission') else {'type': kind}
     reachable = _reachable_definitions(schema, definitions)
     if reachable:
         schema['$defs'] = reachable
@@ -293,8 +299,6 @@ def _typed_actions(registry, name, choices):
                 properties[key] = _merge_property(properties.get(key), value)
     parameters = {'type': 'object', 'properties': properties,
                   'required': ['action'], 'additionalProperties': False}
-    if name == 'task_update' and 'budget' in schemas:
-        parameters['allOf'] = [_requires_for('action', 'budget', schemas['budget']['required'])]
     if definitions:
         parameters['$defs'] = definitions
     return ToolSpec(name=name, family='model', effect='read', approval='auto',
@@ -430,22 +434,6 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
     if spec is None:
         raise ToolError('This action requires a browser-bound run.', code='ACTION_UNAVAILABLE')
     _repair_inspection_scope(target, arguments)
-    if target == 'task_update':
-        # The provider may stringify nested task fields even though the
-        # published schema declares arrays and an integer. Decode only when
-        # the result has the declared shape; the typed action model still
-        # validates every value and rejects malformed content.
-        for field in ('stages', 'constraints', 'evidence_refs'):
-            if isinstance(arguments.get(field), str):
-                try:
-                    decoded = json.loads(arguments[field])
-                except ValueError:
-                    continue
-                if isinstance(decoded, list):
-                    arguments[field] = decoded
-        version = arguments.get('expected_version')
-        if isinstance(version, str) and version.isdigit():
-            arguments['expected_version'] = int(version)
     if target == 'vsp_edit' and 'candidate_ref' not in arguments and isinstance(arguments.get('base_ref'), str):
         arguments['candidate_ref'] = arguments.pop('base_ref')
     if target == 'vsp_edit':

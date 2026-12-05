@@ -53,10 +53,10 @@ export function useAgentThread({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [sendError, setSendError] = useState<unknown>()
-  const [view, setView] = useState<'chat' | 'trace' | 'resources' | 'settings'>('chat')
+  const [view, setView] = useState<'chat' | 'ledger' | 'trace' | 'resources' | 'settings'>('chat')
   const [settingsTab, setSettingsTab] = useState<'llm' | 'embedder' | 'permissions'>('llm')
   const resources = useAgentResources(projectId, open, view)
-  const { startUpload, refreshMemory } = resources
+  const { startUpload, refreshMemory, refreshLedger } = resources
   const [attachments, setAttachments] = useState<A3Attachment[]>([])
   const [attachMenu, setAttachMenu] = useState(false)
   const [atBottom, setAtBottom] = useState(true)
@@ -239,6 +239,8 @@ export function useAgentThread({
         if (event.type === 'tool_result') {
           const paths = workspaceMutationPaths(event.payload)
           if (paths) void useWorkspaceFiles.getState().refreshFromAgent(paths)
+          const tool = String(event.payload.tool ?? '')
+          if (tool === 'design_ledger' || tool.startsWith('ledger_')) void refreshLedger()
         }
         if (event.type === 'user_message') confirmDelivery(event)
         if (event.type === 'model_step') setTotalTokens(total => total + modelStepTokens(event.payload))

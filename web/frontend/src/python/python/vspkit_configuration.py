@@ -193,6 +193,8 @@ def add_mode(name, geom_set=-1, thin_geom_set=0, settings=None):
 
 def bind_vspaero_mode(mode):
     """Select a native geometry Mode for VSPAERO and verify the active binding."""
+    if isinstance(mode, dict) and isinstance(mode.get('id'), str):
+        mode = mode['id']
     if mode not in vsp.GetAllModes():
         raise ValueError("Unknown native Mode")
     record = _mode(mode)
@@ -202,3 +204,83 @@ def bind_vspaero_mode(mode):
     if vsp.GetVSPAEROModeID() != mode or _value(parm) != 1:
         raise ValueError("Native VSPAERO Mode binding differs")
     return record
+
+
+def _des_rows(path, *, native_read=False):
+    with open(path, 'rb') as source:
+        raw = source.read(1024 * 1024 + 1)
+    if len(raw) > 1024 * 1024:
+        raise ValueError("OpenVSP .des exceeds 1 MiB")
+    lines = raw.decode('utf-8').splitlines()
+    count = int(lines[0]) if lines else -1
+    if not 1 <= count <= 4096 or len(lines) <= count:
+        raise ValueError("OpenVSP .des needs 1–4096 complete design variables")
+    rows = {}
+    for line in lines[1:count + 1]:
+        fields, separator, value = line.rpartition(':')
+        parm, _, labels = fields.partition(':')
+        if (not separator or labels.count(':') != 2 or not parm or parm in rows
+                or len(line.encode()) > 253 or native_read and any(char.isspace() for char in fields)):
+            raise ValueError("Invalid .des variable record: " + parm)
+        value = float(value)
+        if not math.isfinite(value):
+            raise ValueError("Non-finite native design variable: " + parm)
+        rows[parm] = value
+    for line in lines[count + 1:]:
+        if not line or line.startswith('#'):
+            continue
+        fields, separator, values = line.rpartition(':')
+        limits = [float(part) for part in values.split()]
+        if (not separator or fields.partition(':')[0] not in rows or len(limits) != 2
+                or not all(map(math.isfinite, limits)) or limits[0] > limits[1]
+                or len(line.encode()) > 253 or native_read and any(char.isspace() for char in fields)):
+            raise ValueError("Invalid .des variable limits")
+    return rows
+
+
+def _des_path(path):
+    from pathlib import Path
+    from openvsp import _resolve_path
+
+    resolved = Path(_resolve_path(path))
+    if resolved.suffix.lower() != '.des' or resolved.resolve() != resolved:
+        raise ValueError("Use a regular .des workspace path without symlinks")
+    return resolved
+
+
+def _verify_des(expected):
+    native = list(vsp.GetDesignVarVec())
+    if set(native) != expected.keys() or len(native) != len(expected):
+        raise ValueError("Native .des variable IDs differ from the requested file")
+    actual = {parm: _value(parm) for parm in native}
+    # The native writer uses %g, preserving six significant digits.
+    if any(not math.isclose(actual[parm], value, rel_tol=5e-6, abs_tol=1e-12)
+           for parm, value in expected.items()):
+        raise ValueError("Native .des value differs after readback")
+    return actual
+
+
+def read_des(path):
+    """Apply an OpenVSP .des file and return native variable IDs and values after update."""
+    resolved = _des_path(path)
+    rows = _des_rows(resolved, native_read=True)
+    for parm, value in rows.items():
+        _value(parm)
+        if not vsp.GetParmLowerLimit(parm) <= value <= vsp.GetParmUpperLimit(parm):
+            raise ValueError("Design value is outside native parameter bounds: " + parm)
+    vsp.ReadApplyDESFile(str(resolved))
+    return _verify_des(rows)
+
+
+def write_des(path):
+    """Write the current OpenVSP design variables and verify the saved IDs and values."""
+    resolved = _des_path(path)
+    ids = list(vsp.GetDesignVarVec())
+    if not 1 <= len(ids) <= 4096 or not resolved.parent.is_dir():
+        raise ValueError("Select native design variables and an existing workspace directory")
+    if resolved.exists() and not resolved.is_file():
+        raise ValueError("The destination must be a regular .des file")
+    for parm in ids:
+        _value(parm)
+    vsp.WriteDESFile(str(resolved))
+    return _verify_des(_des_rows(resolved))

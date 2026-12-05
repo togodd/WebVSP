@@ -217,7 +217,7 @@ export async function runSweep(
     const effective = { ...inputs, ...sweepSettings }
     if (inputs.CGUseModeFlag !== 0 || effective.CGUseModeFlag !== 0)
       throw new Error('VSPAERO CG Mode is unsupported. Use a fixed moment center or an explicit native CG set.')
-    if (effective.UseModeFlag !== 0)
+    if (!mode && effective.UseModeFlag !== 0)
       throw new Error('Select geometry Mode with options.mode_id or the model binding.')
     if (effective.PropBladesMode !== 0 || !request.stability && effective.UnsteadyType !== 0 || effective.NoiseCalcFlag !== 0) {
       throw new Error('Use a steady, static-blade VSPAERO configuration with noise analysis disabled.')
@@ -258,13 +258,14 @@ export async function runSweep(
       GeomSet: thickSet ?? inputs.GeomSet,
       ThinGeomSet: thinSet ?? inputs.ThinGeomSet,
       UnsteadyType: request.stability ? ({ '6dof': 1, pitch: 5, adjoint: 6, roll_rate: 2, pitch_rate: 3, yaw_rate: 4 }[request.stability_mode ?? '6dof']) : 0,
-      NCPU: 1, UseModeFlag: 0, StopBeforeRun: 0, RedirectFile: '',
+      NCPU: 1, UseModeFlag: mode ? 1 : 0, ...(mode ? { ModeID: mode.id } : {}), StopBeforeRun: 0, RedirectFile: '',
       AlphaStart: start, AlphaEnd: end, AlphaNpts: count,
       ...flow,
     }
   })
   const geometryInputs = await bindInputs(MESH, () => ({
-    UseModeFlag: 0,
+    UseModeFlag: mode ? 1 : 0,
+    ...(mode ? { ModeID: mode.id } : {}),
     GeomSet: thickSet ?? sweepInputs.GeomSet,
     ThinGeomSet: thinSet ?? sweepInputs.ThinGeomSet,
     Symmetry: sweepInputs.Symmetry,

@@ -45,10 +45,6 @@ export async function useGeometryMode(model: ModelQueries, container: string, re
     if (!finite(parm.value) || !near(parm.value, expected.get(parm.id)!, 1e-8))
       throw new Error(`OpenVSP did not apply Mode preset parameter ${parm.name}.`)
   }
-  // Use the measured sets in both native phases. A second Mode application
-  // would be able to overwrite the validated flow and reference settings.
-  const disabled = await call<number>('liveParmSet', container, 'VSPAERO\x1fUseMode', 0)
-  if (disabled !== 0) throw new Error('OpenVSP did not confirm explicit set selection.')
   return { id, name: await api<string>('GetModeName', 'S', id), geomSet, thinGeomSet,
     presets: Object.fromEntries(groups.map((group, index) => [group, variants[index]])) }
 }

@@ -137,6 +137,12 @@ CREATE TABLE IF NOT EXISTS model_calls (
     at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS design_ledgers (
+    project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+    payload TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS task_ledgers (
     project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
     payload TEXT NOT NULL,
@@ -203,7 +209,7 @@ class Database:
         from app.store.connection import connect
         return connect(self.path)
 
-    SCHEMA_VERSION = 3
+    SCHEMA_VERSION = 4
 
     def init(self) -> None:
         from app.store.migrations import initialize

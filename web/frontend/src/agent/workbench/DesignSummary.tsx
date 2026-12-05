@@ -6,6 +6,7 @@ import { engineeringMetrics } from './engineeringMetrics'
 import { EngineeringEvidence } from './EngineeringEvidence'
 import { previewCandidate } from './candidatePreview'
 import { useCandidateView } from '../candidateView'
+import { openNativeGeomEditor } from '../engine/focusEditor'
 import { agentBase } from '../api'
 
 /** Show only measured receipt values; absent measurements stay absent. */
@@ -32,8 +33,16 @@ export function DesignSummary({ data, projectId, embedded = false, showMetrics =
     if (typeof value === 'number' && Number.isFinite(value)) metrics.push({ key, value, context: 'native geometry readback' })
   }
   const candidate = typeof data.candidate_ref === 'string' ? data.candidate_ref : undefined
-  const geometry = Array.isArray(model.geometries) ? model.geometries.map(record) : []
-  const hasEvidence = data.view_image || Array.isArray(data.products) && data.products.length || Array.isArray(data.batch) && data.batch.length || metrics.length || Object.keys(digest).length
+  const modelGeoms = Array.isArray(model.geometries) ? model.geometries.map(record) : []
+  const changedGeoms: Record<string, unknown>[] = Array.isArray(data.readback)
+    ? [...new Map(
+        data.readback.map(record)
+          .filter(row => typeof row.geometry_id === 'string' && row.geometry_id)
+          .map(row => [String(row.geometry_id), { id: String(row.geometry_id), name: String(row.geometry_name || row.geometry_id) } as Record<string, unknown>] as const),
+      ).values()]
+    : []
+  const geometry = modelGeoms.length > 0 ? modelGeoms : changedGeoms
+  const hasEvidence = data.view_image || Array.isArray(data.products) && data.products.length || Array.isArray(data.batch) && data.batch.length || metrics.length || Object.keys(digest).length || geometry.length > 0
   if (!candidate && !hasEvidence) return null
   async function preview(focusId?: string) {
     if (!candidate) return
@@ -44,14 +53,26 @@ export function DesignSummary({ data, projectId, embedded = false, showMetrics =
     } catch (caught) { setError(String(caught instanceof Error ? caught.message : caught)) }
     finally { setBusy(false) }
   }
-  function inspectGeom(id: string) {
+  async function inspectGeom(id: string) {
+    const live = useStore.getState().geomsById[id]
+    if (live) {
+      setBusy(true); setError('')
+      try {
+        await openNativeGeomEditor(id)
+        useStore.getState().requestView('center')
+      } catch (caught) {
+        setError(String(caught instanceof Error ? caught.message : caught))
+      } finally {
+        setBusy(false)
+      }
+      if (useCandidateView.getState().focusGeom(id)) useStore.getState().refitAll()
+      return
+    }
     if (useCandidateView.getState().focusGeom(id)) {
       useStore.getState().refitAll()
       return
     }
-    if (candidate) { void preview(id); return }
-    const live = useStore.getState().geomsById[id]
-    if (live) { useStore.getState().select(id); useStore.getState().requestView('center') }
+    if (candidate) { void preview(id) }
   }
   return <section className={`wb-design-summary${embedded ? ' is-embedded' : ''}`} aria-label={l('工程结果', 'Engineering result')}>
     {!embedded && <b>{l('工程结果', 'Engineering result')}</b>}
@@ -61,10 +82,11 @@ export function DesignSummary({ data, projectId, embedded = false, showMetrics =
     {geometry.length > 0 && <div className="wb-part-chips">{geometry.map(geom => {
       const id = String(geom.id), live = useStore.getState().geomsById[id]
       return <button type="button" className={`wb-part-chip${highlighted === id || liveSelected === id ? ' is-focused' : ''}`}
-        key={id} disabled={(!live && !candidate) || busy} aria-pressed={highlighted === id || liveSelected === id}
-        title={candidate ? l('在候选/叠加视图中高亮并聚焦此部件', 'Highlight and focus this part in candidate/overlay view')
-          : l('选中实时模型中的部件', 'Select component in live model')}
-        onClick={() => inspectGeom(id)}>{String(geom.name)}
+        key={id} data-testid="focus-geom-editor" data-geom-id={id}
+        disabled={(!live && !candidate) || busy} aria-pressed={highlighted === id || liveSelected === id}
+        title={live ? l('在实时模型中选中并打开原生 FLTK 参数编辑器', 'Select in live model and open native FLTK parameter editor')
+          : l('在候选/叠加视图中高亮并聚焦此部件', 'Highlight and focus this part in candidate/overlay view')}
+        onClick={() => void inspectGeom(id)}>{String(geom.name)}
         {typeof geom.instances === 'number' ? <small>×{geom.instances}</small> : null}</button>
     })}</div>}
     {showActions && candidate && <div className="wb-summary-actions">

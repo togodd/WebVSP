@@ -3,7 +3,7 @@ import { createEngine } from './engine'
 import { createInspector } from './inspection'
 import { createMeasurements } from './measurements'
 import { createModelQueries } from './model'
-import type { IsolatedResult, WorkerRequest, WorkerResponse } from './types'
+import type { IsolatedResult, NativeParmSnapshot, NativeVspaeroMeta, WorkerRequest, WorkerResponse } from './types'
 import { BASE, WORK, sha256 } from './utils'
 import { createChildBroker, type ChildCommand, type ChildReply } from './childWorkers'
 import { createIsolatedPython } from './python'
@@ -77,6 +77,8 @@ async function run(request: WorkerRequest): Promise<IsolatedResult> {
     if (!opened?.ok) throw new Error('OpenVSP could not open the frozen snapshot')
     worker.postMessage({ progress: { stage: 'model', detail: request.kind } })
     const hash = await sha256(request.bytes)
+    if (request.kind === 'parm_snapshot') return { parameters: await call<NativeParmSnapshot>('agentParmSnapshot') }
+    if (request.kind === 'vspaero_meta') return { vspaero: await call<NativeVspaeroMeta>('agentVspaeroMeta') }
     const model = createModelQueries(call)
     const measurements = createMeasurements(model)
     if (request.kind === 'native_analysis') return await runNativeAnalysis(engine, hash, request.options)

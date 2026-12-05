@@ -34,7 +34,7 @@ DOMAINS = {
 
 _PUBLIC_DOMAINS = {
     "readonly_compute": {"vsp_inspect", "vsp_compare", "vsp_render",
-                         "knowledge", "task_update", "ask_user", "workspace"},
+                         "knowledge", "design_ledger", "ask_user", "workspace"},
     "isolated_modeling": {"vsp_edit", "vsp_python", "vsp_analyze"},
 }
 TOOL_DOMAINS = {

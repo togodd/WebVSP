@@ -62,7 +62,7 @@ def validate_package(skill_dir: Path) -> None:
 # tools that will fail.
 KNOWN_PERMISSIONS = {
     'vsp_inspect', 'vsp_edit', 'vsp_compare', 'vsp_python', 'vsp_analyze',
-    'workspace', 'knowledge', 'task_update', 'ask_user',
+    'workspace', 'knowledge', 'design_ledger', 'ask_user',
 }
 
 

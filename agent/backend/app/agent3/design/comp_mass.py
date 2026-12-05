@@ -14,7 +14,7 @@ class CompMassOptions(Strict):
     stored_mass_unit: Literal['kg','lbm'] | None = None
     reference_area: Number | None = Field(default=None,gt=0,description='Explicit native squared length units for Swet/Sref.')
     densities_kg_m3: dict[Identifier,Number] | None = Field(default=None,max_length=64,description='Effective SOLID density by every nonblank geometry_id; compute no mass if omitted. Stored point/shell masses are excluded. No physical material defaults.')
-    geom_set: int = Field(default=0, ge=0, le=999)
+    geom_set: int | None = Field(default=None, ge=0, le=999)
     half_mesh: bool = False
     slice_dir: Literal[0, 1, 2] = 0
     slices: int = Field(default=40,ge=10,le=200)

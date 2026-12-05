@@ -21,14 +21,14 @@ READ_ONLY_ACTIONS = {
     'engineering_math': {'atmosphere', 'calculate'},
     'workspace': {'list', 'read', 'receipt'},
     'knowledge': {'skill_load', 'kb_search'},
-    'task_update': {'get', 'update'},
+    'design_ledger': {'get', 'update', 'buildup', 'screen', 'bind', 'import_csv', 'report'},
 }
 READ_ONLY_INTERNAL = {
     'model_inspect', 'geometry_inspect', 'design_candidate_inspect', 'design_candidate_list', 'asset.list',
     'artifact_get', 'tool_contract', 'design_candidate_compare',
     'atmosphere', 'calculate',
     'workspace_list', 'workspace_read', 'operation_get_receipt', 'skill.load', 'kb.search',
-    'task_context', 'task_update', 'ask_user',
+    'ledger_get', 'ledger_update', 'ledger_buildup', 'ledger_screen', 'ledger_bind', 'ledger_import_csv', 'ledger_report', 'ask_user',
 }
 SOLVER_TOOLS = {'vsp_analyze', 'vsp_python', 'vsp_trim', 'vsp_study'}
 FLOW_AXES = (

@@ -76,7 +76,7 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
   onProgress?: (progress: import('./isolated/types').NativeProgress) => void) {
   if (api === 'engineering_design_fltk_files') {
     const { readVspaeroCase } = await import('../api/vspaeroRunFiles')
-    return readVspaeroCase(await workspaceEngineFs(), String(args.polar_path), String(args.snapshot_sha256))
+    return readVspaeroCase(await workspaceEngineFs(), String(args.polar_path), String(args.snapshot_sha256), signal)
   }
   if (api === 'engineering_design_solver_build') return { solver_build: await solverBuild() }
   if (api === 'engineering_design_snapshot_read') {

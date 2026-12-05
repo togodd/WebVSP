@@ -437,7 +437,7 @@ export const GUARDED_OPS = [
   'agentApplySnapshot',
   'liveNumSets',
   'liveSetName',
-  'liveGetSetFlag', 'agentUiSets',
+  'liveGetSetFlag', 'agentUiSets', 'agentParmSnapshot', 'agentVspaeroMeta',
 ] as const
 export type GuardedOp = (typeof GUARDED_OPS)[number]
 
@@ -499,6 +499,10 @@ function submitGuardedTo<T>(
         vsp.callGuarded(id, op, a, b, value, expectedEpoch),
       ) as Promise<T>,
   )
+}
+
+export async function focusGeomEditor(geomId: string): Promise<void> {
+  await call('focusGeomEditor', geomId)
 }
 
 export const wasmRequest = createRequestBridge(call)

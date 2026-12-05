@@ -217,6 +217,46 @@ def analysis_digest(evidence: dict[str, Any], products: list[dict[str, Any]]) ->
             for item in (data.get("components") or [])[:12]
         ]
         digest["component_count"] = len(data.get("components") or [])
+    elif analysis == "parasite_drag":
+        objects = (evidence.get("results") or {}).get("objects") or []
+        pd_obj = next((obj for obj in objects if obj.get("name") == "Parasite_Drag"), None)
+        pd_fields = (
+            {
+                field["name"]: _compact_scalar(field.get("value"))
+                for field in pd_obj.get("fields", [])
+                if _compact_scalar(field.get("value")) is not None
+            }
+            if pd_obj
+            else {}
+        )
+        eff = evidence.get("effective_inputs") or {}
+        digest["freestream"] = {
+            "sref": pd_fields.get("FC_Sref"),
+            "mach": pd_fields.get("FC_Mach"),
+            "vinf": pd_fields.get("FC_Vinf"),
+            "rho": pd_fields.get("FC_Rho"),
+            "re_per_length": pd_fields.get("Re_L"),
+            "altitude": pd_fields.get("FC_Alt"),
+        }
+        digest["drag"] = {
+            "total_cd0": pd_fields.get("Total_CD_Total"),
+            "total_f": pd_fields.get("Total_f_Total"),
+            "excres_cd": pd_fields.get("Excres_CD_Total"),
+        }
+        digest["units"] = {
+            "LengthUnit": _compact_scalar(eff.get("LengthUnit")),
+            "VelocityUnit": _compact_scalar(eff.get("VelocityUnit")),
+            "AltLengthUnit": _compact_scalar(eff.get("AltLengthUnit")),
+            "FreestreamPropChoice": _compact_scalar(eff.get("FreestreamPropChoice")),
+            "Vinf_Label": pd_fields.get("Vinf_Label"),
+            "Alt_Label": pd_fields.get("Alt_Label"),
+        }
+        digest["effective_inputs"] = {
+            key: _compact_scalar(eff.get(key))
+            for key in ("LengthUnit", "VelocityUnit", "AltLengthUnit", "FreestreamPropChoice",
+                        "Altitude", "Vinf", "Sref", "ModeID", "UseModeFlag", "GeomSet")
+            if key in eff
+        }
     else:
         objects = (evidence.get('results') or {}).get('objects') or []
         digest['native_fields'] = []

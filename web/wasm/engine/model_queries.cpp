@@ -3,11 +3,107 @@
 #endif
 
 #include "engine_state.h"
+#include "LinkMgr.h"
+#include "ModeMgr.h"
 
 namespace webvsp
 {
+// Use the same model-owned containers as OpenVSP's native parameter picker.
+void ParmSnapshot( const Job &j )
+{
+    constexpr size_t maxCount = 65536, maxBytes = 8 * 1024 * 1024;
+    if ( ParmMgr.GetDirtyFlag() ) LinkMgr.BuildLinkableParmData();
+    vector< string > containers, ids;
+    LinkMgr.GetAllContainerVec( containers );
+    for ( const string &id : containers )
+    {
+        ParmContainer *container = ParmMgr.FindParmContainer( id );
+        if ( container ) container->AddLinkableParms( ids );
+        if ( ids.size() > maxCount )
+            return Result( j.id, "Native parameter snapshot exceeds the parameter limit", "" );
+    }
+    std::sort( ids.begin(), ids.end() );
+    ids.erase( std::unique( ids.begin(), ids.end() ), ids.end() );
+    string json = "{";
+    for ( const string &id : ids )
+    {
+        Parm *p = ParmMgr.FindParm( id );
+        if ( !p || !p->GetActiveFlag() || p->GetGroupName() == "BBox" ) continue;
+        string pose;
+        bool inactivePose = false;
+        const string name = p->GetName();
+        if ( p->GetGroupName() == "XForm" && p->GetContainer() )
+        {
+            ParmContainer *owner = p->GetContainer();
+            Parm *mode = ParmMgr.FindParm( owner->FindParm( "Abs_Or_Relitive_flag", "XForm" ) );
+            for ( const char *axis : { "X", "Y", "Z" } )
+            for ( const char *kind : { "Location", "Rotation" } )
+            {
+                const string relative = string( axis ) + "_Rel_" + kind;
+                if ( mode && mode->Get() == 0 && name == string( axis ) + "_" + kind )
+                    pose = "[";
+                if ( mode && ( ( mode->Get() == 0 && name == relative ) ||
+                              ( mode->Get() != 0 && name == string( axis ) + "_" + kind ) ) )
+                    inactivePose = true;
+            }
+            if ( inactivePose ) continue;
+            if ( !pose.empty() )
+            {
+                for ( const char *axis : { "X", "Y", "Z" } )
+                for ( const char *kind : { "Location", "Rotation" } )
+                {
+                    Parm *part = ParmMgr.FindParm( owner->FindParm( string( axis ) + "_Rel_" + kind, "XForm" ) );
+                    if ( pose.size() > 1 ) pose += ",";
+                    pose += part ? Num( part->Get() ) : "null";
+                }
+                pose = ",\"relativePose\":" + pose + "]";
+            }
+        }
+        if ( !std::isfinite( p->Get() ) ) return Result( j.id, "Non-finite native parameter " + name, "" );
+        if ( json.size() > 1 ) json += ",";
+        json += Quote( id ) + ":{\"name\":" + Quote( name ) + ",\"value\":" + Num( p->Get() ) + pose + "}";
+        if ( json.size() > maxBytes ) return Result( j.id, "Native parameter snapshot exceeds the byte limit", "" );
+    }
+    Result( j.id, "", json + "}" );
+}
+
 bool TryModelQueries( const Job &j )
 {
+
+    if ( j.op == "agentParmSnapshot" )
+    {
+        ParmSnapshot( j );
+        return true;
+    }
+    if ( j.op == "agentVspaeroMeta" )
+    {
+        auto &aero = VSPAEROMgr;
+        Mode *mode = aero.m_UseMode() ? ModeMgr.GetMode( aero.m_ModeID ) : nullptr;
+        if ( aero.m_UseMode() && !mode )
+        {
+            Result( j.id, "Frozen VSPAERO settings reference a missing native Mode", "" );
+            return true;
+        }
+        string presets = "{";
+        if ( mode )
+            for ( const auto &binding : mode->GetAllGroupSettings() )
+            {
+                if ( presets.size() > 1 ) presets += ",";
+                presets += Quote( binding.first ) + ":" + Quote( binding.second );
+                if ( presets.size() > 16384 )
+                {
+                    Result( j.id, "Native Mode bindings exceed the snapshot limit", "" );
+                    return true;
+                }
+            }
+        Result( j.id, "", "{\"GeomSet\":" + Num( mode ? mode->m_NormalSet() : aero.m_GeomSet() ) +
+            ",\"ThinGeomSet\":" + Num( mode ? mode->m_DegenSet() : aero.m_ThinGeomSet() ) +
+            ",\"RefFlag\":" + Num( aero.m_RefFlag() ) + ",\"WingID\":" + Quote( aero.m_RefGeomID ) +
+            ",\"UseModeFlag\":" + Num( aero.m_UseMode() ) + ",\"ModeID\":" + Quote( aero.m_ModeID ) +
+            ",\"CGUseModeFlag\":" + Num( aero.m_CGUseMode() ) + ",\"CGModeID\":" + Quote( aero.m_CGModeID ) +
+            ",\"presets\":" + presets + "}}" );
+        return true;
+    }
 
     if ( j.op == "model" || j.op == "modelDiscovery" )
     {

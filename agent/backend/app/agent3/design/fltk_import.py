@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import math
 from pathlib import PurePosixPath
-from xml.etree import ElementTree
+from typing import Literal
 
 from pydantic import Field
 
@@ -14,8 +14,20 @@ from app.agent3.convergence import standard_convergence
 _REFERENCE = dict(zip(('Sref', 'Bref', 'Cref', 'X_cg', 'Y_cg', 'Z_cg'),
                       ('sref', 'bref', 'cref', 'xcg', 'ycg', 'zcg')))
 _FLOW = {'Mach': 'mach', 'Beta': 'beta_deg', 'AoA': 'alpha_deg', 'ReCref': 'reynolds'}
-_COEFFICIENTS = {'CLtot': 'cl', 'CDtot': 'cd', 'CMytot': 'cmy'}
+_COEFFICIENTS = {'CLtot': 'cl', 'CDi': 'cdi', 'CDtot': 'cd', 'CMytot': 'cmy'}
 _LIMITS = {'mach': (0, 5), 'beta_deg': (-180, 180), 'alpha_deg': (-180, 180), 'reynolds': (1, 1e12)}
+
+
+class NativeSelectors(Strict):
+    GeomSet: int
+    ThinGeomSet: int
+    RefFlag: Literal[0, 1]
+    WingID: str
+    UseModeFlag: Literal[0, 1]
+    ModeID: str
+    CGUseModeFlag: Literal[0, 1]
+    CGModeID: str
+    presets: dict[str, str] = Field(max_length=64)
 
 
 class WorkspaceSweepFiles(Strict):
@@ -26,6 +38,7 @@ class WorkspaceSweepFiles(Strict):
     snapshot_sha256: str = Field(pattern=r'^[0-9a-f]{64}$')
     solver_build: str | None = Field(pattern=r'^[0-9a-f]{64}$')
     hashes: dict[str, str | None]
+    selectors: NativeSelectors
 
 
 def _number(value):
@@ -102,21 +115,7 @@ def _history(text, reference):
     return tables
 
 
-def _selectors(model):
-    root = ElementTree.fromstring(model)
-    settings = root.find('./VSPAEROSettings/ParmContainer/VSPAERO')
-    if root.tag != 'Vsp_Geometry' or settings is None:
-        raise ValueError('The frozen model has no native VSPAERO settings.')
-    selectors = {}
-    for key in ('GeomSet', 'ThinGeomSet', 'RefFlag'):
-        parameter = settings.find(key)
-        if parameter is None or (value := _number(parameter.get('Value'))) != int(value):
-            raise ValueError('Missing or invalid frozen native setting: ' + key)
-        selectors[key] = int(value)
-    return selectors
-
-
-def parse_workspace_sweep(files, model):
+def parse_workspace_sweep(files):
     settings = _setup(files.setup)
     reference = {field: settings[key][0] for key, field in _REFERENCE.items()}
     history = _history(files.history, reference) if files.history is not None else None
@@ -155,7 +154,7 @@ def parse_workspace_sweep(files, model):
         cases.append(case)
     if history is not None and len(used_history) != len(history):
         raise ValueError('The native history contains unrequested flight cases.')
-    selectors = _selectors(model)
+    selectors = {**files.selectors.model_dump(), "Vinf": settings["Vinf"][0], "Rho": settings["Rho"][0]}
     return {
         'reference': reference, 'cases': cases, 'sweepInputs': selectors,
         'solver': {'setup': files.setup},
@@ -177,9 +176,8 @@ def import_workspace_sweep(tools, source, polar_path):
             actual = hashlib.sha256(contents.encode()).hexdigest() if contents is not None else None
             if files.hashes.get(key) != actual:
                 raise ValueError('Workspace file bytes differ from the browser hash: ' + key)
-        model = tools.state.artifacts.read_bytes(source.content_hash)
-        data = parse_workspace_sweep(files, model)
-    except (ValueError, TypeError, ElementTree.ParseError) as error:
+        data = parse_workspace_sweep(files)
+    except (ValueError, TypeError) as error:
         raise ScopeError('INVALID_FLTK_SWEEP', str(error), 'Choose the matching .vsp3, .vspaero, .polar and .history.') from error
     evidence = {
         'analysis': 'vspaero_sweep', 'native_analysis': 'VSPAEROSweep', 'data': data,

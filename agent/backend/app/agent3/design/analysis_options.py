@@ -54,8 +54,8 @@ class NativeOptions(Strict):
 
     @model_validator(mode="after")
     def manual_reference_dimensions(self):
-        if self.mode_id and self.analysis not in {"vspaero_sweep", "vspaero_stability"}:
-            raise ValueError("mode_id is supported for VSPAERO geometry only")
+        if self.mode_id and self.analysis not in {"vspaero_sweep", "vspaero_stability", "comp_mass", "parasite_drag", "wave_drag", "planar_slice", "degen_geom"}:
+            raise ValueError("This analysis does not expose native Mode selection")
         if self.settings and self.analysis in {'vspaero_sweep', 'vspaero_stability'}:
             limits = {'WakeNumIter': (3,255), 'NumWakeNodes': (1,1_000_000),
                 'MachStart': (0,5), 'BetaStart': (-180,180), 'ReCref': (1,1e12),

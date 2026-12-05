@@ -142,39 +142,22 @@ function checkReplay(expected: DesignReadback[], actual: DesignReadback[]) {
 
 // A native write can also move linked or driven parameters outside its direct readback.
 // Reject a replay that would change a manually edited value or reach a new parameter.
-function snapshotParameters(bytes: Uint8Array<ArrayBuffer>) {
-  const model = new DOMParser().parseFromString(new TextDecoder().decode(bytes), 'application/xml')
-  if (model.documentElement.tagName !== 'Vsp_Geometry') throw new Error('The native snapshot could not be checked for rebase conflicts.')
-  const parameters = new Map<string, { name: string; value: number; relativePose?: number[] }>()
-  for (const node of model.querySelectorAll('[Value][ID]')) {
-    const group = node.parentElement
-    let relativePose: number[] | undefined
-    // Bounding boxes and the inactive coordinate representation are native readbacks.
-    if (group?.tagName === 'BBox') continue
-    if (group?.tagName === 'XForm' && /^[XYZ]_(Rel_)?(Location|Rotation)$/.test(node.tagName)) {
-      const mode = group.querySelector('Abs_Or_Relitive_flag')?.getAttribute('Value')
-      if (mode != null && (Number(mode) === 1) !== node.tagName.includes('_Rel_')) continue
-      if (mode != null && Number(mode) === 0) {
-        relativePose = Array.from(group.children).filter(part => /^[XYZ]_Rel_(Location|Rotation)$/.test(part.tagName))
-          .map(part => Number(part.getAttribute('Value')))
-      }
-    }
-    const value = Number(node.getAttribute('Value'))
-    if (Number.isFinite(value)) parameters.set(node.getAttribute('ID')!, { name: node.tagName, value, relativePose })
-  }
-  return parameters
-}
-
-function checkIndirectWrites(original: Uint8Array<ArrayBuffer>, candidate: Uint8Array<ArrayBuffer>,
+async function checkIndirectWrites(original: Uint8Array<ArrayBuffer>, candidate: Uint8Array<ArrayBuffer>,
   latest: Uint8Array<ArrayBuffer>, replay: Uint8Array<ArrayBuffer>) {
-  const baseline = snapshotParameters(original), planned = snapshotParameters(candidate)
-  const before = snapshotParameters(latest), after = snapshotParameters(replay)
+  const { snapshotParameters } = await import('../isolatedSweep')
+  const baseline = await snapshotParameters(original)
+  const planned = await snapshotParameters(candidate)
+  const before = await snapshotParameters(latest)
+  const after = await snapshotParameters(replay)
   for (const [id, value] of before) {
     const measured = after.get(id)
     if (measured && near(measured.value, value.value)) continue
     // OpenVSP also updates a child's absolute coordinates when its attachment moves.
     if (value.relativePose?.length === 6 && measured?.relativePose?.length === 6 &&
-        value.relativePose.every((coordinate, index) => near(coordinate, measured.relativePose![index]))) continue
+        value.relativePose.every((coordinate, index) => {
+          const actual = measured.relativePose?.[index]
+          return typeof coordinate === 'number' && typeof actual === 'number' && near(coordinate, actual)
+        })) continue
     const old = baseline.get(id), next = planned.get(id)
     if (!old || !next || near(old.value, next.value) || !near(value.value, old.value)) {
       throw new Error(`Rebase conflict at ${value.name} (${id}): the patch would alter a parameter outside its original changes.`)
@@ -212,7 +195,7 @@ export async function rebaseCandidate(projectId: string, ref: string) {
     if (replay.changed_after_write?.length) throw new Error('Rebase conflict: native drivers changed written values.')
     bytes = replay.bytes
   }
-  checkIndirectWrites(snapshot.applyBase.bytes, originalCandidate, base.bytes, bytes)
+  await checkIndirectWrites(snapshot.applyBase.bytes, originalCandidate, base.bytes, bytes)
   const changed = await previewIsolatedDesign({ bytes, name: label })
   const before = await previewIsolatedDesign({ bytes: base.bytes, name: base.name })
   const digest = await candidateSnapshots.put(bytes, changed.snapshotSha256)

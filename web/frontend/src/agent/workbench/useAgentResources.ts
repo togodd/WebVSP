@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { agent3, type A3Grant, type A3Skill } from './api3'
+import { ledgerClient, type ProjectLedger } from '../transport/ledgerClient'
 
 export type ResourceTab = 'knowledge' | 'skills' | 'memory'
 export type ResourceUploadKind = 'knowledge' | 'skill'
@@ -22,6 +23,8 @@ export function useAgentResources(projectId: string | null, open: boolean, view:
 
   const [sources, setSources] = useState<Awaited<ReturnType<typeof agent3.sources>>>([])
   const [grants, setGrants] = useState<A3Grant[]>([])
+  const [ledger, setLedger] = useState<ProjectLedger | null>(null)
+  const [ledgerLoading, setLedgerLoading] = useState(false)
 
   const [reportLink, setReportLink] = useState('')
 
@@ -44,6 +47,21 @@ export function useAgentResources(projectId: string | null, open: boolean, view:
     const memory = await agent3.memory(projectId).catch(() => undefined)
     if (memory && activeProject.current === projectId) setResource(current => ({ ...current, memory }))
   }, [projectId])
+  const refreshLedger = useCallback(async () => {
+    if (!projectId) {
+      setLedger(null)
+      return
+    }
+    setLedgerLoading(true)
+    try {
+      const next = await ledgerClient.get(projectId)
+      if (activeProject.current === projectId) setLedger(next)
+    } catch {
+      // Leave the last valid project ledger snapshot intact during transient disconnects.
+    } finally {
+      if (activeProject.current === projectId) setLedgerLoading(false)
+    }
+  }, [projectId])
   const refreshResources = useCallback(async () => {
     if (!projectId) return
     const [skills, memory, sources, grants] = await Promise.all([
@@ -60,11 +78,15 @@ export function useAgentResources(projectId: string | null, open: boolean, view:
 
   useEffect(() => {
     if (open && (view === 'resources' || view === 'settings')) void refreshResources()
-  }, [open, view, refreshResources])
+    if (open && view === 'ledger') void refreshLedger()
+  }, [open, view, refreshResources, refreshLedger])
 
   useEffect(() => {
-    if (open && projectId) void refreshResources()
-  }, [open, projectId, refreshResources])
+    if (open && projectId) {
+      void refreshResources()
+      void refreshLedger()
+    }
+  }, [open, projectId, refreshResources, refreshLedger])
   const pendingKind = useRef<ResourceUploadKind>('knowledge')
 
   const pickFile = (kind: ResourceUploadKind) => {
@@ -118,6 +140,7 @@ export function useAgentResources(projectId: string | null, open: boolean, view:
   }
 
   const proposedCount = resource.memory.filter((item) => item.status === 'proposed').length
+  const ledgerAlertCount = (ledger?.blocking.length ?? 0) + (ledger?.stale.length ?? 0)
 
   return {
     resourceTab,
@@ -129,6 +152,10 @@ export function useAgentResources(projectId: string | null, open: boolean, view:
     sources,
     setSources,
     grants,
+    ledger,
+    ledgerLoading,
+    refreshLedger,
+    ledgerAlertCount,
     reportLink,
     setReportLink,
     upload,

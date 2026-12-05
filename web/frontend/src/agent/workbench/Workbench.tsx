@@ -5,6 +5,7 @@ import { ResourcePanel } from './ResourcePanel'
 import { SettingsTab } from './SettingsTab'
 import { ThreadHeader } from './ThreadHeader'
 import { useAgentThread } from './useAgentThread'
+import { LedgerPanel } from '../ui/LedgerPanel'
 import './workbench.css'
 export function AgentWorkbench({
   docked = false,
@@ -59,6 +60,15 @@ export function AgentWorkbench({
       {connected && error && view !== 'chat' && <p className="wb-error" role="status">{error}</p>}
       {view === 'chat' && (
         <ChatPanel controller={controller} onWorkspace={onWorkspace} />
+      )}
+
+      {view === 'ledger' && (
+        <LedgerPanel
+          ledger={controller.ledger}
+          loading={controller.ledgerLoading}
+          onRefresh={() => void controller.refreshLedger()}
+          l={l}
+        />
       )}
 
       {view === 'resources' && <ResourcePanel controller={controller} />}

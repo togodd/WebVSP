@@ -5,19 +5,32 @@ import { finite, packet } from './utils'
 
 /** Native CSG and volume integration, always inside the disposable engine Worker. */
 export async function computeCompMass(
-  engine: IsolatedEngine, model: ModelQueries, snapshot: string, options: CompMassOptions,
+  engine: IsolatedEngine, model: ModelQueries, snapshot: string, options: CompMassOptions, modeId?: string,
 ): Promise<IsolatedCompMass> {
   const { call } = engine
   const tree = await model.geometryTree()
-  const geomSet = options.geom_set ?? 0
+  let geomSet = options.geom_set ?? 0
+  if (modeId) {
+    if (options.geom_set !== undefined || options.densities_kg_m3)
+      throw new Error('Native Mode supplies the geometry set and stored material presets')
+    if (!(await model.api<string[]>('GetAllModes', 'V0')).includes(modeId))
+      throw new Error('Unknown native MassProp Mode')
+    const normal = await call<string>('liveParmFind', modeId, 'Sets\x1fNormalSet')
+    geomSet = Number((await model.getParm(normal)).value)
+  }
+  async function execute(analysis: string, ints: Record<string, number>) {
+    await call('liveAnalysisDefaults', analysis)
+    for (const [name, value] of Object.entries({ ...ints, UseModeFlag: modeId ? 1 : 0 }))
+      await call('liveAnalysisSetInt', analysis, packet(name, value))
+    if (modeId) await call('liveAnalysisSetString', analysis, packet('ModeID', modeId))
+    return call<string>('liveAnalysisRun', analysis)
+  }
   if (!Number.isInteger(geomSet) || geomSet < 0 || geomSet >= await call<number>('liveNumSets')) throw new Error('Unknown native geometry set')
   if (![0, 1, 2].includes(options.slice_dir ?? 0)) throw new Error('Invalid mass slicing axis')
   if (options.half_mesh && (options.mass_mode || options.densities_kg_m3)) throw new Error('Run half-mesh CompGeom separately from full-set MassProps')
   const membership = await Promise.all(tree.geoms.map(async geom => ({ geom, included: await call<boolean>('liveGetSetFlag', geom.id, '', geomSet) })))
   const geoms = membership.filter(row => row.included).map(row => row.geom)
   if (!geoms.length || geoms.length > 64) throw new Error('CompGeom requires 1–64 source geometries')
-  const api = <T>(name: string, shape: string, ...args: (string | number)[]) =>
-    call<T>('liveApi', name, `${shape}\x1f${packet(...args)}`)
   const values = async <T>(id: string, key: string) => {
     const r = await call<{ value: T[] }>('liveResultValues', id, key)
     if (!Array.isArray(r.value) || !r.value.length) throw new Error(`Missing native result ${key}`)
@@ -28,15 +41,8 @@ export async function computeCompMass(
     if (!r.every(finite)) throw new Error(`Nonfinite native result ${key}`)
     return r
   }
-  const resultId = async (name: string) => {
-    const ids = await api<string[]>('FindResultsIDs', 'Vs', name)
-    if (ids.length !== 1) throw new Error(`Expected exactly one native ${name} result`)
-    return ids[0]
-  }
-  // ComputeCompGeom returns its generated mesh geometry ID, not a ResultsMgr ID.
-  const mesh = await api<string>('ComputeCompGeom', 'ibi', geomSet, options.half_mesh ? 1 : 0, 0)
-  if (!mesh) throw new Error('Native CompGeom returned no mesh')
-  const id = await resultId('Comp_Geom')
+  const id = await execute('CompGeom', { Set: geomSet, HalfMeshFlag: options.half_mesh ? 1 : 0 })
+  const [mesh] = await values<string>(id, 'Mesh_GeomID')
   const names = await values<string>(id, 'Comp_Name')
   const fields = ['Wet_Area', 'Theo_Area', 'Wet_Vol', 'Theo_Vol'] as const
   const arrays = await Promise.all(fields.map(f => numbers(id, f)))
@@ -77,9 +83,9 @@ export async function computeCompMass(
     }
     }
     await call('liveUpdate')
-    const massMesh = await api<string>('ComputeMassProps', 'iiiS', geomSet, options.slices ?? 40, options.slice_dir ?? 0)
-    if (!massMesh) throw new Error('Native MassProps returned no mesh')
-    const massId = await resultId('Mass_Properties')
+    const massId = await execute('MassProp', {
+      Set: geomSet, NumMassSlices: options.slices ?? 40, MassSliceDir: options.slice_dir ?? 0,
+    })
     const massScale = options.mass_mode === 'stored' && options.stored_mass_unit === 'lbm' ? .45359237 : 1
     const mass = (await numbers(massId, 'Total_Mass'))[0] * massScale
     const cg = (await values<number[]>(massId, 'Total_CG'))[0]

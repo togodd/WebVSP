@@ -101,6 +101,7 @@ TARGET_INCLUDE_DIRECTORIES( vsp_wasm PRIVATE ${VSP_WASM_INCLUDES} )
 IF( NOT VSP_NO_GRAPHICS )
     # With OpenVSP's GUI (FLTK on its headless platform), mirrored to the page.
     TARGET_COMPILE_DEFINITIONS( vsp_wasm PRIVATE VSP_WASM_GUI=1 )
+    TARGET_INCLUDE_DIRECTORIES( vsp_wasm PRIVATE "${CMAKE_SOURCE_DIR}/gui_and_draw" )
     # The GUI never draws with OpenGL here: do-nothing GL (see gen_gl_stub.py).
     TARGET_SOURCES( vsp_wasm PRIVATE gl_stub.c )
     TARGET_LINK_LIBRARIES( vsp_wasm Eigen3::Eigen ${VSP_G_LIBRARIES_API_FIRST} )

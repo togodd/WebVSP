@@ -359,7 +359,18 @@ export interface IsolatedCompMass {
   warnings: string[]
 }
 
+export type NativeParmSnapshot = Record<string, { name: string; value: number; relativePose?: (number | null)[] }>
+export type NativeVspaeroMeta = {
+  GeomSet: number; ThinGeomSet: number; RefFlag: number; WingID: string;
+  UseModeFlag: 0 | 1; ModeID: string; CGUseModeFlag: 0 | 1; CGModeID: string;
+  presets: Record<string, string>
+}
+export type IsolatedModelState =
+  | { parameters: NativeParmSnapshot }
+  | { vspaero: NativeVspaeroMeta }
+
 export type IsolatedResult =
+  | IsolatedModelState
   | IsolatedNativeAnalysis
   | IsolatedPythonResult
   | IsolatedDesignResult
@@ -383,6 +394,7 @@ export type IsolatedJob =
   | { kind: 'design'; operations: DesignOperation[]; display?: boolean }
   | { kind: 'inspect'; query: DesignInspection }
   | { kind: 'preview' }
+  | { kind: 'parm_snapshot' | 'vspaero_meta' }
   | { kind: 'blank' }
 export type WorkerRequest = {
   bytes: Uint8Array<ArrayBuffer>

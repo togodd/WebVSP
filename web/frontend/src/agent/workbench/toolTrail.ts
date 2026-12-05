@@ -27,7 +27,7 @@ const stages: [names: string[], label: [string, string], fold?: true][] = [
   [['flight_mechanics', 'physics_compute', 'vsp_dynamic_modes'],
     ['评估飞行力学与任务', 'Evaluate flight mechanics and mission']],
   [['engineering_math', 'atmosphere', 'calculate', 'hover_power'], ['核算工程参数', 'Calculate engineering values'], true],
-  [['task_context', 'task_update'], ['更新任务进度', 'Update task progress'], true],
+  [['ledger_get', 'ledger_update', 'ledger_bind', 'ledger_report'], ['工程账本', 'Design ledger'], true],
   [['task_budget'], ['调整任务预算', 'Adjust task budget']],
   [['artifact_build_report'], ['汇总工程报告', 'Build engineering report']],
   [['workspace_list', 'workspace_read'], ['查阅工作区文件', 'Read workspace files'], true],

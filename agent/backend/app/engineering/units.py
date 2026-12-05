@@ -126,3 +126,8 @@ def quantity(
         confidence=confidence,
         source=source,
     )
+
+
+def convert(value: float, source_unit: str, target_unit: str) -> float:
+    """Convert a declared engineering measurement between compatible Pint units."""
+    return _UNITS.Quantity(value, source_unit).to(target_unit).magnitude

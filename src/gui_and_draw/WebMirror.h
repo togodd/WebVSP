@@ -42,6 +42,7 @@ public:
 
     // Select the given geom as if picked in the 3D view.
     static void PickGeom( const std::string &geom_id, bool toggle = false );
+    static bool FocusGeomEditor( const std::string &geom_id );
 
     // Client-answered prompts; block (while pumping) until the client replies.
     static int Choice( const std::string &msg, const std::string &b0, const std::string &b1, const std::string &b2 );

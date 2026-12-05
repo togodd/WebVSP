@@ -1902,6 +1902,20 @@ void WebMirror::PickGeom( const std::string &geom_id, bool toggle )
     }
 }
 
+bool WebMirror::FocusGeomEditor( const std::string &geom_id )
+{
+    ScreenMgr *mgr = S().mgr;
+    auto *browser = mgr ? dynamic_cast< ManageGeomScreen* >( mgr->GetScreen( vsp::VSP_MANAGE_GEOM_SCREEN ) ) : nullptr;
+    if ( !browser ) return false;
+    browser->SetVehSelectedFlag( false );
+    browser->Set( geom_id );
+    browser->Update();
+    VspScreen *shown = browser->GetShownGeomScreen();
+    if ( !shown ) return false;
+    shown->Show();
+    return true;
+}
+
 int WebMirror::Choice( const std::string &msg, const std::string &b0, const std::string &b1, const std::string &b2 )
 {
     int seq = NewDialogSeq();

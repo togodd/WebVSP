@@ -27,7 +27,7 @@ def test_upgrade_preserves_legacy_records_and_backs_up(tmp_path, revision):
     assert database.get_project("p").name == "Keep"
     with database.connect() as connection:
         assert connection.execute("SELECT COUNT(*) FROM concepts").fetchone()[0] == 1
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == Database.SCHEMA_VERSION
     assert len(list(tmp_path.glob("agent.db.bak-*"))) == 1
     database.init()
     assert len(list(tmp_path.glob("agent.db.bak-*"))) == 1

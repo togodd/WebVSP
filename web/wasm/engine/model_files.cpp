@@ -3,6 +3,9 @@
 #endif
 
 #include "engine_state.h"
+#ifdef VSP_WASM_GUI
+#include "WebMirror.h"
+#endif
 
 namespace webvsp
 {
@@ -623,6 +626,19 @@ bool TryModelFiles( const Job &j )
         }();
         return true;
     }
+#ifdef VSP_WASM_GUI
+    if ( j.op == "focusGeomEditor" )
+    {
+        string err;
+        if ( !CurrentModelGeom( j.a, err ) )
+            Result( j.id, err, "" );
+        else if ( !WebMirror::FocusGeomEditor( j.a ) )
+            Result( j.id, "No native editor is available for this geometry", "" );
+        else
+            Result( j.id, "", "{\"ok\":true}" );
+        return true;
+    }
+#endif
     if ( j.op == "pick" )
     {
         [&]() {

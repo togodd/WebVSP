@@ -16,7 +16,8 @@ bool GuardedOpAllowed( const string &op )
            op == "parm_value_id" || op == "parm_int_value_id" || op == "parm_name_id" || op == "parm_type_id" ||
            op == "fuselageLength" || op == "geomSetParm" || op == "xsecSetParm" || op == "guardedUpdate" ||
            op == "guardedSetGeomName" || op == "guardedDeleteGeom" || op == "agentApplySnapshot" ||
-           op == "liveNumSets" || op == "liveSetName" || op == "liveGetSetFlag" || op == "agentUiSets";
+           op == "liveNumSets" || op == "liveSetName" || op == "liveGetSetFlag" || op == "agentUiSets" ||
+           op == "agentParmSnapshot" || op == "agentVspaeroMeta";
 }
 
 bool GuardedWrite( const string &op )
