@@ -6,9 +6,13 @@ from math import isclose
 from typing import Any
 
 from app.agent3.analysis.buildup import BuildupInput, build as build_analysis
-from app.engineering.screening import constraint_envelope as run_screening, mission_closure as run_mission_closure
+from app.engineering.screening import (
+    constraint_envelope as run_screening,
+    mission_closure as run_mission_closure,
+    pareto_tradeoff as run_pareto_tradeoff,
+)
 from app.engineering.units import convert
-from .contracts import ExternalCurveInput, LedgerBind, LedgerUpdate, ScreenInput
+from .contracts import ExternalCurveInput, LedgerBind, LedgerUpdate, ScreenInput, TradeoffInput
 from .csv_import import parse_external_csv
 from .dependencies import DEPENDENCIES, evaluate, invalidate, validate_units
 from .loading import combine_cases, weight_balance
@@ -207,6 +211,100 @@ class LedgerService:
             curves = [c for c in ledger.get("external_curves", []) if c.get("name") != curve["name"]]
             curves.append(curve)
             ledger["external_curves"] = curves
+
+        self.repo.change(project_id, edit)
+        return self.report(project_id)
+
+    def tradeoff(self, project_id: str, payload: dict) -> dict:
+        request = TradeoffInput.model_validate(payload)
+        current = self.repo.read(project_id)
+        if request.version != current["version"]:
+            raise ValueError("Ledger version changed. Read the project ledger before updating tradeoff.")
+
+        existing = dict(current.get("tradeoff") or {})
+        if request.study is not None:
+            study_result = run_pareto_tradeoff(request.study.model_dump(mode="json"), current.get("buildup"))
+            existing.update(study_result)
+
+        if request.candidates:
+            verified = list(existing.get("verified_candidates") or [])
+            by_ref = {row["candidate_ref"]: row for row in verified if isinstance(row, dict) and row.get("candidate_ref")}
+            top_by_role = {row.get("role"): row for row in (existing.get("top_candidates") or []) if isinstance(row, dict)}
+            unit = (current.get("baseline") or {}).get("length_unit") or "m"
+            for cand in request.candidates:
+                snap_item, _ = owned_artifact(self.state, project_id, cand.candidate_ref, SNAPSHOT_TYPES)
+                records = {}
+                adb_ref = None
+                cases_ref = None
+                polar_ref = None
+                for kind, ref in cand.evidence.items():
+                    art, raw = owned_artifact(self.state, project_id, ref, {"native_analysis_json"})
+                    rec = json.loads(raw.decode("utf-8"))
+                    if rec.get("analysis") != kind or art.metadata.get("analysis") != kind:
+                        raise ValueError(f"Artifact {ref} is not a {kind} native analysis")
+                    if rec.get("snapshot_sha256") != snap_item.content_hash:
+                        raise ValueError(f"Artifact {ref} belongs to a different snapshot than {cand.candidate_ref}")
+                    records[kind] = rec
+                    if adb_ref is None:
+                        prods = art.metadata.get("products") or []
+                        adb_prod = next((p for p in prods if str(p.get("name", "")).endswith(".adb")), None)
+                        if adb_prod:
+                            adb_ref = adb_prod.get("artifact_ref")
+                            base_name = str(adb_prod["name"])[:-4]
+                            cases_ref = next((p.get("artifact_ref") for p in prods if p.get("name") == f"{base_name}.adb.cases"), None)
+                            polar_ref = next((p.get("artifact_ref") for p in prods if p.get("name") == f"{base_name}.polar"), None)
+                mass_data = (records.get("comp_mass") or {}).get("data") or {}
+                mp = mass_data.get("mass_properties") or {}
+                loaded = []
+                if mp.get("mass_kg") and isinstance(mp.get("cg"), list) and len(mp["cg"]) == 3:
+                    loaded = combine_cases(
+                        {"mass_kg": mp["mass_kg"], "cg": mp["cg"], "length_unit": mass_data.get("length_unit", unit)},
+                        current.get("load_cases", []),
+                    )
+                valid_cgs = [[convert(c, "m", unit) for c in row["cg_m"]] for row in loaded]
+                aft_cg = max(valid_cgs, key=lambda cg: cg[0]) if valid_cgs else None
+                built = build_analysis(
+                    snap_item.content_hash, unit, records, dict(cand.evidence),
+                    BuildupInput(version=0, evidence=cand.evidence, alpha_deg=cand.alpha_deg),
+                    aft_cg, valid_cgs=valid_cgs,
+                )
+                wb = weight_balance(built, current.get("load_cases", []))
+                ref_dims = built.get("reference") or {}
+                native_cd = (built.get("drag") or {}).get("total")
+                native_cl = built.get("lift")
+                native_ld = (native_cl / native_cd) if (native_cl is not None and native_cd and native_cd > 0) else None
+                screen_ref = top_by_role.get(cand.role)
+                cd_delta = (native_cd - screen_ref["cd"]) if (screen_ref and native_cd is not None) else None
+                ld_delta = (native_ld - screen_ref["ld"]) if (screen_ref and native_ld is not None) else None
+                by_ref[cand.candidate_ref] = {
+                    "candidate_ref": cand.candidate_ref,
+                    "label": cand.label,
+                    "role": cand.role,
+                    "geometry_id": cand.geometry_id,
+                    "snapshot_sha256": snap_item.content_hash,
+                    "adb_artifact_ref": adb_ref,
+                    "cases_artifact_ref": cases_ref,
+                    "polar_artifact_ref": polar_ref,
+                    "status": built.get("status"),
+                    "native_span": ref_dims.get("bref"),
+                    "native_sref": ref_dims.get("sref"),
+                    "native_mass_kg": (built.get("mass") or {}).get("mass_kg"),
+                    "native_cd0": (built.get("drag") or {}).get("parasite"),
+                    "native_cdi": (built.get("drag") or {}).get("induced"),
+                    "native_cd_total": native_cd,
+                    "native_cl": native_cl,
+                    "native_ld": round(native_ld, 4) if native_ld is not None else None,
+                    "native_static_margin": wb.get("min_static_margin"),
+                    "screening_cd": screen_ref.get("cd") if screen_ref else None,
+                    "screening_ld": screen_ref.get("ld") if screen_ref else None,
+                    "cd_delta": round(cd_delta, 6) if cd_delta is not None else None,
+                    "ld_delta": round(ld_delta, 4) if ld_delta is not None else None,
+                    "sources": dict(cand.evidence),
+                }
+            existing["verified_candidates"] = list(by_ref.values())
+
+        def edit(ledger: dict) -> None:
+            ledger["tradeoff"] = existing
 
         self.repo.change(project_id, edit)
         return self.report(project_id)

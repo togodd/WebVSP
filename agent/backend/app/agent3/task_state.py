@@ -33,7 +33,7 @@ class Stage(Schema):
 
 
 class RunBudget(Schema):
-    analysis_limit: int = Field(default=12, ge=0)
+    analysis_limit: int = Field(default=24, ge=0)
     analysis_used: int = Field(default=0, ge=0)
     model_limit: int = Field(default=96, ge=0)
     model_used: int = Field(default=0, ge=0)

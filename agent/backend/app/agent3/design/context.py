@@ -47,8 +47,11 @@ class ContextTools:
         mutates: bool = False,
     ):
         from .error_detail import bounded_error_detail
-        if not getattr(self.runtime, "_browser_session", None) or not getattr(
-            self.runtime, "_browser_run", None
+        executor = self.runtime.executor
+        offline_ok = getattr(executor, "handles_offline", lambda *_a: False)(api, args)
+        if not offline_ok and (
+            not getattr(self.runtime, "_browser_session", None)
+            or not getattr(self.runtime, "_browser_run", None)
         ):
             raise ScopeError(
                 "HOST_OFFLINE",
@@ -57,7 +60,6 @@ class ContextTools:
             )
         effect = "unknown" if mutates else "no_change"
         try:
-            executor = self.runtime.executor
             if api == "python":
                 result = executor.run_python(args)
             elif api == "native_analysis":
@@ -246,8 +248,11 @@ class ContextTools:
                 "Invalid snapshot artifact.",
                 "Capture a fresh model snapshot.",
             )
-        if item.size_bytes > 3 * 1024 * 1024:
-            # The browser streams a project-scoped binary response only on cache miss.
+        executor = getattr(self.runtime, "executor", None)
+        has_snapshot = getattr(executor, "has_snapshot", None)
+        if (callable(has_snapshot) and has_snapshot(item.content_hash)) or item.size_bytes > 3 * 1024 * 1024:
+            # Handle reuse avoids redundant disk read and multi-MB base64 transfer;
+            # on cache miss the executor hydrates or streams from project artifact storage.
             return {"snapshot_sha256": item.content_hash, "snapshot_artifact": item.id}
         try:
             data = self.state.artifacts.read_bytes(item.content_hash)

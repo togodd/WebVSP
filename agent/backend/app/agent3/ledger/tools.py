@@ -6,7 +6,7 @@ from pydantic import ValidationError
 from app.agent3.analysis.buildup import BuildupInput
 from app.agent3.models import ToolResult, ToolSpec
 from app.agent3.tools import Registry, ToolError
-from .contracts import ExternalCurveInput, LedgerBind, LedgerUpdate, ScreenInput
+from .contracts import ExternalCurveInput, LedgerBind, LedgerUpdate, ScreenInput, TradeoffInput
 from .repo import SQLiteLedgerRepo
 from .service import LedgerService
 
@@ -30,6 +30,7 @@ def register(registry: Registry, runtime, project_id: str) -> None:
         ("update", LedgerUpdate.model_json_schema(), "artifact", lambda args: service.update(project_id, args)),
         ("buildup", BuildupInput.model_json_schema(), "artifact", lambda args: service.buildup(project_id, args)),
         ("screen", ScreenInput.model_json_schema(), "artifact", lambda args: service.screen(project_id, args)),
+        ("tradeoff", TradeoffInput.model_json_schema(), "artifact", lambda args: service.tradeoff(project_id, args)),
         ("bind", LedgerBind.model_json_schema(), "artifact", lambda args: service.bind(project_id, args)),
         ("import_csv", ExternalCurveInput.model_json_schema(), "artifact", lambda args: service.import_csv(project_id, args)),
         ("report", _EMPTY_SCHEMA, "read", lambda args: service.report(project_id)),

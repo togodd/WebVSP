@@ -24,10 +24,12 @@ async function sha256(bytes: Uint8Array<ArrayBuffer>) {
   return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('')
 }
 
-async function encode(bytes: Uint8Array<ArrayBuffer>) {
+async function encode(bytes: Uint8Array<ArrayBuffer>, knownSha256?: string) {
   if (!bytes.byteLength || bytes.byteLength > MAX_BYTES) throw new Error('Snapshot is empty or exceeds the 32 MiB Agent transport limit')
   const snapshot_sha256 = await candidateSnapshots.put(bytes)
-  if (bytes.byteLength > INLINE_BYTES) return { snapshot_sha256, snapshot_size: bytes.byteLength, snapshot_cache_protocol: 2 }
+  if ((knownSha256 && snapshot_sha256 === knownSha256) || bytes.byteLength > INLINE_BYTES) {
+    return { snapshot_sha256, snapshot_size: bytes.byteLength, snapshot_cache_protocol: 2 }
+  }
   // Do not use Function.apply on a multi-megabyte typed array.
   let binary = ''
   for (let index = 0; index < bytes.length; index += 8192) {
@@ -152,9 +154,10 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
       }
       if (api === 'engineering_design_python' || api === 'engineering_design_study') {
         const { runIsolatedPython } = await import('./isolatedSweep')
+        const inputSha = typeof args.snapshot_sha256 === 'string' ? args.snapshot_sha256 : undefined
         const result = await runIsolatedPython({ bytes, name }, args.code as string,
           `${target.project_id}:${target.run_id}`, { signal, onProgress, solver: Number(args.max_solver_launches) > 0, max_solver_launches: Number(args.max_solver_launches ?? 0), timeoutMs: api === 'engineering_design_study' ? 290_000 : 120_000 })
-        return { ...await encode(result.bytes), geometry_count: result.geometry_count, geometry_types: result.geometry_types,
+        return { ...await encode(result.bytes, inputSha), geometry_count: result.geometry_count, geometry_types: result.geometry_types,
           geometries: result.geometries, stdout: result.stdout, value: result.value, profile: result.profile,
           model_summary: result.model_summary, summary_error: result.summary_error, solver_launches: result.solver_launches }
       }

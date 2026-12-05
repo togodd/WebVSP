@@ -49,6 +49,12 @@ class OperationsTools:
         size = getattr(receipt, "snapshot_size", None)
         if not isinstance(size, int) or not 0 < size <= _MAX_BYTES:
             raise _invalid_host()
+        try:
+            existing = self.state.artifacts.read_bytes(digest)
+        except OSError:
+            existing = None
+        if existing is not None and len(existing) == size and hashlib.sha256(existing).hexdigest() == digest:
+            return existing
         hasher = hashlib.sha256()
         offset = 0
         # Spill large transfers to a temporary file instead of retaining every

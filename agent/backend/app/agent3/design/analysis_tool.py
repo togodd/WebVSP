@@ -1,5 +1,7 @@
 """Run frozen analyses and persist immutable evidence and verified products."""
 from __future__ import annotations
+from concurrent.futures import ThreadPoolExecutor
+import contextvars
 import json
 import hashlib
 from app.agent3.engineering_tools import _descriptor, _result
@@ -127,8 +129,16 @@ def execute(tools, args: AnalyzeInput):
     items = []
     committed = False
     launches = 0
-    for options in options_list:
-        summary, payload, effect = _analyze_one(tools, source, options)
+    if len(options_list) > 1:
+        def _run_in_ctx(ctx, opt):
+            return ctx.run(_analyze_one, tools, source, opt)
+        max_workers = min(len(options_list), 4)
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            futures = [pool.submit(_run_in_ctx, contextvars.copy_context(), opt) for opt in options_list]
+            results = [(opt, fut.result()) for opt, fut in zip(options_list, futures)]
+    else:
+        results = [(opt, _analyze_one(tools, source, opt)) for opt in options_list]
+    for options, (summary, payload, effect) in results:
         committed = committed or effect == 'committed'
         launches += payload.get('solver_launches') or 0
         items.append({

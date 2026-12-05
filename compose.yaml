@@ -42,12 +42,35 @@ services:
         required: false
     environment:
       WEBVSP_AGENT_HOME: ${WEBVSP_AGENT_CONTAINER_HOME:-/data}
+      WEBVSP_NATIVE_WORKER_URL: ${WEBVSP_NATIVE_WORKER_URL:-}
+      WEBVSP_ENGINE_EXECUTOR: ${WEBVSP_ENGINE_EXECUTOR:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
       - type: bind
         source: ${WEBVSP_AGENT_DATA_DIR:-./agent/.data}
         target: ${WEBVSP_AGENT_CONTAINER_HOME:-/data}
+    restart: unless-stopped
+    stop_grace_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  vsp-worker:
+    profiles: ["native-worker"]
+    image: ${WEBVSP_NATIVE_WORKER_IMAGE:-webvsp-native-worker:local}
+    build:
+      context: .
+      dockerfile: deploy/docker/vsp-worker.Dockerfile
+      args:
+        BUILD_JOBS: ${WEBVSP_BUILD_JOBS:-4}
+    environment:
+      WEBVSP_NATIVE_NCPU: ${WEBVSP_NATIVE_NCPU:-8}
+    mem_limit: 4g
+    memswap_limit: 4g
+    pids_limit: 256
     restart: unless-stopped
     stop_grace_period: 20s
     logging:

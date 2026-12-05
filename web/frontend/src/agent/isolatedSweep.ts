@@ -1,4 +1,4 @@
-import { IsolatedEnginePool } from './isolated/pool'
+import { defaultIsolatedConcurrency, IsolatedEnginePool } from './isolated/pool'
 import type { DesignInspection,DesignOperation,IsolatedBlankBase,IsolatedDesignInspection,IsolatedDesignPreview,IsolatedDesignResult,IsolatedJob,IsolatedResult,NativeParmSnapshot,NativeVspaeroMeta,Snapshot,WorkerOptions,WorkerRequest } from './isolated/types'
 export type * from './isolated/types'
 
@@ -91,7 +91,8 @@ export function runIsolatedNativeAnalysis(snapshot: Snapshot, analysis: import('
 const createChild = (kind: 'python' | 'program') => kind === 'python'
   ? new Worker(new URL('./isolated/sandbox.worker.ts', import.meta.url), { type: 'module', name: 'WebVSP Python sandbox' })
   : new Worker(new URL(`${import.meta.env.BASE_URL}program.worker.js`, window.location.href), { type: 'module' })
-// One tab can dispatch simultaneous tool calls. Serialize them before allocating
-// a second WASM heap or Pyodide runtime, and retire the old heap when lanes switch.
-const pool = new IsolatedEnginePool(createWorker, 15_000, createChild)
+// Controlled coarse-grained concurrency: up to min(4, max(1, floor(cores/2))) isolated workers
+// for independent solver/candidate batches, while Python sandboxes stay serialized to cap RAM.
+const pool = new IsolatedEnginePool(createWorker, 15_000, createChild, 24, defaultIsolatedConcurrency())
+export function isolatedEngineConcurrency() { return pool.concurrency }
 export function disposeIsolatedEngines() { pool.dispose() }

@@ -5,6 +5,9 @@ import { ResourcePanel } from './ResourcePanel'
 import { SettingsTab } from './SettingsTab'
 import { ThreadHeader } from './ThreadHeader'
 import { useAgentThread } from './useAgentThread'
+import { previewCandidate } from './candidatePreview'
+import { openAeroProduct } from './aeroViewer'
+import { openNativeGeomEditor } from '../engine/focusEditor'
 import { LedgerPanel } from '../ui/LedgerPanel'
 import './workbench.css'
 export function AgentWorkbench({
@@ -67,6 +70,22 @@ export function AgentWorkbench({
           ledger={controller.ledger}
           loading={controller.ledgerLoading}
           onRefresh={() => void controller.refreshLedger()}
+          onPreviewCandidate={async (candidateRef) => {
+            if (controller.projectId) await previewCandidate(controller.projectId, candidateRef)
+          }}
+          onFocusGeom={async (geomId) => {
+            await openNativeGeomEditor(geomId)
+          }}
+          onOpenAdb={async (cand) => {
+            if (controller.projectId && cand.adb_artifact_ref) {
+              await openAeroProduct(controller.projectId, {
+                product: { name: `${cand.label}.adb`, artifact_ref: cand.adb_artifact_ref },
+                casesRef: cand.cases_artifact_ref ?? undefined,
+                polarRef: cand.polar_artifact_ref ?? undefined,
+                label: cand.label,
+              })
+            }
+          }}
           l={l}
         />
       )}

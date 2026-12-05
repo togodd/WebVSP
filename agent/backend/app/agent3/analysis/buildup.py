@@ -44,7 +44,11 @@ def build(snapshot_sha256, length_unit, records, sources, request, loaded, valid
     if measured:
         candidates = [measured["cg"], *(valid_cgs or [])]
         if not any(all(match(value, reference[key]) for key, value in zip(("xcg", "ycg", "zcg"), cg)) for cg in candidates):
-            raise ValueError("Sweep moment center differs from the native MassProp baseline or declared load cases")
+            sweep_cg = [reference.get("xcg"), reference.get("ycg"), reference.get("zcg")]
+            raise ValueError(
+                f"Sweep moment center {sweep_cg} differs from the native MassProp baseline or declared load cases {candidates}. "
+                "Re-run vspaero_sweep with Xcg/Ycg/Zcg matching the comp_mass CG or a declared load case."
+            )
     summary.update(reference=reference, condition=flow, log10_max_residual=case["log10_max_residual"],
                    lift=case["cl"], pitching_moment=case.get("cmy"))
     drag = summary["drag"]
@@ -59,7 +63,12 @@ def build(snapshot_sha256, length_unit, records, sources, request, loaded, valid
         fields = result_fields(parasite, "Parasite_Drag")
         inputs = parasite.get("effective_inputs") or {}
         if length_unit != "m" or scalar(inputs.get("LengthUnit")) != 2 or scalar(inputs.get("VelocityUnit")) != 1:
-            raise ValueError("ParasiteDrag buildup requires consistent SI length and speed units")
+            raise ValueError(
+                f"ParasiteDrag buildup requires consistent SI length and speed units "
+                f"(got length_unit={length_unit!r}, LengthUnit={scalar(inputs.get('LengthUnit'))!r}, "
+                f"VelocityUnit={scalar(inputs.get('VelocityUnit'))!r}). Re-run vsp_analyze with "
+                'options={"analysis":"parasite_drag","settings":{"LengthUnit":2,"VelocityUnit":1,"AltLengthUnit":2,"Vinf":<m/s>,"Altitude":<m>,"Sref":<m2>}}.'
+            )
         diffs = []
         for key, label, value in (
             ("FC_Sref", "sref", reference["sref"]),
@@ -75,8 +84,8 @@ def build(snapshot_sha256, length_unit, records, sources, request, loaded, valid
         if diffs:
             raise ValueError(
                 "ParasiteDrag reference area, Mach, Reynolds, airspeed or density differs: "
-                f"{'; '.join(diffs)}. Re-run vsp_analyze so vspaero_sweep uses ParasiteDrag's solved "
-                "freestream (Mach, Vinf, Rho, and ReCref = Re_L * cref)."
+                f"{'; '.join(diffs)}. Re-run vsp_analyze(vspaero_sweep) with options.settings "
+                '{"Sref":..., "Vinf":..., "Rho":..., "MachStart":<parasite Mach>, "ReCref":<parasite Re_L*cref>}.'
             )
         cd0 = fields.get("Total_CD_Total")
         if not finite(cd0) or cd0 < 0:

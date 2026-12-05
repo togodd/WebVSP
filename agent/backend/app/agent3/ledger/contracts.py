@@ -141,3 +141,51 @@ class ScreenInput(Strict):
     induced_factor: float = Field(gt=0, le=1)
     thrust_weight_available: float = Field(gt=0, le=5)
     assumption_source: str = Field(min_length=1, max_length=240)
+
+
+class TradeoffStudy(Strict):
+    altitude_m: float = Field(ge=-500, le=20000)
+    speed_m_s: float = Field(gt=0, le=350)
+    duration_s: float = Field(gt=0, le=604800)
+    payload_mass_kg: float = Field(gt=0, le=1e6)
+    ar_bounds: tuple[float, float] = (5.0, 16.0)
+    ws_bounds: tuple[float, float] = (60.0, 260.0)
+    n_points: int = Field(default=7, ge=5, le=9)
+    cl_max: float = Field(default=1.4, gt=0, le=6)
+    thrust_weight_available: float = Field(default=0.35, gt=0, le=5)
+    oswald_e: float = Field(default=0.8, gt=0.1, le=1.2)
+    empty_weight_fraction: float = Field(default=0.45, gt=0.05, lt=0.9)
+    battery_specific_energy_wh_kg: float = Field(default=220.0, gt=20, le=2000)
+    propulsive_efficiency: float = Field(default=0.72, gt=0.1, le=1.0)
+    reserve_fraction: float = Field(default=0.15, ge=0, lt=0.8)
+    cd0: float | None = Field(default=None, gt=0, le=2.0)
+    assumption_source: str = Field(min_length=1, max_length=240)
+
+    @model_validator(mode="after")
+    def ordered_bounds(self):
+        if self.ar_bounds[0] >= self.ar_bounds[1] or self.ar_bounds[0] <= 1.0:
+            raise ValueError("ar_bounds must satisfy 1 < low < high")
+        if self.ws_bounds[0] >= self.ws_bounds[1] or self.ws_bounds[0] <= 0:
+            raise ValueError("ws_bounds must satisfy 0 < low < high")
+        return self
+
+
+class CandidateReconcile(Strict):
+    candidate_ref: str = Field(min_length=1, max_length=100)
+    label: str = Field(min_length=1, max_length=80)
+    role: str = Field(default="candidate", min_length=1, max_length=40)
+    geometry_id: str | None = Field(default=None, max_length=80)
+    evidence: dict[str, str] = Field(min_length=1, max_length=5)
+    alpha_deg: float = 4.0
+
+
+class TradeoffInput(Strict):
+    version: int = Field(ge=0)
+    study: TradeoffStudy | None = None
+    candidates: list[CandidateReconcile] | None = Field(default=None, max_length=6)
+
+    @model_validator(mode="after")
+    def nonempty(self):
+        if self.study is None and not self.candidates:
+            raise ValueError("Provide study (AeroSandbox AD/Pareto) and/or candidates (OpenVSP 3D verification)")
+        return self

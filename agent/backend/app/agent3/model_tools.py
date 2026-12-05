@@ -30,7 +30,8 @@ ACTIONS = {
         'apply_live': 'design_candidate_apply', 'open_model': 'model_open'},
     'knowledge': {'vision': 'vision.run', 'skill_load': 'skill.load', 'kb_search': 'kb.search', 'memory_propose': 'memory.propose'},
     'design_ledger': {'get': 'ledger_get', 'update': 'ledger_update', 'buildup': 'ledger_buildup',
-        'screen': 'ledger_screen', 'bind': 'ledger_bind', 'import_csv': 'ledger_import_csv', 'report': 'ledger_report'},
+        'screen': 'ledger_screen', 'tradeoff': 'ledger_tradeoff', 'bind': 'ledger_bind',
+        'import_csv': 'ledger_import_csv', 'report': 'ledger_report'},
 }
 DIRECT = ('vsp_edit', 'vsp_python', 'vsp_analyze', 'ask_user')
 DEFAULT_RETRY_TOOLS = ('vsp_inspect', 'vsp_compare', 'knowledge')
@@ -228,11 +229,12 @@ def _wire_schema(name, raw):
             'mass': {'type': 'object'}, 'inputs': {'type': 'object'},
         }}
     if name == 'design_ledger' and isinstance(schema.get('properties'), dict):
-        # Nested specs/mission/load_cases/conditions shapes are discoverable via vsp_inspect(action='contract').
+        # Nested specs/mission/load_cases/conditions/study/candidates shapes are discoverable via vsp_inspect(action='contract').
         for field, kind in (('specs', 'array'), ('load_cases', 'array'), ('conditions', 'array'),
-                            ('mission', 'object'), ('evidence', 'object')):
+                            ('mission', 'object'), ('evidence', 'object'),
+                            ('study', 'object'), ('candidates', 'array')):
             if field in schema['properties']:
-                schema['properties'][field] = {'type': [kind, 'null']} if field in ('specs', 'load_cases', 'mission') else {'type': kind}
+                schema['properties'][field] = {'type': [kind, 'null']} if field in ('specs', 'load_cases', 'mission', 'study', 'candidates') else {'type': kind}
     reachable = _reachable_definitions(schema, definitions)
     if reachable:
         schema['$defs'] = reachable
@@ -247,6 +249,12 @@ def describe_contract(registry, args):
     if choices is not None and action not in choices:
         available = [name for name, target in choices.items() if registry.get(target)]
         if action is None and available:
+            if args.get('member') or args.get('field'):
+                for candidate in available:
+                    try:
+                        return describe_contract(registry, {**args, 'action_name': candidate})
+                    except ToolError:
+                        continue
             return {'tool_name': tool, 'actions': available}
     target = choices.get(action) if choices is not None else tool if tool in DIRECT else None
     spec = registry.get(target) if target is not None else None

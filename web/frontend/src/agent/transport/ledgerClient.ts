@@ -80,7 +80,81 @@ export interface LedgerConstraintEnvelope {
   cd0?: number
   priors?: Array<{ id: string; source: string }>
   wing_loading_pa?: number[]
+  required_thrust_weight?: number[]
+  curves?: Array<{ name: string; cl: number[]; thrust_weight: number[] }>
+  assumptions?: { cl_max?: number; thrust_weight_available?: number; induced_factor?: number }
   feasible?: boolean[]
+}
+
+export interface LedgerSensitivityRow {
+  variable: string
+  unit: string
+  value: number
+  d_mtow_dx: number
+  d_energy_wh_dx: number
+  d_range_km_dx: number
+  elasticity_mtow: number
+  elasticity_energy: number
+  elasticity_range: number
+}
+
+export interface LedgerParetoPoint {
+  aspect_ratio: number
+  wing_loading_pa: number
+  mtow_kg: number
+  energy_wh: number
+  span_m: number
+  sref_m2: number
+  cl: number
+  cd: number
+  ld: number
+  tw_required: number
+  role?: string
+}
+
+export interface LedgerVerifiedCandidate {
+  candidate_ref: string
+  label: string
+  role: string
+  geometry_id?: string | null
+  snapshot_sha256: string
+  adb_artifact_ref?: string | null
+  cases_artifact_ref?: string | null
+  polar_artifact_ref?: string | null
+  status?: LedgerStatus
+  native_span?: number | null
+  native_sref?: number | null
+  native_mass_kg?: number | null
+  native_cd0?: number | null
+  native_cdi?: number | null
+  native_cd_total?: number | null
+  native_cl?: number | null
+  native_ld?: number | null
+  native_static_margin?: number | null
+  screening_cd?: number | null
+  screening_ld?: number | null
+  cd_delta?: number | null
+  ld_delta?: number | null
+}
+
+export interface LedgerTradeoff {
+  status?: LedgerStatus
+  method?: string
+  aerosandbox_version?: string
+  assumption_source?: string
+  pareto_front?: LedgerParetoPoint[]
+  top_candidates?: LedgerParetoPoint[]
+  sensitivity?: {
+    design_point?: Record<string, number>
+    ranked_sensitivities?: LedgerSensitivityRow[]
+  }
+  rank_flip_assumptions?: Array<{
+    variable: string
+    elasticity_energy: number
+    impact_per_10pct: number
+    can_flip_top2_rank: boolean
+  }>
+  verified_candidates?: LedgerVerifiedCandidate[]
 }
 
 export interface LedgerMissionClosure {
@@ -115,6 +189,7 @@ export interface ProjectLedger {
   constraint_envelope: LedgerConstraintEnvelope | null
   mission_closure: LedgerMissionClosure | null
   external_curves: LedgerExternalCurve[]
+  tradeoff?: LedgerTradeoff | null
   blocking: Array<{ spec_id: string; name?: string; status: string; reason: string }>
   stale: Array<{ kind: string; spec_id?: string; reason?: string | null }>
   recommendation_blocked: boolean

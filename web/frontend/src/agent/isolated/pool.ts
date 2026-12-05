@@ -3,6 +3,14 @@ import type { ChildCommand, ChildKind, ChildReply } from './childWorkers'
 
 const MAX_QUEUED_SNAPSHOT_BYTES = 64 * 1024 * 1024
 
+/** Controlled coarse-grained concurrency bound to avoid browser WASM OOM. */
+export function defaultIsolatedConcurrency(
+  cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : 2,
+): number {
+  const usable = Number.isFinite(cores) && cores > 0 ? cores : 2
+  return Math.min(4, Math.max(1, Math.floor(usable / 2)))
+}
+
 type WorkerPolicy = { lane: 'design' | 'solver'; recycleAfter: number }
 
 type Lease = {
@@ -17,28 +25,46 @@ type Lease = {
   policy?: WorkerPolicy
 }
 
-/** One warm native engine per lane. Execution deadlines start only after dispatch; queue waits are separately bounded.
- * Aborting an active operation kills the whole Worker and its native threads.
+type Slot = {
+  worker?: Worker
+  lane?: WorkerPolicy['lane']
+  active?: Lease
+  idle?: ReturnType<typeof setTimeout>
+  jobs: number
+  children: Map<number, Worker>
+}
+
+/** Bounded pool of warm isolated native engine workers.
+ * Supports controlled coarse-grained concurrency (capped at min(4, floor(cores/2))) for
+ * independent isolated analyses/candidates while keeping strict lane isolation and memory bounds.
+ * Aborting an active operation kills only that slot's Worker and its native threads.
  * A failed native job never returns a potentially dirty engine to the pool.
  */
 export class IsolatedEnginePool {
-  private worker?: Worker
-  private lane?: WorkerPolicy['lane']
-  private active?: Lease
+  private readonly slots: Slot[]
   private queue: Lease[] = []
-  private idle?: ReturnType<typeof setTimeout>
-  private jobs = 0
-  private children = new Map<number, Worker>()
 
   private readonly create: () => Worker
   private readonly idleMs: number
   private readonly createChild?: (kind: ChildKind) => Worker
   private readonly recycleAfter: number
-  constructor(create: () => Worker, idleMs = 60_000, createChild?: (kind: ChildKind) => Worker, recycleAfter = 24) {
+  constructor(
+    create: () => Worker,
+    idleMs = 60_000,
+    createChild?: (kind: ChildKind) => Worker,
+    recycleAfter = 24,
+    maxConcurrency = 1,
+  ) {
     this.create = create
     this.idleMs = idleMs
     this.createChild = createChild
     this.recycleAfter = Math.max(1, Math.floor(recycleAfter))
+    const count = Math.min(4, Math.max(1, Math.floor(maxConcurrency)))
+    this.slots = Array.from({ length: count }, () => ({ jobs: 0, children: new Map() }))
+  }
+
+  get concurrency(): number {
+    return this.slots.length
   }
 
   run(request: WorkerRequest, timeoutMs: number, signal?: AbortSignal, onProgress?: (progress: NativeProgress) => void, policy?: WorkerPolicy): Promise<IsolatedResult> {
@@ -61,12 +87,14 @@ export class IsolatedEnginePool {
 
   dispose() {
     const error = new Error('Isolated engine pool closed')
-    if (this.active) this.finish(undefined, error)
+    for (const slot of this.slots) {
+      if (slot.active) this.finish(slot, undefined, error)
+      this.retire(slot)
+    }
     for (const lease of this.queue.splice(0)) {
       this.cleanup(lease)
       lease.reject(error)
     }
-    this.retire()
   }
 
   private cleanup(lease: Lease) {
@@ -74,19 +102,21 @@ export class IsolatedEnginePool {
     lease.signal?.removeEventListener('abort', lease.abort)
   }
 
-  private retire() {
-    clearTimeout(this.idle)
-    this.worker?.terminate()
-    for (const child of this.children.values()) child.terminate()
-    this.children.clear()
-    this.worker = undefined
-    this.lane = undefined
-    this.jobs = 0
+  private retire(slot: Slot) {
+    clearTimeout(slot.idle)
+    slot.idle = undefined
+    slot.worker?.terminate()
+    for (const child of slot.children.values()) child.terminate()
+    slot.children.clear()
+    slot.worker = undefined
+    slot.lane = undefined
+    slot.jobs = 0
   }
 
   private cancel(lease: Lease, error: unknown) {
-    if (lease === this.active) {
-      this.finish(undefined, error)
+    const slot = this.slots.find(item => item.active === lease)
+    if (slot) {
+      this.finish(slot, undefined, error)
       this.pump()
     } else {
       this.queue = this.queue.filter(item => item !== lease)
@@ -95,87 +125,110 @@ export class IsolatedEnginePool {
     }
   }
 
-  private finish(result?: IsolatedResult, error?: unknown) {
-    const lease = this.active
+  private finish(slot: Slot, result?: IsolatedResult, error?: unknown) {
+    const lease = slot.active
     if (!lease) return
-    this.active = undefined
+    slot.active = undefined
     this.cleanup(lease)
     if (error !== undefined) {
-      this.retire()
+      this.retire(slot)
       lease.reject(error)
     } else {
-      this.jobs++
+      slot.jobs++
       lease.resolve(result!)
       // Native heaps cannot shrink. Bound retention even after successful jobs.
-      if (this.jobs >= (lease.policy?.recycleAfter ?? this.recycleAfter)) this.retire()
+      if (slot.jobs >= (lease.policy?.recycleAfter ?? this.recycleAfter)) this.retire(slot)
     }
   }
 
+  private pickSlot(lane: WorkerPolicy['lane'] | undefined): Slot | undefined {
+    const free = this.slots.filter(slot => !slot.active)
+    if (!free.length) return undefined
+    // Prefer an already-warm worker on the same lane, then an unused slot, then any idle slot.
+    return (
+      free.find(slot => slot.worker && slot.lane === lane)
+      ?? free.find(slot => !slot.worker)
+      ?? free[0]
+    )
+  }
+
   private pump() {
-    if (this.active) return
-    clearTimeout(this.idle)
-    const lease = this.queue.shift()
-    if (!lease) {
-      this.idle = setTimeout(() => this.retire(), this.idleMs)
-      return
+    while (this.queue.length > 0) {
+      const next = this.queue[0]
+      // Pyodide carries ~150 MiB per sandbox; keep python jobs serialized across slots
+      // so parallel solver slots never multiply Pyodide memory footprint.
+      if (next.request.kind === 'python' && this.slots.some(slot => slot.active?.request.kind === 'python')) {
+        break
+      }
+      const slot = this.pickSlot(next.policy?.lane)
+      if (!slot) break
+      const lease = this.queue.shift()!
+      this.dispatch(slot, lease)
     }
-    if (this.worker && this.lane !== lease.policy?.lane) this.retire()
-    this.lane = lease.policy?.lane
-    this.active = lease
+    for (const slot of this.slots) {
+      if (!slot.active && slot.worker && !slot.idle) {
+        slot.idle = setTimeout(() => this.retire(slot), this.idleMs)
+      }
+    }
+  }
+
+  private dispatch(slot: Slot, lease: Lease) {
+    clearTimeout(slot.idle)
+    slot.idle = undefined
+    if (slot.worker && slot.lane !== lease.policy?.lane) this.retire(slot)
+    slot.lane = lease.policy?.lane
+    slot.active = lease
     clearTimeout(lease.timer)
     lease.timer = setTimeout(() => this.cancel(lease, new Error('Isolated job deadline exceeded')), lease.timeoutMs)
     try {
-      const worker = this.worker ??= this.create()
+      const worker = slot.worker ??= this.create()
       worker.onmessage = ({ data }: MessageEvent<WorkerResponse | ChildCommand>) => {
-        if (worker !== this.worker) return
+        if (worker !== slot.worker) return
         if ('channel' in data && data.channel === 'child') {
-          try { this.childCommand(worker, data) }
-          catch (error) { this.finish(undefined, error); this.pump() }
+          try { this.childCommand(slot, worker, data) }
+          catch (error) { this.finish(slot, undefined, error); this.pump() }
           return
         }
         if ('progress' in data) { lease.onProgress?.(data.progress); return }
         if ('error' in data) {
           const error = Object.assign(new Error(data.error), data)
           if (data.retire === false) {
-            // A user-level Python/validation failure leaves the native engine
-            // healthy, but repeated retries still grow the Wasm heap. Count the
-            // attempt so recycleAfter applies to both success and failure paths.
-            this.active = undefined
+            slot.active = undefined
             this.cleanup(lease)
-            this.jobs += 1
-            if (this.jobs >= (lease.policy?.recycleAfter ?? this.recycleAfter)) this.retire()
+            slot.jobs += 1
+            if (slot.jobs >= (lease.policy?.recycleAfter ?? this.recycleAfter)) this.retire(slot)
             lease.reject(error)
-          } else this.finish(undefined, error)
+          } else this.finish(slot, undefined, error)
         }
-        else if ('result' in data) this.finish(data.result)
+        else if ('result' in data) this.finish(slot, data.result)
         this.pump()
       }
       worker.onerror = event => {
-        if (worker !== this.worker) return
-        this.finish(undefined, new Error(event.message || 'Isolated engine failed'))
+        if (worker !== slot.worker) return
+        this.finish(slot, undefined, new Error(event.message || 'Isolated engine failed'))
         this.pump()
       }
       worker.onmessageerror = () => {
-        if (worker !== this.worker) return
-        this.finish(undefined, new Error('Could not read isolated results'))
+        if (worker !== slot.worker) return
+        this.finish(slot, undefined, new Error('Could not read isolated results'))
         this.pump()
       }
       worker.postMessage(lease.request, [lease.request.bytes.buffer])
     } catch (error) {
-      this.finish(undefined, error)
+      this.finish(slot, undefined, error)
       this.pump()
     }
   }
 
-  private childCommand(owner: Worker, command: ChildCommand) {
+  private childCommand(slot: Slot, owner: Worker, command: ChildCommand) {
     if (!Number.isSafeInteger(command.id) || command.id < 1) throw new Error('Invalid child worker identity')
     if (command.type === 'open') {
-      if (!this.active || !this.createChild || this.children.has(command.id) || this.children.size >= 2 ||
+      if (!slot.active || !this.createChild || slot.children.has(command.id) || slot.children.size >= 2 ||
           !['python', 'program'].includes(command.kind)) throw new Error('Invalid child worker creation')
       const child = this.createChild(command.kind)
-      this.children.set(command.id, child)
+      slot.children.set(command.id, child)
       const reply = (message: ChildReply) => {
-        if (this.worker !== owner) return
+        if (slot.worker !== owner) return
         const data = 'data' in message ? message.data as { files?: Array<{ data?: unknown }> } | null : null
         const files = data?.files
         const transfer = Array.isArray(files)
@@ -188,11 +241,11 @@ export class IsolatedEnginePool {
       child.onerror = event => reply({ channel: 'child', id: command.id, type: 'error', message: event.message || 'Child worker failed' })
       child.onmessageerror = () => reply({ channel: 'child', id: command.id, type: 'error', message: 'Invalid child worker message' })
     } else if (command.type === 'close') {
-      this.children.get(command.id)?.terminate()
-      this.children.delete(command.id)
+      slot.children.get(command.id)?.terminate()
+      slot.children.delete(command.id)
     } else {
-      const child = this.children.get(command.id)
-      if (!child || !this.active) throw new Error('Child worker is unavailable')
+      const child = slot.children.get(command.id)
+      if (!child || !slot.active) throw new Error('Child worker is unavailable')
       child.postMessage(command.data, command.transfer ?? [])
     }
   }

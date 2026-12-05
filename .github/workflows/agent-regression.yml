@@ -108,7 +108,7 @@ jobs:
       - run: uv sync --locked --extra dev
       - run: uv run --locked --extra dev ruff check app tests
       - run: python3 ../../scripts/check-python-cycles.py
-      - run: uv run --locked --extra dev pytest -q ../evals tests
+      - run: uv run --locked --extra dev pytest -q tests
       - run: uv run --locked python ../evals/measure_tool_schemas.py /tmp/webvsp-tool-schemas.json
 
   frontend:

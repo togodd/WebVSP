@@ -54,6 +54,34 @@ class NativeOptions(Strict):
 
     @model_validator(mode="after")
     def manual_reference_dimensions(self):
+        if self.inputs and self.analysis in {'vspaero_sweep', 'vspaero_stability'}:
+            merged = dict(self.settings or {})
+            leftover = {}
+            alpha_vals: dict[str, float] = {}
+            for key, spec in self.inputs.items():
+                if spec.type in ('int', 'double') and len(spec.values) == 1:
+                    val = float(spec.values[0])
+                    if key in ('AlphaStart', 'AlphaEnd', 'AlphaNpts'):
+                        alpha_vals[key] = val
+                    elif key in ('MachEnd', 'MachNpts', 'ReCrefEnd', 'ReCrefNpts', 'BetaEnd', 'BetaNpts'):
+                        if key.endswith('Npts') and int(val) != 1:
+                            leftover[key] = spec
+                    elif key not in merged:
+                        merged[key] = val
+                else:
+                    leftover[key] = spec
+            if alpha_vals and self.conditions is None and 'AlphaStart' in alpha_vals:
+                a0 = alpha_vals['AlphaStart']
+                a1 = alpha_vals.get('AlphaEnd', a0)
+                an = int(alpha_vals.get('AlphaNpts', 1))
+                self.conditions = AlphaSweep(alpha_start_deg=a0, alpha_end_deg=a1, alpha_points=an)
+            if leftover:
+                raise ValueError(
+                    'VSPAERO sweep/stability uses options.settings (numeric map), options.conditions, and '
+                    'options.flight_grid instead of options.inputs: ' + ', '.join(sorted(leftover))
+                )
+            self.settings = merged or self.settings
+            self.inputs = {}
         if self.mode_id and self.analysis not in {"vspaero_sweep", "vspaero_stability", "comp_mass", "parasite_drag", "wave_drag", "planar_slice", "degen_geom"}:
             raise ValueError("This analysis does not expose native Mode selection")
         if self.settings and self.analysis in {'vspaero_sweep', 'vspaero_stability'}:
@@ -81,7 +109,11 @@ class NativeOptions(Strict):
                      'DeltaTemp', 'Temperature', 'Pressure', 'Density', 'DynaVisc',
                      'SpecificHeatRatio', 'KineVisc', 'Mach', 'Re_L', 'RefFlag', 'Sref', 'RecomputeGeom'}
             if unknown := set(self.settings) - known:
-                raise ValueError('Unknown ParasiteDrag settings: ' + ', '.join(sorted(unknown)))
+                raise ValueError(
+                    'Unknown ParasiteDrag settings: ' + ', '.join(sorted(unknown))
+                    + '. Allowed keys include LengthUnit (2=m), VelocityUnit (1=m/s), AltLengthUnit (2=m), '
+                    + 'Vinf, Altitude, Density, Mach, Sref, RefFlag, GeomSet.'
+                )
         if self.settings and any(key in self.settings for key in ("Sref", "bref", "cref")):
             ref_flag = self.settings.get("RefFlag")
             if ref_flag is None:

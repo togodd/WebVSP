@@ -1,5 +1,6 @@
-/** High-density Project Engineering Ledger view (5 coupled conceptual design objects). */
-import type { LedgerStatus, ProjectLedger } from '../transport/ledgerClient'
+/** High-density Project Engineering Ledger view (5 coupled conceptual design objects + decision SVGs). */
+import type { LedgerStatus, LedgerVerifiedCandidate, ProjectLedger } from '../transport/ledgerClient'
+import { CgStaticMarginSvg, ConstraintEnvelopeSvg, TradeoffComparisonView } from './LedgerCharts'
 import './ledger.css'
 
 const STATUS_LABELS: Record<LedgerStatus, [string, string]> = {
@@ -22,11 +23,17 @@ export function LedgerPanel({
   ledger,
   loading,
   onRefresh,
+  onPreviewCandidate,
+  onFocusGeom,
+  onOpenAdb,
   l,
 }: {
   ledger: ProjectLedger | null
   loading: boolean
   onRefresh: () => void
+  onPreviewCandidate?: (candidateRef: string) => Promise<void>
+  onFocusGeom?: (geomId: string) => Promise<void>
+  onOpenAdb?: (cand: LedgerVerifiedCandidate) => Promise<void>
   l: (cn: string, en: string) => string
 }) {
   const specs = Object.values(ledger?.specs ?? {})
@@ -37,6 +44,7 @@ export function LedgerPanel({
   const env = ledger?.constraint_envelope ?? null
   const mc = ledger?.mission_closure ?? null
   const curves = ledger?.external_curves ?? []
+  const tradeoff = ledger?.tradeoff ?? null
 
   return (
     <div className="wb-ledger" data-testid="wb-ledger-panel">
@@ -180,6 +188,7 @@ export function LedgerPanel({
               <div><dt>{l('中性点 Xnp', 'Xnp')}</dt><dd><code>{fmt(wb.neutral_point_m)} m</code></dd></div>
               <div><dt>{l('最小静裕度', 'Min SM')}</dt><dd><code>{wb.min_static_margin != null ? `${(wb.min_static_margin * 100).toFixed(2)}%` : '—'}</code></dd></div>
             </dl>
+            <CgStaticMarginSvg wb={wb} l={l} />
             {wb.reason && <p className="wb-led-reason">{wb.reason}</p>}
           </>
         ) : <p className="wb-note">{l('需要 MassProp 基准与装载工况。', 'Requires MassProp baseline and load cases.')}</p>}
@@ -187,15 +196,27 @@ export function LedgerPanel({
 
       <section className="wb-led-card" data-testid="wb-ledger-envelope">
         <div className="wb-led-card-head">
-          <span>5. {l('约束包线与任务闭合 (AeroSandbox)', 'Constraint Envelope & Mission Closure')}</span>
-          <Pill status={mc?.status ?? env?.status} l={l} />
+          <span>5. {l('约束包线、灵敏度与多候选权衡 (AeroSandbox)', 'Constraint Envelope, AD & Tradeoff')}</span>
+          <Pill status={mc?.status ?? env?.status ?? tradeoff?.status} l={l} />
         </div>
         <dl className="wb-led-kv">
           <div><dt>{l('Raymer T/W-W/S', 'Raymer T/W-W/S')}</dt><dd>{env ? <Pill status={env.status} l={l} /> : '—'}</dd></div>
           <div><dt>{l('任务能量闭合', 'Mission Energy')}</dt><dd>{mc ? <code>{fmt(mc.energy_wh)} / {fmt(mc.available_after_reserve_wh)} Wh</code> : '—'}</dd></div>
           {mc?.margin_wh != null && <div><dt>{l('能量余量', 'Energy Margin')}</dt><dd><code>{mc.margin_wh >= 0 ? '+' : ''}{fmt(mc.margin_wh)} Wh</code></dd></div>}
-          {env?.aerosandbox_version && <div><dt>AeroSandbox</dt><dd><code>v{env.aerosandbox_version}</code></dd></div>}
+          {(env?.aerosandbox_version || tradeoff?.aerosandbox_version) && (
+            <div><dt>AeroSandbox</dt><dd><code>v{env?.aerosandbox_version ?? tradeoff?.aerosandbox_version}</code></dd></div>
+          )}
         </dl>
+        {env && <ConstraintEnvelopeSvg envelope={env} buildup={buildup} l={l} />}
+        {tradeoff && (
+          <TradeoffComparisonView
+            tradeoff={tradeoff}
+            onPreviewCandidate={onPreviewCandidate}
+            onFocusGeom={onFocusGeom}
+            onOpenAdb={onOpenAdb}
+            l={l}
+          />
+        )}
         {(mc?.reason || env?.reason) && <p className="wb-led-reason">{mc?.reason || env?.reason}</p>}
       </section>
     </div>

@@ -42,6 +42,10 @@ def build_router() -> APIRouter:
     def screen_ledger(project_id: str, body: dict[str, Any], request: Request) -> dict[str, Any]:
         return _run(lambda: _service(request).screen(project_id, body))
 
+    @router.post("/ledger/tradeoff")
+    def tradeoff_ledger(project_id: str, body: dict[str, Any], request: Request) -> dict[str, Any]:
+        return _run(lambda: _service(request).tradeoff(project_id, body))
+
     @router.post("/ledger/bind")
     def bind_ledger(project_id: str, body: dict[str, Any], request: Request) -> dict[str, Any]:
         return _run(lambda: _service(request).bind(project_id, body))

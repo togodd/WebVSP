@@ -11,7 +11,8 @@ def finite(value):
 
 
 def match(left, right):
-    return finite(left) and finite(right) and isclose(left, right, rel_tol=1e-6, abs_tol=1e-8)
+    # VSPAERO .stab/.polar ASCII fields print 5-7 significant digits (e.g. -1.85e-5 vs -1.8457e-5).
+    return finite(left) and finite(right) and isclose(left, right, rel_tol=1e-4, abs_tol=1e-6)
 
 
 def scalar(value):
@@ -73,10 +74,27 @@ def static_margin(record, reference, flow, aft_cg):
         "ycg": "FC_Ycg_", "zcg": "FC_Zcg_", "mach": "FC_Mach_", "alpha_deg": "FC_AoA_",
         "beta_deg": "FC_Beta_", "reynolds": "FC_ReCref_", "vinf": "FC_Vinf_", "rho": "FC_Rho_",
     }
-    if (len(points) != 1 or len(histories) < 7 or
+    if (not points or len(histories) < 7 * len(points) or
             any(not standard_convergence(row.get("max_log10_residual")) for row in histories)):
-        raise ValueError("Static margin requires a converged base case and six perturbations")
-    fields = points[0].get("fields") or {}
+        raise ValueError(
+            "Static margin requires a converged base case and six perturbations per alpha point "
+            "(run vspaero_stability with conditions={'alpha_start_deg': alpha, 'alpha_end_deg': alpha, 'alpha_points': 1})."
+        )
+    if len(points) == 1:
+        selected = points[0]
+    else:
+        target_alpha = flow.get("alpha_deg")
+        selected = next(
+            (p for p in points if match(scalar((p.get("fields") or {}).get("FC_AoA_")), target_alpha)),
+            None,
+        )
+        if selected is None:
+            alphas = [scalar((p.get("fields") or {}).get("FC_AoA_")) for p in points]
+            raise ValueError(
+                f"Stability receipt has alpha points {alphas}, none matching buildup alpha_deg={target_alpha}; "
+                "run vspaero_stability with alpha_points=1 at the buildup alpha."
+            )
+    fields = selected.get("fields") or {}
     effective = (record.get("effective_inputs") or {}).get("sweep") or {}
     observed = {key: scalar(fields.get(native)) for key, native in normalized.items()}
     for key, name in {"reynolds": "ReCref", "vinf": "Vinf", "rho": "Rho"}.items():

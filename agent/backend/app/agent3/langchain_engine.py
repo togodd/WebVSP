@@ -1,16 +1,17 @@
-"""Application composition for LangChain and the browser execution adapter."""
-from app.agent3.engine_executor import BrowserWasmExecutor, EngineExecutor
+"""Application composition for LangChain and the browser/native execution adapters."""
+from app.agent3.engine_executor import EngineExecutor, build_engine_executor
 from app.agent3.run_coordinator import RunCoordinator
 
 
 class LangChainRuntime(RunCoordinator):
     def __init__(self, state, store):
         super().__init__(state, store)
-        self._browser_executor = BrowserWasmExecutor(self)
+        self._executor = build_engine_executor(self)
+        self._browser_executor = self._executor.browser
 
     @property
     def executor(self) -> EngineExecutor:
-        return self._browser_executor
+        return self._executor
 
     def bind_browser(self, thread, run_id: str) -> None:
         self._browser_binding = True

@@ -20,13 +20,19 @@ TARGET_LINK_OPTIONS( vsp_wasm_smoke PRIVATE -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE
 # VSPAERO's programs, run by the page in workers when OpenVSP "starts" them (WebProcess.h):
 # each an ES module exporting a factory; every run gets a fresh instance (like a process).
 #   const p = await createProgram({ noInitialRun: true, print, printErr }); p.FS...; p.callMain(args)
+# Enable 128-bit WASM SIMD explicitly on solver and engine targets so incremental builds
+# pick up vectorization even when toolchain init flags were cached earlier.
+IF( TARGET vspaero_lib )
+    TARGET_COMPILE_OPTIONS( vspaero_lib PRIVATE -O3 -msimd128 )
+ENDIF()
 FOREACH( prog vspaero vsploads )
     IF( TARGET ${prog} )
+        TARGET_COMPILE_OPTIONS( ${prog} PRIVATE -O3 -msimd128 )
         SET_TARGET_PROPERTIES( ${prog} PROPERTIES SUFFIX .js )
         SET_PROPERTY( TARGET ${prog} APPEND PROPERTY LINK_OPTIONS
             -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createProgram
             -sENVIRONMENT=worker -sINVOKE_RUN=0 -sEXIT_RUNTIME=1 -sFORCE_FILESYSTEM=1
-            -O3 -sASSERTIONS=0
+            -O3 -msimd128 -sASSERTIONS=0
             # VSPAERO has large static arrays (~70 MB).
             -sINITIAL_MEMORY=128MB -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=1536MB -sSTACK_SIZE=16MB
             -sPTHREAD_POOL_SIZE=1
@@ -78,12 +84,13 @@ ADD_EXECUTABLE( vsp_wasm ${VSP_ENGINE_SOURCES} )
 ADD_EXECUTABLE( vsp_worker ${VSP_ENGINE_SOURCES} )
 SET_TARGET_PROPERTIES( vsp_worker PROPERTIES OUTPUT_NAME vsp_worker SUFFIX .js )
 TARGET_INCLUDE_DIRECTORIES( vsp_worker PRIVATE ${VSP_WASM_INCLUDES} )
+TARGET_COMPILE_OPTIONS( vsp_worker PRIVATE -msimd128 )
 TARGET_LINK_LIBRARIES( vsp_worker Eigen3::Eigen ${VSP_LIBRARIES_API_FIRST} )
 IF( WEBVSP_PRODUCTION_BUILD )
     TARGET_COMPILE_DEFINITIONS( vsp_worker PRIVATE WEBVSP_PRODUCTION_BUILD )
 ENDIF()
 TARGET_LINK_OPTIONS( vsp_worker PRIVATE
-    -lembind -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createVspModule
+    -lembind -msimd128 -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createVspModule
     -sENVIRONMENT=worker -sPROXY_TO_PTHREAD=1 -sPTHREAD_POOL_SIZE=1
     -sINITIAL_MEMORY=128MB -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=1GB -sSTACK_SIZE=8MB
     -sEXPORTED_RUNTIME_METHODS=FS,PThread --profiling-funcs )
@@ -98,6 +105,7 @@ IF( WEBVSP_PARM_REENTRY_TEST )
 ENDIF()
 SET_TARGET_PROPERTIES( vsp_wasm PROPERTIES OUTPUT_NAME vsp SUFFIX .js )
 TARGET_INCLUDE_DIRECTORIES( vsp_wasm PRIVATE ${VSP_WASM_INCLUDES} )
+TARGET_COMPILE_OPTIONS( vsp_wasm PRIVATE -msimd128 )
 IF( NOT VSP_NO_GRAPHICS )
     # With OpenVSP's GUI (FLTK on its headless platform), mirrored to the page.
     TARGET_COMPILE_DEFINITIONS( vsp_wasm PRIVATE VSP_WASM_GUI=1 )
@@ -109,7 +117,7 @@ ELSE()
     TARGET_LINK_LIBRARIES( vsp_wasm Eigen3::Eigen ${VSP_LIBRARIES_API_FIRST} )
 ENDIF()
 TARGET_LINK_OPTIONS( vsp_wasm PRIVATE
-    -lembind
+    -lembind -msimd128
     -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createVspModule
     -sENVIRONMENT=web,worker
     -sPROXY_TO_PTHREAD=1 -sPTHREAD_POOL_SIZE=2

@@ -342,6 +342,7 @@ int ProcessUtil::ForkCmd( const string &path, const string &cmd, const vector<st
     }
 #endif
 
+#ifndef VSP_NO_GRAPHICS
     // Attempt at forking has taken less than one second, so delay to make up for it.  This gives the monitor thread
     // a fair chance to connect.  Threads that terminate too quickly do not get their output captured because they
     // terminate before the monitor is working.  Delay occurs before the output pipe is closed.
@@ -351,6 +352,7 @@ int ProcessUtil::ForkCmd( const string &path, const string &cmd, const vector<st
     {
         SleepForMilliseconds( 1000.0 * ( tmin - telapsed ) );
     }
+#endif
 
 #ifdef WIN32
     CloseHandle( m_StdoutPipe[PIPE_WRITE] );
@@ -558,7 +560,7 @@ string ProcessUtil::PrettyCmd( const string &path, const string &cmd, const vect
 void MonitorProcess( FILE * logFile, ProcessUtil *process, const string &msgLabel )
 {
     // ==== MonitorSolverProcess ==== //
-    int bufsize = 1000;
+    int bufsize = 16384;
     char *buf;
     buf = ( char* ) malloc( sizeof( char ) * ( bufsize + 1 ) );
     if ( !buf )
@@ -588,8 +590,10 @@ void MonitorProcess( FILE * logFile, ProcessUtil *process, const string &msgLabe
                 }
             }
         }
-
-        SleepForMilliseconds( 100 );
+        else if ( runflag )
+        {
+            SleepForMilliseconds( 10 );
+        }
         runflag = process->IsRunning();
     }
 
