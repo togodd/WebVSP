@@ -1,15 +1,16 @@
-# WebVSP × OpenVSP Agent 平台架构与实施计划（v4.0 · 全栈引擎贯通、通用多物理概念设计与极简 E2E 版）
+# WebVSP × OpenVSP Agent 平台架构与实施计划（v4.1 · 全栈引擎贯通、通用多物理概念设计与极简 E2E 版）
 
 **平台目标**：从第一性原理打造通用、专业、低耦合高内聚、且与 WebVSP 传统 OpenVSP 3.55.0 深度融合的 AI 赋能飞机概念设计平台。浏览器中的 **OpenVSP 3.55.0 C++/WASM 引擎、FLTK 镜像、3D 视口、VSPAERO ADB 查看器、Pyodide Python WASM 控制台**，可选的 **Linux 原生多核 OpenMP Sidecar**，以及后端 **极简 CodeAct Agent（≤ 9 工具 / ≤ 9 KB）** 构成统一全栈系统：不造轮子、不绑死机型、全栈释放原生引擎与开源航空生态能力，验证体系彻底收口为真实端到端 E2E。
 
-## 进展基线（截至 2026-12-05）
+## 进展基线（截至 2026-12-06，HEAD = `abe667de`）
 
 - **`2ed4a08b`（Phase 0 + Phase 1）**：清债 −2 万行、传统界面双向融合、原子事务 Rebase 与安全撤回、断连与 Docker 重启持久化。
 - **`52a6538a`（Phase 2）**：共享 `vspkit` 强化、`python_api` 自省、交付卡与传统 Python 控制台一键互通、`LinkMgr`/`AdvLinkMgr` 环检测。
 - **`f64349d0`（Step 1）**：六边形解耦（`EngineExecutor` Port、`AnalysisCodec`、上帝类拆解）、9 工具 / 11.95 KB、传统 FLTK `.polar` 纳管对比、`ambiance`+`pint`、95.8% 冗余测试清理与真实 LLM 现场校准。
 - **`1cb328e5`（Step 2）**：C++/WASM 解除 `UseModeFlag=0` 并新增 `agentParmSnapshot`/`agentVspaeroMeta`/`focusGeomEditor`（全仓零 `.vsp3` XML 抓取）；Project 级 5 对象工程账本（`SCHEMA_VERSION=4`）以 `design_ledger` 取代 `task_update`；引入后端 headless `AeroSandbox 4.2.10` 删除 18 个手写 `app/engineering/` 文件。
 - **`ba2906c5`（Step 3）**：浏览器 WASM `-msimd128`（6,012 SIMD 指令）+ WorkerPool 并行 + 快照句柄复用；Linux 原生 OpenMP Sidecar（修复上游 `ProcessUtil.cpp` 无头管道瓶颈，5-AoA 实测 540 ms、较 WASM 提速 **13.32×**、数值差 `0`）；`AeroSandbox` 反向 AD 敏感度 + 2D Pareto + 纯 SVG [LedgerCharts.tsx](../../web/frontend/src/agent/ui/LedgerCharts.tsx)；清理 `agent/evals/` 12 份历史旧评测；E2E-4 与真实大模型双候选权衡闭环通过。
-- **Step 4（已完成）**：从 OpenVSP 原生 `ResultsMgr` 零损耗直出 `MassProp`（6 惯量分量 `Ixx..Iyz` + 部件明细）、`VSPAERO_Load`（展向载荷与翼根弯矩系数）与 `VSPAERO_Stab`（静/阻尼/舵面导数）；C++/WASM 新增 `liveApiBatch` + `vk.batch()`（批量写往返压缩 13.0×）；1,545L `vspkit.py` 拆分为 8 个 ≤ 291L 模块并原生兼容 AeroSandbox Kulfan CST；739L `vsp_runner.py` 拆分为 8 个 ≤ 341L 模块并使 `NativeOpenVspExecutor` 覆盖全部 15 项分析与 6 类核心操作实现双端 100% 能力对等。
+- **`43c939cc`（Step 4）**：从 OpenVSP 原生 `ResultsMgr` 零损耗直出 `MassProp`（6 惯量分量 `Ixx..Iyz` + 部件明细）、`VSPAERO_Load`（展向载荷与翼根弯矩系数）与 `VSPAERO_Stab`（静/阻尼/舵面导数）；C++/WASM 新增 `liveApiBatch` + `vk.batch()`（批量写往返压缩 13.0×）；1,545L `vspkit.py` 拆分为 8 个 ≤ 291L 模块并原生兼容 AeroSandbox Kulfan CST；739L `vsp_runner.py` 拆分为 8 个 ≤ 341L 模块并使 `NativeOpenVspExecutor` 覆盖全部 15 项分析与 6 类核心操作实现双端 100% 能力对等。
+- **`abe667de`（Step 5）**：拆分 `screening.py` 为 5 个高内聚模块（`sizing` / `sizing_opti` / `airfoil_2d` / `loads_weight` / `stability_dynamics`，全部 ≤ 341L），统一支持纯电 / 燃油（喷气、涡桨、活塞 Breguet）/ eVTOL 双 `ModeMgr` 与跨超声速 `WaveDrag`；接入 `asb.Opti()` IPOPT 连续优化、`NeuralFoil 0.3.3`→CST、Raymer/Roskam Class II 重量 + CG 游移 + FAR-23/25 $V-n$（耦合 `VSPAERO_Load` 翼根弯矩）与 `scipy.linalg.eig` 4 阶 5 模态（MIL-F-8785C 评级 + 舵面配平）；拆分扩展 6 个纯 SVG 决策图并跑通真实 3 构型与实盘 LLM 试点（9 工具 / 11,955 B）。
 
 相关边界与决策：[WebVSP 模块边界](../../AGENTS.md) · [架构地图](../architecture/map.md) · [架构决策](../architecture/decisions.md)
 
@@ -96,20 +97,21 @@ flowchart TB
 
 ---
 
-### Step 6 · 深度架构瘦身 + Agent 上下文工程 & 人机协同交付闭环
+### Step 6 · 深度架构瘦身 + LLM 轮次/延迟压缩 + 人机协同与评审包交付（v4.1 细化）
 
-**为什么现在做**：Step 4–5 把核心物理与全栈能力拉满后，需要清掉前两代遗留的双层工具转接、死 Op 与大文件，并补齐真实工程师日常工作流中最关键的三件事：**人工改模自动增量感知**、**设计树分支/回滚** 与 **一键设计评审工程包交付**。
+**为什么现在做**：Step 4–5 已把原生引擎与通用航空多物理闭环做实，但真实 LLM 试点暴露出两大关键工程瓶颈：① 历史死 Op 与 `design/tools.py → model_tools.py` 双层包装占用近半数 Schema（`vsp_inspect` 2,918 B + `vsp_edit` 2,839 B），导致模型频繁调用 `tool_contract` / `python_api` 探查签名，且多分析与账本计算被迫串行逐轮往返（19 分钟尚未跑完收尾）；② 真实工程师日常迭代仍缺“人工改模增量感知”“设计树分支回滚”与“一键设计评审工程包交付”。
 
-| 子项 | 做什么（低耦合高内聚 + Anthropic Context Engineering） | 减法与约束 |
+| 子项 | 做什么（低耦合高内聚 + Tool Consolidation + Context Engineering） | 减法与约束 |
 | --- | --- | --- |
-| **6A · 消灭双层工具转接与历史死代码** | ① 删除 [operation_schemas.py](../../agent/backend/app/agent3/design/operation_schemas.py) 中不再暴露给 `vsp_edit` 的历史建模 Op（`AddFeaStruct`、`ModifiedFourProfile`、`VktProfile`、`RescaleWing`、`AddGeometry`、`SetAirfoil` 等）及配套死 readback 校验（[validation.py](../../agent/backend/app/agent3/design/validation.py)）；<br>② 取消 [design/tools.py](../../agent/backend/app/agent3/design/tools.py) → [model_tools.py](../../agent/backend/app/agent3/model_tools.py) 的双层工具名转接，直接以 9 个公开工具作为单一定义源，将总 Schema 从 11.9 KB 压缩至 **≤ 9 KB**；<br>③ 合并 `agent3/engineering/` 与 `agent3/design/` 的重叠检视与契约；拆分 [skills.py](../../agent/backend/app/agent3/skills.py)（782L → `skill_registry / skill_parser / skill_custom`）与前端 [useAgentThread.ts](../../web/frontend/src/agent/workbench/useAgentThread.ts)（717L → `threadStream / threadActions / useAgentThread`）。 | 所有模块严格遵循单文件 ≤ 350L 软上限；保持 `check-python-cycles.py` 与前端 `check:cycles` 为 0 环依赖。 |
+| **6A · 工具面减脂 + 单次并行全套分析批处理 + 模块瘦身** | ① **清理死代码与双层转接**：删除 [operation_schemas.py](../../agent/backend/app/agent3/design/operation_schemas.py)（527L）中未暴露给 `vsp_edit` 的历史建模 Op 及配套死校验（[validation.py](../../agent/backend/app/agent3/design/validation.py) 460L）；消除 [design/tools.py](../../agent/backend/app/agent3/design/tools.py) → [model_tools.py](../../agent/backend/app/agent3/model_tools.py)（497L）双层 Schema 转接，以 9 个公开工具作为单一定义源，将总 Schema 从 11,955 B 压缩至 **≤ 9,000 B**；<br>② **Tool Consolidation（压缩 LLM 轮次）**：扩展现有 `vsp_analyze` 支持在同一冻结快照上**单次调用并行执行多模态列表**（如 `analyses: ["comp_mass", "parasite_drag", "vspaero_sweep", "vspaero_stability"]` + 可选 `wave_drag`），在浏览器 WorkerPool / Native Sidecar 并行求解并返回统一摘要；支持 `design_ledger` 单次调用完成 `buildup + dynamics` 联动合成，将 6–7 轮串行往返压缩至 **1 次调用**；<br>③ **消除无效探查 + 顺手补齐**：在 `agent/skills/` 前置极简非机型绑死的《多物理闭环调用速查》（精确参数键名、CST/ModeMgr/`vk.batch()` 惯用法）；在 [sizing_opti.py](../../agent/backend/app/engineering/sizing_opti.py) 燃油分支补充 `bsfc_kg_kw_hr`（涡桨/活塞）等效 TSFC 换算；合并 `agent3/engineering/`（1,465L）与 `agent3/design/` 重复代码，拆分 [skills.py](../../agent/backend/app/agent3/skills.py)（782L）与前端 [useAgentThread.ts](../../web/frontend/src/agent/workbench/useAgentThread.ts)（717L）。 | 公开工具仍锁死 **≤ 9 个**、总 Schema **≤ 9,000 B**、`unavailable_actions == []`；新建/拆分文件严格 ≤ 350L，Python & TS 保持 0 环依赖。 |
 | **6B · 人工改模自动增量感知（FLTK / 3D ↔ Agent）** | 在前端监听传统 FLTK 镜像 / 3D 视口的参数与拓扑变更，利用 Step 2 已落地的原生 `agentParmSnapshot` 计算相对上一轮对话的**结构化参数增量 Diff（< 500 B）**，自动随下一条用户消息透传给 Agent；用户手动拖完机翼或改完尾翼安装角后直接追问，Agent 零冗余探测即可精准响应。 | 只传变更项（`(geom, group, parm, old -> new)`）与修订号，绝不塞整棵模型树污染上下文。 |
-| **6C · 设计树血缘 + 复合脚本 + 视觉自检** | ① 为 Ledger 候选增加 `parent_candidate_id` 与变更决策摘要，在 `LedgerPanel` 展示轻量分支树，支持任意分叉对比与一键回滚；<br>② 升级内置 Skills：引导 Agent 采用 **Programmatic Tool Calling**（单次 `vsp_python` 完成「翼型 CST 写入 → 拓扑构建 → `vk.trim()` 配平」），减少 ≥ 50% 往返轮次；大幅改模后通过原生三视图/Cp 渲染做视觉几何干涉自检。 | 复用现有 SQLite 迁移框架（`SCHEMA_VERSION` 平滑升级 + 向后兼容旧库）；严禁引入启发式中间件（绝不复辟 E1–E9）。 |
+| **6C · 设计树血缘 + 复合脚本 + 视觉自检** | ① 为 Ledger 候选增加 `parent_candidate_id` 与变更决策摘要，在 [LedgerPanel.tsx](../../web/frontend/src/agent/ui/LedgerPanel.tsx) 展示轻量分支树，支持任意分叉对比与一键回滚；<br>② 引导 Agent 采用 **Programmatic Tool Calling**（单次 `vsp_python` 完成「CST 写入 → 拓扑构建 → `vk.trim()` 配平」），大幅改模后用原生三视图/Cp 渲染做视觉几何干涉自检。 | 复用现有 SQLite 迁移框架（向后兼容历史库，`test_safe_migrations.py` 全绿）；严禁引入 E1–E9 启发式中间件。 |
 | **6D · 一键导出设计评审工程包** | 在前端交付栏与后端导出路由新增“导出设计评审包（`.zip`）”：零重算直接打包当前采纳候选的 `.vsp3`、`.des`、可复现 `vspkit .py`、选配 CAD（STEP/STL/Cart3D `.tri`）、关键 SVG 图表与自包含 Markdown/HTML 工程评审报告（完整记录任务指标、约束/重量/操稳/Pareto 结果与每项证据 SHA-256 溯源链）。 | 纯聚合既有不可变 Artifact 与 Ledger 快照，不引入额外渲染服务或重型 PDF 依赖。 |
 
 **Step 6 验收标准**：
-- `measure_tool_schemas.py` 实测：**9 工具、总 Schema ≤ 9 KB、`unavailable_actions=[]`**；
-- 端到端实测：用户在 FLTK 镜像手动改动翼展/重心后直接提问，Agent 首轮即识别精确改动值并重算静裕度；分支回滚与评审包导出（含独立引擎复开 `.vsp3` 与运行 `.py`）全通过；
+- `measure_tool_schemas.py` 实测：**9 工具、总 Schema ≤ 9,000 B、`unavailable_actions == []`**；
+- **真实 LLM 端到端全闭环基准（压实延迟）**：使用同一实盘模型（`deepseek-v4.1-flash`）从零跑完完整非纯电概念设计全闭环（`airfoil` → CST 3D 建模 → `vsp_analyze` 并行多模态批处理 → `buildup + loads_weight + dynamics + mission_closure` → 导出设计评审包），独立 OpenVSP 复开 `.vsp3` 校验无误，且**全闭环完整收尾（不再超时）**、有效工具轮次显著压缩；
+- 真实浏览器 E2E：人工在 FLTK 镜像改动翼展/重心后直接追问，Agent 首轮零冗余探测识别精确 Diff；设计树分支对比/回滚与设计评审包 `.zip` 导出并独立复开全通过；
 - 新增单元测试数 = **0**。
 
 ---
