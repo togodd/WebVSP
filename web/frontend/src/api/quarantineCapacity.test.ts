@@ -1,3 +1,4 @@
+/// <reference types="node" />
 import { spawnSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
 import { QuarantineCapacity, type QuarantineReservation } from './quarantineCapacity'

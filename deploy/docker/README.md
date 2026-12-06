@@ -39,6 +39,20 @@ curl 和 Python 3。浏览器冒烟入口是 [browser-smoke.mjs](browser-smoke.m
 | `WEBVSP_EMBED_PROVIDER` | `lexical` 不需要外部服务；其他实现见 Agent 配置 |
 | `WEBVSP_EMBED_BASE_URL` | Docker 中的本机 Ollama 地址可设为 `http://host.docker.internal:11434` |
 | `WEBVSP_AGENT_CORS_ORIGINS` | 逗号分隔来源；同源生产部署不依赖 CORS 放行 |
+| `WEBVSP_ENGINE_EXECUTOR` | 引擎执行路由：`auto`（优先多核 Native Sidecar，不可用时自动回退浏览器 WASM）、`browser` 或 `native` |
+| `WEBVSP_NATIVE_WORKER_URL` | 可选 Native OpenMP Sidecar 地址，如 `http://vsp-worker:8099` |
+| `WEBVSP_NATIVE_NCPU` | Native Sidecar OpenMP 线程数，默认 `8` |
+
+### 可选多核 Native OpenMP Sidecar（`--profile native-worker`）
+
+默认部署无需 Sidecar，所有 OpenVSP/VSPAERO 计算均在浏览器 WASM 沙箱内运行。如需在 Docker 宿主机上启用原生多核 OpenMP 加速与断网续跑：
+
+```sh
+WEBVSP_ENGINE_EXECUTOR=auto WEBVSP_NATIVE_WORKER_URL=http://vsp-worker:8099 \
+  docker compose --profile native-worker up -d --wait
+```
+
+未启用 `--profile native-worker` 或 Sidecar 不可达时，`WEBVSP_ENGINE_EXECUTOR=auto` 自动回退浏览器 WASM 执行端。
 
 Compose 不再覆盖 env 文件中的 provider、reasoning 和 embedding 值。容器路径
 `WEBVSP_AGENT_HOME=/data` 由 Compose 管理。Linux 宿主机映射通过 `host-gateway` 提供。
@@ -96,10 +110,8 @@ Nginx 在所有路径发送 COOP/COEP/CORP；哈希 assets 长期 immutable，WA
 追踪包含 thread/session、WebVSP run、模型/版本与批次元数据；客户端对大附件、二进制和
 凭据字段脱敏/限长。追踪故障不会重试原生写入。
 
-模型获得固定 15 个工具入口，高频入口提供直接类型化参数；`flight_mechanics` 提供约束与任务闭合，`vsp_analyze`
-提供原生质量、气动和操稳，`vsp_python` 在隔离候选中运行。废弃可执行工具已删除，公开项目/证据 API 和历史记录继续保留。
-工程筛选或计算成功不自动证明任务可行、实际质量重心或动态稳定。实时应用、覆盖/删除、
-实时 Python 与预算增加按动作审批；隔离 Python 不修改实时模型。
+模型获得固定 **9 个正交公开工具**（总 Schema ≤ 9,000 B：`vsp_inspect`、`vsp_edit`、`vsp_python`、`vsp_analyze`、`vsp_compare`、`workspace`、`design_ledger`、`knowledge`、`ask_user`）：`vsp_analyze` 支持同快照单次并行多模态批处理，`design_ledger` 统一承载约束包线、NeuralFoil 2D→CST、Class II 重量/$V-n$、4 阶动态模态、IPOPT Pareto 与设计树血缘，`vsp_python` 在隔离候选中运行。
+工程筛选或计算成功不自动证明任务可行、实际质量重心或动态稳定；缺失原生真值时严格阻断为 `unverified`。实时应用、覆盖/删除、实时 Python 与预算增加按动作审批；隔离 Python 不修改实时模型。
 
-E1–E8 分层评估必须使用临时 home、独立端口和串行浏览器上下文；参见
-[评估说明](../../agent/evals/README.md)、[当前平台重构](../../docs/agent-v2/OPENVSP_AGENT_PLATFORM_PLAN_V3.md)。
+端到端验证收口为 4 条零重叠黄金 E2E（`web/frontend/scripts/e2e/e2e-*.mjs`），测试必须使用临时数据目录与独立端口；参见
+[评估说明](../../agent/evals/README.md)、[当前平台规划](../../docs/agent-v2/OPENVSP_AGENT_PLATFORM_PLAN_V3.md)。

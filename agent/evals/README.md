@@ -2,22 +2,23 @@
 
 Maintained guard scripts for the WebVSP Agent platform:
 
-- [`measure_tool_schemas.py`](measure_tool_schemas.py) — Measures the exact wire JSON schema sent to model providers and enforces the platform contract (`<= 9` public tools, `<= 12 KB` compact UTF-8 JSON, `unavailable_actions == []`).
+- [`measure_tool_schemas.py`](measure_tool_schemas.py) — Measures the exact wire JSON schema sent to model providers and enforces the platform contract (`<= 9` public tools, `<= 9,000 B` compact UTF-8 JSON, `unavailable_actions == []`).
 - [`resource_guard.py`](resource_guard.py) — Zero-swap Linux cgroup v2 runner used to isolate full-stack browser/WASM and Docker benchmarks under explicit memory and CPU caps.
 
-## End-to-End Verification Suites
+## Golden End-to-End Verification Suites
 
-Full-stack browser/WASM and Docker acceptance suites live in `web/frontend/scripts/e2e/`:
+All 4 orthogonal, zero-mock E2E suites live in `web/frontend/scripts/e2e/`:
 
-- `browser-smoke.mjs` — Core OpenVSP WASM UI & traditional modeling smoke check.
-- `agent-step2.mjs` — E2E-3 full-stack native Mode, `.des`, 5-object Project Engineering Ledger, coupled invalidation, FLTK `focusGeomEditor` jump, and counterfactual rejections.
-- `agent-step3.mjs` — E2E-4 dual-executor parity & speedup (`BrowserWasmExecutor` SIMD vs Docker `NativeOpenVspExecutor` OpenMP), browser-disconnect survival, `AeroSandbox` AD sensitivity + 2D Pareto ↔ OpenVSP 3D multi-fidelity loop, pure-SVG decision views, and graceful Sidecar-off fallback.
+1. `e2e-modeling-interop.mjs` — Free topology, `AdvLink`/`VarPreset`/`ModeMgr`/`.des`, Kulfan CST airfoil, `vk.batch()`, traditional Python console 1:1 reproduction + independent fresh-WASM reopen, large model inspection (`Boeing_777-9x_ref.vsp3`), and `< 500 B` FLTK/3D manual-edit delta sensing (also serves as the CI Docker smoke check).
+2. `e2e-aero-mdo-ledger.mjs` — Multi-propulsion conceptual loop (electric, fuel turboprop BSFC IPOPT Pareto + AD, supersonic `WaveDrag`, eVTOL dual `ModeMgr`), `NeuralFoil 0.3.3` → CST, Class II weights + CG Potato + FAR-23/25 $V-n$, native `MassProp` (6 inertia terms) + `ParasiteDrag` + `VSPAERO(sweep+stab+lod)` → 4-DOF 5-mode eigenvalues & trim, FLTK `.polar` import, coupled DAG invalidation, `unverified` guard, and all 6 pure-SVG charts in Chromium.
+3. `e2e-dual-executor-resilience.mjs` — Browser WASM vs Linux Native OpenMP Sidecar full-modality numerical parity, mid-solve browser disconnect survival, Docker restart persistence, Design Tree lineage/diff/rollback, and one-click `.zip` review package export + independent `.vsp3` reopen.
+4. `e2e-real-llm-pilot.mjs` — Real LLM provider end-to-end non-electric turboprop conceptual design closed loop with independent OpenVSP reopen check.
 
 ## Running Core Guards
 
 ```sh
 cd agent/backend
-uv run ruff check app tests
+uv run ruff check app tests ../native_worker
 uv run pytest -q tests
 uv run python ../evals/measure_tool_schemas.py --output /tmp/webvsp-tool-schemas.json
 ```

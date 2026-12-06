@@ -543,4 +543,4 @@ vsp.DeleteAllResults()                      # 清空
 - `add_conformal_bay(name,parent,offset=.05,u_range=(.2,.8))`：原生正 Offset 表示内缩；返回前检查包围盒未超出父件。失败须调整 inset/trim，不把边界框校验解释为完整容积或结构验证。
 - `audit_geometry(pairs=[{part_a,part_b,min_clearance}], joints=[...], sample_poses=[...])`：原生 GeometryAnalysis 3D 网格净距/干涉，自动恢复原角度；可用 `slices=[{geom_ids,count}]` 请求离散面积分布。`edge_pairs` 接受两条三维线段，或原生曲面端点引用 `{geom_id,surface_index,uv:[[u0,w0],[u1,w1]]}`，计算端点割线夹角。
 
-[原生几何复开场景](../../scripts/e2e/universal-stage1-native.mjs)验证五组独立引擎复开。几何封装不验证气动、结构、推进，也不证明姿态之间的连续扫掠无碰撞。
+[原生几何复开场景](../../scripts/e2e/e2e-modeling-interop.mjs)验证自由拓扑、CST 翼型与独立引擎复开。几何封装不验证气动、结构、推进，也不证明姿态之间的连续扫掠无碰撞。

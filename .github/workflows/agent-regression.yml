@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'agent/backend/**'
+      - 'agent/native_worker/**'
       - 'agent/evals/**'
       - 'agent/skills/**'
       - 'agent/packs/**'
@@ -17,6 +18,7 @@ on:
     branches: [main]
     paths:
       - 'agent/backend/**'
+      - 'agent/native_worker/**'
       - 'agent/evals/**'
       - 'agent/skills/**'
       - 'agent/packs/**'
@@ -68,7 +70,7 @@ jobs:
           has_backend=false; has_frontend=false; has_runtime=false; has_other=false
           for path in "${changed[@]}"; do
             case "$path" in
-              agent/backend/*|agent/evals/*) has_backend=true ;;
+              agent/backend/*|agent/native_worker/*|agent/evals/*) has_backend=true ;;
               web/frontend/*) has_frontend=true ;;
               agent/skills/*|agent/packs/*) has_runtime=true ;;
               docs/*|*.md) ;;
@@ -106,7 +108,7 @@ jobs:
         with: {python-version: '3.12'}
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --locked --extra dev
-      - run: uv run --locked --extra dev ruff check app tests
+      - run: uv run --locked --extra dev ruff check app tests ../native_worker
       - run: python3 ../../scripts/check-python-cycles.py
       - run: uv run --locked --extra dev pytest -q tests
       - run: uv run --locked python ../evals/measure_tool_schemas.py /tmp/webvsp-tool-schemas.json
