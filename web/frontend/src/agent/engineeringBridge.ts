@@ -14,7 +14,12 @@ export async function runEngineeringRead(api: string, target: BrowserRunTarget, 
   try {
     if (api === 'engineering_model_inspect') {
       const info = await service.model.getInfo()
-      const sets = typeof service.sets === 'function' ? await service.sets(info.identity) : []
+      const sets =
+        args.include_sets === false
+          ? []
+          : typeof service.sets === 'function'
+            ? await service.sets(info.identity)
+            : []
       return { ...info, sets }
     }
     if (api === 'engineering_model_open') {

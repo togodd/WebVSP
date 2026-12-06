@@ -112,8 +112,13 @@ export function BranchFilesList({ filter }: { filter: string }) {
 
   const handleUpload = async (list: FileList | null) => {
     if (!list?.length) return
-    await uploadWorkspaceFiles(Array.from(list))
-    void refresh(true)
+    try {
+      await uploadWorkspaceFiles(Array.from(list))
+    } catch {
+      // Persistence store already records conflict/checkpoint errors for both Topbar and Files banners.
+    } finally {
+      void refresh(true)
+    }
   }
 
   const statusMsg = renderWorkspaceMessage(message)

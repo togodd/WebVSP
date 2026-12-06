@@ -72,9 +72,11 @@ class LiveInspectionTools:
                 "Check the connected browser's engineering adapter version.",
             ) from error
 
-    def current_model(self, model_ref: str | None = None) -> tuple[BrowserModel, str]:
+    def current_model(
+        self, model_ref: str | None = None, *, include_sets: bool = False
+    ) -> tuple[BrowserModel, str]:
         model: BrowserModel = self.call_browser(
-            "engineering_model_inspect", {}, BrowserModel
+            "engineering_model_inspect", {"include_sets": include_sets}, BrowserModel
         )
         ref = _bind_model(self.project_id, model.identity)
         ids = {geometry.id for geometry in model.geometries}
@@ -141,7 +143,7 @@ class LiveInspectionTools:
         )
 
     def inspect_model(self, args: ModelInspect) -> ToolResult:
-        snapshot, ref = self.current_model()
+        snapshot, ref = self.current_model(include_sets=True)
         current = {
             "session_id": snapshot.identity.sessionId,
             "model_epoch": snapshot.identity.modelEpoch,

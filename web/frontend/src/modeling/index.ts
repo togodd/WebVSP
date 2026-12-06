@@ -101,16 +101,34 @@ export function createBrowserModelingService(measurement?: NativeJobMeasurement)
       set: (owner, ownerId, parameterId, value) => call<{ actual: number }>(owner === 'geometry' ? 'geomSetParm' : 'xsecSetParm', ownerId, parameterId, value),
     }, controller.signal)
     const sets = async () => {
-      const count = await call<number>('liveNumSets')
-      const tree = await model()
+      const [count, tree, uiSets] = await Promise.all([
+        call<number>('liveNumSets'),
+        model(),
+        call<{ revision?: number; sets?: Array<{ index: number; name: string; member_count: number }> }>('agentUiSets').catch(() => null),
+      ])
+      const names = await Promise.all(
+        Array.from({ length: count }, (_, index) => call<string>('liveSetName', '', '', index)),
+      )
+      // agentUiSets scans all user sets (>=3) natively in C++ in a single tick (up to 16 non-empty sets).
+      // When fewer than 16 entries are returned, any unlisted user set is guaranteed to have 0 members.
+      const nonEmptyUserSets =
+        uiSets && Array.isArray(uiSets.sets) && uiSets.sets.length < 16
+          ? new Set(uiSets.sets.filter((s) => s.member_count > 0).map((s) => s.index))
+          : null
       const result: Array<{ index: number; name: string; geometry_ids: string[] }> = []
+      const queries: Array<{ setIdx: number; geomId: string }> = []
       for (let index = 0; index < count; index += 1) {
-        const name = await call<string>('liveSetName', '', '', index)
-        const geometry_ids: string[] = []
-        for (const geom of tree.geoms) {
-          if (await call<boolean>('liveGetSetFlag', geom.id, '', index)) geometry_ids.push(geom.id)
+        result.push({ index, name: names[index] ?? '', geometry_ids: [] })
+        if (index < 3 || nonEmptyUserSets === null || nonEmptyUserSets.has(index)) {
+          for (const geom of tree.geoms) queries.push({ setIdx: index, geomId: geom.id })
         }
-        result.push({ index, name, geometry_ids })
+      }
+      for (let i = 0; i < queries.length; i += 64) {
+        const chunk = queries.slice(i, i + 64)
+        const flags = await Promise.all(chunk.map((q) => call<boolean>('liveGetSetFlag', q.geomId, '', q.setIdx)))
+        for (let j = 0; j < chunk.length; j += 1) {
+          if (flags[j]) result[chunk[j].setIdx].geometry_ids.push(chunk[j].geomId)
+        }
       }
       return result
     }
