@@ -35,7 +35,18 @@ def _api(name):
 
 def _vspaero_settings_id():
     fn = getattr(vsp, "GetVSPAEROSettingsID", None)
-    return fn() if callable(fn) else vsp.FindContainer("VSPAEROSettings", 0)
+    if callable(fn):
+        cid = fn()
+        if cid:
+            return cid
+    cid = vsp.FindContainer("VSPAEROSettings", 0)
+    if cid:
+        return cid
+    # Older / NASA Hangar .vsp3 models often name the VSPAERO settings container "Default".
+    for candidate in _api("FindContainers")():
+        if _api("FindParm")(candidate, "MachStart", "VSPAERO") or _api("FindParm")(candidate, "Sref", "VSPAERO"):
+            return candidate
+    return ""
 
 
 def _batch_active():
@@ -234,7 +245,8 @@ def _new_geometry(kind, name, parent="", symmetry=0):
         vsp.SetGeomName(geom, name)
         if vsp.GetGeomName(geom) != name:
             raise ValueError('Native geometry name differs')
-        init_parms = [('Sym_Planar_Flag', 'Sym', symmetry)]
+        # ConformalGeom inherits its parent's symmetry and rejects overriding Sym_Planar_Flag.
+        init_parms = [] if str(kind).upper() == 'CONFORMAL' and parent else [('Sym_Planar_Flag', 'Sym', symmetry)]
         if parent:
             init_parms.extend([
                 ('Trans_Attach_Flag', 'Attach', vsp.ATTACH_TRANS_COMP),

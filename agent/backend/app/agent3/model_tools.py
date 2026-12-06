@@ -54,9 +54,30 @@ def provider_tool_schema(tool):
         'description': tool.description, 'parameters': deepcopy(schema)}}
 
 
+_LOOP_BLOCK_TOKENS = (
+    'REPEATED_FAILURE_BLOCKED',
+    'DUPLICATE_PYTHON_SCRIPT',
+    'DUPLICATE_ANALYSIS_SKIPPED',
+    'DUPLICATE_ARTIFACT_READ',
+)
+
+
 class ProviderSchemaMiddleware(AgentMiddleware):
     def wrap_model_call(self, request, handler):
-        return handler(request.override(tools=[provider_tool_schema(tool) for tool in request.tools]))
+        tools = [provider_tool_schema(tool) for tool in request.tools]
+        blocked = set()
+        recent = list(getattr(request, 'messages', None) or [])[-8:]
+        for msg in recent:
+            if getattr(msg, 'type', None) == 'tool':
+                text = str(getattr(msg, 'content', '') or '')
+                tname = getattr(msg, 'name', None)
+                if tname and any(tok in text for tok in _LOOP_BLOCK_TOKENS):
+                    blocked.add(tname)
+        if blocked:
+            filtered = [t for t in tools if (t.get('function') or {}).get('name') not in blocked]
+            if filtered:
+                tools = filtered
+        return handler(request.override(tools=tools))
 
 DESCRIPTIONS = {
     'vsp_inspect': 'Inspect live/frozen models, parameters, python_api, or exact tool contracts.',
@@ -327,7 +348,7 @@ def describe_contract(registry, args):
     reachable = _reachable_definitions(selected, definitions)
     if reachable:
         schema['$defs'] = reachable
-    if len(json.dumps(schema, ensure_ascii=False, separators=(',', ':')).encode()) <= 2900:
+    if len(json.dumps(schema, ensure_ascii=False, separators=(',', ':')).encode()) <= 5600:
         return {**context, 'schema': schema}
     return {**context, 'required': selected.get('required', []), 'fields': list(selected.get('properties', {})),
             'members': member_list,
@@ -377,6 +398,15 @@ def _repair_batch_target(arguments):
     operations = arguments.get('operations')
     if not isinstance(operations, list):
         return
+    fixed_ops = []
+    for op in operations:
+        if isinstance(op, dict) and isinstance(op.get('parameter'), dict):
+            parm = op['parameter']
+            if 'parameter_ref' not in parm and isinstance(parm.get('id'), str) and parm['id'].strip():
+                op = {**op, 'parameter': {'parameter_ref': parm['id'].strip()}}
+        fixed_ops.append(op)
+    operations = fixed_ops
+    arguments['operations'] = operations
     targets = [op['target'] for op in operations if isinstance(op, dict) and isinstance(op.get('target'), dict)]
     if not targets or 'geometry_id' not in targets[0] or any(target != targets[0] for target in targets):
         return
@@ -470,6 +500,20 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
             raise ToolError('Select a declared action and pass its fields at the top level.', code='INVALID_ACTION')
         target = choices[action]
         arguments = {key: value for key, value in call.arguments.items() if key != 'action'}
+        if target == 'model_inspect':
+            if isinstance(arguments.get('geometry_id'), str) and arguments['geometry_id'].strip():
+                action, target = 'geometry', choices['geometry']
+            elif isinstance(arguments.get('include'), list):
+                valid_live = {'dimensions', 'sets', 'sections', 'parameters', 'constraints'}
+                cleaned = [item for item in arguments['include'] if isinstance(item, str) and item in valid_live]
+                if cleaned:
+                    arguments['include'] = cleaned[:4]
+                else:
+                    arguments.pop('include', None)
+        if target == 'geometry_inspect' and isinstance(arguments.get('include'), list):
+            valid_geom = {'dimensions', 'sections', 'parameters', 'constraints'}
+            cleaned = [item for item in arguments['include'] if isinstance(item, str) and item in valid_geom]
+            arguments['include'] = cleaned[:4] if cleaned else ['sections']
         if target == 'geometry_inspect' and isinstance(arguments.get('candidate_ref'), str):
             if arguments.get('model_ref') is not None:
                 raise ToolError("Pass only one inspection reference.", code='INVALID_ARGUMENT',
@@ -479,6 +523,10 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
                                 next_action="Use geometry with model_ref, or candidate with candidate_ref.")
             arguments.pop('model_ref', None)
             action, target = 'candidate', choices['candidate']
+        if target == 'python_api':
+            if isinstance(arguments.get('query'), str) and len(arguments['query']) > 160:
+                arguments['query'] = arguments['query'][:160]
+            arguments = {k: v for k, v in arguments.items() if k in {'module', 'query'}}
         contract += f', action_name="{action}"'
     spec = registry.get(target)
     if spec is None:
@@ -488,6 +536,15 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
         arguments['candidate_ref'] = arguments.pop('base_ref')
     if target == 'vsp_edit':
         _repair_batch_target(arguments)
+    if target == 'vsp_analyze':
+        from app.agent3.design.analysis_normalize import normalize_option_entry
+        if isinstance(arguments.get('options'), dict):
+            arguments['options'] = normalize_option_entry(arguments['options'])
+        if isinstance(arguments.get('batch_options'), dict):
+            arguments['batch_options'] = {
+                k: normalize_option_entry(v, k) if isinstance(v, dict) else v
+                for k, v in arguments['batch_options'].items()
+            }
     arguments = _coerce_wire_arguments(spec.parameters, arguments)
     allowed = list(spec.parameters.get('properties', {}))
     required = spec.parameters.get('required', [])

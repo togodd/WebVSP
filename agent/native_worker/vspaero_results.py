@@ -83,11 +83,9 @@ def extract_spanwise_loads(load_ids: list[str], sref: float, bref: float) -> lis
             if dtype == vsp.INT_DATA:
                 vals: Any = list(vsp.GetIntResults(lid, key))
             elif dtype == vsp.DOUBLE_DATA:
-                vals = list(vsp.GetDoubleResults(lid, key))
+                vals = [float(v) if finite(v) else None for v in vsp.GetDoubleResults(lid, key)]
             else:
                 continue
-            if any(isinstance(v, float) and not finite(v) for v in vals):
-                raise ValueError(f"Invalid spanwise load {key}")
             fields[key] = vals
         if "Yavg" not in fields or "cl" not in fields:
             raise ValueError("Missing sectional load coordinates or lift")

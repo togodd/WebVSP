@@ -6,6 +6,7 @@ from typing import Any, Literal, get_args
 
 from pydantic import Field, model_validator
 
+from .analysis_normalize import normalize_blade_element, normalize_option_entry
 from .common import AlphaSweep, Identifier, Strict
 from .comp_mass import CompMassOptions
 
@@ -141,12 +142,20 @@ class AnalyzeInput(Strict):
     def route_shared_batch_settings(cls, value):
         if not isinstance(value, dict):
             return value
-        analyses = value.get("analyses")
-        if not isinstance(analyses, list) or not analyses or not all(isinstance(n, str) for n in analyses):
-            return value
         out = dict(value)
-        options = dict(out["options"]) if isinstance(out.get("options"), dict) else {}
-        batch_opts = {k: dict(v) for k, v in (out.get("batch_options") or {}).items() if isinstance(v, dict)}
+        analyses = out.get("analyses")
+        options = dict(out["options"]) if isinstance(out.get("options"), dict) else None
+        batch_opts = (
+            {k: normalize_option_entry(v, k) for k, v in out["batch_options"].items() if isinstance(v, dict)}
+            if isinstance(out.get("batch_options"), dict) else {}
+        )
+        if not isinstance(analyses, list) or not analyses or not all(isinstance(n, str) for n in analyses):
+            if options is not None:
+                out["options"] = normalize_option_entry(options)
+            if batch_opts:
+                out["batch_options"] = batch_opts
+            return out
+        options = normalize_option_entry(options or {})
 
         if not options.get("analysis"):
             preferred = next((n for n in analyses if n in _VSPAERO_ANALYSES), analyses[0])
@@ -155,6 +164,8 @@ class AnalyzeInput(Strict):
             preferred = next((n for n in analyses if n in _VSPAERO_ANALYSES), None)
             if preferred:
                 options["analysis"] = preferred
+        if options.get("analysis") == "comp_mass":
+            options = normalize_option_entry(options, "comp_mass")
 
         # Separate parasite-drag-only settings cleanly when batched with VSPAERO.
         if (
@@ -334,17 +345,4 @@ class NativeReceipt(Strict):
 
 
 def _normalize_native_options(options: NativeOptions) -> NativeOptions:
-    if options.analysis != "blade_element":
-        return options
-    inputs = dict(options.inputs)
-    prop = inputs.get("PropID") or (NativeInput(type="string", values=[options.prop_id]) if options.prop_id else None)
-    if prop is None or prop.type != "string" or len(prop.values) != 1 or not isinstance(prop.values[0], str) or not prop.values[0]:
-        raise ValueError("blade_element requires inputs.PropID={type:'string',values:[native geometry ID]}.")
-    inputs["PropID"] = prop
-    if options.prop_id and prop.values[0] != options.prop_id:
-        raise ValueError("prop_id and inputs.PropID must identify the same native propeller")
-    file_input = inputs.get("BEMFileName") or NativeInput(type="string", values=["/work/blade_element.bem"])
-    if file_input.type != "string" or len(file_input.values) != 1:
-        raise ValueError("blade_element BEMFileName must contain one string path")
-    inputs.update({"BEMFileName": file_input, "ExportBEMFlag": NativeInput(type="int", values=[1])})
-    return options.model_copy(update={"inputs": inputs})
+    return normalize_blade_element(options, NativeInput)

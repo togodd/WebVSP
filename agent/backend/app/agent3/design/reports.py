@@ -151,7 +151,13 @@ class ReportsTools:
             "native_study_json",
             "engineering_physics_json",
         }
-        if artifact.type not in text_types or artifact.size_bytes > _MAX_TEXT_BYTES:
+        text_suffixes = (".txt", ".csv", ".bem", ".polar", ".stab", ".lod", ".dat", ".json", ".md")
+        product_name = str((artifact.metadata or {}).get("name") or getattr(artifact, "path", "") or "")
+        is_text_product = (
+            artifact.type in {"native_analysis_product", "native_product"}
+            and product_name.lower().endswith(text_suffixes)
+        )
+        if (artifact.type not in text_types and not is_text_product) or artifact.size_bytes > _MAX_TEXT_BYTES:
             ignored: dict[str, Any] = {}
             if args.query is not None:
                 ignored["query"] = args.query
@@ -183,12 +189,17 @@ class ReportsTools:
         if args.query is not None:
             try:
                 document = json.loads(text)
-            except json.JSONDecodeError as error:
-                raise ScopeError(
-                    "INVALID_QUERY",
-                    "The selected artifact is not JSON.",
-                    "Read it with a character range instead.",
-                ) from error
+            except json.JSONDecodeError:
+                q = args.query.strip()
+                excerpt = text[:4000]
+                if q.lower() not in {"text", "content", "stdout", "preview"}:
+                    hits = [line for line in text.splitlines() if q.lower() in line.lower()][:40]
+                    if hits:
+                        excerpt = "\n".join(hits)[:4000]
+                return _result(
+                    "Read bounded text preview of native product artifact",
+                    {**data, "preview_available": True, "query": args.query, "text": excerpt, "total_chars": len(text)},
+                )
             try:
                 value = _json_path(document, args.query)
             except ScopeError as error:

@@ -6,7 +6,7 @@ from typing import Any
 
 import openvsp as vsp
 
-from native_worker.common import finite, geom_tree, parm_info
+from native_worker.common import configuration_summary, finite, geom_tree, parm_info, vspaero_settings_container
 
 _WING_SOURCE_PARMS = frozenset({
     "Span", "ProjectedSpan", "Area", "Root_Chord", "Tip_Chord",
@@ -140,11 +140,13 @@ def _vehicle_summary(geom_ids: set[str]) -> dict[str, Any]:
         if active is not None:
             entry["ActiveFlag"] = active
         ctrl_groups.append(entry)
-    cont = vsp.FindContainer("VSPAEROSettings", 0)
+    cont = vspaero_settings_container()
     v_rows = [parm_info(p) for p in vsp.FindContainerParmIDs(cont)] if cont else []
     brief = {r["name"]: r["value"] for r in v_rows if r["group"] == "VSPAERO" and r["name"] in _VSPAERO_BRIEF_KEYS and finite(r["value"])}
+    cfg = configuration_summary()
     return {
         "named_sets": named_sets, "control_groups": ctrl_groups, "vspaero_brief": brief,
+        **({k: v for k, v in cfg.items() if v}),
         "mass_scope": "Stored PointMass across symmetric copies, assuming kg. Density and shell mass require comp_mass.",
         "truncated": False,
     }
@@ -170,7 +172,10 @@ def run_inspect(snapshot_sha: str, args: dict[str, Any]) -> dict[str, Any]:
     offset = int(query.get("offset") or 0)
     limit = int(query.get("limit") or 20)
     include = list(query.get("include") or [])
-    if "links" in include:
+    if include == ["links"] and not any((
+        query.get("container_id"), query.get("container_name"),
+        query.get("geometry_id"), query.get("geometry_ids"),
+    )):
         return {"snapshot_sha256": snapshot_sha, **_read_links(offset, limit)}
 
     geoms = geom_tree()
@@ -183,13 +188,14 @@ def run_inspect(snapshot_sha: str, args: dict[str, Any]) -> dict[str, Any]:
     sets = _read_sets(geom_ids, False) if "sets" in include else None
     analysis_settings = None
     if query.get("include_analysis_settings"):
-        cont = vsp.FindContainer("VSPAEROSettings", 0)
-        analysis_settings = [parm_info(vsp.FindParm(cont, k, "VSPAERO")) for k in _SWEEP_KEYS if vsp.FindParm(cont, k, "VSPAERO")]
+        cont = vspaero_settings_container()
+        analysis_settings = [parm_info(vsp.FindParm(cont, k, "VSPAERO")) for k in _SWEEP_KEYS if cont and vsp.FindParm(cont, k, "VSPAERO")]
 
     if query.get("container_id") or query.get("container_name"):
         if query.get("container_id") and query.get("container_name"):
             raise ValueError("Use one native container selector")
-        cid = query.get("container_id") or vsp.FindContainer(query["container_name"], 0)
+        cname_req = query.get("container_name")
+        cid = query.get("container_id") or (vspaero_settings_container() if cname_req == "VSPAEROSettings" else vsp.FindContainer(cname_req, 0))
         if not cid:
             raise ValueError("Unknown native container")
         c_parms = [parm_info(p) for p in vsp.FindContainerParmIDs(cid)]

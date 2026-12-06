@@ -1,5 +1,7 @@
 """Bridge typed tool registry calls to LangChain ToolNode."""
 from __future__ import annotations
+import json
+import threading
 from typing import Any
 from langchain_core.tools import StructuredTool
 from app.agent3.models import ToolCall
@@ -48,14 +50,108 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
         from app.models.capabilities import capabilities
         vision_enabled = capabilities('')['vision']
 
+    repeat_lock = threading.Lock()
+    repeat_failures: dict[str, tuple[int, str]] = {}
+    python_code_runs: dict[str, tuple[str, int]] = {}
+    analyze_successes: dict[str, int] = {}
+    artifact_reads: dict[str, int] = {}
+
     def run(**kwargs: Any) -> tuple[Any, dict[str, Any]]:
         from app.agent3.models import ToolResult
         call = ToolCall(name=spec.name, arguments=kwargs)
-        try:
-            call = resolve_call(registry, call)
-            result = execute(call)
-        except ToolError as error:
-            result = ToolResult(call_id=call.id,ok=False,error=str(error),data=error.data)
+        sig = f"{spec.name}:{json.dumps(kwargs, sort_keys=True, ensure_ascii=False, default=str)}"
+        py_code = kwargs.get("code").strip() if spec.name == "vsp_python" and isinstance(kwargs.get("code"), str) else None
+        art_ref = (
+            str(kwargs.get("artifact_ref"))
+            if spec.name == "vsp_inspect" and kwargs.get("action") == "artifact" and kwargs.get("artifact_ref")
+            else None
+        )
+        with repeat_lock:
+            prior_count, prior_err = repeat_failures.get(sig, (0, ""))
+            py_prior = python_code_runs.get(py_code) if py_code else None
+            an_hits = analyze_successes.get(sig, 0) if spec.name == "vsp_analyze" else 0
+            art_hits = artifact_reads.get(art_ref, 0) if art_ref else 0
+        if art_hits >= 5:
+            with repeat_lock:
+                artifact_reads[art_ref] = art_hits + 1
+            result = ToolResult(
+                call_id=call.id,
+                ok=False,
+                error=(
+                    f"DUPLICATE_ARTIFACT_READ (read #{art_hits + 1}): You already read artifact '{art_ref}' "
+                    "5 times. STOP reading individual fields; use the digest values already returned and "
+                    "proceed directly to workspace(save_candidate), design_ledger, or your final report."
+                ),
+                data={"code": "DUPLICATE_ARTIFACT_READ", "effect_state": "no_change"},
+            )
+        elif an_hits >= 1:
+            with repeat_lock:
+                analyze_successes[sig] = an_hits + 1
+            result = ToolResult(
+                call_id=call.id,
+                ok=False,
+                error=(
+                    f"DUPLICATE_ANALYSIS_SKIPPED (attempt #{an_hits + 1}): This exact vsp_analyze call already "
+                    "succeeded earlier in this run. STOP repeating identical solver calls; either change "
+                    "settings/snapshot_ref or proceed directly to design_ledger(action='buildup') / final report."
+                ),
+                data={"code": "DUPLICATE_ANALYSIS_SKIPPED", "effect_state": "no_change"},
+            )
+        elif py_prior is not None and py_prior[1] >= 1:
+            prior_cand, prior_hits = py_prior
+            with repeat_lock:
+                python_code_runs[py_code] = (prior_cand, prior_hits + 1)
+            result = ToolResult(
+                call_id=call.id,
+                ok=False,
+                error=(
+                    f"DUPLICATE_PYTHON_SCRIPT (attempt #{prior_hits + 1}): This exact Python code already ran "
+                    f"and produced candidate_ref='{prior_cand}' (unchanged model bytes). STOP re-running the "
+                    f"same script with a new label; use candidate_ref='{prior_cand}' with "
+                    "workspace(action='save_candidate') and vsp_analyze now."
+                ),
+                data={"code": "DUPLICATE_PYTHON_SCRIPT", "candidate_ref": prior_cand, "effect_state": "no_change"},
+            )
+        elif prior_count >= 2:
+            new_count = prior_count + 1
+            with repeat_lock:
+                repeat_failures[sig] = (new_count, prior_err)
+            result = ToolResult(
+                call_id=call.id,
+                ok=False,
+                error=(
+                    f"REPEATED_FAILURE_BLOCKED (attempt #{new_count}): Identical {spec.name} call is blocked "
+                    f"because it already failed ({prior_err[:180]}). STOP sending the same JSON! "
+                    f"Call vsp_inspect(action='contract', tool_name='{spec.name}') or change the argument keys now."
+                ),
+                data={"code": "REPEATED_FAILURE_BLOCKED", "attempt": new_count, "effect_state": "no_change", "prior_error": prior_err[:240]},
+            )
+        else:
+            try:
+                call = resolve_call(registry, call)
+                result = execute(call)
+            except ToolError as error:
+                result = ToolResult(call_id=call.id, ok=False, error=str(error), data=error.data)
+            with repeat_lock:
+                if result.ok:
+                    repeat_failures.pop(sig, None)
+                    if spec.name == "vsp_analyze":
+                        analyze_successes[sig] = analyze_successes.get(sig, 0) + 1
+                    if art_ref:
+                        artifact_reads[art_ref] = artifact_reads.get(art_ref, 0) + 1
+                    if py_code and isinstance(result.data, dict) and result.data.get("candidate_ref"):
+                        python_code_runs[py_code] = (str(result.data["candidate_ref"]), 1)
+                    actual_spec = registry.get(call.name)
+                    if actual_spec is not None and actual_spec.effect in {"write", "artifact", "execute"}:
+                        repeat_failures.clear()
+                else:
+                    new_count = prior_count + 1
+                    err_text = str(result.error or "failed")
+                    repeat_failures[sig] = (new_count, err_text)
+                    if new_count == 2:
+                        result = result.model_copy(update={
+                            "error": err_text + " [2nd identical failure: change arguments before retrying or next identical call will be blocked.]"
+                        })
         # The model must see the result, not only the summary: skill scripts and
         # parameter reads return their values in `data`. Keep it compact; the full
         # payload is still on the artifact for the UI and the audit trail.

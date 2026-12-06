@@ -90,13 +90,17 @@ def add_control_surface(geom_id, name, u_start=0.2, u_end=0.8, chord_frac=0.25,
 def vspaero_settings(keys=None):
     """Read VSPAERO reference/CG/flight settings with native readback."""
     container = _vspaero_settings_id()
+    if not container:
+        if keys is None:
+            return {}
+        raise ValueError('VSPAERO settings container not found in this model')
     names = tuple(keys) if keys is not None else _VSPAERO_SETTINGS
     settings = {}
     for name in names:
         parm = _api("FindParm")(container, name, "VSPAERO")
         if parm:
             settings[name] = _api("GetParmVal")(parm)
-    if not settings:
+    if not settings and keys is not None:
         raise ValueError('No requested VSPAERO settings exist in the native container')
     return settings
 

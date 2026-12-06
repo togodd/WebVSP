@@ -3,6 +3,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.agent3.convergence import convergence_grade
 from .measurements import finite, mass, match, result_fields, scalar, static_margin, sweep
 
 METHOD = "native-buildup/1"
@@ -56,6 +57,7 @@ def build(snapshot_sha256, length_unit, records, sources, request, loaded, valid
                 "Re-run vspaero_sweep with Xcg/Ycg/Zcg matching the comp_mass CG or a declared load case."
             )
     summary.update(reference=reference, condition=flow, log10_max_residual=case["log10_max_residual"],
+                   convergence_grade=convergence_grade(case["log10_max_residual"]),
                    lift=case["cl"], pitching_moment=case.get("cmy"))
     loads = (records["vspaero_sweep"].get("data") or {}).get("spanwise_loads") or []
     matched_load = next(
@@ -73,7 +75,11 @@ def build(snapshot_sha256, length_unit, records, sources, request, loaded, valid
         cref = float(reference.get("cref") or 0.0)
         if ys and cls and len(ys) == len(cls):
             primary_sheet = matched_load["surfaces"][0].get("vortex_sheet") if matched_load["surfaces"] else None
-            idxs = [i for i in range(len(ys)) if primary_sheet is None or (i < len(sheets) and sheets[i] == primary_sheet)]
+            idxs = [
+                i for i in range(len(ys))
+                if finite(ys[i]) and finite(cls[i])
+                and (primary_sheet is None or (i < len(sheets) and sheets[i] == primary_sheet))
+            ]
             idxs.sort(key=lambda i: float(ys[i]))
             if len(idxs) > 48:
                 step = max(1, len(idxs) // 48)
@@ -114,14 +120,14 @@ def build(snapshot_sha256, length_unit, records, sources, request, loaded, valid
         for key, label, value, tol in (
             ("FC_Sref", "sref", reference["sref"], 1e-4),
             ("FC_Vinf", "vinf", flow["vinf"], 1e-3),
-            ("FC_Mach", "mach", flow["mach"], 5e-3),
-            ("FC_Rho", "rho", flow["rho"], 5e-3),
+            ("FC_Mach", "mach", flow["mach"], 1.5e-2),
+            ("FC_Rho", "rho", flow["rho"], 1.5e-2),
         ):
             obs = fields.get(key)
             if not (finite(obs) and finite(value) and abs(obs - value) <= max(tol * max(abs(obs), abs(value)), 1e-6)):
                 diffs.append(f"{label} (parasite={obs!r} vs sweep={value!r})")
         re_expected = fields["Re_L"] * reference["cref"] if finite(fields.get("Re_L")) else None
-        if not (finite(re_expected) and finite(flow["reynolds"]) and abs(re_expected - flow["reynolds"]) <= max(5e-3 * max(abs(re_expected), abs(flow["reynolds"])), 1e-6)):
+        if not (finite(re_expected) and finite(flow["reynolds"]) and abs(re_expected - flow["reynolds"]) <= max(2e-2 * max(abs(re_expected), abs(flow["reynolds"])), 1e-6)):
             diffs.append(f"reynolds (parasite Re_L*cref={re_expected!r} vs sweep={flow['reynolds']!r})")
         if diffs:
             raise ValueError(

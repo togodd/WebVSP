@@ -7,6 +7,13 @@ allowed-tools: []
 
 # Native modeling
 
+## Existing complex `.vsp3` retrofit (fast path)
+
+1. Call `workspace(action="freeze_live")` directly (omit `model_ref` to auto-bind the open model).
+2. Call `vsp_inspect(action="candidate", candidate_ref=base_ref, include=["sets"])` once — the native receipt already returns `geometries` (with headline dimensions & drivers), `sets`, `vehicle_summary.control_groups`, `vspaero_brief`, `adv_links`, `var_presets`, and `modes`. Do **not** probe `vsp_inspect(action="live")` repeatedly or run `vsp_python` just to inspect links/presets/modes.
+3. For localized parameter changes, call `vsp_edit(candidate_ref=base_ref, ...)` — its receipt automatically returns `adv_link_readback` (every post-update `AdvLink` output value) and `configuration_counts` (`geoms`, `adv_links`, `var_preset_groups`, `modes`). For new sets/modes/controls/parts, do all additions in **one** `vsp_python` script inside `with vk.batch():`. Note exact OpenVSP 3.55.0 SWIG idioms: `vsp.FindGeoms()` lists all geom IDs (not `GetGeomVec`/`GetGeomCount`), `vsp.FindGeom(name, 0)` takes index `0`, and `vsp.GetXSecSurfIDVec(gid)` / `vsp.GetNumXSec(surf_id)` are module functions on `vsp` (IDs are strings, never objects).
+4. Save once with `workspace(action="save_candidate", ...)`. When `design_ledger(action="buildup")` is requested, run `vsp_analyze(snapshot_ref=..., analyses=["comp_mass","parasite_drag"])` first (~1s) to read exact native `CG` and ISA `(Mach, Rho, Re_L*cref)`, then run `vsp_analyze(snapshot_ref=..., analyses=["vspaero_sweep","vspaero_stability"])` with that exact `Xcg/Ycg/Zcg` and flow (and `vspaero_stability` at `alpha_points=1` on the target cruise alpha!) so `design_ledger(buildup)` closes on the first call with zero reruns. Otherwise run all requested analyses in one parallel `vsp_analyze` call.
+
 Use `workspace(action="freeze_live")` and `vsp_edit(candidate_ref=base_ref)`
 for localized changes on an open model. Review the native readback and apply in the
 workbench. When the live model changes, rebase edits that have verifiable previous

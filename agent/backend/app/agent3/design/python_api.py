@@ -29,9 +29,13 @@ def _catalogue():
         return ast.parse((root / (name + ".py")).read_text(encoding="utf-8"))
 
     def describe(node, exported):
-        description = ast.get_docstring(node) or ""
-        return {"name": exported, "signature": f"{exported}({ast.unparse(node.args)})",
-                "description": description.split("\n\n", 1)[0][:180]}
+        raw_doc = ast.get_docstring(node) or ""
+        cleaned = " ".join(line.strip() for line in raw_doc.splitlines() if line.strip())
+        return {
+            "name": exported,
+            "signature": f"{exported}({ast.unparse(node.args)})",
+            "description": cleaned[:650],
+        }
 
     kit = parse("vspkit")
     modules = {

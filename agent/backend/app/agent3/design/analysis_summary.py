@@ -317,6 +317,15 @@ def analysis_digest(evidence: dict[str, Any], products: list[dict[str, Any]]) ->
             fields = {field['name']:_compact_scalar(field.get('value')) for field in obj.get('fields',[])
                       if _compact_scalar(field.get('value')) is not None}
             digest['native_fields'].append({'name':obj.get('name'),'fields':dict(list(fields.items())[:20])})
+        if analysis == 'wave_drag':
+            wd_obj = next((o for o in digest['native_fields'] if o.get('name') == 'WaveDrag'), None)
+            wd_f = (wd_obj or {}).get('fields') or {}
+            digest['wave_drag'] = {
+                'cd_wave': wd_f.get('CDWave'),
+                'mach': wd_f.get('Mach'),
+                'sref': _compact_scalar((evidence.get('effective_inputs') or {}).get('NativeReferenceArea')),
+                'note': 'OpenVSP WaveDrag is supersonic Eminton-Lord area-rule (Mach > 1.0); for transonic/subsonic Mach < 1.0, disclose this applicability limit and do NOT retry WaveDrag.',
+            }
         digest['effective_inputs'] = evidence.get('effective_inputs')
     # Preserve the full receipt in its artifact, while bounding every modality,
     # including large flight grids and native result trees.

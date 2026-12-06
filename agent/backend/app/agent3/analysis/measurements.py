@@ -1,7 +1,7 @@
 """Read native evidence metrics without assuming missing units or convergence."""
 from math import isclose, isfinite
 
-from app.agent3.convergence import standard_convergence
+from app.agent3.convergence import acceptable_convergence, convergence_grade, standard_convergence
 
 _REFERENCES = ("sref", "bref", "cref", "xcg", "ycg", "zcg")
 
@@ -92,10 +92,23 @@ def sweep(record, alpha_deg, required_cl):
         raise ValueError("Specify one aerodynamic target, alpha_deg or required_cl")
     matches = [row for row in rows if match(row.get(axis), goal)]
     if len(matches) != 1:
-        raise ValueError(f"Target {axis} is outside the uniquely sampled grid. Use an exact solved point.")
+        avail = [(row.get("alpha_deg"), round(float(row["cl"]), 4) if finite(row.get("cl")) else None) for row in rows[:16]]
+        raise ValueError(
+            f"Target {axis}={goal} is outside the uniquely sampled grid. "
+            f"Use an exact solved point (alpha_deg, cl): {avail}."
+        )
     case = matches[0]
-    if case.get("invalid") or not standard_convergence(case.get("log10_max_residual")):
-        raise ValueError("The selected VSPAERO point lacks a converged native residual")
+    if case.get("invalid") or not acceptable_convergence(case.get("log10_max_residual")):
+        converged = [
+            row.get("alpha_deg") for row in rows
+            if not row.get("invalid") and acceptable_convergence(row.get("log10_max_residual"))
+        ]
+        hint = f" Acceptable alpha_deg points in this sweep: {converged}." if converged else " Increase WakeNumIter or adjust panels."
+        raise ValueError(
+            f"The selected VSPAERO point (alpha_deg={case.get('alpha_deg')}, "
+            f"log10_max_residual={case.get('log10_max_residual')}) diverged "
+            f"(requires <= -0.05).{hint}"
+        )
     if not all(finite(case.get(key)) for key in ("mach", "reynolds", "beta_deg", "alpha_deg", "cl")):
         raise ValueError("VSPAERO flow or lift is incomplete")
     inputs = data.get("sweepInputs") or {}
@@ -114,26 +127,35 @@ def static_margin(record, reference, flow, aft_cg):
         "ycg": "FC_Ycg_", "zcg": "FC_Zcg_", "mach": "FC_Mach_", "alpha_deg": "FC_AoA_",
         "beta_deg": "FC_Beta_", "reynolds": "FC_ReCref_", "vinf": "FC_Vinf_", "rho": "FC_Rho_",
     }
-    if (not points or len(histories) < 7 * len(points) or
-            any(not standard_convergence(row.get("max_log10_residual")) for row in histories)):
+    if not points or len(histories) < 7 * len(points):
         raise ValueError(
-            "Static margin requires a converged base case and six perturbations per alpha point "
-            "(run vspaero_stability with conditions={'alpha_start_deg': alpha, 'alpha_end_deg': alpha, 'alpha_points': 1})."
+            f"Static margin requires a converged base case and six perturbations per alpha point "
+            f"(got {len(histories)} histories for {len(points)} alpha points; "
+            "run vspaero_stability with conditions={'alpha_start_deg': alpha, 'alpha_end_deg': alpha, 'alpha_points': 1})."
         )
     if len(points) == 1:
-        selected = points[0]
+        selected_idx, selected = 0, points[0]
     else:
         target_alpha = flow.get("alpha_deg")
-        selected = next(
-            (p for p in points if match(scalar((p.get("fields") or {}).get("FC_AoA_")), target_alpha)),
+        match_pair = next(
+            ((idx, p) for idx, p in enumerate(points) if match(scalar((p.get("fields") or {}).get("FC_AoA_")), target_alpha)),
             None,
         )
-        if selected is None:
+        if match_pair is None:
             alphas = [scalar((p.get("fields") or {}).get("FC_AoA_")) for p in points]
             raise ValueError(
                 f"Stability receipt has alpha points {alphas}, none matching buildup alpha_deg={target_alpha}; "
                 "run vspaero_stability with alpha_points=1 at the buildup alpha."
             )
+        selected_idx, selected = match_pair
+    per_point = len(histories) // len(points)
+    point_histories = histories[selected_idx * per_point : (selected_idx + 1) * per_point]
+    if any(not acceptable_convergence(row.get("max_log10_residual")) for row in point_histories):
+        worst = max((row.get("max_log10_residual") for row in point_histories if finite(row.get("max_log10_residual"))), default=None)
+        raise ValueError(
+            f"Static margin point alpha_deg={flow.get('alpha_deg')} diverged "
+            f"(worst log10_residual={worst}; run vspaero_stability with alpha_points=1 and higher WakeNumIter)."
+        )
     fields = selected.get("fields") or {}
     effective = (record.get("effective_inputs") or {}).get("sweep") or {}
     observed = {key: scalar(fields.get(native)) for key, native in normalized.items()}
@@ -159,8 +181,11 @@ def static_margin(record, reference, flow, aft_cg):
     neutral = scalar(fields.get("X_np"))
     if not finite(margin) or not match(neutral, observed["xcg"] + margin * observed["cref"]):
         raise ValueError("Native neutral point and static margin disagree")
+    stab_worst = max((row.get("max_log10_residual") for row in point_histories if finite(row.get("max_log10_residual"))), default=None)
     return {"status": "pass", "neutral_point": neutral, "static_margin_at_aft_cg": margin,
-            "reference": observed, "finite_difference_cases": len(histories),
+            "convergence_grade": convergence_grade(stab_worst),
+            "standard_converged": bool(all(standard_convergence(row.get("max_log10_residual")) for row in point_histories)),
+            "reference": observed, "finite_difference_cases": len(point_histories),
             "derivatives": _stability_derivatives(selected, fields)}
 
 

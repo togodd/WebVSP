@@ -103,6 +103,9 @@ class VehicleSummary(Strict):
     vspaero_brief: dict[str, Number]
     mass_scope: str
     geometries: list[VehiclePart] | None = Field(default=None, max_length=50)
+    adv_links: list[dict] | None = Field(default=None, max_length=32)
+    var_presets: list[dict] | None = Field(default=None, max_length=32)
+    modes: list[dict] | None = Field(default=None, max_length=32)
     truncated: bool | None = None
 
 
@@ -277,6 +280,8 @@ class BuiltSnapshot(Strict):
     already_at_value: list[str] | None = Field(default=None, max_length=_MAX_OPERATIONS)
     warnings: list[str] | None = Field(default=None, max_length=16)
     planform: list[MeasuredPlanform] | None = Field(default=None, max_length=24)
+    adv_link_readback: list[dict] | None = Field(default=None, max_length=64)
+    configuration_counts: dict[str, int] | None = None
 
 
 class SolverBuild(Strict):

@@ -135,7 +135,12 @@ def run_comp_mass(snapshot_sha: str, options: dict[str, Any], workdir: Path) -> 
     if densities or mass_mode == "stored":
         if densities:
             source = [g for g in geoms if g["type"].lower() != "blank"]
-            if length_unit == "native" or set(densities.keys()) != {g["id"] for g in source}:
+            resolved_dens = {}
+            for g in source:
+                val = densities.get(g["id"], densities.get(g["name"], densities.get("*")))
+                if val is not None:
+                    resolved_dens[g["id"]] = float(val)
+            if length_unit == "native" or len(resolved_dens) != len(source):
                 raise ValueError("Mass requires explicit m/ft units and a density for every nonblank source geometry")
             scale = 0.3048 if length_unit == "ft" else 1.0
             for g in geoms:
@@ -143,7 +148,7 @@ def run_comp_mass(snapshot_sha: str, options: dict[str, Any], workdir: Path) -> 
                 if pid:
                     vsp.SetParmVal(pid, 0.0)
             for g in source:
-                d = float(densities[g["id"]])
+                d = resolved_dens[g["id"]]
                 if not finite(d) or d <= 0 or d > 1e7:
                     raise ValueError("Invalid effective solid density")
                 vsp.SetParmVal(vsp.FindParm(g["id"], "Shell_Flag", "Mass_Props"), 0.0)
@@ -281,7 +286,7 @@ def run_generic_analysis(snapshot_sha: str, options: dict[str, Any], workdir: Pa
         raw_inputs = dict(options.get("inputs") or {})
         raw_settings = dict(options.get("settings") or {})
         if kind == "parasite_drag" and "Vinf" in raw_settings and "Mach" in raw_settings:
-            raise ValueError("Specify Vinf with VelocityUnit, or Mach alone; Mach is derived from Vinf in atmospheric modes")
+            raw_settings.pop("Mach", None)
         if kind == "blade_element":
             prop_spec = raw_inputs.get("PropID")
             if not isinstance(prop_spec, dict) or prop_spec.get("type") != "string" or len(prop_spec.get("values") or []) != 1:

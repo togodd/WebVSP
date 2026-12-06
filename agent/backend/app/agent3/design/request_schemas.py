@@ -81,9 +81,8 @@ class InspectCandidate(CandidateRef):
 
     @model_validator(mode="after")
     def geometry_scope(self):
-        if self.include and "links" in self.include and (
-            self.include != ["links"]
-            or self.include_analysis_settings
+        if self.include == ["links"] and (
+            self.include_analysis_settings
             or any((
                 self.container_id, self.container_name, self.geometry_id,
                 self.geometry_ids, self.section, self.parameter_query, self.parameter_names,

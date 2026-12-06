@@ -71,7 +71,8 @@ class OperationsTools:
             or receipt.identity.sessionId != self.runtime._browser_session
         ):
             raise _invalid_host()
-        if args.model_ref != _bind_model(self.project_id, receipt.identity):
+        bound_ref = _bind_model(self.project_id, receipt.identity)
+        if args.model_ref is not None and args.model_ref != bound_ref:
             raise ScopeError(
                 "STALE_MODEL",
                 "The model reference no longer identifies the bound tab's model.",
@@ -79,7 +80,7 @@ class OperationsTools:
             )
         result = {
             "base_revision": receipt.context.engineRevision,
-            "model_ref": args.model_ref,
+            "model_ref": bound_ref,
             "model_name": receipt.model_name,
             **({"label": args.name} if args.name else {}),
             "geometry_count": receipt.geometry_count,
@@ -256,6 +257,8 @@ class OperationsTools:
                     if built.totals
                     else {}
                 ),
+                **({"adv_link_readback": built.adv_link_readback} if built.adv_link_readback else {}),
+                **({"configuration_counts": built.configuration_counts} if built.configuration_counts else {}),
                 **({"recomputed_parameters": recomputed} if recomputed else {}),
                 **(
                     {

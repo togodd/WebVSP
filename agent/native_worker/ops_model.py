@@ -9,7 +9,15 @@ from typing import Any
 
 import openvsp as vsp
 
-from native_worker.common import finite, geom_tree, near, parm_info, sha256_bytes
+from native_worker.common import (
+    adv_link_output_readback,
+    finite,
+    geom_tree,
+    near,
+    parm_info,
+    sha256_bytes,
+    vspaero_settings_container,
+)
 from native_worker.ops_edit_helpers import (
     apply_add_parm_link,
     apply_rescale_wing,
@@ -156,7 +164,8 @@ def run_candidate_create(snapshot_path: Path, snapshot_sha: str, args: dict[str,
             any_mutated = any_mutated or mutated
             readback.append(entry)
         elif kind == "set_container_parameter":
-            cid = op.get("container_id") or vsp.FindContainer(op["container_name"], 0)
+            cname_req = op.get("container_name")
+            cid = op.get("container_id") or (vspaero_settings_container() if cname_req == "VSPAEROSettings" else vsp.FindContainer(cname_req, 0))
             c_rows = [parm_info(p) for p in vsp.FindContainerParmIDs(cid)]
             pspec = op["parameter"]
             matches = [r for r in c_rows if (r["id"] == pspec["parameter_ref"] if "parameter_ref" in pspec else (r["name"] == pspec["name"] and (not pspec.get("group") or r["groupName"] == pspec["group"] or r["group"] == pspec["group"])))]
@@ -298,6 +307,7 @@ def run_candidate_create(snapshot_path: Path, snapshot_sha: str, args: dict[str,
         vsp.WriteVSPFile(str(out_path), vsp.SET_ALL)
         out_bytes = out_path.read_bytes()
         out_sha = sha256_bytes(out_bytes)
+    adv_readback, cfg_counts = adv_link_output_readback()
     return {
         "snapshot_sha256": out_sha,
         "snapshot_size": len(out_bytes),
@@ -305,6 +315,8 @@ def run_candidate_create(snapshot_path: Path, snapshot_sha: str, args: dict[str,
         "geometry_count": len(vsp.FindGeoms()),
         "readback": readback,
         **({"totals": totals} if totals else {}),
+        **({"adv_link_readback": adv_readback} if adv_readback else {}),
+        "configuration_counts": cfg_counts,
         **({"changed_after_write": drifted} if drifted else {}),
         **({"already_at_value": unchanged} if unchanged else {}),
     }

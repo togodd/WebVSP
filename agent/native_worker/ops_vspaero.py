@@ -18,6 +18,7 @@ from native_worker.common import (
     resolve_mode,
     result_object,
     set_analysis_input,
+    vspaero_settings_container,
 )
 from native_worker.vspaero_results import (
     extract_spanwise_loads,
@@ -99,12 +100,16 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
     else:
         thick_set, thin_set = geom_set_ov, thin_set_ov
 
-    vsp_container = vsp.FindContainer("VSPAEROSettings", 0)
-    if vsp_container and mode_id:
-        pid = vsp.FindParm(vsp_container, "UseModeFlag", "VSPAERO")
-        if pid:
-            vsp.SetParmVal(pid, 1.0)
-        vsp.SetVSPAEROModeID(mode_id)
+    vsp_container = vspaero_settings_container()
+    if vsp_container:
+        pid = vsp.FindParm(vsp_container, "UseMode", "VSPAERO") or vsp.FindParm(vsp_container, "UseModeFlag", "VSPAERO")
+        if mode_id:
+            if pid:
+                vsp.SetParmVal(pid, 1.0)
+            vsp.SetVSPAEROModeID(mode_id)
+        elif thick_set is not None or thin_set is not None:
+            if pid:
+                vsp.SetParmVal(pid, 0.0)
     for k, v in normalized.items():
         if k in ("AlphaStart", "AlphaEnd", "AlphaNpts"):
             raise ValueError(f"Set {k} through options.conditions.")
@@ -121,6 +126,8 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
         vsp.SetIntAnalysisInput("VSPAEROComputeGeometry", "GeomSet", [thick_set])
         vsp.SetIntAnalysisInput("VSPAEROComputeGeometry", "ThinGeomSet", [thin_set])
     else:
+        if thick_set is not None or thin_set is not None:
+            vsp.SetIntAnalysisInput("VSPAEROComputeGeometry", "UseModeFlag", [0])
         if thick_set is not None:
             vsp.SetIntAnalysisInput("VSPAEROComputeGeometry", "GeomSet", [int(thick_set)])
         if thin_set is not None:
@@ -136,6 +143,8 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
         vsp.SetIntAnalysisInput("VSPAEROSweep", "GeomSet", [thick_set])
         vsp.SetIntAnalysisInput("VSPAEROSweep", "ThinGeomSet", [thin_set])
     else:
+        if thick_set is not None or thin_set is not None:
+            vsp.SetIntAnalysisInput("VSPAEROSweep", "UseModeFlag", [0])
         if thick_set is not None:
             vsp.SetIntAnalysisInput("VSPAEROSweep", "GeomSet", [int(thick_set)])
         if thin_set is not None:
@@ -228,7 +237,13 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
     hist_ids = [cid for cid in child_ids if vsp.GetResultsName(cid) == "VSPAERO_History"]
     load_ids = [cid for cid in child_ids if vsp.GetResultsName(cid) == "VSPAERO_Load"]
     if not hist_ids:
-        raise ValueError("VSPAERO did not produce any VSPAERO_History results")
+        n_thick = len(vsp.GetGeomSetAtIndex(int(thick_set))) if (thick_set is not None and int(thick_set) >= 0) else 0
+        n_thin = len(vsp.GetGeomSetAtIndex(int(thin_set))) if (thin_set is not None and int(thin_set) >= 0) else 0
+        raise ValueError(
+            f"VSPAERO did not produce any VSPAERO_History results "
+            f"(GeomSet={thick_set} [{n_thick} geoms], ThinGeomSet={thin_set} [{n_thin} geoms]; "
+            "verify your lifting set index and ensure ThinGeomSet contains lifting surfaces with GeomSet=-1)"
+        )
     cases = []
     for hid in hist_ids:
         names = set(vsp.GetAllDataNames(hid))

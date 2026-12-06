@@ -128,6 +128,20 @@ def quantity(
     )
 
 
+_DIMENSIONLESS_TOKENS = frozenset({"", "-", "—", "none", "unitless", "dimensionless", "n/a"})
+_PERCENT_TOKENS = frozenset({"%mac", "pct", "percent", "%_mac"})
+
+
+def _normalize_pint_unit(unit: str) -> str:
+    s = unit.strip()
+    low = s.lower()
+    if low in _DIMENSIONLESS_TOKENS:
+        return "1"
+    if low in _PERCENT_TOKENS:
+        return "%"
+    return s
+
+
 def convert(value: float, source_unit: str, target_unit: str) -> float:
     """Convert a declared engineering measurement between compatible Pint units."""
-    return _UNITS.Quantity(value, source_unit).to(target_unit).magnitude
+    return _UNITS.Quantity(value, _normalize_pint_unit(source_unit)).to(_normalize_pint_unit(target_unit)).magnitude

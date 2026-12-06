@@ -78,7 +78,10 @@ class InspectionTools:
         ):
             raise _invalid_host()
         expected_length = min(args.limit, max(reply.total - args.offset, 0))
-        if (reply.links is not None) != ("links" in (args.include or [])):
+        is_links_only = args.include == ["links"] and not any((
+            args.container_id, args.container_name, args.geometry_id, args.geometry_ids,
+        ))
+        if (reply.links is not None) != is_links_only:
             raise _invalid_host(detail="Native link inspection scope mismatch")
         if reply.links is not None:
             if len(reply.links) != expected_length or len({link.id for link in reply.links}) != expected_length:

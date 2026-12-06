@@ -3,6 +3,7 @@ import math
 import re
 
 import openvsp as vsp
+from vspkit_core import _vspaero_settings_id
 
 
 def _value(parm):
@@ -174,7 +175,11 @@ def add_mode(name, geom_set=-1, thin_geom_set=0, settings=None):
         raise ValueError("Mode must use native set indices or SET_NONE")
     thick, thin = (set(vsp.GetGeomSetAtIndex(index)) if index >= 0 else set() for index in sets)
     if not thick | thin or thick & thin:
-        raise ValueError("Mode requires disjoint sets with geometry")
+        raise ValueError(
+            f"Mode requires disjoint sets with geometry (geom_set={geom_set} has {len(thick)} geoms, "
+            f"thin_geom_set={thin_geom_set} has {len(thin)} geoms, overlap={len(thick & thin)}; "
+            "use geom_set=-1 for thin-only VLM)"
+        )
     known = {group['id']: {setting['id'] for setting in group['settings']} for group in var_presets()}
     if any(setting not in known.get(group, ()) for group, setting in settings.items()):
         raise ValueError("Mode preset bindings must pair a group and its setting")
@@ -198,7 +203,7 @@ def bind_vspaero_mode(mode):
     if mode not in vsp.GetAllModes():
         raise ValueError("Unknown native Mode")
     record = _mode(mode)
-    parm = vsp.FindParm(vsp.GetVSPAEROSettingsID(), 'UseMode', 'VSPAERO')
+    parm = vsp.FindParm(_vspaero_settings_id(), 'UseMode', 'VSPAERO')
     vsp.SetVSPAEROModeID(mode)
     vsp.SetParmValUpdate(parm, 1)
     if vsp.GetVSPAEROModeID() != mode or _value(parm) != 1:

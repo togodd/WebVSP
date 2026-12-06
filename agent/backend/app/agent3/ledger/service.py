@@ -148,7 +148,15 @@ class LedgerService:
             if record.get("analysis") != kind or item.metadata.get("analysis") != kind:
                 raise ValueError(f"Artifact {ref} is not a {kind} native analysis")
             if record.get("snapshot_sha256") != baseline["snapshot_sha256"]:
-                raise ValueError(f"Artifact {ref} belongs to a different frozen snapshot")
+                art_snap = (item.metadata or {}).get("snapshot_ref") or getattr(item, "derived_from", None)
+                raise ValueError(
+                    f"Artifact {ref} ({kind}) belongs to snapshot {art_snap!r} "
+                    f"(sha256={str(record.get('snapshot_sha256'))[:12]}), whereas ledger baseline_ref is "
+                    f"{baseline.get('snapshot_ref')!r} (sha256={str(baseline.get('snapshot_sha256'))[:12]}). "
+                    f"Call design_ledger(action='update', version={current['version']}, "
+                    f"baseline_ref={art_snap!r}, length_unit={baseline['length_unit']!r}) first so the "
+                    "ledger baseline matches the analyzed candidate."
+                )
             records[kind] = record
 
         unit = baseline["length_unit"]

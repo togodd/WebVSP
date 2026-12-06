@@ -12,8 +12,9 @@ from .limits import _Name
 
 
 class Snapshot(Strict):
-    model_ref: Identifier = Field(
-        description="From vsp_inspect(action='live'), including when the live model is empty."
+    model_ref: Identifier | None = Field(
+        default=None,
+        description="Optional model_ref from vsp_inspect(action='live'); omitted freezes the current bound tab's live model.",
     )
     name: _Name | None = Field(default=None, description="Optional label for the frozen base.")
 

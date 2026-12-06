@@ -9,8 +9,19 @@ from typing import Any
 
 import openvsp as vsp
 
+def vspaero_settings_container() -> str:
+    """Resolve the native VSPAERO settings container even when legacy .vsp3 files name it 'Default'."""
+    cid = vsp.FindContainer("VSPAEROSettings", 0)
+    if cid:
+        return cid
+    for cand in vsp.FindContainers():
+        if vsp.FindParm(cand, "MachStart", "VSPAERO") or vsp.FindParm(cand, "Sref", "VSPAERO"):
+            return cand
+    return ""
+
+
 if not hasattr(vsp, "GetVSPAEROSettingsID"):
-    vsp.GetVSPAEROSettingsID = lambda: vsp.FindContainer("VSPAEROSettings", 0)
+    vsp.GetVSPAEROSettingsID = vspaero_settings_container
 
 MAX_PRODUCT_BYTES = 32 * 1024 * 1024
 DEFAULT_NCPU = max(1, min(int(os.environ.get("WEBVSP_NATIVE_NCPU", "8")), os.cpu_count() or 4))
@@ -169,3 +180,61 @@ def parm_info(pid: str) -> dict[str, Any]:
         "upper": float(hi) if finite(hi) else None,
         "value": float(val) if finite(val) else None,
     }
+
+
+def configuration_summary() -> dict[str, Any]:
+    """Compact summary of native AdvLinks, VarPreset groups, and Modes for vehicle_summary."""
+    adv_links = []
+    for idx, name in enumerate(list(vsp.GetAdvLinkNames())[:32]):
+        in_map = dict(zip(vsp.GetAdvLinkInputNames(idx), vsp.GetAdvLinkInputParms(idx)))
+        out_map = dict(zip(vsp.GetAdvLinkOutputNames(idx), vsp.GetAdvLinkOutputParms(idx)))
+        code = str(vsp.GetAdvLinkCode(idx) or "").strip()
+        adv_links.append({"index": idx, "name": name, "inputs": in_map, "outputs": out_map, "code": code[:200]})
+    var_presets = []
+    for gid in list(vsp.GetVarPresetGroups())[:32]:
+        sids = list(vsp.GetVarPresetSettings(gid))
+        var_presets.append({
+            "id": gid,
+            "name": vsp.GetGroupName(gid),
+            "settings": [{"id": sid, "name": vsp.GetSettingName(sid)} for sid in sids[:32]],
+        })
+    modes = []
+    for mid in list(vsp.GetAllModes())[:32]:
+        npid = vsp.FindParm(mid, "NormalSet", "Sets")
+        dpid = vsp.FindParm(mid, "DegenSet", "Sets")
+        modes.append({
+            "id": mid,
+            "name": vsp.GetModeName(mid),
+            "geom_set": int(round(vsp.GetParmVal(npid))) if npid else -1,
+            "thin_geom_set": int(round(vsp.GetParmVal(dpid))) if dpid else -1,
+        })
+    return {"adv_links": adv_links, "var_presets": var_presets, "modes": modes}
+
+
+def adv_link_output_readback() -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Read post-update values of every AdvLink output parameter plus native configuration counts."""
+    names = list(vsp.GetAdvLinkNames())
+    readback: list[dict[str, Any]] = []
+    for idx, link_name in enumerate(names[:32]):
+        for var, pid in zip(vsp.GetAdvLinkOutputNames(idx), vsp.GetAdvLinkOutputParms(idx)):
+            if not vsp.ValidParm(pid):
+                continue
+            cid = vsp.GetParmContainer(pid)
+            val = vsp.GetParmVal(pid)
+            readback.append({
+                "link": link_name,
+                "var": var,
+                "parameter_ref": pid,
+                "container_id": cid,
+                "container_name": vsp.GetContainerName(cid) if cid else "",
+                "group": vsp.GetParmDisplayGroupName(pid),
+                "name": vsp.GetParmName(pid),
+                "value": float(val) if finite(val) else None,
+            })
+    counts = {
+        "geoms": len(vsp.FindGeoms()),
+        "adv_links": len(names),
+        "var_preset_groups": len(vsp.GetVarPresetGroups()),
+        "modes": len(vsp.GetAllModes()),
+    }
+    return readback, counts

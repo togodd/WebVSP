@@ -152,14 +152,15 @@ def build_agent(self, thread: Any, project_id: str, token: Any = None) -> tuple[
     # Compaction is LangChain's own middleware: it summarizes older messages when
     # the thread nears the token budget and keeps the recent tail intact.
 
-    # Keep a substantial recent working set. The previous 60k/12-message
-    # threshold repeatedly summarized long native runs and erased active refs.
-    trigger_tokens = int(os.environ.get("WEBVSP_CONTEXT_TOKENS", "60000"))
-    keep_messages = int(os.environ.get("WEBVSP_CONTEXT_KEEP", "16"))
+    # Keep a substantial working set before compacting. Deep engineering runs
+    # across complex .vsp3 models routinely reach 55k-80k tokens before final
+    # ledger closure; compacting at 60k erased completed analysis/save state.
+    trigger_tokens = int(os.environ.get("WEBVSP_CONTEXT_TOKENS", "110000"))
+    keep_messages = int(os.environ.get("WEBVSP_CONTEXT_KEEP", "24"))
     from langchain.agents.middleware import ContextEditingMiddleware, ClearToolUsesEdit
     middleware.append(ContextEditingMiddleware(edits=[ClearToolUsesEdit(
-        trigger=int(os.environ.get("WEBVSP_CONTEXT_EDIT_TOKENS", "48000")),
-        keep=8, clear_tool_inputs=False,
+        trigger=int(os.environ.get("WEBVSP_CONTEXT_EDIT_TOKENS", "85000")),
+        keep=10, clear_tool_inputs=False,
         # Preserve the design/evidence ledger; only bulky observations may
         # be replaced, and their arguments remain available for a re-read.
         exclude_tools=list(CONTEXT_PRESERVE_TOOLS),
