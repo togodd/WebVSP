@@ -2,7 +2,7 @@ import type { ModelQueries } from './model'
 import { finite, near } from './utils'
 
 /** Apply and verify a geometry Mode once, before setting up a disposable solve. */
-export async function useGeometryMode(model: ModelQueries, container: string, requested?: string,
+export async function applyGeometryMode(model: ModelQueries, container: string, requested?: string,
   geomSetOverride?: number, thinSetOverride?: number) {
   const { call, api, settingParm } = model
   const flag = await settingParm(container, 'UseMode')

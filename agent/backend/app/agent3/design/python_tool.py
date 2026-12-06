@@ -6,15 +6,16 @@ from typing import Any
 
 from pydantic import Field
 
-from app.agent3.engineering_tools import Identifier, ScopeError, Strict, _descriptor, _result
-from .limits import _BASE_TYPE, _CANDIDATE_TYPE, _Name
+from .common import Identifier, ScopeError, Strict, _descriptor, _result
+from .limits import _BASE_TYPE, _CANDIDATE_TYPE
 from .receipt_schemas import CatalogGeometry
 
 
 class PythonInput(Strict):
     snapshot_ref: Identifier
     code: str = Field(min_length=1, max_length=64_000)
-    label: _Name | None = None
+    label: str | None = Field(default=None, min_length=1, max_length=120)
+    decision_note: str | None = Field(default=None, max_length=400)
     max_solver_launches: int = Field(default=0, ge=0, le=40, description='Explicit upper bound for native solver launches. Reads/modeling need zero.')
 
 
@@ -126,6 +127,8 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
         ),
         "model_ref": source.metadata.get("model_ref", "blank"),
         "derived_from": source.id,
+        "parent_candidate_id": source.id,
+        **({"decision_note": args.decision_note} if args.decision_note else {}),
         "label": args.label or "Python candidate",
         "geometry_count": receipt.geometry_count,
         "geometries": [item.model_dump() for item in receipt.geometries],

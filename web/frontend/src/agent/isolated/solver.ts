@@ -1,6 +1,6 @@
 import { readSweepResults } from './solverResults'
 import type { IsolatedEngine } from './engine'
-import { useGeometryMode } from './geometryMode'
+import { applyGeometryMode } from './geometryMode'
 import type { ModelQueries } from './model'
 import type { IsolatedSweepResult, IsolatedStabilityResult, SweepRequest } from './types'
 import { readStability, solverProducts } from './stability'
@@ -178,7 +178,7 @@ export async function runSweep(
   await call('setVspFileName', `${BASE}.vsp3`)
   const container = await sweepSettingContainer()
   const { GeomSet: geomSetOverride, ThinGeomSet: thinSetOverride, ...sweepSettings } = normalized
-  const mode = await useGeometryMode(model, container, request.mode_id, geomSetOverride, thinSetOverride)
+  const mode = await applyGeometryMode(model, container, request.mode_id, geomSetOverride, thinSetOverride)
   const thickSet = mode?.geomSet ?? geomSetOverride
   const thinSet = mode?.thinGeomSet ?? thinSetOverride
   for (const [key, value] of Object.entries(sweepSettings)) {

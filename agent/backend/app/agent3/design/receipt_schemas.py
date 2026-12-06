@@ -3,15 +3,8 @@
 from __future__ import annotations
 from typing import Annotated, Literal
 from pydantic import Field, StringConstraints, field_validator
-from app.agent3.engineering_tools import (
-    BrowserContext,
-    BrowserIdentity,
-    Identifier,
-    Number,
-    Strict,
-)
-
-from app.agent3.engineering.contracts import InspectionAirfoil, SemanticGeometry
+from .common import Identifier, Number, Strict
+from .live_contracts import BrowserContext, BrowserIdentity, InspectionAirfoil, SemanticGeometry
 
 from .limits import _LocalRef, _MAX_OPERATIONS
 from .operation_schemas import Section

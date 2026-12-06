@@ -4,6 +4,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import Response
 
 from app.agent3.routes.context import ctx
 
@@ -67,10 +68,9 @@ def build_router() -> APIRouter:
     def build_report(project_id: str, request: Request) -> dict[str, Any]:
         """Build the project report from its newest completed sweep evidence."""
         state, _ = ctx(request)
-        from app.agent3.engineering.contracts import ReportBuild
-        from app.agent3.engineering.tools import EngineeringTools
-
-        from app.agent3.engineering.contracts import ScopeError
+        from app.agent3.design.common import ScopeError
+        from app.agent3.design.live_contracts import ReportBuild
+        from app.agent3.design.tools import DesignTools
         from app.agent3.evidence import project_sweeps
 
         sweep = next(project_sweeps(state, project_id), None)
@@ -79,7 +79,7 @@ def build_router() -> APIRouter:
                 status_code=422,
                 detail="No completed sweep evidence is available for a report.",
             )
-        tools = EngineeringTools(None, SimpleNamespace(state=state), project_id)
+        tools = DesignTools(None, SimpleNamespace(state=state), project_id)
         try:
             result = tools.build_report(ReportBuild(evidence_refs=[sweep[0].id], format="html"), include_historical=True)
         except ScopeError as error:
@@ -92,5 +92,24 @@ def build_router() -> APIRouter:
             "pdf_artifact_id": None,
             "verified": bool(data.get("verified")),
         }
+
+    @router.get("/projects/{project_id}/review-package")
+    def export_review_package(project_id: str, request: Request) -> Response:
+        """Export a zero-recomputation Design Review Engineering Package (.zip)."""
+        state, _ = ctx(request)
+        from app.agent3.review_package import build_review_package
+
+        try:
+            zip_bytes, filename, pkg_sha = build_review_package(state, project_id)
+        except ValueError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        return Response(
+            content=zip_bytes,
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "X-Review-Package-Sha256": pkg_sha,
+            },
+        )
 
     return router

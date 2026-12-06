@@ -1,48 +1,26 @@
-"""Reports operations for engineering tools."""
+"""Artifact inspection and legacy sweep HTML report operations."""
 
 from __future__ import annotations
 
-
 import html
-
 import json
-
 import re
-
-
 from typing import Any
-
 from uuid import uuid4
-
 
 from app.agent3.convergence import STANDARD_MAX_LOG10_RESIDUAL
 from app.agent3.evidence import read_verified_bytes, sweep_evidence
-
-
 from app.agent3.models import ToolResult
-
-
 from app.domain.schemas import Artifact
 
-
-from app.agent3.engineering.contracts import (
-    _MAX_TEXT_BYTES,
-    ReportBuild,
-    ArtifactRange,
-    ArtifactGet,
-    ScopeError,
-    _result,
-    _descriptor,
-    sweep_quality,
-    _case,
-)
+from .common import _MAX_TEXT_BYTES, ScopeError, _case, _descriptor, _result, sweep_quality
+from .live_contracts import ArtifactGet, ArtifactRange, ReportBuild
 
 _JSON_PATH = re.compile(r"[A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*|\[\d+\])*$")
 
 
 def _json_path(document: Any, query: str) -> Any:
     """A deliberately small dotted path; no eval, filters or wildcards."""
-    # Accept both the documented `items[0]` and the common `items.0` spelling.
     query = re.sub(r"\.(\d+)(?=\.|$)", r"[\1]", query)
     if not _JSON_PATH.fullmatch(query):
         raise ScopeError(
@@ -51,16 +29,23 @@ def _json_path(document: Any, query: str) -> Any:
             "Example: data.stability[0].fields.CL_Total",
         )
     value = document
-    for token in re.findall(r"([A-Za-z_][\w-]*)|\[(\d+)\]", query):
-        name, index = token
+    for name, index in re.findall(r"([A-Za-z_][\w-]*)|\[(\d+)\]", query):
         if name:
             if not isinstance(value, dict) or name not in value:
-                raise ScopeError("INVALID_QUERY", f"JSON path not found: {name}", "Inspect the artifact's top-level keys first.")
+                raise ScopeError(
+                    "INVALID_QUERY",
+                    f"JSON path not found: {name}",
+                    "Inspect the artifact's top-level keys first.",
+                )
             value = value[name]
         else:
             position = int(index)
             if not isinstance(value, list) or position >= len(value):
-                raise ScopeError("INVALID_QUERY", f"JSON array index not found: [{position}]", "Request an index inside the returned array.")
+                raise ScopeError(
+                    "INVALID_QUERY",
+                    f"JSON array index not found: [{position}]",
+                    "Request an index inside the returned array.",
+                )
             value = value[position]
     return value
 
@@ -76,20 +61,26 @@ class ReportsTools:
             )
         return artifact
 
-    def build_report(self, args: ReportBuild, *, include_historical: bool = False) -> ToolResult:
+    def build_report(
+        self, args: ReportBuild, *, include_historical: bool = False
+    ) -> ToolResult:
         included: list[dict[str, Any]] = []
         missing: list[dict[str, str]] = []
         evidence: list[dict[str, Any]] = []
         for ref in dict.fromkeys(args.evidence_refs):
             try:
                 artifact = self.get_artifact(ref)
-                receipt = sweep_evidence(self.state, self.project_id, artifact, include_historical=include_historical)
-                if receipt is None:
-                    raise ScopeError("INVALID_EVIDENCE", "The selected artifact has no readable sweep cases.", "")
-            except ScopeError as error:
-                missing.append(
-                    {"evidence_ref": ref, "code": error.code, "reason": str(error)}
+                receipt = sweep_evidence(
+                    self.state, self.project_id, artifact, include_historical=include_historical
                 )
+                if receipt is None:
+                    raise ScopeError(
+                        "INVALID_EVIDENCE",
+                        "The selected artifact has no readable sweep cases.",
+                        "",
+                    )
+            except ScopeError as error:
+                missing.append({"evidence_ref": ref, "code": error.code, "reason": str(error)})
                 continue
             _, record, cases, bound = receipt
             included.append(_descriptor(artifact))
@@ -117,24 +108,14 @@ class ReportsTools:
                 included=included,
                 missing=missing,
             )
-        report = "".join(
-            (
-                "<!doctype html><html><head><meta charset='utf-8'><title>WebVSP evidence report</title></head><body>",
-                "<h1>Selected WebVSP sweep evidence</h1><p>Each result identifies its evidence artifact, snapshot verification, residual threshold and sampled angles.</p>",
-                "<pre>",
-                html.escape(
-                    json.dumps(
-                        {"evidence": evidence, "missing": missing},
-                        ensure_ascii=False,
-                        indent=2,
-                    )
-                ),
-                "</pre></body></html>",
-            )
-        )
-        verified = bool(evidence) and all(
-            item["quality"]["grade"] == "verified" for item in evidence
-        )
+        report = "".join((
+            "<!doctype html><html><head><meta charset='utf-8'><title>WebVSP evidence report</title></head><body>",
+            "<h1>Selected WebVSP sweep evidence</h1><p>Each result identifies its evidence artifact, snapshot verification, residual threshold and sampled angles.</p>",
+            "<pre>",
+            html.escape(json.dumps({"evidence": evidence, "missing": missing}, ensure_ascii=False, indent=2)),
+            "</pre></body></html>",
+        ))
+        verified = bool(evidence) and all(item["quality"]["grade"] == "verified" for item in evidence)
         artifact = self.state.artifacts.create(
             artifact_id=uuid4().hex,
             project_id=self.project_id,
@@ -163,19 +144,25 @@ class ReportsTools:
     def open_artifact(self, args: ArtifactGet) -> ToolResult:
         artifact = self.get_artifact(args.artifact_ref)
         data = _descriptor(artifact)
-        text_types = {"report_html", "native_analysis_json", "native_python_json", "native_study_json", "engineering_physics_json"}
+        text_types = {
+            "report_html",
+            "native_analysis_json",
+            "native_python_json",
+            "native_study_json",
+            "engineering_physics_json",
+        }
         if artifact.type not in text_types or artifact.size_bytes > _MAX_TEXT_BYTES:
-            ignored_preview_request: dict[str, Any] = {}
+            ignored: dict[str, Any] = {}
             if args.query is not None:
-                ignored_preview_request["query"] = args.query
+                ignored["query"] = args.query
             if args.range is not None:
-                ignored_preview_request["range"] = args.range.model_dump()
+                ignored["range"] = args.range.model_dump()
             return _result(
                 "Artifact metadata only; no bounded text preview is available",
                 {
                     **data,
                     "preview_available": False,
-                    **({"ignored_preview_request": ignored_preview_request} if ignored_preview_request else {}),
+                    **({"ignored_preview_request": ignored} if ignored else {}),
                     "warnings": [
                         "Binary, oversized or non-text artifacts expose metadata without content. "
                         "Use the project artifact interface to open the full file."
@@ -242,9 +229,7 @@ class ReportsTools:
                 "total_chars": len(text),
                 "next_start": end if end < len(text) else None,
                 "preview_available": True,
-                "media_type": "text/html"
-                if artifact.type == "report_html"
-                else "application/json",
+                "media_type": "text/html" if artifact.type == "report_html" else "application/json",
                 "range": {
                     "start": start,
                     "length": limits.length,

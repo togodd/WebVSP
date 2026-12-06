@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import Field
 
-from app.agent3.engineering.contracts import ScopeError, Strict
+from .common import ScopeError, Strict
 from app.agent3.convergence import standard_convergence
 
 _REFERENCE = dict(zip(('Sref', 'Bref', 'Cref', 'X_cg', 'Y_cg', 'Z_cg'),

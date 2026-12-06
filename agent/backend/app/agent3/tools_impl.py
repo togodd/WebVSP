@@ -156,12 +156,11 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
     register_task_tools(registry, runtime, project_id)
     if getattr(runtime, "_browser_binding", False):
         from app.agent3.workspace_tools import register_workspace_tools
-        from app.agent3.engineering_tools import register_engineering_tools
-        from app.agent3.design_tools import register_design_tools
+        from app.agent3.design.limits import CANDIDATE_TYPE, _BASE_TYPE
+        from app.agent3.design.tools import register_design_tools
 
         def read_candidate(ref: str) -> dict[str, Any] | None:
             """Read one immutable design snapshot scoped to this project."""
-            from app.agent3.design_tools import CANDIDATE_TYPE, _BASE_TYPE
             artifacts = getattr(state, "artifacts", None)
             if artifacts is None:
                 return None
@@ -180,8 +179,6 @@ def build_registry(runtime: Any, project_id: str) -> Registry:
                             "metadata": {key: value for key, value in summary.items() if value is not None}}
             return None
 
-
         register_workspace_tools(registry, runtime.browser_call, read_candidate)
-        register_engineering_tools(registry, runtime, project_id, runtime.browser_call)
-        register_design_tools(registry, runtime, project_id)
+        register_design_tools(registry, runtime, project_id, runtime.browser_call)
     return registry

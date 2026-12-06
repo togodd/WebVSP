@@ -8,6 +8,8 @@ import { useAgentThread } from './useAgentThread'
 import { previewCandidate } from './candidatePreview'
 import { openAeroProduct } from './aeroViewer'
 import { openNativeGeomEditor } from '../engine/focusEditor'
+import { agentBase } from '../api'
+import { ledgerClient } from '../transport/ledgerClient'
 import { LedgerPanel } from '../ui/LedgerPanel'
 import './workbench.css'
 export function AgentWorkbench({
@@ -85,6 +87,22 @@ export function AgentWorkbench({
                 label: cand.label,
               })
             }
+          }}
+          onRollback={async (candidateRef) => {
+            if (!controller.projectId) return
+            await ledgerClient.rollback(controller.projectId, candidateRef)
+            await controller.refreshLedger()
+            await previewCandidate(controller.projectId, candidateRef).catch(() => undefined)
+          }}
+          onExportReviewPackage={() => {
+            if (!controller.projectId) return
+            const url = `${agentBase()}${ledgerClient.reviewPackageUrl(controller.projectId)}`
+            const anchor = document.createElement('a')
+            anchor.href = url
+            anchor.download = `${controller.projectId}_review_package.zip`
+            document.body.appendChild(anchor)
+            anchor.click()
+            anchor.remove()
           }}
           l={l}
         />

@@ -11,6 +11,19 @@ import numpy as np
 from .sizing import G, _flight, _resolve_wave_drag, source_cards
 
 
+def _effective_tsfc_kg_n_hr(
+    params: dict[str, Any], speed_m_s: float, propulsive_efficiency: float
+) -> tuple[float, bool]:
+    """Return (equivalent tsfc [kg/(N*hr)], uses_bsfc) consistent with sizing.py."""
+    engine_type = (params.get("engine_type") or "").strip().lower()
+    bsfc = params.get("bsfc_kg_kw_hr")
+    tsfc = params.get("tsfc_kg_n_hr")
+    if engine_type in {"turboprop", "piston"} or (bsfc is not None and tsfc is None):
+        bsfc_val = float(bsfc if bsfc is not None else 0.30)
+        return (bsfc_val * speed_m_s) / (1000.0 * max(propulsive_efficiency, 1e-6)), True
+    return float(tsfc if tsfc is not None else 0.07), False
+
+
 def _build_ad_sizing_model(
     propulsion_type: str,
     rho: float,
@@ -22,11 +35,12 @@ def _build_ad_sizing_model(
     reserve_fraction: float,
     cd_wave: float = 0.0,
     tsfc_kg_n_hr: float = 0.07,
+    uses_bsfc: bool = False,
     hover_duration_s: float = 120.0,
     hover_disk_loading_pa: float = 450.0,
     figure_of_merit: float = 0.72,
 ):
-    """Build exact CasADi symbolic sizing graph for electric, fuel, or eVTOL reverse-mode AD."""
+    """Build exact CasADi symbolic sizing graph for electric, fuel (jet/turboprop/piston), or eVTOL reverse-mode AD."""
     ar = ca.SX.sym("aspect_ratio")
     ws = ca.SX.sym("wing_loading_pa")
     cd0 = ca.SX.sym("cd0")
@@ -41,8 +55,9 @@ def _build_ad_sizing_model(
     ld = cl / cd
 
     if propulsion_type == "fuel":
-        # driver5 == tsfc_kg_n_hr (jet) -> Breguet fuel fraction
-        c_t_s = driver5 / 3600.0
+        # driver5 == bsfc_kg_kw_hr (turboprop/piston) or tsfc_kg_n_hr (jet) -> Breguet fuel fraction
+        tsfc_eff = (driver5 * speed_m_s / (1000.0 * propulsive_efficiency)) if uses_bsfc else driver5
+        c_t_s = tsfc_eff / 3600.0
         f_fuel_cruise = 1.0 - ca.exp(-c_t_s * G * duration_s / ld)
         f_prop = f_fuel_cruise / (1.0 - reserve_fraction)
         denom = 1.0 - we_frac - f_prop
@@ -90,17 +105,25 @@ def analytical_sensitivity(params: dict[str, Any]) -> dict[str, Any]:
     flight = _flight(params["altitude_m"], params["speed_m_s"])
     rho = float(flight.atmosphere.density())
     cd_wave = float(params.get("cd_wave") or 0.0)
-    driver5_name, driver5_unit, driver5_val = (
-        ("tsfc_kg_n_hr", "kg/(N*hr)", float(params.get("tsfc_kg_n_hr") or 0.07))
-        if prop_type == "fuel"
-        else ("battery_specific_energy_wh_kg", "Wh/kg", float(params["battery_specific_energy_wh_kg"]))
-    )
+    tsfc_eff, uses_bsfc = _effective_tsfc_kg_n_hr(params, float(params["speed_m_s"]), float(params["propulsive_efficiency"]))
+    if prop_type == "fuel":
+        if uses_bsfc:
+            driver5_name, driver5_unit, driver5_val = (
+                "bsfc_kg_kw_hr", "kg/(kW*hr)", float(params.get("bsfc_kg_kw_hr") or 0.30)
+            )
+        else:
+            driver5_name, driver5_unit, driver5_val = ("tsfc_kg_n_hr", "kg/(N*hr)", tsfc_eff)
+    else:
+        driver5_name, driver5_unit, driver5_val = (
+            "battery_specific_energy_wh_kg", "Wh/kg", float(params["battery_specific_energy_wh_kg"])
+        )
     fn_vals, fn_g_mtow, fn_g_obj, fn_range, fn_g_range = _build_ad_sizing_model(
         propulsion_type=prop_type, rho=rho, speed_m_s=params["speed_m_s"],
         duration_s=params["duration_s"], payload_mass_kg=params["payload_mass_kg"],
         oswald_e=params["oswald_e"], propulsive_efficiency=params["propulsive_efficiency"],
         reserve_fraction=params["reserve_fraction"], cd_wave=cd_wave,
-        tsfc_kg_n_hr=float(params.get("tsfc_kg_n_hr") or 0.07),
+        tsfc_kg_n_hr=tsfc_eff,
+        uses_bsfc=uses_bsfc,
         hover_duration_s=float(params.get("hover_duration_s") or 120.0),
         hover_disk_loading_pa=float(params.get("hover_disk_loading_pa") or 450.0),
         figure_of_merit=float(params.get("figure_of_merit") or 0.72),
@@ -177,7 +200,8 @@ def _solve_ipopt_point(
     opti.subject_to(tw_req <= tw_avail)
 
     if prop_type == "fuel":
-        c_t_s = float(study.get("tsfc_kg_n_hr") or 0.07) / 3600.0
+        tsfc_eff, _ = _effective_tsfc_kg_n_hr(study, speed_m_s, eta_p)
+        c_t_s = tsfc_eff / 3600.0
         f_prop = (1.0 - ca.exp(-c_t_s * G * duration_s / ld)) / (1.0 - reserve)
     elif prop_type == "evtol":
         e_batt = float(study["battery_specific_energy_wh_kg"])

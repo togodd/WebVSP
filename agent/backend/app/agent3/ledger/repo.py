@@ -10,7 +10,7 @@ from app.store.sqlite_store import Database
 def empty_ledger():
     return {"version": 0, "baseline": None, "specs": {}, "evidence": {}, "mission": None, "load_cases": [],
             "constraint_envelope": None, "weight_balance": None, "buildup": None, "mission_closure": None,
-            "external_curves": [], "tradeoff": None}
+            "external_curves": [], "tradeoff": None, "design_tree": []}
 
 
 class LedgerRepo(Protocol):

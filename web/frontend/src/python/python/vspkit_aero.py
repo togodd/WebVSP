@@ -54,7 +54,13 @@ def add_control_surface(geom_id, name, u_start=0.2, u_end=0.8, chord_frac=0.25,
         raise ValueError('Multiple symmetry planes need explicit native per-copy gains')
     ss = _api("AddSubSurf")(geom_id, vsp.SS_CONTROL, 0)
     vsp.SetSubSurfName(ss, name)
-    for key, value in {'UStart': u_start, 'UEnd': u_end, 'Length_C_Start': chord_frac}.items():
+    eta_flag = _api("FindParm")(ss, 'EtaFlag', 'SS_Control')
+    if eta_flag:
+        _write_parm(eta_flag, 1.0)
+        bounds = {'EtaStart': u_start, 'EtaEnd': u_end, 'Length_C_Start': chord_frac}
+    else:
+        bounds = {'UStart': u_start, 'UEnd': u_end, 'Length_C_Start': chord_frac}
+    for key, value in bounds.items():
         _write_parm(_parm(ss, key, 'SS_Control'), value)
     label = group_name or name
     definitions = [('pitch', label), ('roll', label + '_Roll')] if mode == 'elevon' else [(mode, label)]

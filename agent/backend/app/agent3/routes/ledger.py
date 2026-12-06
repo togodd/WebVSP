@@ -66,4 +66,14 @@ def build_router() -> APIRouter:
     def import_csv_ledger(project_id: str, body: dict[str, Any], request: Request) -> dict[str, Any]:
         return _run(lambda: _service(request).import_csv(project_id, body))
 
+    @router.post("/ledger/rollback")
+    def rollback_ledger(project_id: str, body: dict[str, Any], request: Request) -> dict[str, Any]:
+        return _run(lambda: _service(request).rollback(project_id, body))
+
+    @router.get("/ledger/compare")
+    def compare_ledger_nodes(
+        project_id: str, candidate_a: str, candidate_b: str, request: Request
+    ) -> dict[str, Any]:
+        return _run(lambda: _service(request).compare_nodes(project_id, candidate_a, candidate_b))
+
     return router

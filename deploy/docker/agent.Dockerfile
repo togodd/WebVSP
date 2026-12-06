@@ -12,7 +12,7 @@ RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-ext
 COPY --chown=webvsp:webvsp agent/backend/app/ ./app/
 COPY --chown=webvsp:webvsp agent/skills/ /app/skills/
 COPY --chown=webvsp:webvsp agent/packs/ /app/packs/
-COPY --chown=webvsp:webvsp web/frontend/src/python/python/vspkit.py web/frontend/src/python/python/vspkit_components.py web/frontend/src/python/python/vspkit_configuration.py web/frontend/src/python/python/vspkit_studies.py web/frontend/src/python/python/openvsp_live.py web/frontend/src/python/python/live_api_table.py /app/app/agent3/design/python_surface/
+COPY --chown=webvsp:webvsp web/frontend/src/python/python/vspkit*.py web/frontend/src/python/python/openvsp_live.py web/frontend/src/python/python/live_api_table.py /app/app/agent3/design/python_surface/
 RUN chmod -R a+rX /app/app /app/skills /app/packs
 USER webvsp
 EXPOSE 8765

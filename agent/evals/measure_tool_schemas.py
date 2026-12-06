@@ -13,8 +13,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
-MAX_SCHEMA_BYTES = 12_000
-MAX_TOOLS = 10
+MAX_SCHEMA_BYTES = 9_000
+MAX_TOOLS = 9
 sys.path.insert(0, str(ROOT/'agent/backend'))
 
 from langchain_core.utils.function_calling import convert_to_openai_tool

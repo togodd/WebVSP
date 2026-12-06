@@ -3,29 +3,12 @@
 from __future__ import annotations
 
 
-from app.agent3.engineering_tools import (
-    ScopeError,
-    _bind_model,
-    _result,
-)
-
-
+from .common import ScopeError, _bind_model, _result
 from app.agent3.models import ToolResult
-
-
-
-
-
-from app.agent3.design.contracts import (
-    _BASE_TYPE,
-    _CANDIDATE_TYPE,
-    ApplyCandidate,
-    InspectCandidate,
-    InspectionReceipt,
-    _ANALYSIS_READBACK_KEYS,
-    ApplyReceipt,
-    _invalid_host,
-)
+from .limits import _ANALYSIS_READBACK_KEYS, _BASE_TYPE, _CANDIDATE_TYPE
+from .receipt_schemas import ApplyReceipt, InspectionReceipt
+from .request_schemas import ApplyCandidate, InspectCandidate
+from .validation import _invalid_host
 
 
 class InspectionTools:

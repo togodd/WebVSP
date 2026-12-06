@@ -4,6 +4,7 @@ import { useCandidateView } from '../candidateView'
 import { useModelAssociation } from '../../workspace/modelAssociation'
 import { useViewer } from '../../viewer/store'
 import { bestLdCase, polarRow } from '../../viewer/adb'
+import { captureManualEditDiff, type ManualEditDiff } from './manualEditDiff'
 
 const DIMENSION_KEYS = new Set([
   'TotalSpan', 'TotalProjectedSpan', 'TotalArea', 'TotalAR', 'TotalChord', 'MAC',
@@ -115,6 +116,7 @@ export interface UiContext {
   dirty?: boolean
   named_sets?: SetSummary[]
   active_results?: ViewerSummary
+  manual_edit_diff?: ManualEditDiff
 }
 
 const UI_CONTEXT_LIMIT = 2800
@@ -166,14 +168,20 @@ export async function captureBrowserContext(): Promise<UiContext | undefined> {
   }
 
   const selected = context.selected_geometries[0]
-  const [dimensions, sets] = await Promise.all([
+  const [dimensions, sets, manualDiff] = await Promise.all([
     selected ? readGeometryDimensions(selected.id, valuesRev, tree.modelEpoch ?? '') : ({} as Record<string, number>),
     tree.modelEpoch && tree.modelEpochValid !== false
       ? callGuarded<{ revision: number; sets: SetSummary[] }>('agentUiSets', '', '', 0, tree.modelEpoch).catch(() => null)
       : null,
+    captureManualEditDiff().catch(() => undefined),
   ])
   const current = useStore.getState()
   if (current.tree !== tree || current.selectedId !== selectedId || current.valuesRev !== valuesRev) return undefined
+
+  if (manualDiff) {
+    context.manual_edit_diff = manualDiff
+    if (!fits()) delete context.manual_edit_diff
+  }
 
   for (const [key, value] of Object.entries(dimensions)) {
     if (!selected) break

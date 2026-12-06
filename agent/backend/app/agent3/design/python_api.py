@@ -34,12 +34,17 @@ def _catalogue():
                 "description": description.split("\n\n", 1)[0][:180]}
 
     kit = parse("vspkit")
-    modules = {name: _public_functions(parse(name)) for name in
-               ("vspkit_components", "vspkit_configuration", "vspkit_studies")}
+    modules = {
+        path.stem: _public_functions(ast.parse(path.read_text(encoding="utf-8")))
+        for path in sorted(root.glob("vspkit_*.py"))
+    }
     helpers = _public_functions(kit)
     for node in kit.body:
         if isinstance(node, ast.ImportFrom) and node.module in modules:
-            helpers.update((item.asname or item.name, modules[node.module][item.name]) for item in node.names)
+            for item in node.names:
+                exported = item.asname or item.name
+                if not exported.startswith("_") and item.name in modules[node.module]:
+                    helpers[exported] = modules[node.module][item.name]
         if isinstance(node, ast.Assign) and isinstance(node.value, ast.Name) and node.value.id in helpers:
             helpers.update((target.id, helpers[node.value.id]) for target in node.targets
                            if isinstance(target, ast.Name) and not target.id.startswith("_"))

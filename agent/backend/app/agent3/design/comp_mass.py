@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import Field, model_validator
 
-from app.agent3.engineering.contracts import Identifier, Number, Strict
+from .common import Identifier, Number, Strict
 
 
 class CompMassOptions(Strict):

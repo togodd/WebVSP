@@ -1,4 +1,6 @@
 """Combine attributable native measurements at a common frozen flight point."""
+from typing import Any
+
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .measurements import finite, mass, match, result_fields, scalar, static_margin, sweep
@@ -13,6 +15,10 @@ class BuildupInput(BaseModel):
     evidence: dict[str, str] = Field(min_length=1, max_length=5)
     alpha_deg: float | None = None
     required_cl: float | None = None
+    include_dynamics: bool = True
+    dynamics: dict[str, Any] | None = None
+    include_loads_weight: bool = False
+    loads: dict[str, Any] | None = None
 
     @model_validator(mode="after")
     def known(self):
@@ -102,19 +108,20 @@ def build(snapshot_sha256, length_unit, records, sources, request, loaded, valid
                 f"ParasiteDrag buildup requires consistent SI length and speed units "
                 f"(got length_unit={length_unit!r}, LengthUnit={scalar(inputs.get('LengthUnit'))!r}, "
                 f"VelocityUnit={scalar(inputs.get('VelocityUnit'))!r}). Re-run vsp_analyze with "
-                'options={"analysis":"parasite_drag","settings":{"LengthUnit":2,"VelocityUnit":1,"AltLengthUnit":2,"Vinf":<m/s>,"Altitude":<m>,"Sref":<m2>}}.'
+                'options={"analysis":"parasite_drag","settings":{"LengthUnit":2,"VelocityUnit":1,"AltLengthUnit":1,"FreestreamPropChoice":0,"Vinf":<m/s>,"Altitude":<m>,"Sref":<m2>}}.'
             )
         diffs = []
-        for key, label, value in (
-            ("FC_Sref", "sref", reference["sref"]),
-            ("FC_Mach", "mach", flow["mach"]),
-            ("FC_Vinf", "vinf", flow["vinf"]),
-            ("FC_Rho", "rho", flow["rho"]),
+        for key, label, value, tol in (
+            ("FC_Sref", "sref", reference["sref"], 1e-4),
+            ("FC_Vinf", "vinf", flow["vinf"], 1e-3),
+            ("FC_Mach", "mach", flow["mach"], 5e-3),
+            ("FC_Rho", "rho", flow["rho"], 5e-3),
         ):
-            if not match(fields.get(key), value):
-                diffs.append(f"{label} (parasite={fields.get(key)!r} vs sweep={value!r})")
+            obs = fields.get(key)
+            if not (finite(obs) and finite(value) and abs(obs - value) <= max(tol * max(abs(obs), abs(value)), 1e-6)):
+                diffs.append(f"{label} (parasite={obs!r} vs sweep={value!r})")
         re_expected = fields["Re_L"] * reference["cref"] if finite(fields.get("Re_L")) else None
-        if not finite(re_expected) or not match(re_expected, flow["reynolds"]):
+        if not (finite(re_expected) and finite(flow["reynolds"]) and abs(re_expected - flow["reynolds"]) <= max(5e-3 * max(abs(re_expected), abs(flow["reynolds"])), 1e-6)):
             diffs.append(f"reynolds (parasite Re_L*cref={re_expected!r} vs sweep={flow['reynolds']!r})")
         if diffs:
             raise ValueError(

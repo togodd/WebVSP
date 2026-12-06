@@ -2,7 +2,7 @@
 import hashlib
 import json
 
-from app.agent3.engineering.contracts import ScopeError
+from app.agent3.design.common import ScopeError
 from app.engineering.domain.vision import ReferenceVisualSpec
 
 

@@ -111,6 +111,40 @@ class UiResultsIn(BaseModel):
     best: UiFlightPointIn | None = None
 
 
+class ManualGeomChangeIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    id: str = Field(min_length=1, max_length=64)
+    name: str = Field(max_length=64)
+    type: str = Field(max_length=32)
+
+
+class ManualParmChangeIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    geom_id: str = Field(max_length=64)
+    geom_name: str = Field(max_length=64)
+    group: str = Field(max_length=48)
+    parm: str = Field(min_length=1, max_length=64)
+    old: FiniteScalar
+    val: FiniteScalar
+
+
+class ManualEditDiffIn(BaseModel):
+    """Compact (< 500 B) incremental delta of manual FLTK / 3D viewport edits since the last turn."""
+    model_config = ConfigDict(extra='forbid')
+    from_rev: int = Field(ge=0)
+    to_rev: int = Field(ge=0)
+    added_geoms: list[ManualGeomChangeIn] | None = Field(default=None, max_length=6)
+    removed_geoms: list[ManualGeomChangeIn] | None = Field(default=None, max_length=6)
+    changed_parms: list[ManualParmChangeIn] | None = Field(default=None, max_length=12)
+    truncated: int | None = Field(default=None, ge=1)
+
+    @model_validator(mode='after')
+    def bounded_diff_size(self):
+        if len(self.model_dump_json(exclude_none=True).encode('utf-8')) > 500:
+            raise ValueError('manual_edit_diff must be <= 500 UTF-8 bytes')
+        return self
+
+
 class UiContextIn(BaseModel):
     """Bounded, advisory context captured from the live workbench."""
     model_config = ConfigDict(extra='forbid')
@@ -121,6 +155,7 @@ class UiContextIn(BaseModel):
     dirty: bool | None = None
     named_sets: list[UiSetIn] | None = Field(default=None, max_length=16)
     active_results: UiResultsIn | None = None
+    manual_edit_diff: ManualEditDiffIn | None = None
 
     @model_validator(mode='after')
     def serialized_size(self):

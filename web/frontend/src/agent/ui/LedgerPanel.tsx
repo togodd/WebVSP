@@ -3,6 +3,7 @@ import type { LedgerStatus, LedgerVerifiedCandidate, ProjectLedger } from '../tr
 import {
   CgPotatoSvg,
   ConstraintEnvelopeSvg,
+  DesignTreeView,
   DynamicsModesView,
   SpanwiseLoadSvg,
   TradeoffComparisonView,
@@ -33,6 +34,8 @@ export function LedgerPanel({
   onPreviewCandidate,
   onFocusGeom,
   onOpenAdb,
+  onRollback,
+  onExportReviewPackage,
   l,
 }: {
   ledger: ProjectLedger | null
@@ -41,6 +44,8 @@ export function LedgerPanel({
   onPreviewCandidate?: (candidateRef: string) => Promise<void>
   onFocusGeom?: (geomId: string) => Promise<void>
   onOpenAdb?: (cand: LedgerVerifiedCandidate) => Promise<void>
+  onRollback?: (candidateRef: string) => Promise<void>
+  onExportReviewPackage?: () => void
   l: (cn: string, en: string) => string
 }) {
   const specs = Object.values(ledger?.specs ?? {})
@@ -55,6 +60,7 @@ export function LedgerPanel({
   const airfoils = ledger?.airfoil_studies ?? []
   const loadsWeight = ledger?.loads_weight ?? null
   const dynamics = ledger?.dynamics ?? null
+  const designTree = ledger?.design_tree ?? []
 
   return (
     <div className="wb-ledger" data-testid="wb-ledger-panel">
@@ -63,9 +69,23 @@ export function LedgerPanel({
           <b>{l('项目工程账本', 'Project Engineering Ledger')}</b>
           <span className="wb-led-ver" data-testid="wb-ledger-version">v{ledger?.version ?? 0}</span>
         </div>
-        <button type="button" className="wb-ghost" disabled={loading} onClick={onRefresh} data-testid="wb-ledger-refresh">
-          {loading ? l('同步中…', 'Syncing…') : l('刷新', 'Refresh')}
-        </button>
+        <div className="wb-led-actions">
+          {onExportReviewPackage && (
+            <button
+              type="button"
+              className="wb-ghost"
+              disabled={!baseline}
+              onClick={onExportReviewPackage}
+              data-testid="wb-export-review-package"
+              title={l('零重算导出含 .vsp3/.py/CAD/SVG 报告与 SHA-256 清单的设计评审包', 'Export review package (.zip) with .vsp3, script, CAD, SVG report & SHA-256 manifest')}
+            >
+              {l('导出评审包 (.zip)', 'Export Review (.zip)')}
+            </button>
+          )}
+          <button type="button" className="wb-ghost" disabled={loading} onClick={onRefresh} data-testid="wb-ledger-refresh">
+            {loading ? l('同步中…', 'Syncing…') : l('刷新', 'Refresh')}
+          </button>
+        </div>
       </header>
 
       {ledger && (
@@ -276,6 +296,22 @@ export function LedgerPanel({
             <Pill status={dynamics.status} l={l} />
           </div>
           <DynamicsModesView dynamics={dynamics} l={l} />
+        </section>
+      )}
+
+      {designTree.length > 0 && (
+        <section className="wb-led-card" data-testid="wb-ledger-tree">
+          <div className="wb-led-card-head">
+            <span>8. {l('设计树血缘与分支回滚 DesignTree', 'Design Tree Lineage & Rollback')}</span>
+            <span>{designTree.length} {l('节点', 'nodes')}</span>
+          </div>
+          <DesignTreeView
+            nodes={designTree}
+            activeRef={baseline?.snapshot_ref}
+            onRollback={onRollback}
+            onPreviewCandidate={onPreviewCandidate}
+            l={l}
+          />
         </section>
       )}
     </div>

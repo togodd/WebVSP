@@ -1,166 +1,18 @@
 """Design request schemas."""
 
 from __future__ import annotations
+
 from typing import Annotated
-from pydantic import Field, ValidationError, field_validator, model_validator
-from app.agent3.engineering_tools import (
-    Identifier,
-    Number,
-    Strict,
-)
 
+from pydantic import Field, model_validator
+
+from .common import Identifier, Number, Strict
 from .limits import _MAX_OPERATIONS, _Name
-from .operation_schemas import AddGeometry, AtomicOperation, NewTarget, Operation, Section
-
-
-_OPERATION_PARAMETER_ALIASES = {
-    'span': 'Span',
-    'area': 'Area',
-    'taper': 'Taper',
-    'root_chord': 'Root_Chord',
-    'rootchord': 'Root_Chord',
-    'tip_chord': 'Tip_Chord',
-    'tipchord': 'Tip_Chord',
-    'avg_chord': 'Avg_Chord',
-    'sweep': 'Sweep',
-    'sweep_le_deg': 'Sweep',
-    'sweepledeg': 'Sweep',
-    'dihedral': 'Dihedral',
-    'dihedral_deg': 'Dihedral',
-    'dihedraldeg': 'Dihedral',
-    'twist': 'Twist',
-    'twist_tip_deg': 'Twist',
-    'twisttipdeg': 'Twist',
-}
-
-
-def _normalize_operation_input(value, index=0):
-    """Accept common shorthand while preserving native, auditable operations."""
-    if not isinstance(value, dict):
-        return [value]
-    operation = dict(value)
-    if "kind" not in operation and isinstance(operation.get("op"), str):
-        operation["kind"] = operation.pop("op")
-    if (
-        operation.get("kind") == "set_parameter"
-        and "parameter" not in operation
-        and isinstance(operation.get("parameter_ref"), str)
-    ):
-        operation["parameter"] = {
-            "parameter_ref": operation.pop("parameter_ref"),
-        }
-    if operation.get("kind") != "add_geometry":
-        return [operation]
-    params = operation.pop("params", operation.pop("properties", None))
-    if not isinstance(params, dict):
-        return [operation]
-    ref = operation.get("ref") or f"auto_geometry_{index}"
-    created = {
-        key: operation[key]
-        for key in ('kind', 'type', 'name', 'parent')
-        if key in operation
-    }
-    created['ref'] = ref
-    expanded = [created]
-    normalized_params = {
-        str(raw_name).strip().lower().replace('-', '_').replace(' ', '_'): value
-        for raw_name, value in params.items()
-    }
-    parameter_values = list(normalized_params.items())
-    if str(operation.get('type', '')).casefold() == 'wing':
-        span = normalized_params.get('span')
-        area = normalized_params.get('area')
-        if (
-            type(span) in (int, float) and type(area) in (int, float)
-            and span > 0 and area > 0
-        ):
-            taper = normalized_params.get('taper', 1.0)
-            if type(taper) not in (int, float) or taper < 0:
-                raise ValueError('Wing shorthand taper must be finite and nonnegative.')
-            symmetry = str(normalized_params.get('sym', 'xz')).strip().lower()
-            native_half_span = span if symmetry == 'none' else span / 2.0
-            root_chord = 2.0 * area / (span * (1.0 + taper))
-            derived = {'span', 'area', 'taper', 'root_chord', 'tip_chord', 'sym'}
-            parameter_values = [
-                ('span', native_half_span),
-                ('root_chord', root_chord),
-                ('tip_chord', root_chord * taper),
-                ('taper', taper),
-                *[
-                    (key, value)
-                    for key, value in normalized_params.items()
-                    if key not in derived
-                ],
-            ]
-    for normalized, value in parameter_values:
-        name = _OPERATION_PARAMETER_ALIASES.get(normalized)
-        if name is None or isinstance(value, bool) or not isinstance(value, (int, float)):
-            continue
-        expanded.append({
-            'kind': 'set_parameter',
-            'target': {'ref': ref},
-            'parameter': {'name': name, 'group': 'XSec'},
-            'value': value,
-        })
-    return expanded
-
-
-def _normalize_operations(value):
-    if isinstance(value, dict):
-        return _normalize_operation_input(value)
-    if not isinstance(value, list):
-        return value
-    normalized = []
-    for index, item in enumerate(value):
-        normalized.extend(_normalize_operation_input(item, index))
-    return normalized
-
-
-class OperationBatch(Strict):
-    operations: list[Operation] = Field(min_length=1, max_length=_MAX_OPERATIONS)
-
-    @field_validator("operations", mode="before")
-    @classmethod
-    def normalize_batch(cls, value):
-        return _normalize_operations(value)
-
-    @field_validator("operations")
-    @classmethod
-    def validate_order(cls, operations):
-        refs = set()
-        errors = []
-        for index, operation in enumerate(operations):
-            for field in ("target", "primary", "secondary", "parent"):
-                target = getattr(operation, field, None)
-                if isinstance(target, NewTarget) and target.ref not in refs:
-                    errors.append({
-                        "type": "value_error", "loc": (index, field, "ref"), "input": target.ref,
-                        "ctx": {"error": ValueError(
-                            "Local geometry refs must refer to a preceding add_geometry operation in this batch."
-                        )},
-                    })
-            if isinstance(operation, AddGeometry):
-                if operation.ref in refs:
-                    errors.append({
-                        "type": "value_error", "loc": (index, "ref"), "input": operation.ref,
-                        "ctx": {"error": ValueError("Every add_geometry ref must be unique.")},
-                    })
-                refs.add(operation.ref)
-        if errors:
-            raise ValidationError.from_exception_data(cls.__name__, errors)
-        return operations
-
-
-class CreateCandidate(OperationBatch):
-    base_ref: Identifier = Field(
-        pattern=r"^(?:base_)?[0-9a-f]{32}$",
-        description="The frozen base_… token returned by workspace(action='freeze_live') (current open model) or workspace(action='freeze_blank') (empty vehicle). Pass exactly that return value before building. Never pass a model_ref, geometry_id, or local ref.",
-    )
-    label: _Name | None = None
+from .operation_schemas import AtomicOperation, Section
 
 
 class EditComponent(Strict):
-    """Batch edits against an existing candidate, producing the next version."""
+    """Batch atomic edits against an existing candidate, producing the next version."""
 
     candidate_ref: Identifier = Field(
         description="Frozen base_ref or candidate_ref to edit. Returns a derived candidate."
@@ -170,8 +22,9 @@ class EditComponent(Strict):
         max_length=_MAX_OPERATIONS,
         description="Atomic edits against existing native geometry or parameter IDs.",
     )
-    label: _Name | None = Field(
-        default=None, description="Label for the new version, e.g. v2_washout."
+    label: _Name | None = Field(default=None, description="Label for the new version.")
+    decision_note: str | None = Field(
+        default=None, max_length=240, description="Optional design rationale for lineage tracking."
     )
 
 
@@ -184,25 +37,14 @@ class CompareCandidates(Strict):
     """Diff two stored candidates: geometry, headline dimensions, and recorded sweeps."""
 
     candidate_a: Identifier = Field(description="Baseline candidate_ref.")
-    candidate_b: Identifier = Field(
-        description="Candidate to compare against the baseline."
-    )
+    candidate_b: Identifier = Field(description="Candidate to compare against the baseline.")
     parameter_names: list[Identifier] | None = Field(
-        default=None,
-        min_length=1,
-        max_length=12,
-        description="Native parameters to compare per geometry, e.g. TotalSpan, TotalArea, Root_Chord.",
+        default=None, min_length=1, max_length=12
     )
-    evidence_a: Identifier | None = Field(default=None, description="Native analysis artifact for A; pair with evidence_b.")
-    evidence_b: Identifier | None = Field(default=None, description="Same analysis type for B; incompatible conditions return no deltas.")
-    alpha: Number | None = Field(
-        default=None,
-        description="Equal-angle comparison; with no target uses the common angle closest to zero.",
-    )
-    required_cl: Annotated[Number, Field(gt=0)] | None = Field(
-        default=None,
-        description="Compare at the mission's required CL (assumes shared dynamic pressure and requires common Sref).",
-    )
+    evidence_a: Identifier | None = Field(default=None)
+    evidence_b: Identifier | None = Field(default=None)
+    alpha: Number | None = Field(default=None)
+    required_cl: Annotated[Number, Field(gt=0)] | None = Field(default=None)
 
     @model_validator(mode="after")
     def common_target(self):
@@ -210,122 +52,82 @@ class CompareCandidates(Strict):
             raise ValueError("Provide both evidence_a and evidence_b.")
         if self.alpha is not None and self.required_cl is not None:
             raise ValueError("Compare at either equal alpha or required CL, not both.")
-        if self.evidence_a is None and (
-            self.alpha is not None or self.required_cl is not None
-        ):
+        if self.evidence_a is None and (self.alpha is not None or self.required_cl is not None):
             raise ValueError("Provide both evidence refs to compare aerodynamics.")
         return self
 
 
 class CandidateRef(Strict):
     candidate_ref: Identifier
-    # Models sometimes echo a field from another tool; ignoring it beats spending a turn.
-    artifact_ref: str | None = Field(
-        default=None,
-        max_length=200,
-        description="Ignored; accepted for compatibility with candidate listings.",
-    )
+    artifact_ref: str | None = Field(default=None, max_length=200)
 
 
 class ApplyCandidate(CandidateRef):
-    replacement_base_ref: Identifier | None = Field(
-        default=None,
-        description="For full-model replacement only, freeze the live model to guard the explicitly approved replacement.",
-    )
+    replacement_base_ref: Identifier | None = Field(default=None)
 
 
 class InspectCandidate(CandidateRef):
     container_name: Identifier | None = None
     container_id: Identifier | None = None
-    geometry_ids: list[Identifier] | None = Field(
-        default=None,
-        min_length=1,
-        max_length=12,
-        description="Optional batch of specific part IDs. Omit geometry selectors for the aircraft card.",
-    )
-    geometry_id: Identifier | None = Field(
-        default=None,
-        description="Omit for the aircraft summary. Pass one ID for a geometry semantic summary or exact parameter_names.",
-    )
+    geometry_ids: list[Identifier] | None = Field(default=None, min_length=1, max_length=12)
+    geometry_id: Identifier | None = Field(default=None)
     section: Section | None = None
-    parameter_query: Identifier | None = Field(
-        default=None,
-        description="Optional substring of the native parameter name or group.",
-    )
-    include: list[Identifier] | None = Field(
-        default=None,
-        max_length=8,
-        description="Extras: bbox, children, sets, summary. Use [links] alone to page native parameter links.",
-    )
-    parameter_names: list[Identifier] | None = Field(
-        default=None,
-        min_length=1,
-        max_length=32,
-        description="Optional exact native parameter names, returned together in one bounded call.",
-    )
-    include_analysis_settings: bool = Field(
-        default=False,
-        description="Also read captured VSPAERO override defaults and native limits.",
-    )
+    parameter_query: Identifier | None = Field(default=None)
+    include: list[Identifier] | None = Field(default=None, max_length=8)
+    parameter_names: list[Identifier] | None = Field(default=None, min_length=1, max_length=32)
+    include_analysis_settings: bool = Field(default=False)
     offset: int = Field(default=0, ge=0, le=100_000)
-    limit: int = Field(default=20, ge=1, le=50, description="Page size, at most 50.")
+    limit: int = Field(default=20, ge=1, le=50)
 
     @model_validator(mode="after")
     def geometry_scope(self):
         if self.include and "links" in self.include and (
-            self.include != ["links"] or self.include_analysis_settings
-            or any((self.container_id, self.container_name, self.geometry_id, self.geometry_ids,
-                    self.section, self.parameter_query, self.parameter_names))
+            self.include != ["links"]
+            or self.include_analysis_settings
+            or any((
+                self.container_id, self.container_name, self.geometry_id,
+                self.geometry_ids, self.section, self.parameter_query, self.parameter_names,
+            ))
         ):
             raise ValueError("Use include=['links'] alone with optional offset and limit")
         if self.container_id is not None or self.container_name is not None:
-            if ((self.container_id is not None and self.container_name is not None)
-                    or self.geometry_id is not None or self.geometry_ids is not None or self.section is not None):
+            if (
+                (self.container_id is not None and self.container_name is not None)
+                or self.geometry_id is not None
+                or self.geometry_ids is not None
+                or self.section is not None
+            ):
                 raise ValueError("Use one native container selector without geometry/section selectors")
             return self
-        if self.geometry_ids is not None and (
-            self.geometry_id is not None or self.section is not None
-        ):
-            raise ValueError(
-                "Use geometry_ids for a batch read, or geometry_id with a section, not both."
-            )
+        if self.geometry_ids is not None and (self.geometry_id is not None or self.section is not None):
+            raise ValueError("Use geometry_ids for a batch read, or geometry_id with a section, not both.")
         if (
             self.geometry_id is None
             and self.geometry_ids is None
-            and (
-                self.section is not None
-                or self.parameter_query is not None
-                or self.parameter_names is not None
-            )
+            and (self.section is not None or self.parameter_query is not None or self.parameter_names is not None)
         ):
             raise ValueError(
                 "A geometry_id is required for section or parameter queries. Call inspect with no "
                 "geometry_id first to list the candidate's geometries and their ids."
             )
         if self.parameter_names is not None:
-            # A repeated name asks for the same value twice; keep the first and read on.
             seen: set[str] = set()
             unique: list[str] = []
             for name in self.parameter_names:
                 key = name.casefold()
-                if key in seen:
-                    continue
-                seen.add(key)
-                unique.append(name)
+                if key not in seen:
+                    seen.add(key)
+                    unique.append(name)
             self.parameter_names = unique
         return self
 
 
 class NewBase(Strict):
-    name: _Name | None = Field(
-        default=None, description="Optional label for the new empty base."
-    )
+    name: _Name | None = Field(default=None)
 
 
 class BlankBase(Strict):
-    geometry_count: int = Field(
-        ge=0, le=0, description="A new base contains no geometry."
-    )
+    geometry_count: int = Field(ge=0, le=0)
     geometry_types: list[Identifier]
     snapshot_sha256: str
     snapshot_base64: str | None = None

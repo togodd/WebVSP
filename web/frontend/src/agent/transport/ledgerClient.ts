@@ -38,6 +38,26 @@ export interface LedgerBaseline {
   native_configuration?: Record<string, unknown> | null
   des_path?: string | null
   des_sha256?: string | null
+  parent_candidate_id?: string | null
+  decision_note?: string | null
+}
+
+export interface LedgerDesignTreeNode {
+  candidate_ref: string
+  parent_candidate_id?: string | null
+  label?: string | null
+  decision_note?: string | null
+  snapshot_sha256: string
+  length_unit: 'm' | 'ft'
+  created_at: string
+  metrics?: Record<string, number | string | null>
+}
+
+export interface LedgerNodeCompare {
+  candidate_a: LedgerDesignTreeNode
+  candidate_b: LedgerDesignTreeNode
+  same_snapshot: boolean
+  deltas: Record<string, { a?: number | null; b?: number | null; delta?: number | null; delta_pct?: number | null }>
 }
 
 export interface LedgerLoadCase {
@@ -325,6 +345,7 @@ export interface ProjectLedger {
   airfoil_studies?: LedgerAirfoilStudy[]
   loads_weight?: LedgerLoadsWeight | null
   dynamics?: LedgerDynamics | null
+  design_tree?: LedgerDesignTreeNode[]
   blocking: Array<{ spec_id: string; name?: string; status: string; reason: string }>
   stale: Array<{ kind: string; spec_id?: string; reason?: string | null }>
   recommendation_blocked: boolean
@@ -333,4 +354,19 @@ export interface ProjectLedger {
 export const ledgerClient = {
   get: (projectId: string) =>
     request<ProjectLedger>(`/api/agent3/ledger?project_id=${encodeURIComponent(projectId)}`),
+  rollback: (projectId: string, candidateRef: string, decisionNote?: string) =>
+    request<ProjectLedger>(`/api/agent3/ledger/rollback?project_id=${encodeURIComponent(projectId)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        candidate_ref: candidateRef,
+        ...(decisionNote ? { decision_note: decisionNote } : {}),
+      }),
+    }),
+  compareNodes: (projectId: string, candidateA: string, candidateB: string) =>
+    request<LedgerNodeCompare>(
+      `/api/agent3/ledger/compare?project_id=${encodeURIComponent(projectId)}&candidate_a=${encodeURIComponent(candidateA)}&candidate_b=${encodeURIComponent(candidateB)}`,
+    ),
+  reviewPackageUrl: (projectId: string) =>
+    `/api/agent3/projects/${encodeURIComponent(projectId)}/review-package`,
 }

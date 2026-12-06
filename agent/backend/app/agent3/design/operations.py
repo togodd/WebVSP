@@ -8,33 +8,13 @@ import hashlib
 from typing import Any
 from tempfile import SpooledTemporaryFile
 
-from app.agent3.engineering_tools import (
-    ScopeError,
-    _bind_model,
-    _descriptor,
-    _result,
-)
-
-
+from .common import ScopeError, _bind_model, _descriptor, _result
 from app.agent3.models import ToolResult
-
-
-from app.agent3.design.contracts import (
-    _BASE_TYPE,
-    _CANDIDATE_TYPE,
-    _MAX_BYTES,
-    Snapshot,
-    EditComponent,
-    NewBase,
-    BlankBase,
-    NativeSnapshot,
-    SnapshotChunk,
-    BuiltSnapshot,
-    _invalid_host,
-    _decode,
-    _verify_readback,
-    _archive_candidate,
-)
+from .limits import _BASE_TYPE, _CANDIDATE_TYPE, _MAX_BYTES
+from .operation_schemas import Snapshot
+from .receipt_schemas import BuiltSnapshot, NativeSnapshot, SnapshotChunk
+from .request_schemas import BlankBase, EditComponent, NewBase
+from .validation import _archive_candidate, _decode, _invalid_host, _verify_readback
 
 _SNAPSHOT_CHUNK = 1024 * 1024
 
@@ -211,7 +191,9 @@ class OperationsTools:
             )
         description = {
             "base_ref": base.id,
+            "parent_candidate_id": item.id,
             **({"derived_from": item.id} if not is_base else {}),
+            **({"decision_note": args.decision_note} if args.decision_note else {}),
             **self.apply_binding(base, "patch_edit" if patch else "full_model"),
             "model_ref": item.metadata.get("model_ref"),
             "label": args.label,

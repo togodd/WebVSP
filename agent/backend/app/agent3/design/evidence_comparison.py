@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-from app.agent3.engineering.contracts import ScopeError
+from .common import ScopeError
 from .analysis_codecs import get_codec
 
 

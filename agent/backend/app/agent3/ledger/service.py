@@ -6,6 +6,7 @@ from math import isclose
 from typing import Any
 
 from app.agent3.analysis.buildup import BuildupInput, build as build_analysis
+from app.engineering.loads_weight import analyze_loads_weight
 from app.engineering.sizing import (
     constraint_envelope as run_screening,
     mission_closure as run_mission_closure,
@@ -14,8 +15,10 @@ from app.engineering.sizing_opti import pareto_tradeoff as run_pareto_tradeoff
 from app.engineering.stability_dynamics import analyze_dynamics
 from app.engineering.units import convert
 from .contracts import ExternalCurveInput, LedgerBind, LedgerUpdate, ScreenInput, TradeoffInput
+from .contracts_physics import DynamicsSpec, LoadsWeightSpec
 from .csv_import import parse_external_csv
 from .dependencies import DEPENDENCIES, evaluate, invalidate, validate_units
+from .lineage import compare_tree_nodes, update_active_node_metrics, upsert_tree_node
 from .loading import combine_cases, weight_balance
 from .repo import LedgerRepo
 from .service_physics import run_airfoil_action, run_dynamics_action, run_loads_weight_action
@@ -56,12 +59,25 @@ class LedgerService:
 
         changes: set[str] = set()
         next_baseline = None
+        baseline_label = None
+        inferred_parent = None
         if update.baseline_ref:
             item, _ = owned_artifact(self.state, project_id, update.baseline_ref, SNAPSHOT_TYPES)
             next_baseline = baseline_from(
                 item, update.length_unit, item.metadata.get("configuration"),
                 des_path=update.des_path, des_sha256=item.metadata.get("des_sha256"),
             )
+            baseline_label = item.metadata.get("label") or item.metadata.get("model_name")
+            inferred_parent = (
+                update.parent_candidate_id
+                or item.metadata.get("parent_candidate_id")
+                or item.metadata.get("derived_from")
+            )
+            note = update.decision_note or item.metadata.get("decision_note")
+            if inferred_parent:
+                next_baseline["parent_candidate_id"] = inferred_parent
+            if note:
+                next_baseline["decision_note"] = note
 
         def edit(ledger: dict) -> None:
             if next_baseline is not None:
@@ -70,7 +86,21 @@ class LedgerService:
                         or old.get("length_unit") != next_baseline["length_unit"]
                         or old.get("des_sha256") != next_baseline.get("des_sha256")):
                     changes.add("geometry")
+                parent_id = next_baseline.get("parent_candidate_id") or (
+                    old.get("snapshot_ref") if old and old.get("snapshot_ref") != next_baseline["snapshot_ref"] else None
+                )
+                if parent_id:
+                    next_baseline["parent_candidate_id"] = parent_id
                 ledger["baseline"] = next_baseline
+                upsert_tree_node(
+                    ledger,
+                    candidate_ref=next_baseline["snapshot_ref"],
+                    snapshot_sha256=next_baseline["snapshot_sha256"],
+                    length_unit=next_baseline["length_unit"],
+                    label=baseline_label,
+                    parent_candidate_id=parent_id,
+                    decision_note=next_baseline.get("decision_note"),
+                )
             if update.load_cases is not None:
                 cases = [case.model_dump(mode="json") for case in update.load_cases]
                 if cases != ledger.get("load_cases", []):
@@ -146,10 +176,16 @@ class LedgerService:
             else:
                 closure = run_mission_closure(mission, built, loaded, cl_max, baseline=baseline)
         auto_dyn = None
-        if built.get("mass") and built.get("stability"):
-            dyn_try = analyze_dynamics(built, wb)
+        if request.include_dynamics and built.get("mass") and built.get("stability"):
+            dyn_opts = DynamicsSpec.model_validate(request.dynamics).model_dump(mode="json", exclude_none=True) if request.dynamics else {}
+            dyn_try = analyze_dynamics(built, wb, dyn_opts)
             dyn_try["snapshot_sha256"] = baseline["snapshot_sha256"]
             auto_dyn = dyn_try
+        auto_loads = None
+        if request.loads is not None:
+            loads_spec = LoadsWeightSpec.model_validate(request.loads).model_dump(mode="json", exclude_none=True)
+            auto_loads = analyze_loads_weight(loads_spec, built, wb)
+            auto_loads["snapshot_sha256"] = baseline["snapshot_sha256"]
 
         def edit(ledger: dict) -> None:
             ledger["buildup"] = built
@@ -158,7 +194,10 @@ class LedgerService:
                 ledger["mission_closure"] = closure
             if auto_dyn is not None:
                 ledger["dynamics"] = auto_dyn
+            if auto_loads is not None:
+                ledger["loads_weight"] = auto_loads
             self._refresh_derived_specs(ledger)
+            update_active_node_metrics(ledger)
 
         self.repo.change(project_id, edit)
         return self.report(project_id)
@@ -314,9 +353,80 @@ class LedgerService:
 
         def edit(ledger: dict) -> None:
             ledger["tradeoff"] = existing
+            for vc in existing.get("verified_candidates") or []:
+                if isinstance(vc, dict) and vc.get("candidate_ref"):
+                    node = upsert_tree_node(
+                        ledger,
+                        candidate_ref=vc["candidate_ref"],
+                        snapshot_sha256=vc.get("snapshot_sha256", ""),
+                        length_unit=(ledger.get("baseline") or {}).get("length_unit") or "m",
+                        label=vc.get("label"),
+                        parent_candidate_id=(ledger.get("baseline") or {}).get("snapshot_ref"),
+                        decision_note=f"Tradeoff candidate ({vc.get('role', 'candidate')})",
+                    )
+                    node["metrics"] = {
+                        k: v for k, v in {
+                            "status": vc.get("status"),
+                            "mass_kg": vc.get("native_mass_kg"),
+                            "cd0": vc.get("native_cd0"),
+                            "cdi": vc.get("native_cdi"),
+                            "cd_total": vc.get("native_cd_total"),
+                            "cl": vc.get("native_cl"),
+                            "ld": vc.get("native_ld"),
+                            "static_margin": vc.get("native_static_margin"),
+                            "sref": vc.get("native_sref"),
+                            "bref": vc.get("native_span"),
+                        }.items() if v is not None
+                    }
 
         self.repo.change(project_id, edit)
         return self.report(project_id)
+
+    def rollback(self, project_id: str, payload: dict) -> dict:
+        """Switch active ModelBaseline back to any historical candidate in the design tree."""
+        candidate_ref = str(payload.get("candidate_ref") or "").strip()
+        if not candidate_ref:
+            raise ValueError("candidate_ref is required to rollback or switch branch")
+        current = self.repo.read(project_id)
+        if "version" in payload and payload["version"] is not None and int(payload["version"]) != current["version"]:
+            raise ValueError("Ledger version changed. Refresh before rolling back.")
+        item, _ = owned_artifact(self.state, project_id, candidate_ref, SNAPSHOT_TYPES)
+        tree = current.get("design_tree") or []
+        node = next((n for n in tree if n.get("candidate_ref") == candidate_ref), None)
+        length_unit = payload.get("length_unit") or (node.get("length_unit") if node else None) or (current.get("baseline") or {}).get("length_unit") or "m"
+        if length_unit not in {"m", "ft"}:
+            raise ValueError("length_unit must be 'm' or 'ft'")
+        note = str(payload.get("decision_note") or "").strip()[:240] or f"Switched active baseline to {candidate_ref[:12]}"
+        next_baseline = baseline_from(
+            item, length_unit, item.metadata.get("configuration"),
+            des_path=item.metadata.get("des_path"), des_sha256=item.metadata.get("des_sha256"),
+        )
+        parent_id = (node.get("parent_candidate_id") if node else None) or item.metadata.get("parent_candidate_id") or item.metadata.get("derived_from")
+        if parent_id:
+            next_baseline["parent_candidate_id"] = parent_id
+        next_baseline["decision_note"] = note
+
+        def edit(ledger: dict) -> None:
+            old = ledger.get("baseline")
+            changed = not old or old.get("snapshot_sha256") != next_baseline["snapshot_sha256"]
+            ledger["baseline"] = next_baseline
+            upsert_tree_node(
+                ledger,
+                candidate_ref=candidate_ref,
+                snapshot_sha256=next_baseline["snapshot_sha256"],
+                length_unit=length_unit,
+                label=(node.get("label") if node else None) or item.metadata.get("label") or item.metadata.get("model_name"),
+                parent_candidate_id=parent_id,
+                decision_note=note,
+            )
+            if changed:
+                invalidate(ledger, {"geometry"})
+
+        self.repo.change(project_id, edit)
+        return self.report(project_id)
+
+    def compare_nodes(self, project_id: str, candidate_a: str, candidate_b: str) -> dict:
+        return compare_tree_nodes(self.repo.read(project_id), candidate_a, candidate_b)
 
     def airfoil(self, project_id: str, payload: dict) -> dict:
         run_airfoil_action(self.repo, project_id, payload)

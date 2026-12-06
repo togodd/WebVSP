@@ -112,6 +112,8 @@ class ModelBaseline(Strict):
     native_configuration: dict | None = None
     des_path: str | None = None
     des_sha256: str | None = None
+    parent_candidate_id: str | None = None
+    decision_note: str | None = None
 
 
 class LedgerUpdate(Strict):
@@ -119,6 +121,8 @@ class LedgerUpdate(Strict):
     baseline_ref: str | None = Field(default=None, max_length=100)
     length_unit: Literal["m", "ft"] | None = None
     des_path: str | None = Field(default=None, max_length=512)
+    parent_candidate_id: str | None = Field(default=None, max_length=100)
+    decision_note: str | None = Field(default=None, max_length=400)
     specs: list[DesignSpec] | None = Field(default=None, max_length=24)
     mission: MissionSpec | None = None
     load_cases: list[LoadCase] | None = Field(default=None, max_length=24)
@@ -192,6 +196,7 @@ class ScreenInput(Strict):
 
 class TradeoffStudy(Strict):
     propulsion_type: Literal["electric", "fuel", "evtol"] = "electric"
+    engine_type: Literal["jet", "turboprop", "piston"] | None = None
     altitude_m: float = Field(ge=-500, le=25000)
     speed_m_s: float = Field(gt=0, le=900)
     duration_s: float = Field(gt=0, le=604800)
@@ -205,6 +210,7 @@ class TradeoffStudy(Strict):
     empty_weight_fraction: float = Field(default=0.45, gt=0.05, lt=0.9)
     battery_specific_energy_wh_kg: float = Field(default=220.0, gt=20, le=2000)
     tsfc_kg_n_hr: float | None = Field(default=None, gt=0, le=5)
+    bsfc_kg_kw_hr: float | None = Field(default=None, gt=0, le=5)
     hover_duration_s: float | None = Field(default=None, ge=0, le=7200)
     hover_disk_loading_pa: float | None = Field(default=None, gt=0, le=5000)
     figure_of_merit: float | None = Field(default=None, gt=0.1, le=1.0)

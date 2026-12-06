@@ -1,7 +1,7 @@
 ---
 name: openvsp-native-modeling
 description: Builds native geometry, controls, mass and solver settings.
-version: 6.8.0
+version: 6.9.0
 allowed-tools: []
 ---
 
@@ -18,8 +18,9 @@ the delivered script can run in the traditional Python console. Open the script 
 the deliverable or save it in `/work`. Save a native model with
 `workspace(action="save_candidate")`, and use the resulting snapshot for analyses.
 
-Query `vsp_inspect(action="python_api", module="vspkit", query="add_wing")` for
-current helper signatures. Use `module="openvsp"` to check available names. On a
+Query `vsp_inspect(action="python_api", module="vspkit", query="add_wing")` only
+for helpers not already listed in `multiphysics-quickref.md` or when a call raises
+`TypeError`. Use `module="openvsp"` to check available names. On a
 frozen model use `vsp_inspect(action="candidate", candidate_ref=..., geometry_id=...,
 parameter_query=...)` or use `container_name` instead of `geometry_id`. Inspect
 native links with `include=["links"]`, and inspect geometry sets with `include=["sets"]`.
@@ -75,11 +76,14 @@ Use receipt IDs with `GetGeomName`/`GetGeomTypeName`; never call `vsp.GetGeom`. 
 
 Use `mode="elevon"` for paired pitch/roll; fins use `rotate_x=90, sym="none"`, and vertical props use `normal=(0,0,1)`. For richer component modeling use `add_loft_body`, `add_multi_wing`, `add_flow_duct`, `add_ducted_rotor`, `add_joint`, `add_conformal_bay`, and `audit_geometry`; signatures are in `references/component-primitives.md`. For `HINGE → BOR → PROP`, verify native parent, two poses, direction and clearance. If CSP rejects Python, use a local `vsp_edit` and report missing native evidence.
 
-## Batching, Kulfan CST airfoils, and native OpenVSP 3.55.0 caveats
+## Batching, Programmatic Tool Calling, Kulfan CST airfoils, and visual self-check
 
+- **Programmatic Tool Calling**: perform CST airfoil write + `with vk.batch():` full topology/controls/mass/`ModeMgr` construction + `vk.configure_vspaero(...)` (+ bounded `vk.trim(...)` when needed) in **one** `vsp_python` call instead of fragmented edits. Pass `decision_note` to record lineage rationale.
+- **Orthographic visual self-check**: after building a new topology or major geometric revision, call `vsp_inspect(action="render", snapshot_ref=..., annotations={"length_unit": "m"})` to inspect top/side/front/iso geometry proportions and clearance before solving.
 - Wrap multi-wing/multi-section/mass/VSPAERO setup inside `with vk.batch():` to collapse Pyodide↔WASM cross-thread roundtrips into C++ `liveApiBatch` calls (degrades transparently to direct native calls on Native Sidecar / desktop OpenVSP).
 - Pass `kulfan_parameters` from `design_ledger(action="airfoil")` directly to `vk.set_airfoil(geom, kulfan_parameters)` or wing `airfoil=kulfan_parameters`. If editing `XS_CST_AIRFOIL` with low-level `vsp` APIs, always set `ContLERad=0` via `vsp.GetXSecParm(xsec_id, "ContLERad")` before `SetUpperCST`/`SetLowerCST` so OpenVSP `CheckLERad()` does not overwrite asymmetric lower leading-edge weights.
 - Structural wing parameters (`Sym_Planar_Flag` before `SetDriverGroup`) require `vsp.SetParmValUpdate` (`SetFromDevice`) rather than bare `SetParmVal`.
 - Native SWIG `openvsp` does not expose `GetVSPAEROSettingsID()`; always use `vk.vspaero_settings()` / `vk.configure_vspaero()` or `vsp.FindContainer("VSPAEROSettings", 0)`.
+- For multi-modality analysis on the resulting snapshot, call `vsp_analyze(snapshot_ref=..., analyses=["comp_mass","parasite_drag","vspaero_sweep","vspaero_stability"], options=..., batch_options=...)` in ONE parallel call (ParasiteDrag SI: `LengthUnit=2, VelocityUnit=1, AltLengthUnit=1, FreestreamPropChoice=0`).
 
 References: parameters.md, geometry-patterns.md, component-primitives.md, recipes.md.

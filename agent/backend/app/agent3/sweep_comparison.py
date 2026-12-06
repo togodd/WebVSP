@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from app.agent3.engineering.contracts import _case, _finite, sweep_quality
+from app.agent3.design.common import _case, _finite, sweep_quality
 
 _FLOW = ("mach", "beta", "reynolds")
 _REFERENCE = ("sref", "bref", "cref", "xcg", "ycg", "zcg")

@@ -6,26 +6,14 @@ from __future__ import annotations
 from typing import Any
 
 
-from app.agent3.engineering_tools import (
-    _result,
-)
-
+from .common import _result
 from app.agent3.models import ToolResult
-
-
-from app.agent3.design.evidence_comparison import compare_evidence
-
-
+from .evidence_comparison import compare_evidence
 from app.domain.schemas import Artifact
-
-
-from app.agent3.design.contracts import (
-    _CANDIDATE_TYPE,
-    ListCandidates,
-    CompareCandidates,
-    InspectionReceipt,
-    _invalid_host,
-)
+from .limits import _CANDIDATE_TYPE
+from .receipt_schemas import InspectionReceipt
+from .request_schemas import CompareCandidates, ListCandidates
+from .validation import _invalid_host
 
 
 class ComparisonTools:

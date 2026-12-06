@@ -20,10 +20,10 @@ def is_document_response(tool: str, arguments: dict) -> bool:
 _PROTECTED = {'ok','summary','code','effect_state','durability_status','candidate_ref','base_ref','run_id',
               'snapshot_sha256','durable_sha256','sha256','artifact_ref','artifact_id','path','quality',
               'warnings','reference','totals','planform','conditions','units','assumptions',
-              'digest','batch','model_summary','summary_error','geometry','section_id','sections','section_semantics',
+              'digest','batch','evidence_map','wall_ms','model_summary','summary_error','geometry','section_id','sections','section_semantics',
               'semantic_summary','vehicle_summary','dimensions','drivers','airfoils','controls','sets','missing',
               'ambiguous_parameter_names','unmatched_parameter_names','next_action'}
-_EXACT = ('semantic_summary', 'vehicle_summary', 'geometry', 'section_id', 'sections',
+_EXACT = ('evidence_map', 'wall_ms', 'semantic_summary', 'vehicle_summary', 'geometry', 'section_id', 'sections',
           'section_semantics', 'dimensions', 'drivers', 'airfoils', 'controls', 'sets', 'missing',
           'ambiguous_parameter_names', 'unmatched_parameter_names', 'next_action')
 _PARAMETER_HINT = "Use parameter_names=[...] or section_semantics instead of broad parameter_query."
@@ -114,13 +114,13 @@ def _compact_analysis_batch(batch: list, count: int) -> list:
     for item in batch:
         if not isinstance(item, dict):
             continue
-        row = {key: item[key] for key in ('analysis', 'evidence', 'convergence', 'solver_launches', 'cache_hit', 'next_action')
+        row = {key: item[key] for key in ('analysis', 'duration_ms', 'evidence', 'convergence', 'solver_launches', 'cache_hit', 'next_action')
                if item.get(key) is not None}
         digest = item.get('digest')
         if not isinstance(digest, dict):
             rows.append(row)
             continue
-        compact = {key: digest[key] for key in ('snapshot_sha256', 'artifact_ref', 'reference', 'totals')
+        compact = {key: digest[key] for key in ('snapshot_sha256', 'artifact_ref', 'reference', 'totals', 'drag', 'freestream', 'max_ld_case')
                    if digest.get(key) is not None}
         if isinstance(digest.get('mass_properties'), dict):
             compact['mass_properties'] = {
@@ -131,11 +131,17 @@ def _compact_analysis_batch(batch: list, count: int) -> list:
             compact['cases'] = [
                 {key: case[key] for key in ('alpha_deg', 'beta_deg', 'mach', 'reynolds', 'cl', 'cd', 'cmy', 'ld', 'log10_max_residual')
                  if key in case}
-                for case in digest['cases'][:count] if isinstance(case, dict)
+                for case in digest['cases'][:max(count, 5)] if isinstance(case, dict)
             ]
             compact['case_count'] = digest.get('case_count', len(digest['cases']))
         if isinstance(digest.get('rows'), list):
-            compact['rows'] = digest['rows'][:min(count, 2)]
+            compact['rows'] = [
+                {k: v for k, v in r.items() if k in {
+                    'alpha_deg', 'beta_deg', 'CL', 'CD', 'CMy', 'CL_alpha', 'CMy_alpha',
+                    'CMm_q', 'CN_beta', 'Cl_beta', 'CY_beta', 'static_margin', 'neutral_point_x',
+                }} if isinstance(r, dict) else r
+                for r in digest['rows'][:min(count, 2)]
+            ]
             compact['row_count'] = digest.get('row_count', len(digest['rows']))
         if isinstance(digest.get('products'), list) and digest['products'] and item.get('analysis') in {'blade_element', 'export_cad'}:
             compact['products'] = digest['products'][:min(count, 2)]

@@ -64,9 +64,9 @@ DESCRIPTIONS = {
     'vsp_compare': 'Compare frozen candidates; deltas need matched evidence.',
     'workspace': 'Freeze live/blank models, read/write /work, and verify receipts.',
     'knowledge': 'Load skills/references, run vision, search KB, propose memory.',
-    'design_ledger': 'Project engineering ledger: constraints, buildup, sizing/IPOPT Pareto, NeuralFoil 2D, Class II/V-n, and 4-DOF dynamics.',
-    'vsp_python': 'Native Python on a frozen snapshot; declare max_solver_launches.',
-    'vsp_analyze': 'Run native analysis on a frozen snapshot or import .polar.',
+    'design_ledger': 'Project engineering ledger: constraints, buildup+dynamics, IPOPT Pareto, NeuralFoil 2D, Class II/V-n, and design tree lineage.',
+    'vsp_python': 'Native Python (openvsp/vspkit) on a frozen snapshot; declare max_solver_launches.',
+    'vsp_analyze': 'Run single or parallel multi-modality analyses on a frozen snapshot, or import .polar.',
 }
 
 
@@ -103,9 +103,24 @@ def compact_schema(schema, *, outline=False):
     if 'const' in result and result.get('type') == 'string' and isinstance(result['const'], str):
         result.pop('type')
     branches = result.get('anyOf')
-    if branches and all(isinstance(child, dict) and child.keys() == {'type'} and isinstance(child['type'], str)
-                        for child in branches):
-        types = list(dict.fromkeys(child['type'] for child in branches))
+    if branches and len(branches) == 2 and {'type': 'null'} in branches:
+        other = next((child for child in branches if child != {'type': 'null'}), None)
+        if isinstance(other, dict) and isinstance(other.get('type'), str) and 'type' not in result:
+            result.pop('anyOf')
+            result.update({**other, 'type': [other['type'], 'null']})
+            branches = None
+    if branches and all(
+        isinstance(child, dict) and child.keys() == {'type'} and (
+            isinstance(child['type'], str)
+            or (isinstance(child['type'], list) and all(isinstance(t, str) for t in child['type']))
+        )
+        for child in branches
+    ):
+        types: list[str] = []
+        for child in branches:
+            for t in (child['type'] if isinstance(child['type'], list) else [child['type']]):
+                if t not in types:
+                    types.append(t)
         result.pop('anyOf')
         if 'type' not in result:
             result['type'] = types if len(types) > 1 else types[0]
@@ -121,6 +136,8 @@ def _merge_property(previous, value):
     for candidate in value.get('anyOf', [value]) if value.keys() == {'anyOf'} else [value]:
         if candidate not in variants:
             variants = [*variants, candidate]
+    if len(variants) == 1:
+        return variants[0]
     return compact_schema({'anyOf': variants}, outline=True)
 
 
@@ -218,9 +235,30 @@ def _wire_schema(name, raw):
     if name == 'ask_user':
         options = raw['properties']['options']
         schema['properties']['options'].update({key: options[key] for key in ('minItems', 'maxItems')})
+    if name == 'vsp_inspect' and isinstance(schema.get('properties'), dict):
+        props = schema['properties']
+        if 'include' in props:
+            props['include'] = {'type': ['array', 'null'], 'items': {'type': 'string'}}
+        if 'geometry_filter' in props:
+            props['geometry_filter'] = {'type': ['object', 'null']}
+        if 'section' in props:
+            props['section'] = {'type': ['object', 'null']}
+        if 'annotations' in props:
+            props['annotations'] = {'type': 'object'}
+        if 'range' in props:
+            props['range'] = {'type': ['object', 'null']}
+    if name == 'workspace' and isinstance(schema.get('properties'), dict):
+        props = schema['properties']
+        if 'scope' in props:
+            props['scope'] = {'type': 'object'}
     if name == 'vsp_edit':
-        schema['properties']['operations']['items'] = _flatten_choices(
-            schema['properties']['operations']['items'], definitions, 'kind')
+        flattened = _flatten_choices(schema['properties']['operations']['items'], definitions, 'kind')
+        op_props = flattened['properties']
+        for key, kind in (('target', ['object', 'null']), ('section', ['object', 'null']),
+                          ('parameter', 'object'), ('values', 'array'), ('properties', 'object')):
+            if key in op_props:
+                op_props[key] = {'type': kind}
+        schema['properties']['operations']['items'] = flattened
     if name == 'vsp_analyze':
         # The exact native option contract is discoverable without sending every
         # modality's nested schema on each model turn.
@@ -229,6 +267,8 @@ def _wire_schema(name, raw):
             'conditions': {'type': 'object'}, 'settings': {'type': 'object'},
             'mass': {'type': 'object'}, 'inputs': {'type': 'object'},
         }}
+        if 'batch_options' in schema['properties']:
+            schema['properties']['batch_options'] = {'type': ['object', 'null']}
     if name == 'design_ledger' and isinstance(schema.get('properties'), dict):
         # Nested shapes are discoverable via vsp_inspect(action='contract').
         for field, kind in (('specs', 'array'), ('load_cases', 'array'), ('conditions', 'array'),
@@ -236,7 +276,7 @@ def _wire_schema(name, raw):
                             ('study', 'object'), ('candidates', 'array'), ('options', 'object'),
                             ('airfoil', 'object'), ('loads', 'object'), ('dynamics', 'object')):
             if field in schema['properties']:
-                schema['properties'][field] = {'type': [kind, 'null']} if field in ('specs', 'load_cases', 'mission', 'study', 'candidates', 'options', 'dynamics') else {'type': kind}
+                schema['properties'][field] = {'type': [kind, 'null']} if field in ('specs', 'load_cases', 'mission', 'study', 'candidates', 'options', 'dynamics', 'loads') else {'type': kind}
     reachable = _reachable_definitions(schema, definitions)
     if reachable:
         schema['$defs'] = reachable
@@ -471,13 +511,6 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
                         **invalid_argument)
     errors = sorted(Draft202012Validator(spec.parameters).iter_errors(arguments),
                     key=lambda error: str(list(error.path)))
-    if errors and target == 'vsp_edit' and isinstance(arguments.get('operations'), list):
-        if any(isinstance(op, dict) and op.get('kind') == 'set_airfoil' and 'section' not in op
-               and 'target' in op and ('naca4' in op or 'profile' in op) for op in arguments['operations']):
-            invalid_argument['next_action'] = (
-                'Each set_airfoil needs section={surface_index,section_index}. Use the stations in semantic_summary.airfoils. '
-                'Omit set_airfoil if the requested profile already matches. Retry the complete batch.'
-            )
     if errors:
         detail = '; '.join(f"{'.'.join(map(str, error.path)) or 'arguments'}: {error.message}" for error in errors[:3])
         raise ToolError(detail[:1200], **invalid_argument)
