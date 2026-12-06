@@ -36,6 +36,14 @@ class InspectionTools:
                 member_ids.update(geom.id for geom in reply.vehicle_summary.geometries or [])
                 if not member_ids <= known_ids:
                     raise _invalid_host(detail="Native aircraft summary escaped the snapshot")
+        meta = item.metadata if isinstance(item.metadata, dict) else {}
+        config_extras: dict = {}
+        if isinstance(meta.get("configuration_counts"), dict):
+            config_extras["configuration_counts"] = meta["configuration_counts"]
+        if meta.get("has_adv_links") is not None:
+            config_extras["has_adv_links"] = bool(meta["has_adv_links"])
+        if isinstance(meta.get("adv_link_readback"), list) and meta["adv_link_readback"]:
+            config_extras["adv_link_readback"] = meta["adv_link_readback"][:16]
         if args.geometry_ids is not None:
             if reply.parts is None or reply.snapshot_sha256 != item.content_hash:
                 raise _invalid_host(detail="batch read returned no parts")
@@ -59,6 +67,7 @@ class InspectionTools:
                     "parts": [
                         part.model_dump(exclude_none=True) for part in reply.parts
                     ],
+                    **config_extras,
                     **({"sets": [item.model_dump() for item in reply.sets]} if reply.sets is not None else {}),
                     **({"geometries": [geom.model_dump(exclude_none=True) for geom in reply.geometries]} if reply.geometries is not None else {}),
                     **({"vehicle_summary": reply.vehicle_summary.model_dump(exclude_none=True)} if reply.vehicle_summary is not None else {}),
@@ -143,6 +152,7 @@ class InspectionTools:
             "Read native data from the isolated candidate",
             {
                 **result,
+                **config_extras,
                 "candidate_ref": item.id,
                 "next_offset": reply.next_offset,
                 "units": "Native OpenVSP values; physical units are not inferred.",

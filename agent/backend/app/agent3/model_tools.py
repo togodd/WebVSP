@@ -81,9 +81,9 @@ class ProviderSchemaMiddleware(AgentMiddleware):
 
 DESCRIPTIONS = {
     'vsp_inspect': 'Inspect live/frozen models, parameters, python_api, or exact tool contracts.',
-    'vsp_edit': 'Rebaseable atomic edits on a frozen model; inspect contract for ops.',
+    'vsp_edit': 'Rebaseable atomic edits on frozen candidate_ref; e.g. operations=[{"kind":"set_parameter","target":{"geometry_id":"..."},"parameter":{"group":"WingGeom","name":"TotalSpan"},"value":16.4}], label<=64 chars.',
     'vsp_compare': 'Compare frozen candidates; deltas need matched evidence.',
-    'workspace': 'Freeze live/blank models, read/write /work, and verify receipts.',
+    'workspace': 'Freeze live/blank models (freeze_live/freeze_blank), save_candidate(candidate_ref, path="/work/out.vsp3"), read/write /work, and verify receipts.',
     'knowledge': 'Load skills/references, run vision, search KB, propose memory.',
     'design_ledger': 'Project engineering ledger: constraints, buildup+dynamics, IPOPT Pareto, NeuralFoil 2D, Class II/V-n, and design tree lineage.',
     'vsp_python': 'Native Python (openvsp/vspkit) on a frozen snapshot; declare max_solver_launches.',
@@ -395,15 +395,30 @@ def _repair_inspection_scope(target, arguments):
 
 
 def _repair_batch_target(arguments):
+    if isinstance(arguments.get('label'), str):
+        trimmed = arguments['label'].strip()
+        if len(trimmed) > 64:
+            arguments['label'] = trimmed[:64].rstrip()
     operations = arguments.get('operations')
     if not isinstance(operations, list):
         return
     fixed_ops = []
     for op in operations:
-        if isinstance(op, dict) and isinstance(op.get('parameter'), dict):
-            parm = op['parameter']
-            if 'parameter_ref' not in parm and isinstance(parm.get('id'), str) and parm['id'].strip():
-                op = {**op, 'parameter': {'parameter_ref': parm['id'].strip()}}
+        if isinstance(op, dict):
+            if isinstance(op.get('target'), dict):
+                tgt = op['target']
+                if isinstance(tgt.get('geometry_id'), str) and tgt['geometry_id'].strip() and len(tgt) > 1:
+                    extra_keys = set(tgt) - {'geometry_id'}
+                    if extra_keys <= {'container_id', 'name'}:
+                        op = {**op, 'target': {'geometry_id': tgt['geometry_id'].strip()}}
+            if isinstance(op.get('parameter'), dict):
+                parm = op['parameter']
+                if isinstance(parm.get('parameter_ref'), str) and parm['parameter_ref'].strip() and len(parm) > 1:
+                    extra_keys = set(parm) - {'parameter_ref'}
+                    if extra_keys <= {'container_id', 'name', 'group', 'id'}:
+                        op = {**op, 'parameter': {'parameter_ref': parm['parameter_ref'].strip()}}
+                elif 'parameter_ref' not in parm and isinstance(parm.get('id'), str) and parm['id'].strip():
+                    op = {**op, 'parameter': {'parameter_ref': parm['id'].strip()}}
         fixed_ops.append(op)
     operations = fixed_ops
     arguments['operations'] = operations
@@ -536,6 +551,12 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
         arguments['candidate_ref'] = arguments.pop('base_ref')
     if target == 'vsp_edit':
         _repair_batch_target(arguments)
+    if target == 'workspace_save_candidate' and 'path' not in arguments and isinstance(arguments.get('name'), str):
+        raw_name = arguments.pop('name').strip()
+        if raw_name:
+            if not raw_name.lower().endswith('.vsp3'):
+                raw_name = f'{raw_name}.vsp3'
+            arguments['path'] = raw_name if '/' in raw_name else f'/work/{raw_name}'
     if target == 'vsp_analyze':
         from app.agent3.design.analysis_normalize import normalize_option_entry
         if isinstance(arguments.get('options'), dict):

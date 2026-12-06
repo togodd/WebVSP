@@ -55,8 +55,11 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
     python_code_runs: dict[str, tuple[str, int]] = {}
     analyze_successes: dict[str, int] = {}
     artifact_reads: dict[str, int] = {}
+    consecutive_py_failures = 0
+    last_py_error = ""
 
     def run(**kwargs: Any) -> tuple[Any, dict[str, Any]]:
+        nonlocal consecutive_py_failures, last_py_error
         from app.agent3.models import ToolResult
         call = ToolCall(name=spec.name, arguments=kwargs)
         sig = f"{spec.name}:{json.dumps(kwargs, sort_keys=True, ensure_ascii=False, default=str)}"
@@ -71,7 +74,26 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
             py_prior = python_code_runs.get(py_code) if py_code else None
             an_hits = analyze_successes.get(sig, 0) if spec.name == "vsp_analyze" else 0
             art_hits = artifact_reads.get(art_ref, 0) if art_ref else 0
-        if art_hits >= 5:
+            py_streak = consecutive_py_failures if spec.name == "vsp_python" else 0
+            py_last_err = last_py_error if spec.name == "vsp_python" else ""
+        if py_streak >= 4:
+            result = ToolResult(
+                call_id=call.id,
+                ok=False,
+                error=(
+                    f"REPEATED_FAILURE_BLOCKED ({py_streak} consecutive vsp_python failures; last: {py_last_err[:160]}): "
+                    "STOP guessing OpenVSP Python SWIG API names! Call vsp_inspect(action='python_api', query=...) "
+                    "to look up verified APIs, or use vsp_inspect(action='candidate') / existing vsp_edit receipts "
+                    "(configuration_counts & adv_link_readback) and conclude your report."
+                ),
+                data={
+                    "code": "REPEATED_FAILURE_BLOCKED",
+                    "consecutive_failures": py_streak,
+                    "effect_state": "no_change",
+                    "prior_error": py_last_err[:240],
+                },
+            )
+        elif art_hits >= 5:
             with repeat_lock:
                 artifact_reads[art_ref] = art_hits + 1
             result = ToolResult(
@@ -135,6 +157,9 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
             with repeat_lock:
                 if result.ok:
                     repeat_failures.pop(sig, None)
+                    if spec.name == "vsp_python":
+                        consecutive_py_failures = 0
+                        last_py_error = ""
                     if spec.name == "vsp_analyze":
                         analyze_successes[sig] = analyze_successes.get(sig, 0) + 1
                     if art_ref:
@@ -148,6 +173,13 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                     new_count = prior_count + 1
                     err_text = str(result.error or "failed")
                     repeat_failures[sig] = (new_count, err_text)
+                    if spec.name == "vsp_python":
+                        consecutive_py_failures += 1
+                        last_py_error = err_text
+                        if consecutive_py_failures == 3:
+                            result = result.model_copy(update={
+                                "error": err_text + " [3rd consecutive vsp_python failure: STOP guessing OpenVSP API names — call vsp_inspect(action='python_api', query=...) first, or use vsp_edit/vsp_inspect configuration_counts & adv_link_readback. Next failure will temporarily block vsp_python.]"
+                            })
                     if new_count == 2:
                         result = result.model_copy(update={
                             "error": err_text + " [2nd identical failure: change arguments before retrying or next identical call will be blocked.]"

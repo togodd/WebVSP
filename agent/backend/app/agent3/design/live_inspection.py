@@ -171,6 +171,16 @@ class LiveInspectionTools:
             and (not filt.selected_only or item.id in selected)
         ]
         end = args.offset + args.limit
+        requested_detail = sorted(
+            set(args.include or ()) & {"parameters", "sections", "dimensions", "constraints"}
+        )
+        detail_hint = (
+            f"vsp_inspect(action='live') only lists geometries/sets and does not return {requested_detail}. "
+            "Call vsp_inspect(action='geometry', geometry_id='<id>', include=['parameters']) "
+            "(or freeze with workspace(action='freeze_live') and call vsp_inspect(action='candidate', geometry_ids=[...]))."
+            if requested_detail
+            else None
+        )
         return _result(
             f"{len(geoms)} matching geometries",
             {
@@ -197,6 +207,7 @@ class LiveInspectionTools:
                 "geometry_count": len(snapshot.geometries),
                 "matching_count": len(geoms),
                 **({"sets": [item.model_dump() for item in snapshot.sets]} if snapshot.sets else {}),
+                **({"next_action": detail_hint} if detail_hint else {}),
                 "next_offset": end if end < len(geoms) else None,
             },
         )

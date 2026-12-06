@@ -22,10 +22,31 @@ _PROTECTED = {'ok','summary','code','effect_state','durability_status','candidat
               'warnings','reference','totals','planform','conditions','units','assumptions',
               'digest','batch','evidence_map','wall_ms','model_summary','summary_error','geometry','section_id','sections','section_semantics',
               'semantic_summary','vehicle_summary','dimensions','drivers','airfoils','controls','sets','missing',
-              'ambiguous_parameter_names','unmatched_parameter_names','next_action'}
+              'ambiguous_parameter_names','unmatched_parameter_names','next_action',
+              'has_adv_links','configuration_counts','adv_link_readback'}
 _EXACT = ('evidence_map', 'wall_ms', 'semantic_summary', 'vehicle_summary', 'geometry', 'section_id', 'sections',
           'section_semantics', 'dimensions', 'drivers', 'airfoils', 'controls', 'sets', 'missing',
-          'ambiguous_parameter_names', 'unmatched_parameter_names', 'next_action')
+          'ambiguous_parameter_names', 'unmatched_parameter_names', 'next_action',
+          'has_adv_links', 'configuration_counts')
+
+
+def _compact_adv_link_readback(items: list) -> list[dict]:
+    """Keep compact AdvLink cascade deltas so large models preserve full cascade verification."""
+    out: list[dict] = []
+    for row in items[:16]:
+        if not isinstance(row, dict):
+            continue
+        entry = {
+            k: row[k]
+            for k in (
+                'link', 'link_name', 'var', 'name', 'group', 'output_parm', 'parm_name',
+                'container_name', 'previous', 'current', 'value',
+            )
+            if row.get(k) is not None
+        }
+        if entry:
+            out.append(entry)
+    return out
 _PARAMETER_HINT = "Use parameter_names=[...] or section_semantics instead of broad parameter_query."
 
 
@@ -379,6 +400,10 @@ def project_output(payload: dict, limit: int = MAX_TOOL_MESSAGE_BYTES, *, calcul
                 result.setdefault('data', {})['digest'] = original['digest']
             if isinstance(original.get('model_summary'), dict):
                 result['data']['model_summary'] = _compact_model_summary(original['model_summary'])
+            if isinstance(original.get('adv_link_readback'), list):
+                compact_links = _compact_adv_link_readback(original['adv_link_readback'])
+                if compact_links and size(compact_links) <= 2000:
+                    result['data']['adv_link_readback'] = compact_links
             for key in _EXACT:
                 if key in original and size(original[key]) <= 2400:
                     result['data'][key] = original[key]
@@ -407,6 +432,7 @@ def project_output(payload: dict, limit: int = MAX_TOOL_MESSAGE_BYTES, *, calcul
     if isinstance(data, dict):
         priority = ('code','effect_state','durability_status','candidate_ref','base_ref','model_ref','run_id',
                     'snapshot_sha256','artifact_ref','artifact_id','python_evidence','solver_launches','stdout',
+                    'has_adv_links','configuration_counts','adv_link_readback',
                     'semantic_summary','vehicle_summary','geometries','geometry','section_id','next_action',
                     'parameters','evidence','digest','batch','model_summary','report', *_EXACT)
         for key in dict.fromkeys((*priority, *data)):
@@ -420,6 +446,8 @@ def project_output(payload: dict, limit: int = MAX_TOOL_MESSAGE_BYTES, *, calcul
                     selected.update(preview)
                 continue
             value = compact_geometries if key == 'geometries' and compact_geometries is not None else data[key]
+            if key == 'adv_link_readback' and isinstance(value, list):
+                value = _compact_adv_link_readback(value)
             if key == 'batch' and isinstance(value, list):
                 value = _compact_analysis_batch(value, 1)
             if key == 'model_summary' and isinstance(value, dict):
