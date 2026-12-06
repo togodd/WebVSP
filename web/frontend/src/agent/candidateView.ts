@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { decodeMesh } from '../api/mesh'
 import type { BBox } from '../api/types'
+import type { CandidateConvergence, CandidateParmDiffRow } from '../kernel/transport/contractAdapter'
 import type { ApplyBase, ApplyMode } from './candidateApply'
 
 export interface CandidateSnapshot {
@@ -9,6 +10,13 @@ export interface CandidateSnapshot {
   applyMode?: ApplyMode
   applyBase?: ApplyBase
   rebased?: boolean
+  baseEpoch?: string
+  baseRevision?: number
+  hasAdvLinks?: boolean
+  parmDiff?: CandidateParmDiffRow[]
+  pinnedRespected?: boolean
+  convergence?: CandidateConvergence
+  flightCondition?: string
   /** Present for small inline snapshots; large ones stay in the tab cache. */
   snapshot_base64?: string
 }
@@ -45,6 +53,8 @@ export interface CandidateViewState {
   /** Remember the workspace path the candidate was opened from. */
   openedPath: string | null
   markOpened: (path: string) => void
+  markHasAdvLinks: (digest?: string) => void
+  updateSnapshotMeta: (digest: string, patch: Partial<Pick<CandidateSnapshot, 'candidate_ref' | 'hasAdvLinks' | 'convergence' | 'flightCondition' | 'pinnedRespected' | 'parmDiff'>>) => void
   clear: () => void
 }
 
@@ -80,6 +90,17 @@ export const useCandidateView = create<CandidateViewState>((set, get) => ({
     return true
   },
   markOpened: (path) => set({ opened: true, openedPath: path, meshes: [], baseMeshes: [], geometryMeshes: [], highlightGeomId: null, focusBounds: null, bounds: null }),
+  markHasAdvLinks: (digest) =>
+    set((state) => {
+      if (!state.snapshot) return state
+      if (digest && state.snapshot.snapshot_sha256 !== digest) return state
+      return { snapshot: { ...state.snapshot, hasAdvLinks: true } }
+    }),
+  updateSnapshotMeta: (digest, patch) =>
+    set((state) => {
+      if (!state.snapshot || state.snapshot.snapshot_sha256 !== digest) return state
+      return { snapshot: { ...state.snapshot, ...patch } }
+    }),
   clear: () => set({ label: null, digest: null, meshes: [], baseMeshes: [], geometryMeshes: [], highlightGeomId: null, focusBounds: null, bounds: null, snapshot: null, opened: false, openedPath: null, revision: 0 }),
 }))
 

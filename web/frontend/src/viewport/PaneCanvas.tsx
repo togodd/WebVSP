@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, type ReactNode } from 'react'
 import * as THREE from 'three'
 import { api } from '../api/client'
 import { NO_GEOMS,useStore,type ViewName } from '../store'
@@ -18,6 +18,9 @@ export function Scene({
   request,
   gridPlace,
   active,
+  bgHex = '#0b0e13',
+  lightBg = false,
+  extraContent,
   onRotate,
   onAxisView,
 }: {
@@ -26,6 +29,9 @@ export function Scene({
   active: boolean
   request: { name: ViewName; n: number }
   gridPlace: GridPlace
+  bgHex?: string
+  lightBg?: boolean
+  extraContent?: ReactNode
   onRotate: () => void
   onAxisView: (view: ViewName) => void
 }) {
@@ -37,8 +43,9 @@ export function Scene({
   const paneView = useMemo<PaneView>(() => ({ wireFade: 1 }), [])
   return (
     <PaneViewContext.Provider value={paneView}>
-      <color attach="background" args={['#161616']} />
-      <hemisphereLight args={['#ffffff', '#3a3a3a', 0.9]} />
+      <color attach="background" args={[bgHex]} />
+      <hemisphereLight args={['#ffffff', lightBg ? '#7a8492' : '#3a3a3a', lightBg ? 1.05 : 0.9]} />
+      <directionalLight position={[12, -10, 14]} intensity={lightBg ? 0.55 : 0.45} />
       <Navigation
         openVspMouse
         ortho={ortho}
@@ -67,6 +74,7 @@ export function Scene({
       ))}
       {!candidateOnly && <Overlay />}
       <CandidateView />
+      {extraContent}
       {!candidateOnly && <><MoveGizmo />
         <TransformDriver active={active} />
         <TransformAxisLine /></>}

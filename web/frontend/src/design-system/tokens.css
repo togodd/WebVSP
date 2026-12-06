@@ -1,0 +1,155 @@
+/* WebVSP Studio — Single Source of Truth Design Tokens.
+   Graphite precision aerospace dark system: calm surfaces, crisp 1px structure, restrained semantic color. */
+:root {
+  /* Surface elevation ramp (deepest canvas -> raised chrome) */
+  --s-bg-0: #0b0e13;      /* 3D viewport darkroom */
+  --s-bg-1: #11151b;      /* app canvas, recessed inputs, deck body */
+  --s-bg-2: #161b22;      /* primary chrome: topbar, wings, cards */
+  --s-bg-3: #1d232c;      /* elevated interactive controls, active tabs */
+  --s-bg-4: #252d38;      /* hover controls */
+  --s-bg-5: #2f3946;      /* pressed / strong selection */
+
+  /* Hairline structure */
+  --s-line: #222933;
+  --s-line-hi: #343e4c;
+  --s-focus: #8cbef0;
+
+  /* Ink ramp */
+  --s-fg-0: #e8eef5;
+  --s-fg-1: #bac4d1;
+  --s-fg-2: #838f9e;
+  --s-fg-3: #5f6a78;
+
+  /* Restrained engineering semantics */
+  --s-ai: #5ca4e6;
+  --s-ai-hi: #76b6f0;
+  --s-ai-ink: #07111a;
+  --s-ai-soft: rgba(92, 164, 230, 0.14);
+  --s-ai-border: rgba(92, 164, 230, 0.42);
+
+  --s-sel: #e9b15c;
+  --s-sel-soft: rgba(233, 177, 92, 0.14);
+  --s-sel-border: rgba(233, 177, 92, 0.44);
+
+  --s-ok: #6ac08d;
+  --s-ok-soft: rgba(106, 192, 141, 0.14);
+  --s-ok-border: rgba(106, 192, 141, 0.42);
+
+  --s-err: #df6e76;
+  --s-err-soft: rgba(223, 110, 118, 0.14);
+  --s-err-border: rgba(223, 110, 118, 0.45);
+
+  /* Typography */
+  --s-font: 'Segoe UI', system-ui, -apple-system, 'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  --s-mono: 'Cascadia Mono', Consolas, ui-monospace, SFMono-Regular, monospace;
+  --s-text-title: 12.5px;
+  --s-text-body: 11.5px;
+  --s-text-meta: 10.5px;
+  --s-text-micro: 9.5px;
+
+  /* Geometry & shadows */
+  --s-radius-sm: 4px;
+  --s-radius-md: 6px;
+  --s-radius-lg: 8px;
+  --s-radius-pill: 999px;
+  --s-shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.52);
+  --s-shadow-float: 0 14px 40px rgba(0, 0, 0, 0.58);
+
+  /* Layout metrics */
+  --s-topbar-h: 38px;
+  --s-deckbar-h: 28px;
+
+  /* Z-index stack */
+  --s-z-hud: 10;
+  --s-z-resizer: 15;
+  --s-z-drawer: 22;
+  --s-z-topbar: 30;
+  --s-z-float: 40;
+  --s-z-popover: 900;
+  --s-z-modal: 950;
+
+  /* Alias tokens for shared chart/legacy SVG components */
+  --bg-0: var(--s-bg-0);
+  --bg-1: var(--s-bg-1);
+  --bg-2: var(--s-bg-2);
+  --bg-3: var(--s-bg-3);
+  --bg-4: var(--s-bg-4);
+  --bg-5: var(--s-bg-5);
+  --line: var(--s-line);
+  --line-strong: var(--s-line-hi);
+  --fg-0: var(--s-fg-0);
+  --fg-1: var(--s-fg-1);
+  --fg-2: var(--s-fg-2);
+  --fg-3: var(--s-fg-3);
+  --accent: var(--s-ai);
+  --accent-hover: var(--s-ai-hi);
+  --accent-soft: var(--s-ai-soft);
+  --cad-blue: var(--s-ai);
+  --cad-blue-hi: var(--s-ai-hi);
+  --cad-blue-ink: var(--s-ai-ink);
+  --cad-blue-fg: #d5eaff;
+  --cad-blue-soft: var(--s-ai-soft);
+  --cad-blue-border: var(--s-ai-border);
+  --cad-amber: var(--s-sel);
+  --cad-amber-soft: var(--s-sel-soft);
+  --cad-amber-border: var(--s-sel-border);
+  --success: var(--s-ok);
+  --success-soft: var(--s-ok-soft);
+  --success-border: var(--s-ok-border);
+  --warning: var(--s-sel);
+  --warning-soft: var(--s-sel-soft);
+  --warning-border: var(--s-sel-border);
+  --danger: var(--s-err);
+  --danger-soft: var(--s-err-soft);
+  --danger-border: var(--s-err-border);
+  --focus: var(--s-focus);
+  --font: var(--s-font);
+  --mono: var(--s-mono);
+  --font-mono: var(--s-mono);
+
+  /* Semantic UI layout aliases bound to the single --s-* token ramp */
+  --bg-canvas: var(--s-bg-0);
+  --bg-rail: var(--s-bg-1);
+  --bg-surface: var(--s-bg-2);
+  --bg-surface-hover: var(--s-bg-3);
+  --bg-elevated: var(--s-bg-2);
+  --bg-input: var(--s-bg-0);
+
+  --border-subtle: var(--s-line);
+  --border-default: var(--s-line-hi);
+  --border-strong: #3d4858;
+  --border-focus: var(--s-focus);
+
+  --text-primary: var(--s-fg-0);
+  --text-secondary: var(--s-fg-1);
+  --text-tertiary: var(--s-fg-2);
+  --text-muted: var(--s-fg-3);
+
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-base: 13px;
+
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+
+  --radius-sm: var(--s-radius-sm);
+  --radius-md: var(--s-radius-md);
+  --radius-lg: var(--s-radius-lg);
+  --radius-xl: 10px;
+  --radius-pill: var(--s-radius-pill);
+
+  --ease-fast: 110ms ease;
+  --ease-normal: 180ms ease;
+  --shadow-lg: var(--s-shadow-float);
+
+  --z-sticky: var(--s-z-topbar);
+  --z-floating: var(--s-z-float);
+  --z-popover: var(--s-z-popover);
+  --z-modal: var(--s-z-modal);
+
+  color-scheme: dark;
+}

@@ -329,6 +329,20 @@ export interface LedgerExternalCurve {
   sha256: string
 }
 
+export interface LedgerBlocker {
+  spec_id: string
+  name?: string
+  status: string
+  reason: string
+  quantity?: string
+  actual?: number | null
+  lower?: number | null
+  upper?: number | null
+  margin?: number | null
+  unit?: string
+  snapshot_sha256?: string | null
+}
+
 export interface ProjectLedger {
   version: number
   baseline: LedgerBaseline | null
@@ -346,7 +360,7 @@ export interface ProjectLedger {
   loads_weight?: LedgerLoadsWeight | null
   dynamics?: LedgerDynamics | null
   design_tree?: LedgerDesignTreeNode[]
-  blocking: Array<{ spec_id: string; name?: string; status: string; reason: string }>
+  blocking: LedgerBlocker[]
   stale: Array<{ kind: string; spec_id?: string; reason?: string | null }>
   recommendation_blocked: boolean
 }

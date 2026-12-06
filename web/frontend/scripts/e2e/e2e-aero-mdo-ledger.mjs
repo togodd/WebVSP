@@ -357,9 +357,8 @@ try {
   console.log(`[E2E-2]    PASS closed loop (project=${projectId}, pareto=[tp:${tradeoffResults[0].pareto_front.length}, evtol:${tradeoffResults[1].pareto_front.length}, elec:${tradeoffResults[2].pareto_front.length}])`)
 
   // Verify ALL 6 pure-SVG decision charts render non-empty SVG primitives in real Chromium!
-  console.log('[E2E-2] 2. Verifying all 6 pure-SVG decision charts in Chromium LedgerPanel...')
-  const ledgerTab = page.locator('[data-testid="agent-drawer"] button:has-text("账本"), [data-testid="agent-drawer"] button:has-text("Ledger")').first()
-  await ledgerTab.click()
+  console.log('[E2E-2] 2. Verifying all 6 pure-SVG decision charts in Chromium Engineering Deck...')
+  await page.locator('[data-testid="deck-tab-envelopes"]').click()
   await page.locator('[data-testid="wb-ledger-refresh"]').click()
   await delay(1000)
   const expectedCharts = ['wb-svg-constraint', 'wb-svg-spanwise', 'wb-svg-vn', 'wb-svg-cg-sm', 'wb-svg-dynamics', 'wb-svg-pareto']

@@ -1,0 +1,432 @@
+/* WebVSP Studio v4.1 — Ultra-Minimalist Industrial Aerospace CAD Workbench Shell */
+
+.studio-root {
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+}
+
+/* Topbar (40px calm graphite header) */
+.studio-topbar {
+  height: 40px;
+  min-height: 40px;
+  padding: 0 var(--sp-2);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  background: var(--bg-rail);
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+  z-index: var(--z-sticky);
+}
+
+.studio-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 4px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+  flex-shrink: 0;
+}
+
+.studio-brand-mark {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: linear-gradient(135deg, #3b82f6, #1d4ed8);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+.studio-topbar-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.studio-menubar-inline {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.studio-menubar-compact {
+  display: none;
+}
+
+.studio-doc {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 240px;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.studio-doc-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.studio-doc-rev {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.studio-doc-dirty {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warning);
+  flex-shrink: 0;
+}
+
+.studio-topbar-spacer {
+  flex: 1;
+  min-width: 8px;
+}
+
+.studio-cmd-trigger {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  transition: border-color var(--ease-fast), color var(--ease-fast), background var(--ease-fast);
+}
+
+.studio-cmd-trigger:hover {
+  background: var(--bg-surface-hover);
+  border-color: var(--border-default);
+  color: var(--text-primary);
+}
+
+.studio-cmd-trigger kbd {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.studio-topbar-error {
+  max-width: 220px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* Main 3-column workbench stage */
+.studio-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  position: relative;
+  overflow: hidden;
+}
+
+/* Left Outliner Rail */
+.studio-left {
+  flex-shrink: 0;
+  height: 100%;
+  min-height: 0;
+  border-right: 1px solid var(--border-subtle);
+  background: var(--bg-rail);
+  overflow: hidden;
+}
+
+/* Center Stage: 3D Viewport + Bottom Collapsible Engineering Deck */
+.studio-center {
+  flex: 1;
+  min-width: 260px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+  background: var(--bg-canvas);
+}
+
+.studio-viewport-slot {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+}
+
+.studio-deck-slot {
+  flex-shrink: 0;
+  background: var(--bg-rail);
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  min-height: 28px;
+}
+
+/* Right Wing: AI Copilot + Native FLTK Inspector (tabbed or side-by-side >= 1360px) */
+.studio-right {
+  flex-shrink: 0;
+  height: 100%;
+  min-height: 0;
+  border-left: 1px solid var(--border-subtle);
+  background: var(--bg-rail);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.studio-right-head {
+  height: 34px;
+  padding: 0 var(--sp-2);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  flex-shrink: 0;
+}
+
+.studio-right-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.studio-right-tab {
+  position: relative;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--text-tertiary);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: color var(--ease-fast), background var(--ease-fast);
+}
+
+.studio-right-tab:hover {
+  color: var(--text-secondary);
+}
+
+.studio-right-tab.is-active {
+  color: var(--text-primary);
+  background: var(--bg-surface-hover);
+}
+
+.studio-right-unread {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warning);
+  box-shadow: 0 0 0 2px var(--warning-soft);
+}
+
+.studio-right-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.studio-right-pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.studio-right-pane.is-split-ai {
+  width: 312px;
+  flex: 0 0 312px;
+  border-right: 1px solid var(--border-subtle);
+}
+
+.studio-right-pane.is-split-fltk {
+  flex: 1;
+  min-width: 448px;
+}
+
+/* Mobile drawer controls (hidden on desktop) */
+.studio-mobile-toggles {
+  display: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.studio-drawer-backdrop {
+  display: none;
+}
+
+/* Command Palette */
+.cmd-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  background: rgba(5, 8, 12, 0.65);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 12vh;
+}
+
+.cmd-dialog {
+  width: min(520px, 92vw);
+  max-height: 62vh;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.cmd-input {
+  height: 42px;
+  padding: 0 var(--sp-4);
+  border: none;
+  border-bottom: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--text-base);
+}
+
+.cmd-input:focus {
+  outline: none;
+}
+
+.cmd-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--sp-2);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cmd-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: 7px 10px;
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  text-align: left;
+}
+
+.cmd-item:hover,
+.cmd-item.is-selected {
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+.cmd-item-group {
+  font-size: 10px;
+  color: var(--text-muted);
+  margin-right: 8px;
+}
+
+.cmd-item-kbd {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+/* Responsive: medium screens fold native menubar into compact popover */
+@media (max-width: 1120px) {
+  .studio-menubar-inline {
+    display: none;
+  }
+  .studio-menubar-compact {
+    display: inline-flex;
+  }
+  .studio-doc {
+    max-width: 140px;
+  }
+}
+
+/* Responsive: narrow / phone screens keep 3D viewport >= 350px and move wings to overlay drawers */
+@media (max-width: 959px) {
+  .studio-mode-seg,
+  .studio-cmd-trigger,
+  .studio-doc-rev,
+  .studio-left-resizer,
+  .studio-right-resizer {
+    display: none !important;
+  }
+
+  .studio-mobile-toggles {
+    display: inline-flex;
+  }
+
+  .studio-left,
+  .studio-right {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    z-index: var(--z-floating);
+    box-shadow: var(--shadow-lg);
+    transform: translateX(-105%);
+    transition: transform var(--ease-normal);
+    width: min(300px, 84vw) !important;
+  }
+
+  .studio-left {
+    left: 0;
+  }
+
+  .studio-right {
+    right: 0;
+    left: auto;
+    width: min(360px, 92vw) !important;
+    transform: translateX(105%);
+  }
+
+  .studio-left.is-mobile-open,
+  .studio-right.is-mobile-open {
+    transform: translateX(0);
+  }
+
+  .studio-drawer-backdrop.is-open {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: calc(var(--z-floating) - 1);
+    background: rgba(5, 8, 12, 0.55);
+  }
+}

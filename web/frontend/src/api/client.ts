@@ -24,6 +24,7 @@ const enc = encodeURIComponent
 export const api = {
   model: () => request<ModelTree>('GET', '/model'),
   geomTypes: () => request<string[]>('GET', '/geom-types'),
+  addGeom: (type: string, parent?: string) => request<{ id?: string }>('POST', '/geoms', { type, ...(parent ? { parent } : {}) }),
   bbox: () => request<BBox | null>('GET', '/bbox'),
   /** Every geom's bounding box, hidden ones too. */
   bboxAll: () => request<BBox | null>('GET', '/bbox/all'),

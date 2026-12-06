@@ -1,0 +1,145 @@
+import { useState, type ReactNode } from 'react'
+import { Button, Popover, Segmented, StatusPill } from '../design-system/primitives'
+import type { StudioSnapshot } from '../domain/projection/selectStudioState'
+import { useLocale } from '../i18n'
+import { MirrorMenuBar } from '../mirror/Window'
+import { useStore } from '../store'
+import { useLayoutStore } from './layoutStore'
+import type { StudioMode } from './registry'
+
+export function StudioTopbar({
+  snapshot,
+  overflowMenu,
+}: {
+  snapshot: StudioSnapshot
+  overflowMenu: ReactNode
+}) {
+  const zh = useLocale((s) => s.locale === 'zh')
+  const tree = useStore((s) => s.tree)
+  const connected = useStore((s) => s.connected)
+  const storeError = useStore((s) => s.error)
+  const clearError = useStore((s) => s.clearError)
+
+  const mode = useLayoutStore((s) => s.mode)
+  const setMode = useLayoutStore((s) => s.setMode)
+  const setCommandPaletteOpen = useLayoutStore((s) => s.setCommandPaletteOpen)
+  const setDeckOpen = useLayoutStore((s) => s.setDeckOpen)
+  const deckOpen = useLayoutStore((s) => s.deckOpen)
+  const mobileDrawer = useLayoutStore((s) => s.mobileDrawer)
+  const setMobileDrawer = useLayoutStore((s) => s.setMobileDrawer)
+
+  const [menuOpen, setMenuOpen] = useState(false)
+
+  const modeOptions: Array<{ value: StudioMode; label: string }> = [
+    { value: 'design', label: zh ? '设计' : 'Design' },
+    { value: 'codesign', label: zh ? '协同' : 'Co-Design' },
+    { value: 'aero', label: zh ? '气动' : 'Aero' },
+  ]
+
+  const fileName = tree?.fileName || (zh ? '未命名模型' : 'Untitled')
+
+  return (
+    <header className="studio-topbar" data-ready={connected ? '1' : '0'}>
+      <div className="studio-mobile-toggles">
+        <Button
+          variant={mobileDrawer === 'left' ? 'accent' : 'ghost'}
+          size="xs"
+          onClick={() => setMobileDrawer(mobileDrawer === 'left' ? 'none' : 'left')}
+          aria-label={zh ? '打开结构大纲' : 'Toggle outliner'}
+        >
+          ☰
+        </Button>
+      </div>
+
+      <div className="studio-brand">
+        <span className="studio-brand-mark" aria-hidden="true">
+          V
+        </span>
+        <span>WebVSP</span>
+      </div>
+
+      <span className="studio-topbar-sep" aria-hidden="true" />
+
+      {/* Native OpenVSP FLTK MenuBar: sole entry to VSPAERO, CompGeom, AdvLink, File, etc. */}
+      <div className="studio-menubar-inline">
+        <MirrorMenuBar />
+      </div>
+      <div className="studio-menubar-compact">
+        <Popover
+          open={menuOpen}
+          onOpenChange={setMenuOpen}
+          align="left"
+          trigger={
+            <Button variant="ghost" size="xs" data-testid="compact-vsp-menu">
+              {zh ? 'OpenVSP 菜单 ▾' : 'OpenVSP ▾'}
+            </Button>
+          }
+        >
+          <MirrorMenuBar />
+        </Popover>
+      </div>
+
+      <span className="studio-topbar-sep" aria-hidden="true" />
+
+      <div className="studio-doc model-context" title={`${fileName} · rev ${tree?.rev ?? 0}`}>
+        <span className="studio-doc-name">{fileName}</span>
+        {tree?.dirty && (
+          <span className="studio-doc-dirty" title={zh ? '有未保存更改' : 'Unsaved changes'} />
+        )}
+        {tree && <span className="studio-doc-rev">r{tree.rev}</span>}
+      </div>
+
+      <span className="studio-topbar-spacer" aria-hidden="true" />
+
+      {storeError && (
+        <span
+          className="studio-topbar-error"
+          title={`${storeError} (${zh ? '点击关闭' : 'click to dismiss'})`}
+          onClick={clearError}
+        >
+          {storeError}
+        </span>
+      )}
+
+      <Segmented
+        className="studio-mode-seg"
+        value={mode}
+        onChange={setMode}
+        options={modeOptions}
+        ariaLabel={zh ? '工作台模式' : 'Workspace mode'}
+      />
+
+      <button
+        type="button"
+        className="studio-cmd-trigger"
+        onClick={() => setCommandPaletteOpen(true)}
+        title={zh ? '打开命令面板 (⌘K / Ctrl+K)' : 'Command palette (⌘K / Ctrl+K)'}
+      >
+        <span>{zh ? '命令' : 'Search'}</span>
+        <kbd>⌘K</kbd>
+      </button>
+
+      <StatusPill
+        tone={snapshot.topbarConstraintPill.tone}
+        pulse={snapshot.phase === 'running'}
+        onClick={() => setDeckOpen(!deckOpen, 'constraints')}
+        title={zh ? '点击展开/收起底部约束与极曲线面板' : 'Toggle engineering constraints deck'}
+      >
+        {snapshot.topbarConstraintPill.text}
+      </StatusPill>
+
+      <div className="studio-mobile-toggles">
+        <Button
+          variant={mobileDrawer === 'right' ? 'accent' : 'ghost'}
+          size="xs"
+          onClick={() => setMobileDrawer(mobileDrawer === 'right' ? 'none' : 'right')}
+          aria-label={zh ? '打开 AI 与参数面板' : 'Toggle AI & parameters'}
+        >
+          AI
+        </Button>
+      </div>
+
+      {overflowMenu}
+    </header>
+  )
+}

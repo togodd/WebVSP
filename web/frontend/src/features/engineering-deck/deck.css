@@ -1,0 +1,236 @@
+/* Bottom Collapsible Engineering Deck — Default collapsed 28px whisper bar, calm dark graphite tables & SVGs */
+
+.eng-deck {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  background: var(--bg-rail);
+}
+
+.eng-deck-bar {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 var(--sp-2);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  user-select: none;
+}
+
+.eng-deck-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  overflow-x: auto;
+}
+
+.eng-deck-tab {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  transition: color var(--ease-fast), background var(--ease-fast);
+}
+
+.eng-deck-tab:hover {
+  color: var(--text-secondary);
+}
+
+.eng-deck-tab.is-active {
+  color: var(--text-primary);
+  background: var(--bg-surface-hover);
+}
+
+.eng-deck-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: 10.5px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  flex-shrink: 0;
+}
+
+.eng-deck-body {
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  overflow: auto;
+  min-height: 0;
+}
+
+/* Constraints & Polar Pane */
+.deck-pane-grid {
+  display: grid;
+  grid-template-columns: minmax(340px, 1.4fr) minmax(240px, 1fr);
+  gap: var(--sp-3);
+  padding: var(--sp-3);
+  height: 100%;
+  min-height: 0;
+}
+
+@media (max-width: 960px) {
+  .deck-pane-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.deck-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: var(--sp-2) var(--sp-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.deck-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.deck-card-sub {
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.spec-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.spec-table th {
+  text-align: left;
+  padding: 4px 6px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.spec-table td {
+  padding: 5px 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+  color: var(--text-secondary);
+}
+
+.spec-table td.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.spec-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.spec-badge.is-pass {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.spec-badge.is-fail {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.spec-badge.is-pending {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.spec-badge.is-neutral {
+  background: var(--bg-surface-hover);
+  color: var(--text-muted);
+}
+
+.deck-empty {
+  padding: var(--sp-4);
+  text-align: center;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+
+/* Envelopes & Modes Grid */
+.envelopes-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  gap: var(--sp-3);
+  padding: var(--sp-3);
+}
+
+.envelopes-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--sp-2) var(--sp-3) 0;
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+}
+
+/* Minimal shared styles for pure-SVG chart components (replacing legacy ledger.css) */
+.wb-led-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  font-size: 10px;
+  font-weight: 600;
+  font-family: var(--font-mono);
+}
+
+.wb-led-pill.is-pass { background: var(--success-soft); color: var(--success); }
+.wb-led-pill.is-fail { background: var(--danger-soft); color: var(--danger); }
+.wb-led-pill.is-stale { background: var(--warning-soft); color: var(--warning); }
+.wb-led-pill.is-unverified { background: var(--bg-surface-hover); color: var(--text-muted); }
+
+.wb-led-dyn,
+.wb-led-tree {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.wb-led-dyn table,
+.wb-led-tree table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 10.5px;
+}
+
+.wb-led-dyn th,
+.wb-led-dyn td,
+.wb-led-tree th,
+.wb-led-tree td {
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: left;
+}
+
+.wb-led-reason {
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+
+.wb-led-gaps {
+  margin: 4px 0 0 16px;
+  color: var(--warning);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}

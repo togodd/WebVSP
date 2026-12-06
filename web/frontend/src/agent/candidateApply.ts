@@ -1,5 +1,12 @@
 import { create } from 'zustand'
 import { applyAgentDesignSnapshot, captureAgentDesignSnapshot, saveWorkspaceCopy } from '../api/wasmEngine'
+import {
+  rebindPinnedEpoch,
+  restoreManualBaseline,
+  snapshotManualBaseline,
+  type ManualBaselineSnapshot,
+} from '../domain/relay/relayStore'
+import { classifyRuntimeErrorCode } from '../kernel/transport/contractAdapter'
 import { createBrowserModelingService, type ModelIdentity } from '../modeling'
 import { useStore } from '../store'
 import { associateWorkspaceModel, useModelAssociation } from '../workspace/modelAssociation'
@@ -19,6 +26,7 @@ export type CandidateUndo = {
   digest: string
   path: string | null
   previousName: string
+  preApplyManualBaseline: ManualBaselineSnapshot | null
 }
 type ApplyState = { undo: CandidateUndo | null; clearUndo: () => void }
 export const useCandidateApply = create<ApplyState>((set) => ({
@@ -96,9 +104,11 @@ export async function applyGuardedCandidate(
         throw new Error('A native NGon mesh cannot round-trip through .vsp3.')
       }
       const path = currentPath(base)
+      const preApplyManualBaseline = snapshotManualBaseline()
       const { result, after } = await applyNative(base, bytes, candidate.applyMode === 'full_model' ? 'Untitled.vsp3' : undefined)
       useCandidateApply.setState({ undo: { before: base, after, candidateRef: candidate.candidate_ref,
-        digest: candidate.snapshot_sha256, path, previousName: result.previousName } })
+        digest: candidate.snapshot_sha256, path, previousName: result.previousName, preApplyManualBaseline } })
+      if (candidate.applyMode === 'patch_edit') rebindPinnedEpoch(result.epoch)
       await refreshLiveModel(candidate.applyMode === 'patch_edit' ? path : null, result.epoch)
       return { identity: after.identity, context: { ...live.context, engineRevision: result.revision },
         geometry_count: result.geometryCount, replaced_live_model: candidate.applyMode !== 'patch_edit' }
@@ -118,6 +128,9 @@ export async function applyCandidateToLive(snapshot: CandidateSnapshot, replacem
   try {
     await applyGuardedCandidate(base, candidateSnapshots.get(snapshot.snapshot_sha256), snapshot)
   } catch (error) {
+    if (classifyRuntimeErrorCode(error) === 'LIVE_APPLY_REQUIRES_NATIVE_OPEN') {
+      useCandidateView.getState().markHasAdvLinks(snapshot.snapshot_sha256)
+    }
     if (snapshot.applyMode === 'patch_edit' && conflict(error)) {
       throw new CandidateConflict('patch', 'The live model changed after this candidate was generated. Rebase the patch or save a copy.')
     }
@@ -138,6 +151,8 @@ export async function undoCandidateApply(forceBase?: Capture) {
     try {
       const { result } = await applyNative(base, undo.before.bytes, undo.previousName)
       useCandidateApply.getState().clearUndo()
+      // Rebind restored manual baseline + pinned locks to the new post-undo engine epoch BEFORE loadTree triggers reconcileEpoch
+      restoreManualBaseline(undo.preApplyManualBaseline, result.epoch)
       await refreshLiveModel(undo.path, result.epoch)
     } catch (error) {
       if (conflict(error)) throw new CandidateConflict('undo', 'The live model has edits made after applying. Save a copy or explicitly restore the previous snapshot.')

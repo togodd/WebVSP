@@ -1,7 +1,7 @@
 import { serializeWorkerError } from './isolated/workerErrors'
 import { viewportEnabled } from '../viewport/renderPolicy'
 import { captureAgentDesignSnapshot, workspaceEngineFs, WasmEngineError } from '../api/wasmEngine'
-import { applyGuardedCandidate, CandidateConflict, saveDesignCopy, useCandidateApply } from './candidateApply'
+import { applyGuardedCandidate, CandidateConflict, saveDesignCopy, useCandidateApply, type ApplyBase } from './candidateApply'
 import { createBrowserModelingService, ModelingError, type ModelIdentity } from '../modeling'
 import { solverBuild } from '../api/solverBuild'
 import type { DesignInspection, DesignOperation } from './isolatedSweep'
@@ -18,6 +18,17 @@ const MAX_OPERATIONS = 128 // Keep in sync with design/limits.py.
 const fail = (code: string, message: string, effect_state: 'no_change' | 'committed' | 'unknown' = 'no_change') => ({
   ok: false, code, message, effect_state,
 })
+
+// Content-addressed map of live baselines captured by engineering_design_snapshot
+// so subsequent engineering_design_candidate_create calls retain exact patch_edit applyBase & STALE_BASE guard.
+const capturedLiveBases = new Map<string, ApplyBase>()
+function rememberLiveBase(sha: string, base: ApplyBase) {
+  capturedLiveBases.set(sha, base)
+  if (capturedLiveBases.size > 8) {
+    const oldest = capturedLiveBases.keys().next().value
+    if (oldest) capturedLiveBases.delete(oldest)
+  }
+}
 
 async function sha256(bytes: Uint8Array<ArrayBuffer>) {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
@@ -117,8 +128,14 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
       if (before.context.engineRevision !== after.context.engineRevision || before.fileName !== after.fileName) {
         return fail('STALE_BASE', 'The current model changed during capture.')
       }
+      const encoded = await encode(snapshot.bytes)
+      rememberLiveBase(encoded.snapshot_sha256, {
+        identity: before.identity,
+        revision: after.context.engineRevision,
+        bytes: snapshot.bytes,
+      })
       return { identity: before.identity, context: after.context, model_name: after.fileName,
-        geometry_count: after.geometries.length, geometry_types, ...await encode(snapshot.bytes) }
+        geometry_count: after.geometries.length, geometry_types, ...encoded }
     } finally { service.close() }
   }
   if (api === 'engineering_design_blank_base') {
@@ -177,12 +194,16 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
       ...(result.changed_after_write ? { changed_after_write: result.changed_after_write } : {}),
       ...(result.changed_after_write_airfoil ? { changed_after_write_airfoil: result.changed_after_write_airfoil } : {}),
     })
-    const { buildIsolatedDesign, previewIsolatedDesign } = await import('./isolatedSweep')
+        const inputSha = typeof args.snapshot_sha256 === 'string' ? args.snapshot_sha256 : ''
+        const frozenLiveBase = inputSha ? capturedLiveBases.get(inputSha) : undefined
+        const { buildIsolatedDesign, previewIsolatedDesign } = await import('./isolatedSweep')
         // Ask for the native tessellation in the same worker run so the viewport can
         // show every candidate as it is built, without a second job.
         const result = await buildIsolatedDesign({ bytes, name }, args.operations as DesignOperation[], { display: viewportEnabled(globalThis.location?.search ?? ''), signal })
         const snapshot = await encode(result.bytes)
         if (snapshot.snapshot_sha256 !== result.snapshotSha256) throw new Error('Candidate bytes failed integrity verification')
+        // Propagate original frozen live baseline across multi-step derived candidates (live -> cand1 -> cand2)
+        if (frozenLiveBase) rememberLiveBase(result.snapshotSha256, frozenLiveBase)
         if (result.meshes) {
           // Capture the actual frozen source, independent of the tab's live model.
           const base = await previewIsolatedDesign({ bytes, name }, { signal }).catch(error => {
@@ -190,6 +211,14 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
             throw error
           })
           const { useCandidateView } = await import('./candidateView')
+          const { normalizeParmDiff } = await import('../kernel/transport/contractAdapter')
+          const resultExtra = result as unknown as Record<string, unknown>
+          const parmDiff = normalizeParmDiff({
+            readback: result.readback,
+            parm_diff: resultExtra.parm_diff,
+          })
+          const hasAdvLinks = Boolean(resultExtra.has_adv_links) ||
+            (Array.isArray(result.warnings) && result.warnings.some((w) => /advlink/i.test(String(w))))
           signal?.throwIfAborted()
           useCandidateView.getState().show({
             label: typeof args.label === 'string' && args.label ? args.label : name || 'candidate',
@@ -197,7 +226,18 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
             meshes: result.meshes,
             baseMeshes: base.meshes,
             geometryMeshes: result.geometry_meshes,
-            snapshot: { snapshot_sha256: result.snapshotSha256, ...(snapshot.snapshot_base64 ? { snapshot_base64: snapshot.snapshot_base64 } : {}) },
+            snapshot: {
+              snapshot_sha256: result.snapshotSha256,
+              applyMode: frozenLiveBase ? 'patch_edit' : 'full_model',
+              ...(frozenLiveBase ? {
+                applyBase: frozenLiveBase,
+                baseEpoch: frozenLiveBase.identity.modelEpoch,
+                baseRevision: frozenLiveBase.revision,
+              } : {}),
+              ...(snapshot.snapshot_base64 ? { snapshot_base64: snapshot.snapshot_base64 } : {}),
+              ...(hasAdvLinks ? { hasAdvLinks: true } : {}),
+              ...(parmDiff.length ? { parmDiff } : {}),
+            },
           })
         }
         // A blank *candidate base* says nothing about the active model. Building
@@ -254,6 +294,31 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
   }
 }
 
+
+/**
+ * Save the shown candidate to /work as a standalone .vsp3 copy WITHOUT touching or replacing
+ * the user's live model in the canvas.
+ */
+export async function saveCandidateCopyOnly(): Promise<{ ok: boolean; path?: string; message?: string; code?: string }> {
+  const { useCandidateView } = await import('./candidateView')
+  const state = useCandidateView.getState()
+  if (!state.snapshot || !state.label) return { ok: false, message: 'No candidate is being shown.' }
+  let bytes: Uint8Array<ArrayBuffer>
+  try {
+    bytes = state.snapshot.snapshot_base64
+      ? Uint8Array.from(atob(state.snapshot.snapshot_base64), char => char.charCodeAt(0))
+      : candidateSnapshots.get(state.snapshot.snapshot_sha256)
+  } catch (error) {
+    if (error instanceof SnapshotCacheMiss) return { ok: false, code: 'SNAPSHOT_MISS', message: 'The candidate snapshot expired; build it again before saving.' }
+    throw error
+  }
+  try {
+    const path = await saveDesignCopy(bytes, state.label)
+    return { ok: true, path }
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : String(error) }
+  }
+}
 
 /**
  * Open the candidate the Agent is showing as a real, editable model in the tab.

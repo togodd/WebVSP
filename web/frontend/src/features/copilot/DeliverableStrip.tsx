@@ -1,0 +1,181 @@
+/**
+ * Compact Deliverable Strip:
+ * Surfaces downloadable artifacts (.stl / .csv / .md / .vsp3 / .pdf / .html),
+ * 1-click 3D preview for candidate artifacts, 1-click .adb Cp field loading,
+ * and 1-click send-to-Python-console for vsp_python tool scripts.
+ */
+import { useMemo, useState } from 'react'
+import { useAgent } from '../../agent/store'
+import type { A3Event } from '../../agent/workbench/api3'
+import { useConsole } from '../../console/consoleStore'
+import { useLocale } from '../../i18n'
+import {
+  artifactRawUrl,
+  openProjectAdbArtifact,
+  previewProjectCandidate,
+} from '../../kernel/transport/candidateArtifacts'
+import { useLayoutStore } from '../../shell/layoutStore'
+
+interface DeliverableItem {
+  key: string
+  kind: 'candidate' | 'adb' | 'file' | 'script'
+  label: string
+  ref?: string
+  casesRef?: string
+  polarRef?: string
+  code?: string
+}
+
+function asRecord(v: unknown): Record<string, unknown> {
+  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
+}
+
+export function DeliverableStrip({ events }: { events: A3Event[] }) {
+  const zh = useLocale((s) => s.locale === 'zh')
+  const projectId = useAgent((s) => s.projectId)
+  const [busyKey, setBusyKey] = useState<string | null>(null)
+
+  const items = useMemo(() => {
+    const out: DeliverableItem[] = []
+    const seen = new Set<string>()
+    const push = (item: DeliverableItem) => {
+      if (seen.has(item.key)) return
+      seen.add(item.key)
+      out.push(item)
+    }
+
+    const failedCallIds = new Set<string>()
+    for (const ev of events) {
+      if (ev.type === 'tool_result') {
+        const p = asRecord(ev.payload)
+        if (p.ok === false && typeof p.call_id === 'string' && p.call_id) {
+          failedCallIds.add(p.call_id)
+        }
+      }
+    }
+
+    let scriptCount = 0
+    for (let i = events.length - 1; i >= 0 && out.length < 8; i--) {
+      const ev = events[i]
+      const p = asRecord(ev.payload)
+      if (ev.type === 'artifact') {
+        const ref = String(p.artifact_id ?? p.id ?? p.ref ?? '')
+        const name = String(p.name ?? p.label ?? p.type ?? (zh ? '产物' : 'artifact'))
+        const kindStr = String(p.type ?? p.kind ?? '')
+        if (!ref) continue
+        if (kindStr === 'design_candidate_vsp3') {
+          push({ key: `cand:${ref}`, kind: 'candidate', label: name, ref })
+        } else if (/\.adb$/i.test(name) || kindStr.includes('adb')) {
+          push({ key: `adb:${ref}`, kind: 'adb', label: name, ref })
+        } else {
+          push({ key: `file:${ref}`, kind: 'file', label: name, ref })
+        }
+      } else if (ev.type === 'tool_result' && p.ok !== false) {
+        const tool = String(p.tool ?? p.name ?? '')
+        const data = asRecord(p.data)
+        const candRef = typeof data.candidate_ref === 'string' ? data.candidate_ref : ''
+        if (candRef) {
+          const label =
+            typeof data.label === 'string' && data.label
+              ? data.label
+              : zh
+                ? `候选 ${candRef.slice(0, 8)}`
+                : `Candidate ${candRef.slice(0, 8)}`
+          push({ key: `cand:${candRef}`, kind: 'candidate', label, ref: candRef })
+        }
+        const adbRef = typeof data.adb_artifact_ref === 'string' ? data.adb_artifact_ref : ''
+        if (adbRef) {
+          push({
+            key: `adb:${adbRef}`,
+            kind: 'adb',
+            label: typeof data.label === 'string' ? `${data.label}.adb` : 'VSPAERO.adb',
+            ref: adbRef,
+            casesRef: typeof data.cases_artifact_ref === 'string' ? data.cases_artifact_ref : undefined,
+            polarRef: typeof data.polar_artifact_ref === 'string' ? data.polar_artifact_ref : undefined,
+          })
+        }
+        const artRef = typeof data.artifact_ref === 'string' ? data.artifact_ref : ''
+        if (artRef && !candRef && !adbRef) {
+          const name = String(data.name ?? data.path ?? tool)
+          push({ key: `file:${artRef}`, kind: 'file', label: name.split('/').pop() || name, ref: artRef })
+        }
+      } else if (ev.type === 'tool_call') {
+        const tool = String(p.tool ?? p.name ?? '')
+        const callId = typeof p.call_id === 'string' ? p.call_id : ''
+        if (callId && failedCallIds.has(callId)) continue
+        const args = asRecord(p.args ?? p.input)
+        if ((tool === 'vsp_python' || tool === 'vsp_study') && typeof args.code === 'string' && args.code.trim() && scriptCount < 1) {
+          scriptCount++
+          push({
+            key: `script:${ev.seq}`,
+            kind: 'script',
+            label: typeof args.label === 'string' && args.label ? `${args.label}.py` : `${tool}.py`,
+            code: args.code,
+          })
+        }
+      }
+    }
+    return out
+  }, [events, zh])
+
+  if (!items.length || !projectId) return null
+
+  const runItem = async (item: DeliverableItem) => {
+    if (busyKey) return
+    if (item.kind === 'script' && item.code) {
+      useConsole.getState().requestScript(item.code)
+      useLayoutStore.getState().setDeckOpen(true, 'python')
+      return
+    }
+    if (item.kind === 'file' && item.ref) {
+      window.open(artifactRawUrl(projectId, item.ref), '_blank', 'noopener,noreferrer')
+      return
+    }
+    setBusyKey(item.key)
+    try {
+      if (item.kind === 'candidate' && item.ref) {
+        await previewProjectCandidate(projectId, item.ref)
+      } else if (item.kind === 'adb' && item.ref) {
+        await openProjectAdbArtifact({
+          projectId,
+          adbRef: item.ref,
+          casesRef: item.casesRef,
+          polarRef: item.polarRef,
+          name: item.label,
+        })
+      }
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
+  return (
+    <div className="deliverable-strip" data-testid="deliverable-strip">
+      {items.map((item) => {
+        const glyph =
+          item.kind === 'candidate' ? '◇' : item.kind === 'adb' ? '◈' : item.kind === 'script' ? '◧' : '↓'
+        const hint =
+          item.kind === 'candidate'
+            ? zh ? '在 3D 视口预览候选' : 'Preview candidate in 3D'
+            : item.kind === 'adb'
+              ? zh ? '叠加气动压力场 (ΔCp)' : 'Load ΔCp field overlay'
+              : item.kind === 'script'
+                ? zh ? '送入 Python 控制台' : 'Open in Python console'
+                : zh ? '下载交付产物' : 'Download deliverable'
+        return (
+          <button
+            key={item.key}
+            type="button"
+            className="deliverable-pill"
+            disabled={busyKey === item.key}
+            title={`${item.label} · ${hint}`}
+            onClick={() => void runItem(item)}
+          >
+            <span aria-hidden="true">{glyph}</span>
+            <span>{item.label}</span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}

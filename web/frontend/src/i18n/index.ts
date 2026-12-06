@@ -109,3 +109,75 @@ export function displayMessage(msg: string | undefined): string {
   if (uniqueName) return `${uniqueName[1]} 不是唯一名称，是否改用 ${uniqueName[2]}？`
   return msg
 }
+
+const GEOM_TYPE_ZH: Record<string, string> = {
+  WING: '机翼',
+  FUSELAGE: '机身',
+  POD: '短舱',
+  PROP: '螺旋桨',
+  PROPELLER: '螺旋桨',
+  STACK: '堆叠体',
+  BODYOFREVOLUTION: '回转体',
+  BOR: '回转体',
+  ELLIPSOID: '椭球体',
+  HUMAN: '人体模型',
+  GEAR: '起落架',
+  BLANK: '基准点',
+  HINGE: '铰链',
+  CONFORMAL: '保形体',
+  DISK: '作动盘',
+  DUCT: '涵道',
+  ROUTING: '管线路径',
+  AUXILIARY: '辅助体',
+  AUX: '辅助体',
+  COBRA: '整流罩',
+  WIREFRAME: '线框体',
+  PTCLOUD: '点云',
+  PTS: '点云',
+  NGONMESH: '网格体',
+  NGON: '网格体',
+  MESH: '网格体',
+  SUBSURFACE: '子面',
+  CUSTOM: '自定义部件',
+  VEHICLE: '整机',
+}
+
+const GEOM_TYPE_EN: Record<string, string> = {
+  WING: 'Wing',
+  FUSELAGE: 'Fuselage',
+  POD: 'Pod',
+  PROP: 'Propeller',
+  PROPELLER: 'Propeller',
+  STACK: 'Stack',
+  BODYOFREVOLUTION: 'Body of Rev',
+  BOR: 'Body of Rev',
+  ELLIPSOID: 'Ellipsoid',
+  HUMAN: 'Human',
+  GEAR: 'Landing Gear',
+  BLANK: 'Blank',
+  HINGE: 'Hinge',
+  CONFORMAL: 'Conformal',
+  DISK: 'Disk',
+  DUCT: 'Duct',
+  ROUTING: 'Routing',
+  AUXILIARY: 'Auxiliary',
+  AUX: 'Auxiliary',
+  COBRA: 'Cobra',
+  WIREFRAME: 'Wireframe',
+  PTCLOUD: 'Point Cloud',
+  PTS: 'Point Cloud',
+  NGONMESH: 'Mesh',
+  NGON: 'Mesh',
+  MESH: 'Mesh',
+  SUBSURFACE: 'Subsurface',
+  CUSTOM: 'Custom',
+  VEHICLE: 'Vehicle',
+}
+
+/** Localized display label for OpenVSP native geometry type names (case-insensitive). */
+export function geomTypeLabel(type: string, zh?: boolean): string {
+  const isZh = zh ?? useLocale.getState().locale === 'zh'
+  const key = type.trim().toUpperCase().replace(/[\s_-]+/g, '')
+  const map = isZh ? GEOM_TYPE_ZH : GEOM_TYPE_EN
+  return map[key] ?? type
+}

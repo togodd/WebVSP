@@ -4,7 +4,8 @@ import { useCandidateView } from '../candidateView'
 import { useModelAssociation } from '../../workspace/modelAssociation'
 import { useViewer } from '../../viewer/store'
 import { bestLdCase, polarRow } from '../../viewer/adb'
-import { captureManualEditDiff, type ManualEditDiff } from './manualEditDiff'
+import { commitManualEditDiff } from '../../domain/relay/relayStore'
+import { serializeManualEditDiffForWire, type WireManualEditDiff } from '../../kernel/transport/contractAdapter'
 
 const DIMENSION_KEYS = new Set([
   'TotalSpan', 'TotalProjectedSpan', 'TotalArea', 'TotalAR', 'TotalChord', 'MAC',
@@ -116,7 +117,7 @@ export interface UiContext {
   dirty?: boolean
   named_sets?: SetSummary[]
   active_results?: ViewerSummary
-  manual_edit_diff?: ManualEditDiff
+  manual_edit_diff?: WireManualEditDiff
 }
 
 const UI_CONTEXT_LIMIT = 2800
@@ -173,13 +174,14 @@ export async function captureBrowserContext(): Promise<UiContext | undefined> {
     tree.modelEpoch && tree.modelEpochValid !== false
       ? callGuarded<{ revision: number; sets: SetSummary[] }>('agentUiSets', '', '', 0, tree.modelEpoch).catch(() => null)
       : null,
-    captureManualEditDiff().catch(() => undefined),
+    commitManualEditDiff().catch(() => undefined),
   ])
   const current = useStore.getState()
   if (current.tree !== tree || current.selectedId !== selectedId || current.valuesRev !== valuesRev) return undefined
 
-  if (manualDiff) {
-    context.manual_edit_diff = manualDiff
+  const wireManualDiff = serializeManualEditDiffForWire(manualDiff)
+  if (wireManualDiff) {
+    context.manual_edit_diff = wireManualDiff
     if (!fits()) delete context.manual_edit_diff
   }
 

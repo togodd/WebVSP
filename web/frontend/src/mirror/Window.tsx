@@ -56,12 +56,14 @@ export function FloatingWindow({ win, index, origin }: { win: MWindow; index: nu
   const [pos, setPos] = useState(() => {
     const vw = window.innerWidth
     const vh = window.innerHeight - 60
+    // Keep floating OpenVSP screens clear of the desktop Left Outliner rail
+    const minX = vw >= 960 ? Math.min(236, Math.max(0, vw - win.w - 20)) : 0
     if (origin && win.x > -10000 && win.y > -10000) {
       const x = win.x - origin.x
       const y = win.y - origin.y
-      return { x: Math.min(Math.max(0, x), Math.max(0, vw - win.w - 20)), y: Math.min(Math.max(0, y), Math.max(0, vh - 60)) }
+      return { x: Math.min(Math.max(minX, x), Math.max(minX, vw - win.w - 20)), y: Math.min(Math.max(0, y), Math.max(0, vh - 60)) }
     }
-    return { x: 60 + (index % 6) * 28, y: 40 + (index % 6) * 28 }
+    return { x: Math.min(Math.max(minX, 240) + (index % 6) * 28, Math.max(minX, vw - win.w - 20)), y: 40 + (index % 6) * 28 }
   })
   const drag = useRef<{ dx: number; dy: number } | null>(null)
   const floatRef = useRef<HTMLDivElement>(null)
@@ -131,7 +133,7 @@ export function FloatingWindow({ win, index, origin }: { win: MWindow; index: nu
     <div
       ref={floatRef}
       className={'m-float' + (win.closing ? ' closing' : '')}
-      style={{ left: 0, top: 0, translate: `${pos.x}px ${pos.y}px`, zIndex: win.modal ? 1000 + z : z }}
+      style={{ left: 0, top: 0, translate: `${pos.x}px ${pos.y}px`, zIndex: win.modal ? 960 + Math.min(z, 35) : Math.min(850, z) }}
       onPointerDownCapture={() => z !== topZ && setZ(++topZ)}
     >
       {win.rs &&

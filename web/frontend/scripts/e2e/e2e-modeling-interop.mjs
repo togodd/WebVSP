@@ -156,10 +156,10 @@ try {
 
   // 4) FLTK / 3D Manual Edit < 500 B Automatic Delta Sensing
   console.log('[E2E-1] 4. Verifying FLTK/3D manual edit < 500 B automatic delta sensing...')
-  // Open Agent workbench so manualEditDiff module is loaded and bound to window.__webvspManualEditDiff
+  // Agent copilot is visible by default in Studio v4.1; ensure agent-drawer & manualEditDiff hook are ready
   const drawer = page.locator('[data-testid="agent-drawer"]')
   if (!await drawer.isVisible().catch(() => false)) {
-    const btn = page.locator('button[title*="Agent"], button[aria-label*="Agent"], [data-testid="toggle-agent"], button:has-text("Agent")').first()
+    const btn = page.locator('[data-testid="agent-open"], button[title*="Agent"], button[aria-label*="Agent"], [data-testid="toggle-agent"], button:has-text("Agent")').first()
     if (await btn.count()) await btn.click()
   }
   await page.waitForFunction(() => Boolean(window.__webvspManualEditDiff), null, { timeout: 30_000 })

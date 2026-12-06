@@ -1,7 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
-import App from './App.tsx'
+import { StudioApp } from './shell/StudioApp'
 import { FileErrorNotice } from './FileErrorNotice'
 import { PartialImportNotice } from './PartialImportNotice'
 import { installBrowserReadApi } from './modeling/browserReadApi'
@@ -65,7 +65,7 @@ void isolate().then((ok) => {
   if (!ok) console.error('WebVSP: this page is not cross-origin isolated; OpenVSP cannot start')
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
-      <App />
+      <StudioApp />
       <FileErrorNotice />
       <PartialImportNotice />
     </StrictMode>,

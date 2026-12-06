@@ -68,7 +68,7 @@ export function TradeoffComparisonView({
             const isTop = topKeys.has(`${pt.aspect_ratio}:${pt.wing_loading_pa}`)
             return <circle key={i} cx={sx(pt.span_m)} cy={sy(pt.energy_wh)} r={isTop ? 3.8 : 2.3} fill={isTop ? '#facc15' : '#38bdf8'} />
           })}
-          <text x={pad.l + pw / 2} y={h - 5} textAnchor="middle" fontSize="8.5" fill="currentColor" fillOpacity="0.8">Span (m)</text>
+          <text x={pad.l + pw / 2} y={h - 5} textAnchor="middle" fontSize="8.5" fill="currentColor" fillOpacity="0.8">{l('翼展 (m)', 'Span (m)')}</text>
           <text x={4} y={pad.t + 9} fontSize="8.5" fill="currentColor" fillOpacity="0.7">{fmt(yMax, 3)} {yUnit}</text>
           <text x={4} y={pad.t + ph} fontSize="8.5" fill="currentColor" fillOpacity="0.7">{fmt(yMin, 3)}</text>
         </svg>
@@ -131,7 +131,7 @@ export function TradeoffComparisonView({
                       )}
                       {onFocusGeom && cand.geometry_id && (
                         <button type="button" className="wb-led-btn" data-testid="tradeoff-focus-fltk" disabled={busyKey !== null}
-                          onClick={() => void runAction(`fltk:${cand.candidate_ref}`, () => onFocusGeom(cand.geometry_id!))}>FLTK</button>
+                          onClick={() => void runAction(`fltk:${cand.candidate_ref}`, () => onFocusGeom(cand.geometry_id!))}>{l('参数', 'FLTK')}</button>
                       )}
                       {onOpenAdb && cand.adb_artifact_ref && (
                         <button type="button" className="wb-led-btn" data-testid="tradeoff-open-adb" disabled={busyKey !== null}

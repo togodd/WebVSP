@@ -1,0 +1,69 @@
+/* WebVSP Studio — Base Reset & Shared Scrollbars */
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body, #root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: var(--s-bg-1);
+  color: var(--s-fg-0);
+  font: var(--s-text-body)/1.45 var(--s-font);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+button {
+  font: inherit;
+  color: var(--s-fg-0);
+  background: var(--s-bg-3);
+  border: 1px solid var(--s-line-hi);
+  border-radius: var(--s-radius-sm);
+  padding: 3px 9px;
+  cursor: pointer;
+}
+button:hover:not(:disabled) { background: var(--s-bg-4); }
+button:active:not(:disabled) { background: var(--s-bg-5); }
+button:disabled { color: var(--s-fg-3); cursor: not-allowed; opacity: 0.55; }
+
+input, select, textarea {
+  font: inherit;
+  color: var(--s-fg-0);
+  background: var(--s-bg-1);
+  border: 1px solid var(--s-line-hi);
+  border-radius: var(--s-radius-sm);
+  padding: 2px 6px;
+  min-width: 0;
+}
+
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+button:focus-visible {
+  outline: 1.5px solid var(--s-focus);
+  outline-offset: -1px;
+}
+
+.tabular {
+  font-family: var(--s-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes ds-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ds-drop-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes ds-pop-in { from { opacity: 0; transform: scale(0.97); } to { opacity: 1; transform: scale(1); } }
+@keyframes ds-pop-out { from { opacity: 1; transform: scale(1); } to { opacity: 0; transform: scale(0.97); } }
+@keyframes ds-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.32; } }
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: rgba(131, 143, 158, 0.24);
+  border-radius: 4px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover { background: rgba(131, 143, 158, 0.42); background-clip: content-box; }

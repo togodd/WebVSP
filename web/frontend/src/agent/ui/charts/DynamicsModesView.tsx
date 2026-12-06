@@ -33,27 +33,27 @@ export function DynamicsModesView({
 
   const rows: Array<{ key: string; label: string; mode: LedgerDynamicMode; metric: string }> = [
     {
-      key: 'sp', label: l('短周期 Short Period', 'Short Period'),
+      key: 'sp', label: l('短周期', 'Short Period'),
       mode: dynamics.longitudinal.short_period,
       metric: `ωn=${fmt(dynamics.longitudinal.short_period.omega_n_rad_s)} rad/s · ζ=${fmt(dynamics.longitudinal.short_period.zeta)}`,
     },
     {
-      key: 'ph', label: l('长周期 Phugoid', 'Phugoid'),
+      key: 'ph', label: l('长周期', 'Phugoid'),
       mode: dynamics.longitudinal.phugoid,
       metric: `ωn=${fmt(dynamics.longitudinal.phugoid.omega_n_rad_s)} rad/s · ζ=${fmt(dynamics.longitudinal.phugoid.zeta)}`,
     },
     {
-      key: 'dr', label: l('荷兰滚 Dutch Roll', 'Dutch Roll'),
+      key: 'dr', label: l('荷兰滚', 'Dutch Roll'),
       mode: dynamics.lateral_directional.dutch_roll,
       metric: `ωn=${fmt(dynamics.lateral_directional.dutch_roll.omega_n_rad_s)} rad/s · ζ=${fmt(dynamics.lateral_directional.dutch_roll.zeta)}`,
     },
     {
-      key: 'roll', label: l('滚转收敛 Roll', 'Roll Mode'),
+      key: 'roll', label: l('滚转收敛', 'Roll Mode'),
       mode: dynamics.lateral_directional.roll,
       metric: `τr=${fmt(dynamics.lateral_directional.roll.tau_r_s)} s`,
     },
     {
-      key: 'spiral', label: l('螺旋模态 Spiral', 'Spiral Mode'),
+      key: 'spiral', label: l('螺旋模态', 'Spiral Mode'),
       mode: dynamics.lateral_directional.spiral,
       metric: dynamics.lateral_directional.spiral.stable
         ? `T1/2=${fmt(dynamics.lateral_directional.spiral.t_half_s)} s`

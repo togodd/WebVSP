@@ -201,8 +201,7 @@ try {
   const projectId = done1.thread.project_id
 
   // Verify DesignTreeView in Chromium UI: 3 nodes, 2-node diff, one-click rollback to Branch A
-  const ledgerTab = page.locator('[data-testid="agent-drawer"] button:has-text("账本"), [data-testid="agent-drawer"] button:has-text("Ledger")').first()
-  await ledgerTab.click()
+  await page.locator('[data-testid="deck-tab-tree"]').click()
   await page.locator('[data-testid="wb-ledger-refresh"]').click()
   await page.locator('[data-testid="wb-design-tree"]').waitFor({ state: 'visible', timeout: 15_000 })
   await page.locator(`[data-testid="wb-tree-node-${T.branchA}"]`).click()

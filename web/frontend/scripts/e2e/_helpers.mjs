@@ -83,7 +83,7 @@ export async function openWebVspPage(context, pageUrl, { query = '?python=1', op
   if (openAgent) {
     const drawer = page.locator('[data-testid="agent-drawer"]')
     if (!await drawer.isVisible().catch(() => false)) {
-      const btn = page.locator('button[title*="Agent"], button[aria-label*="Agent"], [data-testid="toggle-agent"], button:has-text("Agent")').first()
+      const btn = page.locator('[data-testid="agent-open"], button[title*="Agent"], button[aria-label*="Agent"], [data-testid="toggle-agent"], button:has-text("Agent")').first()
       if (await btn.count()) await btn.click()
     }
     await drawer.waitFor({ state: 'visible', timeout: 30_000 })

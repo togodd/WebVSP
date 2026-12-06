@@ -1,0 +1,201 @@
+/**
+ * Studio Layout Store:
+ * - Persists workspace preset, panel widths, bottom deck state, right tab, split mode, and 3D canvas background.
+ * - Enforces real FLTK minimum native width (>= 448px) when viewing native OpenVSP parameter screens,
+ *   while keeping the AI tab light (~316px).
+ * - Split side-by-side mode (AI + FLTK) is allowed ONLY when viewport >= 1360px.
+ */
+import { create } from 'zustand'
+import type { DeckPanelId, StudioMode } from './registry'
+
+export type RightTab = 'ai' | 'params'
+export type ViewportBg = 'dark' | 'studio' | 'paper'
+export type MobileDrawer = 'none' | 'left' | 'right'
+
+export const MIN_LEFT_W = 196
+export const MAX_LEFT_W = 340
+export const DEFAULT_LEFT_W = 224
+
+export const MIN_RIGHT_AI_W = 292
+export const MAX_RIGHT_AI_W = 460
+export const DEFAULT_RIGHT_AI_W = 320
+
+export const MIN_RIGHT_PARAMS_W = 448
+export const MAX_RIGHT_PARAMS_W = 640
+export const DEFAULT_RIGHT_PARAMS_W = 464
+
+export const MIN_SPLIT_VIEWPORT_W = 1360
+
+export const MIN_DECK_H = 160
+export const MAX_DECK_H = 480
+export const DEFAULT_DECK_H = 228
+
+const STORAGE_KEY = 'webvsp-studio-layout-v1'
+
+interface PersistedLayout {
+  mode: StudioMode
+  leftWidth: number
+  rightAiWidth: number
+  rightParamsWidth: number
+  deckHeight: number
+  activeDeckTab: DeckPanelId
+  viewportBg: ViewportBg
+}
+
+function loadPersisted(): Partial<PersistedLayout> {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) return {}
+    return JSON.parse(raw) as Partial<PersistedLayout>
+  } catch {
+    return {}
+  }
+}
+
+function savePersisted(s: PersistedLayout) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(s))
+  } catch {
+    /* ignore */
+  }
+}
+
+const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, Math.round(v)))
+
+interface LayoutState extends PersistedLayout {
+  leftOpen: boolean
+  rightOpen: boolean
+  rightTab: RightTab
+  splitRight: boolean
+  deckOpen: boolean
+  commandPaletteOpen: boolean
+  settingsOpen: boolean
+  mobileDrawer: MobileDrawer
+
+  setMode: (mode: StudioMode) => void
+  setLeftWidth: (w: number) => void
+  setRightWidth: (w: number) => void
+  setDeckHeight: (h: number) => void
+  setLeftOpen: (open: boolean) => void
+  setRightOpen: (open: boolean) => void
+  setRightTab: (tab: RightTab) => void
+  toggleSplitRight: (viewportWidth?: number) => void
+  setDeckOpen: (open: boolean, tab?: DeckPanelId) => void
+  setActiveDeckTab: (tab: DeckPanelId) => void
+  setViewportBg: (bg: ViewportBg) => void
+  setCommandPaletteOpen: (open: boolean) => void
+  setSettingsOpen: (open: boolean) => void
+  setMobileDrawer: (drawer: MobileDrawer) => void
+  focusAi: () => void
+  focusParams: () => void
+}
+
+const initial = loadPersisted()
+
+export const useLayoutStore = create<LayoutState>((set, get) => {
+  const persist = () => {
+    const s = get()
+    savePersisted({
+      mode: s.mode,
+      leftWidth: s.leftWidth,
+      rightAiWidth: s.rightAiWidth,
+      rightParamsWidth: s.rightParamsWidth,
+      deckHeight: s.deckHeight,
+      activeDeckTab: s.activeDeckTab,
+      viewportBg: s.viewportBg,
+    })
+  }
+
+  return {
+    mode: initial.mode ?? 'codesign',
+    leftWidth: clamp(initial.leftWidth ?? DEFAULT_LEFT_W, MIN_LEFT_W, MAX_LEFT_W),
+    rightAiWidth: clamp(initial.rightAiWidth ?? DEFAULT_RIGHT_AI_W, MIN_RIGHT_AI_W, MAX_RIGHT_AI_W),
+    rightParamsWidth: clamp(initial.rightParamsWidth ?? DEFAULT_RIGHT_PARAMS_W, MIN_RIGHT_PARAMS_W, MAX_RIGHT_PARAMS_W),
+    deckHeight: clamp(initial.deckHeight ?? DEFAULT_DECK_H, MIN_DECK_H, MAX_DECK_H),
+    activeDeckTab: initial.activeDeckTab ?? 'constraints',
+    viewportBg: initial.viewportBg ?? 'dark',
+
+    leftOpen: true,
+    rightOpen: true,
+    rightTab: 'ai',
+    splitRight: false,
+    // Bottom Engineering Deck is collapsed by default to keep 70%+ calm 3D canvas
+    deckOpen: false,
+    commandPaletteOpen: false,
+    settingsOpen: false,
+    mobileDrawer: 'none',
+
+    setMode: (mode) => {
+      if (mode === 'design') {
+        set({ mode, leftOpen: true, rightOpen: true, rightTab: 'params', splitRight: false, deckOpen: false })
+      } else if (mode === 'aero') {
+        set({ mode, leftOpen: true, rightOpen: true, rightTab: 'ai', deckOpen: true, activeDeckTab: 'constraints' })
+      } else {
+        set({ mode, leftOpen: true, rightOpen: true, rightTab: 'ai', deckOpen: false })
+      }
+      persist()
+    },
+
+    setLeftWidth: (w) => {
+      set({ leftWidth: clamp(w, MIN_LEFT_W, MAX_LEFT_W) })
+      persist()
+    },
+
+    setRightWidth: (w) => {
+      const s = get()
+      if (s.rightTab === 'params') {
+        set({ rightParamsWidth: clamp(w, MIN_RIGHT_PARAMS_W, MAX_RIGHT_PARAMS_W) })
+      } else {
+        set({ rightAiWidth: clamp(w, MIN_RIGHT_AI_W, MAX_RIGHT_AI_W) })
+      }
+      persist()
+    },
+
+    setDeckHeight: (h) => {
+      set({ deckHeight: clamp(h, MIN_DECK_H, MAX_DECK_H) })
+      persist()
+    },
+
+    setLeftOpen: (leftOpen) => set({ leftOpen }),
+    setRightOpen: (rightOpen) => set({ rightOpen }),
+
+    setRightTab: (rightTab) => set({ rightTab, rightOpen: true, splitRight: false }),
+
+    toggleSplitRight: (viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1440) => {
+      if (viewportWidth < MIN_SPLIT_VIEWPORT_W) {
+        set({ splitRight: false })
+        return
+      }
+      set((s) => ({ splitRight: !s.splitRight, rightOpen: true }))
+    },
+
+    setDeckOpen: (deckOpen, tab) => {
+      set((s) => ({ deckOpen, activeDeckTab: tab ?? s.activeDeckTab }))
+      persist()
+    },
+
+    setActiveDeckTab: (activeDeckTab) => {
+      set({ activeDeckTab, deckOpen: true })
+      persist()
+    },
+
+    setViewportBg: (viewportBg) => {
+      set({ viewportBg })
+      persist()
+    },
+
+    setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
+    setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+    setMobileDrawer: (mobileDrawer) => set({ mobileDrawer }),
+
+    focusAi: () => {
+      const narrow = typeof window !== 'undefined' && window.innerWidth < 960
+      set({ rightOpen: true, rightTab: 'ai', ...(narrow ? { mobileDrawer: 'right' as const } : {}) })
+    },
+
+    focusParams: () => {
+      const narrow = typeof window !== 'undefined' && window.innerWidth < 960
+      set({ rightOpen: true, rightTab: 'params', ...(narrow ? { mobileDrawer: 'right' as const } : {}) })
+    },
+  }
+})

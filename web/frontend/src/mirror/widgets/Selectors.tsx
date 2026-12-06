@@ -1,6 +1,6 @@
 import { useEffect,useRef,useState } from 'react'
-import { displayLabel } from '../../i18n'
-import { ALIGN,boxStyle,BUTTON_TYPE,isGray,labelText } from '../fltk'
+import { displayLabel,useLocale } from '../../i18n'
+import { ALIGN,boxStyle,BUTTON_TYPE,isGray } from '../fltk'
 import { sendMirror } from '../store'
 import type { MenuItem,MWidget } from '../types'
 import { fontStyle,InnerLabel,insideLabel,OutsideLabel } from './shared'
@@ -68,6 +68,7 @@ export function visibleItems(w: MWidget) {
 }
 
 export function ChoiceBody({ w }: { w: MWidget }) {
+  useLocale((s) => s.locale)
   const items = visibleItems(w)
   return (
     <>
@@ -80,7 +81,7 @@ export function ChoiceBody({ w }: { w: MWidget }) {
         {w.v === -1 && <option value="-1" />}
         {items.map((it) => (
           <option key={it.i} value={it.i} disabled={(it.flags & 1) !== 0}>
-            {labelText(it.label)}
+            {displayLabel(it.label)}
           </option>
         ))}
       </select>
@@ -90,6 +91,7 @@ export function ChoiceBody({ w }: { w: MWidget }) {
 }
 
 export function MenuButtonBody({ w }: { w: MWidget }) {
+  useLocale((s) => s.locale)
   const [open, setOpen] = useState(false)
   const items = visibleItems(w)
   return (
@@ -103,7 +105,7 @@ export function MenuButtonBody({ w }: { w: MWidget }) {
         <div className="m-popup" onMouseLeave={() => setOpen(false)}>
           {items.map((it) => (
             <button key={it.i} onClick={() => (setOpen(false), sendMirror({ op: 'pick', id: w.id, i: it.i }))}>
-              {labelText(it.label)}
+              {displayLabel(it.label)}
             </button>
           ))}
         </div>
@@ -113,6 +115,7 @@ export function MenuButtonBody({ w }: { w: MWidget }) {
 }
 
 export function InputChoiceBody({ w }: { w: MWidget }) {
+  useLocale((s) => s.locale)
   const items = visibleItems(w)
   const [text, setText] = useState<string | null>(null)
   const commit = () => {
@@ -136,7 +139,7 @@ export function InputChoiceBody({ w }: { w: MWidget }) {
           <option value="" />
           {items.map((it) => (
             <option key={it.i} value={it.i}>
-              {labelText(it.label)}
+              {displayLabel(it.label)}
             </option>
           ))}
         </select>

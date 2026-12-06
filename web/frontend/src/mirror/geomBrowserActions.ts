@@ -63,14 +63,14 @@ export function clickGeomAction(action: NativeGeomAction) {
 export function geomCommandsAvailable() {
   return !useTransform.getState().mode && !useViewer.getState().open && !useMirror.getState().dialogs.length &&
     !Object.values(useMirror.getState().windows).some(w => w.modal && !w.closing) &&
-    !document.querySelector('.modal-backdrop, .ws-modal-backdrop, .python-confirm-shade')
+    !document.querySelector('.modal-backdrop, .studio-modal-backdrop, .ws-modal-backdrop, .python-confirm-shade')
 }
 
 export function isTextOrUtility(target: EventTarget | null) {
   if (!(target instanceof Element)) return false
-  if (target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), .python-console, .ws-panel, .ws-menu')) return true
-  // The right dock's chrome is text UI, but its embedded mirror keeps the usual keys.
-  return !!target.closest('.right-tool-dock') && !target.closest('.right-geometry-native')
+  if (target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), .python-console, .studio-console, .studio-modal-backdrop, .ws-panel, .ws-menu')) return true
+  // The right wing's chrome is text UI, while its embedded native FLTK mirror keeps usual keys.
+  return !!target.closest('.right-tool-dock, .studio-right') && !target.closest('.right-geometry-native, .studio-fltk-host')
 }
 
 export function sameSelection(a: readonly string[], b: readonly string[]) {

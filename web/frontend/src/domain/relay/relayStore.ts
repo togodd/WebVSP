@@ -1,0 +1,433 @@
+/**
+ * Domain Relay Store:
+ * - Non-destructive peekManualEditDiff() for live RelayBar preview (NEVER advances baseline!)
+ * - Explicit commitManualEditBaseline() only on confirmed send or genuine model load
+ * - Snapshot / Restore baseline hooks for lossless candidate Apply/Undo
+ * - Fair multi-geometry round-robin truncation so primary wing params never starve tail edits
+ * - Cross-turn PinnedParms store bound to live modelEpoch
+ */
+import { create } from 'zustand'
+import { useStore } from '../../store'
+import { agentGeometryInspectV1, callGuarded } from '../../api/wasmEngine'
+import type { PinnedParm } from '../../kernel/transport/contractAdapter'
+
+export interface ManualGeomChange {
+  id: string
+  name: string
+  type: string
+}
+
+export interface ManualParmChange {
+  geom_id: string
+  geom_name: string
+  group: string
+  parm: string
+  parm_id?: string
+  old: number
+  val: number
+}
+
+export interface ManualEditDiff {
+  from_rev: number
+  to_rev: number
+  added_geoms?: ManualGeomChange[]
+  removed_geoms?: ManualGeomChange[]
+  changed_parms?: ManualParmChange[]
+  other_geoms?: string[]
+  truncated?: number
+}
+
+export interface ManualBaselineSnapshot {
+  epoch: string
+  rev: number
+  valuesRev: number
+  geoms: Record<string, { name: string; type: string }>
+  parms: Record<string, { name: string; value: number }>
+  pinned: Record<string, PinnedParm>
+}
+
+const MAX_MANUAL_DIFF_BYTES = 490
+const encoder = new TextEncoder()
+const packet = (fields: string[]) =>
+  `${fields.length};${fields.map((field) => `${encoder.encode(field).length}:${field}`).join('')}`
+
+const PRIMARY_PARM_NAMES = new Set([
+  'TotalSpan', 'TotalArea', 'TotalChord', 'TotalAR', 'Length', 'Diameter',
+  'Span', 'Root_Chord', 'Tip_Chord', 'Sweep', 'Dihedral', 'Twist',
+  'ThickChord', 'Camber', 'X_Rel_Location', 'Y_Rel_Location', 'Z_Rel_Location',
+  'X_Rel_Rotation', 'Y_Rel_Rotation', 'Z_Rel_Rotation', 'Scale', 'Mass', 'Density',
+])
+const DERIVED_PARM_RE = /^(Projected|TotalProjected|OutTE|InTE|SecSweep|Avg_|Aspect$|Area$|BBox_)/
+
+const parmPriority = (name: string) =>
+  PRIMARY_PARM_NAMES.has(name) ? 0 : DERIVED_PARM_RE.test(name) ? 2 : 1
+
+const roundCompact = (n: number) => (Math.abs(n) < 1e-12 ? 0 : Number(n.toPrecision(6)))
+const boundText = (value: string, max: number) => Array.from(value).slice(0, max).join('')
+
+let baseline: ManualBaselineSnapshot | null = null
+
+function collectGeoms(geomsById: Record<string, { name: string; type: string }>) {
+  const out: Record<string, { name: string; type: string }> = {}
+  for (const [id, g] of Object.entries(geomsById)) {
+    out[id] = { name: boundText(g.name, 40), type: boundText(g.type, 24) }
+  }
+  return out
+}
+
+async function readParmSnapshot(epoch: string): Promise<Record<string, { name: string; value: number }> | null> {
+  try {
+    const raw = await callGuarded<Record<string, { name?: unknown; value?: unknown }>>('agentParmSnapshot', '', '', 0, epoch)
+    if (!raw || typeof raw !== 'object') return null
+    const out: Record<string, { name: string; value: number }> = {}
+    for (const [id, entry] of Object.entries(raw)) {
+      if (entry && typeof entry.name === 'string' && typeof entry.value === 'number' && Number.isFinite(entry.value)) {
+        out[id] = { name: entry.name, value: entry.value }
+      }
+    }
+    return out
+  } catch {
+    return null
+  }
+}
+
+async function resolveParmOwners(
+  epoch: string,
+  geoms: Record<string, { name: string; type: string }>,
+  changedIds: Set<string>,
+  changedNames: string[],
+) {
+  const owners = new Map<string, { geom_id: string; geom_name: string; group: string }>()
+  if (!changedIds.size || !changedNames.length) return owners
+  const uniqueNames = [...new Set(changedNames)].slice(0, 20)
+  const payload = packet(['none', '', '', '0', '1', '0', '', String(uniqueNames.length), ...uniqueNames, '0'])
+  const geomIds = Object.keys(geoms).slice(0, 32)
+  await Promise.all(
+    geomIds.map(async (geomId) => {
+      try {
+        const reply = (await agentGeometryInspectV1(geomId, payload)) as {
+          ok?: boolean
+          modelEpoch?: string
+          parameters?: Array<{ id?: unknown; group?: unknown }>
+        }
+        if (!reply || reply.ok === false || (reply.modelEpoch && reply.modelEpoch !== epoch)) return
+        const meta = geoms[geomId]
+        for (const p of reply.parameters ?? []) {
+          if (typeof p.id === 'string' && changedIds.has(p.id) && !owners.has(p.id)) {
+            owners.set(p.id, {
+              geom_id: geomId,
+              geom_name: meta?.name ?? geomId,
+              group: typeof p.group === 'string' ? boundText(p.group, 32) : '',
+            })
+          }
+        }
+      } catch {
+        /* best-effort owner resolution */
+      }
+    }),
+  )
+  return owners
+}
+
+/** Fair multi-geometry round-robin selection so wing edits never starve tail/fuselage edits. */
+function fairSelectParms(all: ManualParmChange[], maxItems = 12): { kept: ManualParmChange[]; overflowGeoms: string[] } {
+  const byGeom = new Map<string, ManualParmChange[]>()
+  for (const item of all) {
+    const key = item.geom_id || '__unknown__'
+    const bucket = byGeom.get(key) ?? []
+    bucket.push(item)
+    byGeom.set(key, bucket)
+  }
+  for (const bucket of byGeom.values()) {
+    bucket.sort((a, b) => parmPriority(a.parm) - parmPriority(b.parm) || a.parm.localeCompare(b.parm))
+  }
+  const kept: ManualParmChange[] = []
+  const queues = [...byGeom.values()]
+  while (kept.length < maxItems && queues.some((q) => q.length > 0)) {
+    for (const q of queues) {
+      if (kept.length >= maxItems) break
+      const next = q.shift()
+      if (next) kept.push(next)
+    }
+  }
+  const overflowGeoms = [...new Set(
+    queues.flat().map((item) => item.geom_name).filter((n) => n && !kept.some((k) => k.geom_name === n)),
+  )]
+  return { kept, overflowGeoms }
+}
+
+function fitBudget(diff: ManualEditDiff): ManualEditDiff {
+  const fits = (c: ManualEditDiff) => encoder.encode(JSON.stringify(c)).length <= MAX_MANUAL_DIFF_BYTES
+  if (fits(diff)) return diff
+  const next: ManualEditDiff = { ...diff }
+  let dropped = next.truncated ?? 0
+  while (next.changed_parms && next.changed_parms.length > 1 && !fits(next)) {
+    next.changed_parms = next.changed_parms.slice(0, -1)
+    dropped++
+    next.truncated = dropped
+  }
+  while (next.added_geoms && next.added_geoms.length > 1 && !fits(next)) {
+    next.added_geoms = next.added_geoms.slice(0, -1)
+    dropped++
+    next.truncated = dropped
+  }
+  while (next.removed_geoms && next.removed_geoms.length > 1 && !fits(next)) {
+    next.removed_geoms = next.removed_geoms.slice(0, -1)
+    dropped++
+    next.truncated = dropped
+  }
+  if (!fits(next) && next.other_geoms?.length) delete next.other_geoms
+  if (!fits(next) && next.changed_parms?.length) {
+    dropped += next.changed_parms.length
+    delete next.changed_parms
+    next.truncated = dropped
+  }
+  return next
+}
+
+async function computeManualDiff(advanceBaseline: boolean): Promise<ManualEditDiff | undefined> {
+  const { tree, geomsById, valuesRev } = useStore.getState()
+  if (!tree || !tree.modelEpoch || tree.modelEpochValid === false) return undefined
+  const epoch = tree.modelEpoch
+
+  if (!baseline || baseline.epoch !== epoch) {
+    await syncManualBaseline()
+    return undefined
+  }
+  if (baseline.rev === tree.rev && baseline.valuesRev === valuesRev) {
+    return undefined
+  }
+
+  const prev = baseline
+  const currGeoms = collectGeoms(geomsById)
+  const currParms = await readParmSnapshot(epoch)
+  if (!currParms) return undefined
+
+  const added: ManualGeomChange[] = []
+  const removed: ManualGeomChange[] = []
+  for (const [id, meta] of Object.entries(currGeoms)) if (!prev.geoms[id]) added.push({ id, ...meta })
+  for (const [id, meta] of Object.entries(prev.geoms)) if (!currGeoms[id]) removed.push({ id, ...meta })
+
+  const rawChanges: Array<{ id: string; name: string; old: number; val: number }> = []
+  for (const [id, cur] of Object.entries(currParms)) {
+    const oldEntry = prev.parms[id]
+    if (!oldEntry) continue
+    const tol = 1e-6 * Math.max(1, Math.abs(oldEntry.value), Math.abs(cur.value))
+    if (Math.abs(cur.value - oldEntry.value) > tol) {
+      rawChanges.push({ id, name: cur.name, old: roundCompact(oldEntry.value), val: roundCompact(cur.value) })
+    }
+  }
+
+  if (advanceBaseline) {
+    baseline = {
+      epoch,
+      rev: tree.rev,
+      valuesRev,
+      geoms: currGeoms,
+      parms: currParms,
+      pinned: { ...useRelayStore.getState().pinned },
+    }
+  }
+
+  if (!added.length && !removed.length && !rawChanges.length) {
+    return undefined
+  }
+
+  rawChanges.sort((a, b) => parmPriority(a.name) - parmPriority(b.name) || a.name.localeCompare(b.name))
+  const candidates = rawChanges.slice(0, 24)
+  const owners = await resolveParmOwners(
+    epoch,
+    currGeoms,
+    new Set(candidates.map((c) => c.id)),
+    candidates.map((c) => c.name),
+  )
+
+  const resolved: ManualParmChange[] = candidates.map((c) => {
+    const owner = owners.get(c.id)
+    return {
+      geom_id: owner?.geom_id ?? '',
+      geom_name: owner?.geom_name ?? '',
+      group: owner?.group ?? '',
+      parm: boundText(c.name, 40),
+      parm_id: c.id,
+      old: c.old,
+      val: c.val,
+    }
+  })
+
+  const { kept, overflowGeoms } = fairSelectParms(resolved, 12)
+  const diff: ManualEditDiff = {
+    from_rev: prev.rev,
+    to_rev: tree.rev,
+    ...(added.length ? { added_geoms: added.slice(0, 6) } : {}),
+    ...(removed.length ? { removed_geoms: removed.slice(0, 6) } : {}),
+    ...(kept.length ? { changed_parms: kept } : {}),
+    ...(overflowGeoms.length ? { other_geoms: overflowGeoms.slice(0, 8) } : {}),
+    ...(rawChanges.length > kept.length ? { truncated: rawChanges.length - kept.length } : {}),
+  }
+  return fitBudget(diff)
+}
+
+export async function syncManualBaseline(): Promise<void> {
+  const { tree, geomsById, valuesRev } = useStore.getState()
+  if (!tree || !tree.modelEpoch || tree.modelEpochValid === false) {
+    baseline = null
+    useRelayStore.setState({ previewDiff: null })
+    return
+  }
+  const parms = await readParmSnapshot(tree.modelEpoch)
+  if (!parms) return
+  const current = useStore.getState()
+  if (current.tree?.modelEpoch !== tree.modelEpoch) return
+  baseline = {
+    epoch: tree.modelEpoch,
+    rev: tree.rev,
+    valuesRev,
+    geoms: collectGeoms(geomsById),
+    parms,
+    pinned: { ...useRelayStore.getState().pinned },
+  }
+  useRelayStore.setState({ previewDiff: null, baselineRev: tree.rev, baselineEpoch: tree.modelEpoch })
+}
+
+export function snapshotManualBaseline(): ManualBaselineSnapshot | null {
+  const pinnedCopy = { ...useRelayStore.getState().pinned }
+  if (!baseline) {
+    const { tree, geomsById, valuesRev } = useStore.getState()
+    if (!Object.keys(pinnedCopy).length || !tree?.modelEpoch) return null
+    return {
+      epoch: tree.modelEpoch,
+      rev: tree.rev,
+      valuesRev,
+      geoms: collectGeoms(geomsById),
+      parms: {},
+      pinned: pinnedCopy,
+    }
+  }
+  return {
+    epoch: baseline.epoch,
+    rev: baseline.rev,
+    valuesRev: baseline.valuesRev,
+    geoms: { ...baseline.geoms },
+    parms: { ...baseline.parms },
+    pinned: pinnedCopy,
+  }
+}
+
+/** Rebind pinned locks to the post-apply epoch on patch_edit so reconcileEpoch does not wipe them. */
+export function rebindPinnedEpoch(nextEpoch: string): void {
+  useRelayStore.setState((s) =>
+    Object.keys(s.pinned).length ? { pinnedEpoch: nextEpoch } : s,
+  )
+}
+
+export function restoreManualBaseline(snap: ManualBaselineSnapshot | null, nextEpoch?: string): void {
+  const targetEpoch = nextEpoch ?? snap?.epoch ?? null
+  baseline = snap
+    ? {
+        epoch: targetEpoch ?? snap.epoch,
+        rev: snap.rev,
+        valuesRev: snap.valuesRev,
+        geoms: { ...snap.geoms },
+        parms: { ...snap.parms },
+        pinned: { ...snap.pinned },
+      }
+    : null
+  const restoredPinned = snap ? { ...snap.pinned } : {}
+  useRelayStore.setState({
+    baselineRev: snap?.rev ?? null,
+    baselineEpoch: targetEpoch,
+    pinned: restoredPinned,
+    pinnedEpoch: Object.keys(restoredPinned).length ? targetEpoch : null,
+  })
+}
+
+export function clearManualBaseline(): void {
+  baseline = null
+  useRelayStore.setState({ previewDiff: null, baselineRev: null, baselineEpoch: null })
+}
+
+/** Non-destructive preview for RelayBar (NEVER advances baseline!). */
+export async function peekManualEditDiff(): Promise<ManualEditDiff | undefined> {
+  return computeManualDiff(false)
+}
+
+/** Consuming capture called ONLY when a user turn is sent to Agent. */
+export async function commitManualEditDiff(): Promise<ManualEditDiff | undefined> {
+  const diff = await computeManualDiff(true)
+  useRelayStore.setState({
+    previewDiff: null,
+    baselineRev: baseline?.rev ?? null,
+    baselineEpoch: baseline?.epoch ?? null,
+  })
+  return diff
+}
+
+export const pinKey = (geomId: string, parm: string) => `${geomId}::${parm}`
+
+interface RelayState {
+  baselineEpoch: string | null
+  baselineRev: number | null
+  previewDiff: ManualEditDiff | null
+  pinnedEpoch: string | null
+  pinned: Record<string, PinnedParm>
+  refreshPreview: () => Promise<void>
+  togglePin: (parm: PinnedParm) => void
+  removePin: (key: string) => void
+  clearPins: () => void
+  reconcileEpoch: (epoch: string | null) => void
+}
+
+export const useRelayStore = create<RelayState>((set, get) => ({
+  baselineEpoch: null,
+  baselineRev: null,
+  previewDiff: null,
+  pinnedEpoch: null,
+  pinned: {},
+
+  refreshPreview: async () => {
+    const diff = await peekManualEditDiff()
+    set({ previewDiff: diff ?? null })
+  },
+
+  togglePin: (parm) => {
+    const epoch = useStore.getState().tree?.modelEpoch ?? null
+    const key = pinKey(parm.geom_id, parm.parm)
+    set((s) => {
+      const next = { ...s.pinned }
+      if (next[key]) delete next[key]
+      else next[key] = parm
+      return { pinned: next, pinnedEpoch: epoch }
+    })
+  },
+
+  removePin: (key) =>
+    set((s) => {
+      const next = { ...s.pinned }
+      delete next[key]
+      return { pinned: next }
+    }),
+
+  clearPins: () => set({ pinned: {}, pinnedEpoch: null }),
+
+  reconcileEpoch: (epoch) => {
+    if (!epoch) return
+    const cur = get().pinnedEpoch
+    if (cur && cur !== epoch) {
+      set({ pinned: {}, pinnedEpoch: epoch })
+    }
+    if (!baseline || baseline.epoch !== epoch) {
+      void syncManualBaseline()
+    }
+  },
+}))
+
+// Expose maintained E2E interoperability hook on window (used by e2e-modeling-interop.mjs)
+if (typeof window !== 'undefined') {
+  ;(window as unknown as Record<string, unknown>).__webvspManualEditDiff = {
+    syncBaseline: syncManualBaseline,
+    captureDiff: commitManualEditDiff,
+    peekDiff: peekManualEditDiff,
+    clearBaseline: clearManualBaseline,
+  }
+}

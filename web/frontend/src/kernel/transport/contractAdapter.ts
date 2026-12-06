@@ -1,0 +1,354 @@
+/**
+ * Wire-boundary adapter for Frozen Shared Contracts A, B, C, and D.
+ * Isolates backend protocol evolution here so domain/ and features/ always work against clean models.
+ */
+import { request } from '../../agent/httpClient'
+import type { LedgerBlocker, ProjectLedger } from '../../agent/transport/ledgerClient'
+
+/** Contract A: Cross-turn human-pinned parameter lock. */
+export interface PinnedParm {
+  geom_id: string
+  geom_name: string
+  group: string
+  parm: string
+  parm_id?: string
+  value: number
+  unit?: string
+}
+
+/** Contract C: Normalized parameter diff row (direct edit or AdvLink cascade). */
+export interface CandidateParmDiffRow {
+  geom_id: string
+  geom_name: string
+  group: string
+  parm: string
+  parm_id?: string
+  old: number
+  val: number
+  unit?: string
+  source: 'direct' | 'link_cascade'
+}
+
+export type ConvergenceGrade = 'standard' | 'exploratory' | 'unconverged' | 'invalid' | 'unknown'
+
+export interface CandidateConvergence {
+  grade: ConvergenceGrade
+  max_log10_residual?: number | null
+}
+
+/**
+ * Capability gate for Contract A (`ui_context.pinned_parms`).
+ * Current backend UiContextIn uses `extra='forbid'`, so we MUST NOT attach `pinned_parms`
+ * to `ui_context` until the backend enables it (otherwise HTTP 422).
+ * When disabled, pinned parameters are smoothly degraded into a structured prefix in TurnIn.text.
+ */
+const BACKEND_SUPPORTS_PINNED_UI_CONTEXT = false
+
+export function supportsPinnedUiContext(): boolean {
+  return BACKEND_SUPPORTS_PINNED_UI_CONTEXT
+}
+
+export function formatPinnedPromptPrefix(pinned: readonly PinnedParm[], zh: boolean): string {
+  if (!pinned.length) return ''
+  const entries = pinned.map((p) => {
+    const num = Number(p.value.toPrecision(5))
+    return `${p.geom_name}.${p.parm}=${num}${p.unit ?? ''}`
+  })
+  return zh
+    ? `[用户锁定参数，禁止修改：${entries.join('；')}]\n`
+    : `[Pinned parameters — do not modify: ${entries.join('; ')}]\n`
+}
+
+/**
+ * Wire-safe ManualEditDiff matching backend `ManualEditDiffIn` / `ManualParmChangeIn`
+ * (`ConfigDict(extra='forbid')`, <= 500 UTF-8 bytes).
+ * Strips frontend-only fields (`parm_id`, `other_geoms`) until backend Schema enables them.
+ */
+export interface WireManualParmChange {
+  geom_id: string
+  geom_name: string
+  group: string
+  parm: string
+  old: number
+  val: number
+}
+
+export interface WireManualEditDiff {
+  from_rev: number
+  to_rev: number
+  added_geoms?: Array<{ id: string; name: string; type: string }>
+  removed_geoms?: Array<{ id: string; name: string; type: string }>
+  changed_parms?: WireManualParmChange[]
+  truncated?: number
+}
+
+const wireEncoder = new TextEncoder()
+const clampStr = (s: string, max: number) => Array.from(s).slice(0, max).join('')
+
+export function serializeManualEditDiffForWire(raw: {
+  from_rev: number
+  to_rev: number
+  added_geoms?: Array<{ id: string; name: string; type: string }>
+  removed_geoms?: Array<{ id: string; name: string; type: string }>
+  changed_parms?: Array<{
+    geom_id: string
+    geom_name: string
+    group: string
+    parm: string
+    old: number
+    val: number
+  }>
+  truncated?: number
+} | undefined): WireManualEditDiff | undefined {
+  if (!raw) return undefined
+  const out: WireManualEditDiff = {
+    from_rev: Math.max(0, Math.trunc(raw.from_rev)),
+    to_rev: Math.max(0, Math.trunc(raw.to_rev)),
+  }
+  if (raw.added_geoms?.length) {
+    out.added_geoms = raw.added_geoms.slice(0, 6).map((g) => ({
+      id: clampStr(g.id, 64),
+      name: clampStr(g.name, 64),
+      type: clampStr(g.type, 32),
+    }))
+  }
+  if (raw.removed_geoms?.length) {
+    out.removed_geoms = raw.removed_geoms.slice(0, 6).map((g) => ({
+      id: clampStr(g.id, 64),
+      name: clampStr(g.name, 64),
+      type: clampStr(g.type, 32),
+    }))
+  }
+  if (raw.changed_parms?.length) {
+    out.changed_parms = raw.changed_parms
+      .filter((p) => p.parm && Number.isFinite(p.old) && Number.isFinite(p.val))
+      .slice(0, 12)
+      .map((p) => ({
+        geom_id: clampStr(p.geom_id, 64),
+        geom_name: clampStr(p.geom_name, 64),
+        group: clampStr(p.group, 48),
+        parm: clampStr(p.parm, 64),
+        old: p.old,
+        val: p.val,
+      }))
+    if (!out.changed_parms.length) delete out.changed_parms
+  }
+  if (typeof raw.truncated === 'number' && raw.truncated >= 1) {
+    out.truncated = Math.trunc(raw.truncated)
+  }
+
+  // Enforce backend ManualEditDiffIn 500-byte UTF-8 ceiling strictly
+  const fits = () => wireEncoder.encode(JSON.stringify(out)).length <= 496
+  let dropped = out.truncated ?? 0
+  while (out.changed_parms && out.changed_parms.length > 1 && !fits()) {
+    out.changed_parms.pop()
+    dropped++
+    out.truncated = dropped
+  }
+  while (out.added_geoms && out.added_geoms.length > 1 && !fits()) {
+    out.added_geoms.pop()
+    dropped++
+    out.truncated = dropped
+  }
+  while (out.removed_geoms && out.removed_geoms.length > 1 && !fits()) {
+    out.removed_geoms.pop()
+    dropped++
+    out.truncated = dropped
+  }
+  if (!fits() && out.changed_parms?.length) {
+    dropped += out.changed_parms.length
+    delete out.changed_parms
+    out.truncated = dropped
+  }
+  return fits() ? out : undefined
+}
+
+/** Contract B: Approval submission supporting optional redirect `reason`. */
+export function decideApprovalWithReason(
+  approvalId: string,
+  approved: boolean,
+  scope: 'once' | 'thread' | 'project' = 'once',
+  reason?: string,
+) {
+  const trimmed = reason?.trim()
+  return request<{ approval: { status: string }; grant: { id: string } | null }>(
+    `/api/agent3/approvals/${approvalId}`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        approved,
+        scope,
+        ...(trimmed ? { reason: trimmed } : {}),
+      }),
+    },
+  )
+}
+
+/** Contract C: Normalize readback[] or parm_diff[] into unified CandidateParmDiffRow[]. */
+export function normalizeParmDiff(raw: {
+  parm_diff?: unknown
+  readback?: unknown
+}): CandidateParmDiffRow[] {
+  const out: CandidateParmDiffRow[] = []
+  if (Array.isArray(raw.parm_diff)) {
+    for (const item of raw.parm_diff) {
+      if (!item || typeof item !== 'object') continue
+      const row = item as Record<string, unknown>
+      if (typeof row.parm !== 'string' || typeof row.old !== 'number' || typeof row.val !== 'number') continue
+      out.push({
+        geom_id: typeof row.geom_id === 'string' ? row.geom_id : '',
+        geom_name: typeof row.geom_name === 'string' ? row.geom_name : '',
+        group: typeof row.group === 'string' ? row.group : '',
+        parm: row.parm,
+        ...(typeof row.parm_id === 'string' ? { parm_id: row.parm_id } : {}),
+        old: row.old,
+        val: row.val,
+        ...(typeof row.unit === 'string' ? { unit: row.unit } : {}),
+        source: row.source === 'link_cascade' ? 'link_cascade' : 'direct',
+      })
+    }
+    if (out.length) return out
+  }
+
+  if (Array.isArray(raw.readback)) {
+    for (const entry of raw.readback) {
+      if (!entry || typeof entry !== 'object') continue
+      const geom = entry as Record<string, unknown>
+      const geomId = typeof geom.geometry_id === 'string' ? geom.geometry_id : ''
+      const geomName = typeof geom.geometry_name === 'string' ? geom.geometry_name : geomId
+      const params = Array.isArray(geom.parameters) ? geom.parameters : []
+      for (const p of params) {
+        if (!p || typeof p !== 'object') continue
+        const rec = p as Record<string, unknown>
+        const name = typeof rec.name === 'string' ? rec.name : typeof rec.parameter_ref === 'string' ? rec.parameter_ref : ''
+        const prev = typeof rec.previous === 'number' ? rec.previous : null
+        const actual = typeof rec.actual === 'number' ? rec.actual : null
+        if (!name || prev === null || actual === null || Math.abs(actual - prev) < 1e-9) continue
+        out.push({
+          geom_id: geomId,
+          geom_name: geomName,
+          group: typeof rec.group === 'string' ? rec.group : '',
+          parm: name,
+          old: prev,
+          val: actual,
+          source: 'direct',
+        })
+      }
+    }
+  }
+  return out
+}
+
+export type GateAlignmentStatus = 'unconfigured' | 'pending_verification' | 'aligned'
+
+export interface NormalizedGate {
+  alignment: GateAlignmentStatus
+  totalSpecs: number
+  passedSpecs: number
+  hardFailures: Array<{ specId: string; name: string; line: string }>
+  staleOrUnverifiedCount: number
+  primaryReason: string
+}
+
+/** Contract D: Hash-aligned gate evaluation (NEVER borrows old candidate's gate!). */
+export function evaluateHashAlignedGate(
+  ledger: ProjectLedger | null,
+  candidateSha: string | null,
+  zh: boolean,
+): NormalizedGate {
+  const specs = Object.values(ledger?.specs ?? {})
+  if (!ledger || specs.length === 0) {
+    return {
+      alignment: 'unconfigured',
+      totalSpecs: 0,
+      passedSpecs: 0,
+      hardFailures: [],
+      staleOrUnverifiedCount: 0,
+      primaryReason: '',
+    }
+  }
+
+  const ledgerSha = ledger.baseline?.snapshot_sha256 ?? null
+  if (candidateSha && (!ledgerSha || ledgerSha !== candidateSha)) {
+    return {
+      alignment: 'pending_verification',
+      totalSpecs: specs.length,
+      passedSpecs: 0,
+      hardFailures: [],
+      staleOrUnverifiedCount: specs.length,
+      primaryReason: zh ? '门禁待复核' : 'Gate pending verification',
+    }
+  }
+
+  const hardFailures: Array<{ specId: string; name: string; line: string }> = []
+  let staleOrUnverifiedCount = 0
+
+  for (const blocker of ledger.blocking ?? []) {
+    const status = String(blocker.status || 'unverified')
+    if (status === 'fail') {
+      hardFailures.push({
+        specId: blocker.spec_id,
+        name: blocker.name ?? ledger.specs[blocker.spec_id]?.name ?? blocker.spec_id,
+        line: formatBlockerLine(blocker, ledger, zh),
+      })
+    } else {
+      staleOrUnverifiedCount++
+    }
+  }
+
+  const passedSpecs = specs.filter((spec) => ledger.evidence[spec.id]?.status === 'pass').length
+  const primaryReason =
+    hardFailures[0]?.line ??
+    (staleOrUnverifiedCount > 0 ? (zh ? `${staleOrUnverifiedCount} 项待复核` : `${staleOrUnverifiedCount} unverified`) : '')
+
+  return {
+    alignment: 'aligned',
+    totalSpecs: specs.length,
+    passedSpecs,
+    hardFailures,
+    staleOrUnverifiedCount,
+    primaryReason,
+  }
+}
+
+function formatBlockerLine(blocker: LedgerBlocker, ledger: ProjectLedger, zh: boolean): string {
+  const spec = ledger.specs[blocker.spec_id]
+  const name = blocker.name ?? spec?.name ?? blocker.spec_id
+  const unit = blocker.unit ?? spec?.unit ?? ''
+  if (typeof blocker.margin === 'number' && Number.isFinite(blocker.margin) && blocker.margin < 0) {
+    const over = Math.abs(blocker.margin)
+    const fmtOver = Number(over.toPrecision(3))
+    return zh ? `${name}超限 +${fmtOver}${unit}` : `${name} +${fmtOver}${unit} over`
+  }
+  const ev = ledger.evidence[blocker.spec_id]
+  if (ev?.margins) {
+    const neg = Object.values(ev.margins).find((m) => typeof m === 'number' && m < 0)
+    if (typeof neg === 'number') {
+      const fmtOver = Number(Math.abs(neg).toPrecision(3))
+      return zh ? `${name}超限 +${fmtOver}${unit}` : `${name} +${fmtOver}${unit} over`
+    }
+  }
+  return blocker.reason || (zh ? `${name} 超限` : `${name} violated`)
+}
+
+export type RuntimeErrorKind =
+  | 'OUTCOME_UNKNOWN'
+  | 'PINNED_PARM_VIOLATED'
+  | 'LIVE_APPLY_REQUIRES_NATIVE_OPEN'
+  | 'STALE_BASE'
+  | 'HOST_OFFLINE'
+  | 'TASK_BUDGET'
+  | 'GENERIC'
+
+export function classifyRuntimeErrorCode(raw: unknown): RuntimeErrorKind {
+  const text = typeof raw === 'string' ? raw : raw instanceof Error ? raw.message : JSON.stringify(raw ?? '')
+  if (/OUTCOME_UNKNOWN/i.test(text)) return 'OUTCOME_UNKNOWN'
+  if (/PINNED_PARM_VIOLATED/i.test(text)) return 'PINNED_PARM_VIOLATED'
+  if (/LIVE_APPLY_REQUIRES_NATIVE_OPEN|UNSAFE_SCRIPT_CONTEXT|SCRIPT_REENTRY_BLOCKED/i.test(text)) {
+    return 'LIVE_APPLY_REQUIRES_NATIVE_OPEN'
+  }
+  if (/STALE_BASE|STALE_MODEL/i.test(text)) return 'STALE_BASE'
+  if (/HOST_OFFLINE|ISOLATED_INTERRUPTED|Failed to fetch|NetworkError/i.test(text)) return 'HOST_OFFLINE'
+  if (/TASK_BUDGET|budget/i.test(text)) return 'TASK_BUDGET'
+  return 'GENERIC'
+}

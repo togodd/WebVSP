@@ -1,12 +1,5 @@
-/* Keep import order: later modules intentionally refine shared controls. */
-@import "./styles/theme.css";
-@import "./styles/layout.css";
-@import "./styles/motion.css";
-@import "./mirror/menus.css";
-@import "./mirror/windows.css";
-@import "./mirror/dialogs.css";
-@import "./mirror/widgets.css";
-@import "./viewport/viewport.css";
-@import "./viewer/viewer.css";
-@import "./python/console.css";
-@import "./workspace/workspace.css";
+/* WebVSP Studio v4.1 — Unified Design System Stylesheet */
+@import "./design-system/tokens.css";
+@import "./design-system/base.css";
+@import "./design-system/fltk-skin.css";
+@import "./design-system/primitives/primitives.css";

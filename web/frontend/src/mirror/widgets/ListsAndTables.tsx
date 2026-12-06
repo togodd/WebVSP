@@ -161,13 +161,14 @@ export function TreeBody({ w }: { w: MWidget }) {
         if (e.button !== 0 || (e.target as Element).closest('[data-icon], [data-geom-menu]')) return
         const element = (e.target as Element).closest<HTMLElement>('[data-tree-row]')
         const row = browser ? items.find(it => String(it.n) === element?.dataset.treeRow) : undefined
+        const rowKey = row?.ref ?? (element?.dataset.treeRow ? `n:${element.dataset.treeRow}` : undefined)
         if (browser) {
           closeMenu(false)
           ;(element ?? e.currentTarget).focus({ preventScroll: true })
         }
         const now = performance.now()
-        const clicks = now - down.current.time < 350 && down.current.row === row?.ref ? 1 : 0
-        down.current = { time: now, row: row?.ref }
+        const clicks = rowKey !== undefined && now - down.current.time < 350 && down.current.row === rowKey ? 1 : 0
+        down.current = { time: now, row: rowKey }
         mouse('push', e, clicks)
         mouse('release', e, clicks)
         // Sel All updates the vehicle and FLTK rows but not the native screen's cached selection.
@@ -185,7 +186,8 @@ export function TreeBody({ w }: { w: MWidget }) {
       {items.map((it) => (
         <div
           key={it.ref || it.n}
-          data-tree-row={browser ? it.n : undefined}
+          data-tree-row={it.n}
+          data-depth={it.d}
           tabIndex={browser ? -1 : undefined}
           className={'m-titem' + (it.sel ? ' sel' : '')}
           style={{ left: it.x - w.x, top: it.y - w.y, width: Math.max(0, treeWidth - (it.x - w.x) - (projected ? 3 : 16)), height: it.h, opacity: it.act ? 1 : 0.5, zIndex: it.collapsexy ? 1 : undefined }}
@@ -201,7 +203,15 @@ export function TreeBody({ w }: { w: MWidget }) {
               </svg>
             </button>
           ) : (
-            <span className="m-twist" style={{ left: it.collapsexy[0] - it.x, top: it.collapsexy[1] - it.y, width: it.collapsexy[2], height: it.collapsexy[3] }} />
+            <span
+              className="m-twist"
+              data-open={it.open ? '1' : '0'}
+              style={{ left: it.collapsexy[0] - it.x, top: it.collapsexy[1] - it.y, width: it.collapsexy[2], height: it.collapsexy[3] }}
+            >
+              <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d={it.open ? 'm3 4.5 3 3 3-3' : 'm4.5 3 3 3-3 3'} />
+              </svg>
+            </span>
           ))}
           {it.showxy && (projected ? (
             <button type="button" data-icon="visibility" className={'m-ticon' + (it.show ? '' : ' off')}

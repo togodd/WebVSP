@@ -1,0 +1,257 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useAgent } from '../../agent/store'
+import { Button } from '../../design-system/primitives'
+import { useAgentStore } from '../../domain/agent/agentStore'
+import { projectConversationTurns } from '../../domain/projection/projectConversationTurns'
+import type { StudioSnapshot } from '../../domain/projection/selectStudioState'
+import { useLocale } from '../../i18n'
+import { Composer } from './Composer'
+import { DeliverableStrip } from './DeliverableStrip'
+import { InlineContextStrip } from './InlineContextStrip'
+import { LiveTurnTail } from './LiveTurnTail'
+import { MarkdownView } from './MarkdownView'
+import { RuntimeCards } from './RuntimeCards'
+import { TurnProcessTimeline } from './TurnProcessTimeline'
+import './copilot.css'
+
+const STARTERS_ZH = [
+  '检查当前模型几何参数并跑一次巡航点 VSPAERO 升阻比基线评估',
+  '保持翼展不变，优化机翼后掠角与梢根比以提升巡航 L/D',
+  '从零建立一架展弦比 10、翼展 14m 的轻型电动固定翼初始构型',
+]
+
+const STARTERS_EN = [
+  'Inspect current geometry and run a cruise VSPAERO L/D baseline',
+  'Keep span fixed and optimize wing sweep & taper to improve cruise L/D',
+  'Build a baseline AR=10, 14m span electric fixed-wing configuration from scratch',
+]
+
+export function CopilotPanel({ snapshot }: { snapshot: StudioSnapshot }) {
+  const zh = useLocale((s) => s.locale === 'zh')
+  const events = useAgentStore((s) => s.events)
+  const reasoningSnapshots = useAgentStore((s) => s.reasoningSnapshots)
+  const partialStopTexts = useAgentStore((s) => s.partialStopTexts)
+  const toolProgressByCallId = useAgentStore((s) => s.toolProgressByCallId)
+  const optimisticAnswers = useAgentStore((s) => s.optimisticAnswers)
+  const optimisticUserText = useAgentStore((s) => s.optimisticUserText)
+  const runActive = useAgentStore((s) => s.runActive)
+  const hasStreaming = useAgentStore((s) => Boolean(s.streaming))
+  const sendTurn = useAgentStore((s) => s.sendTurn)
+  const agentConnected = useAgent((s) => s.connected)
+  const connectAgent = useAgent((s) => s.connect)
+
+  const feedRef = useRef<HTMLDivElement>(null)
+  const isStickyRef = useRef(true)
+  const suppressUnlockUntilRef = useRef(0)
+  const [showScrollBottom, setShowScrollBottom] = useState(false)
+
+  // Pure memoized turn projection — NEVER re-runs on 20Hz ephemeral streaming tokens!
+  const turns = useMemo(
+    () =>
+      projectConversationTurns({
+        events,
+        reasoningSnapshots,
+        partialStopTexts,
+        toolProgressByCallId,
+        optimisticAnswers,
+        runActive,
+        zh,
+      }),
+    [events, reasoningSnapshots, partialStopTexts, toolProgressByCallId, optimisticAnswers, runActive, zh],
+  )
+
+  const protectCollapseScroll = useCallback(() => {
+    suppressUnlockUntilRef.current = performance.now() + 260
+  }, [])
+
+  const scrollToBottom = useCallback(() => {
+    const el = feedRef.current
+    if (!el) return
+    isStickyRef.current = true
+    setShowScrollBottom(false)
+    el.scrollTop = el.scrollHeight
+  }, [])
+
+  // Re-pin unconditionally when user submits a new message
+  useEffect(() => {
+    if (optimisticUserText) scrollToBottom()
+  }, [optimisticUserText, scrollToBottom])
+
+  // Protect sticky state briefly when a turn finishes and auto-collapses its process timeline
+  const prevRunActiveRef = useRef(runActive)
+  useEffect(() => {
+    if (prevRunActiveRef.current && !runActive) {
+      protectCollapseScroll()
+    }
+    prevRunActiveRef.current = runActive
+  }, [runActive, protectCollapseScroll])
+
+  // Smart sticky scroll: follow durable turn updates when pinned near bottom
+  useEffect(() => {
+    const el = feedRef.current
+    if (!el || !isStickyRef.current) return
+    el.scrollTop = el.scrollHeight
+  }, [turns.length, events.length, hasStreaming, snapshot.phase])
+
+  // Follow high-frequency 20Hz streaming deltas imperatively (ZERO React re-render of CopilotPanel!)
+  useEffect(() => {
+    let raf: number | null = null
+    const unsub = useAgentStore.subscribe((state, prev) => {
+      if (state.streaming === prev.streaming || !state.streaming || !isStickyRef.current) return
+      if (raf !== null) return
+      raf = window.requestAnimationFrame(() => {
+        raf = null
+        const el = feedRef.current
+        if (el && isStickyRef.current) el.scrollTop = el.scrollHeight
+      })
+    })
+    return () => {
+      unsub()
+      if (raf !== null) window.cancelAnimationFrame(raf)
+    }
+  }, [])
+
+  const handleFeedScroll = () => {
+    const el = feedRef.current
+    if (!el) return
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    const nearBottom = distFromBottom < 48
+    if (nearBottom) {
+      isStickyRef.current = true
+      setShowScrollBottom(false)
+    } else if (performance.now() > suppressUnlockUntilRef.current) {
+      isStickyRef.current = false
+      setShowScrollBottom(true)
+    }
+  }
+
+  const lastTurn = turns.at(-1)
+  const hasActiveTurnSteps = Boolean(lastTurn && lastTurn.status === 'running' && lastTurn.processSteps.length > 0)
+  const isEmpty = turns.length === 0 && !optimisticUserText && !runActive && !hasStreaming
+
+  return (
+    <div className="copilot" data-testid="agent-drawer">
+      <div className="copilot-feed-wrap">
+        <div ref={feedRef} className="copilot-feed" onScroll={handleFeedScroll}>
+          {!agentConnected && isEmpty ? (
+            <div className="copilot-zero">
+              <div className="copilot-zero-title">
+                {zh ? 'WebVSP 协同设计助手' : 'WebVSP AI Copilot'}
+              </div>
+              <div className="copilot-zero-sub">
+                {zh
+                  ? '当前为纯浏览器 CAD 模式，OpenVSP 建模与原生 FLTK 参数编辑均可直接使用。启动 Agent 后端后即可启用 AI 气动协同与约束门禁。'
+                  : 'Standalone browser CAD mode is active. Connect the Agent backend for AI aerodynamic co-design and constraint gating.'}
+              </div>
+              <div>
+                <Button variant="accent" size="xs" onClick={() => void connectAgent()}>
+                  {zh ? '尝试连接 Agent 后端' : 'Connect Agent Backend'}
+                </Button>
+              </div>
+            </div>
+          ) : isEmpty ? (
+            <div className="copilot-zero">
+              <div className="copilot-zero-title">
+                {zh ? '开始一次工程协同设计' : 'Start an engineering session'}
+              </div>
+              <div className="copilot-zero-sub">
+                {zh
+                  ? '你可以在左侧或「参数」页直接手改任意 OpenVSP 参数，AI 会自动感知手改差异并遵守你锁定的参数。'
+                  : 'Edit any OpenVSP parameter directly in Params — AI detects manual diffs and respects pinned locks.'}
+              </div>
+              <div className="copilot-starters">
+                {(zh ? STARTERS_ZH : STARTERS_EN).map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    className="copilot-starter"
+                    onClick={() => void sendTurn(prompt)}
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            turns.map((turn) => (
+              <div key={turn.id} className="turn-block">
+                {turn.userText && <div className="msg-user">{turn.userText}</div>}
+
+                <TurnProcessTimeline
+                  turn={turn}
+                  zh={zh}
+                  onToggleCollapse={protectCollapseScroll}
+                />
+
+                {/* Answered or cancelled clarification questions stay inline in prose style */}
+                {turn.questions
+                  .filter((q) => q.status !== 'pending')
+                  .map((q) => {
+                    const chosen = [...q.answerLabels, ...(q.customText ? [q.customText] : [])].join(' · ')
+                    return (
+                      <div key={q.questionId} className="qa-record" data-testid="answered-question-record">
+                        <div className="qa-record-q">
+                          <span className="qa-record-tag">
+                            {q.status === 'cancelled'
+                              ? zh
+                                ? '已中止'
+                                : 'Cancelled'
+                              : zh
+                                ? '已确认'
+                                : 'Confirmed'}
+                          </span>
+                          <span>{q.question}</span>
+                        </div>
+                        {chosen && <div className="qa-record-a">{chosen}</div>}
+                      </div>
+                    )
+                  })}
+
+                {turn.finalAnswer && (
+                  <div className="msg-assistant">
+                    <MarkdownView text={turn.finalAnswer} />
+                    {turn.isPartialAnswer && (
+                      <div className="turn-stopped-tag">
+                        {zh ? '已停止本次执行' : 'Generation stopped'}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {!turn.finalAnswer && turn.status === 'stopped' && turn.processSteps.length === 0 && (
+                  <div className="turn-stopped-tag">
+                    {zh ? '已停止本次执行' : 'Generation stopped'}
+                  </div>
+                )}
+              </div>
+            ))
+          )}
+
+          {optimisticUserText && (
+            <div className="msg-user" style={{ opacity: 0.72 }}>
+              {optimisticUserText}
+            </div>
+          )}
+
+          <LiveTurnTail hasActiveTurnSteps={hasActiveTurnSteps} />
+          <DeliverableStrip events={events} />
+          <RuntimeCards snapshot={snapshot} />
+        </div>
+
+        {showScrollBottom && (
+          <button
+            type="button"
+            className="feed-scroll-btn"
+            onClick={scrollToBottom}
+            aria-label={zh ? '回到底部' : 'Scroll to bottom'}
+          >
+            ↓ {zh ? '回到底部' : 'Latest'}
+          </button>
+        )}
+      </div>
+
+      <InlineContextStrip staleCandidate={snapshot.isStaleCandidate} />
+      <Composer />
+    </div>
+  )
+}
