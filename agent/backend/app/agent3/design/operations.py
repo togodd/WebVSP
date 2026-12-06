@@ -190,6 +190,8 @@ class OperationsTools:
                     "hint": "Continue from this candidate with analysis, comparison, saving, or a genuinely different edit.",
                 },
             )
+        adv_link_count = int((built.configuration_counts or {}).get("adv_links") or 0)
+        has_adv_links = bool(built.adv_link_readback) or adv_link_count > 0
         description = {
             "base_ref": base.id,
             "parent_candidate_id": item.id,
@@ -210,6 +212,9 @@ class OperationsTools:
                 if built.planform
                 else {}
             ),
+            **({"has_adv_links": True} if has_adv_links else {}),
+            **({"adv_link_readback": built.adv_link_readback} if built.adv_link_readback else {}),
+            **({"configuration_counts": built.configuration_counts} if built.configuration_counts else {}),
             "readback": [
                 entry.model_dump(exclude_none=True) for entry in built.readback
             ],

@@ -118,9 +118,14 @@ export async function waitForThreadDone(baseUrl, threadId, timeoutMs = 240_000, 
 /**
  * Independent closure-free OpenVSP 3.55.0 WASM reopen oracle: loads /wasm/vsp.js
  * in a clean browser tab, opens saved .vsp3 bytes, and reads back native geometry,
- * parameters, CST coefficients, sets, controls, links, and VSPAERO settings.
+ * parameters, CST coefficients, sets, controls, links, VarPresets, Modes, and mass flags.
  */
-export async function reopenInFreshWasm(context, origin, b64, { includeLinks = false } = {}) {
+export async function reopenInFreshWasm(
+  context,
+  origin,
+  b64,
+  { includeLinks = false, includeConfig = false, extraParmNames = [] } = {},
+) {
   const tab = await context.newPage()
   try {
     await tab.route('**/__native_reopen__', r => r.fulfill({
@@ -129,7 +134,7 @@ export async function reopenInFreshWasm(context, origin, b64, { includeLinks = f
       headers: { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' },
     }))
     await tab.goto(new URL('/__native_reopen__', origin).toString())
-    return await tab.evaluate(async ({ b64, includeLinks }) => {
+    return await tab.evaluate(async ({ b64, includeLinks, includeConfig, extraParmNames }) => {
       const { default: load } = await import('/wasm/vsp.js')
       const vsp = await load({ print: () => {}, printErr: () => {} })
       const pending = new Map()
@@ -165,9 +170,20 @@ export async function reopenInFreshWasm(context, origin, b64, { includeLinks = f
         const opened = await call('readFile', '/work/reopen.vsp3')
         if (!opened.ok) throw Error('Independent native reopen failed')
         const model = await call('model')
+        const wantedParms = new Set([
+          'TotalSpan', 'TotalProjectedSpan', 'TotalArea', 'TotalChord', 'Length', 'Diameter',
+          'NumBlade', 'X_Rel_Location', 'Y_Rel_Location', 'Z_Rel_Location',
+          ...(extraParmNames || []),
+        ])
         const geometries = []
+        let conformalCount = 0
+        let storedMassCount = 0
         for (const g of model.geoms) {
+          if (/conformal/i.test(g.type)) conformalCount++
           const parms = await readParms(await call('geomParmIDs', g.id))
+          if (parms.some(p => (p.name === 'PointMass' || p.name === 'Mass_Area' || p.name === 'Density') && Number(p.value) > 0)) {
+            storedMassCount++
+          }
           const airfoils = []
           if (g.type.toLowerCase() === 'wing') {
             for (const [si, surf] of (await call('geomXSecs', g.id)).entries()) {
@@ -180,7 +196,7 @@ export async function reopenInFreshWasm(context, origin, b64, { includeLinks = f
           }
           geometries.push({
             id: g.id, name: g.name, type: g.type, parent: g.parent,
-            parms: Object.fromEntries(parms.filter(p => ['TotalSpan', 'TotalProjectedSpan', 'TotalArea', 'TotalChord', 'Length', 'Diameter', 'NumBlade', 'X_Rel_Location', 'Z_Rel_Location'].includes(p.name)).map(p => [p.name, p.value])),
+            parms: Object.fromEntries(parms.filter(p => wantedParms.has(p.name)).map(p => [p.name, p.value])),
             airfoils,
           })
         }
@@ -196,22 +212,121 @@ export async function reopenInFreshWasm(context, origin, b64, { includeLinks = f
         if (includeLinks) {
           for (let i = 0; i < await apiCall('GetNumParmLinks', 'I0'); i++) links.push(await apiCall('GetParmLinkID', 'N', i))
         }
-        const adv_links = (await apiCall('GetAdvLinkNames', 'V0')).length
-        return { geometry_count: geometries.length, geometries, sets, control_groups, links, adv_links }
+        const advLinkNames = await apiCall('GetAdvLinkNames', 'V0')
+        const out = {
+          geometry_count: geometries.length,
+          geometries,
+          sets,
+          control_groups,
+          links,
+          adv_links: advLinkNames.length,
+        }
+        if (includeConfig) {
+          const adv_link_details = []
+          for (let idx = 0; idx < advLinkNames.length; idx++) {
+            const [inNames, inParms, outNames, outParms, code] = await Promise.all([
+              apiCall('GetAdvLinkInputNames', 'Vi', idx),
+              apiCall('GetAdvLinkInputParms', 'Vi', idx),
+              apiCall('GetAdvLinkOutputNames', 'Vi', idx),
+              apiCall('GetAdvLinkOutputParms', 'Vi', idx),
+              apiCall('GetAdvLinkCode', 'N', idx),
+            ])
+            const readEntries = async (vNames, pIds) => Promise.all(vNames.map(async (v, k) => {
+              const pid = pIds[k]
+              const info = pid ? await call('liveParmInfo', pid).catch(() => null) : null
+              const cname = info?.container ? await apiCall('GetContainerName', 'S', info.container).catch(() => '') : ''
+              return { var: v, parm_id: pid, parm_name: info?.name ?? '', container_name: cname, value: info?.value ?? null }
+            }))
+            adv_link_details.push({
+              index: idx,
+              name: advLinkNames[idx],
+              code: String(code || '').trim(),
+              inputs: await readEntries(inNames, inParms),
+              outputs: await readEntries(outNames, outParms),
+            })
+          }
+          const var_presets = []
+          for (const gid of await apiCall('GetVarPresetGroups', 'V0')) {
+            const gname = await apiCall('GetGroupName', 'S', gid)
+            const sids = await apiCall('GetVarPresetSettings', 'Vs', gid)
+            const settings = await Promise.all(sids.map(async sid => ({ id: sid, name: await apiCall('GetSettingName', 'S', sid) })))
+            var_presets.push({ id: gid, name: gname, settings })
+          }
+          const modes = []
+          for (const mid of await apiCall('GetAllModes', 'V0')) {
+            const mname = await apiCall('GetModeName', 'S', mid)
+            const mpids = await apiCall('FindContainerParmIDs', 'Vs', mid).catch(() => [])
+            const mparms = mpids.length ? await readParms(mpids) : []
+            const normal = mparms.find(p => p.name === 'NormalSet')?.value ?? -1
+            const degen = mparms.find(p => p.name === 'DegenSet')?.value ?? -1
+            modes.push({ id: mid, name: mname, normal_set: Math.round(normal), degen_set: Math.round(degen) })
+          }
+          Object.assign(out, {
+            adv_link_details,
+            var_presets,
+            modes,
+            conformal_count: conformalCount,
+            stored_mass_count: storedMassCount,
+          })
+        }
+        return out
       } finally {
         clearInterval(timer)
         for (const p of pending.values()) clearTimeout(p.timer)
       }
-    }, { b64, includeLinks })
+    }, { b64, includeLinks, includeConfig, extraParmNames })
   } finally {
     await tab.close()
   }
 }
 
-/** Deterministic local OpenAI-compatible tool scheduler for non-LLM resilience/physics E2Es. */
+/**
+ * Deterministic local OpenAI-compatible tool & streaming scheduler for non-LLM resilience/contract E2Es.
+ *
+ * Plan return forms (100% backward compatible):
+ *  - [toolName, args]                 -> single tool call
+ *  - null                             -> default text completion
+ *  - { httpStatus, body? }            -> inject HTTP error (e.g. 500/429)
+ *  - { toolCalls?, content?, reasoning?, delayMs?, hangMs? }
+ *      -> chunked SSE streaming with reasoning_content, concurrent tool calls, and optional mid-stream pause
+ */
 export async function startScriptedProvider(port = 0) {
   let activePlan = () => null
   const errors = []
+  const requests = []
+
+  const sleepAbortable = (ms, res) => new Promise(resolve => {
+    if (!ms || ms <= 0 || res.destroyed || res.writableEnded) return resolve()
+    const t = setTimeout(() => { res.off('close', onClose); resolve() }, ms)
+    const onClose = () => { clearTimeout(t); resolve() }
+    res.once('close', onClose)
+  })
+
+  const toChunks = val => (Array.isArray(val) ? val : typeof val === 'string' && val ? [val] : [])
+
+  const normalizeDirective = raw => {
+    if (raw === null || raw === undefined) {
+      return { content: ['Scripted E2E turn complete.'], toolCalls: [], reasoning: [] }
+    }
+    if (Array.isArray(raw)) {
+      return { content: [], reasoning: [], toolCalls: [{ name: raw[0], args: raw[1] }] }
+    }
+    if (typeof raw === 'object') {
+      if (typeof raw.httpStatus === 'number') return raw
+      const toolCalls = (raw.toolCalls || []).map(tc =>
+        Array.isArray(tc) ? { name: tc[0], args: tc[1] } : tc,
+      )
+      return {
+        content: toChunks(raw.content),
+        reasoning: toChunks(raw.reasoning),
+        toolCalls,
+        delayMs: Number(raw.delayMs || 0),
+        hangMs: Number(raw.hangMs || 0),
+      }
+    }
+    return { content: [String(raw)], toolCalls: [], reasoning: [] }
+  }
+
   const server = createServer(async (req, res) => {
     try {
       if (req.method === 'GET' && req.url === '/v1/models') {
@@ -220,37 +335,97 @@ export async function startScriptedProvider(port = 0) {
       }
       let raw = ''
       for await (const c of req) raw += c
-      const { messages = [], stream } = JSON.parse(raw)
-      const userIdx = messages.findLastIndex(m => m.role === 'user' && typeof m.content === 'string' && !m.content.includes('<runtime_data>'))
+      const parsed = JSON.parse(raw)
+      const { messages = [], stream } = parsed
+      const userIndices = messages
+        .map((m, idx) => (m.role === 'user' && typeof m.content === 'string' && !m.content.includes('<runtime_data>') ? idx : -1))
+        .filter(idx => idx >= 0)
+      const userIdx = userIndices.length ? userIndices.at(-1) : -1
+      const userMessage = userIdx >= 0 ? messages[userIdx].content : ''
       const receipts = messages.slice(userIdx + 1).filter(m => m.role === 'tool').map(m => {
         try { return JSON.parse(m.content) } catch { return { raw: m.content } }
       })
-      const nextCall = activePlan(receipts)
-      const msg = nextCall
-        ? { role: 'assistant', tool_calls: [{ index: 0, id: `call_${crypto.randomUUID().slice(0, 8)}`, type: 'function', function: { name: nextCall[0], arguments: JSON.stringify(nextCall[1]) } }] }
-        : { role: 'assistant', content: 'Scripted E2E turn complete.' }
-      const finish_reason = nextCall ? 'tool_calls' : 'stop'
+      const ctx = {
+        messages,
+        userMessage,
+        turnIndex: Math.max(0, userIndices.length - 1),
+        requestIndex: requests.length,
+        rawBody: parsed,
+      }
+      requests.push({ ts: Date.now(), turnIndex: ctx.turnIndex, userMessage, messages, receipts })
+
+      const directive = normalizeDirective(await activePlan(receipts, ctx))
+      if (typeof directive.httpStatus === 'number') {
+        res.writeHead(directive.httpStatus, { 'Content-Type': 'application/json' })
+        const body = directive.body ?? { error: { message: `Injected HTTP ${directive.httpStatus}` } }
+        return res.end(typeof body === 'string' ? body : JSON.stringify(body))
+      }
+
+      const toolCalls = directive.toolCalls.map((tc, index) => ({
+        index,
+        id: tc.id || `call_${crypto.randomUUID().slice(0, 8)}`,
+        type: 'function',
+        function: { name: tc.name, arguments: typeof tc.args === 'string' ? tc.args : JSON.stringify(tc.args ?? {}) },
+      }))
+      const finish_reason = toolCalls.length > 0 ? 'tool_calls' : 'stop'
       const common = { id: `cmpl_${crypto.randomUUID().slice(0, 8)}`, created: Math.floor(Date.now() / 1000), model: 'scripted-e2e' }
+
       if (stream) {
-        res.writeHead(200, { 'Content-Type': 'text/event-stream' })
-        res.write(`data: ${JSON.stringify({ ...common, object: 'chat.completion.chunk', choices: [{ index: 0, delta: msg, finish_reason: null }] })}\n\n`)
-        res.write(`data: ${JSON.stringify({ ...common, object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason }] })}\n\n`)
-        res.end('data: [DONE]\n\n')
+        res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' })
+        const emitChunk = (delta, fr = null) => {
+          if (res.destroyed || res.writableEnded) return false
+          res.write(`data: ${JSON.stringify({ ...common, object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason: fr }] })}\n\n`)
+          return true
+        }
+        let sentRole = false
+        for (const r of directive.reasoning) {
+          if (!emitChunk({ ...(sentRole ? {} : { role: 'assistant' }), reasoning_content: r })) return
+          sentRole = true
+          if (directive.delayMs) await sleepAbortable(directive.delayMs, res)
+        }
+        for (const txt of directive.content) {
+          if (!emitChunk({ ...(sentRole ? {} : { role: 'assistant' }), content: txt })) return
+          sentRole = true
+          if (directive.delayMs) await sleepAbortable(directive.delayMs, res)
+        }
+        if (toolCalls.length > 0) {
+          if (!emitChunk({ ...(sentRole ? {} : { role: 'assistant' }), tool_calls: toolCalls })) return
+          sentRole = true
+        }
+        if (directive.hangMs) await sleepAbortable(directive.hangMs, res)
+        if (!res.destroyed && !res.writableEnded) {
+          emitChunk({}, finish_reason)
+          res.end('data: [DONE]\n\n')
+        }
       } else {
+        if (directive.delayMs) await sleepAbortable(directive.delayMs, res)
+        if (directive.hangMs) await sleepAbortable(directive.hangMs, res)
+        if (res.destroyed || res.writableEnded) return
+        const msg = {
+          role: 'assistant',
+          ...(directive.reasoning.length ? { reasoning_content: directive.reasoning.join('') } : {}),
+          ...(directive.content.length ? { content: directive.content.join('') } : {}),
+          ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
+        }
         res.writeHead(200, { 'Content-Type': 'application/json' })
         res.end(JSON.stringify({ ...common, object: 'chat.completion', choices: [{ index: 0, message: msg, finish_reason }] }))
       }
     } catch (err) {
       errors.push(err?.stack || String(err))
-      res.writeHead(500).end(String(err))
+      if (!res.headersSent) res.writeHead(500).end(String(err))
     }
   })
   await new Promise(resolve => server.listen(port, '0.0.0.0', resolve))
   return {
     port: server.address().port,
     setPlan: fn => { activePlan = fn },
+    getRequests: () => requests,
+    resetRequests: () => { requests.length = 0 },
     errors,
-    close: () => new Promise(resolve => server.close(resolve)),
+    close: () => new Promise(resolve => {
+      server.closeAllConnections?.()
+      server.close(resolve)
+    }),
   }
 }
 

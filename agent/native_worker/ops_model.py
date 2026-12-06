@@ -155,6 +155,12 @@ def run_candidate_create(snapshot_path: Path, snapshot_sha: str, args: dict[str,
     unchanged: list[str] = []
     readback: list[dict[str, Any]] = []
     any_mutated = False
+    pre_adv_rows, _ = adv_link_output_readback()
+    pre_adv_vals = {
+        row["parameter_ref"]: row["value"]
+        for row in pre_adv_rows
+        if row.get("parameter_ref") and row.get("value") is not None
+    }
 
     for op in operations:
         kind = op["kind"]
@@ -308,6 +314,10 @@ def run_candidate_create(snapshot_path: Path, snapshot_sha: str, args: dict[str,
         out_bytes = out_path.read_bytes()
         out_sha = sha256_bytes(out_bytes)
     adv_readback, cfg_counts = adv_link_output_readback()
+    for row in adv_readback:
+        prev = pre_adv_vals.get(row.get("parameter_ref"))
+        if prev is not None:
+            row["previous"] = prev
     return {
         "snapshot_sha256": out_sha,
         "snapshot_size": len(out_bytes),

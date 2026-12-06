@@ -42,9 +42,12 @@ export function ConstraintsPolarPane() {
   const specs = Object.values(ledger?.specs ?? {})
 
   // Build polar points from active VSPAERO .polar OR fallback to ledger verified candidates / buildup
-  const iCl = polar?.columns.indexOf('CL') ?? -1
-  const iCd = polar?.columns.indexOf('CDtot') ?? -1
-  const iAoa = polar?.columns.indexOf('AoA') ?? -1
+  // Real VSPAERO 3.55 .polar files emit CLtot/CDtot (or CLwtot/CDwtot); legacy/compact tables may use CL/CD.
+  const findCol = (names: string[]) =>
+    names.map((n) => polar?.columns.indexOf(n) ?? -1).find((i) => i >= 0) ?? -1
+  const iCl = findCol(['CL', 'CLtot', 'CLwtot'])
+  const iCd = findCol(['CDtot', 'CD', 'CDwtot'])
+  const iAoa = findCol(['AoA', 'Alpha'])
   const viewerPolarPts =
     polar && iCl >= 0 && iCd >= 0
       ? polar.rows

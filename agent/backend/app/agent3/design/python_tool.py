@@ -135,14 +135,18 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
         "source": "isolated_python",
         "code": args.code,
     }
-    if isinstance(receipt.model_summary, dict) and receipt.model_summary.get("modes"):
-        metadata["configuration"] = {"modes": receipt.model_summary["modes"]}
+    if isinstance(receipt.model_summary, dict):
+        if receipt.model_summary.get("modes"):
+            metadata["configuration"] = {"modes": receipt.model_summary["modes"]}
+        if receipt.model_summary.get("adv_links"):
+            metadata["has_adv_links"] = True
     candidate = tools.save(_CANDIDATE_TYPE, data, metadata, source.id)
     result_data = {
         "candidate_ref": candidate.id, "snapshot_sha256": candidate.content_hash,
         "label": metadata["label"],
         "geometry_count": receipt.geometry_count, "geometries": metadata["geometries"],
         "apply_mode": "full_model",
+        **({"has_adv_links": True} if metadata.get("has_adv_links") else {}),
         "stdout": receipt.stdout, "value": receipt.value, "profile": receipt.profile,
         "solver_launches": receipt.solver_launches,
         "snapshot_unchanged": candidate.content_hash == source.content_hash,

@@ -94,6 +94,42 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
             polarRef: typeof data.polar_artifact_ref === 'string' ? data.polar_artifact_ref : undefined,
           })
         }
+        const pushProductsAdb = (container: Record<string, unknown>) => {
+          const products = Array.isArray(container.products) ? container.products : []
+          if (!products.length) return
+          let foundAdb: { ref: string; name: string } | null = null
+          let casesRef: string | undefined
+          let polarRef: string | undefined
+          for (const rawProd of products) {
+            const prod = asRecord(rawProd)
+            const ref = typeof prod.artifact_ref === 'string' ? prod.artifact_ref : ''
+            const name = typeof prod.name === 'string' ? prod.name : ''
+            if (!ref || !name) continue
+            if (/\.adb\.cases$/i.test(name)) casesRef = ref
+            else if (/\.adb$/i.test(name)) foundAdb = { ref, name }
+            else if (/\.polar$/i.test(name)) polarRef = ref
+          }
+          if (foundAdb) {
+            const snapLabel =
+              typeof container.snapshot_label === 'string' && container.snapshot_label
+                ? `${container.snapshot_label}.adb`
+                : typeof data.snapshot_label === 'string' && data.snapshot_label
+                  ? `${data.snapshot_label}.adb`
+                  : foundAdb.name
+            push({
+              key: `adb:${foundAdb.ref}`,
+              kind: 'adb',
+              label: snapLabel,
+              ref: foundAdb.ref,
+              casesRef,
+              polarRef,
+            })
+          }
+        }
+        pushProductsAdb(data)
+        if (Array.isArray(data.batch)) {
+          for (const rawItem of data.batch) pushProductsAdb(asRecord(rawItem))
+        }
         const artRef = typeof data.artifact_ref === 'string' ? data.artifact_ref : ''
         if (artRef && !candRef && !adbRef) {
           const name = String(data.name ?? data.path ?? tool)

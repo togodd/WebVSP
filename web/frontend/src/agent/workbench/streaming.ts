@@ -22,7 +22,9 @@ function closesDraft(event: A3Event): boolean {
       event.type,
     ) ||
     (event.type === 'run_state' &&
-      !['active', 'running', 'resumed', 'queued'].includes(String(event.payload.status)))
+      typeof event.payload.status === 'string' &&
+      event.payload.status.trim().length > 0 &&
+      !['active', 'running', 'resumed', 'queued'].includes(event.payload.status))
   )
 }
 

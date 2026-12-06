@@ -46,7 +46,7 @@ export interface ManualBaselineSnapshot {
   pinned: Record<string, PinnedParm>
 }
 
-const MAX_MANUAL_DIFF_BYTES = 490
+const MAX_MANUAL_DIFF_BYTES = 496
 const encoder = new TextEncoder()
 const packet = (fields: string[]) =>
   `${fields.length};${fields.map((field) => `${encoder.encode(field).length}:${field}`).join('')}`
@@ -66,6 +66,7 @@ const roundCompact = (n: number) => (Math.abs(n) < 1e-12 ? 0 : Number(n.toPrecis
 const boundText = (value: string, max: number) => Array.from(value).slice(0, max).join('')
 
 let baseline: ManualBaselineSnapshot | null = null
+let relaySeq = 0
 
 function collectGeoms(geomsById: Record<string, { name: string; type: string }>) {
   const out: Record<string, { name: string; type: string }> = {}
@@ -132,7 +133,13 @@ async function resolveParmOwners(
 /** Fair multi-geometry round-robin selection so wing edits never starve tail/fuselage edits. */
 function fairSelectParms(all: ManualParmChange[], maxItems = 12): { kept: ManualParmChange[]; overflowGeoms: string[] } {
   const byGeom = new Map<string, ManualParmChange[]>()
+  const seenGeomParm = new Set<string>()
   for (const item of all) {
+    // OpenVSP wings expose identically named parms across XSec_0/XSec_1/...; keep one per (geom, parm)
+    // so multi-section duplicates don't consume the 496 B wire budget or collide in UI chips.
+    const dedupKey = `${item.geom_id || '__unknown__'}::${item.parm}`
+    if (seenGeomParm.has(dedupKey)) continue
+    seenGeomParm.add(dedupKey)
     const key = item.geom_id || '__unknown__'
     const bucket = byGeom.get(key) ?? []
     bucket.push(item)
@@ -156,8 +163,29 @@ function fairSelectParms(all: ManualParmChange[], maxItems = 12): { kept: Manual
   return { kept, overflowGeoms }
 }
 
+function wireByteLength(diff: ManualEditDiff): number {
+  const wire: Record<string, unknown> = {
+    from_rev: diff.from_rev,
+    to_rev: diff.to_rev,
+  }
+  if (diff.added_geoms?.length) wire.added_geoms = diff.added_geoms
+  if (diff.removed_geoms?.length) wire.removed_geoms = diff.removed_geoms
+  if (diff.changed_parms?.length) {
+    wire.changed_parms = diff.changed_parms.map(({ geom_id, geom_name, group, parm, old, val }) => ({
+      geom_id,
+      geom_name,
+      group,
+      parm,
+      old,
+      val,
+    }))
+  }
+  if (typeof diff.truncated === 'number' && diff.truncated >= 1) wire.truncated = diff.truncated
+  return encoder.encode(JSON.stringify(wire)).length
+}
+
 function fitBudget(diff: ManualEditDiff): ManualEditDiff {
-  const fits = (c: ManualEditDiff) => encoder.encode(JSON.stringify(c)).length <= MAX_MANUAL_DIFF_BYTES
+  const fits = (c: ManualEditDiff) => wireByteLength(c) <= MAX_MANUAL_DIFF_BYTES
   if (fits(diff)) return diff
   const next: ManualEditDiff = { ...diff }
   let dropped = next.truncated ?? 0
@@ -176,12 +204,22 @@ function fitBudget(diff: ManualEditDiff): ManualEditDiff {
     dropped++
     next.truncated = dropped
   }
-  if (!fits(next) && next.other_geoms?.length) delete next.other_geoms
   if (!fits(next) && next.changed_parms?.length) {
     dropped += next.changed_parms.length
     delete next.changed_parms
     next.truncated = dropped
   }
+  if (!fits(next) && next.added_geoms?.length) {
+    dropped += next.added_geoms.length
+    delete next.added_geoms
+    next.truncated = dropped
+  }
+  if (!fits(next) && next.removed_geoms?.length) {
+    dropped += next.removed_geoms.length
+    delete next.removed_geoms
+    next.truncated = dropped
+  }
+  if (!fits(next) && next.other_geoms?.length) delete next.other_geoms
   return next
 }
 
@@ -269,25 +307,31 @@ async function computeManualDiff(advanceBaseline: boolean): Promise<ManualEditDi
 }
 
 export async function syncManualBaseline(): Promise<void> {
-  const { tree, geomsById, valuesRev } = useStore.getState()
+  const seq = ++relaySeq
+  const { tree } = useStore.getState()
   if (!tree || !tree.modelEpoch || tree.modelEpochValid === false) {
     baseline = null
     useRelayStore.setState({ previewDiff: null })
     return
   }
+  useRelayStore.setState({ previewDiff: null })
   const parms = await readParmSnapshot(tree.modelEpoch)
-  if (!parms) return
+  if (!parms || seq !== relaySeq) return
   const current = useStore.getState()
-  if (current.tree?.modelEpoch !== tree.modelEpoch) return
+  if (!current.tree || current.tree.modelEpoch !== tree.modelEpoch) return
   baseline = {
-    epoch: tree.modelEpoch,
-    rev: tree.rev,
-    valuesRev,
-    geoms: collectGeoms(geomsById),
+    epoch: current.tree.modelEpoch,
+    rev: current.tree.rev,
+    valuesRev: current.valuesRev,
+    geoms: collectGeoms(current.geomsById),
     parms,
     pinned: { ...useRelayStore.getState().pinned },
   }
-  useRelayStore.setState({ previewDiff: null, baselineRev: tree.rev, baselineEpoch: tree.modelEpoch })
+  useRelayStore.setState({
+    previewDiff: null,
+    baselineRev: current.tree.rev,
+    baselineEpoch: current.tree.modelEpoch,
+  })
 }
 
 export function snapshotManualBaseline(): ManualBaselineSnapshot | null {
@@ -322,6 +366,7 @@ export function rebindPinnedEpoch(nextEpoch: string): void {
 }
 
 export function restoreManualBaseline(snap: ManualBaselineSnapshot | null, nextEpoch?: string): void {
+  ++relaySeq
   const targetEpoch = nextEpoch ?? snap?.epoch ?? null
   baseline = snap
     ? {
@@ -343,6 +388,7 @@ export function restoreManualBaseline(snap: ManualBaselineSnapshot | null, nextE
 }
 
 export function clearManualBaseline(): void {
+  ++relaySeq
   baseline = null
   useRelayStore.setState({ previewDiff: null, baselineRev: null, baselineEpoch: null })
 }
@@ -354,12 +400,15 @@ export async function peekManualEditDiff(): Promise<ManualEditDiff | undefined> 
 
 /** Consuming capture called ONLY when a user turn is sent to Agent. */
 export async function commitManualEditDiff(): Promise<ManualEditDiff | undefined> {
+  const seq = ++relaySeq
   const diff = await computeManualDiff(true)
-  useRelayStore.setState({
-    previewDiff: null,
-    baselineRev: baseline?.rev ?? null,
-    baselineEpoch: baseline?.epoch ?? null,
-  })
+  if (seq === relaySeq) {
+    useRelayStore.setState({
+      previewDiff: null,
+      baselineRev: baseline?.rev ?? null,
+      baselineEpoch: baseline?.epoch ?? null,
+    })
+  }
   return diff
 }
 
@@ -386,8 +435,9 @@ export const useRelayStore = create<RelayState>((set, get) => ({
   pinned: {},
 
   refreshPreview: async () => {
+    const seq = ++relaySeq
     const diff = await peekManualEditDiff()
-    set({ previewDiff: diff ?? null })
+    if (seq === relaySeq) set({ previewDiff: diff ?? null })
   },
 
   togglePin: (parm) => {

@@ -40,11 +40,17 @@ import {
   classifyRuntimeErrorCode,
   decideApprovalWithReason,
   formatPinnedPromptPrefix,
+  normalizeParmDiff,
   supportsPinnedUiContext,
+  type CandidateConvergence,
   type RuntimeErrorKind,
 } from '../../kernel/transport/contractAdapter'
+import {
+  cancelPendingCandidatePreview,
+  previewProjectCandidate,
+} from '../../kernel/transport/candidateArtifacts'
 import { useLedgerStore } from '../ledger/ledgerStore'
-import { useRelayStore } from '../relay/relayStore'
+import { syncManualBaseline, useRelayStore } from '../relay/relayStore'
 
 const MAX_STORED_EVENTS = 600
 const MAX_REASONING_SNAPSHOTS = 64
@@ -213,7 +219,10 @@ function deriveFromEvents(
         break
       }
       case 'run_state': {
-        const st = String(p.status ?? '')
+        // Metadata-only run_state events (e.g. {engine: 'langchain'}, {tool_surface: 'platform-v4'})
+        // carry no status field and must not clear runActive or wipe active tool cards.
+        if (typeof p.status !== 'string' || !p.status.trim()) break
+        const st = p.status.trim()
         runActive = ACTIVE_RUN_STATUSES.has(st)
         if (!runActive) {
           for (const k of Object.keys(activeToolsById)) delete activeToolsById[k]
@@ -380,38 +389,151 @@ function deriveFromEvents(
   return { approvals, questions, runActive, lastError, activeToolsById, activeTool, task }
 }
 
+const autoPreviewInFlight = new Set<string>()
+const convergenceBySha = new Map<string, CandidateConvergence>()
+const CANDIDATE_PRODUCER_TOOLS = new Set([
+  'vsp_edit',
+  'vsp_python',
+  'vsp_study',
+  'design_candidate_create',
+])
+
+function rememberConvergence(sha: string, conv: CandidateConvergence) {
+  convergenceBySha.delete(sha)
+  convergenceBySha.set(sha, conv)
+  if (convergenceBySha.size > 16) {
+    const oldest = convergenceBySha.keys().next().value
+    if (oldest) convergenceBySha.delete(oldest)
+  }
+}
+
+function classifyConvergence(status: unknown, maxLogRes: number | undefined): CandidateConvergence | undefined {
+  if (status === 'invalid_nonphysical') {
+    return { grade: 'invalid', ...(typeof maxLogRes === 'number' ? { max_log10_residual: maxLogRes } : {}) }
+  }
+  if (typeof maxLogRes !== 'number' || !Number.isFinite(maxLogRes)) return undefined
+  const grade = maxLogRes <= -2 ? 'standard' : maxLogRes <= -0.05 ? 'exploratory' : 'unconverged'
+  return { grade, max_log10_residual: maxLogRes }
+}
+
+function extractConvergenceAndSha(data: Record<string, unknown>): {
+  sha: string | null
+  convergence?: CandidateConvergence
+} {
+  let sha = typeof data.snapshot_sha256 === 'string' ? data.snapshot_sha256 : null
+  const digest = asRecord(data.digest)
+  if (!sha && typeof digest.snapshot_sha256 === 'string') sha = digest.snapshot_sha256
+
+  let worstRes: number | undefined
+  let anyInvalid = false
+  const inspectCandidateHint = (hintObj: Record<string, unknown>, fallbackDigest?: Record<string, unknown>) => {
+    if (hintObj.status === 'invalid_nonphysical') anyInvalid = true
+    const rawRes =
+      typeof hintObj.max_log10_residual === 'number'
+        ? hintObj.max_log10_residual
+        : fallbackDigest && typeof fallbackDigest.max_log10_residual === 'number'
+          ? fallbackDigest.max_log10_residual
+          : undefined
+    if (typeof rawRes === 'number' && Number.isFinite(rawRes)) {
+      worstRes = worstRes === undefined ? rawRes : Math.max(worstRes, rawRes)
+    }
+  }
+
+  inspectCandidateHint(asRecord(data.convergence_hint ?? digest.convergence_hint), digest)
+
+  if (Array.isArray(data.batch)) {
+    for (const rawItem of data.batch) {
+      const item = asRecord(rawItem)
+      const itemDigest = asRecord(item.digest)
+      if (!sha && typeof itemDigest.snapshot_sha256 === 'string') sha = itemDigest.snapshot_sha256
+      inspectCandidateHint(asRecord(itemDigest.convergence_hint ?? item.convergence_hint), itemDigest)
+      if (Array.isArray(item.convergence)) {
+        for (const c of item.convergence) {
+          const rec = asRecord(c)
+          if (typeof rec.max_log10_residual === 'number' && Number.isFinite(rec.max_log10_residual)) {
+            worstRes = worstRes === undefined ? rec.max_log10_residual : Math.max(worstRes, rec.max_log10_residual)
+          }
+        }
+      }
+      if (Array.isArray(itemDigest.cases)) {
+        for (const c of itemDigest.cases) {
+          const rec = asRecord(c)
+          if (typeof rec.log10_max_residual === 'number' && Number.isFinite(rec.log10_max_residual)) {
+            worstRes = worstRes === undefined ? rec.log10_max_residual : Math.max(worstRes, rec.log10_max_residual)
+          }
+        }
+      }
+    }
+  }
+
+  const convergence = classifyConvergence(anyInvalid ? 'invalid_nonphysical' : undefined, worstRes)
+  return { sha, convergence }
+}
+
 function inspectEventSideEffects(ev: A3Event, projectId: string | null, refreshLedger = true) {
   if (ev.type !== 'tool_result') return
   const p = asRecord(ev.payload)
   const tool = String(p.tool ?? p.name ?? '')
   const data = asRecord(p.data)
 
-  const sha = typeof data.snapshot_sha256 === 'string' ? data.snapshot_sha256 : null
+  const { sha, convergence } = extractConvergenceAndSha(data)
   const candRef = typeof data.candidate_ref === 'string' ? data.candidate_ref : undefined
-  const digest = asRecord(data.digest)
-  const convHint = asRecord(data.convergence_hint ?? digest.convergence_hint)
-  const maxLogRes =
-    typeof convHint.max_log10_residual === 'number'
-      ? convHint.max_log10_residual
-      : typeof digest.max_log10_residual === 'number'
-        ? digest.max_log10_residual
-        : undefined
+  const cfgCounts = asRecord(data.configuration_counts)
+  const hasAdvLinks = Boolean(
+    data.has_adv_links ||
+      (typeof cfgCounts.adv_links === 'number' && cfgCounts.adv_links > 0) ||
+      (Array.isArray(data.adv_link_readback) && data.adv_link_readback.length > 0),
+  )
+  const parmDiff = normalizeParmDiff({
+    parm_diff: data.parm_diff,
+    readback: data.readback,
+    adv_link_readback: data.adv_link_readback,
+  })
+
   if (sha) {
+    if (convergence) rememberConvergence(sha, convergence)
     const patch: Parameters<ReturnType<typeof useCandidateView.getState>['updateSnapshotMeta']>[1] = {}
     if (candRef) patch.candidate_ref = candRef
-    if (typeof maxLogRes === 'number') {
-      const grade =
-        convHint.status === 'invalid_nonphysical'
-          ? 'invalid'
-          : maxLogRes <= -2
-            ? 'standard'
-            : maxLogRes <= -0.05
-              ? 'exploratory'
-              : 'unconverged'
-      patch.convergence = { grade, max_log10_residual: maxLogRes }
-    }
-    if (Object.keys(patch).length) {
-      useCandidateView.getState().updateSnapshotMeta(sha, patch)
+    if (hasAdvLinks) patch.hasAdvLinks = true
+    if (parmDiff.length) patch.parmDiff = parmDiff
+    const effectiveConv = convergence ?? convergenceBySha.get(sha)
+    if (effectiveConv) patch.convergence = effectiveConv
+
+    const viewState = useCandidateView.getState()
+    const isCandidateProducer = CANDIDATE_PRODUCER_TOOLS.has(tool) || data.changed === true
+    const hasGeometry = Number(data.geometry_count ?? 1) > 0
+    if (viewState.digest === sha) {
+      if (Object.keys(patch).length) viewState.updateSnapshotMeta(sha, patch)
+    } else if (
+      refreshLedger &&
+      p.ok !== false &&
+      isCandidateProducer &&
+      hasGeometry &&
+      projectId &&
+      candRef &&
+      data.no_change !== true &&
+      data.no_new_version !== true &&
+      data.snapshot_unchanged !== true &&
+      !autoPreviewInFlight.has(sha)
+    ) {
+      // Native Sidecar executions bypass designBridge.ts; auto-preview newly built candidates
+      // so FloatingActionPill, AdvLink protection, and 3D overlay stay 1:1 with Browser WASM.
+      autoPreviewInFlight.add(sha)
+      void previewProjectCandidate(projectId, candRef, {
+        ...(hasAdvLinks ? { hasAdvLinks: true } : {}),
+        ...(parmDiff.length ? { parmDiff } : {}),
+        ...(effectiveConv ? { convergence: effectiveConv } : {}),
+      })
+        .catch(() => {
+          /* best-effort auto-preview; user can still click DeliverableStrip */
+        })
+        .finally(() => {
+          autoPreviewInFlight.delete(sha)
+          const latestConv = convergenceBySha.get(sha)
+          if (latestConv && useCandidateView.getState().digest === sha) {
+            useCandidateView.getState().updateSnapshotMeta(sha, { convergence: latestConv })
+          }
+        })
     }
   }
 
@@ -703,6 +825,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
 
     selectThread: async (threadId) => {
       closeStream()
+      cancelPendingCandidatePreview()
       set({
         activeThreadId: threadId,
         loadingThread: true,
@@ -862,6 +985,8 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
           uiContext,
           get().reasoningEffort,
         )
+        // Only advance the manual-edit baseline after the backend durably accepted the turn.
+        void syncManualBaseline().catch(() => {})
         set({ attachments: [] })
         if (res.message) appendEvents([res.message])
         else set({ optimisticUserText: null })
@@ -940,6 +1065,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
     },
 
     decideApproval: async (approvalId, approved, scope = 'once', reason) => {
+      const prevApprovals = get().pendingApprovals
       set((s) => ({
         pendingApprovals: s.pendingApprovals.filter((a) => a.id !== approvalId),
         runActive: true,
@@ -949,6 +1075,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
         await decideApprovalWithReason(approvalId, approved, scope, reason)
       } catch (err) {
         set({
+          pendingApprovals: prevApprovals,
           runActive: false,
           lastError: {
             message: err instanceof Error ? err.message : String(err),

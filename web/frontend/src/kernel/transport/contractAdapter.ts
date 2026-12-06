@@ -184,18 +184,27 @@ export function decideApprovalWithReason(
   )
 }
 
-/** Contract C: Normalize readback[] or parm_diff[] into unified CandidateParmDiffRow[]. */
+/** Contract C: Normalize readback[], parm_diff[], and adv_link_readback[] into unified CandidateParmDiffRow[]. */
 export function normalizeParmDiff(raw: {
   parm_diff?: unknown
   readback?: unknown
+  adv_link_readback?: unknown
 }): CandidateParmDiffRow[] {
   const out: CandidateParmDiffRow[] = []
+  const seen = new Set<string>()
+  const pushUnique = (row: CandidateParmDiffRow) => {
+    const key = row.parm_id || `${row.geom_id}:${row.group}:${row.parm}`
+    if (seen.has(key)) return
+    seen.add(key)
+    out.push(row)
+  }
+
   if (Array.isArray(raw.parm_diff)) {
     for (const item of raw.parm_diff) {
       if (!item || typeof item !== 'object') continue
       const row = item as Record<string, unknown>
       if (typeof row.parm !== 'string' || typeof row.old !== 'number' || typeof row.val !== 'number') continue
-      out.push({
+      pushUnique({
         geom_id: typeof row.geom_id === 'string' ? row.geom_id : '',
         geom_name: typeof row.geom_name === 'string' ? row.geom_name : '',
         group: typeof row.group === 'string' ? row.group : '',
@@ -224,16 +233,38 @@ export function normalizeParmDiff(raw: {
         const prev = typeof rec.previous === 'number' ? rec.previous : null
         const actual = typeof rec.actual === 'number' ? rec.actual : null
         if (!name || prev === null || actual === null || Math.abs(actual - prev) < 1e-9) continue
-        out.push({
+        pushUnique({
           geom_id: geomId,
           geom_name: geomName,
           group: typeof rec.group === 'string' ? rec.group : '',
           parm: name,
+          ...(typeof rec.parameter_ref === 'string' ? { parm_id: rec.parameter_ref } : {}),
           old: prev,
           val: actual,
           source: 'direct',
         })
       }
+    }
+  }
+
+  if (Array.isArray(raw.adv_link_readback)) {
+    for (const item of raw.adv_link_readback) {
+      if (!item || typeof item !== 'object') continue
+      const rec = item as Record<string, unknown>
+      const name = typeof rec.name === 'string' ? rec.name : typeof rec.var === 'string' ? rec.var : ''
+      const val = typeof rec.value === 'number' ? rec.value : null
+      const prev = typeof rec.previous === 'number' ? rec.previous : null
+      if (!name || val === null || prev === null || Math.abs(val - prev) < 1e-9) continue
+      pushUnique({
+        geom_id: typeof rec.container_id === 'string' ? rec.container_id : '',
+        geom_name: typeof rec.container_name === 'string' && rec.container_name ? rec.container_name : (typeof rec.link === 'string' ? rec.link : ''),
+        group: typeof rec.group === 'string' ? rec.group : '',
+        parm: name,
+        ...(typeof rec.parameter_ref === 'string' ? { parm_id: rec.parameter_ref } : {}),
+        old: prev,
+        val,
+        source: 'link_cascade',
+      })
     }
   }
   return out

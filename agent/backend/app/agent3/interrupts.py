@@ -100,11 +100,11 @@ class RunInterrupts:
         approval.interrupt_id = interrupt_id
         self.store.publish_approval(approval)
 
-    def resume(self, approval: Any, approved: bool, *, claimed: bool = False) -> bool:
+    def resume(self, approval: Any, approved: bool, *, claimed: bool = False, reason: str | None = None) -> bool:
         with self._run_lifetime(approval.run_id):
-            return self._resume_approval(approval, approved, claimed=claimed)
+            return self._resume_approval(approval, approved, claimed=claimed, reason=reason)
 
-    def _resume_approval(self, approval: Any, approved: bool, *, claimed: bool) -> bool:
+    def _resume_approval(self, approval: Any, approved: bool, *, claimed: bool, reason: str | None = None) -> bool:
         token = self._cancel_token(approval.run_id)
         if token.is_set() or not self.store.can_dispatch(approval.thread_id, approval.run_id):
             return False
@@ -115,19 +115,26 @@ class RunInterrupts:
         thread = self.store.get_thread(approval.thread_id)
         if thread is None:
             return False
-        self.store.append_event(thread.id, "approval_decided",
-                                {"approval_id": approval.id, "call_id": approval.call.id, "approved": approved}, approval.run_id)
+        event_payload: dict[str, Any] = {
+            "approval_id": approval.id,
+            "call_id": approval.call.id,
+            "approved": approved,
+        }
+        if reason:
+            event_payload["reason"] = reason
+        self.store.append_event(thread.id, "approval_decided", event_payload, approval.run_id)
         self._active_token = token
         if token.is_set() or not self.store.can_dispatch(thread.id, approval.run_id):
             return False
         self._thread_id, self._run_id, self._active_run = thread.id, approval.run_id, Run(id=approval.run_id, thread_id=thread.id)
         self._project_id = thread.project_id
         self._request_text = self.store.run_user_message(thread.id, approval.run_id) or thread.title
-        if self.store.run_host(approval.run_id) or approval.call.name.startswith("workspace_"):
-            self.bind_browser(thread, approval.run_id)
+        self.bind_browser(thread, approval.run_id)
         config = {"configurable": {"thread_id": thread.id}}
         run = Run(id=approval.run_id, thread_id=thread.id)
-        decision = {"type": "approve" if approved else "reject"}
+        decision: dict[str, Any] = {"type": "approve" if approved else "reject"}
+        if not approved and reason:
+            decision["message"] = reason
         if not self.store.mark_execution_phase(thread.id, run.id, "running", renew=True):
             return False
         try:

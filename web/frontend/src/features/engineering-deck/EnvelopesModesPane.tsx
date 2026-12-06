@@ -90,7 +90,7 @@ export function EnvelopesModesPane() {
       ) : (
         <div className="envelopes-grid">
           {ledger?.constraint_envelope && (
-            <div className="deck-card" data-testid="wb-svg-constraint">
+            <div className="deck-card">
               <div className="deck-card-head">{l('推重比-翼载约束图 (T/W – W/S)', 'Constraint Diagram (T/W – W/S)')}</div>
               <ConstraintEnvelopeSvg
                 envelope={ledger.constraint_envelope}
@@ -101,35 +101,35 @@ export function EnvelopesModesPane() {
           )}
 
           {ledger?.buildup?.spanwise_profile && ledger.buildup.spanwise_profile.length >= 3 && (
-            <div className="deck-card" data-testid="wb-svg-spanwise">
+            <div className="deck-card">
               <div className="deck-card-head">{l('展向升力分布', 'Spanwise Lift')}</div>
               <SpanwiseLoadSvg buildup={ledger.buildup} l={l} />
             </div>
           )}
 
           {vnEnvelope && (
-            <div className="deck-card" data-testid="wb-svg-vn">
+            <div className="deck-card">
               <div className="deck-card-head">{l('V-n 飞行包线', 'V-n Envelope')}</div>
               <VnEnvelopeSvg vn={vnEnvelope} l={l} />
             </div>
           )}
 
           {(ledger?.weight_balance || cgPotato) && (
-            <div className="deck-card" data-testid="wb-svg-cg-sm">
+            <div className="deck-card">
               <div className="deck-card-head">{l('重心包线 (CG Potato)', 'CG Envelope')}</div>
               <CgPotatoSvg wb={ledger?.weight_balance} potato={cgPotato} l={l} />
             </div>
           )}
 
           {ledger?.dynamics && (
-            <div className="deck-card" data-testid="wb-svg-dynamics">
+            <div className="deck-card">
               <div className="deck-card-head">{l('4-DOF 动态模态与配平', 'Dynamic Modes & Trim')}</div>
               <DynamicsModesView dynamics={ledger.dynamics} l={l} />
             </div>
           )}
 
           {tradeoff && (
-            <div className="deck-card" data-testid="wb-svg-pareto">
+            <div className="deck-card">
               <div className="deck-card-head">{l('多学科 Pareto 权衡与敏感性', 'MDO Pareto Tradeoff & Sensitivity')}</div>
               <TradeoffComparisonView
                 tradeoff={tradeoff}

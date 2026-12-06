@@ -37,6 +37,8 @@ export interface CandidateViewState {
   digest: string | null
   /** How many candidates this session has shown, so the banner can say "updated". */
   revision: number
+  /** Monotonic state generation bumped on show/clear/markOpened to fence async previews. */
+  generation: number
   meshes: ArrayBuffer[]
   baseMeshes: ArrayBuffer[]
   /** Per-geom mapping for candidate meshes, used by part chips and highlighting. */
@@ -70,6 +72,7 @@ export const useCandidateView = create<CandidateViewState>((set, get) => ({
   label: null,
   digest: null,
   revision: 0,
+  generation: 0,
   meshes: [],
   baseMeshes: [],
   geometryMeshes: [],
@@ -80,7 +83,7 @@ export const useCandidateView = create<CandidateViewState>((set, get) => ({
   openedPath: null,
   show: ({ label, digest, meshes, baseMeshes = [], geometryMeshes = [], snapshot }) =>
     set((state) => ({ label, digest, meshes, baseMeshes, geometryMeshes, highlightGeomId: null, focusBounds: null, snapshot,
-      bounds: meshBounds(meshes), mode: 'overlay', opened: false, openedPath: null, revision: state.revision + 1 })),
+      bounds: meshBounds(meshes), mode: 'overlay', opened: false, openedPath: null, revision: state.revision + 1, generation: state.generation + 1 })),
   focusGeom: (geomId) => {
     const state = get()
     const geometry = state.geometryMeshes.find(item => item.geom_id === geomId)
@@ -89,7 +92,7 @@ export const useCandidateView = create<CandidateViewState>((set, get) => ({
       mode: state.baseMeshes.length ? 'overlay' : 'candidate' })
     return true
   },
-  markOpened: (path) => set({ opened: true, openedPath: path, meshes: [], baseMeshes: [], geometryMeshes: [], highlightGeomId: null, focusBounds: null, bounds: null }),
+  markOpened: (path) => set((state) => ({ opened: true, openedPath: path, meshes: [], baseMeshes: [], geometryMeshes: [], highlightGeomId: null, focusBounds: null, bounds: null, generation: state.generation + 1 })),
   markHasAdvLinks: (digest) =>
     set((state) => {
       if (!state.snapshot) return state
@@ -101,7 +104,7 @@ export const useCandidateView = create<CandidateViewState>((set, get) => ({
       if (!state.snapshot || state.snapshot.snapshot_sha256 !== digest) return state
       return { snapshot: { ...state.snapshot, ...patch } }
     }),
-  clear: () => set({ label: null, digest: null, meshes: [], baseMeshes: [], geometryMeshes: [], highlightGeomId: null, focusBounds: null, bounds: null, snapshot: null, opened: false, openedPath: null, revision: 0 }),
+  clear: () => set((state) => ({ label: null, digest: null, meshes: [], baseMeshes: [], geometryMeshes: [], highlightGeomId: null, focusBounds: null, bounds: null, snapshot: null, opened: false, openedPath: null, revision: 0, generation: state.generation + 1 })),
 }))
 
 function meshBounds(meshes: ArrayBuffer[]): BBox | null {

@@ -156,7 +156,7 @@ export function FloatingActionPill({ snapshot }: { snapshot: StudioSnapshot }) {
   return (
     <>
       {feedback && (
-        <div className="vp-pill-feedback" role="status">
+        <div className="vp-pill-feedback" role="status" data-testid="pill-feedback">
           {feedback}
         </div>
       )}
@@ -179,6 +179,7 @@ export function FloatingActionPill({ snapshot }: { snapshot: StudioSnapshot }) {
                 <button
                   key={m}
                   type="button"
+                  data-testid={`pill-compare-${m}`}
                   className={candMode === m ? 'is-active' : ''}
                   onClick={() => setCandMode(m)}
                 >
@@ -193,6 +194,7 @@ export function FloatingActionPill({ snapshot }: { snapshot: StudioSnapshot }) {
               <Button
                 variant="ghost"
                 size="xs"
+                data-testid="pill-secondary-btn"
                 disabled={busy}
                 onClick={() => void runAction(pill.secondaryAction)}
               >
@@ -209,6 +211,7 @@ export function FloatingActionPill({ snapshot }: { snapshot: StudioSnapshot }) {
                       : 'primary'
                 }
                 size="xs"
+                data-testid="pill-primary-btn"
                 disabled={busy || (pill.primaryAction === 'stop' && stopping)}
                 onClick={() => void runAction(pill.primaryAction)}
               >

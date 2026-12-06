@@ -403,7 +403,8 @@ def build_router() -> APIRouter:
                 },
             )
         runs = service(request)
-        completed, outcome = runs.submit_approval(claimed, body.approved)
+        reason = body.reason.strip() if isinstance(body.reason, str) and body.reason.strip() else None
+        completed, outcome = runs.submit_approval(claimed, body.approved, reason=reason)
         completed.wait(_APPROVAL_WAIT_SECONDS)
         if "error" in outcome:
             raise HTTPException(

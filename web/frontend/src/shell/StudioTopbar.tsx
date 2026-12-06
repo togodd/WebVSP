@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react'
+import { useWorkspacePersistence } from '../api/workspacePersistence'
 import { Button, Popover, Segmented, StatusPill } from '../design-system/primitives'
 import type { StudioSnapshot } from '../domain/projection/selectStudioState'
 import { useLocale } from '../i18n'
@@ -19,6 +20,8 @@ export function StudioTopbar({
   const connected = useStore((s) => s.connected)
   const storeError = useStore((s) => s.error)
   const clearError = useStore((s) => s.clearError)
+  const persistState = useWorkspacePersistence((s) => s.state)
+  const persistError = useWorkspacePersistence((s) => s.error)
 
   const mode = useLayoutStore((s) => s.mode)
   const setMode = useLayoutStore((s) => s.setMode)
@@ -101,6 +104,28 @@ export function StudioTopbar({
         </span>
       )}
 
+      {(persistState === 'readonly' || persistState === 'error') && (
+        <StatusPill
+          tone="danger"
+          testId="topbar-workspace-persist-alert"
+          title={
+            persistState === 'readonly'
+              ? zh
+                ? '检测到多标签页工作区冲突，当前标签页已切换为只读'
+                : 'Workspace conflict detected in another tab; this tab is read-only'
+              : persistError || (zh ? '工作区持久化检查点保存失败' : 'Workspace checkpoint failed')
+          }
+        >
+          {persistState === 'readonly'
+            ? zh
+              ? '工作区只读冲突'
+              : 'Workspace Read-Only'
+            : zh
+              ? '工作区保存异常'
+              : 'Checkpoint Error'}
+        </StatusPill>
+      )}
+
       <Segmented
         className="studio-mode-seg"
         value={mode}
@@ -122,6 +147,7 @@ export function StudioTopbar({
       <StatusPill
         tone={snapshot.topbarConstraintPill.tone}
         pulse={snapshot.phase === 'running'}
+        testId="topbar-constraint-pill"
         onClick={() => setDeckOpen(!deckOpen, 'constraints')}
         title={zh ? '点击展开/收起底部约束与极曲线面板' : 'Toggle engineering constraints deck'}
       >

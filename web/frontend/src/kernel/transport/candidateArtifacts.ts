@@ -4,10 +4,15 @@
  */
 import { agentBase } from '../../agent/httpClient'
 import { previewIsolatedDesign } from '../../agent/isolatedSweep'
-import { candidateSnapshots } from '../../agent/snapshotStore'
+import { candidateSnapshots, SnapshotCacheMiss } from '../../agent/snapshotStore'
 import { useCandidateView, type CandidateSnapshot } from '../../agent/candidateView'
 import { useStore } from '../../store'
 import { useViewer } from '../../viewer/store'
+import {
+  normalizeParmDiff,
+  type CandidateConvergence,
+  type CandidateParmDiffRow,
+} from './contractAdapter'
 
 function asRecord(v: unknown): Record<string, unknown> {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
@@ -64,19 +69,88 @@ async function fetchArtifactBytes(rawUrl: string, expectedSha?: string): Promise
   return bytes
 }
 
-/** Preview a historical design_candidate_vsp3 artifact in the 3D viewport (read-only). */
-export async function previewProjectCandidate(projectId: string, ref: string): Promise<CandidateSnapshot> {
+/**
+ * Resolve candidate .vsp3 bytes from inline base64, tab-local LRU cache, or
+ * (after 48 MiB LRU eviction) transparently from the durable backend artifact store.
+ */
+export async function resolveCandidateBytes(
+  snapshot: CandidateSnapshot,
+  projectId: string | null,
+): Promise<Uint8Array<ArrayBuffer>> {
+  if (snapshot.snapshot_base64) {
+    return Uint8Array.from(atob(snapshot.snapshot_base64), (char) => char.charCodeAt(0))
+  }
+  try {
+    return candidateSnapshots.get(snapshot.snapshot_sha256)
+  } catch (error) {
+    if (!(error instanceof SnapshotCacheMiss) || !projectId || !snapshot.candidate_ref) {
+      throw error
+    }
+    return await fetchArtifactBytes(
+      artifactRawUrl(projectId, snapshot.candidate_ref),
+      snapshot.snapshot_sha256,
+    )
+  }
+}
+
+export interface PreviewCandidateHints {
+  hasAdvLinks?: boolean
+  parmDiff?: CandidateParmDiffRow[]
+  convergence?: CandidateConvergence
+}
+
+let previewSeq = 0
+
+/** Cancel any in-flight async candidate preview (e.g. on thread switch). */
+export function cancelPendingCandidatePreview(): void {
+  previewSeq++
+}
+
+/** Preview a historical or Sidecar-built design_candidate_vsp3 artifact in the 3D viewport (read-only). */
+export async function previewProjectCandidate(
+  projectId: string,
+  ref: string,
+  hints?: PreviewCandidateHints,
+): Promise<CandidateSnapshot> {
+  const seq = ++previewSeq
+  const startGen = useCandidateView.getState().generation
   const meta = await fetchArtifactMeta(projectId, ref)
   const bytes = await fetchArtifactBytes(`${meta.url}/raw`, meta.digest)
   const label = typeof meta.metadata.label === 'string' && meta.metadata.label ? meta.metadata.label : ref.slice(0, 12)
+  const cfgCounts = asRecord(meta.metadata.configuration_counts)
+  const advLinkCount = typeof cfgCounts.adv_links === 'number' ? cfgCounts.adv_links : 0
+  const advReadback = meta.metadata.adv_link_readback
+  const hasAdvLinks = Boolean(
+    hints?.hasAdvLinks ||
+      meta.metadata.has_adv_links ||
+      advLinkCount > 0 ||
+      (Array.isArray(advReadback) && advReadback.length > 0),
+  )
+  const parmDiff = hints?.parmDiff?.length
+    ? hints.parmDiff
+    : normalizeParmDiff({
+        parm_diff: meta.metadata.parm_diff,
+        readback: meta.metadata.readback,
+        adv_link_readback: advReadback,
+      })
+
+  const currentView = useCandidateView.getState()
+  const preservedConvergence =
+    hints?.convergence ??
+    (currentView.digest === meta.digest ? currentView.snapshot?.convergence : undefined)
+
   const snapshot: CandidateSnapshot = {
     snapshot_sha256: meta.digest,
     candidate_ref: ref,
     applyMode: meta.metadata.apply_mode === 'patch_edit' ? 'patch_edit' : 'full_model',
+    ...(hasAdvLinks ? { hasAdvLinks: true } : {}),
+    ...(parmDiff.length ? { parmDiff } : {}),
+    ...(preservedConvergence ? { convergence: preservedConvergence } : {}),
   }
 
+  let baseBytesForOverlay: Uint8Array<ArrayBuffer> | null = null
+  const baseRef = meta.metadata.base_ref
   if (snapshot.applyMode === 'patch_edit') {
-    const baseRef = meta.metadata.base_ref
     const baseEpoch = meta.metadata.base_epoch
     const baseSession = meta.metadata.base_session
     const baseRevision = meta.metadata.base_revision
@@ -95,22 +169,39 @@ export async function previewProjectCandidate(projectId: string, ref: string): P
         identity.modelEpoch === baseEpoch &&
         identity.sessionId === baseSession
       ) {
+        const fetchedBase = await fetchArtifactBytes(`${baseMeta.url}/raw`, baseMeta.digest)
+        baseBytesForOverlay = fetchedBase
         snapshot.applyBase = {
           identity: { modelEpoch: baseEpoch, sessionId: baseSession },
           revision: baseRevision,
-          bytes: await fetchArtifactBytes(`${baseMeta.url}/raw`, baseMeta.digest),
+          bytes: fetchedBase,
         }
         snapshot.baseEpoch = baseEpoch
         snapshot.baseRevision = baseRevision
       }
     }
+  } else if (typeof meta.metadata.derived_from === 'string' && meta.metadata.derived_from) {
+    const parentMeta = await fetchArtifactMeta(projectId, meta.metadata.derived_from).catch(() => null)
+    if (parentMeta && Number(parentMeta.metadata.geometry_count ?? 0) > 0) {
+      baseBytesForOverlay = await fetchArtifactBytes(`${parentMeta.url}/raw`, parentMeta.digest).catch(() => null)
+    }
   }
 
   const preview = await previewIsolatedDesign({ bytes, name: label })
+  let baseMeshes: ArrayBuffer[] = []
+  if (baseBytesForOverlay) {
+    baseMeshes = await previewIsolatedDesign({ bytes: baseBytesForOverlay, name: `${label}-base` })
+      .then((res) => res.meshes)
+      .catch(() => [])
+  }
+  if (seq !== previewSeq || useCandidateView.getState().generation !== startGen) {
+    return snapshot
+  }
   useCandidateView.getState().show({
     label,
     digest: snapshot.snapshot_sha256,
     meshes: preview.meshes,
+    baseMeshes,
     geometryMeshes: preview.geometry_meshes,
     snapshot,
   })

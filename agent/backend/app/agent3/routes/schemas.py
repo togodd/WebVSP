@@ -192,6 +192,7 @@ class QuestionAnswerIn(BrowserTargetIn):
 class ApprovalIn(BaseModel):
     approved: bool
     scope: str = "once"  # once | thread | project
+    reason: str | None = Field(default=None, max_length=1000)
     text: str | None = Field(default=None, min_length=1, max_length=1000)
     kind: Literal['preference', 'decision', 'assumption', 'fact'] | None = None
 

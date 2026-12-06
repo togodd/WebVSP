@@ -186,11 +186,14 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
         // Everything the worker measured travels with the receipt: dropping a field here
     // silently hides warnings and the measured planform from the caller.
     const buildExtras = (result: { already_at_value?: string[]; warnings?: string[]
-      planform?: unknown[]; totals?: unknown[]; changed_after_write?: unknown[]; changed_after_write_airfoil?: unknown[] }) => ({
+      planform?: unknown[]; totals?: unknown[]; changed_after_write?: unknown[]; changed_after_write_airfoil?: unknown[]
+      adv_link_readback?: unknown[]; configuration_counts?: Record<string, number> }) => ({
       ...(result.already_at_value ? { already_at_value: result.already_at_value } : {}),
       ...(result.warnings ? { warnings: result.warnings } : {}),
       ...(result.planform ? { planform: result.planform } : {}),
       ...(result.totals ? { totals: result.totals } : {}),
+      ...(result.adv_link_readback ? { adv_link_readback: result.adv_link_readback } : {}),
+      ...(result.configuration_counts ? { configuration_counts: result.configuration_counts } : {}),
       ...(result.changed_after_write ? { changed_after_write: result.changed_after_write } : {}),
       ...(result.changed_after_write_airfoil ? { changed_after_write_airfoil: result.changed_after_write_airfoil } : {}),
     })
@@ -216,8 +219,12 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
           const parmDiff = normalizeParmDiff({
             readback: result.readback,
             parm_diff: resultExtra.parm_diff,
+            adv_link_readback: resultExtra.adv_link_readback,
           })
+          const advLinkCount = Number(result.configuration_counts?.adv_links ?? 0)
           const hasAdvLinks = Boolean(resultExtra.has_adv_links) ||
+            advLinkCount > 0 ||
+            (Array.isArray(resultExtra.adv_link_readback) && resultExtra.adv_link_readback.length > 0) ||
             (Array.isArray(result.warnings) && result.warnings.some((w) => /advlink/i.test(String(w))))
           signal?.throwIfAborted()
           useCandidateView.getState().show({
@@ -301,13 +308,13 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
  */
 export async function saveCandidateCopyOnly(): Promise<{ ok: boolean; path?: string; message?: string; code?: string }> {
   const { useCandidateView } = await import('./candidateView')
+  const { useAgent } = await import('./store')
+  const { resolveCandidateBytes } = await import('../kernel/transport/candidateArtifacts')
   const state = useCandidateView.getState()
   if (!state.snapshot || !state.label) return { ok: false, message: 'No candidate is being shown.' }
   let bytes: Uint8Array<ArrayBuffer>
   try {
-    bytes = state.snapshot.snapshot_base64
-      ? Uint8Array.from(atob(state.snapshot.snapshot_base64), char => char.charCodeAt(0))
-      : candidateSnapshots.get(state.snapshot.snapshot_sha256)
+    bytes = await resolveCandidateBytes(state.snapshot, useAgent.getState().projectId)
   } catch (error) {
     if (error instanceof SnapshotCacheMiss) return { ok: false, code: 'SNAPSHOT_MISS', message: 'The candidate snapshot expired; build it again before saving.' }
     throw error
@@ -329,14 +336,14 @@ export async function saveCandidateCopyOnly(): Promise<{ ok: boolean; path?: str
  */
 export async function openCandidateAsModel(): Promise<{ ok: boolean; path?: string; message?: string; code?: string }> {
   const { useCandidateView } = await import('./candidateView')
+  const { useAgent } = await import('./store')
+  const { resolveCandidateBytes } = await import('../kernel/transport/candidateArtifacts')
   const state = useCandidateView.getState()
   if (!state.snapshot || !state.label) return { ok: false, message: 'No candidate is being shown.' }
   const { openWorkspaceModel } = await import('../api/openWorkspaceModel')
   let bytes: Uint8Array<ArrayBuffer>
   try {
-    bytes = state.snapshot.snapshot_base64
-      ? Uint8Array.from(atob(state.snapshot.snapshot_base64), char => char.charCodeAt(0))
-      : candidateSnapshots.get(state.snapshot.snapshot_sha256)
+    bytes = await resolveCandidateBytes(state.snapshot, useAgent.getState().projectId)
   } catch (error) {
     if (error instanceof SnapshotCacheMiss) return { ok: false, code: 'SNAPSHOT_MISS', message: 'The candidate snapshot expired; build it again before opening.' }
     throw error

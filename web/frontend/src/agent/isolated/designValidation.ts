@@ -182,5 +182,15 @@ export async function validateDesign(
     )
   }
 
-  return { path, drifted, airfoilDrift, display, warnings, planform, totals }
+  let configuration_counts: IsolatedDesignResult['configuration_counts']
+  try {
+    const advLinks = await call<string[]>('liveApi', 'GetAdvLinkNames', 'V0\x1f0;')
+    if (Array.isArray(advLinks) && advLinks.length > 0) {
+      configuration_counts = { geoms: ids.size, adv_links: advLinks.length }
+    }
+  } catch {
+    /* optional AdvLink presence check */
+  }
+
+  return { path, drifted, airfoilDrift, display, warnings, planform, totals, configuration_counts }
 }

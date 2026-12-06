@@ -167,10 +167,10 @@ export function selectStudioState(input: StudioProjectionInput): StudioSnapshot 
     phase = 'approval'
   } else if (pendingQuestions.length > 0) {
     phase = 'question'
-  } else if (task?.status === 'paused' || task?.status === 'suspended') {
-    phase = 'paused'
   } else if (runActive) {
     phase = 'running'
+  } else if (task?.status === 'paused' || task?.status === 'suspended') {
+    phase = 'paused'
   } else if (undo && (!hasCandidate || candidateOpened)) {
     phase = 'applied'
   } else if (!hasCandidate) {

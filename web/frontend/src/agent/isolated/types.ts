@@ -272,6 +272,20 @@ export interface IsolatedDesignResult {
     section_index: number
     effective_shape: number
   }[]
+  /** Post-update AdvLink outputs (with pre-edit values) for parity with Native Sidecar. */
+  adv_link_readback?: Array<{
+    link: string
+    var: string
+    parameter_ref: string
+    container_id: string
+    container_name: string
+    group: string
+    name: string
+    previous?: number | null
+    value: number | null
+  }>
+  /** Native configuration counts (including AdvLinks) for parity with Native Sidecar. */
+  configuration_counts?: { geoms?: number; adv_links?: number; var_preset_groups?: number; modes?: number }
   /** Native tessellation, when the caller asked to display the candidate. */
   meshes?: ArrayBuffer[]
   /** Per-geom mapping for the tessellation above. */

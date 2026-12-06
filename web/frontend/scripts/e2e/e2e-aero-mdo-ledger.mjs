@@ -94,7 +94,7 @@ try {
   console.log('[E2E-2] 0. Configuring VLM Wing & saving clean /work/fltk_ref.vsp3 via FLTK File -> Save As...')
   await page.evaluate(() => window.__webvspEngine.request('POST', '/geoms', { type: 'WING' }))
   await page.getByTestId('console-open').click()
-  const pyInput = page.locator('[data-testid="console-input"], #right-pane-python textarea').first()
+  const pyInput = page.locator('[data-testid="console-input"]').first()
   await pyInput.waitFor({ state: 'visible', timeout: 20_000 })
   await pyInput.fill([
     'import openvsp as vsp',
@@ -386,8 +386,6 @@ try {
   await delay(500)
   await agentBtn.click({ force: true })
   await drawer.waitFor({ state: 'visible', timeout: 20_000 })
-  const chatTab = page.locator('[data-testid="agent-drawer"] button:has-text("对话"), [data-testid="agent-drawer"] button:has-text("Chat")').first()
-  if (await chatTab.count()) await chatTab.click({ force: true })
   provider.setPlan(receipts => {
     if (receipts.length === 0) return ['vsp_analyze', { snapshot_ref: S.fltkLiveRef, polar_path: '/work/fltk_ref.polar' }]
     assert.ok(receipts[0].ok && receipts[0].data.evidence?.artifact_ref, `FLTK polar import failed: ${JSON.stringify(receipts[0])}`)

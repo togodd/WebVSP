@@ -164,15 +164,15 @@ export function CpFieldHud() {
         <div className="vp-cp-metrics">
           <div className="vp-cp-metric">
             <span>CL</span>
-            <span>{fmt(info.row.CL)}</span>
+            <span>{fmt(info.row.CL ?? info.row.CLtot ?? info.row.CLwtot)}</span>
           </div>
           <div className="vp-cp-metric">
             <span>CDtot</span>
-            <span>{fmt(info.row.CDtot)}</span>
+            <span>{fmt(info.row.CDtot ?? info.row.CD ?? info.row.CDwtot)}</span>
           </div>
           <div className="vp-cp-metric">
             <span>L/D</span>
-            <span>{fmt(info.row['L/D'])}</span>
+            <span>{fmt(info.row['L/D'] ?? info.row.LoDw)}</span>
           </div>
         </div>
       )}

@@ -93,7 +93,7 @@ class RunService:
             configured = int(os.environ.get("WEBVSP_AGENT_WORKERS", "4"))
         self.queue = RunQueue(self._execute, workers=configured)
         self.queue.start()
-        self._approval_waiters: dict[str, tuple[threading.Event, dict[str, Any]]] = {}
+        self._approval_waiters: dict[str, tuple[threading.Event, dict[str, Any], str | None]] = {}
         self._approval_lock = threading.Lock()
         self._stop = threading.Event()
         self._watchdog = threading.Thread(target=self._watch, name="agent3-watchdog", daemon=True)
@@ -112,14 +112,20 @@ class RunService:
             raise RuntimeError("Agent service is shutting down")
         self.queue.submit(thread_id, run_id)
 
-    def submit_approval(self, approval: Any, approved: bool) -> tuple[threading.Event, dict[str, Any]]:
+    def submit_approval(
+        self,
+        approval: Any,
+        approved: bool,
+        *,
+        reason: str | None = None,
+    ) -> tuple[threading.Event, dict[str, Any]]:
         """Resume a claimed approval through the bounded run queue, not a raw thread."""
         if self._stop.is_set():
             raise RuntimeError("Agent service is shutting down")
         event = threading.Event()
         outcome: dict[str, Any] = {}
         with self._approval_lock:
-            self._approval_waiters[approval.id] = (event, outcome)
+            self._approval_waiters[approval.id] = (event, outcome, reason)
         self.queue.submit(approval.thread_id, f"approval:{approval.id}:{1 if approved else 0}")
         return event, outcome
 
@@ -128,7 +134,7 @@ class RunService:
 
         self._stop.set()
         with self._approval_lock:
-            for event, _ in self._approval_waiters.values():
+            for event, _, _ in self._approval_waiters.values():
                 event.set()
         for run in self.store.list_runs_by_status("running"):
             thread = self.store.get_thread(run.thread_id)
@@ -163,14 +169,14 @@ class RunService:
             if run_id.startswith("approval:"):
                 _, approval_id, approved = run_id.split(":", 2)
                 with self._approval_lock:
-                    event, outcome = self._approval_waiters.pop(approval_id, (None, {}))
+                    event, outcome, reason = self._approval_waiters.pop(approval_id, (None, {}, None))
                 try:
                     approval = self.store.get_approval(approval_id)
                     if approval is None:
                         outcome["error"] = LookupError("approval not found")
                     else:
                         outcome["resumed"] = self.runtime_factory(thread_id).resume(
-                            approval, approved == "1", claimed=True
+                            approval, approved == "1", claimed=True, reason=reason
                         )
                 except BaseException as error:  # noqa: BLE001 - route reports the failure
                     outcome["error"] = error

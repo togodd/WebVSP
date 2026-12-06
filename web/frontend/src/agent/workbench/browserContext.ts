@@ -4,7 +4,7 @@ import { useCandidateView } from '../candidateView'
 import { useModelAssociation } from '../../workspace/modelAssociation'
 import { useViewer } from '../../viewer/store'
 import { bestLdCase, polarRow } from '../../viewer/adb'
-import { commitManualEditDiff } from '../../domain/relay/relayStore'
+import { peekManualEditDiff } from '../../domain/relay/relayStore'
 import { serializeManualEditDiffForWire, type WireManualEditDiff } from '../../kernel/transport/contractAdapter'
 
 const DIMENSION_KEYS = new Set([
@@ -174,7 +174,7 @@ export async function captureBrowserContext(): Promise<UiContext | undefined> {
     tree.modelEpoch && tree.modelEpochValid !== false
       ? callGuarded<{ revision: number; sets: SetSummary[] }>('agentUiSets', '', '', 0, tree.modelEpoch).catch(() => null)
       : null,
-    commitManualEditDiff().catch(() => undefined),
+    peekManualEditDiff().catch(() => undefined),
   ])
   const current = useStore.getState()
   if (current.tree !== tree || current.selectedId !== selectedId || current.valuesRev !== valuesRev) return undefined

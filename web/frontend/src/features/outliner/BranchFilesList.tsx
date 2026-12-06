@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCandidateApply } from '../../agent/candidateApply'
+import { useCandidateView } from '../../agent/candidateView'
 import { openWorkspaceModel } from '../../api/openWorkspaceModel'
 import { readEngineFile, uploadWorkspaceFiles } from '../../api/wasmEngine'
 import {
@@ -69,7 +71,11 @@ export function BranchFilesList({ filter }: { filter: string }) {
       return
     }
     if (file.ext === 'vsp3') {
-      void run(() => openWorkspaceModel(file.path))
+      void run(async () => {
+        await openWorkspaceModel(file.path)
+        useCandidateApply.getState().clearUndo()
+        useCandidateView.getState().clear()
+      })
       return
     }
     if (file.ext === 'adb') {

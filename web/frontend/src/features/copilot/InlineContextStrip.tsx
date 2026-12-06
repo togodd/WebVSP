@@ -54,12 +54,15 @@ export function InlineContextStrip({ staleCandidate }: { staleCandidate: boolean
           </span>
         ))}
 
-        {changedParms.map((p) => {
+        {changedParms.map((p, idx) => {
           const key = pinKey(p.geom_id, p.parm)
           const isPinned = Boolean(pinned[key])
+          const reactKey = p.parm_id
+            ? `edit:${p.parm_id}`
+            : `edit:${p.geom_id}:${p.group}:${p.parm}:${idx}`
           return (
             <button
-              key={`${p.geom_id}:${p.parm}`}
+              key={reactKey}
               type="button"
               className={`inline-ctx-chip${isPinned ? ' is-pinned' : ' is-edit'}`}
               title={

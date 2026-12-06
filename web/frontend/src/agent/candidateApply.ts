@@ -7,11 +7,12 @@ import {
   type ManualBaselineSnapshot,
 } from '../domain/relay/relayStore'
 import { classifyRuntimeErrorCode } from '../kernel/transport/contractAdapter'
+import { resolveCandidateBytes } from '../kernel/transport/candidateArtifacts'
 import { createBrowserModelingService, type ModelIdentity } from '../modeling'
 import { useStore } from '../store'
 import { associateWorkspaceModel, useModelAssociation } from '../workspace/modelAssociation'
 import { useCandidateView, type CandidateSnapshot } from './candidateView'
-import { candidateSnapshots } from './snapshotStore'
+import { useAgent } from './store'
 
 export type ApplyMode = 'patch_edit' | 'full_model'
 export type ApplyBase = {
@@ -108,6 +109,7 @@ export async function applyGuardedCandidate(
       const { result, after } = await applyNative(base, bytes, candidate.applyMode === 'full_model' ? 'Untitled.vsp3' : undefined)
       useCandidateApply.setState({ undo: { before: base, after, candidateRef: candidate.candidate_ref,
         digest: candidate.snapshot_sha256, path, previousName: result.previousName, preApplyManualBaseline } })
+      useCandidateView.getState().clear()
       if (candidate.applyMode === 'patch_edit') rebindPinnedEpoch(result.epoch)
       await refreshLiveModel(candidate.applyMode === 'patch_edit' ? path : null, result.epoch)
       return { identity: after.identity, context: { ...live.context, engineRevision: result.revision },
@@ -126,7 +128,8 @@ export async function applyCandidateToLive(snapshot: CandidateSnapshot, replacem
   const base = snapshot.applyMode === 'patch_edit' ? snapshot.applyBase : replacement
   if (!base) throw new CandidateConflict('patch', 'The original live baseline is unavailable.')
   try {
-    await applyGuardedCandidate(base, candidateSnapshots.get(snapshot.snapshot_sha256), snapshot)
+    const bytes = await resolveCandidateBytes(snapshot, useAgent.getState().projectId)
+    await applyGuardedCandidate(base, bytes, snapshot)
   } catch (error) {
     if (classifyRuntimeErrorCode(error) === 'LIVE_APPLY_REQUIRES_NATIVE_OPEN') {
       useCandidateView.getState().markHasAdvLinks(snapshot.snapshot_sha256)
