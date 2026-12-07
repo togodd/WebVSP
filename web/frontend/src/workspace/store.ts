@@ -7,6 +7,7 @@
 import { create } from 'zustand'
 import { workspaceMessage as wm, type WorkspaceMessage } from './i18n'
 import { markWorkspaceModelDeleted, useModelAssociation } from './modelAssociation'
+import { engineMakeDir, engineRenamePath } from '../api/wasmEngine'
 import {
   deleteWorkspaceFile,
   downloadWorkspaceFile,
@@ -45,6 +46,8 @@ interface WorkspaceState {
   up: () => Promise<void>
   download: (file: WorkspaceFile) => Promise<void>
   remove: (file: WorkspaceFile) => Promise<void>
+  mkdir: (folderName: string) => Promise<boolean>
+  rename: (file: WorkspaceFile, newName: string) => Promise<boolean>
 }
 
 const modelAssociationPath = () => useModelAssociation.getState().path
@@ -224,6 +227,42 @@ export const useWorkspaceFiles = create<WorkspaceState>((set, get) => ({
       if (owner === operation) set({ files, loaded: true, busy: false, message: wm('deleted', { name: file.name }) })
     } catch (error) {
       if (owner === operation) set({ busy: false, message: wm('operationFailed', { error: error instanceof Error ? error.message : String(error) }) })
+    }
+  },
+
+  mkdir: async (folderName) => {
+    const clean = folderName.trim().replace(/^\/+|\/+$/g, '')
+    if (!clean || clean.includes('/') || clean === '.' || clean === '..') return false
+    const owner = ++operation
+    ++seq
+    set({ busy: true })
+    try {
+      const target = `${get().root}/${clean}`
+      await engineMakeDir(target)
+      const files = await listSerial(get().root)
+      if (owner === operation) set({ files, loaded: true, busy: false, message: '' })
+      return true
+    } catch (error) {
+      if (owner === operation) set({ busy: false, message: wm('operationFailed', { error: error instanceof Error ? error.message : String(error) }) })
+      return false
+    }
+  },
+
+  rename: async (file, newName) => {
+    const clean = newName.trim().replace(/^\/+|\/+$/g, '')
+    if (!clean || clean.includes('/') || clean === '.' || clean === '..' || clean === file.name) return false
+    const owner = ++operation
+    ++seq
+    set({ busy: true })
+    try {
+      const dir = file.path.slice(0, file.path.lastIndexOf('/')) || WORKSPACE_ROOT
+      await engineRenamePath(file.path, `${dir}/${clean}`)
+      const files = await listSerial(get().root)
+      if (owner === operation) set({ files, loaded: true, busy: false, message: '' })
+      return true
+    } catch (error) {
+      if (owner === operation) set({ busy: false, message: wm('operationFailed', { error: error instanceof Error ? error.message : String(error) }) })
+      return false
     }
   },
 }))

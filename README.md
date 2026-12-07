@@ -44,7 +44,9 @@ browser tab that has WebGL2, WebAssembly and cross-origin isolation (see the lim
   IndexedDB, and downloads are explicit. Tabs share the stored revision, so a second tab can turn
   read-only rather than overwrite another tab's committed files.
 
-Not available yet: STEP export, multithreaded VSPAERO.
+- Native parameter-level Undo / Redo (`Ctrl+Z` / `Ctrl+Shift+Z`) backed directly by OpenVSP's `ParmMgr` stack without reloading `.vsp3`, paired with automatic structural/AI checkpoints in the History panel.
+- Multi-project management, searchable thread management with Markdown export, and cross-device **Project Bundle (`.zip`)** export/import covering backend ledger/threads/artifacts and browser `/work` files.
+- Default Docker Compose deployment enables the hardened Linux native `vsp-worker` sidecar for **STEP AP203 (`.stp`, Untrimmed & Split/Stitch)** CAD export and **multi-core OpenMP VSPAERO** (standalone browser-only GitHub Pages mode runs single-threaded WASM and falls back to IGES/STL/DegenGeom).
 
 See [CHANGES.md](CHANGES.md) for everything WebVSP adds.
 

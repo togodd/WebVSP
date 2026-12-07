@@ -116,7 +116,7 @@ bool TryModelQueries( const Job &j )
         m.pop_back();
         Vehicle *veh = VehicleMgr.GetVehicle();
         m += ",\"rev\":" + std::to_string( g_Rev ) + ",\"dirty\":" + ( g_Dirty ? "true" : "false" ) +
-             ",\"undo\":" + NO_UNDO +
+             ",\"undo\":" + UndoStateJson() +
              ",\"modelEpoch\":" + Quote( veh ? std::to_string( veh->GetModelEpoch() ) : "" ) +
              ",\"modelEpochValid\":" + ( veh && veh->IsModelEpochValid() ? "true" : "false" ) + "}";
         return Result( j.id, "", m );

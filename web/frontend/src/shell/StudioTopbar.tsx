@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react'
+import { useAutosaveStatus } from '../api/autosave'
 import { useWorkspacePersistence } from '../api/workspacePersistence'
 import { Button, Popover, Segmented, StatusPill } from '../design-system/primitives'
 import type { StudioSnapshot } from '../domain/projection/selectStudioState'
@@ -11,9 +12,11 @@ import type { StudioMode } from './registry'
 export function StudioTopbar({
   snapshot,
   overflowMenu,
+  historyControls,
 }: {
   snapshot: StudioSnapshot
   overflowMenu: ReactNode
+  historyControls?: ReactNode
 }) {
   const zh = useLocale((s) => s.locale === 'zh')
   const tree = useStore((s) => s.tree)
@@ -22,6 +25,8 @@ export function StudioTopbar({
   const clearError = useStore((s) => s.clearError)
   const persistState = useWorkspacePersistence((s) => s.state)
   const persistError = useWorkspacePersistence((s) => s.error)
+  const autosaveQuotaExceeded = useAutosaveStatus((s) => s.quotaExceeded)
+  const autosaveError = useAutosaveStatus((s) => s.error)
 
   const mode = useLayoutStore((s) => s.mode)
   const setMode = useLayoutStore((s) => s.setMode)
@@ -92,6 +97,13 @@ export function StudioTopbar({
         {tree && <span className="studio-doc-rev">r{tree.rev}</span>}
       </div>
 
+      {historyControls && (
+        <>
+          <span className="studio-topbar-sep" aria-hidden="true" />
+          {historyControls}
+        </>
+      )}
+
       <span className="studio-topbar-spacer" aria-hidden="true" />
 
       {storeError && (
@@ -102,6 +114,21 @@ export function StudioTopbar({
         >
           {storeError}
         </span>
+      )}
+
+      {autosaveQuotaExceeded && (
+        <StatusPill
+          tone="danger"
+          testId="topbar-storage-quota-alert"
+          title={
+            autosaveError ||
+            (zh
+              ? '浏览器 IndexedDB 存储空间已满，自动保存失败！请立即导出项目包 (.zip) 备份。'
+              : 'Browser IndexedDB storage quota exceeded; autosave failed! Export a project bundle (.zip) backup now.')
+          }
+        >
+          {zh ? '存储空间已满' : 'Storage Quota Full'}
+        </StatusPill>
       )}
 
       {(persistState === 'readonly' || persistState === 'error') && (

@@ -16,6 +16,22 @@ export interface UndoState {
   canRedo: boolean
   undoLabel: string | null
   redoLabel: string | null
+  undoDepth?: number
+  redoDepth?: number
+}
+
+export interface NativeUndoStep {
+  id: string
+  label: string
+  fromVal: number
+  toVal: number
+  count: number
+}
+
+export interface NativeUndoHistory {
+  undo: NativeUndoStep[]
+  redo: NativeUndoStep[]
+  state: UndoState
 }
 
 export interface ModelTree {

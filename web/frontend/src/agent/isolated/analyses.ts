@@ -97,7 +97,60 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
       if (await api<string>('GetBEMPropID', 'S0') !== options.prop_id) throw new Error('Native BEM propeller binding did not read back')
       inputs.PropID = options.prop_id
     }
-    await call('exportFile', `/work/model.${format}`, String(type), options.set ?? 0)
+    const exportOpts = options.export_options
+    if (exportOpts && typeof exportOpts === 'object') {
+      const api = createModelQueries(call).api
+      const setParm = async (container: string, group: string, name: string, val: number) => {
+        if (!container) return
+        const pid = await call<string>('liveParmFind', container, `${group}\x1f${name}`)
+        if (pid) await call('liveParmSetById', pid, '', val)
+      }
+      const lenUnits: Record<string, number> = { mm: 0, cm: 1, m: 2, in: 3, ft: 4, yd: 5 }
+      const delims: Record<string, number> = { comma: 0, underscore: 1, space: 2, none: 3 }
+      if (format === 'iges') {
+        const veh = await api<string>('FindContainer', 'Si', 'Vehicle', 0)
+        if (typeof exportOpts.len_unit === 'string' && exportOpts.len_unit in lenUnits)
+          await setParm(veh, 'IGESSettings', 'LenUnit', lenUnits[exportOpts.len_unit])
+        if (typeof exportOpts.to_cubic_tol === 'number' && finite(exportOpts.to_cubic_tol))
+          await setParm(veh, 'IGESSettings', 'ToCubicTol', exportOpts.to_cubic_tol)
+        if (typeof exportOpts.label_delim === 'string' && exportOpts.label_delim in delims)
+          await setParm(veh, 'IGESSettings', 'LabelDelim', delims[exportOpts.label_delim])
+        for (const [k, p] of [
+          ['split_surfs', 'SplitSurfs'], ['split_subsurfs', 'SplitSubSurfs'],
+          ['to_cubic', 'ToCubic'], ['trim_te', 'TrimTE'], ['merge_le_te', 'MergeLETE'],
+          ['label_id', 'LabelID'], ['label_name', 'LabelName'], ['label_surf_no', 'LabelSurfNo'],
+          ['label_split_no', 'LabelSplitNo'], ['label_airfoil_part', 'LabelAirfoilPart'],
+        ] as const) {
+          if (typeof exportOpts[k] === 'boolean') await setParm(veh, 'IGESSettings', p, exportOpts[k] ? 1 : 0)
+        }
+      } else if (format === 'iges_stitch') {
+        const isect = await api<string>('FindContainer', 'Si', 'IntersectSettings', 0)
+        if (typeof exportOpts.len_unit === 'string' && exportOpts.len_unit in lenUnits)
+          await setParm(isect, 'ExportIntersect', 'CADLenUnit', lenUnits[exportOpts.len_unit])
+        if (typeof exportOpts.to_cubic === 'boolean')
+          await setParm(isect, 'ExportIntersect', 'DemoteSurfsCubicFlag', exportOpts.to_cubic ? 1 : 0)
+        if (typeof exportOpts.to_cubic_tol === 'number' && finite(exportOpts.to_cubic_tol))
+          await setParm(isect, 'ExportIntersect', 'CubicSurfTolerance', exportOpts.to_cubic_tol)
+        if (typeof exportOpts.label_delim === 'string' && exportOpts.label_delim in delims)
+          await setParm(isect, 'ExportIntersect', 'CADLabelDelim', delims[exportOpts.label_delim])
+        for (const [k, p] of [
+          ['label_id', 'CADLabelID'], ['label_name', 'CADLabelName'],
+          ['label_surf_no', 'CADLabelSurfNo'], ['label_split_no', 'CADLabelSplitNo'],
+        ] as const) {
+          if (typeof exportOpts[k] === 'boolean') await setParm(isect, 'ExportIntersect', p, exportOpts[k] ? 1 : 0)
+        }
+      } else if (format === 'stl') {
+        const veh = await api<string>('FindContainer', 'Si', 'Vehicle', 0)
+        if (typeof exportOpts.multi_solid === 'boolean')
+          await setParm(veh, 'STLSettings', 'MultiSolid', exportOpts.multi_solid ? 1 : 0)
+        if (typeof exportOpts.export_prop_main_surf === 'boolean')
+          await setParm(veh, 'STLSettings', 'ExportPropMainSurf', exportOpts.export_prop_main_surf ? 1 : 0)
+      }
+      await call('liveUpdate')
+    }
+    const ext = ({ iges: 'igs', iges_stitch: 'igs', cart3d: 'tri', gmsh: 'msh', plot3d: 'p3d', selig_airfoil: 'dat' } as Record<string, string>)[format] ?? format
+    const stem = (options.file_stem || 'model').replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^[._-]+|[._-]+$/g, '') || 'model'
+    await call('exportFile', `/work/${stem}.${ext}`, String(type), options.set ?? 0)
     inputs.Set = options.set ?? 0
   } else {
     await call('liveAnalysisDefaults', analysis)
@@ -118,8 +171,11 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
       override.BEMFileName ??= { type: 'string', values: ['/work/blade_element.bem'] }
     }
     if (options.analysis === 'export_cad') {
-      override.WriteCSVFlag = { type: 'int', values: [1] }
-      override.WriteMFileFlag = { type: 'int', values: [0] }
+      const exportOpts = options.export_options ?? {}
+      const writeCsv = exportOpts.write_csv === false ? 0 : 1
+      const writeM = exportOpts.write_m === true ? 1 : 0
+      override.WriteCSVFlag = { type: 'int', values: [writeCsv || (!writeM ? 1 : 0)] }
+      override.WriteMFileFlag = { type: 'int', values: [writeM] }
       if (options.set !== undefined) override.Set = { type: 'int', values: [options.set] }
     }
     for (const [name, binding] of Object.entries(override)) {

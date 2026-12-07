@@ -64,6 +64,31 @@ def main() -> int:
         else:
             sys.stdout.write(encoded)
 
+    requested_workdir = req.get("workdir")
+    if requested_workdir:
+        workdir = Path(requested_workdir)
+        workdir.mkdir(parents=True, exist_ok=True)
+        os.chdir(workdir)
+        try:
+            out = _dispatch(
+                req["operation"],
+                req.get("args") or {},
+                req.get("snapshot_file"),
+                req.get("snapshot_sha256") or "",
+                workdir,
+            )
+            _emit(out)
+            return 0
+        except Exception as exc:
+            _emit({
+                "ok": False,
+                "code": "NATIVE_WORKER_FAILED",
+                "message": str(exc),
+                "effect_state": "no_change",
+                "trace": traceback.format_exc()[-800:],
+            })
+            return 0
+
     with tempfile.TemporaryDirectory(prefix="vsp-job-") as tmp:
         workdir = Path(tmp)
         os.chdir(workdir)

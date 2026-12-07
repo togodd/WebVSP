@@ -132,11 +132,12 @@ interface AgentStoreState {
   reasoningEffort: ReasoningEffort
 
   setReasoningEffort: (effort: ReasoningEffort) => void
+  resetForProjectSwitch: () => void
   loadThreads: (projectId: string) => Promise<void>
   selectThread: (threadId: string) => Promise<void>
   createThread: (projectId: string, title?: string) => Promise<A3Thread | null>
-  renameThread: (threadId: string, title: string) => Promise<void>
-  deleteThread: (threadId: string) => Promise<void>
+  renameThread: (threadId: string, title: string) => Promise<boolean>
+  deleteThread: (threadId: string) => Promise<boolean>
   sendTurn: (text: string) => Promise<boolean>
   stopRun: (mode?: 'pause' | 'stop') => Promise<void>
   resumeRun: () => Promise<void>
@@ -799,6 +800,33 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
       set({ reasoningEffort })
     },
 
+    resetForProjectSwitch: () => {
+      closeStream()
+      cancelPendingCandidatePreview()
+      set({
+        threads: [],
+        activeThreadId: null,
+        loadingThread: false,
+        events: [],
+        lastSeq: 0,
+        optimisticUserText: null,
+        optimisticAnswers: {},
+        streaming: null,
+        reasoningSnapshots: [],
+        partialStopTexts: [],
+        toolProgressByCallId: {},
+        activeToolsById: {},
+        activeTool: null,
+        task: null,
+        runActive: false,
+        stopping: false,
+        pendingApprovals: [],
+        pendingQuestions: [],
+        lastError: null,
+        attachments: [],
+      })
+    },
+
     loadThreads: async (projectId) => {
       if (!projectId) return
       try {
@@ -806,7 +834,16 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
         set({ threads })
         const current = get().activeThreadId
         if (current && threads.some((t) => t.id === current)) return
-        if (threads.length > 0) {
+        let savedTid: string | null = null
+        try {
+          savedTid = localStorage.getItem(`webvsp.agent3.thread.${projectId}`)
+        } catch {
+          savedTid = null
+        }
+        const preferred = savedTid ? threads.find((t) => t.id === savedTid) : null
+        if (preferred) {
+          await get().selectThread(preferred.id)
+        } else if (threads.length > 0) {
           await get().selectThread(threads[0].id)
         } else {
           const isZh = useLocale.getState().locale === 'zh'
@@ -826,6 +863,13 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
     selectThread: async (threadId) => {
       closeStream()
       cancelPendingCandidatePreview()
+      const activeProjectId = useAgent.getState().projectId
+      try {
+        localStorage.setItem('webvsp.agent3.thread', threadId)
+        if (activeProjectId) localStorage.setItem(`webvsp.agent3.thread.${activeProjectId}`, threadId)
+      } catch {
+        /* ignore */
+      }
       set({
         activeThreadId: threadId,
         loadingThread: true,
@@ -931,21 +975,45 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
     },
 
     renameThread: async (threadId, title) => {
-      const updated = await agent3.rename(threadId, title)
-      set((s) => ({ threads: s.threads.map((t) => (t.id === threadId ? updated : t)) }))
+      const trimmed = title.trim()
+      if (!trimmed) return false
+      try {
+        const updated = await agent3.rename(threadId, trimmed)
+        set((s) => ({ threads: s.threads.map((t) => (t.id === threadId ? updated : t)), lastError: null }))
+        return true
+      } catch (err) {
+        set({
+          lastError: {
+            message: err instanceof Error ? err.message : String(err),
+            kind: classifyRuntimeErrorCode(err),
+          },
+        })
+        return false
+      }
     },
 
     deleteThread: async (threadId) => {
-      await agent3.remove(threadId)
-      const remaining = get().threads.filter((t) => t.id !== threadId)
-      set({ threads: remaining })
-      if (get().activeThreadId === threadId) {
-        if (remaining[0]) {
-          await get().selectThread(remaining[0].id)
-        } else {
-          closeStream()
-          set({ activeThreadId: null, events: [], lastSeq: 0, task: null })
+      try {
+        await agent3.remove(threadId)
+        const remaining = get().threads.filter((t) => t.id !== threadId)
+        set({ threads: remaining, lastError: null })
+        if (get().activeThreadId === threadId) {
+          if (remaining[0]) {
+            await get().selectThread(remaining[0].id)
+          } else {
+            closeStream()
+            set({ activeThreadId: null, events: [], lastSeq: 0, task: null })
+          }
         }
+        return true
+      } catch (err) {
+        set({
+          lastError: {
+            message: err instanceof Error ? err.message : String(err),
+            kind: classifyRuntimeErrorCode(err),
+          },
+        })
+        return false
       }
     },
 

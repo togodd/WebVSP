@@ -54,8 +54,11 @@ export interface Concept {
 export interface Project {
   id: string
   name: string
+  description?: string
   stage: string
   status: string
+  created_at?: string
+  updated_at?: string
   current_revision_id: string | null
 }
 

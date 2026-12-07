@@ -774,6 +774,9 @@ try {
     }, R5_SEED_SCRIPT)
     await page.locator('[data-testid="workspace-open"]').click()
     await page.locator('.file-row', { hasText: 'r5_base.vsp3' }).first().click()
+    if (await page.locator('[data-testid="file-open-dirty-confirm-btn"]').waitFor({ state: 'visible', timeout: 500 }).then(() => true).catch(() => false)) {
+      await page.locator('[data-testid="file-open-dirty-confirm-btn"]').click()
+    }
     await delay(800)
     await page.locator('.outliner-tab', { hasText: /Structure|结构/ }).click()
     await page.evaluate(() => window.__webvspManualEditDiff.syncBaseline())

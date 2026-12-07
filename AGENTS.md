@@ -32,13 +32,13 @@ changes. VSPAERO/vsploads run in a fresh `program.worker.js` per invocation.
 | `src/python/` | Pyodide runtime: `pythonBridge.ts`, `pythonSession.ts`, `pythonWorker.ts`, shared FS and native facades |
 | `src/mirror/Widgets.tsx`, `mirror/widgets/` | Widget dispatch, layout, input, selectors and list/table rendering |
 | `mirror/widgets/childRenderer.tsx` | Recursive renderer context, avoiding container-to-dispatch runtime cycles |
-| `src/viewport/` | `Viewport.tsx` layout, `PaneCanvas`, `GeomMesh`, `GroundGrid`, `MoveGizmo`, `Overlay`, camera and transforms |
-| `src/workspace/` | File store, panel, `FileRow`, `Breadcrumbs`, `ContextMenu`, selection hook, preview and model association |
+| `src/viewport/` & `src/features/viewport/` | `StudioViewport.tsx`, `PaneCanvas`, `GeomMesh`, `GroundGrid`, `MoveGizmo`, `Overlay`, `CpFieldOverlay`, camera and transforms |
+| `src/workspace/` & `src/features/outliner/` | File store, `BranchFilesList` (breadcrumbs, mkdir, rename, confirmed delete), preview and model association |
+| `src/shell/`, `src/domain/`, `src/features/` | Studio shell (`StudioApp`, `StudioShell`, `StudioTopbar`, `layoutStore`), dual-layer `historyStore` (native `ParmMgr` undo/redo + checkpoints), `agentStore`, `ledgerStore`, `relayStore`, `CadExportModal`, `projectBundleClient` |
 | `src/agent/isolated/` | Pooled non-GUI engine Worker, model queries, inspection, measurements, candidate construction and sweep validation |
-| `src/agent/workbench/` | Thread/SSE and project-resource controllers with separate chat/header/resources/activity views |
-| `src/styles/` and module CSS | Shared tokens/layout/motion followed by ordered mirror/view/console/workspace styles |
+| `agent/native_worker/` | Default Linux headless OpenVSP 3.55.0 + OpenMP + STEPCode AP203 sidecar (bounded concurrency, process-group timeout kill, 2 GiB LRU cache, read-only `/app`) |
 | `agent/backend/app/bootstrap.py` | Resource construction and shutdown |
-| `app/api/routers/`, `app/agent3/routes/` | Project/compatibility endpoints and durable Agent endpoints |
+| `app/api/routers/`, `app/agent3/routes/` | Project CRUD/archiving, unified project bundle `.zip`, native CAD export, health and durable Agent endpoints |
 | `app/agent3/design/`, `engineering/`, `persistence/` | Tool contracts and services, thread/resource/audit repositories |
 | `app/agent3/evidence.py`, `app/engineering/` | Read-only project evidence plus shared units, sizing and performance math |
 | `agent/evals/`, `web/frontend/scripts/e2e/` | Maintained evaluation tools and browser checks |

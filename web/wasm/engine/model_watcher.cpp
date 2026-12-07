@@ -98,7 +98,42 @@ void RefreshFingerprints( vector< string > &changed, vector< string > &removed )
     TakeErrors();
 }
 
-const char *NO_UNDO = "{\"canUndo\":false,\"canRedo\":false,\"undoLabel\":null,\"redoLabel\":null}";
+static string FormatUndoStepsJson( const std::vector< ParmUndoStep > &steps )
+{
+    string out = "[";
+    for ( size_t i = 0; i < steps.size(); ++i )
+    {
+        if ( i > 0 ) out += ",";
+        out += "{\"id\":" + Quote( steps[i].id ) +
+               ",\"label\":" + Quote( steps[i].label ) +
+               ",\"fromVal\":" + Num( steps[i].from_val ) +
+               ",\"toVal\":" + Num( steps[i].to_val ) +
+               ",\"count\":" + std::to_string( steps[i].count ) + "}";
+    }
+    out += "]";
+    return out;
+}
+
+string UndoStateJson()
+{
+    const bool can_undo = ParmMgr.CanUndo();
+    const bool can_redo = ParmMgr.CanRedo();
+    const string undo_label = can_undo ? ParmMgr.GetUndoLabel() : string();
+    const string redo_label = can_redo ? ParmMgr.GetRedoLabel() : string();
+    return string( "{\"canUndo\":" ) + ( can_undo ? "true" : "false" ) +
+           ",\"canRedo\":" + ( can_redo ? "true" : "false" ) +
+           ",\"undoLabel\":" + ( undo_label.empty() ? string( "null" ) : Quote( undo_label ) ) +
+           ",\"redoLabel\":" + ( redo_label.empty() ? string( "null" ) : Quote( redo_label ) ) +
+           ",\"undoDepth\":" + std::to_string( ParmMgr.GetUndoDepth() ) +
+           ",\"redoDepth\":" + std::to_string( ParmMgr.GetRedoDepth() ) + "}";
+}
+
+string UndoHistoryJson( int max_steps )
+{
+    return "{\"undo\":" + FormatUndoStepsJson( ParmMgr.GetUndoSteps( max_steps ) ) +
+           ",\"redo\":" + FormatUndoStepsJson( ParmMgr.GetRedoSteps( max_steps ) ) +
+           ",\"state\":" + UndoStateJson() + "}";
+}
 
 void EmitModelChanged( bool tree, const vector< string > &changed, const vector< string > &removed, const string &label )
 {
@@ -107,7 +142,7 @@ void EmitModelChanged( bool tree, const vector< string > &changed, const vector<
           ",\"tree\":" + ( tree || !removed.empty() ? "true" : "false" ) +
           ",\"changed\":" + StrArray( changed ) + ",\"removed\":" + StrArray( removed ) +
           ",\"label\":" + ( label.empty() ? string( "null" ) : Quote( label ) ) +
-          ",\"undo\":" + NO_UNDO + "}" );
+          ",\"undo\":" + UndoStateJson() + "}" );
 }
 
 #ifdef WEBVSP_SCRIPT_GUARD_TEST

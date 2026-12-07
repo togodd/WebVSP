@@ -40,9 +40,10 @@ jobs:
   classify:
     runs-on: ubuntu-latest
     outputs:
-      docs_only: ${{ steps.paths.outputs.docs_only }}
+      docs: ${{ steps.paths.outputs.docs }}
       backend: ${{ steps.paths.outputs.backend }}
       frontend: ${{ steps.paths.outputs.frontend }}
+      wasm: ${{ steps.paths.outputs.wasm }}
       runtime_inputs: ${{ steps.paths.outputs.runtime_inputs }}
     steps:
       - uses: actions/checkout@v4
@@ -53,9 +54,10 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "${{ github.event_name }}" == workflow_dispatch ]]; then
-            echo 'docs_only=false' >> "$GITHUB_OUTPUT"
+            echo 'docs=true' >> "$GITHUB_OUTPUT"
             echo 'backend=true' >> "$GITHUB_OUTPUT"
             echo 'frontend=true' >> "$GITHUB_OUTPUT"
+            echo 'wasm=true' >> "$GITHUB_OUTPUT"
             echo 'runtime_inputs=true' >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -67,26 +69,27 @@ jobs:
             head='${{ github.sha }}'
           fi
           mapfile -t changed < <(git diff --name-only "$base" "$head")
-          has_backend=false; has_frontend=false; has_runtime=false; has_other=false
+          has_docs=false; has_backend=false; has_frontend=false; has_wasm=false; has_runtime=false
           for path in "${changed[@]}"; do
             case "$path" in
               agent/backend/*|agent/native_worker/*|agent/evals/*) has_backend=true ;;
               web/frontend/*) has_frontend=true ;;
+              web/wasm/*|src/geom_api/VSP_Geom_API.h) has_wasm=true ;;
               agent/skills/*|agent/packs/*) has_runtime=true ;;
-              docs/*|*.md) ;;
-              *) has_other=true ;;
+              docs/*|*.md) has_docs=true ;;
+              scripts/*|.github/workflows/agent-regression.yml)
+                has_docs=true; has_backend=true; has_frontend=true; has_wasm=true ;;
             esac
           done
-          docs_only=false
-          if [[ ${#changed[@]} -gt 0 && "$has_backend" == false && "$has_frontend" == false && "$has_runtime" == false && "$has_other" == false ]]; then docs_only=true; fi
-          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+          echo "docs=$has_docs" >> "$GITHUB_OUTPUT"
           echo "backend=$has_backend" >> "$GITHUB_OUTPUT"
           echo "frontend=$has_frontend" >> "$GITHUB_OUTPUT"
+          echo "wasm=$has_wasm" >> "$GITHUB_OUTPUT"
           echo "runtime_inputs=$has_runtime" >> "$GITHUB_OUTPUT"
 
   docs:
     needs: classify
-    if: needs.classify.outputs.docs_only == 'true'
+    if: needs.classify.outputs.docs == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -94,6 +97,19 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
       - run: python3 scripts/check-doc-links.py
+
+  wasm-guards:
+    needs: classify
+    if: needs.classify.outputs.wasm == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: python3 web/wasm/engine/audit_live_api.py
+      - run: python3 web/wasm/tests/queue_turn_test.py
+      - run: (cd "$RUNNER_TEMP" && cmake -P "$GITHUB_WORKSPACE/web/wasm/tests/production_guard/run.cmake")
 
   backend:
     needs: classify
@@ -131,6 +147,8 @@ jobs:
       - run: node scripts/build/check-native-modules.mjs
       - run: npm run typecheck
       - run: npm run check:cycles
+      - run: npm run lint
+      - run: npm test
       - run: npm run build
 
   runtime-inputs:
@@ -155,8 +173,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/frontend/package-lock.json
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --locked --extra dev
       - run: uv run --locked --extra dev pytest -q
       - run: npm --prefix ../../web/frontend ci
+      - run: npm --prefix ../../web/frontend run lint
       - run: npm --prefix ../../web/frontend test

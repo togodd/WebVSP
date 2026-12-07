@@ -48,6 +48,30 @@ def _verify_export_product(name: str, data: bytes) -> dict[str, Any]:
                     "size_bytes": size,
                 }
         return {"format": "stl", "nonempty": size > 0, "size_bytes": size}
+    if ext in {"stp", "step"}:
+        head = data[:4096].lstrip()
+        tail = data[-512:]
+        valid = head.startswith(b"ISO-10303-21;") and b"END-ISO-10303-21;" in tail
+        surfs = len(re.findall(rb"\bB_SPLINE_SURFACE_WITH_KNOTS\b", data))
+        faces = len(re.findall(rb"\bADVANCED_FACE\b", data))
+        return {
+            "format": "step",
+            "valid_header": valid,
+            "nonempty": valid and (surfs > 0 or faces > 0),
+            "surface_count": surfs,
+            "face_count": faces,
+            "size_bytes": size,
+        }
+    if ext in {"igs", "iges"}:
+        lines = data.splitlines()
+        valid = bool(lines) and b"S      1" in lines[0] and any(b"T      1" in ln for ln in lines[-5:])
+        return {
+            "format": "iges",
+            "valid_header": valid,
+            "nonempty": valid and size > 0,
+            "line_count": len(lines),
+            "size_bytes": size,
+        }
     if ext == "obj":
         vertices = len(re.findall(rb"(?m)^v\s+", data))
         faces = len(re.findall(rb"(?m)^f\s+", data))

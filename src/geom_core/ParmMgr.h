@@ -17,11 +17,20 @@
 
 #include <map>
 #include <unordered_map>
-#include <stack>
+#include <vector>
 
 using std::string;
 using std::unordered_map;
 using std::unordered_multimap;
+
+struct ParmUndoStep
+{
+    string id;
+    string label;
+    double from_val = 0.0;
+    double to_val = 0.0;
+    int count = 1;
+};
 
 //==== Parm Manager ====//
 class ParmMgrSingleton
@@ -33,9 +42,15 @@ private:
 
     bool m_LastUndoFlag;
     ParmUndo m_LastUndo;
-    std::stack< ParmUndo > m_ParmUndoStack;
+    std::vector< ParmUndo > m_ParmUndoVec;
+    std::vector< ParmUndo > m_ParmRedoVec;
     int m_UndoGroup = 0;        // The group changes go in now (0: each its own step)
     int m_LastUndoGroup = 0;
+
+    static constexpr size_t MAX_UNDO_ENTRIES = 512;
+
+    std::vector< ParmUndoStep > CollectSteps( const std::vector< ParmUndo > &vec, bool include_last, int max_steps ) const;
+    string FormatParmLabel( const string &parm_id ) const;
 
     string m_ActiveParmID;
 
@@ -70,7 +85,17 @@ public:
 
     void AddToUndoStack( Parm* parm_ptr, bool drag_flag );
     void UnDo();
+    bool UnDoStep();
+    bool ReDo();
     void ClearUndo();
+    bool CanUndo() const;
+    bool CanRedo() const;
+    int GetUndoDepth() const;
+    int GetRedoDepth() const;
+    string GetUndoLabel() const;
+    string GetRedoLabel() const;
+    std::vector< ParmUndoStep > GetUndoSteps( int max_steps = 32 ) const;
+    std::vector< ParmUndoStep > GetRedoSteps( int max_steps = 32 ) const;
     // Parm changes between these are one step of UnDo (a move of several Geoms, say).
     void BeginUndoGroup()                          { m_UndoGroup = ++m_LastUndoGroup; }
     void EndUndoGroup()                            { m_UndoGroup = 0; }

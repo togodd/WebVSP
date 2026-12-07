@@ -9,6 +9,44 @@ namespace webvsp
 bool TryModelEdits( const Job &j )
 {
 
+    if ( j.op == "undo" )
+    {
+        bool applied = ParmMgr.UnDoStep();
+        if ( applied )
+        {
+            vsp::Update();
+            if ( Vehicle *veh = VehicleMgr.GetVehicle() )
+            {
+                veh->UpdateGUI();
+            }
+            Watch( "Undo", true );
+        }
+        string err = TakeErrors();
+        Result( j.id, err, string( "{\"ok\":" ) + ( applied ? "true" : "false" ) + ",\"undo\":" + UndoStateJson() + "}" );
+        return true;
+    }
+    if ( j.op == "redo" )
+    {
+        bool applied = ParmMgr.ReDo();
+        if ( applied )
+        {
+            vsp::Update();
+            if ( Vehicle *veh = VehicleMgr.GetVehicle() )
+            {
+                veh->UpdateGUI();
+            }
+            Watch( "Redo", true );
+        }
+        string err = TakeErrors();
+        Result( j.id, err, string( "{\"ok\":" ) + ( applied ? "true" : "false" ) + ",\"undo\":" + UndoStateJson() + "}" );
+        return true;
+    }
+    if ( j.op == "undoHistory" )
+    {
+        int max_steps = ( std::isfinite( j.value ) && j.value >= 1 && j.value <= 128 ) ? static_cast< int >( j.value ) : 32;
+        Result( j.id, "", UndoHistoryJson( max_steps ) );
+        return true;
+    }
     if ( j.op == "geomTypes" )
     {
         [&]() {

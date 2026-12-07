@@ -4,7 +4,7 @@
  * relay preview diff, ledger refresh, and declarative registry registration)
  * and injects all feature slots into <StudioShell /> via dependency inversion.
  */
-import { useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { startAgentBridge } from '../agent/bridge'
 import { useCandidateApply } from '../agent/candidateApply'
 import { useCandidateView } from '../agent/candidateView'
@@ -12,8 +12,10 @@ import { useAgent } from '../agent/store'
 import { startAutosave } from '../api/autosave'
 import { connectEvents } from '../api/client'
 import type { ServerEvent } from '../api/types'
+import { useWorkspacePersistence } from '../api/workspacePersistence'
 import { useConsole } from '../console/consoleStore'
 import { useAgentStore } from '../domain/agent/agentStore'
+import { useHistoryStore } from '../domain/history/historyStore'
 import { useLedgerStore } from '../domain/ledger/ledgerStore'
 import { selectStudioState } from '../domain/projection/selectStudioState'
 import { useRelayStore } from '../domain/relay/relayStore'
@@ -23,6 +25,9 @@ import { BottomEngineeringDeck } from '../features/engineering-deck/BottomEngine
 import { ConstraintsPolarPane } from '../features/engineering-deck/ConstraintsPolarPane'
 import { DesignTreePane } from '../features/engineering-deck/DesignTreePane'
 import { EnvelopesModesPane } from '../features/engineering-deck/EnvelopesModesPane'
+import { CadExportModal } from '../features/export/CadExportModal'
+import { exportProjectBundle, importProjectBundle } from '../features/export/projectBundleClient'
+import { HistoryControls } from '../features/history/HistoryControls'
 import { FltkInspectorHost } from '../features/inspector/FltkInspectorHost'
 import { OutlinerPanel } from '../features/outliner/OutlinerPanel'
 import { StudioViewport } from '../features/viewport/StudioViewport'
@@ -112,6 +117,70 @@ export function StudioApp() {
   const ledger = useLedgerStore((s) => s.ledger)
 
   const incomingScript = useConsole((s) => s.incomingScript)
+  const persistState = useWorkspacePersistence((s) => s.state)
+  const bundleInputRef = useRef<HTMLInputElement>(null)
+  const [bundleNotice, setBundleNotice] = useState<string | null>(null)
+
+  const handleExportBundle = useCallback(() => {
+    setBundleNotice(zh ? '正在打包项目包 (.zip)…' : 'Packing project bundle (.zip)…')
+    void exportProjectBundle()
+      .then((res) => {
+        setBundleNotice(
+          res.mode === 'full'
+            ? zh
+              ? `已导出完整项目包 ${res.filename ?? ''}（含 ${res.workspaceFiles} 个 /work 文件）`
+              : `Exported project bundle ${res.filename ?? ''} (${res.workspaceFiles} /work files)`
+            : zh
+              ? `已离线导出 /work 工作区包 ${res.filename ?? ''}（${res.workspaceFiles} 个文件）`
+              : `Exported offline /work bundle ${res.filename ?? ''} (${res.workspaceFiles} files)`,
+        )
+        window.setTimeout(() => setBundleNotice(null), 5000)
+      })
+      .catch((err) => {
+        setBundleNotice(err instanceof Error ? err.message : String(err))
+      })
+  }, [zh])
+
+  const handleImportBundleTrigger = useCallback(() => {
+    bundleInputRef.current?.click()
+  }, [])
+
+  const handleImportBundleFile = useCallback(
+    (file: File | undefined) => {
+      if (!file) return
+      setBundleNotice(zh ? '正在导入项目包 (.zip)…' : 'Importing project bundle (.zip)…')
+      void importProjectBundle(file)
+        .then((res) => {
+          setBundleNotice(
+            zh
+              ? `项目包导入完成${res.projectName ? `：${res.projectName}` : ''}（恢复 ${res.workspaceFiles} 个文件${res.restoredLiveModel ? ' + 实时模型' : ''}）`
+              : `Imported project bundle${res.projectName ? `: ${res.projectName}` : ''} (${res.workspaceFiles} files${res.restoredLiveModel ? ' + live model' : ''})`,
+          )
+          window.setTimeout(() => setBundleNotice(null), 5000)
+        })
+        .catch((err) => {
+          setBundleNotice(err instanceof Error ? err.message : String(err))
+        })
+    },
+    [zh],
+  )
+
+  // 0. Guard browser tab close / reload when unsaved changes, active run, or storage errors exist
+  useEffect(() => {
+    const needsGuard =
+      Boolean(tree?.dirty) ||
+      runActive ||
+      persistState === 'saving' ||
+      persistState === 'error' ||
+      persistState === 'readonly'
+    if (!needsGuard) return
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [tree?.dirty, runActive, persistState])
 
   // 1. Connect WASM OpenVSP engine & mirror stream
   useEffect(() => {
@@ -162,9 +231,14 @@ export function StudioApp() {
     return startAgentBridge()
   }, [connected, connectAgent])
 
-  // 4. Load threads & engineering ledger when Agent backend is connected
+  // 4. Load threads & engineering ledger when Agent backend is connected; full teardown on project switch
   useEffect(() => {
     if (!agentConnected || !projectId) return
+    useAgentStore.getState().resetForProjectSwitch()
+    useCandidateView.getState().clear()
+    useCandidateApply.getState().clearUndo()
+    useLedgerStore.getState().clearComparison()
+    useRelayStore.getState().clearPins()
     void useAgentStore.getState().loadThreads(projectId)
     void useLedgerStore.getState().refresh(projectId)
   }, [agentConnected, projectId])
@@ -182,6 +256,12 @@ export function StudioApp() {
     }, 180)
     return () => window.clearTimeout(timer)
   }, [connected, tree?.modelEpoch, tree?.rev, valuesRev])
+
+  // 5b. Track structural topology changes for Layer 2 checkpoints
+  useEffect(() => {
+    if (!connected || !tree) return
+    useHistoryStore.getState().observeModelTree(tree)
+  }, [connected, tree])
 
   // 6. Focus Params when native focus-geom-editor event fires; open Python deck on incoming script
   useEffect(() => {
@@ -293,6 +373,56 @@ export function StudioApp() {
         },
       },
       {
+        id: 'history.undo',
+        groupZh: '编辑',
+        groupEn: 'Edit',
+        titleZh: '撤销上一步参数或结构修改',
+        titleEn: 'Undo last parameter or structural edit',
+        shortcut: 'Ctrl+Z',
+        run: () => void useHistoryStore.getState().performUndo(),
+      },
+      {
+        id: 'history.redo',
+        groupZh: '编辑',
+        groupEn: 'Edit',
+        titleZh: '重做上一步参数或结构修改',
+        titleEn: 'Redo last parameter or structural edit',
+        shortcut: 'Ctrl+Shift+Z',
+        run: () => void useHistoryStore.getState().performRedo(),
+      },
+      {
+        id: 'history.checkpoint',
+        groupZh: '编辑',
+        groupEn: 'Edit',
+        titleZh: '保存当前模型为历史检查点',
+        titleEn: 'Save current model as history checkpoint',
+        run: () => void useHistoryStore.getState().captureCheckpoint('manual', 'Manual Checkpoint'),
+      },
+      {
+        id: 'export.cad',
+        groupZh: '工程',
+        groupEn: 'Export',
+        titleZh: '导出 CAD / 工程文件 (STEP / IGES / STL / DegenGeom)',
+        titleEn: 'Export CAD (STEP / IGES / STL / DegenGeom)',
+        run: () => useLayoutStore.getState().setCadExportOpen(true),
+      },
+      {
+        id: 'bundle.export',
+        groupZh: '项目',
+        groupEn: 'Project',
+        titleZh: '导出完整项目包 / 工作区备份 (.zip)',
+        titleEn: 'Export Project Bundle / Workspace Backup (.zip)',
+        run: () => handleExportBundle(),
+      },
+      {
+        id: 'bundle.import',
+        groupZh: '项目',
+        groupEn: 'Project',
+        titleZh: '导入项目包 (.zip)',
+        titleEn: 'Import Project Bundle (.zip)',
+        run: () => handleImportBundleTrigger(),
+      },
+      {
         id: 'settings.open',
         groupZh: '设置',
         groupEn: 'Settings',
@@ -307,6 +437,27 @@ export function StudioApp() {
         e.preventDefault()
         const s = useLayoutStore.getState()
         s.setDeckOpen(!(s.deckOpen && s.activeDeckTab === 'python'), 'python')
+        return
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        const key = e.key.toLowerCase()
+        if (key === 'z' || key === 'y') {
+          const target = e.target as HTMLElement | null
+          const isEditable =
+            target &&
+            (target.tagName === 'INPUT' ||
+              target.tagName === 'TEXTAREA' ||
+              target.isContentEditable ||
+              Boolean(target.closest('.python-console, .cm-editor')))
+          if (isEditable) return
+          if (useMirror.getState().dialogs.length) return
+          e.preventDefault()
+          if (key === 'y' || e.shiftKey) {
+            void useHistoryStore.getState().performRedo()
+          } else {
+            void useHistoryStore.getState().performUndo()
+          }
+        }
       }
     }
     window.addEventListener('keydown', onKey)
@@ -314,7 +465,7 @@ export function StudioApp() {
       unregister()
       window.removeEventListener('keydown', onKey)
     }
-  }, [])
+  }, [handleExportBundle, handleImportBundleTrigger])
 
   // 8. Partition OpenVSP mirror windows into docked vs floating (GeomBrowser stays headless in useMirror)
   const { editorWin, floatingWins, mainWin } = useMemo(() => {
@@ -376,17 +527,64 @@ export function StudioApp() {
   )
 
   return (
-    <StudioShell
-      snapshot={snapshot}
-      floatingWindows={floatingWins}
-      mainWindow={mainWin}
-      overflowMenu={<WorkspaceMenu />}
-      outliner={<OutlinerPanel />}
-      viewport={<StudioViewport snapshot={snapshot} />}
-      deck={<BottomEngineeringDeck snapshot={snapshot} />}
-      copilot={<CopilotPanel snapshot={snapshot} />}
-      inspector={<FltkInspectorHost editor={editorWin} />}
-      settingsModal={<SettingsModal />}
-    />
+    <>
+      <input
+        ref={bundleInputRef}
+        type="file"
+        accept=".zip,application/zip"
+        hidden
+        data-testid="project-bundle-import-input"
+        onChange={(e) => {
+          handleImportBundleFile(e.target.files?.[0])
+          e.target.value = ''
+        }}
+      />
+      {bundleNotice && (
+        <div
+          role="status"
+          data-testid="project-bundle-notice"
+          onClick={() => setBundleNotice(null)}
+          style={{
+            position: 'fixed',
+            bottom: 14,
+            right: 16,
+            zIndex: 9999,
+            padding: '8px 12px',
+            borderRadius: 6,
+            fontSize: 12,
+            background: 'var(--bg-elevated, #1c2128)',
+            border: '1px solid var(--border-subtle, rgba(255,255,255,0.16))',
+            color: 'var(--text-primary, #e6edf3)',
+            boxShadow: '0 6px 20px rgba(0,0,0,0.45)',
+            cursor: 'pointer',
+          }}
+        >
+          {bundleNotice}
+        </div>
+      )}
+      <StudioShell
+        snapshot={snapshot}
+        floatingWindows={floatingWins}
+        mainWindow={mainWin}
+        overflowMenu={
+          <WorkspaceMenu
+            onExportBundle={handleExportBundle}
+            onImportBundle={handleImportBundleTrigger}
+          />
+        }
+        historyControls={<HistoryControls />}
+        outliner={<OutlinerPanel />}
+        viewport={<StudioViewport snapshot={snapshot} />}
+        deck={<BottomEngineeringDeck snapshot={snapshot} />}
+        copilot={<CopilotPanel snapshot={snapshot} />}
+        inspector={<FltkInspectorHost editor={editorWin} />}
+        settingsModal={
+          <>
+            <SettingsModal />
+            <CadExportModal />
+          </>
+        }
+      />
+    </>
   )
 }

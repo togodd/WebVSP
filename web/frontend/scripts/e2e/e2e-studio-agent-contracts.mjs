@@ -52,15 +52,42 @@ print("SIMPLE_READY", wing, htail, fuse, lifting)
 `.trim()
 
 async function waitForPhase(page, expected, timeoutMs = 20_000) {
-  await page.waitForFunction(
-    (exp) => {
-      const ph = document.querySelector('.studio-root')?.getAttribute('data-phase')
-      return Array.isArray(exp) ? exp.includes(ph) : ph === exp
-    },
-    expected,
-    { timeout: timeoutMs },
-  )
+  try {
+    await page.waitForFunction(
+      (exp) => {
+        const ph = document.querySelector('.studio-root')?.getAttribute('data-phase')
+        return Array.isArray(exp) ? exp.includes(ph) : ph === exp
+      },
+      expected,
+      { timeout: timeoutMs },
+    )
+  } catch (err) {
+    const diag = await page.evaluate(() => ({
+      phase: document.querySelector('.studio-root')?.getAttribute('data-phase'),
+      pill: document.querySelector('[data-testid="floating-action-pill"]')?.textContent?.trim() ?? null,
+      banners: Array.from(document.querySelectorAll('.files-banner')).map(el => el.textContent?.trim()),
+    })).catch(() => null)
+    throw new Error(`waitForPhase(${JSON.stringify(expected)}) timed out after ${timeoutMs}ms; diag=${JSON.stringify(diag)}: ${err.message}`)
+  }
   return await page.locator('.studio-root').getAttribute('data-phase')
+}
+
+async function openWorkspaceVsp3(page, fileName, expectedGeoms = null, timeoutMs = 30_000) {
+  await page.locator('.file-row', { hasText: fileName }).first().waitFor({ state: 'visible', timeout: 15_000 })
+  await page.locator('.file-row', { hasText: fileName }).first().click()
+  const confirmBtn = page.locator('[data-testid="file-open-dirty-confirm-btn"]')
+  if (await confirmBtn.waitFor({ state: 'visible', timeout: 500 }).then(() => true).catch(() => false)) {
+    await confirmBtn.click()
+  }
+  if (typeof expectedGeoms === 'number') {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      const n = await page.evaluate(async () => (await window.__webvspEngine.request('GET', '/model')).geoms.length).catch(() => -1)
+      if (n === expectedGeoms) return
+      await delay(150)
+    }
+    throw new Error(`Timed out waiting for ${fileName} to reach ${expectedGeoms} geoms`)
+  }
 }
 
 async function getPhase(page) {
@@ -287,12 +314,7 @@ try {
   }, ind52Bytes.toString('base64'))
   // Open via Outliner Files tab (also verifies P2-3 clearing previous candidate!)
   await page.locator('[data-testid="workspace-open"]').click()
-  await page.locator('.file-row', { hasText: 'industrial_52part_linked.vsp3' }).first().waitFor({ state: 'visible', timeout: 15_000 })
-  await page.locator('.file-row', { hasText: 'industrial_52part_linked.vsp3' }).first().click()
-  await page.waitForFunction(async () => {
-    const m = await window.__webvspEngine.request('GET', '/model')
-    return m.geoms.length === 52
-  }, null, { timeout: 30_000 })
+  await openWorkspaceVsp3(page, 'industrial_52part_linked.vsp3', 52, 30_000)
   await waitForPhase(page, 'zero', 15_000)
 
   const indMainWing = await readLiveParm(page, 'MainWing', 'TotalSpan')
@@ -343,8 +365,7 @@ try {
   console.log(`[B1]    PASS 52-part advlink_copy + cascade badge + fresh WASM reopen (HTail=${htOut.toFixed(2)}, TipPod_L=${tipLOut.toFixed(2)})`)
 
   // Switch back to 3-part /work/contracts_base.vsp3 via Outliner Files (verifies P2-3 cleanup!)
-  await page.locator('.file-row', { hasText: 'contracts_base.vsp3' }).first().click()
-  await page.waitForFunction(async () => (await window.__webvspEngine.request('GET', '/model')).geoms.length === 3, null, { timeout: 20_000 })
+  await openWorkspaceVsp3(page, 'contracts_base.vsp3', 3, 20_000)
   await waitForPhase(page, 'zero', 15_000)
 
   // B1.4: Contract D (blocked / pending_gate), P0-4 (batch unconverged), and stale + Honest Baseline
@@ -572,8 +593,8 @@ try {
   await delay(600)
   // Ensure clean 3-part baseline
   await page.locator('[data-testid="workspace-open"]').click()
-  await page.locator('.file-row', { hasText: 'contracts_base.vsp3' }).first().click()
-  await delay(800)
+  await openWorkspaceVsp3(page, 'contracts_base.vsp3', 3, 20_000)
+  await delay(400)
   await page.evaluate(() => window.__webvspManualEditDiff.syncBaseline())
 
   // Edit 15+ parameters across MainWing, HTail, and Fuselage simultaneously
@@ -676,8 +697,8 @@ try {
 
   // Open another file via Outliner Files -> pins clear on modelEpoch change
   await page.locator('[data-testid="workspace-open"]').click()
-  await page.locator('.file-row', { hasText: 'contracts_base.vsp3' }).first().click()
-  await delay(800)
+  await openWorkspaceVsp3(page, 'contracts_base.vsp3', 3, 20_000)
+  await delay(400)
   assert.equal(await page.locator('[data-testid="relay-bar"] .inline-ctx-chip.is-pinned').count(), 0, 'Pins should clear on new modelEpoch')
   console.log(`[B2]    PASS Relay (${wireBytes} B <= 496 B, geoms=${distinctGeoms.size}, P2-1 deferred commit, Contract A pins)`)
 

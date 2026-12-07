@@ -151,7 +151,7 @@ def run_vspaero(snapshot_sha: str, options: dict[str, Any], workdir: Path, *, st
             vsp.SetIntAnalysisInput("VSPAEROSweep", "ThinGeomSet", [int(thin_set)])
 
     ncpu = int(normalized.pop("NCPU", DEFAULT_NCPU))
-    vsp.SetIntAnalysisInput("VSPAEROSweep", "NCPU", [max(1, ncpu)])
+    vsp.SetIntAnalysisInput("VSPAEROSweep", "NCPU", [max(1, min(ncpu, DEFAULT_NCPU))])
     cond = options.get("conditions") or {}
     if cond:
         vsp.SetDoubleAnalysisInput("VSPAEROSweep", "AlphaStart", [float(cond["alpha_start_deg"])])

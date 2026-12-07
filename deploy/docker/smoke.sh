@@ -15,7 +15,15 @@ check() {
 }
 [ "$(curl --fail --silent --show-error "$base/healthz")" = ok ]
 curl --fail --silent --show-error "$base/api/health" > "$smoke_tmp/health.json"
-python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["status"] == "ok"' "$smoke_tmp/health.json"
+python3 -c '
+import json, os, sys
+h = json.load(open(sys.argv[1]))
+assert h["status"] == "ok", h
+nw = h.get("native_worker") or {}
+if nw.get("configured") and os.environ.get("WEBVSP_SMOKE_ALLOW_NO_WORKER") != "1":
+    assert nw.get("healthy") is True, f"vsp-worker unhealthy: {nw}"
+    assert nw.get("step_export") is True, f"vsp-worker missing STEP support: {nw}"
+' "$smoke_tmp/health.json"
 check / no-cache text/html
 check /coi-sw.js no-cache
 for program in vsp vsp_worker vspaero vsploads; do check "/wasm/$program.wasm" must-revalidate application/wasm; done

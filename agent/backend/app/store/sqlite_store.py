@@ -253,10 +253,27 @@ class Database:
             row = connection.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
         return _project(row) if row else None
 
-    def list_projects(self) -> list[Project]:
+    def list_projects(self, *, include_archived: bool = True) -> list[Project]:
         with self.transaction() as connection:
-            rows = connection.execute("SELECT * FROM projects ORDER BY created_at").fetchall()
+            if include_archived:
+                rows = connection.execute(
+                    "SELECT * FROM projects ORDER BY updated_at DESC, created_at DESC"
+                ).fetchall()
+            else:
+                rows = connection.execute(
+                    "SELECT * FROM projects WHERE status != 'archived' ORDER BY updated_at DESC, created_at DESC"
+                ).fetchall()
         return [_project(row) for row in rows]
+
+    def delete_project_domain(self, project_id: str) -> bool:
+        with self.transaction() as connection:
+            row = connection.execute("SELECT 1 FROM projects WHERE id = ?", (project_id,)).fetchone()
+            if row is None:
+                return False
+            for table in ("tool_executions", "design_docs", "model_calls"):
+                connection.execute(f"DELETE FROM {table} WHERE project_id = ?", (project_id,))
+            connection.execute("DELETE FROM projects WHERE id = ?", (project_id,))
+            return True
 
     # ----------------------------------------------------------- revisions
 

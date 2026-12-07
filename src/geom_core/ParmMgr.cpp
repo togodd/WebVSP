@@ -208,61 +208,289 @@ bool ParmMgrSingleton::ValidateParmContainerMap()
 //==== Add Parm To Undo Stack ====//
 void ParmMgrSingleton::AddToUndoStack( Parm* parm_ptr, bool drag_flag )
 {
-    ParmUndo undo( parm_ptr );
-    undo.SetGroup( m_UndoGroup );
-
-    if ( !drag_flag )
-    {
-        if ( m_LastUndoFlag )
-            m_ParmUndoStack.push( m_LastUndo );
-        m_LastUndo = undo;
-        m_LastUndoFlag = true;
-    }
-}
-
-//==== Add Parm To Undo Stack ====//
-void ParmMgrSingleton::ClearUndo()
-{
-    while ( !m_ParmUndoStack.empty() )
-    {
-        m_ParmUndoStack.pop();
-    }
-    m_LastUndoFlag = false;
-}
-
-void ParmMgrSingleton::UnDo()
-{
-    if ( m_LastUndoFlag )
-    {
-        m_ParmUndoStack.push( m_LastUndo );
-        m_LastUndoFlag = false;
-    }
-
-    if ( m_ParmUndoStack.size() == 0 )          // Nothing To Undo
+    if ( !parm_ptr || drag_flag )
     {
         return;
     }
 
-    ParmUndo top = m_ParmUndoStack.top();       // Top Undo
-    m_ParmUndoStack.pop();                      // Remove It
-
-    Parm* parm_ptr = FindParm( top.GetID() );
-    if ( parm_ptr )
+    ParmUndo undo( parm_ptr );
+    if ( undo.GetVal() == undo.GetLastVal() )
     {
-        parm_ptr->SetFromDevice( top.GetLastVal(), true );    // Set Last Val - Don't Add To Stack
+        return;
     }
+    undo.SetGroup( m_UndoGroup );
 
-    // And the rest of its group, if it was made in one.
-    int group = top.GetGroup();
-    while ( group != 0 && !m_ParmUndoStack.empty() && m_ParmUndoStack.top().GetGroup() == group )
+    // Any new edit invalidates forward redo history.
+    m_ParmRedoVec.clear();
+
+    if ( m_LastUndoFlag )
     {
-        ParmUndo next = m_ParmUndoStack.top();
-        m_ParmUndoStack.pop();
-        if ( Parm* p = FindParm( next.GetID() ) )
+        m_ParmUndoVec.push_back( m_LastUndo );
+        if ( m_ParmUndoVec.size() > MAX_UNDO_ENTRIES )
         {
-            p->SetFromDevice( next.GetLastVal(), true );
+            m_ParmUndoVec.erase( m_ParmUndoVec.begin() );
         }
     }
+    m_LastUndo = undo;
+    m_LastUndoFlag = true;
+}
+
+//==== Clear Undo/Redo Stacks ====//
+void ParmMgrSingleton::ClearUndo()
+{
+    m_ParmUndoVec.clear();
+    m_ParmRedoVec.clear();
+    m_LastUndoFlag = false;
+    m_UndoGroup = 0;
+}
+
+string ParmMgrSingleton::FormatParmLabel( const string &parm_id ) const
+{
+    auto iter = m_ParmMap.find( parm_id );
+    if ( iter == m_ParmMap.end() || !iter->second )
+    {
+        return "";
+    }
+    Parm* p = iter->second;
+    string parm_name = p->GetName();
+    string group_name = p->GetDisplayGroupName();
+    string container_name;
+    if ( ParmContainer* pc = p->GetLinkContainer() )
+    {
+        container_name = pc->GetName();
+    }
+    if ( !container_name.empty() && !group_name.empty() && !parm_name.empty() )
+    {
+        return container_name + " · " + group_name + "." + parm_name;
+    }
+    if ( !container_name.empty() && !parm_name.empty() )
+    {
+        return container_name + " · " + parm_name;
+    }
+    return parm_name.empty() ? parm_id : parm_name;
+}
+
+std::vector< ParmUndoStep > ParmMgrSingleton::CollectSteps( const std::vector< ParmUndo > &vec, bool include_last, int max_steps ) const
+{
+    std::vector< ParmUndoStep > steps;
+    if ( max_steps <= 0 )
+    {
+        return steps;
+    }
+
+    // Build a flattened logical stack [vec..., (optional m_LastUndo)].
+    size_t total = vec.size() + ( include_last ? 1 : 0 );
+    auto at = [&]( size_t idx ) -> const ParmUndo& {
+        return ( idx < vec.size() ) ? vec[idx] : m_LastUndo;
+    };
+
+    size_t pos = total;
+    while ( pos > 0 && ( int )steps.size() < max_steps )
+    {
+        --pos;
+        const ParmUndo &top = at( pos );
+        int group = top.GetGroup();
+
+        // Collect all valid (still-existing) entries belonging to this step.
+        int valid_count = 0;
+        string primary_id;
+        string primary_label;
+        double from_v = top.GetLastVal();
+        double to_v = top.GetVal();
+
+        auto inspect_entry = [&]( const ParmUndo &entry ) {
+            if ( m_ParmMap.find( entry.GetID() ) != m_ParmMap.end() )
+            {
+                if ( valid_count == 0 )
+                {
+                    primary_id = entry.GetID();
+                    primary_label = FormatParmLabel( entry.GetID() );
+                    from_v = entry.GetLastVal();
+                    to_v = entry.GetVal();
+                }
+                ++valid_count;
+            }
+        };
+
+        inspect_entry( top );
+        while ( group != 0 && pos > 0 && at( pos - 1 ).GetGroup() == group )
+        {
+            --pos;
+            inspect_entry( at( pos ) );
+        }
+
+        if ( valid_count > 0 )
+        {
+            ParmUndoStep step;
+            step.id = primary_id;
+            step.from_val = from_v;
+            step.to_val = to_v;
+            step.count = valid_count;
+            if ( valid_count > 1 )
+            {
+                step.label = primary_label + " (+" + std::to_string( valid_count - 1 ) + ")";
+            }
+            else
+            {
+                step.label = primary_label;
+            }
+            steps.push_back( step );
+        }
+    }
+    return steps;
+}
+
+bool ParmMgrSingleton::CanUndo() const
+{
+    return !CollectSteps( m_ParmUndoVec, m_LastUndoFlag, 1 ).empty();
+}
+
+bool ParmMgrSingleton::CanRedo() const
+{
+    return !CollectSteps( m_ParmRedoVec, false, 1 ).empty();
+}
+
+int ParmMgrSingleton::GetUndoDepth() const
+{
+    return ( int )CollectSteps( m_ParmUndoVec, m_LastUndoFlag, ( int )MAX_UNDO_ENTRIES + 1 ).size();
+}
+
+int ParmMgrSingleton::GetRedoDepth() const
+{
+    return ( int )CollectSteps( m_ParmRedoVec, false, ( int )MAX_UNDO_ENTRIES + 1 ).size();
+}
+
+string ParmMgrSingleton::GetUndoLabel() const
+{
+    auto steps = CollectSteps( m_ParmUndoVec, m_LastUndoFlag, 1 );
+    return steps.empty() ? string() : steps[0].label;
+}
+
+string ParmMgrSingleton::GetRedoLabel() const
+{
+    auto steps = CollectSteps( m_ParmRedoVec, false, 1 );
+    return steps.empty() ? string() : steps[0].label;
+}
+
+std::vector< ParmUndoStep > ParmMgrSingleton::GetUndoSteps( int max_steps ) const
+{
+    return CollectSteps( m_ParmUndoVec, m_LastUndoFlag, max_steps );
+}
+
+std::vector< ParmUndoStep > ParmMgrSingleton::GetRedoSteps( int max_steps ) const
+{
+    return CollectSteps( m_ParmRedoVec, false, max_steps );
+}
+
+bool ParmMgrSingleton::UnDoStep()
+{
+    if ( m_LastUndoFlag )
+    {
+        m_ParmUndoVec.push_back( m_LastUndo );
+        m_LastUndoFlag = false;
+    }
+
+    while ( !m_ParmUndoVec.empty() )
+    {
+        ParmUndo top = m_ParmUndoVec.back();
+        m_ParmUndoVec.pop_back();
+
+        int group = top.GetGroup();
+        std::vector< ParmUndo > batch;
+        batch.push_back( top );
+        while ( group != 0 && !m_ParmUndoVec.empty() && m_ParmUndoVec.back().GetGroup() == group )
+        {
+            batch.push_back( m_ParmUndoVec.back() );
+            m_ParmUndoVec.pop_back();
+        }
+
+        int redo_group = ( batch.size() > 1 ) ? ++m_LastUndoGroup : 0;
+        bool applied = false;
+        for ( const ParmUndo &item : batch )
+        {
+            Parm* parm_ptr = FindParm( item.GetID() );
+            if ( !parm_ptr )
+            {
+                continue;
+            }
+            double cur_val = parm_ptr->Get();
+            ParmUndo redo_item;
+            redo_item.SetID( item.GetID() );
+            redo_item.SetLastVal( item.GetLastVal() );
+            redo_item.SetVal( cur_val );
+            redo_item.SetGroup( redo_group );
+            m_ParmRedoVec.push_back( redo_item );
+            if ( m_ParmRedoVec.size() > MAX_UNDO_ENTRIES )
+            {
+                m_ParmRedoVec.erase( m_ParmRedoVec.begin() );
+            }
+            parm_ptr->SetFromDevice( item.GetLastVal(), true );    // Set Last Val - Don't Add To Stack
+            applied = true;
+        }
+        if ( applied )
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+void ParmMgrSingleton::UnDo()
+{
+    UnDoStep();
+}
+
+bool ParmMgrSingleton::ReDo()
+{
+    if ( m_LastUndoFlag )
+    {
+        m_ParmUndoVec.push_back( m_LastUndo );
+        m_LastUndoFlag = false;
+    }
+
+    while ( !m_ParmRedoVec.empty() )
+    {
+        ParmUndo top = m_ParmRedoVec.back();
+        m_ParmRedoVec.pop_back();
+
+        int group = top.GetGroup();
+        std::vector< ParmUndo > batch;
+        batch.push_back( top );
+        while ( group != 0 && !m_ParmRedoVec.empty() && m_ParmRedoVec.back().GetGroup() == group )
+        {
+            batch.push_back( m_ParmRedoVec.back() );
+            m_ParmRedoVec.pop_back();
+        }
+
+        int undo_group = ( batch.size() > 1 ) ? ++m_LastUndoGroup : 0;
+        bool applied = false;
+        for ( const ParmUndo &item : batch )
+        {
+            Parm* parm_ptr = FindParm( item.GetID() );
+            if ( !parm_ptr )
+            {
+                continue;
+            }
+            double cur_val = parm_ptr->Get();
+            ParmUndo undo_item;
+            undo_item.SetID( item.GetID() );
+            undo_item.SetLastVal( cur_val );
+            undo_item.SetVal( item.GetVal() );
+            undo_item.SetGroup( undo_group );
+            m_ParmUndoVec.push_back( undo_item );
+            if ( m_ParmUndoVec.size() > MAX_UNDO_ENTRIES )
+            {
+                m_ParmUndoVec.erase( m_ParmUndoVec.begin() );
+            }
+            parm_ptr->SetFromDevice( item.GetVal(), true );
+            applied = true;
+        }
+        if ( applied )
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 // Whatever the user attached to a Parm belongs to the ID, not to the object holding it.  An

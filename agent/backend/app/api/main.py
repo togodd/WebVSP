@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import Settings, load_env_file, load_settings
 from app.bootstrap import AppState
 from app.agent3.api import build_router as build_agent3_router
-from app.api.routers import health, host_ws, projects, artifacts, tasks
+from app.api.routers import health, host_ws, native_export, project_bundle, projects, artifacts, tasks
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -39,6 +39,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(health.build_router())
     app.include_router(host_ws.build_router())
+    app.include_router(native_export.build_router())
+    app.include_router(project_bundle.build_router())
     app.include_router(projects.build_router())
     app.include_router(artifacts.build_router())
     app.include_router(tasks.build_router())

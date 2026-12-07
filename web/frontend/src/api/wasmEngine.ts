@@ -639,6 +639,28 @@ export async function restoreModel(bytes: Uint8Array<ArrayBuffer>, name: string)
   markWorkspaceDirty()
 }
 
+/** Restore a structural/manual checkpoint preserving display filename, selection, and branch state. */
+export async function restoreCheckpointModel(
+  bytes: Uint8Array<ArrayBuffer>,
+  origFileName: string,
+): Promise<{ ok: boolean; epoch: string; rev: number; undo: unknown }> {
+  const vsp = await load()
+  const path = `${RESTORE_PATH}.ckpt.${Date.now()}.vsp3`
+  vsp.FS.writeFile(path, bytes)
+  try {
+    const res = (await call('restoreCheckpoint', path, origFileName)) as {
+      ok: boolean
+      epoch: string
+      rev: number
+      undo: unknown
+    }
+    markWorkspaceDirty()
+    return res
+  } finally {
+    if (vsp.FS.analyzePath(path).exists) vsp.FS.unlink(path)
+  }
+}
+
 // ------------------------------------------------------------------ files
 
 /** Folder in the module's file system for files the user opens or saves. */

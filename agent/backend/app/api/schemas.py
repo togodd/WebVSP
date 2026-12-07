@@ -4,10 +4,18 @@ from __future__ import annotations
 from typing import Any
 from pydantic import BaseModel, Field
 
+from app.domain.schemas import ProjectStatus
+
 
 class CreateProject(BaseModel):
-    name: str = Field(min_length=1)
-    description: str = ""
+    name: str = Field(min_length=1, max_length=160)
+    description: str = Field(default="", max_length=2000)
+
+
+class UpdateProject(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+    description: str | None = Field(default=None, max_length=2000)
+    status: ProjectStatus | None = None
 
 
 class HostCall(BaseModel):

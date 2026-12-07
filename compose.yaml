@@ -42,8 +42,8 @@ services:
         required: false
     environment:
       WEBVSP_AGENT_HOME: ${WEBVSP_AGENT_CONTAINER_HOME:-/data}
-      WEBVSP_NATIVE_WORKER_URL: ${WEBVSP_NATIVE_WORKER_URL:-}
-      WEBVSP_ENGINE_EXECUTOR: ${WEBVSP_ENGINE_EXECUTOR:-}
+      WEBVSP_NATIVE_WORKER_URL: ${WEBVSP_NATIVE_WORKER_URL:-http://vsp-worker:8099}
+      WEBVSP_ENGINE_EXECUTOR: ${WEBVSP_ENGINE_EXECUTOR:-auto}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
@@ -59,15 +59,19 @@ services:
         max-file: "3"
 
   vsp-worker:
-    profiles: ["native-worker"]
     image: ${WEBVSP_NATIVE_WORKER_IMAGE:-webvsp-native-worker:local}
     build:
       context: .
       dockerfile: deploy/docker/vsp-worker.Dockerfile
       args:
         BUILD_JOBS: ${WEBVSP_BUILD_JOBS:-4}
+        HTTP_PROXY: ${HTTP_PROXY:-}
+        HTTPS_PROXY: ${HTTPS_PROXY:-}
+        NO_PROXY: ${NO_PROXY:-}
     environment:
       WEBVSP_NATIVE_NCPU: ${WEBVSP_NATIVE_NCPU:-8}
+      WEBVSP_NATIVE_MAX_CONCURRENCY: ${WEBVSP_NATIVE_MAX_CONCURRENCY:-2}
+      WEBVSP_NATIVE_CACHE_MAX_BYTES: ${WEBVSP_NATIVE_CACHE_MAX_BYTES:-2147483648}
     mem_limit: 4g
     memswap_limit: 4g
     pids_limit: 256

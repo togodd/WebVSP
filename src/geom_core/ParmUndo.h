@@ -24,12 +24,15 @@ public:
     ParmUndo();
     ParmUndo( Parm* parm_ptr );
 
-    string GetID()              { return m_ParmID; }
-    double GetLastVal()         { return m_LastVal; }
-    void SetLastVal( double v ) { m_LastVal = v; }
+    string GetID() const              { return m_ParmID; }
+    void SetID( const string &id )    { m_ParmID = id; }
+    double GetVal() const             { return m_Val; }
+    void SetVal( double v )           { m_Val = v; }
+    double GetLastVal() const         { return m_LastVal; }
+    void SetLastVal( double v )       { m_LastVal = v; }
     // Changes made in one group (non-zero) are undone together.
-    int GetGroup()              { return m_Group; }
-    void SetGroup( int g )      { m_Group = g; }
+    int GetGroup() const              { return m_Group; }
+    void SetGroup( int g )            { m_Group = g; }
 
 protected:
 

@@ -39,20 +39,17 @@ curl 和 Python 3。浏览器冒烟入口是 [browser-smoke.mjs](browser-smoke.m
 | `WEBVSP_EMBED_PROVIDER` | `lexical` 不需要外部服务；其他实现见 Agent 配置 |
 | `WEBVSP_EMBED_BASE_URL` | Docker 中的本机 Ollama 地址可设为 `http://host.docker.internal:11434` |
 | `WEBVSP_AGENT_CORS_ORIGINS` | 逗号分隔来源；同源生产部署不依赖 CORS 放行 |
-| `WEBVSP_ENGINE_EXECUTOR` | 引擎执行路由：`auto`（优先多核 Native Sidecar，不可用时自动回退浏览器 WASM）、`browser` 或 `native` |
-| `WEBVSP_NATIVE_WORKER_URL` | 可选 Native OpenMP Sidecar 地址，如 `http://vsp-worker:8099` |
+| `WEBVSP_ENGINE_EXECUTOR` | 引擎执行路由：默认 `auto`（优先多核 Native Sidecar，不可用时自动回退浏览器 WASM）、`browser` 或 `native` |
+| `WEBVSP_NATIVE_WORKER_URL` | Native OpenMP + STEPCode Sidecar 地址，默认 `http://vsp-worker:8099` |
 | `WEBVSP_NATIVE_NCPU` | Native Sidecar OpenMP 线程数，默认 `8` |
+| `WEBVSP_NATIVE_MAX_CONCURRENCY` | Native Sidecar 最大并发作业数，默认 `2`（防 OpenMP 线程与内存超卖） |
+| `WEBVSP_NATIVE_CACHE_MAX_BYTES` | Native Sidecar `/tmp/vsp-worker-cache` LRU 容量上限（字节），默认 `2147483648`（2 GiB） |
 
-### 可选多核 Native OpenMP Sidecar（`--profile native-worker`）
+### 默认多核 Native OpenMP + STEPCode Sidecar（`vsp-worker`）
 
-默认部署无需 Sidecar，所有 OpenVSP/VSPAERO 计算均在浏览器 WASM 沙箱内运行。如需在 Docker 宿主机上启用原生多核 OpenMP 加速与断网续跑：
+默认 `docker compose up -d --wait` 会同时启动 `web`、`agent` 和 `vsp-worker`，开箱支持 **STEP AP203（`.stp` 曲面及裁剪缝合实体）导出**、多核 OpenMP VSPAERO 及大文件离线分析/导出。容器内部已启用并发信号量、进程组超时强杀（防孤儿 `vspaero`）、2 GiB LRU 缓存淘汰及 `/app`/`/opt` 只读隔离。
 
-```sh
-WEBVSP_ENGINE_EXECUTOR=auto WEBVSP_NATIVE_WORKER_URL=http://vsp-worker:8099 \
-  docker compose --profile native-worker up -d --wait
-```
-
-未启用 `--profile native-worker` 或 Sidecar 不可达时，`WEBVSP_ENGINE_EXECUTOR=auto` 自动回退浏览器 WASM 执行端。
+若需关闭 Sidecar 仅以纯浏览器 WASM 运行，可设置 `WEBVSP_ENGINE_EXECUTOR=browser` 或停止 `vsp-worker`：`agent` 将自动检测并回退浏览器 WASM 执行端（IGES/STL/DegenGeom 照常导出，STEP 导出会明确提示需启动 `vsp-worker`）。
 
 Compose 不再覆盖 env 文件中的 provider、reasoning 和 embedding 值。容器路径
 `WEBVSP_AGENT_HOME=/data` 由 Compose 管理。Linux 宿主机映射通过 `host-gateway` 提供。

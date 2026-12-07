@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { agentBase } from '../../agent/httpClient'
 import { useAgent } from '../../agent/store'
 import { ledgerClient } from '../../agent/transport/ledgerClient'
@@ -8,19 +8,63 @@ import { useLocale } from '../../i18n'
 import { useLayoutStore } from '../../shell/layoutStore'
 import './menu.css'
 
-export function WorkspaceMenu() {
+export function WorkspaceMenu({
+  onExportBundle,
+  onImportBundle,
+}: {
+  onExportBundle?: () => void
+  onImportBundle?: () => void
+} = {}) {
   const [open, setOpen] = useState(false)
+  const [threadQuery, setThreadQuery] = useState('')
+  const [showArchivedProjects, setShowArchivedProjects] = useState(false)
+  const [creatingProject, setCreatingProject] = useState(false)
+  const [newProjectName, setNewProjectName] = useState('')
+  const [renamingProjectId, setRenamingProjectId] = useState<string | null>(null)
+  const [projectRenameDraft, setProjectRenameDraft] = useState('')
+  const [confirmDeleteProjectId, setConfirmDeleteProjectId] = useState<string | null>(null)
+  const [renamingThreadId, setRenamingThreadId] = useState<string | null>(null)
+  const [threadRenameDraft, setThreadRenameDraft] = useState('')
+  const [confirmDeleteThreadId, setConfirmDeleteThreadId] = useState<string | null>(null)
+
   const zh = useLocale((s) => s.locale === 'zh')
   const setLocale = useLocale((s) => s.setLocale)
+
   const threads = useAgentStore((s) => s.threads)
   const activeThreadId = useAgentStore((s) => s.activeThreadId)
+  const runActive = useAgentStore((s) => s.runActive)
   const selectThread = useAgentStore((s) => s.selectThread)
   const createThread = useAgentStore((s) => s.createThread)
+  const renameThread = useAgentStore((s) => s.renameThread)
+  const deleteThread = useAgentStore((s) => s.deleteThread)
+
   const agentConnected = useAgent((s) => s.connected)
+  const projects = useAgent((s) => s.projects)
   const projectId = useAgent((s) => s.projectId)
   const connectAgent = useAgent((s) => s.connect)
+  const selectProject = useAgent((s) => s.selectProject)
+  const createProject = useAgent((s) => s.createProject)
+  const renameProject = useAgent((s) => s.renameProject)
+  const archiveProject = useAgent((s) => s.archiveProject)
+  const deleteProjectPermanent = useAgent((s) => s.deleteProjectPermanent)
+
   const setSettingsOpen = useLayoutStore((s) => s.setSettingsOpen)
+  const setCadExportOpen = useLayoutStore((s) => s.setCadExportOpen)
   const setDeckOpen = useLayoutStore((s) => s.setDeckOpen)
+
+  const visibleProjects = useMemo(
+    () =>
+      projects.filter(
+        (p) => showArchivedProjects || p.status !== 'archived' || p.id === projectId,
+      ),
+    [projects, showArchivedProjects, projectId],
+  )
+
+  const filteredThreads = useMemo(() => {
+    const q = threadQuery.trim().toLowerCase()
+    if (!q) return threads
+    return threads.filter((th) => (th.title || '').toLowerCase().includes(q) || th.id.toLowerCase().includes(q))
+  }, [threads, threadQuery])
 
   const switchLang = () => {
     setLocale(zh ? 'en' : 'zh')
@@ -34,10 +78,26 @@ export function WorkspaceMenu() {
     setOpen(false)
   }
 
+  const handleCreateProject = async () => {
+    const name = newProjectName.trim() || (zh ? '新飞机设计' : 'New Aircraft Design')
+    await createProject(name)
+    setNewProjectName('')
+    setCreatingProject(false)
+  }
+
   return (
     <Popover
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={(next) => {
+        setOpen(next)
+        if (!next) {
+          setCreatingProject(false)
+          setRenamingProjectId(null)
+          setConfirmDeleteProjectId(null)
+          setRenamingThreadId(null)
+          setConfirmDeleteThreadId(null)
+        }
+      }}
       align="right"
       trigger={
         <Button
@@ -45,37 +105,232 @@ export function WorkspaceMenu() {
           size="sm"
           iconOnly
           aria-label={zh ? '工作区菜单' : 'Workspace menu'}
-          title={zh ? '会话、导出与设置' : 'Threads, export & settings'}
+          title={zh ? '项目、会话、导出与设置' : 'Projects, threads, export & settings'}
           data-testid="workspace-overflow-btn"
         >
           ···
         </Button>
       }
     >
-      <div className="ws-menu-list">
-        <div className="ws-menu-section">{zh ? '设计会话' : 'Threads'}</div>
+      <div className="ws-menu-list" style={{ width: 320, maxHeight: '78vh', overflowY: 'auto' }}>
         {agentConnected && projectId ? (
           <>
-            <div className="ws-thread-list">
-              {threads.slice(0, 8).map((th) => (
+            {/* Multi-Project Lifecycle */}
+            <div
+              className="ws-menu-section"
+              style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
+            >
+              <span>
+                {zh ? '设计项目' : 'Projects'} ({visibleProjects.length})
+              </span>
+              <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                <label style={{ fontSize: 10, fontWeight: 400, display: 'inline-flex', gap: 3, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={showArchivedProjects}
+                    onChange={(e) => setShowArchivedProjects(e.target.checked)}
+                  />
+                  <span>{zh ? '含归档' : 'Archived'}</span>
+                </label>
                 <button
-                  key={th.id}
                   type="button"
-                  className={`ws-menu-item${th.id === activeThreadId ? ' is-active' : ''}`}
-                  onClick={() => {
-                    setOpen(false)
-                    void selectThread(th.id)
-                  }}
+                  className="file-act-btn"
+                  data-testid="ws-project-new-btn"
+                  title={zh ? '新建项目' : 'New project'}
+                  onClick={() => setCreatingProject((v) => !v)}
                 >
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {th.title || (zh ? '未命名会话' : 'Untitled')}
-                  </span>
+                  +
                 </button>
-              ))}
+              </span>
             </div>
+
+            {creatingProject && (
+              <div style={{ display: 'flex', gap: 4, padding: '4px 8px' }}>
+                <input
+                  type="text"
+                  value={newProjectName}
+                  data-testid="ws-project-new-input"
+                  autoFocus
+                  placeholder={zh ? '输入新项目名称…' : 'New project name…'}
+                  onChange={(e) => setNewProjectName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void handleCreateProject()
+                    if (e.key === 'Escape') setCreatingProject(false)
+                  }}
+                  style={{ flex: 1, minWidth: 0, fontSize: 12, padding: '3px 6px' }}
+                />
+                <Button
+                  variant="accent"
+                  size="xs"
+                  data-testid="ws-project-new-submit"
+                  onClick={() => void handleCreateProject()}
+                >
+                  {zh ? '创建' : 'Create'}
+                </Button>
+              </div>
+            )}
+
+            <div style={{ maxHeight: 150, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 2 }}>
+              {visibleProjects.map((p) => {
+                const isCurrent = p.id === projectId
+                const isArchived = p.status === 'archived'
+                return (
+                  <div key={p.id} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    {renamingProjectId === p.id ? (
+                      <div style={{ display: 'flex', gap: 4, padding: '2px 8px' }}>
+                        <input
+                          type="text"
+                          value={projectRenameDraft}
+                          data-testid="ws-project-rename-input"
+                          autoFocus
+                          onChange={(e) => setProjectRenameDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              void renameProject(p.id, projectRenameDraft).then(() => setRenamingProjectId(null))
+                            }
+                            if (e.key === 'Escape') setRenamingProjectId(null)
+                          }}
+                          style={{ flex: 1, minWidth: 0, fontSize: 12, padding: '2px 5px' }}
+                        />
+                        <Button
+                          variant="accent"
+                          size="xs"
+                          onClick={() =>
+                            void renameProject(p.id, projectRenameDraft).then(() => setRenamingProjectId(null))
+                          }
+                        >
+                          ✓
+                        </Button>
+                      </div>
+                    ) : (
+                      <div
+                        className={`ws-menu-item${isCurrent ? ' is-active' : ''}`}
+                        data-testid={`ws-project-row-${p.id}`}
+                        style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}
+                      >
+                        <button
+                          type="button"
+                          disabled={runActive}
+                          onClick={() => {
+                            void selectProject(p.id)
+                            setOpen(false)
+                          }}
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            textAlign: 'left',
+                            background: 'none',
+                            border: 'none',
+                            color: 'inherit',
+                            cursor: 'pointer',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                            opacity: isArchived ? 0.6 : 1,
+                            padding: 0,
+                          }}
+                        >
+                          {p.name}
+                          {isArchived ? (zh ? ' [已归档]' : ' [archived]') : ''}
+                        </button>
+                        <span style={{ display: 'inline-flex', gap: 2, flexShrink: 0 }}>
+                          <button
+                            type="button"
+                            className="file-act-btn"
+                            title={zh ? '重命名项目' : 'Rename project'}
+                            onClick={() => {
+                              setRenamingProjectId(p.id)
+                              setProjectRenameDraft(p.name)
+                              setConfirmDeleteProjectId(null)
+                            }}
+                          >
+                            ✎
+                          </button>
+                          <button
+                            type="button"
+                            className="file-act-btn"
+                            title={isArchived ? (zh ? '取消归档' : 'Unarchive') : zh ? '归档项目' : 'Archive project'}
+                            onClick={() => void archiveProject(p.id, !isArchived)}
+                          >
+                            {isArchived ? '↩' : '▣'}
+                          </button>
+                          <button
+                            type="button"
+                            className="file-act-btn is-danger"
+                            title={zh ? '永久删除项目' : 'Delete permanently'}
+                            onClick={() =>
+                              setConfirmDeleteProjectId((cur) => (cur === p.id ? null : p.id))
+                            }
+                          >
+                            ×
+                          </button>
+                        </span>
+                      </div>
+                    )}
+                    {confirmDeleteProjectId === p.id && (
+                      <div
+                        style={{
+                          margin: '0 8px 4px',
+                          padding: '6px 8px',
+                          borderRadius: 4,
+                          background: 'rgba(239, 68, 68, 0.14)',
+                          fontSize: 11,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 6,
+                        }}
+                      >
+                        <span>
+                          {zh
+                            ? `永久删除「${p.name}」会清空其账本、会话与知识库。建议先导出项目包备份！`
+                            : `Permanently deleting "${p.name}" removes its ledger, threads & knowledge. Export a project bundle first!`}
+                        </span>
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 4, flexWrap: 'wrap' }}>
+                          {onExportBundle && isCurrent && (
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              onClick={() => {
+                                setOpen(false)
+                                onExportBundle()
+                              }}
+                            >
+                              {zh ? '先导出项目包' : 'Export first'}
+                            </Button>
+                          )}
+                          <Button variant="ghost" size="xs" onClick={() => setConfirmDeleteProjectId(null)}>
+                            {zh ? '取消' : 'Cancel'}
+                          </Button>
+                          <Button
+                            variant="accent"
+                            size="xs"
+                            data-testid="ws-project-delete-confirm"
+                            onClick={() => {
+                              setConfirmDeleteProjectId(null)
+                              void deleteProjectPermanent(p.id)
+                            }}
+                          >
+                            {zh ? '确认删除' : 'Delete'}
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+
+            <hr className="ws-menu-divider" />
+
+            {/* Full Thread Management (no 8-item cap, searchable, rename/export/delete) */}
+            <div className="ws-menu-section">
+              {zh ? '设计会话' : 'Threads'} ({threads.length})
+            </div>
+
             <button
               type="button"
               className="ws-menu-item"
+              data-testid="ws-thread-new-btn"
               onClick={() => {
                 setOpen(false)
                 void createThread(projectId).then((created) => {
@@ -83,8 +338,162 @@ export function WorkspaceMenu() {
                 })
               }}
             >
-              <span>{zh ? '+ 新建设计会话' : '+ New design thread'}</span>
+              <span>+ {zh ? '新建设计会话' : 'New design thread'}</span>
             </button>
+
+            {threads.length > 4 && (
+              <div style={{ padding: '2px 8px 4px' }}>
+                <input
+                  type="search"
+                  value={threadQuery}
+                  data-testid="ws-thread-search"
+                  placeholder={zh ? '搜索全部会话…' : 'Search all threads…'}
+                  onChange={(e) => setThreadQuery(e.target.value)}
+                  style={{ width: '100%', fontSize: 11, padding: '3px 6px', borderRadius: 4 }}
+                />
+              </div>
+            )}
+
+            <div
+              className="ws-thread-list"
+              data-testid="ws-thread-list"
+              style={{ maxHeight: 190, overflowY: 'auto' }}
+            >
+              {filteredThreads.map((th) => (
+                <div key={th.id} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  {renamingThreadId === th.id ? (
+                    <div style={{ display: 'flex', gap: 4, padding: '2px 8px' }}>
+                      <input
+                        type="text"
+                        value={threadRenameDraft}
+                        data-testid="ws-thread-rename-input"
+                        autoFocus
+                        onChange={(e) => setThreadRenameDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            void renameThread(th.id, threadRenameDraft).then(() => setRenamingThreadId(null))
+                          }
+                          if (e.key === 'Escape') setRenamingThreadId(null)
+                        }}
+                        style={{ flex: 1, minWidth: 0, fontSize: 12, padding: '2px 5px' }}
+                      />
+                      <Button
+                        variant="accent"
+                        size="xs"
+                        onClick={() =>
+                          void renameThread(th.id, threadRenameDraft).then(() => setRenamingThreadId(null))
+                        }
+                      >
+                        ✓
+                      </Button>
+                    </div>
+                  ) : (
+                    <div
+                      className={`ws-menu-item${th.id === activeThreadId ? ' is-active' : ''}`}
+                      style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpen(false)
+                          void selectThread(th.id)
+                        }}
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          textAlign: 'left',
+                          background: 'none',
+                          border: 'none',
+                          color: 'inherit',
+                          cursor: 'pointer',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                          padding: 0,
+                        }}
+                      >
+                        {th.title || (zh ? '未命名会话' : 'Untitled')}
+                      </button>
+                      <span style={{ display: 'inline-flex', gap: 2, flexShrink: 0 }}>
+                        <button
+                          type="button"
+                          className="file-act-btn"
+                          title={zh ? '重命名' : 'Rename'}
+                          onClick={() => {
+                            setRenamingThreadId(th.id)
+                            setThreadRenameDraft(th.title || '')
+                            setConfirmDeleteThreadId(null)
+                          }}
+                        >
+                          ✎
+                        </button>
+                        <button
+                          type="button"
+                          className="file-act-btn"
+                          title={zh ? '导出 Markdown' : 'Export Markdown'}
+                          onClick={() =>
+                            window.open(
+                              `${agentBase()}/api/agent3/threads/${encodeURIComponent(th.id)}/export.md`,
+                              '_blank',
+                              'noopener,noreferrer',
+                            )
+                          }
+                        >
+                          ↓
+                        </button>
+                        <button
+                          type="button"
+                          className="file-act-btn is-danger"
+                          disabled={runActive && th.id === activeThreadId}
+                          title={zh ? '删除会话' : 'Delete thread'}
+                          onClick={() =>
+                            setConfirmDeleteThreadId((cur) => (cur === th.id ? null : th.id))
+                          }
+                        >
+                          ×
+                        </button>
+                      </span>
+                    </div>
+                  )}
+                  {confirmDeleteThreadId === th.id && (
+                    <div
+                      style={{
+                        margin: '0 8px 4px',
+                        padding: '4px 6px',
+                        borderRadius: 4,
+                        background: 'rgba(239, 68, 68, 0.14)',
+                        fontSize: 11,
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                      }}
+                    >
+                      <span>{zh ? '确认删除该会话？' : 'Delete thread?'}</span>
+                      <span style={{ display: 'inline-flex', gap: 4 }}>
+                        <Button variant="ghost" size="xs" onClick={() => setConfirmDeleteThreadId(null)}>
+                          {zh ? '取消' : 'Cancel'}
+                        </Button>
+                        <Button
+                          variant="accent"
+                          size="xs"
+                          onClick={() => {
+                            setConfirmDeleteThreadId(null)
+                            void deleteThread(th.id)
+                          }}
+                        >
+                          {zh ? '删除' : 'Delete'}
+                        </Button>
+                      </span>
+                    </div>
+                  )}
+                </div>
+              ))}
+              {filteredThreads.length === 0 && (
+                <div style={{ padding: '4px 8px', fontSize: 11, color: 'var(--text-muted)' }}>
+                  {zh ? '无匹配会话' : 'No matching threads'}
+                </div>
+              )}
+            </div>
           </>
         ) : (
           <button
@@ -102,7 +511,52 @@ export function WorkspaceMenu() {
 
         <hr className="ws-menu-divider" />
 
-        <div className="ws-menu-section">{zh ? '工程与交付' : 'Engineering'}</div>
+        <div className="ws-menu-section">{zh ? '工程、交付与备份' : 'Engineering & Backup'}</div>
+        <button
+          type="button"
+          className="ws-menu-item"
+          data-testid="workspace-menu-cad-export"
+          onClick={() => {
+            setOpen(false)
+            setCadExportOpen(true)
+          }}
+        >
+          <span>{zh ? '导出 CAD (STEP / IGES / STL)…' : 'Export CAD (STEP / IGES / STL)…'}</span>
+        </button>
+        {onExportBundle && (
+          <button
+            type="button"
+            className="ws-menu-item"
+            data-testid="workspace-menu-bundle-export"
+            onClick={() => {
+              setOpen(false)
+              onExportBundle()
+            }}
+          >
+            <span>
+              {agentConnected && projectId
+                ? zh
+                  ? '导出完整项目包 (.zip)'
+                  : 'Export Project Bundle (.zip)'
+                : zh
+                  ? '备份浏览器 /work 工作区 (.zip)'
+                  : 'Backup Browser /work (.zip)'}
+            </span>
+          </button>
+        )}
+        {onImportBundle && (
+          <button
+            type="button"
+            className="ws-menu-item"
+            data-testid="workspace-menu-bundle-import"
+            onClick={() => {
+              setOpen(false)
+              onImportBundle()
+            }}
+          >
+            <span>{zh ? '导入项目包 (.zip)…' : 'Import Project Bundle (.zip)…'}</span>
+          </button>
+        )}
         <button
           type="button"
           className="ws-menu-item"

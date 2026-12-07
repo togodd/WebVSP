@@ -594,6 +594,60 @@ bool TryModelFiles( const Job &j )
         }();
         return true;
     }
+    if ( j.op == "restoreCheckpoint" )
+    {
+        [&]() {
+{
+        const vector< string > prev_active = vsp::GetActiveGeoms();
+        std::unordered_map< string, bool > browser_branches;
+        if ( Vehicle *veh = VehicleMgr.GetVehicle() )
+        {
+            for ( const string &id : vsp::FindGeoms() )
+                if ( Geom *geom = veh->FindGeom( id ) )
+                    browser_branches.emplace( id, geom->m_GuiDraw.GetDisplayChildrenFlag() );
+        }
+        string keep_name = j.b.empty() ? vsp::GetVSPFileName() : j.b;
+        vsp::ClearVSPModel();
+        string err = TakeErrors();
+        if ( err.empty() )
+        {
+            vsp::ReadVSPFile( j.a );
+            err = TakeErrors();
+        }
+        if ( err.empty() )
+        {
+            vsp::SetVSP3FileName( keep_name.empty() ? "Unnamed.vsp3" : keep_name );
+            err = TakeErrors();
+        }
+        if ( err.empty() )
+        {
+            if ( Vehicle *v2 = VehicleMgr.GetVehicle() )
+            {
+                for ( const auto &[id, open] : browser_branches )
+                    if ( Geom *geom = v2->FindGeom( id ) )
+                        geom->m_GuiDraw.SetDisplayChildrenFlag( open );
+                vector< string > valid_active;
+                for ( const string &gid : prev_active )
+                {
+                    if ( v2->FindGeom( gid ) ) valid_active.push_back( gid );
+                }
+                v2->SetActiveGeomVec( valid_active );
+            }
+            vsp::Update();
+            err = TakeErrors();
+        }
+        g_Dirty = true;
+        Watch( "Restore checkpoint", true );
+        if ( !err.empty() ) return Result( j.id, err, "" );
+        Vehicle *v3 = VehicleMgr.GetVehicle();
+        return Result( j.id, "",
+            "{\"ok\":true,\"epoch\":" + Quote( v3 ? std::to_string( v3->GetModelEpoch() ) : "" ) +
+            ",\"rev\":" + std::to_string( g_Rev ) +
+            ",\"undo\":" + UndoStateJson() + "}" );
+    }
+        }();
+        return true;
+    }
     if ( j.op == "restoreSnapshot" )
     {
         [&]() {

@@ -1,3 +1,4 @@
+import { create } from 'zustand'
 import { useStore } from '../store'
 import { onEngineEvent, restoreModel, snapshotModel, wasmRequest } from './wasmEngine'
 
@@ -5,6 +6,9 @@ import { onEngineEvent, restoreModel, snapshotModel, wasmRequest } from './wasmE
  * Autosave of the unsaved model in this browser (IndexedDB, one record). After each change the
  * model is copied out; a model with no geoms clears the copy. A reload of an empty session puts
  * the copy straight back: the page reopens with the model as it was, with no dialog.
+ *
+ * Also requests persistent browser storage (navigator.storage.persist) and surfaces
+ * QuotaExceededError / storage failure into useAutosaveStatus for Topbar alerting.
  */
 
 const DB = 'webvsp-autosave'
@@ -18,6 +22,27 @@ interface Snapshot {
   /** The model's own name in the engine (its file name, or OpenVSP's default). */
   name: string
   savedAt: number
+}
+
+interface AutosaveStatusState {
+  quotaExceeded: boolean
+  persistentStorage: boolean | null
+  error: string | null
+  lastSavedAt: number | null
+}
+
+export const useAutosaveStatus = create<AutosaveStatusState>(() => ({
+  quotaExceeded: false,
+  persistentStorage: null,
+  error: null,
+  lastSavedAt: null,
+}))
+
+function isQuotaError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false
+  const name = (err as { name?: string }).name || ''
+  const msg = (err as { message?: string }).message || ''
+  return /QuotaExceededError|NS_ERROR_DOM_QUOTA_REACHED/i.test(name) || /quota/i.test(msg)
 }
 
 // ------------------------------------------------------------------ storage
@@ -73,11 +98,23 @@ async function save() {
   if (!enabled) return
   if (!model.geoms.length) {
     await deleteRecord()
+    useAutosaveStatus.setState({ quotaExceeded: false, error: null })
     return
   }
   const snap = await snapshotModel()
   if (!enabled) return
-  await writeRecord({ bytes: snap.bytes, name: snap.name, savedAt: Date.now() })
+  const now = Date.now()
+  await writeRecord({ bytes: snap.bytes, name: snap.name, savedAt: now })
+  useAutosaveStatus.setState({ quotaExceeded: false, error: null, lastSavedAt: now })
+}
+
+function handleSaveError(err: unknown) {
+  console.warn('WebVSP: autosave failed', err)
+  const msg = err instanceof Error ? err.message : String(err)
+  useAutosaveStatus.setState({
+    quotaExceeded: isQuotaError(err),
+    error: msg,
+  })
 }
 
 function requestSave() {
@@ -85,8 +122,19 @@ function requestSave() {
   if (timer !== undefined) clearTimeout(timer)
   timer = setTimeout(() => {
     timer = undefined
-    queue = queue.then(save).catch((err) => console.warn('WebVSP: autosave failed', err))
+    queue = queue.then(save).catch(handleSaveError)
   }, DEBOUNCE_MS)
+}
+
+/** Flush any debounced autosave immediately (e.g. on page hide / tab switch). */
+export function flushAutosaveNow(): Promise<void> {
+  if (!enabled) return Promise.resolve()
+  if (timer !== undefined) {
+    clearTimeout(timer)
+    timer = undefined
+  }
+  queue = queue.then(save).catch(handleSaveError)
+  return queue
 }
 
 // ------------------------------------------------------------------ startup
@@ -95,6 +143,28 @@ function requestSave() {
 export function startAutosave() {
   if (started) return
   started = true
+
+  // Request durable browser storage quota so the OS/browser won't silently evict IndexedDB.
+  if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
+    void navigator.storage
+      .persist()
+      .then((granted) => useAutosaveStatus.setState({ persistentStorage: granted }))
+      .catch(() => {})
+  }
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden' && timer !== undefined) {
+        void flushAutosaveNow()
+      }
+    })
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pagehide', () => {
+      if (timer !== undefined) void flushAutosaveNow()
+    })
+  }
+
   onEngineEvent((e) => {
     if (e.type === 'model_changed') requestSave()
   })

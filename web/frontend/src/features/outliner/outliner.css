@@ -404,11 +404,13 @@
   flex-shrink: 0;
 }
 
-.file-row:hover .file-actions {
+.file-row:hover .file-actions,
+.file-row:focus-within .file-actions {
   display: inline-flex;
 }
 
-.file-row:hover .file-meta {
+.file-row:hover .file-meta,
+.file-row:focus-within .file-meta {
   display: none;
 }
 

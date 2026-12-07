@@ -1,16 +1,20 @@
 """Projects endpoints."""
 
 from __future__ import annotations
+import shutil
 from typing import Any
-from fastapi import HTTPException, Request, WebSocket
+from fastapi import APIRouter, HTTPException, Query, Request, WebSocket
+from app.agent3.persistence.checkpoints import delete_thread_checkpoints
+from app.agent3.store import RunEnqueueConflict
 from app.domain.schemas import (
     Project,
+    ProjectStatus,
+    utcnow,
 )
 from app.tasks.runner import new_id
 
-from app.api.schemas import CreateProject
+from app.api.schemas import CreateProject, UpdateProject
 from app.bootstrap import AppState
-from fastapi import APIRouter
 
 
 def build_router() -> APIRouter:
@@ -22,14 +26,82 @@ def build_router() -> APIRouter:
     @router.post("/api/projects", response_model=Project)
     def create_project(body: CreateProject, request: Request) -> Project:
         current = agent(request)
-        project = Project(id=new_id(), name=body.name, description=body.description)
+        project = Project(id=new_id(), name=body.name.strip(), description=body.description.strip())
         current.database.save_project(project)
         current.database.add_event(project.id, "requirements", "project", "项目已创建")
         return project
 
     @router.get("/api/projects", response_model=list[Project])
-    def list_projects(request: Request) -> list[Project]:
-        return agent(request).database.list_projects()
+    def list_projects(
+        request: Request,
+        include_archived: bool = Query(default=True),
+    ) -> list[Project]:
+        return agent(request).database.list_projects(include_archived=include_archived)
+
+    @router.patch("/api/projects/{project_id}", response_model=Project)
+    def update_project(project_id: str, body: UpdateProject, request: Request) -> Project:
+        current = agent(request)
+        project = current.database.get_project(project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        if body.name is not None:
+            cleaned = body.name.strip()
+            if not cleaned:
+                raise HTTPException(status_code=400, detail="project name cannot be empty")
+            project.name = cleaned
+        if body.description is not None:
+            project.description = body.description.strip()
+        if body.status is not None:
+            project.status = body.status
+        project.updated_at = utcnow()
+        current.database.save_project(project)
+        return project
+
+    @router.delete("/api/projects/{project_id}")
+    def delete_project(
+        project_id: str,
+        request: Request,
+        permanent: bool = Query(default=False),
+    ) -> dict[str, Any]:
+        current = agent(request)
+        project = current.database.get_project(project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="project not found")
+        if not permanent:
+            project.status = ProjectStatus.archived
+            project.updated_at = utcnow()
+            current.database.save_project(project)
+            return {"ok": True, "archived": True, "deleted": False, "project": project.model_dump(mode="json")}
+
+        # Acquire non-blocking graph locks for every thread in the project to prevent concurrent runs.
+        threads = current.a3store.list_threads(project_id)
+        acquired = []
+        try:
+            for th in threads:
+                lock = current.a3service.graph_lock(th.id)
+                if not lock.acquire(blocking=False):
+                    raise HTTPException(
+                        status_code=409,
+                        detail={"code": "PROJECT_RUNNING", "message": "项目下仍有活跃会话；请先停止后再删除"},
+                    )
+                acquired.append(lock)
+            try:
+                thread_ids = current.a3store.delete_project_data(project_id)
+            except RunEnqueueConflict as exc:
+                raise HTTPException(
+                    status_code=409,
+                    detail={"code": exc.code, "message": str(exc)},
+                ) from exc
+            for tid in thread_ids:
+                delete_thread_checkpoints(current.a3checkpointer, tid)
+            current.database.delete_project_domain(project_id)
+            upload_dir = current.settings.home / "uploads" / project_id
+            if upload_dir.is_dir():
+                shutil.rmtree(upload_dir, ignore_errors=True)
+        finally:
+            for lock in acquired:
+                lock.release()
+        return {"ok": True, "archived": False, "deleted": True, "project_id": project_id}
 
     @router.get("/api/projects/{project_id}")
     def get_project(project_id: str, request: Request) -> dict[str, Any]:

@@ -80,14 +80,14 @@ class ProviderSchemaMiddleware(AgentMiddleware):
         return handler(request.override(tools=tools))
 
 DESCRIPTIONS = {
-    'vsp_inspect': 'Inspect live/frozen models, parameters, python_api, or exact tool contracts.',
-    'vsp_edit': 'Rebaseable atomic edits on frozen candidate_ref; e.g. operations=[{"kind":"set_parameter","target":{"geometry_id":"..."},"parameter":{"group":"WingGeom","name":"TotalSpan"},"value":16.4}], label<=64 chars.',
-    'vsp_compare': 'Compare frozen candidates; deltas need matched evidence.',
-    'workspace': 'Freeze live/blank models (freeze_live/freeze_blank), save_candidate(candidate_ref, path="/work/out.vsp3"), read/write /work, and verify receipts.',
-    'knowledge': 'Load skills/references, run vision, search KB, propose memory.',
-    'design_ledger': 'Project engineering ledger: constraints, buildup+dynamics, IPOPT Pareto, NeuralFoil 2D, Class II/V-n, and design tree lineage.',
-    'vsp_python': 'Native Python (openvsp/vspkit) on a frozen snapshot; declare max_solver_launches.',
-    'vsp_analyze': 'Run single or parallel multi-modality analyses on a frozen snapshot, or import .polar.',
+    'vsp_inspect': 'Inspect models, parms, python_api, contracts.',
+    'vsp_edit': 'Edits on candidate_ref (label<=64); e.g. operations=[{"kind":"set_parameter","target":{"geometry_id":"id"},"parameter":{"group":"WingGeom","name":"TotalSpan"},"value":16.4}].',
+    'vsp_compare': 'Compare candidates with matched evidence.',
+    'workspace': 'freeze_live/freeze_blank, save_candidate(candidate_ref,path), /work IO, receipts.',
+    'knowledge': 'Load skills, vision, KB search, memory.',
+    'design_ledger': 'Ledger: constraints, buildup, Pareto, NeuralFoil, Class II/V-n, dynamics, tree.',
+    'vsp_python': 'Python (openvsp/vspkit) on snapshot; set max_solver_launches.',
+    'vsp_analyze': 'Run single/parallel native analyses on snapshot, or import .polar.',
 }
 
 

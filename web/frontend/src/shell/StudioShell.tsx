@@ -18,6 +18,7 @@ export interface StudioShellProps {
   floatingWindows: MWindow[]
   mainWindow?: MWindow
   overflowMenu: ReactNode
+  historyControls?: ReactNode
   outliner: ReactNode
   viewport: ReactNode
   deck: ReactNode
@@ -31,6 +32,7 @@ export function StudioShell({
   floatingWindows,
   mainWindow,
   overflowMenu,
+  historyControls,
   outliner,
   viewport,
   deck,
@@ -87,7 +89,7 @@ export function StudioShell({
 
   return (
     <div className="studio-root" data-phase={snapshot.phase}>
-      <StudioTopbar snapshot={snapshot} overflowMenu={overflowMenu} />
+      <StudioTopbar snapshot={snapshot} overflowMenu={overflowMenu} historyControls={historyControls} />
 
       <div className="studio-body">
         <div

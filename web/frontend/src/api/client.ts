@@ -1,4 +1,4 @@
-import type { BBox, ModelTree, ServerEvent } from './types'
+import type { BBox, ModelTree, NativeUndoHistory, ServerEvent, UndoState } from './types'
 import { wasmConnect, wasmRequest, WasmEngineError } from './wasmEngine'
 
 class ApiError extends Error {
@@ -43,6 +43,10 @@ export const api = {
   setDrawType: (ids: string[], type: number) => request('POST', '/geoms/draw-type', { ids, type }),
   /** Rotates each geom about its own origin, about a world axis (degrees). */
   rotateGeoms: (ids: string[], axis: [number, number, number], angle: number) => request('POST', '/geoms/rotate', { ids, axis, angle }),
+  /** Native ParmMgr parameter-level undo/redo (preserves modelEpoch, pinned params, and selection). */
+  undo: () => request<{ ok: boolean; undo: UndoState }>('POST', '/undo'),
+  redo: () => request<{ ok: boolean; undo: UndoState }>('POST', '/redo'),
+  history: (limit = 32) => request<NativeUndoHistory>('GET', '/history', { limit }),
 }
 
 /** Engine messages that aren't model events: GUI mirror output and prompt bookkeeping. */

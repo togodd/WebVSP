@@ -159,7 +159,8 @@ extern int g_Rev;
 extern bool g_Dirty;
 extern string g_TreeSig;
 extern std::unordered_map< string, size_t > g_Fingerprints;
-extern const char *NO_UNDO;
+string UndoStateJson();
+string UndoHistoryJson( int max_steps = 32 );
 extern thread_local GuardedWriteState *g_GuardedWrite;
 extern thread_local BatchResultCapture *g_BatchCapture;
 #ifdef WEBVSP_SCRIPT_GUARD_TEST

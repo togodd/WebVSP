@@ -3,9 +3,10 @@
 from __future__ import annotations
 import asyncio
 import json
+import re
 from typing import Any, AsyncIterator
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from app.agent3.store import RunEnqueueConflict
 
 from app.agent3.routes.schemas import (
@@ -51,6 +52,52 @@ def build_router() -> APIRouter:
                 event.model_dump(mode="json") for event in store.list_events(thread_id)
             ],
         }
+
+    @router.get("/threads/{thread_id}/export.md")
+    def export_thread_markdown(thread_id: str, request: Request) -> Response:
+        _, store = ctx(request)
+        thread = store.get_thread(thread_id)
+        if thread is None:
+            raise HTTPException(status_code=404, detail="thread not found")
+        events = store.list_events(thread_id)
+        lines: list[str] = [
+            f"# {thread.title or 'Design Thread'}",
+            "",
+            f"- **Thread ID**: `{thread.id}`",
+            f"- **Project ID**: `{thread.project_id}`",
+            f"- **Created**: `{thread.created_at}`",
+            f"- **Updated**: `{thread.updated_at}`",
+            "",
+            "---",
+            "",
+        ]
+        for ev in events:
+            p = ev.payload if isinstance(ev.payload, dict) else {}
+            if ev.type == "user_message":
+                text = str(p.get("text") or p.get("content") or "").strip()
+                if text:
+                    lines.extend([f"## User ({ev.created_at})", "", text, ""])
+            elif ev.type == "assistant_message":
+                text = str(p.get("text") or p.get("content") or "").strip()
+                if text:
+                    lines.extend([f"## Assistant ({ev.created_at})", "", text, ""])
+            elif ev.type == "tool_call":
+                tool = str(p.get("tool") or p.get("name") or "tool")
+                lines.append(f"- **Tool Call**: `{tool}`")
+            elif ev.type == "tool_result":
+                tool = str(p.get("tool") or p.get("name") or "tool")
+                status = "ok" if p.get("ok", True) else "error"
+                summary = str(p.get("summary") or p.get("message") or "").strip()[:240]
+                lines.append(f"- **Tool Result** (`{tool}`, {status}): {summary}")
+        md = "\n".join(lines).rstrip() + "\n"
+        slug = re.sub(r"[^A-Za-z0-9._-]+", "_", (thread.title or "thread")).strip("._-") or "thread"
+        return Response(
+            content=md.encode("utf-8"),
+            media_type="text/markdown; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{slug[:64]}.md"',
+            },
+        )
 
     @router.get("/threads/{thread_id}/trace")
     def thread_trace(thread_id: str, request: Request) -> dict[str, Any]:

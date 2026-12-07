@@ -1,5 +1,5 @@
-# Optional Linux native headless OpenVSP 3.55.0 + OpenMP multi-core VSPAERO Sidecar.
-# Implements the isolated compute backend for NativeOpenVspExecutor (EngineExecutor Port).
+# Linux native headless OpenVSP 3.55.0 + OpenMP multi-core VSPAERO + STEPCode Sidecar.
+# Implements the isolated compute backend for NativeOpenVspExecutor and native CAD export.
 
 FROM python:3.12-slim AS builder
 
@@ -7,6 +7,8 @@ ARG BUILD_JOBS=8
 ARG HTTP_PROXY
 ARG HTTPS_PROXY
 ARG NO_PROXY
+ARG STEPCODE_URL=https://github.com/OpenVSP/OpenVSP/raw/OpenVSP_3.55.0/Libraries/stepcode-4897d6118a9b.zip
+ARG STEPCODE_SHA256=f0cb11641d5b6d6b4e277443449974698e58f673c48d9443885e13e7faf2088d
 
 ENV DEBIAN_FRONTEND=noninteractive \
     CMAKE_BUILD_PARALLEL_LEVEL=${BUILD_JOBS} \
@@ -23,12 +25,23 @@ WORKDIR /src
 COPY Libraries/ Libraries/
 COPY src/cmake/VSP_Version.cmake src/cmake/
 
+# Fetch pinned upstream OpenVSP 3.55.0 STEPCode archive (AP203) with SHA-256 check.
+RUN python3 -c "import hashlib, pathlib, urllib.request; \
+dst = pathlib.Path('/src/Libraries/stepcode-4897d6118a9b.zip'); \
+req = urllib.request.Request('${STEPCODE_URL}', headers={'User-Agent': 'WebVSP-Builder/1.0'}); \
+data = urllib.request.urlopen(req, timeout=120).read(); \
+got = hashlib.sha256(data).hexdigest(); \
+assert got == '${STEPCODE_SHA256}', f'STEPCode SHA-256 mismatch: {got}'; \
+dst.write_bytes(data); \
+print('Verified STEPCode archive:', len(data), 'bytes')"
+
 RUN --mount=type=cache,target=/root/.cache/ccache \
     cmake -S Libraries -B /build/libs -G Ninja \
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_C_COMPILER_LAUNCHER=ccache \
         -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
         -DVSP_NO_GRAPHICS=ON \
+        -DVSP_NO_STEP=OFF \
         -DVSP_USE_SYSTEM_LIBXML2=ON \
     && cmake --build /build/libs -j ${BUILD_JOBS}
 
@@ -41,6 +54,7 @@ RUN --mount=type=cache,target=/root/.cache/ccache \
         -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
         -DVSP_LIBRARY_PATH=/build/libs \
         -DVSP_NO_GRAPHICS=ON \
+        -DVSP_NO_STEP=OFF \
         -DVSP_NO_VSPAERO=OFF \
         -DVSP_NO_VSPAERO_OPT=ON \
         -DVSP_NO_API_WRAPPERS=ON \
@@ -66,7 +80,7 @@ RUN --mount=type=cache,target=/root/.cache/ccache \
         /src/src/geom_api/vsp_python.i; \
     LIBS="$(tr '\n' ' ' < /build/vsp/api/liblist.txt)"; \
     ccache g++ -O2 -std=c++17 -shared -fPIC \
-        -DVSP_NO_GRAPHICS -DWEBVSP_PRODUCTION_BUILD \
+        -DVSP_NO_GRAPHICS -DSC_STATIC -DWEBVSP_PRODUCTION_BUILD \
         -I"${PY_INC}" -I"${NP_INC}" \
         -I/build/vsp/api/include \
         -I/src/src/geom_api -I/src/src/util_api -I/src/src/geom_core -I/src/src/util \
@@ -82,7 +96,16 @@ RUN --mount=type=cache,target=/root/.cache/ccache \
     cp /build/vsp/vsp_aero/Adb2Load/vsploads /usr/local/bin/vsploads; \
     chmod 0755 /usr/local/bin/vspaero /usr/local/bin/vsploads; \
     ldd /usr/local/bin/vspaero | grep -i gomp; \
-    PYTHONPATH=/opt/openvsp python3 -c 'import openvsp as vsp; print("OpenVSP native:", vsp.GetVSPVersion())'
+    PYTHONPATH=/opt/openvsp python3 -c "import pathlib, openvsp as vsp; \
+print('OpenVSP native:', vsp.GetVSPVersion()); \
+vsp.AddGeom('WING'); vsp.Update(); \
+p = pathlib.Path('/tmp/selftest.stp'); \
+vsp.ExportFile(str(p), 0, vsp.EXPORT_STEP); \
+txt = p.read_text(encoding='utf-8', errors='replace'); \
+assert txt.startswith('ISO-10303-21;') and 'B_SPLINE_SURFACE_WITH_KNOTS' in txt and 'END-ISO-10303-21;' in txt, 'STEP self-test failed'; \
+p.unlink(); \
+pathlib.Path('/opt/openvsp/.step_enabled').write_text('ap203\n', encoding='utf-8'); \
+print('Verified native STEP AP203 export:', len(txt), 'bytes')"
 
 FROM python:3.12-slim AS runtime
 
@@ -94,7 +117,10 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     PYTHONPATH=/opt/openvsp:/opt/vspkit:/app \
     WEBVSP_NATIVE_WORKER_PORT=8099 \
-    WEBVSP_NATIVE_CACHE_DIR=/tmp/vsp-worker-cache
+    WEBVSP_NATIVE_CACHE_DIR=/tmp/vsp-worker-cache \
+    WEBVSP_NATIVE_RUNS_DIR=/tmp/vsp-worker-runs \
+    WEBVSP_NATIVE_MAX_CONCURRENCY=2 \
+    WEBVSP_NATIVE_CACHE_MAX_BYTES=2147483648
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libgomp1 libxml2 \
@@ -108,13 +134,16 @@ COPY --from=builder /usr/local/bin/vsploads /usr/local/bin/vsploads
 COPY --from=builder /opt/openvsp /opt/openvsp
 
 WORKDIR /app
-COPY --chown=webvsp:webvsp web/frontend/src/python/python/ /opt/vspkit/
-COPY --chown=webvsp:webvsp examples/scripts/python_scripts/Constants.py /opt/vspkit/Constants.py
-COPY --chown=webvsp:webvsp agent/native_worker/ /app/native_worker/
+COPY web/frontend/src/python/python/ /opt/vspkit/
+COPY examples/scripts/python_scripts/Constants.py /opt/vspkit/Constants.py
+COPY agent/native_worker/ /app/native_worker/
 
-RUN mkdir -p /tmp/vsp-worker-cache \
-    && chown -R webvsp:webvsp /tmp/vsp-worker-cache /app /opt/openvsp /opt/vspkit \
-    && chmod -R a+rX /app /opt/openvsp /opt/vspkit
+# Keep code/binaries root-owned and read-only for webvsp; only temp cache and per-job runs are writable.
+RUN mkdir -p /tmp/vsp-worker-cache /tmp/vsp-worker-runs \
+    && chown -R root:root /app /opt/openvsp /opt/vspkit \
+    && chmod -R a+rX,go-w /app /opt/openvsp /opt/vspkit \
+    && chown -R webvsp:webvsp /tmp/vsp-worker-cache /tmp/vsp-worker-runs \
+    && chmod 0700 /tmp/vsp-worker-cache /tmp/vsp-worker-runs
 
 USER webvsp
 EXPOSE 8099

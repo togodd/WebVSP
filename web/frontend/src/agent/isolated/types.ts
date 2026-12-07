@@ -503,6 +503,8 @@ export interface NativeAnalysisOptions {
   fea_structure_id?: string
   inputs?: Record<string, { type: 'int' | 'double' | 'string'; values: (string | number)[] }>
   export_format?: 'iges' | 'stl' | 'obj' | 'degen_geom' | 'svg' | 'dxf' | 'cart3d' | 'gmsh' | 'plot3d' | 'selig_airfoil' | 'iges_stitch' | 'bem'
+  export_options?: Record<string, unknown>
+  file_stem?: string
   prop_id?: string
   set?: number
   stability_mode?: '6dof' | 'pitch' | 'adjoint' | 'roll_rate' | 'pitch_rate' | 'yaw_rate'

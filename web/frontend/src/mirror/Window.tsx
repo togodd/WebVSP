@@ -359,6 +359,10 @@ export function MirrorMenuBar() {
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || isTextOrUtility(e.target) || !geomCommandsAvailable()) return
+      // StudioApp owns unified Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y dual-layer undo/redo.
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key.toLowerCase() === 'z' || e.key.toLowerCase() === 'y')) {
+        return
+      }
       const sc = shortcutOf(e)
       if (!sc) return
       const hit = flat.find((f) => f.node.item.sc === sc && !(f.node.item.flags & (MENU.INACTIVE | MENU.SUBMENU)))

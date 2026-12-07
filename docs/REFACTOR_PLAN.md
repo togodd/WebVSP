@@ -41,7 +41,7 @@
 3. **巨型“上帝文件”**：
    - [engine.cpp](../web/wasm/engine/engine.cpp)：**7,361 行**单文件（混杂任务队列、VSPM 网格序列化、指纹监控、Live API 桥、建模写入、测试注入桩）。
    - [isolatedSweep.ts](../web/frontend/src/agent/isolatedSweep.ts)：**1,624 行**，名为 sweep 实则塞入 5 套独立隔离 Worker 管线（`sweep`/`design`/`inspect`/`preview`/`blank`），且第 72 行存在重复联合类型 `'ghost_panel_redirect' | 'ghost_panel_redirect'`。
-   - `design_tools.py`（1,504 行，已合并至 [design/tools.py](../agent/backend/app/agent3/design/tools.py)）、`engineering_tools.py`（1,240 行，已合并至 [design/tools.py](../agent/backend/app/agent3/design/tools.py)）、[Viewport.tsx](../web/frontend/src/viewport/Viewport.tsx)（1,072 行）、[Workbench.tsx](../web/frontend/src/agent/workbench/Workbench.tsx)（899 行、25+ 个 `useState` 与 `any[]`）、[Widgets.tsx](../web/frontend/src/mirror/Widgets.tsx)（870 行）、[agent3/api.py](../agent/backend/app/agent3/api.py)（863 行）、[wasmEngine.ts](../web/frontend/src/api/wasmEngine.ts)（827 行）、[agent3/store.py](../agent/backend/app/agent3/store.py)（789 行）、[index.css](../web/frontend/src/index.css)（781 行）、[WorkspacePanel.tsx](../web/frontend/src/workspace/WorkspacePanel.tsx)（711 行）。
+   - `design_tools.py`（1,504 行，已合并至 [design/tools.py](../agent/backend/app/agent3/design/tools.py)）、`engineering_tools.py`（1,240 行，已合并至 [design/tools.py](../agent/backend/app/agent3/design/tools.py)）、`Viewport.tsx`（原 1,072 行，现已迁至 [StudioViewport.tsx](../web/frontend/src/features/viewport/StudioViewport.tsx)）、`Workbench.tsx`（原 899 行，现已迁至 [CopilotPanel.tsx](../web/frontend/src/features/copilot/CopilotPanel.tsx)）、[Widgets.tsx](../web/frontend/src/mirror/Widgets.tsx)（870 行）、[agent3/api.py](../agent/backend/app/agent3/api.py)（863 行）、[wasmEngine.ts](../web/frontend/src/api/wasmEngine.ts)（827 行）、[agent3/store.py](../agent/backend/app/agent3/store.py)（789 行）、[index.css](../web/frontend/src/index.css)（781 行）、`WorkspacePanel.tsx`（原 711 行，现已迁至 [BranchFilesList.tsx](../web/frontend/src/features/outliner/BranchFilesList.tsx)）。
 4. **脚本、文档与部署配置泛滥**：
    - `web/frontend/scripts/` 扁平堆放 **71 个文件**（构建脚本、18 个 Python 单元测试、浏览器冒烟测试、15+ 一次性审计/彩排脚本混在一起）。
    - `docs/trace-observability/` 堆放 **32 个文件**（历史实验报告、脚本化假 Provider、案例 JSON）；[agent/docs/concept-design-agent-review.zh-CN.md](trace-observability/README.md) 为 11-24 已大部分修复的历史审查快照。
@@ -163,7 +163,7 @@ flowchart TD
 - **目标**：收尾既有架构治理池中最关键的两个运行一致性问题。
 - **涉及文件**：
   - [agent/backend/app/agent3/api.py](../agent/backend/app/agent3/api.py)、[agent/backend/app/agent3/models.py](../agent/backend/app/agent3/models.py)
-  - [web/frontend/src/agent/workbench/Workbench.tsx](../web/frontend/src/agent/workbench/Workbench.tsx)、[web/frontend/src/agent/workbench/transcript.ts](../web/frontend/src/agent/workbench/transcript.ts)
+  - [agentStore.ts](../web/frontend/src/domain/agent/agentStore.ts)、[projectConversationTurns.ts](../web/frontend/src/domain/projection/projectConversationTurns.ts)（历史 `Workbench.tsx` / `transcript.ts` 已在 Studio v4.1 迁移）
   - [web/frontend/src/api/workspaceFiles.ts](../web/frontend/src/api/workspaceFiles.ts)、[web/frontend/src/api/wasmEngine.ts](../web/frontend/src/api/wasmEngine.ts)
 - **改动细则**：
   - 在共享契约中明确列出所有 SSE 事件类型，确保实时流、断线重连、刷新重放三者行为完全一致，且向后兼容旧数据库事件行。
@@ -230,7 +230,7 @@ flowchart TD
 - **验收**：单文件不超过 ~350 行；`npm run typecheck && npm run check:cycles && npm run lint && npm test` 全绿。
 
 #### `WP-13` 重构 `AgentWorkbench`（899 行）并消除 `any` 与状态膨胀
-- **目标**：拆分 [Workbench.tsx](../web/frontend/src/agent/workbench/Workbench.tsx)，消除 ~25 个平铺 `useState` 与 `any[]` 类型漏洞。
+- **目标**：拆分原 `Workbench.tsx`（现由 [CopilotPanel.tsx](../web/frontend/src/features/copilot/CopilotPanel.tsx) 与 [agentStore.ts](../web/frontend/src/domain/agent/agentStore.ts) 承接），消除 ~25 个平铺 `useState` 与 `any[]` 类型漏洞。
 - **目标结构**（`web/frontend/src/agent/workbench/`）：
   - `useAgentThread.ts`：封装线程切换、SSE 订阅、游标管理、发送幂等与重连逻辑
   - `ThreadHeader.tsx`：线程切换/重命名/删除/状态栏

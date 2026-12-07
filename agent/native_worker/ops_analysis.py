@@ -47,7 +47,171 @@ EXPORT_TYPES: dict[str, int] = {
     "iges_stitch": getattr(vsp, "EXPORT_IGES_STITCH", 26),
     "bem": getattr(vsp, "EXPORT_BEM", 15),
     "step": getattr(vsp, "EXPORT_STEP", 12),
+    "step_stitch": getattr(vsp, "EXPORT_STEP_STITCH", 25),
 }
+
+_EXPORT_EXT: dict[str, str] = {
+    "step": "stp",
+    "step_stitch": "stp",
+    "iges": "igs",
+    "iges_stitch": "igs",
+    "stl": "stl",
+    "obj": "obj",
+    "svg": "svg",
+    "dxf": "dxf",
+    "cart3d": "tri",
+    "gmsh": "msh",
+    "plot3d": "p3d",
+    "selig_airfoil": "dat",
+    "bem": "bem",
+}
+
+_LEN_UNITS: dict[str, int] = {
+    "mm": getattr(vsp, "LEN_MM", 0),
+    "cm": getattr(vsp, "LEN_CM", 1),
+    "m": getattr(vsp, "LEN_M", 2),
+    "in": getattr(vsp, "LEN_IN", 3),
+    "ft": getattr(vsp, "LEN_FT", 4),
+    "yd": getattr(vsp, "LEN_YD", 5),
+}
+
+_LABEL_DELIMS: dict[str, int] = {
+    "comma": getattr(vsp, "DELIM_COMMA", 0),
+    "underscore": getattr(vsp, "DELIM_USCORE", 1),
+    "space": getattr(vsp, "DELIM_SPACE", 2),
+    "none": getattr(vsp, "DELIM_NONE", 3),
+}
+
+_STEP_REPS: dict[str, int] = {
+    "shell": getattr(vsp, "STEP_SHELL", 0),
+    "brep": getattr(vsp, "STEP_BREP", 1),
+}
+
+
+def _set_container_parm(container_id: str, group: str, name: str, value: float) -> bool:
+    if not container_id:
+        return False
+    pid = vsp.FindParm(container_id, name, group)
+    if not pid:
+        return False
+    vsp.SetParmVal(pid, float(value))
+    return True
+
+
+def _resolve_enum(raw: Any, mapping: dict[str, int], field_name: str) -> int:
+    if isinstance(raw, bool):
+        raise ValueError(f"Invalid enum value for {field_name}")
+    if isinstance(raw, int):
+        return raw
+    if isinstance(raw, str):
+        key = raw.strip().lower()
+        if key in mapping:
+            return mapping[key]
+    raise ValueError(f"Unsupported {field_name}: {raw}")
+
+
+def _apply_export_options(fmt: str, opts: dict[str, Any]) -> dict[str, Any]:
+    if not opts:
+        return {}
+    applied: dict[str, Any] = {}
+    veh_id = vsp.FindContainer("Vehicle", 0)
+
+    def _bool_val(v: Any) -> float:
+        return 1.0 if bool(v) else 0.0
+
+    if fmt in ("step", "iges"):
+        group = "STEPSettings" if fmt == "step" else "IGESSettings"
+        if "len_unit" in opts and opts["len_unit"] is not None:
+            unit_code = _resolve_enum(opts["len_unit"], _LEN_UNITS, "len_unit")
+            if _set_container_parm(veh_id, group, "LenUnit", unit_code):
+                applied["len_unit"] = opts["len_unit"]
+        if fmt == "step" and "tolerance" in opts and opts["tolerance"] is not None:
+            tol = float(opts["tolerance"])
+            if not finite(tol) or tol <= 0 or tol > 1e6:
+                raise ValueError("Invalid STEP tolerance")
+            if _set_container_parm(veh_id, group, "Tolerance", tol):
+                applied["tolerance"] = tol
+        if "to_cubic_tol" in opts and opts["to_cubic_tol"] is not None:
+            tol = float(opts["to_cubic_tol"])
+            if not finite(tol) or tol <= 0 or tol > 1e6:
+                raise ValueError("Invalid to_cubic_tol")
+            if _set_container_parm(veh_id, group, "ToCubicTol", tol):
+                applied["to_cubic_tol"] = tol
+        if "label_delim" in opts and opts["label_delim"] is not None:
+            delim = _resolve_enum(opts["label_delim"], _LABEL_DELIMS, "label_delim")
+            if _set_container_parm(veh_id, group, "LabelDelim", delim):
+                applied["label_delim"] = opts["label_delim"]
+        bool_map = {
+            "split_surfs": "SplitSurfs",
+            "split_subsurfs": "SplitSubSurfs",
+            "to_cubic": "ToCubic",
+            "trim_te": "TrimTE",
+            "merge_le_te": "MergeLETE",
+            "export_prop_main_surf": "ExportPropMainSurf",
+            "label_id": "LabelID",
+            "label_name": "LabelName",
+            "label_surf_no": "LabelSurfNo",
+            "label_split_no": "LabelSplitNo",
+            "label_airfoil_part": "LabelAirfoilPart",
+        }
+        if fmt == "step":
+            bool_map["merge_points"] = "MergePoints"
+        for opt_key, parm_name in bool_map.items():
+            if opt_key in opts and opts[opt_key] is not None:
+                if _set_container_parm(veh_id, group, parm_name, _bool_val(opts[opt_key])):
+                    applied[opt_key] = bool(opts[opt_key])
+    elif fmt in ("step_stitch", "iges_stitch"):
+        isect_id = vsp.FindContainer("IntersectSettings", 0)
+        group = "ExportIntersect"
+        if "len_unit" in opts and opts["len_unit"] is not None:
+            unit_code = _resolve_enum(opts["len_unit"], _LEN_UNITS, "len_unit")
+            if _set_container_parm(isect_id, group, "CADLenUnit", unit_code):
+                applied["len_unit"] = opts["len_unit"]
+        if fmt == "step_stitch" and "tolerance" in opts and opts["tolerance"] is not None:
+            tol = float(opts["tolerance"])
+            if not finite(tol) or tol <= 0 or tol > 1e6:
+                raise ValueError("Invalid STEP tolerance")
+            if _set_container_parm(isect_id, group, "STEPTol", tol):
+                applied["tolerance"] = tol
+        if fmt == "step_stitch" and "step_representation" in opts and opts["step_representation"] is not None:
+            rep = _resolve_enum(opts["step_representation"], _STEP_REPS, "step_representation")
+            if _set_container_parm(isect_id, group, "STEPRepresentation", rep):
+                applied["step_representation"] = opts["step_representation"]
+        if "to_cubic" in opts and opts["to_cubic"] is not None:
+            if _set_container_parm(isect_id, group, "DemoteSurfsCubicFlag", _bool_val(opts["to_cubic"])):
+                applied["to_cubic"] = bool(opts["to_cubic"])
+        if "to_cubic_tol" in opts and opts["to_cubic_tol"] is not None:
+            tol = float(opts["to_cubic_tol"])
+            if not finite(tol) or tol <= 0 or tol > 1e6:
+                raise ValueError("Invalid to_cubic_tol")
+            if _set_container_parm(isect_id, group, "CubicSurfTolerance", tol):
+                applied["to_cubic_tol"] = tol
+        if "label_delim" in opts and opts["label_delim"] is not None:
+            delim = _resolve_enum(opts["label_delim"], _LABEL_DELIMS, "label_delim")
+            if _set_container_parm(isect_id, group, "CADLabelDelim", delim):
+                applied["label_delim"] = opts["label_delim"]
+        for opt_key, parm_name in (
+            ("label_id", "CADLabelID"),
+            ("label_name", "CADLabelName"),
+            ("label_surf_no", "CADLabelSurfNo"),
+            ("label_split_no", "CADLabelSplitNo"),
+        ):
+            if opt_key in opts and opts[opt_key] is not None:
+                if _set_container_parm(isect_id, group, parm_name, _bool_val(opts[opt_key])):
+                    applied[opt_key] = bool(opts[opt_key])
+    elif fmt == "stl":
+        group = "STLSettings"
+        for opt_key, parm_name in (
+            ("multi_solid", "MultiSolid"),
+            ("export_prop_main_surf", "ExportPropMainSurf"),
+        ):
+            if opt_key in opts and opts[opt_key] is not None:
+                if _set_container_parm(veh_id, group, parm_name, _bool_val(opts[opt_key])):
+                    applied[opt_key] = bool(opts[opt_key])
+
+    if applied:
+        vsp.Update()
+    return applied
 
 _INERTIA_KEYS = ("Ixx", "Iyy", "Izz", "Ixy", "Ixz", "Iyz")
 
@@ -252,7 +416,7 @@ def run_generic_analysis(snapshot_sha: str, options: dict[str, Any], workdir: Pa
     results: dict[str, Any] | None = None
 
     if kind == "export_cad" and options.get("export_format") != "degen_geom":
-        fmt = str(options.get("export_format") or "stl")
+        fmt = str(options.get("export_format") or "stl").lower()
         export_type = EXPORT_TYPES.get(fmt)
         export_set = int(options.get("set") if options.get("set") is not None else 0)
         if export_type is None or export_set < 0:
@@ -265,9 +429,27 @@ def run_generic_analysis(snapshot_sha: str, options: dict[str, Any], workdir: Pa
             if vsp.GetBEMPropID() != prop_id:
                 raise ValueError("Native BEM propeller binding did not read back")
             eff_inputs["PropID"] = prop_id
-        out_file = workdir / f"model.{fmt}"
+        export_opts = options.get("export_options") or {}
+        if not isinstance(export_opts, dict):
+            raise ValueError("export_options must be an object")
+        applied_opts = _apply_export_options(fmt, export_opts)
+        stem = re.sub(r"[^A-Za-z0-9._-]+", "_", str(options.get("file_stem") or "model")).strip("._-") or "model"
+        ext = _EXPORT_EXT.get(fmt, fmt)
+        out_file = workdir / f"{stem}.{ext}"
         vsp.ExportFile(str(out_file), export_set, export_type)
+        if fmt in ("step", "step_stitch"):
+            if not out_file.is_file() or out_file.stat().st_size == 0:
+                raise ValueError(
+                    "Native STEP export produced no output (verify STEPCode is compiled into vsp-worker and the selected set contains exportable geometry)."
+                )
+            head = out_file.read_bytes()[:4096].decode("utf-8", errors="replace")
+            tail = out_file.read_bytes()[-512:].decode("utf-8", errors="replace")
+            if not head.lstrip().startswith("ISO-10303-21;") or "END-ISO-10303-21;" not in tail:
+                raise ValueError("Native STEP output failed ISO-10303-21 structural verification")
         eff_inputs["Set"] = export_set
+        eff_inputs["Format"] = fmt
+        if applied_opts:
+            eff_inputs["ExportOptions"] = applied_opts
     else:
         if kind == "fea_mesh":
             struct_id = options.get("fea_structure_id")
@@ -294,8 +476,13 @@ def run_generic_analysis(snapshot_sha: str, options: dict[str, Any], workdir: Pa
             raw_inputs["ExportBEMFlag"] = {"type": "int", "values": [1]}
             raw_inputs.setdefault("BEMFileName", {"type": "string", "values": ["/work/blade_element.bem"]})
         if kind == "export_cad":
-            raw_inputs["WriteCSVFlag"] = {"type": "int", "values": [1]}
-            raw_inputs["WriteMFileFlag"] = {"type": "int", "values": [0]}
+            export_opts = options.get("export_options") or {}
+            write_csv = 1 if export_opts.get("write_csv", True) else 0
+            write_m = 1 if export_opts.get("write_m", False) else 0
+            if not write_csv and not write_m:
+                write_csv = 1
+            raw_inputs["WriteCSVFlag"] = {"type": "int", "values": [write_csv]}
+            raw_inputs["WriteMFileFlag"] = {"type": "int", "values": [write_m]}
             if options.get("set") is not None:
                 raw_inputs["Set"] = {"type": "int", "values": [int(options["set"])]}
 

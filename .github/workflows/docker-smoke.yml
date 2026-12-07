@@ -75,6 +75,15 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: .
+          file: deploy/docker/vsp-worker.Dockerfile
+          tags: webvsp-native-worker:ci
+          push: false
+          load: true
+          cache-from: type=gha,scope=vsp-worker
+          cache-to: type=gha,mode=max,scope=vsp-worker
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
           target: runtime
           push: false
           load: true
@@ -93,6 +102,7 @@ jobs:
         env:
           WEBVSP_WEB_IMAGE: webvsp:ci
           WEBVSP_AGENT_IMAGE: webvsp-agent:ci
+          WEBVSP_NATIVE_WORKER_IMAGE: webvsp-native-worker:ci
           WEBVSP_PORT: '8090'
         run: |
           export WEBVSP_AGENT_DATA_DIR="$RUNNER_TEMP/webvsp-data"
@@ -104,6 +114,7 @@ jobs:
           ./deploy/docker/smoke.sh
           node deploy/docker/browser-smoke.mjs
           WEBVSP_TEST_PAGE=http://127.0.0.1:8090 WEBVSP_TEST_PROD=1 node web/frontend/scripts/e2e/e2e-modeling-interop.mjs
+          WEBVSP_TEST_PAGE=http://127.0.0.1:8090 WEBVSP_TEST_PROD=1 node web/frontend/scripts/e2e/e2e-studio-agent-contracts.mjs
       - name: Stop smoke services
         if: always()
         run: docker compose -p webvsp-ci down

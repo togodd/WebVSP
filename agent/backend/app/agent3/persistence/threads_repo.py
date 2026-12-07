@@ -102,13 +102,87 @@ class ThreadsRepo:
             connection.execute(
                 "DELETE FROM a3_approvals WHERE thread_id = ?", (thread_id,)
             )
-            try:
-                connection.execute(
-                    "DELETE FROM a3_thread_attachments WHERE thread_id = ?", (thread_id,)
-                )
-            except sqlite3.OperationalError:
-                pass  # No attachment has ever been created in this store.
+            connection.execute(
+                "DELETE FROM a3_grants WHERE thread_id = ?", (thread_id,)
+            )
+            for stmt in (
+                "DELETE FROM a3_thread_attachments WHERE thread_id = ?",
+                "DELETE FROM a3_task_usage WHERE task_id IN (SELECT id FROM a3_engineering_tasks WHERE thread_id = ?)",
+                "DELETE FROM a3_task_receipts WHERE task_id IN (SELECT id FROM a3_engineering_tasks WHERE thread_id = ?)",
+                "DELETE FROM a3_task_questions WHERE run_id IN (SELECT id FROM a3_runs WHERE thread_id = ?)",
+                "DELETE FROM a3_engineering_tasks WHERE thread_id = ?",
+            ):
+                try:
+                    connection.execute(stmt, (thread_id,))
+                except sqlite3.OperationalError:
+                    pass  # Lazy table has never been created in this store.
             connection.execute("DELETE FROM a3_threads WHERE id = ?", (thread_id,))
+
+    def delete_project_data(self, project_id: str) -> list[str]:
+        """Remove all agent3 project-scoped records after verifying no thread is running."""
+        with closing(self._connect(load_vec=False)) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            rows = connection.execute(
+                "SELECT t.id AS id, t.status AS phase, r.status AS owner "
+                "FROM a3_threads t LEFT JOIN a3_runs r ON t.active_run_id = r.id "
+                "WHERE t.project_id = ?",
+                (project_id,),
+            ).fetchall()
+            for row in rows:
+                if row["phase"] in {
+                    "queued",
+                    "running",
+                    "waiting_approval",
+                    "waiting_question",
+                } or row["owner"] in {"queued", "running", "waiting_approval"}:
+                    raise RunEnqueueConflict(
+                        "PROJECT_RUNNING", "项目下仍有运行中的会话；请先停止后再删除"
+                    )
+            thread_ids = [str(row["id"]) for row in rows]
+            for tid in thread_ids:
+                connection.execute("DELETE FROM a3_events WHERE thread_id = ?", (tid,))
+                connection.execute("DELETE FROM a3_run_audit WHERE thread_id = ?", (tid,))
+                connection.execute(
+                    "DELETE FROM a3_run_hosts WHERE run_id IN (SELECT id FROM a3_runs WHERE thread_id = ?)",
+                    (tid,),
+                )
+                connection.execute("DELETE FROM a3_runs WHERE thread_id = ?", (tid,))
+                connection.execute("DELETE FROM a3_approvals WHERE thread_id = ?", (tid,))
+                for stmt in (
+                    "DELETE FROM a3_thread_attachments WHERE thread_id = ?",
+                    "DELETE FROM a3_task_usage WHERE task_id IN (SELECT id FROM a3_engineering_tasks WHERE thread_id = ?)",
+                    "DELETE FROM a3_task_receipts WHERE task_id IN (SELECT id FROM a3_engineering_tasks WHERE thread_id = ?)",
+                    "DELETE FROM a3_task_questions WHERE run_id IN (SELECT id FROM a3_runs WHERE thread_id = ?)",
+                    "DELETE FROM a3_engineering_tasks WHERE thread_id = ?",
+                ):
+                    try:
+                        connection.execute(stmt, (tid,))
+                    except sqlite3.OperationalError:
+                        pass
+                connection.execute("DELETE FROM a3_threads WHERE id = ?", (tid,))
+            # Delete project-scoped knowledge/skills/memory/assets/grants/policy (never builtins)
+            if project_id not in {"reference", "builtin"}:
+                try:
+                    connection.execute(
+                        "DELETE FROM a3_knowledge_fts WHERE rowid IN (SELECT rowid FROM a3_knowledge_chunks WHERE project_id = ?)",
+                        (project_id,),
+                    )
+                except sqlite3.OperationalError:
+                    pass
+                for table in (
+                    "a3_knowledge_chunks",
+                    "a3_knowledge_sources",
+                    "a3_skills",
+                    "a3_memory",
+                    "a3_assets",
+                    "a3_grants",
+                    "a3_permission_policy",
+                ):
+                    try:
+                        connection.execute(f"DELETE FROM {table} WHERE project_id = ?", (project_id,))
+                    except sqlite3.OperationalError:
+                        pass
+            return thread_ids
 
     def set_thread_status(self, thread_id: str, status: str) -> None:
         with self._connect() as connection:

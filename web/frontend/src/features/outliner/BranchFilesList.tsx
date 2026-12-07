@@ -35,11 +35,21 @@ export function BranchFilesList({ filter }: { filter: string }) {
   const refresh = useWorkspaceFiles((s) => s.refresh)
   const download = useWorkspaceFiles((s) => s.download)
   const remove = useWorkspaceFiles((s) => s.remove)
+  const mkdir = useWorkspaceFiles((s) => s.mkdir)
+  const rename = useWorkspaceFiles((s) => s.rename)
   const persistState = useWorkspacePersistence((s) => s.state)
   const persistError = useWorkspacePersistence((s) => s.error)
   const associatedPath = useModelAssociation((s) => s.path)
+  const tree = useStore((s) => s.tree)
   const run = useStore((s) => s.run)
   const uploadInput = useRef<HTMLInputElement>(null)
+
+  const [creatingDir, setCreatingDir] = useState(false)
+  const [newDirName, setNewDirName] = useState('')
+  const [renamingPath, setRenamingPath] = useState<string | null>(null)
+  const [renameDraft, setRenameDraft] = useState('')
+  const [confirmDeleteFile, setConfirmDeleteFile] = useState<WorkspaceFile | null>(null)
+  const [confirmOpenVsp3, setConfirmOpenVsp3] = useState<WorkspaceFile | null>(null)
 
   const [preview, setPreview] = useState<{
     name: string
@@ -65,17 +75,39 @@ export function BranchFilesList({ filter }: { filter: string }) {
     [files, filter, sort, descending],
   )
 
+  const breadcrumbs = useMemo(() => {
+    const parts = root === WORKSPACE_ROOT ? [] : root.slice(WORKSPACE_ROOT.length + 1).split('/').filter(Boolean)
+    const items: Array<{ label: string; path: string }> = [{ label: '/work', path: WORKSPACE_ROOT }]
+    let acc = WORKSPACE_ROOT
+    for (const part of parts) {
+      acc = `${acc}/${part}`
+      items.push({ label: part, path: acc })
+    }
+    return items
+  }, [root])
+
+  const doOpenVsp3 = (file: WorkspaceFile) => {
+    setConfirmOpenVsp3(null)
+    void run(async () => {
+      await openWorkspaceModel(file.path)
+      useCandidateApply.getState().clearUndo()
+      useCandidateView.getState().clear()
+    })
+  }
+
   const openFile = (file: WorkspaceFile) => {
     if (file.isDir) {
+      setConfirmDeleteFile(null)
+      setConfirmOpenVsp3(null)
       void enter(file.path)
       return
     }
     if (file.ext === 'vsp3') {
-      void run(async () => {
-        await openWorkspaceModel(file.path)
-        useCandidateApply.getState().clearUndo()
-        useCandidateView.getState().clear()
-      })
+      if (tree?.dirty && (tree.geoms.length > 0)) {
+        setConfirmOpenVsp3(file)
+        return
+      }
+      doOpenVsp3(file)
       return
     }
     if (file.ext === 'adb') {
@@ -121,14 +153,61 @@ export function BranchFilesList({ filter }: { filter: string }) {
     }
   }
 
+  const handleCreateDir = async () => {
+    if (!newDirName.trim()) {
+      setCreatingDir(false)
+      return
+    }
+    const ok = await mkdir(newDirName)
+    if (ok) {
+      setNewDirName('')
+      setCreatingDir(false)
+    }
+  }
+
+  const handleRenameSubmit = async (file: WorkspaceFile) => {
+    if (!renameDraft.trim() || renameDraft.trim() === file.name) {
+      setRenamingPath(null)
+      return
+    }
+    const ok = await rename(file, renameDraft)
+    if (ok) setRenamingPath(null)
+  }
+
   const statusMsg = renderWorkspaceMessage(message)
 
   return (
     <>
       <div className="files-bar">
-        <span className="files-path" title={root}>
-          {root === WORKSPACE_ROOT ? '/work' : root}
-        </span>
+        <div
+          className="files-path"
+          data-testid="files-breadcrumbs"
+          title={root}
+          style={{ display: 'flex', alignItems: 'center', gap: 2, overflow: 'hidden', flex: 1, minWidth: 0 }}
+        >
+          {breadcrumbs.map((crumb, idx) => (
+            <span key={crumb.path} style={{ display: 'inline-flex', alignItems: 'center', gap: 2, minWidth: 0 }}>
+              {idx > 0 && <span style={{ opacity: 0.45 }}>/</span>}
+              <button
+                type="button"
+                onClick={() => void enter(crumb.path)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: 'inherit',
+                  padding: 0,
+                  cursor: 'pointer',
+                  fontSize: 'inherit',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {crumb.label}
+              </button>
+            </span>
+          ))}
+        </div>
         <div className="outliner-tools">
           {root !== WORKSPACE_ROOT && (
             <button
@@ -140,6 +219,15 @@ export function BranchFilesList({ filter }: { filter: string }) {
               ↑
             </button>
           )}
+          <button
+            type="button"
+            className="file-act-btn"
+            data-testid="files-new-folder-btn"
+            title={zh ? '新建文件夹' : 'New folder'}
+            onClick={() => setCreatingDir((v) => !v)}
+          >
+            ⊞
+          </button>
           <button
             type="button"
             className="file-act-btn"
@@ -162,12 +250,42 @@ export function BranchFilesList({ filter }: { filter: string }) {
           type="file"
           multiple
           hidden
+          data-testid="files-upload-input"
           onChange={(e) => {
             void handleUpload(e.target.files)
             e.target.value = ''
           }}
         />
       </div>
+
+      {creatingDir && (
+        <div style={{ display: 'flex', gap: 4, padding: '4px 8px' }}>
+          <input
+            type="text"
+            value={newDirName}
+            data-testid="files-new-folder-input"
+            autoFocus
+            placeholder={zh ? '新文件夹名称…' : 'Folder name…'}
+            onChange={(e) => setNewDirName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void handleCreateDir()
+              if (e.key === 'Escape') setCreatingDir(false)
+            }}
+            style={{ flex: 1, minWidth: 0, fontSize: 11, padding: '2px 5px' }}
+          />
+          <Button
+            variant="accent"
+            size="xs"
+            data-testid="files-new-folder-submit"
+            onClick={() => void handleCreateDir()}
+          >
+            ✓
+          </Button>
+          <Button variant="ghost" size="xs" onClick={() => setCreatingDir(false)}>
+            ✕
+          </Button>
+        </div>
+      )}
 
       {/* Durable checkpoint / conflict error banner (retained across live listing refreshes per AGENTS.md) */}
       {(persistState === 'error' || persistState === 'readonly') && (
@@ -177,6 +295,71 @@ export function BranchFilesList({ filter }: { filter: string }) {
               ? '检测到多标签页工作区冲突，当前标签页已切换为只读。'
               : 'Workspace conflict detected in another tab; this tab is now read-only.'
             : persistError || (zh ? '工作区持久化检查点保存失败，请及时下载备份。' : 'Workspace checkpoint failed.')}
+        </div>
+      )}
+
+      {confirmDeleteFile && (
+        <div
+          className="files-banner is-error"
+          role="alertdialog"
+          data-testid="file-delete-confirm-banner"
+          style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
+        >
+          <span>
+            {zh
+              ? `确认永久删除${confirmDeleteFile.isDir ? '文件夹' : '文件'}「${confirmDeleteFile.name}」？`
+              : `Permanently delete ${confirmDeleteFile.isDir ? 'folder' : 'file'} "${confirmDeleteFile.name}"?`}
+          </span>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 4 }}>
+            <Button
+              variant="ghost"
+              size="xs"
+              data-testid="file-delete-cancel"
+              onClick={() => setConfirmDeleteFile(null)}
+            >
+              {zh ? '取消' : 'Cancel'}
+            </Button>
+            <Button
+              variant="accent"
+              size="xs"
+              data-testid="file-delete-confirm"
+              onClick={() => {
+                const target = confirmDeleteFile
+                setConfirmDeleteFile(null)
+                void remove(target)
+              }}
+            >
+              {zh ? '确认删除' : 'Delete'}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {confirmOpenVsp3 && (
+        <div
+          className="files-banner is-error"
+          role="alertdialog"
+          data-testid="file-open-dirty-confirm"
+          style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
+        >
+          <span>
+            {zh
+              ? `当前模型有未保存更改，打开「${confirmOpenVsp3.name}」将替换当前画布。是否继续？`
+              : `Current model has unsaved changes. Opening "${confirmOpenVsp3.name}" will replace it. Continue?`}
+          </span>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 4 }}>
+            <Button variant="ghost" size="xs" onClick={() => setConfirmOpenVsp3(null)}>
+              {zh ? '取消' : 'Cancel'}
+            </Button>
+            <Button
+              variant="accent"
+              size="xs"
+              data-testid="file-open-dirty-confirm-btn"
+              onClick={() => doOpenVsp3(confirmOpenVsp3)}
+            >
+              {zh ? '继续打开' : 'Open Anyway'}
+            </Button>
+          </div>
         </div>
       )}
 
@@ -195,38 +378,90 @@ export function BranchFilesList({ filter }: { filter: string }) {
           const isCurrent = associatedPath === file.path
           const isRecent = recentPaths.includes(file.path)
           const glyph = file.isDir ? '▸' : classify(file.name).glyph
+          const isRenaming = renamingPath === file.path
           return (
             <div
               key={file.path}
+              data-testid={`file-row-${file.name}`}
               className={`file-row${isCurrent ? ' is-current' : ''}${isRecent ? ' is-recent' : ''}`}
               title={`${file.path} · ${file.isDir ? (zh ? '文件夹' : 'Folder') : formatSize(file.size)}`}
-              onClick={() => openFile(file)}
+              onClick={() => !isRenaming && openFile(file)}
             >
               <span className="geom-glyph" aria-hidden="true">
                 {glyph}
               </span>
-              <span className="file-name">{file.name}</span>
-              {!file.isDir && <span className="file-meta">{formatSize(file.size)}</span>}
-              <span className="file-actions" onClick={(e) => e.stopPropagation()}>
-                {!file.isDir && (
+              {isRenaming ? (
+                <span
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flex: 1, minWidth: 0 }}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <input
+                    type="text"
+                    value={renameDraft}
+                    data-testid="file-rename-input"
+                    autoFocus
+                    onChange={(e) => setRenameDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void handleRenameSubmit(file)
+                      if (e.key === 'Escape') setRenamingPath(null)
+                    }}
+                    style={{ flex: 1, minWidth: 0, fontSize: 11, padding: '1px 4px' }}
+                  />
                   <button
                     type="button"
                     className="file-act-btn"
-                    title={zh ? '下载' : 'Download'}
-                    onClick={() => void download(file)}
+                    onClick={() => void handleRenameSubmit(file)}
                   >
-                    ↓
+                    ✓
                   </button>
-                )}
-                <button
-                  type="button"
-                  className="file-act-btn is-danger"
-                  title={zh ? '删除' : 'Delete'}
-                  onClick={() => void remove(file)}
-                >
-                  ×
-                </button>
-              </span>
+                  <button
+                    type="button"
+                    className="file-act-btn"
+                    onClick={() => setRenamingPath(null)}
+                  >
+                    ✕
+                  </button>
+                </span>
+              ) : (
+                <>
+                  <span className="file-name">{file.name}</span>
+                  {!file.isDir && <span className="file-meta">{formatSize(file.size)}</span>}
+                  <span className="file-actions" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      className="file-act-btn"
+                      title={zh ? '重命名' : 'Rename'}
+                      data-testid={`file-rename-btn-${file.name}`}
+                      onClick={() => {
+                        setRenamingPath(file.path)
+                        setRenameDraft(file.name)
+                        setConfirmDeleteFile(null)
+                      }}
+                    >
+                      ✎
+                    </button>
+                    {!file.isDir && (
+                      <button
+                        type="button"
+                        className="file-act-btn"
+                        title={zh ? '下载' : 'Download'}
+                        onClick={() => void download(file)}
+                      >
+                        ↓
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="file-act-btn is-danger"
+                      title={zh ? '删除' : 'Delete'}
+                      data-testid={`file-delete-btn-${file.name}`}
+                      onClick={() => setConfirmDeleteFile(file)}
+                    >
+                      ×
+                    </button>
+                  </span>
+                </>
+              )}
             </div>
           )
         })

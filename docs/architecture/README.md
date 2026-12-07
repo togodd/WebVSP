@@ -4,6 +4,7 @@ Original governance baseline: `70b85beb`; the current refactor starts at `224135
 Current execution evidence is in [REFACTOR_PROGRESS](../REFACTOR_PROGRESS.md). This area tracks boundaries and decisions. Product setup and behavior remain documented in the component guides, not duplicated here.
 
 - [Repository and ownership map](map.md)
+- [OpenVSP 3.55.0 native parity coverage matrix](native-parity-matrix.md)
 - [Decision records](decisions.md)
 - [Prioritized task pool](backlog.md)
 - [Progress and verification](progress.md)

@@ -62,9 +62,10 @@ class NativeOptions(Strict):
     fea_structure_id: Identifier | None = None
     inputs: dict[str, NativeInput] = Field(default_factory=dict, max_length=64)
     export_format: Literal[
-        "iges", "stl", "obj", "degen_geom", "svg", "dxf", "cart3d",
+        "step", "step_stitch", "iges", "stl", "obj", "degen_geom", "svg", "dxf", "cart3d",
         "gmsh", "plot3d", "selig_airfoil", "iges_stitch", "bem",
     ] | None = None
+    export_options: dict[str, Any] | None = Field(default=None, max_length=24)
     prop_id: Identifier | None = None
     set: int | None = Field(default=None, ge=0, le=999)
     flight_grid: FlightGrid | None = None
@@ -312,6 +313,8 @@ class AnalyzeInput(Strict):
                     base["inputs"] = {k: v.model_dump() for k, v in self.options.inputs.items()}
                 if self.options.export_format and name == "export_cad":
                     base["export_format"] = self.options.export_format
+                if self.options.export_options and name == "export_cad":
+                    base["export_options"] = self.options.export_options
                 if self.options.prop_id and name in {"export_cad", "blade_element"}:
                     base["prop_id"] = self.options.prop_id
                 if self.options.set is not None:

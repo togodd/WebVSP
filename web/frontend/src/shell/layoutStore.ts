@@ -70,6 +70,7 @@ interface LayoutState extends PersistedLayout {
   deckOpen: boolean
   commandPaletteOpen: boolean
   settingsOpen: boolean
+  cadExportOpen: boolean
   mobileDrawer: MobileDrawer
 
   setMode: (mode: StudioMode) => void
@@ -85,6 +86,7 @@ interface LayoutState extends PersistedLayout {
   setViewportBg: (bg: ViewportBg) => void
   setCommandPaletteOpen: (open: boolean) => void
   setSettingsOpen: (open: boolean) => void
+  setCadExportOpen: (open: boolean) => void
   setMobileDrawer: (drawer: MobileDrawer) => void
   focusAi: () => void
   focusParams: () => void
@@ -123,6 +125,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     deckOpen: false,
     commandPaletteOpen: false,
     settingsOpen: false,
+    cadExportOpen: false,
     mobileDrawer: 'none',
 
     setMode: (mode) => {
@@ -186,6 +189,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
 
     setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
     setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+    setCadExportOpen: (cadExportOpen) => set({ cadExportOpen }),
     setMobileDrawer: (mobileDrawer) => set({ mobileDrawer }),
 
     focusAi: () => {

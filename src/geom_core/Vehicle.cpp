@@ -932,6 +932,7 @@ void Vehicle::BumpModelEpoch()
 // Reset VSP state to nearly that of startup.  Leave clipboard contents intact.
 void Vehicle::Renew()
 {
+    ParmMgr.ClearUndo();
     BumpModelEpoch();
     Wype();
     Init();
@@ -3629,6 +3630,7 @@ private:
 //==== Read File ====//
 int Vehicle::ReadXMLFile( const string & file_name )
 {
+    ParmMgr.ClearUndo();
     BumpModelEpoch();
     ReadLinkFreezeGuard freeze_guard;
     ReadRemapGuard remap_guard;

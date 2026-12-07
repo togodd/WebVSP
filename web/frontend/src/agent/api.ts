@@ -12,10 +12,44 @@ export interface ModelInfo {
   session: string
 }
 
+export interface NativeWorkerHealth {
+  configured: boolean
+  healthy: boolean
+  executor_mode: string
+  version?: string | null
+  openmp_threads?: number | null
+  max_concurrency?: number | null
+  active_jobs?: number | null
+  cache_bytes?: number | null
+  cache_max_bytes?: number | null
+  step_export: boolean
+}
+
+export interface HealthInfo {
+  status: string
+  host?: boolean
+  native_worker?: NativeWorkerHealth
+}
+
 export const agentApi = {
   model: () => request<ModelInfo>('/api/agent/model'),
-  health: () => request<{ status: string }>('/api/health'),
-  createProject: (name: string) =>
-    request<Project>('/api/projects', { method: 'POST', body: JSON.stringify({ name }) }),
-  getProject: (id: string) => request<ProjectState>(`/api/projects/${id}`),
+  health: () => request<HealthInfo>('/api/health'),
+  listProjects: (includeArchived = true) =>
+    request<Project[]>(`/api/projects?include_archived=${includeArchived ? 'true' : 'false'}`),
+  createProject: (name: string, description = '') =>
+    request<Project>('/api/projects', {
+      method: 'POST',
+      body: JSON.stringify({ name, description }),
+    }),
+  updateProject: (id: string, patch: { name?: string; description?: string; status?: string }) =>
+    request<Project>(`/api/projects/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteProject: (id: string, permanent = false) =>
+    request<{ ok: boolean; archived: boolean; deleted: boolean; project?: Project }>(
+      `/api/projects/${encodeURIComponent(id)}?permanent=${permanent ? 'true' : 'false'}`,
+      { method: 'DELETE' },
+    ),
+  getProject: (id: string) => request<ProjectState>(`/api/projects/${encodeURIComponent(id)}`),
 }
