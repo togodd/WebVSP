@@ -7,6 +7,7 @@ import { projectConversationTurns } from '../../domain/projection/projectConvers
 import type { StudioSnapshot } from '../../domain/projection/selectStudioState'
 import { useLocale } from '../../i18n'
 import { Composer } from './Composer'
+import { CopilotTokenStrip } from './CopilotTokenStrip'
 import { DeliverableStrip } from './DeliverableStrip'
 import { InlineContextStrip } from './InlineContextStrip'
 import { LiveTurnTail } from './LiveTurnTail'
@@ -356,6 +357,7 @@ export function CopilotPanel({ snapshot }: { snapshot: StudioSnapshot }) {
           )}
         </div>
       )}
+      <CopilotTokenStrip />
       <div className="copilot-feed-wrap">
         <div ref={feedRef} className="copilot-feed" onScroll={handleFeedScroll}>
           {!agentConnected && isEmpty ? (

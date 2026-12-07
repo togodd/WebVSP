@@ -1086,3 +1086,137 @@
   border-top-color: transparent;
   animation: proc-spin 0.75s linear infinite;
 }
+
+/* E3 AI Token & Context Window Telemetry Strip */
+.token-strip-wrap {
+  border-bottom: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.015);
+  flex-shrink: 0;
+}
+
+.token-strip-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  font-size: 10.5px;
+  font-family: var(--font-mono);
+  color: var(--text-tertiary);
+  text-align: left;
+}
+
+.token-strip-btn:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.token-strip-model {
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.token-strip-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.token-ctx-wrap {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.token-ctx-track {
+  width: 44px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--bg-surface-hover);
+  overflow: hidden;
+}
+
+.token-ctx-fill {
+  display: block;
+  height: 100%;
+  transition: width 200ms ease;
+}
+
+.token-ctx-fill.is-ok { background: var(--accent); }
+.token-ctx-fill.is-warn { background: var(--warning); }
+.token-ctx-fill.is-danger { background: var(--danger); }
+
+.token-ctx-pct {
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+}
+
+.token-strip-cost {
+  color: var(--success);
+  font-size: 10px;
+}
+
+.token-strip-chev {
+  font-size: 9px;
+  color: var(--text-muted);
+}
+
+.token-breakdown {
+  padding: 6px 10px 8px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.token-breakdown-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px 6px;
+  font-size: 10px;
+}
+
+.token-breakdown-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  color: var(--text-muted);
+}
+
+.token-breakdown-grid strong {
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+.token-steps-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 4px;
+}
+
+.token-step-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10px;
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+}
+
+.token-step-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.token-step-meta {
+  color: var(--text-muted);
+  white-space: nowrap;
+}

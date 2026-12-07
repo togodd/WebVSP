@@ -1,15 +1,16 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useAgent } from '../agent/store'
 import { useAutosaveStatus } from '../api/autosave'
 import { useWorkspacePersistence } from '../api/workspacePersistence'
 import { Button, Popover, Segmented, StatusPill } from '../design-system/primitives'
 import type { StudioSnapshot } from '../domain/projection/selectStudioState'
 import { useUnitStore } from '../domain/units/unitSystem'
-import { useLocale } from '../i18n'
+import { useLocale, useT } from '../i18n'
 import { MirrorMenuBar } from '../mirror/Window'
 import { useStore } from '../store'
 import { useLayoutStore } from './layoutStore'
 import type { StudioMode } from './registry'
+import { useTaskStore } from './taskStore'
 
 export function StudioTopbar({
   snapshot,
@@ -21,6 +22,7 @@ export function StudioTopbar({
   historyControls?: ReactNode
 }) {
   const zh = useLocale((s) => s.locale === 'zh')
+  const t = useT()
   const tree = useStore((s) => s.tree)
   const connected = useStore((s) => s.connected)
   const storeError = useStore((s) => s.error)
@@ -29,26 +31,38 @@ export function StudioTopbar({
   const persistError = useWorkspacePersistence((s) => s.error)
   const autosaveQuotaExceeded = useAutosaveStatus((s) => s.quotaExceeded)
   const autosaveError = useAutosaveStatus((s) => s.error)
+  const activeTasks = useTaskStore((s) => s.tasks)
+  const cancelTask = useTaskStore((s) => s.cancelTask)
 
   const mode = useLayoutStore((s) => s.mode)
   const setMode = useLayoutStore((s) => s.setMode)
   const unitSystem = useUnitStore((s) => s.system)
   const setProjectUnitSystem = useAgent((s) => s.setProjectUnitSystem)
   const setCommandPaletteOpen = useLayoutStore((s) => s.setCommandPaletteOpen)
+  const setShortcutsOpen = useLayoutStore((s) => s.setShortcutsOpen)
   const setDeckOpen = useLayoutStore((s) => s.setDeckOpen)
   const deckOpen = useLayoutStore((s) => s.deckOpen)
   const mobileDrawer = useLayoutStore((s) => s.mobileDrawer)
   const setMobileDrawer = useLayoutStore((s) => s.setMobileDrawer)
 
   const [menuOpen, setMenuOpen] = useState(false)
+  const [nowMs, setNowMs] = useState(() => Date.now())
+
+  useEffect(() => {
+    if (activeTasks.length === 0) return
+    setNowMs(Date.now())
+    const timer = window.setInterval(() => setNowMs(Date.now()), 500)
+    return () => window.clearInterval(timer)
+  }, [activeTasks.length])
 
   const modeOptions: Array<{ value: StudioMode; label: string }> = [
-    { value: 'design', label: zh ? '设计' : 'Design' },
-    { value: 'codesign', label: zh ? '协同' : 'Co-Design' },
-    { value: 'aero', label: zh ? '气动' : 'Aero' },
+    { value: 'design', label: t('studio.mode.design') },
+    { value: 'codesign', label: t('studio.mode.codesign') },
+    { value: 'aero', label: t('studio.mode.aero') },
   ]
 
-  const fileName = tree?.fileName || (zh ? '未命名模型' : 'Untitled')
+  const fileName = tree?.fileName || t('studio.untitled')
+  const topTask = activeTasks[activeTasks.length - 1] ?? null
 
   return (
     <header className="studio-topbar" data-ready={connected ? '1' : '0'}>
@@ -109,6 +123,47 @@ export function StudioTopbar({
       )}
 
       <span className="studio-topbar-spacer" aria-hidden="true" />
+
+      {topTask && (
+        <div
+          data-testid="topbar-active-task"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+            padding: '2px 8px',
+            borderRadius: 999,
+            background: 'var(--accent-soft)',
+            border: '1px solid var(--s-ai-border, rgba(92,164,230,0.35))',
+            fontSize: 11,
+            color: 'var(--text-primary)',
+            fontFamily: 'var(--font-mono)',
+          }}
+        >
+          <span>
+            {topTask.label}
+            {topTask.detail ? ` · ${topTask.detail}` : ''} ({Math.max(0, Math.floor((nowMs - topTask.startedAt) / 1000))}s)
+          </span>
+          {topTask.cancel && (
+            <button
+              type="button"
+              data-testid="topbar-active-task-cancel"
+              onClick={() => cancelTask(topTask.id)}
+              style={{
+                border: 'none',
+                background: 'rgba(239,68,68,0.18)',
+                color: 'var(--danger)',
+                borderRadius: 4,
+                padding: '1px 5px',
+                fontSize: 10,
+                cursor: 'pointer',
+              }}
+            >
+              {t('studio.cancelTask')}
+            </button>
+          )}
+        </div>
+      )}
 
       {storeError && (
         <span
@@ -171,9 +226,20 @@ export function StudioTopbar({
         onClick={() => setCommandPaletteOpen(true)}
         title={zh ? '打开命令面板 (⌘K / Ctrl+K)' : 'Command palette (⌘K / Ctrl+K)'}
       >
-        <span>{zh ? '命令' : 'Search'}</span>
+        <span>{t('studio.searchCmd')}</span>
         <kbd>⌘K</kbd>
       </button>
+
+      <Button
+        variant="ghost"
+        size="xs"
+        data-testid="topbar-shortcuts-btn"
+        title={`${t('keys.title')} (?)`}
+        aria-label={t('keys.title')}
+        onClick={() => setShortcutsOpen(true)}
+      >
+        ?
+      </Button>
 
       <Button
         variant="ghost"

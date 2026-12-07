@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import Field
 
-from .contracts import Strict
+from .contracts import Strict, VehicleClass, VehiclePropulsion
 
 
 class AirfoilSpec(Strict):
@@ -83,3 +83,40 @@ class DynamicsSpec(Strict):
 class DynamicsActionInput(Strict):
     version: int = Field(ge=0)
     dynamics: DynamicsSpec | None = None
+
+
+class PerformanceSpec(Strict):
+    aircraft_class: VehicleClass = "ga"
+    propulsion_type: VehiclePropulsion = "electric"
+    engine_type: Literal["jet", "turboprop", "piston"] = "piston"
+    mtow_kg: float | None = Field(default=None, gt=0, le=1e6)
+    oew_kg: float | None = Field(default=None, gt=0, le=1e6)
+    max_payload_kg: float | None = Field(default=None, ge=0, le=5e5)
+    max_fuel_or_battery_kg: float | None = Field(default=None, ge=0, le=5e5)
+    sref_m2: float | None = Field(default=None, gt=0, le=2000)
+    aspect_ratio: float | None = Field(default=None, gt=1, le=60)
+    cd0: float | None = Field(default=None, gt=0, le=1.0)
+    oswald_e: float = Field(default=0.80, gt=0.2, le=1.2)
+    cl_max: float = Field(default=1.5, gt=0.2, le=6.0)
+    cl_max_to: float | None = Field(default=None, gt=0.2, le=6.0)
+    cl_max_ldg: float | None = Field(default=None, gt=0.2, le=6.0)
+    thrust_weight_sl: float = Field(default=0.30, gt=0.02, le=4.0)
+    power_sl_kw: float | None = Field(default=None, gt=0, le=2e5)
+    propulsive_efficiency: float = Field(default=0.80, gt=0.1, le=1.0)
+    tsfc_kg_n_hr: float = Field(default=0.062, gt=0.005, le=2.0)
+    bsfc_kg_kw_hr: float = Field(default=0.28, gt=0.05, le=2.0)
+    battery_wh_kg: float = Field(default=250.0, gt=50.0, le=1500.0)
+    reserve_fraction: float = Field(default=0.15, ge=0.0, lt=0.8)
+    evtol_hover_wh: float = Field(default=0.0, ge=0.0, le=1e7)
+    cruise_altitude_m: float = Field(default=3000.0, ge=0.0, le=20000.0)
+    field_altitude_m: float = Field(default=0.0, ge=-500.0, le=6000.0)
+    v_cruise_m_s: float = Field(default=60.0, gt=5.0, le=900.0)
+    v_mo_m_s: float | None = Field(default=None, gt=5.0, le=900.0)
+    m_mo: float | None = Field(default=None, gt=0.05, le=2.5)
+    include_cost: bool = False
+    production_qty: int = Field(default=100, ge=1, le=10000)
+
+
+class PerformanceActionInput(Strict):
+    version: int = Field(ge=0)
+    performance: PerformanceSpec

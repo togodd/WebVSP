@@ -81,9 +81,11 @@ class AgentContextMiddleware(AgentMiddleware):
         self.owner, self.thread = owner, thread
         self.ui_selection = ""
         self.manual_edits = ""
+        self.pinned_block = ""
         if ui_context:
             ctx_copy = dict(ui_context)
             diff = ctx_copy.pop("manual_edit_diff", None)
+            pinned = ctx_copy.pop("pinned_parms", None)
             data = json.dumps(ctx_copy, ensure_ascii=False, separators=(',', ':')).replace("<", "\\u003c")
             self.ui_selection = (
                 "<live_ui_context>\n"
@@ -99,6 +101,13 @@ class AgentContextMiddleware(AgentMiddleware):
                     "(use directly without rescanning the full model tree unless freezing for a new solve):\n"
                     f"{diff_json}\n</manual_model_edits>"
                 )
+            if pinned:
+                pin_json = json.dumps(pinned, ensure_ascii=False, separators=(',', ':')).replace("<", "\\u003c")
+                self.pinned_block = (
+                    "<pinned_parameters>\n"
+                    "User-locked native parameters. Do NOT modify these (geom_id, group, parm) values without explicit user confirmation:\n"
+                    f"{pin_json}\n</pinned_parameters>"
+                )
         self.system_prompt = "\n\n".join(filter(None, [AGENT_PROMPT, owner._skills_block(thread)]))
 
     def wrap_model_call(self, request, handler):
@@ -111,6 +120,7 @@ class AgentContextMiddleware(AgentMiddleware):
             owner._memory_block(thread.project_id),
             ledger_brief(owner.state, thread.project_id),
             task_brief(task),
+            self.pinned_block,
             self.manual_edits,
             self.ui_selection,
         ]))

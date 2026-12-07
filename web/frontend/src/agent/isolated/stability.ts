@@ -99,7 +99,7 @@ function extractStabilityDerivatives(
 export async function solverProducts(engine: IsolatedEngine): Promise<NonNullable<IsolatedSweepResult['products']>> {
   const products: NonNullable<IsolatedSweepResult['products']> = []
   let total = 0
-  for (const suffix of ['.lod','.adb','.adb.cases','.polar','.stab','.aerocenter.stab','.adjoint.stab','.pstab','.qstab','.rstab','.trim']) {
+  for (const suffix of ['.lod','.adb','.adb.cases','.polar','.history','.stab','.aerocenter.stab','.adjoint.stab','.pstab','.qstab','.rstab','.trim']) {
     let bytes: Uint8Array<ArrayBuffer>
     try { bytes = new Uint8Array(engine.fs.readFile(BASE + suffix)) } catch { continue }
     if (!bytes.byteLength) continue

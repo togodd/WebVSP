@@ -145,6 +145,17 @@ class ManualEditDiffIn(BaseModel):
         return self
 
 
+class PinnedParmIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    geom_id: str = Field(min_length=1, max_length=64)
+    geom_name: str = Field(min_length=1, max_length=80)
+    group: str = Field(default='', max_length=80)
+    parm: str = Field(min_length=1, max_length=80)
+    parm_id: str | None = Field(default=None, max_length=64)
+    value: float
+    unit: str | None = Field(default=None, max_length=24)
+
+
 class UiContextIn(BaseModel):
     """Bounded, advisory context captured from the live workbench."""
     model_config = ConfigDict(extra='forbid')
@@ -156,6 +167,7 @@ class UiContextIn(BaseModel):
     named_sets: list[UiSetIn] | None = Field(default=None, max_length=16)
     active_results: UiResultsIn | None = None
     manual_edit_diff: ManualEditDiffIn | None = None
+    pinned_parms: list[PinnedParmIn] | None = Field(default=None, max_length=24)
 
     @model_validator(mode='after')
     def serialized_size(self):

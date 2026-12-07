@@ -4,6 +4,8 @@ import { useViewer } from '../viewer/store'
 import { WORKSPACE_ROOT, workspacePath } from './workspacePersistence'
 import { checkedWorkspacePath } from './pythonSharedFs'
 import { ProgramOutputGuard } from '../agent/isolated/programOutputGuard'
+import { parseSolverProgress, solverProgressText } from '../agent/workbench/solverProgress'
+import { useTaskStore } from '../shell/taskStore'
 
 export interface ProcRequest {
   t: 'spawn' | 'kill'
@@ -45,6 +47,7 @@ export function runProgramWithDeps(vsp: VspModule, r: ProcRequest, deps: Program
     try { worker?.terminate() } catch { code = 127 }
     if (output) try { vsp.processOutput(r.id, output) } catch { code = 127 }
     if (cmd === 'vspaero') {
+      useTaskStore.getState().finishTask(`vspaero:${r.id}`)
       if (!solverStarted) {
         try { deps.solverSpawned(r.id) } catch { code = 127 }
       }
@@ -95,7 +98,12 @@ export function runProgramWithDeps(vsp: VspModule, r: ProcRequest, deps: Program
     if (cmd === 'vspaero') {
       solverStarted = true
       deps.solverSpawned(r.id)
-
+      useTaskStore.getState().startTask({
+        id: `vspaero:${r.id}`,
+        kind: 'vspaero',
+        label: 'VSPAERO',
+        cancel: () => finish(143, 'Stopped.\n'),
+      })
     }
     spawnedWorker.onmessage = ({ data }) => {
       if (finished || deps.programs.get(r.id) !== spawnedWorker) return
@@ -105,6 +113,11 @@ export function runProgramWithDeps(vsp: VspModule, r: ProcRequest, deps: Program
           if (!outputGuard.push(data.text)) {
             finish(125, `${cmd}: ${outputGuard.error(cmd).message}\n`)
             return
+          }
+          if (cmd === 'vspaero' && typeof data.text === 'string') {
+            const parsed = parseSolverProgress(data.text)
+            const txt = solverProgressText(parsed)
+            if (txt) useTaskStore.getState().updateTask(`vspaero:${r.id}`, { detail: txt })
           }
           vsp.processOutput(r.id, data.text)
         }

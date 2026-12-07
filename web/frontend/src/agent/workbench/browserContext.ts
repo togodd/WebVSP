@@ -4,8 +4,14 @@ import { useCandidateView } from '../candidateView'
 import { useModelAssociation } from '../../workspace/modelAssociation'
 import { useViewer } from '../../viewer/store'
 import { bestLdCase, polarRow } from '../../viewer/adb'
-import { peekManualEditDiff } from '../../domain/relay/relayStore'
-import { serializeManualEditDiffForWire, type WireManualEditDiff } from '../../kernel/transport/contractAdapter'
+import { peekManualEditDiff, useRelayStore } from '../../domain/relay/relayStore'
+import {
+  serializeManualEditDiffForWire,
+  serializePinnedParmsForWire,
+  supportsPinnedUiContext,
+  type WireManualEditDiff,
+  type WirePinnedParm,
+} from '../../kernel/transport/contractAdapter'
 
 const DIMENSION_KEYS = new Set([
   'TotalSpan', 'TotalProjectedSpan', 'TotalArea', 'TotalAR', 'TotalChord', 'MAC',
@@ -118,6 +124,7 @@ export interface UiContext {
   named_sets?: SetSummary[]
   active_results?: ViewerSummary
   manual_edit_diff?: WireManualEditDiff
+  pinned_parms?: WirePinnedParm[]
 }
 
 const UI_CONTEXT_LIMIT = 2800
@@ -183,6 +190,21 @@ export async function captureBrowserContext(): Promise<UiContext | undefined> {
   if (wireManualDiff) {
     context.manual_edit_diff = wireManualDiff
     if (!fits()) delete context.manual_edit_diff
+  }
+
+  if (supportsPinnedUiContext()) {
+    const wirePinned = serializePinnedParmsForWire(Object.values(useRelayStore.getState().pinned))
+    if (wirePinned.length) {
+      context.pinned_parms = []
+      for (const pin of wirePinned) {
+        context.pinned_parms.push(pin)
+        if (!fits()) {
+          context.pinned_parms.pop()
+          break
+        }
+      }
+      if (!context.pinned_parms.length) delete context.pinned_parms
+    }
   }
 
   for (const [key, value] of Object.entries(dimensions)) {

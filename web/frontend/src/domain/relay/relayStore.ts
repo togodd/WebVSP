@@ -135,9 +135,9 @@ function fairSelectParms(all: ManualParmChange[], maxItems = 12): { kept: Manual
   const byGeom = new Map<string, ManualParmChange[]>()
   const seenGeomParm = new Set<string>()
   for (const item of all) {
-    // OpenVSP wings expose identically named parms across XSec_0/XSec_1/...; keep one per (geom, parm)
-    // so multi-section duplicates don't consume the 496 B wire budget or collide in UI chips.
-    const dedupKey = `${item.geom_id || '__unknown__'}::${item.parm}`
+    // Disambiguate identically named section parms by (geom_id, group, parm) so XSec_1.Sweep
+    // and XSec_2.Sweep remain distinct without colliding in UI chips.
+    const dedupKey = `${item.geom_id || '__unknown__'}::${item.group}::${item.parm}`
     if (seenGeomParm.has(dedupKey)) continue
     seenGeomParm.add(dedupKey)
     const key = item.geom_id || '__unknown__'
@@ -412,7 +412,8 @@ export async function commitManualEditDiff(): Promise<ManualEditDiff | undefined
   return diff
 }
 
-export const pinKey = (geomId: string, parm: string) => `${geomId}::${parm}`
+export const pinKey = (geomId: string, parm: string, group?: string) =>
+  group ? `${geomId}::${group}::${parm}` : `${geomId}::${parm}`
 
 interface RelayState {
   baselineEpoch: string | null
@@ -442,7 +443,7 @@ export const useRelayStore = create<RelayState>((set, get) => ({
 
   togglePin: (parm) => {
     const epoch = useStore.getState().tree?.modelEpoch ?? null
-    const key = pinKey(parm.geom_id, parm.parm)
+    const key = pinKey(parm.geom_id, parm.parm, parm.group)
     set((s) => {
       const next = { ...s.pinned }
       if (next[key]) delete next[key]

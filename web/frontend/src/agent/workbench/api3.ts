@@ -164,6 +164,23 @@ export interface ThreadTrace {
   turns: TraceTurn[]
   summary: TraceSummary
 }
+export interface A3UsageReport {
+  calls: number
+  prompt_tokens: number
+  completion_tokens: number
+  errors: number
+  cost: number
+  latency_p50_ms: number | null
+  latency_p95_ms: number | null
+  last_prompt_tokens: number | null
+  context_budget: number
+}
+export interface A3RunAudit {
+  run_id: string
+  status?: string
+  summary?: Record<string, unknown>
+  entries?: Array<Record<string, unknown>>
+}
 export interface CatalogModel { id: string; label: string; capabilities: string[] }
 export interface ProviderCatalogItem {
   id: string
@@ -332,6 +349,10 @@ export const agent3 = {
     }),
   trace: (threadId: string) =>
     request<ThreadTrace>(`/api/agent3/threads/${threadId}/trace`),
+  usage: (projectId: string) =>
+    request<A3UsageReport>(`/api/agent3/usage?project_id=${encodeURIComponent(projectId)}`),
+  runAudit: (runId: string) =>
+    request<A3RunAudit>(`/api/agent3/runs/${encodeURIComponent(runId)}/audit`),
   extractMemory: (threadId: string) =>
     request<{ created: A3Memory[]; skipped: number }>(`/api/agent3/threads/${threadId}/extract-memory`, { method: 'POST' }),
   providers: () => request<ProviderCatalogItem[]>('/api/agent3/providers'),

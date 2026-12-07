@@ -25,6 +25,7 @@ import { BottomEngineeringDeck } from '../features/engineering-deck/BottomEngine
 import { ConstraintsPolarPane } from '../features/engineering-deck/ConstraintsPolarPane'
 import { DesignTreePane } from '../features/engineering-deck/DesignTreePane'
 import { EnvelopesModesPane } from '../features/engineering-deck/EnvelopesModesPane'
+import { PerformancePane } from '../features/engineering-deck/PerformancePane'
 import { CadExportModal } from '../features/export/CadExportModal'
 import { exportProjectBundle, importProjectBundle } from '../features/export/projectBundleClient'
 import { HistoryControls } from '../features/history/HistoryControls'
@@ -34,6 +35,7 @@ import { OutlinerPanel } from '../features/outliner/OutlinerPanel'
 import { StarterLibraryModal } from '../features/starters/StarterLibraryModal'
 import { StudioViewport } from '../features/viewport/StudioViewport'
 import { SettingsModal } from '../features/workspace-menu/SettingsModal'
+import { ShortcutsModal } from '../features/workspace-menu/ShortcutsModal'
 import { WorkspaceMenu } from '../features/workspace-menu/WorkspaceMenu'
 import { useLocale, useLocaleLang } from '../i18n'
 import { useBlenderKeys } from '../mirror/blenderKeys'
@@ -43,6 +45,7 @@ import { useStore } from '../store'
 import { useLayoutStore } from './layoutStore'
 import { registerCommands, registerDeckPanel } from './registry'
 import { StudioShell } from './StudioShell'
+import { useTaskStore } from './taskStore'
 
 // Register Bottom Engineering Deck panels declaratively once
 registerDeckPanel({
@@ -60,17 +63,24 @@ registerDeckPanel({
   component: EnvelopesModesPane,
 })
 registerDeckPanel({
+  id: 'performance',
+  titleZh: '性能包线',
+  titleEn: 'Performance',
+  order: 3,
+  component: PerformancePane,
+})
+registerDeckPanel({
   id: 'tree',
   titleZh: '设计谱系',
   titleEn: 'Design Tree',
-  order: 3,
+  order: 4,
   component: DesignTreePane,
 })
 registerDeckPanel({
   id: 'python',
   titleZh: 'Python',
   titleEn: 'Python',
-  order: 4,
+  order: 5,
   component: PythonDeckPane,
 })
 
@@ -124,8 +134,16 @@ export function StudioApp() {
   const [bundleNotice, setBundleNotice] = useState<string | null>(null)
 
   const handleExportBundle = useCallback(() => {
+    const controller = new AbortController()
+    const taskId = `bundle_export:${Date.now()}`
+    useTaskStore.getState().startTask({
+      id: taskId,
+      kind: 'bundle',
+      label: zh ? '打包项目包' : 'Export Bundle',
+      cancel: () => controller.abort(),
+    })
     setBundleNotice(zh ? '正在打包项目包 (.zip)…' : 'Packing project bundle (.zip)…')
-    void exportProjectBundle()
+    void exportProjectBundle(controller.signal)
       .then((res) => {
         setBundleNotice(
           res.mode === 'full'
@@ -139,7 +157,14 @@ export function StudioApp() {
         window.setTimeout(() => setBundleNotice(null), 5000)
       })
       .catch((err) => {
-        setBundleNotice(err instanceof Error ? err.message : String(err))
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          setBundleNotice(zh ? '项目包导出已取消。' : 'Bundle export cancelled.')
+        } else {
+          setBundleNotice(err instanceof Error ? err.message : String(err))
+        }
+      })
+      .finally(() => {
+        useTaskStore.getState().finishTask(taskId)
       })
   }, [zh])
 
@@ -150,8 +175,16 @@ export function StudioApp() {
   const handleImportBundleFile = useCallback(
     (file: File | undefined) => {
       if (!file) return
+      const controller = new AbortController()
+      const taskId = `bundle_import:${Date.now()}`
+      useTaskStore.getState().startTask({
+        id: taskId,
+        kind: 'bundle',
+        label: zh ? '导入项目包' : 'Import Bundle',
+        cancel: () => controller.abort(),
+      })
       setBundleNotice(zh ? '正在导入项目包 (.zip)…' : 'Importing project bundle (.zip)…')
-      void importProjectBundle(file)
+      void importProjectBundle(file, controller.signal)
         .then((res) => {
           setBundleNotice(
             zh
@@ -161,7 +194,14 @@ export function StudioApp() {
           window.setTimeout(() => setBundleNotice(null), 5000)
         })
         .catch((err) => {
-          setBundleNotice(err instanceof Error ? err.message : String(err))
+          if (err instanceof DOMException && err.name === 'AbortError') {
+            setBundleNotice(zh ? '项目包导入已取消。' : 'Bundle import cancelled.')
+          } else {
+            setBundleNotice(err instanceof Error ? err.message : String(err))
+          }
+        })
+        .finally(() => {
+          useTaskStore.getState().finishTask(taskId)
         })
     },
     [zh],
@@ -459,16 +499,40 @@ export function StudioApp() {
         run: () => handleImportBundleTrigger(),
       },
       {
+        id: 'shortcuts.open',
+        groupZh: '设置',
+        groupEn: 'Settings',
+        titleZh: '快捷键速查与方案切换 (Studio / OpenVSP / Blender)',
+        titleEn: 'Keyboard Shortcuts & Keymap Scheme (Studio / OpenVSP / Blender)',
+        shortcut: '?',
+        run: () => useLayoutStore.getState().setShortcutsOpen(true),
+      },
+      {
         id: 'settings.open',
         groupZh: '设置',
         groupEn: 'Settings',
-        titleZh: '打开模型、推理与安全权限设置',
-        titleEn: 'Open Studio & Agent Settings',
+        titleZh: '打开工作台偏好、模型与权限设置',
+        titleEn: 'Open Studio Preferences & Agent Settings',
         run: () => useLayoutStore.getState().setSettingsOpen(true),
       },
     ])
 
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const target = e.target as HTMLElement | null
+        const isEditable =
+          target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable ||
+            Boolean(target.closest('.python-console, .cm-editor')))
+        if (!isEditable && !useMirror.getState().dialogs.length) {
+          e.preventDefault()
+          useLayoutStore.getState().setShortcutsOpen(true)
+          return
+        }
+      }
       if ((e.ctrlKey || e.metaKey) && e.key === '`') {
         e.preventDefault()
         const s = useLayoutStore.getState()
@@ -625,6 +689,7 @@ export function StudioApp() {
         settingsModal={
           <>
             <SettingsModal />
+            <ShortcutsModal />
             <CadExportModal />
             <StarterLibraryModal />
           </>

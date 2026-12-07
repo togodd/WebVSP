@@ -55,7 +55,7 @@ export function InlineContextStrip({ staleCandidate }: { staleCandidate: boolean
         ))}
 
         {changedParms.map((p, idx) => {
-          const key = pinKey(p.geom_id, p.parm)
+          const key = pinKey(p.geom_id, p.parm, p.group)
           const isPinned = Boolean(pinned[key])
           const reactKey = p.parm_id
             ? `edit:${p.parm_id}`
@@ -88,6 +88,7 @@ export function InlineContextStrip({ staleCandidate }: { staleCandidate: boolean
               <span>{isPinned ? '🔒' : '✎'}</span>
               <span>
                 {p.geom_name ? `${p.geom_name}.` : ''}
+                {p.group ? `${p.group}.` : ''}
                 {p.parm} {p.old}→{p.val}
               </span>
             </button>
@@ -95,7 +96,7 @@ export function InlineContextStrip({ staleCandidate }: { staleCandidate: boolean
         })}
 
         {pinnedList
-          .filter(([k]) => !changedParms.some((p) => pinKey(p.geom_id, p.parm) === k))
+          .filter(([k]) => !changedParms.some((p) => pinKey(p.geom_id, p.parm, p.group) === k))
           .map(([key, item]) => (
             <button
               key={key}
@@ -106,7 +107,8 @@ export function InlineContextStrip({ staleCandidate }: { staleCandidate: boolean
             >
               <span>🔒</span>
               <span>
-                {item.geom_name}.{item.parm}={item.value}
+                {item.geom_name}.{item.group ? `${item.group}.` : ''}
+                {item.parm}={item.value}
               </span>
               <span className="inline-ctx-x">×</span>
             </button>

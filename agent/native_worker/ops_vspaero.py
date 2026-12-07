@@ -29,7 +29,7 @@ from native_worker.vspaero_results import (
 def _collect_vspaero_products(workdir: Path) -> list[dict[str, Any]]:
     products = []
     total = 0
-    suffixes = (".lod", ".adb", ".adb.cases", ".polar", ".stab", ".aerocenter.stab",
+    suffixes = (".lod", ".adb", ".adb.cases", ".polar", ".history", ".stab", ".aerocenter.stab",
                 ".adjoint.stab", ".pstab", ".qstab", ".rstab", ".trim")
     for suffix in suffixes:
         matches = sorted(workdir.glob(f"*{suffix}"))

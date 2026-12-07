@@ -364,3 +364,100 @@ export function polarRow(polar: Polar, mach: number, alpha: number, beta: number
   if (!row) return null
   return Object.fromEntries(polar.columns.map((c, i) => [c, row[i]]))
 }
+
+export interface HistoryPoint {
+  iter: number
+  mach: number
+  alpha: number
+  beta: number
+  cl: number
+  cd: number
+  l2Residual: number | null
+  maxResidual: number | null
+}
+
+export interface HistoryCase {
+  caseNumber: number
+  mach: number
+  alpha: number
+  beta: number
+  points: HistoryPoint[]
+}
+
+/**
+ * Parse VSPAERO `<model>.history` convergence file into per-case iteration series.
+ * Handles VSPAERO 3.55 headers containing `L2 Residual` and `Max Residual` (with spaces).
+ */
+export function parseHistory(text: string): HistoryCase[] {
+  const cases: HistoryCase[] = []
+  let currentCaseNum = 1
+  let cols: string[] | null = null
+  let currentPoints: HistoryPoint[] = []
+
+  const flush = () => {
+    if (currentPoints.length > 0) {
+      const last = currentPoints[currentPoints.length - 1]
+      cases.push({
+        caseNumber: currentCaseNum,
+        mach: last.mach,
+        alpha: last.alpha,
+        beta: last.beta,
+        points: currentPoints,
+      })
+      currentPoints = []
+    }
+  }
+
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line) continue
+    const caseMatch = line.match(/^Solver\s+Case:\s*(\d+)/i)
+    if (caseMatch) {
+      flush()
+      currentCaseNum = Number(caseMatch[1]) || cases.length + 1
+      cols = null
+      continue
+    }
+    if (/^(Iter|Time)\b/.test(line) && /\bMach\b/.test(line) && /\bAoA\b/.test(line)) {
+      const normalized = line
+        .replace(/\bL2\s+Residual\b/gi, 'L2_Residual')
+        .replace(/\bMax\s+Residual\b/gi, 'Max_Residual')
+      cols = normalized.split(/\s+/)
+      continue
+    }
+    if (!cols) continue
+    const tokens = line.split(/\s+/)
+    if (tokens.length < 6) continue
+    const vals = tokens.map((tok) => (/^[+-]?(?:nan|inf|infinity)$/i.test(tok) ? Number.NaN : Number(tok)))
+    if (!Number.isFinite(vals[0])) continue
+
+    const col = (names: string[]) => names.map((n) => cols!.indexOf(n)).find((i) => i >= 0) ?? -1
+    const iMach = col(['Mach'])
+    const iAoa = col(['AoA', 'Alpha'])
+    const iBeta = col(['Beta'])
+    const iCl = col(['CLtot', 'CL', 'CLwtot'])
+    const iCd = col(['CDtot', 'CD', 'CDwtot'])
+    const iL2 = col(['L2_Residual'])
+    const iMax = col(['Max_Residual'])
+    const mach = iMach >= 0 ? vals[iMach] : 0
+    const alpha = iAoa >= 0 ? vals[iAoa] : 0
+    const beta = iBeta >= 0 ? vals[iBeta] : 0
+    const cl = iCl >= 0 ? vals[iCl] : Number.NaN
+    const cd = iCd >= 0 ? vals[iCd] : Number.NaN
+    const l2Raw = iL2 >= 0 ? vals[iL2] : Number.NaN
+    const maxRaw = iMax >= 0 ? vals[iMax] : Number.NaN
+    if (!Number.isFinite(mach) || !Number.isFinite(alpha)) continue
+    currentPoints.push({
+      iter: vals[0],
+      mach,
+      alpha,
+      beta: Number.isFinite(beta) ? beta : 0,
+      cl: Number.isFinite(cl) ? cl : 0,
+      cd: Number.isFinite(cd) ? cd : 0,
+      l2Residual: Number.isFinite(l2Raw) ? l2Raw : null,
+      maxResidual: Number.isFinite(maxRaw) ? maxRaw : null,
+    })
+  }
+  flush()
+  return cases
+}

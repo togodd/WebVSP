@@ -1,7 +1,46 @@
 /** Typed HTTP transport client for the Project-level 5-object Engineering Ledger. */
 import { request } from '../httpClient'
 
-export type LedgerStatus = 'pass' | 'fail' | 'stale' | 'unverified'
+export type LedgerStatus = 'pass' | 'fail' | 'stale' | 'unverified' | 'verified' | 'not_applicable' | 'estimated'
+export type ProvenanceTag = 'native_evidence' | 'verified_prior' | 'user_input' | 'explicit_assumption'
+export type VehicleClass =
+  | 'ga'
+  | 'uav'
+  | 'transport'
+  | 'evtol'
+  | 'glider'
+  | 'helicopter'
+  | 'airship'
+  | 'supersonic'
+  | 'hybrid'
+  | 'custom'
+export type VehiclePropulsion = 'electric' | 'fuel' | 'evtol' | 'unpowered' | 'hybrid' | 'other'
+export type ClosureState = 'verified' | 'stale' | 'missing_input' | 'ready' | 'not_applicable'
+
+export interface VehicleProfile {
+  aircraft_class: VehicleClass
+  propulsion_type: VehiclePropulsion
+  cruise_mach: number
+  notes?: string | null
+}
+
+export interface LedgerApplicability {
+  applicable: boolean
+  aircraft_class: string
+  propulsion_type: string
+  cruise_mach: number
+  regime: string
+  reasons: string[]
+  notes: string[]
+  supported_classes: string[]
+  supported_propulsion: string[]
+}
+
+export interface LedgerClosureItem {
+  domain: string
+  status: ClosureState
+  reason: string
+}
 
 export interface LedgerSpec {
   id: string
@@ -14,6 +53,7 @@ export interface LedgerSpec {
   hard: boolean
   condition?: Record<string, number>
   geometry_id?: string | null
+  source_tag?: ProvenanceTag
 }
 
 export interface LedgerEvidence {
@@ -77,6 +117,10 @@ export interface LedgerBuildup {
   log10_max_residual?: number | null
   lift?: number | null
   pitching_moment?: number | null
+  polar_artifact_ref?: string | null
+  history_artifact_ref?: string | null
+  adb_artifact_ref?: string | null
+  cases_artifact_ref?: string | null
   mass?: {
     mass_kg: number
     cg: [number, number, number]
@@ -174,6 +218,7 @@ export interface LedgerVerifiedCandidate {
 export interface LedgerTradeoff {
   status?: LedgerStatus
   method?: string
+  propulsion_type?: 'electric' | 'fuel' | 'evtol'
   aerosandbox_version?: string
   assumption_source?: string
   pareto_front?: LedgerParetoPoint[]
@@ -189,6 +234,30 @@ export interface LedgerTradeoff {
     can_flip_top2_rank: boolean
   }>
   verified_candidates?: LedgerVerifiedCandidate[]
+}
+
+export interface LedgerMissionSegment {
+  name: string
+  altitude_m: number
+  speed_m_s: number
+  climb_m_s: number
+  duration_s: number
+  kind: 'cruise' | 'climb' | 'hover' | 'transition'
+}
+
+export interface LedgerMission {
+  name: string
+  propulsion_type?: 'electric' | 'fuel' | 'evtol'
+  engine_type?: 'jet' | 'turboprop' | 'piston' | null
+  segments?: LedgerMissionSegment[]
+  energy_available_wh?: number | null
+  fuel_available_kg?: number | null
+  reserve_fraction?: number
+  tsfc_kg_n_hr?: number | null
+  bsfc_kg_kw_hr?: number | null
+  propulsive_efficiency?: number | null
+  cl_max?: number | null
+  assumption_source?: string | null
 }
 
 export interface LedgerMissionClosure {
@@ -223,6 +292,7 @@ export interface LedgerAirfoilStudy {
     cl_max_3d_est: number
     confidence_min: number
   }
+  polar?: Array<{ alpha_deg: number; cl: number; cd: number; cm: number; confidence?: number }>
   kulfan_parameters: {
     upper_weights: number[]
     lower_weights: number[]
@@ -318,6 +388,87 @@ export interface LedgerDynamics {
   }
 }
 
+export interface LedgerPayloadRangePoint {
+  id: 'A' | 'B' | 'C' | 'D'
+  label: string
+  payload_kg: number
+  energy_mass_kg: number
+  tow_kg: number
+  range_km: number
+}
+
+export interface LedgerPerformance {
+  status: 'verified' | 'not_applicable' | 'stale'
+  reason?: string | null
+  applicability: LedgerApplicability
+  provenance: Record<string, string>
+  inputs_used?: Record<string, number | string>
+  payload_range?: {
+    propulsion_type: string
+    ld_cruise: number
+    oew_kg: number
+    mtow_kg: number
+    points: LedgerPayloadRangePoint[]
+    harmonic_range_km: number
+    ferry_range_km: number
+  } | null
+  field_performance?: {
+    mode: 'ctol' | 'vtol'
+    field_altitude_m: number
+    obstacle_height_m: number
+    hover_tw_ratio?: number
+    v_stall_to_m_s: number
+    v_lof_m_s: number
+    v_approach_m_s: number
+    takeoff_ground_roll_m: number | null
+    takeoff_total_m: number | null
+    landing_ground_roll_m: number
+    landing_total_m: number
+    balanced_field_factor_applied?: boolean
+    note?: string
+  } | null
+  climb_ceiling?: {
+    sea_level_roc_m_s: number
+    sea_level_vy_m_s: number
+    sea_level_vx_m_s: number
+    service_ceiling_roc_criterion_m_s: number
+    service_ceiling_m: number
+    absolute_ceiling_m: number
+    profile: Array<{
+      altitude_m: number
+      roc_max_m_s: number
+      vy_m_s: number
+      vx_m_s: number
+      time_to_climb_min: number
+    }>
+  } | null
+  flight_envelope?: {
+    v_mo_m_s: number
+    m_mo: number
+    max_level_mach: number
+    max_envelope_altitude_m: number
+    points: Array<{
+      altitude_m: number
+      m_stall: number
+      m_vmo: number
+      m_mmo: number
+      m_min_feasible: number | null
+      m_max_feasible: number | null
+    }>
+  } | null
+  cost_dapca_iv?: {
+    status: 'estimated' | 'not_applicable'
+    provenance: ProvenanceTag
+    reason?: string
+    production_qty?: number
+    cpi_factor?: number
+    hours?: { engineering: number; tooling: number; manufacturing: number; quality_control: number }
+    total_program_usd?: number
+    unit_flyaway_usd?: number
+    note?: string
+  } | null
+}
+
 export interface LedgerExternalCurve {
   name: string
   source: string
@@ -327,6 +478,7 @@ export interface LedgerExternalCurve {
   y_unit: string
   row_count: number
   sha256: string
+  points?: Array<[number, number]>
 }
 
 export interface LedgerBlocker {
@@ -346,9 +498,10 @@ export interface LedgerBlocker {
 export interface ProjectLedger {
   version: number
   baseline: LedgerBaseline | null
+  vehicle_profile?: VehicleProfile | null
   specs: Record<string, LedgerSpec>
   evidence: Record<string, LedgerEvidence>
-  mission: { name: string; propulsion_type?: string; segments?: unknown[]; energy_available_wh?: number | null; fuel_available_kg?: number | null; reserve_fraction?: number } | null
+  mission: LedgerMission | null
   load_cases: LedgerLoadCase[]
   buildup: LedgerBuildup | null
   weight_balance: LedgerWeightBalance | null
@@ -359,23 +512,50 @@ export interface ProjectLedger {
   airfoil_studies?: LedgerAirfoilStudy[]
   loads_weight?: LedgerLoadsWeight | null
   dynamics?: LedgerDynamics | null
+  performance?: LedgerPerformance | null
   design_tree?: LedgerDesignTreeNode[]
   blocking: LedgerBlocker[]
   stale: Array<{ kind: string; spec_id?: string; reason?: string | null }>
   recommendation_blocked: boolean
+  applicability?: LedgerApplicability
+  closure_checklist?: LedgerClosureItem[]
+}
+
+function postJson<T>(path: string, projectId: string, body: Record<string, unknown>): Promise<T> {
+  return request<T>(`${path}?project_id=${encodeURIComponent(projectId)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
 }
 
 export const ledgerClient = {
   get: (projectId: string) =>
     request<ProjectLedger>(`/api/agent3/ledger?project_id=${encodeURIComponent(projectId)}`),
+  update: (projectId: string, body: Record<string, unknown>) =>
+    postJson<ProjectLedger>('/api/agent3/ledger/update', projectId, body),
+  buildup: (projectId: string, body: Record<string, unknown>) =>
+    postJson<ProjectLedger>('/api/agent3/ledger/buildup', projectId, body),
+  screen: (projectId: string, body: Record<string, unknown>) =>
+    postJson<ProjectLedger>('/api/agent3/ledger/screen', projectId, body),
+  tradeoff: (projectId: string, body: Record<string, unknown>) =>
+    postJson<ProjectLedger>('/api/agent3/ledger/tradeoff', projectId, body),
+  airfoil: (projectId: string, body: Record<string, unknown>) =>
+    postJson<ProjectLedger>('/api/agent3/ledger/airfoil', projectId, body),
+  loadsWeight: (projectId: string, body: Record<string, unknown>) =>
+    postJson<ProjectLedger>('/api/agent3/ledger/loads-weight', projectId, body),
+  dynamics: (projectId: string, body: Record<string, unknown>) =>
+    postJson<ProjectLedger>('/api/agent3/ledger/dynamics', projectId, body),
+  performance: (projectId: string, body: Record<string, unknown>) =>
+    postJson<ProjectLedger>('/api/agent3/ledger/performance', projectId, body),
+  bind: (projectId: string, body: Record<string, unknown>) =>
+    postJson<ProjectLedger>('/api/agent3/ledger/bind', projectId, body),
+  importCsv: (projectId: string, body: Record<string, unknown>) =>
+    postJson<ProjectLedger>('/api/agent3/ledger/external-csv', projectId, body),
   rollback: (projectId: string, candidateRef: string, decisionNote?: string) =>
-    request<ProjectLedger>(`/api/agent3/ledger/rollback?project_id=${encodeURIComponent(projectId)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        candidate_ref: candidateRef,
-        ...(decisionNote ? { decision_note: decisionNote } : {}),
-      }),
+    postJson<ProjectLedger>('/api/agent3/ledger/rollback', projectId, {
+      candidate_ref: candidateRef,
+      ...(decisionNote ? { decision_note: decisionNote } : {}),
     }),
   compareNodes: (projectId: string, candidateA: string, candidateB: string) =>
     request<LedgerNodeCompare>(

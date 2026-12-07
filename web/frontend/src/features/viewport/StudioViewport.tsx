@@ -173,6 +173,7 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
       }
       if (document.querySelector('.modal-backdrop, .studio-modal-backdrop, .cmd-backdrop')) return
       if ((e.key === 'b' || e.key === 'B') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (useLayoutStore.getState().keymap === 'openvsp') return
         e.preventDefault()
         setBoxSelectMode((v) => !v)
       } else if (e.key === 'Escape' && boxSelectMode) {

@@ -135,6 +135,36 @@ def _svg_cg(wb: dict[str, Any] | None, loads_weight: dict[str, Any] | None) -> s
     )
 
 
+def _svg_payload_range(perf: dict[str, Any] | None) -> str:
+    pr = (perf or {}).get("payload_range") or {}
+    pts = pr.get("points") or []
+    if len(pts) < 2:
+        return ""
+    xs = [float(p.get("range_km", 0.0)) for p in pts]
+    ys = [float(p.get("payload_kg", 0.0)) for p in pts]
+    xmax = max(max(xs), 1.0) * 1.1
+    ymax = max(max(ys), 1.0) * 1.15
+    sx = lambda x: 54 + (x / xmax) * 340
+    sy = lambda y: 175 - (y / ymax) * 135
+    poly = " ".join(f"{sx(x):.1f},{sy(y):.1f}" for x, y in zip(xs, ys))
+    fill_poly = f"{sx(0):.1f},{sy(0):.1f} {poly} {sx(xs[-1]):.1f},{sy(0):.1f}"
+    dots = "".join(
+        f'<circle cx="{sx(x):.1f}" cy="{sy(y):.1f}" r="3.5" fill="#0f766e"/>'
+        f'<text x="{sx(x) + 4:.1f}" y="{sy(y) - 5:.1f}" font-size="9" fill="#334155">{html.escape(str(p.get("id", "")))}</text>'
+        for p, x, y in zip(pts, xs, ys)
+    )
+    return (
+        '<svg viewBox="0 0 420 205" class="chart"><rect width="420" height="205" fill="#fff"/>'
+        '<text x="210" y="18" text-anchor="middle" class="ctitle">Payload–Range Envelope (kg vs km)</text>'
+        f'<polygon points="{fill_poly}" fill="#ccfbf1" opacity="0.55"/>'
+        f'<polyline points="{poly}" fill="none" stroke="#0f766e" stroke-width="2.2"/>{dots}'
+        '<line x1="54" y1="175" x2="396" y2="175" stroke="#64748b"/>'
+        '<line x1="54" y1="35" x2="54" y2="175" stroke="#64748b"/>'
+        f'<text x="396" y="192" text-anchor="end" font-size="9" fill="#475569">Range: 0 .. {xmax:.0f} km</text>'
+        f'<text x="54" y="30" font-size="9" fill="#475569">Max PL: {max(ys):.0f} kg</text></svg>'
+    )
+
+
 def render_markdown_report(
     project_name: str,
     project_id: str,
@@ -242,6 +272,28 @@ def render_markdown_report(
             lines.append(f"| `{n.get('label')}` (`{str(n.get('candidate_ref', ''))[:8]}`) | `{str(n.get('parent_candidate_id') or 'root')[:8]}` | `{str(n.get('snapshot_sha256', ''))[:12]}` | `{_fmt(m.get('ld'))}` | `{_fmt(m.get('mass_kg'))}` | {n.get('decision_note') or '—'} |")
         lines.append("")
 
+    perf = ledger.get("performance") or {}
+    if perf:
+        lines.extend(["## 7.5 Conceptual Performance (Payload–Range, Field, Climb & Flight Envelope)", ""])
+        if perf.get("status") == "not_applicable":
+            reasons = "; ".join(((perf.get("applicability") or {}).get("reasons")) or ["Out of scope"])
+            lines.append(f"- **Status**: `not_applicable` — {reasons}")
+        else:
+            pr = perf.get("payload_range") or {}
+            fp = perf.get("field_performance") or {}
+            cc = perf.get("climb_ceiling") or {}
+            fe = perf.get("flight_envelope") or {}
+            lines.extend([
+                f"- **Payload–Range**: Harmonic=`{_fmt(pr.get('harmonic_range_km'), 1)} km`, Ferry=`{_fmt(pr.get('ferry_range_km'), 1)} km`, Cruise `L/D={_fmt(pr.get('ld_cruise'), 2)}`",
+                f"- **Field Performance ({fp.get('mode', 'ctol')})**: TOFL=`{_fmt(fp.get('takeoff_total_m'), 1)} m`, LFL=`{_fmt(fp.get('landing_total_m'), 1)} m`, `Vs_TO={_fmt(fp.get('v_stall_to_m_s'), 1)} m/s`",
+                f"- **Climb & Ceiling**: SL `ROC_max={_fmt(cc.get('sea_level_roc_m_s'), 2)} m/s` (`Vy={_fmt(cc.get('sea_level_vy_m_s'), 1)} m/s`), Service Ceiling=`{_fmt(cc.get('service_ceiling_m'), 0)} m`, Abs Ceiling=`{_fmt(cc.get('absolute_ceiling_m'), 0)} m`",
+                f"- **Flight Envelope**: `VMO={_fmt(fe.get('v_mo_m_s'), 1)} m/s`, `MMO={_fmt(fe.get('m_mo'), 2)}`, Max Level Mach=`{_fmt(fe.get('max_level_mach'), 3)}`, Max Alt=`{_fmt(fe.get('max_envelope_altitude_m'), 0)} m`",
+            ])
+            cost = perf.get("cost_dapca_iv")
+            if isinstance(cost, dict) and cost.get("status") == "estimated":
+                lines.append(f"- **DAPCA-IV Estimate (explicit_assumption)**: Unit Flyaway ≈ `${cost.get('unit_flyaway_usd', 0):,.0f}` (Q={cost.get('production_qty')})")
+        lines.append("")
+
     lines.extend(["## 8. SHA-256 Artifact Evidence Provenance", "", "| Path / Artifact | Kind | SHA-256 | Size (B) |", "| --- | --- | --- | --- |"])
     for item in manifest_entries:
         lines.append(f"| `{item.get('archive_path') or item.get('artifact_ref')}` | `{item.get('kind')}` | `{item.get('sha256')}` | `{item.get('size_bytes', '—')}` |")
@@ -261,6 +313,7 @@ def render_html_report(
         _svg_vn(ledger.get("loads_weight")),
         _svg_cg(ledger.get("weight_balance"), ledger.get("loads_weight")),
         _svg_pareto(ledger.get("tradeoff")),
+        _svg_payload_range(ledger.get("performance")),
     ]
     charts_html = "\n".join(s for s in svgs if s)
     prov_rows = "\n".join(

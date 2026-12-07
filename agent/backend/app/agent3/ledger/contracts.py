@@ -4,6 +4,9 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 Metric = Literal["span", "area", "mass", "xcg", "ycg", "zcg", "drag", "static_margin", "mission_energy"]
+ProvenanceTag = Literal["native_evidence", "verified_prior", "user_input", "explicit_assumption"]
+VehicleClass = Literal["ga", "uav", "transport", "evtol", "glider", "helicopter", "airship", "supersonic", "hybrid", "custom"]
+VehiclePropulsion = Literal["electric", "fuel", "evtol", "unpowered", "hybrid", "other"]
 METRIC_UNITS = {
     "span": "m", "area": "m²", "mass": "kg", "xcg": "m", "ycg": "m", "zcg": "m",
     "drag": "1", "static_margin": "1", "mission_energy": "Wh",
@@ -12,6 +15,13 @@ METRIC_UNITS = {
 
 class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+
+class VehicleProfile(Strict):
+    aircraft_class: VehicleClass = "ga"
+    propulsion_type: VehiclePropulsion = "electric"
+    cruise_mach: float = Field(default=0.18, ge=0.0, le=5.0)
+    notes: str | None = Field(default=None, max_length=240)
 
 
 class DesignSpec(Strict):
@@ -131,6 +141,41 @@ class LedgerUpdate(Strict):
     def changes(self):
         if all(value is None for value in (self.baseline_ref, self.specs, self.mission, self.load_cases)):
             raise ValueError("Provide a baseline, constraints, mission or loading cases")
+        if bool(self.baseline_ref) != bool(self.length_unit) or (self.des_path and not self.baseline_ref):
+            raise ValueError("Baseline updates require length_unit and can include des_path")
+        ids = [item.id for item in self.specs or []]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Constraint IDs must be unique")
+        names = [item.name for item in self.load_cases or []]
+        if len(names) != len(set(names)):
+            raise ValueError("Loading case names must be unique")
+        return self
+
+
+class HttpDesignSpec(DesignSpec):
+    source_tag: ProvenanceTag = "user_input"
+
+
+class HttpLedgerUpdate(Strict):
+    """HTTP-facing ledger update accepting provenance tags & vehicle_profile without inflating LLM tool schema."""
+    version: int = Field(ge=0)
+    baseline_ref: str | None = Field(default=None, max_length=100)
+    length_unit: Literal["m", "ft"] | None = None
+    des_path: str | None = Field(default=None, max_length=512)
+    parent_candidate_id: str | None = Field(default=None, max_length=100)
+    decision_note: str | None = Field(default=None, max_length=400)
+    specs: list[HttpDesignSpec] | None = Field(default=None, max_length=24)
+    mission: MissionSpec | None = None
+    load_cases: list[LoadCase] | None = Field(default=None, max_length=24)
+    vehicle_profile: VehicleProfile | None = None
+
+    @model_validator(mode="after")
+    def changes(self):
+        if all(
+            value is None
+            for value in (self.baseline_ref, self.specs, self.mission, self.load_cases, self.vehicle_profile)
+        ):
+            raise ValueError("Provide a baseline, constraints, mission, loading cases, or vehicle profile")
         if bool(self.baseline_ref) != bool(self.length_unit) or (self.des_path and not self.baseline_ref):
             raise ValueError("Baseline updates require length_unit and can include des_path")
         ids = [item.id for item in self.specs or []]

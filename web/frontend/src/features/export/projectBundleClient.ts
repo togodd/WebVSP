@@ -80,9 +80,10 @@ export interface BundleOperationSummary {
   restoredLiveModel: boolean
 }
 
-export async function exportProjectBundle(): Promise<BundleOperationSummary> {
+export async function exportProjectBundle(signal?: AbortSignal): Promise<BundleOperationSummary> {
   const { entries, workspaceCount, hasLiveModel, liveModelName } =
     await collectBrowserWorkspaceEntries()
+  if (signal?.aborted) throw new DOMException('Export cancelled', 'AbortError')
   const { connected, projectId, project } = useAgent.getState()
 
   if (connected && projectId) {
@@ -91,7 +92,7 @@ export async function exportProjectBundle(): Promise<BundleOperationSummary> {
     form.append('workspace_zip', new Blob([wsZip], { type: 'application/zip' }), 'workspace.zip')
     const res = await fetch(
       `${agentBase()}/api/projects/${encodeURIComponent(projectId)}/bundle/export`,
-      { method: 'POST', body: form },
+      { method: 'POST', body: form, signal },
     )
     if (!res.ok) {
       throw new Error(`Project bundle export failed (HTTP ${res.status})`)
@@ -136,7 +137,7 @@ export async function exportProjectBundle(): Promise<BundleOperationSummary> {
   }
 }
 
-export async function importProjectBundle(file: File): Promise<BundleOperationSummary> {
+export async function importProjectBundle(file: File, signal?: AbortSignal): Promise<BundleOperationSummary> {
   const { connected } = useAgent.getState()
   if (connected) {
     const form = new FormData()
@@ -144,6 +145,7 @@ export async function importProjectBundle(file: File): Promise<BundleOperationSu
     const res = await fetch(`${agentBase()}/api/projects/bundle/import`, {
       method: 'POST',
       body: form,
+      signal,
     })
     if (!res.ok) {
       let msg = `Project bundle import failed (HTTP ${res.status})`

@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useAgent } from '../../agent/store'
 import { Button, StatusPill } from '../../design-system/primitives'
 import { useUnitStore } from '../../domain/units/unitSystem'
 import { useLocale } from '../../i18n'
 import { useLayoutStore } from '../../shell/layoutStore'
+import { useTaskStore } from '../../shell/taskStore'
 import { useStore } from '../../store'
 import {
   DEFAULT_CAD_EXPORT_OPTIONS,
@@ -90,8 +91,10 @@ export function CadExportModal() {
   }))
   const [saveToWorkspace, setSaveToWorkspace] = useState<boolean>(false)
   const [busy, setBusy] = useState(false)
+  const [elapsedSec, setElapsedSec] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<CadExportResult | null>(null)
+  const abortRef = useRef<AbortController | null>(null)
 
   const defaultStem =
     (tree?.fileName || 'aircraft').split(/[\\/]/).pop()?.replace(/\.vsp3$/i, '') || 'aircraft'
@@ -100,6 +103,25 @@ export function CadExportModal() {
     if (!open) return
     void refreshHealth()
   }, [open, refreshHealth])
+
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) setOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, busy, setOpen])
+
+  useEffect(() => {
+    if (!busy) {
+      setElapsedSec(0)
+      return
+    }
+    const start = Date.now()
+    const timer = window.setInterval(() => setElapsedSec(Math.floor((Date.now() - start) / 1000)), 500)
+    return () => window.clearInterval(timer)
+  }, [busy])
 
   if (!open) return null
 
@@ -122,6 +144,15 @@ export function CadExportModal() {
       setError(zh ? '请先选择一个本地 .vsp3 文件。' : 'Select a local .vsp3 file first.')
       return
     }
+    const controller = new AbortController()
+    abortRef.current = controller
+    const taskId = `cad_export:${Date.now()}`
+    useTaskStore.getState().startTask({
+      id: taskId,
+      kind: 'cad_export',
+      label: zh ? `导出 ${format.toUpperCase()}` : `Export ${format.toUpperCase()}`,
+      cancel: () => controller.abort(),
+    })
     setBusy(true)
     try {
       const res = await runCadExport({
@@ -135,11 +166,18 @@ export function CadExportModal() {
         options,
         saveToWorkspace,
         zh,
+        signal: controller.signal,
       })
       setResult(res)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        setError(zh ? '导出已取消。' : 'Export cancelled.')
+      } else {
+        setError(err instanceof Error ? err.message : String(err))
+      }
     } finally {
+      abortRef.current = null
+      useTaskStore.getState().finishTask(taskId)
       setBusy(false)
     }
   }
@@ -513,6 +551,16 @@ export function CadExportModal() {
           )}
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+            {busy && (
+              <Button
+                variant="ghost"
+                size="sm"
+                data-testid="cad-export-cancel"
+                onClick={() => abortRef.current?.abort()}
+              >
+                {zh ? `取消 (${elapsedSec}s)` : `Cancel (${elapsedSec}s)`}
+              </Button>
+            )}
             <Button variant="ghost" size="sm" disabled={busy} onClick={() => setOpen(false)}>
               {zh ? '关闭' : 'Close'}
             </Button>
@@ -523,7 +571,13 @@ export function CadExportModal() {
               data-testid="cad-export-submit"
               onClick={() => void handleExport()}
             >
-              {busy ? (zh ? '正在导出…' : 'Exporting…') : zh ? '导出并下载' : 'Export & Download'}
+              {busy
+                ? zh
+                  ? `正在导出… (${elapsedSec}s)`
+                  : `Exporting… (${elapsedSec}s)`
+                : zh
+                  ? '导出并下载'
+                  : 'Export & Download'}
             </Button>
           </div>
         </div>

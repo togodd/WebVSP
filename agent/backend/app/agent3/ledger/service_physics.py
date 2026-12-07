@@ -5,8 +5,14 @@ from typing import Any
 
 from app.engineering.airfoil_2d import analyze_airfoil_2d
 from app.engineering.loads_weight import analyze_loads_weight
+from app.engineering.performance import analyze_performance
 from app.engineering.stability_dynamics import analyze_dynamics
-from .contracts_physics import AirfoilActionInput, DynamicsActionInput, LoadsWeightActionInput
+from .contracts_physics import (
+    AirfoilActionInput,
+    DynamicsActionInput,
+    LoadsWeightActionInput,
+    PerformanceActionInput,
+)
 from .dependencies import invalidate
 
 
@@ -61,6 +67,33 @@ def run_dynamics_action(repo: Any, project_id: str, payload: dict[str, Any]) -> 
 
     def edit(ledger: dict[str, Any]) -> None:
         ledger["dynamics"] = result
+
+    repo.change(project_id, edit)
+    return result
+
+
+def run_performance_action(repo: Any, project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    request = PerformanceActionInput.model_validate(payload)
+    current = repo.read(project_id)
+    if request.version != current["version"]:
+        raise ValueError("Ledger version changed. Read the project ledger before running performance analysis.")
+    result = analyze_performance(
+        request.performance.model_dump(mode="json", exclude_none=True),
+        current.get("buildup"),
+        current.get("weight_balance"),
+        current.get("mission_closure"),
+    )
+    baseline = current.get("baseline")
+    if baseline:
+        result["snapshot_sha256"] = baseline["snapshot_sha256"]
+
+    def edit(ledger: dict[str, Any]) -> None:
+        ledger["performance"] = result
+        ledger["vehicle_profile"] = {
+            "aircraft_class": request.performance.aircraft_class,
+            "propulsion_type": request.performance.propulsion_type,
+            "cruise_mach": result.get("inputs_used", {}).get("cruise_mach", 0.18),
+        }
 
     repo.change(project_id, edit)
     return result

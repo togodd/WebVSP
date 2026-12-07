@@ -322,6 +322,7 @@ export async function startScriptedProvider(port = 0) {
         toolCalls,
         delayMs: Number(raw.delayMs || 0),
         hangMs: Number(raw.hangMs || 0),
+        usage: raw.usage || null,
       }
     }
     return { content: [String(raw)], toolCalls: [], reasoning: [] }
@@ -395,6 +396,9 @@ export async function startScriptedProvider(port = 0) {
         if (directive.hangMs) await sleepAbortable(directive.hangMs, res)
         if (!res.destroyed && !res.writableEnded) {
           emitChunk({}, finish_reason)
+          if (directive.usage) {
+            res.write(`data: ${JSON.stringify({ ...common, object: 'chat.completion.chunk', choices: [], usage: directive.usage })}\n\n`)
+          }
           res.end('data: [DONE]\n\n')
         }
       } else {
@@ -408,7 +412,12 @@ export async function startScriptedProvider(port = 0) {
           ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
         }
         res.writeHead(200, { 'Content-Type': 'application/json' })
-        res.end(JSON.stringify({ ...common, object: 'chat.completion', choices: [{ index: 0, message: msg, finish_reason }] }))
+        res.end(JSON.stringify({
+          ...common,
+          object: 'chat.completion',
+          choices: [{ index: 0, message: msg, finish_reason }],
+          ...(directive.usage ? { usage: directive.usage } : {}),
+        }))
       }
     } catch (err) {
       errors.push(err?.stack || String(err))

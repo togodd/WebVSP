@@ -234,3 +234,305 @@
   font-family: var(--font-mono);
   font-size: 10px;
 }
+
+/* C1–C3 Non-AI Engineering Deck Extensions */
+.deck-pane-stack,
+.perf-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-height: 100%;
+}
+
+.deck-right-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+
+.closure-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px var(--sp-3);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-rail);
+}
+
+.closure-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.closure-profile-form {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.closure-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+}
+
+.closure-mach-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+}
+
+.closure-pills {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.closure-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  font-size: 10px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.closure-chip:hover {
+  border-color: var(--border-default);
+  color: var(--text-primary);
+}
+
+.closure-chip-state {
+  font-weight: 600;
+  font-family: var(--font-mono);
+}
+
+.closure-chip.is-pass .closure-chip-state { color: var(--success); }
+.closure-chip.is-pending .closure-chip-state { color: var(--warning); }
+.closure-chip.is-na { border-color: rgba(248, 113, 113, 0.35); }
+.closure-chip.is-na .closure-chip-state { color: var(--danger); }
+.closure-chip.is-ready .closure-chip-state { color: var(--accent); }
+
+.applicability-alert {
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  background: var(--danger-soft);
+  color: var(--text-primary);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.applicability-hint {
+  color: var(--text-tertiary);
+  margin-left: 4px;
+}
+
+/* Provenance Badges (C3) */
+.prov-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: var(--radius-pill);
+  font-size: 9.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.prov-badge.is-prov-native { background: var(--success-soft); color: var(--success); }
+.prov-badge.is-prov-prior { background: rgba(56, 189, 248, 0.14); color: #38bdf8; }
+.prov-badge.is-prov-user { background: var(--bg-surface-hover); color: var(--text-secondary); }
+.prov-badge.is-prov-assumption { background: var(--warning-soft); color: var(--warning); }
+
+/* Non-AI Action Toolbar & Drawers */
+.deck-action-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 var(--sp-3);
+}
+
+.deck-drawer {
+  margin: 0 var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.deck-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 6px 8px;
+}
+
+.deck-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.deck-input {
+  height: 24px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-family: var(--font-mono);
+  min-width: 0;
+}
+
+.deck-select {
+  font-family: var(--font-sans);
+}
+
+.deck-num-xs { width: 58px; }
+.deck-num-sm { width: 72px; }
+
+.deck-textarea {
+  width: 100%;
+  padding: 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  resize: vertical;
+}
+
+.deck-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.deck-drawer-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.deck-segments-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.deck-segment-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.deck-export-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.deck-icon-del {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 13px;
+  padding: 0 4px;
+}
+
+.deck-icon-del:hover {
+  color: var(--danger);
+}
+
+.deck-error {
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 11px;
+}
+
+/* Performance Pane KPIs & Cards */
+.perf-form-card,
+.perf-na-card {
+  margin: 0 var(--sp-3);
+}
+
+.perf-na-card {
+  border-color: rgba(248, 113, 113, 0.45);
+}
+
+.perf-kpi-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(126px, 1fr));
+  gap: 6px;
+  padding: 0 var(--sp-3);
+}
+
+.perf-kpi {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.perf-kpi-label {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.perf-kpi strong {
+  font-size: 12.5px;
+  font-family: var(--font-mono);
+  color: var(--text-primary);
+}
+
+.perf-prov-ribbon {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 var(--sp-3);
+}
+
+.perf-prov-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.wb-led-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}

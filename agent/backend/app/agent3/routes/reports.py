@@ -60,7 +60,7 @@ def build_router() -> APIRouter:
                 None,
             ),
             "context_budget": int(
-                __import__("os").environ.get("WEBVSP_CONTEXT_TOKENS", "60000")
+                __import__("os").environ.get("WEBVSP_CONTEXT_TOKENS", "110000")
             ),
         }
 

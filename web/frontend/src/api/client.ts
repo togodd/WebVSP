@@ -29,9 +29,15 @@ export const api = {
   /** Every geom's bounding box, hidden ones too. */
   bboxAll: () => request<BBox | null>('GET', '/bbox/all'),
   mesh: (id: string) => request<ArrayBuffer>('GET', `/geoms/${enc(id)}/mesh`),
-  /** Native geometry parameter IDs, then one metadata read per ID. */
+  /** Native geometry parameter IDs, XSec ownership, and metadata reads. */
+  geomXSecs: (id: string) => request<Array<{ id: string; xsecs: string[] }>>('GET', `/geoms/${enc(id)}/xsecs`),
+  xsecParmIds: (xsecId: string) => request<string[]>('GET', `/xsecs/${enc(xsecId)}/parms`),
   geomParmIds: (id: string) => request<string[]>('GET', `/geoms/${enc(id)}/parms`),
-  geomParm: (id: string, parm: string) => request<{ name: string; value: number; group: string; groupName?: string }>('GET', `/geoms/${enc(id)}/parms/${enc(parm)}`),
+  geomParm: (id: string, parm: string) =>
+    request<{ id?: string; name: string; value: number; group: string; groupName?: string; container?: string; active?: boolean }>(
+      'GET',
+      `/geoms/${enc(id)}/parms/${enc(parm)}`,
+    ),
   /** Select a geom as a click in the 3D view does; toggle (a shift click) adds it or takes it out */
   pick: (id: string, toggle = false) => request('POST', '/pick', { id, toggle }),
   /** Route a 3D surface or space click to active Measure / COR / View-Normal / Routing pickers */

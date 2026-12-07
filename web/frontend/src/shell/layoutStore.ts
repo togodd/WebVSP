@@ -11,6 +11,7 @@ import type { DeckPanelId, StudioMode } from './registry'
 export type RightTab = 'ai' | 'params'
 export type ViewportBg = 'dark' | 'studio' | 'paper'
 export type MobileDrawer = 'none' | 'left' | 'right'
+export type KeymapScheme = 'studio' | 'openvsp' | 'blender'
 
 export const MIN_LEFT_W = 196
 export const MAX_LEFT_W = 340
@@ -40,6 +41,9 @@ interface PersistedLayout {
   deckHeight: number
   activeDeckTab: DeckPanelId
   viewportBg: ViewportBg
+  keymap: KeymapScheme
+  tokenPriceInputPerM: number
+  tokenPriceOutputPerM: number
 }
 
 function loadPersisted(): Partial<PersistedLayout> {
@@ -70,6 +74,7 @@ interface LayoutState extends PersistedLayout {
   deckOpen: boolean
   commandPaletteOpen: boolean
   settingsOpen: boolean
+  shortcutsOpen: boolean
   cadExportOpen: boolean
   starterLibraryOpen: boolean
   mobileDrawer: MobileDrawer
@@ -88,8 +93,12 @@ interface LayoutState extends PersistedLayout {
   setDeckOpen: (open: boolean, tab?: DeckPanelId) => void
   setActiveDeckTab: (tab: DeckPanelId) => void
   setViewportBg: (bg: ViewportBg) => void
+  setKeymap: (keymap: KeymapScheme) => void
+  setTokenPricing: (inputPerM: number, outputPerM: number) => void
+  resetLayout: () => void
   setCommandPaletteOpen: (open: boolean) => void
   setSettingsOpen: (open: boolean) => void
+  setShortcutsOpen: (open: boolean) => void
   setCadExportOpen: (open: boolean) => void
   setStarterLibraryOpen: (open: boolean) => void
   setMobileDrawer: (drawer: MobileDrawer) => void
@@ -113,6 +122,9 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       deckHeight: s.deckHeight,
       activeDeckTab: s.activeDeckTab,
       viewportBg: s.viewportBg,
+      keymap: s.keymap,
+      tokenPriceInputPerM: s.tokenPriceInputPerM,
+      tokenPriceOutputPerM: s.tokenPriceOutputPerM,
     })
   }
 
@@ -124,6 +136,9 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     deckHeight: clamp(initial.deckHeight ?? DEFAULT_DECK_H, MIN_DECK_H, MAX_DECK_H),
     activeDeckTab: initial.activeDeckTab ?? 'constraints',
     viewportBg: initial.viewportBg ?? 'dark',
+    keymap: initial.keymap ?? 'studio',
+    tokenPriceInputPerM: typeof initial.tokenPriceInputPerM === 'number' && Number.isFinite(initial.tokenPriceInputPerM) ? Math.max(0, initial.tokenPriceInputPerM) : 0,
+    tokenPriceOutputPerM: typeof initial.tokenPriceOutputPerM === 'number' && Number.isFinite(initial.tokenPriceOutputPerM) ? Math.max(0, initial.tokenPriceOutputPerM) : 0,
 
     leftOpen: true,
     rightOpen: true,
@@ -133,6 +148,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     deckOpen: false,
     commandPaletteOpen: false,
     settingsOpen: false,
+    shortcutsOpen: false,
     cadExportOpen: false,
     starterLibraryOpen: false,
     mobileDrawer: 'none',
@@ -199,8 +215,39 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       persist()
     },
 
+    setKeymap: (keymap) => {
+      set({ keymap })
+      persist()
+    },
+
+    setTokenPricing: (tokenPriceInputPerM, tokenPriceOutputPerM) => {
+      set({
+        tokenPriceInputPerM: Number.isFinite(tokenPriceInputPerM) ? Math.max(0, tokenPriceInputPerM) : 0,
+        tokenPriceOutputPerM: Number.isFinite(tokenPriceOutputPerM) ? Math.max(0, tokenPriceOutputPerM) : 0,
+      })
+      persist()
+    },
+
+    resetLayout: () => {
+      set({
+        mode: 'codesign',
+        leftWidth: DEFAULT_LEFT_W,
+        rightAiWidth: DEFAULT_RIGHT_AI_W,
+        rightParamsWidth: DEFAULT_RIGHT_PARAMS_W,
+        deckHeight: DEFAULT_DECK_H,
+        leftOpen: true,
+        rightOpen: true,
+        rightTab: 'ai',
+        splitRight: false,
+        deckOpen: false,
+        dockOverrides: {},
+      })
+      persist()
+    },
+
     setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
     setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+    setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
     setCadExportOpen: (cadExportOpen) => set({ cadExportOpen }),
     setStarterLibraryOpen: (starterLibraryOpen) => set({ starterLibraryOpen }),
     setMobileDrawer: (mobileDrawer) => set({ mobileDrawer }),

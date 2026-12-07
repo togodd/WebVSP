@@ -15,22 +15,37 @@ import {
 import { REASONING_EFFORTS, type ReasoningEffort } from '../../agent/workbench/reasoning'
 import { Button } from '../../design-system/primitives'
 import { useAgentStore } from '../../domain/agent/agentStore'
-import { useLocale } from '../../i18n'
-import { useLayoutStore } from '../../shell/layoutStore'
+import { useUnitStore, type UnitSystem } from '../../domain/units/unitSystem'
+import { useLocale, useT } from '../../i18n'
+import { useLayoutStore, type KeymapScheme, type ViewportBg } from '../../shell/layoutStore'
 import './menu.css'
 
-type SettingsTab = 'provider' | 'permissions' | 'knowledge' | 'skills_memory'
+type SettingsTab = 'local' | 'provider' | 'permissions' | 'knowledge' | 'skills_memory'
 
 export function SettingsModal() {
   const open = useLayoutStore((s) => s.settingsOpen)
   const setOpen = useLayoutStore((s) => s.setSettingsOpen)
-  const zh = useLocale((s) => s.locale === 'zh')
+  const keymap = useLayoutStore((s) => s.keymap)
+  const setKeymap = useLayoutStore((s) => s.setKeymap)
+  const viewportBg = useLayoutStore((s) => s.viewportBg)
+  const setViewportBg = useLayoutStore((s) => s.setViewportBg)
+  const resetLayout = useLayoutStore((s) => s.resetLayout)
+  const tokenPriceInputPerM = useLayoutStore((s) => s.tokenPriceInputPerM)
+  const tokenPriceOutputPerM = useLayoutStore((s) => s.tokenPriceOutputPerM)
+  const setTokenPricing = useLayoutStore((s) => s.setTokenPricing)
+  const locale = useLocale((s) => s.locale)
+  const setLocale = useLocale((s) => s.setLocale)
+  const zh = locale === 'zh'
+  const t = useT()
+  const unitSystem = useUnitStore((s) => s.system)
+  const setProjectUnitSystem = useAgent((s) => s.setProjectUnitSystem)
+  const connectAgent = useAgent((s) => s.connect)
   const reasoningEffort = useAgentStore((s) => s.reasoningEffort)
   const setReasoningEffort = useAgentStore((s) => s.setReasoningEffort)
   const projectId = useAgent((s) => s.projectId)
   const connected = useAgent((s) => s.connected)
 
-  const [tab, setTab] = useState<SettingsTab>('provider')
+  const [tab, setTab] = useState<SettingsTab>('local')
   const [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -241,12 +256,13 @@ export function SettingsModal() {
         className="studio-modal"
         role="dialog"
         aria-modal="true"
-        aria-label={zh ? '工作台设置' : 'Studio Settings'}
+        aria-label={t('studio.settings.title')}
+        data-testid="settings-modal"
         onPointerDown={(e) => e.stopPropagation()}
       >
         <div className="studio-modal-head">
-          <h2>{zh ? '工作台与 Agent 设置' : 'Studio & Agent Settings'}</h2>
-          <Button variant="ghost" size="xs" iconOnly onClick={() => setOpen(false)}>
+          <h2>{t('studio.settings.title')}</h2>
+          <Button variant="ghost" size="xs" iconOnly aria-label={t('window.close')} onClick={() => setOpen(false)}>
             ✕
           </Button>
         </div>
@@ -254,10 +270,11 @@ export function SettingsModal() {
         <div className="studio-modal-tabs" role="tablist">
           {(
             [
-              ['provider', zh ? '模型与推理' : 'Models'],
-              ['permissions', zh ? '安全与权限' : 'Permissions'],
-              ['knowledge', zh ? '知识库' : 'Knowledge'],
-              ['skills_memory', zh ? '技能与记忆' : 'Skills & Memory'],
+              ['local', t('studio.settings.tab.local')],
+              ['provider', t('studio.settings.tab.provider')],
+              ['permissions', t('studio.settings.tab.permissions')],
+              ['knowledge', t('studio.settings.tab.knowledge')],
+              ['skills_memory', t('studio.settings.tab.skills')],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -265,6 +282,7 @@ export function SettingsModal() {
               type="button"
               role="tab"
               aria-selected={tab === id}
+              data-testid={`settings-tab-${id}`}
               className={`studio-modal-tab${tab === id ? ' is-active' : ''}`}
               onClick={() => setTab(id)}
             >
@@ -274,11 +292,127 @@ export function SettingsModal() {
         </div>
 
         <div className="studio-modal-body">
-          {!connected ? (
-            <div className="settings-status">
-              {zh
-                ? '当前运行于纯前端 CAD 模式（未连接 AI 后端）。启动后端后可配置模型、权限、知识库与 Skills。'
-                : 'Running in standalone CAD mode (Agent backend offline).'}
+          {tab === 'local' ? (
+            <div data-testid="settings-local-panel" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div className="settings-row">
+                <div className="settings-row-info">
+                  <span className="settings-row-title">{zh ? '界面语言' : 'Interface Language'}</span>
+                  <span className="settings-row-sub">{zh ? '切换中英文工作台与原生菜单标签' : 'Switch Studio & native mirror UI language'}</span>
+                </div>
+                <select
+                  className="settings-select"
+                  data-testid="settings-locale-select"
+                  value={locale}
+                  onChange={(e) => setLocale(e.target.value as 'zh' | 'en')}
+                >
+                  <option value="zh">简体中文</option>
+                  <option value="en">English</option>
+                </select>
+              </div>
+
+              <div className="settings-row">
+                <div className="settings-row-info">
+                  <span className="settings-row-title">{zh ? '工程显示单位制' : 'Display Unit System'}</span>
+                  <span className="settings-row-sub">{zh ? '底层账本恒为 SI 存储，切换即同步转换全部工程图表' : 'Canonical SI persisted; converts charts & tables immediately'}</span>
+                </div>
+                <select
+                  className="settings-select"
+                  data-testid="settings-unit-select"
+                  value={unitSystem}
+                  onChange={(e) => void setProjectUnitSystem(e.target.value as UnitSystem)}
+                >
+                  <option value="si">SI (m, kg, m/s, Pa)</option>
+                  <option value="imperial">Imperial (ft, lb, kt, psf)</option>
+                </select>
+              </div>
+
+              <div className="settings-row">
+                <div className="settings-row-info">
+                  <span className="settings-row-title">{t('studio.keymap.label')}</span>
+                  <span className="settings-row-sub">{zh ? '默认 Studio CAD 保留 OpenVSP 原生 R/X 快捷键' : 'Default Studio CAD preserves native OpenVSP R/X bindings'}</span>
+                </div>
+                <select
+                  className="settings-select"
+                  data-testid="settings-keymap-select"
+                  value={keymap}
+                  onChange={(e) => setKeymap(e.target.value as KeymapScheme)}
+                >
+                  <option value="studio">{t('studio.keymap.studio')}</option>
+                  <option value="openvsp">{t('studio.keymap.openvsp')}</option>
+                  <option value="blender">{t('studio.keymap.blender')}</option>
+                </select>
+              </div>
+
+              <div className="settings-row">
+                <div className="settings-row-info">
+                  <span className="settings-row-title">{zh ? '3D 视口背景' : '3D Viewport Backdrop'}</span>
+                  <span className="settings-row-sub">{zh ? '评审截图推荐浅色白纸画布' : 'Paper backdrop is ideal for design review captures'}</span>
+                </div>
+                <select
+                  className="settings-select"
+                  data-testid="settings-backdrop-select"
+                  value={viewportBg}
+                  onChange={(e) => setViewportBg(e.target.value as ViewportBg)}
+                >
+                  <option value="dark">{zh ? '深空暗房 (Dark)' : 'Darkroom'}</option>
+                  <option value="studio">{zh ? '中灰影棚 (Studio)' : 'Studio Gray'}</option>
+                  <option value="paper">{zh ? '浅色白纸 (Paper)' : 'Paper Light'}</option>
+                </select>
+              </div>
+
+              <div className="settings-card">
+                <span className="settings-row-title">{zh ? 'AI Token 估算单价（可选，本地保存）' : 'AI Token Pricing Estimate (Optional, Local Only)'}</span>
+                <span className="settings-row-sub">
+                  {zh ? '设为 0 则隐藏估算费用；仅用于右侧面板实时显示估算 USD 费用' : 'Set to 0 to hide cost estimate; used for live USD display in Copilot'}
+                </span>
+                <div className="settings-grid">
+                  <label className="settings-field">
+                    <span>{zh ? '输入单价 (USD / 1M tokens)' : 'Input (USD / 1M tokens)'}</span>
+                    <input
+                      className="settings-input"
+                      type="number"
+                      step="0.1"
+                      min="0"
+                      data-testid="settings-price-in"
+                      value={tokenPriceInputPerM}
+                      onChange={(e) => setTokenPricing(Number(e.target.value) || 0, tokenPriceOutputPerM)}
+                    />
+                  </label>
+                  <label className="settings-field">
+                    <span>{zh ? '输出单价 (USD / 1M tokens)' : 'Output (USD / 1M tokens)'}</span>
+                    <input
+                      className="settings-input"
+                      type="number"
+                      step="0.1"
+                      min="0"
+                      data-testid="settings-price-out"
+                      value={tokenPriceOutputPerM}
+                      onChange={(e) => setTokenPricing(tokenPriceInputPerM, Number(e.target.value) || 0)}
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <div className="settings-row">
+                <div className="settings-row-info">
+                  <span className="settings-row-title">{zh ? '重置面板布局' : 'Reset Workspace Layout'}</span>
+                  <span className="settings-row-sub">{zh ? '恢复左右侧栏宽度、底栏高度与默认停靠状态' : 'Restore default panel widths, deck height, and dock state'}</span>
+                </div>
+                <Button variant="ghost" size="xs" data-testid="settings-reset-layout" onClick={resetLayout}>
+                  {zh ? '重置布局' : 'Reset Layout'}
+                </Button>
+              </div>
+            </div>
+          ) : !connected ? (
+            <div className="settings-status" data-testid="settings-backend-offline">
+              <div style={{ marginBottom: 8 }}>
+                {zh
+                  ? '当前运行于纯前端 CAD 模式（未连接 AI 后端）。本地偏好标签页仍可完整使用；启动后端后可配置模型、权限、知识库与 Skills。'
+                  : 'Running in standalone CAD mode (Agent backend offline). Local Preferences remain available; reconnect to configure Models, Permissions, Knowledge, and Skills.'}
+              </div>
+              <Button variant="subtle" size="xs" onClick={() => void connectAgent()}>
+                {t('studio.reconnect')}
+              </Button>
             </div>
           ) : tab === 'provider' ? (
             <>

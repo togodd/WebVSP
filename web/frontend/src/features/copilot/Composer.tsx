@@ -1,12 +1,14 @@
 /**
- * Auto-growing AI Composer with integrated Stop/Send button & IME-safe Esc interrupt.
+ * Auto-growing AI Composer with integrated Stop/Send button, offline guard & IME-safe Esc interrupt.
  * - Default height 44px (~2 lines), smoothly grows up to 168px (~7 lines) before scrolling.
  * - Observes width resizes (wing splitter drags) to keep height accurate.
- * - Stopping NEVER clears the user's draft text; blocks Enter while stopping to prevent 409.
+ * - Offline UX: clearly indicates standalone CAD mode, disables Send/Attach, provides Reconnect,
+ *   and NEVER loses the user's draft text if send fails or backend disconnects.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useAgent } from '../../agent/store'
 import { useAgentStore } from '../../domain/agent/agentStore'
-import { useLocale } from '../../i18n'
+import { useLocale, useT } from '../../i18n'
 import { useTransform } from '../../viewport/transform'
 import { PinParamPicker } from './PinParamPicker'
 
@@ -24,6 +26,9 @@ function hasBlockingOverlay(): boolean {
 
 export function Composer() {
   const zh = useLocale((s) => s.locale === 'zh')
+  const t = useT()
+  const connected = useAgent((s) => s.connected)
+  const connectAgent = useAgent((s) => s.connect)
   const runActive = useAgentStore((s) => s.runActive)
   const stopping = useAgentStore((s) => s.stopping)
   const attachments = useAgentStore((s) => s.attachments)
@@ -33,6 +38,7 @@ export function Composer() {
   const removeAttachment = useAgentStore((s) => s.removeAttachment)
 
   const [text, setText] = useState('')
+  const [submitting, setSubmitting] = useState(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
@@ -64,14 +70,60 @@ export function Composer() {
   }, [syncHeight])
 
   const submit = async () => {
-    if (!text.trim() || runActive || stopping) return
+    if (!connected || !text.trim() || runActive || stopping || submitting) return
     const payload = text
-    setText('')
-    await sendTurn(payload)
+    setSubmitting(true)
+    try {
+      const ok = await sendTurn(payload)
+      // Preserve draft text whenever delivery fails or is rejected!
+      if (ok) setText('')
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   return (
     <div className="composer">
+      {!connected && (
+        <div
+          className="composer-offline-banner"
+          role="status"
+          data-testid="composer-offline-banner"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            padding: '5px 8px',
+            marginBottom: 6,
+            borderRadius: 6,
+            background: 'var(--warning-soft, rgba(245, 158, 11, 0.12))',
+            border: '1px solid var(--warning-border, rgba(245, 158, 11, 0.3))',
+            fontSize: 11,
+            color: 'var(--text-secondary)',
+          }}
+        >
+          <span>{t('studio.offlineBanner')}</span>
+          <button
+            type="button"
+            data-testid="composer-reconnect-btn"
+            onClick={() => void connectAgent()}
+            style={{
+              flexShrink: 0,
+              padding: '2px 7px',
+              borderRadius: 4,
+              border: '1px solid var(--border-default)',
+              background: 'var(--bg-surface)',
+              color: 'var(--text-primary)',
+              fontSize: 10.5,
+              cursor: 'pointer',
+            }}
+          >
+            {t('studio.reconnect')}
+          </button>
+        </div>
+      )}
+
       {attachments.length > 0 && (
         <div className="composer-attachments">
           {attachments.map((att) => (
@@ -109,17 +161,21 @@ export function Composer() {
 
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault()
-              if (!runActive && !stopping) void submit()
+              if (connected && !runActive && !stopping && !submitting) void submit()
             }
           }}
           placeholder={
-            runActive
+            !connected
               ? zh
-                ? 'AI 正在执行中… 按 Esc 停止，或预先输入下一条追问'
-                : 'AI is working… Press Esc to stop, or draft your next follow-up'
-              : zh
-                ? '输入气动目标、约束或构型调整要求… (Enter 发送，Shift+Enter 换行)'
-                : 'Describe aero target, constraint, or geometry edit… (Enter to send)'
+                ? 'AI 后端离线 — 草稿会保留；连接后可发送指令'
+                : 'AI backend offline — drafts are preserved until reconnected'
+              : runActive
+                ? zh
+                  ? 'AI 正在执行中… 按 Esc 停止，或预先输入下一条追问'
+                  : 'AI is working… Press Esc to stop, or draft your next follow-up'
+                : zh
+                  ? '输入气动目标、约束或构型调整要求… (Enter 发送，Shift+Enter 换行)'
+                  : 'Describe aero target, constraint, or geometry edit… (Enter to send)'
           }
           data-testid="copilot-input"
         />
@@ -129,6 +185,7 @@ export function Composer() {
             <button
               type="button"
               className="composer-tool-btn"
+              disabled={!connected}
               title={zh ? '添加参考图或规范文档' : 'Attach image or spec'}
               aria-label={zh ? '添加附件' : 'Attach file'}
               onClick={() => fileRef.current?.click()}
@@ -179,9 +236,9 @@ export function Composer() {
               <button
                 type="button"
                 className="composer-action-btn is-send"
-                disabled={!text.trim()}
+                disabled={!connected || !text.trim() || submitting}
                 onClick={() => void submit()}
-                title={zh ? '发送 (Enter)' : 'Send (Enter)'}
+                title={connected ? (zh ? '发送 (Enter)' : 'Send (Enter)') : (zh ? 'AI 后端离线' : 'Agent backend offline')}
                 aria-label={zh ? '发送' : 'Send'}
                 data-testid="copilot-send-btn"
               >

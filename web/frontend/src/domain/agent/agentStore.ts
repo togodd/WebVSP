@@ -41,7 +41,6 @@ import {
   decideApprovalWithReason,
   formatPinnedPromptPrefix,
   normalizeParmDiff,
-  supportsPinnedUiContext,
   type CandidateConvergence,
   type RuntimeErrorKind,
 } from '../../kernel/transport/contractAdapter'
@@ -107,6 +106,99 @@ export interface PartialStopText {
   reason: string
 }
 
+export interface ModelStepTelemetry {
+  seq: number
+  title: string
+  status: string
+  promptTokens: number
+  completionTokens: number
+  cachedTokens: number
+  reasoningTokens: number
+  durationMs: number
+  runId: string | null
+}
+
+export interface ThreadTelemetry {
+  model: string
+  promptTokens: number
+  completionTokens: number
+  cachedTokens: number
+  reasoningTokens: number
+  lastPromptTokens: number
+  contextBudget: number
+  stepCount: number
+  steps: ModelStepTelemetry[]
+}
+
+const DEFAULT_CONTEXT_BUDGET = 110_000
+
+const emptyTelemetry = (contextBudget = DEFAULT_CONTEXT_BUDGET): ThreadTelemetry => ({
+  model: '',
+  promptTokens: 0,
+  completionTokens: 0,
+  cachedTokens: 0,
+  reasoningTokens: 0,
+  lastPromptTokens: 0,
+  contextBudget,
+  stepCount: 0,
+  steps: [],
+})
+
+function numOrZero(v: unknown): number {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.round(v) : 0
+}
+
+function mergeTelemetry(
+  events: A3Event[],
+  prevBudget: number,
+  traceTotals?: { prompt: number; completion: number; cached: number; steps: number },
+): ThreadTelemetry {
+  const steps: ModelStepTelemetry[] = []
+  let promptTokens = 0
+  let completionTokens = 0
+  let cachedTokens = 0
+  let reasoningTokens = 0
+  let lastPromptTokens = 0
+  let model = ''
+  for (const ev of events) {
+    if (ev.type !== 'model_step') continue
+    const p = asRecord(ev.payload)
+    const pt = numOrZero(p.prompt_tokens)
+    const ct = numOrZero(p.completion_tokens)
+    const cached = numOrZero(p.cached_tokens)
+    const reasoning = numOrZero(p.reasoning_tokens)
+    const title = typeof p.title === 'string' && p.title ? p.title : 'LLM'
+    if (title !== 'LLM') model = title
+    promptTokens += pt
+    completionTokens += ct
+    cachedTokens += cached
+    reasoningTokens += reasoning
+    if (pt > 0) lastPromptTokens = pt
+    steps.push({
+      seq: ev.seq,
+      title,
+      status: String(p.status ?? 'ok'),
+      promptTokens: pt,
+      completionTokens: ct,
+      cachedTokens: cached,
+      reasoningTokens: reasoning,
+      durationMs: numOrZero(p.duration_ms),
+      runId: ev.run_id ?? null,
+    })
+  }
+  return {
+    model,
+    promptTokens: Math.max(promptTokens, traceTotals?.prompt ?? 0),
+    completionTokens: Math.max(completionTokens, traceTotals?.completion ?? 0),
+    cachedTokens: Math.max(cachedTokens, traceTotals?.cached ?? 0),
+    reasoningTokens,
+    lastPromptTokens,
+    contextBudget: prevBudget > 0 ? prevBudget : DEFAULT_CONTEXT_BUDGET,
+    stepCount: Math.max(steps.length, traceTotals?.steps ?? 0),
+    steps: steps.slice(-24),
+  }
+}
+
 interface AgentStoreState {
   threads: A3Thread[]
   activeThreadId: string | null
@@ -130,6 +222,7 @@ interface AgentStoreState {
   lastError: AgentRuntimeError | null
   attachments: A3Attachment[]
   reasoningEffort: ReasoningEffort
+  telemetry: ThreadTelemetry
 
   setReasoningEffort: (effort: ReasoningEffort) => void
   resetForProjectSwitch: () => void
@@ -683,6 +776,8 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
     const derived = deriveFromEvents(bounded, nextProgress, nextOptAnswers)
     if (!derived.runActive) clearStopReconcile()
 
+    const prevRunActive = state.runActive
+    const nextTelemetry = mergeTelemetry(bounded, state.telemetry.contextBudget)
     set({
       events: bounded,
       lastSeq: maxSeq,
@@ -697,7 +792,41 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
       activeToolsById: derived.activeToolsById,
       activeTool: derived.activeTool,
       task: derived.task ?? get().task,
+      telemetry: {
+        ...nextTelemetry,
+        promptTokens: Math.max(nextTelemetry.promptTokens, state.telemetry.promptTokens),
+        completionTokens: Math.max(nextTelemetry.completionTokens, state.telemetry.completionTokens),
+        cachedTokens: Math.max(nextTelemetry.cachedTokens, state.telemetry.cachedTokens),
+        stepCount: Math.max(nextTelemetry.stepCount, state.telemetry.stepCount),
+      },
     })
+    if (prevRunActive && !derived.runActive && state.activeThreadId) {
+      const tid = state.activeThreadId
+      const pid = useAgent.getState().projectId
+      void Promise.all([
+        agent3.trace(tid).catch(() => null),
+        pid ? agent3.usage(pid).catch(() => null) : Promise.resolve(null),
+      ]).then(([tr, usg]) => {
+        if (get().activeThreadId !== tid) return
+        const budget = usg?.context_budget || get().telemetry.contextBudget
+        const hydrated = mergeTelemetry(
+          get().events,
+          budget,
+          tr
+            ? {
+                prompt: tr.summary.prompt_tokens,
+                completion: tr.summary.completion_tokens,
+                cached: tr.summary.cached_tokens,
+                steps: tr.summary.step_count,
+              }
+            : undefined,
+        )
+        if (!hydrated.lastPromptTokens && usg?.last_prompt_tokens) {
+          hydrated.lastPromptTokens = usg.last_prompt_tokens
+        }
+        set({ telemetry: hydrated })
+      })
+    }
   }
 
   const openStream = (threadId: string, afterSeq: number) => {
@@ -794,6 +923,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
     lastError: null,
     attachments: [],
     reasoningEffort: readReasoningEffort(),
+    telemetry: emptyTelemetry(),
 
     setReasoningEffort: (reasoningEffort) => {
       useReasoning.getState().setEffort(reasoningEffort)
@@ -824,6 +954,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
         pendingQuestions: [],
         lastError: null,
         attachments: [],
+        telemetry: emptyTelemetry(),
       })
     },
 
@@ -889,11 +1020,15 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
         stopping: false,
         lastError: null,
         attachments: [],
+        telemetry: emptyTelemetry(get().telemetry.contextBudget),
       })
       try {
-        const [{ events }, taskRes] = await Promise.all([
+        const activePid = useAgent.getState().projectId
+        const [{ events }, taskRes, traceRes, usageRes] = await Promise.all([
           agent3.thread(threadId),
           agent3.engineeringTask(threadId).catch(() => ({ task: null })),
+          agent3.trace(threadId).catch(() => null),
+          activePid ? agent3.usage(activePid).catch(() => null) : Promise.resolve(null),
         ])
         if (get().activeThreadId !== threadId) return
         const sorted = [...events].sort((a, b) => a.seq - b.seq)
@@ -928,6 +1063,19 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
           inspectEventSideEffects(ev, projectId, false)
         }
         const derived = deriveFromEvents(bounded, progressMap, {})
+        const budget = usageRes?.context_budget || DEFAULT_CONTEXT_BUDGET
+        const telemetry = mergeTelemetry(
+          bounded,
+          budget,
+          traceRes
+            ? {
+                prompt: traceRes.summary.prompt_tokens,
+                completion: traceRes.summary.completion_tokens,
+                cached: traceRes.summary.cached_tokens,
+                steps: traceRes.summary.step_count,
+              }
+            : undefined,
+        )
         set({
           events: bounded,
           lastSeq: maxSeq,
@@ -939,6 +1087,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
           lastError: derived.lastError,
           activeToolsById: derived.activeToolsById,
           activeTool: derived.activeTool,
+          telemetry,
           loadingThread: false,
         })
         openStream(threadId, maxSeq)
@@ -1032,7 +1181,9 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
 
       const zh = useLocale.getState().locale === 'zh'
       const pinnedList = Object.values(useRelayStore.getState().pinned)
-      const prefix = !supportsPinnedUiContext() ? formatPinnedPromptPrefix(pinnedList, zh) : ''
+      // Always keep the concise human-readable pinned prefix for chat transparency & Contract A,
+      // while captureBrowserContext() ALSO sends structured `ui_context.pinned_parms`.
+      const prefix = formatPinnedPromptPrefix(pinnedList, zh)
       const finalText = `${prefix}${trimmed}`
 
       const attachmentIds = get().attachments.map((a) => a.attachment_id)

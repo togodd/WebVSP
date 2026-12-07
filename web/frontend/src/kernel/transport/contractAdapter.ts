@@ -38,21 +38,41 @@ export interface CandidateConvergence {
 
 /**
  * Capability gate for Contract A (`ui_context.pinned_parms`).
- * Current backend UiContextIn uses `extra='forbid'`, so we MUST NOT attach `pinned_parms`
- * to `ui_context` until the backend enables it (otherwise HTTP 422).
- * When disabled, pinned parameters are smoothly degraded into a structured prefix in TurnIn.text.
+ * Enabled now that backend `UiContextIn` accepts `pinned_parms` and injects `<pinned_parameters>`.
  */
-const BACKEND_SUPPORTS_PINNED_UI_CONTEXT = false
+const BACKEND_SUPPORTS_PINNED_UI_CONTEXT = true
 
 export function supportsPinnedUiContext(): boolean {
   return BACKEND_SUPPORTS_PINNED_UI_CONTEXT
+}
+
+export interface WirePinnedParm {
+  geom_id: string
+  geom_name: string
+  group: string
+  parm: string
+  value: number
+}
+
+export function serializePinnedParmsForWire(pinned: readonly PinnedParm[]): WirePinnedParm[] {
+  return pinned
+    .filter((p) => p.geom_id && p.parm && Number.isFinite(p.value))
+    .slice(0, 24)
+    .map((p) => ({
+      geom_id: clampStr(p.geom_id, 64),
+      geom_name: clampStr(p.geom_name || p.geom_id, 64),
+      group: clampStr(p.group || '', 48),
+      parm: clampStr(p.parm, 64),
+      value: p.value,
+    }))
 }
 
 export function formatPinnedPromptPrefix(pinned: readonly PinnedParm[], zh: boolean): string {
   if (!pinned.length) return ''
   const entries = pinned.map((p) => {
     const num = Number(p.value.toPrecision(5))
-    return `${p.geom_name}.${p.parm}=${num}${p.unit ?? ''}`
+    const qual = p.group ? `${p.group}.` : ''
+    return `${p.geom_name}.${qual}${p.parm}=${num}${p.unit ?? ''}`
   })
   return zh
     ? `[用户锁定参数，禁止修改：${entries.join('；')}]\n`

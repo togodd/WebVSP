@@ -7,6 +7,7 @@ from typing import Any
 
 from app.agent3.analysis.buildup import BuildupInput, build as build_analysis
 from app.engineering.loads_weight import analyze_loads_weight
+from app.engineering.performance import classify_applicability
 from app.engineering.sizing import (
     constraint_envelope as run_screening,
     mission_closure as run_mission_closure,
@@ -14,14 +15,19 @@ from app.engineering.sizing import (
 from app.engineering.sizing_opti import pareto_tradeoff as run_pareto_tradeoff
 from app.engineering.stability_dynamics import analyze_dynamics
 from app.engineering.units import convert
-from .contracts import ExternalCurveInput, LedgerBind, LedgerUpdate, ScreenInput, TradeoffInput
+from .contracts import ExternalCurveInput, HttpLedgerUpdate, LedgerBind, ScreenInput, TradeoffInput
 from .contracts_physics import DynamicsSpec, LoadsWeightSpec
 from .csv_import import parse_external_csv
 from .dependencies import DEPENDENCIES, evaluate, invalidate, validate_units
 from .lineage import compare_tree_nodes, update_active_node_metrics, upsert_tree_node
 from .loading import combine_cases, weight_balance
 from .repo import LedgerRepo
-from .service_physics import run_airfoil_action, run_dynamics_action, run_loads_weight_action
+from .service_physics import (
+    run_airfoil_action,
+    run_dynamics_action,
+    run_loads_weight_action,
+    run_performance_action,
+)
 from .snapshots import SNAPSHOT_TYPES, baseline_from, owned_artifact
 
 
@@ -50,7 +56,7 @@ class LedgerService:
         return self.report(project_id)
 
     def update(self, project_id: str, payload: dict) -> dict:
-        update = LedgerUpdate.model_validate(payload)
+        update = HttpLedgerUpdate.model_validate(payload)
         current = self.repo.read(project_id)
         if update.version != current["version"]:
             raise ValueError("Ledger version changed. Read the project ledger before updating.")
@@ -111,6 +117,11 @@ class LedgerService:
                 if mission != ledger.get("mission"):
                     changes.add("mission")
                 ledger["mission"] = mission
+            if update.vehicle_profile is not None:
+                profile = update.vehicle_profile.model_dump(mode="json")
+                if profile != ledger.get("vehicle_profile"):
+                    changes.add("mission")
+                ledger["vehicle_profile"] = profile
             if update.specs is not None:
                 old_specs = ledger.get("specs", {})
                 new_specs = {item.id: item.model_dump(mode="json") for item in update.specs}
@@ -142,6 +153,7 @@ class LedgerService:
             raise ValueError("Set a frozen ModelBaseline before creating a multi-analysis buildup")
 
         records = {}
+        product_refs: dict[str, str] = {}
         for kind, ref in request.evidence.items():
             item, raw = owned_artifact(self.state, project_id, ref, {"native_analysis_json"})
             record = json.loads(raw.decode("utf-8"))
@@ -158,6 +170,19 @@ class LedgerService:
                     "ledger baseline matches the analyzed candidate."
                 )
             records[kind] = record
+            for prod in (item.metadata or {}).get("products") or []:
+                pname = str(prod.get("name") or "")
+                pref = prod.get("artifact_ref")
+                if not pref:
+                    continue
+                if pname.endswith(".polar") and "polar_artifact_ref" not in product_refs:
+                    product_refs["polar_artifact_ref"] = pref
+                elif pname.endswith(".history") and "history_artifact_ref" not in product_refs:
+                    product_refs["history_artifact_ref"] = pref
+                elif pname.endswith(".adb") and "adb_artifact_ref" not in product_refs:
+                    product_refs["adb_artifact_ref"] = pref
+                elif pname.endswith(".adb.cases") and "cases_artifact_ref" not in product_refs:
+                    product_refs["cases_artifact_ref"] = pref
 
         unit = baseline["length_unit"]
         mass_record = (records.get("comp_mass") or {}).get("data") or {}
@@ -174,6 +199,8 @@ class LedgerService:
         built = build_analysis(
             baseline["snapshot_sha256"], unit, records, dict(request.evidence), request, aft_cg, valid_cgs=valid_cgs,
         )
+        if product_refs:
+            built.update(product_refs)
         wb = weight_balance(built, current.get("load_cases", []))
         mission = current.get("mission")
         cl_max = self._resolve_cl_max(current)
@@ -448,6 +475,73 @@ class LedgerService:
         run_dynamics_action(self.repo, project_id, payload)
         return self.report(project_id)
 
+    def performance(self, project_id: str, payload: dict) -> dict:
+        run_performance_action(self.repo, project_id, payload)
+        return self.report(project_id)
+
+    def _build_closure_checklist(self, ledger: dict, applicability: dict) -> list[dict]:
+        """Non-blocking DAG status checklist derived from current ledger state."""
+        not_app = not applicability.get("applicable", True)
+        has_baseline = bool(ledger.get("baseline"))
+        has_specs = bool(ledger.get("specs"))
+        has_mission = bool(ledger.get("mission"))
+        has_buildup = isinstance(ledger.get("buildup"), dict)
+
+        def _sec_state(key: str, *, requires_applicable: bool = False, deps_ok: bool = True, missing_msg: str = "") -> tuple[str, str]:
+            if requires_applicable and not_app:
+                return "not_applicable", "; ".join(applicability.get("reasons") or ["Out of validated scope"])
+            obj = ledger.get(key)
+            if isinstance(obj, dict):
+                st = str(obj.get("status") or "")
+                if st == "not_applicable":
+                    return "not_applicable", str(obj.get("reason") or "Not applicable")
+                if st == "stale":
+                    return "stale", str(obj.get("reason") or "Upstream input changed")
+                return "verified", ""
+            if not deps_ok:
+                return "missing_input", missing_msg
+            return "ready", ""
+
+        items: list[dict] = []
+        # 1. Specs
+        if has_specs:
+            ev = ledger.get("evidence") or {}
+            if any((ev.get(k) or {}).get("status") == "stale" for k in ledger["specs"]):
+                items.append({"domain": "specs", "status": "stale", "reason": "One or more specs stale"})
+            elif all((ev.get(k) or {}).get("status") == "pass" for k in ledger["specs"]):
+                items.append({"domain": "specs", "status": "verified", "reason": ""})
+            else:
+                items.append({"domain": "specs", "status": "ready", "reason": "Awaiting evidence or failing bound"})
+        else:
+            items.append({"domain": "specs", "status": "missing_input", "reason": "No requirements declared yet"})
+
+        # 2. Mission
+        if not_app:
+            items.append({"domain": "mission", "status": "not_applicable", "reason": "; ".join(applicability.get("reasons") or [])})
+        elif has_mission:
+            mc_st, mc_rsn = _sec_state("mission_closure", requires_applicable=True, deps_ok=has_buildup, missing_msg="Run aerodynamic buildup to close mission")
+            items.append({"domain": "mission", "status": mc_st, "reason": mc_rsn})
+        else:
+            items.append({"domain": "mission", "status": "missing_input", "reason": "Define mission profile"})
+
+        # 3-8. Engineering domains
+        domain_defs = [
+            ("constraints", "constraint_envelope", True, has_baseline and has_buildup, "Requires frozen baseline + ParasiteDrag buildup"),
+            ("airfoil", "airfoil_studies", False, True, ""),
+            ("loads_weight", "loads_weight", True, True, ""),
+            ("dynamics", "dynamics", False, has_buildup, "Requires MassProp + VSPAERO stability buildup"),
+            ("performance", "performance", True, True, ""),
+            ("tradeoff", "tradeoff", True, True, ""),
+        ]
+        for domain, key, req_app, deps_ok, msg in domain_defs:
+            if key == "airfoil_studies":
+                studies = ledger.get("airfoil_studies") or []
+                items.append({"domain": domain, "status": "verified" if studies else "ready", "reason": "" if studies else "Optional 2D airfoil study"})
+            else:
+                st, rsn = _sec_state(key, requires_applicable=req_app, deps_ok=deps_ok, missing_msg=msg)
+                items.append({"domain": domain, "status": st, "reason": rsn})
+        return items
+
     def report(self, project_id: str) -> dict:
         ledger = self.repo.read(project_id)
         evidence = ledger.get("evidence", {})
@@ -459,14 +553,30 @@ class LedgerService:
                     reason = (row.get("reason") or row.get("stale_reason") or row.get("status")) if row else "missing evidence"
                     blocking.append({"spec_id": spec_id, "name": spec.get("name"), "status": row.get("status") if row else "unverified", "reason": reason})
         stale = [{"kind": "spec", "spec_id": key, **row} for key, row in evidence.items() if row.get("status") == "stale"]
-        for section in ("buildup", "weight_balance", "constraint_envelope", "mission_closure", "loads_weight", "dynamics"):
+        for section in ("buildup", "weight_balance", "constraint_envelope", "mission_closure", "loads_weight", "dynamics", "tradeoff", "performance"):
             obj = ledger.get(section)
             if isinstance(obj, dict) and obj.get("status") == "stale":
                 stale.append({"kind": section, "reason": obj.get("reason")})
         buildup = ledger.get("buildup")
         if isinstance(buildup, dict) and isinstance(buildup.get("stability"), dict) and buildup["stability"].get("status") == "stale":
             stale.append({"kind": "buildup.stability", "reason": buildup["stability"].get("reason")})
-        return {**ledger, "blocking": blocking, "stale": stale, "recommendation_blocked": bool(blocking)}
+        profile = ledger.get("vehicle_profile") or {}
+        mission = ledger.get("mission") or {}
+        lw_inputs = (ledger.get("loads_weight") or {}).get("class2_weights") or {}
+        ac_class = profile.get("aircraft_class") or lw_inputs.get("aircraft_class") or "ga"
+        prop_type = profile.get("propulsion_type") or mission.get("propulsion_type") or "electric"
+        cruise_mach = float(profile.get("cruise_mach", 0.18))
+        has_wave = bool(((buildup or {}).get("drag") or {}).get("wave"))
+        applicability = classify_applicability(ac_class, prop_type, cruise_mach, has_wave_drag=has_wave)
+        checklist = self._build_closure_checklist(ledger, applicability)
+        return {
+            **ledger,
+            "blocking": blocking,
+            "stale": stale,
+            "recommendation_blocked": bool(blocking),
+            "applicability": applicability,
+            "closure_checklist": checklist,
+        }
 
     def _resolve_cl_max(self, ledger: dict) -> float | None:
         mission = ledger.get("mission") or {}

@@ -58,6 +58,10 @@ def build_router() -> APIRouter:
     def dynamics_ledger(project_id: str, body: dict[str, Any], request: Request) -> dict[str, Any]:
         return _run(lambda: _service(request).dynamics(project_id, body))
 
+    @router.post("/ledger/performance")
+    def performance_ledger(project_id: str, body: dict[str, Any], request: Request) -> dict[str, Any]:
+        return _run(lambda: _service(request).performance(project_id, body))
+
     @router.post("/ledger/bind")
     def bind_ledger(project_id: str, body: dict[str, Any], request: Request) -> dict[str, Any]:
         return _run(lambda: _service(request).bind(project_id, body))

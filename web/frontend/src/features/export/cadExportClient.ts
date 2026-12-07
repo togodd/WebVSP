@@ -71,6 +71,7 @@ export interface CadExportRequest {
   options: CadExportOptions
   saveToWorkspace?: boolean
   zh: boolean
+  signal?: AbortSignal
 }
 
 export interface CadExportResult {
@@ -197,6 +198,7 @@ export async function runCadExport(req: CadExportRequest): Promise<CadExportResu
     const res = await fetch(`${agentBase()}/api/native/export`, {
       method: 'POST',
       body: form,
+      signal: req.signal,
     })
 
     if (res.ok) {

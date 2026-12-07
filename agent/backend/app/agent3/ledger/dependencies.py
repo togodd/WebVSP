@@ -11,7 +11,7 @@ DEPENDENCIES = {
     "mass": {"geometry", "loading"}, "xcg": {"geometry", "loading"},
     "ycg": {"geometry", "loading"}, "zcg": {"geometry", "loading"},
     "static_margin": {"geometry", "loading"},
-    "mission_energy": {"geometry", "loading", "mission"},
+    "mission_energy": {"geometry", "loading", "mission", "airfoil"},
 }
 
 
@@ -29,6 +29,8 @@ def invalidate(ledger, changes):
         "mission_closure": {"geometry", "loading", "mission", "airfoil"},
         "loads_weight": {"geometry", "loading", "mission", "airfoil"},
         "dynamics": {"geometry", "loading"},
+        "tradeoff": {"geometry", "loading", "mission", "airfoil"},
+        "performance": {"geometry", "loading", "mission", "airfoil"},
     }.items():
         if ledger.get(key) and changes & dependencies:
             ledger[key].update(status="stale", reason=reason)

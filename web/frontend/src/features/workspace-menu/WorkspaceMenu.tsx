@@ -49,6 +49,7 @@ export function WorkspaceMenu({
   const deleteProjectPermanent = useAgent((s) => s.deleteProjectPermanent)
 
   const setSettingsOpen = useLayoutStore((s) => s.setSettingsOpen)
+  const setShortcutsOpen = useLayoutStore((s) => s.setShortcutsOpen)
   const setCadExportOpen = useLayoutStore((s) => s.setCadExportOpen)
   const setDeckOpen = useLayoutStore((s) => s.setDeckOpen)
 
@@ -586,12 +587,25 @@ export function WorkspaceMenu({
         <button
           type="button"
           className="ws-menu-item"
+          data-testid="workspace-menu-shortcuts"
+          onClick={() => {
+            setOpen(false)
+            setShortcutsOpen(true)
+          }}
+        >
+          <span>{zh ? '键盘快捷键与方案…' : 'Keyboard Shortcuts & Keymap…'}</span>
+          <span className="ws-menu-item-meta">?</span>
+        </button>
+        <button
+          type="button"
+          className="ws-menu-item"
+          data-testid="workspace-menu-settings"
           onClick={() => {
             setOpen(false)
             setSettingsOpen(true)
           }}
         >
-          <span>{zh ? '模型、权限与知识库设置…' : 'Provider, Permissions & Knowledge…'}</span>
+          <span>{zh ? '偏好、模型、权限与知识库设置…' : 'Preferences, Provider, Permissions & Knowledge…'}</span>
         </button>
       </div>
     </Popover>

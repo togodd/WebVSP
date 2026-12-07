@@ -6,7 +6,7 @@
 import type { ComponentType } from 'react'
 
 export type StudioMode = 'design' | 'codesign' | 'aero'
-export type DeckPanelId = 'constraints' | 'envelopes' | 'tree' | 'python'
+export type DeckPanelId = 'constraints' | 'envelopes' | 'performance' | 'tree' | 'python'
 
 export interface DeckPanelDef {
   id: DeckPanelId
