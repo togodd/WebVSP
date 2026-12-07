@@ -211,6 +211,27 @@ def execute(tools, args: AnalyzeInput):
             **({"cache_hit": True} if payload.get("cache_hit") else {}),
         })
     wall_ms = round((time.perf_counter() - started) * 1000, 1)
+    cg_note = None
+    mass_item = next((i for i in items if i["analysis"] == "comp_mass"), None)
+    sweep_item = next((i for i in items if i["analysis"] == "vspaero_sweep"), None)
+    if mass_item and sweep_item:
+        mass_cg = ((mass_item.get("digest") or {}).get("mass_properties") or {}).get("cg")
+        sweep_ref = (sweep_item.get("digest") or {}).get("reference") or {}
+        if (
+            isinstance(mass_cg, list)
+            and len(mass_cg) == 3
+            and all(isinstance(v, (int, float)) for v in mass_cg)
+            and all(isinstance(sweep_ref.get(k), (int, float)) for k in ("xcg", "ycg", "zcg"))
+        ):
+            sweep_cg = [float(sweep_ref["xcg"]), float(sweep_ref["ycg"]), float(sweep_ref["zcg"])]
+            if any(abs(a - b) > max(1e-6, 1e-4 * max(abs(a), abs(b))) for a, b in zip(mass_cg, sweep_cg)):
+                cg_note = (
+                    f"CG alignment check: vspaero_sweep moment center {sweep_cg} differs from native comp_mass CG "
+                    f"[{mass_cg[0]:.6f}, {mass_cg[1]:.6f}, {mass_cg[2]:.6f}] (including Zcg). Before calling ledger buildup "
+                    f"on the empty/baseline CG, re-run ONLY vsp_analyze(analyses=['vspaero_sweep', 'vspaero_stability']) on this "
+                    f"SAME snapshot_ref with settings Xcg={mass_cg[0]:.6f}, Ycg={mass_cg[1]:.6f}, Zcg={mass_cg[2]:.6f} "
+                    f"(or pass a declared load_case whose CG matches {sweep_cg}); no need to edit geometry or re-run comp_mass/parasite_drag."
+                )
     return _result(
         f"Completed {len(items)} parallel native analyses on one frozen snapshot in {wall_ms:.0f} ms",
         {
@@ -220,6 +241,7 @@ def execute(tools, args: AnalyzeInput):
             "analysis_count": len(items),
             "wall_ms": wall_ms,
             "solver_launches": launches,
+            **({"next_action": cg_note} if cg_note else {}),
         },
         effect="committed" if committed else "no_change",
     )

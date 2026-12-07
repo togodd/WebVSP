@@ -52,9 +52,12 @@ def build(snapshot_sha256, length_unit, records, sources, request, loaded, valid
         candidates = [measured["cg"], *(valid_cgs or [])]
         if not any(all(match(value, reference[key]) for key, value in zip(("xcg", "ycg", "zcg"), cg)) for cg in candidates):
             sweep_cg = [reference.get("xcg"), reference.get("ycg"), reference.get("zcg")]
+            cg0 = measured["cg"]
             raise ValueError(
-                f"Sweep moment center {sweep_cg} differs from the native MassProp baseline or declared load cases {candidates}. "
-                "Re-run vspaero_sweep with Xcg/Ycg/Zcg matching the comp_mass CG or a declared load case."
+                f"Sweep moment center {sweep_cg} differs from the native MassProp baseline or declared load cases {candidates} "
+                f"(all 3 axes Xcg, Ycg, Zcg must match within 1e-4). Fix in 1 call WITHOUT editing geometry or re-running comp_mass: "
+                f"re-run vsp_analyze(analyses=['vspaero_sweep', 'vspaero_stability']) on the SAME snapshot_ref with "
+                f"options.settings Xcg={cg0[0]:.6f}, Ycg={cg0[1]:.6f}, Zcg={cg0[2]:.6f} (and reuse the existing comp_mass & parasite_drag evidence)."
             )
     summary.update(reference=reference, condition=flow, log10_max_residual=case["log10_max_residual"],
                    convergence_grade=convergence_grade(case["log10_max_residual"]),

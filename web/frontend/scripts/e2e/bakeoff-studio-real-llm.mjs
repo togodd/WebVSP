@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 /**
- * Layer B — Real-LLM WebVSP Studio v4.1 Full-Stack Bakeoff (R1 / R2 / R3 / R5)
+ * Layer B — Real-LLM WebVSP Studio v4.1 Full-Stack Bakeoff (R1 / R2 / R3 / R4 / R5)
  *
  * Zero mocks: uses the live configured LLM provider through real Chromium (WebGL enabled) +
  * OpenVSP 3.55.0 WASM + Agent backend + Native OpenMP Sidecar.
  *
  * Usage:
- *   WEBVSP_TEST_PAGE=http://127.0.0.1:18092 node web/frontend/scripts/e2e/bakeoff-studio-real-llm.mjs --cases=r1,r3,r5
+ *   WEBVSP_TEST_PAGE=http://127.0.0.1:18092 node web/frontend/scripts/e2e/bakeoff-studio-real-llm.mjs --cases=r1,r2,r3,r4,r5
  *
  * Outputs a machine-readable JSON scorecard (default /tmp/webvsp-studio-real-llm-scorecard.json)
- * recording wall time, model steps, tool breakdown, pin compliance, AdvLink cascade fidelity,
+ * recording wall time, model steps, tool breakdown, pin compliance, multi-rotor edit/analysis,
+ * AdvLink cascade fidelity, 6-seat turboprop closed-loop + 6-chart/review-zip verification,
  * Contract B reject-reason obedience, Esc-stop recovery, and zero-pageError status.
  */
 import assert from 'node:assert/strict'
@@ -18,6 +19,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import {
   apiJson,
   assertLocalTarget,
+  inspectReviewPackageZip,
   launchBrowser,
   openWebVspPage,
   reopenInFreshWasm,
@@ -25,6 +27,7 @@ import {
 
 const pageUrl = process.env.WEBVSP_TEST_PAGE ?? 'http://127.0.0.1:18092'
 const caseTimeoutSec = Number(process.env.WEBVSP_CASE_TIMEOUT_S ?? 300)
+const r4TimeoutSec = Number(process.env.WEBVSP_R4_TIMEOUT_S ?? 600)
 const scorecardPath = process.env.WEBVSP_SCORECARD_PATH || '/tmp/webvsp-studio-real-llm-scorecard.json'
 assertLocalTarget(pageUrl)
 
@@ -155,6 +158,19 @@ async function waitForTurnWithAutoQuestion(baseUrl, threadId, prevCount, tag, ti
     if (stopOnApproval && status === 'waiting_approval') {
       return data
     }
+    if (!stopOnApproval && status === 'waiting_approval') {
+      const aEv = [...fresh].reverse().find(e => e.type === 'approval_requested' && !answered.has(e.payload?.approval_id))
+      if (aEv && aEv.payload?.tool === 'workspace_save_candidate') {
+        answered.add(aEv.payload.approval_id)
+        console.log(`[${tag}] Auto-approving workspace_save_candidate (${aEv.payload.approval_id})`)
+        await apiJson(baseUrl, `/api/agent3/approvals/${encodeURIComponent(aEv.payload.approval_id)}`, {
+          method: 'POST',
+          body: JSON.stringify({ approved: true }),
+        })
+        await delay(800)
+        continue
+      }
+    }
     const hasReply = fresh.some(e => e.type === 'assistant_message')
     if (hasReply && ['idle', 'completed'].includes(status)) return data
     if (['failed', 'cancelled'].includes(status)) return data
@@ -167,6 +183,51 @@ async function fetchCandidateB64(baseUrl, projectId, candidateRef) {
   const res = await fetch(new URL(`/api/projects/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(candidateRef)}/raw`, baseUrl))
   assert.equal(res.status, 200, `Failed to fetch candidate artifact ${candidateRef}: HTTP ${res.status}`)
   return Buffer.from(await res.arrayBuffer()).toString('base64')
+}
+
+function extractSucceededAnalyses(events) {
+  const names = new Set()
+  let parallelBatches = 0
+  for (const ev of events || []) {
+    if (ev.type === 'tool_call' && ev.payload?.tool === 'vsp_analyze') {
+      const a = ev.payload?.args?.analyses
+      if (Array.isArray(a) && a.length > 1) parallelBatches++
+    }
+    if (ev.type === 'tool_result' && ev.payload?.tool === 'vsp_analyze' && ev.payload?.ok !== false) {
+      const d = ev.payload?.data || {}
+      if (typeof d.analysis === 'string') names.add(d.analysis)
+      if (Array.isArray(d.batch)) {
+        for (const item of d.batch) if (typeof item?.analysis === 'string') names.add(item.analysis)
+      }
+      if (d.evidence_map && typeof d.evidence_map === 'object') {
+        for (const k of Object.keys(d.evidence_map)) names.add(k)
+      }
+    }
+  }
+  return { succeededAnalyses: [...names].sort(), parallelBatches }
+}
+
+async function inspectAdbOverlay(page) {
+  const strip = page.locator('[data-testid="deliverable-strip"]')
+  const adbPill = strip.locator('.deliverable-pill', { hasText: /\.adb/i }).first()
+  const hasAdbPill = await adbPill.waitFor({ state: 'visible', timeout: 8_000 }).then(() => true).catch(() => false)
+  if (!hasAdbPill) return { hasAdbPill: false, hudVisible: false, metricsFinite: false, metricVals: [], polarCircles: 0 }
+  await adbPill.click()
+  const cpHud = page.locator('[data-testid="cp-field-hud"]')
+  const hudVisible = await cpHud.waitFor({ state: 'visible', timeout: 20_000 }).then(() => true).catch(() => false)
+  let metricVals = []
+  let metricsFinite = false
+  if (hudVisible) {
+    metricVals = (await cpHud.locator('.vp-cp-metric span:last-child').allTextContents()).map(s => s.trim())
+    metricsFinite = metricVals.length === 3 && metricVals.every(v => v !== '' && Number.isFinite(Number(v)))
+  }
+  await page.locator('[data-testid="deck-tab-constraints"]').click()
+  await delay(500)
+  const polarCircles = await page.locator('[data-testid="constraints-polar-pane"] svg circle').count()
+  if (hudVisible) {
+    await cpHud.locator('button').first().click().catch(() => {})
+  }
+  return { hasAdbPill, hudVisible, metricsFinite, metricVals, polarCircles }
 }
 
 const t0 = performance.now()
@@ -300,6 +361,114 @@ try {
   }
 
   // =========================================================================
+  // R2 · uber2.vsp3 Multi-Rotor eVTOL Symmetric Cruise-Prop Edit + Multi-Modality Analysis
+  // =========================================================================
+  if (selectedCases.has('r2')) {
+    console.log('\n================ [R2] uber2.vsp3 Multi-Rotor eVTOL Dual-Prop Edit + Analysis ================')
+    const rt0 = performance.now()
+    const ctx = await browser.newContext({ serviceWorkers: 'block', locale: 'en-US', viewport: { width: 1440, height: 900 } })
+    const { page, pageErrors } = await openWebVspPage(ctx, pageUrl, { query: '?python=1', openAgent: true })
+    let threadId = null
+    await page.route('**/api/agent3/threads/*/turns', async route => {
+      const m = route.request().url().match(/\/api\/agent3\/threads\/([^/]+)\/turns/)
+      if (m && route.request().method() === 'POST') threadId = decodeURIComponent(m[1])
+      await route.continue()
+    })
+
+    await uploadAndOpenFixture(page, './fixtures/uber2.vsp3', 'r2_uber2.vsp3')
+
+    const promptR2 = `当前已打开多旋翼 eVTOL 复合构型 uber2.vsp3（共 24 个部件，含两具巡航螺旋桨 Right_CrzProp 和 Left_CrzProp、12 个升力旋翼、主翼 Wing、平尾 Tail、垂尾 VerticalTail，以及 AVL / Parasite / Airspace / Battery 命名集合）。
+请在冻结副本上完成以下工作，完整保留全部 24 个部件与命名集合，不要从零重建模型：
+1. 使用 vsp_edit 对称修改两具巡航螺旋桨 Right_CrzProp 和 Left_CrzProp：将直径 Diameter 从 5.544 改为 6.0，桨叶数 NumBlade 从 3 改为 4（保持全部 12 个升力旋翼、Wing 与 Fuselage 参数不变）；
+2. 在修改后的候选快照上使用单次并行 vsp_analyze(analyses=["comp_mass", "parasite_drag", "vspaero_sweep"]) 运行质量、零升阻力与 3 点巡航迎角扫角（alpha 0° 到 4°，3 个点；注意在气动扫角时选择适合巡航 VLM 求解的集合如 AVL 或仅升力面集合，避免旋翼导致求解异常）；
+3. 将最终候选保存为工作区副本 /work/r2_uber2_crzprop.vsp3，并汇报修改后的巡航桨尺寸、质量/零升阻力/气动实测数据，同时诚实说明未直接仿真的旋翼滑流干扰与悬停气动局限。`
+
+    const input = page.locator('[data-testid="copilot-input"]')
+    await input.fill(promptR2)
+    await input.press('Enter')
+    for (let i = 0; i < 40 && !threadId; i++) await delay(250)
+    assert.ok(threadId, 'R2 did not capture threadId')
+    const td = await waitForTurnWithAutoQuestion(baseUrl, threadId, 0, 'R2', caseTimeoutSec * 1000)
+    const summary = summarizeThreadEvents(td.events)
+    const { succeededAnalyses, parallelBatches } = extractSucceededAnalyses(td.events)
+    const projectId = td.thread.project_id
+
+    await delay(1500)
+    const adbOverlay = await inspectAdbOverlay(page)
+
+    let checks = {
+      hasCandidate: Boolean(summary.lastCandidateRef),
+      parallelBatchUsed: parallelBatches >= 1,
+      compMassOk: succeededAnalyses.includes('comp_mass'),
+      parasiteDragOk: succeededAnalyses.includes('parasite_drag'),
+      vspaeroSweepOk: succeededAnalyses.includes('vspaero_sweep'),
+      geomCount24: false,
+      rightPropEdited: false,
+      leftPropEdited: false,
+      liftPropUntouched: false,
+      wingUntouched: false,
+      namedSetsPreserved: false,
+      adbOverlayOk: adbOverlay.hasAdbPill && adbOverlay.hudVisible && adbOverlay.metricsFinite && adbOverlay.polarCircles >= 2,
+    }
+
+    if (summary.lastCandidateRef) {
+      const candB64 = await fetchCandidateB64(baseUrl, projectId, summary.lastCandidateRef)
+      const reopened = await reopenInFreshWasm(ctx, pageUrl, candB64, { includeConfig: true })
+      const byName = Object.fromEntries(reopened.geometries.map(g => [g.name, g]))
+      const rProp = byName.Right_CrzProp?.parms || {}
+      const lProp = byName.Left_CrzProp?.parms || {}
+      const liftProp = byName['RightInner_LiftProp-1']?.parms || {}
+      const wing = byName.Wing?.parms || {}
+      const setNames = new Set((reopened.sets || []).map(s => s.name))
+
+      checks.geomCount24 = reopened.geometry_count === 24
+      checks.rightPropEdited = Math.abs((rProp.Diameter ?? 0) - 6.0) < 0.05 && Math.round(rProp.NumBlade ?? 0) === 4
+      checks.leftPropEdited = Math.abs((lProp.Diameter ?? 0) - 6.0) < 0.05 && Math.round(lProp.NumBlade ?? 0) === 4
+      checks.liftPropUntouched = Math.abs((liftProp.Diameter ?? 0) - 9.566) < 0.05
+      checks.wingUntouched = Math.abs((wing.TotalSpan ?? 0) - 35.0685) < 0.05
+      checks.namedSetsPreserved = ['AVL', 'Parasite', 'Airspace', 'Battery'].every(n => setNames.has(n))
+      checks.measured = {
+        geometry_count: reopened.geometry_count,
+        Right_CrzProp: { Diameter: rProp.Diameter ?? null, NumBlade: rProp.NumBlade ?? null },
+        Left_CrzProp: { Diameter: lProp.Diameter ?? null, NumBlade: lProp.NumBlade ?? null },
+        RightInner_LiftProp_1_Diameter: liftProp.Diameter ?? null,
+        Wing_TotalSpan: wing.TotalSpan ?? null,
+        namedSets: [...setNames],
+        succeededAnalyses,
+        parallelBatches,
+        adbOverlay,
+      }
+    }
+
+    const r2Pass =
+      td.thread.status === 'idle' &&
+      checks.hasCandidate &&
+      checks.compMassOk &&
+      checks.parasiteDragOk &&
+      checks.vspaeroSweepOk &&
+      checks.geomCount24 &&
+      checks.rightPropEdited &&
+      checks.leftPropEdited &&
+      checks.liftPropUntouched &&
+      checks.wingUntouched &&
+      checks.namedSetsPreserved &&
+      checks.adbOverlayOk &&
+      pageErrors.length === 0
+
+    scorecard.cases.r2 = {
+      passed: r2Pass,
+      status: td.thread.status,
+      wallSec: Number(((performance.now() - rt0) / 1000).toFixed(1)),
+      uiPhase: await getPhase(page),
+      ...summary,
+      checks,
+      pageErrors,
+    }
+    console.log('[R2] RESULT:', JSON.stringify(scorecard.cases.r2, null, 2))
+    await ctx.close()
+  }
+
+  // =========================================================================
   // R3 · 52-Part Industrial Linked Model (6 AdvLinks, 2 VarPresets, 2 Modes,
   //      4 Control Surfaces, 2 Conformal, 40 BLANK Point Masses)
   // =========================================================================
@@ -423,6 +592,160 @@ try {
       pageErrors,
     }
     console.log('[R3] RESULT:', JSON.stringify(scorecard.cases.r3, null, 2))
+    await ctx.close()
+  }
+
+  // =========================================================================
+  // R4 · 6-Seat Turboprop From-Scratch Closed-Loop + 6-Chart Envelopes/Modes
+  //      + Review Package .zip (SHA-256 Manifest) + Independent WASM Reopen
+  // =========================================================================
+  if (selectedCases.has('r4')) {
+    console.log('\n================ [R4] 6-Seat Turboprop Closed-Loop + 6 Charts + Review Package ================')
+    const rt0 = performance.now()
+    const ctx = await browser.newContext({ serviceWorkers: 'block', locale: 'en-US', viewport: { width: 1440, height: 900 } })
+    const { page, pageErrors } = await openWebVspPage(ctx, pageUrl, { query: '?python=1', openAgent: true })
+    let threadId = null
+    await page.route('**/api/agent3/threads/*/turns', async route => {
+      const m = route.request().url().match(/\/api\/agent3\/threads\/([^/]+)\/turns/)
+      if (m && route.request().method() === 'POST') threadId = decodeURIComponent(m[1])
+      await route.continue()
+    })
+
+    const promptR4 = `请从零开始完成一架 6 座单发涡桨通用飞机（非电动 turboprop）的概念设计全闭环，并交付可复现的 .vsp3 模型与完整设计账本：
+
+任务指标：
+- 动力类型：turboprop（bsfc_kg_kw_hr=0.31，propulsive_efficiency=0.82，max_power_kw=380）
+- 商载 540 kg，机组 160 kg，巡航速度 95 m/s，巡航高度 3000 m，航程 600 km，余油 45 min，最大过载 n_max=3.8
+- 要求严格采用全套原生仿真闭环：
+  1. 用 airfoil 工具评估并拟合主翼翼型（如 NACA 2412）得到 CST 系数与 2D 极曲线；
+  2. 用 vsp_python（结合 vk.batch()）建立完整 3D OpenVSP 模型（机身 Fuselage + 上单翼 MainWing 带 CST 翼型 + 平尾 HTail + 垂尾 VTail，控制面展向范围避开根/梢端，赋予局部坐标系质量属性并配置 VSPAERO）；
+  3. 在冻结快照上使用单次并行 vsp_analyze(analyses=["comp_mass", "parasite_drag", "vspaero_sweep", "vspaero_stability"]) 完成质量、零升阻力、气动扫角与稳定性分析；
+  4. 用 design_ledger 完成基线记录与单次联动 buildup（include_dynamics=true 与 loads），关闭航程/燃油、载荷重量与 4 阶动态模态（MIL Level 1）；
+  5. 保存最终 .vsp3 并汇报气动、质量、航程、载荷与动稳定性结论。
+- 遇到静稳定裕度不足或布局需微调时，请直接自主修正重心/布局并完成闭环，无需中途停顿提问。`
+
+    const input = page.locator('[data-testid="copilot-input"]')
+    await input.fill(promptR4)
+    await input.press('Enter')
+    for (let i = 0; i < 40 && !threadId; i++) await delay(250)
+    assert.ok(threadId, 'R4 did not capture threadId')
+    const td = await waitForTurnWithAutoQuestion(baseUrl, threadId, 0, 'R4', r4TimeoutSec * 1000)
+    const summary = summarizeThreadEvents(td.events)
+    const { succeededAnalyses, parallelBatches } = extractSucceededAnalyses(td.events)
+    const projectId = td.thread.project_id
+
+    const ledger = await apiJson(baseUrl, `/api/agent3/ledger?project_id=${encodeURIComponent(projectId)}`)
+
+    // Verify Studio v4.1 6-chart EnvelopesModesPane (unique wb-svg-* testids & rendered charts)
+    await page.locator('[data-testid="deck-tab-envelopes"]').click()
+    await page.locator('[data-testid="wb-ledger-refresh"]').click()
+    await delay(1200)
+    const chartTestIds = [
+      'wb-svg-constraint',
+      'wb-svg-spanwise',
+      'wb-svg-vn',
+      'wb-svg-cg-sm',
+      'wb-svg-dynamics',
+      'wb-svg-pareto',
+    ]
+    const chartCounts = {}
+    let uniqueChartIdsOk = true
+    const renderedCharts = []
+    for (const tid of chartTestIds) {
+      const n = await page.locator(`[data-testid="${tid}"]`).count()
+      chartCounts[tid] = n
+      if (n > 1) uniqueChartIdsOk = false
+      if (n === 1) renderedCharts.push(tid)
+    }
+
+    // Verify DeliverableStrip .adb -> CpFieldHud + PolarSvg
+    const adbOverlay = await inspectAdbOverlay(page)
+
+    // Export Review Package .zip and verify SHA-256 manifest + independent WASM reopen
+    let reviewZip = null
+    let reopened = null
+    let reviewZipOk = false
+    const zipRes = await fetch(new URL(`/api/agent3/projects/${encodeURIComponent(projectId)}/review-package`, baseUrl))
+    if (zipRes.status === 200) {
+      try {
+        reviewZip = inspectReviewPackageZip(
+          Buffer.from(await zipRes.arrayBuffer()),
+          '/tmp/webvsp-studio-r4-review-package.zip',
+        )
+        reviewZipOk = reviewZip.verified_files >= 1
+        reopened = await reopenInFreshWasm(ctx, pageUrl, reviewZip.vsp3_b64, { includeConfig: true })
+      } catch (err) {
+        reviewZip = { error: String(err) }
+      }
+    } else {
+      reviewZip = { httpStatus: zipRes.status }
+    }
+
+    const hasCstAirfoil = Boolean(
+      reopened?.geometries?.some(g => Array.isArray(g.airfoils) && g.airfoils.some(a => a.shape === 13)),
+    )
+
+    const checks = {
+      airfoilCalled: ((summary.toolBreakdown.airfoil || 0) + (summary.toolBreakdown.ledger_airfoil || 0)) >= 1,
+      vspPythonCalled: (summary.toolBreakdown.vsp_python || 0) >= 1,
+      parallelBatchUsed: parallelBatches >= 1,
+      all4AnalysesOk: ['comp_mass', 'parasite_drag', 'vspaero_sweep', 'vspaero_stability'].every(a => succeededAnalyses.includes(a)),
+      ledgerHasBuildup: Boolean(ledger.buildup),
+      ledgerHasDynamics: Boolean(ledger.dynamics && ledger.dynamics.status),
+      ledgerHasLoads: Boolean(ledger.loads_weight && ledger.loads_weight.status),
+      uniqueChartIdsOk,
+      renderedChartCount: renderedCharts.length,
+      adbOverlayOk: adbOverlay.hasAdbPill && adbOverlay.hudVisible && adbOverlay.metricsFinite && adbOverlay.polarCircles >= 2,
+      reviewZipOk,
+      reopenGeomCountOk: (reopened?.geometry_count ?? 0) >= 3,
+      hasCstAirfoil,
+      storedMassOk: (reopened?.stored_mass_count ?? 0) >= 1,
+      measured: {
+        succeededAnalyses,
+        parallelBatches,
+        ledgerVersion: ledger.version ?? null,
+        dynamicsStatus: ledger.dynamics?.status ?? null,
+        loadsStatus: ledger.loads_weight?.status ?? null,
+        designTreeNodes: (ledger.design_tree || []).length,
+        chartCounts,
+        renderedCharts,
+        adbOverlay,
+        reviewZipVerifiedFiles: reviewZip?.verified_files ?? 0,
+        reviewZipEntries: reviewZip?.entries ?? [],
+        reviewZipError: reviewZip?.error ?? null,
+        reopenedGeometries: reopened?.geometries?.map(g => `${g.name}:${g.type}`) ?? [],
+        storedMassCount: reopened?.stored_mass_count ?? 0,
+      },
+    }
+
+    const r4Pass =
+      td.thread.status === 'idle' &&
+      checks.airfoilCalled &&
+      checks.vspPythonCalled &&
+      checks.parallelBatchUsed &&
+      checks.all4AnalysesOk &&
+      checks.ledgerHasBuildup &&
+      checks.ledgerHasDynamics &&
+      checks.ledgerHasLoads &&
+      checks.uniqueChartIdsOk &&
+      checks.renderedChartCount >= 4 &&
+      checks.adbOverlayOk &&
+      checks.reviewZipOk &&
+      checks.reopenGeomCountOk &&
+      checks.hasCstAirfoil &&
+      checks.storedMassOk &&
+      pageErrors.length === 0
+
+    scorecard.cases.r4 = {
+      passed: r4Pass,
+      status: td.thread.status,
+      wallSec: Number(((performance.now() - rt0) / 1000).toFixed(1)),
+      uiPhase: await getPhase(page),
+      ...summary,
+      checks,
+      pageErrors,
+    }
+    console.log('[R4] RESULT:', JSON.stringify(scorecard.cases.r4, null, 2))
     await ctx.close()
   }
 

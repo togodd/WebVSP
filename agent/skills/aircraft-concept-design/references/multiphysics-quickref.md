@@ -100,7 +100,7 @@ Pass `vsp_analyze`'s returned `evidence_map` directly:
 2. `design_ledger(action="tradeoff")` or `"screen"` (optional quantitative sizing)
 3. `vsp_python` (ONE `with vk.batch():` script building all geoms + CST airfoil + controls + mass + `vk.configure_vspaero`)
 4. `vsp_analyze(analyses=["comp_mass", "parasite_drag", "vspaero_sweep", "vspaero_stability"], ...)` (ONE parallel batch!)
-   *(Tip: if `comp_mass` CG differs from initial `Xcg`, check CG once or update `Xcg` on a refined snapshot so `buildup` passes CG alignment cleanly.)*
+   *(Tip on CG alignment & budget: `buildup` requires all 3 axes `Xcg, Ycg, Zcg` of `vspaero_sweep` to match `comp_mass` CG within `1e-4`—high/low wings have non-zero `Zcg`! Do **not** burn repeated 4-analysis batches nudging wing X by 0.1 m; instead, once the layout/mass CG is reasonable, run **one** cheap 2-analysis call `vsp_analyze(analyses=["vspaero_sweep", "vspaero_stability"])` on the **same** `snapshot_ref` with exact `Xcg, Ycg, Zcg` from `comp_mass` and reuse the existing `comp_mass` + `parasite_drag` evidence.)*
 5. `design_ledger(action="update")` (baseline + mission + load_cases) → `design_ledger(action="buildup", include_dynamics=true, loads=...)`
 6. `workspace(action="save_candidate", snapshot_ref=..., path="/work/<name>.vsp3")` (+ optional `vsp_inspect(action="render")` self-check)
 Do **not** call `tool_contract` or `python_api` upfront—all keys above are exact and validated.
