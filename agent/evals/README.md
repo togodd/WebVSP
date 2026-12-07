@@ -13,6 +13,7 @@ All 4 orthogonal, zero-mock E2E suites live in `web/frontend/scripts/e2e/`:
 2. `e2e-aero-mdo-ledger.mjs` — Multi-propulsion conceptual loop (electric, fuel turboprop BSFC IPOPT Pareto + AD, supersonic `WaveDrag`, eVTOL dual `ModeMgr`), `NeuralFoil 0.3.3` → CST, Class II weights + CG Potato + FAR-23/25 $V-n$, native `MassProp` (6 inertia terms) + `ParasiteDrag` + `VSPAERO(sweep+stab+lod)` → 4-DOF 5-mode eigenvalues & trim, FLTK `.polar` import, coupled DAG invalidation, `unverified` guard, and all 6 pure-SVG charts in Chromium.
 3. `e2e-dual-executor-resilience.mjs` — Browser WASM vs Linux Native OpenMP Sidecar full-modality numerical parity, mid-solve browser disconnect survival, Docker restart persistence, Design Tree lineage/diff/rollback, and one-click `.zip` review package export + independent `.vsp3` reopen.
 4. `e2e-real-llm-pilot.mjs` — Real LLM provider end-to-end non-electric turboprop conceptual design closed loop with independent OpenVSP reopen check.
+5. `e2e-agent-real-llm-suite.mjs` — Unified 12-case Tiered Real-LLM Agent E2E Evaluation Suite (`A1–A3, B1–B4, C1–C2, D1–D3`) integrating `bakeoff-studio-real-llm.mjs` (`R1–R5`) with multi-section pin lock, glider/supersonic physics, unstable aft-CG repair, IPOPT Pareto 3D reconciliation, Non-AI Deck → Copilot handoff, and 3-turn anti-hallucination probes. See [`docs/evals/agent-real-llm-e2e-suite.md`](../../docs/evals/agent-real-llm-e2e-suite.md).
 
 ## Running Core Guards
 

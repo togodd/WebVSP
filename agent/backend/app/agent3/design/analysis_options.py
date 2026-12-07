@@ -254,8 +254,9 @@ class AnalyzeInput(Strict):
             raise ValueError("vspaero_stability accepts at most 5 alpha points in one call.")
         if "comp_mass" in requested and self.options.mass is None and not ((self.batch_options or {}).get("comp_mass") or {}).get("mass"):
             raise ValueError(
-                "comp_mass requires options.mass with length_unit, mass_mode and "
-                "stored_mass_unit for stored masses, or densities_kg_m3 keyed by every geometry ID"
+                "comp_mass requires options.mass with length_unit='m' and mass_mode='stored', stored_mass_unit='kg' "
+                "(preferred whenever the model stores PointMass/Mass_Area/Density), or mass_mode='effective_solid' "
+                "with densities_kg_m3 keyed by every geometry ID when no stored masses exist"
             )
         # Validate every resolved batch entry eagerly at preflight.
         self.resolved()

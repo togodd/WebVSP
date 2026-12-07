@@ -191,16 +191,42 @@ def analysis_digest(evidence: dict[str, Any], products: list[dict[str, Any]]) ->
                             "CMm_d": value(f"CMm_{g}") if value(f"CMm_{g}") is not None else value(f"CMy_{g}"),
                             "CMl_d": value(f"CMl_{g}"), "CMn_d": value(f"CMn_{g}"),
                         })
+            ac = fields.get("AerodynamicCenter")
+            x_np = value("X_np")
+            if x_np is None and isinstance(ac, list) and len(ac) >= 1 and isinstance(ac[0], (int, float)) and math.isfinite(ac[0]):
+                x_np = round(float(ac[0]), 7)
+            sm_val = value("SM")
+            if sm_val is None and x_np is not None:
+                xcg_ref = sweep.get("Xcg")
+                cref_ref = sweep.get("cref")
+                if (
+                    isinstance(xcg_ref, (int, float))
+                    and isinstance(cref_ref, (int, float))
+                    and math.isfinite(xcg_ref)
+                    and math.isfinite(cref_ref)
+                    and cref_ref > 1e-6
+                ):
+                    sm_val = round((x_np - float(xcg_ref)) / float(cref_ref), 7)
+            req_alpha = fields.get("requested_alpha_deg")
+            alpha_deg = (
+                round(float(req_alpha), 5)
+                if isinstance(req_alpha, (int, float)) and math.isfinite(req_alpha)
+                else value("FC_AoA_")
+            )
             row = {
-                "alpha_deg": value("FC_AoA_"), "beta_deg": value("FC_Beta_"),
+                "alpha_deg": alpha_deg, "beta_deg": value("FC_Beta_"),
                 "CL": value("CL_Total"), "CD": value("CD_Total"), "CMy": value("CMy_Total"),
                 "CL_alpha": value("CL_Alpha"), "CMy_alpha": value("CMy_Alpha"), "CMm_alpha": value("CMm_Alpha"),
-                "X_np": value("X_np"), "SM": value("SM"),
+                "X_np": x_np, "SM": sm_val,
                 "CS_beta": value("CS_Beta"), "Cl_beta": value("CMl_Beta"), "Cn_beta": value("CMn_Beta"),
                 "Cl_p": value("CMl_p"), "Cm_q": value("CMm_q"), "Cn_r": value("CMn_r"),
                 "Cl_r": value("CMl_r"), "Cn_p": value("CMn_p"), "CL_q": value("CL_q"),
                 "Cmq": value("CMm_q"), "Cnr": value("CMn_r"),
             }
+            if isinstance(ac, list) and len(ac) == 3 and all(isinstance(v, (int, float)) and math.isfinite(v) for v in ac):
+                row["aerodynamic_center"] = [round(float(v), 5) for v in ac]
+            if isinstance(fields.get("mode"), str):
+                row["mode"] = fields["mode"]
             if cs_list:
                 row["control_surfaces"] = cs_list[:6]
             rows.append(row)

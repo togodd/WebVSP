@@ -18,8 +18,18 @@ sets before this workflow. In fixed-wake mode leave `WakeNumIter` unset.
 
 For a thin-only VLM, use `GeomSet=-1` and `ThinGeomSet=<lifting-only set>` with explicit
 `Sref/bref/cref` and `RefFlag=0`. Never put a thick fuselage/body into `GeomSet` for a
-thin VLM sweep. Set alpha in `vsp_analyze` conditions; omit `AlphaStart` from the native
-configuration. Batch compatible `comp_mass` + `vspaero_sweep` with `analyses` and
+thin VLM sweep. When an existing model has no lifting-only set (e.g. `ThinGeomSet=1` "Shown"
+contains a fuselage), create user set `set_index=3` (`name="LiftingThin"`, user sets start at 3)
+on wings/tails ONLY using `vsp_edit(operations=[{kind:"set_geom_set", target:{geometry_id:...},
+set_index:3, name:"LiftingThin", enabled:true}])` or `vk.geometry_set("LiftingThin", [...])`,
+and pass the **NEW returned `candidate_ref`** as `snapshot_ref` to `vsp_analyze` with
+`GeomSet=-1, ThinGeomSet=3`. Set alpha in `vsp_analyze` conditions; omit `AlphaStart` from the
+native configuration. For `vspaero_stability` (max 5 AoA points), prefer single-point trim
+stability (`alpha_points=1`, `alpha_start_deg == alpha_end_deg`, e.g. `2°`, `WakeNumIter=16`) —
+it runs 10–30× faster with tighter convergence than 5-point sweeps — and ALWAYS pass
+`settings.Xcg/Ycg/Zcg` from `comp_mass` (or read `mass_cg_reconciliation.static_margin_at_mass_cg`
+from the receipt; never leave `Xcg=0` or hand-subtract `Xnp - Xcg`). Batch compatible
+`comp_mass` + `vspaero_sweep` with `analyses` and
 put mass options under `options.mass`, or run separately if a solver failure might
 hide the mass receipt. For stored masses declare `length_unit="m"`,
 `mass_mode="stored"`, and `stored_mass_unit="kg"` when those are the model units.

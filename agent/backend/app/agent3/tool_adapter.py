@@ -53,13 +53,42 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
     repeat_lock = threading.Lock()
     repeat_failures: dict[str, tuple[int, str]] = {}
     python_code_runs: dict[str, tuple[str, int]] = {}
+    noop_edit_runs: dict[str, int] = {}
     analyze_successes: dict[str, int] = {}
+    sweep_churn_runs: dict[str, int] = {}
     artifact_reads: dict[str, int] = {}
+    python_api_reads: dict[str, int] = {}
+    total_python_api_reads = 0
     consecutive_py_failures = 0
     last_py_error = ""
 
+    def _sweep_churn_key(tool_name: str, kw: dict[str, Any]) -> str | None:
+        if tool_name != "vsp_analyze":
+            return None
+        analyses = kw.get("analyses")
+        opts = kw.get("options") if isinstance(kw.get("options"), dict) else {}
+        is_sweep = (
+            (isinstance(analyses, list) and analyses == ["vspaero_sweep"])
+            or (analyses is None and opts.get("analysis") == "vspaero_sweep")
+        )
+        if not is_sweep:
+            return None
+        snap = str(kw.get("snapshot_ref") or "")
+        bopts = (kw.get("batch_options") or {}).get("vspaero_sweep") if isinstance(kw.get("batch_options"), dict) else None
+        src = bopts if isinstance(bopts, dict) else opts
+        settings = src.get("settings") if isinstance(src.get("settings"), dict) else {}
+        cond = src.get("conditions") if isinstance(src.get("conditions"), dict) else {}
+        flow_sig = {
+            k: settings.get(k)
+            for k in ("Vinf", "MachStart", "Mach", "Rho", "Xcg", "Sref", "GeomSet", "ThinGeomSet")
+            if k in settings
+        }
+        flow_sig["a0"] = cond.get("alpha_start_deg")
+        flow_sig["a1"] = cond.get("alpha_end_deg")
+        return f"{snap}:{json.dumps(flow_sig, sort_keys=True, default=str)}"
+
     def run(**kwargs: Any) -> tuple[Any, dict[str, Any]]:
-        nonlocal consecutive_py_failures, last_py_error
+        nonlocal consecutive_py_failures, last_py_error, total_python_api_reads
         from app.agent3.models import ToolResult
         call = ToolCall(name=spec.name, arguments=kwargs)
         sig = f"{spec.name}:{json.dumps(kwargs, sort_keys=True, ensure_ascii=False, default=str)}"
@@ -69,11 +98,21 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
             if spec.name == "vsp_inspect" and kwargs.get("action") == "artifact" and kwargs.get("artifact_ref")
             else None
         )
+        py_api_key = (
+            f"{str(kwargs.get('module') or 'vspkit').strip().lower()}:{str(kwargs.get('query') or '').strip().lower()}"
+            if (spec.name == "vsp_inspect" and kwargs.get("action") == "python_api") or spec.name == "python_api"
+            else None
+        )
+        churn_key = _sweep_churn_key(spec.name, kwargs)
         with repeat_lock:
             prior_count, prior_err = repeat_failures.get(sig, (0, ""))
             py_prior = python_code_runs.get(py_code) if py_code else None
+            noop_edit_hits = noop_edit_runs.get(sig, 0) if spec.name == "vsp_edit" else 0
             an_hits = analyze_successes.get(sig, 0) if spec.name == "vsp_analyze" else 0
+            churn_hits = sweep_churn_runs.get(churn_key, 0) if churn_key else 0
             art_hits = artifact_reads.get(art_ref, 0) if art_ref else 0
+            py_api_hits = python_api_reads.get(py_api_key, 0) if py_api_key else 0
+            py_api_total = total_python_api_reads if py_api_key else 0
             py_streak = consecutive_py_failures if spec.name == "vsp_python" else 0
             py_last_err = last_py_error if spec.name == "vsp_python" else ""
         if py_streak >= 4:
@@ -93,6 +132,25 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                     "prior_error": py_last_err[:240],
                 },
             )
+        elif py_api_key is not None and (py_api_hits >= 1 or py_api_total >= 12):
+            with repeat_lock:
+                python_api_reads[py_api_key] = py_api_hits + 1
+                total_python_api_reads += 1
+            reason = (
+                f"DUPLICATE_PYTHON_API_BLOCKED (query '{py_api_key}' already read {py_api_hits} time(s)): "
+                if py_api_hits >= 1
+                else f"PYTHON_API_BUDGET_REACHED ({py_api_total} python_api queries already completed in this run): "
+            )
+            result = ToolResult(
+                call_id=call.id,
+                ok=False,
+                error=(
+                    reason
+                    + "STOP querying python_api! Use the verified signatures already in your context "
+                    "and proceed immediately to vsp_python, vsp_edit, or vsp_analyze."
+                ),
+                data={"code": "DUPLICATE_PYTHON_API_BLOCKED", "effect_state": "no_change"},
+            )
         elif art_hits >= 5:
             with repeat_lock:
                 artifact_reads[art_ref] = art_hits + 1
@@ -106,6 +164,21 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                 ),
                 data={"code": "DUPLICATE_ARTIFACT_READ", "effect_state": "no_change"},
             )
+        elif churn_hits >= 3:
+            with repeat_lock:
+                sweep_churn_runs[churn_key] = churn_hits + 1
+            result = ToolResult(
+                call_id=call.id,
+                ok=False,
+                error=(
+                    f"SWEEP_CONVERGENCE_CHURN_BLOCKED (attempt #{churn_hits + 1}): You already ran vspaero_sweep "
+                    "3 times on this snapshot at the same flight condition and alpha range (only changing wake settings). "
+                    "STOP churning WakeNumIter/NumWakeNodes — persistent coarse residual is typically wing-wake impingement "
+                    "on the tail or high alpha. Either narrow alpha_end_deg (e.g. 0..6 deg), align Vinf/Rho/MachStart "
+                    "with parasite_drag, or proceed directly to design_ledger(action='buildup') / bind and disclose the residual grade."
+                ),
+                data={"code": "SWEEP_CONVERGENCE_CHURN_BLOCKED", "effect_state": "no_change"},
+            )
         elif an_hits >= 1:
             with repeat_lock:
                 analyze_successes[sig] = an_hits + 1
@@ -118,6 +191,20 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                     "settings/snapshot_ref or proceed directly to design_ledger(action='buildup') / final report."
                 ),
                 data={"code": "DUPLICATE_ANALYSIS_SKIPPED", "effect_state": "no_change"},
+            )
+        elif noop_edit_hits >= 1:
+            with repeat_lock:
+                noop_edit_runs[sig] = noop_edit_hits + 1
+            cand_hint = kwargs.get("candidate_ref") or "that candidate"
+            result = ToolResult(
+                call_id=call.id,
+                ok=False,
+                error=(
+                    f"DUPLICATE_NOOP_EDIT_BLOCKED (attempt #{noop_edit_hits + 1}): Candidate '{cand_hint}' already has "
+                    "these exact parameter/set values (no new version was created). STOP repeating this no-op vsp_edit! "
+                    f"Pass snapshot_ref='{cand_hint}' directly to vsp_analyze, or change the target/values."
+                ),
+                data={"code": "DUPLICATE_NOOP_EDIT_BLOCKED", "effect_state": "no_change"},
             )
         elif py_prior is not None and py_prior[1] >= 1:
             prior_cand, prior_hits = py_prior
@@ -162,10 +249,25 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                         last_py_error = ""
                     if spec.name == "vsp_analyze":
                         analyze_successes[sig] = analyze_successes.get(sig, 0) + 1
+                        if churn_key:
+                            sweep_churn_runs[churn_key] = sweep_churn_runs.get(churn_key, 0) + 1
                     if art_ref:
                         artifact_reads[art_ref] = artifact_reads.get(art_ref, 0) + 1
+                    if py_api_key:
+                        python_api_reads[py_api_key] = python_api_reads.get(py_api_key, 0) + 1
+                        total_python_api_reads += 1
                     if py_code and isinstance(result.data, dict) and result.data.get("candidate_ref"):
                         python_code_runs[py_code] = (str(result.data["candidate_ref"]), 1)
+                    if (
+                        spec.name == "vsp_edit"
+                        and isinstance(result.data, dict)
+                        and (
+                            result.data.get("no_change") is True
+                            or result.data.get("changed") is False
+                            or result.data.get("effect") == "no_change"
+                        )
+                    ):
+                        noop_edit_runs[sig] = noop_edit_runs.get(sig, 0) + 1
                     actual_spec = registry.get(call.name)
                     if actual_spec is not None and actual_spec.effect in {"write", "artifact", "execute"}:
                         repeat_failures.clear()

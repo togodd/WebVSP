@@ -5,7 +5,7 @@ from typing import Any
 
 _MASS_KEYS = frozenset({
     "length_unit", "mass_mode", "stored_mass_unit", "densities_kg_m3",
-    "num_slices", "set_index", "set_name", "use_mode_flag", "mode_id",
+    "num_slices", "slices", "set_index", "set_name", "use_mode_flag", "mode_id",
     "mass_unit",
 })
 _WAVE_DRAG_INPUTS = frozenset({
@@ -18,6 +18,47 @@ _COND_TO_SETTING = {
     "rho": "Rho",
     "reynolds": "ReCref",
     "beta_deg": "BetaStart",
+    "beta": "BetaStart",
+}
+_VSPAERO_SETTING_ALIASES = {
+    "sref": "Sref",
+    "ref_area": "Sref",
+    "RefArea": "Sref",
+    "S_ref": "Sref",
+    "Bref": "bref",
+    "RefSpan": "bref",
+    "ref_span": "bref",
+    "b_ref": "bref",
+    "Cref": "cref",
+    "RefChord": "cref",
+    "ref_chord": "cref",
+    "c_ref": "cref",
+    "MAC": "cref",
+    "Mach": "MachStart",
+    "mach": "MachStart",
+    "Beta": "BetaStart",
+    "beta": "BetaStart",
+    "Re": "ReCref",
+    "reynolds": "ReCref",
+    "vinf": "Vinf",
+    "rho": "Rho",
+    "xcg": "Xcg",
+    "ycg": "Ycg",
+    "zcg": "Zcg",
+    "X_cg": "Xcg",
+    "Y_cg": "Ycg",
+    "Z_cg": "Zcg",
+    "symmetry": "Symmetry",
+    "ref_flag": "RefFlag",
+    "geom_set": "GeomSet",
+    "thin_geom_set": "ThinGeomSet",
+    "wake_iter": "WakeNumIter",
+    "wake_iters": "WakeNumIter",
+    "WakeIters": "WakeNumIter",
+}
+_SYMMETRY_STR_MAP = {
+    "none": 0, "off": 0, "no": 0, "false": 0, "0": 0,
+    "xz": 1, "x": 1, "y": 1, "yes": 1, "true": 1, "1": 1, "half": 1,
 }
 _PARASITE_ALLOWED = frozenset({
     "LengthUnit", "VelocityUnit", "TempUnit", "AltLengthUnit", "PresUnit",
@@ -28,7 +69,7 @@ _PARASITE_ALLOWED = frozenset({
 })
 _TOP_LEVEL_SETTINGS = _PARASITE_ALLOWED | frozenset({
     "ThinGeomSet", "bref", "cref", "Xcg", "Ycg", "Zcg",
-    "MachStart", "BetaStart", "ReCref", "Rho", "WakeNumIter", "NumWakeNodes",
+    "MachStart", "BetaStart", "ReCref", "Rho", "WakeNumIter", "NumWakeNodes", "Symmetry",
 })
 
 
@@ -73,13 +114,24 @@ def normalize_option_entry(entry: dict[str, Any], analysis_name: str | None = No
             out["inputs"] = {k: v for k, v in out["inputs"].items() if k in _BLADE_ELEMENT_INPUTS}
 
     if kind in ("vspaero_sweep", "vspaero_stability") and isinstance(out.get("settings"), dict):
-        s = out["settings"]
+        raw_s = dict(out["settings"])
+        s: dict[str, Any] = {}
+        for k, v in raw_s.items():
+            canonical = _VSPAERO_SETTING_ALIASES.get(k, k)
+            if canonical == "Symmetry" and isinstance(v, str):
+                mapped = _SYMMETRY_STR_MAP.get(v.strip().lower())
+                if mapped is not None:
+                    v = mapped
+            elif canonical == "Symmetry" and isinstance(v, bool):
+                v = 1 if v else 0
+            s.setdefault(canonical, v)
         if any(k in s for k in ("AlphaStart", "AlphaEnd", "AlphaNpts")):
             a0 = s.pop("AlphaStart", None)
             a1 = s.pop("AlphaEnd", a0)
             an = s.pop("AlphaNpts", 1)
             if a0 is not None and not out.get("conditions"):
                 out["conditions"] = {"alpha_start_deg": float(a0), "alpha_end_deg": float(a1), "alpha_points": int(an)}
+        out["settings"] = s
 
     if kind == "wave_drag":
         wd_inputs = dict(out.get("inputs") or {})
@@ -107,10 +159,16 @@ def normalize_option_entry(entry: dict[str, Any], analysis_name: str | None = No
                 if key == "mass_unit":
                     mass.setdefault("stored_mass_unit", val)
                     mass.setdefault("mass_mode", "stored")
+                elif key == "num_slices":
+                    mass.setdefault("slices", val)
                 else:
                     mass.setdefault(key, val)
                 moved = True
         if isinstance(mass, dict):
+            if "num_slices" in mass:
+                s_val = mass.pop("num_slices")
+                mass.setdefault("slices", s_val)
+                moved = True
             if "mass_unit" in mass:
                 unit = mass.pop("mass_unit")
                 mass.setdefault("stored_mass_unit", unit)
@@ -129,6 +187,14 @@ def normalize_option_entry(entry: dict[str, Any], analysis_name: str | None = No
 
     if isinstance(out.get("conditions"), dict):
         cond = dict(out["conditions"])
+        for alias_k, target_k in (
+            ("alpha_start", "alpha_start_deg"),
+            ("alpha_end", "alpha_end_deg"),
+            ("alpha_npts", "alpha_points"),
+            ("n_alpha", "alpha_points"),
+        ):
+            if alias_k in cond and target_k not in cond:
+                cond[target_k] = cond.pop(alias_k)
         settings = dict(out.get("settings") or {}) if isinstance(out.get("settings"), dict) else {}
         moved_setting = False
         for ck, sk in _COND_TO_SETTING.items():

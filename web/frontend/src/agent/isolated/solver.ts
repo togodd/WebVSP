@@ -52,19 +52,24 @@ export async function validateGeometrySets(model: ModelQueries, geomSet: number,
     const name = await call<string>('liveSetName', '', '', index)
     nonempty_sets.push({ index, name: name.slice(0, 80), member_count: ids.length })
   }
-  const message = code === 'INVALID_GEOM_SET' ? `Native geometry set index out of range: ${invalid.join(', ')}.`
-    : code === 'OVERLAPPING_GEOM_SETS' ? `Thick and thin geometry sets share ${overlap.length} part(s).`
-    : empty.length ? `Requested native set(s) ${empty.join(', ')} contain no geometry.`
+  const setSummary = nonempty_sets.map(s => `${s.index}:${s.name}(${s.member_count})`).join(', ') || 'none'
+  const message = code === 'INVALID_GEOM_SET' ? `Native geometry set index out of range: ${invalid.join(', ')}. Nonempty sets on this snapshot: [${setSummary}].`
+    : code === 'OVERLAPPING_GEOM_SETS' ? `Thick and thin geometry sets share ${overlap.length} part(s). For thin VLM use GeomSet=-1 and ThinGeomSet=3 (lifting wings/tails only, excluding fuselage/pod).`
+    : empty.length ? `Requested native set(s) ${empty.join(', ')} contain no geometry. Nonempty sets on this snapshot: [${setSummary}].`
     : 'Both GeomSet and ThinGeomSet are -1 (disabled).'
   throw geometryFailure(code, 'preflight', message,
-    'Use nonempty disjoint native sets or populate the requested set with vsp_edit set_geom_set. Use -1 only for the unused representation.',
+    'User sets start at set_index >= 3 (0=All, 1=Shown, 2=NotShown are built-in read-only). For thin VLM, add ONLY lifting wings/tails (no Fuselage/Pod) to user set 3 via vsp_edit({kind:"set_geom_set", target:{geometry_id:...}, set_index:3, name:"LiftingThin", enabled:true}) or vk.geometry_set("LiftingThin", [wing_ids]), then run vsp_analyze on the NEW returned candidate_ref with GeomSet=-1, ThinGeomSet=3, RefFlag=0, Sref, bref, cref.',
     { ...diagnostic, nonempty_sets, overlap: describe(overlap), thin_body_warning })
 }
 
 export async function computeVspGeometry(engine: Pick<IsolatedEngine, 'fs' | 'call'>,
   path: string, diagnostic: Record<string, unknown>) {
   const { fs, call } = engine
-  const action = 'Check the effective thick and thin sets for valid, nonintersecting OpenVSP surfaces, then edit the geometry before retrying.'
+  const thinWarn = diagnostic.thin_body_warning as { geometry?: Array<{ name?: string; type?: string }> } | undefined
+  const thickInThinNames = (thinWarn?.geometry ?? []).map(g => `${g.name || g.type}`).filter(Boolean).join(', ')
+  const action = thickInThinNames
+    ? `Thick body (${thickInThinNames}) is inside ThinGeomSet=${diagnostic.ThinGeomSet}; OpenVSP cannot panel thick fuselages as thin VLM surfaces. Create lifting-only user set 3 via vsp_edit({kind:"set_geom_set", target:{geometry_id:<wing_id>}, set_index:3, name:"LiftingThin", enabled:true}) on wings/tails ONLY, then run vsp_analyze on the NEW returned candidate_ref with GeomSet=-1, ThinGeomSet=3, RefFlag=0, Sref, bref, cref.`
+    : 'Check the effective thick and thin sets for valid, nonintersecting OpenVSP surfaces, then edit the geometry before retrying.'
   const slash = path.lastIndexOf('/')
   if (fs.readdir(path.slice(0, slash)).includes(path.slice(slash + 1))) fs.unlink(path)
   let meshId: string
@@ -82,7 +87,8 @@ export async function computeVspGeometry(engine: Pick<IsolatedEngine, 'fs' | 'ca
   if (!mesh.byteLength) throw geometryFailure('VSPGEOM_EMPTY', 'compute_geometry', 'OpenVSP generated an empty VSPAERO mesh.', action, diagnostic)
   const problem = vspGeomProblem(mesh)
   if (problem || !meshId) throw geometryFailure('VSPGEOM_INVALID', 'compute_geometry',
-    problem ?? 'OpenVSP did not return a VSPAERO geometry result ID.', action, diagnostic)
+    (problem ?? 'OpenVSP did not return a VSPAERO geometry result ID.') + (thickInThinNames ? ` Thick body (${thickInThinNames}) is inside ThinGeomSet=${diagnostic.ThinGeomSet}; use a lifting-only user set (set_index=3, wings/tails only) with GeomSet=-1, ThinGeomSet=3.` : ''),
+    action, diagnostic)
   return { mesh, meshId }
 }
 
@@ -236,7 +242,8 @@ export async function runSweep(
     }
     if (effective.RefFlag === 1) {
       const wing = (await model.geometryTree()).geoms.find(geom => geom.id === effective.WingID)
-      if (wing?.type.toUpperCase() !== 'WING') throw new Error('The captured component reference wing is missing.')
+      if (wing?.type.toUpperCase() !== 'WING')
+        throw new Error('The captured component reference wing is missing (RefFlag=1 requires a valid WingID). Pass settings.RefFlag=0 with explicit positive Sref, bref, cref (recommended), or set WingID to an existing WING geom_id.')
     }
     const capturedCount = Number(inputs.AlphaNpts)
     const capturedStart = Number(inputs.AlphaStart)
@@ -244,9 +251,14 @@ export async function runSweep(
       // The native one-point grid uses AlphaStart and ignores the saved endpoint.
       alpha_end_deg: capturedCount === 1 ? capturedStart : Number(inputs.AlphaEnd), alpha_points: capturedCount }
     const { alpha_start_deg: start, alpha_end_deg: end, alpha_points: count } = alpha
+    const maxAlphaPoints = request.stability ? 5 : 41
     if (!finite(start) || !finite(end) || start < -180 || end > 180 || !Number.isInteger(count) || count < 1 ||
-      count > (request.stability ? 5 : 41) || (count === 1 ? start !== end : start >= end))
-      throw new Error(`Invalid effective VSPAERO alpha grid: ${start} to ${end} with ${count} points.`)
+      count > maxAlphaPoints || (count === 1 ? start !== end : start >= end))
+      throw new Error(
+        `Invalid effective VSPAERO alpha grid: ${start} to ${end} with ${count} points ` +
+        `(allowed alpha_points: 1..${maxAlphaPoints}${request.stability ? ' for vspaero_stability; use alpha_points=1 with alpha_start_deg==alpha_end_deg for a single operating AoA' : ''}; ` +
+        `single-point requires start==end, multi-point requires start<end).`,
+      )
     const flow = nativeFlightGrid(request.flight_grid, inputs, sweepSettings, count)
     const caseCount = count * flow.BetaNpts * flow.MachNpts * flow.ReCrefNpts
     if (caseCount > (request.caseLimit ?? 41)) throw new Error(`Effective flight grid exceeds ${request.caseLimit ?? 41} cases per control setting.`)

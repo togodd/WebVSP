@@ -75,7 +75,12 @@ export function createModelQueries(call: EngineCall) {
   }
   async function settingParm(container: string, key: string) {
     const id = await call<string>('liveParmFind', container, `VSPAERO\x1f${key}`)
-    if (!id) throw new Error(`OpenVSP does not expose native VSPAERO parameter ${key}`)
+    if (!id) {
+      throw new Error(
+        `OpenVSP does not expose native VSPAERO parameter ${key}. ` +
+        'Valid native VSPAERO setting keys include: Sref, bref, cref, Xcg, Ycg, Zcg, Vinf, Rho, MachStart, BetaStart, ReCref, RefFlag, GeomSet, ThinGeomSet, Symmetry, WakeNumIter, NumWakeNodes.',
+      )
+    }
     return getParm(id)
   }
 

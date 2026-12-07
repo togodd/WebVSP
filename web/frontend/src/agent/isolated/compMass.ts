@@ -66,13 +66,25 @@ export async function computeCompMass(
   }
   if (options.mass_mode === 'stored' && (options.densities_kg_m3 || options.length_unit === 'native' || !['kg','lbm'].includes(options.stored_mass_unit ?? ''))) throw new Error('Stored mass requires explicit m/ft and native kg/lbm mass units, without density overrides')
   if (options.densities_kg_m3 || options.mass_mode === 'stored') {
+    let excludedPointMassCount = 0
+    let excludedPointMassSum = 0
     if (options.densities_kg_m3) {
     const source = geoms.filter(g => g.type.toLowerCase() !== 'blank')
     const keys = Object.keys(options.densities_kg_m3)
     if (options.length_unit === 'native' || keys.length !== source.length || source.some(g => !keys.includes(g.id)))
       throw new Error('Mass requires explicit m/ft units and a density for every nonblank source geometry')
     const scale = options.length_unit === 'ft' ? .3048 : 1
-    for (const g of geoms) await call('liveParmSet', g.id, 'Mass_Props\x1fPointMass', 0)
+    for (const g of geoms) {
+      const pmId = await call<string>('liveParmFind', g.id, 'Mass_Props\x1fPointMass').catch(() => '')
+      if (pmId) {
+        const pmVal = Number((await model.getParm(pmId)).value)
+        if (finite(pmVal) && pmVal > 0) {
+          excludedPointMassCount++
+          excludedPointMassSum += pmVal
+        }
+      }
+      await call('liveParmSet', g.id, 'Mass_Props\x1fPointMass', 0)
+    }
     for (const g of source) {
       const density = options.densities_kg_m3[g.id]
       if (!finite(density) || density <= 0 || density > 1e7) throw new Error('Invalid effective solid density')
@@ -142,7 +154,9 @@ export async function computeCompMass(
       components: massComponents,
       approximation: options.mass_mode === 'stored'
         ? `Native stored solid/shell and point mass properties, interpreting model mass units as ${options.stored_mass_unit}. No equipment, fuel or payload budget is inferred.`
-        : 'Effective homogeneous solid densities override stored shell/material settings in this Worker only. Stored point masses are excluded. No equipment, fuel or payload budget is inferred.',
+        : (excludedPointMassCount > 0
+            ? `WARNING: This model ALREADY stores PointMass > 0 on ${excludedPointMassCount} component(s) (raw sum ${excludedPointMassSum.toFixed(2)}), which mass_mode="effective_solid" ZEROED AND EXCLUDED! Re-run comp_mass with mass_mode="stored", stored_mass_unit="kg", length_unit="m" to measure the model's actual stored masses. `
+            : '') + 'Effective homogeneous solid densities override stored shell/material settings in this Worker only. Stored point masses are excluded. No equipment, fuel or payload budget is inferred.',
     }
   }
   return output

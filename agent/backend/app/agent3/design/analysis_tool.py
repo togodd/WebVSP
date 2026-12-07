@@ -12,6 +12,112 @@ from .analysis_options import AnalyzeInput, NativeOptions, NativeReceipt
 from .analysis_products import _verify_export_product
 from .analysis_summary import _THIN_SWEEP_REPAIR
 from .common import ScopeError, _descriptor, _result
+from .limits import _CANDIDATE_TYPE
+
+
+def _extract_cg_triplet(raw_cg) -> list[float] | None:
+    if isinstance(raw_cg, list) and len(raw_cg) == 3 and all(isinstance(v, (int, float)) for v in raw_cg):
+        return [float(raw_cg[0]), float(raw_cg[1]), float(raw_cg[2])]
+    return None
+
+
+def _find_snapshot_mass_cg(tools, snapshot_sha256: str, batch_items: list[dict] | None = None) -> list[float] | None:
+    if batch_items:
+        mass_item = next((i for i in batch_items if i.get("analysis") == "comp_mass"), None)
+        if mass_item:
+            cg = _extract_cg_triplet(((mass_item.get("digest") or {}).get("mass_properties") or {}).get("cg"))
+            if cg is not None:
+                return cg
+    for item in reversed(tools.state.database.list_artifacts(tools.project_id)):
+        if item.type != "native_analysis_json":
+            continue
+        meta = item.metadata or {}
+        if meta.get("analysis") != "comp_mass" or meta.get("snapshot_sha256") != snapshot_sha256:
+            continue
+        try:
+            raw = tools.state.artifacts.read_bytes(item.content_hash)
+            doc = json.loads(raw)
+        except Exception:
+            continue
+        cg = _extract_cg_triplet(((doc.get("data") or {}).get("mass_properties") or {}).get("cg"))
+        if cg is not None:
+            return cg
+    return None
+
+
+def _reconcile_stability_cg(digest: dict, mass_cg: list[float] | None) -> str | None:
+    if not isinstance(digest, dict) or mass_cg is None:
+        return None
+    setup = digest.get("effective_setup") or digest.get("reference") or {}
+    if not all(isinstance(setup.get(k), (int, float)) for k in ("Xcg", "Ycg", "Zcg")):
+        return None
+    vsp_cg = [float(setup["Xcg"]), float(setup["Ycg"]), float(setup["Zcg"])]
+    mismatch = any(abs(a - b) > max(1e-4, 1e-3 * max(abs(a), abs(b))) for a, b in zip(mass_cg, vsp_cg))
+    rows = digest.get("rows") or []
+    first = rows[0] if rows and isinstance(rows[0], dict) else {}
+    xnp = first.get("X_np")
+    cref = setup.get("cref")
+    cl_alpha = first.get("CL_alpha")
+    recon: dict = {
+        "comp_mass_cg": [round(v, 5) for v in mass_cg],
+        "vspaero_cg": [round(v, 5) for v in vsp_cg],
+        "cg_mismatch": mismatch,
+    }
+    if isinstance(xnp, (int, float)) and isinstance(cref, (int, float)) and cref > 1e-6:
+        sm_true = (float(xnp) - mass_cg[0]) / float(cref)
+        recon["X_np"] = round(float(xnp), 5)
+        recon["cref"] = round(float(cref), 5)
+        recon["static_margin_at_mass_cg"] = round(sm_true, 4)
+        recon["static_margin_at_mass_cg_pct"] = round(sm_true * 100.0, 2)
+        recon["statically_stable_about_mass_cg"] = bool(sm_true > 0)
+        if isinstance(cl_alpha, (int, float)):
+            recon["cmm_alpha_at_mass_cg"] = round(-float(cl_alpha) * sm_true, 4)
+    digest["mass_cg_reconciliation"] = recon
+    sm_clause = ""
+    if "static_margin_at_mass_cg_pct" in recon:
+        stable = recon["statically_stable_about_mass_cg"]
+        verdict = "STATICALLY STABLE (X_np > Xcg)" if stable else "STATICALLY UNSTABLE (X_np <= Xcg)"
+        sm_clause = (
+            f" Exact Python-computed static margin about CompMass CG: "
+            f"SM = (X_np - Xcg_mass)/cref = ({recon['X_np']:.4f} - {mass_cg[0]:.4f})/{recon['cref']:.4f} "
+            f"= {recon['static_margin_at_mass_cg']:+.4f} ({recon['static_margin_at_mass_cg_pct']:+.2f}% MAC, {verdict}"
+            + (f", true CMm_alpha≈{recon['cmm_alpha_at_mass_cg']:+.3f}/rad" if "cmm_alpha_at_mass_cg" in recon else "")
+            + ")."
+        )
+    if mismatch:
+        return (
+            f"CG MISMATCH WARNING: vspaero_stability ran with moment center {recon['vspaero_cg']} instead of "
+            f"native comp_mass CG {recon['comp_mass_cg']}.{sm_clause} "
+            f"Do NOT report raw VSPAERO SM/CMm_alpha computed about Xcg={vsp_cg[0]:.3f} as true stability! "
+            f"Pass settings Xcg={mass_cg[0]:.5f}, Ycg={mass_cg[1]:.5f}, Zcg={mass_cg[2]:.5f} on vspaero_stability "
+            f"(with alpha_points=1 at your operating AoA for fast convergence) to confirm true native CMm_alpha and SM."
+        )
+    if "statically_stable_about_mass_cg" in recon and not recon["statically_stable_about_mass_cg"]:
+        return (
+            f"STABILITY VERDICT:{sm_clause} "
+            "To make the aircraft statically stable (SM > 0, e.g. +5%..+22% MAC), X_np MUST be greater (more aft) than Xcg: "
+            "shift mass CG FORWARD (smaller Xcg; note set_mass_props CGx is in each component's LOCAL frame, so world_x = X_Rel_Location + CGx!) "
+            "and/or shift MainWing/HTail AFT (larger X_np). Do NOT claim positive stability while X_np <= Xcg."
+        )
+    return None
+
+
+def _stale_snapshot_hint(tools, source) -> str | None:
+    latest = next(
+        (
+            item
+            for item in reversed(tools.state.database.list_artifacts(tools.project_id))
+            if item.type == _CANDIDATE_TYPE
+        ),
+        None,
+    )
+    if latest is None or latest.id == source.id or latest.content_hash == source.content_hash:
+        return None
+    label = (latest.metadata or {}).get("label") or latest.id[:8]
+    return (
+        f" STALE SNAPSHOT WARNING: you ran vsp_analyze on older snapshot '{source.id}', NOT your latest candidate "
+        f"'{latest.id}' ('{label}'). If you already edited geometry or geometry sets, pass snapshot_ref='{latest.id}'!"
+    )
 
 
 def _analyze_one(tools, source, options: NativeOptions):
@@ -69,6 +175,12 @@ def _analyze_one(tools, source, options: NativeOptions):
             and "non-finite" in str(error).lower()
         ):
             error.next_action = "The returned coefficients are unusable. " + _THIN_SWEEP_REPAIR
+        err_upper = f"{error.code} {error}".upper()
+        if any(tag in err_upper for tag in ("EMPTY_GEOM_SET", "OVERLAPPING_GEOM_SETS", "VSPGEOM_INVALID")):
+            stale = _stale_snapshot_hint(tools, source)
+            if stale:
+                error.args = (str(error) + stale,)
+                error.next_action = (error.next_action or "") + stale
         raise
     if receipt.snapshot_sha256 != source.content_hash or receipt.analysis != options.analysis:
         raise _invalid_host(detail="Native analysis did not bind to the requested frozen model")
@@ -168,6 +280,15 @@ def execute(tools, args: AnalyzeInput):
     options_list = args.resolved()
     if args.analyses is None:
         summary, payload, effect = _analyze_one(tools, source, options_list[0])
+        if payload.get("analysis") == "vspaero_stability":
+            mass_cg = _find_snapshot_mass_cg(tools, source.content_hash)
+            stab_warn = _reconcile_stability_cg(payload.get("digest"), mass_cg)
+            if stab_warn:
+                payload["next_action"] = stab_warn
+        elif payload.get("analysis") == "comp_mass":
+            approx = str(((payload.get("digest") or {}).get("mass_properties") or {}).get("approximation") or "")
+            if approx.startswith("WARNING: This model ALREADY stores PointMass"):
+                payload["next_action"] = approx
         return _result(summary, payload, effect=effect)
 
     started = time.perf_counter()
@@ -211,27 +332,47 @@ def execute(tools, args: AnalyzeInput):
             **({"cache_hit": True} if payload.get("cache_hit") else {}),
         })
     wall_ms = round((time.perf_counter() - started) * 1000, 1)
-    cg_note = None
+    cg_notes: list[str] = []
     mass_item = next((i for i in items if i["analysis"] == "comp_mass"), None)
+    if mass_item:
+        approx = str(((mass_item.get("digest") or {}).get("mass_properties") or {}).get("approximation") or "")
+        if approx.startswith("WARNING: This model ALREADY stores PointMass"):
+            mass_item["next_action"] = approx
+            cg_notes.append(approx)
+    mass_cg = _find_snapshot_mass_cg(tools, source.content_hash, batch_items=items)
+    stab_item = next((i for i in items if i["analysis"] == "vspaero_stability"), None)
+    if stab_item and mass_cg is not None:
+        stab_warn = _reconcile_stability_cg(stab_item.get("digest"), mass_cg)
+        if stab_warn:
+            stab_item["next_action"] = stab_warn
+            cg_notes.append(stab_warn)
     sweep_item = next((i for i in items if i["analysis"] == "vspaero_sweep"), None)
-    if mass_item and sweep_item:
-        mass_cg = ((mass_item.get("digest") or {}).get("mass_properties") or {}).get("cg")
+    pd_item = next((i for i in items if i["analysis"] == "parasite_drag"), None)
+    if pd_item:
+        pd_in = (pd_item.get("digest") or {}).get("effective_inputs") or {}
+        lu = pd_in.get("LengthUnit")
+        vu = pd_in.get("VelocityUnit")
+        lu_val = lu[0] if isinstance(lu, list) and lu else lu
+        vu_val = vu[0] if isinstance(vu, list) and vu else vu
+        if (lu_val is not None and lu_val != 2) or (vu_val is not None and vu_val != 1):
+            cg_notes.append(
+                f"SI unit check: parasite_drag ran with LengthUnit={lu_val}, VelocityUnit={vu_val}. "
+                "For SI meter design_ledger buildup, re-run parasite_drag with LengthUnit=2 (m), VelocityUnit=1 (m/s), "
+                "AltLengthUnit=1 (m), FreestreamPropChoice=0 (ISA), and match vspaero_sweep Vinf, MachStart, Rho, ReCref=Re_L*cref to it."
+            )
+    if sweep_item and mass_cg is not None:
         sweep_ref = (sweep_item.get("digest") or {}).get("reference") or {}
-        if (
-            isinstance(mass_cg, list)
-            and len(mass_cg) == 3
-            and all(isinstance(v, (int, float)) for v in mass_cg)
-            and all(isinstance(sweep_ref.get(k), (int, float)) for k in ("xcg", "ycg", "zcg"))
-        ):
+        if all(isinstance(sweep_ref.get(k), (int, float)) for k in ("xcg", "ycg", "zcg")):
             sweep_cg = [float(sweep_ref["xcg"]), float(sweep_ref["ycg"]), float(sweep_ref["zcg"])]
             if any(abs(a - b) > max(1e-6, 1e-4 * max(abs(a), abs(b))) for a, b in zip(mass_cg, sweep_cg)):
-                cg_note = (
+                cg_notes.append(
                     f"CG alignment check: vspaero_sweep moment center {sweep_cg} differs from native comp_mass CG "
                     f"[{mass_cg[0]:.6f}, {mass_cg[1]:.6f}, {mass_cg[2]:.6f}] (including Zcg). Before calling ledger buildup "
                     f"on the empty/baseline CG, re-run ONLY vsp_analyze(analyses=['vspaero_sweep', 'vspaero_stability']) on this "
                     f"SAME snapshot_ref with settings Xcg={mass_cg[0]:.6f}, Ycg={mass_cg[1]:.6f}, Zcg={mass_cg[2]:.6f} "
                     f"(or pass a declared load_case whose CG matches {sweep_cg}); no need to edit geometry or re-run comp_mass/parasite_drag."
                 )
+    cg_note = " ".join(cg_notes) if cg_notes else None
     return _result(
         f"Completed {len(items)} parallel native analyses on one frozen snapshot in {wall_ms:.0f} ms",
         {
