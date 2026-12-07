@@ -1,5 +1,6 @@
 /** Shared agent project connection & multi-project lifecycle state. */
 import { create } from 'zustand'
+import { useUnitStore, type UnitSystem } from '../domain/units/unitSystem'
 import { useLocale } from '../i18n'
 import { agentApi, type ModelInfo, type NativeWorkerHealth, type Project, type ProjectState } from './api'
 import { PROJECT_KEY, THREAD_KEY, saveConnection, storedConnection } from './connectionStorage'
@@ -20,6 +21,7 @@ interface AgentState {
   selectProject: (id: string) => Promise<void>
   createProject: (name: string, description?: string) => Promise<Project | null>
   renameProject: (id: string, name: string, description?: string) => Promise<Project | null>
+  setProjectUnitSystem: (unitSystem: UnitSystem) => Promise<void>
   archiveProject: (id: string, archived: boolean) => Promise<boolean>
   deleteProjectPermanent: (id: string) => Promise<boolean>
 }
@@ -74,6 +76,9 @@ export const useAgent = create<AgentState>((set, get) => ({
           project = await agentApi.getProject(projectId)
         }
         const model = await agentApi.model().catch(() => null)
+        if (project?.project?.unit_system) {
+          useUnitStore.getState().setSystemLocal(project.project.unit_system)
+        }
         set({ connected: true, projects, projectId, project, model, nativeWorker, error: '' })
       } catch (error) {
         set({ connected: false, nativeWorker: null, error: error instanceof Error ? error.message : String(error) })
@@ -112,6 +117,9 @@ export const useAgent = create<AgentState>((set, get) => ({
     try {
       const project = await agentApi.getProject(id)
       saveConnection(PROJECT_KEY, id)
+      if (project.project?.unit_system) {
+        useUnitStore.getState().setSystemLocal(project.project.unit_system)
+      }
       set({ projectId: id, project, error: '' })
     } catch (error) {
       set({ error: error instanceof Error ? error.message : String(error) })
@@ -154,6 +162,21 @@ export const useAgent = create<AgentState>((set, get) => ({
     } catch (error) {
       set({ error: error instanceof Error ? error.message : String(error) })
       return null
+    }
+  },
+
+  setProjectUnitSystem: async (unitSystem) => {
+    useUnitStore.getState().setSystemLocal(unitSystem)
+    const id = get().projectId
+    if (!get().connected || !id) return
+    try {
+      const updated = await agentApi.updateProject(id, { unit_system: unitSystem })
+      set((s) => ({
+        projects: s.projects.map((p) => (p.id === id ? updated : p)),
+        project: s.project && s.project.project.id === id ? { ...s.project, project: updated } : s.project,
+      }))
+    } catch {
+      /* offline or transient failure: local preference remains active */
     }
   },
 

@@ -1,5 +1,6 @@
 /** Pure CSS/SVG Design Tree Lineage View with branch comparison and one-click rollback. */
 import { useMemo, useState } from 'react'
+import { convertFromSi, displayUnit, useUnitStore } from '../../../domain/units/unitSystem'
 import type { LedgerDesignTreeNode } from '../../transport/ledgerClient'
 
 function fmtNum(v: unknown, digits = 4): string {
@@ -59,14 +60,17 @@ export function DesignTreeView({
   activeRef,
   onRollback,
   onPreviewCandidate,
+  onCompareCandidates,
   l,
 }: {
   nodes: LedgerDesignTreeNode[]
   activeRef?: string | null
   onRollback?: (candidateRef: string) => Promise<void>
   onPreviewCandidate?: (candidateRef: string) => Promise<void>
+  onCompareCandidates?: (refA: string, refB: string, labelA?: string, labelB?: string) => Promise<void>
   l: (cn: string, en: string) => string
 }) {
+  const unitSystem = useUnitStore((s) => s.system)
   const [selected, setSelected] = useState<string[]>([])
   const [busyRef, setBusyRef] = useState<string | null>(null)
   const positioned = useMemo(() => layoutTree(nodes), [nodes])
@@ -197,9 +201,30 @@ export function DesignTreeView({
             <span>
               {l('节点对比', 'Node Diff')}: <code>{nodeA.label || nodeA.candidate_ref.slice(0, 8)}</code> → <code>{nodeB.label || nodeB.candidate_ref.slice(0, 8)}</code>
             </span>
-            <button type="button" className="wb-ghost" onClick={() => setSelected([])}>
-              {l('清除', 'Clear')}
-            </button>
+            <div style={{ display: 'inline-flex', gap: 6 }}>
+              {onCompareCandidates && (
+                <button
+                  type="button"
+                  className="wb-ghost"
+                  data-testid="wb-design-tree-compare-3d"
+                  disabled={busyRef === 'compare_ab'}
+                  onClick={() => {
+                    setBusyRef('compare_ab')
+                    void onCompareCandidates(
+                      nodeA.candidate_ref,
+                      nodeB.candidate_ref,
+                      nodeA.label || nodeA.candidate_ref.slice(0, 8),
+                      nodeB.label || nodeB.candidate_ref.slice(0, 8),
+                    ).finally(() => setBusyRef(null))
+                  }}
+                >
+                  {busyRef === 'compare_ab' ? l('加载中…', 'Loading…') : l('3D 叠加对比', '3D Overlay A vs B')}
+                </button>
+              )}
+              <button type="button" className="wb-ghost" onClick={() => setSelected([])}>
+                {l('清除', 'Clear')}
+              </button>
+            </div>
           </div>
           <table className="wb-led-table">
             <thead>
@@ -212,14 +237,18 @@ export function DesignTreeView({
             </thead>
             <tbody>
               {COMPARE_METRICS.map(({ key, label, pct }) => {
-                const va = nodeA.metrics?.[key]
-                const vb = nodeB.metrics?.[key]
-                if (typeof va !== 'number' && typeof vb !== 'number') return null
+                const vaRaw = nodeA.metrics?.[key]
+                const vbRaw = nodeB.metrics?.[key]
+                if (typeof vaRaw !== 'number' && typeof vbRaw !== 'number') return null
+                const siUnit = key === 'mass_kg' ? 'kg' : key === 'bref' ? 'm' : key === 'sref' ? 'm^2' : ''
+                const va = typeof vaRaw === 'number' ? (siUnit ? convertFromSi(vaRaw, siUnit, unitSystem).value : vaRaw) : undefined
+                const vb = typeof vbRaw === 'number' ? (siUnit ? convertFromSi(vbRaw, siUnit, unitSystem).value : vbRaw) : undefined
                 const scale = pct ? 100 : 1
                 const delta = typeof va === 'number' && typeof vb === 'number' ? (vb - va) * scale : null
+                const dispLabel = siUnit ? `${label.replace(/\s*\([^)]*\)/, '')} (${displayUnit(siUnit, unitSystem)})` : label
                 return (
                   <tr key={key}>
-                    <td>{label}</td>
+                    <td>{dispLabel}</td>
                     <td><code>{typeof va === 'number' ? fmtNum(va * scale, 4) : '—'}</code></td>
                     <td><code>{typeof vb === 'number' ? fmtNum(vb * scale, 4) : '—'}</code></td>
                     <td><code>{delta !== null ? `${delta >= 0 ? '+' : ''}${fmtNum(delta, 3)}` : '—'}</code></td>

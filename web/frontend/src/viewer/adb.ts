@@ -308,10 +308,30 @@ export function parsePolar(text: string): Polar | null {
   const head = lines.findIndex((l) => /\bBeta\b/.test(l) && /\bMach\b/.test(l) && /\bAoA\b/.test(l))
   if (head < 0) return null
   const columns = lines[head].trim().split(/\s+/)
+  const iBeta = columns.indexOf('Beta')
+  const iMach = columns.indexOf('Mach')
+  const iAoa = columns.indexOf('AoA')
   const rows: number[][] = []
   for (const line of lines.slice(head + 1)) {
-    const vals = line.trim().split(/\s+/).map(Number)
-    if (vals.length >= 4 && vals.every((v) => Number.isFinite(v))) rows.push(vals)
+    const tokens = line.trim().split(/\s+/)
+    if (tokens.length < 4) continue
+    // VSPAERO emits `nan`/`-nan`/`inf` for derived efficiency columns (`E`, `Ew`)
+    // when CL == 0 and CDi == 0 (e.g. AoA = 0° on a symmetric wing). Keep the row
+    // whenever the operating-point keys (Beta, Mach, AoA) are finite numbers and
+    // preserve non-finite derived cells as NaN so callers filter per-column.
+    const vals = tokens.map((tok) => {
+      if (/^[+-]?(?:nan|inf|infinity)$/i.test(tok)) return Number.NaN
+      return Number(tok)
+    })
+    if (
+      vals.length >= Math.max(4, iBeta + 1, iMach + 1, iAoa + 1) &&
+      Number.isFinite(vals[iBeta]) &&
+      Number.isFinite(vals[iMach]) &&
+      Number.isFinite(vals[iAoa]) &&
+      vals.filter((v) => Number.isFinite(v)).length >= 4
+    ) {
+      rows.push(vals)
+    }
   }
   return { columns, rows }
 }
@@ -337,7 +357,10 @@ export function polarRow(polar: Polar, mach: number, alpha: number, beta: number
   const col = (name: string) => polar.columns.indexOf(name)
   const [ib, im, ia] = [col('Beta'), col('Mach'), col('AoA')]
   const close = (a: number, b: number) => Math.abs(a - b) <= 1e-3 * Math.max(1, Math.abs(b))
-  const row = polar.rows.find((r) => close(r[im], mach) && close(r[ia], alpha) && close(r[ib], beta))
+  // VSPAERO clamps incompressible Mach=0 to 0.001f (0.001000000047) in .adb/.adb.cases
+  // while keeping Mach=0.0 in .polar; absorb that incompressible clamp cleanly.
+  const machClose = (a: number, b: number) => close(a, b) || (Math.abs(a) <= 0.002 && Math.abs(b) <= 0.002)
+  const row = polar.rows.find((r) => machClose(r[im], mach) && close(r[ia], alpha) && close(r[ib], beta))
   if (!row) return null
   return Object.fromEntries(polar.columns.map((c, i) => [c, row[i]]))
 }

@@ -3,7 +3,7 @@ import { DesignTreeView } from '../../agent/ui/LedgerCharts'
 import { Button } from '../../design-system/primitives'
 import { useLedgerStore } from '../../domain/ledger/ledgerStore'
 import { useLocale } from '../../i18n'
-import { previewProjectCandidate } from '../../kernel/transport/candidateArtifacts'
+import { overlayProjectCandidates, previewProjectCandidate } from '../../kernel/transport/candidateArtifacts'
 
 export function DesignTreePane() {
   const zh = useLocale((s) => s.locale === 'zh')
@@ -49,6 +49,16 @@ export function DesignTreePane() {
               projectId
                 ? async (candidateRef) => {
                     await previewProjectCandidate(projectId, candidateRef)
+                  }
+                : undefined
+            }
+            onCompareCandidates={
+              projectId
+                ? async (refA, refB, labelA, labelB) => {
+                    await overlayProjectCandidates(projectId, [
+                      { ref: refA, label: labelA },
+                      { ref: refB, label: labelB },
+                    ])
                   }
                 : undefined
             }

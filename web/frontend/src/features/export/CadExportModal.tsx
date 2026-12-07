@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useAgent } from '../../agent/store'
 import { Button, StatusPill } from '../../design-system/primitives'
+import { useUnitStore } from '../../domain/units/unitSystem'
 import { useLocale } from '../../i18n'
 import { useLayoutStore } from '../../shell/layoutStore'
 import { useStore } from '../../store'
@@ -74,6 +75,7 @@ export function CadExportModal() {
   const setOpen = useLayoutStore((s) => s.setCadExportOpen)
   const zh = useLocale((s) => s.locale === 'zh')
   const tree = useStore((s) => s.tree)
+  const unitSystem = useUnitStore((s) => s.system)
   const nativeWorker = useAgent((s) => s.nativeWorker)
   const refreshHealth = useAgent((s) => s.refreshHealth)
 
@@ -82,7 +84,10 @@ export function CadExportModal() {
   const [format, setFormat] = useState<CadExportFormat>('step')
   const [geomSet, setGeomSet] = useState<number>(0)
   const [fileStem, setFileStem] = useState<string>('')
-  const [options, setOptions] = useState<CadExportOptions>(DEFAULT_CAD_EXPORT_OPTIONS)
+  const [options, setOptions] = useState<CadExportOptions>(() => ({
+    ...DEFAULT_CAD_EXPORT_OPTIONS,
+    len_unit: unitSystem === 'imperial' ? 'ft' : 'm',
+  }))
   const [saveToWorkspace, setSaveToWorkspace] = useState<boolean>(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)

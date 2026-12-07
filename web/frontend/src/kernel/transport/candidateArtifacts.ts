@@ -209,6 +209,27 @@ export async function previewProjectCandidate(
   return snapshot
 }
 
+/** Load 1+ candidate artifacts into multi-overlay 3D comparison without altering the live model. */
+export async function overlayProjectCandidates(
+  projectId: string,
+  refs: Array<{ ref: string; label?: string }>,
+): Promise<void> {
+  for (const item of refs.slice(0, 4)) {
+    const meta = await fetchArtifactMeta(projectId, item.ref)
+    const bytes = await fetchArtifactBytes(`${meta.url}/raw`, meta.digest)
+    const label =
+      item.label ||
+      (typeof meta.metadata.label === 'string' && meta.metadata.label ? meta.metadata.label : item.ref.slice(0, 12))
+    const preview = await previewIsolatedDesign({ bytes, name: `${label}.vsp3` })
+    useCandidateView.getState().addCompareOverlay({
+      id: `art_${item.ref}`,
+      label,
+      digest: meta.digest,
+      meshes: preview.meshes,
+    })
+  }
+}
+
 /** Load a project-owned .adb artifact (+ optional .adb.cases & .polar) into the unified 3D Cp field overlay. */
 export async function openProjectAdbArtifact(args: {
   projectId: string

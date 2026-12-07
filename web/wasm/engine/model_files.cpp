@@ -692,6 +692,26 @@ bool TryModelFiles( const Job &j )
             Result( j.id, "", "{\"ok\":true}" );
         return true;
     }
+    if ( j.op == "pickPoint" )
+    {
+        double x = 0, y = 0, z = 0;
+        int surf = 1;
+        sscanf( j.b.c_str(), "%lf,%lf,%lf,%d", &x, &y, &z, &surf );
+        string mode = WebMirror::PickPoint( j.a, x, y, z, surf != 0 );
+        string err = TakeErrors();
+        Watch( "PickPoint", true );
+        Result( j.id, err, "{\"ok\":true,\"mode\":\"" + mode + "\"}" );
+        return true;
+    }
+    if ( j.op == "pickMany" )
+    {
+        vector< string > ids = SplitCsv( j.a );
+        WebMirror::PickMany( ids, j.b == "1" );
+        string err = TakeErrors();
+        Watch( "PickMany", true );
+        Result( j.id, err, "{\"ok\":true}" );
+        return true;
+    }
 #endif
     if ( j.op == "pick" )
     {

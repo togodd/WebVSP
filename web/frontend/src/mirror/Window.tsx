@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { setSolverRunning, useSolverRun } from '../api/solverRun'
 import { saveWorkspaceModel } from '../api/wasmEngine'
 import { WORKSPACE_ROOT } from '../api/workspacePersistence'
@@ -50,7 +50,19 @@ export function nextZ() {
 export const isTopZ = (z: number) => z === topZ
 
 /** A floating, draggable frame around a mirrored window (screens and popups). */
-export function FloatingWindow({ win, index, origin }: { win: MWindow; index: number; origin?: MWindow }) {
+export function FloatingWindow({
+  win,
+  index,
+  origin,
+  onDock,
+  headerExtra,
+}: {
+  win: MWindow
+  index: number
+  origin?: MWindow
+  onDock?: (winId: number) => void
+  headerExtra?: ReactNode
+}) {
   useLocale((s) => s.locale)
   // Open where VSP placed the window relative to its main window; cascade if unknown.
   const [pos, setPos] = useState(() => {
@@ -166,6 +178,17 @@ export function FloatingWindow({ win, index, origin }: { win: MWindow; index: nu
       >
         <span>{displayLabel(win.title || win.screen)}</span>
         {win.screen === 'VSPAERO' && <SolverTimer />}
+        {headerExtra}
+        {onDock && !win.modal && (
+          <button
+            className="ghost"
+            data-testid={`m-float-dock-btn-${win.id}`}
+            title={useLocale.getState().locale === 'zh' ? '停靠到右侧参数面板' : 'Dock to right Inspector'}
+            onClick={() => onDock(win.id)}
+          >
+            ⊡
+          </button>
+        )}
         <button className="ghost" title={t('window.close')} onClick={() => sendMirror({ op: 'close', win: win.id })}>
           ✕
         </button>
@@ -269,6 +292,18 @@ function activate(bar: MWidget, node: MenuNode, path: string[]) {
   if (path[0] === 'View' && VIEW_ITEMS[label]) {
     useStore.getState().requestView(VIEW_ITEMS[label])
     return
+  }
+  if (path[0] === 'Window') {
+    const layouts: Record<string, 'one' | 'twoH' | 'twoV' | 'four'> = {
+      One: 'one',
+      'Two Horizontal': 'twoH',
+      'Two Vertical': 'twoV',
+      Four: 'four',
+    }
+    if (layouts[label]) {
+      useStore.getState().setLayout(layouts[label])
+      return
+    }
   }
   sendMirror({ op: 'pick', id: bar.id, i: node.item.i })
 }

@@ -38,9 +38,15 @@
 #include "ScreenMgr.h"
 #include "ScreenBase.h"
 #include "ManageGeomScreen.h"
+#include "ManageMeasureScreen.h"
+#include "ManageCORScreen.h"
+#include "RoutingScreen.h"
 #include "MainVSPScreen.h"
 #include "Vehicle.h"
 #include "VehicleMgr.h"
+#include "ClippingMgr.h"
+#include "LightMgr.h"
+#include "MeasureMgr.h"
 #include "GuiDevice.h"
 #include "TreeIconWidget.h"
 #include "ParmMgr.h"
@@ -648,11 +654,60 @@ string GlDrawJson( Fl_Widget *w )
 // With tris, shaded triangles too (arrowheads), coloured by their diffuse colour.
 vector< string > DrawObjItems( const vector< DrawObj* > &objs, DrawObj::ScreenEnum screen, size_t max_pts, bool tris )
 {
+    auto col = []( const vec3d &c )
+    {
+        char cb[8];
+        auto cl = []( double v ) { return ( int )( v < 0 ? 0 : v > 1 ? 255 : v * 255 + 0.5 ); };
+        snprintf( cb, sizeof( cb ), "#%02x%02x%02x", cl( c.x() ), cl( c.y() ), cl( c.z() ) );
+        return string( cb );
+    };
+    auto vecJson = []( const vec3d &v )
+    {
+        char vb[96];
+        snprintf( vb, sizeof( vb ), "[%.6g,%.6g,%.6g]", v.x(), v.y(), v.z() );
+        return string( vb );
+    };
     vector< string > items;
     size_t total = 0;
     for ( DrawObj *d : objs )
     {
-        if ( !d || d->m_Screen != screen || !d->m_Visible || d->m_PntVec.empty() )
+        if ( !d || d->m_Screen != screen || !d->m_Visible )
+        {
+            continue;
+        }
+        // Native Measure DrawObjs carry coordinates in m_Ruler/m_Probe/m_Protractor with empty m_PntVec.
+        if ( d->m_Type == DrawObj::VSP_RULER )
+        {
+            Obj o;
+            o.Str( "t", "ruler" ).Str( "id", d->m_GeomID ).Int( "step", ( int )d->m_Ruler.Step )
+             .Raw( "s", vecJson( d->m_Ruler.Start ) ).Raw( "e", vecJson( d->m_Ruler.End ) )
+             .Raw( "o", vecJson( d->m_Ruler.Offset ) ).Int( "dir", d->m_Ruler.Dir )
+             .Str( "label", d->m_Ruler.Label ).Str( "c", col( d->m_TextColor ) ).Num( "ts", d->m_TextSize );
+            items.push_back( o.Done() );
+            continue;
+        }
+        if ( d->m_Type == DrawObj::VSP_PROBE )
+        {
+            Obj o;
+            o.Str( "t", "probe" ).Str( "id", d->m_GeomID ).Int( "step", ( int )d->m_Probe.Step )
+             .Raw( "pt", vecJson( d->m_Probe.Pt ) ).Raw( "norm", vecJson( d->m_Probe.Norm ) )
+             .Num( "len", d->m_Probe.Len ).Str( "label", d->m_Probe.Label )
+             .Str( "c", col( d->m_TextColor ) ).Num( "ts", d->m_TextSize );
+            items.push_back( o.Done() );
+            continue;
+        }
+        if ( d->m_Type == DrawObj::VSP_PROTRACTOR )
+        {
+            Obj o;
+            o.Str( "t", "protractor" ).Str( "id", d->m_GeomID ).Int( "step", ( int )d->m_Protractor.Step )
+             .Raw( "s", vecJson( d->m_Protractor.Start ) ).Raw( "m", vecJson( d->m_Protractor.Mid ) )
+             .Raw( "e", vecJson( d->m_Protractor.End ) ).Raw( "ld", vecJson( d->m_Protractor.Label_Dir ) )
+             .Num( "off", d->m_Protractor.Offset ).Int( "dir", d->m_Protractor.Dir )
+             .Str( "label", d->m_Protractor.Label ).Str( "c", col( d->m_TextColor ) ).Num( "ts", d->m_TextSize );
+            items.push_back( o.Done() );
+            continue;
+        }
+        if ( d->m_PntVec.empty() )
         {
             continue;
         }
@@ -683,13 +738,6 @@ vector< string > DrawObjItems( const vector< DrawObj* > &objs, DrawObj::ScreenEn
             pts += buf;
         }
         pts += "]";
-        auto col = []( const vec3d &c )
-        {
-            char cb[8];
-            auto cl = []( double v ) { return ( int )( v < 0 ? 0 : v > 1 ? 255 : v * 255 + 0.5 ); };
-            snprintf( cb, sizeof( cb ), "#%02x%02x%02x", cl( c.x() ), cl( c.y() ), cl( c.z() ) );
-            return string( cb );
-        };
         vec3d lc = d->m_LineColor;
         if ( d->m_Type == DrawObj::VSP_SHADED_TRIS )
         {
@@ -759,6 +807,9 @@ struct State
     bool want_full = true;
     std::chrono::steady_clock::time_point last_diff;
     string overlay;                      // last main-view overlay sent
+    string view_state;                   // last clipping/lighting/cor/pickMode state sent
+    vec3d last_view_normal = vec3d( 0, 0, 1 );
+    int view_normal_seq = 0;
     std::chrono::steady_clock::time_point last_overlay;
 
     std::mutex io_mutex;                 // guards everything below
@@ -1365,6 +1416,118 @@ string MainOverlayJson()
     return JoinArray( items );
 }
 
+void DetectActivePickMode( const vector< DrawObj* > &all, string &mode, vec3d &anchor, bool &has_anchor )
+{
+    mode = "none";
+    has_anchor = false;
+    for ( DrawObj *d : all )
+    {
+        if ( !d ) continue;
+        if ( d->m_Type == DrawObj::VSP_PICK_LOCATION && d->m_FeedbackGroup == "MeasureGUIGroup" )
+        {
+            mode = "measure_location";
+            break;
+        }
+        if ( d->m_Type == DrawObj::VSP_PICK_VERTEX )
+        {
+            if ( d->m_FeedbackGroup == "MeasureGUIGroup" ) { mode = "measure_vertex"; break; }
+            if ( d->m_FeedbackGroup == "CORGUIGroup" ) { mode = "cor"; break; }
+            if ( d->m_FeedbackGroup == "VNGUIGroup" ) { mode = "view_normal"; break; }
+            if ( d->m_FeedbackGroup == "RoutingGUIGroup" ) { mode = "routing"; break; }
+        }
+    }
+    if ( mode == "measure_location" )
+    {
+        for ( DrawObj *d : all )
+        {
+            if ( !d ) continue;
+            if ( d->m_Type == DrawObj::VSP_RULER && d->m_Ruler.Step == DrawObj::VSP_RULER_STEP_TWO )
+            {
+                anchor = ( d->m_Ruler.Start + d->m_Ruler.End ) * 0.5;
+                has_anchor = true;
+                break;
+            }
+            if ( d->m_Type == DrawObj::VSP_PROBE && d->m_Probe.Step == DrawObj::VSP_PROBE_STEP_ONE )
+            {
+                anchor = d->m_Probe.Pt;
+                has_anchor = true;
+                break;
+            }
+            if ( d->m_Type == DrawObj::VSP_PROTRACTOR && d->m_Protractor.Step == DrawObj::VSP_PROTRACTOR_STEP_THREE )
+            {
+                anchor = d->m_Protractor.Mid;
+                has_anchor = true;
+                break;
+            }
+        }
+    }
+}
+
+string ViewStateJson()
+{
+    State &st = S();
+    Vehicle *veh = VehicleMgr.GetVehicle();
+    MainVSPScreen *main = st.mgr ? dynamic_cast< MainVSPScreen* >( st.mgr->GetScreen( vsp::VSP_MAIN_SCREEN ) ) : nullptr;
+    if ( !veh ) return "";
+
+    string pick_mode = "none";
+    vec3d anchor( 0, 0, 0 );
+    bool has_anchor = false;
+    if ( main && main->GetGLWindow() )
+    {
+        vector< DrawObj* > all;
+        main->GetGLWindow()->LoadAllDrawObjs( all );
+        DetectActivePickMode( all, pick_mode, anchor, has_anchor );
+    }
+
+    // 6 ClippingMgr planes: [X>, X<, Y>, Y<, Z>, Z<]
+    string clip_arr = "[]";
+    if ( ClippingMgr *cm = veh->GetClippinMgrPtr() )
+    {
+        char cb[384];
+        snprintf(
+            cb, sizeof( cb ),
+            "[[%d,%.10g],[%d,%.10g],[%d,%.10g],[%d,%.10g],[%d,%.10g],[%d,%.10g]]",
+            cm->m_XGTClipFlag() ? 1 : 0, cm->m_XGTClip(),
+            cm->m_XLTClipFlag() ? 1 : 0, cm->m_XLTClip(),
+            cm->m_YGTClipFlag() ? 1 : 0, cm->m_YGTClip(),
+            cm->m_YLTClipFlag() ? 1 : 0, cm->m_YLTClip(),
+            cm->m_ZGTClipFlag() ? 1 : 0, cm->m_ZGTClip(),
+            cm->m_ZLTClipFlag() ? 1 : 0, cm->m_ZLTClip()
+        );
+        clip_arr = cb;
+    }
+
+    // LightMgr lights
+    vector< string > light_items;
+    for ( Light *lt : LightMgr.GetVec() )
+    {
+        if ( !lt ) continue;
+        Obj lo;
+        lo.Bool( "a", lt->m_Active() ).Num( "x", lt->m_X() ).Num( "y", lt->m_Y() ).Num( "z", lt->m_Z() )
+          .Num( "amb", lt->m_Amb() ).Num( "diff", lt->m_Diff() ).Num( "spec", lt->m_Spec() );
+        light_items.push_back( lo.Done() );
+    }
+
+    char vecbuf[128];
+    snprintf( vecbuf, sizeof( vecbuf ), "[%.10g,%.10g,%.10g]", veh->m_CORXValue(), veh->m_CORYValue(), veh->m_CORZValue() );
+    string cor_str = vecbuf;
+
+    snprintf( vecbuf, sizeof( vecbuf ), "[%.10g,%.10g,%.10g]", st.last_view_normal.x(), st.last_view_normal.y(), st.last_view_normal.z() );
+    string vn_str = vecbuf;
+
+    Obj o;
+    o.Str( "t", "view_state" ).Raw( "clip", clip_arr ).Raw( "lights", JoinArray( light_items ) )
+     .Raw( "cor", cor_str ).Num( "axisLen", veh->m_AxisLength() )
+     .Str( "pickMode", pick_mode ).Raw( "viewNormal", vn_str ).Int( "viewNormalSeq", st.view_normal_seq );
+    if ( has_anchor )
+    {
+        snprintf( vecbuf, sizeof( vecbuf ), "[%.10g,%.10g,%.10g]", anchor.x(), anchor.y(), anchor.z() );
+        o.Raw( "pickAnchor", vecbuf );
+    }
+    return o.Done();
+}
+
 void Diff()
 {
     State &s = S();
@@ -1458,6 +1621,12 @@ void Diff()
         {
             s.overlay = overlay;
             Emit( "{\"t\":\"overlay\",\"objs\":" + overlay + "}" );
+        }
+        string vs = ViewStateJson();
+        if ( !vs.empty() && ( full || vs != s.view_state ) )
+        {
+            s.view_state = vs;
+            Emit( vs );
         }
     }
     if ( full || !windows.empty() || !closed.empty() || !widgets.empty() || !removed.empty() )
@@ -1899,6 +2068,116 @@ void WebMirror::PickGeom( const std::string &geom_id, bool toggle )
     else if ( mgs )
     {
         mgs->Set( geom_id );
+    }
+}
+
+std::string WebMirror::PickPoint( const std::string &geom_id, double x, double y, double z, bool is_surface )
+{
+    State &s = S();
+    Vehicle *veh = VehicleMgr.GetVehicle();
+    MainVSPScreen *main = s.mgr ? dynamic_cast< MainVSPScreen* >( s.mgr->GetScreen( vsp::VSP_MAIN_SCREEN ) ) : nullptr;
+    if ( !s.mgr || !veh || !main || !main->GetGLWindow() )
+    {
+        PickGeom( geom_id, false );
+        return "geom";
+    }
+
+    vector< DrawObj* > all;
+    main->GetGLWindow()->LoadAllDrawObjs( all );
+    string mode = "none";
+    vec3d anchor( 0, 0, 0 );
+    bool has_anchor = false;
+    DetectActivePickMode( all, mode, anchor, has_anchor );
+
+    vec3d pt( x, y, z );
+    if ( mode == "measure_location" )
+    {
+        ManageMeasureScreen::Set( pt );
+        MeasureMgr.Update();
+        s.mgr->SetUpdateFlag( true );
+        s.last_overlay = std::chrono::steady_clock::time_point();
+        return mode;
+    }
+    if ( mode == "measure_vertex" )
+    {
+        if ( is_surface && !geom_id.empty() )
+        {
+            ManageMeasureScreen::Set( pt, geom_id );
+            MeasureMgr.Update();
+            s.mgr->SetUpdateFlag( true );
+            s.last_overlay = std::chrono::steady_clock::time_point();
+        }
+        return mode;
+    }
+    if ( mode == "cor" || mode == "view_normal" )
+    {
+        ManageCORScreen *corScreen = dynamic_cast< ManageCORScreen* >( s.mgr->GetScreen( vsp::VSP_COR_SCREEN ) );
+        if ( is_surface )
+        {
+            veh->m_CORXValue.Set( x );
+            veh->m_CORYValue.Set( y );
+            veh->m_CORZValue.Set( z );
+            if ( mode == "view_normal" && !geom_id.empty() )
+            {
+                if ( Geom *gp = veh->FindGeom( geom_id ) )
+                {
+                    vec3d normal( 0, 0, 1 );
+                    if ( !gp->isNonSurfaceType() && gp->GetNumTotalSurfs() > 0 )
+                    {
+                        int sidx = 0;
+                        double u = 0, w = 0;
+                        gp->ProjPnt01I( pt, sidx, u, w );
+                        if ( const VspSurf *surf = gp->GetSurfPtr( sidx ) )
+                        {
+                            normal = surf->CompNorm01( u, w );
+                            if ( normal.mag() > 1e-9 ) normal.normalize();
+                        }
+                    }
+                    s.last_view_normal = normal;
+                    s.view_normal_seq++;
+                }
+            }
+            if ( corScreen ) corScreen->Set();
+            s.mgr->SetUpdateFlag( true );
+            s.last_overlay = std::chrono::steady_clock::time_point();
+        }
+        return mode;
+    }
+    if ( mode == "routing" )
+    {
+        ManageGeomScreen *mgs = dynamic_cast< ManageGeomScreen* >( s.mgr->GetScreen( vsp::VSP_MANAGE_GEOM_SCREEN ) );
+        RoutingScreen *rs = mgs ? dynamic_cast< RoutingScreen* >( mgs->GetGeomScreen( vsp::ROUTING_GEOM_SCREEN ) ) : nullptr;
+        if ( rs && is_surface && !geom_id.empty() )
+        {
+            rs->Set( pt, geom_id );
+            s.mgr->SetUpdateFlag( true );
+            s.last_overlay = std::chrono::steady_clock::time_point();
+        }
+        return mode;
+    }
+
+    PickGeom( geom_id, false );
+    return "geom";
+}
+
+void WebMirror::PickMany( const std::vector< std::string > &geom_ids, bool append )
+{
+    State &s = S();
+    Vehicle *veh = VehicleMgr.GetVehicle();
+    ManageGeomScreen *mgs = s.mgr ? dynamic_cast< ManageGeomScreen* >( s.mgr->GetScreen( vsp::VSP_MANAGE_GEOM_SCREEN ) ) : nullptr;
+    if ( !veh || !mgs ) return;
+
+    if ( !append )
+    {
+        mgs->Set( "" );
+    }
+    vector< string > active = veh->GetActiveGeomVec();
+    std::unordered_set< string > already( active.begin(), active.end() );
+    for ( const string &id : geom_ids )
+    {
+        if ( id.empty() || already.count( id ) || !veh->FindGeom( id ) ) continue;
+        already.insert( id );
+        mgs->Toggle( id );
     }
 }
 

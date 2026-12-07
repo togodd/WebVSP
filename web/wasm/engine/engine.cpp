@@ -504,6 +504,36 @@ using namespace webvsp;
 
 int main()
 {
+    // OpenVSP discovers custom components once inside Vehicle::Init() (triggered
+    // by VSPCheckSetup() below via CustomGeomMgr::ReadCustomScripts(), which guards
+    // with a one-shot static flag). Stage embedded .vsppart scripts BEFORE calling
+    // VSPCheckSetup() into both /CustomScripts and $HOME/CustomScripts so every
+    // custom component type is discovered regardless of cwd (/work vs /).
+    {
+        auto stageCustomDir = []( const string &dir )
+        {
+            mkdir( dir.c_str(), 0755 );
+            for ( int i = 0; i < kCustomScriptCount; ++i )
+            {
+                const string path = dir + "/" + kCustomScripts[i].name;
+                if ( FILE *f = fopen( path.c_str(), "wb" ) )
+                {
+                    fwrite( kCustomScripts[i].body, 1, strlen( kCustomScripts[i].body ), f );
+                    fclose( f );
+                }
+            }
+        };
+        stageCustomDir( "/CustomScripts" );
+        if ( const char *home = getenv( "HOME" ); home && home[0] )
+        {
+            const string homeStr( home );
+            if ( homeStr != "/" )
+            {
+                mkdir( homeStr.c_str(), 0755 );
+                stageCustomDir( homeStr + "/CustomScripts" );
+            }
+        }
+    }
     vsp::VSPCheckSetup();
     // Errors are collected per request (TakeErrors) and returned to the page, not printed.
     vsp::ErrorMgrSingleton::getInstance().SilenceErrors();
@@ -516,23 +546,6 @@ int main()
         {
             fputs( "run by the web page\n", f );
             fclose( f );
-        }
-    }
-    // OpenVSP discovers custom components by scanning "CustomScripts" folders.
-    // The browser has none, so write the embedded examples there before the
-    // first scan (the scan itself runs once, lazily, on the first type query).
-    {
-        static const char *dirs[] = { "/CustomScripts", "/CustomScripts/" };
-        ( void ) dirs;
-        mkdir( "/CustomScripts", 0755 );
-        for ( int i = 0; i < kCustomScriptCount; ++i )
-        {
-            const string path = string( "/CustomScripts/" ) + kCustomScripts[i].name;
-            if ( FILE *f = fopen( path.c_str(), "wb" ) )
-            {
-                fwrite( kCustomScripts[i].body, 1, strlen( kCustomScripts[i].body ), f );
-                fclose( f );
-            }
         }
     }
     vsp::SetVSPAEROPath( "/bin" );

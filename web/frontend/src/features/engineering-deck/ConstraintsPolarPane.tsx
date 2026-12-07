@@ -8,6 +8,7 @@
 import { useCandidateView } from '../../agent/candidateView'
 import { useLedgerStore } from '../../domain/ledger/ledgerStore'
 import { useRelayStore } from '../../domain/relay/relayStore'
+import { convertFromSi, displayUnit, useUnitStore } from '../../domain/units/unitSystem'
 import { useLocale } from '../../i18n'
 import { evaluateHashAlignedGate } from '../../kernel/transport/contractAdapter'
 import { useViewer } from '../../viewer/store'
@@ -24,6 +25,7 @@ function isGeometryQuantity(quantity: string): boolean {
 export function ConstraintsPolarPane() {
   const zh = useLocale((s) => s.locale === 'zh')
   const ledger = useLedgerStore((s) => s.ledger)
+  const unitSystem = useUnitStore((s) => s.system)
   const candDigest = useCandidateView((s) => s.digest)
   const candOpened = useCandidateView((s) => s.opened)
   const candSnapshot = useCandidateView((s) => s.snapshot)
@@ -123,18 +125,24 @@ export function ConstraintsPolarPane() {
                 const primaryVal = typeof ev?.value === 'number' ? ev.value : undefined
                 // Never fabricate live aerodynamic values when manual edits invalidated the baseline solve
                 const aeroDrifted = hasManualDrift && !isGeometryQuantity(spec.quantity)
+                const convVal =
+                  primaryVal !== undefined ? convertFromSi(primaryVal, spec.unit, unitSystem) : undefined
                 const shownBaseline =
                   gate.alignment === 'pending_verification' || aeroDrifted
                     ? '—'
-                    : fmtVal(primaryVal, spec.unit)
+                    : fmtVal(convVal?.value, convVal?.unit ?? displayUnit(spec.unit, unitSystem))
 
+                const convLo = spec.lower != null ? convertFromSi(spec.lower, spec.unit, unitSystem) : null
+                const convHi = spec.upper != null ? convertFromSi(spec.upper, spec.unit, unitSystem) : null
+                const dispUnit = displayUnit(spec.unit, unitSystem)
+                const fBound = (v: number) => Number(v.toPrecision(4)).toString()
                 const targetText =
-                  spec.lower != null && spec.upper != null
-                    ? `${spec.lower} ~ ${spec.upper} ${spec.unit}`
-                    : spec.lower != null
-                      ? `≥ ${spec.lower} ${spec.unit}`
-                      : spec.upper != null
-                        ? `≤ ${spec.upper} ${spec.unit}`
+                  convLo && convHi
+                    ? `${fBound(convLo.value)} ~ ${fBound(convHi.value)} ${dispUnit}`
+                    : convLo
+                      ? `≥ ${fBound(convLo.value)} ${dispUnit}`
+                      : convHi
+                        ? `≤ ${fBound(convHi.value)} ${dispUnit}`
                         : '—'
 
                 const badge =

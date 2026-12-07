@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS projects (
     description TEXT NOT NULL DEFAULT '',
     stage TEXT NOT NULL,
     status TEXT NOT NULL,
+    unit_system TEXT NOT NULL DEFAULT 'si',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     current_revision_id TEXT
@@ -209,7 +210,7 @@ class Database:
         from app.store.connection import connect
         return connect(self.path)
 
-    SCHEMA_VERSION = 4
+    SCHEMA_VERSION = 5
 
     def init(self) -> None:
         from app.store.migrations import initialize
@@ -229,11 +230,11 @@ class Database:
     def save_project(self, project: Project) -> Project:
         with self.transaction() as connection:
             connection.execute(
-                """INSERT INTO projects (id, name, description, stage, status, created_at, updated_at, current_revision_id)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """INSERT INTO projects (id, name, description, stage, status, unit_system, created_at, updated_at, current_revision_id)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(id) DO UPDATE SET
                      name=excluded.name, description=excluded.description, stage=excluded.stage,
-                     status=excluded.status, updated_at=excluded.updated_at,
+                     status=excluded.status, unit_system=excluded.unit_system, updated_at=excluded.updated_at,
                      current_revision_id=excluded.current_revision_id""",
                 (
                     project.id,
@@ -241,6 +242,7 @@ class Database:
                     project.description,
                     project.stage.value,
                     project.status.value,
+                    project.unit_system,
                     project.created_at.isoformat(),
                     project.updated_at.isoformat(),
                     project.current_revision_id,
@@ -674,12 +676,15 @@ def _id() -> str:
 
 
 def _project(row: sqlite3.Row) -> Project:
+    keys = row.keys()
+    raw_unit = row["unit_system"] if "unit_system" in keys and row["unit_system"] else "si"
     return Project(
         id=row["id"],
         name=row["name"],
         description=row["description"],
         stage=row["stage"],
         status=row["status"],
+        unit_system="imperial" if raw_unit == "imperial" else "si",
         created_at=row["created_at"],
         updated_at=row["updated_at"],
         current_revision_id=row["current_revision_id"],

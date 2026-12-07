@@ -36,12 +36,15 @@ export const agentApi = {
   health: () => request<HealthInfo>('/api/health'),
   listProjects: (includeArchived = true) =>
     request<Project[]>(`/api/projects?include_archived=${includeArchived ? 'true' : 'false'}`),
-  createProject: (name: string, description = '') =>
+  createProject: (name: string, description = '', unit_system: 'si' | 'imperial' = 'si') =>
     request<Project>('/api/projects', {
       method: 'POST',
-      body: JSON.stringify({ name, description }),
+      body: JSON.stringify({ name, description, unit_system }),
     }),
-  updateProject: (id: string, patch: { name?: string; description?: string; status?: string }) =>
+  updateProject: (
+    id: string,
+    patch: { name?: string; description?: string; status?: string; unit_system?: 'si' | 'imperial' },
+  ) =>
     request<Project>(`/api/projects/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),

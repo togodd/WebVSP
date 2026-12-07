@@ -4,9 +4,9 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "predev": "node scripts/build/check-native-modules.mjs && node scripts/build/copy-pyodide.mjs",
+    "predev": "node scripts/build/check-native-modules.mjs && node scripts/build/copy-pyodide.mjs && node scripts/build/gen-python-completions.mjs",
     "dev": "vite",
-    "prebuild": "node scripts/build/check-native-modules.mjs && node scripts/build/copy-pyodide.mjs",
+    "prebuild": "node scripts/build/check-native-modules.mjs && node scripts/build/copy-pyodide.mjs && node scripts/build/gen-python-completions.mjs",
     "build": "npm run check:cycles && tsc -b && vite build",
     "test": "vitest run src",
     "typecheck": "tsc -b --pretty false",

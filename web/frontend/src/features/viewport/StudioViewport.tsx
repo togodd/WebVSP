@@ -1,14 +1,16 @@
 import { Canvas } from '@react-three/fiber'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCandidateView } from '../../agent/candidateView'
 import { api } from '../../api/client'
 import type { StudioSnapshot } from '../../domain/projection/selectStudioState'
 import { useLocale } from '../../i18n'
+import { useMirror } from '../../mirror/store'
 import { useLayoutStore, type ViewportBg } from '../../shell/layoutStore'
 import { useStore, type Layout, type ViewName } from '../../store'
 import { useViewer } from '../../viewer/store'
 import { useViewKeys } from '../../viewport/camera'
 import { useGridPlace } from '../../viewport/GroundGrid'
-import { Scene } from '../../viewport/PaneCanvas'
+import { Scene, type BoxSelectRequest } from '../../viewport/PaneCanvas'
 import { gizmoInteraction, isToggleClick } from '../../viewport/paneContext'
 import { isSoftwareWebGL, viewportEnabled, visibleViewport } from '../../viewport/renderPolicy'
 import { TransformHud } from '../../viewport/transform'
@@ -148,8 +150,89 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
   useViewKeys(requestView, toggleOrtho, keysActive)
 
   const down = useRef<[number, number] | null>(null)
+  const pickMode = useMirror((s) => s.viewState?.pickMode ?? 'none')
+  const activeClipCount = useMirror((s) => (s.viewState?.clip ?? []).filter((c) => c[0]).length)
+  const compareOverlays = useCandidateView((s) => s.compareOverlays)
+  const toggleCompareOverlay = useCandidateView((s) => s.toggleCompareOverlay)
+  const removeCompareOverlay = useCandidateView((s) => s.removeCompareOverlay)
+  const clearCompareOverlays = useCandidateView((s) => s.clearCompareOverlays)
+  const [boxSelectMode, setBoxSelectMode] = useState(false)
+  const [boxDrag, setBoxDrag] = useState<{ paneIdx: number; x0: number; y0: number; x1: number; y1: number } | null>(null)
+  const [boxSelectReq, setBoxSelectReq] = useState<BoxSelectRequest | null>(null)
+  const boxSeq = useRef(0)
+  const [pinningOverlay, setPinningOverlay] = useState(false)
   const bg = BG_MAP[viewportBg]
   const current = panes[active] ?? panes[0]
+
+  // Blender-style 'B' key toggles 3D box-select mode (Escape cancels)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+        return
+      }
+      if (document.querySelector('.modal-backdrop, .studio-modal-backdrop, .cmd-backdrop')) return
+      if ((e.key === 'b' || e.key === 'B') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault()
+        setBoxSelectMode((v) => !v)
+      } else if (e.key === 'Escape' && boxSelectMode) {
+        setBoxSelectMode(false)
+        setBoxDrag(null)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [boxSelectMode])
+
+  const pinCurrentAsCompareOverlay = useCallback(async () => {
+    const tree = useStore.getState().tree
+    if (!tree?.geoms.length || pinningOverlay) return
+    setPinningOverlay(true)
+    try {
+      const shownIds = tree.geoms.filter((g) => g.shown).map((g) => g.id)
+      const meshes: ArrayBuffer[] = []
+      for (const gid of shownIds) {
+        try {
+          meshes.push(await api.mesh(gid))
+        } catch {
+          /* skip non-surface geoms like Blank */
+        }
+      }
+      if (meshes.length > 0) {
+        const revLabel = `${tree.fileName || (zh ? '当前快照' : 'Snapshot')} r${tree.rev}`
+        useCandidateView.getState().addCompareOverlay({
+          label: revLabel,
+          digest: `live_r${tree.rev}_${Date.now()}`,
+          meshes,
+        })
+      }
+    } finally {
+      setPinningOverlay(false)
+    }
+  }, [pinningOverlay, zh])
+
+  const pickBanner =
+    pickMode === 'measure_vertex'
+      ? zh
+        ? '测量拾取模式：请在 3D 模型表面点击目标点'
+        : 'Measure Pick: click a surface point on the 3D model'
+      : pickMode === 'measure_location'
+        ? zh
+          ? '测量标注定位：请点击 3D 视口任意位置放置标尺/探针标签'
+          : 'Measure Label: click anywhere in the 3D viewport to place label offset'
+        : pickMode === 'cor'
+          ? zh
+            ? '设置旋转中心 (COR)：请点击 3D 模型表面一点'
+            : 'Set Rotation Center (COR): click a point on the 3D model'
+          : pickMode === 'view_normal'
+            ? zh
+              ? '法向视角 (View Normal To)：请点击模型表面一点'
+              : 'View Normal To: click a surface point on the 3D model'
+            : pickMode === 'routing'
+              ? zh
+                ? '布线路径拾取 (Routing)：请点击 3D 模型表面点'
+                : 'Routing Pick: click a surface point on the 3D model'
+              : null
 
   return (
     <div className="studio-vp" data-testid="studio-viewport" data-vp-bg={viewportBg}>
@@ -162,10 +245,63 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
                 paneHosts.current[idx] = el
               }}
               className={`studio-vp-pane${count > 1 && active === idx ? ' is-active-multi' : ''}`}
-              onPointerDownCapture={() => {
+              style={boxSelectMode ? { cursor: 'crosshair' } : undefined}
+              onPointerDownCapture={(e) => {
                 if (active !== idx) setActive(idx)
+                if (boxSelectMode && e.button === 0) {
+                  e.stopPropagation()
+                  e.preventDefault()
+                  const rect = e.currentTarget.getBoundingClientRect()
+                  const x = e.clientX - rect.left
+                  const y = e.clientY - rect.top
+                  e.currentTarget.setPointerCapture(e.pointerId)
+                  setBoxDrag({ paneIdx: idx, x0: x, y0: y, x1: x, y1: y })
+                }
+              }}
+              onPointerMoveCapture={(e) => {
+                if (!boxDrag || boxDrag.paneIdx !== idx) return
+                e.stopPropagation()
+                const rect = e.currentTarget.getBoundingClientRect()
+                setBoxDrag((prev) =>
+                  prev ? { ...prev, x1: e.clientX - rect.left, y1: e.clientY - rect.top } : null,
+                )
+              }}
+              onPointerUpCapture={(e) => {
+                if (!boxDrag || boxDrag.paneIdx !== idx) return
+                e.stopPropagation()
+                const rect = e.currentTarget.getBoundingClientRect()
+                const x1 = e.clientX - rect.left
+                const y1 = e.clientY - rect.top
+                const seq = ++boxSeq.current
+                setBoxSelectReq({
+                  seq,
+                  paneIdx: idx,
+                  x0: boxDrag.x0,
+                  y0: boxDrag.y0,
+                  x1,
+                  y1,
+                  append: e.shiftKey,
+                })
+                setBoxDrag(null)
+                setBoxSelectMode(false)
               }}
             >
+              {boxDrag && boxDrag.paneIdx === idx && (
+                <div
+                  data-testid="vp-box-marquee"
+                  style={{
+                    position: 'absolute',
+                    left: Math.min(boxDrag.x0, boxDrag.x1),
+                    top: Math.min(boxDrag.y0, boxDrag.y1),
+                    width: Math.abs(boxDrag.x1 - boxDrag.x0),
+                    height: Math.abs(boxDrag.y1 - boxDrag.y0),
+                    border: '1px solid #38bdf8',
+                    background: 'rgba(56, 189, 248, 0.16)',
+                    pointerEvents: 'none',
+                    zIndex: 30,
+                  }}
+                />
+              )}
               <Canvas
                 frameloop={renderable ? 'demand' : 'never'}
                 dpr={software ? 1 : [1, 2]}
@@ -177,16 +313,19 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
                 }}
                 onPointerMissed={(e) => {
                   const d = down.current
+                  if (useMirror.getState().viewState?.pickMode && useMirror.getState().viewState!.pickMode !== 'none') return
                   if (performance.now() - gizmoInteraction.pressedAt < 1000) return
                   if (e.button === 0 && !isToggleClick(e) && d && Math.hypot(e.clientX - d[0], e.clientY - d[1]) <= 4) {
                     void api.pick('')
                   }
                 }}
                 onCreated={({ gl }) => {
+                  gl.localClippingEnabled = true
                   gl.domElement.addEventListener('webglcontextlost', (ev) => ev.preventDefault())
                 }}
               >
                 <Scene
+                  paneIdx={idx}
                   ortho={pane.ortho}
                   active={active === idx}
                   request={pane.request}
@@ -194,6 +333,7 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
                   bgHex={bg.hex}
                   lightBg={bg.light}
                   extraContent={<CpFieldMesh />}
+                  boxSelectReq={boxSelectReq}
                   onRotate={() => {
                     if (pane.autoOrtho) {
                       setPanes((prev) =>
@@ -255,6 +395,25 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
         >
           {layout === 'one' ? '1×1' : '2×2'}
         </button>
+        <button
+          type="button"
+          data-testid="vp-box-select-btn"
+          className={`vp-hud-btn${boxSelectMode ? ' is-active' : ''}`}
+          title={zh ? '3D 框选多部件 (B，按住 Shift 追加)' : '3D Box Select (B, hold Shift to append)'}
+          onClick={() => setBoxSelectMode((v) => !v)}
+        >
+          {zh ? '框选' : 'Box'}
+        </button>
+        <button
+          type="button"
+          data-testid="vp-pin-overlay-btn"
+          className={`vp-hud-btn${compareOverlays.length > 0 ? ' is-active' : ''}`}
+          disabled={pinningOverlay}
+          title={zh ? '定格当前几何作为半透明对比叠加层（支持多方案叠加）' : 'Pin current geometry as translucent overlay for multi-geometry comparison'}
+          onClick={() => void pinCurrentAsCompareOverlay()}
+        >
+          {zh ? '叠加' : 'Overlay'}
+        </button>
 
         <span className="vp-hud-sep" aria-hidden="true" />
 
@@ -273,6 +432,117 @@ export function StudioViewport({ snapshot }: { snapshot: StudioSnapshot }) {
           ))}
         </div>
       </div>
+
+      {pickBanner && (
+        <div
+          data-testid="vp-pick-mode-banner"
+          role="status"
+          style={{
+            position: 'absolute',
+            top: 44,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 25,
+            padding: '5px 12px',
+            borderRadius: 999,
+            fontSize: 12,
+            background: 'rgba(217, 119, 6, 0.92)',
+            color: '#fff',
+            fontWeight: 500,
+            boxShadow: '0 4px 14px rgba(0,0,0,0.4)',
+            pointerEvents: 'none',
+          }}
+        >
+          {pickBanner}
+        </div>
+      )}
+
+      {activeClipCount > 0 && (
+        <div
+          data-testid="vp-clip-active-badge"
+          style={{
+            position: 'absolute',
+            top: 10,
+            right: 12,
+            zIndex: 20,
+            padding: '3px 8px',
+            borderRadius: 999,
+            fontSize: 11,
+            background: 'rgba(30, 41, 59, 0.88)',
+            border: '1px solid rgba(56, 189, 248, 0.5)',
+            color: '#bae6fd',
+            pointerEvents: 'none',
+          }}
+        >
+          {zh ? `剖切面激活 (${activeClipCount})` : `Clipping Active (${activeClipCount})`}
+        </div>
+      )}
+
+      {compareOverlays.length > 0 && (
+        <div
+          data-testid="vp-compare-overlays"
+          style={{
+            position: 'absolute',
+            left: 10,
+            bottom: 14,
+            zIndex: 20,
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            gap: 6,
+            padding: '5px 8px',
+            borderRadius: 8,
+            background: 'rgba(15, 23, 42, 0.88)',
+            border: '1px solid var(--border-subtle)',
+            fontSize: 11,
+            color: 'var(--text-primary)',
+          }}
+        >
+          <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>
+            {zh ? '叠加对比' : 'Overlays'} ({compareOverlays.length})
+          </span>
+          {compareOverlays.map((ov) => (
+            <span
+              key={ov.id}
+              data-testid={`vp-overlay-chip-${ov.id}`}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                padding: '2px 6px',
+                borderRadius: 999,
+                border: `1px solid ${ov.color}`,
+                opacity: ov.visible ? 1 : 0.45,
+                background: 'rgba(255,255,255,0.04)',
+              }}
+            >
+              <span style={{ width: 7, height: 7, borderRadius: '50%', background: ov.color }} />
+              <button
+                type="button"
+                onClick={() => toggleCompareOverlay(ov.id)}
+                style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', padding: 0, fontSize: 11 }}
+              >
+                {ov.label}
+              </button>
+              <button
+                type="button"
+                aria-label="Remove overlay"
+                onClick={() => removeCompareOverlay(ov.id)}
+                style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: 0, fontSize: 10 }}
+              >
+                ✕
+              </button>
+            </span>
+          ))}
+          <button
+            type="button"
+            onClick={clearCompareOverlays}
+            style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: 10 }}
+          >
+            {zh ? '清空' : 'Clear'}
+          </button>
+        </div>
+      )}
 
       <TransformHud />
       <CpFieldHud />

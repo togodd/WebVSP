@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { GlDrawObj, MDialog, MirrorEvent, MirrorMsg, MWidget, MWindow } from './types'
+import type { GlDrawObj, MDialog, MirrorEvent, MirrorMsg, MViewState, MWidget, MWindow } from './types'
 
 interface MirrorState {
   enabled: boolean
@@ -10,6 +10,8 @@ interface MirrorState {
   dialogs: MDialog[]
   /** The main 3D view's extra lines and points (CG, measures, ...) */
   overlay: GlDrawObj[]
+  /** Synchronized ClippingMgr / LightMgr / COR / active native pick mode */
+  viewState: MViewState | null
   send: (e: MirrorEvent) => void
 
   setSender: (fn: (e: MirrorEvent) => void) => void
@@ -40,6 +42,7 @@ export const useMirror = create<MirrorState>((set, get) => ({
   children: {},
   dialogs: [],
   overlay: [],
+  viewState: null,
   send: () => {},
 
   setSender: (send) => set({ send }),
@@ -60,6 +63,10 @@ export const useMirror = create<MirrorState>((set, get) => ({
       }
       if (m.t === 'overlay') {
         set({ overlay: m.objs })
+        continue
+      }
+      if (m.t === 'view_state') {
+        set({ viewState: m })
         continue
       }
       if (m.full) {

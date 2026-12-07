@@ -67,8 +67,8 @@ export type Kind =
   | 'round' | 'light' | 'repeat' | 'button' | 'box' | 'group' | 'widget'
 
 export interface GlDrawObj {
-  /** tris only in the main view's overlay (arrowheads) */
-  t: 'lines' | 'strip' | 'loop' | 'points' | 'tris' | 'blank'
+  /** tris only in the main view's overlay (arrowheads); ruler/probe/protractor come from MeasureMgr */
+  t: 'lines' | 'strip' | 'loop' | 'points' | 'tris' | 'blank' | 'ruler' | 'probe' | 'protractor'
   c: string
   pc: string
   lw: number
@@ -77,11 +77,25 @@ export interface GlDrawObj {
   dash?: boolean
   /** A bounding box: 1 a geom's, 2 the active wing section's */
   box?: number
-  /** blank: the geom's id, and whether it's selected */
+  /** blank / measure: the geom or measure id, and whether it's selected */
   id?: string
   sel?: boolean
-  /** x,y,z triples */
-  p: number[]
+  /** x,y,z triples (empty/omitted for ruler/probe/protractor) */
+  p?: number[]
+  /** Measure DrawObj fields (ruler / probe / protractor) */
+  step?: number
+  s?: [number, number, number]
+  m?: [number, number, number]
+  e?: [number, number, number]
+  o?: [number, number, number]
+  pt?: [number, number, number]
+  norm?: [number, number, number]
+  ld?: [number, number, number]
+  len?: number
+  off?: number
+  dir?: number
+  label?: string
+  ts?: number
 }
 
 export interface GlDraw {
@@ -185,6 +199,31 @@ export interface MOverlay {
   objs: GlDrawObj[]
 }
 
-export type MirrorMsg = MDiff | MDialog | MOverlay
+export type NativePickMode = 'none' | 'measure_vertex' | 'measure_location' | 'cor' | 'view_normal' | 'routing'
+
+export interface MViewLight {
+  a: boolean
+  x: number
+  y: number
+  z: number
+  amb: number
+  diff: number
+  spec: number
+}
+
+/** Synchronized OpenVSP main-view state: ClippingMgr planes, LightMgr, COR, and active pick mode. */
+export interface MViewState {
+  t: 'view_state'
+  clip: [number, number][]
+  lights: MViewLight[]
+  cor: [number, number, number]
+  axisLen: number
+  pickMode: NativePickMode
+  pickAnchor?: [number, number, number]
+  viewNormal?: [number, number, number]
+  viewNormalSeq: number
+}
+
+export type MirrorMsg = MDiff | MDialog | MOverlay | MViewState
 
 export type MirrorEvent = Record<string, string | number>

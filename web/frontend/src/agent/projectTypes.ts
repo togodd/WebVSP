@@ -57,6 +57,7 @@ export interface Project {
   description?: string
   stage: string
   status: string
+  unit_system?: 'si' | 'imperial'
   created_at?: string
   updated_at?: string
   current_revision_id: string | null

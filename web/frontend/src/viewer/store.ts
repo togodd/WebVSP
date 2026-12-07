@@ -1,8 +1,22 @@
 import { create } from 'zustand'
 import { AdbFile, parseCases, parsePolar, type AdbCaseInfo, type Polar } from './adb'
 
-/** The VSPAERO results viewer (VSPAERO > Launch Viewer). */
-interface ViewerState {
+export type AdbQuantity = 'cp' | 'cpSteady' | 'cpUnsteady' | 'gamma' | 'shaded'
+
+export interface ViewerDisplayOptions {
+  quantity: AdbQuantity
+  smooth: boolean
+  wireframe: boolean
+  wakes: boolean
+  wakeSurfaces: boolean
+  mirror: boolean
+  showCG: boolean
+  showAxes: boolean
+  manualRange: [number, number] | null
+}
+
+/** The VSPAERO 3D aerodynamic field viewer state (shared across R3F <Canvas> panes & HUD). */
+interface ViewerState extends ViewerDisplayOptions {
   open: boolean
   name: string
   adb: AdbFile | null
@@ -11,12 +25,26 @@ interface ViewerState {
   polar: Polar | null
   error: string | null
   onClose: (() => void) | null
-  /** Initial case selected when the viewer opens (for example the best-L/D point). */
+  /** Active solution case index (0-based). */
   caseIndex: number
   setCaseIndex: (index: number) => void
+  setQuantity: (quantity: AdbQuantity) => void
+  setDisplayOption: <K extends keyof ViewerDisplayOptions>(key: K, value: ViewerDisplayOptions[K]) => void
   /** Show results: the .adb bytes, and the .adb.cases and .polar text. */
   show: (name: string, adb: ArrayBuffer, casesText: string, polarText: string, onClose?: () => void, initialCase?: number) => void
   close: () => void
+}
+
+const DEFAULT_OPTIONS: ViewerDisplayOptions = {
+  quantity: 'cp',
+  smooth: true,
+  wireframe: false,
+  wakes: true,
+  wakeSurfaces: false,
+  mirror: false,
+  showCG: false,
+  showAxes: false,
+  manualRange: null,
 }
 
 export const useViewer = create<ViewerState>((set, get) => ({
@@ -28,19 +56,59 @@ export const useViewer = create<ViewerState>((set, get) => ({
   error: null,
   onClose: null,
   caseIndex: 0,
-  setCaseIndex: index => set({ caseIndex: index }),
+  ...DEFAULT_OPTIONS,
+  setCaseIndex: (index) => {
+    const s = get()
+    const total = Math.max(s.cases.length, s.adb?.caseCount ?? 0)
+    const clamped = total > 0 ? Math.max(0, Math.min(Math.trunc(index), total - 1)) : 0
+    set({ caseIndex: clamped })
+  },
+  setQuantity: (quantity) => set({ quantity, manualRange: null }),
+  setDisplayOption: (key, value) => set({ [key]: value } as Partial<ViewerState>),
   show: (name, adb, casesText, polarText, onClose, initialCase = 0) => {
     get().onClose?.()
     try {
+      const adbFile = new AdbFile(adb)
       const cases = parseCases(casesText)
-      const index = Math.max(0, Math.min(Math.trunc(initialCase), Math.max(0, cases.length - 1)))
-      set({ open: true, name, adb: new AdbFile(adb), cases, polar: parsePolar(polarText), caseIndex: index, error: null, onClose: onClose ?? null })
+      const total = Math.max(cases.length, adbFile.caseCount)
+      const index = Math.max(0, Math.min(Math.trunc(initialCase), Math.max(0, total - 1)))
+      set({
+        open: true,
+        name,
+        adb: adbFile,
+        cases,
+        polar: parsePolar(polarText),
+        caseIndex: index,
+        error: null,
+        onClose: onClose ?? null,
+        ...DEFAULT_OPTIONS,
+        mirror: Boolean(adbFile.header.symmetry),
+      })
     } catch (err) {
-      set({ open: true, name, adb: null, cases: [], polar: null, caseIndex: 0, error: err instanceof Error ? err.message : String(err), onClose: onClose ?? null })
+      set({
+        open: true,
+        name,
+        adb: null,
+        cases: [],
+        polar: null,
+        caseIndex: 0,
+        error: err instanceof Error ? err.message : String(err),
+        onClose: onClose ?? null,
+        ...DEFAULT_OPTIONS,
+      })
     }
   },
   close: () => {
     get().onClose?.()
-    set({ open: false, adb: null, cases: [], polar: null, caseIndex: 0, error: null, onClose: null })
+    set({
+      open: false,
+      adb: null,
+      cases: [],
+      polar: null,
+      caseIndex: 0,
+      error: null,
+      onClose: null,
+      ...DEFAULT_OPTIONS,
+    })
   },
 }))

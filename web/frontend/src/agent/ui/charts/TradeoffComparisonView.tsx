@@ -1,5 +1,6 @@
 /** Pure-SVG 2D IPOPT Pareto front + CasADi AD sensitivity + 3D/FLTK/ADB reconciliation table. */
 import { useState, type ReactNode } from 'react'
+import { convertFromSi, displayUnit, useUnitStore } from '../../../domain/units/unitSystem'
 import type { LedgerTradeoff, LedgerVerifiedCandidate } from '../../transport/ledgerClient'
 
 function fmt(value: number | null | undefined, digits = 3): string {
@@ -25,8 +26,14 @@ export function TradeoffComparisonView({
   const sens = tradeoff.sensitivity?.ranked_sensitivities ?? []
   const verified = tradeoff.verified_candidates ?? []
   const flips = (tradeoff.rank_flip_assumptions ?? []).filter(r => r.can_flip_top2_rank)
+  const unitSystem = useUnitStore((s) => s.system)
+  const lenU = displayUnit('m', unitSystem)
+  const massU = displayUnit('kg', unitSystem)
+  const dLen = (v: number | null | undefined) => (typeof v === 'number' ? convertFromSi(v, 'm', unitSystem).value : v)
+  const dMass = (v: number | null | undefined) => (typeof v === 'number' ? convertFromSi(v, 'kg', unitSystem).value : v)
   const isFuel = (tradeoff as { propulsion_type?: string }).propulsion_type === 'fuel'
-  const yUnit = isFuel ? 'kg' : 'Wh'
+  const yUnit = isFuel ? massU : 'Wh'
+  const dCost = (v: number) => (isFuel ? convertFromSi(v, 'kg', unitSystem).value : v)
 
   const runAction = async (key: string, fn: () => Promise<void>) => {
     setBusyKey(key)
@@ -68,9 +75,9 @@ export function TradeoffComparisonView({
             const isTop = topKeys.has(`${pt.aspect_ratio}:${pt.wing_loading_pa}`)
             return <circle key={i} cx={sx(pt.span_m)} cy={sy(pt.energy_wh)} r={isTop ? 3.8 : 2.3} fill={isTop ? '#facc15' : '#38bdf8'} />
           })}
-          <text x={pad.l + pw / 2} y={h - 5} textAnchor="middle" fontSize="8.5" fill="currentColor" fillOpacity="0.8">{l('翼展 (m)', 'Span (m)')}</text>
-          <text x={4} y={pad.t + 9} fontSize="8.5" fill="currentColor" fillOpacity="0.7">{fmt(yMax, 3)} {yUnit}</text>
-          <text x={4} y={pad.t + ph} fontSize="8.5" fill="currentColor" fillOpacity="0.7">{fmt(yMin, 3)}</text>
+          <text x={pad.l + pw / 2} y={h - 5} textAnchor="middle" fontSize="8.5" fill="currentColor" fillOpacity="0.8">{l(`翼展 (${lenU})`, `Span (${lenU})`)}</text>
+          <text x={4} y={pad.t + 9} fontSize="8.5" fill="currentColor" fillOpacity="0.7">{fmt(dCost(yMax), 3)} {yUnit}</text>
+          <text x={4} y={pad.t + ph} fontSize="8.5" fill="currentColor" fillOpacity="0.7">{fmt(dCost(yMin), 3)}</text>
         </svg>
       </div>
     )
@@ -114,7 +121,7 @@ export function TradeoffComparisonView({
               {verified.map(cand => (
                 <tr key={cand.candidate_ref} data-testid={`wb-tradeoff-row-${cand.candidate_ref}`}>
                   <td><b>{cand.label}</b><small className="wb-led-sub">{cand.role} · #{cand.snapshot_sha256.slice(0, 6)}</small></td>
-                  <td><code>{fmt(cand.native_span, 3)} m</code><small className="wb-led-sub">{fmt(cand.native_mass_kg, 3)} kg</small></td>
+                  <td><code>{fmt(dLen(cand.native_span), 3)} {lenU}</code><small className="wb-led-sub">{fmt(dMass(cand.native_mass_kg), 3)} {massU}</small></td>
                   <td>
                     <code>{fmt(cand.native_cd_total, 4)}</code>
                     {cand.cd_delta != null && <small className="wb-led-sub">{cand.cd_delta >= 0 ? '+' : ''}{fmt(cand.cd_delta, 3)}</small>}

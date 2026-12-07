@@ -1,4 +1,5 @@
 /** Pure-SVG FAR-23/25 V-n Maneuver & Pratt Gust Flight Envelope Diagram. */
+import { convertFromSi, displayUnit, useUnitStore } from '../../../domain/units/unitSystem'
 import type { LedgerVnEnvelope } from '../../transport/ledgerClient'
 
 function fmt(value: number | null | undefined, digits = 3): string {
@@ -12,6 +13,11 @@ export function VnEnvelopeSvg({
   vn: LedgerVnEnvelope
   l: (cn: string, en: string) => string
 }) {
+  const unitSystem = useUnitStore((s) => s.system)
+  const spdU = displayUnit('m/s', unitSystem)
+  const momU = displayUnit('N·m', unitSystem)
+  const dSpd = (v: number) => convertFromSi(v, 'm/s', unitSystem).value
+  const dMom = (v: number | null | undefined) => (typeof v === 'number' ? convertFromSi(v, 'N·m', unitSystem).value : v)
   const pos = vn.maneuver_positive ?? []
   const neg = vn.maneuver_negative ?? []
   if (pos.length < 2 || neg.length < 2) return null
@@ -68,7 +74,7 @@ export function VnEnvelopeSvg({
           </g>
         ))}
         <text x={pad.l + pw / 2} y={h - 5} textAnchor="middle" fontSize="8" fill="currentColor" fillOpacity="0.8">
-          V (m/s) · Vs={fmt(V_S1, 3)} VA={fmt(V_A, 3)} VC={fmt(V_C, 3)} VD={fmt(V_D, 3)}
+          V ({spdU}) · Vs={fmt(dSpd(V_S1), 3)} VA={fmt(dSpd(V_A), 3)} VC={fmt(dSpd(V_C), 3)} VD={fmt(dSpd(V_D), 3)}
         </text>
         <text x={4} y={pad.t + 9} fontSize="8" fill="currentColor" fillOpacity="0.7">+{fmt(yMax, 2)}</text>
         <text x={4} y={sy(0) + 3} fontSize="8" fill="currentColor" fillOpacity="0.7">0</text>
@@ -76,8 +82,8 @@ export function VnEnvelopeSvg({
       </svg>
       {vn.wing_root_bending?.moment_limit_nm != null && (
         <small className="wb-led-sub">
-          {l('翼根弯矩 (VSPAERO_Load)', 'Wing Root Bending (VSPAERO_Load)')}: 1g={fmt(vn.wing_root_bending.moment_1g_nm, 4)} N·m ·
-          Limit={fmt(vn.wing_root_bending.moment_limit_nm, 4)} N·m · Ult={fmt(vn.wing_root_bending.moment_ultimate_nm, 4)} N·m
+          {l('翼根弯矩 (VSPAERO_Load)', 'Wing Root Bending (VSPAERO_Load)')}: 1g={fmt(dMom(vn.wing_root_bending.moment_1g_nm), 4)} {momU} ·
+          Limit={fmt(dMom(vn.wing_root_bending.moment_limit_nm), 4)} {momU} · Ult={fmt(dMom(vn.wing_root_bending.moment_ultimate_nm), 4)} {momU}
         </small>
       )}
     </div>

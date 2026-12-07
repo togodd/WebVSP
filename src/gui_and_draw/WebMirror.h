@@ -18,6 +18,7 @@
 #define WEBMIRROR_H_
 
 #include <string>
+#include <vector>
 
 class ScreenMgr;
 
@@ -42,6 +43,11 @@ public:
 
     // Select the given geom as if picked in the 3D view.
     static void PickGeom( const std::string &geom_id, bool toggle = false );
+    // Route a 3D surface/space point click to Measure / COR / ViewNormal / Routing pickers,
+    // falling back to PickGeom when no pick mode is active. Returns the handled mode name.
+    static std::string PickPoint( const std::string &geom_id, double x, double y, double z, bool is_surface = true );
+    // Atomically replace or append multi-selection (3D viewport box-select).
+    static void PickMany( const std::vector< std::string > &geom_ids, bool append = false );
     static bool FocusGeomEditor( const std::string &geom_id );
 
     // Client-answered prompts; block (while pumping) until the client replies.

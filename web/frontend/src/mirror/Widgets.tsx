@@ -4,7 +4,7 @@ import { GlBody,ImageBody } from './Custom'
 import { useMirror } from './store'
 import type { MWidget } from './types'
 import { BoxBody,GroupBody,ScrollBody,TabsBody } from './widgets/Containers'
-import { CounterBody,InputBody,ProgressBody,SliderBody,TextBody } from './widgets/Inputs'
+import { CounterBody,DialBody,InputBody,ProgressBody,RollerBody,SliderBody,TextBody } from './widgets/Inputs'
 import { BrowserBody,TreeBody } from './widgets/ListsAndTables'
 import { ButtonBody,CheckBody,ChoiceBody,InputChoiceBody,LightBody,MenuButtonBody } from './widgets/Selectors'
 import { ChildRenderer } from './widgets/childRenderer'
@@ -65,6 +65,10 @@ export function Body({ w }: { w: MWidget }) {
     case 'value_slider':
     case 'scrollbar':
       return <SliderBody w={w} />
+    case 'roller':
+      return <RollerBody w={w} />
+    case 'dial':
+      return <DialBody w={w} />
     case 'counter':
       return <CounterBody w={w} />
     case 'choice':

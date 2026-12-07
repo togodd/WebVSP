@@ -3,7 +3,9 @@ import { useContext,useEffect,useMemo,useState } from 'react'
 import * as THREE from 'three'
 import { api } from '../api/client'
 import { decodeMesh,gridLineIndices,type SurfaceCopy } from '../api/mesh'
+import { useMirror } from '../mirror/store'
 import { useStore } from '../store'
+import { useClippingPlanes } from './clipping'
 import { isToggleClick,PaneViewContext } from './paneContext'
 import { previewMatrix,usePreview } from './transform'
 
@@ -219,6 +221,18 @@ export function GeomMesh({ id }: { id: string }) {
     m?.shade.dispose()
     m?.line.dispose()
   }), [tagMats])
+  const clippingPlanes = useClippingPlanes()
+  useEffect(() => {
+    const mats: THREE.Material[] = [shadeMat, diskMat, lineMat, outlineMat]
+    for (const m of tagMats) {
+      if (m) mats.push(m.shade, m.line)
+    }
+    for (const mat of mats) {
+      mat.clippingPlanes = clippingPlanes
+      mat.needsUpdate = true
+    }
+    invalidate()
+  }, [clippingPlanes, shadeMat, diskMat, lineMat, outlineMat, tagMats, invalidate])
   useEffect(() => {
     if (built) invalidate()
   }, [built, invalidate])
@@ -263,12 +277,17 @@ export function GeomMesh({ id }: { id: string }) {
   const onClick = (e: ThreeEvent<MouseEvent>) => {
     if (e.delta > 4) return // was an orbit drag
     e.stopPropagation()
+    const pickMode = useMirror.getState().viewState?.pickMode
+    if (pickMode && pickMode !== 'none') {
+      void api.pickPoint(id, [e.point.x, e.point.y, e.point.z], true)
+      return
+    }
     void api.pick(id, isToggleClick(e.nativeEvent))
   }
 
   if (!built || mode === 'none') return null
   return (
-    <group onClick={onClick}>
+    <group userData={{ geomId: id }} onClick={onClick}>
       {built.surfaces.map((s, i) => (
         <group key={i} matrix={forCopy(s.symm)} matrixAutoUpdate={false}>
           {(mode === 'shaded' || mode === 'hidden') && <mesh geometry={s.mesh} material={s.disk && mode === 'shaded' ? diskMat : (tagMats[i]?.shade ?? shadeMat)} />}

@@ -76,6 +76,7 @@ export interface ConsoleResult {
 
 export interface ConsoleSession {
   run(code: string, profile?: boolean): Promise<ConsoleResult>
+  interrupt(): void
   isClosed(): boolean
   close(): void
 }
@@ -93,6 +94,7 @@ export interface PythonSessionEffects {
   createWorker(): Worker
   assets: string
   sandbox?: boolean
+  signal?: AbortSignal
 }
 
 export async function runPythonSession(effects: PythonSessionEffects, mode: 'script' | 'console', script?: string): Promise<unknown> {
@@ -101,7 +103,9 @@ export async function runPythonSession(effects: PythonSessionEffects, mode: 'scr
   const beginPythonWorkspaceUse = effects.begin
   const persistWorkspaceNow = effects.persist
   if (!crossOriginIsolated || typeof SharedArrayBuffer === 'undefined') throw new Error('Cross-origin isolation and SharedArrayBuffer are required')
+  if (effects.signal?.aborted) throw new Error('Python session aborted')
   const worker = effects.createWorker()
+  const interruptBuffer = mode === 'console' ? new Int32Array(new SharedArrayBuffer(4)) : undefined
   let releaseScript: (() => void) | undefined
   try {
     if (mode === 'script') releaseScript = beginPythonWorkspaceUse()
@@ -125,18 +129,23 @@ export async function runPythonSession(effects: PythonSessionEffects, mode: 'scr
       try { await persistWorkspaceNow() }
       catch (error) { workspaceDirty = true; throw error }
     }
+    const onAbort = () => finish(new Error('Python session aborted'))
+    effects.signal?.addEventListener('abort', onAbort, { once: true })
     const finish = (error?: Error, value?: unknown) => {
       if (finished) return
       finished = true
+      effects.signal?.removeEventListener('abort', onAbort)
       clearTimeout(timer)
       worker.terminate()
       sharedFs?.close()
       const interrupted = [...consoleRuns.values()]
-      for (const entry of interrupted) entry.reject(error ?? new Error('Python session closed'))
       consoleRuns.clear()
+      // Release active console run slots BEFORE rejecting so callers can
+      // immediately start a fresh run after stop/reset without stale locks.
+      for (const entry of interrupted) entry.release()
+      for (const entry of interrupted) entry.reject(error ?? new Error('Python session closed'))
       void flushWorkspace().finally(() => {
         releaseScript?.()
-        interrupted.forEach(entry => entry.release())
       }).then(
         () => error ? reject(error) : resolve(value),
         (persistError: unknown) => {
@@ -961,12 +970,16 @@ export async function runPythonSession(effects: PythonSessionEffects, mode: 'scr
           run: (code: string, profile = false) => new Promise((res, rej) => {
             if (finished) return rej(new Error('Python session closed. Reset the Python session before continuing.'))
             if (consoleRuns.size) return rej(new Error('A Python run is already in progress'))
+            if (interruptBuffer) Atomics.store(interruptBuffer, 0, 0)
             const runId = ++consoleRunId
             const release = beginPythonWorkspaceUse()
             consoleRuns.set(runId, { resolve: res, reject: rej, release })
             try { worker.postMessage({ type: 'run', id: runId, code, profile }) }
             catch (error) { consoleRuns.delete(runId); release(); throw error }
           }),
+          interrupt: () => {
+            if (interruptBuffer && !finished) Atomics.store(interruptBuffer, 0, 2)
+          },
           close: () => finish(),
           isClosed: () => finished,
         })
@@ -1007,7 +1020,13 @@ export async function runPythonSession(effects: PythonSessionEffects, mode: 'scr
           }).filter(([, value]) => value !== undefined),
         )))
       }
-      if (msg.type === 'abandon') { poisoned = true; return }
+      if (msg.type === 'abandon') {
+        poisoned = true
+        if (mode === 'console') {
+          finish(new Error('Synchronous Python bridge request timed out; session reset.'))
+        }
+        return
+      }
       const capacity = typeof msg.capacity === 'number' ? msg.capacity : MAX_BYTES
       if (msg.type !== 'request' || !(msg.buffer instanceof SharedArrayBuffer) || msg.buffer.byteLength !== RESPONSE_HEADER_BYTES + capacity) return finish(new Error('Invalid sync request'))
       const buffer = msg.buffer
@@ -1034,6 +1053,7 @@ export async function runPythonSession(effects: PythonSessionEffects, mode: 'scr
         if (finished) return
         const write = isWrite(msg.op ?? '')
         const control = new Int32Array(buffer, 0, 2)
+        if (Atomics.load(control, 0) === 2) return
         let bytes: Uint8Array
         try {
           if (binaryResponse && binaryResponse.byteLength <= capacity) {
@@ -1041,8 +1061,7 @@ export async function runPythonSession(effects: PythonSessionEffects, mode: 'scr
             // A negative length distinguishes the binary payload from UTF-8 JSON.
             new Uint8Array(buffer, RESPONSE_HEADER_BYTES).set(bytes)
             Atomics.store(control, 1, -bytes.length)
-            Atomics.store(control, 0, 1)
-            Atomics.notify(control, 0)
+            if (Atomics.compareExchange(control, 0, 0, 1) === 0) Atomics.notify(control, 0)
             return
           }
           bytes = binaryResponse ? new TextEncoder().encode(responseTooLarge(false, false, capacity)) : encodeResponse(response, write, currentWriteIssued, capacity)
@@ -1055,10 +1074,9 @@ export async function runPythonSession(effects: PythonSessionEffects, mode: 'scr
           new Uint8Array(buffer, RESPONSE_HEADER_BYTES, bytes.length).set(bytes)
         }
         Atomics.store(control, 1, bytes.length)
-        Atomics.store(control, 0, 1)
-        Atomics.notify(control, 0)
+        if (Atomics.compareExchange(control, 0, 0, 1) === 0) Atomics.notify(control, 0)
       })()
     }
-    worker.postMessage({ assets, mode, script, sandbox: effects.sandbox === true })
+    worker.postMessage({ assets, mode, script, sandbox: effects.sandbox === true, interruptBuffer })
   })
 }

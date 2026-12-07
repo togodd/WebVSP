@@ -1,7 +1,8 @@
-# OpenVSP 3.55.0 Native Parity Coverage Matrix (WebVSP Phase A · A1)
+# OpenVSP 3.55.0 Native Parity Coverage Matrix (WebVSP Phase A · A1/A2/A3)
 
-> **Authority**: Grounded directly in OpenVSP 3.55.0 source (`src/geom_core/Geom.h`, `Vehicle.cpp`, `AnalysisMgr.cpp`, `src/geom_api/APIDefines.h`, `src/gui_and_draw/ScreenMgr.cpp`, `ManageGeomScreen.cpp`, `WebMirror.cpp`), `web/wasm/engine/`, `web/frontend/src/mirror/`, and `agent/native_worker/`.
-> **Status legend**: `Available` (full native parity), `Degraded` (usable with known mirror/render caveats), `Sidecar` (requires default `vsp-worker` native sidecar; browser WASM falls back or reports unavailable), `Unavailable` (no-op / desktop-only / external binary absent), `Unverified` (compiled in, awaiting interactive M2 verification).
+> **Authority**: Grounded directly in OpenVSP 3.55.0 source (`src/geom_core/Geom.h`, `Vehicle.cpp`, `AnalysisMgr.cpp`, `src/geom_api/APIDefines.h`, `src/gui_and_draw/ScreenMgr.cpp`, `ManageGeomScreen.cpp`, `ScreenBase.cpp`, `WebMirror.cpp`), `web/wasm/engine/`, `web/frontend/src/mirror/`, `web/frontend/src/viewport/`, and `agent/native_worker/`.
+> **Status legend**: `Available` (full native parity), `Degraded` (usable with known mirror/render caveats), `Sidecar` (requires default `vsp-worker` native sidecar; browser WASM falls back or reports unavailable), `Unavailable` (no-op / desktop-only / external binary absent), `Unverified` (compiled in, awaiting interactive verification).
+> **M2 Summary**: **Tier 1 `Degraded` = 0** (all 18 Tier 1 screens are `Available`, with STEP CAD handled via default `vsp-worker` sidecar).
 
 ---
 
@@ -27,13 +28,13 @@ Tier assignment is task-driven by frequency across core conceptual design workfl
 
 | Screen (`VSP_*` / `GUI_GEOM_SCREEN`) | Role in T1–T4 | Status | Known Caveats & Planned Fix |
 | --- | --- | --- | --- |
-| `VSP_MAIN_SCREEN` (MenuBar) | Global File/Edit/Model/Analysis/Window access | `Available` | Mirrored in `StudioTopbar`; `Ctrl+Z`/`Ctrl+Shift+Z` now routed to unified `ParmMgr` undo/redo (M1 A4). |
-| `VSP_MANAGE_GEOM_SCREEN` (Geom Browser) | Outliner sync, add/delete/pick/set | `Available` | Headless mirror synced with Studio Outliner; multi-window docking targeted in M2 A2. |
-| `WingScreen`, `FuselageScreen`, `PodScreen`, `StackScreen`, `PropScreen`, `BlankScreen` | Primary geometry parameterization | `Available` | Docked in Right Wing `Params` tab (min width 448px). |
-| `VSP_VEH_SCREEN` (`Vehicle`) | Vehicle-level parms, units, BBox | `Available` | Docked when opened. |
-| `VSP_XSEC_SCREEN` | Cross-section & airfoil editor | `Degraded` | Sub-GL 2D preview (`VspSubGlWindow`) renders polylines via SVG; shaded tris dropped (`WebMirror.cpp:643`). |
-| `VSP_VSPAERO_SCREEN` | Manual browser VSPAERO VLM/Panel setup & launch | `Available` | Runs `vspaero.wasm` in isolated `program.worker.js` (single-threaded); multi-core via default `vsp-worker`. |
-| `VSP_VSPAERO_PLOT_SCREEN` | Native `ResultsMgr` convergence & polar plots | `Degraded` | `Vsp_Canvas`/`Ca_Axis_` currently uses `<img>` + CSS `invert(0.88)`; inline `<svg>` theme adaptation + `WriteResultsCSVFile` scheduled in M2 A2. |
+| `VSP_MAIN_SCREEN` (MenuBar) | Global File/Edit/Model/Analysis/Window access | `Available` | Mirrored in `StudioTopbar`; `Ctrl+Z`/`Ctrl+Shift+Z` routed to unified `ParmMgr` undo/redo (M1 A4); `Window` One/Two/Four split views wired (M2 A3). |
+| `VSP_MANAGE_GEOM_SCREEN` (Geom Browser) | Outliner sync, add/delete/pick/set | `Available` | Headless mirror synced with Studio Outliner; multi-window docking & split dock delivered in M2 A2; 3D box-select (`PickMany`) delivered in M2 B4. |
+| `WingScreen`, `FuselageScreen`, `PodScreen`, `StackScreen`, `PropScreen`, `BlankScreen` | Primary geometry parameterization | `Available` | Docked in Right Wing `Params` tab (min width 448px); supports multi-window dock tabs & dual-window split view (M2 A2). |
+| `VSP_VEH_SCREEN` (`Vehicle`) | Vehicle-level parms, units, BBox | `Available` | Docked when opened; project-level SI/Imperial display toggle added in M2 B5. |
+| `VSP_XSEC_SCREEN` | Cross-section & airfoil editor | `Available` | Audited in `ScreenBase.cpp:7190-7236`: `XSecViewScreen` only emits `VSP_POINTS` and `VSP_LINES`, both fully rendered in `GlView` with pan/zoom. |
+| `VSP_VSPAERO_SCREEN` | Manual browser VSPAERO VLM/Panel setup & launch | `Available` | Runs `vspaero.wasm` in isolated `program.worker.js` (single-threaded); multi-core via default `vsp-worker`. Full 5-field 3D `.adb` viewer restored in M2 B3. |
+| `VSP_VSPAERO_PLOT_SCREEN` | Native `ResultsMgr` convergence & polar plots | `Available` | Upgraded in M2 A2 to inline themed `<svg>` (preserving true engineering curve hues without CSS `invert()` distortion and without modifying upstream `Ca_Canvas`) + native `WriteResultsCSVFile` CSV export. |
 | `VSP_COMP_GEOM_SCREEN` | Wetted area & volume breakdown | `Available` | Full parity in WASM & Sidecar. |
 | `VSP_MASS_PROP_SCREEN` | Solid/shell/point mass, CG & inertia | `Available` | Full parity in WASM & Sidecar. |
 | `VSP_PARASITE_DRAG_SCREEN` | Component buildup $C_{D0}$ | `Available` | Full parity in WASM & Sidecar. |
@@ -47,10 +48,10 @@ Tier assignment is task-driven by frequency across core conceptual design workfl
 | --- | --- | --- | --- |
 | **Remaining 15 Concrete Geom Editors + `MultTransScreen`** | `BOR`, `Ellipsoid`, `Conformal`, `Hinge`, `Gear`, `Human`, `Routing`, `Auxiliary`, `Cobra`, `Clone`, `Custom`, `Mesh`, `NGonMesh`, `PtCloud`, `Wire`, `Group Modifications` | `Available` | Native FLTK mirror works; `MultTransScreen` floats cleanly. |
 | **Linking & Design Variables** | `VSP_PARM_LINK_SCREEN`, `VSP_ADV_LINK_SCREEN`, `VSP_ADV_LINK_VAR_RENAME_SCREEN`, `VSP_USER_PARM_SCREEN`, `VSP_DESIGN_VAR_SCREEN`, `VSP_VAR_PRESET_SCREEN`, `VSP_PARM_SCREEN` | `Available` | `AdvLinkScreen` uses `text_editor` widget; full AngelScript execution works in WASM. |
-| **Secondary Analyses** | `VSP_WAVEDRAG_SCREEN`, `VSP_DEGEN_GEOM_SCREEN`, `VSP_PSLICE_SCREEN`, `VSP_PROJECTION_SCREEN`, `VSP_GEOMETRY_ANALYSIS_SCREEN`, `VSP_SURFACE_INTERSECTION_SCREEN` | `Available` (`WaveDrag` plot `Degraded`) | `WaveDrag` canvas shares M2 A2 inline SVG upgrade; `SurfaceIntersection` STEP output requires Sidecar. |
-| **Meshing & Structures** | `VSP_CFD_MESH_SCREEN`, `VSP_STRUCT_SCREEN`, `VSP_STRUCT_ASSEMBLY_SCREEN`, `VSP_FEA_PART_EDIT_SCREEN`, `VSP_FEA_XSEC_SCREEN`, `VSP_MATERIAL_EDIT_SCREEN` | `Available` (`FeaXSec` 2D GL `Degraded`; STEP output `Sidecar`) | CFD/FEA mesh generation works (single-thread default in WASM, multi-core via Sidecar); CalculiX solver binary is external/not bundled. |
-| **Results & Attributes** | `VSP_RESULTS_VIEWER_SCREEN`, `VSP_ATTRIBUTE_EXPLORER_SCREEN`, `VSP_VEH_NOTES_SCREEN`, `VSP_FIT_MODEL_SCREEN`, `VSP_SNAP_TO_SCREEN`, `VSP_CURVE_EDIT_SCREEN` | `Degraded` (`ResultsViewer` / `Attribute` tables) | `Fl_Table`/`SpreadSheet<T>` renders as throttled SVG image without inline keyboard cell editing (`WebMirror.cpp:892`); M2 A2 covers CSV export & fidelity improvements. |
-| **Viewport Tools (Measure & Clipping)** | `VSP_MEASURE_SCREEN`, `VSP_CLIPPING_SCREEN` | `Degraded` / `Unavailable` | Measure overlay renders via `MainOverlayJson`, but 3D raycast surface pick callback & `ClippingMgr` → Three.js plane sync are scheduled in M2 A3. |
+| **Secondary Analyses** | `VSP_WAVEDRAG_SCREEN`, `VSP_DEGEN_GEOM_SCREEN`, `VSP_PSLICE_SCREEN`, `VSP_PROJECTION_SCREEN`, `VSP_GEOMETRY_ANALYSIS_SCREEN`, `VSP_SURFACE_INTERSECTION_SCREEN` | `Available` | `WaveDrag` canvas shares M2 A2 inline themed `<svg>` + native CSV export; `SurfaceIntersection` STEP output uses Sidecar. |
+| **Meshing & Structures** | `VSP_CFD_MESH_SCREEN`, `VSP_STRUCT_SCREEN`, `VSP_STRUCT_ASSEMBLY_SCREEN`, `VSP_FEA_PART_EDIT_SCREEN`, `VSP_FEA_XSEC_SCREEN`, `VSP_MATERIAL_EDIT_SCREEN` | `Available` (`FeaXSec` shaded tris `Degraded`; STEP output `Sidecar`) | CFD/FEA mesh generation works (single-thread default in WASM, multi-core via Sidecar); CalculiX solver binary is external/not bundled. |
+| **Results & Attributes** | `VSP_RESULTS_VIEWER_SCREEN`, `VSP_ATTRIBUTE_EXPLORER_SCREEN`, `VSP_VEH_NOTES_SCREEN`, `VSP_FIT_MODEL_SCREEN`, `VSP_SNAP_TO_SCREEN`, `VSP_CURVE_EDIT_SCREEN` | `Available` (`Fl_Table` inline keyboard edit `Degraded`) | M2 A2 renders `Fl_Table`/`SpreadSheet<T>` via inline dark-themed `<svg>` and adds native `WriteResultsCSVFile` CSV export to `/work` or local download. |
+| **Viewport Tools (Measure & Clipping)** | `VSP_MEASURE_SCREEN`, `VSP_CLIPPING_SCREEN` | `Available` | M2 A3 bridges 3D raycast surface/location picks into `ManageMeasureScreen::Set` + renders `VSP_RULER`/`VSP_PROBE`/`VSP_PROTRACTOR` overlays, and syncs live `ClippingMgr` X/Y/Z planes (`±`) into Three.js `clippingPlanes` (`localClippingEnabled = true`). |
 | **Option & Auxiliary Export Screens** | `VSP_AIRFOIL_CURVES_EXPORT_SCREEN`, `VSP_AIRFOIL_POINTS_EXPORT_SCREEN`, `VSP_BEM_OPTIONS_SCREEN`, `VSP_DXF_OPTIONS_SCREEN`, `VSP_SVG_OPTIONS_SCREEN`, `VSP_EXPORT_CUSTOM_SCRIPT`, `VSP_CLONE_NAME_SUFFIX_SCREEN`, `VSP_PICK_SET_SCREEN` | `Available` | Standard FLTK dialogs mirrored cleanly. |
 
 ### Tier 3 — Low-Priority, Debug & Desktop-Only Screens (15 Screens)
@@ -58,11 +59,12 @@ Tier assignment is task-driven by frequency across core conceptual design workfl
 | Screen | Status | Reason / Disposition |
 | --- | --- | --- |
 | `VSP_AERO_STRUCT_SCREEN` | `Unavailable` | Requires external `ccx` (CalculiX) + GUI-coupled `TransferLoads`/`ComputeStructure`; deferred to post-Phase-A exploration. |
-| `VSP_VIEW_SCREEN`, `VSP_COR_SCREEN`, `VSP_LIGHTING_SCREEN`, `VSP_BACKGROUND_SCREEN`, `VSP_BACKGROUND3D_SCREEN`, `VSP_BACKGROUND3D_PREVIEW_SCREEN`, `VSP_MANAGE_TEXTURE_SCREEN`, `VSP_SCREENSHOT_SCREEN` | `Unavailable` | Target desktop OpenGL `MainGLWindow` (`gl_stub.c` no-op in WASM); partial sync with Three.js viewport targeted in M2 A3. |
+| `VSP_VIEW_SCREEN`, `VSP_COR_SCREEN`, `VSP_LIGHTING_SCREEN` | `Available` (Viewport-Synced) | M2 A3 syncs `LightMgr` directional lights, `ManageCORScreen` 3D COR picking & `view_normal` camera alignment, and `Window` 1/2H/2V/4 layouts into Three.js `PaneCanvas` via `view_state`. |
+| `VSP_BACKGROUND_SCREEN`, `VSP_BACKGROUND3D_SCREEN`, `VSP_BACKGROUND3D_PREVIEW_SCREEN`, `VSP_MANAGE_TEXTURE_SCREEN`, `VSP_SCREENSHOT_SCREEN` | `Unavailable` | Target desktop OpenGL `MainGLWindow` texture/backdrop/framebuffer (`gl_stub.c` no-op in WASM). |
 | `VSP_SELECT_FILE_SCREEN` | `Available` (Bypassed) | Intercepted intentionally by `WebMirror::FileChooser` → browser `WorkspaceFileDialog` against `/work`. |
-| `VSP_PREFERENCES_SCREEN` | `Unavailable` | Intentionally hidden in `Window.tsx:244` (desktop filesystem/OpenGL prefs). |
+| `VSP_PREFERENCES_SCREEN` | `Unavailable` | Intentionally hidden in `Window.tsx` (desktop filesystem/OpenGL prefs). |
 | `VSP_PARM_DEBUG_SCREEN`, `VSP_NERF_MANAGE_GEOM_SCREEN` | `Unavailable` / Debug | Developer diagnostic screens (`NERF` disabled upstream in `ScreenMgr.cpp:121`). |
-| `VSP_IGES_STRUCTURE_OPTIONS_SCREEN`, `VSP_STEP_STRUCTURE_OPTIONS_SCREEN` | `Unverified` / `Sidecar` | Structure IGES works; Structure STEP requires `vsp-worker`. |
+| `VSP_IGES_STRUCTURE_OPTIONS_SCREEN`, `VSP_STEP_STRUCTURE_OPTIONS_SCREEN` | `Available` (IGES) / `Sidecar` (STEP) | Structure IGES works in WASM; Structure STEP uses `vsp-worker`. |
 
 ---
 
@@ -92,6 +94,7 @@ Tier assignment is task-driven by frequency across core conceptual design workfl
 
 | Widget Kinds | Status | Details |
 | --- | --- | --- |
-| `group`, `subwindow`, `tabs`, `scroll`, `box`, `progress`, `button`, `repeat`, `light`, `check`, `round`, `input`, `output`, `slider`, `value_slider`, `scrollbar`, `counter`, `choice`, `menubutton`, `input_choice`, `menubar`, `text_display`, `text_editor`, `terminal`, `tree`, `browser`, `check_browser` | `Available` | 27/33 emitted kinds fully interactive. |
-| `canvas` (`Vsp_Canvas` / `Ca_Axis_`), `gl` (`VspSubGlWindow`), `table` (`Fl_Table` / `SpreadSheet<T>`) | `Degraded` | `canvas` & `table` use 250ms SVG raster/image with `invert(0.88)` filter; M2 A2 upgrades `canvas` to inline themed `<svg>` + native CSV export. |
-| `roller` (`Fl_Roller`), `dial` (`Fl_Dial`), `Fl_Color_Chooser` hue/val boxes | `Unavailable` | Fall through to empty `<GroupBody />`; no Tier 1/2 screen currently requires `roller`/`dial`. |
+| `group`, `subwindow`, `tabs`, `scroll`, `box`, `progress`, `button`, `repeat`, `light`, `check`, `round`, `input`, `output`, `slider`, `value_slider`, `scrollbar`, `counter`, `choice`, `menubutton`, `input_choice`, `menubar`, `text_display`, `text_editor`, `terminal`, `tree`, `browser`, `check_browser`, `roller`, `dial` | `Available` | 29/33 emitted kinds fully interactive (`roller` & `dial` drag widgets delivered in M2 A2). |
+| `canvas` (`Vsp_Canvas` / `Ca_Axis_`), `gl` (`VspSubGlWindow`) | `Available` | M2 A2 upgrades `canvas` plots to inline themed `<svg>` with true engineering curve colors (zero CSS `invert()`) and native `WriteResultsCSVFile` CSV export; `gl` renders `XSecViewScreen` lines/points with pan/zoom. |
+| `table` (`Fl_Table` / `SpreadSheet<T>`) | `Degraded` | M2 A2 upgrades SVG table rendering to dark Studio chrome without CSS `invert()`; inline keyboard cell editing remains SVG-click routed. |
+| `Fl_Color_Chooser` hue/val boxes | `Unavailable` | Desktop-only sub-widget fallback; geometry colors are editable via standard RGB sliders/inputs. |

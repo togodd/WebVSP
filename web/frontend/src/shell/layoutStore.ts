@@ -71,7 +71,11 @@ interface LayoutState extends PersistedLayout {
   commandPaletteOpen: boolean
   settingsOpen: boolean
   cadExportOpen: boolean
+  starterLibraryOpen: boolean
   mobileDrawer: MobileDrawer
+  dockOverrides: Record<number, 'docked' | 'floating'>
+  activeDockedWinId: number | null
+  dockSplit: boolean
 
   setMode: (mode: StudioMode) => void
   setLeftWidth: (w: number) => void
@@ -87,7 +91,11 @@ interface LayoutState extends PersistedLayout {
   setCommandPaletteOpen: (open: boolean) => void
   setSettingsOpen: (open: boolean) => void
   setCadExportOpen: (open: boolean) => void
+  setStarterLibraryOpen: (open: boolean) => void
   setMobileDrawer: (drawer: MobileDrawer) => void
+  setWindowDock: (winId: number, mode: 'docked' | 'floating') => void
+  setActiveDockedWin: (winId: number | null) => void
+  toggleDockSplit: () => void
   focusAi: () => void
   focusParams: () => void
 }
@@ -126,7 +134,11 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     commandPaletteOpen: false,
     settingsOpen: false,
     cadExportOpen: false,
+    starterLibraryOpen: false,
     mobileDrawer: 'none',
+    dockOverrides: {},
+    activeDockedWinId: null,
+    dockSplit: false,
 
     setMode: (mode) => {
       if (mode === 'design') {
@@ -190,7 +202,15 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
     setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
     setCadExportOpen: (cadExportOpen) => set({ cadExportOpen }),
+    setStarterLibraryOpen: (starterLibraryOpen) => set({ starterLibraryOpen }),
     setMobileDrawer: (mobileDrawer) => set({ mobileDrawer }),
+    setWindowDock: (winId, mode) =>
+      set((s) => ({
+        dockOverrides: { ...s.dockOverrides, [winId]: mode },
+        activeDockedWinId: mode === 'docked' ? winId : s.activeDockedWinId === winId ? null : s.activeDockedWinId,
+      })),
+    setActiveDockedWin: (activeDockedWinId) => set({ activeDockedWinId }),
+    toggleDockSplit: () => set((s) => ({ dockSplit: !s.dockSplit })),
 
     focusAi: () => {
       const narrow = typeof window !== 'undefined' && window.innerWidth < 960

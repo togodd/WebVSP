@@ -38,6 +38,8 @@ _UNIT_ALIASES: dict[str, tuple[str, str]] = {
     "knot": ("knot", "m/s"),
     "节": ("knot", "m/s"),
     "mph": ("mph", "m/s"),
+    "ft/s": ("ft/s", "m/s"),
+    "fps": ("ft/s", "m/s"),
     # duration -> s
     "h": ("h", "s"),
     "hr": ("h", "s"),
@@ -48,7 +50,7 @@ _UNIT_ALIASES: dict[str, tuple[str, str]] = {
     "min": ("min", "s"),
     "mins": ("min", "s"),
     "分钟": ("min", "s"),
-    # distance -> m
+    # distance / length -> m
     "m": ("m", "m"),
     "米": ("m", "m"),
     "km": ("km", "m"),
@@ -56,12 +58,38 @@ _UNIT_ALIASES: dict[str, tuple[str, str]] = {
     "nm": ("nautical_mile", "m"),
     "nmi": ("nautical_mile", "m"),
     "海里": ("nautical_mile", "m"),
+    "ft": ("ft", "m"),
+    "feet": ("ft", "m"),
+    "英尺": ("ft", "m"),
+    "in": ("inch", "m"),
+    "inch": ("inch", "m"),
+    "英寸": ("inch", "m"),
+    # area -> m**2
+    "m2": ("m**2", "m**2"),
+    "m^2": ("m**2", "m**2"),
+    "ft2": ("ft**2", "m**2"),
+    "ft^2": ("ft**2", "m**2"),
+    "sqft": ("ft**2", "m**2"),
+    # force -> N
+    "n": ("N", "N"),
+    "kn": ("kN", "N"),
+    "lbf": ("lbf", "N"),
+    # pressure / wing loading -> Pa
+    "pa": ("Pa", "Pa"),
+    "kpa": ("kPa", "Pa"),
+    "psf": ("lbf/ft**2", "Pa"),
+    "lb/ft2": ("lbf/ft**2", "Pa"),
+    # moment -> N*m
+    "n*m": ("N*m", "N*m"),
+    "ft*lbf": ("ft*lbf", "N*m"),
+    "ft-lbf": ("ft*lbf", "N*m"),
     # energy -> Wh
     "wh": ("Wh", "Wh"),
     "kwh": ("kWh", "Wh"),
     # power -> W
     "w": ("W", "W"),
     "kw": ("kW", "W"),
+    "hp": ("horsepower", "W"),
 }
 
 UNIT_PATTERN = "|".join(sorted((re.escape(unit) for unit in _UNIT_ALIASES), key=len, reverse=True))

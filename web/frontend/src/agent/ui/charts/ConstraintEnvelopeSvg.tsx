@@ -1,4 +1,5 @@
 /** Pure-SVG T/W vs W/S constraint envelope chart. */
+import { convertFromSi, displayUnit, useUnitStore } from '../../../domain/units/unitSystem'
 import type { LedgerBuildup, LedgerConstraintEnvelope } from '../../transport/ledgerClient'
 
 const G = 9.80665
@@ -16,6 +17,9 @@ export function ConstraintEnvelopeSvg({
   buildup: LedgerBuildup | null
   l: (cn: string, en: string) => string
 }) {
+  const unitSystem = useUnitStore((s) => s.system)
+  const wsU = displayUnit('Pa', unitSystem)
+  const dWs = (v: number) => convertFromSi(v, 'Pa', unitSystem).value
   const ws = envelope.wing_loading_pa ?? []
   const reqTw = envelope.required_thrust_weight ?? []
   const curves = envelope.curves ?? []
@@ -89,13 +93,13 @@ export function ConstraintEnvelopeSvg({
           <g>
             <circle cx={designPt.x} cy={designPt.y} r="3.8" fill="#facc15" stroke="#0f172a" strokeWidth="1" />
             <text x={Math.min(pad.l + pw - 2, designPt.x + 5)} y={Math.max(pad.t + 10, designPt.y - 4)} fontSize="8.5" fill="#facc15">
-              {l('当前点', 'Design')} ({fmt(designPt.ws, 3)} Pa)
+              {l('当前点', 'Design')} ({fmt(dWs(designPt.ws), 3)} {wsU})
             </text>
           </g>
         )}
-        <text x={pad.l} y={h - 6} fontSize="8.5" fill="currentColor" fillOpacity="0.7">{fmt(xMin, 3)}</text>
-        <text x={pad.l + pw / 2} y={h - 6} textAnchor="middle" fontSize="8.5" fill="currentColor" fillOpacity="0.8">W/S (Pa)</text>
-        <text x={pad.l + pw} y={h - 6} textAnchor="end" fontSize="8.5" fill="currentColor" fillOpacity="0.7">{fmt(xMax, 3)}</text>
+        <text x={pad.l} y={h - 6} fontSize="8.5" fill="currentColor" fillOpacity="0.7">{fmt(dWs(xMin), 3)}</text>
+        <text x={pad.l + pw / 2} y={h - 6} textAnchor="middle" fontSize="8.5" fill="currentColor" fillOpacity="0.8">W/S ({wsU})</text>
+        <text x={pad.l + pw} y={h - 6} textAnchor="end" fontSize="8.5" fill="currentColor" fillOpacity="0.7">{fmt(dWs(xMax), 3)}</text>
         <text x={4} y={pad.t + 9} fontSize="8.5" fill="currentColor" fillOpacity="0.7">{fmt(yMax, 2)}</text>
         <text x={4} y={pad.t + ph} fontSize="8.5" fill="currentColor" fillOpacity="0.7">0</text>
       </svg>

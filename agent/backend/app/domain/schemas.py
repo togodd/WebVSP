@@ -230,12 +230,16 @@ class Concept(BaseModel):
 # ------------------------------------------------------------------ projects
 
 
+UnitSystem = Literal["si", "imperial"]
+
+
 class Project(BaseModel):
     id: str
     name: str
     description: str = ""
     stage: DesignStage = DesignStage.requirements
     status: ProjectStatus = ProjectStatus.active
+    unit_system: UnitSystem = "si"
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
     current_revision_id: str | None = None

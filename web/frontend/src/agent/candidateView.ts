@@ -28,6 +28,20 @@ export interface CandidateGeometry {
   mesh_index: number
 }
 
+export interface CompareOverlayItem {
+  id: string
+  label: string
+  digest: string
+  color: string
+  opacity: number
+  visible: boolean
+  wireframe: boolean
+  meshes: ArrayBuffer[]
+  bounds: BBox | null
+}
+
+const COMPARE_PALETTE = ['#38bdf8', '#f59e0b', '#34d399', '#e879f9']
+
 export interface CandidateViewState {
   bounds: BBox | null
   mode: 'current' | 'candidate' | 'overlay'
@@ -50,7 +64,14 @@ export interface CandidateViewState {
   snapshot: CandidateSnapshot | null
   /** True once the candidate became the tab's live (unsaved) model. */
   opened: boolean
+  /** Multi-candidate / multi-revision 3D geometry comparison overlays (up to 4). */
+  compareOverlays: CompareOverlayItem[]
   show: (item: { label: string; digest: string; meshes: ArrayBuffer[]; baseMeshes?: ArrayBuffer[]; geometryMeshes?: CandidateGeometry[]; snapshot: CandidateSnapshot }) => void
+  addCompareOverlay: (item: { id?: string; label: string; digest: string; meshes: ArrayBuffer[]; wireframe?: boolean }) => void
+  removeCompareOverlay: (id: string) => void
+  toggleCompareOverlay: (id: string) => void
+  setCompareOverlayOpacity: (id: string, opacity: number) => void
+  clearCompareOverlays: () => void
   focusGeom: (geomId: string) => boolean
   /** Remember the workspace path the candidate was opened from. */
   openedPath: string | null
@@ -81,9 +102,36 @@ export const useCandidateView = create<CandidateViewState>((set, get) => ({
   snapshot: null,
   opened: false,
   openedPath: null,
+  compareOverlays: [],
   show: ({ label, digest, meshes, baseMeshes = [], geometryMeshes = [], snapshot }) =>
     set((state) => ({ label, digest, meshes, baseMeshes, geometryMeshes, highlightGeomId: null, focusBounds: null, snapshot,
       bounds: meshBounds(meshes), mode: 'overlay', opened: false, openedPath: null, revision: state.revision + 1, generation: state.generation + 1 })),
+  addCompareOverlay: ({ id, label, digest, meshes, wireframe = false }) =>
+    set((state) => {
+      const key = id ?? `cmp_${digest.slice(0, 10)}_${Date.now()}`
+      const existing = state.compareOverlays.filter((o) => o.id !== key).slice(-3)
+      const usedColors = new Set(existing.map((o) => o.color))
+      const color = COMPARE_PALETTE.find((c) => !usedColors.has(c)) ?? COMPARE_PALETTE[existing.length % COMPARE_PALETTE.length]
+      return {
+        compareOverlays: [
+          ...existing,
+          { id: key, label, digest, color, opacity: 0.45, visible: true, wireframe, meshes, bounds: meshBounds(meshes) },
+        ],
+      }
+    }),
+  removeCompareOverlay: (id) =>
+    set((state) => ({ compareOverlays: state.compareOverlays.filter((o) => o.id !== id) })),
+  toggleCompareOverlay: (id) =>
+    set((state) => ({
+      compareOverlays: state.compareOverlays.map((o) => (o.id === id ? { ...o, visible: !o.visible } : o)),
+    })),
+  setCompareOverlayOpacity: (id, opacity) =>
+    set((state) => ({
+      compareOverlays: state.compareOverlays.map((o) =>
+        o.id === id ? { ...o, opacity: Math.max(0.1, Math.min(1, opacity)) } : o,
+      ),
+    })),
+  clearCompareOverlays: () => set({ compareOverlays: [] }),
   focusGeom: (geomId) => {
     const state = get()
     const geometry = state.geometryMeshes.find(item => item.geom_id === geomId)

@@ -1,9 +1,9 @@
 /**
- * Native FLTK Inspector Host:
- * Mounts the REAL OpenVSP FLTK <MirrorWindow /> at 1:1 native scale (never CSS-scaled!),
+ * Native FLTK Inspector Host (Multi-Window Docking & Split View):
+ * Mounts REAL OpenVSP FLTK <MirrorWindow /> instances at 1:1 native scale (never CSS-scaled!),
  * synchronizing resizable FLTK windows with ResizeObserver while respecting minimum native width.
- * GeomBrowser is superseded by the Left Structure tree (its headless FLTK handle stays active
- * in useMirror for native commands).
+ * Supports multiple simultaneously docked native windows (tab strip + side-by-side/stacked split)
+ * plus one-click Undock to FloatingWindow and native ResultsMgr CSV export.
  */
 import { useEffect, useRef } from 'react'
 import { Button } from '../../design-system/primitives'
@@ -12,6 +12,9 @@ import { geomBrowserLayout, nativeTreeItemClick } from '../../mirror/geomBrowser
 import { sendMirror } from '../../mirror/store'
 import type { MWindow, TreeItem } from '../../mirror/types'
 import { MirrorWindow } from '../../mirror/Window'
+import { useLayoutStore } from '../../shell/layoutStore'
+import { isNativeResultsScreen } from './nativeResultsCsv'
+import { NativeResultsCsvButton } from './NativeResultsCsvButton'
 import './inspector.css'
 
 const nativeSize = (win: MWindow) => ({ w: win.dw ?? win.w, h: win.dh ?? win.h })
@@ -59,25 +62,148 @@ function NativeMirrorSurface({ win }: { win: MWindow }) {
   )
 }
 
-export function FltkInspectorHost({ editor }: { editor?: MWindow }) {
+export function FltkInspectorHost({ windows }: { windows: MWindow[] }) {
   const zh = useLocale((s) => s.locale === 'zh')
+  const activeDockedWinId = useLayoutStore((s) => s.activeDockedWinId)
+  const dockSplit = useLayoutStore((s) => s.dockSplit)
+  const setActiveDockedWin = useLayoutStore((s) => s.setActiveDockedWin)
+  const setWindowDock = useLayoutStore((s) => s.setWindowDock)
+  const toggleDockSplit = useLayoutStore((s) => s.toggleDockSplit)
+
+  const primary =
+    (activeDockedWinId !== null ? windows.find((w) => w.id === activeDockedWinId) : undefined) ??
+    windows[windows.length - 1]
+  const secondary =
+    dockSplit && windows.length >= 2
+      ? windows.find((w) => w.id !== primary?.id)
+      : undefined
+  const showCsv = Boolean(
+    primary && (isNativeResultsScreen(primary.screen, primary.title) || (secondary && isNativeResultsScreen(secondary.screen, secondary.title))),
+  )
 
   return (
     <div className="fltk-inspector" data-testid="fltk-inspector">
       <div className="fltk-inspector-bar">
         <span className="fltk-inspector-title">
-          {editor
-            ? displayLabel(editor.title || editor.screen)
+          {primary
+            ? displayLabel(primary.title || primary.screen)
             : zh
               ? '参数面板'
               : 'Parameters'}
         </span>
+        <div className="fltk-inspector-actions">
+          {showCsv && <NativeResultsCsvButton screen={primary?.screen} title={primary?.title} compact />}
+          {windows.length >= 2 && (
+            <Button
+              variant={dockSplit ? 'accent' : 'ghost'}
+              size="xs"
+              data-testid="fltk-dock-split-btn"
+              title={zh ? '同时分屏显示 2 个已停靠的原生窗口' : 'Show 2 docked native windows simultaneously'}
+              onClick={toggleDockSplit}
+            >
+              {zh ? '双窗' : 'Dual'}
+            </Button>
+          )}
+          {primary && (
+            <Button
+              variant="ghost"
+              size="xs"
+              data-testid="fltk-undock-btn"
+              title={zh ? '弹出为独立浮动窗口（可与多窗并排操作）' : 'Undock to floating window (for multi-window side-by-side)'}
+              onClick={() => setWindowDock(primary.id, 'floating')}
+            >
+              ↗
+            </Button>
+          )}
+        </div>
       </div>
 
-      <div className="fltk-inspector-scroll">
-        {editor ? (
-          <NativeMirrorSurface key={editor.id} win={editor} />
+      {windows.length > 1 && (
+        <div className="fltk-dock-tabs" data-testid="fltk-dock-tabs" role="tablist">
+          {windows.map((w) => {
+            const isActive = w.id === primary?.id
+            const isSecond = w.id === secondary?.id
+            return (
+              <div
+                key={w.id}
+                role="tab"
+                aria-selected={isActive || isSecond}
+                data-testid={`fltk-dock-tab-${w.id}`}
+                className={`fltk-dock-tab${isActive ? ' is-active' : isSecond ? ' is-secondary' : ''}`}
+                onClick={() => setActiveDockedWin(w.id)}
+              >
+                <span className="fltk-dock-tab-label">{displayLabel(w.title || w.screen)}</span>
+                <button
+                  type="button"
+                  className="fltk-dock-tab-btn"
+                  title={zh ? '浮动窗口' : 'Undock'}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setWindowDock(w.id, 'floating')
+                  }}
+                >
+                  ↗
+                </button>
+                <button
+                  type="button"
+                  className="fltk-dock-tab-btn"
+                  title={zh ? '关闭窗口' : 'Close'}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    sendMirror({ op: 'close', win: w.id })
+                  }}
+                >
+                  ✕
+                </button>
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      {primary ? (
+        secondary ? (
+          <div className="fltk-inspector-split" data-testid="fltk-inspector-split">
+            <div className="fltk-inspector-pane">
+              <div className="fltk-pane-minihead">
+                <span>{displayLabel(primary.title || primary.screen)}</span>
+                <button
+                  type="button"
+                  className="fltk-dock-tab-btn"
+                  title={zh ? '浮动' : 'Undock'}
+                  onClick={() => setWindowDock(primary.id, 'floating')}
+                >
+                  ↗
+                </button>
+              </div>
+              <div className="fltk-inspector-scroll">
+                <NativeMirrorSurface key={primary.id} win={primary} />
+              </div>
+            </div>
+            <div className="fltk-inspector-pane">
+              <div className="fltk-pane-minihead">
+                <span>{displayLabel(secondary.title || secondary.screen)}</span>
+                <button
+                  type="button"
+                  className="fltk-dock-tab-btn"
+                  title={zh ? '浮动' : 'Undock'}
+                  onClick={() => setWindowDock(secondary.id, 'floating')}
+                >
+                  ↗
+                </button>
+              </div>
+              <div className="fltk-inspector-scroll">
+                <NativeMirrorSurface key={secondary.id} win={secondary} />
+              </div>
+            </div>
+          </div>
         ) : (
+          <div className="fltk-inspector-scroll">
+            <NativeMirrorSurface key={primary.id} win={primary} />
+          </div>
+        )
+      ) : (
+        <div className="fltk-inspector-scroll">
           <div className="fltk-inspector-empty">
             <div>
               {zh
@@ -90,8 +216,8 @@ export function FltkInspectorHost({ editor }: { editor?: MWindow }) {
               </Button>
             </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   )
 }

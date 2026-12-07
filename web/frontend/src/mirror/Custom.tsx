@@ -2,6 +2,7 @@ import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { t, useLocale } from '../i18n'
 import { modsOf } from './fltk'
 import { sendMirror } from './store'
+import { themeInlineSvg } from './svgTheme'
 import type { GlDraw, MWidget } from './types'
 import { WindowContext } from './windowContext'
 
@@ -70,7 +71,8 @@ export function GlBody({ w }: { w: MWidget }) {
       draw.plane === 1 ? [p[i], p[i + 2]] : draw.plane === 2 ? [p[i + 2], p[i + 1]] : [p[i], p[i + 1]]
     return draw.objs.map((o) => {
       const pts: [number, number][] = []
-      for (let i = 0; i + 2 < o.p.length; i += 3) pts.push(toPix(...pick(o.p, i)))
+      const arr = o.p ?? []
+      for (let i = 0; i + 2 < arr.length; i += 3) pts.push(toPix(...pick(arr, i)))
       return { o, pts }
     })
   }, [draw, w.w, w.h])
@@ -129,9 +131,9 @@ const PLOT_PAN_MS = 40
  * numbers follow. Plots that use clicks themselves (the curve editor) pan with the right or middle
  * button and get their left-button input as before.
  */
-function PlotImage({ w, src, input }: { w: MWidget; src: string; input: ReturnType<typeof useRawInput> }) {
+function PlotImage({ w, svgHtml, input }: { w: MWidget; svgHtml: string; input: ReturnType<typeof useRawInput> }) {
   useLocale((s) => s.locale)
-  const ref = useRef<HTMLImageElement>(null)
+  const ref = useRef<HTMLDivElement>(null)
   const pan = useRef<{ x: number; y: number; dx: number; dy: number; timer: number } | null>(null)
   const { toWin } = useContext(WindowContext)
   // The coordinates under the mouse, shown in the plot's top right corner.
@@ -169,46 +171,46 @@ function PlotImage({ w, src, input }: { w: MWidget; src: string; input: ReturnTy
   const pans = (e: React.PointerEvent) => (w.pcb ? e.button === 1 || e.button === 2 : e.button === 0)
   return (
     <>
-    <img
-      ref={ref}
-      className="m-image m-plot"
-      src={src}
-      alt=""
-      draggable={false}
-      title={t('view.plotHint')}
-      style={{ width: w.w, height: w.h }}
-      onPointerDown={(e) => {
-        if (!pans(e)) return input.onPointerDown(e)
-        e.currentTarget.setPointerCapture(e.pointerId)
-        pan.current = { x: e.clientX, y: e.clientY, dx: 0, dy: 0, timer: 0 }
-      }}
-      onPointerMove={(e) => {
-        readout(e)
-        const p = pan.current
-        if (!p) return input.onPointerMove(e)
-        const { r } = fraction(e)
-        p.dx += (e.clientX - p.x) / r.width
-        p.dy -= (e.clientY - p.y) / r.height
-        p.x = e.clientX
-        p.y = e.clientY
-        if (!p.timer) p.timer = window.setTimeout(flush, PLOT_PAN_MS)
-      }}
-      onPointerUp={(e) => {
-        if (!pan.current) return input.onPointerUp(e)
-        window.clearTimeout(pan.current.timer)
-        flush()
-        pan.current = null
-      }}
-      onPointerLeave={() => setHover(null)}
-      onDoubleClick={() => sendMirror({ op: 'plot', id: w.id, reset: 1 })}
-      onContextMenu={(e) => e.preventDefault()}
-    />
-    {hover && <div className="m-plot-readout">{hover.text}</div>}
+      <div
+        ref={ref}
+        className="m-image-svg m-plot"
+        data-testid={`mirror-plot-${w.id}`}
+        title={t('view.plotHint')}
+        style={{ width: w.w, height: w.h }}
+        onPointerDown={(e) => {
+          if (!pans(e)) return input.onPointerDown(e)
+          e.currentTarget.setPointerCapture(e.pointerId)
+          pan.current = { x: e.clientX, y: e.clientY, dx: 0, dy: 0, timer: 0 }
+        }}
+        onPointerMove={(e) => {
+          readout(e)
+          const p = pan.current
+          if (!p) return input.onPointerMove(e)
+          const { r } = fraction(e)
+          p.dx += (e.clientX - p.x) / r.width
+          p.dy -= (e.clientY - p.y) / r.height
+          p.x = e.clientX
+          p.y = e.clientY
+          if (!p.timer) p.timer = window.setTimeout(flush, PLOT_PAN_MS)
+        }}
+        onPointerUp={(e) => {
+          if (!pan.current) return input.onPointerUp(e)
+          window.clearTimeout(pan.current.timer)
+          flush()
+          pan.current = null
+        }}
+        onPointerLeave={() => setHover(null)}
+        onDoubleClick={() => sendMirror({ op: 'plot', id: w.id, reset: 1 })}
+        onContextMenu={(e) => e.preventDefault()}
+        dangerouslySetInnerHTML={{ __html: svgHtml }}
+      />
+      {hover && <div className="m-plot-readout">{hover.text}</div>}
     </>
   )
 }
 
-/** Plots and tables: pixels rendered by the real widget, inverted to suit the dark theme. */
+/** Plots and tables: vector inline <svg> themed natively for dark chrome (no CSS invert distortion),
+ *  falling back to inverted RGB canvas on native desktop builds. */
 export function ImageBody({ w }: { w: MWidget }) {
   const input = useRawInput()
   const ref = useRef<HTMLCanvasElement>(null)
@@ -227,13 +229,20 @@ export function ImageBody({ w }: { w: MWidget }) {
     c.height = w.ih
     c.getContext('2d')!.putImageData(img, 0, 0)
   }, [w.img, w.iw, w.ih])
-  // The in-browser engine sends the drawing as SVG (it doesn't rasterize).
-  const svgUrl = useMemo(() => (w.svg ? 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(w.svg) : null), [w.svg])
-  if (svgUrl && w.plot) return <PlotImage w={w} src={svgUrl} input={input} />
-  if (svgUrl) {
-    // A canvas that isn't a plot is one of a plot's axes.
-    const cls = 'm-image' + (w.k === 'canvas' ? ' m-axis' : '')
-    return <img className={cls} src={svgUrl} alt="" draggable={false} style={{ width: w.w, height: w.h }} {...input} />
+  const isAxis = w.k === 'canvas' && !w.plot
+  const themedSvg = useMemo(() => (w.svg ? themeInlineSvg(w.svg, isAxis) : ''), [w.svg, isAxis])
+  if (themedSvg && w.plot) return <PlotImage w={w} svgHtml={themedSvg} input={input} />
+  if (themedSvg) {
+    const cls = 'm-image-svg' + (isAxis ? ' m-axis' : '')
+    return (
+      <div
+        className={cls}
+        data-testid={isAxis ? `mirror-axis-${w.id}` : `mirror-table-${w.id}`}
+        style={{ width: w.w, height: w.h }}
+        {...input}
+        dangerouslySetInnerHTML={{ __html: themedSvg }}
+      />
+    )
   }
   if (!w.img) return <div className="m-placeholder" />
   return <canvas ref={ref} className="m-image" style={{ width: w.w, height: w.h }} {...input} />

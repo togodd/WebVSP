@@ -29,7 +29,9 @@ import { CadExportModal } from '../features/export/CadExportModal'
 import { exportProjectBundle, importProjectBundle } from '../features/export/projectBundleClient'
 import { HistoryControls } from '../features/history/HistoryControls'
 import { FltkInspectorHost } from '../features/inspector/FltkInspectorHost'
+import { exportNativeResultCsv, listNativeResults } from '../features/inspector/nativeResultsCsv'
 import { OutlinerPanel } from '../features/outliner/OutlinerPanel'
+import { StarterLibraryModal } from '../features/starters/StarterLibraryModal'
 import { StudioViewport } from '../features/viewport/StudioViewport'
 import { SettingsModal } from '../features/workspace-menu/SettingsModal'
 import { WorkspaceMenu } from '../features/workspace-menu/WorkspaceMenu'
@@ -399,6 +401,40 @@ export function StudioApp() {
         run: () => void useHistoryStore.getState().captureCheckpoint('manual', 'Manual Checkpoint'),
       },
       {
+        id: 'results.exportCsv',
+        groupZh: '分析与导出',
+        groupEn: 'Analysis & Export',
+        titleZh: '导出最新原生 ResultsMgr 结果为 CSV (WriteResultsCSVFile)',
+        titleEn: 'Export latest native ResultsMgr dataset as CSV',
+        run: () => {
+          void (async () => {
+            try {
+              const list = await listNativeResults()
+              if (!list.length) {
+                setBundleNotice(zh ? '当前无原生 ResultsMgr 结果可导出' : 'No native ResultsMgr results to export yet')
+                return
+              }
+              const res = await exportNativeResultCsv(list[0], false)
+              setBundleNotice(
+                zh
+                  ? `已导出原生结果 ${res.filename} (${res.bytes.toLocaleString()} B)`
+                  : `Exported native CSV ${res.filename} (${res.bytes.toLocaleString()} B)`,
+              )
+            } catch (err) {
+              setBundleNotice(err instanceof Error ? err.message : String(err))
+            }
+          })()
+        },
+      },
+      {
+        id: 'starter.library',
+        groupZh: '建模',
+        groupEn: 'Modeling',
+        titleZh: '打开构型起点库与原生 .vsppart 部件库',
+        titleEn: 'Open Starter Library & .vsppart Components',
+        run: () => useLayoutStore.getState().setStarterLibraryOpen(true),
+      },
+      {
         id: 'export.cad',
         groupZh: '工程',
         groupEn: 'Export',
@@ -468,14 +504,22 @@ export function StudioApp() {
   }, [handleExportBundle, handleImportBundleTrigger])
 
   // 8. Partition OpenVSP mirror windows into docked vs floating (GeomBrowser stays headless in useMirror)
-  const { editorWin, floatingWins, mainWin } = useMemo(() => {
+  const dockOverrides = useLayoutStore((s) => s.dockOverrides)
+  const { dockedWins, floatingWins, mainWin } = useMemo(() => {
     const all = Object.values(windows).sort((a, b) => a.id - b.id)
+    const shouldDock = (w: MWindow) => {
+      if (w.role === 'main' || w.role === 'browser' || w.modal) return false
+      const override = dockOverrides[w.id]
+      if (override === 'docked') return true
+      if (override === 'floating') return false
+      return isDocked(w)
+    }
     return {
-      editorWin: all.find((w) => isDocked(w) && w.role !== 'browser' && !w.closing),
-      floatingWins: all.filter((w) => w.role !== 'main' && !isDocked(w)),
+      dockedWins: all.filter((w) => shouldDock(w) && !w.closing),
+      floatingWins: all.filter((w) => w.role !== 'main' && w.role !== 'browser' && !shouldDock(w)),
       mainWin: all.find((w) => w.role === 'main'),
     }
-  }, [windows])
+  }, [windows, dockOverrides])
 
   // 9. Single Source of Truth runtime state projection
   const snapshot = useMemo(
@@ -577,11 +621,12 @@ export function StudioApp() {
         viewport={<StudioViewport snapshot={snapshot} />}
         deck={<BottomEngineeringDeck snapshot={snapshot} />}
         copilot={<CopilotPanel snapshot={snapshot} />}
-        inspector={<FltkInspectorHost editor={editorWin} />}
+        inspector={<FltkInspectorHost windows={dockedWins} />}
         settingsModal={
           <>
             <SettingsModal />
             <CadExportModal />
+            <StarterLibraryModal />
           </>
         }
       />

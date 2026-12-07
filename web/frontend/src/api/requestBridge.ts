@@ -60,8 +60,32 @@ export function createRequestBridge(
     if (route === 'POST /undo') return call('undo')
     if (route === 'POST /redo') return call('redo')
     if (route === 'GET /history') return call('undoHistory', '', '', Number(b.limit ?? 32))
+    if (route === 'GET /results/names') return call('liveResultsNames')
+    if (route === 'GET /results/ids') return call('liveResultsIds')
+    if ((m = route.match(/^GET \/results\/latest\/([^/]+)$/)))
+      return call('liveFindLatestResultsId', decodeURIComponent(m[1]))
+    if (route === 'POST /results/export-csv') {
+      const resId = String(b.id ?? '')
+      const outPath = String(b.path ?? '')
+      if (!resId || !outPath) {
+        throw new WasmEngineError(400, 'Expected non-empty result id and output path', 'not_written')
+      }
+      const enc = new TextEncoder()
+      const items = [resId, outPath]
+      const packet = `${items.length};` + items.map((v) => `${enc.encode(v).length}:${v}`).join('')
+      return call('liveApi', 'WriteResultsCSVFile', `ss\x1f${packet}`, 0)
+    }
     if (route === 'POST /file/new') return call('newModel')
     if (route === 'POST /pick') return call('pick', String(b.id ?? ''), b.toggle ? '1' : '')
+    if (route === 'POST /pick-point') {
+      const pt = Array.isArray(b.point) ? (b.point as number[]) : [0, 0, 0]
+      const surf = b.surface === false ? 0 : 1
+      return call('pickPoint', String(b.id ?? ''), `${pt[0] ?? 0},${pt[1] ?? 0},${pt[2] ?? 0},${surf}`)
+    }
+    if (route === 'POST /pick-many') {
+      const ids = Array.isArray(b.ids) ? (b.ids as string[]).join(',') : ''
+      return call('pickMany', ids, b.append ? '1' : '')
+    }
     if ((m = route.match(/^GET \/geoms\/([^/]+)\/origin$/)))
       return call('origin', decodeURIComponent(m[1]))
     if (route === 'POST /geoms/move')

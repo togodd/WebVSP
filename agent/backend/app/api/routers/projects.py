@@ -26,7 +26,12 @@ def build_router() -> APIRouter:
     @router.post("/api/projects", response_model=Project)
     def create_project(body: CreateProject, request: Request) -> Project:
         current = agent(request)
-        project = Project(id=new_id(), name=body.name.strip(), description=body.description.strip())
+        project = Project(
+            id=new_id(),
+            name=body.name.strip(),
+            description=body.description.strip(),
+            unit_system=body.unit_system,
+        )
         current.database.save_project(project)
         current.database.add_event(project.id, "requirements", "project", "项目已创建")
         return project
@@ -53,6 +58,8 @@ def build_router() -> APIRouter:
             project.description = body.description.strip()
         if body.status is not None:
             project.status = body.status
+        if body.unit_system is not None:
+            project.unit_system = body.unit_system
         project.updated_at = utcnow()
         current.database.save_project(project)
         return project

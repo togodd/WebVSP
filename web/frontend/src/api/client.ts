@@ -34,6 +34,11 @@ export const api = {
   geomParm: (id: string, parm: string) => request<{ name: string; value: number; group: string; groupName?: string }>('GET', `/geoms/${enc(id)}/parms/${enc(parm)}`),
   /** Select a geom as a click in the 3D view does; toggle (a shift click) adds it or takes it out */
   pick: (id: string, toggle = false) => request('POST', '/pick', { id, toggle }),
+  /** Route a 3D surface or space click to active Measure / COR / View-Normal / Routing pickers */
+  pickPoint: (id: string, point: [number, number, number], surface = true) =>
+    request<{ ok: boolean; mode: string }>('POST', '/pick-point', { id, point, surface }),
+  /** Atomically select multiple geometries (3D viewport box-select) */
+  pickMany: (ids: string[], append = false) => request<{ ok: boolean }>('POST', '/pick-many', { ids, append }),
   /** A geom's origin in the 3D view, and moving geoms by an offset (the move gizmo; one undo) */
   geomOrigin: (id: string) => request<[number, number, number]>('GET', `/geoms/${enc(id)}/origin`),
   moveGeoms: (ids: string[], delta: [number, number, number]) => request('POST', '/geoms/move', { ids, delta }),
@@ -47,6 +52,11 @@ export const api = {
   undo: () => request<{ ok: boolean; undo: UndoState }>('POST', '/undo'),
   redo: () => request<{ ok: boolean; undo: UndoState }>('POST', '/redo'),
   history: (limit = 32) => request<NativeUndoHistory>('GET', '/history', { limit }),
+  /** Native OpenVSP ResultsMgr queries and WriteResultsCSVFile export. */
+  resultsNames: () => request<string[]>('GET', '/results/names'),
+  resultsIds: () => request<string[]>('GET', '/results/ids'),
+  latestResultId: (name: string) => request<string>('GET', `/results/latest/${enc(name)}`),
+  exportResultsCsv: (id: string, path: string) => request('POST', '/results/export-csv', { id, path }),
 }
 
 /** Engine messages that aren't model events: GUI mirror output and prompt bookkeeping. */

@@ -98,7 +98,7 @@ function request(op: string, args: string): string | Uint8Array {
   const stat = bridgeStats.byOp[op] ?? (bridgeStats.byOp[op] = { calls: 0, waitMs: 0, bytes: 0 })
   stat.calls += 1
   stat.waitMs += waitMs
-  if (state === 'timed-out' && Atomics.load(control, 0) === 0) {
+  if (state === 'timed-out' && Atomics.compareExchange(control, 0, 0, 2) === 0) {
     if (op !== 'timeout_test') scope.postMessage({ type: 'abandon' })
     throw new Error('Synchronous probe request timed out; do not retry a dispatched write')
   }
@@ -275,6 +275,9 @@ async function runConsole(pyodide: PyodideInterface, message: ConsoleMessage): P
   } catch (error) {
     const profile: RunProfile | undefined = message.profile ? { ...getBridgeStats(), elapsedMs: performance.now() - started } : undefined
     let text = error instanceof Error ? error.message : String(error)
+    if (/KeyboardInterrupt/.test(text)) {
+      suppressInterruptErrorUntil = performance.now() + 250
+    }
     if (sandbox && /AttributeError|TypeError/.test(text)) {
       const hintScope = pyodide.runPython('{}')
       try {
@@ -290,6 +293,7 @@ async function runConsole(pyodide: PyodideInterface, message: ConsoleMessage): P
     if (missing) text += `\nDeclare an explicit import for ${missing.pkg} (${missing.size}) before execution. The script was not retried; inspect earlier effects.`
     scope.postMessage({ type: 'result', id, ok: false, error: text, stdout: out.join('\n'), profile })
   } finally {
+    if (activeInterruptBuffer) Atomics.store(activeInterruptBuffer, 0, 0)
     globals?.destroy()
     try {
       pyodide.runPython("import sys, gc\n_plt = sys.modules.get('matplotlib.pyplot')\nif _plt is not None:\n    _plt.close('all')\ngc.collect()")
@@ -297,10 +301,32 @@ async function runConsole(pyodide: PyodideInterface, message: ConsoleMessage): P
   }
 }
 
-type ConsoleMessage = { assets?: string; mode?: 'script' | 'console'; sandbox?: boolean; script?: string; type?: string; id?: number; code?: string; profile?: boolean; value?: unknown; error?: string }
+type ConsoleMessage = { assets?: string; mode?: 'script' | 'console'; sandbox?: boolean; script?: string; type?: string; id?: number; code?: string; profile?: boolean; value?: unknown; error?: string; interruptBuffer?: Int32Array }
 let consoleReady: PyodideInterface | null = null
+let activeInterruptBuffer: Int32Array | null = null
+let suppressInterruptErrorUntil = 0
 let sandbox = false
 let packageAssets = ''
+
+// Pyodide's webloop re-throws KeyboardInterrupt (a BaseException) both to the
+// runPythonAsync promise AND to the worker error hook. Suppress only the
+// duplicate worker error event when the user deliberately requested SIGINT.
+scope.addEventListener('error', (ev) => {
+  const expected =
+    (activeInterruptBuffer !== null && Atomics.load(activeInterruptBuffer, 0) === 2) ||
+    performance.now() <= suppressInterruptErrorUntil
+  if (expected && /KeyboardInterrupt/.test(String(ev.message || ev.error || ''))) {
+    ev.preventDefault()
+  }
+})
+scope.addEventListener('unhandledrejection', (ev) => {
+  const expected =
+    (activeInterruptBuffer !== null && Atomics.load(activeInterruptBuffer, 0) === 2) ||
+    performance.now() <= suppressInterruptErrorUntil
+  if (expected && /KeyboardInterrupt/.test(String(ev.reason || ''))) {
+    ev.preventDefault()
+  }
+})
 
 export function handlePythonMessage(event: MessageEvent<ConsoleMessage>) {
   if (event.data.type === 'run' && consoleReady) {
@@ -315,6 +341,10 @@ export function handlePythonMessage(event: MessageEvent<ConsoleMessage>) {
     const url = new URL('pyodide.mjs', base).href
     const { loadPyodide } = await import(/* @vite-ignore */ url) as { loadPyodide: (options: { indexURL: string }) => Promise<PyodideInterface> }
     const pyodide = await loadPyodide({ indexURL: base })
+    if (event.data.interruptBuffer instanceof Int32Array && typeof pyodide.setInterruptBuffer === 'function') {
+      activeInterruptBuffer = event.data.interruptBuffer
+      pyodide.setInterruptBuffer(activeInterruptBuffer)
+    }
     pyodide.registerJsModule('sync_bridge', { request })
     if (event.data.mode === 'console') {
       await setupLive(pyodide)

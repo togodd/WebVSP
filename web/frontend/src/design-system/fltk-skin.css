@@ -553,14 +553,39 @@
 .m-sym { display: inline-block; line-height: 1; font-size: 0.85em; letter-spacing: -0.2em; padding-right: 0.2em; }
 
 /* Custom plot / SVG / GL preview surfaces inside OpenVSP screens.
-   CRITICAL: .m-image filter is paired with WebMirror.cpp's AXIS_BACKGROUND gray so plots invert cleanly to dark chrome. */
+   Inline <svg> (.m-image-svg) uses themeInlineSvg() to adapt WebMirror.cpp's FL_WHITE / AXIS_BACKGROUND
+   without CSS filter inversion; .m-image retains invert() strictly for native desktop RGB <canvas> fallback. */
 .m-progress { position: absolute; inset: 0; background: var(--bg-input); border: 1px solid var(--s-line-hi); border-radius: 3px; overflow: hidden; }
 .m-progress > div { position: absolute; left: 0; top: 0; bottom: 0; background: var(--s-ai); }
 .m-gl { position: absolute; inset: 0; background: var(--s-bg-0); border: 1px solid var(--s-line); cursor: crosshair; touch-action: none; }
 .m-image { position: absolute; inset: 0; filter: invert(0.88) hue-rotate(180deg); border: 1px solid var(--s-line); touch-action: none; display: block; }
-.m-image.m-plot { cursor: grab; }
-.m-image.m-plot:active { cursor: grabbing; }
-.m-image.m-axis { border: none; }
+.m-image-svg { position: absolute; inset: 0; border: 1px solid var(--s-line); touch-action: none; display: block; overflow: hidden; user-select: none; }
+.m-image-svg > svg { display: block; width: 100%; height: 100%; }
+.m-image.m-plot, .m-image-svg.m-plot { cursor: grab; }
+.m-image.m-plot:active, .m-image-svg.m-plot:active { cursor: grabbing; }
+.m-image.m-axis, .m-image-svg.m-axis { border: none; }
+.m-roller {
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--s-line-hi);
+  border-radius: 3px;
+  background: repeating-linear-gradient(90deg, var(--s-bg-2) 0 4px, var(--s-bg-1) 4px 8px);
+  cursor: ew-resize;
+  touch-action: none;
+}
+.m-roller.v {
+  background: repeating-linear-gradient(180deg, var(--s-bg-2) 0 4px, var(--s-bg-1) 4px 8px);
+  cursor: ns-resize;
+}
+.m-dial {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  cursor: grab;
+  touch-action: none;
+}
+.m-dial:active { cursor: grabbing; }
 .m-plot-readout {
   position: absolute;
   top: 6px;

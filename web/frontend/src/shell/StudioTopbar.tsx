@@ -1,8 +1,10 @@
 import { useState, type ReactNode } from 'react'
+import { useAgent } from '../agent/store'
 import { useAutosaveStatus } from '../api/autosave'
 import { useWorkspacePersistence } from '../api/workspacePersistence'
 import { Button, Popover, Segmented, StatusPill } from '../design-system/primitives'
 import type { StudioSnapshot } from '../domain/projection/selectStudioState'
+import { useUnitStore } from '../domain/units/unitSystem'
 import { useLocale } from '../i18n'
 import { MirrorMenuBar } from '../mirror/Window'
 import { useStore } from '../store'
@@ -30,6 +32,8 @@ export function StudioTopbar({
 
   const mode = useLayoutStore((s) => s.mode)
   const setMode = useLayoutStore((s) => s.setMode)
+  const unitSystem = useUnitStore((s) => s.system)
+  const setProjectUnitSystem = useAgent((s) => s.setProjectUnitSystem)
   const setCommandPaletteOpen = useLayoutStore((s) => s.setCommandPaletteOpen)
   const setDeckOpen = useLayoutStore((s) => s.setDeckOpen)
   const deckOpen = useLayoutStore((s) => s.deckOpen)
@@ -170,6 +174,20 @@ export function StudioTopbar({
         <span>{zh ? '命令' : 'Search'}</span>
         <kbd>⌘K</kbd>
       </button>
+
+      <Button
+        variant="ghost"
+        size="xs"
+        data-testid="topbar-unit-toggle"
+        title={
+          zh
+            ? '切换项目显示单位制（国际单位制 SI / 英制 Imperial；底层账本恒为 SI 持久化）'
+            : 'Toggle project display unit system (SI / Imperial; canonical SI persisted underneath)'
+        }
+        onClick={() => void setProjectUnitSystem(unitSystem === 'si' ? 'imperial' : 'si')}
+      >
+        {unitSystem === 'si' ? 'SI' : 'IMP'}
+      </Button>
 
       <StatusPill
         tone={snapshot.topbarConstraintPill.tone}

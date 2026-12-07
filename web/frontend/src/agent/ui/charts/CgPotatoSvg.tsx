@@ -1,4 +1,5 @@
 /** Pure-SVG Payload-Fuel CG Potato Envelope vs Xnp Neutral Point & Static Margin. */
+import { convertFromSi, displayUnit, useUnitStore } from '../../../domain/units/unitSystem'
 import type { LedgerCgPotato, LedgerWeightBalance } from '../../transport/ledgerClient'
 
 function fmt(value: number | null | undefined, digits = 3): string {
@@ -14,6 +15,11 @@ export function CgPotatoSvg({
   potato?: LedgerCgPotato | null
   l: (cn: string, en: string) => string
 }) {
+  const unitSystem = useUnitStore((s) => s.system)
+  const lenU = displayUnit('m', unitSystem)
+  const massU = displayUnit('kg', unitSystem)
+  const dLen = (v: number) => convertFromSi(v, 'm', unitSystem).value
+  const dMass = (v: number) => convertFromSi(v, 'kg', unitSystem).value
   const pts = potato?.points?.length
     ? potato.points
     : (wb?.cases ?? []).map(c => ({ name: c.name, mass_kg: c.mass_kg, xcg_m: c.cg_m[0], static_margin: c.static_margin }))
@@ -54,13 +60,13 @@ export function CgPotatoSvg({
           <rect x={sx(fwd)} y={barY - 5} width={Math.max(4, sx(aft) - sx(fwd))} height={10} rx={3} fill="#38bdf8" fillOpacity="0.65" />
           {xnp != null && <line x1={sx(aft)} y1={barY} x2={sx(xnp)} y2={barY} stroke={smColor} strokeWidth="3.2" />}
           <circle cx={sx(fwd)} cy={barY} r="3.5" fill="#38bdf8" />
-          <text x={sx(fwd)} y={barY - 9} textAnchor="middle" fontSize="8.5" fill="#38bdf8">Fwd {fmt(fwd, 3)}</text>
+          <text x={sx(fwd)} y={barY - 9} textAnchor="middle" fontSize="8.5" fill="#38bdf8">Fwd {fmt(dLen(fwd), 3)} {lenU}</text>
           <circle cx={sx(aft)} cy={barY} r="3.5" fill="#0ea5e9" />
-          <text x={sx(aft)} y={barY + 18} textAnchor="middle" fontSize="8.5" fill="#38bdf8">Aft {fmt(aft, 3)}</text>
+          <text x={sx(aft)} y={barY + 18} textAnchor="middle" fontSize="8.5" fill="#38bdf8">Aft {fmt(dLen(aft), 3)} {lenU}</text>
           {xnp != null && (
             <g>
               <polygon points={`${sx(xnp)},${barY - 7} ${sx(xnp) - 4.5},${barY + 3} ${sx(xnp) + 4.5},${barY + 3}`} fill={smColor} />
-              <text x={sx(xnp)} y={barY - 10} textAnchor="middle" fontSize="8.5" fill={smColor}>Xnp {fmt(xnp, 3)}</text>
+              <text x={sx(xnp)} y={barY - 10} textAnchor="middle" fontSize="8.5" fill={smColor}>Xnp {fmt(dLen(xnp), 3)} {lenU}</text>
             </g>
           )}
         </svg>
@@ -78,7 +84,7 @@ export function CgPotatoSvg({
       <div className="wb-led-chart-title">
         <span>{l('CG 游移包线 (Potato) vs Xnp', 'CG Travel Envelope (Potato) vs Xnp')}</span>
         <small style={{ color: smColor }}>
-          ΔCG={fmt(aft - fwd, 3)}m · SM={sm != null ? `${(sm * 100).toFixed(1)}%` : '—'}
+          ΔCG={fmt(dLen(aft - fwd), 3)}{lenU} · SM={sm != null ? `${(sm * 100).toFixed(1)}%` : '—'}
         </small>
       </div>
       <svg viewBox={`0 0 ${w} ${h}`} className="wb-led-svg" role="img" aria-label="CG travel potato envelope vs neutral point">
@@ -88,7 +94,7 @@ export function CgPotatoSvg({
         {xnp != null && (
           <g>
             <line x1={sx(xnp)} y1={pad.t} x2={sx(xnp)} y2={pad.t + ph} stroke={smColor} strokeDasharray="4 2" strokeWidth="1.5" />
-            <text x={sx(xnp)} y={pad.t + 9} textAnchor="middle" fontSize="8" fill={smColor}>Xnp {fmt(xnp, 3)}</text>
+            <text x={sx(xnp)} y={pad.t + 9} textAnchor="middle" fontSize="8" fill={smColor}>Xnp {fmt(dLen(xnp), 3)}</text>
           </g>
         )}
         <polyline fill="none" stroke="#38bdf8" strokeWidth="1.6" points={poly} />
@@ -99,10 +105,10 @@ export function CgPotatoSvg({
           </g>
         ))}
         <text x={pad.l + pw / 2} y={h - 5} textAnchor="middle" fontSize="8" fill="currentColor" fillOpacity="0.8">
-          Xcg (m) · Fwd={fmt(fwd, 3)} / Aft={fmt(aft, 3)}
+          Xcg ({lenU}) · Fwd={fmt(dLen(fwd), 3)} / Aft={fmt(dLen(aft), 3)}
         </text>
-        <text x={4} y={pad.t + 9} fontSize="8" fill="currentColor" fillOpacity="0.7">{fmt(mMax, 3)}kg</text>
-        <text x={4} y={pad.t + ph} fontSize="8" fill="currentColor" fillOpacity="0.7">{fmt(mMin, 3)}</text>
+        <text x={4} y={pad.t + 9} fontSize="8" fill="currentColor" fillOpacity="0.7">{fmt(dMass(mMax), 3)}{massU}</text>
+        <text x={4} y={pad.t + ph} fontSize="8" fill="currentColor" fillOpacity="0.7">{fmt(dMass(mMin), 3)}</text>
       </svg>
     </div>
   )

@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { resetSession, runInConsole, type ConsoleRun } from '../python/pythonConsole'
+import { resetSession, runInConsole, stopConsoleExecution, type ConsoleRun } from '../python/pythonConsole'
 
 export interface ConsoleEntry {
   id: number
@@ -29,28 +29,35 @@ function save(history: string[]) {
 interface ConsoleState {
   open: boolean
   busy: boolean
+  stopping: boolean
   entries: ConsoleEntry[]
   history: string[]
   code: string
+  activeScriptPath: string | null
   incomingScript: string | null
   requestScript: (code: string) => void
   consumeScript: () => void
   openConsole: () => void
   close: () => void
   setCode: (code: string) => void
+  setActiveScriptPath: (path: string | null) => void
   run: () => Promise<void>
+  stop: () => Promise<void>
   clear: () => void
   restart: () => void
 }
 
 let nextEntry = 1
+let runSeq = 0
 
 export const useConsole = create<ConsoleState>((set, get) => ({
   open: false,
   busy: false,
+  stopping: false,
   entries: [],
   history: load(),
   code: (() => { try { return localStorage.getItem(DRAFT_KEY) ?? '' } catch { return '' } })(),
+  activeScriptPath: null,
   incomingScript: null,
   requestScript: (incomingScript) => set({ incomingScript }),
   consumeScript: () => set({ incomingScript: null }),
@@ -60,12 +67,14 @@ export const useConsole = create<ConsoleState>((set, get) => ({
     set({ code })
     try { localStorage.setItem(DRAFT_KEY, code) } catch { /* ignore */ }
   },
+  setActiveScriptPath: (activeScriptPath) => set({ activeScriptPath }),
   run: async () => {
     const code = get().code
     if (!code.trim() || get().busy) return
+    const seq = ++runSeq
     const history = [code, ...get().history.filter((h) => h !== code)].slice(0, 50)
     save(history)
-    set({ busy: true, history })
+    set({ busy: true, stopping: false, history })
     const started = performance.now()
     let result: ConsoleRun
     try {
@@ -74,10 +83,22 @@ export const useConsole = create<ConsoleState>((set, get) => ({
       result = { ok: false, value: '', stdout: '', error: error instanceof Error ? error.message : String(error) }
     }
     set((s) => ({
-      busy: false,
+      ...(seq === runSeq ? { busy: false, stopping: false } : {}),
       entries: [...s.entries, { id: nextEntry++, code, ...result, ms: Math.round(performance.now() - started) }].slice(-100),
     }))
   },
+  stop: async () => {
+    if (!get().busy || get().stopping) return
+    set({ stopping: true })
+    try {
+      await stopConsoleExecution()
+    } finally {
+      set({ stopping: false })
+    }
+  },
   clear: () => set({ entries: [] }),
-  restart: () => { if (!get().busy) resetSession() },
+  restart: () => {
+    resetSession()
+    set({ busy: false, stopping: false })
+  },
 }))

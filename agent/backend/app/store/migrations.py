@@ -45,11 +45,18 @@ def _additive(connection: sqlite3.Connection) -> None:
     pass
 
 
+def _add_project_unit_system(connection: sqlite3.Connection) -> None:
+    cols = {row["name"] for row in connection.execute("PRAGMA table_info(projects)").fetchall()}
+    if cols and "unit_system" not in cols:
+        connection.execute("ALTER TABLE projects ADD COLUMN unit_system TEXT NOT NULL DEFAULT 'si'")
+
+
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     0: _composite_keys,
     1: _composite_keys,
     2: _additive,
     3: _additive,
+    4: _add_project_unit_system,
 }
 
 

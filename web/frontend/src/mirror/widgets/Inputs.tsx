@@ -162,6 +162,114 @@ export function SliderBody({ w }: { w: MWidget }) {
   )
 }
 
+export function RollerBody({ w }: { w: MWidget }) {
+  const set = useThrottledSet(w.id)
+  const [drag, setDrag] = useState<{ startPos: number; startVal: number; curVal: number } | null>(null)
+  const horizontal = (w.type ?? 1) % 2 === 1
+  const min = w.min ?? -Infinity
+  const max = w.max ?? Infinity
+  const bounded = w.min !== undefined && w.max !== undefined && w.min !== w.max
+  const step = w.step && w.step > 0 ? w.step : bounded ? Math.abs(max - min) / 100 : 0.1
+  const v = drag ? drag.curVal : Number(w.v ?? 0)
+  const clampVal = (nv: number) => {
+    const snapped = step > 0 ? Math.round(nv / step) * step : nv
+    if (!bounded) return snapped
+    const lo = Math.min(min, max)
+    const hi = Math.max(min, max)
+    return Math.min(hi, Math.max(lo, snapped))
+  }
+  return (
+    <>
+      <div
+        className={'m-roller' + (horizontal ? ' h' : ' v')}
+        title={String(Number(v.toPrecision(6)))}
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId)
+          const pos = horizontal ? e.clientX : e.clientY
+          setDrag({ startPos: pos, startVal: v, curVal: v })
+        }}
+        onPointerMove={(e) => {
+          if (!drag) return
+          const pos = horizontal ? e.clientX : e.clientY
+          const delta = horizontal ? pos - drag.startPos : drag.startPos - pos
+          const nv = clampVal(drag.startVal + delta * step * 0.25)
+          setDrag({ ...drag, curVal: nv })
+          set(String(nv))
+        }}
+        onPointerUp={() => setDrag(null)}
+        onWheel={(e) => {
+          e.preventDefault()
+          const nv = clampVal(v + (e.deltaY < 0 ? step : -step))
+          set(String(nv))
+        }}
+      />
+      {w.label && <OutsideLabel w={w} />}
+    </>
+  )
+}
+
+export function DialBody({ w }: { w: MWidget }) {
+  const set = useThrottledSet(w.id)
+  const ref = useRef<HTMLDivElement>(null)
+  const [drag, setDrag] = useState<number | null>(null)
+  const min = w.min ?? 0
+  const max = w.max ?? 1
+  const span = max - min || 1
+  const step = w.step ?? 0
+  const v = drag ?? Number(w.v ?? min)
+  const frac = Math.min(1, Math.max(0, (v - min) / span))
+  const angleDeg = -135 + frac * 270
+  const fromPointer = (clientX: number, clientY: number) => {
+    const r = ref.current!.getBoundingClientRect()
+    const cx = r.left + r.width / 2
+    const cy = r.top + r.height / 2
+    let deg = (Math.atan2(clientY - cy, clientX - cx) * 180) / Math.PI + 90
+    if (deg > 180) deg -= 360
+    const clamped = Math.max(-135, Math.min(135, deg))
+    let nv = min + ((clamped + 135) / 270) * span
+    if (step > 0) nv = min + Math.round((nv - min) / step) * step
+    return Math.min(Math.max(min, max), Math.max(Math.min(min, max), nv))
+  }
+  const rad = ((angleDeg - 90) * Math.PI) / 180
+  const nx = 50 + Math.cos(rad) * 32
+  const ny = 50 + Math.sin(rad) * 32
+  return (
+    <>
+      <div
+        ref={ref}
+        className="m-dial"
+        title={String(Number(v.toPrecision(6)))}
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId)
+          const nv = fromPointer(e.clientX, e.clientY)
+          setDrag(nv)
+          set(String(nv))
+        }}
+        onPointerMove={(e) => {
+          if (drag === null) return
+          const nv = fromPointer(e.clientX, e.clientY)
+          setDrag(nv)
+          set(String(nv))
+        }}
+        onPointerUp={() => setDrag(null)}
+        onWheel={(e) => {
+          e.preventDefault()
+          const delta = (step > 0 ? step : span / 50) * (e.deltaY < 0 ? 1 : -1)
+          const nv = Math.min(Math.max(min, max), Math.max(Math.min(min, max), v + delta))
+          set(String(nv))
+        }}
+      >
+        <svg viewBox="0 0 100 100" style={{ width: '100%', height: '100%', maxWidth: Math.min(w.w, w.h), maxHeight: Math.min(w.w, w.h) }}>
+          <circle cx="50" cy="50" r="42" fill="var(--s-bg-2)" stroke="var(--s-line-hi)" strokeWidth="4" />
+          <line x1="50" y1="50" x2={nx} y2={ny} stroke="var(--s-ai)" strokeWidth="6" strokeLinecap="round" />
+          <circle cx="50" cy="50" r="6" fill="var(--s-fg-0)" />
+        </svg>
+      </div>
+      {w.label && <OutsideLabel w={w} />}
+    </>
+  )
+}
+
 export function CounterBody({ w }: { w: MWidget }) {
   const v = Number(w.v ?? 0)
   const step = w.step || 1

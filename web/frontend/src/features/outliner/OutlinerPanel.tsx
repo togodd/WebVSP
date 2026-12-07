@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { api } from '../../api/client'
 import { Button, Popover } from '../../design-system/primitives'
 import { geomTypeLabel, useLocale } from '../../i18n'
+import { useLayoutStore } from '../../shell/layoutStore'
 import { useStore } from '../../store'
 import { BranchFilesList } from './BranchFilesList'
 import { GeomTreeList } from './GeomTreeList'
@@ -78,7 +79,17 @@ export function OutlinerPanel() {
             ⌕
           </Button>
           {tab === 'structure' && (
-            <Popover
+            <>
+              <Button
+                variant="ghost"
+                size="xs"
+                data-testid="outliner-library-btn"
+                title={zh ? '打开构型起点库与原生 .vsppart 部件库' : 'Open Starter Library & .vsppart gallery'}
+                onClick={() => useLayoutStore.getState().setStarterLibraryOpen(true)}
+              >
+                {zh ? '起点库' : 'Lib'}
+              </Button>
+              <Popover
               open={addOpen}
               onOpenChange={setAddOpen}
               align="left"
@@ -109,8 +120,9 @@ export function OutlinerPanel() {
                     </button>
                   )
                 })}
-              </div>
-            </Popover>
+                </div>
+              </Popover>
+            </>
           )}
         </div>
       </div>
