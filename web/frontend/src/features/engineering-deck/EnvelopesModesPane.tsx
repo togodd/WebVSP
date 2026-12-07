@@ -27,6 +27,7 @@ import {
 import { useLayoutStore } from '../../shell/layoutStore'
 import { ClosureChecklistBar } from './ClosureChecklistBar'
 import { downloadChartContainerSvg, downloadCsv } from './deckExport'
+import { FidelityDisclosure } from './FidelityDisclosure'
 import { ProvenanceBadge } from './ProvenanceBadge'
 
 type ToolForm = 'none' | 'screen' | 'airfoil' | 'loads' | 'tradeoff'
@@ -61,8 +62,10 @@ export function EnvelopesModesPane() {
   const [scrClMax, setScrClMax] = useState('1.5')
   const [scrTwAvail, setScrTwAvail] = useState('0.35')
 
-  // Class II Weights + V-n form state
-  const [lwClass, setLwClass] = useState<'ga' | 'uav' | 'transport' | 'evtol'>('ga')
+  // Class II Weights + V-n form state (supports C4 configurations)
+  const [lwClass, setLwClass] = useState<
+    'ga' | 'uav' | 'transport' | 'evtol' | 'glider' | 'helicopter' | 'supersonic' | 'hybrid'
+  >('ga')
   const [lwCat, setLwCat] = useState<'normal' | 'utility' | 'aerobatic' | 'transport' | 'uav'>('normal')
   const [lwMtow, setLwMtow] = useState('1150')
   const [lwSref, setLwSref] = useState('16.2')
@@ -274,8 +277,31 @@ export function EnvelopesModesPane() {
           <div className="deck-form-grid">
             <label className="deck-field">
               <span>{l('构型', 'Class')}</span>
-              <select className="deck-input" value={lwClass} onChange={(e) => setLwClass(e.target.value as 'ga' | 'uav' | 'transport' | 'evtol')}>
-                <option value="ga">GA</option><option value="uav">UAV</option><option value="transport">Transport</option><option value="evtol">eVTOL</option>
+              <select
+                className="deck-input"
+                value={lwClass}
+                onChange={(e) =>
+                  setLwClass(
+                    e.target.value as
+                      | 'ga'
+                      | 'uav'
+                      | 'transport'
+                      | 'evtol'
+                      | 'glider'
+                      | 'helicopter'
+                      | 'supersonic'
+                      | 'hybrid',
+                  )
+                }
+              >
+                <option value="ga">GA</option>
+                <option value="uav">UAV</option>
+                <option value="transport">Transport</option>
+                <option value="evtol">eVTOL</option>
+                <option value="glider">Glider (C4)</option>
+                <option value="helicopter">Helicopter (C4)</option>
+                <option value="supersonic">Supersonic (C4)</option>
+                <option value="hybrid">Hybrid (C4)</option>
               </select>
             </label>
             <label className="deck-field">
@@ -363,6 +389,7 @@ export function EnvelopesModesPane() {
                 buildup={ledger.buildup ?? null}
                 l={l}
               />
+              <FidelityDisclosure fidelity={ledger.constraint_envelope.fidelity} zh={zh} compact />
             </div>
           )}
 
@@ -391,6 +418,7 @@ export function EnvelopesModesPane() {
                 </div>
               </div>
               <AirfoilSummaryView study={latestAirfoil} l={l} />
+              <FidelityDisclosure fidelity={latestAirfoil.fidelity} zh={zh} compact />
             </div>
           )}
 
@@ -446,6 +474,7 @@ export function EnvelopesModesPane() {
                 </div>
               </div>
               <VnEnvelopeSvg vn={vnEnvelope} l={l} />
+              <FidelityDisclosure fidelity={vnEnvelope.fidelity} zh={zh} compact />
             </div>
           )}
 
@@ -485,6 +514,7 @@ export function EnvelopesModesPane() {
                   </tbody>
                 </table>
               </div>
+              <FidelityDisclosure fidelity={class2.fidelity} zh={zh} compact />
             </div>
           )}
 
@@ -502,6 +532,7 @@ export function EnvelopesModesPane() {
             <div className="deck-card">
               <div className="deck-card-head">{l('4-DOF 动态模态与配平', 'Dynamic Modes & Trim')}</div>
               <DynamicsModesView dynamics={ledger.dynamics} l={l} />
+              <FidelityDisclosure fidelity={ledger.dynamics.fidelity} zh={zh} compact />
             </div>
           )}
 
@@ -557,6 +588,7 @@ export function EnvelopesModesPane() {
                 }
                 l={l}
               />
+              <FidelityDisclosure fidelity={tradeoff.fidelity} zh={zh} compact />
             </div>
           )}
         </div>

@@ -1,0 +1,62 @@
+# WebVSP Phase A · M4 Multi-Engineer Cross-Configuration Heuristic Evaluation (E4)
+
+> **Recorded**: 2026-12-07 (`refactor/agent-v2-native`, zero-mock real Chromium + production `web/frontend/dist` + real OpenVSP 3.55.0 WASM + real FastAPI Agent backend).
+>
+> **Baselines & Protocols**: [Core Tasks T1–T4](core-tasks-t1-t4.md) · [M1 Baseline Report (E1)](m1-baseline-report.md) · **Harness**: [e2e-m4-acceptance.mjs](../../web/frontend/scripts/e2e/e2e-m4-acceptance.mjs) · **V&V Suite**: [tests/vv](../../agent/backend/tests/vv/test_vv_subsonic_fixed_wing.py)
+
+---
+
+## 1. Executive Summary & M1 → M4 Evolution
+
+Across Milestones `M1 → M4`, WebVSP transitioned from an M1 geometry/sidecar baseline into a full multi-configuration aerospace conceptual design studio that preserves native OpenVSP 3.55.0 fidelity while supporting **zero-AI conceptual engineering workflows**, **cross-configuration physics (C4)**, **CI-gated public aircraft V&V benchmarks (D1)**, and **explicit physics fidelity & validity boundary disclosures (D2)**.
+
+| Capability Dimension | M1 Baseline (`ff6a8340`) | M4 Delivery (`HEAD`) | Measured Proof |
+| --- | --- | --- | --- |
+| Supported Conceptual Regimes | Subsonic GA/UAV/Transport + eVTOL (AI-only ledger) | **8 Regimes** (GA, UAV, Transport, eVTOL + **C4 Glider, Helicopter, Parallel Hybrid, Supersonic**) + honest `Not Applicable` for `airship` / `custom` / `M > 2.5` | `22` CI-gated V&V tests in `tests/vv/` + live browser C4 SVGs |
+| Non-AI Engineering Deck | Read-only ledger display | Full zero-AI CRUD (Specs w/ provenance, Mission, External CSV, Screening, Airfoil 2D/CST, Class II/V-n, Dynamics, Pareto, Cross-Config Performance, SVG/CSV export) | `e2e-m3-acceptance.mjs` & `e2e-m4-acceptance.mjs` PASS (`0` AI tokens needed) |
+| Physics Fidelity Transparency | Ad-hoc prose notes | Structured `fidelity` metadata (`level`, `method`, `regime`, `assumptions`, `limitations`) in UI (`FidelityDisclosure.tsx`, `CpFieldOverlay`) & Review Package Section 8 (MD + HTML) | Verified in `design_review_report.md` & `.html` (`6,128 B` zip) |
+| Dual-Persona Ergonomics | Single Blender-conflict keymap, no `?` sheet | Dual keymap (`Studio` CAD-safe default preserving OpenVSP `R`/`X` vs `OpenVSP Classic`), `?` Shortcuts Modal, 3D Measure/Clipping, 5-field `.adb`, Starter Library, `XSec_n` parameter locks, live token/cost telemetry | Veteran T1–T2 `2,500 ms` (`0` errors); Novice T3–T4 `280 ms` (`0` errors) |
+
+---
+
+## 2. Dual-Persona Cross-Configuration Walkthrough (T1–T4 vs M1 Baseline)
+
+### 2.1 Measured Task Performance
+
+| Persona / Scenario | Tasks & Configurations Exercised | M1 Baseline | M4 Measured | Uncaught Errors | Independent Verification |
+| --- | --- | ---: | ---: | ---: | --- |
+| **OpenVSP Veteran** (`openvsp` keymap) | **T1–T2**: Switch to `openvsp` keymap via `?` modal, build Wing + Fuselage, `TotalSpan` edits (`14.5 → 16.0`), native `ParmMgr` `Ctrl+Z` undo with unchanged `modelEpoch` | `3,441 ms` (T1 alone) | **`2,500 ms`** (T1 + keymap switch) | **0** | Span restored to `14.5` exact; `modelEpoch` unchanged; native FLTK screen parity preserved |
+| **Conceptual Novice** (`studio` CAD-safe keymap) | **T3–T4**: Switch to `studio` keymap, open zero-AI Engineering Deck, add `Sailplane MTOW` spec, run C4 Glider (`ASK 21`), inspect `FidelityDisclosure` & export Review Package `.zip` | N/A (required AI prompt in M1) | **`280 ms`** (Spec + ASK 21 Glide Polar) | **0** | `wb-svg-glider-polar` rendered (`Best L/D=32.78`); zero fabricated fuel/battery charts |
+| **C4 Glider (`ASK 21`)** | Unpowered sailplane glide polar + MacCready speed-to-fly + Thomas Class II weights | N/A | **`180 ms`** | **0** | `Best L/D = 32.78` (published `33.5–34`), `w_min = 0.765 m/s`, `OEW = 370 kg` vs `360 kg` |
+| **C4 Helicopter (`R44 Raven II`)** | Glauert forward-flight power bucket `P(V)` + OGE hover ceiling + Breguet range | N/A | **`143 ms`** | **0** | `P_hover = 155.9 kW > P_min = 89.6 kW`, OGE ceiling `1,328 m` vs `1,372 m`, range `616 km` vs `560 km` |
+| **C4 Parallel Hybrid** | Dual battery + fuel energy accounting (`H_P=0.40`, `Batt=140 kg`) + electric-boost ceiling | N/A | **`151 ms`** | **0** | Range conservation exact (`R_tot = R_elec + R_fuel`); ceiling strictly above pure piston |
+| **C4 Supersonic (`F-5E Tiger II`)** | Sears–Haack / native WaveDrag + supersonic `K(M)` + dry/AB turbojet `h–M` envelope | N/A | **`252 ms`** | **0** | `M_max,AB = 1.56` (published `1.63`), ceiling `14,000 m` (published `15,800 m`), `OEW = 4,348 kg` vs `4,349 kg` |
+| **C3 Honest Negative (`Airship`)** | Lighter-than-air aerostatic configuration submitted to Performance Deck | N/A | Instant guard | **0** | `applicability-na-banner` + `perf-not-applicable` shown; `0` fabricated SVG charts |
+
+---
+
+## 3. Nielsen 10 Usability Heuristics Audit
+
+| # | Heuristic | M4 Assessment | Concrete Evidence in Codebase | Residual Risks / Phase B Follow-Ups |
+| --- | --- | --- | --- | --- |
+| 1 | **Visibility of System Status** | **Pass** | Non-blocking 8-domain DAG `ClosureChecklistBar` (`verified` / `stale` / `missing_input` / `ready` / `not_applicable`), live `CopilotTokenStrip` (`tokens / context % / est. USD`), and `Sidecar` health pill. | Add per-sweep progress percentage for multi-alpha browser WASM sweeps. |
+| 2 | **Match Between System & Real World** | **Pass** | Aerospace-standard terminology (`L/D`, `Vbg`, `Vms`, `Vbe`, `Vbr`, `H_P`, `H_E`, `CD_wave`, `M_AB`, FAR-23/25 `V-n`, MIL-F-8785C Level 1–3) + project-wide SI/Imperial unit toggle (`unitSystem.ts`). | Allow custom user unit presets (e.g., mixed `ft` altitude + `kt` speed + `kg` mass). |
+| 3 | **User Control & Freedom** | **Pass** | Native `ParmMgr` `Ctrl+Z`/`Ctrl+Shift+Z` undo/redo without `.vsp3` reload, structural checkpoint restore, Esc abort on AI/Python runs, and zero-AI full deck control. | Add explicit "Compare Two Saved Checkpoints" overlay in the 3D viewport. |
+| 4 | **Consistency & Standards** | **Pass** | Unified dark-graphite deck design tokens, consistent SVG/CSV export buttons on every chart card, `ProvenanceBadge` (`native_evidence` / `verified_prior` / `user_input` / `explicit_assumption`) everywhere. | Align remaining legacy `SettingsModal` spacing with `deck.css` density tokens. |
+| 5 | **Error Prevention** | **Pass** | Honest `Not Applicable` guards prevent physically invalid calculations (`airship`, `glider + fuel`, `supersonic + electric`, `M > 2.5`); dirty `.vsp3` `beforeunload` & open-file confirmation prevent data loss; CAD-safe `studio` keymap prevents accidental `X`-delete. | Add inline input range hints on C4 forms before submission. |
+| 6 | **Recognition Rather Than Recall** | **Pass** | One-click reference presets (`C172S`, `ASK 21`, `R44`, `Hybrid`, `F-5E`), Starter Aircraft Library, `?` Shortcuts Cheat-Sheet, and dynamic `PinParamPicker` grouped by real `XSec_n` sections. | Add hover tooltips explaining MacCready thermal settings and Glauert advance ratio `μ`. |
+| 7 | **Flexibility & Efficiency of Use** | **Pass** | Experts switch instantly to `openvsp` keymap + split native FLTK mirrors + Python IDE (`Ctrl+\``); conceptual designers stay in Studio CAD + Engineering Deck + AI Copilot. | Support saving custom user performance presets per project. |
+| 8 | **Aesthetic & Minimalist Design** | **Pass** | Default-collapsed `28px` whisper deck bar maximizes 3D viewport; collapsible `FidelityDisclosure` cards surface solver limits on demand without cluttering charts. | None blocking. |
+| 9 | **Help Users Recognize, Diagnose & Recover** | **Pass** | Actionable error banners retain context on offline/backend failures; `FidelityDisclosure` explicitly calls out missing native `WaveDrag`, inviscid VLM stall limits, and Class II `±10–20%` scatter. | Surface direct "Run Native WaveDrag" shortcut button inside supersonic validity notice when Sidecar is online. |
+| 10 | **Help & Documentation** | **Pass** | Self-contained `?` Shortcuts Modal, Review Package `.zip` with Section 8 Fidelity & Validity Boundaries table, and verified repo docs (`0` broken links across `63` Markdown files). | Add interactive onboarding tour toggle for first-time users in Phase B. |
+
+---
+
+## 4. D1 Public Reference Aircraft V&V Summary (`tests/vv/`)
+
+All **22 V&V benchmarks** (+ 5 SQLite migration tests = **27 pytest cases**) run automatically in `.github/workflows/agent-regression.yml` in `~1.0 s`:
+
+- **Subsonic Fixed-Wing**: Cessna 172S Skyhawk (GA piston + FAR-23 V-n + DAPCA-IV), ATR 72-600 (regional turboprop), Airbus A320-200 (narrowbody turbofan w/ stratospheric thrust lapse & transonic warning).
+- **eVTOL & Optimization**: Joby S4-class tilt-rotor eVTOL, Raymer multi-propulsion `constraint_envelope`, AeroSandbox Opti IPOPT strict Pareto monotonicity & CasADi AD sensitivity.
+- **C4 Cross-Configuration**: Schleicher ASK 21 sailplane, Robinson R44 Raven II helicopter, Northrop F-5E Tiger II supersonic jet (both Sears–Haack prior and native `WaveDrag` provenance upgrade), Parallel Hybrid-Electric fixed-wing, plus **9 parameterized C3 `not_applicable` guards**.
+- **2D Airfoil & 4-DOF Dynamics**: NACA 2412 NeuralFoil polar vs Abbott & von Doenhoff + Kulfan CST round-trip (caught & fixed 6-vs-8 CST weight bug in `airfoil_2d.py`), textbook Cessna 182 4-DOF modal eigenvalues vs MIL-F-8785C, and zero-fabrication missing-inertia guard.

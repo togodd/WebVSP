@@ -9,6 +9,7 @@ import aerosandbox as asb
 import numpy as np
 
 from .builtin_priors import load_bundle, method_cards
+from .fidelity import fidelity_card
 
 G = 9.80665
 
@@ -118,6 +119,7 @@ def constraint_envelope(request: Any, buildup: dict[str, Any]) -> dict[str, Any]
         "feasible": feasible.tolist(),
         "cd0": cd0,
         "hover": hover_info,
+        "fidelity": fidelity_card("constraint_screening"),
     }
 
 

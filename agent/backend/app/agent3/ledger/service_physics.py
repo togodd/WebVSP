@@ -10,7 +10,7 @@ from app.engineering.stability_dynamics import analyze_dynamics
 from .contracts_physics import (
     AirfoilActionInput,
     DynamicsActionInput,
-    LoadsWeightActionInput,
+    HttpLoadsWeightActionInput,
     PerformanceActionInput,
 )
 from .dependencies import invalidate
@@ -34,7 +34,7 @@ def run_airfoil_action(repo: Any, project_id: str, payload: dict[str, Any]) -> d
 
 
 def run_loads_weight_action(repo: Any, project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-    request = LoadsWeightActionInput.model_validate(payload)
+    request = HttpLoadsWeightActionInput.model_validate(payload)
     current = repo.read(project_id)
     if request.version != current["version"]:
         raise ValueError("Ledger version changed. Read the project ledger before running loads/weight analysis.")

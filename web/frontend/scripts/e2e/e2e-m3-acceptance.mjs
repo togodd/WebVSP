@@ -124,20 +124,20 @@ async function main() {
     await page.locator('[data-testid="csv-import-submit"]').click()
     await page.locator('[data-testid="external-curves-card"]').waitFor({ state: 'visible', timeout: 10_000 })
 
-    // 1d. C3 Honest Applicability Guard: switch vehicle scope to Glider / Unpowered -> Not Applicable
-    await page.locator('[data-testid="vehicle-class-select"]').selectOption('glider')
-    await page.locator('[data-testid="vehicle-propulsion-select"]').selectOption('unpowered')
+    // 1d. C3 Honest Applicability Guard: switch vehicle scope to Airship / Electric -> Not Applicable
+    await page.locator('[data-testid="vehicle-class-select"]').selectOption('airship')
+    await page.locator('[data-testid="vehicle-propulsion-select"]').selectOption('electric')
     await page.locator('[data-testid="vehicle-profile-save"]').click()
     await page.locator('[data-testid="applicability-na-banner"]').waitFor({ state: 'visible', timeout: 10_000 })
     const perfChipNa = await page.locator('[data-testid="closure-item-performance"]').getAttribute('data-status')
-    assert.equal(perfChipNa, 'not_applicable', 'DAG checklist must mark performance not_applicable for glider')
+    assert.equal(perfChipNa, 'not_applicable', 'DAG checklist must mark performance not_applicable for airship')
 
-    // Switch to Performance tab & compute on Glider -> must honestly show Not Applicable (zero fabricated numbers!)
+    // Switch to Performance tab & compute on Airship -> must honestly show Not Applicable (zero fabricated numbers!)
     await page.locator('[data-testid="deck-tab-performance"]').click()
     await page.locator('[data-testid="performance-pane"]').waitFor({ state: 'visible', timeout: 10_000 })
     await page.locator('[data-testid="perf-run-btn"]').click()
     await page.locator('[data-testid="perf-not-applicable"]').waitFor({ state: 'visible', timeout: 10_000 })
-    assert.equal(await page.locator('[data-testid="wb-svg-payload-range"]').count(), 0, 'Must NOT render payload-range for glider')
+    assert.equal(await page.locator('[data-testid="wb-svg-payload-range"]').count(), 0, 'Must NOT render payload-range for airship')
 
     // 1e. Switch back to GA / Fuel (Cessna 172S class) + DAPCA-IV Cost -> compute full standard performance outputs
     await page.locator('[data-testid="vehicle-class-select"]').selectOption('ga')

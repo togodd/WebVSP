@@ -74,6 +74,17 @@ class LoadsWeightActionInput(Strict):
     loads: LoadsWeightSpec
 
 
+class HttpLoadsWeightSpec(LoadsWeightSpec):
+    """HTTP-facing Class II loads/weight spec supporting C4 configurations without inflating LLM tool schema."""
+    aircraft_class: Literal["ga", "uav", "transport", "evtol", "glider", "helicopter", "supersonic", "hybrid"] = "ga"
+    rotor_diameter_m: float | None = Field(default=None, gt=0.5, le=50.0)
+
+
+class HttpLoadsWeightActionInput(Strict):
+    version: int = Field(ge=0)
+    loads: HttpLoadsWeightSpec
+
+
 class DynamicsSpec(Strict):
     pitch_control_name: str | None = Field(default=None, max_length=80)
     max_deflection_deg: float = Field(default=25.0, gt=1, le=60)
@@ -115,6 +126,17 @@ class PerformanceSpec(Strict):
     m_mo: float | None = Field(default=None, gt=0.05, le=2.5)
     include_cost: bool = False
     production_qty: int = Field(default=100, ge=1, le=10000)
+    # C4 cross-configuration optional inputs (HTTP-only; 0 bytes impact on LLM tool schemas)
+    release_altitude_m: float | None = Field(default=None, ge=100.0, le=10000.0)
+    rotor_diameter_m: float | None = Field(default=None, gt=0.5, le=50.0)
+    rotor_solidity: float | None = Field(default=None, gt=0.005, le=0.35)
+    rotor_tip_speed_m_s: float | None = Field(default=None, gt=50.0, le=300.0)
+    equiv_flat_plate_area_m2: float | None = Field(default=None, gt=0.02, le=20.0)
+    hybrid_power_ratio: float | None = Field(default=None, ge=0.05, le=0.90)
+    hybrid_battery_mass_kg: float | None = Field(default=None, ge=0.0, le=5e5)
+    fineness_ratio: float | None = Field(default=None, ge=4.0, le=22.0)
+    afterburner_thrust_ratio: float | None = Field(default=None, ge=1.0, le=2.2)
+    cd_wave_override: float | None = Field(default=None, ge=0.0, le=0.5)
 
 
 class PerformanceActionInput(Strict):

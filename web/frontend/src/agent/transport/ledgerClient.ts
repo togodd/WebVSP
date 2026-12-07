@@ -24,14 +24,29 @@ export interface VehicleProfile {
   notes?: string | null
 }
 
+export interface LedgerFidelity {
+  domain: string
+  title: string
+  level: string
+  method: string
+  regime: string
+  assumptions: string[]
+  limitations: string[]
+  reference?: string
+}
+
 export interface LedgerApplicability {
   applicable: boolean
+  status?: string
+  model_family?: string
   aircraft_class: string
   propulsion_type: string
-  cruise_mach: number
-  regime: string
+  cruise_mach?: number
+  regime?: string
   reasons: string[]
-  notes: string[]
+  warnings?: string[]
+  notes?: string[]
+  fidelity_boundary?: string
   supported_classes: string[]
   supported_propulsion: string[]
 }
@@ -138,6 +153,7 @@ export interface LedgerBuildup {
   }>
   spanwise_profile?: Array<{ y: number; eta: number; cl: number; cl_c_cref: number }>
   stability?: { status?: LedgerStatus; reason?: string | null; neutral_point?: number; static_margin_at_aft_cg?: number } | null
+  fidelity?: LedgerFidelity | null
 }
 
 export interface LedgerWeightBalance {
@@ -162,6 +178,7 @@ export interface LedgerConstraintEnvelope {
   curves?: Array<{ name: string; cl: number[]; thrust_weight: number[] }>
   assumptions?: { cl_max?: number; thrust_weight_available?: number; induced_factor?: number }
   feasible?: boolean[]
+  fidelity?: LedgerFidelity | null
 }
 
 export interface LedgerSensitivityRow {
@@ -234,6 +251,7 @@ export interface LedgerTradeoff {
     can_flip_top2_rank: boolean
   }>
   verified_candidates?: LedgerVerifiedCandidate[]
+  fidelity?: LedgerFidelity | null
 }
 
 export interface LedgerMissionSegment {
@@ -300,6 +318,7 @@ export interface LedgerAirfoilStudy {
     leading_edge_weight: number
   }
   warnings?: string[]
+  fidelity?: LedgerFidelity | null
 }
 
 export interface LedgerCgPotato {
@@ -336,6 +355,7 @@ export interface LedgerVnEnvelope {
     governing_load_factor?: number
     note?: string
   }
+  fidelity?: LedgerFidelity | null
 }
 
 export interface LedgerLoadsWeight {
@@ -347,10 +367,12 @@ export interface LedgerLoadsWeight {
     empty_weight_fraction: number
     breakdown_kg: Record<string, number>
     domain_warnings?: string[]
+    fidelity?: LedgerFidelity | null
   } | null
   cg_potato?: LedgerCgPotato | null
   vn_envelope?: LedgerVnEnvelope | null
   warnings?: string[]
+  fidelity?: LedgerFidelity | null
 }
 
 export interface LedgerDynamicMode {
@@ -386,6 +408,7 @@ export interface LedgerDynamics {
       within_authority: boolean
     }>
   }
+  fidelity?: LedgerFidelity | null
 }
 
 export interface LedgerPayloadRangePoint {
@@ -397,12 +420,89 @@ export interface LedgerPayloadRangePoint {
   range_km: number
 }
 
+export interface LedgerGliderPolar {
+  best_ld: number
+  v_best_glide_m_s: number
+  sink_at_best_glide_m_s: number
+  min_sink_m_s: number
+  v_min_sink_m_s: number
+  v_stall_m_s: number
+  v_ne_m_s: number
+  wing_loading_pa: number
+  release_altitude_m: number
+  still_air_glide_range_km: number
+  max_glide_endurance_min: number
+  points: Array<{ v_m_s: number; cl: number; cd: number; ld: number; sink_m_s: number }>
+  maccready: Array<{ thermal_climb_m_s: number; v_stf_m_s: number; sink_at_stf_m_s: number; avg_xc_speed_m_s: number }>
+}
+
+export interface LedgerHelicopterPower {
+  rotor_diameter_m: number
+  disk_area_m2: number
+  disk_loading_pa: number
+  rotor_solidity: number
+  rotor_tip_speed_m_s: number
+  equiv_flat_plate_area_m2: number
+  power_sl_kw: number
+  p_hover_oge_kw: number
+  hover_power_margin: number
+  hover_ceiling_oge_m: number
+  p_min_kw: number
+  v_best_endurance_m_s: number
+  v_best_range_m_s: number
+  p_best_range_kw: number
+  v_max_level_m_s: number
+  v_ne_m_s: number
+  equivalent_ld_cruise: number
+  power_curve: Array<{
+    v_m_s: number
+    mu: number
+    p_induced_kw: number
+    p_profile_kw: number
+    p_parasite_kw: number
+    p_total_kw: number
+    p_avail_sl_kw: number
+  }>
+}
+
+export interface LedgerHybridSummary {
+  power_hybridization_hp: number
+  energy_hybridization_he: number
+  battery_mass_kg: number
+  fuel_mass_kg: number
+  battery_energy_kwh: number
+  fuel_thermal_energy_kwh: number
+  electric_only_harmonic_km: number
+  fuel_harmonic_km: number
+  electric_only_ferry_km: number
+  fuel_ferry_km: number
+}
+
+export interface LedgerSupersonicSummary {
+  fineness_ratio: number
+  afterburner_thrust_ratio: number
+  cd_wave_peak: number
+  cd_wave_cruise: number
+  cd_wave_source: ProvenanceTag
+  k_induced_cruise: number
+  max_dry_mach: number
+  max_ab_mach: number
+  afterburner_required_in_cruise: boolean
+  subsonic_ferry_range_km: number
+}
+
 export interface LedgerPerformance {
   status: 'verified' | 'not_applicable' | 'stale'
+  configuration_model?: string
   reason?: string | null
   applicability: LedgerApplicability
   provenance: Record<string, string>
+  fidelity?: LedgerFidelity | null
   inputs_used?: Record<string, number | string>
+  glider_polar?: LedgerGliderPolar | null
+  helicopter_power?: LedgerHelicopterPower | null
+  hybrid_summary?: LedgerHybridSummary | null
+  supersonic_summary?: LedgerSupersonicSummary | null
   payload_range?: {
     propulsion_type: string
     ld_cruise: number

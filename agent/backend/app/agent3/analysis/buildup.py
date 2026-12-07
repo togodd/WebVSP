@@ -170,4 +170,6 @@ def build(snapshot_sha256, length_unit, records, sources, request, loaded, valid
         gaps["vspaero_stability"] = "Supply a matching converged native 6-DOF stability point at the aft loaded CG."
     summary["status"] = "pass" if not gaps else "unverified"
     summary["reason"] = None if not gaps else "; ".join(f"{k}: {v}" for k, v in gaps.items())
+    from app.engineering.fidelity import fidelity_card
+    summary["fidelity"] = fidelity_card("buildup_vspaero")
     return summary

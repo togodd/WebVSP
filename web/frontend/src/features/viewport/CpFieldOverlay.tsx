@@ -718,6 +718,25 @@ export function CpFieldHud() {
           </span>
         </div>
       </div>
+
+      {/* D2 Inviscid Potential-Flow Fidelity Disclosure */}
+      <div
+        className="vp-cp-comment"
+        data-testid="cp-fidelity-note"
+        title={
+          zh
+            ? 'VSPAERO 为无粘势流求解器，不直接求解附面层分离、失速后升力跌落或跨音速激波诱导抖振。'
+            : 'VSPAERO solves inviscid potential flow; it does not resolve viscous boundary-layer separation, post-stall lift drop, or transonic shock buffeting.'
+        }
+      >
+        {isVlm
+          ? zh
+            ? 'L3 无粘涡格法 (VLM) · 附着流假设，不含粘性分离/失速'
+            : 'L3 Inviscid VLM · Attached potential flow (no viscous stall)'
+          : zh
+            ? 'L3 无粘面元法 (Panel) · 势流假设，不含粘性分离/失速'
+            : 'L3 Inviscid Panel · Potential flow (no viscous stall)'}
+      </div>
     </div>
   )
 }

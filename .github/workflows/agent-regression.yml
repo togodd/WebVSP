@@ -124,10 +124,14 @@ jobs:
         with: {python-version: '3.12'}
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --locked --extra dev
-      - run: uv run --locked --extra dev ruff check app tests ../native_worker
-      - run: python3 ../../scripts/check-python-cycles.py
-      - run: uv run --locked --extra dev pytest -q tests
-      - run: uv run --locked python ../evals/measure_tool_schemas.py /tmp/webvsp-tool-schemas.json
+      - name: Lint backend and native worker
+        run: uv run --locked --extra dev ruff check app tests ../native_worker
+      - name: Check Python runtime import cycles
+        run: python3 ../../scripts/check-python-cycles.py
+      - name: Run migration tests and D1 public aircraft V&V benchmarks
+        run: uv run --locked --extra dev pytest -q tests
+      - name: Verify LLM tool schema budget (<= 9,000 B)
+        run: uv run --locked python ../evals/measure_tool_schemas.py --output /tmp/webvsp-tool-schemas.json
 
   frontend:
     needs: classify

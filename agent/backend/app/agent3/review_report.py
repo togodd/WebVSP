@@ -165,6 +165,93 @@ def _svg_payload_range(perf: dict[str, Any] | None) -> str:
     )
 
 
+def _svg_glider_polar(perf: dict[str, Any] | None) -> str:
+    gp = (perf or {}).get("glider_polar") or {}
+    pts = gp.get("points") or []
+    if len(pts) < 2:
+        return ""
+    w, h, pad = 420, 195, 42
+    vs = [float(p["v_m_s"]) for p in pts]
+    ss = [float(p["sink_m_s"]) for p in pts]
+    vmin, vmax = min(vs) * 0.95, max(vs) * 1.05
+    smax = max(max(ss), 0.5) * 1.12
+    sx = lambda v: pad + ((v - vmin) / max(vmax - vmin, 1e-6)) * (w - 2 * pad)
+    sy = lambda s: pad + (s / smax) * (h - 2 * pad)  # sink increases downward
+    poly = [(sx(v), sy(s)) for v, s in zip(vs, ss)]
+    v_bg = float(gp.get("v_best_glide_m_s") or 0.0)
+    s_bg = float(gp.get("sink_at_best_glide_m_s") or 0.0)
+    v_ms = float(gp.get("v_min_sink_m_s") or 0.0)
+    s_ms = float(gp.get("min_sink_m_s") or 0.0)
+    markers = ""
+    if v_bg > 0:
+        markers += f'<circle cx="{sx(v_bg):.1f}" cy="{sy(s_bg):.1f}" r="4" fill="#0284c7"/>'
+    if v_ms > 0:
+        markers += f'<circle cx="{sx(v_ms):.1f}" cy="{sy(s_ms):.1f}" r="4" fill="#16a34a"/>'
+    return (
+        f'<svg viewBox="0 0 {w} {h}" class="chart"><rect width="{w}" height="{h}" fill="#fff"/>'
+        f'<text x="{w/2:.0f}" y="18" text-anchor="middle" class="ctitle">Sailplane Glide Polar (Sink m/s vs Speed m/s)</text>'
+        f'<line x1="{pad}" y1="{pad}" x2="{w-pad}" y2="{pad}" stroke="#64748b"/>'
+        f'<line x1="{pad}" y1="{pad}" x2="{pad}" y2="{h-pad}" stroke="#64748b"/>'
+        f'{_svg_polyline(poly, "#0284c7", 2.2)}{markers}'
+        f'<text x="{w-pad}" y="{h-12}" text-anchor="end" font-size="9" fill="#475569">Best L/D={_fmt(gp.get("best_ld"), 3)} @ {v_bg:.1f} m/s · Min Sink={s_ms:.2f} m/s</text>'
+        f'</svg>'
+    )
+
+
+def _svg_heli_power(perf: dict[str, Any] | None) -> str:
+    hp = (perf or {}).get("helicopter_power") or {}
+    pts = hp.get("power_curve") or []
+    if len(pts) < 2:
+        return ""
+    w, h, pad = 420, 195, 42
+    vs = [float(p["v_m_s"]) for p in pts]
+    ptot = [float(p["p_total_kw"]) for p in pts]
+    pind = [float(p["p_induced_kw"]) for p in pts]
+    ppar = [float(p["p_parasite_kw"]) for p in pts]
+    p_av = float(hp.get("power_sl_kw") or max(ptot))
+    vmax = max(max(vs), 1.0) * 1.05
+    pmax = max(max(ptot), p_av, 1.0) * 1.12
+    sx = lambda v: pad + (v / vmax) * (w - 2 * pad)
+    sy = lambda p: h - pad - (p / pmax) * (h - 2 * pad)
+    return (
+        f'<svg viewBox="0 0 {w} {h}" class="chart"><rect width="{w}" height="{h}" fill="#fff"/>'
+        f'<text x="{w/2:.0f}" y="18" text-anchor="middle" class="ctitle">Helicopter Forward-Flight Power Bucket (kW vs m/s)</text>'
+        f'<line x1="{pad}" y1="{h-pad}" x2="{w-pad}" y2="{h-pad}" stroke="#64748b"/>'
+        f'<line x1="{pad}" y1="{pad}" x2="{pad}" y2="{h-pad}" stroke="#64748b"/>'
+        f'<line x1="{pad}" y1="{sy(p_av):.1f}" x2="{w-pad}" y2="{sy(p_av):.1f}" stroke="#ef4444" stroke-dasharray="4,3"/>'
+        f'{_svg_polyline([(sx(v), sy(p)) for v, p in zip(vs, pind)], "#64748b", 1.3, "3,2")}'
+        f'{_svg_polyline([(sx(v), sy(p)) for v, p in zip(vs, ppar)], "#f59e0b", 1.3, "3,2")}'
+        f'{_svg_polyline([(sx(v), sy(p)) for v, p in zip(vs, ptot)], "#0284c7", 2.3)}'
+        f'<text x="{w-pad}" y="{h-12}" text-anchor="end" font-size="9" fill="#475569">Hover={_fmt(hp.get("p_hover_oge_kw"), 4)} kW · Pmin={_fmt(hp.get("p_min_kw"), 4)} kW · Vbr={_fmt(hp.get("v_best_range_m_s"), 3)} m/s</text>'
+        f'</svg>'
+    )
+
+
+def _collect_fidelity_cards(ledger: dict[str, Any]) -> list[dict[str, Any]]:
+    """Aggregate unique structured fidelity & validity boundary cards across all active ledger sections."""
+    cards: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    def _add(card: Any) -> None:
+        if isinstance(card, dict) and card.get("domain") and card["domain"] not in seen:
+            seen.add(str(card["domain"]))
+            cards.append(card)
+
+    for key in ("buildup", "constraint_envelope", "tradeoff", "dynamics", "performance"):
+        obj = ledger.get(key)
+        if isinstance(obj, dict):
+            _add(obj.get("fidelity"))
+    lw = ledger.get("loads_weight")
+    if isinstance(lw, dict):
+        _add((lw.get("class2_weights") or {}).get("fidelity"))
+        _add((lw.get("vn_envelope") or {}).get("fidelity"))
+        _add(lw.get("fidelity"))
+    for st in ledger.get("airfoil_studies") or []:
+        if isinstance(st, dict):
+            _add(st.get("fidelity"))
+    return cards
+
+
 def render_markdown_report(
     project_name: str,
     project_id: str,
@@ -274,27 +361,65 @@ def render_markdown_report(
 
     perf = ledger.get("performance") or {}
     if perf:
-        lines.extend(["## 7.5 Conceptual Performance (Payload–Range, Field, Climb & Flight Envelope)", ""])
+        lines.extend(["## 7.5 Conceptual Performance (Cross-Configuration Suite)", ""])
         if perf.get("status") == "not_applicable":
             reasons = "; ".join(((perf.get("applicability") or {}).get("reasons")) or ["Out of scope"])
             lines.append(f"- **Status**: `not_applicable` — {reasons}")
         else:
+            gp = perf.get("glider_polar") or {}
+            hp = perf.get("helicopter_power") or {}
+            hyb = perf.get("hybrid_summary") or {}
+            sup = perf.get("supersonic_summary") or {}
             pr = perf.get("payload_range") or {}
             fp = perf.get("field_performance") or {}
             cc = perf.get("climb_ceiling") or {}
             fe = perf.get("flight_envelope") or {}
-            lines.extend([
-                f"- **Payload–Range**: Harmonic=`{_fmt(pr.get('harmonic_range_km'), 1)} km`, Ferry=`{_fmt(pr.get('ferry_range_km'), 1)} km`, Cruise `L/D={_fmt(pr.get('ld_cruise'), 2)}`",
-                f"- **Field Performance ({fp.get('mode', 'ctol')})**: TOFL=`{_fmt(fp.get('takeoff_total_m'), 1)} m`, LFL=`{_fmt(fp.get('landing_total_m'), 1)} m`, `Vs_TO={_fmt(fp.get('v_stall_to_m_s'), 1)} m/s`",
-                f"- **Climb & Ceiling**: SL `ROC_max={_fmt(cc.get('sea_level_roc_m_s'), 2)} m/s` (`Vy={_fmt(cc.get('sea_level_vy_m_s'), 1)} m/s`), Service Ceiling=`{_fmt(cc.get('service_ceiling_m'), 0)} m`, Abs Ceiling=`{_fmt(cc.get('absolute_ceiling_m'), 0)} m`",
-                f"- **Flight Envelope**: `VMO={_fmt(fe.get('v_mo_m_s'), 1)} m/s`, `MMO={_fmt(fe.get('m_mo'), 2)}`, Max Level Mach=`{_fmt(fe.get('max_level_mach'), 3)}`, Max Alt=`{_fmt(fe.get('max_envelope_altitude_m'), 0)} m`",
-            ])
+            if gp:
+                lines.extend([
+                    f"- **Sailplane Glide Polar**: Best `L/D={_fmt(gp.get('best_ld'), 3)}` @ `{_fmt(gp.get('v_best_glide_m_s'), 3)} m/s`, Min Sink=`{_fmt(gp.get('min_sink_m_s'), 3)} m/s` @ `{_fmt(gp.get('v_min_sink_m_s'), 3)} m/s`",
+                    f"- **Still-Air Glide**: Range=`{_fmt(gp.get('still_air_glide_range_km'), 3)} km` from `{_fmt(gp.get('release_altitude_m'), 4)} m`, Max Endurance=`{_fmt(gp.get('max_glide_endurance_min'), 3)} min`, `V_stall={_fmt(gp.get('v_stall_m_s'), 3)} m/s`, `V_NE={_fmt(gp.get('v_ne_m_s'), 3)} m/s`",
+                ])
+            if hp:
+                lines.extend([
+                    f"- **Helicopter Power Bucket**: Rotor `D={_fmt(hp.get('rotor_diameter_m'), 3)} m`, `DL={_fmt(hp.get('disk_loading_pa'), 4)} Pa`, Hover OGE=`{_fmt(hp.get('p_hover_oge_kw'), 4)} kW` (Margin `{_fmt(hp.get('hover_power_margin'), 3)}`, OGE Ceiling=`{_fmt(hp.get('hover_ceiling_oge_m'), 4)} m`)",
+                    f"- **Forward Flight**: `P_min={_fmt(hp.get('p_min_kw'), 4)} kW` @ `V_be={_fmt(hp.get('v_best_endurance_m_s'), 3)} m/s`, `V_br={_fmt(hp.get('v_best_range_m_s'), 3)} m/s`, `V_NE={_fmt(hp.get('v_ne_m_s'), 3)} m/s`, Equiv `L/D={_fmt(hp.get('equivalent_ld_cruise'), 3)}`",
+                ])
+            if hyb:
+                lines.append(
+                    f"- **Hybrid Energy Split**: `H_P={_fmt(hyb.get('power_hybridization_hp'), 3)}`, `H_E={_fmt(hyb.get('energy_hybridization_he'), 3)}`, Battery=`{_fmt(hyb.get('battery_mass_kg'), 4)} kg`, Fuel=`{_fmt(hyb.get('fuel_mass_kg'), 4)} kg`, Electric-Only Harmonic=`{_fmt(hyb.get('electric_only_harmonic_km'), 3)} km`"
+                )
+            if sup:
+                lines.append(
+                    f"- **Supersonic Aerodynamics**: `CD_wave(cr)={_fmt(sup.get('cd_wave_cruise'), 4)}` (`{sup.get('cd_wave_source')}`), `K(cr)={_fmt(sup.get('k_induced_cruise'), 3)}`, Max Dry Mach=`{_fmt(sup.get('max_dry_mach'), 3)}`, Max AB Mach=`{_fmt(sup.get('max_ab_mach'), 3)}`, Subsonic Ferry=`{_fmt(sup.get('subsonic_ferry_range_km'), 4)} km`"
+                )
+            if pr:
+                lines.append(f"- **Payload–Range**: Harmonic=`{_fmt(pr.get('harmonic_range_km'), 4)} km`, Ferry=`{_fmt(pr.get('ferry_range_km'), 4)} km`, Cruise `L/D={_fmt(pr.get('ld_cruise'), 3)}`")
+            if fp:
+                lines.append(f"- **Field Performance ({fp.get('mode', 'ctol')})**: TOFL=`{_fmt(fp.get('takeoff_total_m'), 4)} m`, LFL=`{_fmt(fp.get('landing_total_m'), 4)} m`, `Vs_TO={_fmt(fp.get('v_stall_to_m_s'), 3)} m/s`")
+            if cc:
+                lines.append(f"- **Climb & Ceiling**: SL `ROC_max={_fmt(cc.get('sea_level_roc_m_s'), 3)} m/s` (`Vy={_fmt(cc.get('sea_level_vy_m_s'), 3)} m/s`), Service Ceiling=`{_fmt(cc.get('service_ceiling_m'), 5)} m`, Abs Ceiling=`{_fmt(cc.get('absolute_ceiling_m'), 5)} m`")
+            if fe:
+                lines.append(f"- **Flight Envelope**: `VMO={_fmt(fe.get('v_mo_m_s'), 4)} m/s`, `MMO={_fmt(fe.get('m_mo'), 3)}`, Max Level Mach=`{_fmt(fe.get('max_level_mach'), 3)}`, Max Alt=`{_fmt(fe.get('max_envelope_altitude_m'), 5)} m`")
             cost = perf.get("cost_dapca_iv")
             if isinstance(cost, dict) and cost.get("status") == "estimated":
                 lines.append(f"- **DAPCA-IV Estimate (explicit_assumption)**: Unit Flyaway ≈ `${cost.get('unit_flyaway_usd', 0):,.0f}` (Q={cost.get('production_qty')})")
         lines.append("")
 
-    lines.extend(["## 8. SHA-256 Artifact Evidence Provenance", "", "| Path / Artifact | Kind | SHA-256 | Size (B) |", "| --- | --- | --- | --- |"])
+    fid_cards = _collect_fidelity_cards(ledger)
+    lines.extend(["## 8. Physics Fidelity & Validity Boundaries", ""])
+    if fid_cards:
+        lines.extend(["| Domain | Fidelity Level | Method | Valid Regime | Primary Limitations |", "| --- | --- | --- | --- | --- |"])
+        for fc in fid_cards:
+            lim = "; ".join(str(x) for x in (fc.get("limitations") or [])[:2])
+            lines.append(
+                f"| {fc.get('title', fc.get('domain'))} | `{fc.get('level', '—')}` | {fc.get('method', '—')} | {fc.get('regime', '—')} | {lim or '—'} |"
+            )
+    else:
+        app_bound = ((ledger.get("applicability") or {}).get("fidelity_boundary")) or "Conceptual design screening only; native solver evidence required before detail design."
+        lines.append(f"- **Applicability Boundary**: {app_bound}")
+    lines.append("")
+
+    lines.extend(["## 9. SHA-256 Artifact Evidence Provenance", "", "| Path / Artifact | Kind | SHA-256 | Size (B) |", "| --- | --- | --- | --- |"])
     for item in manifest_entries:
         lines.append(f"| `{item.get('archive_path') or item.get('artifact_ref')}` | `{item.get('kind')}` | `{item.get('sha256')}` | `{item.get('size_bytes', '—')}` |")
     lines.append("")
@@ -314,8 +439,25 @@ def render_html_report(
         _svg_cg(ledger.get("weight_balance"), ledger.get("loads_weight")),
         _svg_pareto(ledger.get("tradeoff")),
         _svg_payload_range(ledger.get("performance")),
+        _svg_glider_polar(ledger.get("performance")),
+        _svg_heli_power(ledger.get("performance")),
     ]
     charts_html = "\n".join(s for s in svgs if s)
+    fid_cards = _collect_fidelity_cards(ledger)
+    fid_rows = "\n".join(
+        f"<tr><td><strong>{html.escape(str(fc.get('title', fc.get('domain'))))}</strong><br/><code>{html.escape(str(fc.get('level', '')))}</code></td>"
+        f"<td>{html.escape(str(fc.get('method', '')))}</td>"
+        f"<td>{html.escape(str(fc.get('regime', '')))}</td>"
+        f"<td>{html.escape('; '.join(str(x) for x in (fc.get('limitations') or [])))}</td></tr>"
+        for fc in fid_cards
+    )
+    fid_section = (
+        f"<h2>Physics Fidelity &amp; Validity Boundaries</h2>"
+        f"<table><thead><tr><th>Domain / Level</th><th>Method</th><th>Valid Regime</th><th>Known Limitations</th></tr></thead>"
+        f"<tbody>{fid_rows}</tbody></table>"
+        if fid_rows
+        else ""
+    )
     prov_rows = "\n".join(
         f"<tr><td><code>{html.escape(str(e.get('archive_path') or e.get('artifact_ref')))}</code></td>"
         f"<td>{html.escape(str(e.get('kind', '')))}</td>"
@@ -335,7 +477,7 @@ def render_html_report(
   .chart {{ width: 100%; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 6px; box-sizing: border-box; }}
   .ctitle {{ font-size: 11px; font-weight: 600; fill: #334155; }}
   table {{ width: 100%; border-collapse: collapse; margin: 12px 0; background: #ffffff; font-size: 13px; }}
-  th, td {{ border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; }}
+  th, td {{ border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; vertical-align: top; }}
   th {{ background: #f1f5f9; }}
   pre {{ background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 14px; overflow-x: auto; font-size: 12.5px; white-space: pre-wrap; }}
   code {{ font-family: ui-monospace, SFMono-Regular, monospace; font-size: 12px; }}
@@ -345,6 +487,7 @@ def render_html_report(
   <h1>Design Review Report — {html.escape(project_name)}</h1>
   <p>Project <code>{html.escape(project_id)}</code> · Ledger <code>v{ledger.get('version', 0)}</code> · Zero-recomputation immutable evidence bundle.</p>
   {'<h2>Engineering Decision Charts</h2><div class="charts">' + charts_html + '</div>' if charts_html else ''}
+  {fid_section}
   <h2>Full Engineering Summary (Markdown Source)</h2>
   <pre>{html.escape(markdown_text)}</pre>
   <h2>SHA-256 Evidence Provenance</h2>

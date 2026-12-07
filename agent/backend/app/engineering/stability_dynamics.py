@@ -8,6 +8,7 @@ import numpy as np
 from scipy.linalg import eig
 
 from .builtin_priors import method_cards
+from .fidelity import fidelity_card
 from .sizing import G
 
 
@@ -329,4 +330,5 @@ def analyze_dynamics(buildup: dict[str, Any] | None, wb: dict[str, Any] | None =
         "lateral_directional": lat,
         "trim": trim,
         "priors": method_cards("prior.mil_f_8785c.flying_qualities"),
+        "fidelity": fidelity_card("dynamics_4dof"),
     }

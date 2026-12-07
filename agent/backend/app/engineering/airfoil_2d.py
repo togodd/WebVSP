@@ -8,6 +8,7 @@ import aerosandbox as asb
 import numpy as np
 
 from .builtin_priors import method_cards
+from .fidelity import fidelity_card
 
 
 def _build_airfoil(spec: dict[str, Any]) -> tuple[asb.Airfoil, str]:
@@ -67,8 +68,15 @@ def analyze_airfoil_2d(request: dict[str, Any], buildup: dict[str, Any] | None =
     model_size = str(request.get("model_size", "large"))
 
     af, label = _build_airfoil(request)
+    # NeuralFoil requires 8 CST weights per side; convert non-8 KulfanAirfoil via coordinates cleanly
+    af_nf = (
+        af.to_airfoil()
+        if isinstance(af, asb.KulfanAirfoil)
+        and (len(af.upper_weights) != 8 or len(af.lower_weights) != 8)
+        else af
+    )
     alphas = np.linspace(alpha_min, alpha_max, alpha_points)
-    aero = af.get_aero_from_neuralfoil(
+    aero = af_nf.get_aero_from_neuralfoil(
         alpha=alphas, Re=reynolds, mach=mach, model_size=model_size,
     )
     cl = np.asarray(aero["CL"], dtype=float)
@@ -77,7 +85,7 @@ def analyze_airfoil_2d(request: dict[str, Any], buildup: dict[str, Any] | None =
     conf = np.asarray(aero["analysis_confidence"], dtype=float)
 
     # Zero-alpha properties via dedicated evaluation so alpha=0 is exact even if not in grid
-    aero0 = af.get_aero_from_neuralfoil(alpha=0.0, Re=reynolds, mach=mach, model_size=model_size)
+    aero0 = af_nf.get_aero_from_neuralfoil(alpha=0.0, Re=reynolds, mach=mach, model_size=model_size)
     cl0 = float(np.asarray(aero0["CL"]).ravel()[0])
     cd0_2d = float(np.asarray(aero0["CD"]).ravel()[0])
     cm0 = float(np.asarray(aero0["CM"]).ravel()[0])
@@ -190,4 +198,5 @@ def analyze_airfoil_2d(request: dict[str, Any], buildup: dict[str, Any] | None =
         "coupling_3d": coupling_3d,
         "warnings": warnings,
         "priors": method_cards("prior.neuralfoil.2d_to_3d_clmax"),
+        "fidelity": fidelity_card("airfoil_neuralfoil"),
     }

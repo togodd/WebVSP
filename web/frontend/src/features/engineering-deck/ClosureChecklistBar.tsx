@@ -42,11 +42,11 @@ const VEHICLE_CLASSES: Array<{ value: VehicleClass; zh: string; en: string }> = 
   { value: 'uav', zh: '固定翼无人机 (UAV)', en: 'Fixed-Wing UAV' },
   { value: 'transport', zh: '亚音速运输机 (Transport)', en: 'Subsonic Transport' },
   { value: 'evtol', zh: '电动垂直起降 (eVTOL)', en: 'eVTOL' },
-  { value: 'glider', zh: '滑翔机 (Glider · 边界外)', en: 'Glider (Out of Scope)' },
-  { value: 'helicopter', zh: '直升机 (Helicopter · 边界外)', en: 'Helicopter (Out of Scope)' },
+  { value: 'glider', zh: '无动力滑翔机 (Glider · C4)', en: 'Unpowered Glider (C4)' },
+  { value: 'helicopter', zh: '直升机/旋翼 (Helicopter · C4)', en: 'Helicopter / Rotorcraft (C4)' },
+  { value: 'supersonic', zh: '超音速固定翼 (Supersonic · C4)', en: 'Supersonic Fixed-Wing (C4)' },
+  { value: 'hybrid', zh: '油电混动固定翼 (Hybrid · C4)', en: 'Hybrid-Electric Fixed-Wing (C4)' },
   { value: 'airship', zh: '飞艇 (Airship · 边界外)', en: 'Airship (Out of Scope)' },
-  { value: 'supersonic', zh: '超音速 (Supersonic · 边界外)', en: 'Supersonic (Out of Scope)' },
-  { value: 'hybrid', zh: '混动 (Hybrid · 边界外)', en: 'Hybrid (Out of Scope)' },
   { value: 'custom', zh: '自定义 (Custom · 边界外)', en: 'Custom (Out of Scope)' },
 ]
 
@@ -190,6 +190,13 @@ export function ClosureChecklistBar() {
               ? '（OpenVSP 3D 几何建模、VSPAERO 原生流场/气动分析及 2D 翼型模块仍可独立使用）'
               : ' (OpenVSP 3D CAD, native VSPAERO aerodynamics, and 2D airfoil tools remain available.)'}
           </span>
+        </div>
+      )}
+
+      {applicability && applicability.applicable && (applicability.warnings?.length ?? 0) > 0 && (
+        <div className="applicability-warn" data-testid="applicability-warn-banner">
+          <strong>{zh ? '边界提示：' : 'Validity Notice: '}</strong>
+          <span>{applicability.warnings!.join(' · ')}</span>
         </div>
       )}
     </div>

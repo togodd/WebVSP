@@ -25,6 +25,7 @@ import { parseHistory, parsePolar, type HistoryCase, type Polar } from '../../vi
 import { useViewer } from '../../viewer/store'
 import { ClosureChecklistBar } from './ClosureChecklistBar'
 import { downloadChartContainerSvg, downloadCsv } from './deckExport'
+import { FidelityDisclosure } from './FidelityDisclosure'
 import { ProvenanceBadge } from './ProvenanceBadge'
 
 function fmtVal(v: unknown, unit = ''): string {
@@ -621,6 +622,7 @@ export function ConstraintsPolarPane() {
                   : 'Run a VSPAERO sweep or open an .adb result to display the measured drag polar.'}
               </div>
             )}
+            <FidelityDisclosure fidelity={ledger?.buildup?.fidelity} zh={zh} compact />
           </div>
 
           {historyCases.length > 0 && (

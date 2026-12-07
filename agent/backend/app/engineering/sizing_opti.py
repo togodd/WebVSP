@@ -9,6 +9,7 @@ import casadi as ca
 import numpy as np
 
 from .sizing import G, _flight, _resolve_wave_drag, source_cards
+from .fidelity import fidelity_card
 
 
 def _effective_tsfc_kg_n_hr(
@@ -350,4 +351,5 @@ def pareto_tradeoff(study: dict[str, Any], buildup: dict[str, Any] | None = None
         "pareto_front": sampled, "top_candidates": top_candidates,
         "sensitivity": sens, "rank_flip_assumptions": rank_flip,
         "priors": source_cards(),
+        "fidelity": fidelity_card("pareto_tradeoff"),
     }
