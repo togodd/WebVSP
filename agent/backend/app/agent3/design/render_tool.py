@@ -1,5 +1,5 @@
 """Four engineering views rendered from frozen native tessellation."""
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import Field, field_validator, model_validator
 from .common import Identifier, Number, Strict, _descriptor, _result
@@ -11,6 +11,7 @@ class Annotations(Strict):
     silhouette_view: Literal['top_ortho', 'side_ortho', 'front_ortho'] | None = None
     cg: tuple[Number, Number, Number] | None = None
     neutral_point: tuple[Number, Number, Number] | None = None
+    focus_geoms: list[str] | None = Field(default=None, max_length=12)
 
     @field_validator("cg", "neutral_point", mode="before")
     @classmethod
@@ -32,6 +33,7 @@ class RenderReceipt(Strict):
     length_unit: str
     warnings: list[str] = Field(default_factory=list, max_length=16)
     view_type: Literal['top_ortho', 'side_ortho', 'front_ortho'] | None = None
+    geometry_audit: dict[str, Any] | None = None
     image: NativeProduct
 
     @model_validator(mode='after')
@@ -47,8 +49,13 @@ def execute(tools, args: RenderInput):
     from app.agent3.media import _image_info
     from .validation import _invalid_host
     source = tools.project_snapshot(args.snapshot_ref)
-    receipt = tools.browser('render_views', {**tools.payload(source), 'model_name': tools.snapshot_label(source),
-        'annotations': args.annotations.model_dump(exclude_none=True)}, RenderReceipt)
+    label = tools.snapshot_label(source)
+    receipt = tools.browser('render_views', {
+        **tools.payload(source),
+        'snapshot_ref': source.id,
+        'model_name': label,
+        'annotations': args.annotations.model_dump(exclude_none=True),
+    }, RenderReceipt)
     if receipt.snapshot_sha256 != source.content_hash or receipt.length_unit != args.annotations.length_unit:
         raise _invalid_host(detail='View source hash or units differ')
     if receipt.view_type != args.annotations.silhouette_view:
@@ -57,11 +64,34 @@ def execute(tools, args: RenderInput):
     mime, width, height = _image_info(data)
     if mime != 'image/png' or (width, height) != (receipt.width, receipt.height):
         raise _invalid_host(detail='Invalid engineering view PNG dimensions')
-    artifact = tools.save('engineering_views_png', data, {'source_ref': source.id, 'snapshot_sha256': source.content_hash,
+    audit = receipt.geometry_audit if isinstance(receipt.geometry_audit, dict) else None
+    part_names = list(audit.get('part_names') or [])[:16] if audit else []
+    part_count = int(audit.get('part_count', len(part_names))) if audit else None
+    model_identity = {
+        'snapshot_ref': source.id,
+        'label': label,
+        'snapshot_sha256': source.content_hash,
+        'short_sha': source.content_hash[:8],
+        **({'part_count': part_count, 'part_names': part_names} if part_count is not None else {}),
+    }
+    artifact = tools.save('engineering_views_png', data, {
+        'source_ref': source.id, 'snapshot_sha256': source.content_hash, 'model_label': label,
         'annotations': args.annotations.model_dump(exclude_none=True), 'name': 'engineering-views.png',
-        'view_type': receipt.view_type, 'bounds': receipt.bounds, 'length_unit': receipt.length_unit}, source.id)
-    return _result('Rendered native top/side/front/isometric views', {'snapshot_sha256': source.content_hash,
+        'view_type': receipt.view_type, 'bounds': receipt.bounds, 'length_unit': receipt.length_unit,
+    }, source.id)
+    summary = f"Rendered native 4-view PNG for model '{label}' (snapshot_ref={source.id}, sha={source.content_hash[:8]})"
+    if audit:
+        n_det = len(audit.get('detached_parts') or [])
+        n_asym = len(audit.get('asymmetry_warnings') or [])
+        if n_det or n_asym:
+            summary += f" — AUDIT FLAGS: {n_det} detached, {n_asym} asymmetric single-sided part(s)"
+    return _result(summary, {
+        'model_identity': model_identity,
+        'snapshot_ref': source.id,
+        'snapshot_sha256': source.content_hash,
         'view_image': _descriptor(artifact), 'width': width, 'height': height, 'bounds': receipt.bounds,
         'grid_spacing': receipt.grid_spacing, 'length_unit': receipt.length_unit,
         'warnings': receipt.warnings,
-        'annotation_scope': 'CG/NP markers are supplied coordinates, not inferred stability or mass results.'}, effect='committed')
+        **({'geometry_audit': audit} if audit is not None else {}),
+        'annotation_scope': 'CG/NP markers are supplied coordinates, not inferred stability or mass results.',
+    }, effect='committed')

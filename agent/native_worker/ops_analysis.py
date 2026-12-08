@@ -1,6 +1,7 @@
 """Non-VSPAERO native OpenVSP analyses and CAD exports with 100% browser parity."""
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 from typing import Any
@@ -496,13 +497,56 @@ def run_generic_analysis(snapshot_sha: str, options: dict[str, Any], workdir: Pa
         if raw_settings and kind != "parasite_drag":
             raise ValueError(f"options.settings is only supported for parasite_drag (use options.inputs for {kind})")
         expected_parasite_flow: dict[str, float] = {}
+        wave_sref_override: float | None = None
+        if kind == "wave_drag" and raw_inputs:
+            sref_spec = raw_inputs.pop("Sref", None)
+            ref_flag_spec = raw_inputs.pop("RefFlag", None)
+            if sref_spec is not None:
+                vals = sref_spec.get("values") if isinstance(sref_spec, dict) else None
+                if not isinstance(vals, list) or len(vals) != 1 or not isinstance(vals[0], (int, float)) or isinstance(vals[0], bool):
+                    raise ValueError("WaveDrag Sref must be a single positive finite number")
+                sref_v = float(vals[0])
+                if not math.isfinite(sref_v) or not (0.001 <= sref_v <= 1e12):
+                    raise ValueError(f"WaveDrag Sref out of native bounds [0.001, 1e12]: {sref_v}")
+                wd_cont = vsp.FindContainer("WaveDragSettings", 0)
+                if not wd_cont:
+                    raise ValueError("WaveDragSettings container not found in native OpenVSP model")
+                ref_flag_val = 0
+                if ref_flag_spec is not None:
+                    rf_vals = ref_flag_spec.get("values") if isinstance(ref_flag_spec, dict) else None
+                    if not isinstance(rf_vals, list) or len(rf_vals) != 1 or int(rf_vals[0]) != 0:
+                        raise ValueError("Explicit WaveDrag Sref requires RefFlag=0 (MANUAL_REF)")
+                rf_pid = vsp.FindParm(wd_cont, "RefFlag", "WaveDrag")
+                if rf_pid:
+                    vsp.SetParmVal(rf_pid, float(ref_flag_val))
+                    vsp.Update()
+                sref_pid = vsp.FindParm(wd_cont, "Sref", "WaveDrag")
+                if not sref_pid:
+                    raise ValueError("WaveDragSettings.WaveDrag.Sref parameter not found")
+                vsp.SetParmVal(sref_pid, sref_v)
+                vsp.Update()
+                obs_sref = float(vsp.GetParmVal(sref_pid))
+                if not math.isclose(obs_sref, sref_v, rel_tol=1e-6, abs_tol=1e-6):
+                    raise ValueError(f"WaveDrag Sref readback mismatch: requested {sref_v}, got {obs_sref}")
+                wave_sref_override = sref_v
+            elif ref_flag_spec is not None:
+                rf_vals = ref_flag_spec.get("values") if isinstance(ref_flag_spec, dict) else None
+                if isinstance(rf_vals, list) and len(rf_vals) == 1:
+                    wd_cont = vsp.FindContainer("WaveDragSettings", 0)
+                    rf_pid = vsp.FindParm(wd_cont, "RefFlag", "WaveDrag") if wd_cont else ""
+                    if rf_pid:
+                        vsp.SetParmVal(rf_pid, float(int(rf_vals[0])))
+                        vsp.Update()
         if kind == "parasite_drag" and (raw_settings or raw_inputs):
             # Merge options.inputs scalars into validation view so neither inputs nor settings bypasses mode/Mach checks.
             merged_pd: dict[str, Any] = {}
             for k, spec in raw_inputs.items():
                 if isinstance(spec, dict) and isinstance(spec.get("values"), list) and len(spec["values"]) == 1:
                     merged_pd[k] = spec["values"][0]
-            merged_pd.update(raw_settings)
+            for k, val in raw_settings.items():
+                if k in merged_pd and merged_pd[k] != val:
+                    raise ValueError(f"Conflicting settings/inputs for {k}")
+                merged_pd[k] = val
             if "Vinf" in merged_pd and "Mach" in merged_pd:
                 raise ValueError("Provide either Vinf or Mach in parasite_drag settings/inputs, not both")
             mode_val = merged_pd.get("FreestreamPropChoice")
@@ -521,6 +565,28 @@ def run_generic_analysis(snapshot_sha: str, options: dict[str, Any], workdir: Pa
                 raw_settings["FreestreamPropChoice"] = int(mode_val)
             else:
                 mode_val = int(mode_val)
+            if mode_val < 0 or mode_val > 5:
+                raise ValueError("Invalid FreestreamPropChoice (0..5)")
+            required_by_mode = {
+                2: ("Pressure", "Density"),
+                3: ("Pressure", "Temperature"),
+                4: ("Density", "Temperature"),
+                5: ("Re_L", "Mach"),
+            }
+            for req_key in required_by_mode.get(mode_val, ()):
+                if req_key not in merged_pd:
+                    raise ValueError(f"FreestreamPropChoice={mode_val} requires explicit {req_key}")
+            if mode_val == 5:
+                inactive = ("Vinf", "Altitude", "Density", "Temperature", "Pressure", "DynaVisc")
+            elif mode_val < 2:
+                inactive = ("Re_L", "Density", "Temperature", "Pressure", "DynaVisc")
+            else:
+                inactive = ("Altitude", "Re_L", *(k for k in ("Density", "Temperature", "Pressure") if k not in required_by_mode[mode_val]))
+            for inact in inactive:
+                if inact in merged_pd:
+                    raise ValueError(f"{inact} is inactive in FreestreamPropChoice={mode_val}; select a matching freestream mode")
+            if mode_val in (0, 1) and merged_pd.get("AltLengthUnit") == 1 and "Altitude" not in merged_pd:
+                raise ValueError("Explicit AltLengthUnit=1 in ISA mode requires Altitude (in meters) to avoid OpenVSP's 20,000 default")
             if "Mach" in raw_settings and mode_val != 5:
                 mach_v = float(raw_settings.pop("Mach"))
                 raw_settings["Vinf"] = mach_v
@@ -538,6 +604,10 @@ def run_generic_analysis(snapshot_sha: str, options: dict[str, Any], workdir: Pa
                 expected_parasite_flow["FC_Sref"] = float(merged_pd["Sref"])
             if "Density" in merged_pd:
                 expected_parasite_flow["FC_Rho"] = float(merged_pd["Density"])
+            if "Altitude" in merged_pd and mode_val in (0, 1):
+                expected_parasite_flow["FC_Alt"] = float(merged_pd["Altitude"])
+            if "Re_L" in merged_pd and mode_val == 5:
+                expected_parasite_flow["Re_L"] = float(merged_pd["Re_L"])
         if kind == "blade_element":
             prop_spec = raw_inputs.get("PropID")
             if not isinstance(prop_spec, dict) or prop_spec.get("type") != "string" or len(prop_spec.get("values") or []) != 1:
@@ -576,7 +646,14 @@ def run_generic_analysis(snapshot_sha: str, options: dict[str, Any], workdir: Pa
             wd_cont = vsp.FindContainer("WaveDragSettings", 0)
             sref_pid = vsp.FindParm(wd_cont, "Sref", "WaveDrag") if wd_cont else ""
             if sref_pid:
-                eff_inputs["NativeReferenceArea"] = [float(vsp.GetParmVal(sref_pid))]
+                obs_sref = float(vsp.GetParmVal(sref_pid))
+                eff_inputs["NativeReferenceArea"] = [obs_sref]
+                if wave_sref_override is not None:
+                    eff_inputs["SrefOverridden"] = [1]
+                    if not math.isclose(obs_sref, wave_sref_override, rel_tol=1e-6, abs_tol=1e-6):
+                        raise ValueError(
+                            f"WaveDrag Sref post-run mismatch: requested {wave_sref_override}, OpenVSP used {obs_sref}"
+                        )
         results = collect_result_tree(res_id)
         if not results["objects"] or all(not obj["fields"] for obj in results["objects"]):
             raise ValueError("Native analysis returned no inspectable fields")

@@ -192,7 +192,52 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
   } else {
     await call('liveAnalysisDefaults', analysis)
     const names = await call<string[]>('liveAnalysisInputNames', analysis)
+    const requestedParasiteMach =
+      options.analysis === 'parasite_drag'
+        ? (options.settings?.Mach ?? (options.inputs?.Mach?.values?.[0] as number | undefined))
+        : undefined
     const override = await nativeInputOverrides(options, names, name => call<number>('liveAnalysisInputType', analysis, name))
+    let waveSrefOverride: number | null = null
+    if (options.analysis === 'wave_drag') {
+      const srefBinding = override.Sref
+      const refFlagBinding = override.RefFlag
+      delete override.Sref
+      delete override.RefFlag
+      if (srefBinding) {
+        const val = srefBinding.values?.[0]
+        if (typeof val !== 'number' || !finite(val) || val < 0.001 || val > 1e12) {
+          throw new Error(`WaveDrag Sref out of native bounds [0.001, 1e12]: ${String(val)}`)
+        }
+        if (refFlagBinding && refFlagBinding.values?.[0] !== 0) {
+          throw new Error('Explicit WaveDrag Sref requires RefFlag=0 (MANUAL_REF)')
+        }
+        const api = createModelQueries(call).api
+        const settings = await api<string>('FindContainer', 'Si', 'WaveDragSettings', 0)
+        if (!settings) throw new Error('WaveDragSettings container not found in native OpenVSP model')
+        const rfPid = await call<string>('liveParmFind', settings, 'WaveDrag\x1fRefFlag')
+        if (rfPid) {
+          await call('liveParmSetById', rfPid, '', 0)
+          await call('liveUpdate')
+        }
+        const srefPid = await call<string>('liveParmFind', settings, 'WaveDrag\x1fSref')
+        if (!srefPid) throw new Error('WaveDragSettings.WaveDrag.Sref parameter not found')
+        await call('liveParmSetById', srefPid, '', val)
+        await call('liveUpdate')
+        const obs = await call<number>('liveParmGet', settings, 'WaveDrag\x1fSref')
+        if (!finite(obs) || Math.abs(obs - val) > 1e-6 * Math.max(1, Math.abs(val))) {
+          throw new Error(`WaveDrag Sref readback mismatch: requested ${val}, got ${obs}`)
+        }
+        waveSrefOverride = val
+      } else if (refFlagBinding && typeof refFlagBinding.values?.[0] === 'number') {
+        const api = createModelQueries(call).api
+        const settings = await api<string>('FindContainer', 'Si', 'WaveDragSettings', 0)
+        const rfPid = settings ? await call<string>('liveParmFind', settings, 'WaveDrag\x1fRefFlag') : ''
+        if (rfPid) {
+          await call('liveParmSetById', rfPid, '', refFlagBinding.values[0])
+          await call('liveUpdate')
+        }
+      }
+    }
     if (options.mode_id) {
       if ('ModeID' in override || 'UseModeFlag' in override)
         throw new Error('Provide native Mode through mode_id or typed inputs')
@@ -240,14 +285,21 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
     if (options.analysis === 'wave_drag') {
       const api = createModelQueries(call).api
       const settings = await api<string>('FindContainer', 'Si', 'WaveDragSettings', 0)
-      inputs.NativeReferenceArea = [await call<number>('liveParmGet', settings, 'WaveDrag\x1fSref')]
+      const obs = await call<number>('liveParmGet', settings, 'WaveDrag\x1fSref')
+      inputs.NativeReferenceArea = [obs]
+      if (waveSrefOverride !== null) {
+        inputs.SrefOverridden = [1]
+        if (!finite(obs) || Math.abs(obs - waveSrefOverride) > 1e-6 * Math.max(1, Math.abs(waveSrefOverride))) {
+          throw new Error(`WaveDrag Sref post-run mismatch: requested ${waveSrefOverride}, OpenVSP used ${obs}`)
+        }
+      }
     }
     results = await call<NonNullable<IsolatedNativeAnalysis['results']>>('liveResultTree', root)
     if (results.root !== root || !results.objects.length || results.objects.every(item => !item.fields.length)) throw new Error('Native analysis returned no inspectable fields')
     if (options.analysis === 'parasite_drag') {
       const rootResult = results.objects.find(item => item.id === root)
       if (!rootResult) throw new Error('Missing ParasiteDrag root result')
-      verifyParasiteFlow(override, rootResult.fields)
+      verifyParasiteFlow(override, rootResult.fields, typeof requestedParasiteMach === 'number' ? requestedParasiteMach : undefined)
     }
     if (options.analysis === 'geometry_check' && results.objects.some(item => item.fields.some(field => field.name === 'ResultsVec' && Array.isArray(field.value) && !field.value.length))) {
       throw new Error('GeometryAnalysis has no configured interference cases; no geometry checks were performed. Configure native check cases before retrying.')

@@ -26,7 +26,7 @@ def _capabilities(model_id: str) -> list[str]:
     result = ["chat", "tools"]
     if re.search(r"(^|[-/:])(?:r1|o[134])(?:$|[-:])|reasoning|deepseek-v4", value):
         result.append("reasoning")
-    if re.search(r"(^|[-/])vl|vision|gpt-4o|gpt-5|claude|gemini", value):
+    if re.search(r"(^|[-/])vl|vision|gpt-4o|gpt-5|gpt-6|claude|gemini|deepseek-v4\.1-flash|hy4-flash|glm-5\.3-flash|qwen3\.8-flash", value):
         result.append("vision")
     return result
 

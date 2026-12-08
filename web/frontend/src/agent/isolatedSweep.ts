@@ -27,11 +27,26 @@ export async function snapshotVspaeroMeta(bytes: Uint8Array, options: WorkerOpti
   return result.vspaero
 }
 
-export async function renderIsolatedViews(snapshot: Snapshot, annotations: import('../viewport/renderEngineeringViews').ViewAnnotations, options: WorkerOptions = {}) {
+export async function renderIsolatedViews(
+  snapshot: Snapshot,
+  annotations: import('../viewport/renderEngineeringViews').ViewAnnotations,
+  options: WorkerOptions & { snapshotRef?: string; modelLabel?: string } = {},
+) {
   const preview = await previewIsolatedDesign(snapshot, options)
   options.signal?.throwIfAborted()
+  const partNames: string[] = Array.from({ length: preview.meshes.length }, (_, idx) => `Part ${idx + 1}`)
+  for (const gm of preview.geometry_meshes ?? []) {
+    if (typeof gm.mesh_index === 'number' && gm.mesh_index >= 0 && gm.mesh_index < partNames.length && gm.name) {
+      partNames[gm.mesh_index] = gm.name
+    }
+  }
   const { renderEngineeringViews } = await import('../viewport/renderEngineeringViews')
-  return { ...await renderEngineeringViews(preview.meshes, annotations, 512, preview.control_outlines),
+  const provenance = {
+    snapshot_ref: options.snapshotRef,
+    model_label: options.modelLabel || snapshot.name || undefined,
+    snapshot_sha256: preview.snapshotSha256,
+  }
+  return { ...await renderEngineeringViews(preview.meshes, annotations, 512, preview.control_outlines, [], partNames, provenance),
     snapshot_sha256: preview.snapshotSha256, warnings: preview.warnings }
 }
 

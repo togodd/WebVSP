@@ -102,17 +102,15 @@ Pass `vsp_analyze`'s returned `evidence_map` directly:
 
 ### Recommended Minimal-Turn Closed Loop (5–7 tool calls total)
 1. `design_ledger(action="airfoil")` + `workspace(action="freeze_blank")` (parallel)
-2. `design_ledger(action="tradeoff")` or `"screen"` (optional quantitative sizing)
-3. `vsp_python` (ONE `with vk.batch():` script building all geoms + CST airfoil + controls + mass + `vk.configure_vspaero`)
-4. `vsp_analyze(analyses=["comp_mass", "parasite_drag", "vspaero_sweep", "vspaero_stability"], ...)` (ONE parallel batch!)
-   *(Tip on CG alignment & budget: `buildup` requires all 3 axes `Xcg, Ycg, Zcg` of `vspaero_sweep` to match `comp_mass` CG within `1e-4`—high/low wings have non-zero `Zcg`! Do **not** burn repeated 4-analysis batches nudging wing X by 0.1 m; instead, once the layout/mass CG is reasonable, run **one** cheap 2-analysis call `vsp_analyze(analyses=["vspaero_sweep", "vspaero_stability"])` on the **same** `snapshot_ref` with exact `Xcg, Ycg, Zcg` from `comp_mass` and reuse the existing `comp_mass` + `parasite_drag` evidence.)*
-5. `design_ledger(action="update")` (baseline + mission + load_cases) → `design_ledger(action="buildup", include_dynamics=true, loads=...)`
-6. `workspace(action="save_candidate", candidate_ref=..., path="/work/<name>.vsp3")` (+ optional `vsp_inspect(action="render")` self-check)
-Do **not** call `tool_contract` or `python_api` upfront—all keys above are exact and validated.
+2. `design_ledger(action="tradeoff")` or `"screen"` (optional sizing)
+3. `vsp_python` (ONE `with vk.batch():` script: geoms + CST airfoil + controls + mass + `vk.configure_vspaero`)
+4. `vsp_analyze(analyses=["comp_mass","parasite_drag","vspaero_sweep","vspaero_stability"], ...)` (ONE parallel batch! If `buildup` flags CG mismatch, rerun ONLY `["vspaero_sweep","vspaero_stability"]` on the **same** `snapshot_ref` with exact `comp_mass` `Xcg/Ycg/Zcg` and reuse `comp_mass`/`parasite_drag` refs.)
+5. `design_ledger(action="update")` → `design_ledger(action="buildup", include_dynamics=true, loads=...)`
+6. `workspace(action="save_candidate", candidate_ref=..., path="/work/<name>.vsp3")` (+ `vsp_render` self-check)
+Do **not** call `tool_contract` or `python_api` upfront—all keys above are exact.
 
 ## 2. Single-Call Parallel `vsp_analyze` Multi-Modality Batch
 
-Run all four native analyses in **one parallel call** on the same frozen snapshot (reusing the snapshot hash):
 ```json
 {
   "snapshot_ref": "<candidate_ref>",
@@ -121,48 +119,36 @@ Run all four native analyses in **one parallel call** on the same frozen snapsho
     "analysis": "vspaero_sweep",
     "conditions": {"alpha_start_deg": -2.0, "alpha_end_deg": 6.0, "alpha_points": 5},
     "settings": {
-      "GeomSet": -1, "ThinGeomSet": 3, "RefFlag": 0,
-      "Sref": 14.0, "bref": 11.2, "cref": 1.25,
-      "Xcg": 2.4, "Ycg": 0.0, "Zcg": 0.0,
-      "Vinf": 85.0, "Rho": 0.90925, "MachStart": 0.2588, "ReCref": 6.2e6,
-      "WakeNumIter": 12
+      "GeomSet": -1, "ThinGeomSet": 3, "RefFlag": 0, "Sref": 14.0, "bref": 11.2, "cref": 1.25,
+      "Xcg": 2.4, "Ycg": 0.0, "Zcg": 0.0, "Vinf": 85.0, "Rho": 0.90925, "MachStart": 0.2588,
+      "ReCref": 6.2e6, "WakeNumIter": 12
     },
     "mass": {"length_unit": "m", "mass_mode": "stored", "stored_mass_unit": "kg"}
   },
   "batch_options": {
-    "parasite_drag": {
-      "settings": {
-        "LengthUnit": 2, "VelocityUnit": 1, "AltLengthUnit": 1,
-        "FreestreamPropChoice": 0, "Vinf": 85.0, "Altitude": 3000.0,
-        "Sref": 14.0, "RefFlag": 0, "GeomSet": 0
-      }
-    },
-    "vspaero_stability": {
-      "conditions": {"alpha_start_deg": 0.0, "alpha_end_deg": 2.0, "alpha_points": 2}
-    }
+    "parasite_drag": {"settings": {"LengthUnit": 2, "VelocityUnit": 1, "AltLengthUnit": 1, "FreestreamPropChoice": 0, "Vinf": 85.0, "Altitude": 3000.0, "Sref": 14.0, "RefFlag": 0, "GeomSet": 0}},
+    "vspaero_stability": {"conditions": {"alpha_start_deg": 0.0, "alpha_end_deg": 2.0, "alpha_points": 2}}
   }
 }
 ```
-**Critical SI & VSPAERO VLM rules**:
-- Compute ISA `(Rho, a, mu)` at `Altitude` (using standard `math` formulas in `vsp_python`) so `vspaero_sweep` `Vinf`, `Rho`, `MachStart = Vinf / a`, and `ReCref = Rho * Vinf * cref / mu` match `parasite_drag`'s US76 ISA (`AltLengthUnit=1`, `LengthUnit=2`, `VelocityUnit=1`) within 1%, and match `Xcg/Ycg/Zcg` to `comp_mass` CG (or a declared load case CG). If `buildup` reports a CG mismatch, do **not** rebuild in `vsp_python` — simply re-run `vsp_analyze(analyses=["vspaero_sweep", "vspaero_stability"])` on the **same frozen snapshot** with `Xcg/Ycg/Zcg` set to the exact `comp_mass` `mass_properties.cg` and reuse the existing `comp_mass`/`parasite_drag` refs!
-- Avoid thin/thin VLM Kutta-edge intersections and wing-wake impingement on the tail: offset `VTail` root `z` or `x` by ≥ 0.15 m from `HTail`, and place `HTail` clear of the main-wing wake path at cruise/sweep alpha (`z_wake ≈ z_wing - dx * tan(alpha)`, e.g., T-tail/cruciform above wing OR low `HTail` `z ≤ -0.15 m` below a high wing with `alpha_start=-2, alpha_end=6, alpha_points=5`), using `WakeNumIter=12..16` (omitting `NumWakeNodes`).
-- Never page raw `artifact_get(query="data")` chunks after `vsp_analyze`: `vsp_analyze` `digest` + `evidence_map` already contain all summary metrics and artifact refs needed directly by `design_ledger(action="buildup")`.
-- For supersonic cases (`Mach > 1.0`), append `"wave_drag"` to `analyses` with `"batch_options": {"wave_drag": {"inputs": {"Mach": {"type": "double", "values": [1.4]}}}}`.
+**Critical SI & VLM rules**:
+- Match ISA `(Rho, a, mu)` at `Altitude` so `vspaero_sweep` (`Vinf`, `Rho`, `MachStart`, `ReCref`) matches `parasite_drag` (`AltLengthUnit=1, LengthUnit=2, VelocityUnit=1, Altitude=...`) within 1%, and match `Xcg/Ycg/Zcg` to `comp_mass` CG.
+- Avoid thin/thin VLM intersections and wing-wake tail impingement: offset `VTail` root `z`/`x` ≥ 0.15 m from `HTail`, keep `HTail` clear of the wing wake (`z_wake ≈ z_wing - dx*tan(alpha)`), use `WakeNumIter=12..16`, omit `NumWakeNodes`.
+- Never page raw `artifact_get(query="data")` after `vsp_analyze`: `digest` + `evidence_map` already carry summary metrics & refs for `buildup`.
+- Supersonic (`Mach > 1.0`): add `"wave_drag"` with `batch_options.wave_drag.inputs={"Mach":{"type":"double","values":[1.6]},"Sref":{"type":"double","values":[27.87]}}`.
 
-## 3. Programmatic Tool Calling (`vsp_python` + `vk.batch()`) & Visual Self-Check
+## 3. Programmatic Tool Calling (`vsp_python`) & `vsp_render`
 
-Combine CST airfoil application, `with vk.batch():` topology + control surfaces + mass properties + `ModeMgr` + VSPAERO setup (+ optional `vk.trim()`) inside **one** `vsp_python` script. Immediately verify layout/intersections after major topology creation with `vsp_inspect(action="render", snapshot_ref=..., annotations={"length_unit": "m"})` (do not call `knowledge(action="vision")` on rendered snapshots; `vision` is only for external reference images).
+Combine CST airfoil, `with vk.batch():` topology + controls + mass + `ModeMgr` + VSPAERO setup in **one** `vsp_python` call, then run standalone `vsp_render(snapshot_ref=..., annotations={"length_unit": "m"})` (inspect PNG + deterministic `geometry_audit`; never call `knowledge(action="vision")` on rendered snapshots).
 
-### Exact `vspkit` Core Signatures (zero `python_api` probing needed)
-- `vk.batch()` — context manager batching parameter reads/writes into C++ `liveApiBatch`.
-- `vk.add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0, twist_tip_deg=0.0, airfoil=None, sym="xz", x=0, y=0, z=0, rotate_x=0, aspect=None, parent=None, projected_span=None)` → `{"geom_id": ...}` (pass `kulfan_parameters` directly to `airfoil=`).
-- `vk.add_fuselage(name, length, max_width, max_height, x=0, y=0, z=0, nose_type=..., tail_type=..., sections=None, sym="none", parent=None)` → `{"geom_id": ...}`.
-- `vk.add_prop(name, diameter, blades=3, x=0, y=0, z=0, normal=None, rpm=None, ct=None, cp=None, parent=None)` → `{"geom_id": ...}`.
-- `vk.add_control_surface(geom_id, name, u_start=0.2, u_end=0.8, chord_frac=0.25, mode="pitch"|"roll"|"yaw"|"elevon", group_name=None, cs_group=None)` (keep `0.12 <= u_start < u_end <= 0.88`, e.g. aileron `0.55..0.85`, elevator/rudder `0.15..0.85`, to avoid degenerate tip-sliver triangles in VSPAERO VLM).
-- `vk.set_airfoil(geom_id, spec, stations=None)` (`spec` accepts `"naca2412"` or `kulfan_parameters` dict).
-- `vk.set_mass_props(geom_id, mass_kg=None, density=None, mass_area=None, cg=None, shell=None, inertia=None)` (**IMPORTANT**: `cg=(dx, dy, dz)` is in **geometry-local** coordinates relative to that geometry's `(x, y, z)` origin — e.g., on `MainWing` at `x=WING_X`, pass local `cg=(0.35*cref, 0, 0)` NOT `(WING_X+..., 0, ...)`, so `comp_mass` CG stays near 25–30% MAC for positive static margin `CMy_alpha < 0`!).
-- `vk.geometry_set(name, members)` → integer set index (use for `ThinGeomSet`).
-- `vk.configure_vspaero(mode="vlm", GeomSet=-1, ThinGeomSet=<set>, RefFlag=0, Sref=..., bref=..., cref=..., Xcg=..., Ycg=..., Zcg=..., Vinf=..., Rho=..., MachStart=..., ReCref=..., WakeNumIter=16)` (omit `NumWakeNodes` unless explicitly needed; OpenVSP auto-sizes wake nodes cleanly).
-- `vk.add_mode(name, geom_set, thin_geom_set, settings)` / `vk.bind_vspaero_mode(mode_id)` / `vk.add_var_preset(name, settings)` / `vk.add_adv_link(name, inputs, outputs, code)`.
-- `vk.trim(variables, residuals, *, max_evaluations=..., tolerance=...)`.
-- Note: standard `math` ISA formulas work identically in both browser Pyodide and native Sidecar (`ambiance` is also available in the backend/Sidecar environment when running natively).
+### Exact `vspkit` Core Signatures
+- `vk.batch()` — batches Pyodide↔WASM calls into C++ `liveApiBatch`.
+- `vk.add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0, twist_tip_deg=0.0, airfoil=None, sym="xz", x=0, y=0, z=0, rotate_x=0, aspect=None, parent=None, projected_span=None)` → `{"geom_id","tip_le_xyz","tip_te_xyz","bbox",...}`
+- `vk.add_fuselage(name, length, max_width, max_height, x=0, y=0, z=0, nose_type=..., tail_type=..., sections=None, sym="none", parent=None)` → `{"geom_id","bbox",...}`
+- `vk.add_pod(name, length, max_width, x=0, y=0, z=0, sym="none", parent="")` → `{"geom_id","copies","bbox"}` (`sym="xz"` for paired rails/nacelles)
+- `vk.add_prop(name, diameter, blades=3, x=0, y=0, z=0, normal=None, rpm=None, ct=None, cp=None, sym="none", parent="")` → `{"geom_id","copies","bbox",...}`
+- `vk.add_control_surface(geom_id, name, u_start=0.2, u_end=0.8, chord_frac=0.25, mode="pitch"|"roll"|"yaw"|"elevon"|"flaperon", group_name=None, cs_group=None)` (`0.12 <= u_start < u_end <= 0.88`)
+- `vk.set_airfoil(geom_id, spec, stations=None)` (`"naca2412"` or `kulfan_parameters` dict)
+- `vk.set_mass_props(geom_id, mass_kg=None, density=None, mass_area=None, cg=None, shell=None, inertia=None)` (`cg=(dx,dy,dz)` is **geometry-local**, NOT world coords!)
+- `vk.geometry_set(name, members)` → set index; `vk.configure_vspaero(mode="vlm", GeomSet=-1, ThinGeomSet=<set>, RefFlag=0, Sref=..., bref=..., cref=..., Xcg=..., Ycg=..., Zcg=..., Vinf=..., Rho=..., MachStart=..., ReCref=..., WakeNumIter=16)`
+- `vk.add_mode(...)` / `vk.bind_vspaero_mode(...)` / `vk.add_var_preset(...)` / `vk.add_adv_link(...)` / `vk.trim(...)`.

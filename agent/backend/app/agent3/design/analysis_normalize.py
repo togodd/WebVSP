@@ -10,15 +10,62 @@ _MASS_KEYS = frozenset({
 })
 _WAVE_DRAG_INPUTS = frozenset({
     "Mach", "NumSlices", "NumRotSects", "Set", "SymmFlag", "UseModeFlag", "ModeID",
+    "SSFlow_vec", "Sref", "RefFlag",
 })
+_WAVE_DRAG_ALIASES = {
+    "mach": "Mach",
+    "MachStart": "Mach",
+    "MachNumber": "Mach",
+    "sref": "Sref",
+    "ref_area": "Sref",
+    "RefArea": "Sref",
+    "S_ref": "Sref",
+    "ref_flag": "RefFlag",
+    "geom_set": "Set",
+    "GeomSet": "Set",
+    "set": "Set",
+    "num_slices": "NumSlices",
+    "num_rot_sects": "NumRotSects",
+    "symm_flag": "SymmFlag",
+    "use_mode_flag": "UseModeFlag",
+    "mode_id": "ModeID",
+}
+_PARASITE_ALIASES = {
+    "Alt": "Altitude",
+    "alt": "Altitude",
+    "altitude": "Altitude",
+    "alt_m": "Altitude",
+    "Hinf": "Altitude",
+    "sref": "Sref",
+    "ref_area": "Sref",
+    "RefArea": "Sref",
+    "S_ref": "Sref",
+    "vinf": "Vinf",
+    "mach": "Mach",
+    "MachStart": "Mach",
+    "rho": "Density",
+    "Rho": "Density",
+    "geom_set": "GeomSet",
+    "ref_flag": "RefFlag",
+    "length_unit": "LengthUnit",
+    "velocity_unit": "VelocityUnit",
+    "alt_length_unit": "AltLengthUnit",
+}
 _BLADE_ELEMENT_INPUTS = frozenset({"PropID", "BEMFileName", "ExportBEMFlag", "PropIndex"})
 _COND_TO_SETTING = {
     "mach": "MachStart",
+    "mach_start": "MachStart",
+    "machstart": "MachStart",
     "vinf": "Vinf",
+    "v_inf": "Vinf",
     "rho": "Rho",
     "reynolds": "ReCref",
+    "recref": "ReCref",
+    "re_cref": "ReCref",
     "beta_deg": "BetaStart",
     "beta": "BetaStart",
+    "beta_start": "BetaStart",
+    "betastart": "BetaStart",
 }
 _VSPAERO_SETTING_ALIASES = {
     "sref": "Sref",
@@ -105,7 +152,19 @@ def normalize_option_entry(entry: dict[str, Any], analysis_name: str | None = No
                 merged.setdefault(k, v)
             out["settings"] = merged
     if kind == "parasite_drag" and isinstance(out.get("settings"), dict):
-        out["settings"] = {k: v for k, v in out["settings"].items() if k in _PARASITE_ALLOWED}
+        raw_pd = dict(out["settings"])
+        pd_norm: dict[str, Any] = {}
+        for k, v in raw_pd.items():
+            canonical = _PARASITE_ALIASES.get(k, k)
+            pd_norm.setdefault(canonical, v)
+        out["settings"] = pd_norm
+    if kind == "parasite_drag" and isinstance(out.get("inputs"), dict):
+        raw_pd_in = dict(out["inputs"])
+        pd_in_norm: dict[str, Any] = {}
+        for k, v in raw_pd_in.items():
+            canonical = _PARASITE_ALIASES.get(k, k)
+            pd_in_norm.setdefault(canonical, v)
+        out["inputs"] = pd_in_norm
 
     if kind == "blade_element":
         out.pop("settings", None)
@@ -134,19 +193,26 @@ def normalize_option_entry(entry: dict[str, Any], analysis_name: str | None = No
         out["settings"] = s
 
     if kind == "wave_drag":
-        wd_inputs = dict(out.get("inputs") or {})
+        raw_wd_inputs = dict(out.get("inputs") or {})
+        wd_inputs: dict[str, Any] = {}
+        for k, v in raw_wd_inputs.items():
+            key = _WAVE_DRAG_ALIASES.get(k, k)
+            wd_inputs.setdefault(key, _wrap_native_input(v))
         raw_sources: list[dict[str, Any]] = []
         if isinstance(out.get("settings"), dict):
             raw_sources.append(out.pop("settings"))
-        top_extra = {k: out.pop(k) for k in list(out) if k in _TOP_LEVEL_SETTINGS or k in _WAVE_DRAG_INPUTS}
+        top_extra = {
+            k: out.pop(k)
+            for k in list(out)
+            if k in _TOP_LEVEL_SETTINGS or k in _WAVE_DRAG_INPUTS or k in _WAVE_DRAG_ALIASES
+        }
         if top_extra:
             raw_sources.append(top_extra)
         for src in raw_sources:
             for k, v in src.items():
-                key = "Mach" if k == "MachStart" else ("Set" if k == "GeomSet" else k)
+                key = _WAVE_DRAG_ALIASES.get(k, k)
                 if key in _WAVE_DRAG_INPUTS:
                     wd_inputs.setdefault(key, _wrap_native_input(v))
-        wd_inputs = {k: v for k, v in wd_inputs.items() if k in _WAVE_DRAG_INPUTS}
         if wd_inputs:
             out["inputs"] = wd_inputs
 
@@ -197,8 +263,9 @@ def normalize_option_entry(entry: dict[str, Any], analysis_name: str | None = No
                 cond[target_k] = cond.pop(alias_k)
         settings = dict(out.get("settings") or {}) if isinstance(out.get("settings"), dict) else {}
         moved_setting = False
-        for ck, sk in _COND_TO_SETTING.items():
-            if ck in cond and isinstance(cond[ck], (int, float)) and not isinstance(cond[ck], bool):
+        for ck in list(cond):
+            sk = _COND_TO_SETTING.get(ck.lower())
+            if sk and isinstance(cond[ck], (int, float)) and not isinstance(cond[ck], bool):
                 settings.setdefault(sk, float(cond.pop(ck)))
                 moved_setting = True
         if "alpha_deg" in cond and "alpha_start_deg" not in cond:

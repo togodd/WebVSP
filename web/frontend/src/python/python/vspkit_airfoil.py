@@ -78,6 +78,19 @@ def _parse_airfoil_spec(spec):
         if not re.fullmatch(r'[1-6][1-5]0(?:0[1-9]|[1-9][0-9])', digits):
             raise ValueError('Native five-digit profiles require non-reflex NACA codes; use CST/points for reflex')
         return spec, kind, vsp.XS_FIVE_DIGIT, int(digits[3:]) / 100.0, int(digits[0]) * .15, int(digits[1]) * .05
+    m6 = re.fullmatch(r'(6[3-7]A?)[-\s]?(\d)(\d{2})', digits.strip())
+    if m6:
+        series_code, cli_digit, tc_digits = m6.group(1), int(m6.group(2)), int(m6.group(3))
+        if tc_digits < 1:
+            raise ValueError('NACA 6-series thickness must be >= 1%%')
+        spec_dict = {
+            "type": "six_series",
+            "series": series_code,
+            "ideal_cl": cli_digit / 10.0,
+            "tc": tc_digits / 100.0,
+            "a": 0.8 if series_code.endswith("A") else 1.0,
+        }
+        return spec_dict, "six_series", vsp.XS_SIX_SERIES, spec_dict["tc"], spec_dict["ideal_cl"], spec_dict["a"]
     if kind in ("six_series", "naca6") and isinstance(spec, dict):
         return spec, kind, vsp.XS_SIX_SERIES, spec['tc'], spec['ideal_cl'], spec.get('a', 1.)
     if kind in ('cst', 'dat_file', 'points'):

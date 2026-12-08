@@ -43,6 +43,7 @@ def add_control_surface(geom_id, name, u_start=0.2, u_end=0.8, chord_frac=0.25,
     aliases = {
         'elevator': 'pitch', 'aileron': 'roll', 'rudder': 'yaw',
         'flap': 'pitch', 'symmetric': 'pitch', 'antisymmetric': 'roll',
+        'flaperon': 'elevon',
     }
     mode = aliases.get(str(mode).strip().lower(), str(mode).strip().lower())
     if mode not in ('pitch', 'roll', 'yaw', 'elevon'):

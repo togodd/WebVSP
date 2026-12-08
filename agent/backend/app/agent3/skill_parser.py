@@ -17,7 +17,7 @@ FORBIDDEN_SUFFIXES = {
     ".rb", ".go", ".rs", ".c", ".cc", ".cpp", ".jar", ".exe", ".bat",
 }
 KNOWN_PERMISSIONS = {
-    "vsp_inspect", "vsp_edit", "vsp_compare", "vsp_python", "vsp_analyze",
+    "vsp_inspect", "vsp_edit", "vsp_compare", "vsp_python", "vsp_analyze", "vsp_render",
     "workspace", "knowledge", "design_ledger", "ask_user",
 }
 

@@ -11,6 +11,7 @@ from vspkit_bodies import (  # noqa: F401
     _bbox_readback,
     _descendants,
     _direct_children,
+    _mirrored_bbox_readback,
     _xform_readback,
     add_boom,
     add_pod,
@@ -62,6 +63,31 @@ def _wing_panel_parameters(geom_id):
             continue
         panels.setdefault(group, {})[name] = {'id': parm, 'value': _api('GetParmVal')(parm)}
     return panels
+
+
+def _wing_tip_coords(x0, y0, z0, rotate_x_deg, panels, sym):
+    """Compute world-space wingtip LE/TE coordinates of the primary (+span) tip."""
+    div = 2.0 if sym != 'none' else 1.0
+    dx = 0.0
+    dy_local = 0.0
+    dz_local = 0.0
+    for row in panels:
+        half_span = float(row['span']) / div
+        dihed = math.radians(float(row.get('dihedral_deg', 0.0)))
+        sweep = math.radians(float(row.get('sweep_le_deg', 0.0)))
+        dx += half_span * math.tan(sweep)
+        dy_local += half_span * math.cos(dihed)
+        dz_local += half_span * math.sin(dihed)
+    rx = math.radians(float(rotate_x_deg))
+    cos_r, sin_r = math.cos(rx), math.sin(rx)
+    tip_x = float(x0) + dx
+    tip_y = float(y0) + dy_local * cos_r - dz_local * sin_r
+    tip_z = float(z0) + dy_local * sin_r + dz_local * cos_r
+    tip_chord = float(panels[-1]['tip_chord'])
+    return (
+        [round(tip_x, 4), round(tip_y, 4), round(tip_z, 4)],
+        [round(tip_x + tip_chord, 4), round(tip_y, 4), round(tip_z, 4)],
+    )
 
 
 def add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0,
@@ -118,6 +144,12 @@ def add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0,
         raise ValueError("wing area readback %s != requested %s" % (actual_area, area))
     if projected_span is not None and (actual_projection is None or not math.isclose(actual_projection, projected_span, rel_tol=1e-6)):
         raise ValueError("wing projected span readback %s != requested %s" % (actual_projection, projected_span))
+    tip_le, tip_te = _wing_tip_coords(
+        x, y, z, rotate_x,
+        [{'span': actual_span, 'sweep_le_deg': sweep_le_deg, 'dihedral_deg': dihedral_deg,
+          'tip_chord': reads[("XSec_1", "Tip_Chord")]}],
+        sym,
+    )
     return {
         "geom_id": g, "id": g, "name": name,
         "span": actual_span, "projected_span": actual_projection,
@@ -125,6 +157,8 @@ def add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0,
         "root_chord": reads[("XSec_1", "Root_Chord")],
         "tip_chord": reads[("XSec_1", "Tip_Chord")],
         "taper": reads[("XSec_1", "Taper")],
+        "tip_le_xyz": tip_le, "tip_te_xyz": tip_te,
+        "bbox": _mirrored_bbox_readback(g),
         "drivers": ["Span", "Root_Chord", "Tip_Chord"],
         "panel_parms": _wing_panel_parameters(g),
     }
@@ -197,15 +231,23 @@ def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, p
         if row['airfoil']:
             set_airfoil(g, row['airfoil'], stations=[index])
     _api("Update")()
-    reads = _get_many(g, [("TotalSpan", "WingGeom"), ("TotalArea", "WingGeom")])
+    reads = _get_many(g, [("TotalSpan", "WingGeom"), ("TotalArea", "WingGeom"), ("TotalAR", "WingGeom")])
     actual_span = reads[("WingGeom", "TotalSpan")]
     actual_area = reads[("WingGeom", "TotalArea")]
+    actual_ar = reads[("WingGeom", "TotalAR")]
     if actual_span is None or abs(actual_span - span) > 1e-6 * max(1.0, span):
         raise ValueError("multi-panel span readback %s != requested %s" % (actual_span, span))
     if actual_area is None or abs(actual_area - area) > 1e-6 * max(1.0, area):
         raise ValueError("multi-panel area readback %s != requested %s" % (actual_area, area))
-    return {"geom_id": g, "id": g, "name": name, "span": actual_span, "area": actual_area,
-            "panels": len(rows), "panel_parms": _wing_panel_parameters(g)}
+    tip_le, tip_te = _wing_tip_coords(x, y, z, rotate_x, rows, sym)
+    return {
+        "geom_id": g, "id": g, "name": name,
+        "span": actual_span, "area": actual_area, "aspect_ratio": actual_ar,
+        "panels": len(rows),
+        "tip_le_xyz": tip_le, "tip_te_xyz": tip_te,
+        "bbox": _mirrored_bbox_readback(g),
+        "panel_parms": _wing_panel_parameters(g),
+    }
 
 
 def _fuselage_sections(length, sections):
@@ -227,15 +269,17 @@ def _fuselage_sections(length, sections):
             x = float(section['x'])
             width = float(section.get('width', 0.0))
             height = float(section.get('height', 0.0))
+            y_off = float(section.get('y', 0.0))
+            z_off = float(section.get('z', 0.0))
         except (KeyError, TypeError, ValueError):
-            raise ValueError('section %d needs numeric x and optional width/height' % index)
-        if not math.isfinite(x) or x < 0 or x > length:
-            raise ValueError('section %d x must be within 0..length' % index)
+            raise ValueError('section %d needs numeric x and optional width/height/y/z' % index)
+        if not math.isfinite(x) or x < 0 or x > length or not math.isfinite(y_off) or not math.isfinite(z_off):
+            raise ValueError('section %d x must be within 0..length and y/z finite' % index)
         if shape != 'point' and (width <= 0 or height <= 0 or not math.isfinite(width) or not math.isfinite(height)):
             raise ValueError('section %d needs positive finite width and height' % index)
         if rows and x <= rows[-1]['x']:
             raise ValueError('fuselage sections must have increasing x')
-        rows.append({'x': x, 'width': width, 'height': height, 'shape': shape})
+        rows.append({'x': x, 'width': width, 'height': height, 'y': y_off, 'z': z_off, 'shape': shape})
     if rows[0]['x'] != 0 or not math.isclose(rows[-1]['x'], length, rel_tol=0, abs_tol=1e-9):
         raise ValueError('fuselage sections must start at x=0 and end at x=length')
     return rows
@@ -247,7 +291,8 @@ def add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=
 
     Pass `(length, max_width, max_height)` to auto-build an 11-station streamlined fuselage,
     OR pass `sections` as a list of dicts (NOT tuples) starting at x=0 and ending at x=length:
-    `[{"x": 0.0, "width": 0.0, "height": 0.0, "shape": "point"}, {"x": 2.0, "width": 1.2, "height": 1.3, "shape": "ellipse"}, {"x": 10.0, "width": 0.0, "height": 0.0, "shape": "point"}]`.
+    `[{"x": 0.0, "shape": "point"}, {"x": 2.0, "width": 1.2, "height": 1.3, "z": -0.05, "shape": "super_ellipse"}, {"x": 10.0, "shape": "point"}]`.
+    Optional `y` and `z` shift each station centerline in model units (`YLocPercent`/`ZLocPercent`).
     Shapes: point, circle, ellipse, super_ellipse, rounded_rect.
     """
     if nose_type != 'point' or tail_type != 'point':
@@ -282,18 +327,33 @@ def add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=
         shapes = {'point': vsp.XS_POINT, 'circle': vsp.XS_CIRCLE, 'ellipse': vsp.XS_ELLIPSE,
                   'super_ellipse': vsp.XS_SUPER_ELLIPSE, 'rounded_rect': vsp.XS_ROUNDED_RECTANGLE}
         for index, row in enumerate(rows):
-            _api("ChangeXSecShape")(surf, index, shapes[row['shape']])
+            shape_key = row['shape']
+            if shape_key == 'circle' and not math.isclose(row['width'], row['height'], rel_tol=1e-4, abs_tol=1e-5):
+                shape_key = 'ellipse'
+            _api("ChangeXSecShape")(surf, index, shapes[shape_key])
             section = _api("GetXSec")(surf, index)
             _write_parm(_parm(section, 'XLocPercent', 'XSec'), row['x'] / length)
-            if row['shape'] != 'point':
+            if row.get('y'):
+                _write_parm(_parm(section, 'YLocPercent', 'XSec'), row['y'] / length)
+            if row.get('z'):
+                _write_parm(_parm(section, 'ZLocPercent', 'XSec'), row['z'] / length)
+            if shape_key != 'point':
                 _api("SetXSecWidthHeight")(section, row['width'], row['height'])
-                if not math.isclose(vsp.GetXSecWidth(section), row['width']) or not math.isclose(vsp.GetXSecHeight(section), row['height']):
-                    raise ValueError('Fuselage section readback mismatch')
+                got_w, got_h = vsp.GetXSecWidth(section), vsp.GetXSecHeight(section)
+                if not math.isclose(got_w, row['width'], rel_tol=1e-4, abs_tol=1e-5) or not math.isclose(got_h, row['height'], rel_tol=1e-4, abs_tol=1e-5):
+                    raise ValueError(
+                        f"Fuselage section {index} ({shape_key}) readback mismatch: "
+                        f"expected=({row['width']}, {row['height']}) got=({got_w:.4f}, {got_h:.4f})"
+                    )
         pose = [(k, "XForm", float(v)) for k, v in (("X_Rel_Location", x), ("Y_Rel_Location", y), ("Z_Rel_Location", z)) if v]
         if pose:
             _set_many(g, pose)
         _api("Update")()
-        return {"geom_id": g, "id": g, "name": name, "length": _get(g, "Length", "Design"), "sections": len(rows)}
+        return {
+            "geom_id": g, "id": g, "name": name,
+            "length": _get(g, "Length", "Design"), "sections": len(rows),
+            "bbox": _mirrored_bbox_readback(g),
+        }
     count = _api("GetNumXSec")(surf)
     for index in range(1, count - 1):
         section = _api("GetXSec")(surf, index)
@@ -305,4 +365,4 @@ def add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=
     if pose:
         _set_many(g, pose)
     _api("Update")()
-    return {"geom_id": g, "id": g, "name": name, "length": _get(g, "Length", "Design")}
+    return {"geom_id": g, "id": g, "name": name, "length": _get(g, "Length", "Design"), "bbox": _mirrored_bbox_readback(g)}

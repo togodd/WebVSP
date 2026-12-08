@@ -120,7 +120,11 @@ def _convergence_hint(analysis: str, data: dict[str, Any], reference: dict[str, 
             "Do not use negative-drag evidence; inspect geometry-set selection and intersections before rerunning."
         )
     if not actions:
-        actions.append("Rerun with more wake iterations only if the task permits changing settings and requires stronger convergence.")
+        actions.append(
+            "Make at most ONE bounded diagnostic retry (e.g. narrow alpha range or WakeNumIter 24-32 without rebuilding geometry) "
+            "if stronger convergence is needed; if finite physical coefficients remain at exploratory residual grade "
+            "(common on high-sweep LERX/delta wake roll-up), disclose the residual grade candidly and proceed rather than looping."
+        )
     return {
         "status": "invalid_nonphysical" if negative_drag_cases else "unconverged",
         "max_log10_residual": max_residual,
@@ -157,17 +161,34 @@ def _base_digest(evidence: dict[str, Any], products: list[dict[str, Any]]) -> tu
 
 
 def _bound_digest(digest: dict[str, Any]) -> dict[str, Any]:
-    """Preserve the full receipt in its artifact while bounding every modality (<4 KiB)."""
-    for key in ('rows', 'cases', 'components', 'native_fields', 'products', 'warnings'):
-        while len(json.dumps(digest, ensure_ascii=False, default=str).encode()) > 3800 and len(digest.get(key, [])) > 1:
-            digest[key].pop()
+    """Preserve the full receipt in its artifact while bounding every modality (<6 KiB).
+
+    Trim bulky secondary payloads (duplicate product sha256, spanwise sections, mass component
+    lists) BEFORE ever popping alpha sweep cases or stability rows so complete polars survive.
+    """
+    budget = 5600
+    hard_budget = 6000
+
+    def _size() -> int:
+        return len(json.dumps(digest, ensure_ascii=False, default=str).encode())
+
+    if _size() > budget and isinstance(digest.get("products"), list):
+        digest["products"] = [
+            {k: v for k, v in item.items() if k != "sha256"} if isinstance(item, dict) else item
+            for item in digest["products"]
+        ]
     if isinstance(digest.get("spanwise"), dict) and isinstance(digest["spanwise"].get("sections"), list):
-        while len(json.dumps(digest, ensure_ascii=False, default=str).encode()) > 3800 and len(digest["spanwise"]["sections"]) > 1:
+        while _size() > budget and len(digest["spanwise"]["sections"]) > 1:
             digest["spanwise"]["sections"].pop()
+        if _size() > budget:
+            digest["spanwise"] = {"omitted": True, "reason": "Read full spanwise distribution from artifact_ref."}
     if isinstance(digest.get("mass_properties"), dict) and isinstance(digest["mass_properties"].get("components"), list):
-        while len(json.dumps(digest, ensure_ascii=False, default=str).encode()) > 3800 and len(digest["mass_properties"]["components"]) > 1:
+        while _size() > budget and len(digest["mass_properties"]["components"]) > 1:
             digest["mass_properties"]["components"].pop()
-    if len(json.dumps(digest, ensure_ascii=False, default=str).encode()) > 4000:
+    for key in ('products', 'warnings', 'components', 'native_fields', 'rows', 'cases'):
+        while _size() > budget and len(digest.get(key, [])) > 1:
+            digest[key].pop()
+    if _size() > hard_budget:
         digest = {key: digest[key] for key in ('analysis', 'snapshot_sha256', 'artifact_ref', 'reference', 'warnings')}
         digest['details'] = 'Read the artifact JSON path for this large analysis; no solver rerun is needed.'
     return digest
@@ -393,12 +414,21 @@ def summarize_wave_drag(evidence: dict[str, Any], products: list[dict[str, Any]]
     digest = summarize_generic(evidence, products)
     wd_obj = next((o for o in digest.get('native_fields') or [] if o.get('name') == 'WaveDrag'), None)
     wd_f = (wd_obj or {}).get('fields') or {}
-    digest['wave_drag'] = {
+    eff = evidence.get('effective_inputs') or {}
+    sref = _compact_scalar(eff.get('NativeReferenceArea'))
+    ref_overridden = bool(eff.get('SrefOverridden'))
+    wd_summary: dict[str, Any] = {
         'cd_wave': wd_f.get('CDWave'),
         'mach': wd_f.get('Mach'),
-        'sref': _compact_scalar((evidence.get('effective_inputs') or {}).get('NativeReferenceArea')),
+        'sref': sref,
         'note': 'OpenVSP WaveDrag is supersonic Eminton-Lord area-rule (Mach > 1.0); for transonic/subsonic Mach < 1.0, disclose this applicability limit and do NOT retry WaveDrag.',
     }
+    if not ref_overridden and isinstance(sref, (int, float)) and abs(float(sref) - 100.0) < 1e-6:
+        wd_summary['sref_warning'] = (
+            'WaveDrag normalized CDWave by OpenVSP default Sref=100.0. Pass Sref in wave_drag inputs '
+            '(or shared batch settings) to normalize CDWave by your aircraft reference wing area.'
+        )
+    digest['wave_drag'] = wd_summary
     return _bound_digest(digest)
 
 

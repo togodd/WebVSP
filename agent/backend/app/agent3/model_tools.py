@@ -21,7 +21,7 @@ ACTIONS = {
     'vsp_inspect': {'live': 'model_inspect', 'geometry': 'geometry_inspect',
         'candidate': 'design_candidate_inspect', 'candidates': 'design_candidate_list',
         'assets': 'asset.list', 'artifact': 'artifact_get',
-        'contract': 'tool_contract', 'python_api': 'python_api', 'render': 'vsp_render'},
+        'contract': 'tool_contract', 'python_api': 'python_api'},
     'vsp_compare': {'candidates': 'design_candidate_compare', 'ledger_nodes': 'ledger_compare_nodes'},
     'workspace': {'freeze_live': 'design_snapshot', 'freeze_blank': 'design_new_base', 'list': 'workspace_list', 'read': 'workspace_read', 'mkdir': 'workspace_mkdir',
         'save_candidate': 'workspace_save_candidate', 'write_text': 'workspace_write_text',
@@ -35,7 +35,7 @@ ACTIONS = {
         'performance': 'ledger_performance', 'bind': 'ledger_bind', 'import_csv': 'ledger_import_csv',
         'rollback': 'ledger_rollback'},
 }
-DIRECT = ('vsp_edit', 'vsp_python', 'vsp_analyze', 'ask_user')
+DIRECT = ('vsp_edit', 'vsp_python', 'vsp_analyze', 'vsp_render', 'ask_user')
 DEFAULT_RETRY_TOOLS = ('vsp_inspect', 'vsp_compare')
 CONTEXT_PRESERVE_TOOLS = ('design_ledger', 'ask_user', 'vsp_edit', 'vsp_analyze', 'vsp_inspect', 'workspace')
 
@@ -84,7 +84,7 @@ class ProviderSchemaMiddleware(AgentMiddleware):
         return handler(request.override(tools=tools))
 
 DESCRIPTIONS = {
-    'vsp_inspect': 'Inspect models, parms, python_api, contracts, render.',
+    'vsp_inspect': 'Inspect models, parms, python_api, contracts, artifacts.',
     'vsp_edit': 'Edits on candidate_ref (label<=64); e.g. operations=[{"kind":"set_parameter","target":{"geometry_id":"id"},"parameter":{"group":"WingGeom","name":"TotalSpan"},"value":16.4}].',
     'vsp_compare': 'Compare candidates or ledger_nodes with matched evidence.',
     'workspace': 'freeze_live/freeze_blank, save_candidate(candidate_ref,path), /work IO, receipts.',
@@ -92,6 +92,7 @@ DESCRIPTIONS = {
     'design_ledger': 'Ledger: constraints, buildup, Pareto, NeuralFoil, Class II/V-n, dynamics, performance, rollback.',
     'vsp_python': 'Python (openvsp/vspkit) on snapshot; set max_solver_launches.',
     'vsp_analyze': 'Run single/parallel native analyses on snapshot, or import .polar.',
+    'vsp_render': 'Render 4-view PNG + geometry_audit (detached/asymmetry/overhang) on snapshot_ref. Call after new/major geometry builds and optionally post-analysis with cg/neutral_point; skip minor scalar edits.',
 }
 
 
@@ -268,8 +269,20 @@ def _wire_schema(name, raw):
         for obj_key in ('geometry_filter', 'section', 'range'):
             if obj_key in props:
                 props[obj_key] = {'type': ['object', 'null']}
+    if name == 'vsp_render' and isinstance(schema.get('properties'), dict):
+        props = schema['properties']
         if 'annotations' in props:
-            props['annotations'] = {'type': 'object'}
+            props['annotations'] = {
+                'type': 'object',
+                'properties': {
+                    'length_unit': {'type': 'string', 'enum': ['m', 'ft', 'native']},
+                    'cg': {'type': 'array'},
+                    'neutral_point': {'type': 'array'},
+                    'silhouette_view': {'type': ['string', 'null']},
+                    'focus_geoms': {'type': ['array', 'null']},
+                },
+                'required': ['length_unit'],
+            }
     if name == 'vsp_compare' and isinstance(schema.get('properties'), dict):
         if 'parameter_names' in schema['properties']:
             schema['properties']['parameter_names'] = {'type': ['array', 'null']}
@@ -521,6 +534,11 @@ def resolve_call(registry, call: ToolCall) -> ToolCall:
         target, arguments = call.name, call.arguments
     else:
         action = call.arguments.get('action')
+        if call.name == 'vsp_inspect' and action == 'render':
+            raise ToolError(
+                'vsp_render is a standalone top-level tool; call vsp_render(snapshot_ref=..., annotations={"length_unit": "m"}) directly.',
+                code='INVALID_ACTION',
+            )
         if not isinstance(action, str) or action not in choices:
             raise ToolError('Select a declared action and pass its fields at the top level.', code='INVALID_ACTION')
         target = choices[action]

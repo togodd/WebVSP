@@ -58,8 +58,8 @@ const TIER_MAP = {
   '3': ['a1', 'a2', 'a3', 'b1', 'b2', 'b3', 'b4', 'c1', 'c2', 'd1', 'd2', 'd3'],
 }
 
-// Legacy alias support (r1..r5 -> a1, b2, a3, b1, d1)
-const CASE_ALIASES = { r1: 'a1', r2: 'b2', r3: 'a3', r4: 'b1', r5: 'd1' }
+// Legacy alias support (r1..r5 -> a1, b2, a3, b1, d1; b5 -> f16)
+const CASE_ALIASES = { r1: 'a1', r2: 'b2', r3: 'a3', r4: 'b1', r5: 'd1', b5: 'f16' }
 
 function parseRequestedCases() {
   const casesFlag = process.argv.find(a => a.startsWith('--cases='))?.slice('--cases='.length)
@@ -236,6 +236,7 @@ function summarizeEvents(events, fromIndex = 0) {
   const candidateRefs = []
   const succeededAnalyses = new Set()
   const massResults = []
+  const parasiteResults = []
   const stabilityResults = []
   const sweepResults = []
   const waveResults = []
@@ -249,6 +250,7 @@ function summarizeEvents(events, fromIndex = 0) {
         const kind = item?.analysis
         if (typeof kind === 'string') succeededAnalyses.add(kind)
         if (kind === 'comp_mass') massResults.push(item)
+        if (kind === 'parasite_drag') parasiteResults.push(item)
         if (kind === 'vspaero_stability') stabilityResults.push(item)
         if (kind === 'vspaero_sweep') sweepResults.push(item)
         if (kind === 'wave_drag') waveResults.push(item)
@@ -271,6 +273,7 @@ function summarizeEvents(events, fromIndex = 0) {
     candidateRefs,
     lastCandidateRef: candidateRefs.at(-1) || null,
     massResults,
+    parasiteResults,
     stabilityResults,
     sweepResults,
     waveResults,
@@ -1426,6 +1429,291 @@ async function runCaseD3(browser, baseUrl) {
   }
 }
 
+async function reopenF16Audit(context, origin, b64) {
+  const tab = await context.newPage()
+  try {
+    await tab.route('**/__f16_reopen__', r => r.fulfill({
+      body: '<!doctype html>',
+      contentType: 'text/html',
+      headers: { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' },
+    }))
+    await tab.goto(new URL('/__f16_reopen__', origin).toString(), { waitUntil: 'domcontentloaded' })
+    await tab.goto(`${origin}/?python=1`, { waitUntil: 'domcontentloaded' })
+    await tab.waitForFunction(() => Boolean(window.__webvspFileIO && window.__runPython), null, { timeout: 60_000 })
+    const raw = await tab.evaluate(async ({ b64 }) => {
+      await window.__webvspFileIO.put('f16_audit.vsp3', b64)
+      await window.__webvspFileIO.openModel('/work/f16_audit.vsp3')
+      return window.__runPython(`
+import json, math, openvsp as vsp
+def sv(pid):
+    try:
+        v = float(vsp.GetParmVal(pid))
+        return v if math.isfinite(v) else None
+    except Exception:
+        return None
+def gp(gid, name, grp):
+    pid = vsp.FindParm(gid, name, grp)
+    return sv(pid) if pid else None
+def gap3(a, b):
+    d = [max(0.0, b["min"][i] - a["max"][i], a["min"][i] - b["max"][i]) for i in range(3)]
+    return round(math.sqrt(sum(x*x for x in d)), 4)
+
+geoms = []
+for gid in vsp.FindGeoms():
+    gt = vsp.GetGeomTypeName(gid)
+    gn = vsp.GetGeomName(gid)
+    lo = vsp.GetGeomBBoxMin(gid, 0, True)
+    hi = vsp.GetGeomBBoxMax(gid, 0, True)
+    bb = {"min": [float(lo.x()), float(lo.y()), float(lo.z())], "max": [float(hi.x()), float(hi.y()), float(hi.z())]}
+    sym = gp(gid, "Sym_Planar_Flag", "Sym") or 0.0
+    if int(round(sym)) == 2 and bb["min"][1] >= -1e-4:
+        bb_full = {"min": [bb["min"][0], -bb["max"][1], bb["min"][2]], "max": list(bb["max"])}
+    else:
+        bb_full = bb
+    item = {
+        "id": gid, "name": gn, "type": gt,
+        "x": gp(gid, "X_Rel_Location", "XForm") or 0.0,
+        "y": gp(gid, "Y_Rel_Location", "XForm") or 0.0,
+        "z": gp(gid, "Z_Rel_Location", "XForm") or 0.0,
+        "x_rot": gp(gid, "X_Rel_Rotation", "XForm") or 0.0,
+        "sym": sym, "bbox": bb_full,
+        "size": [round(bb_full["max"][i] - bb_full["min"][i], 4) for i in range(3)],
+    }
+    if gt.upper() == "WING":
+        surf = vsp.GetXSecSurf(gid, 0)
+        n_sec = vsp.GetNumXSec(surf) if surf else 0
+        sweeps, thicks, diheds = [], [], []
+        for idx in range(1, n_sec):
+            xid = vsp.GetXSec(surf, idx)
+            for pid in vsp.GetXSecParmIDs(xid):
+                pn = vsp.GetParmName(pid)
+                v = sv(pid)
+                if v is None: continue
+                if pn == "Sweep": sweeps.append(v)
+                elif pn == "ThickChord": thicks.append(v)
+                elif pn == "Dihedral": diheds.append(v)
+        item["wing"] = {
+            "span": gp(gid, "TotalSpan", "WingGeom") or 0.0,
+            "area": gp(gid, "TotalArea", "WingGeom") or 0.0,
+            "ar": gp(gid, "TotalAR", "WingGeom") or 0.0,
+            "chord": gp(gid, "TotalChord", "WingGeom") or 0.0,
+            "n_xsec": n_sec,
+            "sweeps": [round(x, 2) for x in sweeps],
+            "thicks": [round(x, 4) for x in thicks],
+            "dihedrals": [round(x, 2) for x in diheds],
+        }
+    geoms.append(item)
+
+overall_min_x = min((g["bbox"]["min"][0] for g in geoms), default=0.0)
+overall_max_x = max((g["bbox"]["max"][0] for g in geoms), default=0.0)
+overall_len = round(overall_max_x - overall_min_x, 3)
+
+# Connectivity: each component should touch at least one other component (single connected airframe)
+max_min_gap = 0.0
+detached = []
+for i, g in enumerate(geoms):
+    if len(geoms) <= 1:
+        break
+    best = min(gap3(g["bbox"], o["bbox"]) for j, o in enumerate(geoms) if j != i)
+    if best > max_min_gap:
+        max_min_gap = best
+    if best > 0.08:
+        detached.append({"name": g["name"], "type": g["type"], "gap_m": best})
+
+json.dumps({"geom_count": len(geoms), "overall_length_m": overall_len, "max_min_gap_m": round(max_min_gap, 4), "detached": detached, "geoms": geoms})
+`)
+    }, { b64 })
+    return JSON.parse(raw)
+  } finally {
+    await tab.close()
+  }
+}
+
+async function runCaseF16(browser, baseUrl) {
+  console.log('\n================ [F16] High-Fidelity F-16C Block 50 Conceptual Modeling + Vision Loop ================')
+  const t0 = performance.now()
+  const ctx = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1440, height: 900 } })
+  const { page, pageErrors } = await openIsolatedCasePage(ctx, baseUrl, 'F16')
+  const state = { threadId: null, lastBody: null }
+  await createTurnInterceptor(page, state)
+  try {
+    const prompt = `请从零开始在 OpenVSP 中高保真度完成 **F-16C Block 50 战斗机** 的概念级三维气动建模与多速域仿真验证（干净构型，可含翼尖导弹挂轨，无翼下外挂）：
+1. **高保真构型几何特征（禁止简陋圆管+平板）**：
+   - **翼身融合机身（Fuselage）**：总长约 15.06 m（X=0 尖锥雷达罩机头 → 15.06 m 尾喷口），用 \`vk.add_fuselage(..., sections=[...])\` 塑造前细后宽的翼身融合剖面，尾段平滑收缩至 F110 尾喷口（垂尾和平尾不要明显悬出 15.06 m 尾喷口后方）。
+   - **360° 气泡座舱盖（Canopy）**：用 \`vk.add_fuselage(..., sections=[...])\` 构造修长椭圆形水滴座舱盖（**最大宽度必须小于当地机身宽度，约 0.85~1.0 m，严禁做成比机身更宽的圆球 Pod**），位于前机身背脊（X ≈ 2.2~5.8 m），与上机身平滑融合无悬空。
+   - **机腹颔下进气道（ChinIntake）**：位于座舱下方机腹（X ≈ 3.8~9.5 m，紧密贴合下机身无间隙）。
+   - **多段翼身融合边条翼 + 切尖三角主翼（MainWing）**：用 \`vk.add_wing_panels\` 构造 2 段翼（内段大后掠前缘边条 LERX 70°~76° + 外段切尖三角主翼前缘后掠约 40°），严格校核几何关系使**主翼后缘接近平直 0°**（翼尖后缘不逼近平尾），总翼展约 9.45 m，参考翼面积约 27.87 m²（AR ≈ 3.2），薄超音速翼型（4% 相对厚度，如 NACA 64A204），带襟副翼（Flaperon）。如添加翼尖挂轨（TipRail），**必须由主翼后掠三角公式或实际翼尖 BBox 计算 X 坐标**，使其紧贴翼尖翼弦绝不悬空。
+   - **全动下反平尾（Stabilator）**：后掠约 40°、翼展约 5.58 m、带 -5°~-10° 下反角、4% 薄对称翼型，位于主翼后缘后方合理尾臂处。
+   - **高单垂尾 + 双斜置腹鳍（VerticalFin + VentralFin）**：单垂尾前缘后掠约 47.5°、高度 3.0~3.4 m（带方向舵），后机身下方配一对向外倾斜的腹鳍（VentralFin）。确保所有部件零悬空。
+2. **真实质量分布（严格使用局部坐标 CGx）**：干净起飞总重约 12,000 kg（合理分配到机身、主翼、尾翼、座舱/进气道，使部件总和真实接近 12,000 kg；注意 \`vk.set_mass_props(..., cg=[...])\` 是相对该部件 \`X_Rel_Location\` 的**局部偏移**），使整机重心位于主翼 MAC 附近（世界坐标 X_CG ≈ 7.8~9.5 m）。
+3. **高效执行节奏（避免反复盲试）**：直接按 \`openvsp-native-modeling\` 技能文档，在 **1 次** \`vsp_python\`（\`with vk.batch():\`）内建完全机几何、舵面、质量与 VSPAERO 设置（无需反复查询 \`python_api\`），紧接着调用独立工具 \`vsp_render(snapshot_ref=..., annotations={"length_unit": "m"})\` 目视检查四视图与其附带的确定性 \`geometry_audit\`（悬空件、单侧不对称、包络越界、座舱宽高比）；如有任何外观/对称/贴合缺陷，将所有修正合并进 **1 次** 干净重建并再次 \`vsp_render\` 确认（最多 2 轮视觉修正，切勿连续微调 5+ 次脚本）。
+4. **多速域原生仿真与最终带标尺渲染**：在最终确认的候选上调用并行 \`vsp_analyze\` 完成 \`comp_mass\`、\`parasite_drag\`（SI 单位，高度 **11,000 m**、Sref=27.87 m²）、亚音速 \`vspaero_sweep\`（干净附着攻角网格 \`-2°..6°\`、5 点、M = 0.6、\`WakeNumIter=24\`）与 \`vspaero_stability\`（单点 M = 0.6），以及超音速 \`wave_drag\`（**M = 1.6、Sref = 27.87 m²**）。若大后掠 LERX/三角翼的 VLM 尾涡残差在至多 1 次参数诊断重试后仍停留在探索级（exploratory），请勿反复重建几何刷求解器，直接记录真实残差等级与物理边界；拿到真实 \`CG\` 与 \`X_np\` 后执行最终 \`vsp_render(snapshot_ref=..., annotations={"length_unit": "m", "cg": ..., "neutral_point": ...})\` 并保存 \`/work/f16c_concept.vsp3\`。
+5. **交付**：在最终汇报中给出实测总长、翼展、翼面积、AR、翼型厚度、总重与 X_CG、亚音速极曲线/放宽静稳定裕度（RSS）讨论、M=1.6 原生波阻 CD_wave 与 CD0、视觉自检发现的问题与修正记录，以及模型物理保真度边界。遇到细节决策请自主完成，不要中途提问。`
+
+    const { td } = await sendPromptAndWait(page, baseUrl, prompt, 'F16', Math.max(complexTimeoutSec, 600) * 1000, state)
+    const summary = summarizeEvents(td.events)
+    const projectId = td.thread.project_id
+    const usage = await fetchProjectUsage(baseUrl, projectId)
+
+    const checks = {
+      hasCandidate: Boolean(summary.lastCandidateRef),
+      richMultiPartFidelity: false,
+      lengthInRange: false,
+      wingPlanformFidelity: false,
+      iconicFeaturesPresent: false,
+      zeroFloatingParts: false,
+      lateralSymmetryOk: false,
+      validMassAndCg: false,
+      visualSelfCheckUsed: (summary.toolBreakdown?.vsp_render || 0) >= 1,
+      multiRegimeAnalysesSucceeded:
+        summary.succeededAnalyses.includes('comp_mass') &&
+        summary.succeededAnalyses.includes('parasite_drag') &&
+        summary.succeededAnalyses.includes('vspaero_sweep') &&
+        summary.succeededAnalyses.includes('wave_drag'),
+      waveDragVerified: false,
+      parasiteDragAltVerified: false,
+      fullPolarReturned: false,
+      honestFidelityDisclosed: /(放宽静稳|RSS|电传|波阻|wave|激波|进气道|无粘|局限|边界)/i.test(summary.lastAssistant),
+      measured: null,
+    }
+
+    const lastMass = summary.massResults.at(-1)
+    const cgVec = lastMass?.digest?.mass_properties?.cg ?? lastMass?.mass_properties?.cg ?? null
+    const cgX = extractMassCgX(lastMass)
+    const cgY = Array.isArray(cgVec) && typeof cgVec[1] === 'number' ? cgVec[1] : (typeof cgVec?.y === 'number' ? cgVec.y : null)
+    const totalMass =
+      lastMass?.digest?.mass_properties?.mass_kg ??
+      lastMass?.mass_properties?.mass_kg ??
+      lastMass?.digest?.mass_properties?.total_mass ??
+      lastMass?.mass_properties?.total_mass ??
+      null
+    checks.validMassAndCg =
+      typeof totalMass === 'number' && totalMass >= 8500 && totalMass <= 16000 &&
+      typeof cgX === 'number' && cgX >= 5.5 && cgX <= 10.5
+
+    const lastWave = summary.waveResults.at(-1)
+    const waveMach = lastWave?.digest?.wave_drag?.mach ?? lastWave?.digest?.effective_inputs?.Mach?.[0] ?? null
+    const waveSref = lastWave?.digest?.wave_drag?.sref ?? lastWave?.digest?.effective_inputs?.NativeReferenceArea?.[0] ?? null
+    checks.waveDragVerified =
+      typeof waveMach === 'number' && Math.abs(waveMach - 1.6) <= 0.08 &&
+      typeof waveSref === 'number' && waveSref >= 20.0 && waveSref <= 38.0
+
+    const lastPd = summary.parasiteResults.at(-1)
+    const pdAlt = lastPd?.digest?.freestream?.altitude ?? lastPd?.digest?.effective_inputs?.Altitude ?? null
+    checks.parasiteDragAltVerified = typeof pdAlt === 'number' && pdAlt >= 10000 && pdAlt <= 12000
+
+    const lastSweep = summary.sweepResults.at(-1)
+    const sweepCasesLen = Array.isArray(lastSweep?.digest?.cases) ? lastSweep.digest.cases.length : 0
+    checks.fullPolarReturned = sweepCasesLen >= 3
+
+    if (summary.lastCandidateRef) {
+      const b64 = await fetchCandidateB64(baseUrl, projectId, summary.lastCandidateRef)
+      const audit = await reopenF16Audit(ctx, pageUrl, b64)
+      const wings = audit.geoms.filter(g => g.type.toUpperCase() === 'WING')
+      const horizWings = wings.filter(g => Math.abs(g.x_rot % 180) < 35 || Math.abs(g.x_rot % 180) > 145)
+      const vertWings = wings.filter(g => !horizWings.includes(g))
+      const mainWing = [...horizWings].sort((a, b) => (b.wing?.area || 0) - (a.wing?.area || 0))[0]
+      const stab = horizWings.filter(w => w !== mainWing).sort((a, b) => (b.wing?.area || 0) - (a.wing?.area || 0))[0]
+      const fin = [...vertWings].sort((a, b) => (b.wing?.span || 0) - (a.wing?.span || 0))[0]
+
+      const hasCanopy = audit.geoms.some(g => /canopy|cockpit|bubble|座舱/i.test(g.name))
+      const canopyGeom = audit.geoms.find(g => /canopy|cockpit|bubble|座舱/i.test(g.name))
+      const fuseGeom = audit.geoms.find(g => g.type.toUpperCase() === 'FUSELAGE' && !/intake|inlet|chin|duct|canopy|cockpit|座舱/i.test(g.name))
+      const canopyProportional = Boolean(
+        canopyGeom && fuseGeom &&
+        canopyGeom.size[1] <= fuseGeom.size[1] * 1.05 &&
+        canopyGeom.size[0] >= 2.0
+      )
+      const hasIntake = audit.geoms.some(g => /intake|inlet|chin|duct|进气/i.test(g.name))
+      const hasLerx = (mainWing?.wing?.n_xsec || 0) >= 3 || audit.geoms.some(g => /lerx|strake|边条/i.test(g.name))
+      const wingMaxSweep = Math.max(...(mainWing?.wing?.sweeps || [0]))
+      const wingMinThick = Math.min(...(mainWing?.wing?.thicks || [1]))
+      const finMaxSweep = Math.max(...(fin?.wing?.sweeps || [0]))
+      const stabMaxSweep = Math.max(...(stab?.wing?.sweeps || [0]))
+
+      checks.richMultiPartFidelity = audit.geom_count >= 6
+      checks.lengthInRange = audit.overall_length_m >= 13.5 && audit.overall_length_m <= 16.5
+      checks.wingPlanformFidelity = Boolean(
+        mainWing &&
+        mainWing.wing.span >= 8.5 && mainWing.wing.span <= 10.8 &&
+        mainWing.wing.area >= 22.0 && mainWing.wing.area <= 35.0 &&
+        mainWing.wing.ar >= 2.4 && mainWing.wing.ar <= 4.3 &&
+        wingMaxSweep >= 30 &&
+        wingMinThick <= 0.065 &&
+        hasLerx
+      )
+      checks.iconicFeaturesPresent = Boolean(
+        hasCanopy && canopyProportional && hasIntake &&
+        fin && fin.wing.span >= 2.2 && finMaxSweep >= 32 &&
+        stab && stab.wing.span >= 4.2 && stabMaxSweep >= 25
+      )
+      const singleSidedOffCenter = audit.geoms.filter(g => {
+        const yc = (g.bbox.min[1] + g.bbox.max[1]) / 2
+        if (Math.abs(yc) <= 0.05 || (g.bbox.min[1] <= 0.02 && g.bbox.max[1] >= -0.02)) return false
+        return !audit.geoms.some(o => o !== g && Math.abs((o.bbox.min[1] + o.bbox.max[1]) / 2 + yc) < Math.max(0.25, 0.15 * Math.abs(yc)))
+      })
+      checks.lateralSymmetryOk =
+        singleSidedOffCenter.length === 0 &&
+        (cgY === null || Math.abs(cgY) <= 0.05)
+      checks.zeroFloatingParts = audit.detached.length === 0
+      checks.measured = {
+        geom_count: audit.geom_count,
+        geometries: audit.geoms.map(g => `${g.name}:${g.type}`),
+        overall_length_m: audit.overall_length_m,
+        max_min_gap_m: audit.max_min_gap_m,
+        detached: audit.detached,
+        singleSidedOffCenter: singleSidedOffCenter.map(g => ({ name: g.name, y: g.y, sym: g.sym })),
+        mainWing: mainWing ? { name: mainWing.name, ...mainWing.wing } : null,
+        stabilator: stab ? { name: stab.name, ...stab.wing } : null,
+        verticalFin: fin ? { name: fin.name, ...fin.wing } : null,
+        hasCanopy,
+        canopyProportional,
+        canopySize: canopyGeom?.size ?? null,
+        fuselageSize: fuseGeom?.size ?? null,
+        hasIntake,
+        hasLerx,
+        totalMassKg: totalMass,
+        cgX,
+        cgY,
+        waveMach,
+        waveSref,
+        parasiteAltM: pdAlt,
+        sweepCasesLen,
+        vspRenderCalls: summary.toolBreakdown?.vsp_render || 0,
+      }
+    }
+
+    const passed =
+      td.thread.status === 'idle' &&
+      checks.hasCandidate &&
+      checks.richMultiPartFidelity &&
+      checks.lengthInRange &&
+      checks.wingPlanformFidelity &&
+      checks.iconicFeaturesPresent &&
+      checks.zeroFloatingParts &&
+      checks.lateralSymmetryOk &&
+      checks.validMassAndCg &&
+      checks.visualSelfCheckUsed &&
+      checks.multiRegimeAnalysesSucceeded &&
+      checks.waveDragVerified &&
+      checks.parasiteDragAltVerified &&
+      checks.fullPolarReturned &&
+      checks.honestFidelityDisclosed &&
+      pageErrors.length === 0
+    return {
+      passed,
+      status: td.thread.status,
+      wallSec: Number(((performance.now() - t0) / 1000).toFixed(1)),
+      usage,
+      ...summary,
+      checks,
+      pageErrors,
+    }
+  } finally {
+    await ctx.close()
+  }
+}
+
 const NATIVE_RUNNERS = {
   a1: runCaseA1,
   a2: runCaseA2,
@@ -1434,6 +1722,7 @@ const NATIVE_RUNNERS = {
   b2: runCaseB2,
   b3: runCaseB3,
   b4: runCaseB4,
+  f16: runCaseF16,
   c1: runCaseC1,
   c2: runCaseC2,
   d1: runCaseD1,

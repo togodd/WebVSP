@@ -34,30 +34,33 @@ native links with `include=["links"]`, and inspect geometry sets with `include=[
 
 ## Build a conventional civil concept in one script
 
-Use `workspace(action="freeze_blank")` without a `model_ref`, then `vsp_python` with its `base_ref` as `snapshot_ref`. Adapt the illustrative dimensions, mass allocation and flow to the task; do not report them as sourced facts. Use `vk.add_wing`, `vk.add_fuselage`, `vk.add_control_surface` and `vk.set_mass_props` rather than raw parameter loops.
+Use `workspace(action="freeze_blank")` without a `model_ref`, then **one** comprehensive `vsp_python` script inside `with vk.batch():` (do NOT call `python_api` for helpers listed below — if needed, query multiple comma-separated names in 1 call like `query="add_pod,add_wing_panels"` — never call non-existent `vsp.SetVSPAERODefaults`, and never re-run identical scripts; read full `stdout` via `vsp_inspect(action="artifact", artifact_ref=..., query="stdout", range={"start": 0, "length": 4000})`). Key high-fidelity `vspkit` builders & return keys:
+- `vk.add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=0.0, sections=None, sym="none", parent="")` → `{geom_id, length, bbox}`. **IMPORTANT**: `sections` `x` MUST be **component-local `0..length`** (starting at `0.0`, ending at `length`), while `x=, y=, z=` place the body in world/parent coords! Shapes: `point | circle | ellipse | super_ellipse | rounded_rect`; optional `y`/`z` shift station centerlines in meters. Prefer `vk.add_fuselage(..., sections=...)` over `vk.add_pod` for elliptical canopies (`canopy_width < local_fuselage_width`) and chin intakes.
+- `vk.add_pod(name, length, max_width, x=0.0, y=0.0, z=0.0, sym="none", parent="")` → `{geom_id, copies, bbox}`. Pass **`sym="xz"`** for paired left/right wingtip rails, nacelles, or underwing pods so both sides exist and `Y_CG = 0`!
+- `vk.add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, parent="")` → `{geom_id, span, area, aspect_ratio, tip_le_xyz, tip_te_xyz, bbox, panel_parms}`. Each panel is `{"span": total_panel_span, "root_chord": ..., "tip_chord": ..., "sweep_le_deg": ..., "dihedral_deg": ..., "twist_deg": ..., "airfoil": "64A204"}` (adjacent `tip_chord == next root_chord`; `airfoil` accepts NACA 4/5/6-series strings like `"2412"`, `"0004"`, `"64A204"`, `"64A004"`, `"biconvex"`, or CST dicts). Position wingtip rails directly from returned `wing["tip_le_xyz"]` so rails align flush with zero manual trig!
+- `vk.add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0, twist_tip_deg=0.0, airfoil="2412", sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, parent="")` → `{geom_id, span, area, aspect_ratio, tip_le_xyz, tip_te_xyz, bbox}`. Single vertical fin: `rotate_x=90, sym="none"`; paired canted ventral fins: `rotate_x=-105, sym="xz"`.
+- `vk.add_control_surface(geom_id, name, u_start=0.2, u_end=0.8, chord_frac=0.25, mode="pitch"|"roll"|"yaw"|"elevon"|"flaperon")` and `vk.geometry_set(name, members)` → `set_index` (user sets start at 3).
+- `vk.set_mass_props(geom_id, mass_kg=..., cg=[dx_local, dy_local, dz_local])` → `{copies, total_point_mass, cg, cg_warning?}` (**component-local** offsets from `X_Rel_Location/Y/Z`, NEVER world coords; `mass_kg` is automatically divided across symmetry `copies`).
+- Visual-refinement discipline: after building new/major geometry, call standalone `vsp_render(snapshot_ref=..., annotations={"length_unit": "m"})` once — inspect BOTH the 4-view PNG and its returned deterministic `geometry_audit` (`detached_parts`, `asymmetry_warnings`, `envelope_overhangs`, `wing_planform_checks`), consolidate all fixes into **1 (at most 2)** clean rebuilds, then proceed to `vsp_analyze` and optional final `vsp_render(..., annotations={"length_unit": "m", "cg": ..., "neutral_point": ...})`.
 
 ```python
 import openvsp as vsp
 import vspkit as vk
 
-wing = vk.add_wing("Wing", span=4.0, area=2.2, taper=0.6, x=0.8, dihedral_deg=0.0)["geom_id"]
-tail = vk.add_wing("Tail", span=1.5, area=0.45, x=2.8)["geom_id"]
-fin = vk.add_wing("Fin", span=0.65, area=0.26, x=2.7, rotate_x=90, sym="none")["geom_id"]
-body = vk.add_fuselage("Body", length=3.3, max_width=0.25, max_height=0.30)["geom_id"]
-vk.add_control_surface(tail, "Elevator", mode="pitch")
-vk.add_control_surface(fin, "Rudder", mode="yaw")
-lifting = vk.geometry_set("Lifting surfaces", (wing, tail, fin))
-for geom, mass in ((wing, 3.0), (tail, 0.7), (fin, 0.3), (body, 8.0)):
-    vk.set_mass_props(geom, mass_kg=mass)
-# Native AdvLink, VarPreset and Mode helpers (all verify readback):
-tail_x = vsp.FindParm(tail, "X_Rel_Location", "XForm")
-body_p = vsp.FindParm(body, "Length", "Design")
-vk.add_adv_link("TailArmLink", {"L": body_p}, {"x": tail_x}, "x = 0.85 * L;")
-preset = vk.add_var_preset("Variants", {"baseline": {body_p: 3.3}, "long": {body_p: 3.6}})
-mode = vk.add_mode("CruiseMode", -1, lifting, {preset["id"]: preset["settings"][0]["id"]})
-vk.bind_vspaero_mode(mode["id"])
-vk.configure_vspaero(mode="vlm", GeomSet=-1, ThinGeomSet=lifting, Sref=2.2, bref=4.0, cref=0.6,
-                     Xcg=1.0, MachStart=0.1, ReCref=1e6, Vinf=30, Rho=1.225, RefFlag=0)
+with vk.batch():
+    wing = vk.add_wing("Wing", span=4.0, area=2.2, taper=0.6, x=0.8, dihedral_deg=0.0)["geom_id"]
+    tail = vk.add_wing("Tail", span=1.5, area=0.45, x=2.8)["geom_id"]
+    fin = vk.add_wing("Fin", span=0.65, area=0.26, x=2.7, rotate_x=90, sym="none")["geom_id"]
+    body = vk.add_fuselage("Body", length=3.3, max_width=0.25, max_height=0.30)["geom_id"]
+    vk.add_control_surface(tail, "Elevator", mode="pitch")
+    vk.add_control_surface(fin, "Rudder", mode="yaw")
+    lifting = vk.geometry_set("Lifting surfaces", (wing, tail, fin))
+    for geom, mass in ((wing, 3.0), (tail, 0.7), (fin, 0.3), (body, 8.0)):
+        vk.set_mass_props(geom, mass_kg=mass)
+    # Only bind a Mode (`vk.add_mode` + `vk.bind_vspaero_mode`) for multi-configuration/eVTOL models;
+    # when UseMode=1 is active, omit GeomSet/ThinGeomSet in vsp_analyze and pass mode_id instead!
+    vk.configure_vspaero(mode="vlm", GeomSet=-1, ThinGeomSet=lifting, Sref=2.2, bref=4.0, cref=0.6,
+                         Xcg=1.0, MachStart=0.1, ReCref=1e6, Vinf=30, Rho=1.225, RefFlag=0)
 ```
 
 Pass `projected_span` to `add_wing` when `TotalProjectedSpan` is specified. The
@@ -86,11 +89,12 @@ Use `mode="elevon"` for paired pitch/roll; fins use `rotate_x=90, sym="none"`, a
 ## Batching, Programmatic Tool Calling, Kulfan CST airfoils, and visual self-check
 
 - **Programmatic Tool Calling**: perform CST airfoil write + `with vk.batch():` full topology/controls/mass/`ModeMgr` construction + `vk.configure_vspaero(...)` (+ bounded `vk.trim(...)` when needed) in **one** `vsp_python` call instead of fragmented edits. Pass `decision_note` to record lineage rationale.
-- **Orthographic visual self-check**: after building a new topology or major geometric revision, call `vsp_inspect(action="render", snapshot_ref=..., annotations={"length_unit": "m"})` to inspect top/side/front/iso geometry proportions and clearance before solving.
+- **Orthographic visual self-check**: after building a new topology or major geometric revision, call standalone `vsp_render(snapshot_ref=..., annotations={"length_unit": "m"})` to inspect top/side/front/iso geometry proportions and its deterministic `geometry_audit` before solving.
 - Wrap multi-wing/multi-section/mass/VSPAERO setup inside `with vk.batch():` to collapse Pyodide↔WASM cross-thread roundtrips into C++ `liveApiBatch` calls (degrades transparently to direct native calls on Native Sidecar / desktop OpenVSP).
 - Pass `kulfan_parameters` from `design_ledger(action="airfoil")` directly to `vk.set_airfoil(geom, kulfan_parameters)` or wing `airfoil=kulfan_parameters`. If editing `XS_CST_AIRFOIL` with low-level `vsp` APIs, always set `ContLERad=0` via `vsp.GetXSecParm(xsec_id, "ContLERad")` before `SetUpperCST`/`SetLowerCST` so OpenVSP `CheckLERad()` does not overwrite asymmetric lower leading-edge weights.
 - Structural wing parameters (`Sym_Planar_Flag` before `SetDriverGroup`) require `vsp.SetParmValUpdate` (`SetFromDevice`) rather than bare `SetParmVal`.
 - Native SWIG `openvsp` does not expose `GetVSPAEROSettingsID()`; always use `vk.vspaero_settings()` / `vk.configure_vspaero()` or `vsp.FindContainer("VSPAEROSettings", 0)`.
-- For multi-modality analysis on the resulting snapshot, call `vsp_analyze(snapshot_ref=..., analyses=["comp_mass","parasite_drag","vspaero_sweep","vspaero_stability"], options=..., batch_options=...)` in ONE parallel call (ParasiteDrag SI: `LengthUnit=2, VelocityUnit=1, AltLengthUnit=1, FreestreamPropChoice=0`).
+- For multi-modality analysis on the resulting snapshot, call ONE parallel `vsp_analyze` using `options` + `batch_options`:
+  `vsp_analyze(snapshot_ref=..., analyses=["comp_mass","parasite_drag","wave_drag"], options={"analysis":"parasite_drag","mass":{"length_unit":"m","mass_mode":"stored","stored_mass_unit":"kg"},"settings":{"LengthUnit":2,"VelocityUnit":1,"AltLengthUnit":1,"FreestreamPropChoice":0,"Altitude":11000,"Mach":1.6,"Sref":27.87,"RefFlag":0}}, batch_options={"wave_drag":{"inputs":{"Mach":{"type":"double","values":[1.6]},"Sref":{"type":"double","values":[27.87]}}}})` (always include explicit `Altitude` in meters when `AltLengthUnit=1`, and pass `Sref` to `wave_drag`!).
 
 References: parameters.md, geometry-patterns.md, component-primitives.md, recipes.md.

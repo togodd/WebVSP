@@ -206,14 +206,31 @@ class ReportsTools:
                 document = json.loads(text)
             except json.JSONDecodeError:
                 q = args.query.strip()
-                excerpt = text[:4000]
-                if q.lower() not in {"text", "content", "stdout", "preview"}:
-                    hits = [line for line in text.splitlines() if q.lower() in line.lower()][:40]
-                    if hits:
-                        excerpt = "\n".join(hits)[:4000]
+                start = max(0, int(args.range.start)) if args.range is not None else 0
+                length = min(4000, max(1, int(args.range.length))) if args.range is not None else 4000
+                if q.lower() in {"text", "content", "stdout", "preview", ""}:
+                    excerpt = text[start:start + length]
+                    end = min(len(text), start + len(excerpt))
+                    next_start = end if end < len(text) else None
+                else:
+                    hits = [line for line in text.splitlines() if q.lower() in line.lower()]
+                    joined = "\n".join(hits) if hits else text
+                    excerpt = joined[start:start + length]
+                    end = min(len(joined), start + len(excerpt))
+                    next_start = end if end < len(joined) else None
                 return _result(
                     "Read bounded text preview of native product artifact",
-                    {**data, "preview_available": True, "query": args.query, "text": excerpt, "total_chars": len(text)},
+                    {
+                        **data,
+                        "preview_available": True,
+                        "query": args.query,
+                        "text": excerpt,
+                        "start": start,
+                        "end": end,
+                        "next_start": next_start,
+                        "truncated": next_start is not None,
+                        "total_chars": len(text),
+                    },
                 )
             try:
                 value = _json_path(document, args.query)

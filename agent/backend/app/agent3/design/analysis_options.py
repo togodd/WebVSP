@@ -158,21 +158,26 @@ class AnalyzeInput(Strict):
             if batch_opts:
                 out["batch_options"] = batch_opts
             return out
-        options = normalize_option_entry(options or {})
+        options = dict(options or {})
 
         if not options.get("analysis"):
-            preferred = next((n for n in analyses if n in _VSPAERO_ANALYSES), analyses[0])
+            preferred = next(
+                (n for n in analyses if n in _VSPAERO_ANALYSES),
+                next((n for n in ("parasite_drag", "wave_drag") if n in analyses), analyses[0]),
+            )
             options["analysis"] = preferred
         if options.get("analysis") == "comp_mass" and options.get("settings"):
-            preferred = next((n for n in analyses if n in _VSPAERO_ANALYSES), None)
+            preferred = next(
+                (n for n in analyses if n in _VSPAERO_ANALYSES),
+                next((n for n in ("parasite_drag", "wave_drag") if n in analyses), None),
+            )
             if preferred:
                 options["analysis"] = preferred
-        if options.get("analysis") == "comp_mass":
-            options = normalize_option_entry(options, "comp_mass")
+        options = normalize_option_entry(options, options.get("analysis"))
 
-        # Separate parasite-drag-only settings cleanly when batched with VSPAERO.
+        # Separate parasite-drag-only settings cleanly when batched with other analyses.
         if (
-            options.get("analysis") in _VSPAERO_ANALYSES
+            options.get("analysis") != "parasite_drag"
             and "parasite_drag" in analyses
             and isinstance(options.get("settings"), dict)
         ):
@@ -183,11 +188,11 @@ class AnalyzeInput(Strict):
                 pd_settings = dict(pd_entry.get("settings") or {})
                 for k, v in pd_only.items():
                     pd_settings.setdefault(k, v)
-                for k in ("Sref", "Vinf"):
+                for k in ("Sref", "Vinf", "RefFlag"):
                     if k in shared and k not in pd_settings:
                         pd_settings[k] = shared[k]
                 pd_entry["settings"] = pd_settings
-                batch_opts["parasite_drag"] = pd_entry
+                batch_opts["parasite_drag"] = normalize_option_entry(pd_entry, "parasite_drag")
                 options["settings"] = shared or None
 
         out["options"] = options
@@ -279,22 +284,42 @@ class AnalyzeInput(Strict):
                 if self.options.mass is not None:
                     base["mass"] = self.options.mass.model_dump()
             elif name == "parasite_drag":
+                has_explicit_inputs = isinstance(override.get("inputs"), dict) and bool(override["inputs"])
+                shared_pd = {k: v for k, v in shared.items() if k in _PARASITE_KNOWN_KEYS}
                 if override.get("settings"):
-                    pd = {k: v for k, v in override["settings"].items() if k in _PARASITE_KNOWN_KEYS}
-                elif self.options.analysis == "parasite_drag" and shared:
-                    pd = {k: v for k, v in shared.items() if k in _PARASITE_KNOWN_KEYS}
+                    pd = {
+                        **({k: shared_pd[k] for k in ("Sref", "Vinf", "RefFlag", "Altitude", "LengthUnit", "VelocityUnit", "AltLengthUnit", "FreestreamPropChoice") if k in shared_pd}),
+                        **override["settings"],
+                    }
+                    if "Mach" in override["settings"] and "Vinf" in pd and "Vinf" not in override["settings"]:
+                        pd.pop("Vinf", None)
+                elif self.options.analysis == "parasite_drag" and shared_pd:
+                    pd = dict(shared_pd)
+                elif has_explicit_inputs:
+                    pd = {}
                 else:
-                    pd = {"LengthUnit": 2, "VelocityUnit": 1, "AltLengthUnit": 1, "FreestreamPropChoice": 0,
-                          **{k: shared[k] for k in ("Vinf", "Sref") if k in shared}}
-                if "Sref" in pd and "RefFlag" not in pd:
-                    pd["RefFlag"] = 0
-                base["settings"] = pd
+                    pd = {
+                        "LengthUnit": 2, "VelocityUnit": 1, "AltLengthUnit": 1,
+                        "FreestreamPropChoice": 0, "Altitude": 0.0,
+                        **{k: shared_pd[k] for k in ("Vinf", "Sref", "Altitude", "Mach") if k in shared_pd},
+                    }
+                    if "Mach" in pd and "Vinf" in pd:
+                        pd.pop("Mach", None)
+                if pd:
+                    if "Sref" in pd and "RefFlag" not in pd:
+                        pd["RefFlag"] = 0
+                    base["settings"] = pd
             elif name == "wave_drag":
                 wd = dict(override.get("inputs") or {})
                 if not wd and self.options.analysis == "wave_drag" and self.options.inputs:
                     wd = {k: v.model_dump() for k, v in self.options.inputs.items()}
-                if "Mach" not in wd and "MachStart" in shared:
-                    wd["Mach"] = {"type": "double", "values": [shared["MachStart"]]}
+                shared_mach = shared.get("MachStart") if "MachStart" in shared else shared.get("Mach")
+                if "Mach" not in wd and isinstance(shared_mach, (int, float)) and shared_mach > 1.0:
+                    wd["Mach"] = {"type": "double", "values": [float(shared_mach)]}
+                pd_override_sref = ((self.batch_options or {}).get("parasite_drag") or {}).get("settings", {}).get("Sref")
+                shared_sref = shared.get("Sref") if "Sref" in shared else pd_override_sref
+                if "Sref" not in wd and isinstance(shared_sref, (int, float)) and shared_sref > 0:
+                    wd["Sref"] = {"type": "double", "values": [float(shared_sref)]}
                 if wd:
                     base["inputs"] = wd
             elif name in _VSPAERO_ANALYSES:
@@ -332,8 +357,8 @@ class AnalyzeInput(Strict):
                 if self.options.set is not None:
                     base["set"] = self.options.set
             for key, val in override.items():
-                if key == "settings" and isinstance(val, dict) and isinstance(base.get("settings"), dict):
-                    base["settings"] = {**base["settings"], **val}
+                if key in {"settings", "inputs", "mass"} and isinstance(val, dict) and isinstance(base.get(key), dict):
+                    base[key] = {**base[key], **val}
                 elif key != "analysis":
                     base[key] = val
             resolved.append(NativeOptions.model_validate(base))

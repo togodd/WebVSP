@@ -1,6 +1,6 @@
 # WebVSP × OpenVSP Agent 平台架构与实施计划（v4.1 · 全栈引擎贯通、通用多物理概念设计与极简 E2E 版）
 
-**平台目标**：从第一性原理打造通用、专业、低耦合高内聚、且与 WebVSP 传统 OpenVSP 3.55.0 深度融合的 AI 赋能飞机概念设计平台。浏览器中的 **OpenVSP 3.55.0 C++/WASM 引擎、FLTK 镜像、3D 视口、VSPAERO ADB 查看器、Pyodide Python WASM 控制台**，可选的 **Linux 原生多核 OpenMP Sidecar**，以及后端 **极简 CodeAct Agent（≤ 9 工具 / ≤ 9 KB）** 构成统一全栈系统：不造轮子、不绑死机型、全栈释放原生引擎与开源航空生态能力，验证体系彻底收口为真实端到端 E2E。
+**平台目标**：从第一性原理打造通用、专业、低耦合高内聚、且与 WebVSP 传统 OpenVSP 3.55.0 深度融合的 AI 赋能飞机概念设计平台。浏览器中的 **OpenVSP 3.55.0 C++/WASM 引擎、FLTK 镜像、3D 视口、VSPAERO ADB 查看器、Pyodide Python WASM 控制台**，可选的 **Linux 原生多核 OpenMP Sidecar**，以及后端 **极简 CodeAct Agent（≤ 15 工具 / ≤ 10.5 KB，当前 10 工具含一等 `vsp_render`）** 构成统一全栈系统：不造轮子、不绑死机型、全栈释放原生引擎与开源航空生态能力，验证体系彻底收口为真实端到端 E2E。
 
 ## 进展基线（截至 2026-12-06，v4.1 路线图全部完成）
 
@@ -22,7 +22,7 @@
 
 1. **全栈贯通 OpenVSP 3.55.0 原生引擎（C++/WASM + Pyodide + Native Sidecar），绝不重复造轮子。** 直接消费 OpenVSP 原生 `ResultsMgr` 已生成的真值（`MassProp` 全惯量张量 `Total_Ixx..Total_Iyz`、`VSPAERO_Load` 展向载荷 `.lod`、`VSPAERO_Stab` 静/动/舵面导数、`WaveDrag`、`BladeElement`、`Mode`/`VarPreset`/`AdvLink`/`.des`、`XS_CST_AIRFOIL`），零 `.vsp3` XML 抓取、零自写求解器解析器。
 2. **遵循通用专业飞机概念设计闭环（Raymer / Gudmundsson / NASA OpenVSP），绝不锁死单一构型或推进形式。** 统一覆盖纯电、燃油喷气/涡桨/活塞、eVTOL/混动与亚/跨/超声速，完整贯通「任务需求 → 约束包线 $T/W$–$W/S$ → 翼型 2D 粘性筛选（`NeuralFoil`）与 CST 拟合 → 3D 参数化建模（`vspkit`）→ Class II 重量/CG 游移与 $V-n$ 包线 → 原生 3D 多分析合成与动态模态特征值 → 多保真 Pareto 权衡与工程评审包交付」。
-3. **极简正交工具 + Context Engineering & Programmatic Tool Calling（Anthropic 2025–2026 范式）。** 公开工具锁死 **≤ 9 个**（`vsp_inspect`、`vsp_edit`、`vsp_python`、`vsp_analyze`、`vsp_compare`、`workspace`、`design_ledger`、`knowledge`、`ask_user`），消灭历史死 Op 与双层包装，将总 Schema 从 11.9 KB 压缩至 **≤ 9 KB**；通过沙箱复合脚本减少 LLM 轮次，通过人工改模增量 Diff 感知实现无缝人机协同。
+3. **极简正交工具 + Context Engineering & Programmatic Tool Calling（Anthropic 2025–2026 范式）。** 公开工具控制在 **≤ 15 个**（当前 10 个：`vsp_inspect`、`vsp_edit`、`vsp_python`、`vsp_analyze`、`vsp_render`、`vsp_compare`、`workspace`、`design_ledger`、`knowledge`、`ask_user`；`vsp_render` 升格为一等独立工具以保持 `vsp_inspect` 100% 纯只读，并附带确定性 `geometry_audit`、画面/文本强模型来源绑定及 `K=1` 图像上下文折旧），总 Schema 控制在 **≤ 10.5 KB**；通过沙箱复合脚本减少 LLM 轮次，通过人工改模增量 Diff 感知实现无缝人机协同。
 4. **吃透已安装的成熟开源航空生态。** 后端 Docker Python 充分释放 `AeroSandbox 4.2.10`（`asb.Opti` IPOPT 连续优化 + 反向 AD）、`NeuralFoil 0.3.3`（35 ms 级 2D 翼型粘性/可压缩极曲线与 Kulfan CST 转换）、`SciPy`（线性化状态矩阵动态模态特征值、配平与积分）、`ambiance` + `pint`；浏览器 Pyodide 保持轻量（`openvsp` + `vspkit` + `numpy`/`scipy`/`ambiance`）并通过 C++ 批处理 RPC 突破跨线程桥开销。
 5. **六边形低耦合高内聚，双执行端 100% 能力对等。** 严格维持 4 个极简 Port（`EngineExecutor`、`ArtifactRepo`、`LedgerRepo`、`KnowledgePort`）+ `AnalysisCodec` 插件注册表；单文件软上限 ≤ 350 行；`BrowserWasmExecutor`（默认零安装 & GitHub Pages）与 `NativeOpenVspExecutor`（Docker 可选多核 Sidecar）在所有计算与编辑模态上语义一致、可无缝切换。
 6. **E2E 唯一验真，单元测试能没有就没有。** 彻底清退按阶段堆叠的碎片 E2E 与冗余前端 mock 单测，全平台只保留 **4 条互补黄金 E2E** 与 E2E 无法替代的最小硬守卫。
@@ -39,7 +39,7 @@ flowchart TB
     Diff["人工改模增量感知（agentParmSnapshot Diff -> 注入下一轮上下文）"]
   end
 
-  subgraph Agent["后端极简 CodeAct Agent（≤ 9 工具 / ≤ 9 KB Schema）"]
+  subgraph Agent["后端极简 CodeAct Agent（≤ 15 工具 / ≤ 10.5 KB Schema）"]
     Core["LangGraph Runtime + Context Engineering + 分层审批 + 设计评审包导出"]
     Aero["通用多物理概念设计库（sizing / airfoil_2d / loads_weight / stability_dynamics）\nAeroSandbox Opti(IPOPT) + NeuralFoil + SciPy + ambiance + pint"]
     Ledger["Project 5 对象工程账本 + 设计树血缘 + 耦合失效 DAG（SQLite）"]
@@ -111,7 +111,7 @@ flowchart TB
 | **6D · 一键导出设计评审工程包** | 在前端交付栏与后端导出路由新增“导出设计评审包（`.zip`）”：零重算直接打包当前采纳候选的 `.vsp3`、`.des`、可复现 `vspkit .py`、选配 CAD（STEP/STL/Cart3D `.tri`）、关键 SVG 图表与自包含 Markdown/HTML 工程评审报告（完整记录任务指标、约束/重量/操稳/Pareto 结果与每项证据 SHA-256 溯源链）。 | 纯聚合既有不可变 Artifact 与 Ledger 快照，不引入额外渲染服务或重型 PDF 依赖。 |
 
 **Step 6 验收标准**：
-- `measure_tool_schemas.py` 实测：**9 工具、总 Schema ≤ 9,000 B、`unavailable_actions == []`**；
+- `measure_tool_schemas.py` 实测：**≤ 15 工具（当前 10 工具含一等 `vsp_render`）、总 Schema ≤ 10,500 B、`unavailable_actions == []`**；
 - **真实 LLM 端到端全闭环基准（压实延迟）**：使用同一实盘模型（`deepseek-v4.1-flash`）从零跑完完整非纯电概念设计全闭环（`airfoil` → CST 3D 建模 → `vsp_analyze` 并行多模态批处理 → `buildup + loads_weight + dynamics + mission_closure` → 导出设计评审包），独立 OpenVSP 复开 `.vsp3` 校验无误，且**全闭环完整收尾（不再超时）**、有效工具轮次显著压缩；
 - 真实浏览器 E2E：人工在 FLTK 镜像改动翼展/重心后直接追问，Agent 首轮零冗余探测识别精确 Diff；设计树分支对比/回滚与设计评审包 `.zip` 导出并独立复开全通过；
 - 新增单元测试数 = **0**。

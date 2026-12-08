@@ -132,7 +132,7 @@ jobs:
         run: python3 ../../scripts/check-python-cycles.py
       - name: Run migration tests and D1 public aircraft V&V benchmarks
         run: uv run --locked --extra dev pytest -q tests
-      - name: Verify LLM tool schema budget (<= 9,000 B)
+      - name: Verify LLM tool schema budget (<= 15 tools, <= 10,500 B)
         run: uv run --locked python ../evals/measure_tool_schemas.py --output /tmp/webvsp-tool-schemas.json
 
   frontend:

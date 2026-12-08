@@ -13,6 +13,7 @@ from vspkit_core import (
     _parm,
     _set,
     _set_many,
+    _symmetry_mask,
     _unwrap_geom_id,
     _write_parm,
     _write_parms_many,
@@ -40,8 +41,8 @@ def configure_actuator_disk(geom_id, rpm, ct, cp):
 
 
 def add_prop(name, diameter, blades=2, x=0.0, y=0.0, z=0.0, normal=(1, 0, 0),
-             rpm=None, ct=None, cp=None, parent=""):
-    """Create a propeller with a parent-local normal and optional prescribed actuator disk."""
+             rpm=None, ct=None, cp=None, sym="none", parent=""):
+    """Create a propeller with a parent-local normal, optional symmetry ('none'|'xz'), and optional actuator disk."""
     if not math.isfinite(diameter) or diameter <= 0 or not isinstance(blades, int) or blades < 1:
         raise ValueError('Positive diameter and integer blade count required')
     if any(v is not None for v in (rpm, ct, cp)) and any(v is None for v in (rpm, ct, cp)):
@@ -52,7 +53,8 @@ def add_prop(name, diameter, blades=2, x=0.0, y=0.0, z=0.0, normal=(1, 0, 0),
     nx, ny, nz = (float(value) for value in axis)
     if not all(math.isfinite(v) for v in (nx, ny, nz)) or nx * nx + ny * ny + nz * nz == 0:
         raise ValueError('A finite nonzero propeller normal is required')
-    g = _new_geometry("PROP", name, parent)
+    _, symmetry = _symmetry_mask(sym)
+    g = _new_geometry("PROP", name, parent, symmetry)
     items = [
         ("Diameter", "Design", float(diameter)),
         ("NumBlade", "Design", int(blades)),
@@ -64,7 +66,7 @@ def add_prop(name, diameter, blades=2, x=0.0, y=0.0, z=0.0, normal=(1, 0, 0),
             items.append((key, "XForm", float(value)))
     _set_many(g, items)
     _api("Update")()
-    result = {"geom_id": g, "id": g, "name": name}
+    result = {"geom_id": g, "id": g, "name": name, "copies": _geometry_copies(g), "bbox": _mirrored_bbox_readback(g)}
     if rpm is not None:
         result['actuator_disk'] = configure_actuator_disk(g, rpm, ct, cp)
     return result
@@ -74,7 +76,10 @@ def set_mass_props(geom_id, mass_kg=None, density=None, mass_area=None, cg=None,
                    shell=False, inertia=None):
     """Set stored point or distributed mass and verify every native readback.
 
-    Example: `vk.set_mass_props(wing["geom_id"], mass_kg=120.0, cg=[2.1, 0.0, 0.0])`.
+    IMPORTANT: OpenVSP `CGx/CGy/CGz` are in the COMPONENT LOCAL frame (offsets from the
+    component's `X_Rel_Location / Y_Rel_Location / Z_Rel_Location`), NOT world coordinates!
+    Example: for a wing placed at `x=6.0` with chord `3.0 m`, pass `cg=[1.2, 0.0, 0.0]`
+    (world X = 6.0 + 1.2 = 7.2 m), NEVER `cg=[7.2, 0.0, 0.0]`.
     Pass `mass_kg` for whole-component PointMass (split automatically across symmetry copies),
     or `density` / `mass_area` for distributed mass. `cg` accepts `[x, y, z]` or `{"x", "y", "z"}` in native model units.
     """
@@ -125,29 +130,52 @@ def set_mass_props(geom_id, mass_kg=None, density=None, mass_area=None, cg=None,
         parameters = {name: _parm(geom_id, name, 'Mass_Props') for name in requests}
         actuals = _write_parms_many([(parm, requests[name]) for name, parm in parameters.items()])
         actual = dict(zip(parameters.keys(), actuals))
-    return {
+    cg_local = [actual.get('CGx', 0.0), actual.get('CGy', 0.0), actual.get('CGz', 0.0)]
+    warnings = []
+    try:
+        x_rel = float(_api('GetParmVal')(_parm(geom_id, 'X_Rel_Location', 'XForm')))
+        y_rel = float(_api('GetParmVal')(_parm(geom_id, 'Y_Rel_Location', 'XForm')))
+        if x_rel > 0.8 and cg_local[0] > 0.7 * x_rel and abs(cg_local[0] - x_rel) < max(1.0, 0.35 * x_rel):
+            warnings.append(
+                f'WARNING: CGx={cg_local[0]:.3f} is close to X_Rel_Location={x_rel:.3f}; '
+                f'OpenVSP CGx is a LOCAL offset from X_Rel_Location, so world X will be ~{x_rel + cg_local[0]:.3f}!'
+            )
+        if copies == 1 and abs(y_rel) > 0.1:
+            warnings.append(
+                f'WARNING: Component at Y_Rel_Location={y_rel:.3f} has copies=1 (no XZ mirror); '
+                'full mass is placed on one side only, shifting lateral Y_CG! Pass sym="xz" if this is a paired component.'
+            )
+    except Exception:
+        pass
+    cg_warning = ' '.join(warnings) if warnings else None
+    out = {
         'geom_id': geom_id, 'copies': copies,
         'point_mass_per_copy': actual.get('PointMass'),
         'total_point_mass': actual.get('PointMass', 0.0) * copies,
         'density': actual.get('Density'), 'mass_area': actual.get('Mass_Area'),
         'shell': bool(actual.get('Shell_Flag', 0)),
-        'cg': [actual.get('CGx', 0.0), actual.get('CGy', 0.0), actual.get('CGz', 0.0)],
+        'cg': cg_local,
+        'cg_frame': 'local_component_offset',
         'units': 'Native model mass and length units; component mass is divided across symmetry copies.',
     }
+    if cg_warning:
+        out['cg_warning'] = cg_warning
+    return out
 
 
-def add_pod(name, length, max_width, x=0.0, y=0.0, z=0.0, parent=""):
-    """Create a native streamlined pod with an optional parent-relative pose."""
+def add_pod(name, length, max_width, x=0.0, y=0.0, z=0.0, sym="none", parent=""):
+    """Create a native streamlined pod with optional symmetry ('none'|'xz') and parent-relative pose."""
     if any(not math.isfinite(value) or value <= 0 for value in (length, max_width)):
         raise ValueError('Pod length and maximum width must be finite and positive')
-    g = _new_geometry("POD", name, parent)
+    _, symmetry = _symmetry_mask(sym)
+    g = _new_geometry("POD", name, parent, symmetry)
     items = [("Length", "Design", float(length)), ("FineRatio", "Design", float(length) / float(max_width))]
     for key, value in (("X_Rel_Location", x), ("Y_Rel_Location", y), ("Z_Rel_Location", z)):
         if value:
             items.append((key, "XForm", float(value)))
     _set_many(g, items)
     _api("Update")()
-    return {"geom_id": g, "id": g, "name": name}
+    return {"geom_id": g, "id": g, "name": name, "copies": _geometry_copies(g), "bbox": _mirrored_bbox_readback(g)}
 
 
 add_boom = add_pod
@@ -179,14 +207,43 @@ def _xform_readback(geom_id):
     return {n: reads[('XForm', n)] for n in names}
 
 
+def _vec3_to_list(vec):
+    if hasattr(vec, 'x') and hasattr(vec, 'y') and hasattr(vec, 'z'):
+        return [
+            float(vec.x() if callable(vec.x) else vec.x),
+            float(vec.y() if callable(vec.y) else vec.y),
+            float(vec.z() if callable(vec.z) else vec.z),
+        ]
+    return [float(vec[0]), float(vec[1]), float(vec[2])]
+
+
 def _bbox_readback(geom_id):
     try:
         lower = _api('GetGeomBBoxMin')(geom_id, 0, True)
         upper = _api('GetGeomBBoxMax')(geom_id, 0, True)
-        return {'min': [float(value) for value in lower],
-                'max': [float(value) for value in upper], 'scope': 'main_surface_0'}
+        return {'min': _vec3_to_list(lower),
+                'max': _vec3_to_list(upper), 'scope': 'main_surface_0'}
     except Exception:
         return None
+
+
+def _mirrored_bbox_readback(geom_id):
+    """Compact world AABB rounded to 4 decimals, expanded across XZ symmetry when active."""
+    bb = _bbox_readback(geom_id)
+    if not bb:
+        return None
+    lo, hi = list(bb['min']), list(bb['max'])
+    try:
+        sym = int(round(float(_get(geom_id, 'Sym_Planar_Flag', 'Sym') or 0)))
+    except Exception:
+        sym = 0
+    if sym & int(getattr(vsp, 'SYM_XZ', 2)):
+        lo[1], hi[1] = min(lo[1], -hi[1]), max(hi[1], -lo[1])
+    if sym & int(getattr(vsp, 'SYM_XY', 1)):
+        lo[2], hi[2] = min(lo[2], -hi[2]), max(hi[2], -lo[2])
+    if sym & int(getattr(vsp, 'SYM_YZ', 4)):
+        lo[0], hi[0] = min(lo[0], -hi[0]), max(hi[0], -lo[0])
+    return {'min': [round(v, 4) for v in lo], 'max': [round(v, 4) for v in hi]}
 
 
 def translate_geometry(geom_id, dx=0.0, dy=0.0, dz=0.0, include_details=False):

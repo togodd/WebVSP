@@ -43,10 +43,10 @@ Do not retry identical inputs or relax the residual gate.
 For routine VLM sweeps use `WakeNumIter=16..32` (`24` for trim); values above 64 are rejected by the bounded WASM analysis contract rather than allowed to consume minutes of solver time. For candidate comparison, choose one explicit reference tuple (`Sref`, `bref`, `cref`, `Xcg`, `Ycg`, `Zcg`) for both candidates; do not recompute it separately from each wing. Use identical Mach, beta, Reynolds, speed, density and alpha conditions. When the user has not fixed sweep settings, start with a narrow grid around the intended operating point and `WakeNumIter=32`, `NumWakeNodes=16`; check every residual. Keep any user-specified grid and wake settings. If a point fails, do not compare its coefficients: inspect and rerun with a justified setting change only if the task allows it.
 
 Use `vsp_analyze` for native derivatives and `vsp_python` with `vk.trim` or `vk.study` for bounded control and parameter studies on frozen models. Verify the selected result independently.
-`log10(MaxResidual) <= -2` for every solve; exploratory thresholds remain exploratory.
+`log10(MaxResidual) <= -2` for every solve; exploratory thresholds remain exploratory. On extreme-sweep LERX/delta or closely-coupled configurations where wake roll-up limits VLM residual even over a clean attached alpha grid (-2..6 deg, WakeNumIter=24), run at most ONE diagnostic retry without rebuilding geometry; if finite physical coefficients remain exploratory, record the residual grade candidly in the report and proceed rather than looping.
 Keep WaveDrag, ParasiteDrag, BEM, PlanarSlice and Projection distinct. WaveDrag does not
 prove transonic performance; potential flow does not prove stall or closed-loop safety.
-For `WaveDrag`, pass `inputs.Mach={type:"double",values:[Mach]}`. BladeElement uses
+For `WaveDrag`, pass BOTH `Mach` and reference wing area `Sref` (e.g. `inputs={"Mach":{"type":"double","values":[1.6]},"Sref":{"type":"double","values":[27.87]}}`) so OpenVSP normalizes `CDWave` by your aircraft `Sref` rather than default `100.0`. For `ParasiteDrag` in SI ISA mode (`LengthUnit=2, VelocityUnit=1, AltLengthUnit=1, FreestreamPropChoice=0`), ALWAYS pass explicit `Altitude` in meters (and either `Vinf` or `Mach`, never both) plus `Sref` and `RefFlag=0`. BladeElement uses
 `inputs.PropID={type:"string",values:[prop_id]}` and its BEM receipt describes geometry
 only. Reuse only matching snapshot/flow/reference receipts and retain failures.
 

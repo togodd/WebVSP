@@ -155,7 +155,12 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
       const name = typeof args.model_name === 'string' ? args.model_name : ''
       if (api === 'engineering_design_render_views') {
         const { renderIsolatedViews } = await import('./isolatedSweep')
-        const { bytes: png, ...view } = await renderIsolatedViews({ bytes, name }, args.annotations as import('../viewport/renderEngineeringViews').ViewAnnotations, { signal })
+        const snapshotRef = typeof args.snapshot_ref === 'string' ? args.snapshot_ref : undefined
+        const { bytes: png, ...view } = await renderIsolatedViews(
+          { bytes, name },
+          args.annotations as import('../viewport/renderEngineeringViews').ViewAnnotations,
+          { signal, snapshotRef, modelLabel: name },
+        )
         const encoded = await encode(png)
         return { ...view, image: { name: 'engineering-views.png',
           snapshot_sha256: encoded.snapshot_sha256, snapshot_base64: encoded.snapshot_base64, snapshot_size: encoded.snapshot_size } }

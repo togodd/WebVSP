@@ -54,6 +54,9 @@ export async function nativeInputOverrides(
       : mode < 2 ? ['Re_L', 'Density', 'Temperature', 'Pressure', 'DynaVisc']
         : ['Altitude', 'Re_L', ...['Density', 'Temperature', 'Pressure'].filter(key => !required[mode].includes(key))]
     for (const name of inactive) if (has(name)) throw new Error(`${name} is inactive in FreestreamPropChoice=${mode}; select a matching freestream mode`)
+    if ((mode === 0 || mode === 1) && scalar('AltLengthUnit') === 1 && !has('Altitude')) {
+      throw new Error("Explicit AltLengthUnit=1 in ISA mode requires Altitude (in meters) to avoid OpenVSP's 20,000 default")
+    }
     if (mode !== 5 && has('Mach')) {
       if (has('Vinf') || has('VelocityUnit') && scalar('VelocityUnit') !== 6) throw new Error('Specify Vinf with VelocityUnit, or Mach alone; Mach is derived from Vinf in atmospheric modes')
       set('Vinf', scalar('Mach') as number, 'double')
@@ -74,14 +77,19 @@ export function verifyNativeInputs(overrides: Inputs, actual: Record<string, unk
   }
 }
 
-export function verifyParasiteFlow(overrides: Inputs, fields: { name: string; value: unknown }[]) {
+export function verifyParasiteFlow(overrides: Inputs, fields: { name: string; value: unknown }[], requestedMach?: number) {
   const native = Object.fromEntries(fields.map(field => [field.name, field.value]))
   const mapping = { Altitude: 'FC_Alt', Vinf: 'FC_Vinf', Sref: 'FC_Sref', Mach: 'FC_Mach', Re_L: 'Re_L', FreestreamPropChoice: 'FreestreamPropChoice' }
   const requested: Inputs = {}, actual: Record<string, unknown> = {}
   for (const [name, field] of Object.entries(mapping)) {
     if (!overrides[name]) continue
+    if (name === 'Vinf' && requestedMach !== undefined) continue
     requested[name] = overrides[name]
     actual[name] = native[field]
+  }
+  if (requestedMach !== undefined && !requested.Mach) {
+    requested.Mach = { type: 'double', values: [requestedMach] }
+    actual.Mach = native.FC_Mach
   }
   verifyNativeInputs(requested, actual)
 }

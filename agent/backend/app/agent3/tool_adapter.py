@@ -34,6 +34,7 @@ class BreakerState:
         self.lock = threading.Lock()
         self.repeat_failures: dict[str, tuple[int, str]] = {}
         self.python_code_runs: dict[tuple[str, str], tuple[str, int]] = {}
+        self.python_evidence_refs: dict[tuple[str, str], str] = {}
         self.noop_edit_runs: dict[str, int] = {}
         self.noop_edit_by_cand: dict[str, int] = {}
         self.analyze_successes: dict[str, int] = {}
@@ -41,6 +42,7 @@ class BreakerState:
         self.inspect_successes: dict[str, int] = {}
         self.ledger_read_successes: dict[str, int] = {}
         self.artifact_reads: dict[str, int] = {}
+        self.artifact_slice_reads: dict[str, int] = {}
         self.missing_artifact_failures: dict[str, int] = {}
         self.ledger_mutation_successes: dict[str, int] = {}
         self.python_api_reads: dict[str, int] = {}
@@ -161,6 +163,10 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
             if canon_name == "artifact_get" and canon_args.get("artifact_ref")
             else None
         )
+        art_slice_key = None
+        if art_ref:
+            rng = canon_args.get("range") if isinstance(canon_args.get("range"), dict) else {}
+            art_slice_key = f"{art_ref}:{canon_args.get('query') or ''}:{rng.get('start', 0)}:{rng.get('length', 4000)}"
         py_api_key = (
             f"{str(canon_args.get('module') or 'vspkit').strip().lower()}:{str(canon_args.get('query') or '').strip().lower()}"
             if canon_name == "python_api"
@@ -196,6 +202,7 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
             is_immutable_inspect = canon_name in {"design_candidate_inspect", "tool_contract"}
             inspect_hits = inspect_successes.get(sig, 0) if is_immutable_inspect else 0
             art_hits = artifact_reads.get(art_ref, 0) if art_ref else 0
+            art_slice_hits = st.artifact_slice_reads.get(art_slice_key, 0) if art_slice_key else 0
             missing_art_hits = missing_artifact_failures.get(art_ref, 0) if art_ref else 0
             py_api_hits = python_api_reads.get(py_api_key, 0) if py_api_key else 0
             py_api_total = st.total_python_api_reads if py_api_key else 0
@@ -261,14 +268,13 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                 ),
                 data={**_BLOCKED_BUDGET_FIELDS, "code": "MISSING_ARTIFACT_BLOCKED", "artifact_ref": art_ref},
             )
-        elif py_api_key is not None and (py_api_hits >= 1 or py_api_total >= 18):
+        elif py_api_key is not None and (py_api_hits >= 1 or py_api_total >= 6):
             with repeat_lock:
                 python_api_reads[py_api_key] = py_api_hits + 1
-                st.total_python_api_reads += 1
             reason = (
                 f"DUPLICATE_PYTHON_API_BLOCKED (query '{py_api_key}' already read {py_api_hits} time(s)): "
                 if py_api_hits >= 1
-                else f"PYTHON_API_BUDGET_REACHED ({py_api_total} python_api queries already completed in this run): "
+                else f"PYTHON_API_BUDGET_REACHED ({py_api_total} python_api queries already completed in this run; tip: pass comma-separated queries like 'add_pod,add_wing_panels' in 1 call): "
             )
             result = ToolResult(
                 call_id=call.id,
@@ -306,15 +312,22 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                 ),
                 data={**_BLOCKED_BUDGET_FIELDS, "code": "DUPLICATE_INSPECT_BLOCKED"},
             )
-        elif art_hits >= 5:
+        elif art_slice_hits >= 1 or art_hits >= 4:
             with repeat_lock:
                 artifact_reads[art_ref] = art_hits + 1
+                if art_slice_key:
+                    st.artifact_slice_reads[art_slice_key] = art_slice_hits + 1
+            reason = (
+                f"DUPLICATE_ARTIFACT_READ (identical slice '{art_slice_key}' already read): "
+                if art_slice_hits >= 1
+                else f"DUPLICATE_ARTIFACT_READ (read #{art_hits + 1}): You already read artifact '{art_ref}' {art_hits} times. "
+            )
             result = ToolResult(
                 call_id=call.id,
                 ok=False,
                 error=(
-                    f"DUPLICATE_ARTIFACT_READ (read #{art_hits + 1}): You already read artifact '{art_ref}' "
-                    "5 times. STOP reading individual fields; use the digest values already returned and "
+                    reason
+                    + "STOP re-reading the same artifact; use the digest/text already returned and "
                     "proceed directly to workspace(save_candidate), design_ledger, or your final report."
                 ),
                 data={**_BLOCKED_BUDGET_FIELDS, "code": "DUPLICATE_ARTIFACT_READ"},
@@ -386,6 +399,12 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
             prior_cand, prior_hits = py_prior
             with repeat_lock:
                 python_code_runs[py_key] = (prior_cand, prior_hits + 1)
+                prior_ev_ref = st.python_evidence_refs.get(py_key, "")
+            stdout_hint = (
+                f" To inspect its full stdout, call vsp_inspect(action='artifact', artifact_ref='{prior_ev_ref}', query='stdout', range={{'start': 0, 'length': 4000}})."
+                if prior_ev_ref
+                else ""
+            )
             result = ToolResult(
                 call_id=call.id,
                 ok=False,
@@ -393,9 +412,14 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                     f"DUPLICATE_PYTHON_SCRIPT (attempt #{prior_hits + 1}): This exact Python code already ran "
                     f"on this snapshot and produced candidate_ref='{prior_cand}' (unchanged model bytes). STOP re-running the "
                     f"same script with a new label; use candidate_ref='{prior_cand}' with "
-                    "workspace(action='save_candidate') and vsp_analyze now."
+                    f"workspace(action='save_candidate') and vsp_analyze now.{stdout_hint}"
                 ),
-                data={**_BLOCKED_BUDGET_FIELDS, "code": "DUPLICATE_PYTHON_SCRIPT", "candidate_ref": prior_cand},
+                data={
+                    **_BLOCKED_BUDGET_FIELDS,
+                    "code": "DUPLICATE_PYTHON_SCRIPT",
+                    "candidate_ref": prior_cand,
+                    **({"evidence_artifact_ref": prior_ev_ref} if prior_ev_ref else {}),
+                },
             )
         elif prior_count >= 2:
             new_count = prior_count + 1
@@ -432,6 +456,8 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                             sweep_churn_runs[churn_key] = sweep_churn_runs.get(churn_key, 0) + 1
                     if art_ref:
                         artifact_reads[art_ref] = artifact_reads.get(art_ref, 0) + 1
+                        if art_slice_key:
+                            st.artifact_slice_reads[art_slice_key] = st.artifact_slice_reads.get(art_slice_key, 0) + 1
                     elif py_api_key:
                         python_api_reads[py_api_key] = python_api_reads.get(py_api_key, 0) + 1
                         st.total_python_api_reads += 1
@@ -439,6 +465,9 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                         inspect_successes[sig] = inspect_successes.get(sig, 0) + 1
                     if py_key and isinstance(result.data, dict) and result.data.get("candidate_ref"):
                         python_code_runs[py_key] = (str(result.data["candidate_ref"]), 1)
+                        ev_desc = result.data.get("python_evidence")
+                        if isinstance(ev_desc, dict) and ev_desc.get("artifact_ref"):
+                            st.python_evidence_refs[py_key] = str(ev_desc["artifact_ref"])
                     if (
                         spec.name == "vsp_edit"
                         and (
@@ -496,7 +525,21 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
         # payload is still on the artifact for the UI and the audit trail.
         payload: dict[str, Any] = {"ok": result.ok, "summary": result.summary or result.error, "warnings": result.error}
         if result.data is not None:
-            payload["data"] = result.data
+            if (
+                call.name == "vsp_render"
+                and result.ok
+                and isinstance(result.data, dict)
+                and not (image_block is not None and vision_enabled)
+            ):
+                payload["data"] = {
+                    **result.data,
+                    "next_action": (
+                        "Direct image attachment is disabled for this text-only model; use geometry_audit above "
+                        "to check symmetry/connectivity/bounds and do NOT pass view_image artifact_ref to knowledge(action='vision')."
+                    ),
+                }
+            else:
+                payload["data"] = result.data
         from app.agent3.tool_output import (
             MAX_DOC_TOOL_MESSAGE_BYTES,
             MAX_TOOL_MESSAGE_BYTES,
@@ -513,7 +556,16 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
             # attributable metadata when no vision capability was configured.
             data = result.data or {}
             image = image_block(data["view_image"])
-            return [{"type": "text", "text": content}, image], artifact
+            ident = data.get("model_identity") if isinstance(data.get("model_identity"), dict) else {}
+            label = ident.get("label") or "unknown"
+            snap_ref = ident.get("snapshot_ref") or data.get("snapshot_ref") or "unknown"
+            short_sha = ident.get("short_sha") or str(data.get("snapshot_sha256") or "")[:8]
+            art_ref = (data.get("view_image") or {}).get("artifact_ref") or ""
+            provenance_tag = (
+                f"[ATTACHED 4-VIEW RENDER IMAGE -> model='{label}', snapshot_ref='{snap_ref}', "
+                f"sha256='{short_sha}', artifact_ref='{art_ref}'. Only this image matches snapshot_ref='{snap_ref}'.]"
+            )
+            return [{"type": "text", "text": content}, {"type": "text", "text": provenance_tag}, image], artifact
         return content, artifact
 
     return StructuredTool.from_function(

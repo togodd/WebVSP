@@ -53,9 +53,9 @@ def compact_python_data(data: dict[str, Any]) -> dict[str, Any]:
         for row in summary.get('control_groups', [])[:4]
     ]
     stdout = data['stdout'].encode('utf-8')
-    short_stdout = len(stdout) <= 1000
-    result['stdout'] = stdout[:1200].decode('utf-8', errors='ignore')
-    result['value'] = data['value'][:200]
+    short_stdout = len(stdout) <= 2400
+    result['stdout'] = stdout[:3600].decode('utf-8', errors='ignore')
+    result['value'] = data['value'][:300]
     result['profile'] = None
     result['summary_error'] = (data.get('summary_error') or '')[:200] or None
     result['details_scope'] = 'Compact view; use vsp_inspect(action=artifact, artifact_ref=python_evidence.artifact_ref, query=stdout|value|model_summary) for full details.'
@@ -64,12 +64,12 @@ def compact_python_data(data: dict[str, Any]) -> dict[str, Any]:
     def size():
         return len(json.dumps(result, ensure_ascii=False, separators=(',', ':')).encode())
     # Drop complete fields progressively; never cut a serialized JSON document.
-    if size() > 3400:
+    if size() > 6000:
         if not short_stdout:
-            result['stdout'] = result['stdout'][:500]
+            result['stdout'] = result['stdout'][:1800]
         result['model_summary'] = {}
         result['geometries'] = result['geometries'][:4]
-    if size() > 3400:
+    if size() > 6000:
         result['geometries'] = []
         result['value'] = result['value'][:80]
         result['summary_error'] = None

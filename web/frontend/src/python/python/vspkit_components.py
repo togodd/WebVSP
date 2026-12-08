@@ -27,8 +27,9 @@ def _near(actual, expected, label):
     return actual
 
 
-def _new(kind, name, parent=''):
-    return _kit()._new_geometry(kind, name, parent)
+def _new(kind, name, parent='', sym='none'):
+    _, symmetry = _kit()._symmetry_mask(sym)
+    return _kit()._new_geometry(kind, name, parent, symmetry)
 
 
 def _named(container, name):
@@ -70,7 +71,7 @@ def _place(geom, xyz):
 
 
 def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='',
-                  position=(0, 0, 0), parameters=None, loop=False):
+                  position=(0, 0, 0), parameters=None, loop=False, sym='none'):
     """FUSELAGE/STACK station loft, or native procedural COBRA parameters.
 
     Each entry in `sections` MUST be a dict (NOT a tuple):
@@ -85,7 +86,7 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
     if kind == 'COBRA':
         if sections is not None or loop or length is not None:
             raise ValueError('Native COBRA has no editable XSecSurf/Length; use parameters XradN/XlenA or a FUSELAGE/STACK loft')
-        geom = _new(kind, name, parent)
+        geom = _new(kind, name, parent, sym)
         for key, value in (parameters or {}).items():
             _kit()._set(geom, key, 'Design', value)
         _place(geom, position)
@@ -122,7 +123,7 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
         raise ValueError('Loft stations must start at 0 and end at length (except a closed STACK loop)')
     if loop and (kind != 'STACK' or any(rows[0][key] != rows[-1][key] for key in ('x','width','height','shape'))):
         raise ValueError('STACK loop must close to the first station')
-    geom = _new(kind, name, parent)
+    geom = _new(kind, name, parent, sym)
     if kind == 'FUSELAGE':
         _kit()._set(geom, 'Length', 'Design', length)
     surface = vsp.GetXSecSurf(geom, 0)
@@ -244,10 +245,10 @@ def planar_slices(geom_ids, count=9, axis=(1,0,0), measure_duct=False):
 
 def add_flow_duct(name, diameter=None, *, kind='BODYOFREVOLUTION', chord=1., thickness_ratio=.08,
                   angle_deg=0., sections=None, length=None, loop=False, engine=None,
-                  slice_count=None, parent='', position=(0,0,0)):
+                  slice_count=None, parent='', position=(0,0,0), sym='none'):
     kind = kind.upper()
     if kind == 'STACK':
-        result = add_loft_body(name,length,sections,kind='STACK',loop=loop,parent=parent,position=position)
+        result = add_loft_body(name,length,sections,kind='STACK',loop=loop,parent=parent,position=position,sym=sym)
         geom = result['geom_id']
         for key,value in (engine or {}).items(): _kit()._set(geom,key,'EngineModel',value)
         result['engine_stations'] = {vsp.GetParmName(p): vsp.GetParmVal(p) for p in vsp.GetGeomParmIDs(geom)
@@ -258,7 +259,7 @@ def add_flow_duct(name, diameter=None, *, kind='BODYOFREVOLUTION', chord=1., thi
     if kind not in {'BOR','BODYOFREVOLUTION'}: raise ValueError('Duct kind must be BOR or STACK')
     diameter = _finite(diameter,'diameter',True)
     _finite(chord,'chord',True); _finite(thickness_ratio,'thickness_ratio',True)
-    geom = _new('BODYOFREVOLUTION',name,parent)
+    geom = _new('BODYOFREVOLUTION',name,parent,sym)
     vsp.ChangeBORXSecShape(geom,vsp.XS_FOUR_SERIES)
     if vsp.GetBORXSecShape(geom) != vsp.XS_FOUR_SERIES: raise ValueError('BOR profile differs')
     for key,value in [('Mode',vsp.BOR_FLOWTHROUGH),('Diameter',diameter),('Angle',angle_deg)]:
@@ -273,7 +274,7 @@ def add_flow_duct(name, diameter=None, *, kind='BODYOFREVOLUTION', chord=1., thi
             'area_scope':'native BOR geometry only; not sigma_duct or a propulsion prediction'}
 
 
-def add_duct(name, diameter, length=None, parent="", geom_type="BODYOFREVOLUTION", x=0.0, y=0.0, z=0.0):
+def add_duct(name, diameter, length=None, parent="", geom_type="BODYOFREVOLUTION", x=0.0, y=0.0, z=0.0, sym="none"):
     """Create a flowthrough BOR or closed annular STACK in native model units.
 
     Diameter is the BOR baseline diameter or the STACK outer diameter.
@@ -283,7 +284,7 @@ def add_duct(name, diameter, length=None, parent="", geom_type="BODYOFREVOLUTION
     length = diameter / 2 if length is None else _finite(length, 'duct length', True)
     kind = geom_type.upper()
     if kind in ('BODYOFREVOLUTION', 'BOR'):
-        result = add_flow_duct(name, diameter, chord=length, parent=parent, position=(x,y,z))
+        result = add_flow_duct(name, diameter, chord=length, parent=parent, position=(x,y,z), sym=sym)
         _near(result['Diameter'], diameter, 'duct diameter')
         _near(vsp.GetParmVal(_named(result['geom_id'], 'Chord')), length, 'duct axial chord')
         return result
@@ -293,7 +294,7 @@ def add_duct(name, diameter, length=None, parent="", geom_type="BODYOFREVOLUTION
     sections = [{'x': station, 'width': size, 'height': size}
                 for station, size in ((0, diameter), (length, diameter), (length, inner), (0, inner), (0, diameter))]
     result = add_flow_duct(name, kind='STACK', sections=sections, length=length, loop=True,
-                           parent=parent, position=(x,y,z))
+                           parent=parent, position=(x,y,z), sym=sym)
     return result
 
 
@@ -335,11 +336,11 @@ def add_ducted_rotor(name, duct, diameter, *, mode='blades', blades=3, axial_fra
             'axial_location':axial,'actuator_disk':disk,'clearance_scope':'coaxial rotor in BOR throat; native model length units'}
 
 
-def add_hinge(name, parent="", axis="y", angle_deg=0.0, x=0.0, y=0.0, z=0.0):
+def add_hinge(name, parent="", axis="y", angle_deg=0.0, x=0.0, y=0.0, z=0.0, sym="none"):
     """Create a native rotational joint in the parent frame with a measured pose."""
     if axis not in ('x', 'y', 'z') or not -360 <= _finite(angle_deg, 'hinge angle') <= 360:
         raise ValueError('Hinge requires x/y/z and an angle within ±360 degrees')
-    geom = _new('HINGE', name, parent)
+    geom = _new('HINGE', name, parent, sym)
     direction = 'xyz'.index(axis)
     _kit()._set(geom, 'SecondaryDir', 'Hinge', 2 if axis == 'y' else 1)
     _kit()._set(geom, 'PrimaryDir', 'Hinge', direction)
@@ -351,13 +352,13 @@ def add_hinge(name, parent="", axis="y", angle_deg=0.0, x=0.0, y=0.0, z=0.0):
             'angle_deg': _near(_kit()._get(geom, 'JointRotate', 'Hinge'), angle_deg, 'hinge angle')}
 
 
-def add_joint(name, *, axis='y', poses_deg=None, parent='', position=(0,0,0), children=None):
+def add_joint(name, *, axis='y', poses_deg=None, parent='', position=(0,0,0), children=None, sym='none'):
     poses_deg = poses_deg or {'cruise':0.}
     if axis not in 'xyz' or len(axis) != 1 or not 1 <= len(poses_deg) <= 16:
         raise ValueError('Joint requires x/y/z axis and 1..16 discrete poses')
     for value in poses_deg.values():
         if not -360 <= _finite(value,'joint angle') <= 360: raise ValueError('Joint angle outside native limits')
-    geom = add_hinge(name, parent, axis, 0., *position)['geom_id']
+    geom = add_hinge(name, parent, axis, 0., *position, sym=sym)['geom_id']
     for child in children or []:
         vsp.SetGeomParent(child,geom)
         if vsp.GetGeomParent(child) != geom: raise ValueError('Joint child parent differs')

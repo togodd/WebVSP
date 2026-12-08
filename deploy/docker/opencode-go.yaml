@@ -11,6 +11,7 @@ services:
       WEBVSP_AGENT_LLM_BASE_URL: https://opencode.ai/inference/go/openai/v1
       WEBVSP_AGENT_LLM_MODEL: deepseek-v4.1-flash
       WEBVSP_AGENT_REASONING_EFFORT: none
+      WEBVSP_AGENT_VISION: '1'
       WEBVSP_AGENT_FIXED_PROVIDER: '1'
       WEBVSP_EMBED_PROVIDER: lexical
       LANGSMITH_TRACING: 'false'
