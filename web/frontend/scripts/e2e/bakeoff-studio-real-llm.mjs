@@ -173,7 +173,8 @@ async function waitForTurnWithAutoQuestion(baseUrl, threadId, prevCount, tag, ti
     }
     const hasReply = fresh.some(e => e.type === 'assistant_message')
     if (hasReply && ['idle', 'completed'].includes(status)) return data
-    if (['failed', 'cancelled'].includes(status)) return data
+    const turnStarted = fresh.length > 0 || (performance.now() - tStart) > 15_000
+    if (turnStarted && ['failed', 'cancelled', 'paused'].includes(status)) return data
     await delay(1000)
   }
   throw new Error(`[${tag}] Timed out after ${timeoutMs}ms waiting for thread ${threadId}`)
@@ -218,6 +219,7 @@ async function inspectAdbOverlay(page) {
   let metricVals = []
   let metricsFinite = false
   if (hudVisible) {
+    await cpHud.locator('.vp-cp-metric').first().waitFor({ state: 'visible', timeout: 3_000 }).catch(() => {})
     metricVals = (await cpHud.locator('.vp-cp-metric span:last-child').allTextContents()).map(s => s.trim())
     metricsFinite = metricVals.length === 3 && metricVals.every(v => v !== '' && Number.isFinite(Number(v)))
   }
@@ -886,7 +888,13 @@ try {
     // --- Part 3: Mid-stream Esc Stop + Draft Preservation + Clean Follow-up ---
     await input.fill('不要调用任何工具，请用中文详细分 10 个章节撰写一份 1500 字以上的飞机气动布局、机翼展弦比、静稳定裕度与结构重量权衡的工程综述报告。')
     await input.press('Enter')
-    const streamingVisible = await page.locator('[data-testid="live-turn-tail"] .msg-assistant-streaming')
+    // Wait for live streaming output — either visible prose OR live reasoning tokens
+    // (reasoning-enabled models stream reasoning_content before the first prose chunk).
+    const streamingVisible = await page
+      .locator(
+        '[data-testid="live-turn-tail"] .msg-assistant-streaming, [data-testid="live-turn-tail"] .proc-disclosure.status-running',
+      )
+      .first()
       .waitFor({ state: 'visible', timeout: 30_000 })
       .then(() => true)
       .catch(() => false)

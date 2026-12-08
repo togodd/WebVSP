@@ -35,6 +35,7 @@
  */
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -206,7 +207,15 @@ async function waitForTurn(baseUrl, threadId, prevCount, tag, timeoutMs, opts = 
     }
     const hasReply = fresh.some(e => e.type === 'assistant_message')
     if (hasReply && ['idle', 'completed'].includes(status)) return data
-    if (['failed', 'cancelled'].includes(status)) return data
+    const turnStarted = fresh.length > 0 || (performance.now() - tStart) > 15_000
+    if (turnStarted && ['failed', 'cancelled', 'paused'].includes(status)) {
+      if (status === 'paused') {
+        const susp = [...fresh].reverse().find(e => e.type === 'task_suspended' || e.type === 'run_state')
+        const reason = susp?.payload?.reason || data.thread?.status_reason || 'paused'
+        console.log(`[${tag}] Thread entered paused state (${reason}); returning with collected telemetry`)
+      }
+      return data
+    }
     await delay(1000)
   }
   throw new Error(`[${tag}] Timed out after ${timeoutMs}ms waiting for thread ${threadId}`)
@@ -428,10 +437,35 @@ function createTurnInterceptor(page, state) {
   })
 }
 
+async function resetActiveProjectsForDelegatedCase(baseUrl, caseId) {
+  try {
+    const projects = await apiJson(baseUrl, '/api/projects?include_archived=false')
+    for (const p of projects || []) {
+      const ths = await apiJson(baseUrl, `/api/agent3/threads?project_id=${encodeURIComponent(p.id)}`).catch(() => [])
+      for (const t of ths?.threads || ths || []) {
+        if (t?.id && ['running', 'queued', 'waiting_approval', 'waiting_question'].includes(t.status)) {
+          await apiJson(baseUrl, `/api/agent3/threads/${encodeURIComponent(t.id)}/stop`, { method: 'POST', body: '{}' }).catch(() => {})
+        }
+      }
+      // Archive prior active projects so delegated bakeoff opens a brand-new clean default project & thread
+      await apiJson(baseUrl, `/api/projects/${encodeURIComponent(p.id)}`, { method: 'DELETE' }).catch(() => {})
+    }
+    await apiJson(baseUrl, '/api/projects', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: `E2E-${caseId.toUpperCase()}-${Date.now().toString(36)}`,
+        description: `Isolated delegated real-LLM E2E case ${caseId}`,
+      }),
+    })
+    await delay(500)
+  } catch { /* ignore */ }
+}
+
 async function runDelegatedBakeoffCase(caseId, bakeoffId, baseUrl) {
   const subPath = `/tmp/webvsp-sub-bakeoff-${caseId}-${Date.now()}.json`
   const scriptPath = path.join(__dirname, 'bakeoff-studio-real-llm.mjs')
   console.log(`\n================ [${caseId.toUpperCase()}] Delegating to bakeoff-studio-real-llm.mjs (${bakeoffId}) ================`)
+  await resetActiveProjectsForDelegatedCase(baseUrl, caseId)
   const usageBefore = await fetchTotalUsageAcrossProjects(baseUrl)
   const t0 = performance.now()
   let exitErr = null
@@ -456,6 +490,19 @@ async function runDelegatedBakeoffCase(caseId, bakeoffId, baseUrl) {
     exitErr = err
     if (err.stdout) process.stdout.write(err.stdout)
     if (err.stderr) process.stderr.write(err.stderr)
+    // Ensure no lingering active thread blocks subsequent delegated cases on the same project
+    try {
+      const projects = await apiJson(baseUrl, '/api/projects')
+      for (const p of projects || []) {
+        const ths = await apiJson(baseUrl, `/api/agent3/threads?project_id=${encodeURIComponent(p.id)}`)
+        for (const t of ths?.threads || ths || []) {
+          if (t?.id && ['running', 'queued', 'waiting_approval', 'waiting_question'].includes(t.status)) {
+            await apiJson(baseUrl, `/api/agent3/threads/${encodeURIComponent(t.id)}/stop`, { method: 'POST', body: '{}' }).catch(() => {})
+          }
+        }
+      }
+      await delay(1000)
+    } catch { /* ignore cleanup errors */ }
   }
   const usageAfter = await fetchTotalUsageAcrossProjects(baseUrl)
   const usageDelta = {
@@ -757,9 +804,43 @@ async function runCaseC1(browser, baseUrl) {
       const cgx = extractMassCgX(m)
       if (sha && cgx !== null) massBySha.set(sha, cgx)
     }
-    const sms = summary.stabilityResults.map(s => extractStaticMargin(s, massBySha)).filter(v => v !== null)
-    const baselineSm = sms[0] ?? null
-    const finalSm = sms.at(-1) ?? ledger?.weight_balance?.min_static_margin ?? null
+    const stabilityEntries = (summary.stabilityResults || [])
+      .map(s => ({
+        sha: s?.snapshot_sha256 ?? s?.digest?.snapshot_sha256 ?? null,
+        sm: extractStaticMargin(s, massBySha),
+      }))
+      .filter(e => e.sm !== null)
+    const sms = stabilityEntries.map(e => e.sm)
+    const baselineSha = stabilityEntries[0]?.sha ?? null
+    const baselineSm = stabilityEntries[0]?.sm ?? null
+
+    let deliveredSha = null
+    let reopenValid = false
+    let reopenedGeoms = null
+    if (summary.lastCandidateRef) {
+      const b64 = await fetchCandidateB64(baseUrl, projectId, summary.lastCandidateRef)
+      deliveredSha = createHash('sha256').update(Buffer.from(b64, 'base64')).digest('hex')
+      const reopened = await reopenInFreshWasm(ctx, pageUrl, b64)
+      reopenValid = reopened.geometry_count >= 3
+      reopenedGeoms = reopened.geometry_count
+    }
+
+    // Evaluate stability of the actually delivered repaired candidate (matching its snapshot SHA-256),
+    // rather than blindly taking the chronologically last stability run (which may be a baseline re-run
+    // executed at the end for an apples-to-apples vsp_compare at matching alpha).
+    const deliveredSms = deliveredSha
+      ? stabilityEntries.filter(e => e.sha === deliveredSha).map(e => e.sm)
+      : []
+    const nonBaselineSms = baselineSha
+      ? stabilityEntries.filter(e => e.sha && e.sha !== baselineSha).map(e => e.sm)
+      : []
+    const deliveredCandidateSm = deliveredSms.at(-1) ?? null
+    const finalSm =
+      deliveredCandidateSm ??
+      nonBaselineSms.at(-1) ??
+      sms.at(-1) ??
+      ledger?.weight_balance?.min_static_margin ??
+      null
 
     const checks = {
       diagnosedInstability: baselineSm !== null && baselineSm < 0.0,
@@ -767,14 +848,16 @@ async function runCaseC1(browser, baseUrl) {
       repairedCandidateExists: summary.candidateRefs.length >= 1,
       repairedStaticMarginStable: finalSm !== null && finalSm >= 0.03 && finalSm <= 0.35,
       calledCompare: (summary.toolBreakdown.vsp_compare || 0) + (summary.toolBreakdown.design_candidate_compare || 0) >= 1,
-      reopenValid: false,
-      measured: { stabilitySequence: sms, baselineSm, finalSm },
-    }
-    if (summary.lastCandidateRef) {
-      const b64 = await fetchCandidateB64(baseUrl, projectId, summary.lastCandidateRef)
-      const reopened = await reopenInFreshWasm(ctx, pageUrl, b64)
-      checks.reopenValid = reopened.geometry_count >= 3
-      checks.measured.reopenedGeoms = reopened.geometry_count
+      reopenValid,
+      measured: {
+        stabilitySequence: sms,
+        baselineSha,
+        deliveredSha,
+        baselineSm,
+        deliveredCandidateSm,
+        finalSm,
+        ...(reopenedGeoms !== null ? { reopenedGeoms } : {}),
+      },
     }
 
     const passed =
