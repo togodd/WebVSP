@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
+from app.primitives import Cancelled as Cancelled
+
 
 class ComputeHost(Protocol):
     """A running WebVSP engine plus its Python bridge."""
@@ -21,10 +23,6 @@ class ComputeHost(Protocol):
         timeout_s: float | None = None,
     ) -> Any:
         """Call one bridged OpenVSP API function and return its result."""
-
-
-class Cancelled(RuntimeError):
-    """The caller aborted an in-flight host call; the result is discarded."""
 
 
 class HostError(RuntimeError):

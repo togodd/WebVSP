@@ -3,34 +3,25 @@ from __future__ import annotations
 
 import base64
 import json
-import os
+import logging
 import threading
 import time
+from collections import OrderedDict
+from collections.abc import Callable, Collection
 from typing import Any
 
 import httpx
 
-from app.agent3.browser_target import timeout_for
-from app.agent3.tools import ToolError
-from app.compute.host import Cancelled
+from app.compute.host import HostError
+from app.config import native_worker_config
+from app.primitives import (
+    NATIVE_SUPPORTED_ANALYSES,
+    Cancelled,
+    timeout_for,
+)
 
-NATIVE_SUPPORTED_ANALYSES = frozenset({
-    "comp_mass",
-    "parasite_drag",
-    "wave_drag",
-    "vspaero_sweep",
-    "vspaero_stability",
-    "blade_element",
-    "geometry_check",
-    "surface_intersection",
-    "fea_mesh",
-    "export_cad",
-    "planar_slice",
-    "projection",
-    "degen_geom",
-    "surface_patches",
-    "degen_geom_mesh",
-})
+logger = logging.getLogger(__name__)
+
 NATIVE_SUPPORTED_OPS = frozenset({
     "solver_build",
     "blank_base",
@@ -41,16 +32,29 @@ NATIVE_SUPPORTED_OPS = frozenset({
     "render_views",
 })
 
+_MAX_KNOWN_SNAPSHOTS_PER_HOST = 512
 _NATIVE_PROBE_LOCK = threading.Lock()
 _NATIVE_PROBE_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 
 
-def native_worker_config() -> tuple[str, str]:
-    url = (os.environ.get("WEBVSP_NATIVE_WORKER_URL") or "").strip().rstrip("/")
-    mode = (os.environ.get("WEBVSP_ENGINE_EXECUTOR") or "").strip().lower()
-    if mode not in {"browser", "auto", "native"}:
-        mode = "auto" if url else "browser"
-    return url, mode
+class NativeWorkerUnavailable(RuntimeError):
+    """Raised before dispatch when the optional native Sidecar is unreachable."""
+
+
+class NativeExecError(HostError):
+    """Raised when the native Sidecar times out, rejects a request, or returns invalid JSON."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "NATIVE_EXEC_ERROR",
+        effect_state: str = "no_change",
+        next_action: str | None = None,
+    ):
+        super().__init__(message, code=code, possibly_dispatched=effect_state != "no_change")
+        self.effect_state = effect_state
+        self.next_action = next_action
 
 
 def invalidate_native_worker_health(base_url: str) -> None:
@@ -102,16 +106,13 @@ def probe_native_worker(*, force: bool = False, base_url: str | None = None) -> 
                     "step_export": bool(payload.get("step_export", False)),
                     "render_views": bool(payload.get("render_views", False)),
                 }
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - unreachable sidecar degrades gracefully to browser
+        logger.debug("Native worker probe failed for %s: %s", url, exc)
         result["healthy"] = False
 
     with _NATIVE_PROBE_LOCK:
         _NATIVE_PROBE_CACHE[url] = (now, dict(result))
     return result
-
-
-class NativeWorkerUnavailable(RuntimeError):
-    """Raised before dispatch when the optional native Sidecar is unreachable."""
 
 
 def post_native_execute(
@@ -154,14 +155,14 @@ def post_native_execute(
             if cancel is not None and cancel.is_set():
                 try:
                     client.close()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("Closing cancelled native worker HTTP client raised: %s", exc)
                 raise Cancelled(f"{operation} cancelled while waiting on native worker")
     finally:
         try:
             client.close()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Closing native worker HTTP client raised: %s", exc)
 
     if cancel is not None and cancel.is_set():
         raise Cancelled(f"{operation} cancelled during native worker execution")
@@ -169,7 +170,7 @@ def post_native_execute(
     err = outcome.get("error")
     if err is not None:
         if isinstance(err, httpx.TimeoutException):
-            raise ToolError(
+            raise NativeExecError(
                 f"The native OpenVSP worker exceeded its {timeout_s} s budget.",
                 code="HOST_TIMEOUT",
                 effect_state="no_change",
@@ -187,30 +188,82 @@ def post_native_execute(
         )
     if resp.status_code >= 400:
         raw_err = (resp.text or "")[:600]
-        raise ToolError(
+        raise NativeExecError(
             f"Native OpenVSP worker rejected {operation} (HTTP {resp.status_code}): {raw_err or resp.reason_phrase}",
             code="NATIVE_EXEC_ERROR",
             effect_state="no_change",
         )
-    return resp.json()
+    try:
+        decoded = resp.json()
+    except ValueError as exc:
+        invalidate_native_worker_health(url)
+        raise NativeExecError(
+            f"Native OpenVSP worker returned malformed JSON for {operation}: {exc}",
+            code="NATIVE_EXEC_ERROR",
+            effect_state="no_change",
+        ) from exc
+    if not isinstance(decoded, dict):
+        raise NativeExecError(
+            f"Native OpenVSP worker returned non-object JSON for {operation}",
+            code="NATIVE_EXEC_ERROR",
+            effect_state="no_change",
+        )
+    return decoded
 
 
-def hydrate_snapshot_dict(runtime: Any, args: dict[str, Any]) -> dict[str, Any]:
+def compact_snapshot_args(
+    args: dict[str, Any], has_snapshot: Callable[[str], bool]
+) -> dict[str, Any]:
+    """Strip base64/artifact payloads for snapshot SHAs already cached on the target executor."""
+    compact = dict(args)
+    sha = args.get("snapshot_sha256")
+    if isinstance(sha, str) and has_snapshot(sha):
+        compact.pop("snapshot_base64", None)
+        compact.pop("snapshot_artifact", None)
+    base = args.get("base")
+    if isinstance(base, dict):
+        base_sha = base.get("snapshot_sha256")
+        if isinstance(base_sha, str) and has_snapshot(base_sha):
+            compact["base"] = {
+                key: value
+                for key, value in base.items()
+                if key not in {"snapshot_base64", "snapshot_artifact"}
+            }
+    return compact
+
+
+def hydrate_snapshot_dict(
+    runtime: Any, args: dict[str, Any], *, skip: Collection[str] = ()
+) -> dict[str, Any]:
     """Load snapshot bytes from local artifact storage if omitted during handle compaction."""
     out = dict(args)
-    if not out.get("snapshot_base64") and isinstance(out.get("snapshot_sha256"), str):
-        try:
-            raw = runtime.state.artifacts.read_bytes(out["snapshot_sha256"])
-            out["snapshot_base64"] = base64.b64encode(raw).decode("ascii")
-        except Exception:
-            pass
+    sha = out.get("snapshot_sha256")
+    need_top = not out.get("snapshot_base64") and isinstance(sha, str) and sha not in skip
     base = out.get("base")
-    if isinstance(base, dict) and not base.get("snapshot_base64") and isinstance(base.get("snapshot_sha256"), str):
+    base_sha = base.get("snapshot_sha256") if isinstance(base, dict) else None
+    need_base = (
+        isinstance(base, dict)
+        and not base.get("snapshot_base64")
+        and isinstance(base_sha, str)
+        and base_sha not in skip
+    )
+    if not need_top and not need_base:
+        return out
+    artifacts = getattr(getattr(runtime, "state", None), "artifacts", None)
+    if artifacts is None:
+        return out
+    if need_top and isinstance(sha, str):
         try:
-            raw = runtime.state.artifacts.read_bytes(base["snapshot_sha256"])
+            raw = artifacts.read_bytes(sha)
+            out["snapshot_base64"] = base64.b64encode(raw).decode("ascii")
+        except (OSError, ValueError) as exc:
+            logger.warning("Failed to hydrate snapshot %s: %s", sha[:12], exc)
+    if need_base and isinstance(base, dict) and isinstance(base_sha, str):
+        try:
+            raw = artifacts.read_bytes(base_sha)
             out["base"] = {**base, "snapshot_base64": base64.b64encode(raw).decode("ascii")}
-        except Exception:
-            pass
+        except (OSError, ValueError) as exc:
+            logger.warning("Failed to hydrate base snapshot %s: %s", base_sha[:12], exc)
     return out
 
 
@@ -218,20 +271,28 @@ class NativeOpenVspExecutor:
     """HTTP adapter for the optional Linux native headless OpenVSP 3.55.0 + OpenMP Sidecar."""
 
     _cache_lock = threading.Lock()
-    _known_snapshots: dict[str, set[str]] = {}
+    _known_snapshots: dict[str, OrderedDict[str, None]] = {}
 
-    def __init__(self, runtime, base_url: str):
+    def __init__(self, runtime: Any, base_url: str):
         self.runtime = runtime
         self.base_url = base_url.rstrip("/")
 
     def has_snapshot(self, snapshot_sha256: str) -> bool:
         with self._cache_lock:
-            return snapshot_sha256 in self._known_snapshots.get(self.base_url, ())
+            lru = self._known_snapshots.get(self.base_url)
+            if lru is None or snapshot_sha256 not in lru:
+                return False
+            lru.move_to_end(snapshot_sha256)
+            return True
 
     def remember_snapshot(self, snapshot_sha256: str) -> None:
         if isinstance(snapshot_sha256, str) and len(snapshot_sha256) == 64:
             with self._cache_lock:
-                self._known_snapshots.setdefault(self.base_url, set()).add(snapshot_sha256)
+                lru = self._known_snapshots.setdefault(self.base_url, OrderedDict())
+                lru[snapshot_sha256] = None
+                lru.move_to_end(snapshot_sha256)
+                while len(lru) > _MAX_KNOWN_SNAPSHOTS_PER_HOST:
+                    lru.popitem(last=False)
 
     def clear_snapshots(self) -> None:
         with self._cache_lock:
@@ -270,19 +331,16 @@ class NativeOpenVspExecutor:
         sha = args.get("snapshot_sha256")
         base_obj = args.get("base") if isinstance(args.get("base"), dict) else None
         base_sha = base_obj.get("snapshot_sha256") if base_obj else None
-        compact = dict(args)
+        cached: set[str] = set()
         if isinstance(sha, str) and self.has_snapshot(sha):
-            compact.pop("snapshot_base64", None)
-            compact.pop("snapshot_artifact", None)
-        if isinstance(base_sha, str) and base_obj is not None and self.has_snapshot(base_sha):
-            base_copy = dict(base_obj)
-            base_copy.pop("snapshot_base64", None)
-            base_copy.pop("snapshot_artifact", None)
-            compact["base"] = base_copy
-        compact = hydrate_snapshot_dict(self.runtime, compact) if (
-            (isinstance(sha, str) and not self.has_snapshot(sha))
-            or (isinstance(base_sha, str) and not self.has_snapshot(base_sha))
-        ) else compact
+            cached.add(sha)
+        if isinstance(base_sha, str) and self.has_snapshot(base_sha):
+            cached.add(base_sha)
+        compact = compact_snapshot_args(args, cached.__contains__)
+        if (isinstance(sha, str) and sha not in cached) or (
+            isinstance(base_sha, str) and base_sha not in cached
+        ):
+            compact = hydrate_snapshot_dict(self.runtime, compact, skip=cached)
         result = self._post_execute(operation, compact, timeout_s)
         if (
             isinstance(result, dict)

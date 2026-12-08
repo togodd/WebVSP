@@ -4,21 +4,18 @@ from __future__ import annotations
 from typing import Any
 
 from app.agent3.browser_target import ISOLATED_BROWSER_CALLS, READ_ONLY_CALLS, call_browser
-from app.agent3.native_executor import (
-    NATIVE_SUPPORTED_ANALYSES as NATIVE_SUPPORTED_ANALYSES,
-    NATIVE_SUPPORTED_OPS as NATIVE_SUPPORTED_OPS,
-    NativeOpenVspExecutor as NativeOpenVspExecutor,
-    NativeWorkerUnavailable as NativeWorkerUnavailable,
-    hydrate_snapshot_dict as _hydrate_snapshot_dict,
-    invalidate_native_worker_health as invalidate_native_worker_health,
-    native_worker_config as native_worker_config,
-    post_native_execute as post_native_execute,
-    probe_native_worker as probe_native_worker,
-)
 from app.agent3.observability import active_tool_call
 from app.agent3.ports import EngineExecutor as EngineExecutor
 from app.agent3.run_audit import audited_browser_call
 from app.agent3.tools import ToolError
+from app.compute.native_executor import (
+    NativeExecError,
+    NativeOpenVspExecutor,
+    NativeWorkerUnavailable,
+    compact_snapshot_args,
+    hydrate_snapshot_dict,
+)
+from app.config import native_worker_config
 
 
 class BrowserWasmExecutor:
@@ -78,16 +75,11 @@ class BrowserWasmExecutor:
                 if isinstance(candidate, str):
                     session = candidate
         handles = runtime.state.hosts.snapshot_handles(session)
-        compact = dict(args)
-        if api.startswith("engineering_design_"):
-            if args.get("snapshot_sha256") in handles:
-                compact.pop("snapshot_base64", None)
-                compact.pop("snapshot_artifact", None)
-            base = args.get("base")
-            if isinstance(base, dict) and base.get("snapshot_sha256") in handles:
-                compact["base"] = {
-                    key: value for key, value in base.items() if key not in {"snapshot_base64", "snapshot_artifact"}
-                }
+        compact = (
+            compact_snapshot_args(args, lambda sha: sha in handles)
+            if api.startswith("engineering_design_")
+            else dict(args)
+        )
         result = audited_browser_call(lambda: dispatch(compact), api, routed=runtime.state.hosts.session(session) is not None)
         if (
             isinstance(result, dict)
@@ -95,7 +87,7 @@ class BrowserWasmExecutor:
             and result.get("effect_state") == "no_change"
         ):
             runtime.state.hosts.clear_snapshots(session)
-            hydrated = _hydrate_snapshot_dict(runtime, args)
+            hydrated = hydrate_snapshot_dict(runtime, args)
             if hydrated != compact:
                 result = audited_browser_call(
                     lambda: dispatch(hydrated), api, routed=runtime.state.hosts.session(session) is not None
@@ -161,6 +153,13 @@ class RoutingEngineExecutor:
         if self._use_native(operation, args):
             try:
                 return self.native.execute(operation, args)
+            except NativeExecError as error:
+                raise ToolError(
+                    str(error),
+                    code=error.code or "NATIVE_EXEC_ERROR",
+                    effect_state=error.effect_state,
+                    next_action=error.next_action,
+                ) from error
             except NativeWorkerUnavailable:
                 if self.mode == "native":
                     raise ToolError(
@@ -195,6 +194,13 @@ class RoutingEngineExecutor:
                 if error.data.get("code") in {"HOST_OFFLINE", "ISOLATED_INTERRUPTED"} and self._use_native("render_views", args):
                     try:
                         return self.native.render_views(args)
+                    except NativeExecError as native_err:
+                        raise ToolError(
+                            str(native_err),
+                            code=native_err.code or "NATIVE_EXEC_ERROR",
+                            effect_state=native_err.effect_state,
+                            next_action=native_err.next_action,
+                        ) from native_err
                     except NativeWorkerUnavailable:
                         raise error from None
                 raise

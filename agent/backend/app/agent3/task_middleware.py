@@ -2,16 +2,16 @@
 from __future__ import annotations
 
 import json
-import os
 import time
 from types import SimpleNamespace
 
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage, get_buffer_string
 
-from app.agent3.models import ToolCall
+from app.agent3.models import BREAKER_CODES as _BREAKER_CODES, ToolCall
 from app.agent3.task_state import EngineeringTaskStore, UsageLimitError
 from app.agent3.tools import ToolError
+from app.config import render_context_keep_images
 
 
 class TaskBudgetExceeded(RuntimeError):
@@ -58,22 +58,6 @@ def _confirmed_usage(data, costs, ok):
         if verified and type(count) is int and 0 <= count <= costs.get(kind, 0):
             used[kind] = count
     return used
-
-
-_BREAKER_CODES = (
-    'DUPLICATE_INSPECT_BLOCKED',
-    'DUPLICATE_PYTHON_API_BLOCKED',
-    'DUPLICATE_PYTHON_SCRIPT',
-    'DUPLICATE_NOOP_EDIT_BLOCKED',
-    'DUPLICATE_ANALYSIS_SKIPPED',
-    'DUPLICATE_ARTIFACT_READ',
-    'DUPLICATE_LEDGER_MUTATION_BLOCKED',
-    'MISSING_ARTIFACT_BLOCKED',
-    'REPEATED_PYTHON_ERROR_BLOCKED',
-    'SWEEP_CONVERGENCE_CHURN_BLOCKED',
-    'REPEATED_FAILURE_BLOCKED',
-    'TASK_BUDGET',
-)
 
 
 def _tool_name(tool) -> str | None:
@@ -178,14 +162,6 @@ def _trailing_code_streak(messages, code: str) -> int:
             else:
                 break
     return streak
-
-
-def _render_keep_images() -> int:
-    raw = os.environ.get('WEBVSP_RENDER_CONTEXT_KEEP_IMAGES', '1').strip()
-    try:
-        return max(0, min(4, int(raw)))
-    except ValueError:
-        return 1
 
 
 def _is_image_block(block) -> bool:
@@ -321,7 +297,7 @@ class TaskBudgetMiddleware(AgentMiddleware):
 
     def wrap_model_call(self, request, handler):
         messages = getattr(request, 'messages', None) or []
-        messages, pruned = _prune_older_render_images(messages, _render_keep_images())
+        messages, pruned = _prune_older_render_images(messages, render_context_keep_images())
         if pruned:
             request = request.override(messages=messages)
         streak = _trailing_blocked_tool_streak(messages)

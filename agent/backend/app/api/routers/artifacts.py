@@ -3,10 +3,10 @@
 from __future__ import annotations
 import json
 from typing import Any
-from fastapi import APIRouter, HTTPException, Request, WebSocket
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 
-from app.bootstrap import AppState
+from app.api.deps import agent_state
 
 _ARTIFACT_MEDIA_MAP: dict[str, tuple[str, str, str]] = {
     "report_html": ("text/html; charset=utf-8", "html", "inline"),
@@ -40,12 +40,9 @@ def _artifact_raw_meta(
 def build_router() -> APIRouter:
     router = APIRouter()
 
-    def agent(request: Request | WebSocket) -> AppState:
-        return request.app.state.agent
-
     @router.get("/api/artifacts/{artifact_id}")
     def get_artifact(artifact_id: str, request: Request, project_id: str | None = None) -> dict[str, Any]:
-        current = agent(request)
+        current = agent_state(request)
         artifact = current.database.get_artifact(artifact_id)
         if artifact is None or (project_id is not None and artifact.project_id != project_id):
             raise HTTPException(status_code=404, detail="artifact not found")
@@ -64,7 +61,7 @@ def build_router() -> APIRouter:
 
     @router.get("/api/artifacts/{artifact_id}/raw")
     def artifact_raw(artifact_id: str, request: Request, project_id: str | None = None):
-        current = agent(request)
+        current = agent_state(request)
         artifact = current.database.get_artifact(artifact_id)
         if artifact is None or (project_id is not None and artifact.project_id != project_id):
             raise HTTPException(status_code=404, detail="artifact not found")
@@ -79,14 +76,14 @@ def build_router() -> APIRouter:
 
     @router.get("/api/projects/{project_id}/artifacts/{artifact_id}")
     def project_artifact_metadata(project_id: str, artifact_id: str, request: Request):
-        artifact = agent(request).database.get_artifact(artifact_id)
+        artifact = agent_state(request).database.get_artifact(artifact_id)
         if artifact is None or artifact.project_id != project_id:
             raise HTTPException(status_code=404, detail="artifact not found")
         return artifact.model_dump(mode="json")
 
     @router.get("/api/projects/{project_id}/artifacts/{artifact_id}/raw")
     def project_artifact_raw(project_id: str, artifact_id: str, request: Request):
-        current = agent(request)
+        current = agent_state(request)
         artifact = current.database.get_artifact(artifact_id)
         if artifact is None or artifact.project_id != project_id:
             raise HTTPException(status_code=404, detail="artifact not found")
@@ -106,7 +103,7 @@ def build_router() -> APIRouter:
 
     @router.get("/api/projects/{project_id}/artifacts")
     def list_artifacts(project_id: str, request: Request) -> list[dict[str, Any]]:
-        current = agent(request)
+        current = agent_state(request)
         return [
             artifact.model_dump(mode="json")
             for artifact in current.database.list_artifacts(project_id)

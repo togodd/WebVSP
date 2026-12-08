@@ -3,9 +3,11 @@
 from __future__ import annotations
 import shutil
 from typing import Any
-from fastapi import APIRouter, HTTPException, Query, Request, WebSocket
+from fastapi import APIRouter, HTTPException, Query, Request
 from app.agent3.persistence.checkpoints import delete_thread_checkpoints
 from app.agent3.store import RunEnqueueConflict
+from app.api.deps import agent_state
+from app.api.schemas import CreateProject, UpdateProject
 from app.domain.schemas import (
     Project,
     ProjectStatus,
@@ -13,19 +15,13 @@ from app.domain.schemas import (
 )
 from app.tasks.runner import new_id
 
-from app.api.schemas import CreateProject, UpdateProject
-from app.bootstrap import AppState
-
 
 def build_router() -> APIRouter:
     router = APIRouter()
 
-    def agent(request: Request | WebSocket) -> AppState:
-        return request.app.state.agent
-
     @router.post("/api/projects", response_model=Project)
     def create_project(body: CreateProject, request: Request) -> Project:
-        current = agent(request)
+        current = agent_state(request)
         project = Project(
             id=new_id(),
             name=body.name.strip(),
@@ -41,11 +37,11 @@ def build_router() -> APIRouter:
         request: Request,
         include_archived: bool = Query(default=True),
     ) -> list[Project]:
-        return agent(request).database.list_projects(include_archived=include_archived)
+        return agent_state(request).database.list_projects(include_archived=include_archived)
 
     @router.patch("/api/projects/{project_id}", response_model=Project)
     def update_project(project_id: str, body: UpdateProject, request: Request) -> Project:
-        current = agent(request)
+        current = agent_state(request)
         project = current.database.get_project(project_id)
         if project is None:
             raise HTTPException(status_code=404, detail="project not found")
@@ -70,7 +66,7 @@ def build_router() -> APIRouter:
         request: Request,
         permanent: bool = Query(default=False),
     ) -> dict[str, Any]:
-        current = agent(request)
+        current = agent_state(request)
         project = current.database.get_project(project_id)
         if project is None:
             raise HTTPException(status_code=404, detail="project not found")
@@ -112,7 +108,7 @@ def build_router() -> APIRouter:
 
     @router.get("/api/projects/{project_id}")
     def get_project(project_id: str, request: Request) -> dict[str, Any]:
-        current = agent(request)
+        current = agent_state(request)
         project = current.database.get_project(project_id)
         if project is None:
             raise HTTPException(status_code=404, detail="project not found")
@@ -125,8 +121,8 @@ def build_router() -> APIRouter:
                 for concept in current.database.list_concepts(project_id)
             ],
             "sizing": current.database.get_sizing(project_id),
-            "performance": current.latest_json_artifact(project_id, "performance"),
-            "comparison": current.latest_json_artifact(project_id, "concept_comparison"),
+            "performance": current.evidence.latest_json_artifact(project_id, "performance"),
+            "comparison": current.evidence.latest_json_artifact(project_id, "concept_comparison"),
             "geometry": next(
                 (
                     artifact.model_dump(mode="json")
@@ -150,12 +146,12 @@ def build_router() -> APIRouter:
             "pending_approval": approval.model_dump(mode="json") if approval else None,
             "events": current.database.list_events(project_id, limit=50),
             "tool_executions": current.database.list_tool_executions(project_id),
-            "constraints_summary": current.constraint_summary(project_id),
+            "constraints_summary": current.evidence.constraint_summary(project_id),
         }
 
     @router.get("/api/projects/{project_id}/sizing")
     def get_sizing(project_id: str, request: Request) -> dict[str, Any]:
-        current = agent(request)
+        current = agent_state(request)
         sizing = current.database.get_sizing(project_id)
         if sizing is None:
             raise HTTPException(status_code=404, detail="no sizing result yet")
@@ -164,14 +160,14 @@ def build_router() -> APIRouter:
     @router.get("/api/projects/{project_id}/constraints")
     def project_constraints(project_id: str, request: Request) -> dict[str, Any]:
         """Every constraint the design has produced, with its source and the gate."""
-        current = agent(request)
+        current = agent_state(request)
         project = current.database.get_project(project_id)
         if project is None:
             raise HTTPException(status_code=404, detail="project not found")
-        return current.constraint_summary(project_id)
+        return current.evidence.constraint_summary(project_id)
 
     @router.get("/api/projects/{project_id}/tool-executions")
     def list_tool_executions(project_id: str, request: Request) -> list[dict[str, Any]]:
-        return agent(request).database.list_tool_executions(project_id)
+        return agent_state(request).database.list_tool_executions(project_id)
 
     return router

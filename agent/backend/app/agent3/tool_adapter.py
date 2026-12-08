@@ -10,20 +10,6 @@ from app.agent3.model_tools import resolve_call
 from app.agent3.workspace_save_guard import SAVE_TOOL, WorkspaceSaveGuard
 from app.agent3.run_audit import result_markers, tool_event
 
-LOOP_BLOCK_TOKENS = (
-    "REPEATED_FAILURE_BLOCKED",
-    "DUPLICATE_PYTHON_SCRIPT",
-    "DUPLICATE_ANALYSIS_SKIPPED",
-    "DUPLICATE_ARTIFACT_READ",
-    "DUPLICATE_NOOP_EDIT_BLOCKED",
-    "REPEATED_PYTHON_ERROR_BLOCKED",
-    "SWEEP_CONVERGENCE_CHURN_BLOCKED",
-    "DUPLICATE_INSPECT_BLOCKED",
-    "DUPLICATE_LEDGER_MUTATION_BLOCKED",
-    "DUPLICATE_PYTHON_API_BLOCKED",
-    "MISSING_ARTIFACT_BLOCKED",
-)
-
 _BLOCKED_BUDGET_FIELDS = {"solver_launches": 0, "solver_usage_verified": True, "effect_state": "no_change"}
 
 

@@ -3,26 +3,7 @@ from typing import Any
 
 from app.agent3.tools import ToolError
 from app.compute.host import CallError, Cancelled, HostError
-
-
-# A whole-aircraft build with many sections and parameters can take minutes in WASM, so
-# design calls get their own budget; the short default is for workspace and editor calls.
-DESIGN_TIMEOUTS = {
-    "engineering_design_render_views": 180,
-    "engineering_design_native_analysis": 300,
-    "engineering_design_python": 300,
-    # Opening and reading a large public model can spend most of a minute in the
-    # engine's request queue; a 45 s default turns a slow load into a false tool error.
-    "engineering_model_inspect": 120,
-    "engineering_model_open": 120,
-    "engineering_design_candidate_create": 300,
-    "engineering_design_candidate_inspect": 180,
-    "engineering_design_candidate_apply": 180,
-    "engineering_design_blank_base": 120,
-    "engineering_design_snapshot": 120,
-    "agent_workspace_write_bytes": 180,
-}
-DEFAULT_TIMEOUT = 45
+from app.primitives import timeout_for
 
 # Unknown routes and reads with a page effect (such as preview) are treated
 # conservatively. A lost reply is not proof of an unmodified tab or workspace.
@@ -50,10 +31,6 @@ def _unconfirmed_byte_write(args: dict, message: str, *, code: str) -> ToolError
         code=code, effect_state="unknown", durability_status="unknown", path=args.get("path"),
         expected_sha256=args.get("sha256"), durable_sha256=None, next_action="reload_workspace",
     )
-
-
-def timeout_for(api: str) -> int:
-    return DESIGN_TIMEOUTS.get(api, DEFAULT_TIMEOUT)
 
 
 def call_browser(state: Any, session_id: str | None, project_id: str, run_id: str,

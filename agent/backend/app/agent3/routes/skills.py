@@ -17,12 +17,15 @@ from app.agent3.routes.schemas import (
     SkillToggleIn,
     SafeSettingsRoute,
 )
-from app.agent3.routes.uploads import _uploads_dir, _read_upload, safe_project_dir
-MAX_KNOWLEDGE_BYTES = 25 * 1024 * 1024
-MAX_SKILL_ZIP_BYTES = 20 * 1024 * 1024
-MAX_SKILL_UNPACKED_BYTES = 50 * 1024 * 1024
-MAX_SKILL_FILES = 500
-MAX_ASSET_BYTES = 128 * 1024 * 1024
+from app.agent3.routes.uploads import _uploads_dir, safe_project_dir
+from app.api.deps import (
+    MAX_SKILL_FILES,
+    MAX_SKILL_MARKDOWN_BYTES,
+    MAX_SKILL_UNPACKED_BYTES,
+    MAX_SKILL_ZIP_BYTES,
+    read_upload,
+)
+
 
 def _skill_http(error: Exception, *, fallback: int = 422) -> HTTPException:
     if isinstance(error, skill_parser.SkillPolicyError):
@@ -87,7 +90,7 @@ def build_router() -> APIRouter:
                 detail={"code": "UNSUPPORTED_TYPE", "message": "Skill 支持 .md、.markdown 或 .zip"},
             )
         if suffix in (".md", ".markdown"):
-            raw = await _read_upload(file, 256 * 1024, "Skill Markdown 超过 256 KiB")
+            raw = await read_upload(file, MAX_SKILL_MARKDOWN_BYTES, "Skill Markdown 超过 256 KiB")
             try:
                 text = raw.decode("utf-8")
             except UnicodeDecodeError as error:
@@ -124,7 +127,7 @@ def build_router() -> APIRouter:
         project_dir = safe_project_dir(_uploads_dir(state), project_id)
         work = Path(tempfile.mkdtemp(prefix="skill-upload-"))
         archive = work / "skill.zip"
-        archive.write_bytes(await _read_upload(file, MAX_SKILL_ZIP_BYTES, "Skill zip 超过 20 MiB"))
+        archive.write_bytes(await read_upload(file, MAX_SKILL_ZIP_BYTES, "Skill zip 超过 20 MiB"))
         target = work / "package"
         target.mkdir()
         target_resolved = target.resolve()

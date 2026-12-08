@@ -11,7 +11,6 @@ model to finish.
 from __future__ import annotations
 
 import json
-import os
 import threading
 import time
 import uuid
@@ -20,12 +19,12 @@ from typing import Any
 
 import httpx
 
+from app.config import llm_env_values
 from app.models.provider_failure import ProviderFailure, classify, http_failure
 from app.models.proxy import proxy_for
 from app.models.reasoning import DEFAULT_REASONING_EFFORT, DEFAULT_TEMPERATURE, configured_reasoning_effort
+from app.primitives import Cancelled
 
-DEFAULT_BASE_URL = "https://api.deepseek.com"
-DEFAULT_MODEL = "deepseek-flash"
 USER_AGENT = "webvsp-agent/0.1"
 
 
@@ -33,9 +32,6 @@ class LLMError(RuntimeError):
     def __init__(self, message: str, *, failure: ProviderFailure | None = None):
         super().__init__(message)
         self.failure = failure
-
-
-from app.compute.host import Cancelled  # shared with host calls
 
 
 @dataclass(frozen=True)
@@ -66,11 +62,12 @@ class LLMConfig:
 
 def load_llm_config() -> LLMConfig:
     """Read the key from the environment (agent/.env is loaded by the server)."""
+    base_url, api_key, model, session = llm_env_values()
     return LLMConfig(
-        base_url=os.environ.get("WEBVSP_AGENT_LLM_BASE_URL", DEFAULT_BASE_URL).rstrip("/"),
-        api_key=os.environ.get("WEBVSP_AGENT_LLM_API_KEY", ""),
-        model=os.environ.get("WEBVSP_AGENT_LLM_MODEL", DEFAULT_MODEL),
-        session=os.environ.get("WEBVSP_AGENT_LLM_SESSION", f"webvsp-{uuid.uuid4().hex[:12]}"),
+        base_url=base_url,
+        api_key=api_key,
+        model=model,
+        session=session if session is not None else f"webvsp-{uuid.uuid4().hex[:12]}",
     )
 
 

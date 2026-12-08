@@ -1,16 +1,21 @@
-"""Local configuration: where the agent keeps its state.
+"""Single source of truth for backend runtime configuration and environment variables.
 
-Everything is local by design (Phase 0): one SQLite file for the domain state,
-one directory for artifacts, one for the knowledge index. The paths come from
-the environment so tests and the app never share a directory by accident.
+Every application environment variable in `agent/backend/app/` is read and validated here
+(standard HTTP proxy variables remain in `app/models/proxy.py`). Accessors read live
+from `os.environ` so tests and startup `.env` loading work consistently without stale globals.
 """
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
 
 DEFAULT_HOME = Path(__file__).resolve().parents[2] / ".data"
+DEFAULT_LLM_BASE_URL = "https://api.deepseek.com"
+DEFAULT_LLM_MODEL = "deepseek-flash"
+DEFAULT_EMBED_BASE_URL = "http://127.0.0.1:11434"
+DEFAULT_EMBED_MODEL = "bge-m3"
 
 
 @dataclass(frozen=True)
@@ -19,10 +24,14 @@ class Settings:
 
     @property
     def cors_origins(self) -> list[str]:
-        default = ",".join(f"http://{host}:{port}" for port in (5173, 4173, 8090)
-                           for host in ("127.0.0.1", "localhost"))
-        return [origin.strip() for origin in os.environ.get(
-            "WEBVSP_AGENT_CORS_ORIGINS", default).split(",") if origin.strip()]
+        default = ",".join(
+            f"http://{host}:{port}" for port in (5173, 4173, 8090) for host in ("127.0.0.1", "localhost")
+        )
+        return [
+            origin.strip()
+            for origin in os.environ.get("WEBVSP_AGENT_CORS_ORIGINS", default).split(",")
+            if origin.strip()
+        ]
 
     @property
     def database_path(self) -> Path:
@@ -40,7 +49,7 @@ class Settings:
     def jobs_dir(self) -> Path:
         return self.home / "jobs"
 
-    def ensure(self) -> "Settings":
+    def ensure(self) -> Settings:
         for path in (self.home, self.artifacts_dir, self.knowledge_dir, self.jobs_dir):
             path.mkdir(parents=True, exist_ok=True)
         return self
@@ -64,3 +73,142 @@ def load_settings(home: str | Path | None = None) -> Settings:
     if home is None:
         home = os.environ.get("WEBVSP_AGENT_HOME")
     return Settings(Path(home) if home else DEFAULT_HOME)
+
+
+def agent_workers() -> int:
+    raw = os.environ.get("WEBVSP_AGENT_WORKERS", "4")
+    try:
+        value = int(raw)
+    except ValueError as error:
+        raise ValueError("WEBVSP_AGENT_WORKERS must be an integer") from error
+    if not 1 <= value <= 8:
+        raise ValueError("WEBVSP_AGENT_WORKERS must be within 1..8")
+    return value
+
+
+def fixed_provider_enabled() -> bool:
+    return os.environ.get("WEBVSP_AGENT_FIXED_PROVIDER") == "1"
+
+
+def _int_env(name: str, default: int, *, minimum: int = 1) -> int:
+    raw = os.environ.get(name, str(default)).strip()
+    try:
+        value = int(raw)
+    except ValueError as error:
+        raise ValueError(f"{name} must be an integer") from error
+    if value < minimum:
+        raise ValueError(f"{name} must be >= {minimum}")
+    return value
+
+
+def context_tokens() -> int:
+    return _int_env("WEBVSP_CONTEXT_TOKENS", 110000, minimum=1000)
+
+
+def context_edit_tokens() -> int:
+    return _int_env("WEBVSP_CONTEXT_EDIT_TOKENS", 85000, minimum=1000)
+
+
+def context_keep_messages() -> int:
+    return _int_env("WEBVSP_CONTEXT_KEEP", 24, minimum=1)
+
+
+def trace_audit_enabled() -> bool:
+    return os.environ.get("WEBVSP_AGENT_TRACE_AUDIT") == "1"
+
+
+def auto_memory_disabled() -> bool:
+    return os.environ.get("WEBVSP_DISABLE_AUTO_MEMORY") == "1"
+
+
+def native_worker_config() -> tuple[str, str]:
+    url = (os.environ.get("WEBVSP_NATIVE_WORKER_URL") or "").strip().rstrip("/")
+    mode = (os.environ.get("WEBVSP_ENGINE_EXECUTOR") or "").strip().lower()
+    if mode not in {"browser", "auto", "native"}:
+        mode = "auto" if url else "browser"
+    return url, mode
+
+
+def embed_config() -> tuple[str, str, str]:
+    base_url = os.environ.get("WEBVSP_EMBED_BASE_URL", DEFAULT_EMBED_BASE_URL)
+    model = os.environ.get("WEBVSP_EMBED_MODEL", DEFAULT_EMBED_MODEL)
+    provider = os.environ.get("WEBVSP_EMBED_PROVIDER", "ollama")
+    return base_url, model, provider
+
+
+def embed_provider_label(default: str = "configured") -> str:
+    return os.environ.get("WEBVSP_EMBED_PROVIDER", default)
+
+
+def langsmith_tracing_enabled() -> bool:
+    value = os.environ.get("LANGSMITH_TRACING", os.environ.get("LANGCHAIN_TRACING_V2", "false"))
+    return value.strip().lower() in {"true", "1"}
+
+
+def agent_variant() -> str:
+    return os.environ.get("WEBVSP_AGENT_VARIANT", "platform-v4")
+
+
+def eval_case_id() -> str:
+    return os.environ.get("WEBVSP_EVAL_CASE_ID", "")
+
+
+def eval_run_id() -> str:
+    return os.environ.get("WEBVSP_LANGSMITH_EVAL_RUN_ID", "")
+
+
+def render_context_keep_images() -> int:
+    raw = os.environ.get("WEBVSP_RENDER_CONTEXT_KEEP_IMAGES", "1").strip()
+    try:
+        return max(0, min(4, int(raw)))
+    except ValueError:
+        return 1
+
+
+def llm_env_values() -> tuple[str, str, str, str | None]:
+    base_url = os.environ.get("WEBVSP_AGENT_LLM_BASE_URL", DEFAULT_LLM_BASE_URL).rstrip("/")
+    api_key = os.environ.get("WEBVSP_AGENT_LLM_API_KEY", "")
+    model = os.environ.get("WEBVSP_AGENT_LLM_MODEL", DEFAULT_LLM_MODEL)
+    session = os.environ.get("WEBVSP_AGENT_LLM_SESSION")
+    return base_url, api_key, model, session
+
+
+def model_capabilities_env() -> tuple[str, str | None]:
+    return (
+        os.environ.get("WEBVSP_AGENT_MODEL_CAPABILITIES", "{}"),
+        os.environ.get("WEBVSP_AGENT_VISION"),
+    )
+
+
+def vision_override_env() -> tuple[str, str | None, str | None]:
+    return (
+        os.environ.get("WEBVSP_VISION_MODEL", "").strip(),
+        os.environ.get("WEBVSP_VISION_BASE_URL"),
+        os.environ.get("WEBVSP_VISION_API_KEY"),
+    )
+
+
+def output_token_limit_env() -> tuple[str, str]:
+    return (
+        os.environ.get("WEBVSP_AGENT_MAX_OUTPUT_TOKENS", "").strip(),
+        os.environ.get("WEBVSP_AGENT_OUTPUT_TOKEN_FIELD", "max_completion_tokens").strip(),
+    )
+
+
+def reasoning_effort_env() -> str | None:
+    return os.environ.get("WEBVSP_AGENT_REASONING_EFFORT")
+
+
+def housekeeping_disabled() -> bool:
+    return os.environ.get("WEBVSP_DISABLE_HOUSEKEEPING") == "1"
+
+
+def housekeeping_interval_s() -> float:
+    raw = os.environ.get("WEBVSP_HOUSEKEEPING_INTERVAL_S", "21600")
+    try:
+        val = float(raw)
+    except ValueError:
+        return 21600.0
+    if not math.isfinite(val):
+        return 21600.0
+    return max(1.0, val)

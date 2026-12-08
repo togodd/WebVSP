@@ -84,7 +84,11 @@ def project_sweeps(state, project_id):
 class ProjectEvidence:
     """Artifact-backed views of a project; no workflow state is mutated."""
 
-    def _latest_geometry(self, project_id: str) -> dict[str, Any] | None:
+    def __init__(self, database: Any, artifacts: Any):
+        self.database = database
+        self.artifacts = artifacts
+
+    def latest_geometry(self, project_id: str) -> dict[str, Any] | None:
         for artifact in reversed(self.database.list_artifacts(project_id)):
             if artifact.type == "geometry_vsp3":
                 return {"metadata": artifact.metadata, "id": artifact.id}

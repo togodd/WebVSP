@@ -9,7 +9,7 @@ import time
 
 from .analysis_codecs import get_codec
 from .analysis_options import AnalyzeInput, NativeOptions, NativeReceipt
-from .analysis_products import _verify_export_product
+from app.compute.export_verify import verify_export_product as _verify_export_product
 from .analysis_summary import _THIN_SWEEP_REPAIR
 from .common import ScopeError, _descriptor, _result
 from .limits import _CANDIDATE_TYPE

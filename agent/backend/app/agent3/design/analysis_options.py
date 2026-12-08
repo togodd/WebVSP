@@ -6,6 +6,8 @@ from typing import Any, Literal, get_args
 
 from pydantic import Field, model_validator
 
+from app.primitives import CadExportFormat, NativeAnalysisName
+
 from .analysis_normalize import _PARASITE_ALIASES, normalize_blade_element, normalize_option_entry
 from .common import AlphaSweep, Identifier, Strict
 from .comp_mass import CompMassOptions
@@ -55,21 +57,14 @@ class FlightGrid(Strict):
 
 
 class NativeOptions(Strict):
-    analysis: Literal[
-        "vspaero_sweep", "vspaero_stability", "comp_mass", "parasite_drag", "wave_drag",
-        "blade_element", "geometry_check", "surface_intersection", "fea_mesh", "export_cad",
-        "planar_slice", "projection", "degen_geom", "surface_patches", "degen_geom_mesh",
-    ]
+    analysis: NativeAnalysisName
     mode_id: Identifier | None = None
     conditions: AlphaSweep | None = None
     settings: dict[str, float] | None = Field(default=None, max_length=32)
     mass: CompMassOptions | None = None
     fea_structure_id: Identifier | None = None
     inputs: dict[str, NativeInput] = Field(default_factory=dict, max_length=64)
-    export_format: Literal[
-        "step", "step_stitch", "iges", "stl", "obj", "degen_geom", "svg", "dxf", "cart3d",
-        "gmsh", "plot3d", "selig_airfoil", "iges_stitch", "bem",
-    ] | None = None
+    export_format: CadExportFormat | None = None
     export_options: dict[str, Any] | None = Field(default=None, max_length=24)
     prop_id: Identifier | None = None
     set: int | None = Field(default=None, ge=0, le=999)

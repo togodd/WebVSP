@@ -7,12 +7,16 @@ silently lost, and a paused run can be resumed from its durable state.
 """
 from __future__ import annotations
 
-import os
+import logging
 import queue
 import threading
 import time
 import weakref
 from typing import Any, Callable
+
+from app.config import agent_workers
+
+logger = logging.getLogger(__name__)
 
 
 class RunQueue:
@@ -67,10 +71,8 @@ class RunQueue:
                 continue
             try:
                 self._worker(thread_id, run_id)
-            except Exception as error:  # noqa: BLE001 - the worker reports through events
-                import sys
-
-                print(f"[agent3] run {run_id} failed: {error!r}", file=sys.stderr, flush=True)
+            except Exception:  # noqa: BLE001 - the worker reports through events
+                logger.exception("[agent3] run %s failed", run_id)
                 continue
 
 
@@ -90,7 +92,7 @@ class RunService:
         self._graph_locks_guard = threading.Lock()
         configured = workers
         if configured is None:
-            configured = int(os.environ.get("WEBVSP_AGENT_WORKERS", "4"))
+            configured = agent_workers()
         self.queue = RunQueue(self._execute, workers=configured)
         self.queue.start()
         self._approval_waiters: dict[str, tuple[threading.Event, dict[str, Any], str | None]] = {}

@@ -7,14 +7,9 @@ from datetime import date
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import Field, model_validator
 
-from app.engineering.domain import Digest as Digest, StableID as StableID
-
-
-
-class Record(BaseModel):
-    model_config = ConfigDict(extra='forbid', strict=True, allow_inf_nan=False)
+from app.engineering.domain import Digest as Digest, StableID as StableID, Strict as Record
 
 
 class Locator(Record):

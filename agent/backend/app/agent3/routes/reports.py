@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 
 from app.agent3.routes.context import ctx
+from app.config import context_tokens
 
 
 def build_router() -> APIRouter:
@@ -59,9 +60,7 @@ def build_router() -> APIRouter:
                 ),
                 None,
             ),
-            "context_budget": int(
-                __import__("os").environ.get("WEBVSP_CONTEXT_TOKENS", "110000")
-            ),
+            "context_budget": context_tokens(),
         }
 
     @router.post("/report")

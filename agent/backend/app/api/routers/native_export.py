@@ -13,20 +13,19 @@ from typing import Any
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 
-from app.agent3.design.analysis_products import _verify_export_product
-from app.agent3.engine_executor import (
+from app.api.deps import MAX_ASSET_BYTES, read_upload
+from app.compute.export_verify import verify_export_product
+from app.compute.native_executor import (
+    NativeExecError,
     NativeWorkerUnavailable,
-    native_worker_config,
     post_native_execute,
-    probe_native_worker as probe_native_worker,
 )
-from app.agent3.tools import ToolError
+from app.config import native_worker_config
+from app.primitives import CAD_EXPORT_FORMATS
 
 
-_SUPPORTED_FORMATS = {
-    "step", "step_stitch", "iges", "iges_stitch", "stl", "obj",
-    "degen_geom", "gmsh", "cart3d", "plot3d", "dxf", "svg", "selig_airfoil",
-}
+# HTTP /api/native/export supports set-based CAD formats; "bem" requires a native prop_id via design tools.
+_HTTP_EXPORT_FORMATS = CAD_EXPORT_FORMATS - {"bem"}
 
 _MIME_BY_EXT = {
     "stp": "application/step",
@@ -81,8 +80,8 @@ def _execute_native_export(
                 "message": str(exc),
             },
         ) from exc
-    except ToolError as exc:
-        code = str(exc.data.get("code") or "EXPORT_FAILED")
+    except NativeExecError as exc:
+        code = str(exc.code or "EXPORT_FAILED")
         status = 504 if code == "HOST_TIMEOUT" else 422
         raise HTTPException(
             status_code=status,
@@ -109,7 +108,7 @@ def _execute_native_export(
         data = base64.b64decode(item["snapshot_base64"])
         filename = str(item.get("name") or f"{file_stem}.{fmt}")
         ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
-        verification = _verify_export_product(filename, data)
+        verification = verify_export_product(filename, data)
         return data, filename, _MIME_BY_EXT.get(ext, "application/octet-stream"), verification
 
     buf = io.BytesIO()
@@ -137,7 +136,7 @@ def build_router() -> APIRouter:
         options: str = Form("{}"),
     ) -> Response:
         fmt = format.strip().lower()
-        if fmt not in _SUPPORTED_FORMATS:
+        if fmt not in _HTTP_EXPORT_FORMATS:
             raise HTTPException(
                 status_code=400,
                 detail={"code": "INVALID_FORMAT", "message": f"Unsupported export format: {fmt}"},
@@ -157,9 +156,7 @@ def build_router() -> APIRouter:
                 detail={"code": "INVALID_OPTIONS", "message": f"Invalid export options JSON: {exc}"},
             ) from exc
 
-        from app.agent3.routes.uploads import _read_upload
-
-        vsp3_bytes = await _read_upload(file, 128 * 1024 * 1024, "Uploaded .vsp3 model exceeds 128 MiB.")
+        vsp3_bytes = await read_upload(file, MAX_ASSET_BYTES, "Uploaded .vsp3 model exceeds 128 MiB.")
         if not vsp3_bytes:
             raise HTTPException(
                 status_code=400,

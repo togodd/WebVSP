@@ -11,12 +11,8 @@ from app.agent3.routes.schemas import (
     AssetFromProjectIn,
     SafeSettingsRoute,
 )
-from app.agent3.routes.uploads import _read_upload, _upload_target
-MAX_KNOWLEDGE_BYTES = 25 * 1024 * 1024
-MAX_SKILL_ZIP_BYTES = 20 * 1024 * 1024
-MAX_SKILL_UNPACKED_BYTES = 50 * 1024 * 1024
-MAX_SKILL_FILES = 500
-MAX_ASSET_BYTES = 128 * 1024 * 1024
+from app.agent3.routes.uploads import _upload_target
+from app.api.deps import MAX_ASSET_BYTES, read_upload
 
 
 def build_router() -> APIRouter:
@@ -37,7 +33,7 @@ def build_router() -> APIRouter:
                 },
             )
         target = _upload_target(state, project_id, file.filename or f"asset{suffix}")
-        target.write_bytes(await _read_upload(file, MAX_ASSET_BYTES, "几何资产超过 128 MiB"))
+        target.write_bytes(await read_upload(file, MAX_ASSET_BYTES, "几何资产超过 128 MiB"))
         asset_id = new_id("as_")
         with store._connect() as connection:
             connection.execute(
@@ -55,8 +51,6 @@ def build_router() -> APIRouter:
     @router.post("/assets")
     def add_asset(body: AssetIn, request: Request) -> dict[str, Any]:
         _, store = ctx(request)
-        from app.agent3.models import new_id
-
         asset_id = new_id("as_")
         with store._connect() as connection:
             connection.execute(
@@ -83,14 +77,12 @@ def build_router() -> APIRouter:
         project = state.database.get_project(body.project_id)
         if project is None:
             raise HTTPException(status_code=404, detail="project not found")
-        geometry = state._latest_geometry(body.project_id)
+        geometry = state.evidence.latest_geometry(body.project_id)
         if geometry is None:
             raise HTTPException(
                 status_code=409,
                 detail={"code": "NO_GEOMETRY", "message": "这个项目还没有导出过几何"},
             )
-        from app.agent3.models import new_id
-
         existing = 0
         with store._connect() as connection:
             row = connection.execute(

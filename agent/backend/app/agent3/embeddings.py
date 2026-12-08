@@ -9,16 +9,14 @@ from __future__ import annotations
 
 import hashlib
 import math
-import os
 import re
 import time
 
 import httpx
 
+from app.config import embed_config
 from app.models.proxy import proxy_for
 
-DEFAULT_BASE_URL = "http://127.0.0.1:11434"
-DEFAULT_MODEL = "bge-m3"
 FALLBACK_DIM = 256
 
 
@@ -142,9 +140,8 @@ def probe_openai_compat(base_url: str, api_key: str, model: str) -> tuple[int, f
 
 
 def load() -> Embedder:
-    base_url = os.environ.get("WEBVSP_EMBED_BASE_URL", DEFAULT_BASE_URL)
-    model = os.environ.get("WEBVSP_EMBED_MODEL", DEFAULT_MODEL)
-    if os.environ.get("WEBVSP_EMBED_PROVIDER", "ollama").lower() != "lexical":
+    base_url, model, provider = embed_config()
+    if provider.lower() != "lexical":
         found = probe(base_url, model)
         if found is not None:
             return found

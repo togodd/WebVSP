@@ -1,12 +1,13 @@
 """Structural verification of exported native CAD files."""
 from __future__ import annotations
+
 import math
 import re
 import struct
 from typing import Any
 
 
-def _verify_export_product(name: str, data: bytes) -> dict[str, Any]:
+def verify_export_product(name: str, data: bytes) -> dict[str, Any]:
     """Inspect exported CAD bytes deterministically so callers get real non-empty proof."""
     ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
     size = len(data)

@@ -2,17 +2,8 @@
 from __future__ import annotations
 from pathlib import Path
 from typing import Any
-from fastapi import HTTPException, UploadFile
+from fastapi import HTTPException
 from app.agent3.models import new_id
-
-
-
-async def _read_upload(file: UploadFile, limit: int, message: str) -> bytes:
-    data = await file.read(limit + 1)
-    if len(data) > limit:
-        raise HTTPException(status_code=413, detail={"code": "PAYLOAD_TOO_LARGE", "message": message})
-    return data
-
 
 
 def _uploads_dir(state: Any) -> Path:

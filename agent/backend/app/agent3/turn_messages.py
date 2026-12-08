@@ -16,7 +16,8 @@ class TurnMessages:
             return HumanMessage(content=text)
         from app.agent3.media import build_attachment_content_blocks, get_thread_attachments
         blocks = build_attachment_content_blocks(self.store, thread.id, ids)
-        from app.models.capabilities import VisionRouter, capabilities
+        from app.agent3.vision_tools import VisionRouter
+        from app.models.capabilities import capabilities
         config = getattr(getattr(self.state, 'llm', None), 'config', None)
         if config and not capabilities(config.model, config.base_url)['vision'] and any(
                 block['type'] == 'image' for block in blocks):

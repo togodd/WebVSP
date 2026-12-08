@@ -14,7 +14,7 @@ from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 from langchain.agents.middleware import AgentMiddleware
 
-from app.agent3.models import ToolCall, ToolSpec
+from app.agent3.models import HARD_STRIP_TOKENS, ToolCall, ToolSpec
 from app.agent3.tools import ToolError
 
 ACTIONS = {
@@ -59,11 +59,6 @@ def provider_tool_schema(tool):
 # (vsp_inspect, workspace, design_ledger) stay available so other actions remain usable while
 # BreakerState blocks identical retries at the per-action level.
 _HARD_STRIP_TOOLS = {'vsp_python', 'vsp_edit', 'vsp_analyze'}
-_HARD_STRIP_TOKENS = (
-    'REPEATED_PYTHON_ERROR_BLOCKED',
-    'DUPLICATE_NOOP_EDIT_BLOCKED',
-    'SWEEP_CONVERGENCE_CHURN_BLOCKED',
-)
 
 
 class ProviderSchemaMiddleware(AgentMiddleware):
@@ -75,7 +70,7 @@ class ProviderSchemaMiddleware(AgentMiddleware):
             if getattr(msg, 'type', None) == 'tool':
                 text = str(getattr(msg, 'content', '') or '')
                 tname = getattr(msg, 'name', None)
-                if tname in _HARD_STRIP_TOOLS and any(tok in text for tok in _HARD_STRIP_TOKENS):
+                if tname in _HARD_STRIP_TOOLS and any(tok in text for tok in HARD_STRIP_TOKENS):
                     blocked.add(tname)
         if blocked:
             filtered = [t for t in tools if (t.get('function') or {}).get('name') not in blocked]

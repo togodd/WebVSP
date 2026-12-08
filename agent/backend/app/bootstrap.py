@@ -1,22 +1,24 @@
 """Service assembly and shutdown; routes depend only on the assembled state."""
 
 from __future__ import annotations
-import os
+
 import threading
 import weakref
+from dataclasses import replace as dataclass_replace
 from typing import Any
-from app.artifacts.store import ArtifactStore
-from app.compute.registry import HostRegistry
-from app.config import Settings, load_env_file
-from app.models.client import ChatClient, load_llm_config
+
 from app.agent3.evidence import ProjectEvidence
 from app.agent3.store import AgentStore
+from app.artifacts.store import ArtifactStore
+from app.compute.registry import HostRegistry
+from app.config import Settings, agent_workers, fixed_provider_enabled, load_env_file
+from app.models.client import ChatClient, load_llm_config
 from app.store.maintenance import Housekeeper
 from app.store.sqlite_store import Database
 from app.tasks.runner import TaskRunner
 
 
-class AppState(ProjectEvidence):
+class AppState:
     _tracked: weakref.WeakSet[AppState] = weakref.WeakSet()
     _tracked_lock = threading.Lock()
 
@@ -47,6 +49,8 @@ class AppState(ProjectEvidence):
         self.settings = settings.ensure()
         self.database = Database(settings.database_path)
         self.database.init()
+        self.artifacts = ArtifactStore(settings.artifacts_dir)
+        self.evidence = ProjectEvidence(self.database, self.artifacts)
         self.llm = ChatClient(load_llm_config(), recorder=self._record_model_call)
         self.a3store = AgentStore(settings.database_path)
         from app.agent3.skill_registry import ensure_builtin_skills
@@ -55,15 +59,11 @@ class AppState(ProjectEvidence):
         self.a3retry = "default"
         self.a3provider_lock = threading.Lock()
         self.a3embedder_lock = threading.Lock()
-        import os
-
-        self.a3provider_fixed = os.environ.get("WEBVSP_AGENT_FIXED_PROVIDER") == "1"
+        self.a3provider_fixed = fixed_provider_enabled()
         saved_provider = (
             None if self.a3provider_fixed else self.a3store.provider_settings()
         )
         if saved_provider:
-            from dataclasses import replace as dataclass_replace
-
             self.llm.config = dataclass_replace(  # type: ignore[misc]
                 self.llm.config,
                 base_url=saved_provider["base_url"],
@@ -74,22 +74,15 @@ class AppState(ProjectEvidence):
             self.a3retry = saved_provider["retry"]
         self.a3checkpointer = _build_checkpointer(settings)
         from app.agent3.runs import RunService
-        from app.agent3.tools_impl import build_registry
 
         def _factory(thread_id: str) -> Any:
-            thread = self.a3store.get_thread(thread_id)
             from app.agent3.langchain_engine import LangChainRuntime
 
-            runtime: Any = LangChainRuntime(self, self.a3store)
-            runtime.registry = build_registry(
-                runtime, thread.project_id if thread else ""
-            )
-            return runtime
+            return LangChainRuntime(self, self.a3store)
 
-        workers = _worker_count()
+        workers = agent_workers()
         self.a3runs = RunService(_factory, self.a3store, workers=workers)
         self.a3runs.reap_interrupted()
-        self.artifacts = ArtifactStore(settings.artifacts_dir)
         self.hosts = HostRegistry()
         self.runner = TaskRunner(self.database)
         self.runner.recover()
@@ -126,14 +119,3 @@ def _build_checkpointer(settings: Settings):
     from app.agent3.persistence.checkpoints import open_checkpointer
 
     return open_checkpointer(settings.database_path.parent)
-
-
-def _worker_count() -> int:
-    raw = os.environ.get("WEBVSP_AGENT_WORKERS", "4")
-    try:
-        value = int(raw)
-    except ValueError as error:
-        raise ValueError("WEBVSP_AGENT_WORKERS must be an integer") from error
-    if not 1 <= value <= 8:
-        raise ValueError("WEBVSP_AGENT_WORKERS must be within 1..8")
-    return value

@@ -13,8 +13,7 @@ from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 
-from app.agent3.routes.uploads import _read_upload
-from app.bootstrap import AppState
+from app.api.deps import agent_state, read_upload
 from .bundle_codec import (
     BUNDLE_SCHEMA_VERSION as BUNDLE_SCHEMA_VERSION,
     MAX_BUNDLE_FILES,
@@ -36,7 +35,7 @@ def build_router() -> APIRouter:
         request: Request,
         workspace_zip: UploadFile | None = File(default=None),
     ) -> Response:
-        state: AppState = request.app.state.agent
+        state = agent_state(request)
         domain_tables, a3_tables, checkpoints_data, artifact_blobs, upload_blobs = await run_in_threadpool(
             _export_backend_state, state, project_id
         )
@@ -46,7 +45,7 @@ def build_router() -> APIRouter:
         live_model_name: str | None = None
         live_model_bytes: bytes | None = None
         if workspace_zip is not None:
-            raw_ws = await _read_upload(workspace_zip, MAX_BUNDLE_UPLOAD_BYTES, "Workspace archive exceeds 256 MiB")
+            raw_ws = await read_upload(workspace_zip, MAX_BUNDLE_UPLOAD_BYTES, "Workspace archive exceeds 256 MiB")
             if raw_ws:
                 try:
                     with zipfile.ZipFile(io.BytesIO(raw_ws), "r") as zf:
@@ -118,8 +117,8 @@ def build_router() -> APIRouter:
         request: Request,
         file: UploadFile = File(...),
     ) -> dict[str, Any]:
-        state: AppState = request.app.state.agent
-        raw_zip = await _read_upload(file, MAX_BUNDLE_UPLOAD_BYTES, "Project bundle exceeds 256 MiB")
+        state = agent_state(request)
+        raw_zip = await read_upload(file, MAX_BUNDLE_UPLOAD_BYTES, "Project bundle exceeds 256 MiB")
         if not raw_zip:
             raise HTTPException(status_code=400, detail="Empty project bundle")
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import threading
 import time
@@ -13,6 +12,7 @@ from difflib import SequenceMatcher
 from typing import Any
 
 from app.agent3.models import MemoryItem
+from app.config import auto_memory_disabled
 from app.models.client import ChatClient
 
 _KINDS = {"preference", "decision", "assumption", "fact"}
@@ -57,7 +57,7 @@ def _dialogue(store, thread_id, *, run_id=None):
 
 def extract_thread_memory(state, store, thread_id: str, *, manual: bool = False,
                           skipped: list[int] | None = None) -> list[dict[str, Any]]:
-    if not manual and os.environ.get("WEBVSP_DISABLE_AUTO_MEMORY") == "1":
+    if not manual and auto_memory_disabled():
         return []
     try:
         thread = store.get_thread(thread_id)
@@ -134,7 +134,7 @@ def should_auto_extract(thread_id: str) -> bool:
 
 def schedule_auto_extract(state, store, thread_id: str, run_id: str) -> None:
     llm = getattr(state, "llm", None)
-    if (os.getenv("WEBVSP_DISABLE_AUTO_MEMORY") == "1" or getattr(state, "a3llm_override", None) is not None
+    if (auto_memory_disabled() or getattr(state, "a3llm_override", None) is not None
             or not isinstance(llm, ChatClient) or not llm.config.api_key):
         return
     try:

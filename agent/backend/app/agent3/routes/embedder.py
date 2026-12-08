@@ -8,11 +8,6 @@ from app.agent3 import embeddings
 from app.agent3.routes.schemas import (
     EmbedderIn, SafeSettingsRoute, endpoint_url, _key_hint,
 )
-MAX_KNOWLEDGE_BYTES = 25 * 1024 * 1024
-MAX_SKILL_ZIP_BYTES = 20 * 1024 * 1024
-MAX_SKILL_UNPACKED_BYTES = 50 * 1024 * 1024
-MAX_SKILL_FILES = 500
-MAX_ASSET_BYTES = 128 * 1024 * 1024
 
 
 def build_router() -> APIRouter:

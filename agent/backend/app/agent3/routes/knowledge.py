@@ -12,12 +12,8 @@ from app.agent3.routes.schemas import (
     SearchIn,
     SafeSettingsRoute,
 )
-from app.agent3.routes.uploads import _read_upload, _upload_target
-MAX_KNOWLEDGE_BYTES = 25 * 1024 * 1024
-MAX_SKILL_ZIP_BYTES = 20 * 1024 * 1024
-MAX_SKILL_UNPACKED_BYTES = 50 * 1024 * 1024
-MAX_SKILL_FILES = 500
-MAX_ASSET_BYTES = 128 * 1024 * 1024
+from app.agent3.routes.uploads import _upload_target
+from app.api.deps import MAX_KNOWLEDGE_BYTES, read_upload
 
 
 def build_router() -> APIRouter:
@@ -54,7 +50,7 @@ def build_router() -> APIRouter:
                 },
             )
         target = _upload_target(state, project_id, file.filename or f"upload{suffix}")
-        target.write_bytes(await _read_upload(file, MAX_KNOWLEDGE_BYTES, "知识文件超过 25 MiB"))
+        target.write_bytes(await read_upload(file, MAX_KNOWLEDGE_BYTES, "知识文件超过 25 MiB"))
         try:
             result = knowledge.ingest(store, project_id, collection, target)
         except ValueError as error:

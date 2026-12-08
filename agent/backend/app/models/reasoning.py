@@ -1,9 +1,9 @@
 """One source of truth for deterministic sampling and reasoning effort."""
 from __future__ import annotations
 
-import os
 from typing import Literal
 
+from app.config import output_token_limit_env, reasoning_effort_env
 
 DEFAULT_TEMPERATURE = 0.0
 DEFAULT_REASONING_EFFORT = "none"
@@ -14,7 +14,7 @@ OutputTokenField = Literal["max_completion_tokens", "max_tokens"]
 
 def configured_output_token_limit() -> tuple[int | None, OutputTokenField]:
     """Leave the provider default intact unless the operator sets a limit."""
-    raw = os.environ.get("WEBVSP_AGENT_MAX_OUTPUT_TOKENS", "").strip()
+    raw, field = output_token_limit_env()
     if not raw:
         return None, "max_completion_tokens"
     try:
@@ -23,7 +23,6 @@ def configured_output_token_limit() -> tuple[int | None, OutputTokenField]:
         limit = 0
     if limit <= 0:
         raise ValueError("WEBVSP_AGENT_MAX_OUTPUT_TOKENS must be a positive integer")
-    field = os.environ.get("WEBVSP_AGENT_OUTPUT_TOKEN_FIELD", "max_completion_tokens").strip()
     if field == "max_tokens":
         return limit, "max_tokens"
     if field == "max_completion_tokens":
@@ -33,7 +32,7 @@ def configured_output_token_limit() -> tuple[int | None, OutputTokenField]:
 
 def configured_reasoning_effort() -> str | None:
     """Return the configured effort, with an explicit empty value meaning provider default."""
-    configured = os.environ.get("WEBVSP_AGENT_REASONING_EFFORT")
+    configured = reasoning_effort_env()
     if configured is None:
         return DEFAULT_REASONING_EFFORT
     return normalize_reasoning_effort(configured, allow_empty=True)

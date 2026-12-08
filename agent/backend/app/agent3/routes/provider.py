@@ -18,6 +18,7 @@ from app.models.client import ChatClient
 from app.models.provider_failure import ProviderFailure, classify
 from app.models.proxy import proxy_for
 from app.models.reasoning import configured_reasoning_effort
+from app.primitives import same_origin_url
 
 
 def _capabilities(model_id: str) -> list[str]:
@@ -58,22 +59,15 @@ def _fixed():
     })
 
 
-def _same_origin(left, right):
-    if not left or not right:
-        return False
-    x, y = httpx.URL(left), httpx.URL(right)
-    return (x.scheme, x.host, x.port) == (y.scheme, y.host, y.port)
-
-
 def _key_for(base_url, stored_url, key):
     """Only reuse a credential with the same provider origin."""
-    return key if _same_origin(base_url, stored_url) else ""
+    return key if same_origin_url(base_url, stored_url) else ""
 
 
 def _persist_compat(state, store, config, retry, models):
     old = store.provider_settings()
     active_id = old["active_provider_id"] if old else None
-    if not active_id or not _same_origin(config.base_url, old["base_url"]):
+    if not active_id or not same_origin_url(config.base_url, old["base_url"]):
         active_id = next((pid for pid, (_, _, url) in store.PROVIDER_PRESETS.items()
                           if url and url == config.base_url), "custom")
     saved = store.get_provider(active_id) or {}

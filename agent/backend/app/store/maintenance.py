@@ -13,6 +13,7 @@ from pathlib import Path
 
 from langgraph.checkpoint.sqlite import SqliteSaver
 
+from app.config import housekeeping_disabled, housekeeping_interval_s
 from app.store.connection import incremental_vacuum
 
 _LOG = logging.getLogger(__name__)
@@ -164,7 +165,7 @@ class Housekeeper:
         self._stop = threading.Event()
         self.last_result: dict[str, int] | None = None
         self._thread: threading.Thread | None = None
-        if os.environ.get("WEBVSP_DISABLE_HOUSEKEEPING") != "1":
+        if not housekeeping_disabled():
             self._thread = threading.Thread(target=self._run, name="webvsp-housekeeping", daemon=True)
             self._thread.start()
 
@@ -173,10 +174,7 @@ class Housekeeper:
         return self._thread is not None and self._thread.is_alive()
 
     def _run(self) -> None:
-        try:
-            interval = max(1.0, float(os.environ.get("WEBVSP_HOUSEKEEPING_INTERVAL_S", "21600")))
-        except ValueError:
-            interval = 21600.0
+        interval = housekeeping_interval_s()
         if self._stop.wait(60):
             return
         while True:

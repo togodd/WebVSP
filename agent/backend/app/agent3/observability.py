@@ -3,13 +3,19 @@ from __future__ import annotations
 
 import functools
 import logging
-import os
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware
 from langsmith import Client, get_current_run_tree, trace, tracing_context
+from app.config import (
+    agent_variant,
+    embed_provider_label,
+    eval_case_id,
+    eval_run_id,
+    langsmith_tracing_enabled,
+)
 from app.models.reasoning import configured_reasoning_effort
 
 _LOG = logging.getLogger(__name__)
@@ -22,8 +28,7 @@ _PRIVATE = {"api_key", "authorization", "password", "token", "base64", "bytes", 
 
 def enabled() -> bool:
     # Explicit false wins, including over the historical LangChain alias.
-    value = os.getenv("LANGSMITH_TRACING", os.getenv("LANGCHAIN_TRACING_V2", "false"))
-    return value.strip().lower() in {"true", "1"}
+    return langsmith_tracing_enabled()
 
 
 def bounded(value: Any, depth: int = 0) -> Any:
@@ -62,14 +67,15 @@ def client() -> Client:
 
 def metadata(owner, thread, run) -> dict:
     config = getattr(getattr(owner.state, "llm", None), "config", None)
-    variant = os.getenv("WEBVSP_AGENT_VARIANT", "platform-v4")
+    variant = agent_variant()
     effort = configured_reasoning_effort()
+    run_eval_id = eval_run_id()
     return {"session_id": thread.id, "thread_id": thread.id, "project_id": thread.project_id,
             "webvsp_run_id": run.id, "prompt_version": variant, "toolset_version": variant,
             "model": getattr(config, "model", "unknown"),
             "reasoning_effort": effort or "provider_default",
-            "case_id": os.getenv("WEBVSP_EVAL_CASE_ID", "") or (thread.title.split()[0] if os.getenv("WEBVSP_LANGSMITH_EVAL_RUN_ID") else ""),
-            "eval_run_id": os.getenv("WEBVSP_LANGSMITH_EVAL_RUN_ID", "")}
+            "case_id": eval_case_id() or (thread.title.split()[0] if run_eval_id else ""),
+            "eval_run_id": run_eval_id}
 
 
 @contextmanager
@@ -157,7 +163,7 @@ class TraceMiddleware(AgentMiddleware):
                     hits = data.get("results") or []
                     scores = [(h.get("metadata") or {}).get("score") for h in hits if isinstance(h, dict)]
                     scores = [n for n in scores if isinstance(n, (int, float))]
-                    fields.update(retrieved_count=len(hits), retrieval_backend=os.getenv("WEBVSP_EMBED_PROVIDER", "configured"),
+                    fields.update(retrieved_count=len(hits), retrieval_backend=embed_provider_label("configured"),
                                   min_score=min(scores) if scores else None, max_score=max(scores) if scores else None)
                 if actual_tool in {"skill_load","skill.load"} and isinstance(data, dict):
                     fields.update(digest=data.get("digest"), section=data.get("section"), body_chars=len(data.get("body") or ""))

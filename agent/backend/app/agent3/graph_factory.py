@@ -1,12 +1,12 @@
 """Compose the graph with approval, tool dispatch and budget middleware."""
 from __future__ import annotations
-import os
 import threading
 from typing import Any
 import httpx
 from langchain.agents import create_agent
 from langchain.agents.middleware import HumanInTheLoopMiddleware, SummarizationMiddleware
 from langchain.agents.middleware import ToolRetryMiddleware, ToolErrorMiddleware, ModelRetryMiddleware
+from app.config import context_edit_tokens, context_keep_messages, context_tokens, trace_audit_enabled
 from app.agent3.malformed_calls import (
     MalformedToolCallsMiddleware,
 )
@@ -62,7 +62,7 @@ def build_agent(self, thread: Any, project_id: str, token: Any = None) -> tuple[
                 (run_id is None or self.store.can_dispatch(thread.id, run_id)))
 
     run_id = getattr(self, "_run_id", None)
-    audit = RunAudit(self.store, thread.id, run_id) if run_id and os.environ.get("WEBVSP_AGENT_TRACE_AUDIT") == "1" else None
+    audit = RunAudit(self.store, thread.id, run_id) if run_id and trace_audit_enabled() else None
     if audit is not None:
         audit.emit("runtime_ready", tool_count=len(specs), browser_bound=bool(getattr(self, "_browser_binding", False)))
     receipts = self.store.run_tool_results(thread.id, run_id, SAVE_TOOL) if run_id else ()
@@ -165,11 +165,11 @@ def build_agent(self, thread: Any, project_id: str, token: Any = None) -> tuple[
     # Keep a substantial working set before compacting. Deep engineering runs
     # across complex .vsp3 models routinely reach 55k-80k tokens before final
     # ledger closure; compacting at 60k erased completed analysis/save state.
-    trigger_tokens = int(os.environ.get("WEBVSP_CONTEXT_TOKENS", "110000"))
-    keep_messages = int(os.environ.get("WEBVSP_CONTEXT_KEEP", "24"))
+    trigger_tokens = context_tokens()
+    keep_messages = context_keep_messages()
     from langchain.agents.middleware import ContextEditingMiddleware, ClearToolUsesEdit
     middleware.append(ContextEditingMiddleware(edits=[ClearToolUsesEdit(
-        trigger=int(os.environ.get("WEBVSP_CONTEXT_EDIT_TOKENS", "85000")),
+        trigger=context_edit_tokens(),
         keep=10, clear_tool_inputs=False,
         # Preserve the design/evidence ledger; only bulky observations may
         # be replaced, and their arguments remain available for a re-read.

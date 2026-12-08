@@ -5,23 +5,18 @@ import asyncio
 import json
 import re
 from typing import Any
-from fastapi import HTTPException, Request, WebSocket, WebSocketDisconnect
-from app.compute.websocket_host import WebSocketHost
-
+from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
+from app.api.deps import agent_state
 from app.api.schemas import HostCall
-from app.bootstrap import AppState
-from fastapi import APIRouter
+from app.compute.websocket_host import WebSocketHost
 
 
 def build_router() -> APIRouter:
     router = APIRouter()
 
-    def agent(request: Request | WebSocket) -> AppState:
-        return request.app.state.agent
-
     @router.websocket("/ws/host")
     async def host_socket(websocket: WebSocket) -> None:
-        current = agent(websocket)  # type: ignore[arg-type]
+        current = agent_state(websocket)
         await websocket.accept()
         loop = asyncio.get_running_loop()
 
@@ -61,7 +56,7 @@ def build_router() -> APIRouter:
     @router.post("/api/host/call")
     def host_call(body: HostCall, request: Request) -> dict[str, Any]:
         """Run one API call on the connected page (tools and tests use this)."""
-        current = agent(request)
+        current = agent_state(request)
         if (
             body.api.startswith(("agent_workspace_", "engineering_"))
             or body.api == "agent_operation_get_receipt"
@@ -79,7 +74,7 @@ def build_router() -> APIRouter:
 
     @router.post("/api/host/disconnect")
     def host_disconnect(request: Request) -> dict[str, Any]:
-        current = agent(request)
+        current = agent_state(request)
         current.hosts.disconnect()
         return {"connected": False}
 
