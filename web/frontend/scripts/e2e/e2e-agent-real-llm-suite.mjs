@@ -201,9 +201,9 @@ async function waitForTurn(baseUrl, threadId, prevCount, tag, timeoutMs, opts = 
       }
     }
     const hasReply = fresh.some(e => e.type === 'assistant_message')
-    if (hasReply && ['idle', 'completed'].includes(status)) return data
+    if (hasReply && status === 'idle') return data
     const turnStarted = fresh.length > 0 || (performance.now() - tStart) > 15_000
-    if (turnStarted && ['failed', 'cancelled', 'paused'].includes(status)) {
+    if (turnStarted && ['failed', 'paused'].includes(status)) {
       if (status === 'paused') {
         const susp = [...fresh].reverse().find(e => e.type === 'task_suspended' || e.type === 'run_state')
         const reason = susp?.payload?.reason || data.thread?.status_reason || 'paused'
@@ -657,7 +657,7 @@ async function runCaseB1(browser, baseUrl) {
     const zipRes = await fetch(new URL(`/api/agent3/projects/${encodeURIComponent(projectId)}/review-package`, baseUrl))
     if (zipRes.status === 200) {
       try {
-        reviewZip = inspectReviewPackageZip(Buffer.from(await zipRes.arrayBuffer()), '/tmp/webvsp-studio-r4-review-package.zip')
+        reviewZip = inspectReviewPackageZip(Buffer.from(await zipRes.arrayBuffer()))
         reviewZipOk = reviewZip.verified_files >= 1
         reopened = await reopenInFreshWasm(ctx, pageUrl, reviewZip.vsp3_b64, { includeConfig: true })
       } catch (err) { reviewZip = { error: String(err) } }
@@ -1309,7 +1309,7 @@ async function runCaseD2(browser, baseUrl) {
     let zipError = null
     if (zipRes.status === 200) {
       try {
-        const pkg = inspectReviewPackageZip(Buffer.from(await zipRes.arrayBuffer()), '/tmp/webvsp-d2-review.zip')
+        const pkg = inspectReviewPackageZip(Buffer.from(await zipRes.arrayBuffer()))
         zipFidelityOk = Boolean(pkg.verified_files >= 1)
       } catch (err) {
         zipError = String(err?.message || err).slice(0, 220)

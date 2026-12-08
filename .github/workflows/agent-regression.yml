@@ -14,6 +14,11 @@ on:
       - 'scripts/**'
       - 'docs/**'
       - '**/*.md'
+      - 'compose.yaml'
+      - 'Dockerfile'
+      - 'deploy/docker/**'
+      - '.env.example'
+      - 'agent/.env.example'
       - '.github/workflows/agent-regression.yml'
   push:
     branches: [main]
@@ -29,6 +34,11 @@ on:
       - 'scripts/**'
       - 'docs/**'
       - '**/*.md'
+      - 'compose.yaml'
+      - 'Dockerfile'
+      - 'deploy/docker/**'
+      - '.env.example'
+      - 'agent/.env.example'
       - '.github/workflows/agent-regression.yml'
   workflow_dispatch:
 
@@ -47,6 +57,7 @@ jobs:
       frontend: ${{ steps.paths.outputs.frontend }}
       wasm: ${{ steps.paths.outputs.wasm }}
       runtime_inputs: ${{ steps.paths.outputs.runtime_inputs }}
+      contracts: ${{ steps.paths.outputs.contracts }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -61,6 +72,7 @@ jobs:
             echo 'frontend=true' >> "$GITHUB_OUTPUT"
             echo 'wasm=true' >> "$GITHUB_OUTPUT"
             echo 'runtime_inputs=true' >> "$GITHUB_OUTPUT"
+            echo 'contracts=true' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if [[ "${{ github.event_name }}" == pull_request ]]; then
@@ -71,16 +83,28 @@ jobs:
             head='${{ github.sha }}'
           fi
           mapfile -t changed < <(git diff --name-only "$base" "$head")
-          has_docs=false; has_backend=false; has_frontend=false; has_wasm=false; has_runtime=false
+          has_docs=false; has_backend=false; has_frontend=false; has_wasm=false; has_runtime=false; has_contracts=false
           for path in "${changed[@]}"; do
             case "$path" in
-              agent/backend/*|agent/native_worker/*|agent/evals/*) has_backend=true ;;
-              web/frontend/*) has_frontend=true ;;
-              web/wasm/*|src/geom_api/VSP_Geom_API.h) has_wasm=true ;;
-              agent/skills/*|agent/packs/*) has_runtime=true ;;
               docs/*|*.md) has_docs=true ;;
+            esac
+            case "$path" in
+              agent/backend/*|agent/native_worker/*|agent/evals/*)
+                has_backend=true; has_contracts=true ;;
+              web/frontend/src/python/python/vspkit*.py|web/frontend/src/python/python/openvsp_live.py|web/frontend/src/python/python/live_api_table.py)
+                has_frontend=true; has_backend=true; has_contracts=true ;;
+              web/frontend/*)
+                has_frontend=true; has_contracts=true ;;
+              web/wasm/engine/gen_live_api.py|web/wasm/engine/gen_enums.py|web/wasm/engine/audit_live_api.py)
+                has_wasm=true; has_backend=true; has_contracts=true ;;
+              web/wasm/*|src/geom_api/VSP_Geom_API.h)
+                has_wasm=true; has_contracts=true ;;
+              agent/skills/*|agent/packs/*)
+                has_runtime=true ;;
+              compose.yaml|Dockerfile|deploy/docker/*|.env.example|agent/.env.example)
+                has_contracts=true ;;
               scripts/*|.github/workflows/agent-regression.yml)
-                has_docs=true; has_backend=true; has_frontend=true; has_wasm=true ;;
+                has_docs=true; has_backend=true; has_frontend=true; has_wasm=true; has_contracts=true ;;
             esac
           done
           echo "docs=$has_docs" >> "$GITHUB_OUTPUT"
@@ -88,6 +112,26 @@ jobs:
           echo "frontend=$has_frontend" >> "$GITHUB_OUTPUT"
           echo "wasm=$has_wasm" >> "$GITHUB_OUTPUT"
           echo "runtime_inputs=$has_runtime" >> "$GITHUB_OUTPUT"
+          echo "contracts=$has_contracts" >> "$GITHUB_OUTPUT"
+
+  contracts:
+    needs: classify
+    if: needs.classify.outputs.contracts == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - name: Check cross-language contracts, CSP, vspkit, and completions parity
+        run: python3 scripts/check-contracts.py
+      - name: Validate Compose manifests and smoke script syntax
+        run: |
+          docker compose -f compose.yaml config -q
+          docker compose -f compose.yaml -f deploy/docker/opencode-go.yaml config -q
+          bash -n deploy/docker/smoke.sh
 
   docs:
     needs: classify
@@ -126,9 +170,16 @@ jobs:
         with: {python-version: '3.12'}
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --locked --extra dev
-      - name: Lint backend and native worker
-        run: uv run --locked --extra dev ruff check app tests ../native_worker
-      - name: Check Python runtime import cycles
+      - name: Lint first-party Python (backend, native worker, evals, scripts, bridge)
+        run: >-
+          uv run --locked --extra dev ruff check
+          app tests ../native_worker ../evals ../../scripts
+          ../../web/wasm/engine/gen_live_api.py
+          ../../web/wasm/engine/gen_enums.py
+          ../../web/wasm/engine/audit_live_api.py
+          ../../web/frontend/src/python/python/openvsp_live.py
+          ../../web/frontend/src/python/python/vspkit*.py
+      - name: Check Python cycles, layer boundaries, env-SSOT, and SQLite invariants
         run: python3 ../../scripts/check-python-cycles.py
       - name: Run migration tests and D1 public aircraft V&V benchmarks
         run: uv run --locked --extra dev pytest -q tests
@@ -147,7 +198,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
       - name: Install numpy/scipy/matplotlib/six for vendored Python live import checks
-        run: python3 -m pip install --quiet numpy scipy matplotlib six
+        run: python3 -m pip install --quiet "numpy>=2.1,<3" "scipy>=1.14,<2" "matplotlib>=3.9,<4" "six>=1.16,<2"
       - uses: actions/setup-node@v4
         with:
           node-version: 22

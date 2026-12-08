@@ -411,7 +411,7 @@ try {
     if (newEvs.some(e => e.type === 'tool_result' && e.payload?.tool === 'vsp_analyze' && e.payload?.ok && e.payload?.data?.source === 'fltk_workspace_import')) {
       fltkImported = true
     }
-    if (fltkImported && ['idle', 'completed'].includes(td2.thread.status)) break
+    if (fltkImported && td2.thread.status === 'idle') break
     if (td2.thread.status === 'failed') break
     await delay(500)
   }

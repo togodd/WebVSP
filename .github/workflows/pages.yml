@@ -35,8 +35,6 @@ jobs:
     timeout-minutes: 240
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
-      # A fresh emsdk install has new file times: identify the compiler by its version instead.
-      CCACHE_COMPILERCHECK: string:emscripten-6.0.12
       CCACHE_BASEDIR: ${{ github.workspace }}
       CCACHE_MAXSIZE: 2G
     steps:
@@ -90,6 +88,9 @@ jobs:
 
       - name: Build the engine
         shell: bash
+        env:
+          # A fresh emsdk install has new file times: identify the compiler by its version instead.
+          CCACHE_COMPILERCHECK: string:emscripten-${{ env.EMSDK_VERSION }}
         run: |
           source emsdk/emsdk_env.sh > /dev/null
           ccache --zero-stats

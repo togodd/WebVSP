@@ -3,7 +3,7 @@
 
 FROM python:3.12-slim AS builder
 
-ARG BUILD_JOBS=8
+ARG BUILD_JOBS=4
 ARG HTTP_PROXY
 ARG HTTPS_PROXY
 ARG NO_PROXY
@@ -67,7 +67,7 @@ RUN --mount=type=cache,target=/root/.cache/ccache \
 # Build the native Python 3.12 openvsp extension (_vsp.so + vsp.py) via SWIG against the exact same libraries.
 RUN --mount=type=cache,target=/root/.cache/ccache \
     set -eu; \
-    pip install --no-cache-dir numpy six; \
+    pip install --no-cache-dir "numpy>=2.1,<3" "six>=1.16,<2"; \
     mkdir -p /build/py /opt/openvsp/openvsp; \
     PY_INC="$(python3 -c 'import sysconfig; print(sysconfig.get_path("include"))')"; \
     NP_INC="$(python3 -c 'import numpy; print(numpy.get_include())')"; \
@@ -120,16 +120,17 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONPATH=/opt/openvsp:/opt/vspkit:/app \
-    WEBVSP_NATIVE_WORKER_PORT=8099 \
     WEBVSP_NATIVE_CACHE_DIR=/tmp/vsp-worker-cache \
     WEBVSP_NATIVE_RUNS_DIR=/tmp/vsp-worker-runs \
     WEBVSP_NATIVE_MAX_CONCURRENCY=2 \
     WEBVSP_NATIVE_CACHE_MAX_BYTES=1073741824
 
+COPY agent/native_worker/requirements.txt /tmp/native-worker-requirements.txt
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libgomp1 libxml2 \
     && rm -rf /var/lib/apt/lists/* \
-    && pip install --no-cache-dir fastapi uvicorn pydantic numpy scipy ambiance matplotlib "pillow>=10" six \
+    && pip install --no-cache-dir -r /tmp/native-worker-requirements.txt \
+    && rm -f /tmp/native-worker-requirements.txt \
     && python3 -c "import importlib.util, pathlib; from PIL import Image, ImageFont; spec = importlib.util.find_spec('matplotlib'); ttf_dir = pathlib.Path(spec.origin).parent / 'mpl-data' / 'fonts' / 'ttf'; [ImageFont.truetype(str(ttf_dir / f), 12) for f in ('DejaVuSans.ttf', 'DejaVuSansMono.ttf')]" \
     && groupadd --gid 1000 webvsp \
     && useradd --uid 1000 --gid 1000 --no-create-home --shell /usr/sbin/nologin webvsp
@@ -139,7 +140,7 @@ COPY --from=builder /usr/local/bin/vsploads /usr/local/bin/vsploads
 COPY --from=builder /opt/openvsp /opt/openvsp
 
 WORKDIR /app
-COPY web/frontend/src/python/python/ /opt/vspkit/
+COPY web/frontend/src/python/python/vspkit*.py /opt/vspkit/
 COPY examples/scripts/python_scripts/Constants.py /opt/vspkit/Constants.py
 COPY agent/native_worker/ /app/native_worker/
 

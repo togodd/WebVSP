@@ -23,6 +23,7 @@ nw = h.get("native_worker") or {}
 if nw.get("configured") and os.environ.get("WEBVSP_SMOKE_ALLOW_NO_WORKER") != "1":
     assert nw.get("healthy") is True, f"vsp-worker unhealthy: {nw}"
     assert nw.get("step_export") is True, f"vsp-worker missing STEP support: {nw}"
+    assert nw.get("render_views") is True, f"vsp-worker missing render_views support: {nw}"
 ' "$smoke_tmp/health.json"
 check / no-cache text/html
 check /coi-sw.js no-cache

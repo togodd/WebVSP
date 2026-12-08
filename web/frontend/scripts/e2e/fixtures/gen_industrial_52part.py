@@ -24,7 +24,7 @@ from pathlib import Path
 
 # Allow running both from repo checkout and inside webvsp-native-worker container
 _here = Path(__file__).resolve()
-_candidates = [Path("/vspkit")]
+_candidates = [Path("/opt/vspkit")]
 if len(_here.parents) > 3:
     _candidates.append(_here.parents[3] / "src" / "python" / "python")
 for candidate in _candidates:

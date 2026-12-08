@@ -119,10 +119,10 @@ export async function waitForThreadDone(
     const newEvents = afterEvents > 0 ? events.slice(afterEvents) : events
     const hasReply = newEvents.some(e => e.type === 'assistant_message')
     const terminalStatuses = ignoreWaiting
-      ? ['failed', 'cancelled', 'paused']
-      : ['failed', 'cancelled', 'paused', 'waiting_for_user', 'waiting_question', 'waiting_approval']
+      ? ['failed', 'paused']
+      : ['failed', 'paused', 'waiting_question', 'waiting_approval']
     if (
-      (hasReply && ['idle', 'completed'].includes(status)) ||
+      (hasReply && status === 'idle') ||
       (newEvents.length > 0 && terminalStatuses.includes(status)) ||
       (afterEvents === 0 && terminalStatuses.includes(status))
     ) {
@@ -457,13 +457,13 @@ export async function startScriptedProvider(port = 0) {
 }
 
 /** Verify exported .zip review package SHA-256 manifest and extract .vsp3 base64 for independent reopen. */
-export function inspectReviewPackageZip(zipBuf, tmpPath = '/tmp/webvsp-e2e-review-package.zip') {
+export function inspectReviewPackageZip(zipBuf, savePath = null) {
   assert.equal(zipBuf[0], 0x50)
   assert.equal(zipBuf[1], 0x4b)
-  writeFileSync(tmpPath, zipBuf)
+  if (savePath) writeFileSync(savePath, zipBuf)
   const out = execFileSync('python3', ['-c', `
-import base64, hashlib, json, zipfile
-with zipfile.ZipFile(${JSON.stringify(tmpPath)}) as zf:
+import base64, hashlib, io, json, sys, zipfile
+with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as zf:
     names = zf.namelist()
     assert 'design_review_report.md' in names, names
     assert 'design_review_report.html' in names, names
@@ -484,6 +484,6 @@ with zipfile.ZipFile(${JSON.stringify(tmpPath)}) as zf:
         'entries': names, 'verified_files': verified, 'manifest_entries': len(manifest.get('entries', [])),
         'vsp3_path': vsp3, 'vsp3_bytes': len(raw), 'vsp3_b64': base64.b64encode(raw).decode('ascii'),
     }))
-`], { encoding: 'utf-8' })
+`], { input: zipBuf, encoding: 'utf-8', maxBuffer: 64 * 1024 * 1024 })
   return JSON.parse(out.trim())
 }
