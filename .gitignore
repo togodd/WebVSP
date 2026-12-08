@@ -8,6 +8,8 @@ CMakeSettings.json
 
 # Builds and generated output
 build/
+!web/frontend/scripts/build/
+!web/frontend/scripts/build/**
 buildlibs/
 inst/
 node_modules/
