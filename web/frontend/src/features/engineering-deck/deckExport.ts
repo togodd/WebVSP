@@ -2,6 +2,8 @@
  * Reusable standalone SVG and RFC-4180 CSV download utilities for Engineering Deck charts & tables.
  */
 
+import { triggerBlobDownload } from '../../lib/download'
+
 function csvCell(v: unknown): string {
   if (v === null || v === undefined) return ''
   const s = String(v)
@@ -9,21 +11,10 @@ function csvCell(v: unknown): string {
   return s
 }
 
-export function triggerBlobDownload(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-}
-
 export function downloadCsv(headers: string[], rows: Array<Array<unknown>>, filename: string): void {
   const lines = [headers.map(csvCell).join(','), ...rows.map((r) => r.map(csvCell).join(','))]
   const blob = new Blob([`${lines.join('\r\n')}\r\n`], { type: 'text/csv;charset=utf-8' })
-  triggerBlobDownload(blob, filename.endsWith('.csv') ? filename : `${filename}.csv`)
+  triggerBlobDownload(blob, filename.endsWith('.csv') ? filename : `${filename}.csv`, 1000)
 }
 
 /**
@@ -60,7 +51,7 @@ export function downloadSvgElement(svgEl: SVGSVGElement | null, filename: string
   }
   const xml = `<?xml version="1.0" encoding="UTF-8"?>\n${new XMLSerializer().serializeToString(clone)}`
   const blob = new Blob([xml], { type: 'image/svg+xml;charset=utf-8' })
-  triggerBlobDownload(blob, filename.endsWith('.svg') ? filename : `${filename}.svg`)
+  triggerBlobDownload(blob, filename.endsWith('.svg') ? filename : `${filename}.svg`, 1000)
   return true
 }
 

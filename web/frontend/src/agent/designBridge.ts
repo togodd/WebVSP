@@ -4,9 +4,10 @@ import { captureAgentDesignSnapshot, workspaceEngineFs, WasmEngineError } from '
 import { applyGuardedCandidate, CandidateConflict, saveDesignCopy, useCandidateApply, type ApplyBase } from './candidateApply'
 import { createBrowserModelingService, ModelingError, type ModelIdentity } from '../modeling'
 import { solverBuild } from '../api/solverBuild'
+import { base64ToBytes, bytesToBase64, sha256Hex } from '../lib/crypto'
 import type { DesignInspection, DesignOperation } from './isolatedSweep'
 import type { BrowserRunTarget } from './workspaceBridge'
-import { agentBase } from './api'
+import { AgentHttpError, fetchBoundedBytes } from './httpClient'
 import { candidateSnapshots, SnapshotCacheMiss } from './snapshotStore'
 
 const MAX_BYTES = 32 * 1024 * 1024
@@ -30,23 +31,13 @@ function rememberLiveBase(sha: string, base: ApplyBase) {
   }
 }
 
-async function sha256(bytes: Uint8Array<ArrayBuffer>) {
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
-  return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('')
-}
-
 async function encode(bytes: Uint8Array<ArrayBuffer>, knownSha256?: string) {
   if (!bytes.byteLength || bytes.byteLength > MAX_BYTES) throw new Error('Snapshot is empty or exceeds the 32 MiB Agent transport limit')
   const snapshot_sha256 = await candidateSnapshots.put(bytes)
   if ((knownSha256 && snapshot_sha256 === knownSha256) || bytes.byteLength > INLINE_BYTES) {
     return { snapshot_sha256, snapshot_size: bytes.byteLength, snapshot_cache_protocol: 2 }
   }
-  // Do not use Function.apply on a multi-megabyte typed array.
-  let binary = ''
-  for (let index = 0; index < bytes.length; index += 8192) {
-    binary += String.fromCharCode(...bytes.subarray(index, index + 8192))
-  }
-  return { snapshot_base64: btoa(binary), snapshot_sha256, snapshot_size: bytes.byteLength, snapshot_cache_protocol: 1 }
+  return { snapshot_base64: bytesToBase64(bytes), snapshot_sha256, snapshot_size: bytes.byteLength, snapshot_cache_protocol: 1 }
 }
 
 async function decode(args: Record<string, unknown>, target: BrowserRunTarget, signal?: AbortSignal) {
@@ -56,30 +47,17 @@ async function decode(args: Record<string, unknown>, target: BrowserRunTarget, s
     try { return candidateSnapshots.get(snapshot_sha256) }
     catch (error) { if (!(error instanceof SnapshotCacheMiss) || typeof args.snapshot_artifact !== 'string') throw error }
     const path = `/api/projects/${encodeURIComponent(target.project_id)}/artifacts/${encodeURIComponent(args.snapshot_artifact as string)}/raw`
-    const response = await fetch(`${agentBase()}${path}`, { cache: 'no-store', redirect: 'error', signal })
-    if (!response.ok || !response.body) throw new Error('Frozen snapshot artifact unavailable')
-    const reader = response.body.getReader()
-    const chunks: Uint8Array[] = []
-    let size = 0
-    try {
-      while (true) {
-        const { value, done } = await reader.read()
-        if (done) break
-        size += value.byteLength
-        if (size > MAX_BYTES) throw new Error('Snapshot exceeds 32 MiB')
-        chunks.push(value)
-      }
-    } finally { await reader.cancel() }
-    const bytes = new Uint8Array(size)
-    let offset = 0
-    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength }
+    const bytes = await fetchBoundedBytes(path, MAX_BYTES, { signal }, 'Snapshot exceeds 32 MiB').catch((error) => {
+      if (error instanceof AgentHttpError) throw new Error('Frozen snapshot artifact unavailable')
+      throw error
+    })
     await candidateSnapshots.put(bytes, snapshot_sha256)
     return bytes
   }
   if (typeof snapshot_base64 !== 'string' || !snapshot_base64 || snapshot_base64.length > 4 * Math.ceil(MAX_BYTES / 3) ||
       typeof snapshot_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(snapshot_sha256)) throw new Error('Invalid native snapshot')
-  const bytes = Uint8Array.from(atob(snapshot_base64), char => char.charCodeAt(0))
-  if (!bytes.byteLength || bytes.byteLength > MAX_BYTES || await sha256(bytes) !== snapshot_sha256) throw new Error('Snapshot failed integrity verification')
+  const bytes = base64ToBytes(snapshot_base64)
+  if (!bytes.byteLength || bytes.byteLength > MAX_BYTES || await sha256Hex(bytes) !== snapshot_sha256) throw new Error('Snapshot failed integrity verification')
   await candidateSnapshots.put(bytes, snapshot_sha256)
   return bytes
 }
@@ -102,11 +80,7 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
     try {
       const { bytes: chunk, size } = candidateSnapshots.readChunk(digest, offset, length)
       const end = offset + chunk.byteLength
-      let binary = ''
-      for (let index = 0; index < chunk.length; index += 8192) {
-        binary += String.fromCharCode(...chunk.subarray(index, index + 8192))
-      }
-      return { data_base64: btoa(binary), eof: end >= size, size }
+      return { data_base64: bytesToBase64(chunk), eof: end >= size, size }
     } catch (error) {
       if (error instanceof SnapshotCacheMiss) return fail('SNAPSHOT_MISS', 'Snapshot handle expired; resend the frozen bytes.')
       throw error

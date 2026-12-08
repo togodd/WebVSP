@@ -5,6 +5,7 @@
  * Delegates SSE lifecycle to `agentStream.ts` and side-effects/telemetry to `agentSideEffects.ts`.
  */
 import { create } from 'zustand'
+import { saveConnection, storedConnection, THREAD_KEY, threadKeyForProject } from '../../agent/connectionStorage'
 import { useAgent } from '../../agent/store'
 import {
   agent3,
@@ -23,6 +24,7 @@ import {
 } from '../../agent/workbench/reasoning'
 import type { StreamingDraft } from '../../agent/workbench/streaming'
 import { t, useLocale } from '../../i18n'
+import { asRecord } from '../../lib/records'
 import { cancelPendingCandidatePreview } from '../../kernel/transport/candidateArtifacts'
 import {
   classifyRuntimeErrorCode,
@@ -38,7 +40,6 @@ import {
 } from './agentSideEffects'
 import { createAgentStreamController } from './agentStream'
 import {
-  asRecord,
   DEFAULT_CONTEXT_BUDGET,
   deriveFromEvents,
   emptyTelemetry,
@@ -287,12 +288,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
         set({ threads })
         const current = get().activeThreadId
         if (current && threads.some((t) => t.id === current)) return
-        let savedTid: string | null = null
-        try {
-          savedTid = localStorage.getItem(`webvsp.agent3.thread.${projectId}`)
-        } catch {
-          savedTid = null
-        }
+        const savedTid = storedConnection(threadKeyForProject(projectId))
         const preferred = savedTid ? threads.find((t) => t.id === savedTid) : null
         if (preferred) {
           await get().selectThread(preferred.id)
@@ -315,12 +311,8 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
       stream.close()
       cancelPendingCandidatePreview()
       const activeProjectId = useAgent.getState().projectId
-      try {
-        localStorage.setItem('webvsp.agent3.thread', threadId)
-        if (activeProjectId) localStorage.setItem(`webvsp.agent3.thread.${activeProjectId}`, threadId)
-      } catch {
-        /* ignore */
-      }
+      saveConnection(THREAD_KEY, threadId)
+      if (activeProjectId) saveConnection(threadKeyForProject(activeProjectId), threadId)
       set({
         activeThreadId: threadId,
         loadingThread: true,

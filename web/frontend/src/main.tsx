@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import { StudioApp } from './shell/StudioApp'
 import { PartialImportNotice } from './PartialImportNotice'
+import { base64ToBytes, bytesToBase64 } from './lib/crypto'
 import { installBrowserReadApi } from './modeling/browserReadApi'
 
 installBrowserReadApi()
@@ -18,12 +19,6 @@ if (['python', 'dualWasmProbe'].some(key => new URLSearchParams(window.location.
   })
   // Test seam for the Python file-I/O prototype: bytes cross the page boundary as
   // base64 so Playwright can pass them in and read them back.
-  const bytesToBase64 = (bytes: Uint8Array) => {
-    let binary = ''
-    for (const b of bytes) binary += String.fromCharCode(b)
-    return btoa(binary)
-  }
-  const base64ToBytes = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0))
   void import('./api/wasmEngine').then(({ putEngineFile, readEngineFile, engineStatFile, openEngineModel, getEngineSessionId, workspaceEngineFs }) => {
     ;(window as unknown as Record<string, unknown>).__webvspFileIO = {
       put: (name: string, base64: string) => putEngineFile(name, base64ToBytes(base64)),

@@ -1,5 +1,5 @@
-import { checkedWorkspacePath } from './pythonSharedFs'
-import { workspacePath } from './workspacePersistence'
+import { sha256Hex } from '../lib/crypto'
+import { checkedWorkspacePath, workspacePath } from './workspacePath'
 import { solverBuild } from './solverBuild'
 import type { VspModule } from './engineTypes'
 
@@ -7,9 +7,7 @@ type NativeFiles = { path: string; data: Uint8Array<ArrayBuffer> }[]
 const suffixes = ['.vspaero', '.polar', '.history'] as const
 const maxTextSize = 8 * 1024 * 1024
 
-async function digest(bytes: Uint8Array<ArrayBuffer>) {
-  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), n => n.toString(16).padStart(2, '0')).join('')
-}
+const digest = sha256Hex
 
 export function captureVspaeroCase(args: string[], inputs: NativeFiles) {
   // Only the ordinary steady solver invocation has a comparable polar.

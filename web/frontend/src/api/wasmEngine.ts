@@ -40,8 +40,9 @@ import { drainBatch } from './drainBatch'
 import { facadeSubmit } from './facadeSubmit'
 import { stageImportWithMetadata } from './importStaging'
 import { safelyNotifyPartialImport } from './partialImportNotice'
-import { createWorkspacePersistence, WORKSPACE_ROOT } from './workspacePersistence'
-import { checkedWorkspacePath } from './pythonSharedFs'
+import { triggerBytesDownload } from '../lib/download'
+import { createWorkspacePersistence } from './workspacePersistence'
+import { checkedWorkspacePath, WORKSPACE_ROOT } from './workspacePath'
 import {
   createWorkspaceChanges,
   type WorkspaceChanges,
@@ -203,11 +204,12 @@ export async function readPersistedWorkspaceFile(
 
 export async function downloadEngineFile(path: string, suggestedName?: string): Promise<void> {
   const bytes = await readEngineFile(path)
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(new Blob([bytes]))
-  a.download = suggestedName ?? path.split('/').pop() ?? 'download.dat'
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(a.href), 10000)
+  triggerBytesDownload(
+    bytes,
+    suggestedName ?? path.split('/').pop() ?? 'download.dat',
+    'application/octet-stream',
+    10000,
+  )
 }
 
 export async function uploadWorkspaceFiles(

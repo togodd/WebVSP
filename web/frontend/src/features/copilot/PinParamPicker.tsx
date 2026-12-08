@@ -12,6 +12,7 @@ import { agentGeometryInspectV1 } from '../../api/wasmEngine'
 import { Popover } from '../../design-system/primitives'
 import { pinKey, useRelayStore } from '../../domain/relay/relayStore'
 import { geomTypeLabel, useLocale, useT } from '../../i18n'
+import { encodePacket } from '../../lib/packet'
 import { useStore } from '../../store'
 
 interface NativeParmItem {
@@ -26,10 +27,6 @@ interface InspectCacheEntry {
   items: NativeParmItem[]
   truncated: boolean
 }
-
-const encoder = new TextEncoder()
-const packet = (fields: string[]) =>
-  `${fields.length};${fields.map((field) => `${encoder.encode(field).length}:${field}`).join('')}`
 
 const PRIMARY_GROUPS = new Map<string, number>([
   ['WingGeom', 0],
@@ -65,7 +62,7 @@ async function fetchGeomParmsBatched(
   isAlive: () => boolean,
 ): Promise<InspectCacheEntry> {
   // Single batched engine call: sections=1, parameters=1, dimensions=0, query=<filter>
-  const payload = packet(['none', '', '', '1', '1', '0', query.trim(), '0', '0'])
+  const payload = encodePacket(['none', '', '', '1', '1', '0', query.trim(), '0', '0'])
   const reply = (await agentGeometryInspectV1(geomId, payload)) as {
     ok?: boolean
     missing?: string[]

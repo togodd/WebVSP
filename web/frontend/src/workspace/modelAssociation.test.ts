@@ -22,7 +22,6 @@ vi.mock('../api/wasmEngine', () => ({
 }))
 
 vi.mock('../api/workspaceFiles', () => ({
-  WORKSPACE_ROOT: '/work',
   listWorkspace: mocks.listWorkspace,
   deleteWorkspaceFile: vi.fn(async () => {}),
   downloadWorkspaceFile: vi.fn(async () => {}),

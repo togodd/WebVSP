@@ -3,7 +3,7 @@
  * Composes `DeckToolDrawers` + all canonical wb-svg-* charts and SVG/CSV export actions.
  */
 import { useEffect, useRef, useState } from 'react'
-import { agentBase } from '../../agent/httpClient'
+import { agentFetch } from '../../agent/httpClient'
 import { useAgent } from '../../agent/store'
 import { ledgerClient, type LedgerDynamicMode } from '../../agent/transport/ledgerClient'
 import {
@@ -20,6 +20,7 @@ import { Button } from '../../design-system/primitives'
 import { useLedgerStore } from '../../domain/ledger/ledgerStore'
 import { convertFromSi, displayUnit, M2_PER_FT2, parseToSi, useUnitStore } from '../../domain/units/unitSystem'
 import { useT } from '../../i18n'
+import { triggerBlobDownload } from '../../lib/download'
 import {
   openProjectAdbArtifact,
   previewProjectCandidate,
@@ -158,18 +159,12 @@ export function EnvelopesModesPane() {
     setExportingReview(true)
     setActionError(null)
     try {
-      const resp = await fetch(`${agentBase()}${ledgerClient.reviewPackageUrl(projectId)}`, { cache: 'no-store' })
+      const resp = await agentFetch(ledgerClient.reviewPackageUrl(projectId), { cache: 'no-store' })
       if (!resp.ok) {
         const text = await resp.text().catch(() => '')
         throw new Error(text || `HTTP ${resp.status}`)
       }
-      const blob = await resp.blob()
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `review-package-${projectId.slice(0, 8)}.zip`
-      a.click()
-      window.setTimeout(() => URL.revokeObjectURL(url), 10000)
+      triggerBlobDownload(await resp.blob(), `review-package-${projectId.slice(0, 8)}.zip`, 10000)
     } catch (e) {
       setActionError(e instanceof Error ? e.message : String(e))
     } finally {

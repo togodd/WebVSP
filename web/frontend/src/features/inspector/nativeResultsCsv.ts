@@ -4,6 +4,7 @@
  */
 import { api } from '../../api/client'
 import { persistWorkspaceNow, readEngineFile, workspaceEngineFs } from '../../api/wasmEngine'
+import { triggerBytesDownload } from '../../lib/download'
 import { useWorkspaceFiles } from '../../workspace/store'
 
 export interface NativeResultEntry {
@@ -40,16 +41,6 @@ export function preferredResultsForScreen(screen?: string, title?: string): stri
 function cleanFileStem(name: string): string {
   const cleaned = name.replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^[._-]+|[._-]+$/g, '')
   return cleaned || 'openvsp_results'
-}
-
-function triggerCsvDownload(bytes: Uint8Array<ArrayBuffer>, filename: string) {
-  const blob = new Blob([bytes], { type: 'text/csv;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  a.click()
-  window.setTimeout(() => URL.revokeObjectURL(url), 4000)
 }
 
 /** List every distinct result name currently in live `ResultsMgr` along with its latest ID. */
@@ -105,7 +96,7 @@ export async function exportNativeResultCsv(
   if (bytes.byteLength === 0) {
     throw new Error(`OpenVSP WriteResultsCSVFile produced an empty CSV for ${entry.name}`)
   }
-  triggerCsvDownload(bytes, filename)
+  triggerBytesDownload(bytes, filename, 'text/csv;charset=utf-8')
   return {
     filename,
     bytes: bytes.byteLength,

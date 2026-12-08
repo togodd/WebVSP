@@ -1,4 +1,4 @@
-import { sha256 } from './isolated/utils'
+import { sha256Hex } from '../lib/crypto'
 
 export class SnapshotCacheMiss extends Error {
   constructor() { super('Snapshot handle expired; resend the frozen bytes') }
@@ -14,7 +14,7 @@ export class CandidateSnapshotStore {
   async put(bytes: Uint8Array<ArrayBuffer>, expected?: string) {
     if (!bytes.byteLength || bytes.byteLength > this.capacity) throw new Error('Invalid snapshot size')
     const copy = new Uint8Array(bytes)
-    const hash = await sha256(copy)
+    const hash = await sha256Hex(copy)
     if (expected && hash !== expected) throw new Error('Snapshot failed integrity verification')
     const old = this.entries.get(hash)
     if (old) this.size -= old.byteLength

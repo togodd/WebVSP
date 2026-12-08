@@ -1,5 +1,8 @@
 import { agentGeometryInspectV1, pythonEngineCall, WasmEngineError } from '../api/wasmEngine'
 import { measureNativeJob, type NativeJobMeasurement } from '../api/bridgeMeasurement'
+import { sha256Hex } from '../lib/crypto'
+import { encodePacket } from '../lib/packet'
+import { isRecord } from '../lib/records'
 import type { Geometry, ModelContext, ModelIdentity } from '../modeling/contracts'
 import type { EngineParameter } from '../modeling/parameterService'
 import type { BrowserRunTarget } from './workspaceBridge'
@@ -26,10 +29,7 @@ interface BrowserGeometryRead extends GeometryReadFields {
   context: ModelContext
 }
 
-const encoder = new TextEncoder()
 const includeFields = new Set(['sections', 'parameters', 'dimensions', 'constraints'])
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 const isId = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0
 const isIndex = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 const isIdList = (value: unknown): value is string[] => Array.isArray(value) && value.every(isId)
@@ -44,8 +44,7 @@ const nativeFail = (code: string, message: string) =>
 async function bindModel(projectId: string, sessionId: string, epoch: string) {
   // Match Python json.dumps(..., ensure_ascii=False), including its comma spaces.
   const key = `[${[projectId, sessionId, epoch].map(item => JSON.stringify(item)).join(', ')}]`
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(key)))
-  return `model_${Array.from(digest, value => value.toString(16).padStart(2, '0')).join('')}`
+  return `model_${await sha256Hex(key)}`
 }
 
 /** The WebSocket bridge has already verified the run target against this browser. */
@@ -73,7 +72,7 @@ export async function runGeometryInspectV1(target: BrowserRunTarget, args: Recor
   const fields = [...selector, ...['sections', 'parameters', 'dimensions'].map(field => include.includes(field) ? '1' : '0'),
     typeof parameter_query === 'string' ? parameter_query.trim().toLowerCase() : '',
     String(names.length), ...names, String(refs.length), ...refs]
-  const packet = `${fields.length};${fields.map(field => `${encoder.encode(field).length}:${field}`).join('')}`
+  const packet = encodePacket(fields)
 
   let reply: unknown
   try {
@@ -127,7 +126,7 @@ export async function runGeometryInspectV1(target: BrowserRunTarget, args: Recor
       // The deployed engine exposes these read-only API calls separately. Verify that
       // they all sampled the original model, including its revision, before publishing.
       const checkFields = ['none', '', '', '0', '0', '0', '', '0', '0']
-      const checkPacket = `${checkFields.length};${checkFields.map(field => `${field.length}:${field}`).join('')}`
+      const checkPacket = encodePacket(checkFields)
       const check = await agentGeometryInspectV1(geometry_id, checkPacket, measurement)
       if (isRecord(check) && check.modelEpoch !== modelEpoch) {
         return fail('STALE_MODEL', 'The model changed during the semantic geometry read.')

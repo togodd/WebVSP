@@ -9,9 +9,9 @@ import {
   isPreviewable,
   readImagePreview,
   readTextPreview,
-  WORKSPACE_ROOT,
   type WorkspaceFile,
 } from '../../api/workspaceFiles'
+import { WORKSPACE_ROOT } from '../../api/workspacePath'
 import { useWorkspacePersistence } from '../../api/workspacePersistence'
 import { Button } from '../../design-system/primitives'
 import { renderDeferredMessage, useLocale, useT } from '../../i18n'

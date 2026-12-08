@@ -5,15 +5,18 @@
  * and 1-click send-to-Python-console for vsp_python tool scripts.
  */
 import { useMemo, useState } from 'react'
+import { agentFetch } from '../../agent/httpClient'
 import { useAgent } from '../../agent/store'
 import type { A3Event } from '../../agent/workbench/api3'
 import { useConsole } from '../../console/consoleStore'
 import { useT } from '../../i18n'
 import {
-  artifactRawUrl,
+  artifactRawPath,
   openProjectAdbArtifact,
   previewProjectCandidate,
 } from '../../kernel/transport/candidateArtifacts'
+import { triggerBlobDownload } from '../../lib/download'
+import { asRecord } from '../../lib/records'
 import { useLayoutStore } from '../../shell/layoutStore'
 
 interface DeliverableItem {
@@ -25,10 +28,6 @@ interface DeliverableItem {
   polarRef?: string
   ownPolar?: boolean
   code?: string
-}
-
-function asRecord(v: unknown): Record<string, unknown> {
-  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
 }
 
 export function DeliverableStrip({ events }: { events: A3Event[] }) {
@@ -214,15 +213,9 @@ export function DeliverableStrip({ events }: { events: A3Event[] }) {
     setBusyKey(item.key)
     try {
       if (item.kind === 'file' && item.ref) {
-        const resp = await fetch(artifactRawUrl(projectId, item.ref), { cache: 'no-store' })
+        const resp = await agentFetch(artifactRawPath(projectId, item.ref), { cache: 'no-store' })
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
-        const blob = await resp.blob()
-        const url = URL.createObjectURL(blob)
-        const a = document.createElement('a')
-        a.href = url
-        a.download = item.label || 'artifact'
-        a.click()
-        window.setTimeout(() => URL.revokeObjectURL(url), 10000)
+        triggerBlobDownload(await resp.blob(), item.label || 'artifact', 10000)
       } else if (item.kind === 'candidate' && item.ref) {
         await previewProjectCandidate(projectId, item.ref)
       } else if (item.kind === 'adb' && item.ref) {

@@ -4,7 +4,7 @@ import { PythonEditor, type PythonEditorHandle } from '../../console/PythonEdito
 import { Button } from '../../design-system/primitives'
 import { useLocale, useT } from '../../i18n'
 import { engineListEntries, engineWriteFile, readEngineFile } from '../../api/wasmEngine'
-import { WORKSPACE_ROOT } from '../../api/workspaceFiles'
+import { WORKSPACE_ROOT } from '../../api/workspacePath'
 import { useWorkspaceFiles } from '../../workspace/store'
 import './console.css'
 

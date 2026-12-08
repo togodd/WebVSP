@@ -1,7 +1,6 @@
 import { openWorkspaceModel } from '../api/openWorkspaceModel'
 import { workspaceEngineFs } from '../api/wasmEngine'
-import { workspacePath } from '../api/workspacePersistence'
-import { checkedWorkspacePath } from '../api/pythonSharedFs'
+import { checkedWorkspacePath, workspacePath } from '../api/workspacePath'
 import { createBrowserModelingService, type ModelIdentity } from '../modeling'
 import type { EngineParameter } from '../modeling/parameterService'
 import type { NativeJobMeasurement } from '../api/bridgeMeasurement'

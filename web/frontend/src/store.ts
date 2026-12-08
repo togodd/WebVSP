@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { api } from './api/client'
 import type { GeomNode, ModelTree, ServerEvent, UndoState } from './api/types'
+import { readStorage, writeStorage } from './lib/storage'
 import { associateWorkspaceModel, clearWorkspaceModelAssociation, reconcileModelAssociation } from './workspace/modelAssociation'
 
 /** Stable empty list: a selector returning a fresh [] each call re-renders forever. */
@@ -76,13 +77,7 @@ export const useStore = create<State>((set, get) => ({
   displayMode: 'both',
   viewRequest: { name: 'fit', n: 0 },
   fitAll: 0,
-  ortho: (() => {
-    try {
-      return localStorage.getItem('webvsp-ortho') === '1'
-    } catch {
-      return false
-    }
-  })(),
+  ortho: readStorage('webvsp-ortho') === '1',
   bounds: null,
 
   loadTree: async () => {
@@ -146,45 +141,23 @@ export const useStore = create<State>((set, get) => ({
   setDisplayMode: (displayMode) => set({ displayMode }),
   requestView: (name) => set({ viewRequest: { name, n: get().viewRequest.n + 1 } }),
   refitAll: () => set({ fitAll: get().fitAll + 1 }),
-  grid: (() => {
-    try {
-      return localStorage.getItem('webvsp-grid') !== '0'
-    } catch {
-      return true
-    }
-  })(),
+  grid: readStorage('webvsp-grid') !== '0',
   layout: (() => {
-    try {
-      const l = localStorage.getItem('webvsp-layout')
-      return l === 'twoH' || l === 'twoV' || l === 'four' ? l : 'one'
-    } catch {
-      return 'one'
-    }
+    const l = readStorage('webvsp-layout')
+    return l === 'twoH' || l === 'twoV' || l === 'four' ? l : 'one'
   })(),
   setLayout: (layout) => {
-    try {
-      localStorage.setItem('webvsp-layout', layout)
-    } catch {
-      /* storage unavailable */
-    }
+    writeStorage('webvsp-layout', layout)
     set({ layout })
   },
   toggleGrid: () => {
     const grid = !get().grid
-    try {
-      localStorage.setItem('webvsp-grid', grid ? '1' : '0')
-    } catch {
-      /* storage unavailable */
-    }
+    writeStorage('webvsp-grid', grid ? '1' : '0')
     set({ grid })
   },
   toggleOrtho: () => {
     const ortho = !get().ortho
-    try {
-      localStorage.setItem('webvsp-ortho', ortho ? '1' : '0')
-    } catch {
-      /* storage unavailable */
-    }
+    writeStorage('webvsp-ortho', ortho ? '1' : '0')
     set({ ortho })
   },
   setConnected: (connected) => set({ connected }),

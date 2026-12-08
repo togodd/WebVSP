@@ -1,5 +1,6 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { t, useLocale } from '../i18n'
+import { base64ToBytes } from '../lib/crypto'
 import { modsOf } from './fltk'
 import { sendMirror } from './store'
 import { themeInlineSvg } from './svgTheme'
@@ -217,7 +218,7 @@ export function ImageBody({ w }: { w: MWidget }) {
   useEffect(() => {
     const c = ref.current
     if (!c || !w.img || !w.iw || !w.ih) return
-    const bytes = Uint8Array.from(atob(w.img), (ch) => ch.charCodeAt(0))
+    const bytes = base64ToBytes(w.img)
     const img = new ImageData(w.iw, w.ih)
     for (let i = 0, j = 0; i < bytes.length; i += 3, j += 4) {
       img.data[j] = bytes[i]

@@ -7,8 +7,8 @@ import {
   readEngineFile,
 } from './wasmEngine'
 import type { EngineEntryInfo } from './wasmEngine'
+import { WORKSPACE_ROOT } from './workspacePath'
 
-export const WORKSPACE_ROOT = '/work'
 /** Preview reads at most this much; bigger files load on demand after a warning. */
 export const PREVIEW_LIMIT = 64 * 1024
 

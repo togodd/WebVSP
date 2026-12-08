@@ -3,9 +3,12 @@ import { wasmConnect, wasmRequest, WasmEngineError } from './wasmEngine'
 
 class ApiError extends Error {
   status: number
-  constructor(status: number, message: string) {
+  code?: string
+  constructor(status: number, message: string, code?: string) {
     super(message)
+    this.name = 'ApiError'
     this.status = status
+    this.code = code
   }
 }
 
@@ -14,7 +17,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   try {
     return (await wasmRequest(method, path, body)) as T
   } catch (err) {
-    if (err instanceof WasmEngineError) throw new ApiError(err.status, err.message)
+    if (err instanceof WasmEngineError) throw new ApiError(err.status, err.message, err.code)
     throw err
   }
 }

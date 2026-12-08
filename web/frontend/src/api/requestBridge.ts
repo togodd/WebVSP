@@ -1,11 +1,11 @@
+import { encodePacket } from '../lib/packet'
 import { WasmEngineError } from './engineTypes'
+import { WORKSPACE_ROOT } from './workspacePath'
 export function createRequestBridge(
   call: (op: string, a?: string, b?: string, value?: number) => Promise<unknown>,
 ) {
-  const HOME = '/work'
-
   function displayName(path: string) {
-    return path.startsWith(HOME + '/') ? path.slice(HOME.length + 1) : path.replace(/^\//, '')
+    return path.startsWith(WORKSPACE_ROOT + '/') ? path.slice(WORKSPACE_ROOT.length + 1) : path.replace(/^\//, '')
   }
 
   /** Same contract as the HTTP request(): JSON results as objects, meshes as ArrayBuffers. */
@@ -70,10 +70,7 @@ export function createRequestBridge(
       if (!resId || !outPath) {
         throw new WasmEngineError(400, 'Expected non-empty result id and output path', 'not_written')
       }
-      const enc = new TextEncoder()
-      const items = [resId, outPath]
-      const packet = `${items.length};` + items.map((v) => `${enc.encode(v).length}:${v}`).join('')
-      return call('liveApi', 'WriteResultsCSVFile', `ss\x1f${packet}`, 0)
+      return call('liveApi', 'WriteResultsCSVFile', `ss\x1f${encodePacket([resId, outPath])}`, 0)
     }
     if (route === 'POST /file/new') return call('newModel')
     if (route === 'POST /pick') return call('pick', String(b.id ?? ''), b.toggle ? '1' : '')

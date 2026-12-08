@@ -1,7 +1,8 @@
 import { agentWorkspaceChanges, engineListEntries, getEngineSessionId, withAgentWorkspaceMutation, workspaceEngineFs } from '../api/wasmEngine'
-import { checkedWorkspacePath } from '../api/pythonSharedFs'
-import { WORKSPACE_ROOT, workspaceFileStamp, workspacePath } from '../api/workspacePersistence'
+import { checkedWorkspacePath, WORKSPACE_ROOT, workspacePath } from '../api/workspacePath'
+import { workspaceFileStamp } from '../api/workspacePersistence'
 import type { WorkspaceChangeInput, WorkspaceChangeResult } from '../api/workspaceChanges'
+import { base64ToBytes, sha256Hex } from '../lib/crypto'
 import { t } from '../i18n'
 import { useWorkspaceFiles } from '../workspace/store'
 import { useStore } from '../store'
@@ -52,10 +53,7 @@ function readVersionedFile(path: string, fs: Awaited<ReturnType<typeof workspace
   return { stat, bytes: new Uint8Array(fs.readFile(resolved)) }
 }
 
-async function fingerprint(bytes: Uint8Array<ArrayBuffer>) {
-  const hash = await crypto.subtle.digest('SHA-256', bytes)
-  return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('')
-}
+const fingerprint = sha256Hex
 
 export async function runAgentWorkspace(api: string, target: BrowserRunTarget, args: Record<string, unknown>) {
   const { changes, workspaceId, revision } = await workspace()
@@ -168,7 +166,7 @@ export async function runAgentWorkspace(api: string, target: BrowserRunTarget, a
       const path = pathUnderWorkspace(args.path)
       const encoded = args.base64
       if (typeof encoded !== 'string' || encoded.length > 8 * 1024 * 1024) throw new Error('Expected a bounded byte payload.')
-      const bytes = Uint8Array.from(atob(encoded), char => char.charCodeAt(0))
+      const bytes = base64ToBytes(encoded)
       const digest = await fingerprint(bytes)
       if (typeof args.sha256 === 'string' && args.sha256 && args.sha256 !== digest) {
         return { ok: false, code: 'DIGEST_MISMATCH', message: 'The bytes did not match their digest.', effect_state: 'no_change' }

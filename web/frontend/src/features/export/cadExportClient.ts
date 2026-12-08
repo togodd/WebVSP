@@ -3,9 +3,11 @@
  * to the default Native OpenVSP Sidecar (/api/native/export), with automatic
  * non-mutating fallback to the isolated browser WASM worker for non-STEP formats.
  */
-import { agentBase } from '../../agent/httpClient'
+import { agentFetch } from '../../agent/httpClient'
+import { triggerBytesDownload } from '../../lib/download'
 import { runIsolatedNativeAnalysis } from '../../agent/isolatedSweep'
 import { engineWriteFile, snapshotModel } from '../../api/wasmEngine'
+import { WORKSPACE_ROOT } from '../../api/workspacePath'
 import { translate, type Locale } from '../../i18n'
 
 export type CadExportFormat =
@@ -86,16 +88,6 @@ export interface CadExportResult {
 }
 
 const WASM_MAX_OFFLINE_BYTES = 128 * 1024 * 1024
-
-function triggerDownload(bytes: Uint8Array<ArrayBuffer>, filename: string, mime = 'application/octet-stream') {
-  const blob = new Blob([bytes], { type: mime })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  a.click()
-  window.setTimeout(() => URL.revokeObjectURL(url), 4000)
-}
 
 function cleanStem(raw: string): string {
   const stripped = raw.replace(/\.vsp3$/i, '').replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^[._-]+|[._-]+$/g, '')
@@ -196,7 +188,7 @@ export async function runCadExport(req: CadExportRequest): Promise<CadExportResu
     form.append('file_stem', stem)
     form.append('options', JSON.stringify(optsPayload))
 
-    const res = await fetch(`${agentBase()}/api/native/export`, {
+    const res = await agentFetch('/api/native/export', {
       method: 'POST',
       body: form,
       signal: req.signal,
@@ -220,10 +212,10 @@ export async function runCadExport(req: CadExportRequest): Promise<CadExportResu
       }
       let workspacePath: string | undefined
       if (req.saveToWorkspace) {
-        workspacePath = `/work/${filename}`
+        workspacePath = `${WORKSPACE_ROOT}/${filename}`
         await engineWriteFile(workspacePath, outBytes)
       }
-      triggerDownload(outBytes, filename, res.headers.get('Content-Type') || 'application/octet-stream')
+      triggerBytesDownload(outBytes, filename, res.headers.get('Content-Type') || 'application/octet-stream')
       return {
         filename,
         sizeBytes: outBytes.byteLength,
@@ -295,11 +287,11 @@ export async function runCadExport(req: CadExportRequest): Promise<CadExportResu
   let workspacePath: string | undefined
   for (const prod of products) {
     if (req.saveToWorkspace) {
-      const path = `/work/${prod.name}`
+      const path = `${WORKSPACE_ROOT}/${prod.name}`
       await engineWriteFile(path, prod.bytes)
       if (!workspacePath) workspacePath = path
     }
-    triggerDownload(prod.bytes, prod.name)
+    triggerBytesDownload(prod.bytes, prod.name)
   }
   return {
     filename: products.length > 1 ? products.map((p) => p.name).join(', ') : primary.name,

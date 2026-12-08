@@ -6,6 +6,7 @@
  * - Split side-by-side mode (AI + FLTK) is allowed ONLY when viewport >= 1360px.
  */
 import { create } from 'zustand'
+import { readStorage, writeStorage } from '../lib/storage'
 import type { DeckPanelId, StudioMode } from './registry'
 
 export type RightTab = 'ai' | 'params'
@@ -50,7 +51,7 @@ interface PersistedLayout {
 
 function loadPersisted(): Partial<PersistedLayout> {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
+    const raw = readStorage(STORAGE_KEY)
     if (!raw) return {}
     return JSON.parse(raw) as Partial<PersistedLayout>
   } catch {
@@ -59,11 +60,7 @@ function loadPersisted(): Partial<PersistedLayout> {
 }
 
 function savePersisted(s: PersistedLayout) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(s))
-  } catch {
-    /* ignore */
-  }
+  writeStorage(STORAGE_KEY, JSON.stringify(s))
 }
 
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, Math.round(v)))

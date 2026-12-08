@@ -9,6 +9,7 @@ import {
   type CandidateConvergence,
   type RuntimeErrorKind,
 } from '../../kernel/transport/contractAdapter'
+import { asRecord } from '../../lib/records'
 
 export const ACTIVE_RUN_STATUSES = new Set(['active', 'running', 'resumed', 'queued'])
 export const STOPPED_RUN_STATUSES = new Set(['cancelled', 'stopped', 'paused', 'suspended', 'waiting_browser'])
@@ -99,10 +100,6 @@ export const emptyTelemetry = (contextBudget = DEFAULT_CONTEXT_BUDGET): ThreadTe
   stepCount: 0,
   steps: [],
 })
-
-export function asRecord(v: unknown): Record<string, unknown> {
-  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
-}
 
 function numOrZero(v: unknown): number {
   return typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.round(v) : 0

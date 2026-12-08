@@ -5,6 +5,7 @@
 import { request } from '../../agent/httpClient'
 import type { LedgerBlocker, ProjectLedger } from '../../agent/transport/ledgerClient'
 import { translate, useLocale, type Locale } from '../../i18n'
+import { utf8ByteLength } from '../../lib/packet'
 
 function resolveLocale(locale?: Locale | boolean): Locale {
   if (typeof locale === 'boolean') return locale ? 'zh' : 'en'
@@ -111,7 +112,6 @@ export interface WireManualEditDiff {
   truncated?: number
 }
 
-const wireEncoder = new TextEncoder()
 const clampStr = (s: string, max: number) => Array.from(s).slice(0, max).join('')
 
 export function serializeManualEditDiffForWire(raw: {
@@ -167,7 +167,7 @@ export function serializeManualEditDiffForWire(raw: {
   }
 
   // Enforce backend ManualEditDiffIn 500-byte UTF-8 ceiling strictly
-  const fits = () => wireEncoder.encode(JSON.stringify(out)).length <= 496
+  const fits = () => utf8ByteLength(JSON.stringify(out)) <= 496
   let dropped = out.truncated ?? 0
   while (out.changed_parms && out.changed_parms.length > 1 && !fits()) {
     out.changed_parms.pop()

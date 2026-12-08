@@ -11,7 +11,7 @@ import { GEOMETRY_INSPECT_V1_ROUTE } from './geometryInspect'
 import { runAgentDesign } from './designBridge'
 import { runAgentWorkspace, type BrowserRunTarget } from './workspaceBridge'
 import { useAgent } from './store'
-import { agentBase } from './api'
+import { agentBase } from './httpClient'
 import { BridgeScheduler, bridgeLane } from './bridgeScheduler'
 
 export interface BridgeOptions {

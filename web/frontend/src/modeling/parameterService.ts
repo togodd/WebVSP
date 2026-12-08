@@ -1,4 +1,5 @@
 import { WasmEngineError } from '../api/wasmEngine'
+import { isRecord } from '../lib/records'
 import { ModelingError, type ModelIdentity } from './contracts'
 import { raceClose } from './readService'
 
@@ -29,9 +30,6 @@ export interface ParameterReadAdapter {
 function id(value: string, field: string): string {
   if (typeof value !== 'string' || !value.trim()) throw new ModelingError('INVALID_ARGUMENT', `${field} must be a nonempty string`)
   return value
-}
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 function isId(value: unknown): value is string { return typeof value === 'string' && value.trim().length > 0 }
 function isNumberOrNull(value: unknown): value is number | null { return value === null || (typeof value === 'number' && Number.isFinite(value)) }

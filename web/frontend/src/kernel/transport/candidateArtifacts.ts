@@ -2,10 +2,12 @@
  * Durable project artifact loader for 3D candidate preview and VSPAERO .adb field visualization.
  * Read-only against project artifacts; never mutates the live OpenVSP model.
  */
-import { agentBase } from '../../agent/httpClient'
+import { agentFetch, fetchBoundedBytes } from '../../agent/httpClient'
 import { previewIsolatedDesign } from '../../agent/isolatedSweep'
 import { candidateSnapshots, SnapshotCacheMiss } from '../../agent/snapshotStore'
 import { useCandidateView, type CandidateSnapshot } from '../../agent/candidateView'
+import { base64ToBytes } from '../../lib/crypto'
+import { asRecord } from '../../lib/records'
 import { useStore } from '../../store'
 import { useViewer } from '../../viewer/store'
 import {
@@ -14,17 +16,13 @@ import {
   type CandidateParmDiffRow,
 } from './contractAdapter'
 
-function asRecord(v: unknown): Record<string, unknown> {
-  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
-}
-
-export function artifactRawUrl(projectId: string, ref: string): string {
-  return `${agentBase()}/api/projects/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(ref)}/raw`
+export function artifactRawPath(projectId: string, ref: string): string {
+  return `/api/projects/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(ref)}/raw`
 }
 
 async function fetchArtifactMeta(projectId: string, ref: string) {
-  const url = `${agentBase()}/api/projects/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(ref)}`
-  const res = await fetch(url, { cache: 'no-store', redirect: 'error' })
+  const path = `/api/projects/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(ref)}`
+  const res = await agentFetch(path, { cache: 'no-store', redirect: 'error' })
   if (!res.ok) throw new Error(`Artifact HTTP ${res.status}`)
   const item = asRecord(await res.json())
   const digest = typeof item.content_hash === 'string' ? item.content_hash : ''
@@ -33,36 +31,15 @@ async function fetchArtifactMeta(projectId: string, ref: string) {
   }
   return {
     ref,
-    url,
+    path,
     digest,
     type: String(item.type ?? ''),
     metadata: asRecord(item.metadata),
   }
 }
 
-async function fetchArtifactBytes(rawUrl: string, expectedSha?: string): Promise<Uint8Array<ArrayBuffer>> {
-  const res = await fetch(rawUrl, { cache: 'no-store', redirect: 'error' })
-  if (!res.ok || !res.body) throw new Error(`Artifact raw HTTP ${res.status}`)
-  const reader = res.body.getReader()
-  const chunks: Uint8Array[] = []
-  let size = 0
-  try {
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      size += value.byteLength
-      if (size > 32 * 1024 * 1024) throw new Error('Artifact exceeds 32 MiB limit.')
-      chunks.push(value)
-    }
-  } finally {
-    await reader.cancel()
-  }
-  const bytes = new Uint8Array(size)
-  let offset = 0
-  for (const c of chunks) {
-    bytes.set(c, offset)
-    offset += c.byteLength
-  }
+async function fetchArtifactBytes(rawPath: string, expectedSha?: string): Promise<Uint8Array<ArrayBuffer>> {
+  const bytes = await fetchBoundedBytes(rawPath, 32 * 1024 * 1024, undefined, 'Artifact exceeds 32 MiB limit.')
   if (expectedSha) {
     await candidateSnapshots.put(bytes, expectedSha)
   }
@@ -78,7 +55,7 @@ export async function resolveCandidateBytes(
   projectId: string | null,
 ): Promise<Uint8Array<ArrayBuffer>> {
   if (snapshot.snapshot_base64) {
-    return Uint8Array.from(atob(snapshot.snapshot_base64), (char) => char.charCodeAt(0))
+    return base64ToBytes(snapshot.snapshot_base64)
   }
   try {
     return candidateSnapshots.get(snapshot.snapshot_sha256)
@@ -87,7 +64,7 @@ export async function resolveCandidateBytes(
       throw error
     }
     return await fetchArtifactBytes(
-      artifactRawUrl(projectId, snapshot.candidate_ref),
+      artifactRawPath(projectId, snapshot.candidate_ref),
       snapshot.snapshot_sha256,
     )
   }
@@ -115,7 +92,7 @@ export async function previewProjectCandidate(
   const seq = ++previewSeq
   const startGen = useCandidateView.getState().generation
   const meta = await fetchArtifactMeta(projectId, ref)
-  const bytes = await fetchArtifactBytes(`${meta.url}/raw`, meta.digest)
+  const bytes = await fetchArtifactBytes(`${meta.path}/raw`, meta.digest)
   const label = typeof meta.metadata.label === 'string' && meta.metadata.label ? meta.metadata.label : ref.slice(0, 12)
   const cfgCounts = asRecord(meta.metadata.configuration_counts)
   const advLinkCount = typeof cfgCounts.adv_links === 'number' ? cfgCounts.adv_links : 0
@@ -169,7 +146,7 @@ export async function previewProjectCandidate(
         identity.modelEpoch === baseEpoch &&
         identity.sessionId === baseSession
       ) {
-        const fetchedBase = await fetchArtifactBytes(`${baseMeta.url}/raw`, baseMeta.digest)
+        const fetchedBase = await fetchArtifactBytes(`${baseMeta.path}/raw`, baseMeta.digest)
         baseBytesForOverlay = fetchedBase
         snapshot.applyBase = {
           identity: { modelEpoch: baseEpoch, sessionId: baseSession },
@@ -183,7 +160,7 @@ export async function previewProjectCandidate(
   } else if (typeof meta.metadata.derived_from === 'string' && meta.metadata.derived_from) {
     const parentMeta = await fetchArtifactMeta(projectId, meta.metadata.derived_from).catch(() => null)
     if (parentMeta && Number(parentMeta.metadata.geometry_count ?? 0) > 0) {
-      baseBytesForOverlay = await fetchArtifactBytes(`${parentMeta.url}/raw`, parentMeta.digest).catch(() => null)
+      baseBytesForOverlay = await fetchArtifactBytes(`${parentMeta.path}/raw`, parentMeta.digest).catch(() => null)
     }
   }
 
@@ -216,7 +193,7 @@ export async function overlayProjectCandidates(
 ): Promise<void> {
   for (const item of refs.slice(0, 4)) {
     const meta = await fetchArtifactMeta(projectId, item.ref)
-    const bytes = await fetchArtifactBytes(`${meta.url}/raw`, meta.digest)
+    const bytes = await fetchArtifactBytes(`${meta.path}/raw`, meta.digest)
     const label =
       item.label ||
       (typeof meta.metadata.label === 'string' && meta.metadata.label ? meta.metadata.label : item.ref.slice(0, 12))
@@ -240,9 +217,9 @@ export async function openProjectAdbArtifact(args: {
 }): Promise<void> {
   const { projectId, adbRef, casesRef, polarRef, name } = args
   const [adbBytes, casesBytes, polarBytes] = await Promise.all([
-    fetchArtifactBytes(artifactRawUrl(projectId, adbRef)),
-    casesRef ? fetchArtifactBytes(artifactRawUrl(projectId, casesRef)).catch(() => null) : null,
-    polarRef ? fetchArtifactBytes(artifactRawUrl(projectId, polarRef)).catch(() => null) : null,
+    fetchArtifactBytes(artifactRawPath(projectId, adbRef)),
+    casesRef ? fetchArtifactBytes(artifactRawPath(projectId, casesRef)).catch(() => null) : null,
+    polarRef ? fetchArtifactBytes(artifactRawPath(projectId, polarRef)).catch(() => null) : null,
   ])
   const dec = new TextDecoder()
   const buf = adbBytes.buffer.slice(adbBytes.byteOffset, adbBytes.byteOffset + adbBytes.byteLength) as ArrayBuffer

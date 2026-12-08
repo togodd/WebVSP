@@ -1,6 +1,7 @@
 import { WasmEngineError } from '../api/engineTypes'
-import { checkedWorkspacePath, createPythonSharedFs } from '../api/pythonSharedFs'
-import { FS_CHUNK, FS_HEADER, type FsRequest } from './sharedFsProtocol'
+import { createPythonSharedFs } from '../api/pythonSharedFs'
+import { checkedWorkspacePath, FS_CHUNK, FS_HEADER, WORKSPACE_ROOT, type FsRequest } from '../api/workspacePath'
+import { encodePacket, utf8ByteLength } from '../lib/packet'
 
 const MAX_BYTES = 64 * 1024
 const RESPONSE_HEADER_BYTES = 8
@@ -189,7 +190,7 @@ export async function runPythonSession(effects: PythonSessionEffects, mode: 'scr
       }
       const workspacePath = async (path: string) => {
         const fs = await getWorkspace()
-        try { return checkedWorkspacePath(fs, path.startsWith('/') ? path : `/work/${path}`, { missingLeaf: true, allowRoot: false }) }
+        try { return checkedWorkspacePath(fs, path.startsWith('/') ? path : `${WORKSPACE_ROOT}/${path}`, { missingLeaf: true, allowRoot: false }) }
         catch { throw new WasmEngineError(400, 'File path must be inside /work, with existing directories and no symlinks', 'not_written') }
       }
       if (FILE_OPS.has(op)) {
@@ -247,7 +248,6 @@ export async function runPythonSession(effects: PythonSessionEffects, mode: 'scr
           const fn = text('fn'), shape = text('shape')
           const values = args.args
           if (!Array.isArray(values) || values.length > 8) throw new WasmEngineError(400, 'Invalid API arguments', 'not_written')
-          const encoder = new TextEncoder()
           const packed = values.map(value => {
             if (typeof value === 'string') return value
             if (typeof value === 'boolean') return value ? '1' : '0'
@@ -255,16 +255,13 @@ export async function runPythonSession(effects: PythonSessionEffects, mode: 'scr
             if (Array.isArray(value)) return value.map(entry => Array.isArray(entry) ? entry.join(',') : String(entry)).join('\n')
             throw new WasmEngineError(400, 'Invalid API argument', 'not_written')
           })
-          const packet = `${packed.length};` + packed.map(v => `${encoder.encode(v).length}:${v}`).join('')
-          return live('liveApi', fn, `${shape}\x1f${packet}`, 0)
+          return live('liveApi', fn, `${shape}\x1f${encodePacket(packed)}`, 0)
         }
         if (op === 'live_api_batch') {
           const calls = args.calls
           if (!Array.isArray(calls) || !calls.length || calls.length > 512) {
             throw new WasmEngineError(400, 'live_api_batch expects 1 to 512 calls', 'not_written')
           }
-          const encoder = new TextEncoder()
-          const encodePacket = (items: string[]) => `${items.length};` + items.map(v => `${encoder.encode(v).length}:${v}`).join('')
           const reqStr = (obj: Record<string, unknown>, key: string) => {
             const v = obj[key]
             if (typeof v !== 'string' || !v) throw new WasmEngineError(400, `Invalid batch ${key}`, 'not_written')
@@ -502,8 +499,7 @@ export async function runPythonSession(effects: PythonSessionEffects, mode: 'scr
             throw new WasmEngineError(400, 'Invalid surface coordinates')
           }
           if (![...us, ...ws].every(v => typeof v === 'number' && Number.isFinite(v))) throw new WasmEngineError(400, 'Invalid surface coordinate')
-          const encoder = new TextEncoder(), items = [String(index), ...us.map(String), ...ws.map(String)]
-          return live(op === 'live_comp_vec_pnt01' ? 'liveCompVecPnt01' : 'liveCompVecNorm01', id, `${items.length};` + items.map(i => `${encoder.encode(i).length}:${i}`).join(''), 0)
+          return live(op === 'live_comp_vec_pnt01' ? 'liveCompVecPnt01' : 'liveCompVecNorm01', id, encodePacket([index, ...us, ...ws]), 0)
         }
         if (op === 'live_proj_pnt01') {
           const id = text('geom_id'), index = args.surf_indx, p = args.point
@@ -585,8 +581,7 @@ export async function runPythonSession(effects: PythonSessionEffects, mode: 'scr
           if (!Array.isArray(ids) || ids.length === 0 || ids.length > 1024 || ids.some(id => typeof id !== 'string' || !id)) {
             throw new WasmEngineError(400, 'Invalid geometry ID list', 'not_written')
           }
-          const encoder = new TextEncoder()
-          const packet = `${ids.length};` + ids.map(id => `${encoder.encode(id).length}:${id}`).join('')
+          const packet = encodePacket(ids)
           if (op === 'live_clone_geom_vec') {
             const suffix = args.name_suffix === undefined ? '_Clone' : args.name_suffix
             if (typeof suffix !== 'string') throw new WasmEngineError(400, 'Invalid clone suffix', 'not_written')
@@ -643,7 +638,7 @@ export async function runPythonSession(effects: PythonSessionEffects, mode: 'scr
         }
         if (op === 'live_set_geom_name') {
           const name = args.name
-          if (typeof name !== 'string' || !name || new TextEncoder().encode(name).length > 256) throw new WasmEngineError(400, 'Invalid geometry name', 'not_written')
+          if (typeof name !== 'string' || !name || utf8ByteLength(name) > 256) throw new WasmEngineError(400, 'Invalid geometry name', 'not_written')
           return live('liveSetGeomName', text('geom_id'), name)
         }
         if (op === 'live_parm_set_update') {
@@ -667,13 +662,10 @@ export async function runPythonSession(effects: PythonSessionEffects, mode: 'scr
         // Length-prefixed UTF-8 packet "<count>;<len>:<bytes>": item 0 is the
         // input name, the rest are the values. Byte lengths keep values with
         // ';', ':' or newlines unambiguous; the engine reads the same framing.
-        const packet = (items: string[]): string => {
-          const encoder = new TextEncoder()
-          return `${items.length};` + items.map(item => `${encoder.encode(item).length}:${item}`).join('')
-        }
+        const packet = encodePacket
         if (op === 'live_find_geom_parms') {
           const keyword = args.keyword
-          if (typeof keyword !== 'string' || keyword.includes('\0') || new TextEncoder().encode(keyword).length > 1024)
+          if (typeof keyword !== 'string' || keyword.includes('\0') || utf8ByteLength(keyword) > 1024)
             throw new WasmEngineError(400, 'Invalid parameter keyword', 'not_written')
           const ids = await live('geomParmIDs', text('geom_id')) as string[]
           if (ids.length > 16384) throw new WasmEngineError(413, 'Geometry parameter catalogue exceeds 16384 entries')

@@ -1,6 +1,7 @@
+import { sha256Hex } from '../../lib/crypto'
 import type { IsolatedEngine } from './engine'
 import type { IsolatedNativeAnalysis, NativeAnalysisOptions } from './types'
-import { BASE, packet, finite, sha256 } from './utils'
+import { BASE, packet, finite } from './utils'
 import { runSweep } from './solver'
 import { computeCompMass } from './compMass'
 import { createModelQueries } from './model'
@@ -320,7 +321,7 @@ export async function runNativeAnalysis(engine: IsolatedEngine, digest: string, 
     if (!bytes.byteLength) continue
     size += bytes.byteLength
     if (size > 32 * 1024 * 1024) throw new Error('Native products exceed the 32 MiB transport bound')
-    products.push({ name, bytes, sha256: await sha256(bytes) })
+    products.push({ name, bytes, sha256: await sha256Hex(bytes) })
   }
   if (options.analysis === 'export_cad' && !products.length) throw new Error('Native export did not produce a nonempty file')
   return { snapshot_sha256: digest, analysis: options.analysis, native_analysis: analysis, effective_inputs: inputs,

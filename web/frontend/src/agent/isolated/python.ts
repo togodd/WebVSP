@@ -1,8 +1,8 @@
+import { sha256Hex } from '../../lib/crypto'
 import { runPythonSession, type ConsoleSession } from '../../python/pythonSession'
 import type { IsolatedEngine } from './engine'
 import type { ChildKind } from './childWorkers'
 import type { IsolatedPythonResult, WorkerRequest } from './types'
-import { sha256 } from './utils'
 import { createModelQueries } from './model'
 
 /** The interpreter is warm only within one owning Agent run. Each execution has
@@ -52,7 +52,7 @@ export function createIsolatedPython(engine: IsolatedEngine, create: (kind: Chil
         summary_error = error instanceof Error ? error.message : String(error)
         if (session.isClosed()) { session.close(); session = undefined }
       }
-      return { bytes, snapshotSha256: await sha256(bytes), geometry_count: geoms.length, geometries: geoms,
+      return { bytes, snapshotSha256: await sha256Hex(bytes), geometry_count: geoms.length, geometries: geoms,
         solver_launches: engine.solverLaunches, model_summary, summary_error,
         geometry_types: await engine.call<string[]>('geomTypes'), stdout: result.stdout, value: result.value, profile: result.profile }
     },

@@ -1,6 +1,7 @@
+import { utf8ByteLength } from '../../lib/packet'
 import type { ModelQueries } from './model'
 import type { DesignParameter } from './types'
-import { encoder, finite } from './utils'
+import { finite } from './utils'
 
 const wingDimensions = ['TotalProjectedSpan', 'TotalArea', 'TotalChord', 'TotalAR']
 const wingDrivers = ['Span', 'Area', 'Root_Chord', 'Tip_Chord', 'Taper', 'Sweep',
@@ -10,7 +11,7 @@ const vspaeroKeys = ['GeomSet', 'ThinGeomSet', 'Sref', 'bref', 'cref', 'RefFlag'
   'MachStart', 'ReCref', 'Vinf', 'Rho', 'WakeNumIter']
 
 const number = (value: number) => Number(value.toPrecision(10))
-const bytes = (value: unknown) => encoder.encode(JSON.stringify(value)).length
+const bytes = (value: unknown) => utf8ByteLength(JSON.stringify(value))
 
 function values(rows: DesignParameter[], names: string[], group?: string) {
   return Object.fromEntries(rows.flatMap(row =>

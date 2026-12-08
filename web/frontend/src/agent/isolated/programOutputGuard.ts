@@ -1,3 +1,5 @@
+import { utf8ByteLength } from '../../lib/packet'
+
 export const PROGRAM_OUTPUT_LIMIT = 8 * 1024 * 1024
 
 /** Bound output that crossed a worker boundary before it reaches the VSP engine. */
@@ -12,7 +14,7 @@ export class ProgramOutputGuard {
 
   push(text: string): boolean {
     this.messages++
-    this.bytes += new TextEncoder().encode(text).byteLength
+    this.bytes += utf8ByteLength(text)
     return this.bytes <= this.limit
   }
 

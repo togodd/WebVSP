@@ -4,7 +4,7 @@
  * - Offline: gracefully degrades to a self-contained browser /work + live model .zip archive.
  * - Import: restores backend state (if connected & present) + browser /work files + live model.
  */
-import { agentBase } from '../../agent/httpClient'
+import { agentFetch } from '../../agent/httpClient'
 import { useAgent } from '../../agent/store'
 import {
   engineListFiles,
@@ -13,26 +13,12 @@ import {
   restoreCheckpointModel,
   snapshotModel,
 } from '../../api/wasmEngine'
-import { WORKSPACE_ROOT } from '../../api/workspaceFiles'
+import { WORKSPACE_ROOT } from '../../api/workspacePath'
 import { buildZipArchive, readZipArchive, type ZipEntry } from '../../api/zipArchive'
+import { base64ToBytes } from '../../lib/crypto'
+import { triggerBlobDownload } from '../../lib/download'
 import { useStore } from '../../store'
 import { useWorkspaceFiles } from '../../workspace/store'
-
-function downloadBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  a.click()
-  window.setTimeout(() => URL.revokeObjectURL(url), 4000)
-}
-
-function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
-  const bin = atob(b64)
-  const out = new Uint8Array(new ArrayBuffer(bin.length))
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
-  return out
-}
 
 async function collectBrowserWorkspaceEntries(): Promise<{
   entries: ZipEntry[]
@@ -106,8 +92,8 @@ export async function exportProjectBundle(
     if (!connected || !exportProjectId) {
       throw new Error('Backend agent is offline; cannot export a non-active project.')
     }
-    const res = await fetch(
-      `${agentBase()}/api/projects/${encodeURIComponent(exportProjectId)}/bundle/export`,
+    const res = await agentFetch(
+      `/api/projects/${encodeURIComponent(exportProjectId)}/bundle/export`,
       { method: 'POST', signal },
     )
     if (!res.ok) {
@@ -117,7 +103,7 @@ export async function exportProjectBundle(
     const filename =
       res.headers.get('X-WebVSP-Bundle-Filename') ||
       `${resolvedName.replace(/[^A-Za-z0-9._-]+/g, '_')}_bundle.zip`
-    downloadBlob(blob, filename)
+    triggerBlobDownload(blob, filename)
     return {
       mode: 'backend_only',
       filename,
@@ -136,8 +122,8 @@ export async function exportProjectBundle(
     const wsZip = buildZipArchive(entries)
     const form = new FormData()
     form.append('workspace_zip', new Blob([wsZip], { type: 'application/zip' }), 'workspace.zip')
-    const res = await fetch(
-      `${agentBase()}/api/projects/${encodeURIComponent(exportProjectId)}/bundle/export`,
+    const res = await agentFetch(
+      `/api/projects/${encodeURIComponent(exportProjectId)}/bundle/export`,
       { method: 'POST', body: form, signal },
     )
     if (!res.ok) {
@@ -147,7 +133,7 @@ export async function exportProjectBundle(
     const filename =
       res.headers.get('X-WebVSP-Bundle-Filename') ||
       `${resolvedName.replace(/[^A-Za-z0-9._-]+/g, '_')}_bundle.zip`
-    downloadBlob(blob, filename)
+    triggerBlobDownload(blob, filename)
     return {
       mode: 'full',
       filename,
@@ -179,7 +165,7 @@ export async function exportProjectBundle(
   manifestBuf.set(manifestBytes)
   const zip = buildZipArchive([{ name: 'bundle_manifest.json', data: manifestBuf }, ...entries])
   const filename = `webvsp_workspace_${new Date().toISOString().slice(0, 10)}.zip`
-  downloadBlob(new Blob([zip], { type: 'application/zip' }), filename)
+  triggerBlobDownload(new Blob([zip], { type: 'application/zip' }), filename)
   return {
     mode: 'workspace_only',
     filename,
@@ -193,7 +179,7 @@ export async function importProjectBundle(file: File, signal?: AbortSignal): Pro
   if (connected) {
     const form = new FormData()
     form.append('file', file, file.name)
-    const res = await fetch(`${agentBase()}/api/projects/bundle/import`, {
+    const res = await agentFetch('/api/projects/bundle/import', {
       method: 'POST',
       body: form,
       signal,

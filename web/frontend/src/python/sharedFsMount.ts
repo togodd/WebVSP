@@ -1,5 +1,13 @@
 import type { PyodideInterface } from 'pyodide'
-import { WORK_ROOT, FS_CHUNK, FS_HEADER, FS_ERRNO as E, type FsOp, type FsArgs, type FsAttr } from './sharedFsProtocol'
+import {
+  WORKSPACE_ROOT,
+  FS_CHUNK,
+  FS_HEADER,
+  FS_ERRNO as E,
+  type FsOp,
+  type FsArgs,
+  type FsAttr,
+} from '../api/workspacePath'
 
 type Mount = { type: object }
 type Node = { name: string; parent: Node; mount: Mount; mode: number; node_ops: object; stream_ops: object }
@@ -124,7 +132,7 @@ export function mountSharedWorkspace(rawFs: PyodideInterface['FS'], scope: Dedic
     if (errno) throw new fs.ErrnoError(errno)
     return nodeOps.lookup(parent, name)
   }
-  fs.mkdir(WORK_ROOT)
-  fs.mount(backend, {}, WORK_ROOT)
-  fs.chdir(WORK_ROOT)
+  fs.mkdir(WORKSPACE_ROOT)
+  fs.mount(backend, {}, WORKSPACE_ROOT)
+  fs.chdir(WORKSPACE_ROOT)
 }

@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { readStorage, writeStorage } from '../lib/storage'
 import { resetSession, runInConsole, stopConsoleExecution, type ConsoleRun } from '../python/pythonConsole'
 
 export interface ConsoleEntry {
@@ -17,13 +18,13 @@ const DRAFT_KEY = 'webvsp.console.draft'
 
 function load(): string[] {
   try {
-    const raw = localStorage.getItem(HISTORY_KEY)
+    const raw = readStorage(HISTORY_KEY)
     const parsed = raw ? JSON.parse(raw) : []
     return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string').slice(0, 50) : []
   } catch { return [] }
 }
 function save(history: string[]) {
-  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(0, 50))) } catch { /* ignore */ }
+  writeStorage(HISTORY_KEY, JSON.stringify(history.slice(0, 50)))
 }
 
 interface ConsoleState {
@@ -56,7 +57,7 @@ export const useConsole = create<ConsoleState>((set, get) => ({
   stopping: false,
   entries: [],
   history: load(),
-  code: (() => { try { return localStorage.getItem(DRAFT_KEY) ?? '' } catch { return '' } })(),
+  code: readStorage(DRAFT_KEY) ?? '',
   activeScriptPath: null,
   incomingScript: null,
   requestScript: (incomingScript) => set({ incomingScript }),
@@ -65,7 +66,7 @@ export const useConsole = create<ConsoleState>((set, get) => ({
   close: () => set({ open: false }),
   setCode: (code) => {
     set({ code })
-    try { localStorage.setItem(DRAFT_KEY, code) } catch { /* ignore */ }
+    writeStorage(DRAFT_KEY, code)
   },
   setActiveScriptPath: (activeScriptPath) => set({ activeScriptPath }),
   run: async () => {

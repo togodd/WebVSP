@@ -12,9 +12,9 @@ import {
   type CandidateConvergence,
 } from '../../kernel/transport/contractAdapter'
 import { previewProjectCandidate } from '../../kernel/transport/candidateArtifacts'
+import { asRecord } from '../../lib/records'
 import { useLedgerStore } from '../ledger/ledgerStore'
 import {
-  asRecord,
   extractConvergenceAndSha,
   mergeTelemetry,
   STOPPED_RUN_STATUSES,

@@ -5,6 +5,7 @@ import { useModelAssociation } from '../../workspace/modelAssociation'
 import { useViewer } from '../../viewer/store'
 import { bestLdCase, polarRow } from '../../viewer/adb'
 import { peekManualEditDiff, useRelayStore } from '../../domain/relay/relayStore'
+import { encodePacket, utf8ByteLength } from '../../lib/packet'
 import {
   serializeManualEditDiffForWire,
   serializePinnedParmsForWire,
@@ -44,10 +45,6 @@ type InspectionReply = {
   parameters?: Array<{ name?: unknown; value?: unknown }>
 }
 
-const encoder = new TextEncoder()
-const packet = (fields: string[]) =>
-  `${fields.length};${fields.map(field => `${encoder.encode(field).length}:${field}`).join('')}`
-
 export async function readGeometryDimensions(geometryId: string, revision: number, epoch: string) {
   if (cachedEpoch !== epoch) {
     clearDimensionCache()
@@ -63,7 +60,7 @@ export async function readGeometryDimensions(geometryId: string, revision: numbe
   const dimensions: Record<string, number> = {}
   try {
     const names = [...DIMENSION_KEYS]
-    const reply = await agentGeometryInspectV1(geometryId, packet([
+    const reply = await agentGeometryInspectV1(geometryId, encodePacket([
       'none', '', '', '0', '1', '0', '', String(names.length), ...names, '0',
     ])) as InspectionReply
     if (reply && reply.ok !== false && (!reply.modelEpoch || reply.modelEpoch === epoch)) {
@@ -152,7 +149,7 @@ export async function captureBrowserContext(): Promise<UiContext | undefined> {
   // Native File > Open can set the engine filename without going through the Files panel.
   if (file && (associated || await engineStatFile(file).catch(() => null))) context.workspace_path = file
   context.active_results = activeResults()
-  const fits = () => encoder.encode(JSON.stringify(context)).length <= UI_CONTEXT_LIMIT
+  const fits = () => utf8ByteLength(JSON.stringify(context)) <= UI_CONTEXT_LIMIT
   const selectedIds = new Set([primaryGeometryId(state), ...tree.active])
   for (const id of selectedIds) {
     if (!id || id.length > 128) continue
@@ -216,7 +213,7 @@ export async function captureBrowserContext(): Promise<UiContext | undefined> {
       // The backend may serialize integers with a decimal suffix.
       const previous = selected.dimensions
       selected.dimensions = { ...previous, [key]: value }
-      const bytes = encoder.encode(JSON.stringify(context)).length
+      const bytes = utf8ByteLength(JSON.stringify(context))
       if (bytes + 4 * Object.keys(selected.dimensions).length > UI_CONTEXT_LIMIT) {
         if (previous) selected.dimensions = previous
         else delete selected.dimensions

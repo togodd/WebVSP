@@ -1,7 +1,8 @@
+import { sha256Hex } from '../../lib/crypto'
 import type { IsolatedEngine } from './engine'
 import type { IsolatedStabilityResult, IsolatedSweepResult, StabilityControlSurfaceDerivative, StabilityDerivatives, SweepRequest } from './types'
 import { createModelQueries } from './model'
-import { BASE, finite, near, sha256 } from './utils'
+import { BASE, finite, near } from './utils'
 
 const STANDARD_STAB_SUFFIXES = new Set(['Alpha', 'Beta', 'Mach', 'Total', 'U', 'p', 'q', 'r'])
 
@@ -105,7 +106,7 @@ export async function solverProducts(engine: IsolatedEngine): Promise<NonNullabl
     if (!bytes.byteLength) continue
     total += bytes.byteLength
     if (total > 32 * 1024 * 1024) throw new Error('Solver viewer products exceed 32 MiB')
-    products.push({ name: `case${suffix}`, bytes, sha256: await sha256(bytes) })
+    products.push({ name: `case${suffix}`, bytes, sha256: await sha256Hex(bytes) })
   }
   return products
 }

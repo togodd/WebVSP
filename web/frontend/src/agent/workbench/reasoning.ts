@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { readStorage, writeStorage } from '../../lib/storage'
 
 export const REASONING_EFFORTS = ['none', 'low', 'medium'] as const
 export type ReasoningEffort = typeof REASONING_EFFORTS[number]
@@ -10,7 +11,7 @@ export function parseReasoningEffort(value: unknown): ReasoningEffort | null {
 
 export function readStoredReasoningEffort(storage?: Pick<Storage, 'getItem'>): ReasoningEffort | null {
   try {
-    return parseReasoningEffort((storage ?? globalThis.localStorage)?.getItem(KEY))
+    return parseReasoningEffort(storage ? storage.getItem(KEY) : readStorage(KEY))
   } catch {
     return null
   }
@@ -31,7 +32,7 @@ export const useReasoning = create<{
   effort: initialStored ?? 'none',
   userSelected: initialStored !== null,
   setEffort: effort => {
-    try { localStorage.setItem(KEY, effort) } catch { /* The current page still retains the selection. */ }
+    writeStorage(KEY, effort)
     set({ effort, userSelected: true })
   },
   syncServerDefault: effort => {

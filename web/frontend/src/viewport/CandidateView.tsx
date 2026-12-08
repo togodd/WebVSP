@@ -5,6 +5,31 @@ import { decodeMesh } from '../api/mesh'
 import { useCandidateView } from '../agent/candidateView'
 import { useClippingPlanes } from './clipping'
 
+/** Decode one or more VSPM buffers into finite THREE.BufferGeometry instances. */
+function buildBufferGeometries(
+  buffers: readonly ArrayBuffer[],
+  tag?: (geometry: THREE.BufferGeometry, meshIndex: number) => void,
+): THREE.BufferGeometry[] {
+  const geometries: THREE.BufferGeometry[] = []
+  buffers.forEach((buffer, meshIndex) => {
+    for (const surface of decodeMesh(buffer)) {
+      if (!surface.positions.length) continue
+      if (surface.nw !== 0 && !surface.indices.length) continue
+      if (!surface.positions.every(Number.isFinite)) continue
+      const geometry = new THREE.BufferGeometry()
+      geometry.setAttribute('position', new THREE.BufferAttribute(surface.positions, 3))
+      if (surface.normals.length === surface.positions.length) {
+        geometry.setAttribute('normal', new THREE.BufferAttribute(surface.normals, 3))
+      }
+      if (surface.indices.length) geometry.setIndex(new THREE.BufferAttribute(surface.indices, 1))
+      else geometry.computeVertexNormals()
+      tag?.(geometry, meshIndex)
+      geometries.push(geometry)
+    }
+  })
+  return geometries
+}
+
 /**
  * The Agent's current candidate, drawn on top of the live model.
  *
@@ -26,29 +51,13 @@ export function CandidateView() {
     invalidate()
   }, [clippingPlanes, compareOverlays, invalidate])
 
-  const compareBuilt = useMemo(() => {
-    return compareOverlays
-      .filter((item) => item.visible && item.meshes.length > 0)
-      .map((item) => {
-        const geometries: THREE.BufferGeometry[] = []
-        for (const buffer of item.meshes) {
-          for (const surface of decodeMesh(buffer)) {
-            if (!surface.positions.length) continue
-            if (surface.nw !== 0 && !surface.indices.length) continue
-            if (!surface.positions.every(Number.isFinite)) continue
-            const geometry = new THREE.BufferGeometry()
-            geometry.setAttribute('position', new THREE.BufferAttribute(surface.positions, 3))
-            if (surface.normals.length === surface.positions.length) {
-              geometry.setAttribute('normal', new THREE.BufferAttribute(surface.normals, 3))
-            }
-            if (surface.indices.length) geometry.setIndex(new THREE.BufferAttribute(surface.indices, 1))
-            else geometry.computeVertexNormals()
-            geometries.push(geometry)
-          }
-        }
-        return { item, geometries }
-      })
-  }, [compareOverlays])
+  const compareBuilt = useMemo(
+    () =>
+      compareOverlays
+        .filter((item) => item.visible && item.meshes.length > 0)
+        .map((item) => ({ item, geometries: buildBufferGeometries(item.meshes) })),
+    [compareOverlays],
+  )
   useEffect(
     () => () => {
       for (const entry of compareBuilt) {
@@ -58,28 +67,17 @@ export function CandidateView() {
     [compareBuilt],
   )
   const preview = useMemo(() => {
-    const geometries: THREE.BufferGeometry[] = []
     const geomByMesh = new Map(geometryMeshes.map((item) => [item.mesh_index, item.geom_id]))
-    const add = (buffer: ArrayBuffer, isBase: boolean, geomId?: string) => {
-      for (const surface of decodeMesh(buffer)) {
-        if (!surface.positions.length) continue
-        if (surface.nw !== 0 && !surface.indices.length) continue
-        if (!surface.positions.every(Number.isFinite)) continue
-        const geometry = new THREE.BufferGeometry()
-        geometry.setAttribute('position', new THREE.BufferAttribute(surface.positions, 3))
-        if (surface.normals.length === surface.positions.length) {
-          geometry.setAttribute('normal', new THREE.BufferAttribute(surface.normals, 3))
-        }
-        if (surface.indices.length) geometry.setIndex(new THREE.BufferAttribute(surface.indices, 1))
-        else geometry.computeVertexNormals()
-        geometry.userData.isBase = isBase
-        geometry.userData.geomId = geomId
-        geometries.push(geometry)
-      }
-    }
-    meshes.forEach((buffer, index) => add(buffer, false, geomByMesh.get(index)))
-    for (const buffer of baseMeshes) add(buffer, true)
-    return geometries
+    return [
+      ...buildBufferGeometries(meshes, (geometry, index) => {
+        geometry.userData.isBase = false
+        geometry.userData.geomId = geomByMesh.get(index)
+      }),
+      ...buildBufferGeometries(baseMeshes, (geometry) => {
+        geometry.userData.isBase = true
+        geometry.userData.geomId = undefined
+      }),
+    ]
     // revision changes whenever a new candidate is shown, even for equal bytes.
   }, [meshes, baseMeshes, geometryMeshes, revision])
   useEffect(() => () => { for (const geometry of preview) geometry.dispose() }, [preview])

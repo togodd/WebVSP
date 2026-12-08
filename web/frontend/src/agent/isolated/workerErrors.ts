@@ -1,3 +1,5 @@
+import { utf8ByteLength } from '../../lib/packet'
+
 /** JSON-safe failure fields shared by the isolated worker, pool and page bridge. */
 export interface WorkerFailure {
   error: string
@@ -38,7 +40,7 @@ export function serializeWorkerError(error: unknown): WorkerFailure {
   if (record.diagnostic && typeof record.diagnostic === 'object' && !Array.isArray(record.diagnostic)) {
     try {
       const encoded = JSON.stringify(record.diagnostic)
-      failure.diagnostic = new TextEncoder().encode(encoded).length <= 8192 ? JSON.parse(encoded) : { truncated: true }
+      failure.diagnostic = utf8ByteLength(encoded) <= 8192 ? JSON.parse(encoded) : { truncated: true }
     } catch {
       failure.diagnostic = { unavailable: true }
     }

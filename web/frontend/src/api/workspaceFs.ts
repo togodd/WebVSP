@@ -2,12 +2,8 @@ import type { VspModule } from './engineTypes'
 import { WasmEngineError } from './engineTypes'
 import { dirname } from './programRunner'
 import { deleteWorkspacePath } from './workspaceDelete'
-import {
-  WORKSPACE_ROOT,
-  workspacePath,
-  type createWorkspacePersistence,
-} from './workspacePersistence'
-import { checkedWorkspacePath } from './pythonSharedFs'
+import { checkedWorkspacePath, WORKSPACE_ROOT, workspacePath } from './workspacePath'
+import type { createWorkspacePersistence } from './workspacePersistence'
 export interface EngineFileInfo {
   path: string
   name: string

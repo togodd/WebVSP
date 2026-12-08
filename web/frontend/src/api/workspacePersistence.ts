@@ -1,17 +1,5 @@
 import { create } from 'zustand'
-import { FS_ERRNO } from '../python/sharedFsProtocol'
-
-export const WORKSPACE_ROOT = '/work'
-
-/** Canonical user paths only; runtime files outside this tree are not persisted. */
-export function workspacePath(path: string): string {
-  const value = path.startsWith('/') ? path : `${WORKSPACE_ROOT}/${path}`
-  if (!value.startsWith(`${WORKSPACE_ROOT}/`) || /[\\\0]/.test(value) ||
-      value.slice(WORKSPACE_ROOT.length + 1).split('/').some(part => !part || part === '.' || part === '..')) {
-    throw new Error('Expected a file or directory inside /work')
-  }
-  return value
-}
+import { FS_ERRNO, WORKSPACE_ROOT, workspacePath } from './workspacePath'
 
 export interface WorkspaceFs {
   readdir(path: string): string[]

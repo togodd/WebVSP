@@ -1,10 +1,11 @@
+import { sha256Hex } from '../../lib/crypto'
 import { createDesignBuilder } from './designBuilder'
 import { createEngine } from './engine'
 import { createInspector } from './inspection'
 import { createMeasurements } from './measurements'
 import { createModelQueries } from './model'
 import type { IsolatedResult, NativeParmSnapshot, NativeVspaeroMeta, WorkerRequest, WorkerResponse } from './types'
-import { BASE, WORK, sha256 } from './utils'
+import { BASE, WORK } from './utils'
 import { createChildBroker, type ChildCommand, type ChildReply } from './childWorkers'
 import { createIsolatedPython } from './python'
 import { runNativeAnalysis } from './analyses'
@@ -67,7 +68,7 @@ async function run(request: WorkerRequest): Promise<IsolatedResult> {
       const geometry_types = await call<string[]>('geomTypes')
       return {
         bytes,
-        snapshotSha256: await sha256(bytes),
+        snapshotSha256: await sha256Hex(bytes),
         geometry_types,
         geometry_count: geoms.length,
       }
@@ -76,7 +77,7 @@ async function run(request: WorkerRequest): Promise<IsolatedResult> {
     const opened = await call<{ ok: boolean }>('readFile', `${BASE}.vsp3`)
     if (!opened?.ok) throw new Error('OpenVSP could not open the frozen snapshot')
     worker.postMessage({ progress: { stage: 'model', detail: request.kind } })
-    const hash = await sha256(request.bytes)
+    const hash = await sha256Hex(request.bytes)
     if (request.kind === 'parm_snapshot') return { parameters: await call<NativeParmSnapshot>('agentParmSnapshot') }
     if (request.kind === 'vspaero_meta') return { vspaero: await call<NativeVspaeroMeta>('agentVspaeroMeta') }
     const model = createModelQueries(call)

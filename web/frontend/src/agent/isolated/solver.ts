@@ -1,10 +1,11 @@
+import { sha256Hex } from '../../lib/crypto'
 import { readSweepResults } from './solverResults'
 import type { IsolatedEngine } from './engine'
 import { applyGeometryMode } from './geometryMode'
 import type { ModelQueries } from './model'
 import type { IsolatedSweepResult, IsolatedStabilityResult, SweepRequest } from './types'
 import { readStability, solverProducts } from './stability'
-import { BASE, DOUBLE, finite, INT, MESH, packet, sha256, STRING, SWEEP } from './utils'
+import { BASE, DOUBLE, finite, INT, MESH, packet, STRING, SWEEP } from './utils'
 import { expandedAxis, nativeFlightGrid } from './flightGrid'
 import { vspGeomProblem } from './vspGeomGuard'
 
@@ -283,7 +284,7 @@ export async function runSweep(
     Symmetry: sweepInputs.Symmetry,
   }))
   const { mesh } = await computeVspGeometry(engine, `${BASE}.vspgeom`, diagnostic!)
-  const meshSha256 = await sha256(mesh)
+  const meshSha256 = await sha256Hex(mesh)
   const configuration = {
     alpha_source: request.conditions ? 'explicit' : 'captured',
     captured: Object.fromEntries(Object.keys(sweepInputs).filter(key =>

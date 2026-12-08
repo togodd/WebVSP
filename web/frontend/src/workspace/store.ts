@@ -13,12 +13,12 @@ import {
   useModelAssociation,
 } from './modelAssociation'
 import { engineMakeDir, engineRenamePath, setEngineModelFileName } from '../api/wasmEngine'
+import { WORKSPACE_ROOT } from '../api/workspacePath'
 import {
   deleteWorkspaceFile,
   downloadWorkspaceFile,
   listWorkspace,
   type WorkspaceFile,
-  WORKSPACE_ROOT,
 } from '../api/workspaceFiles'
 
 export type SortKey = 'name' | 'size' | 'time'

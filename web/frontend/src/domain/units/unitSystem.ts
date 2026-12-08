@@ -3,6 +3,7 @@
  * and unit-aware input parsing (always canonical SI underneath; round-trip error < 1e-12).
  */
 import { create } from 'zustand'
+import { readStorage, writeStorage } from '../../lib/storage'
 
 export type UnitSystem = 'si' | 'imperial'
 
@@ -207,11 +208,7 @@ export function convertInputString(
 }
 
 function loadStoredUnit(): UnitSystem {
-  try {
-    return localStorage.getItem(STORAGE_KEY) === 'imperial' ? 'imperial' : 'si'
-  } catch {
-    return 'si'
-  }
+  return readStorage(STORAGE_KEY) === 'imperial' ? 'imperial' : 'si'
 }
 
 interface UnitStoreState {
@@ -222,11 +219,7 @@ interface UnitStoreState {
 export const useUnitStore = create<UnitStoreState>((set) => ({
   system: loadStoredUnit(),
   setSystemLocal: (system) => {
-    try {
-      localStorage.setItem(STORAGE_KEY, system)
-    } catch {
-      /* ignore */
-    }
+    writeStorage(STORAGE_KEY, system)
     set({ system })
   },
 }))

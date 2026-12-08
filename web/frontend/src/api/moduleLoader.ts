@@ -1,5 +1,6 @@
 import type { VspModule } from './engineTypes'
-import { createWorkspacePersistence, WORKSPACE_ROOT } from './workspacePersistence'
+import { WORKSPACE_ROOT } from './workspacePath'
+import { createWorkspacePersistence } from './workspacePersistence'
 
 const FRAME_MS = 16
 const IDLE_MS = 100

@@ -1,6 +1,5 @@
-/** Project endpoints still consumed by the workbench. */
+/** Project endpoints consumed by the workbench. */
 import { request } from './httpClient'
-export { agentBase } from './httpClient'
 
 import type { Project, ProjectState } from './projectTypes'
 export type { Project, ProjectState } from './projectTypes'

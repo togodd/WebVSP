@@ -8,7 +8,8 @@ import type {
   IsolatedDesignResult,
   WorkerRequest,
 } from './types'
-import { sha256 } from './utils'
+import { sha256Hex } from '../../lib/crypto'
+import { packet } from './utils'
 import { createDesignResolution } from './designResolution'
 import { createDesignParameters } from './designParameters'
 import { applyDesignOperations } from './designOperations'
@@ -26,7 +27,7 @@ async function readAdvLinkOutputs(
     if (!Array.isArray(names) || names.length === 0) return { rows: [], count: 0 }
     const rows: NonNullable<IsolatedDesignResult['adv_link_readback']> = []
     for (let idx = 0; idx < Math.min(names.length, 32); idx++) {
-      const idxEnc = `Vi\x1f1;${String(idx).length}:${idx}`
+      const idxEnc = `Vi\x1f${packet(idx)}`
       const [outVars, outParms] = await Promise.all([
         call<string[]>('liveApi', 'GetAdvLinkOutputNames', idxEnc),
         call<string[]>('liveApi', 'GetAdvLinkOutputParms', idxEnc),
@@ -99,7 +100,7 @@ export function createDesignBuilder(
     if (!candidate.byteLength) throw new Error('OpenVSP produced an empty candidate')
     return {
       bytes: candidate,
-      snapshotSha256: await sha256(candidate),
+      snapshotSha256: await sha256Hex(candidate),
       readback,
       geometryCount: ids.size,
       ...(unchanged.length ? { already_at_value: unchanged } : {}),

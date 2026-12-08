@@ -1,6 +1,7 @@
-import { FS_ERRNO } from '../python/sharedFsProtocol'
+import { sha256Hex } from '../lib/crypto'
+import { FS_ERRNO, WORKSPACE_ROOT, workspacePath } from './workspacePath'
 import {
-  WORKSPACE_ROOT, WorkspaceRevisionConflict, workspaceFileStamp, workspaceOpaqueId, workspacePath, workspaceRevision,
+  WorkspaceRevisionConflict, workspaceFileStamp, workspaceOpaqueId, workspaceRevision,
   type WorkspaceChangeOwner, type WorkspaceChangeStorage, type WorkspaceFs, type WorkspacePersistence,
   type WorkspaceStoredReceipt, type WorkspaceTrashFile,
 } from './workspacePersistence'
@@ -146,10 +147,6 @@ function validateRef(ref: string) {
 }
 
 const bytesEqual = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((value, index) => value === b[index])
-async function digest(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
-  const hash = await crypto.subtle.digest('SHA-256', bytes)
-  return Array.from(new Uint8Array(hash), value => value.toString(16).padStart(2, '0')).join('')
-}
 
 /** The caller holds the workspace mutation gate around every service call. The
  * persistence queue serializes checkpoints and the final IDB revision check is
@@ -303,7 +300,7 @@ export function createWorkspaceChanges(fs: ChangeFs, persistence: WorkspacePersi
         for (const path of paths) {
           const st = files.get(path)!
           const file = capture(path, st)
-          manifest.push({ path, stamp: workspaceFileStamp(st), size: st.size, digest: await digest(file.bytes) })
+          manifest.push({ path, stamp: workspaceFileStamp(st), size: st.size, digest: await sha256Hex(file.bytes) })
           totalBytes += st.size
         }
         const id = 'plan_' + workspaceOpaqueId()
@@ -343,7 +340,7 @@ export function createWorkspaceChanges(fs: ChangeFs, persistence: WorkspacePersi
           const st = current.get(path)!
           if (path !== expected.path || workspaceFileStamp(st) !== expected.stamp || st.size !== expected.size) throw stale(planId)
           const file = capture(path, st)
-          if (await digest(file.bytes) !== expected.digest) throw stale(planId)
+          if (await sha256Hex(file.bytes) !== expected.digest) throw stale(planId)
           files.push(file)
         }
         // Recheck after hashing, immediately before queuing the durable write.

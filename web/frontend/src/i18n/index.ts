@@ -1,5 +1,6 @@
 import { useCallback, useEffect } from 'react'
 import { create } from 'zustand'
+import { readStorage, writeStorage } from '../lib/storage'
 import { labelText, parseSymbol } from '../mirror/fltk'
 import { ANALYSIS_ZH } from './analysisZh'
 import { CODEMIRROR_ZH } from './codeMirrorZh'
@@ -33,12 +34,8 @@ export function pickLocale(
 const KEY = 'webvsp-locale'
 
 function initialLocale(): Locale {
-  try {
-    const v = localStorage.getItem(KEY)
-    if (v === 'zh' || v === 'en') return v
-  } catch {
-    /* storage unavailable */
-  }
+  const v = readStorage(KEY)
+  if (v === 'zh' || v === 'en') return v
   try {
     if (navigator.language.toLowerCase().startsWith('zh')) return 'zh'
   } catch {
@@ -55,11 +52,7 @@ interface LocaleState {
 export const useLocale = create<LocaleState>((set) => ({
   locale: initialLocale(),
   setLocale: (locale) => {
-    try {
-      localStorage.setItem(KEY, locale)
-    } catch {
-      /* storage unavailable */
-    }
+    writeStorage(KEY, locale)
     set({ locale })
   },
 }))

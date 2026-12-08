@@ -8,6 +8,7 @@
  */
 import type { A3Event, A3QuestionAnswer, A3QuestionOption } from '../../agent/workbench/api3'
 import { translate, type I18nKey, type Locale } from '../../i18n'
+import { asRecord } from '../../lib/records'
 import type {
   PartialStopText,
   ReasoningSnapshot,
@@ -172,10 +173,6 @@ export interface ConversationTurn {
   failedToolIndex: number | null
   summaryCategories: string[]
   totalDurationMs: number | null
-}
-
-function asRecord(v: unknown): Record<string, unknown> {
-  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
 }
 
 function resolveAnswerLabels(

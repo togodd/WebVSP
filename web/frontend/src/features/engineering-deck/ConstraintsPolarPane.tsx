@@ -5,6 +5,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import { useCandidateView } from '../../agent/candidateView'
+import { agentFetch } from '../../agent/httpClient'
 import { useAgent } from '../../agent/store'
 import type { LedgerSpec } from '../../agent/transport/ledgerClient'
 import { Button } from '../../design-system/primitives'
@@ -12,7 +13,7 @@ import { useLedgerStore } from '../../domain/ledger/ledgerStore'
 import { useRelayStore } from '../../domain/relay/relayStore'
 import { convertFromSi, displayUnit, useUnitStore } from '../../domain/units/unitSystem'
 import { useLocale, useT } from '../../i18n'
-import { artifactRawUrl } from '../../kernel/transport/candidateArtifacts'
+import { artifactRawPath } from '../../kernel/transport/candidateArtifacts'
 import { evaluateHashAlignedGate } from '../../kernel/transport/contractAdapter'
 import { parseHistory, parsePolar, type HistoryCase, type Polar } from '../../viewer/adb'
 import { useViewer } from '../../viewer/store'
@@ -61,7 +62,7 @@ export function ConstraintsPolarPane() {
     if (!projectId || !polarRef) {
       setSidecarPolar(null)
     } else {
-      fetch(artifactRawUrl(projectId, polarRef), { cache: 'no-store' })
+      agentFetch(artifactRawPath(projectId, polarRef), { cache: 'no-store' })
         .then((r) => (r.ok ? r.text() : ''))
         .then((txt) => {
           if (!cancelled) setSidecarPolar(txt ? parsePolar(txt) : null)
@@ -73,7 +74,7 @@ export function ConstraintsPolarPane() {
     if (!projectId || !historyRef) {
       setHistoryCases([])
     } else {
-      fetch(artifactRawUrl(projectId, historyRef), { cache: 'no-store' })
+      agentFetch(artifactRawPath(projectId, historyRef), { cache: 'no-store' })
         .then((r) => (r.ok ? r.text() : ''))
         .then((txt) => {
           if (!cancelled) setHistoryCases(txt ? parseHistory(txt) : [])

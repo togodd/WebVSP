@@ -10,6 +10,7 @@ import { create } from 'zustand'
 import { useStore } from '../../store'
 import { agentGeometryInspectV1, callGuarded } from '../../api/wasmEngine'
 import type { PinnedParm } from '../../kernel/transport/contractAdapter'
+import { encodePacket, utf8ByteLength } from '../../lib/packet'
 
 export interface ManualGeomChange {
   id: string
@@ -47,9 +48,6 @@ export interface ManualBaselineSnapshot {
 }
 
 const MAX_MANUAL_DIFF_BYTES = 496
-const encoder = new TextEncoder()
-const packet = (fields: string[]) =>
-  `${fields.length};${fields.map((field) => `${encoder.encode(field).length}:${field}`).join('')}`
 
 const PRIMARY_PARM_NAMES = new Set([
   'TotalSpan', 'TotalArea', 'TotalChord', 'TotalAR', 'Length', 'Diameter',
@@ -102,7 +100,7 @@ async function resolveParmOwners(
   const owners = new Map<string, { geom_id: string; geom_name: string; group: string }>()
   if (!changedIds.size || !changedNames.length) return owners
   const uniqueNames = [...new Set(changedNames)].slice(0, 64)
-  const payload = packet(['none', '', '', '0', '1', '0', '', String(uniqueNames.length), ...uniqueNames, '0'])
+  const payload = encodePacket(['none', '', '', '0', '1', '0', '', String(uniqueNames.length), ...uniqueNames, '0'])
   const allGeomIds = Object.keys(geoms)
   // Resolve across all geoms in bounded batches of 32 so complex 50+ part models never lose ownership.
   for (let i = 0; i < allGeomIds.length && owners.size < changedIds.size; i += 32) {
@@ -186,7 +184,7 @@ function wireByteLength(diff: ManualEditDiff): number {
     }))
   }
   if (typeof diff.truncated === 'number' && diff.truncated >= 1) wire.truncated = diff.truncated
-  return encoder.encode(JSON.stringify(wire)).length
+  return utf8ByteLength(JSON.stringify(wire))
 }
 
 function fitBudget(diff: ManualEditDiff): ManualEditDiff {

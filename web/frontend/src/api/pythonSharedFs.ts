@@ -1,6 +1,13 @@
 // Page side of the Pyodide mount. Engine MEMFS operations and the guards
 // preceding them run in the same page turn as Emscripten's proxied FS calls.
-import { WORK_ROOT, FS_CHUNK, FS_HEADER, FS_ERRNO as E, type FsRequest } from '../python/sharedFsProtocol'
+import {
+  checkedWorkspacePath,
+  errnoOf,
+  FS_CHUNK,
+  FS_ERRNO as E,
+  FS_HEADER,
+  type FsRequest,
+} from './workspacePath'
 
 interface Stat { mode: number; size: number; atime: Date; mtime: Date; ctime: Date }
 interface Stream { fd: number | null }
@@ -24,35 +31,9 @@ interface EngineFs {
   write(stream: Stream, buffer: Uint8Array, offset: number, length: number, position: number): number
 }
 
-const TYPE = 0o170000, DIR = 0o040000, FILE = 0o100000, LINK = 0o120000
+const TYPE = 0o170000, DIR = 0o040000, FILE = 0o100000
 const encoder = new TextEncoder()
 const statData = (s: Stat) => ({ ...s, atime: +s.atime, mtime: +s.mtime, ctime: +s.ctime })
-function errnoOf(error: unknown): number | undefined {
-  const errno = (error as { errno?: unknown } | undefined)?.errno
-  return typeof errno === 'number' && Number.isInteger(errno) && errno > 0 ? errno : undefined
-}
-
-/** No engine symlinks are followed, including ones pointing within /work. */
-export function checkedWorkspacePath(rawFs: unknown, path: string, { missingLeaf = false, allowRoot = true, lookupLink = false } = {}): string {
-  const fs = rawFs as EngineFs
-  if (typeof path !== 'string' || !path.startsWith('/') || path.includes('\0') || path.includes('\\') || path.length > 4096) throw new fs.ErrnoError(E.EINVAL)
-  const parts = path.split('/').filter(segment => segment && segment !== '.')
-  if (parts[0] !== WORK_ROOT.slice(1) || parts.includes('..') || (!allowRoot && parts.length === 1)) throw new fs.ErrnoError(E.EACCES)
-  let resolved = ''
-  for (const [index, part] of parts.entries()) {
-    resolved += '/' + part
-    const leaf = index === parts.length - 1
-    let mode: number
-    try { mode = fs.lstat(resolved).mode & TYPE }
-    catch (error) {
-      if (leaf && missingLeaf && index !== 0 && errnoOf(error) === E.ENOENT) break
-      throw error
-    }
-    if (mode === LINK && !(leaf && index !== 0 && lookupLink)) throw new fs.ErrnoError(E.ELOOP)
-    if ((!leaf || index === 0) && mode !== DIR) throw new fs.ErrnoError(E.ENOTDIR)
-  }
-  return resolved
-}
 
 export function createPythonSharedFs(rawFs: unknown, onWrite: () => void) {
   const fs = rawFs as EngineFs

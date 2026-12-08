@@ -1,5 +1,5 @@
-import { checkedWorkspacePath } from './pythonSharedFs'
-import { workspacePath, type WorkspaceFs } from './workspacePersistence'
+import { checkedWorkspacePath, workspacePath } from './workspacePath'
+import type { WorkspaceFs } from './workspacePersistence'
 
 interface DeleteFs extends WorkspaceFs {
   analyzePath(path: string): { exists: boolean }

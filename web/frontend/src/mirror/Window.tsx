@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { setSolverRunning, useSolverRun } from '../api/solverRun'
 import { saveWorkspaceModel } from '../api/wasmEngine'
-import { WORKSPACE_ROOT } from '../api/workspacePersistence'
+import { WORKSPACE_ROOT } from '../api/workspacePath'
 import { useModelAssociation } from '../workspace/modelAssociation'
 import { displayLabel, t, useLocale } from '../i18n'
 import { useStore, type ViewName } from '../store'
