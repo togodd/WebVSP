@@ -69,7 +69,7 @@ async function fetchGeomParmsBatched(
   const reply = (await agentGeometryInspectV1(geomId, payload)) as {
     ok?: boolean
     missing?: string[]
-    sections?: Array<{ id?: unknown; index?: unknown }>
+    sections?: Array<{ id?: unknown; index?: unknown; xsecs?: unknown[] }>
     parameters?: Array<{
       id?: unknown
       name?: unknown
@@ -85,9 +85,15 @@ async function fetchGeomParmsBatched(
   }
 
   const xsecIdxByContainerId = new Map<string, number>()
-  for (const sec of reply.sections ?? []) {
-    if (typeof sec.id === 'string' && typeof sec.index === 'number') {
-      xsecIdxByContainerId.set(sec.id, sec.index)
+  for (const surf of reply.sections ?? []) {
+    if (Array.isArray(surf.xsecs)) {
+      surf.xsecs.forEach((xid, idx) => {
+        if (typeof xid === 'string' && xid) {
+          xsecIdxByContainerId.set(xid, idx)
+        }
+      })
+    } else if (typeof surf.id === 'string' && typeof surf.index === 'number') {
+      xsecIdxByContainerId.set(surf.id, surf.index)
     }
   }
 

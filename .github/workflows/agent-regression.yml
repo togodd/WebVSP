@@ -146,8 +146,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
-      - name: Install numpy for vendored degen_geom live import checks
-        run: python3 -m pip install --quiet numpy
+      - name: Install numpy/scipy/matplotlib/six for vendored Python live import checks
+        run: python3 -m pip install --quiet numpy scipy matplotlib six
       - uses: actions/setup-node@v4
         with:
           node-version: 22

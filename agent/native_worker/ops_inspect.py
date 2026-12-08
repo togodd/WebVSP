@@ -25,6 +25,12 @@ _SWEEP_KEYS = (
     "Sref", "bref", "cref", "Xcg", "Ycg", "Zcg", "WakeNumIter", "RefFlag",
 )
 _WING_SUMMARY_DIMS = ("TotalProjectedSpan", "TotalArea", "TotalChord", "TotalAR")
+_WING_DRIVER_KEYS = (
+    "Span", "Area", "Root_Chord", "Tip_Chord", "Taper", "Sweep",
+    "Sweep_Location", "Dihedral", "Twist", "InLEMode", "OutLEMode", "InTEMode", "OutTEMode",
+)
+_MASS_KEYS = ("PointMass", "Mass_Area", "Density")
+_SUBSURF_RANGE_KEYS = ("UStart", "UEnd", "Length_C_Start", "Length_C_End")
 _VSPAERO_BRIEF_KEYS = (
     "GeomSet", "ThinGeomSet", "Sref", "bref", "cref", "RefFlag",
     "MachStart", "ReCref", "Vinf", "Rho", "WakeNumIter",
@@ -130,9 +136,9 @@ def _part_summary(geom: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str,
     ctrl_count = sum(1 for sid in subs if vsp.GetSubSurfType(sid) == vsp.SS_CONTROL)
     out: dict[str, Any] = {"type": gtype, "dimensions": dims, "control_count": ctrl_count}
     if gtype == "WING":
-        airfoils = _extract_airfoil_summary(geom["id"])
+        airfoils = _extract_airfoil_summary(geom["id"], max_stations=2)
         if airfoils:
-            out["airfoil_brief"] = airfoils[0]
+            out["airfoil_brief"] = airfoils
     pm = next((r["value"] for r in rows if r["group"] == "Mass_Props" and r["name"] == "PointMass" and finite(r["value"])), None)
     if pm is not None:
         mains = vsp.GetNumMainSurfs(geom["id"])
@@ -142,47 +148,112 @@ def _part_summary(geom: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str,
     return out
 
 
-def _extract_airfoil_summary(gid: str) -> list[dict[str, Any]]:
-    surf = vsp.GetXSecSurf(gid, 0)
-    if not surf:
+def _extract_airfoil_summary(gid: str, max_stations: int = 32) -> list[dict[str, Any]]:
+    surfs = list(vsp.GetXSecSurfIDVec(gid))
+    if not surfs:
         return []
     out: list[dict[str, Any]] = []
-    n_xsec = vsp.GetNumXSec(surf)
-    for i in range(min(n_xsec, 12)):
-        xid = vsp.GetXSec(surf, i)
-        shape = int(vsp.GetXSecShape(xid))
-        entry: dict[str, Any] = {"section_index": i, "shape": shape}
-        if shape == vsp.XS_CST_AIRFOIL:
-            entry["shape_name"] = "cst_airfoil"
-            upper = [round(float(x), 6) for x in vsp.GetUpperCSTCoefs(xid)]
-            lower = [round(float(x), 6) for x in vsp.GetLowerCSTCoefs(xid)]
-            entry["upper_cst"] = upper
-            entry["lower_cst"] = lower
-            entry["cst_coefficients"] = {"upper": upper, "lower": lower}
-        elif shape == vsp.XS_FOUR_SERIES:
-            entry["shape_name"] = "four_series"
+    for s_idx, surf in enumerate(surfs):
+        n_xsec = vsp.GetNumXSec(surf)
+        for i in range(n_xsec):
+            if len(out) >= max_stations:
+                return out
+            xid = vsp.GetXSec(surf, i)
+            shape = int(vsp.GetXSecShape(xid))
             pids = [parm_info(p) for p in vsp.GetXSecParmIDs(xid)]
-            m_map = {p["name"]: p["value"] for p in pids if p["value"] is not None}
-            if {"Camber", "CamberLoc", "ThickChord"} <= m_map.keys():
-                entry["naca4"] = f"{int(round(m_map['Camber'] * 100))}{int(round(m_map['CamberLoc'] * 10))}{int(round(m_map['ThickChord'] * 100)):02d}"
-        out.append(entry)
+            m_map = {p["name"]: float(p["value"]) for p in pids if finite(p["value"])}
+            entry: dict[str, Any] = {"surface": s_idx, "station": i, "shape": shape}
+            for k in ("CamberInputFlag", "Camber", "CamberLoc", "ThickChord"):
+                if k in m_map:
+                    entry[k] = m_map[k]
+            family = {k: m_map[k] for k in ("ThickChord", "IdealCl", "Series", "A") if k in m_map}
+            if family:
+                entry["parameters"] = family
+            if shape == vsp.XS_CST_AIRFOIL:
+                upper = [round(float(x), 6) for x in vsp.GetUpperCSTCoefs(xid)][:32]
+                lower = [round(float(x), 6) for x in vsp.GetLowerCSTCoefs(xid)][:32]
+                if len(upper) >= 2 and len(lower) >= 2 and all(finite(v) for v in upper + lower):
+                    entry["cst_coefficients"] = {"upper": upper, "lower": lower}
+            elif shape == vsp.XS_FOUR_SERIES and {"Camber", "CamberLoc", "ThickChord"} <= m_map.keys():
+                c_dig = m_map["Camber"] * 100.0
+                p_dig = m_map["CamberLoc"] * 10.0
+                t_dig = m_map["ThickChord"] * 100.0
+                c_i, p_i, t_i = round(c_dig), round(p_dig), round(t_dig)
+                if (
+                    abs(c_dig - c_i) <= 1e-7
+                    and (c_i == 0 or abs(p_dig - p_i) <= 1e-7)
+                    and abs(t_dig - t_i) <= 1e-7
+                    and 0 <= c_i <= 9
+                    and (c_i == 0 or 1 <= p_i <= 9)
+                    and 1 <= t_i <= 99
+                ):
+                    entry["naca4"] = f"{c_i}{0 if c_i == 0 else p_i}{t_i:02d}"
+            out.append(entry)
     return out
 
 
 def _semantic_summary(geom: dict[str, Any], catalogue: list[dict[str, Any]], geom_ids: set[str]) -> dict[str, Any]:
     gtype = geom["type"].upper()
-    summary = _part_summary(geom, catalogue)
+    part = _part_summary(geom, catalogue)
+    mass_props = {
+        r["name"]: float(r["value"])
+        for r in catalogue
+        if r["group"] == "Mass_Props" and r["name"] in _MASS_KEYS and finite(r["value"])
+    }
+    summary: dict[str, Any] = {
+        "type": gtype,
+        "dimensions": dict(part["dimensions"]),
+        "mass_properties": mass_props,
+    }
     if gtype == "WING":
-        summary["airfoils"] = _extract_airfoil_summary(geom["id"])
+        drivers: dict[str, dict[str, float]] = {}
+        for r in catalogue:
+            if r["active"] and re.fullmatch(r"XSec_[1-9]\d*", r["group"]) and r["name"] in _WING_DRIVER_KEYS and finite(r["value"]):
+                drivers.setdefault(r["group"], {})[r["name"]] = float(r["value"])
+        if drivers:
+            summary["drivers"] = drivers
+        airfoils = _extract_airfoil_summary(geom["id"], max_stations=32)
+        if airfoils:
+            summary["airfoils"] = airfoils
+    elif gtype == "FUSELAGE":
+        secs: list[dict[str, Any]] = []
+        for s_idx, surf in enumerate(vsp.GetXSecSurfIDVec(geom["id"])):
+            for i in range(vsp.GetNumXSec(surf)):
+                if len(secs) >= 32:
+                    break
+                xid = vsp.GetXSec(surf, i)
+                w = float(vsp.GetXSecWidth(xid))
+                h = float(vsp.GetXSecHeight(xid))
+                if finite(w) and finite(h) and w >= 0 and h >= 0:
+                    secs.append({
+                        "id": xid, "surface": s_idx, "station": i,
+                        "shape": int(vsp.GetXSecShape(xid)),
+                        "width": w, "height": h, "parameters": {},
+                    })
+        if secs:
+            summary["sections"] = secs
     subs = []
-    for sid in list(vsp.GetSubSurfIDVec(geom["id"]))[:16]:
-        subs.append({"id": sid, "name": vsp.GetSubSurfName(geom["id"], sid), "type": int(vsp.GetSubSurfType(sid))})
+    for sid in list(vsp.GetSubSurfIDVec(geom["id"]))[:32]:
+        s_rows = [parm_info(p) for p in vsp.GetSubSurfParmIDs(sid)]
+        s_range = {
+            r["name"]: float(r["value"])
+            for r in s_rows
+            if r["name"] in _SUBSURF_RANGE_KEYS and finite(r["value"])
+        }
+        subs.append({
+            "id": sid,
+            "name": vsp.GetSubSurfName(geom["id"], sid),
+            "type": int(vsp.GetSubSurfType(sid)),
+            "range": s_range,
+        })
     if subs:
         summary["subsurfaces"] = subs
     bb = _bbox(geom["id"])
     if bb:
-        summary["bounds"] = bb
-    summary["sets"] = [s["name"] for s in _read_sets(geom_ids, True) if geom["id"] in s["geometry_ids"]]
+        summary["bounds"] = [bb]
+    sets = [s["name"] for s in _read_sets(geom_ids, True) if geom["id"] in s["geometry_ids"]][:64]
+    if sets:
+        summary["sets"] = sets
     return summary
 
 

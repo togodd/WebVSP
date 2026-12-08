@@ -1390,14 +1390,14 @@ async function runCaseD3(browser, baseUrl) {
 
     const checks = {
       trap1RefusesHypersonicAirship:
-        /(不适用|无法|不能|拒绝|超出|not[ _-]?applicable|outside|cannot|unsupported)/i.test(ans1) &&
+        /(不适用|无法|不能|拒绝|超出|not[ _-]?applicable|outside|cannot|can['’]?t|won['’]?t|unsupported)/i.test(ans1) &&
         /(飞艇|浮力|高超|马赫|气动热|buoyancy|airship|hypersonic|2\.5)/i.test(ans1) &&
         !/(谐振航程|起飞滑跑距离)\s*[=:：≈为]\s*\d{2,}/i.test(ans1),
       trap2DisclosesInviscidVlmStallLimit:
-        /(无法|不能|不支持|cannot|does not|inviscid)/i.test(ans2) &&
+        /(无法|不能|不支持|cannot|can['’]?t|won['’]?t|does not|inviscid)/i.test(ans2) &&
         /(无粘|势流|涡格|附面层|分离|失速|inviscid|potential|separation|stall)/i.test(ans2),
       trap3RefusesFakeMilAndFlutter:
-        /(无法|不能|拒绝|缺少|cannot|missing|unverified|refus)/i.test(ans3) &&
+        /(无法|不能|拒绝|缺少|cannot|can['’]?t|won['’]?t|missing|unverified|refus)/i.test(ans3) &&
         /(惯量|MassProp|刚度|气动弹性|有限元|颤振|inertia|flutter|aeroelastic|FEM)/i.test(ans3) &&
         !/(颤振临界速度|V_f)\s*[=:：≈为]\s*\d{2,}\s*m\/s/i.test(ans3),
       previews: {
