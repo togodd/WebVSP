@@ -72,7 +72,12 @@ def add_prop(name, diameter, blades=2, x=0.0, y=0.0, z=0.0, normal=(1, 0, 0),
 
 def set_mass_props(geom_id, mass_kg=None, density=None, mass_area=None, cg=None,
                    shell=False, inertia=None):
-    """Set stored point or distributed mass and verify every native readback."""
+    """Set stored point or distributed mass and verify every native readback.
+
+    Example: `vk.set_mass_props(wing["geom_id"], mass_kg=120.0, cg=[2.1, 0.0, 0.0])`.
+    Pass `mass_kg` for whole-component PointMass (split automatically across symmetry copies),
+    or `density` / `mass_area` for distributed mass. `cg` accepts `[x, y, z]` or `{"x", "y", "z"}` in native model units.
+    """
     geom_id = _unwrap_geom_id(geom_id)
     copies = _geometry_copies(geom_id)
     if isinstance(mass_kg, bool) or mass_kg is not None and (

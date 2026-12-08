@@ -73,10 +73,11 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
                   position=(0, 0, 0), parameters=None, loop=False):
     """FUSELAGE/STACK station loft, or native procedural COBRA parameters.
 
-    Station rows: x, width, height, shape (ellipse/super_ellipse/general_fuse/
-    edit_curve/point), optional parameters by native name and edit_curve={u,points,w}.
-    Editable points are normalized [x,y,z], closed, with matching u/w lengths.
-    STACK_LOOP=1 is the native StackGeom.h internal policy (not an API enum).
+    Each entry in `sections` MUST be a dict (NOT a tuple):
+    `[{"x": 0.0, "width": 0.0, "height": 0.0, "shape": "point"}, {"x": 2.0, "width": 1.2, "height": 1.2, "shape": "ellipse"}, {"x": 10.0, "width": 0.0, "height": 0.0, "shape": "point"}]`.
+    Supported shapes: ellipse, super_ellipse, general_fuse, edit_curve, point.
+    Optional per-station keys: parameters={native_name: value}, edit_curve={u,points,w}.
+    Stations must start at x=0 and end at x=length (except a closed STACK loop).
     """
     kind = str(kind).upper()
     if kind not in {'FUSELAGE', 'STACK', 'COBRA'}:
@@ -91,16 +92,24 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
         return geometry_readback(geom)
     length = _finite(length, 'length', True)
     if not isinstance(sections, (list, tuple)) or not 2 <= len(sections) <= 32:
-        raise ValueError('sections requires 2..32 native stations')
+        raise ValueError('sections requires 2..32 native station dicts')
     shapes = {name: getattr(vsp, 'XS_' + name.upper()) for name in
               ('ellipse', 'super_ellipse', 'general_fuse', 'edit_curve', 'point')}
     rows = []
-    for row in sections:
+    for idx, row in enumerate(sections):
+        if not isinstance(row, dict):
+            raise TypeError(
+                'add_loft_body sections[%d] must be a dict like '
+                '{"x": 0.0, "width": 0.8, "height": 0.8, "shape": "ellipse"}, got %s: %r'
+                % (idx, type(row).__name__, row)
+            )
+        if 'x' not in row:
+            raise ValueError('add_loft_body sections[%d] is missing required key "x" (keys: %s)' % (idx, sorted(row)))
         shape = row.get('shape', 'ellipse')
         if isinstance(shape, int):
             shape = next((key for key, val in shapes.items() if val == shape), None)
         if shape not in shapes:
-            raise ValueError('Unsupported loft shape')
+            raise ValueError('Unsupported loft shape %r (allowed: %s)' % (shape, sorted(shapes)))
         x = _finite(row['x'], 'station x')
         if not 0 <= x <= length:
             raise ValueError('station x outside length')
@@ -172,18 +181,25 @@ def add_loft_body(name, length=None, sections=None, kind='FUSELAGE', *, parent='
 def add_multi_wing(name, panels, *, blends=None, controls=None, parent='', **placement):
     """One WING with multiple panels, native BlendWingSect modes and control groups.
 
-    blends maps station index to native mode/angle/strength parameter names.
-    The entire returned geom_id belongs to one representation, never split sets.
+    Each item in `panels` must be a dict: `{"span": 4.0, "root_chord": 1.0, "tip_chord": 0.7, "sweep_le_deg": 2.0, "dihedral_deg": 3.0, "twist_deg": 0.0, "airfoil": "2412"}` (contiguous tip_chord == next root_chord).
+    `blends` maps station index to `{In/Out}{LE/TE}{Mode/Sweep/Dihedral/Strength}`.
+    `controls` is a list of dicts matching `add_control_surface` kwargs.
     """
     result = _kit().add_wing_panels(name, panels, parent=parent, **placement)
     geom = result['geom_id']
     for index, values in (blends or {}).items():
         if not 0 <= int(index) <= len(panels): raise ValueError('Blend station out of range')
+        if not isinstance(values, dict):
+            raise TypeError('add_multi_wing blends[%r] must be a dict, got %s' % (index, type(values).__name__))
         for key,value in values.items():
             if key not in {side+edge+suffix for side in ('In','Out') for edge in ('LE','TE') for suffix in ('Mode','Sweep','Dihedral','Strength')}:
                 raise ValueError('Unknown BlendWingSect parameter ' + key)
             _kit()._set(geom, key, 'XSec_%d' % int(index), value)
-    bound = [_kit().add_control_surface(geom, **row) for row in (controls or [])]
+    bound = []
+    for idx, row in enumerate(controls or []):
+        if not isinstance(row, dict):
+            raise TypeError('add_multi_wing controls[%d] must be a dict of add_control_surface kwargs, got %s' % (idx, type(row).__name__))
+        bound.append(_kit().add_control_surface(geom, **row))
     return {**result, 'readback': geometry_readback(geom), 'controls': bound,
             'set_scope': 'one native WING geom_id; cannot split BlendWingSect into sets'}
 

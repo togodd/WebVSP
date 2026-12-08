@@ -54,11 +54,11 @@ export async function validateGeometrySets(model: ModelQueries, geomSet: number,
   }
   const setSummary = nonempty_sets.map(s => `${s.index}:${s.name}(${s.member_count})`).join(', ') || 'none'
   const message = code === 'INVALID_GEOM_SET' ? `Native geometry set index out of range: ${invalid.join(', ')}. Nonempty sets on this snapshot: [${setSummary}].`
-    : code === 'OVERLAPPING_GEOM_SETS' ? `Thick and thin geometry sets share ${overlap.length} part(s). For thin VLM use GeomSet=-1 and ThinGeomSet=3 (lifting wings/tails only, excluding fuselage/pod).`
+    : code === 'OVERLAPPING_GEOM_SETS' ? `Thick set GeomSet=${geomSet} and thin set ThinGeomSet=${thinSet} share ${overlap.length} part(s). Nonempty sets on this snapshot: [${setSummary}]. To disable the thick set for thin VLM, explicitly pass settings.GeomSet=-1 alongside settings.ThinGeomSet=<lifting-only set index> (do NOT leave GeomSet=0/All).`
     : empty.length ? `Requested native set(s) ${empty.join(', ')} contain no geometry. Nonempty sets on this snapshot: [${setSummary}].`
     : 'Both GeomSet and ThinGeomSet are -1 (disabled).'
   throw geometryFailure(code, 'preflight', message,
-    'User sets start at set_index >= 3 (0=All, 1=Shown, 2=NotShown are built-in read-only). For thin VLM, add ONLY lifting wings/tails (no Fuselage/Pod) to user set 3 via vsp_edit({kind:"set_geom_set", target:{geometry_id:...}, set_index:3, name:"LiftingThin", enabled:true}) or vk.geometry_set("LiftingThin", [wing_ids]), then run vsp_analyze on the NEW returned candidate_ref with GeomSet=-1, ThinGeomSet=3, RefFlag=0, Sref, bref, cref.',
+    'User sets start at set_index >= 3 (0=All, 1=Shown, 2=NotShown are built-in read-only). For thin VLM, add ONLY lifting wings/tails (no Fuselage/Pod) to an unused user set index via vsp_edit({kind:"set_geom_set", target:{geometry_id:...}, set_index:<unused_idx>=3+, name:"LiftingThin", enabled:true}) or vk.geometry_set("LiftingThin", [wing_ids]), then run vsp_analyze on the NEW returned candidate_ref with settings.GeomSet=-1, settings.ThinGeomSet=<that_index>, RefFlag=0, Sref, bref, cref.',
     { ...diagnostic, nonempty_sets, overlap: describe(overlap), thin_body_warning })
 }
 

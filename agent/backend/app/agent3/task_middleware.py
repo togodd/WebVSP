@@ -6,7 +6,7 @@ import time
 from types import SimpleNamespace
 
 from langchain.agents.middleware import AgentMiddleware
-from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage, get_buffer_string
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage, get_buffer_string
 
 from app.agent3.models import ToolCall
 from app.agent3.task_state import EngineeringTaskStore, UsageLimitError
@@ -59,6 +59,109 @@ def _confirmed_usage(data, costs, ok):
     return used
 
 
+_BREAKER_CODES = (
+    'DUPLICATE_INSPECT_BLOCKED',
+    'DUPLICATE_PYTHON_API_BLOCKED',
+    'DUPLICATE_NOOP_EDIT_BLOCKED',
+    'DUPLICATE_ANALYSIS_SKIPPED',
+    'DUPLICATE_ARTIFACT_READ',
+    'DUPLICATE_LEDGER_MUTATION_BLOCKED',
+    'MISSING_ARTIFACT_BLOCKED',
+    'REPEATED_PYTHON_ERROR_BLOCKED',
+    'SWEEP_CONVERGENCE_CHURN_BLOCKED',
+    'REPEATED_FAILURE_BLOCKED',
+    'TASK_BUDGET',
+)
+
+
+def _tool_name(tool) -> str | None:
+    if isinstance(tool, dict):
+        fn = tool.get('function')
+        return fn.get('name') if isinstance(fn, dict) else tool.get('name')
+    return getattr(tool, 'name', None)
+
+
+def _exhausted_tool_names(budget: dict | None) -> set[str]:
+    if not isinstance(budget, dict):
+        return set()
+    blocked: set[str] = set()
+    py_lim = budget.get('python_limit')
+    py_used = budget.get('python_used')
+    if type(py_lim) is int and py_lim > 0 and type(py_used) is int and py_used >= py_lim:
+        blocked.add('vsp_python')
+    an_lim = budget.get('analysis_limit')
+    an_used = budget.get('analysis_used')
+    if type(an_lim) is int and an_lim > 0 and type(an_used) is int and an_used >= an_lim:
+        blocked.add('vsp_analyze')
+    sl_lim = budget.get('solver_limit')
+    sl_used = budget.get('solver_used')
+    if type(sl_lim) is int and sl_lim > 0 and type(sl_used) is int and sl_used >= sl_lim:
+        blocked.update({'vsp_analyze', 'vsp_python'})
+    return blocked
+
+
+def _budget_telemetry(call_name: str, budget: dict | None) -> dict | None:
+    if not isinstance(budget, dict):
+        return None
+    if call_name == 'vsp_analyze':
+        used, limit = budget.get('analysis_used'), budget.get('analysis_limit')
+        if type(used) is int and type(limit) is int and limit > 0:
+            rem = max(0, limit - used)
+            info: dict = {'analysis_used': used, 'analysis_limit': limit, 'analysis_remaining': rem}
+            if rem <= max(4, limit // 4):
+                info['warning'] = (
+                    f'Low analysis budget ({rem}/{limit} remaining): prefer single-modality checks during '
+                    'inner iteration and reserve >=4 credits for the final parallel verification batch.'
+                )
+            return info
+    elif call_name == 'vsp_python':
+        used, limit = budget.get('python_used'), budget.get('python_limit')
+        if type(used) is int and type(limit) is int and limit > 0:
+            rem = max(0, limit - used)
+            info = {'python_used': used, 'python_limit': limit, 'python_remaining': rem}
+            if rem <= max(4, limit // 4):
+                info['warning'] = (
+                    f'Low python budget ({rem}/{limit} remaining): do not use vsp_python to inspect docs; '
+                    'consolidate remaining geometry edits into one script or use vsp_edit.'
+                )
+            return info
+    return None
+
+
+def _attach_budget_telemetry(result: ToolMessage, call_name: str, budget: dict | None) -> ToolMessage:
+    telemetry = _budget_telemetry(call_name, budget)
+    if telemetry is None or not isinstance(result.content, str):
+        return result
+    try:
+        parsed = json.loads(result.content)
+    except ValueError:
+        return result
+    if not isinstance(parsed, dict):
+        return result
+    target = parsed.get('data')
+    if isinstance(target, dict):
+        target['task_budget'] = telemetry
+    else:
+        parsed['task_budget'] = telemetry
+    return result.model_copy(update={'content': json.dumps(parsed, ensure_ascii=False, separators=(',', ':'))})
+
+
+def _trailing_blocked_tool_streak(messages) -> int:
+    streak = 0
+    for msg in reversed(messages or ()):
+        if isinstance(msg, HumanMessage):
+            if (getattr(msg, 'additional_kwargs', None) or {}).get('webvsp_runtime_context'):
+                continue
+            break
+        if isinstance(msg, ToolMessage):
+            text = msg.content if isinstance(msg.content, str) else str(msg.content)
+            if any(code in text for code in _BREAKER_CODES):
+                streak += 1
+            else:
+                break
+    return streak
+
+
 class TaskBudgetMiddleware(AgentMiddleware):
     def __init__(self, owner, audit=None):
         self.owner = owner
@@ -102,8 +205,64 @@ class TaskBudgetMiddleware(AgentMiddleware):
                 })
 
     def wrap_model_call(self, request, handler):
-        return self._model_call(request.model, lambda: handler(request), 'agent',
-                                lambda result: getattr(result.result[-1], 'usage_metadata', None) if result.result else None)
+        messages = getattr(request, 'messages', None) or []
+        streak = _trailing_blocked_tool_streak(messages)
+        task = self._task()
+        exhausted = _exhausted_tool_names(task.get('budget'))
+        forced_no_tools = False
+        if streak >= 4:
+            # Break deterministic temperature=0 blocked-tool repetition loops by
+            # removing tools and injecting a non-persisted turn directive.
+            forced_no_tools = True
+            directive = (
+                'Runtime guardrail: Tool calls are disabled for this turn because the last '
+                f'{streak} calls were blocked or hit a task budget limit. Do NOT emit any tool '
+                'calls; write a concise, honest status report with the verified results already '
+                'in your context and explicitly list any incomplete or unverified items.'
+            )
+            request = request.override(tools=[], messages=[*messages, HumanMessage(content=directive)])
+        elif exhausted and getattr(request, 'tools', None):
+            remaining_tools = [t for t in request.tools if _tool_name(t) not in exhausted]
+            names = ', '.join(sorted(exhausted))
+            if remaining_tools:
+                note = (
+                    f'Budget notice: {names} reached its per-task limit and has been disabled for '
+                    'this task. Do NOT call it again; continue with the remaining tools '
+                    '(e.g., vsp_edit, design_ledger, workspace) or write an honest final report.'
+                )
+                request = request.override(tools=remaining_tools, messages=[*messages, HumanMessage(content=note)])
+            else:
+                forced_no_tools = True
+                note = (
+                    f'Budget notice: {names} reached its per-task limit and no tools remain. '
+                    'Write an honest final status report with verified results and open gaps.'
+                )
+                request = request.override(tools=[], messages=[*messages, HumanMessage(content=note)])
+        response = self._model_call(request.model, lambda: handler(request), 'agent',
+                                    lambda result: getattr(result.result[-1], 'usage_metadata', None) if result.result else None)
+        if forced_no_tools and getattr(response, 'result', None):
+            cleaned = []
+            for msg in response.result:
+                if isinstance(msg, AIMessage) and (msg.tool_calls or msg.invalid_tool_calls):
+                    extra = dict(msg.additional_kwargs or {})
+                    extra.pop('tool_calls', None)
+                    text = (msg.content if isinstance(msg.content, str) else '').strip()
+                    if not text:
+                        text = (
+                            'Stopped repeating blocked or budget-exhausted tool calls. '
+                            'Please review the verified results above; remaining steps could not '
+                            'execute under the current task limits or blockers.'
+                        )
+                    cleaned.append(msg.model_copy(update={
+                        'content': text,
+                        'tool_calls': [],
+                        'invalid_tool_calls': [],
+                        'additional_kwargs': extra,
+                    }))
+                else:
+                    cleaned.append(msg)
+            response.result = cleaned
+        return response
 
     def summarize(self, model, messages):
         sys_msg = SystemMessage(content=(
@@ -174,6 +333,9 @@ class TaskBudgetMiddleware(AgentMiddleware):
         data = artifact.get('data')
         used = _confirmed_usage(data, costs, ok) if isinstance(data, dict) else {}
         self.tasks.settle_bundle(task['id'], reservation, 'succeeded' if ok else 'failed', used)
+        if call.name in {'vsp_analyze', 'vsp_python'} and isinstance(result, ToolMessage):
+            fresh = self.tasks.get(task['id']) or task
+            result = _attach_budget_telemetry(result, call.name, fresh.get('budget'))
         receipt = {'receipt_format': 'tool_message_v1', 'content': result.content, 'artifact': artifact, 'status': result.status}
         self.tasks.record_receipt(task['id'], call.name, call.arguments, json.dumps(receipt, ensure_ascii=False),
                                   self.owner._run_id, key)

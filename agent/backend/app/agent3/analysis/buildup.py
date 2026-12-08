@@ -148,12 +148,30 @@ def build(snapshot_sha256, length_unit, records, sources, request, loaded, valid
         wave = records["wave_drag"]
         fields = result_fields(wave, "WaveDrag")
         sref = scalar((wave.get("effective_inputs") or {}).get("NativeReferenceArea"))
-        if flow["mach"] <= 1 or not match(fields.get("Mach"), flow["mach"]) or not match(sref, reference["sref"]):
-            raise ValueError("WaveDrag needs the same supersonic Mach and reference area")
+        wave_mach = fields.get("Mach")
+        if flow["mach"] <= 1 or not match(wave_mach, flow["mach"]):
+            raise ValueError(
+                f"WaveDrag needs the same supersonic Mach (got wave_drag Mach={wave_mach!r} vs sweep Mach={flow['mach']!r}). "
+                f"Re-run vsp_analyze(wave_drag) with inputs.Mach={{'type':'double','values':[{flow['mach']:.6f}]}}."
+            )
         value = fields.get("CDWave")
         if not finite(value) or value < 0:
             raise ValueError("WaveDrag did not return a finite coefficient")
-        drag["wave"] = value
+        if not finite(sref) or sref <= 0:
+            raise ValueError("WaveDrag did not return a positive NativeReferenceArea")
+        # Eminton-Lord wave drag area (D_w / q = CDWave * Sref_wave) is area-invariant;
+        # rescale analytically when OpenVSP WaveDragSettings.Sref (default 100) differs from sweep Sref.
+        if not match(sref, reference["sref"]):
+            rescaled = value * (sref / reference["sref"])
+            drag["wave"] = rescaled
+            summary["wave_drag_sref_rescaled"] = {
+                "native_sref": sref,
+                "target_sref": reference["sref"],
+                "raw_cd_wave": value,
+                "rescaled_cd_wave": rescaled,
+            }
+        else:
+            drag["wave"] = value
     elif flow["mach"] >= 0.7:
         gaps["wave_drag"] = "Wave contribution unresolved at this Mach"
     else:

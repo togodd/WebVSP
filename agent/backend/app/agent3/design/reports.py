@@ -52,12 +52,27 @@ def _json_path(document: Any, query: str) -> Any:
 
 class ReportsTools:
     def get_artifact(self, ref: str) -> Artifact:
+        if ref.startswith("task_"):
+            raise ScopeError(
+                "ARTIFACT_NOT_FOUND",
+                f"'{ref}' is an engineering task ID, not a project artifact_ref.",
+                "Do NOT pass task_* IDs to vsp_inspect(action='artifact'). Project ledger outputs "
+                "(tradeoff, airfoil kulfan_parameters, buildup, dynamics) are returned directly by "
+                "design_ledger(action='get') without an artifact_ref.",
+            )
+        if ref.startswith("base_"):
+            raise ScopeError(
+                "ARTIFACT_NOT_FOUND",
+                f"'{ref}' is a frozen base snapshot ref, not a text artifact.",
+                "Inspect frozen snapshots via vsp_inspect(action='candidate', candidate_ref=...) "
+                "rather than action='artifact'.",
+            )
         artifact = self.state.database.get_artifact(ref)
         if artifact is None or artifact.project_id != self.project_id:
             raise ScopeError(
                 "ARTIFACT_NOT_FOUND",
                 "That artifact is not available in this project.",
-                "Use an artifact reference returned for this project.",
+                "Use an artifact_ref explicitly returned by vsp_analyze or vsp_python (python_evidence.artifact_ref).",
             )
         return artifact
 

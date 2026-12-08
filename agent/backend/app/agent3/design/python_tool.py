@@ -141,6 +141,7 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
         if receipt.model_summary.get("adv_links"):
             metadata["has_adv_links"] = True
     candidate = tools.save(_CANDIDATE_TYPE, data, metadata, source.id)
+    unchanged = candidate.content_hash == source.content_hash
     result_data = {
         "candidate_ref": candidate.id, "snapshot_sha256": candidate.content_hash,
         "label": metadata["label"],
@@ -149,7 +150,17 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
         **({"has_adv_links": True} if metadata.get("has_adv_links") else {}),
         "stdout": receipt.stdout, "value": receipt.value, "profile": receipt.profile,
         "solver_launches": receipt.solver_launches,
-        "snapshot_unchanged": candidate.content_hash == source.content_hash,
+        "snapshot_unchanged": unchanged,
+        **(
+            {
+                "effect_note": (
+                    "Model bytes are identical to snapshot_ref (NO geometry or parameter edits were applied). "
+                    "Do NOT treat this read-only run as a modified candidate if a geometry change was requested."
+                )
+            }
+            if unchanged
+            else {}
+        ),
         "model_summary": receipt.model_summary,
         "summary_error": receipt.summary_error,
         "artifact": _descriptor(candidate), "analysis_status": "not_run",
@@ -166,4 +177,9 @@ def execute(tools, args: PythonInput, *, api: str = "python"):
         }, source.id)
         result_data['python_evidence'] = _descriptor(evidence)
         result_data = compact_python_data(result_data)
-    return _result("Executed Python on an isolated native model and saved its candidate", result_data, effect="committed")
+    summary_text = (
+        "Executed read-only Python on an isolated native model (NO geometry changes; snapshot unchanged)"
+        if unchanged
+        else "Executed Python on an isolated native model and saved its candidate"
+    )
+    return _result(summary_text, result_data, effect="committed")

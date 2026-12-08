@@ -54,13 +54,23 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
     repeat_failures: dict[str, tuple[int, str]] = {}
     python_code_runs: dict[str, tuple[str, int]] = {}
     noop_edit_runs: dict[str, int] = {}
+    noop_edit_by_cand: dict[str, int] = {}
     analyze_successes: dict[str, int] = {}
     sweep_churn_runs: dict[str, int] = {}
+    inspect_successes: dict[str, int] = {}
+    ledger_read_successes: dict[str, int] = {}
     artifact_reads: dict[str, int] = {}
+    missing_artifact_failures: dict[str, int] = {}
+    ledger_mutation_successes: dict[str, int] = {}
     python_api_reads: dict[str, int] = {}
     total_python_api_reads = 0
     consecutive_py_failures = 0
     last_py_error = ""
+    py_error_counts: dict[str, int] = {}
+
+    def _normalize_py_error(err_text: str) -> str:
+        head = err_text.split(" [", 1)[0].strip()
+        return " ".join(head.split())[:180]
 
     def _sweep_churn_key(tool_name: str, kw: dict[str, Any]) -> str | None:
         if tool_name != "vsp_analyze":
@@ -103,36 +113,109 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
             if (spec.name == "vsp_inspect" and kwargs.get("action") == "python_api") or spec.name == "python_api"
             else None
         )
+        ledger_mut_key = None
+        ledger_read_key = None
+        if spec.name == "design_ledger":
+            act = kwargs.get("action")
+            if act in ("get", "report"):
+                ledger_read_key = f"design_ledger:{act}"
+            elif act is not None:
+                norm_ledger = {k: v for k, v in kwargs.items() if k != "version"}
+                ledger_mut_key = f"design_ledger:{json.dumps(norm_ledger, sort_keys=True, ensure_ascii=False, default=str)}"
+        edit_sem_key = None
+        edit_cand_ref = None
+        if spec.name == "vsp_edit":
+            edit_cand_ref = str(kwargs.get("candidate_ref") or "")
+            edit_sem_key = (
+                f"vsp_edit:{edit_cand_ref}:"
+                f"{json.dumps(kwargs.get('operations'), sort_keys=True, ensure_ascii=False, default=str)}"
+            )
         churn_key = _sweep_churn_key(spec.name, kwargs)
         with repeat_lock:
             prior_count, prior_err = repeat_failures.get(sig, (0, ""))
             py_prior = python_code_runs.get(py_code) if py_code else None
-            noop_edit_hits = noop_edit_runs.get(sig, 0) if spec.name == "vsp_edit" else 0
+            noop_edit_hits = noop_edit_runs.get(edit_sem_key, 0) if edit_sem_key else 0
+            noop_cand_hits = noop_edit_by_cand.get(edit_cand_ref, 0) if edit_cand_ref else 0
             an_hits = analyze_successes.get(sig, 0) if spec.name == "vsp_analyze" else 0
             churn_hits = sweep_churn_runs.get(churn_key, 0) if churn_key else 0
+            ledger_mut_hits = ledger_mutation_successes.get(ledger_mut_key, 0) if ledger_mut_key else 0
+            ledger_read_hits = ledger_read_successes.get(ledger_read_key, 0) if ledger_read_key else 0
+            is_immutable_inspect = (
+                spec.name == "vsp_inspect"
+                and not art_ref
+                and py_api_key is None
+                and bool(kwargs.get("candidate_ref") or kwargs.get("model_ref") or kwargs.get("action") == "contract")
+            )
+            inspect_hits = inspect_successes.get(sig, 0) if is_immutable_inspect else 0
             art_hits = artifact_reads.get(art_ref, 0) if art_ref else 0
+            missing_art_hits = missing_artifact_failures.get(art_ref, 0) if art_ref else 0
             py_api_hits = python_api_reads.get(py_api_key, 0) if py_api_key else 0
             py_api_total = total_python_api_reads if py_api_key else 0
             py_streak = consecutive_py_failures if spec.name == "vsp_python" else 0
             py_last_err = last_py_error if spec.name == "vsp_python" else ""
-        if py_streak >= 4:
+            py_same_err_hits = (
+                py_error_counts.get(_normalize_py_error(py_last_err), 0)
+                if spec.name == "vsp_python" and py_last_err
+                else 0
+            )
+        if py_same_err_hits >= 6:
             result = ToolResult(
                 call_id=call.id,
                 ok=False,
                 error=(
-                    f"REPEATED_FAILURE_BLOCKED ({py_streak} consecutive vsp_python failures; last: {py_last_err[:160]}): "
-                    "STOP guessing OpenVSP Python SWIG API names! Call vsp_inspect(action='python_api', query=...) "
-                    "to look up verified APIs, or use vsp_inspect(action='candidate') / existing vsp_edit receipts "
-                    "(configuration_counts & adv_link_readback) and conclude your report."
+                    f"REPEATED_PYTHON_ERROR_BLOCKED ({py_same_err_hits} failures with identical cause: {py_last_err[:180]}): "
+                    "STOP resubmitting scripts that hit this same exception. Inspect the exact function signature/example "
+                    "with vsp_inspect(action='python_api', query=...), switch to vsp_edit, or report the blocker honestly."
                 ),
                 data={
-                    "code": "REPEATED_FAILURE_BLOCKED",
-                    "consecutive_failures": py_streak,
+                    "code": "REPEATED_PYTHON_ERROR_BLOCKED",
+                    "same_error_count": py_same_err_hits,
                     "effect_state": "no_change",
                     "prior_error": py_last_err[:240],
                 },
             )
-        elif py_api_key is not None and (py_api_hits >= 1 or py_api_total >= 12):
+        elif py_streak >= 4:
+            # Temporary 1-call cooldown: reset streak to 1 so the model's NEXT genuinely
+            # fixed script executes instead of permanently deadlocking vsp_python!
+            with repeat_lock:
+                consecutive_py_failures = 1
+            same_note = (
+                f" This exact error has occurred {py_same_err_hits} times — change the argument types/structure, not labels or comments."
+                if py_same_err_hits >= 3
+                else ""
+            )
+            result = ToolResult(
+                call_id=call.id,
+                ok=False,
+                error=(
+                    f"TEMPORARY_PYTHON_COOLDOWN ({py_streak} consecutive vsp_python failures; last: {py_last_err[:160]}): "
+                    "Pause and verify the exact API signature via vsp_inspect(action='python_api', query=...) if needed, "
+                    "fix the root cause in your script, and resubmit your corrected vsp_python code (your next distinct script WILL run)."
+                    + same_note
+                ),
+                data={
+                    "code": "TEMPORARY_PYTHON_COOLDOWN",
+                    "consecutive_failures": py_streak,
+                    "same_error_count": py_same_err_hits,
+                    "effect_state": "no_change",
+                    "prior_error": py_last_err[:240],
+                },
+            )
+        elif missing_art_hits >= 2:
+            with repeat_lock:
+                missing_artifact_failures[art_ref] = missing_art_hits + 1
+            result = ToolResult(
+                call_id=call.id,
+                ok=False,
+                error=(
+                    f"MISSING_ARTIFACT_BLOCKED (attempt #{missing_art_hits + 1}): artifact_ref='{art_ref}' "
+                    "does NOT exist in this project. STOP retrying with different query/range offsets! "
+                    "Project ledger results (tradeoff, airfoil kulfan_parameters, buildup) come directly from "
+                    "design_ledger(action='get'), not artifact_get. Only pass artifact_ref values explicitly returned by vsp_analyze or vsp_python."
+                ),
+                data={"code": "MISSING_ARTIFACT_BLOCKED", "artifact_ref": art_ref, "effect_state": "no_change"},
+            )
+        elif py_api_key is not None and (py_api_hits >= 1 or py_api_total >= 18):
             with repeat_lock:
                 python_api_reads[py_api_key] = py_api_hits + 1
                 total_python_api_reads += 1
@@ -150,6 +233,32 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                     "and proceed immediately to vsp_python, vsp_edit, or vsp_analyze."
                 ),
                 data={"code": "DUPLICATE_PYTHON_API_BLOCKED", "effect_state": "no_change"},
+            )
+        elif ledger_read_hits >= 2:
+            with repeat_lock:
+                ledger_read_successes[ledger_read_key] = ledger_read_hits + 1
+            result = ToolResult(
+                call_id=call.id,
+                ok=False,
+                error=(
+                    f"DUPLICATE_INSPECT_BLOCKED (read #{ledger_read_hits + 1}): You already read the unchanged "
+                    "project ledger twice with zero intervening mutations. STOP calling design_ledger(action='get') "
+                    "and proceed immediately to vsp_edit, vsp_analyze, workspace, or your response."
+                ),
+                data={"code": "DUPLICATE_INSPECT_BLOCKED", "effect_state": "no_change"},
+            )
+        elif inspect_hits >= 2:
+            with repeat_lock:
+                inspect_successes[sig] = inspect_hits + 1
+            result = ToolResult(
+                call_id=call.id,
+                ok=False,
+                error=(
+                    f"DUPLICATE_INSPECT_BLOCKED (read #{inspect_hits + 1}): You already ran this exact "
+                    "vsp_inspect query twice with identical results. STOP re-inspecting the same target "
+                    "and proceed immediately to vsp_edit, vsp_analyze, workspace, or your response."
+                ),
+                data={"code": "DUPLICATE_INSPECT_BLOCKED", "effect_state": "no_change"},
             )
         elif art_hits >= 5:
             with repeat_lock:
@@ -179,6 +288,21 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                 ),
                 data={"code": "SWEEP_CONVERGENCE_CHURN_BLOCKED", "effect_state": "no_change"},
             )
+        elif ledger_mut_hits >= 1:
+            with repeat_lock:
+                ledger_mutation_successes[ledger_mut_key] = ledger_mut_hits + 1
+            act = kwargs.get("action") or "update"
+            result = ToolResult(
+                call_id=call.id,
+                ok=False,
+                error=(
+                    f"DUPLICATE_LEDGER_MUTATION_BLOCKED (attempt #{ledger_mut_hits + 1}): This exact "
+                    f"design_ledger(action='{act}') payload already succeeded and is persisted in the ledger. "
+                    "STOP repeating identical ledger mutations with incremented version numbers — "
+                    "proceed directly to your next engineering step or write your final report."
+                ),
+                data={"code": "DUPLICATE_LEDGER_MUTATION_BLOCKED", "action": act, "effect_state": "no_change"},
+            )
         elif an_hits >= 1:
             with repeat_lock:
                 analyze_successes[sig] = an_hits + 1
@@ -192,17 +316,23 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                 ),
                 data={"code": "DUPLICATE_ANALYSIS_SKIPPED", "effect_state": "no_change"},
             )
-        elif noop_edit_hits >= 1:
+        elif noop_edit_hits >= 1 or noop_cand_hits >= 3:
             with repeat_lock:
-                noop_edit_runs[sig] = noop_edit_hits + 1
+                if edit_sem_key:
+                    noop_edit_runs[edit_sem_key] = noop_edit_hits + 1
+                if edit_cand_ref:
+                    noop_edit_by_cand[edit_cand_ref] = noop_cand_hits + 1
             cand_hint = kwargs.get("candidate_ref") or "that candidate"
+            attempt_n = max(noop_edit_hits, noop_cand_hits) + 1
             result = ToolResult(
                 call_id=call.id,
                 ok=False,
                 error=(
-                    f"DUPLICATE_NOOP_EDIT_BLOCKED (attempt #{noop_edit_hits + 1}): Candidate '{cand_hint}' already has "
-                    "these exact parameter/set values (no new version was created). STOP repeating this no-op vsp_edit! "
-                    f"Pass snapshot_ref='{cand_hint}' directly to vsp_analyze, or change the target/values."
+                    f"DUPLICATE_NOOP_EDIT_BLOCKED (attempt #{attempt_n}): Candidate '{cand_hint}' already has "
+                    "these exact parameter/set values (or the target parameter is derived/inactive under the "
+                    "active OpenVSP driver group, e.g. wing Area derived from Span+Root_Chord+Tip_Chord). "
+                    "STOP repeating no-op vsp_edit calls with different notes! Either edit the active driving "
+                    f"parameters (e.g. Root_Chord/Tip_Chord/Span), or pass snapshot_ref='{cand_hint}' directly to vsp_analyze."
                 ),
                 data={"code": "DUPLICATE_NOOP_EDIT_BLOCKED", "effect_state": "no_change"},
             )
@@ -247,27 +377,47 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                     if spec.name == "vsp_python":
                         consecutive_py_failures = 0
                         last_py_error = ""
+                        py_error_counts.clear()
                     if spec.name == "vsp_analyze":
                         analyze_successes[sig] = analyze_successes.get(sig, 0) + 1
                         if churn_key:
                             sweep_churn_runs[churn_key] = sweep_churn_runs.get(churn_key, 0) + 1
                     if art_ref:
                         artifact_reads[art_ref] = artifact_reads.get(art_ref, 0) + 1
-                    if py_api_key:
+                    elif py_api_key:
                         python_api_reads[py_api_key] = python_api_reads.get(py_api_key, 0) + 1
                         total_python_api_reads += 1
+                    elif is_immutable_inspect:
+                        inspect_successes[sig] = inspect_successes.get(sig, 0) + 1
                     if py_code and isinstance(result.data, dict) and result.data.get("candidate_ref"):
                         python_code_runs[py_code] = (str(result.data["candidate_ref"]), 1)
                     if (
                         spec.name == "vsp_edit"
-                        and isinstance(result.data, dict)
                         and (
-                            result.data.get("no_change") is True
-                            or result.data.get("changed") is False
-                            or result.data.get("effect") == "no_change"
+                            (
+                                isinstance(result.data, dict)
+                                and (
+                                    result.data.get("no_change") is True
+                                    or result.data.get("changed") is False
+                                    or result.data.get("effect") == "no_change"
+                                    or result.data.get("effect_state") == "no_change"
+                                )
+                            )
+                            or "no new version was created" in str(result.summary or "").lower()
                         )
                     ):
-                        noop_edit_runs[sig] = noop_edit_runs.get(sig, 0) + 1
+                        if edit_sem_key:
+                            noop_edit_runs[edit_sem_key] = noop_edit_runs.get(edit_sem_key, 0) + 1
+                        if edit_cand_ref:
+                            noop_edit_by_cand[edit_cand_ref] = noop_edit_by_cand.get(edit_cand_ref, 0) + 1
+                    if spec.name in {"vsp_edit", "vsp_python", "vsp_analyze"}:
+                        ledger_mutation_successes.clear()
+                        ledger_read_successes.clear()
+                    if ledger_mut_key:
+                        ledger_mutation_successes[ledger_mut_key] = ledger_mutation_successes.get(ledger_mut_key, 0) + 1
+                        ledger_read_successes.clear()
+                    if ledger_read_key:
+                        ledger_read_successes[ledger_read_key] = ledger_read_successes.get(ledger_read_key, 0) + 1
                     actual_spec = registry.get(call.name)
                     if actual_spec is not None and actual_spec.effect in {"write", "artifact", "execute"}:
                         repeat_failures.clear()
@@ -275,9 +425,16 @@ def _tool_from_spec(spec: Any, registry: Any, thread_id: str, lock: Any = None, 
                     new_count = prior_count + 1
                     err_text = str(result.error or "failed")
                     repeat_failures[sig] = (new_count, err_text)
+                    if art_ref and (
+                        "ARTIFACT_NOT_FOUND" in err_text
+                        or (isinstance(result.data, dict) and result.data.get("code") == "ARTIFACT_NOT_FOUND")
+                    ):
+                        missing_artifact_failures[art_ref] = missing_artifact_failures.get(art_ref, 0) + 1
                     if spec.name == "vsp_python":
                         consecutive_py_failures += 1
                         last_py_error = err_text
+                        norm_err = _normalize_py_error(err_text)
+                        py_error_counts[norm_err] = py_error_counts.get(norm_err, 0) + 1
                         if consecutive_py_failures == 3:
                             result = result.model_copy(update={
                                 "error": err_text + " [3rd consecutive vsp_python failure: STOP guessing OpenVSP API names — call vsp_inspect(action='python_api', query=...) first, or use vsp_edit/vsp_inspect configuration_counts & adv_link_readback. Next failure will temporarily block vsp_python.]"

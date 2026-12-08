@@ -37,21 +37,33 @@ def _catalogue():
             "description": cleaned[:650],
         }
 
-    kit = parse("vspkit")
-    modules = {
-        path.stem: _public_functions(ast.parse(path.read_text(encoding="utf-8")))
-        for path in sorted(root.glob("vspkit_*.py"))
-    }
-    helpers = _public_functions(kit)
-    for node in kit.body:
-        if isinstance(node, ast.ImportFrom) and node.module in modules:
-            for item in node.names:
-                exported = item.asname or item.name
-                if not exported.startswith("_") and item.name in modules[node.module]:
-                    helpers[exported] = modules[node.module][item.name]
-        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Name) and node.value.id in helpers:
-            helpers.update((target.id, helpers[node.value.id]) for target in node.targets
-                           if isinstance(target, ast.Name) and not target.id.startswith("_"))
+    def resolve_module(stem: str, raw_modules: dict[str, ast.Module], cache: dict[str, dict[str, ast.FunctionDef]], visiting: set[str]) -> dict[str, ast.FunctionDef]:
+        if stem in cache:
+            return cache[stem]
+        if stem in visiting or stem not in raw_modules:
+            return {}
+        visiting.add(stem)
+        tree = raw_modules[stem]
+        exported = _public_functions(tree)
+        for node in tree.body:
+            if isinstance(node, ast.ImportFrom) and node.module in raw_modules:
+                sub = resolve_module(node.module, raw_modules, cache, visiting)
+                for item in node.names:
+                    name = item.asname or item.name
+                    if not name.startswith("_") and item.name in sub:
+                        exported[name] = sub[item.name]
+            elif isinstance(node, ast.Assign) and isinstance(node.value, ast.Name) and node.value.id in exported:
+                for target in node.targets:
+                    if isinstance(target, ast.Name) and not target.id.startswith("_"):
+                        exported[target.id] = exported[node.value.id]
+        visiting.remove(stem)
+        cache[stem] = exported
+        return exported
+
+    raw_modules = {"vspkit": parse("vspkit")}
+    for path in sorted(root.glob("vspkit_*.py")):
+        raw_modules[path.stem] = ast.parse(path.read_text(encoding="utf-8"))
+    helpers = resolve_module("vspkit", raw_modules, {}, set())
     native = {}
     table = parse("live_api_table")
     for node in table.body:

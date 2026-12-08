@@ -107,6 +107,8 @@ class NativeOptions(Strict):
                     raise ValueError("Use finite native settings and select stability_mode explicitly")
                 if key == "WakeNumIter" and value > 64:
                     raise ValueError("WakeNumIter above 64 is not permitted; use 16..32 (24 for trim).")
+                if key == "NumWakeNodes" and value > 32:
+                    raise ValueError("NumWakeNodes above 32 is not permitted in bounded WASM sweeps; omit it or use 16.")
                 if key in limits and (not limits[key][0] <= value <= limits[key][1] or (key in integers and not value.is_integer())):
                     raise ValueError(f"Outside native VSPAERO limits: {key}")
         if self.settings and self.analysis not in (_VSPAERO_ANALYSES | {"parasite_drag"}):

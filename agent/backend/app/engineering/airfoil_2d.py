@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from math import cos, isfinite, radians
+import re
 from typing import Any
 
 import aerosandbox as asb
@@ -39,6 +40,8 @@ def _build_airfoil(spec: dict[str, Any]) -> tuple[asb.Airfoil, str]:
         clean = name.strip()
         if clean.isdigit() and len(clean) in (4, 5):
             clean = f"naca{clean}"
+        else:
+            clean = re.sub(r"^naca[\s_-]+(\d{4,5})$", r"naca\1", clean, flags=re.IGNORECASE)
         af = asb.Airfoil(clean)
         if af.coordinates is None or len(af.coordinates) < 10:
             raise ValueError(f"AeroSandbox could not resolve airfoil geometry for {name!r}")

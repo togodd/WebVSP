@@ -131,14 +131,22 @@ def add_wing(name, span, area, taper=1.0, sweep_le_deg=0.0, dihedral_deg=0.0,
 
 
 def add_wing_panels(name, panels, sym="xz", x=0.0, y=0.0, z=0.0, rotate_x=0.0, parent=""):
-    """Create a multi-panel wing from contiguous trapezoids and verify its planform."""
+    """Create a multi-panel wing from contiguous trapezoids and verify its planform.
+
+    Each panel MUST be a dict: `{"span": 4.0, "root_chord": 1.0, "tip_chord": 0.6, "sweep_le_deg": 0.0, "dihedral_deg": 0.0, "twist_deg": 0.0, "airfoil": "2412"}`.
+    `span` is total panel span (split across sym="xz" automatically); adjacent panels must match tip_chord == next root_chord.
+    """
     if not isinstance(panels, (list, tuple)) or not 1 <= len(panels) <= 16:
         raise ValueError('panels must contain 1..16 trapezoids')
     sym, symmetry = _symmetry_mask(sym)
     rows = []
     for index, panel in enumerate(panels):
         if not isinstance(panel, dict):
-            raise ValueError('panel %d must be an object' % index)
+            raise ValueError(
+                'panel %d must be a dict like {"span": 4.0, "root_chord": 1.0, "tip_chord": 0.6, '
+                '"sweep_le_deg": 0.0, "dihedral_deg": 0.0, "twist_deg": 0.0, "airfoil": "2412"}, got %s: %r'
+                % (index, type(panel).__name__, panel)
+            )
         try:
             span, root, tip = (float(panel[key]) for key in ('span', 'root_chord', 'tip_chord'))
         except (KeyError, TypeError, ValueError):
@@ -208,7 +216,10 @@ def _fuselage_sections(length, sections):
     rows = []
     for index, section in enumerate(sections):
         if not isinstance(section, dict):
-            raise ValueError('section %d must be an object' % index)
+            raise ValueError(
+                'section %d must be a dict like {"x": 0.0, "width": 0.8, "height": 0.8, "shape": "ellipse"}, got %s: %r'
+                % (index, type(section).__name__, section)
+            )
         shape = aliases.get(str(section.get('shape', 'ellipse')).lower(), str(section.get('shape', 'ellipse')).lower())
         if shape not in shapes:
             raise ValueError('Unknown fuselage section shape %r' % shape)
@@ -232,7 +243,13 @@ def _fuselage_sections(length, sections):
 
 def add_fuselage(name, length, max_width=None, max_height=None, x=0.0, y=0.0, z=0.0,
                  nose_type='point', tail_type='point', sections=None, sym='none', parent=""):
-    """Create a native fuselage with optional loft sections and a parent-relative pose."""
+    """Create a native fuselage with optional loft sections and a parent-relative pose.
+
+    Pass `(length, max_width, max_height)` to auto-build an 11-station streamlined fuselage,
+    OR pass `sections` as a list of dicts (NOT tuples) starting at x=0 and ending at x=length:
+    `[{"x": 0.0, "width": 0.0, "height": 0.0, "shape": "point"}, {"x": 2.0, "width": 1.2, "height": 1.3, "shape": "ellipse"}, {"x": 10.0, "width": 0.0, "height": 0.0, "shape": "point"}]`.
+    Shapes: point, circle, ellipse, super_ellipse, rounded_rect.
+    """
     if nose_type != 'point' or tail_type != 'point':
         raise ValueError('Use native station editing for non-point nose/tail shapes')
     if length <= 0 or (sections is None and (max_width is None) != (max_height is None)) or any(

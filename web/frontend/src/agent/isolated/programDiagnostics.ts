@@ -9,7 +9,7 @@ export class ProgramDiagnostics {
     this.pending = (lines.pop() ?? '').slice(0, 4096)
     for (const line of lines) {
       const bounded = line.slice(0, 4096)
-      if (/error|fatal|invalid|nan|unable|segmentation|exited/i.test(line)) {
+      if (/error|fatal|invalid|nan|unable|segmentation|exited|degenerate|cannot|failed|abort|singular|negative|empty|zero area|no surfaces/i.test(line)) {
         this.errors.push(bounded)
         if (this.errors.length > 8) this.errors.shift()
       }
@@ -19,8 +19,12 @@ export class ProgramDiagnostics {
   }
 
   summary(setup: string, settings?: Record<string, unknown>) {
-    const flow = setup.split(/\r?\n/).filter(line => /^\s*(Sref|Bref|Cref|X_cg|Y_cg|Z_cg|Mach|AoA|Beta|Vinf|Rho|WakeIters)\s*=/i.test(line)).slice(0, 16)
-    const context = settings ? `Requested settings: ${JSON.stringify(settings)}\n` : ''
-    return `${context}${flow.join('\n')}\n${[...new Set([...this.errors, ...this.tail, this.pending].filter(Boolean))].join('\n')}`.trim()
+    // Put actionable solver error/tail lines FIRST so bounded error details
+    // never bury the root cause beneath long Requested settings JSON.
+    const diagLines = [...new Set([...this.errors, ...this.tail.slice(-6), this.pending].filter(Boolean))]
+    const diag = diagLines.join(' | ').slice(0, 320)
+    const flow = setup.split(/\r?\n/).filter(line => /^\s*(Sref|Bref|Cref|X_cg|Y_cg|Z_cg|Mach|AoA|Beta|Vinf|Rho|WakeIters)\s*=/i.test(line)).slice(0, 12)
+    const context = settings ? `Requested settings: ${JSON.stringify(settings)}` : ''
+    return [diag, flow.join(', '), context].filter(Boolean).join('\n').trim()
   }
 }

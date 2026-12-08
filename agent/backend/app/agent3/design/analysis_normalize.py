@@ -5,7 +5,7 @@ from typing import Any
 
 _MASS_KEYS = frozenset({
     "length_unit", "mass_mode", "stored_mass_unit", "densities_kg_m3",
-    "num_slices", "slices", "set_index", "set_name", "use_mode_flag", "mode_id",
+    "num_slices", "slices", "geom_set", "set_index", "set_name", "use_mode_flag", "mode_id",
     "mass_unit",
 })
 _WAVE_DRAG_INPUTS = frozenset({

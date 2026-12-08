@@ -32,7 +32,9 @@ For a requested model file, obtain the durable workspace(save_candidate) receipt
 
 def append_runtime_context(request, text: str):
     """Add a provider-visible suffix without persisting it in LangGraph history."""
-    return request.override(messages=[*request.messages, HumanMessage(content=text)])
+    return request.override(
+        messages=[*request.messages, HumanMessage(content=text, additional_kwargs={"webvsp_runtime_context": True})]
+    )
 
 
 def task_brief(task: dict[str, Any] | None) -> str:
@@ -50,7 +52,7 @@ def task_brief(task: dict[str, Any] | None) -> str:
             result[key] = [str(item)[:160] for item in value[:8]]
     budget = task.get("budget")
     if isinstance(budget, dict):
-        result["budget"] = {key: budget[key] for key in ("analysis_used", "analysis_limit", "model_used", "model_limit")
+        result["budget"] = {key: budget[key] for key in ("analysis_used", "analysis_limit", "python_used", "python_limit", "model_used", "model_limit")
                             if type(budget.get(key)) is int}
     return json.dumps(result, ensure_ascii=False)
 

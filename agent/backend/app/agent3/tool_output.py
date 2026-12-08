@@ -23,7 +23,7 @@ _PROTECTED = {'ok','summary','code','effect_state','durability_status','candidat
               'digest','batch','evidence_map','wall_ms','model_summary','summary_error','geometry','section_id','sections','section_semantics',
               'semantic_summary','vehicle_summary','dimensions','drivers','airfoils','controls','sets','missing',
               'ambiguous_parameter_names','unmatched_parameter_names','next_action',
-              'has_adv_links','configuration_counts','adv_link_readback'}
+              'has_adv_links','configuration_counts','adv_link_readback','task_budget','effect_note'}
 _EXACT = ('evidence_map', 'wall_ms', 'semantic_summary', 'vehicle_summary', 'geometry', 'section_id', 'sections',
           'section_semantics', 'dimensions', 'drivers', 'airfoils', 'controls', 'sets', 'missing',
           'ambiguous_parameter_names', 'unmatched_parameter_names', 'next_action',
@@ -337,6 +337,108 @@ def _physics_projection(payload, limit, dump, size):
     return dump(result), True
 
 
+def _has_artifact_ref(value: Any, depth: int = 0) -> bool:
+    """Return True only when payload data exposes a real retrievable artifact_ref."""
+    if depth > 3:
+        return False
+    if isinstance(value, dict):
+        for key in ('artifact_ref', 'artifact_id'):
+            ref = value.get(key)
+            if isinstance(ref, str) and ref and not ref.startswith(('task_', 'base_')):
+                return True
+        return any(_has_artifact_ref(item, depth + 1) for item in value.values())
+    if isinstance(value, list):
+        return any(_has_artifact_ref(item, depth + 1) for item in value[:8])
+    return False
+
+
+def _compact_airfoil_study(study: dict, *, keep_polar: bool = False) -> dict:
+    out = {k: v for k, v in study.items() if k not in {'polar', 'coordinates', 'points', 'alpha_deg', 'CL', 'CD', 'CM'}}
+    for arr_key in ('polar', 'coordinates', 'points'):
+        arr = study.get(arr_key)
+        if isinstance(arr, list):
+            out[f'{arr_key}_count'] = len(arr)
+            if keep_polar and arr_key == 'polar':
+                out['polar_sample'] = arr[:5]
+    return out
+
+
+def _compact_tradeoff(tradeoff: dict, *, front_sample: int = 4) -> dict:
+    out = {k: v for k, v in tradeoff.items() if k not in {'pareto_front', 'frontier', 'grid', 'samples'}}
+    for arr_key in ('pareto_front', 'frontier'):
+        arr = tradeoff.get(arr_key)
+        if isinstance(arr, list):
+            out[f'{arr_key}_count'] = len(arr)
+            if front_sample > 0 and arr:
+                step = max(1, len(arr) // front_sample)
+                out[f'{arr_key}_sample'] = arr[::step][:front_sample]
+    return out
+
+
+def _compact_plot_section(section: Any) -> Any:
+    if not isinstance(section, dict):
+        return section
+    out = {}
+    for k, v in section.items():
+        if isinstance(v, list) and len(v) > 8 and k in {
+            'points', 'curve', 'curves', 'samples', 'polar', 'envelope', 'gust_lines',
+            'maneuver_curve', 'speed_sweep', 'altitude_sweep', 'trajectory', 'time_series',
+        }:
+            out[f'{k}_count'] = len(v)
+        elif isinstance(v, dict):
+            out[k] = _compact_plot_section(v)
+        else:
+            out[k] = v
+    return out
+
+
+def _ledger_projection(payload: dict, limit: int, dump, size) -> tuple[str, bool] | None:
+    """Preserve high-value ledger outputs (CST Kulfan, Pareto candidates, buildup, gates)
+    by stripping bulky UI plot/polar arrays first instead of truncating core values."""
+    source = payload.get('data')
+    if not isinstance(source, dict):
+        return None
+    if not ('version' in source and 'closure_checklist' in source and 'recommendation_blocked' in source):
+        return None
+    projection = {
+        'note': (
+            'Bulky plot/polar arrays were compacted to fit the message budget while preserving '
+            'kulfan_parameters, top_candidates, verified_candidates, buildup, specs and gates. '
+            'design_ledger does NOT create a project artifact_ref — do NOT call vsp_inspect(action="artifact") '
+            'or pass task_* IDs to artifact_get.'
+        ),
+    }
+    for front_sample, max_studies, drop_checklist in ((4, 6, False), (2, 4, False), (0, 2, False), (0, 1, True)):
+        data = {}
+        for key, value in source.items():
+            if key == 'airfoil_studies' and isinstance(value, list):
+                data[key] = [_compact_airfoil_study(s) for s in value[-max_studies:] if isinstance(s, dict)]
+                if len(value) > max_studies:
+                    data['airfoil_studies_total'] = len(value)
+            elif key == 'tradeoff' and isinstance(value, dict):
+                data[key] = _compact_tradeoff(value, front_sample=front_sample)
+            elif key == 'closure_checklist' and drop_checklist and isinstance(value, list):
+                data[key] = [
+                    {k: row[k] for k in ('domain', 'status') if k in row}
+                    for row in value if isinstance(row, dict)
+                ]
+            elif key in {'constraint_envelope', 'loads_weight', 'performance', 'dynamics', 'mission_closure'}:
+                data[key] = _compact_plot_section(value)
+            else:
+                data[key] = value
+        result = {
+            'ok': payload.get('ok', True),
+            'summary': payload.get('summary'),
+            'warnings': payload.get('warnings'),
+            'truncated': True,
+            'projection': projection,
+            'data': data,
+        }
+        if size(result) <= limit:
+            return dump(result), True
+    return None
+
+
 def project_output(payload: dict, limit: int = MAX_TOOL_MESSAGE_BYTES, *, calculation: bool = False) -> tuple[str, bool]:
     """Bound UTF-8 ToolMessages; the unchanged full receipt stays in the artifact.
 
@@ -362,6 +464,9 @@ def project_output(payload: dict, limit: int = MAX_TOOL_MESSAGE_BYTES, *, calcul
         prior_message = _prior_projection(payload, limit, dump, size)
         if prior_message is not None:
             return prior_message
+        ledger_message = _ledger_projection(payload, limit, dump, size)
+        if ledger_message is not None:
+            return ledger_message
     def text(value, length):
         raw = value.encode('utf-8')
         return value if len(raw) <= length else raw[:length].decode('utf-8', errors='ignore') + '…'
@@ -375,9 +480,17 @@ def project_output(payload: dict, limit: int = MAX_TOOL_MESSAGE_BYTES, *, calcul
         if isinstance(value, str):
             return text(value, strings)
         return value
-    projection = {'full_receipt': 'Full unmodified receipt is retained in the tool artifact; use vsp_inspect artifact with its artifact_ref or bounded inspection pages.',
-                  'omitted_fields': ['Oversized arrays/text reduced to fit the UTF-8 byte budget.']}
     original = payload.get('data')
+    if _has_artifact_ref(original):
+        projection = {
+            'full_receipt': 'Full unmodified receipt is retained in the tool artifact; use vsp_inspect(action="artifact", artifact_ref=<returned_artifact_ref>, query=...) for omitted details.',
+            'omitted_fields': ['Oversized arrays/text reduced to fit the UTF-8 byte budget.'],
+        }
+    else:
+        projection = {
+            'full_receipt': 'Oversized arrays/text were reduced to fit the UTF-8 byte budget. This response does NOT expose a project artifact_ref — do NOT call vsp_inspect(action="artifact") or pass task_* IDs.',
+            'omitted_fields': ['Oversized arrays/text reduced to fit the UTF-8 byte budget.'],
+        }
     short_stdout = None
     compact_geometries = None
     if isinstance(original, dict):
