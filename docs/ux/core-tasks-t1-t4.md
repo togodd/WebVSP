@@ -41,4 +41,4 @@ Each milestone records the following in `docs/ux/m<N>-baseline-report.md`:
 3. **Errors / Friction Incidents** (`pageerror`, HTTP 5xx, unexpected rejections, manual retries)
 4. **Independent Artifact Proof** (SHA-256, file byte counts, numerical invariants)
 
-See [M1 Baseline Measurement Report](m1-baseline-report.md) for the live measured M1 baseline.
+See [M1 Baseline Measurement Report](m1-baseline-report.md) for the live measured M1 baseline, [M4 Heuristic Evaluation](m4-heuristic-evaluation.md) for automated cross-configuration walkthroughs, and [E4 Human Engineer Blind-Test Kit](e4-blind-test-kit.md) for the field-ready human usability study protocol.

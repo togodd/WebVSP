@@ -2,9 +2,9 @@
 
 > **Recorded**: 2026-12-08 (zero-mock real Chromium + production `web/frontend/dist` + real OpenVSP 3.55.0 WASM + real FastAPI Agent backend + hardened `read_only` Linux `vsp-worker`).
 >
-> **Scope Note (E4 Honesty)**: This document records automated dual-persona heuristic inspection and deterministic zero-AI browser verification (`e2e-studio-workbench.mjs` + CI V&V benchmarks). **Independent E4 human aerospace-engineer usability sessions have not yet been conducted and remain scheduled for Phase B.**
+> **Scope Note (E4 Honesty)**: This document records automated dual-persona heuristic inspection and deterministic zero-AI browser verification (`e2e-studio-workbench.mjs` + CI V&V benchmarks). **Independent E4 human aerospace-engineer usability sessions have not yet been conducted and remain scheduled for Phase B** — the ready-to-run field protocol, blind task cards, scoring rubric, and blank CSV templates are published in [E4 Human Engineer Blind-Test Execution Kit](e4-blind-test-kit.md).
 >
-> **Baselines & Protocols**: [Core Tasks T1–T4](core-tasks-t1-t4.md) · [M1 Baseline Report (E1)](m1-baseline-report.md) · **Active CI Harness**: [e2e-studio-workbench.mjs](../../web/frontend/scripts/e2e/e2e-studio-workbench.mjs) · **V&V Suite**: [tests/vv](../../agent/backend/tests/vv/test_vv_subsonic_fixed_wing.py)
+> **Baselines & Protocols**: [Core Tasks T1–T4](core-tasks-t1-t4.md) · [E4 Blind-Test Kit](e4-blind-test-kit.md) · [M1 Baseline Report (E1)](m1-baseline-report.md) · **Active CI Harness**: [e2e-studio-workbench.mjs](../../web/frontend/scripts/e2e/e2e-studio-workbench.mjs) · **V&V Suite**: [tests/vv](../../agent/backend/tests/vv/test_vv_subsonic_fixed_wing.py)
 
 ---
 
@@ -14,7 +14,7 @@ Across Milestones `M1 → M4`, WebVSP transitioned from an M1 geometry/sidecar b
 
 | Capability Dimension | M1 Baseline (`ff6a8340`) | Current Delivery (`main`) | Measured Proof |
 | --- | --- | --- | --- |
-| Supported Conceptual Regimes | Subsonic GA/UAV/Transport + eVTOL (AI-only ledger) | **8 Regimes** (GA, UAV, Transport, eVTOL + **C4 Glider, Helicopter, Parallel Hybrid, Supersonic**) + honest `Not Applicable` for `airship` / `custom` / `M > 2.5` | `22` CI-gated V&V tests (`27` pytest total) in `tests/vv/` + live browser C4 SVGs |
+| Supported Conceptual Regimes | Subsonic GA/UAV/Transport + eVTOL (AI-only ledger) | **8 Regimes** (GA, UAV, Transport/BWB, eVTOL + **C4 Glider, Helicopter/Multi-Rotor, Parallel Hybrid, Supersonic**) + honest `Not Applicable` for `airship` / `custom` / `M > 2.5` | `25` CI-gated conceptual V&V tests (`30` fast pytest + `3` native 3D VSPAERO wind-tunnel benchmarks = `33` collected) in `tests/vv/` + live browser C4 SVGs |
 | Non-AI Engineering Deck | Read-only ledger display | Full zero-AI CRUD (Specs w/ provenance & inline edit, Mission w/ `propulsive_efficiency`, `load_cases`, External CSV, Screening w/ SI/Imperial unit parsing & persisted drag-point, 2D Sweep Carpet Plot, Airfoil 2D/CST, Class II w/ component overrides & V-n, Dynamics, Pareto, Cross-Config Performance, SVG/CSV export) | [e2e-studio-workbench.mjs](../../web/frontend/scripts/e2e/e2e-studio-workbench.mjs) (zero-AI Specs, Mission, Load Cases, Screen, Drag-Point, Sweep, Class II Overrides, Airfoil, C172S Perf) + [e2e-aero-mdo-ledger.mjs](../../web/frontend/scripts/e2e/e2e-aero-mdo-ledger.mjs) (Dynamics, Pareto, FLTK polar) |
 | Physics Fidelity Transparency | Ad-hoc prose notes | Structured `fidelity` metadata (`level`, `method`, `regime`, `assumptions`, `limitations`) in UI (`FidelityDisclosure.tsx`, `CpFieldOverlay` w/ SI/Imperial units) & Review Package Section 8 (MD + HTML w/ climb & flight-envelope SVGs) | Verified in `design_review_report.md` & `.html` ([e2e-studio-workbench.mjs](../../web/frontend/scripts/e2e/e2e-studio-workbench.mjs)) |
 | Multi-Persona Ergonomics | Single Blender-conflict keymap, no `?` sheet | **Three keymap profiles** (`Studio` CAD-safe default preserving OpenVSP `R`/`X`, `OpenVSP Classic`, `Blender`), bilingual searchable `?` Shortcuts Modal, 3D Measure/Clipping, 5-field `.adb`, Starter Library (incl. 3 public `.vsp3` aircraft w/ dirty-model guard), Copilot `XSec_n` parameter pinning (`PinParamPicker`), VSPAERO case progress%/ETA, live token/cost telemetry | Automated T1–T4 checks (`0` errors); human-engineer E4 study pending |
@@ -23,7 +23,7 @@ Across Milestones `M1 → M4`, WebVSP transitioned from an M1 geometry/sidecar b
 
 ## 2. Historical M4 Prototype Walkthrough & Cross-Configuration Benchmarks
 
-> **Traceability note**: The per-task timings below (`2.1`) were captured during the original M4 cross-configuration prototype walkthrough (`2026-12-07`); ongoing CI regression now runs those physics regimes via `tests/vv/` (`22` numerical benchmarks in `agent-regression.yml`) and exercises the live zero-AI Workbench UI in [e2e-studio-workbench.mjs](../../web/frontend/scripts/e2e/e2e-studio-workbench.mjs) (`docker-smoke.yml`).
+> **Traceability note**: The per-task timings below (`2.1`) were captured during the original M4 cross-configuration prototype walkthrough (`2026-12-07`); ongoing CI regression now runs those physics regimes via `tests/vv/` (`25` conceptual numerical benchmarks in `agent-regression.yml` plus `3` native 3D OpenVSP/VSPAERO benchmarks in `docker-smoke.yml`) and exercises the live zero-AI Workbench UI in [e2e-studio-workbench.mjs](../../web/frontend/scripts/e2e/e2e-studio-workbench.mjs) (`docker-smoke.yml`).
 
 ### 2.1 Historical Measured Task Performance (M4 Prototype vs M1 Baseline)
 
@@ -52,15 +52,17 @@ Across Milestones `M1 → M4`, WebVSP transitioned from an M1 geometry/sidecar b
 | 7 | **Flexibility & Efficiency of Use** | **Pass** | Experts switch instantly to `openvsp` keymap + split native FLTK mirrors + Python IDE (`Ctrl+\``); conceptual designers stay in Studio CAD + Engineering Deck + AI Copilot. | Support saving custom user performance presets per project. |
 | 8 | **Aesthetic & Minimalist Design** | **Pass** | Default-collapsed `28px` whisper deck bar maximizes 3D viewport; collapsible `FidelityDisclosure` cards surface solver limits on demand without cluttering charts. | None blocking. |
 | 9 | **Help Users Recognize, Diagnose & Recover** | **Pass** | Actionable error banners retain context on offline/backend failures; `FidelityDisclosure` explicitly calls out missing native `WaveDrag`, inviscid VLM stall limits, and Class II `±10–20%` scatter. | Surface direct "Run Native WaveDrag" shortcut button inside supersonic validity notice when Sidecar is online. |
-| 10 | **Help & Documentation** | **Pass** | Self-contained bilingual searchable `?` Shortcuts Modal, Review Package `.zip` with Section 8 Fidelity & Validity Boundaries table, and verified repo docs (`0` broken links across `65` Markdown files). | Add interactive onboarding tour toggle for first-time users in Phase B. |
+| 10 | **Help & Documentation** | **Pass** | Self-contained bilingual searchable `?` Shortcuts Modal, Review Package `.zip` with Section 8 Fidelity & Validity Boundaries table, and verified repo docs (`0` broken links across `66` Markdown files). | Add interactive onboarding tour toggle for first-time users in Phase B. |
 
 ---
 
 ## 4. D1 Public Reference Aircraft V&V Summary (`tests/vv/`)
 
-All **22 V&V benchmarks** (+ 5 SQLite migration tests = **27 pytest cases**) run automatically in `.github/workflows/agent-regression.yml` in `~1.0 s`:
+All **25 conceptual V&V benchmarks** (+ 5 SQLite migration tests = **30 fast pytest cases** in `~1.6 s`) run automatically in `.github/workflows/agent-regression.yml`, and **3 native 3D OpenVSP 3.55.0 + VSPAERO wind-tunnel polar benchmarks** run in `.github/workflows/docker-smoke.yml` against the live `vsp-worker` sidecar (`@pytest.mark.native_vsp`):
 
 - **Subsonic Fixed-Wing**: Cessna 172S Skyhawk (GA piston + FAR-23 V-n + DAPCA-IV), ATR 72-600 (regional turboprop), Airbus A320-200 (narrowbody turbofan w/ stratospheric thrust lapse & transonic warning).
 - **eVTOL & Optimization**: Joby S4-class tilt-rotor eVTOL, Raymer multi-propulsion `constraint_envelope`, AeroSandbox Opti IPOPT strict Pareto monotonicity & CasADi AD sensitivity.
 - **C4 Cross-Configuration**: Schleicher ASK 21 sailplane, Robinson R44 Raven II helicopter, Northrop F-5E Tiger II supersonic jet (both Sears–Haack prior and native `WaveDrag` provenance upgrade), Parallel Hybrid-Electric fixed-wing, plus **9 parameterized C3 `not_applicable` guards**.
+- **Flying-Wing / BWB & Pure Multi-Rotor** ([test_vv_flying_wing_and_multirotor.py](../../agent/backend/tests/vv/test_vv_flying_wing_and_multirotor.py)): Liebeck BWB-450 tailless transport (`htail=0`, `vtail=0`), pure swept flying-wing UAV (`fuselage=0`, MH 60 reflex airfoil `Cm0 > 0` vs NACA 2412, `elevon` 4-DOF trim), and DJI Matrice 600 Pro electric hexacopter (`n_rotors=6` vs quadcopter scaling, hover endurance at MTOW/empty & Glauert bucket).
+- **Native 3D OpenVSP/VSPAERO Wind-Tunnel Benchmarks** ([_native_vspaero_suite.py](../../agent/backend/tests/vv/_native_vspaero_suite.py) / [test_vv_native_vspaero.py](../../agent/backend/tests/vv/test_vv_native_vspaero.py)): NACA 0012 AR=6 rectangular wing (`CL_alpha`, `x_ac/c`, parabolic `CDi`, native `ParasiteDrag`), ONERA M6 swept tapered wing (`M=0.262 → 0.50` Prandtl–Glauert compressibility scaling), and swept tailless flying wing + Elevon 6-DOF stability derivatives handed off into 4-DOF `analyze_dynamics`.
 - **2D Airfoil & 4-DOF Dynamics**: NACA 2412 NeuralFoil polar vs Abbott & von Doenhoff + Kulfan CST round-trip (caught & fixed 6-vs-8 CST weight bug in `airfoil_2d.py`), textbook Cessna 182 4-DOF modal eigenvalues vs MIL-F-8785C, and zero-fabrication missing-inertia guard.
