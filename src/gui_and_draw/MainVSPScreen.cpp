@@ -40,6 +40,7 @@
 #include "SurfaceIntersectionScreen.h"
 #include "StructScreen.h"
 #include "StructAssemblyScreen.h"
+#include "WebMirror.h"
 
 using namespace vsp;
 
@@ -722,6 +723,14 @@ void MainVSPScreen::ActionCB( void * data )
 
 void MainVSPScreen::ScreenGrab( const string & fname, int w, int h, bool transparentBG, bool autocrop )
 {
+    if ( WebMirror::IsEnabled() )
+    {
+        int rw = w > 0 ? w : ( m_GlWin ? m_GlWin->pixel_w() : 0 );
+        int rh = h > 0 ? h : ( m_GlWin ? m_GlWin->pixel_h() : 0 );
+        WebMirror::RequestScreenshot( fname, rw, rh, transparentBG, autocrop );
+        return;
+    }
+
     if ( m_GlWin )
     {
         // The screenshot is rendered with the on-screen viewport's projection, whose
@@ -732,7 +741,7 @@ void MainVSPScreen::ScreenGrab( const string & fname, int w, int h, bool transpa
         // of w/h yields the larger image, so the capture is undistorted.
         int sw = m_GlWin->pixel_w();
         int sh = m_GlWin->pixel_h();
-        if ( sw > 0 && sh > 0 )
+        if ( sw > 0 && sh > 0 && w > 0 && h > 0 )
         {
             double screen_ar = ( double )sw / ( double )sh;
             if ( ( double )w / ( double )h < screen_ar )

@@ -13,6 +13,7 @@
 #include "VspDialogs.h"
 #include "ScreenshotScreen.h"
 #include "ScreenMgr.h"
+#include "WebMirror.h"
 
 #include "MainGLWindow.h"
 
@@ -119,7 +120,7 @@ ScreenshotScreen::~ScreenshotScreen()
 
 void ScreenshotScreen::Show()
 {
-    if ( !glewIsSupported( "GL_ARB_framebuffer_object" ) )
+    if ( !glewIsSupported( "GL_ARB_framebuffer_object" ) && !WebMirror::IsEnabled() )
     {
         m_ViewportSizeLayout.GetGroup()->deactivate();
         m_framebufferSupported = false;
@@ -130,7 +131,7 @@ void ScreenshotScreen::Show()
 
     //===== We only need OpenGL version 2.1. Framebuffer objects offered as an extension. =====//
     //===== GLEW associates the framebuffer calls to their appropriate extension calls. =====//
-    if ( !glewIsSupported( "GL_ARB_framebuffer_object" ) && !m_showedOpenGLErrorMessage )
+    if ( !glewIsSupported( "GL_ARB_framebuffer_object" ) && !WebMirror::IsEnabled() && !m_showedOpenGLErrorMessage )
     {
         VspMessage( "Some features may be disabled due to a lower version of OpenGL.\nUpgrade to OpenGL 2.1 or higher." );
         m_showedOpenGLErrorMessage = true;
@@ -278,9 +279,16 @@ void ScreenshotScreen::GuiDeviceCallBack( GuiDevice* device )
     {
         std::string fileName = m_ScreenMgr->FileChooser( "Create or Select a PNG File", "*.png", vsp::SAVE );
 
-        if( !fileName.empty() && glwin )
+        if ( !fileName.empty() )
         {
-            glwin->getGraphicEngine()->dumpScreenImage( fileName, veh->m_NewWidthValue.Get(), veh->m_NewHeightValue.Get(), veh->m_TransparentBGFlag.Get(), veh->m_AutoCropFlag.Get(), m_framebufferSupported, VSPGraphic::GraphicEngine::PNG );
+            if ( WebMirror::IsEnabled() )
+            {
+                WebMirror::RequestScreenshot( fileName, veh->m_NewWidthValue.Get(), veh->m_NewHeightValue.Get(), veh->m_TransparentBGFlag.Get(), veh->m_AutoCropFlag.Get() );
+            }
+            else if ( glwin )
+            {
+                glwin->getGraphicEngine()->dumpScreenImage( fileName, veh->m_NewWidthValue.Get(), veh->m_NewHeightValue.Get(), veh->m_TransparentBGFlag.Get(), veh->m_AutoCropFlag.Get(), m_framebufferSupported, VSPGraphic::GraphicEngine::PNG );
+            }
         }
     }
     m_ScreenMgr->SetUpdateFlag( true );

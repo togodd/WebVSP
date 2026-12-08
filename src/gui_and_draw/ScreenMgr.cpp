@@ -411,7 +411,7 @@ void ScreenMgr::APIHideScreens()
     // Mark that task has not been completed.
     m_TaskComplete = false;
 
-    if ( MainThreadIDMgr.IsCurrentThreadMain() )
+    if ( MainThreadIDMgr.IsCurrentThreadMain() || WebMirror::IsEnabled() )
     {
         // Simple main thread code path.
         APIHideScreensImplementation();
@@ -499,7 +499,7 @@ void ScreenMgr::APIHideScreen( int s )
     // Mark that task has not been completed.
     m_TaskComplete = false;
 
-    if ( MainThreadIDMgr.IsCurrentThreadMain() )
+    if ( MainThreadIDMgr.IsCurrentThreadMain() || WebMirror::IsEnabled() )
     {
         // Simple main thread code path.
         APIHideScreenImplementation( s );
@@ -557,7 +557,7 @@ void ScreenMgr::APIShowScreen( int s )
     // Mark that task has not been completed.
     m_TaskComplete = false;
 
-    if ( MainThreadIDMgr.IsCurrentThreadMain() )
+    if ( MainThreadIDMgr.IsCurrentThreadMain() || WebMirror::IsEnabled() )
     {
         printf( "ShowScreen main thread.\n" );
         // Simple main thread code path.
@@ -622,7 +622,7 @@ void ScreenMgr::APIUpdateGUI()
     // Mark that task has not been completed.
     m_TaskComplete = false;
 
-    if ( MainThreadIDMgr.IsCurrentThreadMain() )
+    if ( MainThreadIDMgr.IsCurrentThreadMain() || WebMirror::IsEnabled() )
     {
         // Simple main thread code path.
         APIUpdateGUIImplementation();
@@ -689,7 +689,7 @@ void ScreenMgr::APIScreenGrab( const string & fname, int w, int h, bool transpar
     // Mark that task has not been completed.
     m_TaskComplete = false;
 
-    if ( MainThreadIDMgr.IsCurrentThreadMain() )
+    if ( MainThreadIDMgr.IsCurrentThreadMain() || WebMirror::IsEnabled() )
     {
         // Simple main thread code path.
         APIScreenGrabImplementation( fname, w, h, transparentBG, autocrop );

@@ -1463,6 +1463,16 @@ void DetectActivePickMode( const vector< DrawObj* > &all, string &mode, vec3d &a
     }
 }
 
+static inline double FiniteOrZero( double v )
+{
+    return std::isfinite( v ) ? v : 0.0;
+}
+
+static inline bool IsFiniteVec3( const vec3d &v )
+{
+    return std::isfinite( v.x() ) && std::isfinite( v.y() ) && std::isfinite( v.z() );
+}
+
 string ViewStateJson()
 {
     State &st = S();
@@ -1473,11 +1483,71 @@ string ViewStateJson()
     string pick_mode = "none";
     vec3d anchor( 0, 0, 0 );
     bool has_anchor = false;
+    vector< string > bg3d_items;
     if ( main && main->GetGLWindow() )
     {
         vector< DrawObj* > all;
         main->GetGLWindow()->LoadAllDrawObjs( all );
         DetectActivePickMode( all, pick_mode, anchor, has_anchor );
+
+        for ( DrawObj *d : all )
+        {
+            if ( !d || !d->m_Visible || d->m_Screen != DrawObj::VSP_MAIN_SCREEN ) continue;
+            if ( d->m_Type != DrawObj::VSP_TEXTURED_MESH_FLAT &&
+                 d->m_Type != DrawObj::VSP_TEXTURED_MESH_FLAT_TRANSPARENT_BACK ) continue;
+            if ( d->m_GeomID.rfind( "BG3D_", 0 ) != 0 ) continue;
+            if ( d->m_PntMesh.empty() || d->m_PntMesh[0].size() < 2 ||
+                 d->m_PntMesh[0][0].size() < 2 || d->m_PntMesh[0][1].size() < 2 ) continue;
+            if ( d->m_TextureInfos.empty() || d->m_TextureInfos[0].FileName.empty() ) continue;
+
+            const vec3d &p00 = d->m_PntMesh[0][0][0];
+            const vec3d &p01 = d->m_PntMesh[0][0][1];
+            const vec3d &p10 = d->m_PntMesh[0][1][0];
+            const vec3d &p11 = d->m_PntMesh[0][1][1];
+            if ( !IsFiniteVec3( p00 ) || !IsFiniteVec3( p01 ) || !IsFiniteVec3( p10 ) || !IsFiniteVec3( p11 ) ) continue;
+
+            vec3d nvec( -1, 0, 0 );
+            if ( d->m_VisibleDirFlag && IsFiniteVec3( d->m_VisibleDir ) && d->m_VisibleDir.mag() > 1e-9 )
+            {
+                nvec = d->m_VisibleDir;
+                nvec.normalize();
+            }
+            else if ( !d->m_NormMesh.empty() && !d->m_NormMesh[0].empty() && !d->m_NormMesh[0][0].empty() &&
+                      IsFiniteVec3( d->m_NormMesh[0][0][0] ) )
+            {
+                nvec = d->m_NormMesh[0][0][0];
+                if ( nvec.mag() > 1e-9 ) nvec.normalize();
+            }
+            if ( !IsFiniteVec3( nvec ) ) nvec = vec3d( -1, 0, 0 );
+
+            char cbuf[512];
+            snprintf(
+                cbuf, sizeof( cbuf ),
+                "[[%.10g,%.10g,%.10g],[%.10g,%.10g,%.10g],[%.10g,%.10g,%.10g],[%.10g,%.10g,%.10g]]",
+                p01.x(), p01.y(), p01.z(),
+                p00.x(), p00.y(), p00.z(),
+                p10.x(), p10.y(), p10.z(),
+                p11.x(), p11.y(), p11.z()
+            );
+            char nbuf[128];
+            snprintf( nbuf, sizeof( nbuf ), "[%.10g,%.10g,%.10g]", nvec.x(), nvec.y(), nvec.z() );
+
+            const DrawObj::TextureInfo &ti = d->m_TextureInfos[0];
+            Obj bo;
+            bo.Str( "id", d->m_GeomID )
+              .Str( "file", ti.FileName )
+              .Str( "texId", ti.ID )
+              .Raw( "corners", cbuf )
+              .Raw( "normal", nbuf )
+              .Bool( "rear", d->m_Type == DrawObj::VSP_TEXTURED_MESH_FLAT )
+              .Bool( "visAlign", d->m_VisibleDirFlag )
+              .Num( "visTol", FiniteOrZero( d->m_VisTol ) )
+              .Int( "rot", ti.Rot )
+              .Bool( "flipLR", ti.FlipLR )
+              .Bool( "flipUD", ti.FlipUD )
+              .Bool( "autoTrans", ti.AutoTrans );
+            bg3d_items.push_back( bo.Done() );
+        }
     }
 
     // 6 ClippingMgr planes: [X>, X<, Y>, Y<, Z>, Z<]
@@ -1488,12 +1558,12 @@ string ViewStateJson()
         snprintf(
             cb, sizeof( cb ),
             "[[%d,%.10g],[%d,%.10g],[%d,%.10g],[%d,%.10g],[%d,%.10g],[%d,%.10g]]",
-            cm->m_XGTClipFlag() ? 1 : 0, cm->m_XGTClip(),
-            cm->m_XLTClipFlag() ? 1 : 0, cm->m_XLTClip(),
-            cm->m_YGTClipFlag() ? 1 : 0, cm->m_YGTClip(),
-            cm->m_YLTClipFlag() ? 1 : 0, cm->m_YLTClip(),
-            cm->m_ZGTClipFlag() ? 1 : 0, cm->m_ZGTClip(),
-            cm->m_ZLTClipFlag() ? 1 : 0, cm->m_ZLTClip()
+            cm->m_XGTClipFlag() ? 1 : 0, FiniteOrZero( cm->m_XGTClip() ),
+            cm->m_XLTClipFlag() ? 1 : 0, FiniteOrZero( cm->m_XLTClip() ),
+            cm->m_YGTClipFlag() ? 1 : 0, FiniteOrZero( cm->m_YGTClip() ),
+            cm->m_YLTClipFlag() ? 1 : 0, FiniteOrZero( cm->m_YLTClip() ),
+            cm->m_ZGTClipFlag() ? 1 : 0, FiniteOrZero( cm->m_ZGTClip() ),
+            cm->m_ZLTClipFlag() ? 1 : 0, FiniteOrZero( cm->m_ZLTClip() )
         );
         clip_arr = cb;
     }
@@ -1504,23 +1574,32 @@ string ViewStateJson()
     {
         if ( !lt ) continue;
         Obj lo;
-        lo.Bool( "a", lt->m_Active() ).Num( "x", lt->m_X() ).Num( "y", lt->m_Y() ).Num( "z", lt->m_Z() )
-          .Num( "amb", lt->m_Amb() ).Num( "diff", lt->m_Diff() ).Num( "spec", lt->m_Spec() );
+        lo.Bool( "a", lt->m_Active() ).Num( "x", FiniteOrZero( lt->m_X() ) ).Num( "y", FiniteOrZero( lt->m_Y() ) ).Num( "z", FiniteOrZero( lt->m_Z() ) )
+          .Num( "amb", FiniteOrZero( lt->m_Amb() ) ).Num( "diff", FiniteOrZero( lt->m_Diff() ) ).Num( "spec", FiniteOrZero( lt->m_Spec() ) );
         light_items.push_back( lo.Done() );
     }
 
     char vecbuf[128];
-    snprintf( vecbuf, sizeof( vecbuf ), "[%.10g,%.10g,%.10g]", veh->m_CORXValue(), veh->m_CORYValue(), veh->m_CORZValue() );
+    snprintf( vecbuf, sizeof( vecbuf ), "[%.10g,%.10g,%.10g]", FiniteOrZero( veh->m_CORXValue() ), FiniteOrZero( veh->m_CORYValue() ), FiniteOrZero( veh->m_CORZValue() ) );
     string cor_str = vecbuf;
 
-    snprintf( vecbuf, sizeof( vecbuf ), "[%.10g,%.10g,%.10g]", st.last_view_normal.x(), st.last_view_normal.y(), st.last_view_normal.z() );
+    snprintf( vecbuf, sizeof( vecbuf ), "[%.10g,%.10g]", FiniteOrZero( veh->m_PanXPosValue() ), FiniteOrZero( veh->m_PanYPosValue() ) );
+    string pan_str = vecbuf;
+
+    snprintf( vecbuf, sizeof( vecbuf ), "[%.10g,%.10g,%.10g]", FiniteOrZero( veh->m_XRotationValue() ), FiniteOrZero( veh->m_YRotationValue() ), FiniteOrZero( veh->m_ZRotationValue() ) );
+    string rot_str = vecbuf;
+
+    snprintf( vecbuf, sizeof( vecbuf ), "[%.10g,%.10g,%.10g]", FiniteOrZero( st.last_view_normal.x() ), FiniteOrZero( st.last_view_normal.y() ), FiniteOrZero( st.last_view_normal.z() ) );
     string vn_str = vecbuf;
 
     Obj o;
     o.Str( "t", "view_state" ).Raw( "clip", clip_arr ).Raw( "lights", JoinArray( light_items ) )
-     .Raw( "cor", cor_str ).Num( "axisLen", veh->m_AxisLength() )
+     .Raw( "cor", cor_str ).Num( "axisLen", FiniteOrZero( veh->m_AxisLength() ) )
+     .Raw( "pan", pan_str ).Num( "zoom", FiniteOrZero( veh->m_ZoomValue() ) ).Raw( "rot", rot_str )
+     .Num( "textSize", FiniteOrZero( veh->m_TextSize() ) )
+     .Raw( "bg3d", JoinArray( bg3d_items ) )
      .Str( "pickMode", pick_mode ).Raw( "viewNormal", vn_str ).Int( "viewNormalSeq", st.view_normal_seq );
-    if ( has_anchor )
+    if ( has_anchor && IsFiniteVec3( anchor ) )
     {
         snprintf( vecbuf, sizeof( vecbuf ), "[%.10g,%.10g,%.10g]", anchor.x(), anchor.y(), anchor.z() );
         o.Raw( "pickAnchor", vecbuf );
@@ -1657,6 +1736,33 @@ void ApplyEvent( const std::map< string, string > &ev )
     if ( op == "full" )
     {
         s.want_full = true;
+        return;
+    }
+
+    if ( op == "viewport_size" )
+    {
+        int nw = GetInt( ev, "w", 0 );
+        int nh = GetInt( ev, "h", 0 );
+        if ( nw >= 64 && nw <= 8192 && nh >= 64 && nh <= 8192 )
+        {
+            MainVSPScreen *main = s.mgr ? dynamic_cast< MainVSPScreen* >( s.mgr->GetScreen( vsp::VSP_MAIN_SCREEN ) ) : nullptr;
+            Vehicle *veh = VehicleMgr.GetVehicle();
+            if ( main && main->GetGLWindow() )
+            {
+                VSPGUI::VspGlWindow *glwin = main->GetGLWindow();
+                if ( glwin->w() != nw || glwin->h() != nh )
+                {
+                    glwin->size( nw, nh );
+                }
+            }
+            if ( veh )
+            {
+                bool was_dirty = veh->m_ViewDirty;
+                if ( veh->m_ViewportSizeXValue.Get() != nw ) veh->m_ViewportSizeXValue.Set( nw );
+                if ( veh->m_ViewportSizeYValue.Get() != nh ) veh->m_ViewportSizeYValue.Set( nh );
+                veh->m_ViewDirty = was_dirty;
+            }
+        }
         return;
     }
 
@@ -2223,4 +2329,15 @@ std::string WebMirror::FileChooser( const std::string &title, const std::string 
      .Int( "mode", mode ).Str( "preset", preset_fname ).Str( "dir", dir );
     Emit( o.Done() );
     return GetStr( WaitForDialog( seq ), "path" );
+}
+
+void WebMirror::RequestScreenshot( const std::string &path, int w, int h, bool transparent_bg, bool auto_crop )
+{
+    if ( path.empty() ) return;
+    int seq = NewDialogSeq();
+    Obj o;
+    o.Str( "t", "screenshot" ).Int( "seq", seq ).Str( "path", path )
+     .Int( "w", w ).Int( "h", h )
+     .Bool( "transparent", transparent_bg ).Bool( "autocrop", auto_crop );
+    Emit( o.Done() );
 }

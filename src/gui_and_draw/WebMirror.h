@@ -55,6 +55,9 @@ public:
     static void Message( const std::string &kind, const std::string &msg );
     static std::string FileChooser( const std::string &title, const std::string &filter, int mode,
                                     const std::string &preset_fname, const std::string &dir );
+
+    // Queue a browser WebGL screenshot capture to replace the stubbed offscreen FBO readback.
+    static void RequestScreenshot( const std::string &path, int w, int h, bool transparent_bg, bool auto_crop );
 };
 
 #endif // WEBMIRROR_H_
