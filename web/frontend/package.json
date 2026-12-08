@@ -12,7 +12,7 @@
     "typecheck": "tsc -b --pretty false",
     "check:cycles": "node scripts/build/check-module-cycles.mjs",
     "check:i18n": "node scripts/build/check-i18n.mjs",
-    "lint": "oxlint",
+    "lint": "oxlint --deny-warnings",
     "preview": "vite preview",
     "test:python-live": "python3 tests/python-live/run.py"
   },

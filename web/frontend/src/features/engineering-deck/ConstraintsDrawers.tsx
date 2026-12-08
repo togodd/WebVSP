@@ -1,7 +1,8 @@
 /** Inline Zero-AI Editors for Requirement Specs, Mission Profile, Load Cases, and External CSV Curves. */
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import type {
   LedgerLoadCase,
+  LedgerMission,
   LedgerMissionSegment,
   LedgerSpec,
   ProvenanceTag,
@@ -89,6 +90,92 @@ function parseFiniteOrNull(raw: string): number | null {
   return Number.isFinite(n) ? n : null
 }
 
+function initSpecFields(editingSpec: LedgerSpec | null | undefined, specCount: number, sys: UnitSystem) {
+  if (!editingSpec) {
+    return {
+      id: `req_mass_${specCount + 1}`,
+      name: 'MTOW Limit',
+      qty: 'mass',
+      lower: '',
+      upper: formatSiForInput(1200, 'kg', sys, 5),
+      hard: true,
+      source: 'user_input' as ProvenanceTag,
+      geomId: '',
+    }
+  }
+  return {
+    id: editingSpec.id,
+    name: editingSpec.name,
+    qty: editingSpec.quantity,
+    lower: editingSpec.lower != null ? formatSiForInput(editingSpec.lower, editingSpec.unit, sys, 6) : '',
+    upper: editingSpec.upper != null ? formatSiForInput(editingSpec.upper, editingSpec.unit, sys, 6) : '',
+    hard: editingSpec.hard,
+    source: editingSpec.source_tag ?? ('user_input' as ProvenanceTag),
+    geomId: editingSpec.geometry_id ?? '',
+  }
+}
+
+function initMissionFields(m: LedgerMission | null | undefined, sys: UnitSystem) {
+  if (!m) {
+    return {
+      name: 'Design Mission',
+      prop: 'electric' as const,
+      engine: 'piston' as const,
+      propEff: '0.80',
+      reserve: '0.15',
+      energyWh: '12000',
+      fuelKg: formatSiForInput(120, 'kg', sys, 5),
+      clMax: '1.5',
+      hoverDl: formatSiForInput(450, 'Pa', sys, 5),
+      figureOfMerit: '0.75',
+      tsfc: '',
+      bsfc: '0.30',
+      hybridRatio: '0.25',
+      segments: defaultSegments(),
+    }
+  }
+  const prop: 'electric' | 'fuel' | 'evtol' | 'hybrid' | 'unpowered' =
+    m.propulsion_type === 'electric' ||
+    m.propulsion_type === 'fuel' ||
+    m.propulsion_type === 'evtol' ||
+    m.propulsion_type === 'hybrid' ||
+    m.propulsion_type === 'unpowered'
+      ? m.propulsion_type
+      : 'electric'
+  const engine: 'piston' | 'turboprop' | 'jet' =
+    m.engine_type === 'piston' || m.engine_type === 'turboprop' || m.engine_type === 'jet'
+      ? m.engine_type
+      : 'piston'
+  return {
+    name: m.name || 'Design Mission',
+    prop,
+    engine,
+    propEff: typeof m.propulsive_efficiency === 'number' ? String(m.propulsive_efficiency) : '0.80',
+    reserve: typeof m.reserve_fraction === 'number' ? String(m.reserve_fraction) : '0.15',
+    energyWh: typeof m.energy_available_wh === 'number' ? String(m.energy_available_wh) : '12000',
+    fuelKg:
+      typeof m.fuel_available_kg === 'number'
+        ? formatSiForInput(m.fuel_available_kg, 'kg', sys, 5)
+        : formatSiForInput(120, 'kg', sys, 5),
+    clMax: typeof m.cl_max === 'number' ? String(m.cl_max) : '1.5',
+    hoverDl:
+      typeof m.hover_disk_loading_pa === 'number'
+        ? formatSiForInput(m.hover_disk_loading_pa, 'Pa', sys, 5)
+        : formatSiForInput(450, 'Pa', sys, 5),
+    figureOfMerit: typeof m.figure_of_merit === 'number' ? String(m.figure_of_merit) : '0.75',
+    tsfc: typeof m.tsfc_kg_n_hr === 'number' ? String(m.tsfc_kg_n_hr) : '',
+    bsfc: typeof m.bsfc_kg_kw_hr === 'number' ? String(m.bsfc_kg_kw_hr) : '0.30',
+    hybridRatio: typeof m.hybrid_power_ratio === 'number' ? String(m.hybrid_power_ratio) : '0.25',
+    segments: Array.isArray(m.segments) && m.segments.length > 0 ? m.segments : defaultSegments(),
+  }
+}
+
+function initLoadCaseDrafts(loadCases: LedgerLoadCase[] | null | undefined, sys: UnitSystem): LoadCaseDraft[] {
+  return Array.isArray(loadCases) && loadCases.length > 0
+    ? toLoadCaseDrafts(loadCases, sys)
+    : defaultLoadCases(sys)
+}
+
 export function ConstraintsDrawers({
   drawer,
   projectId,
@@ -110,34 +197,35 @@ export function ConstraintsDrawers({
   const unitSystem = useUnitStore((s) => s.system)
   const geoms = useStore((s) => s.tree?.geoms ?? [])
 
-  const prevUnitRef = useRef<UnitSystem>(unitSystem)
   const [formError, setFormError] = useState<string | null>(null)
 
-  const [specId, setSpecId] = useState('req_mass_1')
-  const [specName, setSpecName] = useState('MTOW Limit')
-  const [specQty, setSpecQty] = useState('mass')
-  const [specLower, setSpecLower] = useState('')
-  const [specUpper, setSpecUpper] = useState(() => formatSiForInput(1200, 'kg', unitSystem, 5))
-  const [specHard, setSpecHard] = useState(true)
-  const [specSource, setSpecSource] = useState<ProvenanceTag>('user_input')
-  const [specGeomId, setSpecGeomId] = useState('')
+  const [specId, setSpecId] = useState(() => initSpecFields(editingSpec, specs.length, unitSystem).id)
+  const [specName, setSpecName] = useState(() => initSpecFields(editingSpec, specs.length, unitSystem).name)
+  const [specQty, setSpecQty] = useState(() => initSpecFields(editingSpec, specs.length, unitSystem).qty)
+  const [specLower, setSpecLower] = useState(() => initSpecFields(editingSpec, specs.length, unitSystem).lower)
+  const [specUpper, setSpecUpper] = useState(() => initSpecFields(editingSpec, specs.length, unitSystem).upper)
+  const [specHard, setSpecHard] = useState(() => initSpecFields(editingSpec, specs.length, unitSystem).hard)
+  const [specSource, setSpecSource] = useState<ProvenanceTag>(() => initSpecFields(editingSpec, specs.length, unitSystem).source)
+  const [specGeomId, setSpecGeomId] = useState(() => initSpecFields(editingSpec, specs.length, unitSystem).geomId)
 
-  const [mName, setMName] = useState('Design Mission')
-  const [mProp, setMProp] = useState<'electric' | 'fuel' | 'evtol' | 'hybrid' | 'unpowered'>('electric')
-  const [mEngine, setMEngine] = useState<'piston' | 'turboprop' | 'jet'>('piston')
-  const [mPropEff, setMPropEff] = useState('0.80')
-  const [mReserve, setMReserve] = useState('0.15')
-  const [mEnergyWh, setMEnergyWh] = useState('12000')
-  const [mFuelKg, setMFuelKg] = useState(() => formatSiForInput(120, 'kg', unitSystem, 5))
-  const [mClMax, setMClMax] = useState('1.5')
-  const [mHoverDl, setMHoverDl] = useState(() => formatSiForInput(450, 'Pa', unitSystem, 5))
-  const [mFigureOfMerit, setMFigureOfMerit] = useState('0.75')
-  const [mTsfc, setMTsfc] = useState('')
-  const [mBsfc, setMBsfc] = useState('0.30')
-  const [mHybridRatio, setMHybridRatio] = useState('0.25')
-  const [mSegments, setMSegments] = useState<LedgerMissionSegment[]>(defaultSegments)
+  const [mName, setMName] = useState(() => initMissionFields(ledger?.mission, unitSystem).name)
+  const [mProp, setMProp] = useState<'electric' | 'fuel' | 'evtol' | 'hybrid' | 'unpowered'>(() => initMissionFields(ledger?.mission, unitSystem).prop)
+  const [mEngine, setMEngine] = useState<'piston' | 'turboprop' | 'jet'>(() => initMissionFields(ledger?.mission, unitSystem).engine)
+  const [mPropEff, setMPropEff] = useState(() => initMissionFields(ledger?.mission, unitSystem).propEff)
+  const [mReserve, setMReserve] = useState(() => initMissionFields(ledger?.mission, unitSystem).reserve)
+  const [mEnergyWh, setMEnergyWh] = useState(() => initMissionFields(ledger?.mission, unitSystem).energyWh)
+  const [mFuelKg, setMFuelKg] = useState(() => initMissionFields(ledger?.mission, unitSystem).fuelKg)
+  const [mClMax, setMClMax] = useState(() => initMissionFields(ledger?.mission, unitSystem).clMax)
+  const [mHoverDl, setMHoverDl] = useState(() => initMissionFields(ledger?.mission, unitSystem).hoverDl)
+  const [mFigureOfMerit, setMFigureOfMerit] = useState(() => initMissionFields(ledger?.mission, unitSystem).figureOfMerit)
+  const [mTsfc, setMTsfc] = useState(() => initMissionFields(ledger?.mission, unitSystem).tsfc)
+  const [mBsfc, setMBsfc] = useState(() => initMissionFields(ledger?.mission, unitSystem).bsfc)
+  const [mHybridRatio, setMHybridRatio] = useState(() => initMissionFields(ledger?.mission, unitSystem).hybridRatio)
+  const [mSegments, setMSegments] = useState<LedgerMissionSegment[]>(() => initMissionFields(ledger?.mission, unitSystem).segments)
 
-  const [loadCaseDrafts, setLoadCaseDrafts] = useState<LoadCaseDraft[]>(() => defaultLoadCases(unitSystem))
+  const [loadCaseDrafts, setLoadCaseDrafts] = useState<LoadCaseDraft[]>(() =>
+    initLoadCaseDrafts(ledger?.load_cases, unitSystem),
+  )
 
   const [csvName, setCsvName] = useState('wind_tunnel_polar')
   const [csvSource, setCsvSource] = useState('Engineer CSV Upload')
@@ -146,15 +234,19 @@ export function ConstraintsDrawers({
   const [csvText, setCsvText] = useState('Alpha,CL,CD\n0,0.12,0.024\n4,0.52,0.032\n8,0.90,0.056')
 
   // Clear inline validation error whenever drawer changes
-  useEffect(() => {
+  const formErrorKey = `${drawer}:${editingSpec?.id ?? ''}:${projectId ?? ''}`
+  const [prevFormErrorKey, setPrevFormErrorKey] = useState(formErrorKey)
+  if (formErrorKey !== prevFormErrorKey) {
+    setPrevFormErrorKey(formErrorKey)
     setFormError(null)
-  }, [drawer, editingSpec, projectId])
+  }
 
-  // Convert bare numeric strings in place when unitSystem toggles without wiping unsaved edits
-  useEffect(() => {
-    const prev = prevUnitRef.current
-    if (prev === unitSystem) return
-    prevUnitRef.current = unitSystem
+  // Convert bare numeric strings in place when unitSystem toggles without wiping unsaved edits.
+  // Ordered BEFORE hydration blocks so simultaneous project+unit switches never double-convert.
+  const [prevUnitSystem, setPrevUnitSystem] = useState<UnitSystem>(unitSystem)
+  if (unitSystem !== prevUnitSystem) {
+    const prev = prevUnitSystem
+    setPrevUnitSystem(unitSystem)
     const activeMetric = SPEC_METRICS.find((m) => m.qty === specQty) ?? SPEC_METRICS[0]
     setSpecLower((v) => convertInputString(v, activeMetric.unit, prev, unitSystem, 6))
     setSpecUpper((v) => convertInputString(v, activeMetric.unit, prev, unitSystem, 6))
@@ -167,100 +259,59 @@ export function ConstraintsDrawers({
         xText: convertInputString(r.xText, 'm', prev, unitSystem, 5),
       })),
     )
-  }, [unitSystem, specQty])
+  }
 
   // Hydrate or cleanly reset Spec drawer when editingSpec / projectId changes
-  useEffect(() => {
-    const sys = prevUnitRef.current
-    if (!editingSpec) {
-      setSpecId(`req_mass_${specs.length + 1}`)
-      setSpecName('MTOW Limit')
-      setSpecQty('mass')
-      setSpecLower('')
-      setSpecUpper(formatSiForInput(1200, 'kg', sys, 5))
-      setSpecHard(true)
-      setSpecSource('user_input')
-      setSpecGeomId('')
-      return
-    }
-    setSpecId(editingSpec.id)
-    setSpecName(editingSpec.name)
-    setSpecQty(editingSpec.quantity)
-    setSpecLower(editingSpec.lower != null ? formatSiForInput(editingSpec.lower, editingSpec.unit, sys, 6) : '')
-    setSpecUpper(editingSpec.upper != null ? formatSiForInput(editingSpec.upper, editingSpec.unit, sys, 6) : '')
-    setSpecHard(editingSpec.hard)
-    setSpecSource(editingSpec.source_tag ?? 'user_input')
-    setSpecGeomId(editingSpec.geometry_id ?? '')
-  }, [editingSpec, projectId]) // eslint-disable-line react-hooks/exhaustive-deps
+  const [prevSpecHydrate, setPrevSpecHydrate] = useState<{ spec: LedgerSpec | null | undefined; projectId: string | null }>({
+    spec: editingSpec,
+    projectId,
+  })
+  if (prevSpecHydrate.spec !== editingSpec || prevSpecHydrate.projectId !== projectId) {
+    setPrevSpecHydrate({ spec: editingSpec, projectId })
+    const next = initSpecFields(editingSpec, specs.length, unitSystem)
+    setSpecId(next.id)
+    setSpecName(next.name)
+    setSpecQty(next.qty)
+    setSpecLower(next.lower)
+    setSpecUpper(next.upper)
+    setSpecHard(next.hard)
+    setSpecSource(next.source)
+    setSpecGeomId(next.geomId)
+  }
 
   // Hydrate or cleanly reset Load Cases when project or ledger load_cases changes
-  useEffect(() => {
-    const sys = prevUnitRef.current
-    if (Array.isArray(ledger?.load_cases) && ledger.load_cases.length > 0) {
-      setLoadCaseDrafts(toLoadCaseDrafts(ledger.load_cases, sys))
-    } else {
-      setLoadCaseDrafts(defaultLoadCases(sys))
-    }
-  }, [projectId, ledger?.load_cases])
+  const [prevLoadCases, setPrevLoadCases] = useState<{ projectId: string | null; loadCases: LedgerLoadCase[] | undefined }>({
+    projectId,
+    loadCases: ledger?.load_cases,
+  })
+  if (prevLoadCases.projectId !== projectId || prevLoadCases.loadCases !== ledger?.load_cases) {
+    setPrevLoadCases({ projectId, loadCases: ledger?.load_cases })
+    setLoadCaseDrafts(initLoadCaseDrafts(ledger?.load_cases, unitSystem))
+  }
 
   // Hydrate or cleanly reset Mission when project or ledger mission changes
-  useEffect(() => {
-    const sys = prevUnitRef.current
-    const m = ledger?.mission
-    if (!m) {
-      setMName('Design Mission')
-      setMProp('electric')
-      setMEngine('piston')
-      setMPropEff('0.80')
-      setMReserve('0.15')
-      setMEnergyWh('12000')
-      setMFuelKg(formatSiForInput(120, 'kg', sys, 5))
-      setMClMax('1.5')
-      setMHoverDl(formatSiForInput(450, 'Pa', sys, 5))
-      setMFigureOfMerit('0.75')
-      setMTsfc('')
-      setMBsfc('0.30')
-      setMHybridRatio('0.25')
-      setMSegments(defaultSegments())
-      return
-    }
-    setMName(m.name || 'Design Mission')
-    if (
-      m.propulsion_type === 'electric' ||
-      m.propulsion_type === 'fuel' ||
-      m.propulsion_type === 'evtol' ||
-      m.propulsion_type === 'hybrid' ||
-      m.propulsion_type === 'unpowered'
-    ) {
-      setMProp(m.propulsion_type)
-    } else {
-      setMProp('electric')
-    }
-    setMEngine(
-      m.engine_type === 'piston' || m.engine_type === 'turboprop' || m.engine_type === 'jet'
-        ? m.engine_type
-        : 'piston',
-    )
-    setMPropEff(typeof m.propulsive_efficiency === 'number' ? String(m.propulsive_efficiency) : '0.80')
-    setMReserve(typeof m.reserve_fraction === 'number' ? String(m.reserve_fraction) : '0.15')
-    setMEnergyWh(typeof m.energy_available_wh === 'number' ? String(m.energy_available_wh) : '12000')
-    setMFuelKg(
-      typeof m.fuel_available_kg === 'number'
-        ? formatSiForInput(m.fuel_available_kg, 'kg', sys, 5)
-        : formatSiForInput(120, 'kg', sys, 5),
-    )
-    setMClMax(typeof m.cl_max === 'number' ? String(m.cl_max) : '1.5')
-    setMHoverDl(
-      typeof m.hover_disk_loading_pa === 'number'
-        ? formatSiForInput(m.hover_disk_loading_pa, 'Pa', sys, 5)
-        : formatSiForInput(450, 'Pa', sys, 5),
-    )
-    setMFigureOfMerit(typeof m.figure_of_merit === 'number' ? String(m.figure_of_merit) : '0.75')
-    setMTsfc(typeof m.tsfc_kg_n_hr === 'number' ? String(m.tsfc_kg_n_hr) : '')
-    setMBsfc(typeof m.bsfc_kg_kw_hr === 'number' ? String(m.bsfc_kg_kw_hr) : '0.30')
-    setMHybridRatio(typeof m.hybrid_power_ratio === 'number' ? String(m.hybrid_power_ratio) : '0.25')
-    setMSegments(Array.isArray(m.segments) && m.segments.length > 0 ? m.segments : defaultSegments())
-  }, [projectId, ledger?.mission])
+  const [prevMission, setPrevMission] = useState<{ projectId: string | null; mission: LedgerMission | null | undefined }>({
+    projectId,
+    mission: ledger?.mission,
+  })
+  if (prevMission.projectId !== projectId || prevMission.mission !== ledger?.mission) {
+    setPrevMission({ projectId, mission: ledger?.mission })
+    const next = initMissionFields(ledger?.mission, unitSystem)
+    setMName(next.name)
+    setMProp(next.prop)
+    setMEngine(next.engine)
+    setMPropEff(next.propEff)
+    setMReserve(next.reserve)
+    setMEnergyWh(next.energyWh)
+    setMFuelKg(next.fuelKg)
+    setMClMax(next.clMax)
+    setMHoverDl(next.hoverDl)
+    setMFigureOfMerit(next.figureOfMerit)
+    setMTsfc(next.tsfc)
+    setMBsfc(next.bsfc)
+    setMHybridRatio(next.hybridRatio)
+    setMSegments(next.segments)
+  }
 
   const handleAddSpec = async () => {
     if (!projectId) return

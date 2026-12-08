@@ -99,7 +99,7 @@ export function FloatingWindow({
     e.preventDefault()
     e.stopPropagation()
     e.currentTarget.setPointerCapture(e.pointerId)
-    sizing.current = { edge, x: e.clientX, y: e.clientY, w: win.w, h: win.h, px: pos.x, py: pos.y, sent: 0 }
+    sizing.current = { edge, x: e.clientX, y: e.clientY, w: win.w, h: win.h, px: pos.x, py: pos.y, sent: -Infinity }
   }
   const resizeTo = (e: React.PointerEvent, final: boolean) => {
     const r = sizing.current
@@ -127,7 +127,7 @@ export function FloatingWindow({
       position.current = next
       setPos(next)
     }
-    const now = performance.now()
+    const now = e.timeStamp
     if (final || now - r.sent > 50) {
       r.sent = now
       if (w !== win.w || h !== win.h) sendMirror({ op: 'resize', win: win.id, w, h })
@@ -208,15 +208,15 @@ useMirror.subscribe((s, prev) => {
  *  how long it took and how it ended. */
 function SolverTimer() {
   const { start, end, code } = useSolverRun()
-  const [, tick] = useState(0)
+  const [now, setNow] = useState(() => Date.now())
   useLocale((s) => s.locale)
   useEffect(() => {
     if (start === null || end !== null) return
-    const timer = window.setInterval(() => tick((n) => n + 1), 1000)
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
   }, [start, end])
   if (start === null) return null
-  const time = formatDuration((end ?? Date.now()) - start)
+  const time = formatDuration((end ?? now) - start)
   if (end === null) return <span className="solver-timer running" title={t('solver.runningTitle')}>{t('solver.running', { time })}</span>
   const how = code === null ? t('solver.unknown', { time }) : code === 0 ? t('solver.done', { time }) : code === 143 ? t('solver.stopped', { time }) : t('solver.failed', { time })
   return <span className={'solver-timer' + (code === 0 ? '' : ' failed')} title={t('solver.lastRun')}>{how}</span>

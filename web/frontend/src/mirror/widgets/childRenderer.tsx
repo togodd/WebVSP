@@ -1,10 +1,8 @@
-import { createContext, useContext, type ComponentType } from 'react'
+import { useContext } from 'react'
+import { ChildRenderer, type ChildProps } from './childRendererContext'
 
-export interface ChildProps { win: number; parent: number; px: number; py: number }
-export const ChildRenderer = createContext<ComponentType<ChildProps>>(() => null)
-
-/** Container widgets recurse through the renderer supplied by the root. */
+/** Container widgets recurse through the render callback supplied by the root. */
 export function RecursiveChildren(props: ChildProps) {
-  const Renderer = useContext(ChildRenderer)
-  return <Renderer {...props} />
+  const render = useContext(ChildRenderer)
+  return <>{render(props)}</>
 }

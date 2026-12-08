@@ -259,7 +259,7 @@ export function BlankMarkers({ o }: { o: GlDrawObj }) {
 }
 
 /** A draw object's lines as segment end points (strips and loops joined up). */
-export function segmentPoints(o: GlDrawObj): Vec3[] {
+function segmentPoints(o: GlDrawObj): Vec3[] {
   const p = o.p ?? []
   const n = p.length / 3
   const v = (i: number): Vec3 => [p[3 * i], p[3 * i + 1], p[3 * i + 2]]

@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentHttpError, fetchBoundedBytes } from '../agent/httpClient'
+import { normalizeImportName } from '../api/importStaging'
 import { checkedWorkspacePath, FS_ERRNO, WORKSPACE_ROOT, workspacePath } from '../api/workspacePath'
 import { base64ToBytes, bytesToBase64, sha256Hex } from './crypto'
 import { triggerBlobDownload, triggerBytesDownload } from './download'
+import { labelText, parseSymbol } from './fltkLabel'
 import { encodePacket, utf8ByteLength } from './packet'
 import { asRecord, isRecord } from './records'
 import { readStorage, writeStorage } from './storage'
@@ -182,5 +184,22 @@ describe('canonical frontend lib & workspacePath primitives', () => {
     }) as unknown as Response))
     await expect(fetchBoundedBytes('/api/x', 5, undefined, 'Too big')).rejects.toThrow('Too big')
     expect(cancel).toHaveBeenCalledTimes(1)
+  })
+
+  it('labelText/parseSymbol and normalizeImportName handle mnemonics, escapes, and control chars cleanly', () => {
+    expect(labelText('&File')).toBe('File')
+    expect(labelText('A && B')).toBe('A & B')
+    expect(labelText('&&&Next')).toBe('&Next')
+    expect(labelText('Trail&')).toBe('Trail&')
+    expect(labelText('@@raw')).toBe('@raw')
+    expect(parseSymbol('@2>>')).toMatchObject({ glyph: '\u25B6\u25B6', rotate: -270 })
+    expect(labelText('@2>>')).toBe('\u25B6\u25B6')
+
+    expect(normalizeImportName('wing_v1.vsp3')).toBe('wing_v1.vsp3')
+    expect(() => normalizeImportName('bad\x00name')).toThrow(TypeError)
+    expect(() => normalizeImportName('bad\x1fname')).toThrow(TypeError)
+    expect(() => normalizeImportName('bad\x7fname')).toThrow(TypeError)
+    expect(() => normalizeImportName('a/b')).toThrow(TypeError)
+    expect(() => normalizeImportName('a:b')).toThrow(TypeError)
   })
 })

@@ -105,10 +105,16 @@ export function SettingsModal() {
     setProvApiKey('')
   }
 
+  const [statusScope, setStatusScope] = useState(`${open}:${connected}:${projectId ?? ''}`)
+  const nextScope = `${open}:${connected}:${projectId ?? ''}`
+  if (nextScope !== statusScope) {
+    setStatusScope(nextScope)
+    if (open && connected && status) setStatus('')
+  }
+
   useEffect(() => {
     if (!open || !connected) return
     let active = true
-    setStatus('')
     void agent3
       .providers()
       .then((list) => {

@@ -28,6 +28,8 @@ interface InspectCacheEntry {
   truncated: boolean
 }
 
+const EMPTY_PARM_ITEMS: NativeParmItem[] = []
+
 const PRIMARY_GROUPS = new Map<string, number>([
   ['WingGeom', 0],
   ['Design', 1],
@@ -158,69 +160,60 @@ export function PinParamPicker() {
 
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
-  const [debouncedQuery, setDebouncedQuery] = useState('')
-  const [loading, setLoading] = useState(false)
-  const [items, setItems] = useState<NativeParmItem[]>([])
-  const [truncated, setTruncated] = useState(false)
+  const [debouncedState, setDebouncedState] = useState<{ scope: string; value: string }>({
+    scope: '',
+    value: '',
+  })
+  const [fetched, setFetched] = useState<{ key: string; entry: InspectCacheEntry } | null>(null)
 
   const targetGeomId = selectedId ?? tree?.active?.[0] ?? tree?.geoms?.[0]?.id ?? null
   const targetGeom = targetGeomId ? geomsById[targetGeomId] : null
   const pinCount = Object.keys(pinned).length
   const epochKey = tree?.modelEpoch ?? 'none'
+  const geomScope = `${epochKey}:${targetGeomId ?? ''}`
   const baseKey = targetGeomId ? `${epochKey}:${targetGeomId}:${tree?.rev ?? 0}:${valuesRev}:` : ''
+  const baseCached = baseKey ? parmListCache.get(baseKey) : undefined
+  const baseEntry = baseCached ?? (baseKey && fetched?.key === baseKey ? fetched.entry : undefined)
+  const truncated = baseEntry?.truncated ?? false
 
-  useEffect(() => {
-    setTruncated(false)
-    setDebouncedQuery('')
-  }, [targetGeomId, epochKey])
+  const trimmedQuery = query.trim().toLowerCase()
+  const needsServerQuery = Boolean(trimmedQuery && !(baseCached && !baseCached.truncated))
+  const debouncedQuery =
+    needsServerQuery && debouncedState.scope === geomScope ? debouncedState.value : ''
 
   // Debounce server-side query ONLY when initial unfiltered page was truncated
   useEffect(() => {
-    const trimmed = query.trim().toLowerCase()
-    if (!trimmed) {
-      setDebouncedQuery('')
-      return
-    }
-    const baseCached = baseKey ? parmListCache.get(baseKey) : undefined
-    if (baseCached && !baseCached.truncated) {
-      setDebouncedQuery('')
-      return
-    }
-    const timer = window.setTimeout(() => setDebouncedQuery(trimmed), 180)
+    if (!needsServerQuery) return
+    const timer = window.setTimeout(
+      () => setDebouncedState({ scope: geomScope, value: trimmedQuery }),
+      180,
+    )
     return () => window.clearTimeout(timer)
-  }, [query, baseKey])
+  }, [needsServerQuery, geomScope, trimmedQuery])
 
   const effectiveQuery = truncated ? debouncedQuery : ''
   const cacheKey = targetGeomId ? `${baseKey}${effectiveQuery}` : ''
+  const cachedEntry = cacheKey ? parmListCache.get(cacheKey) : undefined
+  const activeEntry = cachedEntry ?? (cacheKey && fetched?.key === cacheKey ? fetched.entry : undefined)
+  const items = activeEntry?.items ?? EMPTY_PARM_ITEMS
+  const loading = open && Boolean(targetGeomId) && !activeEntry
 
   useEffect(() => {
-    if (!open || !targetGeomId) return
-    const cached = parmListCache.get(cacheKey)
-    if (cached) {
-      setItems(cached.items)
-      setTruncated((prev) => (effectiveQuery === '' ? cached.truncated : prev))
-      setLoading(false)
-      return
-    }
+    if (!open || !targetGeomId || cachedEntry) return
     let active = true
-    setLoading(true)
     void fetchGeomParmsBatched(targetGeomId, effectiveQuery, () => active)
       .then((next) => {
         if (!active) return
         cachePut(cacheKey, next)
-        setItems(next.items)
-        if (effectiveQuery === '') setTruncated(next.truncated)
+        setFetched({ key: cacheKey, entry: next })
       })
       .catch(() => {
-        if (active) setItems([])
-      })
-      .finally(() => {
-        if (active) setLoading(false)
+        if (active) setFetched({ key: cacheKey, entry: { items: [], truncated: false } })
       })
     return () => {
       active = false
     }
-  }, [open, targetGeomId, cacheKey, effectiveQuery])
+  }, [open, targetGeomId, cacheKey, effectiveQuery, cachedEntry])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()

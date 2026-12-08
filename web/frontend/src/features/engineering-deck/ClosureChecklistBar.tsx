@@ -5,7 +5,7 @@
  * - Honest applicability warning banner when a configuration is outside validated scope
  *   (e.g. glider, helicopter, airship, hybrid, supersonic M >= 1.0).
  */
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useAgent } from '../../agent/store'
 import type {
   ClosureState,
@@ -81,11 +81,14 @@ export function ClosureChecklistBar() {
   const profProp = profile?.propulsion_type
   const profMach = profile?.cruise_mach
 
-  useEffect(() => {
+  const profKey = `${profClass ?? ''}|${profProp ?? ''}|${profMach ?? ''}`
+  const [prevProfKey, setPrevProfKey] = useState(profKey)
+  if (profKey !== prevProfKey) {
+    setPrevProfKey(profKey)
     if (profClass) setAcClass(profClass)
     if (profProp) setPropType(profProp)
     if (typeof profMach === 'number') setCruiseMach(String(profMach))
-  }, [profClass, profProp, profMach])
+  }
 
   const handleSaveProfile = async () => {
     if (!projectId) return

@@ -60,6 +60,11 @@ const FORMAT_OPTIONS: Array<{
 export function CadExportModal() {
   const open = useLayoutStore((s) => s.cadExportOpen)
   const setOpen = useLayoutStore((s) => s.setCadExportOpen)
+  if (!open) return null
+  return <CadExportModalBody setOpen={setOpen} />
+}
+
+function CadExportModalBody({ setOpen }: { setOpen: (open: boolean) => void }) {
   const locale = useLocale((s) => s.locale)
   const t = useT()
   const tree = useStore((s) => s.tree)
@@ -76,9 +81,15 @@ export function CadExportModal() {
     ...DEFAULT_CAD_EXPORT_OPTIONS,
     len_unit: unitSystem === 'imperial' ? 'ft' : 'm',
   }))
+  const [prevUnitSystem, setPrevUnitSystem] = useState(unitSystem)
+  if (unitSystem !== prevUnitSystem) {
+    setPrevUnitSystem(unitSystem)
+    setOptions((prev) => ({ ...prev, len_unit: unitSystem === 'imperial' ? 'ft' : 'm' }))
+  }
   const [saveToWorkspace, setSaveToWorkspace] = useState<boolean>(false)
   const [busy, setBusy] = useState(false)
-  const [elapsedSec, setElapsedSec] = useState(0)
+  const [startedAt, setStartedAt] = useState<number | null>(null)
+  const [nowMs, setNowMs] = useState(() => Date.now())
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<CadExportResult | null>(null)
   const abortRef = useRef<AbortController | null>(null)
@@ -87,36 +98,24 @@ export function CadExportModal() {
     (tree?.fileName || 'aircraft').split(/[\\/]/).pop()?.replace(/\.vsp3$/i, '') || 'aircraft'
 
   useEffect(() => {
-    if (!open) return
-    setError(null)
-    setResult(null)
-    setOptions((prev) => ({
-      ...prev,
-      len_unit: unitSystem === 'imperial' ? 'ft' : 'm',
-    }))
     void refreshHealth()
-  }, [open, unitSystem, refreshHealth])
+  }, [refreshHealth])
 
   useEffect(() => {
-    if (!open) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !busy) setOpen(false)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [open, busy, setOpen])
+  }, [busy, setOpen])
 
   useEffect(() => {
-    if (!busy) {
-      setElapsedSec(0)
-      return
-    }
-    const start = Date.now()
-    const timer = window.setInterval(() => setElapsedSec(Math.floor((Date.now() - start) / 1000)), 500)
+    if (!busy) return
+    const timer = window.setInterval(() => setNowMs(Date.now()), 500)
     return () => window.clearInterval(timer)
   }, [busy])
 
-  if (!open) return null
+  const elapsedSec = busy && startedAt !== null ? Math.max(0, Math.floor((nowMs - startedAt) / 1000)) : 0
 
   const effectiveStem = fileStem || defaultStem
 
@@ -146,6 +145,9 @@ export function CadExportModal() {
       label: t('export.taskLabel', { format: format.toUpperCase() }),
       cancel: () => controller.abort(),
     })
+    const now = Date.now()
+    setStartedAt(now)
+    setNowMs(now)
     setBusy(true)
     try {
       const res = await runCadExport({
@@ -172,6 +174,7 @@ export function CadExportModal() {
       abortRef.current = null
       useTaskStore.getState().finishTask(taskId)
       setBusy(false)
+      setStartedAt(null)
     }
   }
 

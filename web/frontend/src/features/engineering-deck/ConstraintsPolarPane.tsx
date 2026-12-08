@@ -52,41 +52,42 @@ export function ConstraintsPolarPane() {
 
   const [drawer, setDrawer] = useState<ConstraintsDrawerKind>('none')
   const [editingSpec, setEditingSpec] = useState<LedgerSpec | null>(null)
-  const [sidecarPolar, setSidecarPolar] = useState<Polar | null>(null)
-  const [historyCases, setHistoryCases] = useState<HistoryCase[]>([])
+  const [polarResult, setPolarResult] = useState<{ key: string; polar: Polar | null }>({ key: '', polar: null })
+  const [historyResult, setHistoryResult] = useState<{ key: string; cases: HistoryCase[] }>({ key: '', cases: [] })
 
   const polarRef = ledger?.buildup?.polar_artifact_ref ?? null
   const historyRef = ledger?.buildup?.history_artifact_ref ?? null
+  const polarKey = projectId && polarRef ? `${projectId}:${polarRef}` : ''
+  const historyKey = projectId && historyRef ? `${projectId}:${historyRef}` : ''
   useEffect(() => {
     let cancelled = false
-    if (!projectId || !polarRef) {
-      setSidecarPolar(null)
-    } else {
+    if (projectId && polarRef) {
       agentFetch(artifactRawPath(projectId, polarRef), { cache: 'no-store' })
         .then((r) => (r.ok ? r.text() : ''))
         .then((txt) => {
-          if (!cancelled) setSidecarPolar(txt ? parsePolar(txt) : null)
+          if (!cancelled) setPolarResult({ key: polarKey, polar: txt ? parsePolar(txt) : null })
         })
         .catch(() => {
-          if (!cancelled) setSidecarPolar(null)
+          if (!cancelled) setPolarResult({ key: polarKey, polar: null })
         })
     }
-    if (!projectId || !historyRef) {
-      setHistoryCases([])
-    } else {
+    if (projectId && historyRef) {
       agentFetch(artifactRawPath(projectId, historyRef), { cache: 'no-store' })
         .then((r) => (r.ok ? r.text() : ''))
         .then((txt) => {
-          if (!cancelled) setHistoryCases(txt ? parseHistory(txt) : [])
+          if (!cancelled) setHistoryResult({ key: historyKey, cases: txt ? parseHistory(txt) : [] })
         })
         .catch(() => {
-          if (!cancelled) setHistoryCases([])
+          if (!cancelled) setHistoryResult({ key: historyKey, cases: [] })
         })
     }
     return () => {
       cancelled = true
     }
-  }, [projectId, polarRef, historyRef])
+  }, [projectId, polarRef, historyRef, polarKey, historyKey])
+
+  const sidecarPolar = polarKey && polarResult.key === polarKey ? polarResult.polar : null
+  const historyCases = historyKey && historyResult.key === historyKey ? historyResult.cases : []
 
   const polar = viewerPolar ?? sidecarPolar
   const hasManualDrift = Boolean(

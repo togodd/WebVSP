@@ -1,5 +1,5 @@
 /** Non-AI Cross-Configuration Conceptual Performance Input Form & Reference Aircraft Presets. */
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useAgent } from '../../agent/store'
 import type { VehicleClass, VehiclePropulsion } from '../../agent/transport/ledgerClient'
 import { Button } from '../../design-system/primitives'
@@ -25,9 +25,23 @@ export function PerformanceFormCard() {
   const [oewKg, setOewKg] = useState('757')
   const [maxPayloadKg, setMaxPayloadKg] = useState('256')
   const [maxEnergyKg, setMaxEnergyKg] = useState('144')
-  const [srefM2, setSrefM2] = useState('16.2')
-  const [aspectRatio, setAspectRatio] = useState('7.32')
-  const [cd0, setCd0] = useState('0.032')
+  const [srefM2, setSrefM2] = useState(() =>
+    buildupRef?.sref && Number.isFinite(buildupRef.sref)
+      ? Number(buildupRef.sref.toPrecision(4)).toString()
+      : '16.2',
+  )
+  const [aspectRatio, setAspectRatio] = useState(() => {
+    if (buildupRef?.sref && Number.isFinite(buildupRef.sref) && buildupRef.bref) {
+      const ar = (buildupRef.bref * buildupRef.bref) / Math.max(1e-6, buildupRef.sref)
+      return Number(ar.toPrecision(3)).toString()
+    }
+    return '7.32'
+  })
+  const [cd0, setCd0] = useState(() =>
+    buildupDrag?.parasite && Number.isFinite(buildupDrag.parasite)
+      ? Number(buildupDrag.parasite.toPrecision(4)).toString()
+      : '0.032',
+  )
   const [oswaldE, setOswaldE] = useState('0.78')
   const [clMax, setClMax] = useState('1.5')
   const [twSl, setTwSl] = useState('0.28')
@@ -50,12 +64,18 @@ export function PerformanceFormCard() {
 
   const profClass = profile?.aircraft_class
   const profProp = profile?.propulsion_type
-  useEffect(() => {
+  const profKey = `${profClass ?? ''}|${profProp ?? ''}`
+  const [prevProfKey, setPrevProfKey] = useState(profKey)
+  if (profKey !== prevProfKey) {
+    setPrevProfKey(profKey)
     if (profClass) setAcClass(profClass)
     if (profProp) setPropType(profProp)
-  }, [profClass, profProp])
+  }
 
-  useEffect(() => {
+  const buildupKey = `${buildupRef?.sref ?? ''}|${buildupRef?.bref ?? ''}|${buildupDrag?.parasite ?? ''}`
+  const [prevBuildupKey, setPrevBuildupKey] = useState(buildupKey)
+  if (buildupKey !== prevBuildupKey) {
+    setPrevBuildupKey(buildupKey)
     if (buildupRef?.sref && Number.isFinite(buildupRef.sref)) {
       setSrefM2(Number(buildupRef.sref.toPrecision(4)).toString())
       if (buildupRef.bref) {
@@ -66,7 +86,7 @@ export function PerformanceFormCard() {
     if (buildupDrag?.parasite && Number.isFinite(buildupDrag.parasite)) {
       setCd0(Number(buildupDrag.parasite.toPrecision(4)).toString())
     }
-  }, [buildupRef?.sref, buildupRef?.bref, buildupDrag?.parasite])
+  }
 
   const applyPreset = (kind: 'c172' | 'ask21' | 'r44' | 'hybrid' | 'f5e') => {
     if (kind === 'c172') {

@@ -1,38 +1,38 @@
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
-import { useContext,useEffect,useMemo,useState } from 'react'
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { api } from '../api/client'
-import { decodeMesh,gridLineIndices,type SurfaceCopy } from '../api/mesh'
+import { decodeMesh, gridLineIndices, type SurfaceCopy } from '../api/mesh'
 import { useMirror } from '../mirror/store'
 import { useStore } from '../store'
 import { useClippingPlanes } from './clipping'
-import { isToggleClick,PaneViewContext } from './paneContext'
-import { previewMatrix,usePreview } from './transform'
+import { isToggleClick, PaneViewContext } from './paneContext'
+import { previewMatrix, usePreview } from './transformStore'
 
 /** Opacity of disks (propellers in disk mode) when shaded. */
-export const DISK_ALPHA = 0.25
+const DISK_ALPHA = 0.25
 
-export const SHADE = new THREE.Color('#a6a6a6')
+const SHADE = new THREE.Color('#a6a6a6')
 
-export const SHADE_SEL = new THREE.Color('#dedede')
+const SHADE_SEL = new THREE.Color('#dedede')
 
-export const LINE_ON_SHADE = new THREE.Color('#202020')
+const LINE_ON_SHADE = new THREE.Color('#202020')
 
-export const LINE_WIRE = new THREE.Color('#8f8f8f')
+const LINE_WIRE = new THREE.Color('#8f8f8f')
 
-export const LINE_SEL = new THREE.Color('#f2f2f2')
+const LINE_SEL = new THREE.Color('#f2f2f2')
 
 /** The outline (OpenVSP's feature lines): black and 1 px, like the desktop's. */
-export const OUTLINE_COLOR = '#000000'
+const OUTLINE_COLOR = '#000000'
 
-export const OUTLINE_WIDTH = 1
+const OUTLINE_WIDTH = 1
 
 /** A geom's mesh fetched once for the panes asking for it together (the same revision, within
  *  a moment of each other); asked again later, it's fetched fresh, so a pane never gets one
  *  that's out of date (a reopened model reuses its geoms' IDs, and revisions start over). */
-export const meshFetches = new Map<string, { rev: number; at: number; buf: Promise<ArrayBuffer> }>()
+const meshFetches = new Map<string, { rev: number; at: number; buf: Promise<ArrayBuffer> }>()
 
-export function fetchMesh(id: string, rev: number) {
+function fetchMesh(id: string, rev: number) {
   const have = meshFetches.get(id)
   if (have && have.rev === rev && performance.now() - have.at < 2000) return have.buf
   const buf = api.mesh(id)
@@ -87,7 +87,7 @@ function FeatureLines({ points, matrix, material }: {
 
 /** The map from each OpenVSP surface's original onto it (undefined for an original): its
  *  transform times the inverse of the original's. */
-export function copyMaps(copies: SurfaceCopy[] | undefined): (THREE.Matrix4 | undefined)[] {
+function copyMaps(copies: SurfaceCopy[] | undefined): (THREE.Matrix4 | undefined)[] {
   return (copies ?? []).map((c, k) => {
     const o = copies![c.original]
     if (c.original === k || !o) return undefined
@@ -95,7 +95,7 @@ export function copyMaps(copies: SurfaceCopy[] | undefined): (THREE.Matrix4 | un
   })
 }
 
-export function buildGeometry(buf: ArrayBuffer): Built {
+function buildGeometry(buf: ArrayBuffer): Built {
   const decoded = decodeMesh(buf)
   const maps = copyMaps(decoded.copies)
   const symmOfDrawn = new Map<number, THREE.Matrix4 | undefined>()
@@ -130,6 +130,21 @@ export function buildGeometry(buf: ArrayBuffer): Built {
   }
 }
 
+function applyWireOpacity(
+  lineMat: THREE.LineBasicMaterial,
+  tagMats: Array<{ line: THREE.LineBasicMaterial } | null>,
+  opacity: number,
+) {
+  const visible = opacity > 0.02
+  lineMat.opacity = opacity
+  lineMat.visible = visible
+  for (const m of tagMats) {
+    if (!m) continue
+    m.line.opacity = opacity
+    m.line.visible = visible
+  }
+}
+
 export function GeomMesh({ id }: { id: string }) {
   const invalidate = useThree((state) => state.invalidate)
   const paneView = useContext(PaneViewContext)
@@ -145,15 +160,19 @@ export function GeomMesh({ id }: { id: string }) {
   const matrix = useMemo(() => previewMatrix(preview, id, new THREE.Matrix4()), [preview, id])
   // A symmetric copy follows the move mirrored (or turned) like OpenVSP will place it: the
   // preview conjugated by the map from its original onto it.
-  const forCopy = useMemo(() => {
-    const cache = new Map<THREE.Matrix4 | undefined, THREE.Matrix4>()
-    return (symm?: THREE.Matrix4) => {
-      if (!symm || !preview) return matrix
-      let m = cache.get(symm)
-      if (!m) cache.set(symm, (m = symm.clone().multiply(matrix).multiply(symm.clone().invert())))
-      return m
+  const copyMatrices = useMemo(() => {
+    const map = new Map<THREE.Matrix4, THREE.Matrix4>()
+    if (!preview || !built) return map
+    const add = (symm?: THREE.Matrix4) => {
+      if (symm && !map.has(symm)) {
+        map.set(symm, symm.clone().multiply(matrix).multiply(symm.clone().invert()))
+      }
     }
-  }, [matrix, preview])
+    for (const s of built.surfaces) add(s.symm)
+    for (const g of built.outline) add(g.symm)
+    return map
+  }, [built, matrix, preview])
+  const forCopy = (symm?: THREE.Matrix4) => (symm ? (copyMatrices.get(symm) ?? matrix) : matrix)
 
   useEffect(() => {
     let cancelled = false
@@ -236,42 +255,43 @@ export function GeomMesh({ id }: { id: string }) {
   useEffect(() => {
     if (built) invalidate()
   }, [built, invalidate])
-  useEffect(() => {
-    invalidate()
-  }, [invalidate, matrix, mode, paneView.wireFade, preview, selected])
+  const frameMatsRef = useRef<{
+    lineMat: THREE.LineBasicMaterial
+    tagMats: Array<{ color: THREE.Color; shade: THREE.MeshStandardMaterial; line: THREE.LineBasicMaterial } | null>
+  }>({ lineMat, tagMats })
 
-  if (mode === 'hidden') {
-    // Hidden-line: surfaces in the background color occlude the lines behind them.
-    shadeMat.color.set('#161616')
-    shadeMat.emissive.set('#161616')
-  } else {
-    shadeMat.color.copy(selected ? SHADE_SEL : SHADE)
-    shadeMat.emissive.set(selected ? '#262626' : '#000000')
-  }
-  lineMat.color.copy(selected ? LINE_SEL : mode === 'shaded' ? LINE_ON_SHADE : LINE_WIRE)
-  diskMat.color.copy(shadeMat.color)
-  diskMat.emissive.copy(shadeMat.emissive)
-  for (const m of tagMats) {
-    if (!m) continue
-    // Like the desktop's tag colours: shaded in a tint of the colour, edges in the colour.
-    m.shade.color.copy(shadeMat.color)
-    m.shade.emissive.copy(shadeMat.emissive)
-    if (mode !== 'hidden') m.shade.color.lerp(m.color, selected ? 0.5 : 0.6)
-    m.line.color.copy(mode === 'shaded' ? lineMat.color : m.color)
-    if (selected && mode !== 'shaded') m.line.color.lerp(LINE_SEL, 0.35)
-  }
+  useLayoutEffect(() => {
+    frameMatsRef.current = { lineMat, tagMats }
+    if (mode === 'hidden') {
+      // Hidden-line: surfaces in the background color occlude the lines behind them.
+      shadeMat.color.set('#161616')
+      shadeMat.emissive.set('#161616')
+    } else {
+      shadeMat.color.copy(selected ? SHADE_SEL : SHADE)
+      shadeMat.emissive.set(selected ? '#262626' : '#000000')
+    }
+    lineMat.color.copy(selected ? LINE_SEL : mode === 'shaded' ? LINE_ON_SHADE : LINE_WIRE)
+    diskMat.color.copy(shadeMat.color)
+    diskMat.emissive.copy(shadeMat.emissive)
+    for (const m of tagMats) {
+      if (!m) continue
+      // Like the desktop's tag colours: shaded in a tint of the colour, edges in the colour.
+      m.shade.color.copy(shadeMat.color)
+      m.shade.emissive.copy(shadeMat.emissive)
+      if (mode !== 'hidden') m.shade.color.lerp(m.color, selected ? 0.5 : 0.6)
+      m.line.color.copy(mode === 'shaded' ? lineMat.color : m.color)
+      if (selected && mode !== 'shaded') m.line.color.lerp(LINE_SEL, 0.35)
+    }
+    invalidate()
+  }, [mode, selected, shadeMat, lineMat, diskMat, tagMats, matrix, preview, invalidate])
+
   useFrame(() => {
     // Pure wire mode keeps its lines; over shading they fade out as the model gets small.
     // Shaded geoms show their wireframe only when selected, as in the FLTK view.
+    const { lineMat: activeLineMat, tagMats: activeTagMats } = frameMatsRef.current
     const base = mode === 'shaded' ? (selected ? 0.9 : 0) : 1
-    const fade = mode === 'shaded' ? paneView.wireFade : 1
-    lineMat.opacity = base * fade
-    lineMat.visible = lineMat.opacity > 0.02
-    for (const m of tagMats) {
-      if (!m) continue
-      m.line.opacity = lineMat.opacity
-      m.line.visible = lineMat.visible
-    }
+    const fade = mode === 'shaded' ? paneView.getWireFade() : 1
+    applyWireOpacity(activeLineMat, activeTagMats, base * fade)
   })
 
   const onClick = (e: ThreeEvent<MouseEvent>) => {

@@ -1,5 +1,5 @@
 /** Pure-SVG 2D Parameter Sweep Carpet Plot (MTOW vs staggered X/Y iso-lines). */
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { convertFromSi, displayUnit, useUnitStore } from '../../../domain/units/unitSystem'
 import { useT, type I18nKey } from '../../../i18n'
 import type { LedgerParameterSweep, LedgerParameterSweepCell } from '../../../agent/transport/ledgerClient'
@@ -27,11 +27,11 @@ export function CarpetPlotSvg({
   const t = useT()
   const unitSystem = useUnitStore((s) => s.system)
   const massU = displayUnit('kg', unitSystem)
-  const [hovered, setHovered] = useState<LedgerParameterSweepCell | null>(null)
-
-  useEffect(() => {
-    setHovered(null)
-  }, [sweep])
+  const [hoveredState, setHoveredState] = useState<{
+    sweep: LedgerParameterSweep
+    cell: LedgerParameterSweepCell
+  } | null>(null)
+  const hovered = hoveredState?.sweep === sweep ? hoveredState.cell : null
 
   const grid = sweep.grid ?? []
   const nx = sweep.x_values?.length ?? 0
@@ -182,10 +182,10 @@ export function CarpetPlotSvg({
               strokeWidth={isBest ? 1.2 : 0.7}
               tabIndex={0}
               style={{ cursor: 'pointer' }}
-              onMouseEnter={() => setHovered(it.cell)}
-              onMouseLeave={() => setHovered(null)}
-              onFocus={() => setHovered(it.cell)}
-              onBlur={() => setHovered(null)}
+              onMouseEnter={() => setHoveredState({ sweep, cell: it.cell })}
+              onMouseLeave={() => setHoveredState(null)}
+              onFocus={() => setHoveredState({ sweep, cell: it.cell })}
+              onBlur={() => setHoveredState(null)}
             >
               <title>{tip}</title>
             </circle>

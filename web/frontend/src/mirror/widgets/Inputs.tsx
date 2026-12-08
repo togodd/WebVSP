@@ -1,7 +1,8 @@
 import { useEffect,useRef,useState } from 'react'
 import { sendMirror } from '../store'
 import type { MWidget } from '../types'
-import { InnerLabel,OutsideLabel,useThrottledSet } from './shared'
+import { InnerLabel, OutsideLabel } from './shared'
+import { useThrottledSet } from './widgetUtils'
 
 export function InputBody({ w }: { w: MWidget }) {
   // A rename popup (the engine says which input it is) reads like the row's label and takes the
@@ -23,7 +24,9 @@ export function InputBody({ w }: { w: MWidget }) {
     else if (force && inTree) sendMirror({ op: 'set', id: w.id, v: value })
   }
   const latest = useRef(commit)
-  latest.current = commit
+  useEffect(() => {
+    latest.current = commit
+  })
   // A rename popup takes the keyboard as it opens (FLTK gives it focus too), so typing goes
   // straight into it. It unmounts while closed, so this runs again on each opening.
   useEffect(() => {

@@ -79,6 +79,12 @@ export function DeckToolDrawers({
     return n
   }
 
+  const nativeCd0 = ledger?.buildup?.drag?.parasite
+  const initialNativeCd0 =
+    typeof nativeCd0 === 'number' && Number.isFinite(nativeCd0) && nativeCd0 > 0
+      ? Number(nativeCd0.toPrecision(4)).toString()
+      : null
+
   const [afName, setAfName] = useState('naca2412')
   const [afRe, setAfRe] = useState('1500000')
   const [afMach, setAfMach] = useState('0.18')
@@ -90,7 +96,7 @@ export function DeckToolDrawers({
   const [scrClMax, setScrClMax] = useState('1.5')
   const [scrTwAvail, setScrTwAvail] = useState('0.35')
   const [scrK, setScrK] = useState('0.055')
-  const [scrCd0, setScrCd0] = useState('0.028')
+  const [scrCd0, setScrCd0] = useState(() => initialNativeCd0 ?? '0.028')
   const [scrWsMin, setScrWsMin] = useState(() => formatSiForInput(100, 'Pa', unitSystem, 4))
   const [scrWsMax, setScrWsMax] = useState(() => formatSiForInput(1500, 'Pa', unitSystem, 4))
 
@@ -105,7 +111,7 @@ export function DeckToolDrawers({
   const [swAlt, setSwAlt] = useState(() => formatSiForInput(1500, 'm', unitSystem, 4))
   const [swSpeed, setSwSpeed] = useState(() => formatSiForInput(42, 'm/s', unitSystem, 4))
   const [swPayload, setSwPayload] = useState(() => formatSiForInput(25, 'kg', unitSystem, 4))
-  const [swCd0, setSwCd0] = useState('0.024')
+  const [swCd0, setSwCd0] = useState(() => initialNativeCd0 ?? '0.024')
 
   const [lwClass, setLwClass] = useState<
     'ga' | 'uav' | 'transport' | 'evtol' | 'glider' | 'helicopter' | 'supersonic' | 'hybrid'
@@ -124,23 +130,26 @@ export function DeckToolDrawers({
   const [trSpeed, setTrSpeed] = useState(() => formatSiForInput(25, 'm/s', unitSystem, 4))
   const [trDur, setTrDur] = useState('3600')
   const [trPayload, setTrPayload] = useState(() => formatSiForInput(10, 'kg', unitSystem, 4))
-  const [trCd0, setTrCd0] = useState('0.028')
+  const [trCd0, setTrCd0] = useState(() => initialNativeCd0 ?? '0.028')
   const [trBattWhKg, setTrBattWhKg] = useState('220')
 
-  useEffect(() => {
+  const formErrorKey = `${toolForm}:${projectId ?? ''}`
+  const [prevFormErrorKey, setPrevFormErrorKey] = useState(formErrorKey)
+  if (formErrorKey !== prevFormErrorKey) {
+    setPrevFormErrorKey(formErrorKey)
     setFormError(null)
-  }, [toolForm, projectId])
+  }
 
   // Sync native parasite CD0 when buildup arrives and user hasn't customized CD0 away from factory default
-  useEffect(() => {
-    const nativeCd0 = ledger?.buildup?.drag?.parasite
-    if (typeof nativeCd0 === 'number' && Number.isFinite(nativeCd0) && nativeCd0 > 0) {
-      const s = Number(nativeCd0.toPrecision(4)).toString()
-      setScrCd0((v) => (v === '0.028' || !v.trim() ? s : v))
-      setSwCd0((v) => (v === '0.024' || !v.trim() ? s : v))
-      setTrCd0((v) => (v === '0.028' || !v.trim() ? s : v))
+  const [prevNativeCd0, setPrevNativeCd0] = useState(nativeCd0)
+  if (!Object.is(nativeCd0, prevNativeCd0)) {
+    setPrevNativeCd0(nativeCd0)
+    if (initialNativeCd0) {
+      setScrCd0((v) => (v === '0.028' || !v.trim() ? initialNativeCd0 : v))
+      setSwCd0((v) => (v === '0.024' || !v.trim() ? initialNativeCd0 : v))
+      setTrCd0((v) => (v === '0.028' || !v.trim() ? initialNativeCd0 : v))
     }
-  }, [ledger?.buildup?.drag?.parasite])
+  }
 
   // Convert bare numeric strings in place whenever SI <-> Imperial toggles
   useEffect(() => {

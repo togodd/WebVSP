@@ -42,7 +42,6 @@ export function CandidateView() {
   const baseMeshes = useCandidateView((state) => state.baseMeshes)
   const geometryMeshes = useCandidateView((state) => state.geometryMeshes)
   const highlightGeomId = useCandidateView((state) => state.highlightGeomId)
-  const revision = useCandidateView((state) => state.revision)
   const mode = useCandidateView((state) => state.mode)
   const compareOverlays = useCandidateView((state) => state.compareOverlays)
   const clippingPlanes = useClippingPlanes()
@@ -78,8 +77,7 @@ export function CandidateView() {
         geometry.userData.geomId = undefined
       }),
     ]
-    // revision changes whenever a new candidate is shown, even for equal bytes.
-  }, [meshes, baseMeshes, geometryMeshes, revision])
+  }, [meshes, baseMeshes, geometryMeshes])
   useEffect(() => () => { for (const geometry of preview) geometry.dispose() }, [preview])
 
   const showPrimary = preview.length > 0 && mode !== 'current'

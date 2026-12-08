@@ -68,7 +68,9 @@ function InlineRenameInput({ editWidget }: { editWidget: MWidget }) {
   )
 
   const commitRef = useRef(commit)
-  commitRef.current = commit
+  useEffect(() => {
+    commitRef.current = commit
+  })
 
   useEffect(() => {
     const el = inputRef.current

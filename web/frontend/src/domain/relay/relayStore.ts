@@ -483,7 +483,7 @@ export const useRelayStore = create<RelayState>((set, get) => ({
 
 // Expose maintained E2E interoperability hook on window (used by e2e-modeling-interop.mjs)
 if (typeof window !== 'undefined') {
-  ;(window as unknown as Record<string, unknown>).__webvspManualEditDiff = {
+  window.__webvspManualEditDiff = {
     syncBaseline: syncManualBaseline,
     captureDiff: commitManualEditDiff,
     peekDiff: peekManualEditDiff,

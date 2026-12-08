@@ -2,7 +2,7 @@
  * Envelopes, Airfoil, Weights/V-n, Dynamics & Pareto Tradeoff Pane (C1–C3):
  * Composes `DeckToolDrawers` + all canonical wb-svg-* charts and SVG/CSV export actions.
  */
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { agentFetch } from '../../agent/httpClient'
 import { useAgent } from '../../agent/store'
 import { ledgerClient, type LedgerDynamicMode } from '../../agent/transport/ledgerClient'
@@ -80,10 +80,13 @@ export function EnvelopesModesPane() {
       parameterSweep,
   )
 
-  useEffect(() => {
+  const resetScopeKey = `${projectId ?? ''}:${unitSystem}`
+  const [prevResetScopeKey, setPrevResetScopeKey] = useState(resetScopeKey)
+  if (resetScopeKey !== prevResetScopeKey) {
+    setPrevResetScopeKey(resetScopeKey)
     setOverrideDrafts({})
     setActionError(null)
-  }, [projectId, unitSystem])
+  }
 
   const OVERRIDABLE_CLASS2_KEYS = new Set([
     'wing', 'fuselage', 'htail', 'vtail', 'landing_gear', 'propulsion', 'systems_avionics',

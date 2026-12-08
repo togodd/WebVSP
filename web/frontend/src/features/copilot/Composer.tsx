@@ -9,7 +9,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { useAgent } from '../../agent/store'
 import { useAgentStore } from '../../domain/agent/agentStore'
 import { useT } from '../../i18n'
-import { useTransform } from '../../viewport/transform'
+import { useTransform } from '../../viewport/transformStore'
 import { PinParamPicker } from './PinParamPicker'
 
 const MIN_TEXTAREA_PX = 44

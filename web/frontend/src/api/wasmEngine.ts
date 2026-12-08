@@ -514,7 +514,7 @@ export async function focusGeomEditor(geomId: string): Promise<void> {
 export const wasmRequest = createRequestBridge(call)
 
 // For the browser console and tests: __webvspEngine.request('POST', '/geoms', { type: 'WING' })
-;(window as unknown as Record<string, unknown>).__webvspEngine = {
+window.__webvspEngine = {
   request: wasmRequest,
   ...(import.meta.env.DEV
     ? {

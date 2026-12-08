@@ -1,15 +1,12 @@
 /** 3D Cp/Vorticity/Shaded mesh + wakes + wireframe + symmetry + CG/Axes inside the unified scene. */
 import { useThree } from '@react-three/fiber'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import * as THREE from 'three'
 import { useViewer } from '../../viewer/store'
 import { useClippingPlanes } from '../../viewport/clipping'
-import {
-  acquireCpGeometry,
-  cpCacheKey,
-  releaseCpGeometry,
-  type SharedCpGeometry,
-} from './cpFieldGeometry'
+import { cpCacheKey, getCpGeometrySnapshot, subscribeCpGeometry } from './cpFieldGeometry'
+
+const getNullSnapshot = () => null
 
 export function CpFieldMesh() {
   const invalidate = useThree((s) => s.invalidate)
@@ -27,30 +24,35 @@ export function CpFieldMesh() {
   const showAxes = useViewer((s) => s.showAxes)
   const manualRange = useViewer((s) => s.manualRange)
 
-  const [built, setBuilt] = useState<SharedCpGeometry | null>(null)
+  const key = open && adb
+    ? cpCacheKey(caseIndex, quantity, smooth, wireframe, wakes, wakeSurfaces, manualRange)
+    : ''
 
-  useEffect(() => {
-    if (!open || !adb) {
-      setBuilt(null)
-      return
-    }
-    const key = cpCacheKey(caseIndex, quantity, smooth, wireframe, wakes, wakeSurfaces, manualRange)
-    const entry = acquireCpGeometry(
-      adb,
-      key,
-      caseIndex,
-      quantity,
-      smooth,
-      wireframe,
-      wakes,
-      wakeSurfaces,
-      manualRange,
-    )
-    setBuilt(entry?.built ?? null)
-    return () => {
-      releaseCpGeometry(entry)
-    }
-  }, [open, adb, caseIndex, quantity, smooth, wireframe, wakes, wakeSurfaces, manualRange])
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
+      if (!open || !adb || !key) return () => {}
+      return subscribeCpGeometry(
+        adb,
+        key,
+        caseIndex,
+        quantity,
+        smooth,
+        wireframe,
+        wakes,
+        wakeSurfaces,
+        manualRange,
+        onStoreChange,
+      )
+    },
+    [open, adb, key, caseIndex, quantity, smooth, wireframe, wakes, wakeSurfaces, manualRange],
+  )
+
+  const getSnapshot = useCallback(
+    () => (open && adb && key ? getCpGeometrySnapshot(adb, key) : null),
+    [open, adb, key],
+  )
+
+  const built = useSyncExternalStore(subscribe, getSnapshot, getNullSnapshot)
 
   useEffect(() => {
     invalidate()

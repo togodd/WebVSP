@@ -92,7 +92,7 @@ async function verifyCsp() {
   let assetResponse: Response
   try {
     assetResponse = await fetch(asset, { cache: 'no-store', credentials: 'omit' })
-  } catch (error) {
+  } catch {
     throw sandboxFailure(
       'CSP_ASSET_UNAVAILABLE',
       'Python sandbox CSP is present but the allowed Pyodide asset could not be loaded.',

@@ -27,6 +27,14 @@ export function CommandPalette() {
   const registered = useSyncExternalStore(subscribeRegistry, getCommands, getCommands)
   const [query, setQuery] = useState('')
   const [cursor, setCursor] = useState(0)
+  const [prevOpen, setPrevOpen] = useState(open)
+  if (open !== prevOpen) {
+    setPrevOpen(open)
+    if (open) {
+      setQuery('')
+      setCursor(0)
+    }
+  }
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -38,13 +46,6 @@ export function CommandPalette() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [setOpen])
-
-  useEffect(() => {
-    if (open) {
-      setQuery('')
-      setCursor(0)
-    }
-  }, [open])
 
   const items = useMemo<PaletteItem[]>(() => {
     const cmds: PaletteItem[] = registered.map((c) => ({

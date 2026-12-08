@@ -35,12 +35,16 @@ export function ConstraintEnvelopeSvg({
   const probeRef = useRef<{ ws: number; tw: number; feasible: boolean } | null>(null)
   const draggingRef = useRef(false)
   const [dragging, setDragging] = useState(false)
-  const [probe, setProbe] = useState<{ ws: number; tw: number } | null>(null)
+  const [probeState, setProbeState] = useState<{
+    envelope: LedgerConstraintEnvelope
+    ws: number
+    tw: number
+  } | null>(null)
+  const probe = probeState?.envelope === envelope ? probeState : null
 
-  // Clear local uncommitted probe whenever envelope updates or project switches
+  // Clear local uncommitted probe ref whenever envelope updates or project switches
   useEffect(() => {
     probeRef.current = null
-    setProbe(null)
   }, [envelope])
 
   if (ws.length < 2) return null
@@ -111,7 +115,7 @@ export function ConstraintEnvelopeSvg({
     const py = ((e.clientY - rect.top) / rect.height) * h
     const wsVal = Math.min(1e6, Math.max(1e-3, invX(px)))
     const twVal = Math.min(5.0, Math.max(1e-4, invY(py)))
-    setProbe({ ws: wsVal, tw: twVal })
+    setProbeState({ envelope, ws: wsVal, tw: twVal })
     const ok = isPointFeasible(wsVal, twVal)
     probeRef.current = { ws: wsVal, tw: twVal, feasible: ok }
     onDesignPointChange?.({ ws_pa: wsVal, tw: twVal, feasible: ok })
@@ -192,7 +196,7 @@ export function ConstraintEnvelopeSvg({
                   title={t('chart.constraint.clearPoint')}
                   onClick={() => {
                     probeRef.current = null
-                    setProbe(null)
+                    setProbeState(null)
                     onDesignPointClear()
                   }}
                 >

@@ -169,12 +169,21 @@ export function Popover({
     top: -9999,
     ready: false,
   })
+  const [prevOpen, setPrevOpen] = useState(open)
+  if (open !== prevOpen) {
+    setPrevOpen(open)
+    if (!open && coords.ready) {
+      setCoords({ left: -9999, top: -9999, ready: false })
+    }
+  }
 
   const closeRef = useRef(() => {})
-  closeRef.current = () => {
-    onClose?.()
-    onOpenChange?.(false)
-  }
+  useEffect(() => {
+    closeRef.current = () => {
+      onClose?.()
+      onOpenChange?.(false)
+    }
+  })
 
   const registerNested = useCallback<RegisterNestedNode>(
     (el, add) => {
@@ -228,10 +237,7 @@ export function Popover({
   }, [align, side])
 
   useLayoutEffect(() => {
-    if (!open) {
-      setCoords((prev) => (prev.ready ? { left: -9999, top: -9999, ready: false } : prev))
-      return
-    }
+    if (!open) return
     place()
     const pop = popoverRef.current
     const ro = typeof ResizeObserver !== 'undefined' && pop ? new ResizeObserver(() => place()) : null

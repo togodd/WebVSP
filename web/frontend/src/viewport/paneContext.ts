@@ -14,7 +14,11 @@ export const NO_IDS: string[] = []
  *  React re-renders). */
 export interface PaneView {
   /** 1 when close, 0 when zoomed far out: dense wireframe on a tiny model reads as noise. */
-  wireFade: number
+  getWireFade: () => number
+  setWireFade: (value: number) => void
 }
 
-export const PaneViewContext = createContext<PaneView>({ wireFade: 1 })
+export const PaneViewContext = createContext<PaneView>({
+  getWireFade: () => 1,
+  setWireFade: () => {},
+})

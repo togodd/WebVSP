@@ -2,7 +2,7 @@
  * Full 3D VSPAERO `.adb` Aerodynamic Field Overlay & HUD (Phase A M2 · B3):
  * Re-exports `CpFieldMesh` and renders the non-blocking corner post-processing HUD.
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { LedgerFidelity } from '../../agent/transport/ledgerClient'
 import { FidelityDisclosure } from '../../design-system/FidelityDisclosure'
 import { Button } from '../../design-system/primitives'
@@ -89,12 +89,15 @@ export function CpFieldHud() {
     }
   }, [open, adb, polar, caseIndex, quantity, wakeSurfaces, manualRange])
 
+  const draftKey = `${manualRange === null ? 'auto' : 'manual'}:${quantity}:${caseIndex}`
+  const [prevDraftKey, setPrevDraftKey] = useState(draftKey)
   const [minDraft, setMinDraft] = useState<string | null>(null)
   const [maxDraft, setMaxDraft] = useState<string | null>(null)
-  useEffect(() => {
+  if (draftKey !== prevDraftKey) {
+    setPrevDraftKey(draftKey)
     setMinDraft(null)
     setMaxDraft(null)
-  }, [manualRange === null, quantity, caseIndex])
+  }
 
   if (!open) return null
 

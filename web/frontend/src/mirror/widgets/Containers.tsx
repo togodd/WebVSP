@@ -4,7 +4,8 @@ import { sendMirror,useMirror } from '../store'
 import type { MWidget } from '../types'
 import { WindowContext } from '../windowContext'
 import { RecursiveChildren } from './childRenderer'
-import { BoxFill,fontStyle,InnerLabel,insideLabel,OutsideLabel,useChildren } from './shared'
+import { BoxFill, InnerLabel, OutsideLabel } from './shared'
+import { fontStyle, insideLabel, useChildren } from './widgetUtils'
 
 export function GroupBody({ w }: { w: MWidget }) {
   const parentIsTabs = useMirror((s) => s.widgets[w.p]?.k === 'tabs')

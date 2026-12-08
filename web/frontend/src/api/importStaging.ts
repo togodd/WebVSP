@@ -13,9 +13,16 @@ export interface StagedImport {
  * Only a single path component is accepted; path syntax is never resolved.
  * This is not a complete cross-platform filename portability check.
  */
+function hasInvalidImportChar(name: string): boolean {
+  for (let i = 0; i < name.length; i++) {
+    const code = name.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f || code === 0x2f || code === 0x5c || code === 0x3a) return true
+  }
+  return false
+}
+
 export function normalizeImportName(name: unknown): string {
-  if (typeof name !== 'string' || name.length === 0 || name === '.' || name === '..' ||
-      /[\x00-\x1f\x7f/\\:]/.test(name)) {
+  if (typeof name !== 'string' || name.length === 0 || name === '.' || name === '..' || hasInvalidImportChar(name)) {
     throw new TypeError('Invalid import basename')
   }
   return name

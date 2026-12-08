@@ -60,5 +60,5 @@ export function labelText(raw: string | undefined): string {
   if (!raw) return ''
   const sym = parseSymbol(raw)
   if (sym) return sym.glyph
-  return raw.replace(/&&/g, '\u0000').replace(/&(?=.)/g, '').replace(/\u0000/g, '&').replace(/@@/g, '@')
+  return raw.replace(/&&|&(?=.)|@@/g, (match) => (match === '&&' ? '&' : match === '@@' ? '@' : ''))
 }

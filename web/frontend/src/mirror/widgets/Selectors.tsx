@@ -3,7 +3,8 @@ import { displayLabel,useLocale } from '../../i18n'
 import { ALIGN,boxStyle,BUTTON_TYPE,isGray } from '../fltk'
 import { sendMirror } from '../store'
 import type { MenuItem,MWidget } from '../types'
-import { fontStyle,InnerLabel,insideLabel,OutsideLabel } from './shared'
+import { InnerLabel, OutsideLabel } from './shared'
+import { fontStyle, insideLabel } from './widgetUtils'
 
 export function ButtonBody({ w }: { w: MWidget }) {
   const repeatTimer = useRef<number | null>(null)
@@ -63,7 +64,7 @@ export function CheckBody({ w }: { w: MWidget }) {
   )
 }
 
-export function visibleItems(w: MWidget) {
+function visibleItems(w: MWidget) {
   return ((w.items ?? []) as MenuItem[]).filter((i) => i.d === 0 && !(i.flags & 0x10))
 }
 

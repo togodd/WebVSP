@@ -12,7 +12,7 @@ import type { ConversationTurn, ProcessStep } from '../../domain/projection/proj
 import { useT, type Locale } from '../../i18n'
 import { useLayoutStore } from '../../shell/layoutStore'
 
-export function formatDurationCompact(ms: number | null | undefined): string {
+function formatDurationCompact(ms: number | null | undefined): string {
   if (typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0) return ''
   if (ms < 1000) return `${Math.max(1, Math.round(ms))}ms`
   const sec = ms / 1000

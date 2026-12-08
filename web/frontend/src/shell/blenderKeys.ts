@@ -4,7 +4,7 @@ import { dispatchGeomAction, geomCommandsAvailable, isTextOrUtility } from '../m
 import { useMirror } from '../mirror/store'
 import { useStore } from '../store'
 import { useViewer } from '../viewer/store'
-import { applyTransform, cancelTransform, setTransformAxis, startTransform, typeTransform, useTransform } from '../viewport/transform'
+import { applyTransform, cancelTransform, setTransformAxis, startTransform, typeTransform, useTransform } from '../viewport/transformStore'
 import { useLayoutStore } from './layoutStore'
 
 /**

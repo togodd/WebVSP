@@ -24,19 +24,22 @@ function bilingualSearchText(key: I18nKey): string {
 export function ShortcutsModal() {
   const open = useLayoutStore((s) => s.shortcutsOpen)
   const setOpen = useLayoutStore((s) => s.setShortcutsOpen)
+  if (!open) return null
+  return <ShortcutsModalBody setOpen={setOpen} />
+}
+
+function ShortcutsModalBody({ setOpen }: { setOpen: (open: boolean) => void }) {
   const keymap = useLayoutStore((s) => s.keymap)
   const setKeymap = useLayoutStore((s) => s.setKeymap)
   const t = useT()
   const [query, setQuery] = useState('')
   const searchInputRef = useRef<HTMLInputElement>(null)
   const queryRef = useRef(query)
-  queryRef.current = query
+  useEffect(() => {
+    queryRef.current = query
+  })
 
   useEffect(() => {
-    if (!open) {
-      setQuery('')
-      return
-    }
     const onKey = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return
       if (e.key === 'Escape') {
@@ -50,9 +53,7 @@ export function ShortcutsModal() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [open, setOpen])
-
-  if (!open) return null
+  }, [setOpen])
 
   const row = (keys: string, key: I18nKey) => ({
     keys,

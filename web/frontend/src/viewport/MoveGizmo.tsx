@@ -6,7 +6,7 @@ import { api } from '../api/client'
 import { useStore } from '../store'
 import { ownGizmo } from './guardGizmoMouse'
 import { gizmoInteraction,NO_IDS,ZERO } from './paneContext'
-import { revsOf,usePreview,useTransform } from './transform'
+import { revsOf, usePreview, useTransform } from './transformStore'
 
 /** The move gizmo snaps a geom's origin to this grid (model units). */
 export const MOVE_SNAP = 1
@@ -29,7 +29,7 @@ export interface Gizmo extends THREE.Object3D {
  * Keep the move arrows (lines and cones) pointing the positive way along their axes wherever
  * the camera is. three.js mirrors them to the camera's side; undo that after each update.
  */
-export function keepArrowsOutward(controls: TransformControlsImpl) {
+function keepArrowsOutward(controls: TransformControlsImpl) {
   const gz = (controls as unknown as { gizmo: Gizmo }).gizmo
   if (!gz || gz.outward) return
   gz.outward = true

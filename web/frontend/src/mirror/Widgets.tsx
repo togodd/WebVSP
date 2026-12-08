@@ -7,8 +7,8 @@ import { BoxBody,GroupBody,ScrollBody,TabsBody } from './widgets/Containers'
 import { CounterBody,DialBody,InputBody,ProgressBody,RollerBody,SliderBody,TextBody } from './widgets/Inputs'
 import { BrowserBody,TreeBody } from './widgets/ListsAndTables'
 import { ButtonBody,CheckBody,ChoiceBody,InputChoiceBody,LightBody,MenuButtonBody } from './widgets/Selectors'
-import { ChildRenderer } from './widgets/childRenderer'
-import { tipOf,useChildren } from './widgets/shared'
+import { ChildRenderer, type ChildProps } from './widgets/childRendererContext'
+import { tipOf, useChildren } from './widgets/widgetUtils'
 import { WindowContext } from './windowContext'
 
 export function WidgetChildren({ win, parent, px, py }: { win: number; parent: number; px: number; py: number }) {
@@ -100,6 +100,10 @@ export function Body({ w }: { w: MWidget }) {
   }
 }
 
-export function Children(props: { win: number; parent: number; px: number; py: number }) {
-  return <ChildRenderer.Provider value={WidgetChildren}><WidgetChildren {...props} /></ChildRenderer.Provider>
+function renderWidgetChildren(props: ChildProps) {
+  return <WidgetChildren {...props} />
+}
+
+export function Children(props: ChildProps) {
+  return <ChildRenderer.Provider value={renderWidgetChildren}><WidgetChildren {...props} /></ChildRenderer.Provider>
 }

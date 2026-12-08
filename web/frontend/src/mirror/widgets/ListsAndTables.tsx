@@ -8,7 +8,8 @@ import { dispatchGeomAction,geomCommandsAvailable,geomTarget,nativeTreeItemClick
 import { sendMirror,useMirror } from '../store'
 import type { MWidget,TreeItem } from '../types'
 import { WindowContext } from '../windowContext'
-import { insideLabel,OutsideLabel } from './shared'
+import { OutsideLabel } from './shared'
+import { insideLabel } from './widgetUtils'
 
 export function BrowserBody({ w }: { w: MWidget }) {
   const lines = w.lines ?? []

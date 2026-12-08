@@ -14,7 +14,8 @@ import { Background3DPlanes } from './Background3DPlanes'
 import { Navigation } from './camera'
 import { CandidateView } from './CandidateView'
 import { GeomMesh } from './GeomMesh'
-import { type GridPlace, GroundGrid } from './GroundGrid'
+import { GroundGrid } from './GroundGrid'
+import { type GridPlace } from './useGridPlace'
 import { MoveGizmo } from './MoveGizmo'
 import { Overlay } from './Overlay'
 import { type PaneView, PaneViewContext } from './paneContext'
@@ -27,7 +28,7 @@ const MANAGE_VIEW_TAN_HALF_FOV = Math.tan(THREE.MathUtils.degToRad(35 / 2))
  * viewport pixel dimensions, and Measure location-offset clicks) with the active Three.js pane.
  */
 function ViewStateBridge({ active }: { active: boolean }) {
-  const { camera, controls, gl, size, invalidate } = useThree()
+  const { camera, controls, gl, size, invalidate, get: getThree } = useThree()
   const viewState = useMirror((s) => s.viewState)
   const prevCor = useRef<string | null>(null)
   const prevCameraSig = useRef<string | null>(null)
@@ -108,19 +109,20 @@ function ViewStateBridge({ active }: { active: boolean }) {
       .addScaledVector(camUp, -panY)
 
     const zoomVal = Math.max(1e-6, viewState.zoom)
-    const isOrtho = (camera as THREE.OrthographicCamera).isOrthographicCamera === true
+    const activeCam = getThree().camera
+    const isOrtho = (activeCam as THREE.OrthographicCamera).isOrthographicCamera === true
     const dist = Math.max(0.2, (Math.max(size.height, 1) * zoomVal) / (2 * MANAGE_VIEW_TAN_HALF_FOV))
     if (isOrtho) {
-      const o = camera as THREE.OrthographicCamera
+      const o = activeCam as THREE.OrthographicCamera
       o.zoom = 1 / zoomVal
       o.updateProjectionMatrix()
     }
-    camera.up.set(0, 0, 1)
+    activeCam.up.set(0, 0, 1)
     ctl.target.copy(effectiveTarget)
-    camera.position.copy(effectiveTarget).addScaledVector(camDir, dist)
+    activeCam.position.copy(effectiveTarget).addScaledVector(camDir, dist)
     ctl.update()
     invalidate()
-  }, [active, viewState?.pan, viewState?.zoom, viewState?.rot, viewState?.cor, camera, controls, size.height, invalidate])
+  }, [active, viewState?.pan, viewState?.zoom, viewState?.rot, viewState?.cor, getThree, controls, size.height, invalidate])
 
   // Align camera along surface normal on View -> View Normal To
   useEffect(() => {
@@ -457,7 +459,16 @@ export function Scene({
     () => (vspLights ?? []).filter((l) => l.a && Math.hypot(l.x, l.y, l.z) > 1e-6),
     [vspLights],
   )
-  const paneView = useMemo<PaneView>(() => ({ wireFade: 1 }), [])
+  const wireFadeRef = useRef(1)
+  const paneView = useMemo<PaneView>(
+    () => ({
+      getWireFade: () => wireFadeRef.current,
+      setWireFade: (value: number) => {
+        wireFadeRef.current = value
+      },
+    }),
+    [],
+  )
 
   return (
     <PaneViewContext.Provider value={paneView}>
@@ -506,7 +517,7 @@ export function Scene({
         }}
         onBounds={setBounds}
         // Fade dense wireframe as the model gets small on screen.
-        onFrame={(radii) => (paneView.wireFade = THREE.MathUtils.clamp((14 - radii) / 8, 0, 1))}
+        onFrame={(radii) => paneView.setWireFade(THREE.MathUtils.clamp((14 - radii) / 8, 0, 1))}
       />
       <ViewStateBridge active={active} />
       <ScreenshotBridge active={active} />

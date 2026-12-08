@@ -25,9 +25,14 @@ import {
 type LibraryTab = 'parts' | 'configs' | 'personal'
 
 export function StarterLibraryModal() {
-  const t = useT()
   const open = useLayoutStore((s) => s.starterLibraryOpen)
   const setOpen = useLayoutStore((s) => s.setStarterLibraryOpen)
+  if (!open) return null
+  return <StarterLibraryModalBody setOpen={setOpen} />
+}
+
+function StarterLibraryModalBody({ setOpen }: { setOpen: (open: boolean) => void }) {
+  const t = useT()
   const run = useStore((s) => s.run)
   const loadTree = useStore((s) => s.loadTree)
   const refitAll = useStore((s) => s.refitAll)
@@ -51,14 +56,18 @@ export function StarterLibraryModal() {
   }
 
   useEffect(() => {
-    if (!open) {
-      setPendingConfig(null)
-      return
+    let active = true
+    void listPersonalTemplates()
+      .then((list) => {
+        if (active) setTemplates(list)
+      })
+      .catch(() => {
+        if (active) setTemplates([])
+      })
+    return () => {
+      active = false
     }
-    void refreshTemplates()
-  }, [open])
-
-  if (!open) return null
+  }, [])
 
   const handleInsertPart = async (type: string) => {
     setBusy(true)

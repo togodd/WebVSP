@@ -328,7 +328,7 @@ export function cpCacheKey(
   return `${caseIndex}|${quantity}|${smooth ? 1 : 0}|${wireframe ? 1 : 0}|${wakes ? 1 : 0}|${wakeSurfaces ? 1 : 0}|${mr}`
 }
 
-export function acquireCpGeometry(
+function acquireCpGeometry(
   adb: AdbFile,
   key: string,
   caseIndex: number,
@@ -366,7 +366,7 @@ export function acquireCpGeometry(
   }
 }
 
-export function releaseCpGeometry(entry: CpGeoCacheEntry | null) {
+function releaseCpGeometry(entry: CpGeoCacheEntry | null) {
   if (!entry) return
   entry.refs--
   if (entry.refs <= 0) {
@@ -374,5 +374,44 @@ export function releaseCpGeometry(entry: CpGeoCacheEntry | null) {
     entry.built.surfaceGeo.dispose()
     entry.built.wireGeo?.dispose()
     entry.built.wakeGeo?.dispose()
+  }
+}
+
+export function getCpGeometrySnapshot(adb: AdbFile | null, key: string): SharedCpGeometry | null {
+  if (!adb || !key) return null
+  const entry = cpGeoCache.get(key)
+  return entry && entry.adb === adb ? entry.built : null
+}
+
+/**
+ * External-store subscription managing ref-counted GPU BufferGeometry lifetime strictly on
+ * mount/unmount (never during render), preventing render-phase GPU leaks and disposal races.
+ */
+export function subscribeCpGeometry(
+  adb: AdbFile,
+  key: string,
+  caseIndex: number,
+  quantity: AdbQuantity,
+  smooth: boolean,
+  wireframe: boolean,
+  wakes: boolean,
+  wakeSurfaces: boolean,
+  manualRange: [number, number] | null,
+  onStoreChange: () => void,
+): () => void {
+  const entry = acquireCpGeometry(
+    adb,
+    key,
+    caseIndex,
+    quantity,
+    smooth,
+    wireframe,
+    wakes,
+    wakeSurfaces,
+    manualRange,
+  )
+  onStoreChange()
+  return () => {
+    releaseCpGeometry(entry)
   }
 }

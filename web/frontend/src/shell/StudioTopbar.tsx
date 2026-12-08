@@ -49,7 +49,6 @@ export function StudioTopbar({
 
   useEffect(() => {
     if (activeTasks.length === 0) return
-    setNowMs(Date.now())
     const timer = window.setInterval(() => setNowMs(Date.now()), 500)
     return () => window.clearInterval(timer)
   }, [activeTasks.length])

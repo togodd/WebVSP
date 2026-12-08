@@ -1,8 +1,6 @@
-import { useFrame,useThree } from '@react-three/fiber'
-import { useEffect,useMemo,useRef,useState } from 'react'
+import { useFrame, useThree } from '@react-three/fiber'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
-import { api } from '../api/client'
-import { useStore } from '../store'
 
 /** The ground grid's colours: its lines (fine, and every 10th brighter), and the X (red) and
  *  Y (green) axes. */
@@ -33,7 +31,7 @@ export interface GridLines {
  * Adds a line to `out` in pieces, each end with alpha fading out from the model's footprint
  * (`half` around cx, cy) to GRID_FADE_END times it, so the fade along it is smooth.
  */
-export function fadedLine(out: GridLines, cx: number, cy: number, half: number, x0: number, y0: number, x1: number, y1: number, c: THREE.Color) {
+function fadedLine(out: GridLines, cx: number, cy: number, half: number, x0: number, y0: number, x1: number, y1: number, c: THREE.Color) {
   const alpha = (x: number, y: number) => {
     const u = THREE.MathUtils.clamp((Math.max(Math.abs(x - cx), Math.abs(y - cy)) / half - 1) / (GRID_FADE_END - 1), 0, 1)
     return 1 - u * u * (3 - 2 * u)
@@ -56,7 +54,7 @@ export function fadedLine(out: GridLines, cx: number, cy: number, half: number, 
  * GRID_FADE_END times the footprint around the center, limited to GRID_MAX_LINES lines each way around (wx, wy). The
  * axes are left out: they're drawn on their own.
  */
-export function gridLevel(cx: number, cy: number, half: number, step: number, wx: number, wy: number, color: THREE.Color): GridLines {
+function gridLevel(cx: number, cy: number, half: number, step: number, wx: number, wy: number, color: THREE.Color): GridLines {
   const reach = (GRID_MAX_LINES / 2) * step
   const ext = GRID_FADE_END * half
   const x0 = Math.max(cx - ext, wx - reach), x1 = Math.min(cx + ext, wx + reach)
@@ -68,7 +66,7 @@ export function gridLevel(cx: number, cy: number, half: number, step: number, wx
   return out
 }
 
-export function toGeometry(parts: GridLines[]) {
+function toGeometry(parts: GridLines[]) {
   const geo = new THREE.BufferGeometry()
   geo.setAttribute('position', new THREE.Float32BufferAttribute(parts.flatMap((p) => p.pos), 3))
   geo.setAttribute('color', new THREE.Float32BufferAttribute(parts.flatMap((p) => p.col), 4))
@@ -137,43 +135,4 @@ export function GroundGrid({ center, size }: { center: [number, number]; size: n
       </lineSegments>
     </group>
   )
-}
-
-export interface GridPlace {
-  center: [number, number]
-  size: number
-}
-
-/** Where the ground grid goes: under the whole model's footprint (hidden geoms too, so hiding
- *  some doesn't shrink or move it), square on its longest side in plan. Read again whenever the
- *  model changes (not only when the view is fitted). */
-export function useGridPlace(): GridPlace {
-  const bounds = useStore((s) => s.bounds)
-  const valuesRev = useStore((s) => s.valuesRev)
-  const [gridKey, setGridKey] = useState('')
-  useEffect(() => {
-    let stale = false
-    const t = window.setTimeout(() => {
-      api.bboxAll().then(
-        (b) => !stale && setGridKey(b ? JSON.stringify(b) : ''),
-        () => undefined,
-      )
-    }, 150)
-    return () => {
-      stale = true
-      window.clearTimeout(t)
-    }
-  }, [valuesRev])
-  return useMemo(() => {
-    const b = gridKey
-      ? (JSON.parse(gridKey) as { min: [number, number, number]; max: [number, number, number] })
-      : bounds
-        ? {
-            min: bounds.center.map((c, k) => c - bounds.size[k] / 2) as [number, number, number],
-            max: bounds.center.map((c, k) => c + bounds.size[k] / 2) as [number, number, number],
-          }
-        : { min: [-10, -10, 0] as [number, number, number], max: [10, 10, 0] as [number, number, number] }
-    const center: [number, number] = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2]
-    return { center, size: Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1]) }
-  }, [gridKey, bounds])
 }

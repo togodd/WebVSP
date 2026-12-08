@@ -553,7 +553,7 @@ export function StudioApp() {
       unregister()
       window.removeEventListener('keydown', onKey)
     }
-  }, [handleExportBundle, handleImportBundleTrigger])
+  }, [handleExportBundle, handleImportBundleTrigger, showBundleNotice])
 
   // 8. Partition OpenVSP mirror windows into docked vs floating (GeomBrowser stays headless in useMirror)
   const dockOverrides = useLayoutStore((s) => s.dockOverrides)
