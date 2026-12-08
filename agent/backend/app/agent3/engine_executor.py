@@ -122,6 +122,10 @@ class RoutingEngineExecutor:
         self.native = native
         self.mode = mode  # "browser" | "auto" | "native"
 
+    def _has_browser(self) -> bool:
+        session = getattr(self.runtime, "_browser_session", None)
+        return bool(session and self.runtime.state.hosts.session(session) is not None)
+
     def _use_native(self, operation: str, args: dict[str, Any] | None = None) -> bool:
         if self.mode == "browser" or self.native is None:
             return False
@@ -129,14 +133,20 @@ class RoutingEngineExecutor:
             return False
         if self.mode == "native":
             return True
-        return self.native.is_healthy()
+        return self.native.is_capable(operation, args)
 
-    def has_snapshot(self, snapshot_sha256: str) -> bool:
+    def has_snapshot(self, snapshot_sha256: str, api: str | None = None) -> bool:
+        if api == "candidate_apply":
+            return self.browser.has_snapshot(snapshot_sha256)
+        if api == "render_views" and self.mode == "auto" and self._has_browser():
+            return self.browser.has_snapshot(snapshot_sha256)
         if self.mode == "native":
             return self.native is not None and self.native.has_snapshot(snapshot_sha256)
         if self.mode == "browser":
             return self.browser.has_snapshot(snapshot_sha256)
-        if self.native is not None and self.native.is_healthy():
+        if self.native is not None and (
+            self.native.is_capable("render_views") if api == "render_views" else self.native.is_healthy()
+        ):
             return self.native.has_snapshot(snapshot_sha256)
         return self.browser.has_snapshot(snapshot_sha256)
 
@@ -145,7 +155,7 @@ class RoutingEngineExecutor:
             return False
         if not self.native.supports(api, args):
             return False
-        return self.mode == "native" or self.native.is_healthy()
+        return self.mode == "native" or self.native.is_capable(api, args)
 
     def _dispatch(self, operation: str, args: dict[str, Any], browser_call):
         if self._use_native(operation, args):
@@ -174,7 +184,21 @@ class RoutingEngineExecutor:
         return self._dispatch("native_analysis", args, lambda: self.browser.run_analysis(args))
 
     def render_views(self, args: dict[str, Any]) -> Any:
-        return self.browser.render_views(args)
+        if self.mode == "browser" or self.native is None:
+            return self.browser.render_views(args)
+        if self.mode == "native":
+            return self._dispatch("render_views", args, lambda: self.browser.render_views(args))
+        if self._has_browser():
+            try:
+                return self.browser.render_views(args)
+            except ToolError as error:
+                if error.data.get("code") in {"HOST_OFFLINE", "ISOLATED_INTERRUPTED"} and self._use_native("render_views", args):
+                    try:
+                        return self.native.render_views(args)
+                    except NativeWorkerUnavailable:
+                        raise error from None
+                raise
+        return self._dispatch("render_views", args, lambda: self.browser.render_views(args))
 
 
 def build_engine_executor(runtime) -> RoutingEngineExecutor:

@@ -224,7 +224,7 @@ class ContextTools:
             **({"totals": metadata["totals"]} if metadata.get("totals") else {}),
         }
 
-    def payload(self, item: Artifact) -> dict[str, str]:
+    def payload(self, item: Artifact, *, api: str | None = None) -> dict[str, str]:
         if (
             not _SHA256.fullmatch(item.content_hash)
             or not 0 < item.size_bytes <= _MAX_BYTES
@@ -236,7 +236,13 @@ class ContextTools:
             )
         executor = getattr(self.runtime, "executor", None)
         has_snapshot = getattr(executor, "has_snapshot", None)
-        if (callable(has_snapshot) and has_snapshot(item.content_hash)) or item.size_bytes > 3 * 1024 * 1024:
+        cached = False
+        if callable(has_snapshot):
+            try:
+                cached = bool(has_snapshot(item.content_hash, api)) if api is not None else bool(has_snapshot(item.content_hash))
+            except TypeError:
+                cached = bool(has_snapshot(item.content_hash))
+        if cached or item.size_bytes > 3 * 1024 * 1024:
             # Handle reuse avoids redundant disk read and multi-MB base64 transfer;
             # on cache miss the executor hydrates or streams from project artifact storage.
             return {"snapshot_sha256": item.content_hash, "snapshot_artifact": item.id}

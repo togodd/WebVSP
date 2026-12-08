@@ -228,6 +228,7 @@ def healthz() -> dict[str, Any]:
         "cache_bytes": _cache_usage_bytes(),
         "cache_max_bytes": CACHE_MAX_BYTES,
         "step_export": STEP_EXPORT_AVAILABLE,
+        "render_views": True,
         "solver_build": SOLVER_BUILD,
     }
 

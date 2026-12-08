@@ -38,6 +38,7 @@ NATIVE_SUPPORTED_OPS = frozenset({
     "native_analysis",
     "candidate_inspect",
     "candidate_create",
+    "render_views",
 })
 
 _NATIVE_PROBE_LOCK = threading.Lock()
@@ -68,6 +69,7 @@ def probe_native_worker(*, force: bool = False, base_url: str | None = None) -> 
             "healthy": False,
             "executor_mode": mode,
             "step_export": False,
+            "render_views": False,
         }
     now = time.monotonic()
     with _NATIVE_PROBE_LOCK:
@@ -80,6 +82,7 @@ def probe_native_worker(*, force: bool = False, base_url: str | None = None) -> 
         "healthy": False,
         "executor_mode": mode,
         "step_export": False,
+        "render_views": False,
     }
     try:
         with httpx.Client(timeout=2.0, trust_env=False) as client:
@@ -97,6 +100,7 @@ def probe_native_worker(*, force: bool = False, base_url: str | None = None) -> 
                     "cache_bytes": payload.get("cache_bytes"),
                     "cache_max_bytes": payload.get("cache_max_bytes"),
                     "step_export": bool(payload.get("step_export", False)),
+                    "render_views": bool(payload.get("render_views", False)),
                 }
     except Exception:
         result["healthy"] = False
@@ -236,6 +240,16 @@ class NativeOpenVspExecutor:
     def is_healthy(self, *, force: bool = False) -> bool:
         return bool(probe_native_worker(force=force, base_url=self.base_url).get("healthy"))
 
+    def is_capable(self, operation: str, args: dict[str, Any] | None = None, *, force: bool = False) -> bool:
+        if not self.supports(operation, args):
+            return False
+        probe = probe_native_worker(force=force, base_url=self.base_url)
+        if not probe.get("healthy"):
+            return False
+        if operation == "render_views":
+            return bool(probe.get("render_views"))
+        return True
+
     def supports(self, operation: str, args: dict[str, Any] | None = None) -> bool:
         if operation not in NATIVE_SUPPORTED_OPS:
             return False
@@ -245,7 +259,7 @@ class NativeOpenVspExecutor:
         return True
 
     def handles_offline(self, api: str, args: dict[str, Any] | None = None) -> bool:
-        return self.supports(api, args) and self.is_healthy()
+        return self.is_capable(api, args)
 
     def _post_execute(self, operation: str, args: dict[str, Any], timeout_s: int) -> dict[str, Any]:
         cancel = self.runtime.current_cancel() if hasattr(self.runtime, "current_cancel") else None
@@ -305,4 +319,4 @@ class NativeOpenVspExecutor:
         return self.execute("native_analysis", args)
 
     def render_views(self, args: dict[str, Any]) -> Any:
-        raise NativeWorkerUnavailable("3D engineering view rendering runs in the browser viewport.")
+        return self.execute("render_views", args)

@@ -51,7 +51,7 @@ def execute(tools, args: RenderInput):
     source = tools.project_snapshot(args.snapshot_ref)
     label = tools.snapshot_label(source)
     receipt = tools.browser('render_views', {
-        **tools.payload(source),
+        **tools.payload(source, api='render_views'),
         'snapshot_ref': source.id,
         'model_name': label,
         'annotations': args.annotations.model_dump(exclude_none=True),

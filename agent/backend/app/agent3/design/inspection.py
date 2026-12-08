@@ -182,11 +182,11 @@ class InspectionTools:
         receipt: ApplyReceipt = self.browser(
             "candidate_apply",
             {
-                **self.payload(item),
+                **self.payload(item, api="candidate_apply"),
                 "candidate_ref": item.id,
                 "label": self.snapshot_label(item),
                 "apply_mode": mode,
-                "base": self.payload(base),
+                "base": self.payload(base, api="candidate_apply"),
                 "identity": identity,
                 "base_revision": base.metadata["base_revision"],
             },

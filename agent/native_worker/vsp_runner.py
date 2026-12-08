@@ -15,6 +15,7 @@ from native_worker.common import sanitize_json
 from native_worker.ops_analysis import GENERIC_ANALYSES, run_comp_mass, run_generic_analysis
 from native_worker.ops_inspect import run_inspect
 from native_worker.ops_model import run_blank, run_candidate_create, run_python
+from native_worker.ops_render import run_render_views
 from native_worker.ops_vspaero import run_vspaero
 
 
@@ -38,6 +39,8 @@ def _dispatch(
         return run_inspect(snapshot_sha, args)
     if op == "candidate_create":
         return run_candidate_create(case_path, snapshot_sha, args, workdir)
+    if op == "render_views":
+        return run_render_views(snapshot_sha, args, workdir)
     if op == "native_analysis":
         options = args.get("options") or {}
         analysis = options.get("analysis")

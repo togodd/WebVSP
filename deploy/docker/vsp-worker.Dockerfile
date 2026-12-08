@@ -129,7 +129,8 @@ ENV DEBIAN_FRONTEND=noninteractive \
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libgomp1 libxml2 \
     && rm -rf /var/lib/apt/lists/* \
-    && pip install --no-cache-dir fastapi uvicorn pydantic numpy scipy ambiance matplotlib six \
+    && pip install --no-cache-dir fastapi uvicorn pydantic numpy scipy ambiance matplotlib "pillow>=10" six \
+    && python3 -c "import importlib.util, pathlib; from PIL import Image, ImageFont; spec = importlib.util.find_spec('matplotlib'); ttf_dir = pathlib.Path(spec.origin).parent / 'mpl-data' / 'fonts' / 'ttf'; [ImageFont.truetype(str(ttf_dir / f), 12) for f in ('DejaVuSans.ttf', 'DejaVuSansMono.ttf')]" \
     && groupadd --gid 1000 webvsp \
     && useradd --uid 1000 --gid 1000 --no-create-home --shell /usr/sbin/nologin webvsp
 
