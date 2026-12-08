@@ -1,10 +1,7 @@
-import { captureVspaeroCase } from './vspaeroRunFiles'
+import { ProgramOutputGuard } from '../lib/programOutputGuard'
 import type { VspModule } from './engineTypes'
-import { useViewer } from '../viewer/store'
+import { captureVspaeroCase } from './vspaeroRunFiles'
 import { checkedWorkspacePath, WORKSPACE_ROOT, workspacePath } from './workspacePath'
-import { ProgramOutputGuard } from '../agent/isolated/programOutputGuard'
-import { createVspaeroProgressTracker } from '../agent/workbench/solverProgress'
-import { useTaskStore } from '../shell/taskStore'
 
 export interface ProcRequest {
   t: 'spawn' | 'kill'
@@ -22,13 +19,16 @@ export function dirname(path: string) {
   return i <= 0 ? '/' : path.slice(0, i)
 }
 
-// Inject the external spawn effects so failures in the actual spawn path can be tested.
+// Inject external host effects so src/api/ stays independent of viewer/shell/agent stores.
 export interface ProgramSpawnDeps {
   programs: Map<number, Worker>
   createWorker: () => Worker
   solverSpawned: (id: number) => void
   solverExited: (id: number, code: number) => void
   openViewer: (vsp: VspModule, id: number, args: string[], exit: (code: number) => void) => void
+  onVspaeroStart?: (id: number, cancel: () => void) => void
+  onVspaeroOutput?: (id: number, text: string) => void
+  onVspaeroFinish?: (id: number) => void
 }
 
 export function runProgramWithDeps(vsp: VspModule, r: ProcRequest, deps: ProgramSpawnDeps, workspace: {
@@ -46,7 +46,7 @@ export function runProgramWithDeps(vsp: VspModule, r: ProcRequest, deps: Program
     try { worker?.terminate() } catch { code = 127 }
     if (output) try { vsp.processOutput(r.id, output) } catch { code = 127 }
     if (cmd === 'vspaero') {
-      useTaskStore.getState().finishTask(`vspaero:${r.id}`)
+      try { deps.onVspaeroFinish?.(r.id) } catch { /* best effort */ }
       if (!solverStarted) {
         try { deps.solverSpawned(r.id) } catch { code = 127 }
       }
@@ -92,18 +92,12 @@ export function runProgramWithDeps(vsp: VspModule, r: ProcRequest, deps: Program
     worker = deps.createWorker()
     const spawnedWorker = worker
     const outputGuard = new ProgramOutputGuard()
-    const vspaeroTracker = cmd === 'vspaero' ? createVspaeroProgressTracker() : null
     deps.programs.set(r.id, spawnedWorker)
     programFinishes.set(spawnedWorker, finish)
     if (cmd === 'vspaero') {
       solverStarted = true
       deps.solverSpawned(r.id)
-      useTaskStore.getState().startTask({
-        id: `vspaero:${r.id}`,
-        kind: 'vspaero',
-        label: 'VSPAERO',
-        cancel: () => finish(143, 'Stopped.\n'),
-      })
+      try { deps.onVspaeroStart?.(r.id, () => finish(143, 'Stopped.\n')) } catch { /* best effort */ }
     }
     spawnedWorker.onmessage = ({ data }) => {
       if (finished || deps.programs.get(r.id) !== spawnedWorker) return
@@ -114,14 +108,8 @@ export function runProgramWithDeps(vsp: VspModule, r: ProcRequest, deps: Program
             finish(125, `${cmd}: ${outputGuard.error(cmd).message}\n`)
             return
           }
-          if (vspaeroTracker && typeof data.text === 'string') {
-            const update = vspaeroTracker.push(data.text)
-            if (update && (update.text || update.progress !== undefined)) {
-              useTaskStore.getState().updateTask(`vspaero:${r.id}`, {
-                ...(update.text ? { detail: update.text } : {}),
-                ...(update.progress !== undefined ? { progress: update.progress } : {}),
-              })
-            }
+          if (cmd === 'vspaero' && typeof data.text === 'string') {
+            try { deps.onVspaeroOutput?.(r.id, data.text) } catch { /* best effort */ }
           }
           vsp.processOutput(r.id, data.text)
         }
@@ -160,24 +148,4 @@ export function killProgram(_vsp: VspModule, id: number, activePrograms = progra
   const worker = activePrograms.get(id)
   if (!worker) return
   programFinishes.get(worker)?.(143, 'Stopped.\n')
-}
-
-/**
- * VSPAERO's viewer: shown in the page (src/viewer) instead of a desktop program. OpenVSP sees
- * it running until it's closed. Its last argument is the model's base path (<base>.adb).
- */
-export function openViewer(vsp: VspModule, id: number, args: string[], exit: (code: number) => void) {
-  const base = (args[args.length - 1] ?? '').replace(/\.adb$/, '')
-  const read = (path: string) => (vsp.FS.analyzePath(path).exists ? new Uint8Array(vsp.FS.readFile(path)) : null)
-  const adb = read(`${base}.adb`)
-  const cases = read(`${base}.adb.cases`)
-  const polar = read(`${base}.polar`)
-  if (!adb) {
-    vsp.processOutput(id, `vspviewer: ${base}.adb not found\n`)
-    exit(1)
-    return
-  }
-  const name = base.split('/').pop() || base
-  const text = (b: Uint8Array | null) => (b ? new TextDecoder().decode(b) : '')
-  useViewer.getState().show(name, adb.buffer, text(cases), text(polar), () => exit(0))
 }

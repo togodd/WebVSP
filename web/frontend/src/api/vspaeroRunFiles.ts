@@ -1,30 +1,28 @@
 import { sha256Hex } from '../lib/crypto'
-import { checkedWorkspacePath, workspacePath } from './workspacePath'
-import { solverBuild } from './solverBuild'
 import type { VspModule } from './engineTypes'
+import { solverBuild } from './solverBuild'
+import { checkedWorkspacePath, WORKSPACE_ROOT, workspacePath } from './workspacePath'
 
 type NativeFiles = { path: string; data: Uint8Array<ArrayBuffer> }[]
 const suffixes = ['.vspaero', '.polar', '.history'] as const
 const maxTextSize = 8 * 1024 * 1024
 
-const digest = sha256Hex
-
 export function captureVspaeroCase(args: string[], inputs: NativeFiles) {
   // Only the ordinary steady solver invocation has a comparable polar.
   if (args.length !== 3 || args[0] !== '-omp' || !/^\d+$/.test(args[1])) return undefined
   const stem = args[2]
-  if (!stem?.startsWith('/work/')) return undefined
+  if (!stem?.startsWith(`${WORKSPACE_ROOT}/`)) return undefined
   const model = inputs.find(file => file.path === stem + '.vsp3')?.data
   const setup = inputs.find(file => file.path === stem + '.vspaero')?.data
   if (!model?.byteLength || !setup?.byteLength || model.byteLength > 32 * 1024 * 1024) return undefined
-  const proof = Promise.all([digest(model), digest(setup), solverBuild()]).catch(() => null)
+  const proof = Promise.all([sha256Hex(model), sha256Hex(setup), solverBuild()]).catch(() => null)
   return async (fs: VspModule['FS'], outputs: NativeFiles) => {
     const bound = await proof
     if (!bound) return
     const [snapshot, setupHash, build] = bound
     const artifacts = await Promise.all(suffixes.slice(1).map(async suffix => {
       const bytes = outputs.find(file => file.path === stem + suffix)?.data
-      return bytes?.byteLength && bytes.byteLength <= maxTextSize ? digest(bytes) : null
+      return bytes?.byteLength && bytes.byteLength <= maxTextSize ? sha256Hex(bytes) : null
     }))
     if (artifacts.some(value => value === null)) return
     const path = checkedWorkspacePath(fs, workspacePath(stem + '.vspaero-run.json'), { missingLeaf: true })
@@ -35,7 +33,13 @@ export function captureVspaeroCase(args: string[], inputs: NativeFiles) {
   }
 }
 
-export async function readVspaeroCase(fs: VspModule['FS'], polarPath: string, expected: string, signal?: AbortSignal) {
+export async function readVspaeroCase<TMeta>(
+  fs: VspModule['FS'],
+  polarPath: string,
+  expected: string,
+  readMeta: (model: Uint8Array<ArrayBuffer>, opts?: { signal?: AbortSignal }) => Promise<TMeta>,
+  signal?: AbortSignal,
+) {
   const polar = workspacePath(polarPath)
   if (!polar.endsWith('.polar')) throw new Error('Select a .polar file within /work.')
   const stem = polar.slice(0, -'.polar'.length)
@@ -57,15 +61,14 @@ export async function readVspaeroCase(fs: VspModule['FS'], polarPath: string, ex
   const manifest = read('.vspaero-run.json', 16 * 1024, true)
   const decoder = new TextDecoder('utf-8', { fatal: true })
   const [snapshot, setupHash, polarHash, historyHash] = await Promise.all([
-    digest(model), digest(setup), digest(polarBytes), history ? digest(history) : null,
+    sha256Hex(model), sha256Hex(setup), sha256Hex(polarBytes), history ? sha256Hex(history) : null,
   ])
   if (snapshot !== expected) throw new Error('The workspace .vsp3 bytes do not match the selected frozen snapshot.')
   const proof = manifest ? JSON.parse(decoder.decode(manifest)) : null
   const verified = proof?.snapshot_sha256 === snapshot && proof?.setup_sha256 === setupHash &&
     proof?.polar_sha256 === polarHash && proof?.history_sha256 === historyHash && /^[a-f0-9]{64}$/.test(proof.solver_build)
   if (manifest && !verified) throw new Error('Workspace solver provenance does not match the current files.')
-  const { snapshotVspaeroMeta } = await import('../agent/isolatedSweep')
-  const selectors = await snapshotVspaeroMeta(model, { signal })
+  const selectors = await readMeta(model, { signal })
   return {
     setup: decoder.decode(setup), polar: decoder.decode(polarBytes), history: history ? decoder.decode(history) : null,
     selectors, source_ref: polar, snapshot_sha256: snapshot, solver_build: verified ? proof.solver_build : null,

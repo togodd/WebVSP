@@ -1,4 +1,3 @@
-import { create } from 'zustand'
 import { readStorage, writeStorage } from '../../lib/storage'
 
 export const REASONING_EFFORTS = ['none', 'low', 'medium'] as const
@@ -17,29 +16,6 @@ export function readStoredReasoningEffort(storage?: Pick<Storage, 'getItem'>): R
   }
 }
 
-export function readReasoningEffort(storage?: Pick<Storage, 'getItem'>): ReasoningEffort {
-  return readStoredReasoningEffort(storage) ?? 'none'
+export function writeReasoningEffort(effort: ReasoningEffort): void {
+  writeStorage(KEY, effort)
 }
-
-const initialStored = readStoredReasoningEffort()
-
-export const useReasoning = create<{
-  effort: ReasoningEffort
-  userSelected: boolean
-  setEffort: (effort: ReasoningEffort) => void
-  syncServerDefault: (effort: unknown) => void
-}>((set, get) => ({
-  effort: initialStored ?? 'none',
-  userSelected: initialStored !== null,
-  setEffort: effort => {
-    writeStorage(KEY, effort)
-    set({ effort, userSelected: true })
-  },
-  syncServerDefault: effort => {
-    if (get().userSelected) return
-    const parsed = parseReasoningEffort(effort)
-    if (parsed && get().effort !== parsed) {
-      set({ effort: parsed })
-    }
-  },
-}))

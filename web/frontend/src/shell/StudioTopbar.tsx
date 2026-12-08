@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { useAgent } from '../agent/store'
-import { useAutosaveStatus } from '../api/autosave'
+import { useAutosaveStatus } from '../workspace/autosave'
 import { useWorkspacePersistence } from '../api/workspacePersistence'
 import { Button, Popover, Segmented, StatusPill } from '../design-system/primitives'
 import type { StudioSnapshot } from '../domain/projection/selectStudioState'

@@ -1,6 +1,6 @@
 /** Pure-SVG Spanwise Lift Distribution (Step 4 VSPAERO_Load) vs Analytical Elliptic Reference. */
 import { useT } from '../../../i18n'
-import type { LedgerBuildup } from '../../transport/ledgerClient'
+import type { LedgerBuildup } from '../../../agent/transport/ledgerClient'
 
 function fmt(value: number | null | undefined, digits = 3): string {
   return typeof value === 'number' && Number.isFinite(value) ? Number(value.toPrecision(digits)).toString() : '—'

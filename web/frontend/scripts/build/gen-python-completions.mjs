@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const frontendDir = path.resolve(here, '../..')
 const pyDir = path.join(frontendDir, 'src/python/python')
-const outFile = path.join(frontendDir, 'src/console/apiCatalog.generated.ts')
+const outFile = path.join(frontendDir, 'src/features/console/apiCatalog.generated.ts')
 
 function readText(name) {
   return fs.readFileSync(path.join(pyDir, name), 'utf8')

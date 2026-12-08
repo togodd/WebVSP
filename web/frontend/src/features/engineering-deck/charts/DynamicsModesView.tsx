@@ -1,6 +1,6 @@
 /** MIL-F-8785C 4-DOF Dynamic Modes Level Badges, Modal Table, and Elevator Trim Summary. */
 import { useT } from '../../../i18n'
-import type { LedgerDynamicMode, LedgerDynamics } from '../../transport/ledgerClient'
+import type { LedgerDynamicMode, LedgerDynamics } from '../../../agent/transport/ledgerClient'
 
 function fmt(value: number | null | undefined, digits = 3): string {
   return typeof value === 'number' && Number.isFinite(value) ? Number(value.toPrecision(digits)).toString() : '—'

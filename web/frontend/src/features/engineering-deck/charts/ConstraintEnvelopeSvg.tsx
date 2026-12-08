@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { convertFromSi, displayUnit, M2_PER_FT2, useUnitStore } from '../../../domain/units/unitSystem'
 import { useT } from '../../../i18n'
-import type { LedgerBuildup, LedgerConstraintEnvelope } from '../../transport/ledgerClient'
+import type { LedgerBuildup, LedgerConstraintEnvelope } from '../../../agent/transport/ledgerClient'
 
 const G = 9.80665
 

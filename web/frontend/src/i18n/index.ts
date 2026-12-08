@@ -1,7 +1,7 @@
 import { useCallback, useEffect } from 'react'
 import { create } from 'zustand'
 import { readStorage, writeStorage } from '../lib/storage'
-import { labelText, parseSymbol } from '../mirror/fltk'
+import { labelText, parseSymbol } from '../lib/fltkLabel'
 import { ANALYSIS_ZH } from './analysisZh'
 import { CODEMIRROR_ZH } from './codeMirrorZh'
 import { MODEL_ZH } from './modelZh'

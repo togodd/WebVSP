@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { useConsole } from '../../console/consoleStore'
-import { PythonEditor, type PythonEditorHandle } from '../../console/PythonEditor'
+import { useConsole } from '../../domain/console/consoleStore'
+import { PythonEditor, type PythonEditorHandle } from './PythonEditor'
 import { Button } from '../../design-system/primitives'
 import { useLocale, useT } from '../../i18n'
 import { engineListEntries, engineWriteFile, readEngineFile } from '../../api/wasmEngine'

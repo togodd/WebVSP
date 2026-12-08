@@ -1,11 +1,11 @@
 import { api } from '../api/client'
 import type { ModelTree } from '../api/types'
 import { t } from '../i18n'
+import { labelText } from '../lib/fltkLabel'
 import { useStore } from '../store'
 import { useViewer } from '../viewer/store'
 import { startTransform, useTransform } from '../viewport/transform'
 import { askDelete } from './DeleteConfirm'
-import { labelText } from './fltk'
 import { childKey, sendMirror, useMirror } from './store'
 import type { MWidget, TreeItem } from './types'
 

@@ -7,7 +7,7 @@
 import { useCandidateApply } from '../../agent/candidateApply'
 import { useCandidateView } from '../../agent/candidateView'
 import { api } from '../../api/client'
-import { openWorkspaceModel } from '../../api/openWorkspaceModel'
+import { openWorkspaceModel } from '../../workspace/openWorkspaceModel'
 import {
   persistWorkspaceNow,
   restoreCheckpointModel,

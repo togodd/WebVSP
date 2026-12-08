@@ -2,7 +2,7 @@
 import { useState, type ReactNode } from 'react'
 import { convertFromSi, displayUnit, useUnitStore } from '../../../domain/units/unitSystem'
 import { useT } from '../../../i18n'
-import type { LedgerParetoPoint, LedgerTradeoff, LedgerVerifiedCandidate } from '../../transport/ledgerClient'
+import type { LedgerParetoPoint, LedgerTradeoff, LedgerVerifiedCandidate } from '../../../agent/transport/ledgerClient'
 
 function fmt(value: number | null | undefined, digits = 3): string {
   return typeof value === 'number' && Number.isFinite(value) ? Number(value.toPrecision(digits)).toString() : '—'

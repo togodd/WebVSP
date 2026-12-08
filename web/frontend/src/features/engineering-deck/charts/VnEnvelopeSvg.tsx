@@ -1,7 +1,7 @@
 /** Pure-SVG FAR-23/25 V-n Maneuver & Pratt Gust Flight Envelope Diagram. */
 import { convertFromSi, displayUnit, useUnitStore } from '../../../domain/units/unitSystem'
 import { useT } from '../../../i18n'
-import type { LedgerVnEnvelope } from '../../transport/ledgerClient'
+import type { LedgerVnEnvelope } from '../../../agent/transport/ledgerClient'
 
 function fmt(value: number | null | undefined, digits = 3): string {
   return typeof value === 'number' && Number.isFinite(value) ? Number(value.toPrecision(digits)).toString() : '—'

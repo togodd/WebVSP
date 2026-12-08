@@ -7,7 +7,7 @@
  */
 import { memo, useEffect, useState } from 'react'
 import { solverProgressText } from '../../agent/workbench/solverProgress'
-import { useConsole } from '../../console/consoleStore'
+import { useConsole } from '../../domain/console/consoleStore'
 import type { ConversationTurn, ProcessStep } from '../../domain/projection/projectConversationTurns'
 import { useT, type Locale } from '../../i18n'
 import { useLayoutStore } from '../../shell/layoutStore'

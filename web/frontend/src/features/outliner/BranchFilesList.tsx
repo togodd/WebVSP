@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useCandidateApply } from '../../agent/candidateApply'
 import { useCandidateView } from '../../agent/candidateView'
-import { openWorkspaceModel } from '../../api/openWorkspaceModel'
+import { openWorkspaceModel } from '../../workspace/openWorkspaceModel'
 import { readEngineFile, uploadWorkspaceFiles } from '../../api/wasmEngine'
 import {
   classify,

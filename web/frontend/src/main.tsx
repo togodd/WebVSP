@@ -1,35 +1,39 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import * as isolatedSweepApi from './agent/isolatedSweep'
+import {
+  engineStatFile,
+  getEngineSessionId,
+  openEngineModel,
+  putEngineFile,
+  readEngineFile,
+  workspaceEngineFs,
+} from './api/wasmEngine'
 import './index.css'
-import { StudioApp } from './shell/StudioApp'
-import { PartialImportNotice } from './PartialImportNotice'
 import { base64ToBytes, bytesToBase64 } from './lib/crypto'
 import { installBrowserReadApi } from './modeling/browserReadApi'
+import { PartialImportNotice } from './PartialImportNotice'
+import { runSyncScript } from './python/pythonBridge'
+import { StudioApp } from './shell/StudioApp'
 
 installBrowserReadApi()
 
 // Explicitly opted-in entry point for the browser tests in web/frontend/scripts:
 // user Python against the live page model. There is no product UI here.
 if (['python', 'dualWasmProbe'].some(key => new URLSearchParams(window.location.search).get(key) === '1')) {
-  void import('./agent/isolatedSweep').then(api => {
-    ;(window as unknown as Record<string, unknown>).__webvspIsolated = api
-  })
-  void import('./python/pythonBridge').then(({ runSyncScript }) => {
-    ;(window as unknown as Record<string, unknown>).__runPython = runSyncScript
-  })
+  ;(window as unknown as Record<string, unknown>).__webvspIsolated = isolatedSweepApi
+  ;(window as unknown as Record<string, unknown>).__runPython = runSyncScript
   // Test seam for the Python file-I/O prototype: bytes cross the page boundary as
   // base64 so Playwright can pass them in and read them back.
-  void import('./api/wasmEngine').then(({ putEngineFile, readEngineFile, engineStatFile, openEngineModel, getEngineSessionId, workspaceEngineFs }) => {
-    ;(window as unknown as Record<string, unknown>).__webvspFileIO = {
-      put: (name: string, base64: string) => putEngineFile(name, base64ToBytes(base64)),
-      read: async (path: string) => bytesToBase64(await readEngineFile(path)),
-      // Only on the explicitly opted-in test page; works in built bundles without Vite source URLs.
-      stat: engineStatFile,
-      openModel: openEngineModel,
-      sessionId: getEngineSessionId,
-      ready: async () => { await workspaceEngineFs() },
-    }
-  })
+  ;(window as unknown as Record<string, unknown>).__webvspFileIO = {
+    put: (name: string, base64: string) => putEngineFile(name, base64ToBytes(base64)),
+    read: async (path: string) => bytesToBase64(await readEngineFile(path)),
+    // Only on the explicitly opted-in test page; works in built bundles without Vite source URLs.
+    stat: engineStatFile,
+    openModel: openEngineModel,
+    sessionId: getEngineSessionId,
+    ready: async () => { await workspaceEngineFs() },
+  }
 }
 
 /**

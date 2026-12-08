@@ -1,6 +1,7 @@
 import { useRef,type CSSProperties,type ReactNode } from 'react'
 import { displayLabel,displayMessage } from '../../i18n'
-import { ALIGN,boxStyle,isGray,parseSymbol } from '../fltk'
+import { parseSymbol } from '../../lib/fltkLabel'
+import { ALIGN, boxStyle, isGray } from '../fltk'
 import { childKey,sendMirror,useMirror } from '../store'
 import type { MWidget } from '../types'
 

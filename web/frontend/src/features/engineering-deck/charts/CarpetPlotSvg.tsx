@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react'
 import { convertFromSi, displayUnit, useUnitStore } from '../../../domain/units/unitSystem'
 import { useT, type I18nKey } from '../../../i18n'
-import type { LedgerParameterSweep, LedgerParameterSweepCell } from '../../transport/ledgerClient'
+import type { LedgerParameterSweep, LedgerParameterSweepCell } from '../../../agent/transport/ledgerClient'
 
 const PARAM_LABELS: Record<string, { labelKey: I18nKey; siUnit?: string; unitLabel?: string }> = {
   aspect_ratio: { labelKey: 'chart.carpet.param.aspectRatio' },

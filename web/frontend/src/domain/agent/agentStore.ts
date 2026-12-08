@@ -18,8 +18,9 @@ import {
 } from '../../agent/workbench/api3'
 import { captureBrowserContext } from '../../agent/workbench/browserContext'
 import {
-  readReasoningEffort,
-  useReasoning,
+  parseReasoningEffort,
+  readStoredReasoningEffort,
+  writeReasoningEffort,
   type ReasoningEffort,
 } from '../../agent/workbench/reasoning'
 import type { StreamingDraft } from '../../agent/workbench/streaming'
@@ -91,9 +92,11 @@ interface AgentStoreState {
   lastError: AgentRuntimeError | null
   attachments: A3Attachment[]
   reasoningEffort: ReasoningEffort
+  reasoningUserSelected: boolean
   telemetry: ThreadTelemetry
 
   setReasoningEffort: (effort: ReasoningEffort) => void
+  syncServerReasoningDefault: (effort: unknown) => void
   resetForProjectSwitch: () => void
   loadThreads: (projectId: string) => Promise<void>
   selectThread: (threadId: string) => Promise<void>
@@ -249,18 +252,29 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
     onStopReconcileError: () => set({ stopping: false }),
   })
 
+  const initialStoredReasoning = readStoredReasoningEffort()
+
   return {
     threads: [],
     activeThreadId: null,
     sseConnected: false,
     loadingThread: false,
-    reasoningEffort: readReasoningEffort(),
+    reasoningEffort: initialStoredReasoning ?? 'none',
+    reasoningUserSelected: initialStoredReasoning !== null,
     telemetry: emptyTelemetry(),
     ...emptyThreadContent(),
 
     setReasoningEffort: (reasoningEffort) => {
-      useReasoning.getState().setEffort(reasoningEffort)
-      set({ reasoningEffort })
+      writeReasoningEffort(reasoningEffort)
+      set({ reasoningEffort, reasoningUserSelected: true })
+    },
+
+    syncServerReasoningDefault: (effort) => {
+      if (get().reasoningUserSelected) return
+      const parsed = parseReasoningEffort(effort)
+      if (parsed && get().reasoningEffort !== parsed) {
+        set({ reasoningEffort: parsed })
+      }
     },
 
     resetForProjectSwitch: () => {
@@ -473,7 +487,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
             clientMessageId,
             attachmentIds,
             uiContext,
-            useReasoning.getState().userSelected ? get().reasoningEffort : undefined,
+            get().reasoningUserSelected ? get().reasoningEffort : undefined,
           )
           if (uiContext) void syncManualBaseline().catch(() => {})
           if (sendTurnToken !== myToken || get().activeThreadId !== threadId) return true
@@ -609,8 +623,11 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
   }
 })
 
-useReasoning.subscribe((state) => {
-  if (useAgentStore.getState().reasoningEffort !== state.effort) {
-    useAgentStore.setState({ reasoningEffort: state.effort })
+useAgent.subscribe((state, prevState) => {
+  if (state.model?.reasoning_effort !== prevState.model?.reasoning_effort) {
+    useAgentStore.getState().syncServerReasoningDefault(state.model?.reasoning_effort)
   }
 })
+if (useAgent.getState().model?.reasoning_effort) {
+  useAgentStore.getState().syncServerReasoningDefault(useAgent.getState().model?.reasoning_effort)
+}

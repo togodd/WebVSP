@@ -1,11 +1,11 @@
 import { useEffect } from 'react'
 import { api } from '../api/client'
-import { useLayoutStore } from '../shell/layoutStore'
+import { dispatchGeomAction, geomCommandsAvailable, isTextOrUtility } from '../mirror/geomBrowserActions'
+import { useMirror } from '../mirror/store'
 import { useStore } from '../store'
 import { useViewer } from '../viewer/store'
 import { applyTransform, cancelTransform, setTransformAxis, startTransform, typeTransform, useTransform } from '../viewport/transform'
-import { dispatchGeomAction, geomCommandsAvailable, isTextOrUtility } from './geomBrowserActions'
-import { useMirror } from './store'
+import { useLayoutStore } from './layoutStore'
 
 /**
  * Switchable CAD / OpenVSP / Blender keyboard bindings:

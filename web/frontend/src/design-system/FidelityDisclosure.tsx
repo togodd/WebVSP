@@ -4,8 +4,18 @@
  * potential-flow engineering result so engineers always see solver level, valid
  * regime, key assumptions, and explicit limitations.
  */
-import type { LedgerFidelity } from '../../agent/transport/ledgerClient'
-import { useT, type I18nKey } from '../../i18n'
+import { useT, type I18nKey } from '../i18n'
+
+export interface FidelityInfo {
+  domain: string
+  level: string
+  title: string
+  method: string
+  regime: string
+  assumptions: string[]
+  limitations: string[]
+  reference?: string
+}
 
 const LEVEL_LABELS: Record<string, { labelKey: I18nKey; cls: string }> = {
   L1_Empirical: { labelKey: 'fidelity.level.l1Empirical', cls: 'is-l1' },
@@ -19,8 +29,7 @@ export function FidelityDisclosure({
   fidelity,
   compact = false,
 }: {
-  fidelity?: LedgerFidelity | null
-  zh?: boolean
+  fidelity?: FidelityInfo | null
   compact?: boolean
 }) {
   const t = useT()

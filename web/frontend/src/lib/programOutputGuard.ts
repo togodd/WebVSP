@@ -1,4 +1,4 @@
-import { utf8ByteLength } from '../../lib/packet'
+import { utf8ByteLength } from './packet'
 
 export const PROGRAM_OUTPUT_LIMIT = 8 * 1024 * 1024
 

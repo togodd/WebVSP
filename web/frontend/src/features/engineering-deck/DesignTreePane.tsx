@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { useAgent } from '../../agent/store'
-import { DesignTreeView } from '../../agent/ui/LedgerCharts'
+import { FidelityDisclosure } from '../../design-system/FidelityDisclosure'
 import { Button } from '../../design-system/primitives'
 import { useLedgerStore } from '../../domain/ledger/ledgerStore'
 import { useT } from '../../i18n'
 import { overlayProjectCandidates, previewProjectCandidate } from '../../kernel/transport/candidateArtifacts'
+import { DesignTreeView } from './charts/DesignTreeView'
 import { downloadCsv } from './deckExport'
-import { FidelityDisclosure } from './FidelityDisclosure'
 
 export function DesignTreePane() {
   const t = useT()

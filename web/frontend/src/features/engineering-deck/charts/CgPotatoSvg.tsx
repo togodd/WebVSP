@@ -1,7 +1,7 @@
 /** Pure-SVG Payload-Fuel CG Potato Envelope vs Xnp Neutral Point & Static Margin. */
 import { convertFromSi, displayUnit, useUnitStore } from '../../../domain/units/unitSystem'
 import { useT } from '../../../i18n'
-import type { LedgerCgPotato, LedgerWeightBalance } from '../../transport/ledgerClient'
+import type { LedgerCgPotato, LedgerWeightBalance } from '../../../agent/transport/ledgerClient'
 
 function fmt(value: number | null | undefined, digits = 3): string {
   return typeof value === 'number' && Number.isFinite(value) ? Number(value.toPrecision(digits)).toString() : '—'

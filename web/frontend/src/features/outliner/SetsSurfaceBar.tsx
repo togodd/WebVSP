@@ -5,7 +5,7 @@
  */
 import { useMemo, useState } from 'react'
 import { displayLabel, useT, type I18nKey } from '../../i18n'
-import { labelText } from '../../mirror/fltk'
+import { labelText } from '../../lib/fltkLabel'
 import { childKey, sendMirror, useMirror } from '../../mirror/store'
 import type { MWidget, MenuItem } from '../../mirror/types'
 

@@ -3,13 +3,13 @@
  * Composes `PerformanceFormCard` + KPI ribbons + C4/Standard SVG chart cards.
  */
 import { useRef } from 'react'
+import { FidelityDisclosure } from '../../design-system/FidelityDisclosure'
 import { Button } from '../../design-system/primitives'
 import { useLedgerStore } from '../../domain/ledger/ledgerStore'
 import { convertFromSi, displayUnit, useUnitStore } from '../../domain/units/unitSystem'
 import { useT } from '../../i18n'
 import { ClosureChecklistBar } from './ClosureChecklistBar'
 import { downloadChartContainerSvg, downloadCsv } from './deckExport'
-import { FidelityDisclosure } from './FidelityDisclosure'
 import { GliderPolarSvg, HelicopterPowerSvg } from './PerformanceC4Charts'
 import { ClimbCeilingSvg, FlightEnvelopeSvg, PayloadRangeSvg } from './PerformanceCharts'
 import { PerformanceFormCard } from './PerformanceFormCard'

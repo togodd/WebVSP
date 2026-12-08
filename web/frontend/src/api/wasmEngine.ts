@@ -3,7 +3,6 @@ import {
   programs,
   runProgramWithDeps,
   killProgram,
-  openViewer,
   type ProcRequest,
   type ProgramSpawnDeps,
 } from './programRunner'
@@ -673,6 +672,23 @@ export async function restoreCheckpointModel(
 /** Folder in the module's file system for files the user opens or saves. */
 // ------------------------------------------------------------------ programs
 
+export type ProgramHostHooks = Pick<
+  ProgramSpawnDeps,
+  'openViewer' | 'onVspaeroStart' | 'onVspaeroOutput' | 'onVspaeroFinish'
+>
+
+let programHostHooks: ProgramHostHooks = {
+  openViewer(vsp, id, _args, exit) {
+    vsp.processOutput(id, 'vspviewer: viewer host is not registered\n')
+    exit(1)
+  },
+}
+
+/** Register shell-level viewer and VSPAERO progress hooks without coupling src/api/ upward. */
+export function registerProgramHostHooks(hooks: ProgramHostHooks) {
+  programHostHooks = hooks
+}
+
 /**
  * OpenVSP "starting" one of VSPAERO's programs (src/util/WebProcess.h): each run is a worker
  * (public/program.worker.js) with a fresh instance of the program, compiled to WebAssembly.
@@ -690,7 +706,7 @@ export function runProgram(
       }),
     solverSpawned,
     solverExited,
-    openViewer,
+    ...programHostHooks,
   },
 ) {
   return runProgramWithDeps(vsp, request, deps, { assertWorkspaceWritable, persistWorkspaceNow: persistWorkspaceMutation })

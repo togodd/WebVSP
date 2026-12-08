@@ -1,6 +1,6 @@
-import { openEngineModel } from './wasmEngine'
+import { openEngineModel } from '../api/wasmEngine'
 import { useStore } from '../store'
-import { associateWorkspaceModel, clearWorkspaceModelAssociation } from '../workspace/modelAssociation'
+import { associateWorkspaceModel, clearWorkspaceModelAssociation } from './modelAssociation'
 
 /**
  * Replace the current model with a VSP3 in /work. The caller must obtain any

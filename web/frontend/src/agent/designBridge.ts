@@ -1,14 +1,31 @@
-import { serializeWorkerError } from './isolated/workerErrors'
-import { viewportEnabled } from '../viewport/renderPolicy'
-import { captureAgentDesignSnapshot, workspaceEngineFs, WasmEngineError } from '../api/wasmEngine'
-import { applyGuardedCandidate, CandidateConflict, saveDesignCopy, useCandidateApply, type ApplyBase } from './candidateApply'
-import { createBrowserModelingService, ModelingError, type ModelIdentity } from '../modeling'
 import { solverBuild } from '../api/solverBuild'
+import { readVspaeroCase } from '../api/vspaeroRunFiles'
+import { captureAgentDesignSnapshot, saveWorkspaceModel, WasmEngineError, workspaceEngineFs } from '../api/wasmEngine'
+import { resolveCandidateBytes } from '../kernel/transport/candidateArtifacts'
+import { normalizeParmDiff } from '../kernel/transport/contractAdapter'
 import { base64ToBytes, bytesToBase64, sha256Hex } from '../lib/crypto'
-import type { DesignInspection, DesignOperation } from './isolatedSweep'
-import type { BrowserRunTarget } from './workspaceBridge'
+import { createBrowserModelingService, ModelingError, type ModelIdentity } from '../modeling'
+import { viewportEnabled } from '../viewport/renderPolicy'
+import { openWorkspaceModel } from '../workspace/openWorkspaceModel'
+import { applyGuardedCandidate, CandidateConflict, saveDesignCopy, useCandidateApply, type ApplyBase } from './candidateApply'
+import { useCandidateView } from './candidateView'
 import { AgentHttpError, fetchBoundedBytes } from './httpClient'
+import { serializeWorkerError } from './isolated/workerErrors'
+import {
+  buildIsolatedDesign,
+  captureBlankDesignBase,
+  inspectIsolatedDesign,
+  previewIsolatedDesign,
+  renderIsolatedViews,
+  runIsolatedNativeAnalysis,
+  runIsolatedPython,
+  snapshotVspaeroMeta,
+  type DesignInspection,
+  type DesignOperation,
+} from './isolatedSweep'
 import { candidateSnapshots, SnapshotCacheMiss } from './snapshotStore'
+import { useAgent } from './store'
+import type { BrowserRunTarget } from './workspaceBridge'
 
 const MAX_BYTES = 32 * 1024 * 1024
 // Small snapshots stay inline; larger ones are fetched in bounded chunks from
@@ -66,8 +83,7 @@ async function decode(args: Record<string, unknown>, target: BrowserRunTarget, s
 export async function runAgentDesign(api: string, target: BrowserRunTarget, args: Record<string, unknown>, signal?: AbortSignal,
   onProgress?: (progress: import('./isolated/types').NativeProgress) => void) {
   if (api === 'engineering_design_fltk_files') {
-    const { readVspaeroCase } = await import('../api/vspaeroRunFiles')
-    return readVspaeroCase(await workspaceEngineFs(), String(args.polar_path), String(args.snapshot_sha256), signal)
+    return readVspaeroCase(await workspaceEngineFs(), String(args.polar_path), String(args.snapshot_sha256), snapshotVspaeroMeta, signal)
   }
   if (api === 'engineering_design_solver_build') return { solver_build: await solverBuild() }
   if (api === 'engineering_design_snapshot_read') {
@@ -114,7 +130,6 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
   }
   if (api === 'engineering_design_blank_base') {
     try {
-      const { captureBlankDesignBase } = await import('./isolatedSweep')
       const blank = await captureBlankDesignBase({ signal })
       if (blank.geometry_count !== 0) throw new Error('A new isolated model unexpectedly contains geometry')
       return { geometry_count: 0, geometry_types: blank.geometry_types, ...await encode(blank.bytes) }
@@ -128,7 +143,6 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
       const bytes = await decode(args, target, signal)
       const name = typeof args.model_name === 'string' ? args.model_name : ''
       if (api === 'engineering_design_render_views') {
-        const { renderIsolatedViews } = await import('./isolatedSweep')
         const snapshotRef = typeof args.snapshot_ref === 'string' ? args.snapshot_ref : undefined
         const { bytes: png, ...view } = await renderIsolatedViews(
           { bytes, name },
@@ -140,7 +154,6 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
           snapshot_sha256: encoded.snapshot_sha256, snapshot_base64: encoded.snapshot_base64, snapshot_size: encoded.snapshot_size } }
       }
       if (api === 'engineering_design_native_analysis') {
-        const { runIsolatedNativeAnalysis } = await import('./isolatedSweep')
         const result = await runIsolatedNativeAnalysis({ bytes, name }, args.options as import('./isolated/types').NativeAnalysisOptions, { signal, onProgress })
         return { ...result, products: await Promise.all(result.products.map(async product => {
           const encoded = await encode(product.bytes)
@@ -149,7 +162,6 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
         })) }
       }
       if (api === 'engineering_design_python' || api === 'engineering_design_study') {
-        const { runIsolatedPython } = await import('./isolatedSweep')
         const inputSha = typeof args.snapshot_sha256 === 'string' ? args.snapshot_sha256 : undefined
         const result = await runIsolatedPython({ bytes, name }, args.code as string,
           `${target.project_id}:${target.run_id}`, { signal, onProgress, solver: Number(args.max_solver_launches) > 0, max_solver_launches: Number(args.max_solver_launches ?? 0), timeoutMs: api === 'engineering_design_study' ? 290_000 : 120_000 })
@@ -178,7 +190,6 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
     })
         const inputSha = typeof args.snapshot_sha256 === 'string' ? args.snapshot_sha256 : ''
         const frozenLiveBase = inputSha ? capturedLiveBases.get(inputSha) : undefined
-        const { buildIsolatedDesign, previewIsolatedDesign } = await import('./isolatedSweep')
         // Ask for the native tessellation in the same worker run so the viewport can
         // show every candidate as it is built, without a second job.
         const result = await buildIsolatedDesign({ bytes, name }, args.operations as DesignOperation[], { display: viewportEnabled(globalThis.location?.search ?? ''), signal })
@@ -192,8 +203,6 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
             if (/no previewable native surfaces/i.test(String(error))) return { meshes: [] }
             throw error
           })
-          const { useCandidateView } = await import('./candidateView')
-          const { normalizeParmDiff } = await import('../kernel/transport/contractAdapter')
           const resultExtra = result as unknown as Record<string, unknown>
           const parmDiff = normalizeParmDiff({
             readback: result.readback,
@@ -234,7 +243,6 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
         const query = args.query as DesignInspection
         // The worker is the source of truth for exact-name resolution, station
         // scope and optional fields; don't synthesize a partial cache receipt.
-        const { inspectIsolatedDesign } = await import('./isolatedSweep')
         return await inspectIsolatedDesign({ bytes, name }, query, { signal })
       }
       throw new Error('Unknown isolated design operation')
@@ -286,9 +294,6 @@ export async function runAgentDesign(api: string, target: BrowserRunTarget, args
  * the user's live model in the canvas.
  */
 export async function saveCandidateCopyOnly(): Promise<{ ok: boolean; path?: string; message?: string; code?: string }> {
-  const { useCandidateView } = await import('./candidateView')
-  const { useAgent } = await import('./store')
-  const { resolveCandidateBytes } = await import('../kernel/transport/candidateArtifacts')
   const state = useCandidateView.getState()
   if (!state.snapshot || !state.label) return { ok: false, message: 'No candidate is being shown.' }
   let bytes: Uint8Array<ArrayBuffer>
@@ -314,12 +319,8 @@ export async function saveCandidateCopyOnly(): Promise<{ ok: boolean; path?: str
  * user can keep editing and save with Ctrl+S; nothing overwrites an existing file.
  */
 export async function openCandidateAsModel(): Promise<{ ok: boolean; path?: string; message?: string; code?: string }> {
-  const { useCandidateView } = await import('./candidateView')
-  const { useAgent } = await import('./store')
-  const { resolveCandidateBytes } = await import('../kernel/transport/candidateArtifacts')
   const state = useCandidateView.getState()
   if (!state.snapshot || !state.label) return { ok: false, message: 'No candidate is being shown.' }
-  const { openWorkspaceModel } = await import('../api/openWorkspaceModel')
   let bytes: Uint8Array<ArrayBuffer>
   try {
     bytes = await resolveCandidateBytes(state.snapshot, useAgent.getState().projectId)
@@ -340,7 +341,6 @@ export async function openCandidateAsModel(): Promise<{ ok: boolean; path?: stri
 
 /** Save the live model back to the file the candidate was opened from. */
 export async function saveCandidateModel(path: string): Promise<{ ok: boolean; path?: string; message?: string }> {
-  const { saveWorkspaceModel } = await import('../api/wasmEngine')
   try {
     await saveWorkspaceModel(path)
     return { ok: true, path }

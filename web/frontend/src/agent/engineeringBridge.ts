@@ -1,4 +1,4 @@
-import { openWorkspaceModel } from '../api/openWorkspaceModel'
+import { openWorkspaceModel } from '../workspace/openWorkspaceModel'
 import { workspaceEngineFs } from '../api/wasmEngine'
 import { checkedWorkspacePath, workspacePath } from '../api/workspacePath'
 import { createBrowserModelingService, type ModelIdentity } from '../modeling'

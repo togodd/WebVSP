@@ -6,16 +6,8 @@ import { useEffect, useRef, useState } from 'react'
 import { agentFetch } from '../../agent/httpClient'
 import { useAgent } from '../../agent/store'
 import { ledgerClient, type LedgerDynamicMode } from '../../agent/transport/ledgerClient'
-import {
-  CarpetPlotSvg,
-  CgPotatoSvg,
-  ConstraintEnvelopeSvg,
-  DynamicsModesView,
-  SpanwiseLoadSvg,
-  TradeoffComparisonView,
-  VnEnvelopeSvg,
-} from '../../agent/ui/LedgerCharts'
 import { focusGeomEditor } from '../../api/wasmEngine'
+import { FidelityDisclosure } from '../../design-system/FidelityDisclosure'
 import { Button } from '../../design-system/primitives'
 import { useLedgerStore } from '../../domain/ledger/ledgerStore'
 import { convertFromSi, displayUnit, M2_PER_FT2, parseToSi, useUnitStore } from '../../domain/units/unitSystem'
@@ -26,10 +18,16 @@ import {
   previewProjectCandidate,
 } from '../../kernel/transport/candidateArtifacts'
 import { useLayoutStore } from '../../shell/layoutStore'
+import { CarpetPlotSvg } from './charts/CarpetPlotSvg'
+import { CgPotatoSvg } from './charts/CgPotatoSvg'
+import { ConstraintEnvelopeSvg } from './charts/ConstraintEnvelopeSvg'
+import { DynamicsModesView } from './charts/DynamicsModesView'
+import { SpanwiseLoadSvg } from './charts/SpanwiseLoadSvg'
+import { TradeoffComparisonView } from './charts/TradeoffComparisonView'
+import { VnEnvelopeSvg } from './charts/VnEnvelopeSvg'
 import { ClosureChecklistBar } from './ClosureChecklistBar'
 import { downloadChartContainerSvg, downloadCsv } from './deckExport'
 import { AirfoilSummaryView, DeckToolDrawers, type DeckToolForm } from './DeckToolDrawers'
-import { FidelityDisclosure } from './FidelityDisclosure'
 import { ProvenanceBadge } from './ProvenanceBadge'
 
 export function EnvelopesModesPane() {

@@ -8,7 +8,7 @@ import { useMemo, useState } from 'react'
 import { agentFetch } from '../../agent/httpClient'
 import { useAgent } from '../../agent/store'
 import type { A3Event } from '../../agent/workbench/api3'
-import { useConsole } from '../../console/consoleStore'
+import { useConsole } from '../../domain/console/consoleStore'
 import { useT } from '../../i18n'
 import {
   artifactRawPath,

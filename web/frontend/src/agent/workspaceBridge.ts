@@ -1,4 +1,14 @@
-import { agentWorkspaceChanges, engineListEntries, getEngineSessionId, withAgentWorkspaceMutation, workspaceEngineFs } from '../api/wasmEngine'
+import {
+  agentWorkspaceChanges,
+  engineListEntries,
+  engineMakeDir,
+  engineWriteFile,
+  getEngineSessionId,
+  persistWorkspaceNow,
+  readPersistedWorkspaceFile,
+  withAgentWorkspaceMutation,
+  workspaceEngineFs,
+} from '../api/wasmEngine'
 import { checkedWorkspacePath, WORKSPACE_ROOT, workspacePath } from '../api/workspacePath'
 import { workspaceFileStamp } from '../api/workspacePersistence'
 import type { WorkspaceChangeInput, WorkspaceChangeResult } from '../api/workspaceChanges'
@@ -136,7 +146,6 @@ export async function runAgentWorkspace(api: string, target: BrowserRunTarget, a
     case 'agent_workspace_mkdir': {
       const relative = pathUnderWorkspace(args.path).slice(WORKSPACE_ROOT.length + 1)
       if (!relative) return { ok: false, code: 'INVALID_PATH', message: 'Name a folder inside the workspace.', effect_state: 'no_change' }
-      const { engineMakeDir } = await import('../api/wasmEngine')
       // engineMakeDir already guards the workspace and persists, so wrapping it in
       // withAgentWorkspaceMutation would trip its own "an update is in progress" check.
       const segments = relative.split('/').filter(Boolean)
@@ -185,7 +194,6 @@ export async function runAgentWorkspace(api: string, target: BrowserRunTarget, a
             effect_state: 'no_change' }
         }
       }
-      const { engineWriteFile, readPersistedWorkspaceFile } = await import('../api/wasmEngine')
       const evidence = { path: path.slice(WORKSPACE_ROOT.length + 1), expected_sha256: digest }
       try {
         await engineWriteFile(path, bytes)
@@ -220,7 +228,6 @@ export async function runAgentWorkspace(api: string, target: BrowserRunTarget, a
 }
 
 async function persistAgentText(fs: Awaited<ReturnType<typeof workspaceEngineFs>>, path: string, bytes: Uint8Array<ArrayBuffer>) {
-  const { persistWorkspaceNow } = await import('../api/wasmEngine')
   fs.writeFile(path, bytes)
   try { await persistWorkspaceNow() }
   catch { throw Object.assign(new Error('The file was written in this tab, but durable storage could not be verified.'), { code: 'OUTCOME_UNKNOWN' }) }

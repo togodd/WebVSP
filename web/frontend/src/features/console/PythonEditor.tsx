@@ -8,8 +8,8 @@ import { search, searchKeymap, openSearchPanel, closeSearchPanel, searchPanelOpe
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, type Completion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete'
 import { tags } from '@lezer/highlight'
 import { VK_API, VSP_API, VSP_ENUMS } from './apiCatalog.generated'
-import { getCodeMirrorPhrases, translate } from '../i18n'
-import { useStore } from '../store'
+import { getCodeMirrorPhrases, translate } from '../../i18n'
+import { useStore } from '../../store'
 
 export interface PythonEditorHandle { focus: () => void; search: () => void; goToLine: (line: number) => void }
 interface Props {

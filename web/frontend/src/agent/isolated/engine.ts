@@ -3,7 +3,7 @@ import type { WorkerRequest, NativeProgress } from './types'
 import { BASE, WORK, packet } from './utils'
 import type { ChildKind } from './childWorkers'
 import { createPollLoop } from './pollLoop'
-import { ProgramOutputGuard } from './programOutputGuard'
+import { ProgramOutputGuard } from '../../lib/programOutputGuard'
 import { ProgramDiagnostics } from './programDiagnostics'
 export async function createEngine(request: WorkerRequest, createChild?: (kind: ChildKind) => Worker) {
   const { assets } = request

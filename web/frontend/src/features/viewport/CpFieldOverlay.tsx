@@ -4,13 +4,13 @@
  */
 import { useEffect, useMemo, useState } from 'react'
 import type { LedgerFidelity } from '../../agent/transport/ledgerClient'
+import { FidelityDisclosure } from '../../design-system/FidelityDisclosure'
 import { Button } from '../../design-system/primitives'
 import { useLedgerStore } from '../../domain/ledger/ledgerStore'
 import { convertFromSi, displayUnit, M2_PER_FT2, M_PER_FT, useUnitStore } from '../../domain/units/unitSystem'
 import { useT } from '../../i18n'
 import { polarRow } from '../../viewer/adb'
 import { useViewer, type AdbQuantity } from '../../viewer/store'
-import { FidelityDisclosure } from '../engineering-deck/FidelityDisclosure'
 import { getEffectiveRange, RAMP_CSS } from './cpFieldGeometry'
 
 export { CpFieldMesh } from './CpFieldMesh'

@@ -1,6 +1,6 @@
 import { create } from 'zustand'
-import { readStorage, writeStorage } from '../lib/storage'
-import { resetSession, runInConsole, stopConsoleExecution, type ConsoleRun } from '../python/pythonConsole'
+import { readStorage, writeStorage } from '../../lib/storage'
+import { resetSession, runInConsole, stopConsoleExecution, type ConsoleRun } from '../../python/pythonConsole'
 
 export interface ConsoleEntry {
   id: number

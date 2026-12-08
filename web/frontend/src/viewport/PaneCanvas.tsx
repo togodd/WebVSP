@@ -9,6 +9,7 @@ import { engineWriteFile } from '../api/wasmEngine'
 import { sendMirror, useMirror } from '../mirror/store'
 import { NO_GEOMS, useStore, type ViewName } from '../store'
 import { useViewer } from '../viewer/store'
+import { useWorkspaceFiles } from '../workspace/store'
 import { Background3DPlanes } from './Background3DPlanes'
 import { Navigation } from './camera'
 import { CandidateView } from './CandidateView'
@@ -340,9 +341,7 @@ function ScreenshotBridge({ active }: { active: boolean }) {
         if (blob) {
           const bytes = new Uint8Array(await blob.arrayBuffer())
           await engineWriteFile(req.path, bytes)
-          void import('../workspace/store')
-            .then((m) => m.useWorkspaceFiles.getState().refresh(true))
-            .catch(() => {})
+          void useWorkspaceFiles.getState().refresh(true).catch(() => {})
         }
       } catch (err) {
         console.warn('[WebVSP ScreenshotBridge] capture failed:', err)

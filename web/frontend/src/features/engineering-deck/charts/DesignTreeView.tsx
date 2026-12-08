@@ -2,7 +2,7 @@
 import { useMemo, useState } from 'react'
 import { convertFromSi, displayUnit, useUnitStore } from '../../../domain/units/unitSystem'
 import { useT } from '../../../i18n'
-import type { LedgerDesignTreeNode } from '../../transport/ledgerClient'
+import type { LedgerDesignTreeNode } from '../../../agent/transport/ledgerClient'
 
 function fmtNum(v: unknown, digits = 4): string {
   return typeof v === 'number' && Number.isFinite(v) ? Number(v.toPrecision(digits)).toString() : '—'

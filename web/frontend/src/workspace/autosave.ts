@@ -1,6 +1,6 @@
 import { create } from 'zustand'
+import { onEngineEvent, restoreModel, snapshotModel, wasmRequest } from '../api/wasmEngine'
 import { useStore } from '../store'
-import { onEngineEvent, restoreModel, snapshotModel, wasmRequest } from './wasmEngine'
 
 /**
  * Autosave of the unsaved model in this browser (IndexedDB, one record). After each change the
