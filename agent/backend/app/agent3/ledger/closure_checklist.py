@@ -81,7 +81,7 @@ def build_ledger_report(ledger: dict) -> dict:
                 reason = (row.get("reason") or row.get("stale_reason") or row.get("status")) if row else "missing evidence"
                 blocking.append({"spec_id": spec_id, "name": spec.get("name"), "status": row.get("status") if row else "unverified", "reason": reason})
     stale = [{"kind": "spec", "spec_id": key, **row} for key, row in evidence.items() if row.get("status") == "stale"]
-    for section in ("buildup", "weight_balance", "constraint_envelope", "mission_closure", "loads_weight", "dynamics", "tradeoff", "performance"):
+    for section in ("buildup", "weight_balance", "constraint_envelope", "mission_closure", "loads_weight", "dynamics", "tradeoff", "performance", "parameter_sweep"):
         obj = ledger.get(section)
         if isinstance(obj, dict) and obj.get("status") == "stale":
             stale.append({"kind": section, "reason": obj.get("reason")})

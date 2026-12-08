@@ -139,7 +139,7 @@ try {
 
   // 3) Existing large multi-component model (Boeing_777-9x_ref.vsp3) inspection + sets + child IDs
   console.log('[E2E-1] 3. Verifying existing large model (Boeing_777-9x_ref.vsp3) inspection & sets...')
-  const b777B64 = (await readFile(new URL('./fixtures/Boeing_777-9x_ref.vsp3', import.meta.url))).toString('base64')
+  const b777B64 = (await readFile(new URL('../../public/starters/Boeing_777-9x_ref.vsp3', import.meta.url))).toString('base64')
   const b777Check = await page.evaluate(async b64 => {
     const api = window.__webvspIsolated
     const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0))

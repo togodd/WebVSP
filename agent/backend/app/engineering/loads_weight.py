@@ -212,12 +212,17 @@ def analyze_loads_weight(request: dict[str, Any], buildup: dict[str, Any] | None
     cg_res = cg_potato_envelope(buildup, wb, request.get("loading_stations"))
     vn_res = vn_envelope(request, buildup)
     warnings = list((w_res or {}).get("domain_warnings") or [])
+    inputs_used = {
+        k: v for k, v in request.items()
+        if k != "component_overrides_kg" and v is not None
+    }
     return {
         "status": "pass",
         "method": "Raymer/Roskam Class II + FAR-23/25 V-n (Pratt gust) + Native VSPAERO_Load bending",
         "class2_weights": w_res,
         "cg_potato": cg_res,
         "vn_envelope": vn_res,
+        "inputs_used": inputs_used,
         "warnings": warnings,
         "priors": method_cards("prior.raymer.class2.weights", "prior.far23_25.vn_envelope"),
         "fidelity": fidelity_card("vn_envelope"),

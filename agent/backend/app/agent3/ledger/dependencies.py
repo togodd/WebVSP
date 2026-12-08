@@ -33,6 +33,7 @@ def invalidate(ledger, changes):
         "dynamics": {"geometry", "loading"},
         "tradeoff": {"geometry", "loading", "mission", "airfoil"},
         "performance": {"geometry", "loading", "mission", "airfoil"},
+        "parameter_sweep": {"geometry", "loading", "mission", "airfoil"},
     }.items():
         if ledger.get(key) and changes & dependencies:
             ledger[key].update(status="stale", reason=reason)

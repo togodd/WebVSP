@@ -71,10 +71,17 @@ services:
     environment:
       WEBVSP_NATIVE_NCPU: ${WEBVSP_NATIVE_NCPU:-8}
       WEBVSP_NATIVE_MAX_CONCURRENCY: ${WEBVSP_NATIVE_MAX_CONCURRENCY:-2}
-      WEBVSP_NATIVE_CACHE_MAX_BYTES: ${WEBVSP_NATIVE_CACHE_MAX_BYTES:-2147483648}
+      WEBVSP_NATIVE_CACHE_MAX_BYTES: ${WEBVSP_NATIVE_CACHE_MAX_BYTES:-1073741824}
     mem_limit: 4g
     memswap_limit: 4g
     pids_limit: 256
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=1536m
     restart: unless-stopped
     stop_grace_period: 20s
     logging:

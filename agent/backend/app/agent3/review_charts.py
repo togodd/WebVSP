@@ -6,12 +6,20 @@ import math
 from typing import Any
 
 
+def _is_finite_num(val: Any) -> bool:
+    return not isinstance(val, bool) and isinstance(val, (int, float)) and math.isfinite(val)
+
+
 def fmt_num(val: Any, digits: int = 4) -> str:
     if isinstance(val, bool) or val is None:
         return "—"
     if isinstance(val, (int, float)) and math.isfinite(val):
         return f"{val:.{digits}g}"
     return str(val)
+
+
+def _svg_num(val: Any, digits: int = 4) -> str:
+    return html.escape(fmt_num(val, digits))
 
 
 def svg_polyline(pts: list[tuple[float, float]], color: str, width: float = 2.0, dash: str = "") -> str:
@@ -198,7 +206,7 @@ def svg_glider_polar(perf: dict[str, Any] | None) -> str:
         f'<line x1="{pad}" y1="{pad}" x2="{w-pad}" y2="{pad}" stroke="#64748b"/>'
         f'<line x1="{pad}" y1="{pad}" x2="{pad}" y2="{h-pad}" stroke="#64748b"/>'
         f'{svg_polyline(poly, "#0284c7", 2.2)}{markers}'
-        f'<text x="{w-pad}" y="{h-12}" text-anchor="end" font-size="9" fill="#475569">Best L/D={fmt_num(gp.get("best_ld"), 3)} @ {v_bg:.1f} m/s · Min Sink={s_ms:.2f} m/s</text>'
+        f'<text x="{w-pad}" y="{h-12}" text-anchor="end" font-size="9" fill="#475569">Best L/D={_svg_num(gp.get("best_ld"), 3)} @ {v_bg:.1f} m/s · Min Sink={s_ms:.2f} m/s</text>'
         f'</svg>'
     )
 
@@ -227,7 +235,91 @@ def svg_heli_power(perf: dict[str, Any] | None) -> str:
         f'{svg_polyline([(sx(v), sy(p)) for v, p in zip(vs, pind)], "#64748b", 1.3, "3,2")}'
         f'{svg_polyline([(sx(v), sy(p)) for v, p in zip(vs, ppar)], "#f59e0b", 1.3, "3,2")}'
         f'{svg_polyline([(sx(v), sy(p)) for v, p in zip(vs, ptot)], "#0284c7", 2.3)}'
-        f'<text x="{w-pad}" y="{h-12}" text-anchor="end" font-size="9" fill="#475569">Hover={fmt_num(hp.get("p_hover_oge_kw"), 4)} kW · Pmin={fmt_num(hp.get("p_min_kw"), 4)} kW · Vbr={fmt_num(hp.get("v_best_range_m_s"), 3)} m/s</text>'
+        f'<text x="{w-pad}" y="{h-12}" text-anchor="end" font-size="9" fill="#475569">Hover={_svg_num(hp.get("p_hover_oge_kw"), 4)} kW · Pmin={_svg_num(hp.get("p_min_kw"), 4)} kW · Vbr={_svg_num(hp.get("v_best_range_m_s"), 3)} m/s</text>'
+        f'</svg>'
+    )
+
+
+def svg_climb_ceiling(perf: dict[str, Any] | None) -> str:
+    cc = (perf or {}).get("climb_ceiling") or {}
+    profile = cc.get("profile") or []
+    if len(profile) < 2:
+        return ""
+    w, h, pad = 420, 195, 42
+    rocs = [max(0.0, float(p["roc_max_m_s"])) if _is_finite_num(p.get("roc_max_m_s")) else 0.0 for p in profile]
+    alts = [float(p["altitude_m"]) if _is_finite_num(p.get("altitude_m")) else 0.0 for p in profile]
+    svc = cc.get("service_ceiling_m")
+    svc_val = float(svc) if _is_finite_num(svc) and float(svc) > 0 else 0.0
+    rmax = max(max(rocs), 1.0) * 1.12
+    amax = max(max(alts), svc_val, 1000.0) * 1.08
+    sx = lambda r: pad + (r / rmax) * (w - 2 * pad)
+    sy = lambda a: h - pad - (a / amax) * (h - 2 * pad)
+    svc_line = ""
+    if svc_val > 0:
+        svc_line = (
+            f'<line x1="{pad}" y1="{sy(svc_val):.1f}" x2="{w-pad}" y2="{sy(svc_val):.1f}" '
+            f'stroke="#f59e0b" stroke-dasharray="4,3"/>'
+        )
+    return (
+        f'<svg viewBox="0 0 {w} {h}" class="chart"><rect width="{w}" height="{h}" fill="#fff"/>'
+        f'<text x="{w/2:.0f}" y="18" text-anchor="middle" class="ctitle">Rate of Climb vs Altitude (m/s vs m)</text>'
+        f'<line x1="{pad}" y1="{h-pad}" x2="{w-pad}" y2="{h-pad}" stroke="#64748b"/>'
+        f'<line x1="{pad}" y1="{pad}" x2="{pad}" y2="{h-pad}" stroke="#64748b"/>'
+        f'{svc_line}'
+        f'{svg_polyline([(sx(r), sy(a)) for r, a in zip(rocs, alts)], "#10b981", 2.3)}'
+        f'<text x="{w-pad}" y="{h-12}" text-anchor="end" font-size="9" fill="#475569">SL ROC={_svg_num(cc.get("sea_level_roc_m_s"), 3)} m/s · Service Ceiling={_svg_num(svc, 4)} m</text>'
+        f'</svg>'
+    )
+
+
+def svg_flight_envelope(perf: dict[str, Any] | None) -> str:
+    fe = (perf or {}).get("flight_envelope") or {}
+    pts = fe.get("points") or []
+    if len(pts) < 2:
+        return ""
+    w, h, pad = 420, 195, 42
+    alts = [float(p["altitude_m"]) if _is_finite_num(p.get("altitude_m")) else 0.0 for p in pts]
+    feas_m: list[float] = []
+    for p in pts:
+        for k in ("m_min_feasible", "m_max_feasible", "m_mmo"):
+            if _is_finite_num(p.get(k)):
+                feas_m.append(float(p[k]))
+    mmo = float(fe["m_mo"]) if _is_finite_num(fe.get("m_mo")) and float(fe["m_mo"]) > 0 else max(feas_m or [0.5])
+    # Clamp infeasible high-altitude stall spikes so the MMO line & feasible envelope stay readable.
+    mmax = max(max(feas_m or [0.5]), mmo, 0.2) * 1.12
+    amax = max(max(alts), 1000.0) * 1.08
+    sx = lambda m: pad + (min(max(m, 0.0), mmax) / mmax) * (w - 2 * pad)
+    sy = lambda a: h - pad - (a / amax) * (h - 2 * pad)
+    feas = [p for p in pts if _is_finite_num(p.get("m_min_feasible")) and _is_finite_num(p.get("m_max_feasible"))]
+    poly_svg = ""
+    if len(feas) >= 2:
+        left = [(sx(float(p["m_min_feasible"])), sy(float(p["altitude_m"]) if _is_finite_num(p.get("altitude_m")) else 0.0)) for p in feas]
+        right = [(sx(float(p["m_max_feasible"])), sy(float(p["altitude_m"]) if _is_finite_num(p.get("altitude_m")) else 0.0)) for p in reversed(feas)]
+        poly_pts = " ".join(f"{x:.1f},{y:.1f}" for x, y in left + right)
+        poly_svg = f'<polygon points="{poly_pts}" fill="#0284c7" fill-opacity="0.16" stroke="#0284c7" stroke-width="1.8"/>'
+    elif len(feas) == 1:
+        p0 = feas[0]
+        y0 = sy(float(p0["altitude_m"]) if _is_finite_num(p0.get("altitude_m")) else 0.0)
+        poly_svg = (
+            f'<line x1="{sx(float(p0["m_min_feasible"])):.1f}" y1="{y0:.1f}" '
+            f'x2="{sx(float(p0["m_max_feasible"])):.1f}" y2="{y0:.1f}" stroke="#0284c7" stroke-width="3.0"/>'
+        )
+    stall_pts = [
+        (
+            sx(float(p["m_stall"]) if _is_finite_num(p.get("m_stall")) else 0.0),
+            sy(float(p["altitude_m"]) if _is_finite_num(p.get("altitude_m")) else 0.0),
+        )
+        for p in pts
+    ]
+    return (
+        f'<svg viewBox="0 0 {w} {h}" class="chart"><rect width="{w}" height="{h}" fill="#fff"/>'
+        f'<text x="{w/2:.0f}" y="18" text-anchor="middle" class="ctitle">Altitude–Mach Flight Envelope (m vs Mach)</text>'
+        f'<line x1="{pad}" y1="{h-pad}" x2="{w-pad}" y2="{h-pad}" stroke="#64748b"/>'
+        f'<line x1="{pad}" y1="{pad}" x2="{pad}" y2="{h-pad}" stroke="#64748b"/>'
+        f'{poly_svg}'
+        f'{svg_polyline(stall_pts, "#f59e0b", 1.6, "4,3")}'
+        f'<line x1="{sx(mmo):.1f}" y1="{pad}" x2="{sx(mmo):.1f}" y2="{h-pad}" stroke="#ef4444" stroke-dasharray="4,3"/>'
+        f'<text x="{w-pad}" y="{h-12}" text-anchor="end" font-size="9" fill="#475569">Mmax={_svg_num(fe.get("max_level_mach"), 3)} · MMO={_svg_num(mmo, 3)} · Hmax={_svg_num(fe.get("max_envelope_altitude_m"), 4)} m</text>'
         f'</svg>'
     )
 
@@ -242,7 +334,7 @@ def collect_fidelity_cards(ledger: dict[str, Any]) -> list[dict[str, Any]]:
             seen.add(str(card["domain"]))
             cards.append(card)
 
-    for key in ("buildup", "constraint_envelope", "mission_closure", "tradeoff", "dynamics", "performance"):
+    for key in ("buildup", "constraint_envelope", "mission_closure", "tradeoff", "dynamics", "performance", "parameter_sweep"):
         obj = ledger.get(key)
         if isinstance(obj, dict):
             _add(obj.get("fidelity"))

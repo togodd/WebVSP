@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import hashlib
 import json
 import os
@@ -23,13 +24,18 @@ CACHE_DIR = Path(os.environ.get("WEBVSP_NATIVE_CACHE_DIR", "/tmp/vsp-worker-cach
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 RUNS_DIR = Path(os.environ.get("WEBVSP_NATIVE_RUNS_DIR", "/tmp/vsp-worker-runs"))
 RUNS_DIR.mkdir(parents=True, exist_ok=True)
+for _dir in (CACHE_DIR, RUNS_DIR):
+    try:
+        os.chmod(_dir, 0o700)
+    except OSError:
+        pass
 
 VSPAERO_BIN = Path("/usr/local/bin/vspaero")
 OPENMP_THREADS = max(1, min(int(os.environ.get("WEBVSP_NATIVE_NCPU", "8")), os.cpu_count() or 4))
 MAX_CONCURRENCY = max(1, min(int(os.environ.get("WEBVSP_NATIVE_MAX_CONCURRENCY", "2")), 16))
 CACHE_MAX_BYTES = max(
     1024 * 1024,
-    int(os.environ.get("WEBVSP_NATIVE_CACHE_MAX_BYTES", str(2 * 1024 * 1024 * 1024))),
+    int(os.environ.get("WEBVSP_NATIVE_CACHE_MAX_BYTES", str(1024 * 1024 * 1024))),
 )
 STEP_MARKER = Path("/opt/openvsp/.step_enabled")
 
@@ -39,7 +45,7 @@ _STATE_LOCK = threading.Lock()
 _ACTIVE_JOBS = 0
 _INFLIGHT_SHAS: dict[str, int] = {}
 
-_ENV_WHITELIST = ("PATH", "PYTHONPATH", "LANG", "LC_ALL")
+_ENV_WHITELIST = ("PATH", "PYTHONPATH", "LANG", "LC_ALL", "PYTHONDONTWRITEBYTECODE", "PYTHONUNBUFFERED")
 
 
 def _solver_build_hash() -> str:
@@ -76,7 +82,7 @@ def _cache_usage_bytes() -> int:
     return total
 
 
-def _evict_cache_locked(protected_sha: str = "") -> None:
+def _evict_cache_locked(protected_sha: str = "", reserve_bytes: int = 0) -> None:
     entries: list[tuple[float, int, str, Path]] = []
     total = 0
     for path in CACHE_DIR.glob("*.vsp3"):
@@ -86,7 +92,8 @@ def _evict_cache_locked(protected_sha: str = "") -> None:
             continue
         total += st.st_size
         entries.append((st.st_mtime, st.st_size, path.stem, path))
-    if total <= CACHE_MAX_BYTES:
+    target_limit = max(0, CACHE_MAX_BYTES - max(0, reserve_bytes))
+    if total <= target_limit:
         return
     with _STATE_LOCK:
         pinned = {sha for sha, cnt in _INFLIGHT_SHAS.items() if cnt > 0}
@@ -94,7 +101,7 @@ def _evict_cache_locked(protected_sha: str = "") -> None:
         pinned.add(protected_sha)
     entries.sort(key=lambda item: (item[0], item[2]))
     for _mtime, size, stem, path in entries:
-        if total <= CACHE_MAX_BYTES:
+        if total <= target_limit:
             break
         if stem in pinned:
             continue
@@ -112,14 +119,52 @@ def _touch_cache(path: Path) -> None:
         pass
 
 
-def _cache_write(sha: str, raw: bytes) -> Path:
+def _ensure_cache_dir_locked() -> None:
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(CACHE_DIR, 0o700)
+    except OSError:
+        pass
+
+
+def _verify_cached_file_locked(cached: Path, sha: str) -> bool:
+    if not cached.is_file():
+        return False
+    try:
+        actual = hashlib.sha256(cached.read_bytes()).hexdigest()
+    except OSError:
+        return False
+    if actual != sha:
+        try:
+            cached.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return False
+    return True
+
+
+def _pin_inflight_sha(sha: str) -> None:
+    if not sha:
+        return
+    with _STATE_LOCK:
+        _INFLIGHT_SHAS[sha] = _INFLIGHT_SHAS.get(sha, 0) + 1
+
+
+def _cache_write(sha: str, raw: bytes, *, pin: bool = False) -> Path:
     if not _HEX64.fullmatch(sha):
         raise ValueError("Invalid snapshot_sha256")
+    actual = hashlib.sha256(raw).hexdigest()
+    if actual != sha:
+        raise ValueError(f"Snapshot SHA-256 mismatch: expected {sha[:12]}, got {actual[:12]}")
     with _CACHE_LOCK:
+        _ensure_cache_dir_locked()
         cached = CACHE_DIR / f"{sha}.vsp3"
-        if cached.is_file():
+        if _verify_cached_file_locked(cached, sha):
             _touch_cache(cached)
+            if pin:
+                _pin_inflight_sha(sha)
             return cached
+        _evict_cache_locked(protected_sha=sha, reserve_bytes=len(raw))
         tmp = CACHE_DIR / f"{sha}.{uuid.uuid4().hex}.tmp"
         try:
             tmp.write_bytes(raw)
@@ -127,27 +172,28 @@ def _cache_write(sha: str, raw: bytes) -> Path:
         finally:
             tmp.unlink(missing_ok=True)
         _evict_cache_locked(protected_sha=sha)
+        if pin:
+            _pin_inflight_sha(sha)
         return cached
 
 
-def _resolve_snapshot(args: dict[str, Any]) -> tuple[Path | None, str]:
+def _resolve_snapshot(args: dict[str, Any]) -> tuple[Path | None, str, bool]:
     sha = args.get("snapshot_sha256")
     b64 = args.get("snapshot_base64")
     if not sha:
-        return None, ""
+        return None, "", False
     if not isinstance(sha, str) or not _HEX64.fullmatch(sha):
         raise ValueError("Invalid snapshot_sha256")
     if b64:
         raw = base64.b64decode(b64, validate=True)
-        if hashlib.sha256(raw).hexdigest() != sha:
-            raise ValueError("Snapshot integrity mismatch")
-        return _cache_write(sha, raw), sha
+        return _cache_write(sha, raw, pin=True), sha, True
     with _CACHE_LOCK:
         cached = CACHE_DIR / f"{sha}.vsp3"
-        if cached.is_file():
+        if _verify_cached_file_locked(cached, sha):
             _touch_cache(cached)
-            return cached, sha
-    return None, sha
+            _pin_inflight_sha(sha)
+            return cached, sha, True
+    return None, sha, False
 
 
 def _child_env(workdir: Path) -> dict[str, str]:
@@ -199,18 +245,17 @@ def execute(req: ExecuteRequest) -> dict[str, Any]:
     args = dict(req.args)
     snap_path: Path | None = None
     snap_sha = ""
+    snap_pinned = False
     if req.operation != "blank_base":
         try:
-            snap_path, snap_sha = _resolve_snapshot(args)
+            snap_path, snap_sha, snap_pinned = _resolve_snapshot(args)
+        except OSError as exc:
+            return {"ok": False, "code": "CACHE_WRITE_FAILED", "message": f"Snapshot cache I/O error: {exc}", "effect_state": "no_change"}
         except Exception as exc:
             return {"ok": False, "code": "INVALID_ARGUMENT", "message": str(exc), "effect_state": "no_change"}
         if snap_sha and snap_path is None:
             return {"ok": False, "code": "SNAPSHOT_MISS", "message": "Snapshot handle not cached on native worker.", "effect_state": "no_change"}
         args.pop("snapshot_base64", None)
-
-    if snap_sha:
-        with _STATE_LOCK:
-            _INFLIGHT_SHAS[snap_sha] = _INFLIGHT_SHAS.get(snap_sha, 0) + 1
 
     try:
         with _EXEC_SEM:
@@ -242,7 +287,7 @@ def execute(req: ExecuteRequest) -> dict[str, Any]:
                     "workdir": str(workdir),
                 })
                 proc = subprocess.Popen(
-                    [sys.executable, "-m", "native_worker.vsp_runner"],
+                    [sys.executable, "-B", "-m", "native_worker.vsp_runner"],
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
@@ -277,7 +322,7 @@ def execute(req: ExecuteRequest) -> dict[str, Any]:
                 with _STATE_LOCK:
                     _ACTIVE_JOBS = max(0, _ACTIVE_JOBS - 1)
     finally:
-        if snap_sha:
+        if snap_pinned and snap_sha:
             with _STATE_LOCK:
                 remaining = _INFLIGHT_SHAS.get(snap_sha, 1) - 1
                 if remaining <= 0:
@@ -302,8 +347,43 @@ def execute(req: ExecuteRequest) -> dict[str, Any]:
             "effect_state": "no_change",
         }
     if isinstance(result, dict) and isinstance(result.get("snapshot_sha256"), str):
-        if result.get("snapshot_base64"):
-            raw = base64.b64decode(result["snapshot_base64"])
-            _cache_write(result["snapshot_sha256"], raw)
-        result["snapshot_cache_protocol"] = 1
+        has_b64_key = "snapshot_base64" in result and result.get("snapshot_base64") is not None
+        if has_b64_key:
+            raw_b64 = result.get("snapshot_base64")
+            if not isinstance(raw_b64, str) or not raw_b64:
+                return {
+                    "ok": False,
+                    "code": "SNAPSHOT_INTEGRITY_MISMATCH",
+                    "message": "Native worker returned an empty or non-string snapshot_base64 payload.",
+                    "effect_state": "no_change",
+                }
+            try:
+                raw = base64.b64decode(raw_b64, validate=True)
+            except (ValueError, TypeError, binascii.Error) as exc:
+                return {
+                    "ok": False,
+                    "code": "SNAPSHOT_INTEGRITY_MISMATCH",
+                    "message": f"Native worker output failed snapshot base64 decode: {exc}",
+                    "effect_state": "no_change",
+                }
+            try:
+                _cache_write(result["snapshot_sha256"], raw)
+                result["snapshot_cache_protocol"] = 1
+            except ValueError as exc:
+                return {
+                    "ok": False,
+                    "code": "SNAPSHOT_INTEGRITY_MISMATCH",
+                    "message": f"Native worker output failed snapshot integrity check: {exc}",
+                    "effect_state": "no_change",
+                }
+            except OSError:
+                # Snapshot bytes are verified intact, but caching to /tmp failed (e.g. ENOSPC).
+                # Return the valid result WITHOUT setting snapshot_cache_protocol=1 so the client
+                # does not assume this SHA is cached on the worker.
+                result.pop("snapshot_cache_protocol", None)
+        else:
+            # Verify the referenced snapshot actually exists in cache before claiming protocol 1
+            with _CACHE_LOCK:
+                if _verify_cached_file_locked(CACHE_DIR / f"{result['snapshot_sha256']}.vsp3", result["snapshot_sha256"]):
+                    result["snapshot_cache_protocol"] = 1
     return result

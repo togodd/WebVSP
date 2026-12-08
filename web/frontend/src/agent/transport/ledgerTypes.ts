@@ -177,6 +177,7 @@ export interface LedgerConstraintEnvelope {
   curves?: Array<{ name: string; cl: number[]; thrust_weight: number[] }>
   assumptions?: { cl_max?: number; thrust_weight_available?: number; induced_factor?: number }
   feasible?: boolean[]
+  selected_design_point?: { ws_pa: number; tw: number; feasible?: boolean | null; note?: string | null } | null
   fidelity?: LedgerFidelity | null
 }
 
@@ -278,6 +279,8 @@ export interface LedgerMission {
   bsfc_kg_kw_hr?: number | null
   propulsive_efficiency?: number | null
   hover_disk_loading_pa?: number | null
+  figure_of_merit?: number | null
+  hybrid_power_ratio?: number | null
   cl_max?: number | null
   assumption_source?: string | null
 }

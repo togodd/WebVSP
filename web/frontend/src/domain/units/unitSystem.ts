@@ -104,6 +104,12 @@ const INPUT_TO_SI: Record<string, { siUnit: string; toSi: number }> = {
   w: { siUnit: 'W', toSi: 1 },
   kw: { siUnit: 'W', toSi: 1000 },
   hp: { siUnit: 'W', toSi: W_PER_HP },
+  // energy -> Wh
+  wh: { siUnit: 'Wh', toSi: 1 },
+  kwh: { siUnit: 'Wh', toSi: 1000 },
+  mj: { siUnit: 'Wh', toSi: 1000 / 3.6 },
+  // dimensionless -> 1
+  '1': { siUnit: '1', toSi: 1 },
 }
 
 function normKey(unit: string): string {
@@ -167,6 +173,37 @@ export function parseToSi(
     return { siValue: (num * entry.toSi) / expectedEntry.toSi, parsedUnit: unitTok }
   }
   return { siValue: num * entry.toSi, parsedUnit: unitTok }
+}
+
+export function formatSiForInput(
+  siValue: number,
+  siUnit: string,
+  system: UnitSystem,
+  digits = 5,
+): string {
+  if (!Number.isFinite(siValue)) return ''
+  const conv = convertFromSi(siValue, siUnit, system)
+  return Number(conv.value.toPrecision(digits)).toString()
+}
+
+/**
+ * Convert a bare numeric input string from `prevSystem` to `nextSystem` without
+ * disturbing empty strings or values that already carry an explicit unit suffix (e.g. `"6000 ft"`).
+ */
+export function convertInputString(
+  raw: string,
+  siUnit: string,
+  prevSystem: UnitSystem,
+  nextSystem: UnitSystem,
+  digits = 5,
+): string {
+  if (prevSystem === nextSystem) return raw
+  const trimmed = raw.trim()
+  if (!trimmed) return raw
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmed)) return raw
+  const parsed = parseToSi(trimmed, siUnit, prevSystem)
+  if (!parsed) return raw
+  return formatSiForInput(parsed.siValue, siUnit, nextSystem, digits)
 }
 
 export function fmtInSystem(

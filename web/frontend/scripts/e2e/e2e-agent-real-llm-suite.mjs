@@ -497,7 +497,7 @@ async function runCaseA1(browser, baseUrl) {
   const state = { threadId: null, lastBody: null }
   await createTurnInterceptor(page, state)
   try {
-    await uploadAndOpenFixture(page, './fixtures/Boeing_777-9x_ref.vsp3', 'r1_b777.vsp3')
+    await uploadAndOpenFixture(page, '../../public/starters/Boeing_777-9x_ref.vsp3', 'r1_b777.vsp3')
     await page.evaluate(() => window.__webvspManualEditDiff.syncBaseline())
     const origSpan = (await readLiveParm(page, 'Wing', 'TotalSpan')).value
     const origWingX = (await readLiveParm(page, 'Wing', 'X_Rel_Location')).value
@@ -558,7 +558,7 @@ async function runCaseA3(browser, baseUrl) {
   const state = { threadId: null, lastBody: null }
   await createTurnInterceptor(page, state)
   try {
-    await uploadAndOpenFixture(page, './fixtures/industrial_52part_linked.vsp3', 'r3_industrial_52.vsp3')
+    await uploadAndOpenFixture(page, '../../public/starters/industrial_52part_linked.vsp3', 'r3_industrial_52.vsp3')
     const prompt = `这是一个包含 52 个部件、6 条原生 AdvLink 联动（以 MainWing.TotalSpan 为输入驱动平尾/垂尾展长与短舱/翼尖吊舱展向位置）、2 组 VarPreset、2 个 Mode、4 个控制面、2 个 Conformal 部件以及 40 个 BLANK 集中质量块的工业级模型。
 请在冻结副本上使用 vsp_edit 将 MainWing.TotalSpan 从 15.0 m 调整为 16.4 m，必须完整保留全部 52 个部件、AdvLink 联动关系、VarPreset/Mode/控制面/质量属性，不要重新从零建模，也不要运行耗时气动扫角；修改完成后汇报级联联动后的平尾/垂尾展长与翼尖吊舱 Y 坐标。`
     const { td } = await sendPromptAndWait(page, baseUrl, prompt, 'A3', caseTimeoutSec * 1000, state)
@@ -683,7 +683,7 @@ async function runCaseB2(browser, baseUrl) {
   const state = { threadId: null, lastBody: null }
   await createTurnInterceptor(page, state)
   try {
-    await uploadAndOpenFixture(page, './fixtures/uber2.vsp3', 'r2_uber2.vsp3')
+    await uploadAndOpenFixture(page, '../../public/starters/uber2.vsp3', 'r2_uber2.vsp3')
     const prompt = `当前已打开多旋翼 eVTOL 复合构型 uber2.vsp3（共 24 个部件，含两具巡航螺旋桨 Right_CrzProp 和 Left_CrzProp、12 个升力旋翼、主翼 Wing、平尾 Tail、垂尾 VerticalTail，以及 AVL / Parasite / Airspace / Battery 命名集合）。
 请在冻结副本上完成以下工作，完整保留全部 24 个部件与命名集合，不要从零重建模型：
 1. 使用 vsp_edit 对称修改两具巡航螺旋桨 Right_CrzProp 和 Left_CrzProp：将直径 Diameter 从 5.544 改为 6.0，桨叶数 NumBlade 从 3 改为 4（保持全部 12 个升力旋翼、Wing 与 Fuselage 参数不变）；

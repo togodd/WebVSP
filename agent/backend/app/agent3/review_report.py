@@ -8,6 +8,8 @@ from .review_charts import (
     collect_fidelity_cards as _collect_fidelity_cards,
     fmt_num as _fmt,
     svg_cg as _svg_cg,
+    svg_climb_ceiling as _svg_climb_ceiling,
+    svg_flight_envelope as _svg_flight_envelope,
     svg_glider_polar as _svg_glider_polar,
     svg_heli_power as _svg_heli_power,
     svg_pareto as _svg_pareto,
@@ -245,6 +247,8 @@ def render_html_report(
         _svg_cg(ledger.get("weight_balance"), ledger.get("loads_weight")),
         _svg_pareto(ledger.get("tradeoff")),
         _svg_payload_range(ledger.get("performance")),
+        _svg_climb_ceiling(ledger.get("performance")),
+        _svg_flight_envelope(ledger.get("performance")),
         _svg_glider_polar(ledger.get("performance")),
         _svg_heli_power(ledger.get("performance")),
     ]

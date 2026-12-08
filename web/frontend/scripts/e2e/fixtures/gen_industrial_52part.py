@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Deterministic OpenVSP 3.55.0 generator for R3 industrial 52-part linked fixture.
 
-Produces web/frontend/scripts/e2e/fixtures/industrial_52part_linked.vsp3 with:
+Produces web/frontend/public/starters/industrial_52part_linked.vsp3 with:
   - 52 geometries: 12 aero/structural parts (Fuselage, MainWing, HTail, VTail,
     Nacelle_L/R, Prop_L/R, TipPod_L/R, 2 Conformal fuel tanks) + 40 BLANK point-mass items
   - 6 AdvLinks driven by MainWing.TotalSpan (ws):
@@ -284,6 +284,6 @@ def build_model(out_path: Path) -> dict:
 
 
 if __name__ == "__main__":
-    target = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent / "industrial_52part_linked.vsp3"
+    target = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[3] / "public" / "starters" / "industrial_52part_linked.vsp3"
     summary = build_model(target)
     print(json.dumps(summary, indent=2, ensure_ascii=False))

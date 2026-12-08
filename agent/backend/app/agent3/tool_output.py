@@ -368,6 +368,10 @@ def _ledger_projection(payload: dict, limit: int, dump, size) -> tuple[str, bool
                     data['airfoil_studies_total'] = len(value)
             elif key == 'tradeoff' and isinstance(value, dict):
                 data[key] = _compact_tradeoff(value, front_sample=front_sample, strip_prose=strip_prose)
+            elif key == 'parameter_sweep' and isinstance(value, dict):
+                data[key] = {
+                    k: v for k, v in value.items() if k not in {'grid', 'fidelity'}
+                }
             elif key == 'buildup' and isinstance(value, dict):
                 data[key] = _compact_buildup(value, strip_prose=strip_prose)
             elif key == 'design_tree' and core_only and isinstance(value, list):
@@ -403,6 +407,16 @@ def project_output(payload: dict, limit: int = MAX_TOOL_MESSAGE_BYTES) -> tuple[
     Prefer attributable digests and identifiers over raw solver arrays. Every reduction
     is marked, and stdout remains visible even when a Python result is large.
     """
+    if isinstance(payload, dict) and isinstance(payload.get('data'), dict):
+        sw = payload['data'].get('parameter_sweep')
+        if isinstance(sw, dict) and 'grid' in sw:
+            payload = {
+                **payload,
+                'data': {
+                    **payload['data'],
+                    'parameter_sweep': {k: v for k, v in sw.items() if k not in {'grid', 'fidelity'}},
+                },
+            }
     def dump(value):
         return json.dumps(value, ensure_ascii=False, default=str, separators=(',', ':'))
     def size(value):

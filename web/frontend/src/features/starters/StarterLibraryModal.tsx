@@ -2,7 +2,7 @@
  * Optional Starter Library Modal (Phase A M2 · B4):
  * Non-mandatory gallery showcasing:
  *  1) 10 OpenVSP native `.vsppart` custom scripts (`/CustomScripts/`)
- *  2) 5 curated reference aircraft configurations across fixed-wing, flying wing, canard, eVTOL, regional
+ *  2) 8 curated reference aircraft configurations (5 procedural + 3 public `.vsp3` models)
  *  3) Personal user templates saved under `/work/_templates/*.vsp3`
  */
 import { useEffect, useState } from 'react'
@@ -16,6 +16,7 @@ import {
   deletePersonalTemplate,
   listPersonalTemplates,
   openPersonalTemplate,
+  resetTransientModelState,
   saveCurrentAsPersonalTemplate,
   STARTER_CONFIGS,
   type PersonalTemplate,
@@ -31,6 +32,7 @@ export function StarterLibraryModal() {
   const loadTree = useStore((s) => s.loadTree)
   const refitAll = useStore((s) => s.refitAll)
   const geomCount = useStore((s) => s.tree?.geoms.length ?? 0)
+  const isDirty = useStore((s) => Boolean(s.tree?.dirty))
 
   const [tab, setTab] = useState<LibraryTab>('parts')
   const [busy, setBusy] = useState(false)
@@ -38,6 +40,7 @@ export function StarterLibraryModal() {
   const [error, setError] = useState('')
   const [templates, setTemplates] = useState<PersonalTemplate[]>([])
   const [saveName, setSaveName] = useState('')
+  const [pendingConfig, setPendingConfig] = useState<(typeof STARTER_CONFIGS)[number] | null>(null)
 
   const refreshTemplates = async () => {
     try {
@@ -48,7 +51,10 @@ export function StarterLibraryModal() {
   }
 
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      setPendingConfig(null)
+      return
+    }
     void refreshTemplates()
   }, [open])
 
@@ -71,12 +77,14 @@ export function StarterLibraryModal() {
     }
   }
 
-  const handleLoadConfig = async (cfg: (typeof STARTER_CONFIGS)[number]) => {
+  const executeLoadConfig = async (cfg: (typeof STARTER_CONFIGS)[number]) => {
+    setPendingConfig(null)
     setBusy(true)
     setError('')
     setStatus('')
     try {
       await run(async () => {
+        resetTransientModelState()
         await cfg.build()
         await loadTree()
         refitAll()
@@ -87,6 +95,14 @@ export function StarterLibraryModal() {
     } finally {
       setBusy(false)
     }
+  }
+
+  const handleLoadConfig = (cfg: (typeof STARTER_CONFIGS)[number]) => {
+    if (isDirty && geomCount > 0) {
+      setPendingConfig(cfg)
+      return
+    }
+    void executeLoadConfig(cfg)
   }
 
   const handleSaveTemplate = async () => {
@@ -162,6 +178,41 @@ export function StarterLibraryModal() {
 
           {error && <div className="files-banner is-error" role="alert">{error}</div>}
           {status && <div className="files-banner" role="status" data-testid="starter-status">{status}</div>}
+          {pendingConfig && (
+            <div
+              className="files-banner"
+              role="alert"
+              data-testid="starter-dirty-confirm"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                background: 'rgba(245, 158, 11, 0.14)',
+                borderColor: 'rgba(245, 158, 11, 0.45)',
+              }}
+            >
+              <span>
+                {zh
+                  ? `当前模型有未保存更改，加载「${pendingConfig.nameZh}」将替换当前场景。确认继续？`
+                  : `Current model has unsaved changes. Loading "${pendingConfig.nameEn}" will replace it. Continue?`}
+              </span>
+              <span style={{ display: 'inline-flex', gap: 6, flexShrink: 0 }}>
+                <Button variant="ghost" size="xs" disabled={busy} onClick={() => setPendingConfig(null)}>
+                  {zh ? '取消' : 'Cancel'}
+                </Button>
+                <Button
+                  variant="accent"
+                  size="xs"
+                  disabled={busy}
+                  data-testid="starter-dirty-confirm-btn"
+                  onClick={() => void executeLoadConfig(pendingConfig)}
+                >
+                  {zh ? '替换并加载' : 'Replace & Load'}
+                </Button>
+              </span>
+            </div>
+          )}
 
           {tab === 'parts' && (
             <div

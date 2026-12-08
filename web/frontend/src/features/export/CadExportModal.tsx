@@ -4,7 +4,7 @@ import { Button, StatusPill } from '../../design-system/primitives'
 import { useUnitStore } from '../../domain/units/unitSystem'
 import { useLocale } from '../../i18n'
 import { useLayoutStore } from '../../shell/layoutStore'
-import { useTaskStore } from '../../shell/taskStore'
+import { nextTaskId, useTaskStore } from '../../shell/taskStore'
 import { useStore } from '../../store'
 import {
   DEFAULT_CAD_EXPORT_OPTIONS,
@@ -152,7 +152,7 @@ export function CadExportModal() {
     }
     const controller = new AbortController()
     abortRef.current = controller
-    const taskId = `cad_export:${Date.now()}`
+    const taskId = nextTaskId('cad_export')
     useTaskStore.getState().startTask({
       id: taskId,
       kind: 'cad_export',

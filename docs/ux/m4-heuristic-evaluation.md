@@ -1,8 +1,10 @@
-# WebVSP Phase A · M4 Multi-Engineer Cross-Configuration Heuristic Evaluation (E4)
+# WebVSP Phase A · M4 Automated Cross-Configuration Heuristic Walkthrough
 
-> **Recorded**: 2026-12-07 (`refactor/agent-v2-native`, zero-mock real Chromium + production `web/frontend/dist` + real OpenVSP 3.55.0 WASM + real FastAPI Agent backend).
+> **Recorded**: 2026-12-08 (zero-mock real Chromium + production `web/frontend/dist` + real OpenVSP 3.55.0 WASM + real FastAPI Agent backend + hardened `read_only` Linux `vsp-worker`).
 >
-> **Baselines & Protocols**: [Core Tasks T1–T4](core-tasks-t1-t4.md) · [M1 Baseline Report (E1)](m1-baseline-report.md) · **Harness**: `e2e-m4-acceptance.mjs` (consolidated into Golden E2E suite) · **V&V Suite**: [tests/vv](../../agent/backend/tests/vv/test_vv_subsonic_fixed_wing.py)
+> **Scope Note (E4 Honesty)**: This document records automated dual-persona heuristic inspection and deterministic zero-AI browser verification (`e2e-studio-workbench.mjs` + CI V&V benchmarks). **Independent E4 human aerospace-engineer usability sessions have not yet been conducted and remain scheduled for Phase B.**
+>
+> **Baselines & Protocols**: [Core Tasks T1–T4](core-tasks-t1-t4.md) · [M1 Baseline Report (E1)](m1-baseline-report.md) · **Active CI Harness**: [e2e-studio-workbench.mjs](../../web/frontend/scripts/e2e/e2e-studio-workbench.mjs) · **V&V Suite**: [tests/vv](../../agent/backend/tests/vv/test_vv_subsonic_fixed_wing.py)
 
 ---
 
@@ -10,18 +12,20 @@
 
 Across Milestones `M1 → M4`, WebVSP transitioned from an M1 geometry/sidecar baseline into a full multi-configuration aerospace conceptual design studio that preserves native OpenVSP 3.55.0 fidelity while supporting **zero-AI conceptual engineering workflows**, **cross-configuration physics (C4)**, **CI-gated public aircraft V&V benchmarks (D1)**, and **explicit physics fidelity & validity boundary disclosures (D2)**.
 
-| Capability Dimension | M1 Baseline (`ff6a8340`) | M4 Delivery (`HEAD`) | Measured Proof |
+| Capability Dimension | M1 Baseline (`ff6a8340`) | Current Delivery (`main`) | Measured Proof |
 | --- | --- | --- | --- |
-| Supported Conceptual Regimes | Subsonic GA/UAV/Transport + eVTOL (AI-only ledger) | **8 Regimes** (GA, UAV, Transport, eVTOL + **C4 Glider, Helicopter, Parallel Hybrid, Supersonic**) + honest `Not Applicable` for `airship` / `custom` / `M > 2.5` | `22` CI-gated V&V tests in `tests/vv/` + live browser C4 SVGs |
-| Non-AI Engineering Deck | Read-only ledger display | Full zero-AI CRUD (Specs w/ provenance, Mission, External CSV, Screening, Airfoil 2D/CST, Class II/V-n, Dynamics, Pareto, Cross-Config Performance, SVG/CSV export) | `e2e-m3-acceptance.mjs` & `e2e-m4-acceptance.mjs` PASS (`0` AI tokens needed) |
-| Physics Fidelity Transparency | Ad-hoc prose notes | Structured `fidelity` metadata (`level`, `method`, `regime`, `assumptions`, `limitations`) in UI (`FidelityDisclosure.tsx`, `CpFieldOverlay`) & Review Package Section 8 (MD + HTML) | Verified in `design_review_report.md` & `.html` (`6,128 B` zip) |
-| Dual-Persona Ergonomics | Single Blender-conflict keymap, no `?` sheet | Dual keymap (`Studio` CAD-safe default preserving OpenVSP `R`/`X` vs `OpenVSP Classic`), `?` Shortcuts Modal, 3D Measure/Clipping, 5-field `.adb`, Starter Library, `XSec_n` parameter locks, live token/cost telemetry | Veteran T1–T2 `2,500 ms` (`0` errors); Novice T3–T4 `280 ms` (`0` errors) |
+| Supported Conceptual Regimes | Subsonic GA/UAV/Transport + eVTOL (AI-only ledger) | **8 Regimes** (GA, UAV, Transport, eVTOL + **C4 Glider, Helicopter, Parallel Hybrid, Supersonic**) + honest `Not Applicable` for `airship` / `custom` / `M > 2.5` | `22` CI-gated V&V tests (`27` pytest total) in `tests/vv/` + live browser C4 SVGs |
+| Non-AI Engineering Deck | Read-only ledger display | Full zero-AI CRUD (Specs w/ provenance & inline edit, Mission w/ `propulsive_efficiency`, `load_cases`, External CSV, Screening w/ SI/Imperial unit parsing & persisted drag-point, 2D Sweep Carpet Plot, Airfoil 2D/CST, Class II w/ component overrides & V-n, Dynamics, Pareto, Cross-Config Performance, SVG/CSV export) | [e2e-studio-workbench.mjs](../../web/frontend/scripts/e2e/e2e-studio-workbench.mjs) (zero-AI Specs, Mission, Load Cases, Screen, Drag-Point, Sweep, Class II Overrides, Airfoil, C172S Perf) + [e2e-aero-mdo-ledger.mjs](../../web/frontend/scripts/e2e/e2e-aero-mdo-ledger.mjs) (Dynamics, Pareto, FLTK polar) |
+| Physics Fidelity Transparency | Ad-hoc prose notes | Structured `fidelity` metadata (`level`, `method`, `regime`, `assumptions`, `limitations`) in UI (`FidelityDisclosure.tsx`, `CpFieldOverlay` w/ SI/Imperial units) & Review Package Section 8 (MD + HTML w/ climb & flight-envelope SVGs) | Verified in `design_review_report.md` & `.html` ([e2e-studio-workbench.mjs](../../web/frontend/scripts/e2e/e2e-studio-workbench.mjs)) |
+| Multi-Persona Ergonomics | Single Blender-conflict keymap, no `?` sheet | **Three keymap profiles** (`Studio` CAD-safe default preserving OpenVSP `R`/`X`, `OpenVSP Classic`, `Blender`), bilingual searchable `?` Shortcuts Modal, 3D Measure/Clipping, 5-field `.adb`, Starter Library (incl. 3 public `.vsp3` aircraft w/ dirty-model guard), Copilot `XSec_n` parameter pinning (`PinParamPicker`), VSPAERO case progress%/ETA, live token/cost telemetry | Automated T1–T4 checks (`0` errors); human-engineer E4 study pending |
 
 ---
 
-## 2. Dual-Persona Cross-Configuration Walkthrough (T1–T4 vs M1 Baseline)
+## 2. Historical M4 Prototype Walkthrough & Cross-Configuration Benchmarks
 
-### 2.1 Measured Task Performance
+> **Traceability note**: The per-task timings below (`2.1`) were captured during the original M4 cross-configuration prototype walkthrough (`2026-12-07`); ongoing CI regression now runs those physics regimes via `tests/vv/` (`22` numerical benchmarks in `agent-regression.yml`) and exercises the live zero-AI Workbench UI in [e2e-studio-workbench.mjs](../../web/frontend/scripts/e2e/e2e-studio-workbench.mjs) (`docker-smoke.yml`).
+
+### 2.1 Historical Measured Task Performance (M4 Prototype vs M1 Baseline)
 
 | Persona / Scenario | Tasks & Configurations Exercised | M1 Baseline | M4 Measured | Uncaught Errors | Independent Verification |
 | --- | --- | ---: | ---: | ---: | --- |
@@ -39,7 +43,7 @@ Across Milestones `M1 → M4`, WebVSP transitioned from an M1 geometry/sidecar b
 
 | # | Heuristic | M4 Assessment | Concrete Evidence in Codebase | Residual Risks / Phase B Follow-Ups |
 | --- | --- | --- | --- | --- |
-| 1 | **Visibility of System Status** | **Pass** | Non-blocking 8-domain DAG `ClosureChecklistBar` (`verified` / `stale` / `missing_input` / `ready` / `not_applicable`), live `CopilotTokenStrip` (`tokens / context % / est. USD`), and `Sidecar` health pill. | Add per-sweep progress percentage for multi-alpha browser WASM sweeps. |
+| 1 | **Visibility of System Status** | **Pass** | Non-blocking 8-domain DAG `ClosureChecklistBar` (`verified` / `stale` / `missing_input` / `ready` / `not_applicable`), live `CopilotTokenStrip` (`tokens / context % / est. USD`), `Sidecar` health pill, and stateful VSPAERO stdout case progress/ETA (`solverProgress.ts`). | Add sub-case wake-iteration progress interpolation for single-alpha browser WASM solves. |
 | 2 | **Match Between System & Real World** | **Pass** | Aerospace-standard terminology (`L/D`, `Vbg`, `Vms`, `Vbe`, `Vbr`, `H_P`, `H_E`, `CD_wave`, `M_AB`, FAR-23/25 `V-n`, MIL-F-8785C Level 1–3) + project-wide SI/Imperial unit toggle (`unitSystem.ts`). | Allow custom user unit presets (e.g., mixed `ft` altitude + `kt` speed + `kg` mass). |
 | 3 | **User Control & Freedom** | **Pass** | Native `ParmMgr` `Ctrl+Z`/`Ctrl+Shift+Z` undo/redo without `.vsp3` reload, structural checkpoint restore, Esc abort on AI/Python runs, and zero-AI full deck control. | Add explicit "Compare Two Saved Checkpoints" overlay in the 3D viewport. |
 | 4 | **Consistency & Standards** | **Pass** | Unified dark-graphite deck design tokens, consistent SVG/CSV export buttons on every chart card, `ProvenanceBadge` (`native_evidence` / `verified_prior` / `user_input` / `explicit_assumption`) everywhere. | Align remaining legacy `SettingsModal` spacing with `deck.css` density tokens. |
@@ -48,7 +52,7 @@ Across Milestones `M1 → M4`, WebVSP transitioned from an M1 geometry/sidecar b
 | 7 | **Flexibility & Efficiency of Use** | **Pass** | Experts switch instantly to `openvsp` keymap + split native FLTK mirrors + Python IDE (`Ctrl+\``); conceptual designers stay in Studio CAD + Engineering Deck + AI Copilot. | Support saving custom user performance presets per project. |
 | 8 | **Aesthetic & Minimalist Design** | **Pass** | Default-collapsed `28px` whisper deck bar maximizes 3D viewport; collapsible `FidelityDisclosure` cards surface solver limits on demand without cluttering charts. | None blocking. |
 | 9 | **Help Users Recognize, Diagnose & Recover** | **Pass** | Actionable error banners retain context on offline/backend failures; `FidelityDisclosure` explicitly calls out missing native `WaveDrag`, inviscid VLM stall limits, and Class II `±10–20%` scatter. | Surface direct "Run Native WaveDrag" shortcut button inside supersonic validity notice when Sidecar is online. |
-| 10 | **Help & Documentation** | **Pass** | Self-contained `?` Shortcuts Modal, Review Package `.zip` with Section 8 Fidelity & Validity Boundaries table, and verified repo docs (`0` broken links across `63` Markdown files). | Add interactive onboarding tour toggle for first-time users in Phase B. |
+| 10 | **Help & Documentation** | **Pass** | Self-contained bilingual searchable `?` Shortcuts Modal, Review Package `.zip` with Section 8 Fidelity & Validity Boundaries table, and verified repo docs (`0` broken links across `65` Markdown files). | Add interactive onboarding tour toggle for first-time users in Phase B. |
 
 ---
 

@@ -11,6 +11,7 @@ from typing import Any
 
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import Response
+from starlette.concurrency import run_in_threadpool
 
 from app.agent3.routes.uploads import _read_upload
 from app.bootstrap import AppState
@@ -36,8 +37,8 @@ def build_router() -> APIRouter:
         workspace_zip: UploadFile | None = File(default=None),
     ) -> Response:
         state: AppState = request.app.state.agent
-        domain_tables, a3_tables, checkpoints_data, artifact_blobs, upload_blobs = _export_backend_state(
-            state, project_id
+        domain_tables, a3_tables, checkpoints_data, artifact_blobs, upload_blobs = await run_in_threadpool(
+            _export_backend_state, state, project_id
         )
         project_name = str(domain_tables["projects"][0].get("name") or "project")
 
@@ -184,8 +185,15 @@ def build_router() -> APIRouter:
             source_pid = str(manifest.get("source_project_id") or "")
             if not source_pid and domain_tables.get("projects"):
                 source_pid = str(domain_tables["projects"][0].get("id") or "")
-            imported_project, stats = _import_backend_state(
-                state, source_pid, domain_tables, a3_tables, checkpoints_data, artifact_blobs, upload_blobs,
+            imported_project, stats = await run_in_threadpool(
+                _import_backend_state,
+                state,
+                source_pid,
+                domain_tables,
+                a3_tables,
+                checkpoints_data,
+                artifact_blobs,
+                upload_blobs,
             )
 
         stats["workspace_files"] = len(workspace_files)

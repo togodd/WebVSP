@@ -124,46 +124,76 @@ export function StudioTopbar({
 
       <span className="studio-topbar-spacer" aria-hidden="true" />
 
-      {topTask && (
-        <div
-          data-testid="topbar-active-task"
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 6,
-            padding: '2px 8px',
-            borderRadius: 999,
-            background: 'var(--accent-soft)',
-            border: '1px solid var(--s-ai-border, rgba(92,164,230,0.35))',
-            fontSize: 11,
-            color: 'var(--text-primary)',
-            fontFamily: 'var(--font-mono)',
-          }}
-        >
-          <span>
-            {topTask.label}
-            {topTask.detail ? ` · ${topTask.detail}` : ''} ({Math.max(0, Math.floor((nowMs - topTask.startedAt) / 1000))}s)
-          </span>
-          {topTask.cancel && (
-            <button
-              type="button"
-              data-testid="topbar-active-task-cancel"
-              onClick={() => cancelTask(topTask.id)}
-              style={{
-                border: 'none',
-                background: 'rgba(239,68,68,0.18)',
-                color: 'var(--danger)',
-                borderRadius: 4,
-                padding: '1px 5px',
-                fontSize: 10,
-                cursor: 'pointer',
-              }}
-            >
-              {t('studio.cancelTask')}
-            </button>
-          )}
-        </div>
-      )}
+      {topTask && (() => {
+        const elapsedSec = Math.max(0, (nowMs - topTask.startedAt) / 1000)
+        const hasProg = typeof topTask.progress === 'number' && Number.isFinite(topTask.progress)
+        const pct = hasProg ? Math.round(Math.min(1, Math.max(0, topTask.progress!)) * 100) : null
+        const etaSec =
+          typeof topTask.etaSec === 'number' && Number.isFinite(topTask.etaSec)
+            ? Math.max(0, Math.round(topTask.etaSec))
+            : hasProg && elapsedSec >= 2 && topTask.progress! >= 0.05 && topTask.progress! < 1
+              ? Math.max(1, Math.round((elapsedSec * (1 - topTask.progress!)) / topTask.progress!))
+              : null
+        const extraCount = activeTasks.length - 1
+        return (
+          <div
+            data-testid="topbar-active-task"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '2px 8px',
+              borderRadius: 999,
+              background: 'var(--accent-soft)',
+              border: '1px solid var(--s-ai-border, rgba(92,164,230,0.35))',
+              fontSize: 11,
+              color: 'var(--text-primary)',
+              fontFamily: 'var(--font-mono)',
+            }}
+          >
+            <span>
+              {topTask.label}
+              {topTask.detail ? ` · ${topTask.detail}` : ''} ({Math.floor(elapsedSec)}s)
+              {extraCount > 0 ? ` +${extraCount}` : ''}
+            </span>
+            {pct !== null && (
+              <span data-testid="topbar-active-task-progress" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                <span
+                  style={{
+                    width: 44,
+                    height: 5,
+                    borderRadius: 3,
+                    background: 'rgba(148,163,184,0.28)',
+                    overflow: 'hidden',
+                    display: 'inline-block',
+                  }}
+                >
+                  <span style={{ width: `${pct}%`, height: '100%', background: 'var(--accent)', display: 'block' }} />
+                </span>
+                <span>{pct}%{etaSec !== null ? ` · ~${etaSec}s` : ''}</span>
+              </span>
+            )}
+            {topTask.cancel && (
+              <button
+                type="button"
+                data-testid="topbar-active-task-cancel"
+                onClick={() => cancelTask(topTask.id)}
+                style={{
+                  border: 'none',
+                  background: 'rgba(239,68,68,0.18)',
+                  color: 'var(--danger)',
+                  borderRadius: 4,
+                  padding: '1px 5px',
+                  fontSize: 10,
+                  cursor: 'pointer',
+                }}
+              >
+                {t('studio.cancelTask')}
+              </button>
+            )}
+          </div>
+        )
+      })()}
 
       {storeError && (
         <span

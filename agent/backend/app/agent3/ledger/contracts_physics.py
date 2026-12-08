@@ -1,9 +1,9 @@
 """Typed contracts for Step 5 conceptual physics ledger actions (airfoil, loads_weight, dynamics)."""
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from .contracts import Strict, VehicleClass, VehiclePropulsion
 
@@ -67,7 +67,30 @@ class LoadsWeightSpec(Strict):
     gust_vc_m_s: float | None = Field(default=None, gt=0, le=40)
     gust_vd_m_s: float | None = Field(default=None, gt=0, le=30)
     loading_stations: list[LoadingStation] | None = Field(default=None, max_length=16)
+    component_overrides_kg: dict[
+        Literal["wing", "fuselage", "htail", "vtail", "landing_gear", "propulsion", "systems_avionics"],
+        float,
+    ] | None = None
     run_class2: bool = True
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_bool_overrides(cls, data: Any):
+        if isinstance(data, dict):
+            raw = data.get("component_overrides_kg")
+            if isinstance(raw, dict):
+                for key, val in raw.items():
+                    if isinstance(val, bool):
+                        raise ValueError(f"component_overrides_kg[{key!r}] must be a number, not boolean")
+        return data
+
+    @model_validator(mode="after")
+    def check_overrides(self):
+        if self.component_overrides_kg:
+            for key, val in self.component_overrides_kg.items():
+                if val < 0 or val > 1e6:
+                    raise ValueError(f"component_overrides_kg[{key!r}] must be in [0, 1e6]")
+        return self
 
 
 class LoadsWeightActionInput(Strict):
@@ -84,6 +107,86 @@ class HttpLoadsWeightSpec(LoadsWeightSpec):
 class HttpLoadsWeightActionInput(Strict):
     version: int = Field(ge=0)
     loads: HttpLoadsWeightSpec
+
+
+SweepParamName = Literal[
+    "aspect_ratio",
+    "wing_loading_pa",
+    "cd0",
+    "oswald_e",
+    "speed_m_s",
+    "altitude_m",
+    "battery_specific_energy_wh_kg",
+    "empty_weight_fraction",
+]
+
+
+_SWEEP_PARAM_BOUNDS: dict[str, tuple[float, float]] = {
+    "aspect_ratio": (1.01, 50.0),
+    "wing_loading_pa": (10.0, 20000.0),
+    "cd0": (0.002, 0.5),
+    "oswald_e": (0.2, 1.2),
+    "speed_m_s": (5.0, 900.0),
+    "altitude_m": (-500.0, 25000.0),
+    "battery_specific_energy_wh_kg": (40.0, 2000.0),
+    "empty_weight_fraction": (0.1, 0.88),
+}
+
+
+class ParameterSweepInput(Strict):
+    """HTTP-only 2D parameter sweep / carpet plot input (0 bytes LLM tool schema)."""
+    version: int = Field(ge=0)
+    propulsion_type: Literal["electric", "fuel", "evtol", "hybrid", "unpowered"] = "electric"
+    engine_type: Literal["piston", "turboprop", "jet"] | None = None
+    x_param: SweepParamName = "aspect_ratio"
+    y_param: SweepParamName = "wing_loading_pa"
+    x_min: float
+    x_max: float
+    x_steps: int = Field(default=6, ge=3, le=11)
+    y_min: float
+    y_max: float
+    y_steps: int = Field(default=6, ge=3, le=11)
+    aspect_ratio: float = Field(default=9.0, gt=1.0, le=50.0)
+    wing_loading_pa: float = Field(default=450.0, gt=10.0, le=20000.0)
+    altitude_m: float = Field(default=1500.0, ge=-500.0, le=25000.0)
+    speed_m_s: float = Field(default=45.0, gt=5.0, le=900.0)
+    duration_s: float = Field(default=3600.0, gt=60.0, le=86400.0)
+    payload_mass_kg: float = Field(default=25.0, gt=0.1, le=2e5)
+    cd0: float = Field(default=0.025, gt=0.002, le=0.5)
+    cd_wave: float = Field(default=0.0, ge=0.0, le=1.0)
+    oswald_e: float = Field(default=0.80, gt=0.2, le=1.2)
+    cl_max: float = Field(default=1.5, gt=0.3, le=6.0)
+    thrust_weight_available: float = Field(default=0.30, gt=0.02, le=5.0)
+    empty_weight_fraction: float = Field(default=0.50, gt=0.1, le=0.88)
+    propulsive_efficiency: float = Field(default=0.80, gt=0.1, le=1.0)
+    reserve_fraction: float = Field(default=0.15, ge=0.0, le=0.5)
+    battery_specific_energy_wh_kg: float = Field(default=240.0, gt=40.0, le=2000.0)
+    bsfc_kg_kw_hr: float | None = Field(default=None, gt=0.05, le=2.0)
+    tsfc_kg_n_hr: float | None = Field(default=None, gt=0.01, le=2.0)
+    hover_disk_loading_pa: float = Field(default=450.0, gt=50.0, le=5000.0)
+    figure_of_merit: float = Field(default=0.72, gt=0.2, le=1.0)
+    hover_duration_s: float = Field(default=120.0, ge=0.0, le=7200.0)
+    hover_drivetrain_efficiency: float = Field(default=0.85, gt=0.2, le=1.0)
+    hybrid_power_ratio: float = Field(default=0.25, ge=0.0, le=0.95)
+
+    @model_validator(mode="after")
+    def validate_axes(self):
+        if self.x_param == self.y_param:
+            raise ValueError("x_param and y_param must be different")
+        if self.x_max <= self.x_min:
+            raise ValueError("x_max must exceed x_min")
+        if self.y_max <= self.y_min:
+            raise ValueError("y_max must exceed y_min")
+        for axis_name, param_name, lo_val, hi_val in (
+            ("x", self.x_param, self.x_min, self.x_max),
+            ("y", self.y_param, self.y_min, self.y_max),
+        ):
+            p_lo, p_hi = _SWEEP_PARAM_BOUNDS[param_name]
+            if lo_val < p_lo or hi_val > p_hi:
+                raise ValueError(
+                    f"{axis_name} range [{lo_val}, {hi_val}] for {param_name} must lie within [{p_lo}, {p_hi}]"
+                )
+        return self
 
 
 class DynamicsSpec(Strict):

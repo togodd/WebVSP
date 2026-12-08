@@ -24,6 +24,7 @@ interface LedgerStoreState {
   runLoadsWeight: (projectId: string, loads: Record<string, unknown>) => Promise<ProjectLedger | null>
   runDynamics: (projectId: string, dynamics?: Record<string, unknown>) => Promise<ProjectLedger | null>
   runPerformance: (projectId: string, performance: Record<string, unknown>) => Promise<ProjectLedger | null>
+  runSweep: (projectId: string, payload: Record<string, unknown>) => Promise<ProjectLedger | null>
   runTradeoff: (projectId: string, body: Record<string, unknown>) => Promise<ProjectLedger | null>
   importExternalCsv: (projectId: string, body: Record<string, unknown>) => Promise<ProjectLedger | null>
   rollback: (projectId: string, candidateRef: string, note?: string) => Promise<ProjectLedger | null>
@@ -118,6 +119,9 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
 
   runPerformance: (projectId, performance) =>
     get().runAction(projectId, (version) => ledgerClient.performance(projectId, { version, performance })),
+
+  runSweep: (projectId, payload) =>
+    get().runAction(projectId, (version) => ledgerClient.sweep(projectId, { version, ...payload })),
 
   runTradeoff: (projectId, body) =>
     get().runAction(projectId, (version) => ledgerClient.tradeoff(projectId, { version, ...body })),

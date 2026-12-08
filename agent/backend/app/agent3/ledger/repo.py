@@ -13,7 +13,7 @@ def empty_ledger():
         "specs": {}, "evidence": {}, "mission": None, "load_cases": [],
         "constraint_envelope": None, "weight_balance": None, "buildup": None,
         "mission_closure": None, "airfoil_studies": [], "loads_weight": None,
-        "dynamics": None, "performance": None,
+        "dynamics": None, "performance": None, "parameter_sweep": None,
         "external_curves": [], "tradeoff": None, "design_tree": [],
     }
 

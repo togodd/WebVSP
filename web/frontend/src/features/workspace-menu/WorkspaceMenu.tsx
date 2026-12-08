@@ -6,13 +6,14 @@ import { Button, Popover } from '../../design-system/primitives'
 import { useAgentStore } from '../../domain/agent/agentStore'
 import { useLocale } from '../../i18n'
 import { useLayoutStore } from '../../shell/layoutStore'
+import { useTaskStore } from '../../shell/taskStore'
 import './menu.css'
 
 export function WorkspaceMenu({
   onExportBundle,
   onImportBundle,
 }: {
-  onExportBundle?: () => void
+  onExportBundle?: (target?: { projectId: string; projectName?: string; requireBackend?: boolean }) => void
   onImportBundle?: () => void
 } = {}) {
   const [open, setOpen] = useState(false)
@@ -22,6 +23,7 @@ export function WorkspaceMenu({
   const [newProjectName, setNewProjectName] = useState('')
   const [renamingProjectId, setRenamingProjectId] = useState<string | null>(null)
   const [projectRenameDraft, setProjectRenameDraft] = useState('')
+  const [confirmArchiveProjectId, setConfirmArchiveProjectId] = useState<string | null>(null)
   const [confirmDeleteProjectId, setConfirmDeleteProjectId] = useState<string | null>(null)
   const [renamingThreadId, setRenamingThreadId] = useState<string | null>(null)
   const [threadRenameDraft, setThreadRenameDraft] = useState('')
@@ -39,6 +41,7 @@ export function WorkspaceMenu({
   const deleteThread = useAgentStore((s) => s.deleteThread)
 
   const agentConnected = useAgent((s) => s.connected)
+  const agentError = useAgent((s) => s.error)
   const projects = useAgent((s) => s.projects)
   const projectId = useAgent((s) => s.projectId)
   const connectAgent = useAgent((s) => s.connect)
@@ -47,11 +50,26 @@ export function WorkspaceMenu({
   const renameProject = useAgent((s) => s.renameProject)
   const archiveProject = useAgent((s) => s.archiveProject)
   const deleteProjectPermanent = useAgent((s) => s.deleteProjectPermanent)
+  const activeTasks = useTaskStore((s) => s.tasks)
 
   const setSettingsOpen = useLayoutStore((s) => s.setSettingsOpen)
   const setShortcutsOpen = useLayoutStore((s) => s.setShortcutsOpen)
   const setCadExportOpen = useLayoutStore((s) => s.setCadExportOpen)
   const setDeckOpen = useLayoutStore((s) => s.setDeckOpen)
+
+  const resetMenuDrafts = () => {
+    setCreatingProject(false)
+    setRenamingProjectId(null)
+    setConfirmArchiveProjectId(null)
+    setConfirmDeleteProjectId(null)
+    setRenamingThreadId(null)
+    setConfirmDeleteThreadId(null)
+  }
+
+  const closeMenu = () => {
+    resetMenuDrafts()
+    setOpen(false)
+  }
 
   const visibleProjects = useMemo(
     () =>
@@ -69,14 +87,14 @@ export function WorkspaceMenu({
 
   const switchLang = () => {
     setLocale(zh ? 'en' : 'zh')
-    setOpen(false)
+    closeMenu()
   }
 
   const exportReviewPackage = () => {
     if (!projectId) return
     const url = `${agentBase()}${ledgerClient.reviewPackageUrl(projectId)}`
     window.open(url, '_blank', 'noopener,noreferrer')
-    setOpen(false)
+    closeMenu()
   }
 
   const handleCreateProject = async () => {
@@ -91,13 +109,7 @@ export function WorkspaceMenu({
       open={open}
       onOpenChange={(next) => {
         setOpen(next)
-        if (!next) {
-          setCreatingProject(false)
-          setRenamingProjectId(null)
-          setConfirmDeleteProjectId(null)
-          setRenamingThreadId(null)
-          setConfirmDeleteThreadId(null)
-        }
+        if (!next) resetMenuDrafts()
       }}
       align="right"
       trigger={
@@ -114,6 +126,16 @@ export function WorkspaceMenu({
       }
     >
       <div className="ws-menu-list" style={{ width: 320, maxHeight: '78vh', overflowY: 'auto' }}>
+        {agentError && (
+          <div
+            className="files-banner is-error"
+            role="alert"
+            data-testid="ws-agent-error"
+            style={{ margin: '4px 8px', fontSize: 11 }}
+          >
+            {agentError}
+          </div>
+        )}
         {agentConnected && projectId ? (
           <>
             {/* Multi-Project Lifecycle */}
@@ -214,7 +236,7 @@ export function WorkspaceMenu({
                           disabled={runActive}
                           onClick={() => {
                             void selectProject(p.id)
-                            setOpen(false)
+                            closeMenu()
                           }}
                           style={{
                             flex: 1,
@@ -234,38 +256,113 @@ export function WorkspaceMenu({
                           {p.name}
                           {isArchived ? (zh ? ' [已归档]' : ' [archived]') : ''}
                         </button>
-                        <span style={{ display: 'inline-flex', gap: 2, flexShrink: 0 }}>
-                          <button
-                            type="button"
-                            className="file-act-btn"
-                            title={zh ? '重命名项目' : 'Rename project'}
+                        {(() => {
+                          const exportingThis = activeTasks.some((t) => t.kind === 'bundle' && t.projectId === p.id)
+                          const lockDestructive = (isCurrent && runActive) || exportingThis
+                          return (
+                            <span style={{ display: 'inline-flex', gap: 2, flexShrink: 0 }}>
+                              <button
+                                type="button"
+                                className="file-act-btn"
+                                title={zh ? '重命名项目' : 'Rename project'}
+                                onClick={() => {
+                                  setRenamingProjectId(p.id)
+                                  setProjectRenameDraft(p.name)
+                                  setConfirmArchiveProjectId(null)
+                                  setConfirmDeleteProjectId(null)
+                                }}
+                              >
+                                ✎
+                              </button>
+                              <button
+                                type="button"
+                                className="file-act-btn"
+                                disabled={lockDestructive}
+                                title={
+                                  lockDestructive
+                                    ? zh ? '运行或导出期间不可归档' : 'Busy: cannot archive while running or exporting'
+                                    : isArchived ? (zh ? '取消归档' : 'Unarchive') : zh ? '归档项目' : 'Archive project'
+                                }
+                                onClick={() => {
+                                  if (isArchived) {
+                                    void archiveProject(p.id, false)
+                                  } else {
+                                    setConfirmDeleteProjectId(null)
+                                    setConfirmArchiveProjectId((cur) => (cur === p.id ? null : p.id))
+                                  }
+                                }}
+                              >
+                                {isArchived ? '↩' : '▣'}
+                              </button>
+                              <button
+                                type="button"
+                                className="file-act-btn is-danger"
+                                disabled={lockDestructive}
+                                title={
+                                  lockDestructive
+                                    ? zh ? '运行或导出期间不可删除' : 'Busy: cannot delete while running or exporting'
+                                    : zh ? '永久删除项目' : 'Delete permanently'
+                                }
+                                onClick={() => {
+                                  setConfirmArchiveProjectId(null)
+                                  setConfirmDeleteProjectId((cur) => (cur === p.id ? null : p.id))
+                                }}
+                              >
+                                ×
+                              </button>
+                            </span>
+                          )
+                        })()}
+                      </div>
+                    )}
+                    {confirmArchiveProjectId === p.id && (
+                      <div
+                        style={{
+                          margin: '0 8px 4px',
+                          padding: '6px 8px',
+                          borderRadius: 4,
+                          background: 'rgba(245, 158, 11, 0.14)',
+                          fontSize: 11,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 6,
+                        }}
+                      >
+                        <span>
+                          {zh
+                            ? `归档「${p.name}」？归档后可随时恢复，也可先导出项目包留存。`
+                            : `Archive "${p.name}"? You can restore it later, or export a bundle first.`}
+                        </span>
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 4, flexWrap: 'wrap' }}>
+                          {onExportBundle && (
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              data-testid="ws-project-archive-export"
+                              onClick={() => {
+                                closeMenu()
+                                onExportBundle({ projectId: p.id, projectName: p.name, requireBackend: true })
+                              }}
+                            >
+                              {zh ? '先导出项目包' : 'Export first'}
+                            </Button>
+                          )}
+                          <Button variant="ghost" size="xs" onClick={() => setConfirmArchiveProjectId(null)}>
+                            {zh ? '取消' : 'Cancel'}
+                          </Button>
+                          <Button
+                            variant="accent"
+                            size="xs"
+                            data-testid="ws-project-archive-confirm"
                             onClick={() => {
-                              setRenamingProjectId(p.id)
-                              setProjectRenameDraft(p.name)
-                              setConfirmDeleteProjectId(null)
+                              void archiveProject(p.id, true).then((ok) => {
+                                if (ok) setConfirmArchiveProjectId(null)
+                              })
                             }}
                           >
-                            ✎
-                          </button>
-                          <button
-                            type="button"
-                            className="file-act-btn"
-                            title={isArchived ? (zh ? '取消归档' : 'Unarchive') : zh ? '归档项目' : 'Archive project'}
-                            onClick={() => void archiveProject(p.id, !isArchived)}
-                          >
-                            {isArchived ? '↩' : '▣'}
-                          </button>
-                          <button
-                            type="button"
-                            className="file-act-btn is-danger"
-                            title={zh ? '永久删除项目' : 'Delete permanently'}
-                            onClick={() =>
-                              setConfirmDeleteProjectId((cur) => (cur === p.id ? null : p.id))
-                            }
-                          >
-                            ×
-                          </button>
-                        </span>
+                            {zh ? '确认归档' : 'Archive'}
+                          </Button>
+                        </div>
                       </div>
                     )}
                     {confirmDeleteProjectId === p.id && (
@@ -287,13 +384,14 @@ export function WorkspaceMenu({
                             : `Permanently deleting "${p.name}" removes its ledger, threads & knowledge. Export a project bundle first!`}
                         </span>
                         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 4, flexWrap: 'wrap' }}>
-                          {onExportBundle && isCurrent && (
+                          {onExportBundle && (
                             <Button
                               variant="ghost"
                               size="xs"
+                              data-testid="ws-project-delete-export"
                               onClick={() => {
-                                setOpen(false)
-                                onExportBundle()
+                                closeMenu()
+                                onExportBundle({ projectId: p.id, projectName: p.name, requireBackend: true })
                               }}
                             >
                               {zh ? '先导出项目包' : 'Export first'}
@@ -307,8 +405,9 @@ export function WorkspaceMenu({
                             size="xs"
                             data-testid="ws-project-delete-confirm"
                             onClick={() => {
-                              setConfirmDeleteProjectId(null)
-                              void deleteProjectPermanent(p.id)
+                              void deleteProjectPermanent(p.id).then((ok) => {
+                                if (ok) setConfirmDeleteProjectId(null)
+                              })
                             }}
                           >
                             {zh ? '确认删除' : 'Delete'}

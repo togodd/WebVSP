@@ -3,10 +3,14 @@
  * Re-exports `CpFieldMesh` and renders the non-blocking corner post-processing HUD.
  */
 import { useEffect, useMemo, useState } from 'react'
+import type { LedgerFidelity } from '../../agent/transport/ledgerClient'
 import { Button } from '../../design-system/primitives'
+import { useLedgerStore } from '../../domain/ledger/ledgerStore'
+import { convertFromSi, displayUnit, M2_PER_FT2, M_PER_FT, useUnitStore } from '../../domain/units/unitSystem'
 import { t, useLocale } from '../../i18n'
 import { polarRow } from '../../viewer/adb'
 import { useViewer, type AdbQuantity } from '../../viewer/store'
+import { FidelityDisclosure } from '../engineering-deck/FidelityDisclosure'
 import { getEffectiveRange, RAMP_CSS } from './cpFieldGeometry'
 
 export { CpFieldMesh } from './CpFieldMesh'
@@ -68,6 +72,9 @@ export function CpFieldHud() {
   const setQuantity = useViewer((s) => s.setQuantity)
   const setDisplayOption = useViewer((s) => s.setDisplayOption)
   const close = useViewer((s) => s.close)
+  const unitSystem = useUnitStore((s) => s.system)
+  const baselineLenUnit = useLedgerStore((s) => s.ledger?.baseline?.length_unit ?? null)
+  const buildupFidelity = useLedgerStore((s) => s.ledger?.buildup?.fidelity ?? null)
 
   const info = useMemo(() => {
     if (!open || !adb) return null
@@ -113,7 +120,32 @@ export function CpFieldHud() {
   const isVlm = h.modelType === 1
   const totalCases = adb.caseCount
   const fmt = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v.toFixed(3) : '—')
-  const fmtRef = (v: number) => (Number.isFinite(v) ? Number(v.toPrecision(5)).toString() : '—')
+  const lenU = displayUnit('m', unitSystem)
+  const areaU = displayUnit('m²', unitSystem)
+  const fmtRefLen = (v: number) => {
+    if (!Number.isFinite(v)) return '—'
+    if (!baselineLenUnit) return Number(v.toPrecision(4)).toString()
+    const siVal = baselineLenUnit === 'ft' ? v * M_PER_FT : v
+    return `${Number(convertFromSi(siVal, 'm', unitSystem).value.toPrecision(4))} ${lenU}`
+  }
+  const fmtRefArea = (v: number) => {
+    if (!Number.isFinite(v)) return '—'
+    if (!baselineLenUnit) return Number(v.toPrecision(4)).toString()
+    const siVal = baselineLenUnit === 'ft' ? v * M2_PER_FT2 : v
+    return `${Number(convertFromSi(siVal, 'm²', unitSystem).value.toPrecision(4))} ${areaU}`
+  }
+  const adbFidelity: LedgerFidelity = buildupFidelity ?? {
+    domain: 'buildup_vspaero',
+    title: isVlm ? 'VSPAERO VLM Inviscid Potential Flow' : 'VSPAERO Panel Inviscid Potential Flow',
+    level: 'L3_Inviscid_Potential',
+    method: isVlm ? 'OpenVSP 3.55.0 VSPAERO Vortex Lattice Method (VLM)' : 'OpenVSP 3.55.0 VSPAERO 3D Panel Method',
+    regime: 'Attached subsonic/low-transonic potential flow (M < 0.72 without WaveDrag)',
+    assumptions: ['Steady, inviscid, irrotational potential flow over rigid geometry with prescribed wake'],
+    limitations: [
+      'Inviscid potential flow: does not resolve viscous separation, post-stall lift drop, or transonic shock buffeting',
+    ],
+    reference: 'OpenVSP 3.55.0 VSPAERO User Documentation',
+  }
   const quantityLabel = (q: AdbQuantity): string => {
     if (q === 'cp') return isVlm ? t('viewer.cpVlm') : t('viewer.cp')
     if (q === 'cpSteady') return isVlm ? t('viewer.steadyCpVlm') : t('viewer.steadyCp')
@@ -283,9 +315,9 @@ export function CpFieldHud() {
       )}
 
       <div className="vp-cp-ref-grid" data-testid="cp-ref-grid">
-        <div><span>Sref</span><span>{fmtRef(h.sref)}</span></div>
-        <div><span>Bref</span><span>{fmtRef(h.bref)}</span></div>
-        <div><span>Cref</span><span>{fmtRef(h.cref)}</span></div>
+        <div><span>Sref</span><span>{fmtRefArea(h.sref)}</span></div>
+        <div><span>Bref</span><span>{fmtRefLen(h.bref)}</span></div>
+        <div><span>Cref</span><span>{fmtRefLen(h.cref)}</span></div>
         <div>
           <span>{t('viewer.modelRow')}</span>
           <span>
@@ -295,22 +327,8 @@ export function CpFieldHud() {
         </div>
       </div>
 
-      <div
-        className="vp-cp-comment"
-        data-testid="cp-fidelity-note"
-        title={
-          zh
-            ? 'VSPAERO 为无粘势流求解器，不直接求解附面层分离、失速后升力跌落或跨音速激波诱导抖振。'
-            : 'VSPAERO solves inviscid potential flow; it does not resolve viscous boundary-layer separation, post-stall lift drop, or transonic shock buffeting.'
-        }
-      >
-        {isVlm
-          ? zh
-            ? 'L3 无粘涡格法 (VLM) · 附着流假设，不含粘性分离/失速'
-            : 'L3 Inviscid VLM · Attached potential flow (no viscous stall)'
-          : zh
-            ? 'L3 无粘面元法 (Panel) · 势流假设，不含粘性分离/失速'
-            : 'L3 Inviscid Panel · Potential flow (no viscous stall)'}
+      <div data-testid="cp-fidelity-note" style={{ marginTop: 4, whiteSpace: 'normal', overflow: 'visible' }}>
+        <FidelityDisclosure fidelity={adbFidelity} zh={zh} compact />
       </div>
     </div>
   )

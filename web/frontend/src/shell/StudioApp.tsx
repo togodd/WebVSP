@@ -45,7 +45,7 @@ import { useStore } from '../store'
 import { useLayoutStore } from './layoutStore'
 import { registerCommands, registerDeckPanel } from './registry'
 import { StudioShell } from './StudioShell'
-import { useTaskStore } from './taskStore'
+import { nextTaskId, useTaskStore } from './taskStore'
 
 // Register Bottom Engineering Deck panels declaratively once
 registerDeckPanel({
@@ -157,26 +157,31 @@ export function StudioApp() {
     }
   }, [])
 
-  const handleExportBundle = useCallback(() => {
+  const handleExportBundle = useCallback((target?: { projectId: string; projectName?: string; requireBackend?: boolean }) => {
     const controller = new AbortController()
-    const taskId = `bundle_export:${Date.now()}`
+    const taskId = nextTaskId('bundle_export')
     useTaskStore.getState().startTask({
       id: taskId,
       kind: 'bundle',
       label: zh ? '打包项目包' : 'Export Bundle',
+      projectId: target?.projectId ?? useAgent.getState().projectId ?? undefined,
       cancel: () => controller.abort(),
     })
     showBundleNotice(zh ? '正在打包项目包 (.zip)…' : 'Packing project bundle (.zip)…')
-    void exportProjectBundle(controller.signal)
+    void exportProjectBundle(controller.signal, target)
       .then((res) => {
         showBundleNotice(
           res.mode === 'full'
             ? zh
               ? `已导出完整项目包 ${res.filename ?? ''}（含 ${res.workspaceFiles} 个 /work 文件）`
               : `Exported project bundle ${res.filename ?? ''} (${res.workspaceFiles} /work files)`
-            : zh
-              ? `已离线导出 /work 工作区包 ${res.filename ?? ''}（${res.workspaceFiles} 个文件）`
-              : `Exported offline /work bundle ${res.filename ?? ''} (${res.workspaceFiles} files)`,
+            : res.mode === 'backend_only'
+              ? zh
+                ? `已导出项目后端数据包 ${res.filename ?? ''}（不含当前浏览器 /work）`
+                : `Exported backend project bundle ${res.filename ?? ''} (excludes active browser /work)`
+              : zh
+                ? `已离线导出 /work 工作区包 ${res.filename ?? ''}（${res.workspaceFiles} 个文件）`
+                : `Exported offline /work bundle ${res.filename ?? ''} (${res.workspaceFiles} files)`,
           5000,
         )
       })
@@ -200,7 +205,7 @@ export function StudioApp() {
     (file: File | undefined) => {
       if (!file) return
       const controller = new AbortController()
-      const taskId = `bundle_import:${Date.now()}`
+      const taskId = nextTaskId('bundle_import')
       useTaskStore.getState().startTask({
         id: taskId,
         kind: 'bundle',
@@ -488,17 +493,18 @@ export function StudioApp() {
             try {
               const list = await listNativeResults()
               if (!list.length) {
-                setBundleNotice(zh ? '当前无原生 ResultsMgr 结果可导出' : 'No native ResultsMgr results to export yet')
+                showBundleNotice(zh ? '当前无原生 ResultsMgr 结果可导出' : 'No native ResultsMgr results to export yet', 4000)
                 return
               }
               const res = await exportNativeResultCsv(list[0], false)
-              setBundleNotice(
+              showBundleNotice(
                 zh
                   ? `已导出原生结果 ${res.filename} (${res.bytes.toLocaleString()} B)`
                   : `Exported native CSV ${res.filename} (${res.bytes.toLocaleString()} B)`,
+                5000,
               )
             } catch (err) {
-              setBundleNotice(err instanceof Error ? err.message : String(err))
+              showBundleNotice(err instanceof Error ? err.message : String(err))
             }
           })()
         },

@@ -36,7 +36,7 @@ export function PerformancePane() {
   const lenU = displayUnit('m', unitSystem)
   const spdU = displayUnit('m/s', unitSystem)
   const massU = displayUnit('kg', unitSystem)
-  const pwrU = displayUnit('kw', unitSystem)
+  const pwrU = displayUnit('kW', unitSystem)
   const presU = displayUnit('Pa', unitSystem)
   const rngU = displayUnit('km', unitSystem)
   const cLen = (m: number | null | undefined) => (typeof m === 'number' ? convertFromSi(m, 'm', unitSystem).value : null)
@@ -268,7 +268,33 @@ export function PerformancePane() {
               <div className="deck-card" data-testid="perf-cost-card">
                 <div className="deck-card-head">
                   <span>{l('DAPCA-IV 概念成本估算 (Raymer Ch. 18)', 'DAPCA-IV Conceptual Cost (Raymer Ch. 18)')}</span>
-                  <ProvenanceBadge tag={perf.cost_dapca_iv.provenance} zh={zh} />
+                  <div className="deck-export-btns">
+                    <ProvenanceBadge tag={perf.cost_dapca_iv.provenance} zh={zh} />
+                    {perf.cost_dapca_iv.status !== 'not_applicable' && (
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        data-testid="export-cost-csv"
+                        onClick={() =>
+                          downloadCsv(
+                            ['Item', 'Value', 'Unit'],
+                            [
+                              ['production_qty', perf.cost_dapca_iv?.production_qty ?? '', 'units'],
+                              ['unit_flyaway_usd', perf.cost_dapca_iv?.unit_flyaway_usd ?? '', 'USD'],
+                              ['total_program_usd', perf.cost_dapca_iv?.total_program_usd ?? '', 'USD'],
+                              ['engineering_hours', perf.cost_dapca_iv?.hours?.engineering ?? '', 'hr'],
+                              ['tooling_hours', perf.cost_dapca_iv?.hours?.tooling ?? '', 'hr'],
+                              ['manufacturing_hours', perf.cost_dapca_iv?.hours?.manufacturing ?? '', 'hr'],
+                              ['quality_control_hours', perf.cost_dapca_iv?.hours?.quality_control ?? '', 'hr'],
+                            ],
+                            'dapca-iv-cost.csv',
+                          )
+                        }
+                      >
+                        CSV
+                      </Button>
+                    )}
+                  </div>
                 </div>
                 {perf.cost_dapca_iv.status === 'not_applicable' ? (
                   <div className="wb-led-reason">{perf.cost_dapca_iv.reason}</div>
@@ -285,16 +311,30 @@ export function PerformancePane() {
                           <td className="num">${(perf.cost_dapca_iv.total_program_usd ?? 0).toLocaleString()}</td>
                         </tr>
                         <tr>
-                          <td>{l('工程 / 工装 / 制造工时', 'Eng / Tool / Mfg Hours')}</td>
+                          <td>{l('工程 / 工装 / 制造 / 质控工时', 'Eng / Tool / Mfg / QC Hours')}</td>
                           <td className="num">
                             {Math.round(perf.cost_dapca_iv.hours?.engineering ?? 0).toLocaleString()} /{' '}
                             {Math.round(perf.cost_dapca_iv.hours?.tooling ?? 0).toLocaleString()} /{' '}
-                            {Math.round(perf.cost_dapca_iv.hours?.manufacturing ?? 0).toLocaleString()} hr
+                            {Math.round(perf.cost_dapca_iv.hours?.manufacturing ?? 0).toLocaleString()} /{' '}
+                            {Math.round(perf.cost_dapca_iv.hours?.quality_control ?? 0).toLocaleString()} hr
                           </td>
                         </tr>
                       </tbody>
                     </table>
                     <div className="deck-card-sub" style={{ marginTop: 6 }}>{perf.cost_dapca_iv.note}</div>
+                    <FidelityDisclosure
+                      fidelity={{
+                        domain: 'cost_dapca_iv',
+                        title: 'DAPCA-IV Parametric Cost Model',
+                        level: 'L1_Empirical',
+                        method: 'RAND DAPCA-IV (Raymer Ch. 18) parametric labor & materials CERs',
+                        regime: 'Conceptual metallic/composite airframe rough order-of-magnitude (ROM) budgeting',
+                        assumptions: ['Historical aluminum/composite wrap rates indexed to reference CPI year'],
+                        limitations: ['Excludes engine procurement, certification fees, avionics customization, and inflation beyond reference CPI year'],
+                      }}
+                      zh={zh}
+                      compact
+                    />
                   </div>
                 )}
               </div>

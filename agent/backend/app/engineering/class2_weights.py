@@ -187,10 +187,48 @@ def class2_component_weights(params: dict[str, Any]) -> dict[str, Any]:
         else:
             prop_kg = 0.12 * mtow_kg
 
+    raw_overrides = params.get("component_overrides_kg")
+    applied_overrides: dict[str, float] = {}
+    if raw_overrides is not None:
+        if not isinstance(raw_overrides, dict):
+            raise ValueError("component_overrides_kg must be a dictionary of component masses")
+        comp_values = {
+            "wing": wing_kg,
+            "fuselage": fuse_kg,
+            "htail": htail_kg,
+            "vtail": vtail_kg,
+            "landing_gear": lg_kg,
+            "propulsion": prop_kg,
+            "systems_avionics": sys_kg,
+        }
+        for key, raw_val in raw_overrides.items():
+            if raw_val is None:
+                continue
+            if key not in comp_values:
+                raise ValueError(f"Unknown Class II component override key: {key!r}")
+            if isinstance(raw_val, bool):
+                raise ValueError(f"component_overrides_kg[{key!r}] must be a number, not boolean")
+            val = float(raw_val)
+            if not isfinite(val) or val < 0.0 or val > 1e6:
+                raise ValueError(f"component_overrides_kg[{key!r}] must be finite and in [0, 1e6]")
+            comp_values[key] = val
+            applied_overrides[key] = round(val, 4)
+        wing_kg = comp_values["wing"]
+        fuse_kg = comp_values["fuselage"]
+        htail_kg = comp_values["htail"]
+        vtail_kg = comp_values["vtail"]
+        lg_kg = comp_values["landing_gear"]
+        prop_kg = comp_values["propulsion"]
+        sys_kg = comp_values["systems_avionics"]
+
     empty_kg = wing_kg + htail_kg + vtail_kg + fuse_kg + lg_kg + prop_kg + sys_kg
     energy_kg = fuel_kg + batt_kg
     total_est = empty_kg + energy_kg + payload_kg
     residual = mtow_kg - total_est
+    if residual < 0.0 or empty_kg >= mtow_kg:
+        domain_warnings.append(
+            f"Estimated total mass ({total_est:.1f} kg) exceeds target MTOW ({mtow_kg:.1f} kg) by {-residual:.1f} kg; V-n speeds still reference target MTOW."
+        )
 
     primary_lift_comp = "MainRotor" if ac_class == "helicopter" else "MainWing"
     vspkit_mass_plan = [
@@ -216,6 +254,8 @@ def class2_component_weights(params: dict[str, Any]) -> dict[str, Any]:
             "estimated_mtow": round(total_est, 4),
             "mtow_residual_kg": round(residual, 4),
         },
+        "overridden_components": sorted(applied_overrides.keys()),
+        "component_overrides_kg": applied_overrides,
         "empty_weight_fraction": round(empty_kg / mtow_kg, 5),
         "vspkit_mass_plan": vspkit_mass_plan,
         "domain_warnings": domain_warnings,

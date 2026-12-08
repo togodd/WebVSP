@@ -49,6 +49,7 @@ export function ConstraintsPolarPane() {
   const historyCardRef = useRef<HTMLDivElement>(null)
 
   const [drawer, setDrawer] = useState<ConstraintsDrawerKind>('none')
+  const [editingSpec, setEditingSpec] = useState<LedgerSpec | null>(null)
   const [sidecarPolar, setSidecarPolar] = useState<Polar | null>(null)
   const [historyCases, setHistoryCases] = useState<HistoryCase[]>([])
 
@@ -141,11 +142,26 @@ export function ConstraintsPolarPane() {
 
       {projectId && (
         <div className="deck-action-bar">
-          <Button size="xs" variant={drawer === 'spec' ? 'primary' : 'ghost'} data-testid="deck-open-add-spec" onClick={() => setDrawer(drawer === 'spec' ? 'none' : 'spec')}>
+          <Button
+            size="xs"
+            variant={drawer === 'spec' ? 'primary' : 'ghost'}
+            data-testid="deck-open-add-spec"
+            onClick={() => {
+              if (drawer === 'spec' && !editingSpec) {
+                setDrawer('none')
+              } else {
+                setEditingSpec(null)
+                setDrawer('spec')
+              }
+            }}
+          >
             {zh ? '+ 添加约束指标' : '+ Add Spec'}
           </Button>
           <Button size="xs" variant={drawer === 'mission' ? 'primary' : 'ghost'} data-testid="deck-open-mission-editor" onClick={() => setDrawer(drawer === 'mission' ? 'none' : 'mission')}>
             {zh ? '编辑任务剖面' : 'Mission Profile'}
+          </Button>
+          <Button size="xs" variant={drawer === 'load_cases' ? 'primary' : 'ghost'} data-testid="deck-open-load-cases" onClick={() => setDrawer(drawer === 'load_cases' ? 'none' : 'load_cases')}>
+            {zh ? '装载工况' : 'Load Cases'}
           </Button>
           <Button size="xs" variant={drawer === 'csv' ? 'primary' : 'ghost'} data-testid="deck-open-csv-import" onClick={() => setDrawer(drawer === 'csv' ? 'none' : 'csv')}>
             {zh ? '导入外部 CSV 曲线' : 'Import External CSV'}
@@ -160,7 +176,20 @@ export function ConstraintsPolarPane() {
                   ['ID', 'Name', 'Quantity', 'Unit', 'Lower', 'Upper', 'Hard', 'SourceTag', 'Status', 'Value'],
                   specs.map((s) => {
                     const ev = ledger?.evidence[s.id]
-                    return [s.id, s.name, s.quantity, s.unit, s.lower ?? '', s.upper ?? '', s.hard, s.source_tag ?? 'user_input', ev?.status ?? 'unverified', ev?.value ?? '']
+                    const aeroDrifted = hasManualDrift && !isGeometryQuantity(s.quantity)
+                    const masked = gate.alignment === 'pending_verification' || aeroDrifted
+                    return [
+                      s.id,
+                      s.name,
+                      s.quantity,
+                      s.unit,
+                      s.lower ?? '',
+                      s.upper ?? '',
+                      s.hard,
+                      s.source_tag ?? 'user_input',
+                      masked ? 'pending' : (ev?.status ?? 'unverified'),
+                      masked ? '' : (ev?.value ?? ''),
+                    ]
                   }),
                   'engineering-specs.csv',
                 )
@@ -189,8 +218,12 @@ export function ConstraintsPolarPane() {
         drawer={drawer}
         projectId={projectId}
         specs={specs}
+        editingSpec={editingSpec}
         zh={zh}
-        onClose={() => setDrawer('none')}
+        onClose={() => {
+          setEditingSpec(null)
+          setDrawer('none')
+        }}
       />
 
       <div className="deck-pane-grid">
@@ -267,7 +300,20 @@ export function ConstraintsPolarPane() {
                       <td><ProvenanceBadge tag={spec.source_tag ?? 'user_input'} zh={zh} /></td>
                       <td><span className={`spec-badge ${badge.cls}`}>{badge.text}</span></td>
                       {projectId && (
-                        <td>
+                        <td style={{ whiteSpace: 'nowrap' }}>
+                          <button
+                            type="button"
+                            className="deck-icon-del"
+                            data-testid={`spec-edit-btn-${spec.id}`}
+                            title={zh ? '编辑指标' : 'Edit spec'}
+                            aria-label={`Edit ${spec.name}`}
+                            onClick={() => {
+                              setEditingSpec(spec)
+                              setDrawer('spec')
+                            }}
+                          >
+                            ✎
+                          </button>
                           <button type="button" className="deck-icon-del" title={zh ? '删除指标' : 'Remove spec'} aria-label={`Remove ${spec.name}`} onClick={() => void handleDeleteSpec(spec.id)}>
                             ×
                           </button>
@@ -286,6 +332,7 @@ export function ConstraintsPolarPane() {
             <div className="deck-card-head">
               <span>{zh ? '升阻极曲线 (CL – CD)' : 'Drag Polar (CL – CD)'}</span>
               <div className="deck-export-btns">
+                {(polarPts.length >= 2 || buildupPoint) && <ProvenanceBadge tag="native_evidence" zh={zh} />}
                 {unconverged && <span className="spec-badge is-fail">{zh ? '求解未收敛' : 'Unconverged'}</span>}
                 {polarPts.length >= 2 && (
                   <>

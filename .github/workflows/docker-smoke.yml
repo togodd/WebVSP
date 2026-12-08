@@ -114,8 +114,12 @@ jobs:
           ./deploy/docker/smoke.sh
           node deploy/docker/browser-smoke.mjs
           WEBVSP_TEST_PAGE=http://127.0.0.1:8090 WEBVSP_TEST_PROD=1 node web/frontend/scripts/e2e/e2e-modeling-interop.mjs
+          WEBVSP_TEST_PAGE=http://127.0.0.1:8090 WEBVSP_TEST_PROD=1 node web/frontend/scripts/e2e/e2e-studio-workbench.mjs
           WEBVSP_TEST_PAGE=http://127.0.0.1:8090 WEBVSP_TEST_PROD=1 WEBVSP_PROVIDER_HOST=host.docker.internal node web/frontend/scripts/e2e/e2e-aero-mdo-ledger.mjs
           WEBVSP_TEST_PAGE=http://127.0.0.1:8090 WEBVSP_TEST_PROD=1 WEBVSP_PROVIDER_HOST=host.docker.internal WEBVSP_COMPOSE_PROJECT=webvsp-ci node web/frontend/scripts/e2e/e2e-dual-executor-resilience.mjs
+      - name: Dump compose logs on failure
+        if: failure()
+        run: docker compose -p webvsp-ci logs --tail=200
       - name: Stop smoke services
         if: always()
         run: docker compose -p webvsp-ci down

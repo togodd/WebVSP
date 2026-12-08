@@ -33,6 +33,8 @@ export const ledgerClient = {
     postJson<ProjectLedger>('/api/agent3/ledger/dynamics', projectId, body),
   performance: (projectId: string, body: Record<string, unknown>) =>
     postJson<ProjectLedger>('/api/agent3/ledger/performance', projectId, body),
+  sweep: (projectId: string, body: Record<string, unknown>) =>
+    postJson<ProjectLedger>('/api/agent3/ledger/sweep', projectId, body),
   bind: (projectId: string, body: Record<string, unknown>) =>
     postJson<ProjectLedger>('/api/agent3/ledger/bind', projectId, body),
   importCsv: (projectId: string, body: Record<string, unknown>) =>

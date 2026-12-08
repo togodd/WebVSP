@@ -117,13 +117,14 @@ ARG HTTPS_PROXY
 ARG NO_PROXY
 
 ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONPATH=/opt/openvsp:/opt/vspkit:/app \
     WEBVSP_NATIVE_WORKER_PORT=8099 \
     WEBVSP_NATIVE_CACHE_DIR=/tmp/vsp-worker-cache \
     WEBVSP_NATIVE_RUNS_DIR=/tmp/vsp-worker-runs \
     WEBVSP_NATIVE_MAX_CONCURRENCY=2 \
-    WEBVSP_NATIVE_CACHE_MAX_BYTES=2147483648
+    WEBVSP_NATIVE_CACHE_MAX_BYTES=1073741824
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libgomp1 libxml2 \

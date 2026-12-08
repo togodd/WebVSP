@@ -27,28 +27,27 @@ browser tab that has WebGL2, WebAssembly and cross-origin isolation (see the lim
 
 ## What you get
 
-- OpenVSP's screens, menus and analyses, including VSPAERO (single-threaded, timed in its
-  window's title bar) with a results viewer in the page.
+- OpenVSP's screens, menus and analyses, including VSPAERO (multi-core OpenMP via the default Docker
+  `vsp-worker` sidecar, or single-threaded WASM in browser-only standalone mode) with an interactive results viewer in the page.
 - OpenVSP's plots with their axis numbers and the x / y under the mouse; scroll to zoom, drag to
   pan, double-click to reset.
-- A 3D view with orbit, pan and zoom to the cursor, a view toolbar, Blender numpad keys and
+- A 3D view with orbit, pan and zoom to the cursor, a view toolbar, numpad orthographic presets and
   orthographic or perspective views.
 - Click to select, Shift- or Ctrl-click to select several, click on nothing to deselect.
 - Move arrows on the selection, snapped to a 1-unit grid, with one undo per move.
-- Blender's keys for the selection: G to move and R to rotate (X/Y/Z to hold an axis, type a
-  value), Shift+D to duplicate, A / Alt+A to select all or none, H / Shift+H / Alt+H to hide
-  and show, Z / Shift+Z for wireframe or shaded, X / Delete to delete (it asks first). The
-  keyboard button by the 3D view's toolbar lists them all.
+- Three selectable viewport keymap profiles (`Studio` CAD-safe default, `OpenVSP Classic`, and
+  `Blender` with `G`/`R`/`Shift+D`/`A`/`H`/`Z`/`X` selection shortcuts); open `?` (`Shortcuts`)
+  to search bindings or switch profiles at any time.
 - The desktop's selection boxes, cross sections, outlines, CG and other drawings.
 - Files are copied into the tab's in-memory `/work` workspace; that workspace is restored from
   IndexedDB, and downloads are explicit. Tabs share the stored revision, so a second tab can turn
   read-only rather than overwrite another tab's committed files.
 
-- Native parameter-level Undo / Redo (`Ctrl+Z` / `Ctrl+Shift+Z`) backed directly by OpenVSP's `ParmMgr` stack without reloading `.vsp3`, paired with automatic structural/AI checkpoints in the History panel.
-- Multi-project management, searchable thread management with Markdown export, and cross-device **Project Bundle (`.zip`)** export/import covering backend ledger/threads/artifacts and browser `/work` files.
-- Full zero-AI **Engineering Deck**: Requirements & Mission editors, Constraint Envelope, 2D Airfoil (NeuralFoil → Kulfan CST), Class II Weights & FAR-23/25 V-n, 4-DOF Dynamics (MIL-F-8785C), IPOPT Pareto Tradeoff, and Cross-Configuration Conceptual Performance (GA, UAV, Transport, eVTOL, Glider, Helicopter, Parallel Hybrid, and Supersonic with honest `Not Applicable` guards, structured Physics Fidelity & Validity Boundary disclosures, SVG/CSV export, and self-contained Review Package `.zip`).
-- Dual keymap profiles (`Studio` CAD-safe vs `OpenVSP Classic`), `?` Shortcuts Cheat-Sheet, 3D Measure & live `ClippingMgr` cross-section planes, 5-field `.adb` aerodynamic viewer, dynamic OpenVSP parameter locking, and live Copilot token/cost telemetry.
-- Default Docker Compose deployment enables the hardened Linux native `vsp-worker` sidecar for **STEP AP203 (`.stp`, Untrimmed & Split/Stitch)** CAD export and **multi-core OpenMP VSPAERO** (standalone browser-only GitHub Pages mode runs single-threaded WASM and falls back to IGES/STL/DegenGeom).
+- Native parameter-level Undo / Redo (`Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y`) backed directly by OpenVSP's `ParmMgr` stack without reloading `.vsp3`, paired with automatic structural/AI checkpoints in the History panel.
+- Multi-project management (with export-before-archive/delete safety for any project), searchable thread management with Markdown export, and cross-device **Project Bundle (`.zip`)** export/import covering backend ledger/threads/artifacts and browser `/work` files.
+- Full zero-AI **Engineering Deck**: Requirements & Mission editors (with inline spec editing, `load_cases`, and SI/Imperial unit input parsing), Constraint Envelope with persistent drag-point selection, 2D Parameter Sweep Carpet Plot, 2D Airfoil (NeuralFoil → Kulfan CST), Class II Weights (with per-component manual overrides) & FAR-23/25 V-n, 4-DOF Dynamics (MIL-F-8785C), IPOPT Pareto Tradeoff, and Cross-Configuration Conceptual Performance (GA, UAV, Transport, eVTOL, Glider, Helicopter, Parallel Hybrid, and Supersonic with honest `Not Applicable` guards, structured Physics Fidelity & Validity Boundary disclosures, SVG/CSV export, and self-contained Review Package `.zip`).
+- 3D Measure & live `ClippingMgr` cross-section planes, 5-field `.adb` aerodynamic viewer with unit conversion & fidelity disclosure, Starter Library (10 `.vsppart` + 5 procedural + 3 public `.vsp3` reference aircraft), dynamic Copilot parameter pinning (`PinParamPicker`), and live Copilot token/cost telemetry.
+- Default Docker Compose deployment enables the hardened read-only Linux native `vsp-worker` sidecar (`read_only: true`, `cap_drop: [ALL]`, `1 GiB` LRU cache) for **STEP AP203 (`.stp`, Untrimmed & Split/Stitch)** CAD export and **multi-core OpenMP VSPAERO** (standalone browser-only GitHub Pages mode runs single-threaded WASM and falls back to IGES/STL/DegenGeom).
 
 See [CHANGES.md](CHANGES.md) for everything WebVSP adds.
 

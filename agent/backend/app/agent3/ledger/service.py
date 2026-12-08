@@ -119,6 +119,17 @@ class LedgerService:
                         del evidence[key]
                     elif old_specs.get(key) != new_specs[key]:
                         evidence[key].update(status="stale", reason="Constraint specification changed")
+            if getattr(update, "clear_selected_design_point", False):
+                env = ledger.get("constraint_envelope")
+                if isinstance(env, dict):
+                    env.pop("selected_design_point", None)
+            elif update.selected_design_point is not None:
+                env = ledger.get("constraint_envelope")
+                if not isinstance(env, dict):
+                    raise ValueError("Run constraint screening before selecting a design point.")
+                if env.get("status") == "stale" or (changes & {"geometry", "loading", "mission"}):
+                    raise ValueError("Constraint envelope is stale; re-run screening before selecting a design point.")
+                env["selected_design_point"] = update.selected_design_point.model_dump(mode="json")
             invalidate(ledger, changes)
             if "loading" in changes and "geometry" not in changes:
                 buildup = ledger.get("buildup")
@@ -234,7 +245,7 @@ class LedgerService:
                 ledger["loads_weight"] = auto_loads
             elif ledger.get("loads_weight"):
                 ledger["loads_weight"].update(status="stale", reason="Buildup refreshed; re-run loads/weight")
-            for sec in ("constraint_envelope", "performance", "tradeoff"):
+            for sec in ("constraint_envelope", "performance", "tradeoff", "parameter_sweep"):
                 if isinstance(ledger.get(sec), dict) and ledger[sec].get("status") != "not_applicable":
                     ledger[sec].update(status="stale", reason="Buildup refreshed; re-run dependent screening")
             refresh_derived_specs(self.state, self.runtime, ledger)
@@ -393,6 +404,22 @@ class LedgerService:
 
     def performance(self, project_id: str, payload: dict) -> dict:
         run_performance_action(self.repo, project_id, payload)
+        return self.report(project_id)
+
+    def sweep(self, project_id: str, payload: dict) -> dict:
+        from app.agent3.ledger.contracts_physics import ParameterSweepInput
+        from app.engineering.parameter_sweep import run_parameter_sweep
+
+        request = ParameterSweepInput.model_validate(payload)
+        current = self.repo.read(project_id)
+        if request.version != current["version"]:
+            raise ValueError("Ledger version changed. Read the project ledger before running parameter sweep.")
+        result = run_parameter_sweep(request.model_dump(mode="json", exclude={"version"}))
+
+        def edit(ledger: dict) -> None:
+            ledger["parameter_sweep"] = result
+
+        self.repo.change(project_id, edit, expected_version=request.version)
         return self.report(project_id)
 
     def _build_closure_checklist(self, ledger: dict, applicability: dict) -> list[dict]:

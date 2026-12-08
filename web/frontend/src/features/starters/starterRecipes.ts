@@ -1,14 +1,51 @@
 /**
  * Non-mandatory Starter Library catalog (Phase A M2 · B4):
  *  - All 10 native OpenVSP `.vsppart` custom scripts embedded in `/CustomScripts/`
- *  - 5 instant procedural aircraft conceptual configurations (native engine calls, zero Pyodide wait)
+ *  - 8 reference aircraft configurations (5 procedural + 3 public `.vsp3` reference models)
  *  - Personal user templates saved under `/work/_templates/*.vsp3`
  */
+import { useCandidateApply } from '../../agent/candidateApply'
+import { useCandidateView } from '../../agent/candidateView'
 import { api } from '../../api/client'
 import { openWorkspaceModel } from '../../api/openWorkspaceModel'
-import { persistWorkspaceNow, saveWorkspaceModel, wasmRequest, workspaceEngineFs } from '../../api/wasmEngine'
+import {
+  persistWorkspaceNow,
+  restoreCheckpointModel,
+  saveWorkspaceModel,
+  wasmRequest,
+  workspaceEngineFs,
+} from '../../api/wasmEngine'
+import { useHistoryStore } from '../../domain/history/historyStore'
 import { useStore } from '../../store'
+import { useViewer } from '../../viewer/store'
 import { useWorkspaceFiles } from '../../workspace/store'
+
+export function resetTransientModelState(): void {
+  useViewer.getState().close()
+  useCandidateView.getState().clear()
+  useCandidateApply.getState().clearUndo()
+  useHistoryStore.getState().clearCheckpoints()
+}
+
+async function loadPublicStarterVsp3(fileName: string): Promise<void> {
+  const base = import.meta.env.BASE_URL || './'
+  const url = `${base.endsWith('/') ? base : `${base}/`}starters/${encodeURIComponent(fileName)}`
+  const res = await fetch(url, { cache: 'no-cache' })
+  if (!res.ok) {
+    throw new Error(`Failed to fetch starter model ${fileName} (HTTP ${res.status})`)
+  }
+  const bytes = new Uint8Array(await res.arrayBuffer())
+  if (!bytes.byteLength) {
+    throw new Error(`Starter model ${fileName} is empty`)
+  }
+  // Sanity-check XML header BEFORE touching the live model so an HTML 200 error page cannot wipe user work
+  const head = new TextDecoder('utf-8', { fatal: false }).decode(bytes.subarray(0, 256)).trimStart()
+  if (!head.startsWith('<?xml') && !head.includes('<Vsp_Geometry')) {
+    throw new Error(`Starter model ${fileName} is not a valid OpenVSP .vsp3 XML document`)
+  }
+  resetTransientModelState()
+  await restoreCheckpointModel(bytes, fileName)
+}
 
 export interface CustomPartEntry {
   type: string
@@ -357,6 +394,36 @@ export const STARTER_CONFIGS: StarterConfig[] = [
         ])
       }
     },
+  },
+  {
+    id: 'ref_b777_9x',
+    categoryZh: '公开 .vsp3 参考 · SI m',
+    categoryEn: 'Public .vsp3 · SI m',
+    nameZh: '波音 777-9X 宽体客机 (.vsp3)',
+    nameEn: 'Boeing 777-9X Widebody (.vsp3)',
+    descZh: '15 部件完整宽体客机参考 .vsp3 模型（展长 71.8m、含短舱/尾翼/翼梢小翼）',
+    descEn: '15-component reference widebody airliner .vsp3 model (71.8 m span, nacelles & tails)',
+    build: () => loadPublicStarterVsp3('Boeing_777-9x_ref.vsp3'),
+  },
+  {
+    id: 'ref_twin_prop_52',
+    categoryZh: '公开 .vsp3 参考 · SI m',
+    categoryEn: 'Public .vsp3 · SI m',
+    nameZh: '双发通勤螺旋桨机 · 52 部件联动 (.vsp3)',
+    nameEn: 'Twin-Prop Commuter · 52-Part Linked (.vsp3)',
+    descZh: '52 部件工业级联动参数化参考 .vsp3（含共形油箱、双发短舱螺旋桨与质量点）',
+    descEn: '52-component linked parametric commuter .vsp3 with conformal tanks, twin props & mass items',
+    build: () => loadPublicStarterVsp3('industrial_52part_linked.vsp3'),
+  },
+  {
+    id: 'ref_ecrm_evtol',
+    categoryZh: '公开 .vsp3 参考 · US ft',
+    categoryEn: 'Public .vsp3 · US ft',
+    nameZh: 'eCRM-002 复合翼 eVTOL (.vsp3)',
+    nameEn: 'eCRM-002 Lift+Cruise eVTOL (.vsp3)',
+    descZh: '24 部件 NASA/Uber eCRM-002 公开 eVTOL 参考 .vsp3（12 升力旋翼 + 2 巡航推进桨）',
+    descEn: '24-component public NASA/Uber eCRM-002 eVTOL .vsp3 (12 lift rotors + 2 cruise props)',
+    build: () => loadPublicStarterVsp3('uber2.vsp3'),
   },
 ]
 

@@ -95,14 +95,52 @@ def export_backend_state(
     checkpoints_data: dict[str, list[dict[str, Any]]] = {"checkpoints": [], "writes": []}
     cp_path = state.settings.home / "checkpoints.db"
     thread_ids = [str(r["id"]) for r in a3_tables.get("a3_threads", [])]
-    if thread_ids and cp_path.is_file():
-        q = ",".join("?" for _ in thread_ids)
-        with closing(sqlite3.connect(cp_path)) as cp_conn:
-            cp_conn.row_factory = sqlite3.Row
-            for table in ("checkpoints", "writes"):
-                if table_exists(cp_conn, table):
-                    rows = cp_conn.execute(f"SELECT * FROM {table} WHERE thread_id IN ({q})", thread_ids).fetchall()
-                    checkpoints_data[table] = [serialize_row(r) for r in rows]
+    if thread_ids:
+        from app.agent3.persistence.checkpoints import get_checkpointer
+        from langgraph.checkpoint.sqlite import SqliteSaver
+
+        def _cur_table_exists(cur: sqlite3.Cursor, table: str) -> bool:
+            row = cur.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                (table,),
+            ).fetchone()
+            return row is not None
+
+        def _read_cp_tables(conn: sqlite3.Connection) -> None:
+            started_tx = False
+            with closing(conn.cursor()) as cur:
+                cur.row_factory = sqlite3.Row
+                if not conn.in_transaction:
+                    cur.execute("BEGIN")
+                    started_tx = True
+                try:
+                    for table in ("checkpoints", "writes"):
+                        if _cur_table_exists(cur, table):
+                            rows = cur.execute(
+                                f"SELECT * FROM {table} WHERE thread_id IN ({q})",
+                                thread_ids,
+                            ).fetchall()
+                            checkpoints_data[table] = [serialize_row(r) for r in rows]
+                finally:
+                    if started_tx:
+                        try:
+                            cur.execute("ROLLBACK")
+                        except sqlite3.Error:
+                            pass
+
+        active_cp = getattr(state, "a3checkpointer", None)
+        if isinstance(active_cp, SqliteSaver) or cp_path.is_file():
+            q = ",".join("?" for _ in thread_ids)
+            saver = get_checkpointer(state, state.settings.home)
+            if isinstance(saver, SqliteSaver):
+                with saver.lock:
+                    _read_cp_tables(saver.conn)
+            elif cp_path.is_file():
+                try:
+                    with closing(sqlite3.connect(cp_path, timeout=10.0)) as cp_conn:
+                        _read_cp_tables(cp_conn)
+                except sqlite3.Error:
+                    checkpoints_data = {"checkpoints": [], "writes": []}
 
     upload_root = state.settings.home / "uploads" / project_id
     if upload_root.is_dir():

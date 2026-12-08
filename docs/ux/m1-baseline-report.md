@@ -2,7 +2,7 @@
 
 > **Recorded**: 2026-12-07 (`refactor/agent-v2-native`, isolated 3-service Docker stack on `http://127.0.0.1:18090` using real Chromium + real OpenVSP 3.55.0 WASM + real Agent backend + real hardened `vsp-worker` with STEPCode AP203; zero mocks).
 >
-> **Protocol**: [Core Tasks T1–T4](core-tasks-t1-t4.md) · **Harness**: `e2e-m1-baseline.mjs` (consolidated into Golden E2E suite)
+> **Protocol**: [Core Tasks T1–T4](core-tasks-t1-t4.md) · **Active CI Harness**: [e2e-studio-workbench.mjs](../../web/frontend/scripts/e2e/e2e-studio-workbench.mjs) (deterministic M1–M4 Studio & Engineering Deck regression running in `.github/workflows/docker-smoke.yml`, superseding the historical M1 prototype harness)
 
 ---
 
@@ -41,9 +41,11 @@
 
 ---
 
-## 4. Regression & Quality Gates
+## 4. Regression & Quality Gates (Historical M1 Snapshot)
 
-- **Studio v4.1 × Agent Layer A Contracts (`e2e-studio-agent-contracts.mjs`, B1–B4)**: **ALL PASSED** in `106.8 s` against the isolated M1 stack (including 16-phase SSOT, 52-part industrial AdvLink cascade `HTail=5.74 / TipPod_L=8.20`, Relay `484 B <= 496 B`, 700+ `tool_progress` folding, Contract B approval reject rollback, `ask_user`, Esc Stop, DeliverableStrip, Split FLTK, and Settings persistence).
+> **Current CI note**: The prototype `e2e-studio-agent-contracts.mjs` and `e2e-m1-baseline.mjs` harnesses have since been consolidated into the 4 CI-gated Golden E2Es in `.github/workflows/docker-smoke.yml` (`e2e-modeling-interop.mjs`, `e2e-studio-workbench.mjs`, `e2e-aero-mdo-ledger.mjs`, `e2e-dual-executor-resilience.mjs`), with current budgets of `9` Agent tools / `8,914 B <= 9,000 B`, `27` backend pytest (incl. `22` V&V benchmarks), `186` Python / `240` TS production modules (`0` cycles), and `10` frontend vitest tests.
+
+- **M1 Studio v4.1 × Agent Layer A Contracts (historical)**: **ALL PASSED** in `106.8 s` against the isolated M1 stack (including 16-phase SSOT, 52-part industrial AdvLink cascade `HTail=5.74 / TipPod_L=8.20`, Relay `484 B <= 496 B`, 700+ `tool_progress` folding, Contract B approval reject rollback, `ask_user`, Esc Stop, DeliverableStrip, Split FLTK, and Settings persistence).
 - **WASM Engine & Production Guards**: `vsp_wasm_smoke.js` PASS; `web/wasm/tests/production_guard/run.cmake` PASS; `audit_live_api.py` (`780` functions, `0` problems); `queue_turn_test.py` PASS.
 - **Backend & Schema Budget**: `ruff check` PASS; `check-python-cycles.py` (`159` modules, `0` cycles); `pytest` (`5/5` PASS); clean-instance Project Bundle round-trip (zero API-key leakage, zero PK collision on double import) PASS; `measure_tool_schemas.py` = `8,926 B <= 9,000 B`.
 - **Frontend**: `tsc -b` (`0` errors); `check:cycles` (`220` modules, `0` cycles); `oxlint` (`0` errors); `vitest` (`33/33` PASS).

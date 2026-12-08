@@ -74,6 +74,22 @@ FIDELITY_CATALOG: dict[str, dict[str, Any]] = {
         ],
         "reference": "Sharpe AeroSandbox (2021); Raymer Ch. 3 & Ch. 6",
     },
+    "parameter_sweep": {
+        "domain": "parameter_sweep",
+        "title": "2D Conceptual Parameter Sweep & Carpet Plot",
+        "level": "L2_Conceptual_Analytical",
+        "method": "Parametric 2D grid evaluation using ISA 1976 + Raymer/Breguet/battery/eVTOL sizing closure",
+        "regime": "Conceptual design-space exploration across AR, W/S, CD0, Oswald e, speed, altitude, battery or We/W0",
+        "assumptions": [
+            "Parabolic drag polar with propulsion altitude lapse and constant empty-weight fraction unless swept",
+            "Feasibility requires CL <= CLmax, required T/W <= available T/W(h), and closed mass fraction denom >= 0.05",
+        ],
+        "limitations": [
+            "Does not re-solve 3D OpenVSP geometry or aeroelastic weight coupling across the carpet grid",
+            "Selected carpet-plot operating point should be validated with 3D OpenVSP + VSPAERO buildup",
+        ],
+        "reference": "Raymer Ch. 5 & Ch. 19; Roskam Part I",
+    },
     "airfoil_neuralfoil": {
         "domain": "airfoil_neuralfoil",
         "title": "2D Viscous/Compressible Airfoil Polar (NeuralFoil)",

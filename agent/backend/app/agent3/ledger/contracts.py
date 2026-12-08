@@ -166,8 +166,15 @@ class HttpDesignSpec(DesignSpec):
     source_tag: ProvenanceTag = "user_input"
 
 
+class SelectedDesignPoint(Strict):
+    ws_pa: float = Field(gt=0, le=1e6)
+    tw: float = Field(gt=0, le=5.0)
+    feasible: bool | None = None
+    note: str | None = Field(default=None, max_length=200)
+
+
 class HttpLedgerUpdate(Strict):
-    """HTTP-facing ledger update accepting provenance tags & vehicle_profile without inflating LLM tool schema."""
+    """HTTP-facing ledger update accepting provenance tags, vehicle_profile & design point without inflating LLM tool schema."""
     version: int = Field(ge=0)
     baseline_ref: str | None = Field(default=None, max_length=100)
     length_unit: Literal["m", "ft"] | None = None
@@ -178,14 +185,23 @@ class HttpLedgerUpdate(Strict):
     mission: MissionSpec | None = None
     load_cases: list[LoadCase] | None = Field(default=None, max_length=24)
     vehicle_profile: VehicleProfile | None = None
+    selected_design_point: SelectedDesignPoint | None = None
+    clear_selected_design_point: bool = False
 
     @model_validator(mode="after")
     def changes(self):
-        if all(
+        if not self.clear_selected_design_point and all(
             value is None
-            for value in (self.baseline_ref, self.specs, self.mission, self.load_cases, self.vehicle_profile)
+            for value in (
+                self.baseline_ref,
+                self.specs,
+                self.mission,
+                self.load_cases,
+                self.vehicle_profile,
+                self.selected_design_point,
+            )
         ):
-            raise ValueError("Provide a baseline, constraints, mission, loading cases, or vehicle profile")
+            raise ValueError("Provide a baseline, constraints, mission, loading cases, vehicle profile, or design point")
         if bool(self.baseline_ref) != bool(self.length_unit) or (self.des_path and not self.baseline_ref):
             raise ValueError("Baseline updates require length_unit and can include des_path")
         ids = [item.id for item in self.specs or []]

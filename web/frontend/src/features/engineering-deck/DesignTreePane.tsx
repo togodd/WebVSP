@@ -5,6 +5,8 @@ import { Button } from '../../design-system/primitives'
 import { useLedgerStore } from '../../domain/ledger/ledgerStore'
 import { useLocale } from '../../i18n'
 import { overlayProjectCandidates, previewProjectCandidate } from '../../kernel/transport/candidateArtifacts'
+import { downloadCsv } from './deckExport'
+import { FidelityDisclosure } from './FidelityDisclosure'
 
 export function DesignTreePane() {
   const zh = useLocale((s) => s.locale === 'zh')
@@ -32,17 +34,44 @@ export function DesignTreePane() {
     <div data-testid="design-tree-pane">
       <div className="envelopes-toolbar">
         <span>{l('设计谱系分支 · 勾选两节点对比指标，支持 3D 预览与显式回退基线', 'Design lineage · Select 2 nodes to compare, preview in 3D, or rollback baseline')}</span>
-        {projectId && (
-          <Button
-            variant="ghost"
-            size="xs"
-            disabled={loading}
-            data-testid="wb-ledger-refresh"
-            onClick={() => void refresh(projectId)}
-          >
-            {loading ? l('刷新中…', 'Refreshing…') : l('刷新谱系', 'Refresh')}
-          </Button>
-        )}
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          {nodes.length > 0 && (
+            <Button
+              variant="ghost"
+              size="xs"
+              data-testid="export-design-tree-csv"
+              onClick={() =>
+                downloadCsv(
+                  ['CandidateRef', 'Label', 'ParentRef', 'LengthUnit', 'Mass_kg', 'LD', 'StaticMargin', 'DecisionNote'],
+                  nodes.map((n) => [
+                    n.candidate_ref,
+                    n.label ?? '',
+                    n.parent_candidate_id ?? '',
+                    n.length_unit ?? '',
+                    n.metrics?.mass_kg ?? '',
+                    n.metrics?.ld ?? '',
+                    n.metrics?.static_margin ?? '',
+                    n.decision_note ?? '',
+                  ]),
+                  'design-tree.csv',
+                )
+              }
+            >
+              CSV
+            </Button>
+          )}
+          {projectId && (
+            <Button
+              variant="ghost"
+              size="xs"
+              disabled={loading}
+              data-testid="wb-ledger-refresh"
+              onClick={() => void refresh(projectId)}
+            >
+              {loading ? l('刷新中…', 'Refreshing…') : l('刷新谱系', 'Refresh')}
+            </Button>
+          )}
+        </div>
       </div>
 
       {(storeError || actionError) && (
@@ -86,6 +115,11 @@ export function DesignTreePane() {
             }
             l={l}
           />
+          {ledger?.buildup?.fidelity && (
+            <div style={{ marginTop: 8 }}>
+              <FidelityDisclosure fidelity={ledger.buildup.fidelity} zh={zh} compact />
+            </div>
+          )}
         </div>
       )}
     </div>

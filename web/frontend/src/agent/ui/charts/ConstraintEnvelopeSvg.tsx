@@ -1,6 +1,6 @@
 /** Pure-SVG T/W vs W/S constraint envelope chart with interactive draggable design-point cursor. */
-import { useRef, useState } from 'react'
-import { convertFromSi, displayUnit, useUnitStore } from '../../../domain/units/unitSystem'
+import { useEffect, useRef, useState } from 'react'
+import { convertFromSi, displayUnit, M2_PER_FT2, useUnitStore } from '../../../domain/units/unitSystem'
 import type { LedgerBuildup, LedgerConstraintEnvelope } from '../../transport/ledgerClient'
 
 const G = 9.80665
@@ -14,11 +14,15 @@ export function ConstraintEnvelopeSvg({
   buildup,
   l,
   onDesignPointChange,
+  onDesignPointCommit,
+  onDesignPointClear,
 }: {
   envelope: LedgerConstraintEnvelope
   buildup: LedgerBuildup | null
   l: (cn: string, en: string) => string
   onDesignPointChange?: (pt: { ws_pa: number; tw: number; feasible: boolean }) => void
+  onDesignPointCommit?: (pt: { ws_pa: number; tw: number; feasible: boolean }) => void
+  onDesignPointClear?: () => void
 }) {
   const unitSystem = useUnitStore((s) => s.system)
   const wsU = displayUnit('Pa', unitSystem)
@@ -28,12 +32,21 @@ export function ConstraintEnvelopeSvg({
   const curves = envelope.curves ?? []
   const feasible = envelope.feasible ?? []
   const svgRef = useRef<SVGSVGElement>(null)
+  const probeRef = useRef<{ ws: number; tw: number; feasible: boolean } | null>(null)
+  const draggingRef = useRef(false)
   const [dragging, setDragging] = useState(false)
   const [probe, setProbe] = useState<{ ws: number; tw: number } | null>(null)
+
+  // Clear local uncommitted probe whenever envelope updates or project switches
+  useEffect(() => {
+    probeRef.current = null
+    setProbe(null)
+  }, [envelope])
 
   if (ws.length < 2) return null
 
   const twAvail = envelope.assumptions?.thrust_weight_available ?? Math.max(...reqTw, 0.35)
+  const clMax = envelope.assumptions?.cl_max
   const w = 320
   const h = 152
   const pad = { l: 38, r: 12, t: 12, b: 26 }
@@ -48,19 +61,46 @@ export function ConstraintEnvelopeSvg({
 
   const sx = (v: number) => pad.l + ((v - xMin) / Math.max(xMax - xMin, 1e-6)) * pw
   const sy = (v: number) => pad.t + ph - ((v - yMin) / Math.max(yMax - yMin, 1e-6)) * ph
-  const invX = (px: number) => xMin + (Math.min(1, Math.max(0, (px - pad.l) / pw))) * (xMax - xMin)
-  const invY = (py: number) => yMin + (Math.min(1, Math.max(0, (pad.t + ph - py) / ph))) * (yMax - yMin)
+  const invX = (px: number) => xMin + Math.min(1, Math.max(0, (px - pad.l) / pw)) * (xMax - xMin)
+  const invY = (py: number) => yMin + Math.min(1, Math.max(0, (pad.t + ph - py) / ph)) * (yMax - yMin)
 
-  const interpReqTw = (wsVal: number): number => {
-    if (wsVal <= ws[0]) return reqTw[0] ?? 0
+  const interpSeries = (arr: number[], wsVal: number): number => {
+    if (wsVal <= ws[0]) return arr[0] ?? 0
     for (let i = 1; i < ws.length; i++) {
       if (wsVal <= ws[i]) {
         const t = (wsVal - ws[i - 1]) / Math.max(1e-6, ws[i] - ws[i - 1])
-        return (reqTw[i - 1] ?? 0) + t * ((reqTw[i] ?? 0) - (reqTw[i - 1] ?? 0))
+        return (arr[i - 1] ?? 0) + t * ((arr[i] ?? 0) - (arr[i - 1] ?? 0))
       }
     }
-    return reqTw[reqTw.length - 1] ?? 0
+    return arr[arr.length - 1] ?? 0
   }
+
+  const isStallOk = (wsVal: number): boolean => {
+    if (typeof clMax === 'number' && Number.isFinite(clMax) && curves.length > 0) {
+      for (const c of curves) {
+        if (Array.isArray(c.cl) && c.cl.length === ws.length) {
+          if (interpSeries(c.cl, wsVal) > clMax + 1e-6) return false
+        }
+      }
+      return true
+    }
+    if (feasible.length === ws.length) {
+      let nearest = 0
+      let bestDist = Infinity
+      for (let i = 0; i < ws.length; i++) {
+        const dist = Math.abs(ws[i] - wsVal)
+        if (dist < bestDist) {
+          bestDist = dist
+          nearest = i
+        }
+      }
+      return Boolean(feasible[nearest])
+    }
+    return true
+  }
+
+  const isPointFeasible = (wsVal: number, twVal: number): boolean =>
+    twVal >= interpSeries(reqTw, wsVal) && twVal <= twAvail * 1.001 && isStallOk(wsVal)
 
   const updateProbeFromPointer = (e: React.PointerEvent<SVGSVGElement>) => {
     const svg = svgRef.current
@@ -69,11 +109,25 @@ export function ConstraintEnvelopeSvg({
     if (rect.width <= 0 || rect.height <= 0) return
     const px = ((e.clientX - rect.left) / rect.width) * w
     const py = ((e.clientY - rect.top) / rect.height) * h
-    const wsVal = invX(px)
-    const twVal = invY(py)
+    const wsVal = Math.min(1e6, Math.max(1e-3, invX(px)))
+    const twVal = Math.min(5.0, Math.max(1e-4, invY(py)))
     setProbe({ ws: wsVal, tw: twVal })
-    const ok = twVal >= interpReqTw(wsVal) && twVal <= twAvail * 1.001
+    const ok = isPointFeasible(wsVal, twVal)
+    probeRef.current = { ws: wsVal, tw: twVal, feasible: ok }
     onDesignPointChange?.({ ws_pa: wsVal, tw: twVal, feasible: ok })
+  }
+
+  const finishDrag = (e: React.PointerEvent<SVGSVGElement>, commit: boolean) => {
+    if (!draggingRef.current) return
+    draggingRef.current = false
+    setDragging(false)
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    }
+    if (commit && probeRef.current) {
+      const pt = probeRef.current
+      onDesignPointCommit?.({ ws_pa: pt.ws, tw: pt.tw, feasible: pt.feasible })
+    }
   }
 
   const feasIdxs = ws.map((_, i) => i).filter((i) => feasible[i])
@@ -86,9 +140,10 @@ export function ConstraintEnvelopeSvg({
 
   let designPt: { x: number; y: number; ws: number; tw: number } | null = null
   if (buildup?.mass?.mass_kg && buildup.reference?.sref && buildup.lift && buildup.drag?.total) {
-    const curWs = (buildup.mass.mass_kg * G) / buildup.reference.sref
+    const srefM2 = buildup.length_unit === 'ft' ? buildup.reference.sref * M2_PER_FT2 : buildup.reference.sref
+    const curWs = srefM2 > 0 ? (buildup.mass.mass_kg * G) / srefM2 : NaN
     const curTw = buildup.drag.total / Math.max(Math.abs(buildup.lift), 1e-4)
-    if (curWs >= xMin * 0.5 && curWs <= xMax * 1.5 && Number.isFinite(curTw)) {
+    if (Number.isFinite(curWs) && curWs >= xMin * 0.5 && curWs <= xMax * 1.5 && Number.isFinite(curTw)) {
       designPt = {
         x: Math.min(pad.l + pw, Math.max(pad.l, sx(curWs))),
         y: Math.min(pad.t + ph, Math.max(pad.t, sy(curTw))),
@@ -98,14 +153,21 @@ export function ConstraintEnvelopeSvg({
     }
   }
 
-  const activeProbe = probe
+  const persisted = envelope.selected_design_point
+  const effectiveProbe =
+    probe ??
+    (persisted && Number.isFinite(persisted.ws_pa) && Number.isFinite(persisted.tw)
+      ? { ws: persisted.ws_pa, tw: persisted.tw }
+      : null)
+
+  const activeProbe = effectiveProbe
     ? {
-        x: sx(probe.ws),
-        y: sy(probe.tw),
-        ws: probe.ws,
-        tw: probe.tw,
-        req: interpReqTw(probe.ws),
-        feasible: probe.tw >= interpReqTw(probe.ws) && probe.tw <= twAvail * 1.001,
+        x: Math.min(pad.l + pw, Math.max(pad.l, sx(effectiveProbe.ws))),
+        y: Math.min(pad.t + ph, Math.max(pad.t, sy(effectiveProbe.tw))),
+        ws: effectiveProbe.ws,
+        tw: effectiveProbe.tw,
+        req: interpSeries(reqTw, effectiveProbe.ws),
+        feasible: isPointFeasible(effectiveProbe.ws, effectiveProbe.tw),
       }
     : null
 
@@ -115,12 +177,32 @@ export function ConstraintEnvelopeSvg({
     <div className="wb-led-chart" data-testid="wb-svg-constraint">
       <div className="wb-led-chart-title">
         <span>{l('T/W – W/S 约束包线', 'T/W – W/S Constraint Envelope')}</span>
-        <small>
-          {activeProbe
-            ? `W/S=${fmt(dWs(activeProbe.ws), 3)} ${wsU} · T/W=${fmt(activeProbe.tw, 3)} (${
-                activeProbe.feasible ? l('可行', 'Feasible') : l('受限', 'Infeasible')
-              })`
-            : l('拖动探索设计点 · 绿区可行', 'Drag to probe · Green: Feasible')}
+        <small style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          {activeProbe ? (
+            <>
+              <span>
+                W/S={fmt(dWs(activeProbe.ws), 3)} {wsU} · T/W={fmt(activeProbe.tw, 3)} (
+                {activeProbe.feasible ? l('可行', 'Feasible') : l('受限', 'Infeasible')})
+              </span>
+              {onDesignPointClear && (
+                <button
+                  type="button"
+                  className="deck-icon-del"
+                  data-testid="constraint-probe-clear"
+                  title={l('清除选定点', 'Clear selected design point')}
+                  onClick={() => {
+                    probeRef.current = null
+                    setProbe(null)
+                    onDesignPointClear()
+                  }}
+                >
+                  ×
+                </button>
+              )}
+            </>
+          ) : (
+            l('拖动探索设计点 · 绿区可行', 'Drag to probe · Green: Feasible')
+          )}
         </small>
       </div>
       <svg
@@ -131,20 +213,21 @@ export function ConstraintEnvelopeSvg({
         role="img"
         aria-label="T/W vs W/S constraint envelope"
         onPointerDown={(e) => {
+          if (e.button !== 0) return
           e.currentTarget.setPointerCapture(e.pointerId)
+          draggingRef.current = true
           setDragging(true)
           updateProbeFromPointer(e)
         }}
         onPointerMove={(e) => {
-          if (dragging) updateProbeFromPointer(e)
+          if (draggingRef.current) updateProbeFromPointer(e)
         }}
-        onPointerUp={(e) => {
-          if (dragging) {
-            e.currentTarget.releasePointerCapture(e.pointerId)
-            setDragging(false)
-          }
+        onPointerUp={(e) => finishDrag(e, true)}
+        onPointerCancel={(e) => finishDrag(e, false)}
+        onLostPointerCapture={() => {
+          draggingRef.current = false
+          setDragging(false)
         }}
-        onDoubleClick={() => setProbe(null)}
       >
         <line x1={pad.l} y1={pad.t} x2={pad.l} y2={pad.t + ph} stroke="currentColor" strokeOpacity="0.35" />
         <line x1={pad.l} y1={pad.t + ph} x2={pad.l + pw} y2={pad.t + ph} stroke="currentColor" strokeOpacity="0.35" />

@@ -1,13 +1,17 @@
 /**
  * Keyboard Shortcuts Reference & Keymap Switcher Modal (E2):
  * - Opens via `?`, Command Palette (`shortcuts.open`), Topbar `?` button, or WorkspaceMenu.
- * - Uses unified i18n `useT()` keys (`keys.*` + `studio.keys.*`).
+ * - Uses unified i18n `useT()` keys (`keys.*` + `studio.keys.*`) with bilingual EN+ZH search index.
  * - Allows instant switching between Studio CAD (default, preserves OpenVSP R/X),
  *   OpenVSP Classic (passes all native single-letter shortcuts through), and Blender Compatible.
  */
-import { useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '../../design-system/primitives'
-import { useT } from '../../i18n'
+import { useLocale, useT } from '../../i18n'
+import { EN } from '../../i18n/strings_en'
+import { ZH } from '../../i18n/strings_zh'
+
+type Key = keyof typeof EN
 import { useLayoutStore, type KeymapScheme } from '../../shell/layoutStore'
 import './menu.css'
 
@@ -17,17 +21,37 @@ const KEYMAP_OPTIONS: Array<{ id: KeymapScheme; labelKey: 'studio.keymap.studio'
   { id: 'blender', labelKey: 'studio.keymap.blender' },
 ]
 
+function bilingualSearchText(key: Key): string {
+  return `${EN[key] ?? ''} ${ZH[key] ?? ''}`.toLowerCase()
+}
+
 export function ShortcutsModal() {
   const open = useLayoutStore((s) => s.shortcutsOpen)
   const setOpen = useLayoutStore((s) => s.setShortcutsOpen)
   const keymap = useLayoutStore((s) => s.keymap)
   const setKeymap = useLayoutStore((s) => s.setKeymap)
+  const zh = useLocale((s) => s.locale === 'zh')
   const t = useT()
+  const [query, setQuery] = useState('')
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  const queryRef = useRef(query)
+  queryRef.current = query
 
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      setQuery('')
+      return
+    }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
+      if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return
+      if (e.key === 'Escape') {
+        if (document.activeElement === searchInputRef.current && queryRef.current.trim()) {
+          e.preventDefault()
+          setQuery('')
+          return
+        }
+        setOpen(false)
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -35,82 +59,71 @@ export function ShortcutsModal() {
 
   if (!open) return null
 
-  const sections: Array<{ title: string; rows: Array<{ keys: string; desc: string }> }> = [
-    {
-      title: t('studio.keys.global'),
-      rows: [
-        { keys: '⌘K / Ctrl+K', desc: t('studio.keys.cmdPalette') },
-        { keys: 'Ctrl+Z / Ctrl+Y', desc: t('studio.keys.undoRedo') },
-        { keys: 'Ctrl+`', desc: t('studio.keys.pythonDeck') },
-        { keys: '?', desc: t('studio.keys.help') },
-        ...(keymap !== 'openvsp' ? [{ keys: 'B', desc: t('studio.keys.boxSelect') }] : []),
-        ...(keymap !== 'blender'
-          ? [
-              { keys: 'R', desc: t('studio.keys.openvspCor') },
-              { keys: 'X', desc: t('studio.keys.openvspFront') },
-            ]
-          : []),
-      ],
-    },
-    {
-      title: t('keys.selectShow'),
-      rows: [
-        { keys: 'Click', desc: t('keys.click') },
-        { keys: 'Shift+Click', desc: t('keys.shiftClick') },
-        ...(keymap !== 'openvsp'
-          ? [
-              { keys: 'A', desc: t('keys.a') },
-              { keys: 'Alt+A', desc: t('keys.altA') },
-              { keys: 'H', desc: t('keys.h') },
-              { keys: 'Shift+H', desc: t('keys.shiftH') },
-              { keys: 'Alt+H', desc: t('keys.altH') },
-              { keys: 'Z', desc: t('keys.z') },
-              { keys: 'Shift+Z', desc: t('keys.shiftZ') },
-            ]
-          : []),
-      ],
-    },
-    {
-      title: t('keys.moveRotate'),
-      rows: [
-        ...(keymap === 'blender'
-          ? [
-              { keys: 'G', desc: t('keys.g') },
-              { keys: 'R', desc: t('keys.r') },
-              { keys: 'X / Delete', desc: t('keys.xDel') },
-            ]
-          : keymap === 'studio'
-            ? [
-                { keys: 'Shift+G', desc: t('keys.g') },
-                { keys: 'Shift+R', desc: t('keys.r') },
-                { keys: 'Delete', desc: t('keys.xDel') },
-              ]
-            : [{ keys: 'Delete', desc: t('keys.xDel') }]),
-        ...(keymap !== 'openvsp'
-          ? [
-              { keys: 'Shift+D', desc: t('keys.shiftD') },
-              { keys: 'X / Y / Z', desc: t('keys.xyz') },
-              { keys: 'Enter / Click', desc: t('keys.enter') },
-              { keys: 'Esc / Right-Click', desc: t('keys.esc') },
-              { keys: 'Ctrl', desc: t('keys.ctrl') },
-            ]
-          : []),
-      ],
-    },
-    {
-      title: t('keys.view'),
-      rows: [
-        { keys: '1 / 3 / 7', desc: t('keys.137') },
-        { keys: '5', desc: t('keys.5') },
-        { keys: '2 / 4 / 6 / 8', desc: t('keys.2468') },
-        { keys: '9', desc: t('keys.9') },
-        { keys: 'F / Home', desc: t('keys.fit') },
-        { keys: 'C', desc: t('keys.c') },
-        { keys: 'Drag', desc: t('keys.drag') },
-        { keys: 'Right-Drag', desc: t('keys.rightDrag') },
-        { keys: 'Scroll', desc: t('keys.wheel') },
-      ],
-    },
+  const row = (keys: string, key: Key) => ({
+    keys,
+    desc: t(key),
+    haystack: `${keys.toLowerCase()} ${bilingualSearchText(key)}`,
+  })
+
+  const sec = (titleKey: Key, rows: Array<{ keys: string; desc: string; haystack: string }>) => ({
+    title: t(titleKey),
+    titleHaystack: bilingualSearchText(titleKey),
+    rows,
+  })
+
+  const sections = [
+    sec('studio.keys.global', [
+      row('⌘K / Ctrl+K', 'studio.keys.cmdPalette'),
+      row('Ctrl+Z / Ctrl+Y', 'studio.keys.undoRedo'),
+      row('Ctrl+`', 'studio.keys.pythonDeck'),
+      row('?', 'studio.keys.help'),
+      ...(keymap !== 'openvsp' ? [row('B', 'studio.keys.boxSelect')] : []),
+      ...(keymap !== 'blender'
+        ? [row('R', 'studio.keys.openvspCor'), row('X', 'studio.keys.openvspFront')]
+        : []),
+    ]),
+    sec('keys.selectShow', [
+      row('Click', 'keys.click'),
+      row('Shift+Click', 'keys.shiftClick'),
+      ...(keymap !== 'openvsp'
+        ? [
+            row('A', 'keys.a'),
+            row('Alt+A', 'keys.altA'),
+            row('H', 'keys.h'),
+            row('Shift+H', 'keys.shiftH'),
+            row('Alt+H', 'keys.altH'),
+            row('Z', 'keys.z'),
+            row('Shift+Z', 'keys.shiftZ'),
+          ]
+        : []),
+    ]),
+    sec('keys.moveRotate', [
+      ...(keymap === 'blender'
+        ? [row('G', 'keys.g'), row('R', 'keys.r'), row('X / Delete', 'keys.xDel')]
+        : keymap === 'studio'
+          ? [row('Shift+G', 'keys.g'), row('Shift+R', 'keys.r'), row('Delete', 'keys.xDel')]
+          : [row('Delete', 'keys.xDel')]),
+      ...(keymap !== 'openvsp'
+        ? [
+            row('Shift+D', 'keys.shiftD'),
+            row('X / Y / Z', 'keys.xyz'),
+            row('Enter / Click', 'keys.enter'),
+            row('Esc / Right-Click', 'keys.esc'),
+            row('Ctrl', 'keys.ctrl'),
+          ]
+        : []),
+    ]),
+    sec('keys.view', [
+      row('1 / 3 / 7', 'keys.137'),
+      row('5', 'keys.5'),
+      row('2 / 4 / 6 / 8', 'keys.2468'),
+      row('9', 'keys.9'),
+      row('F / Home', 'keys.fit'),
+      row('C', 'keys.c'),
+      row('Drag', 'keys.drag'),
+      row('Right-Drag', 'keys.rightDrag'),
+      row('Scroll', 'keys.wheel'),
+    ]),
   ]
 
   return (
@@ -151,44 +164,80 @@ export function ShortcutsModal() {
             </select>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: 10 }}>
-            {sections.map((sec) => (
-              <div key={sec.title} className="settings-card" style={{ gap: 6 }}>
-                <span className="settings-row-title">{sec.title}</span>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  {sec.rows.map((row) => (
-                    <div
-                      key={`${sec.title}-${row.keys}`}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 8,
-                        fontSize: 11.5,
-                        color: 'var(--text-secondary)',
-                      }}
-                    >
-                      <span>{row.desc}</span>
-                      <kbd
-                        style={{
-                          padding: '1px 5px',
-                          borderRadius: 4,
-                          background: 'var(--bg-canvas)',
-                          border: '1px solid var(--border-default)',
-                          fontFamily: 'var(--font-mono)',
-                          fontSize: 10,
-                          color: 'var(--text-primary)',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        {row.keys}
-                      </kbd>
-                    </div>
-                  ))}
+          <input
+            ref={searchInputRef}
+            type="search"
+            className="deck-input"
+            data-testid="shortcuts-search-input"
+            placeholder={zh ? '搜索快捷键或命令（如 Undo、Ctrl+Z、Box）…' : 'Search shortcuts or commands (e.g. Undo, Ctrl+Z, Box)…'}
+            aria-label={zh ? '搜索快捷键' : 'Search shortcuts'}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            style={{ width: '100%' }}
+          />
+
+          {(() => {
+            const q = query.trim().toLowerCase()
+            const filtered = q
+              ? sections
+                  .map((s) => {
+                    const secMatches = s.titleHaystack.includes(q)
+                    const rows = secMatches ? s.rows : s.rows.filter((r) => r.haystack.includes(q))
+                    return { ...s, rows }
+                  })
+                  .filter((s) => s.rows.length > 0)
+              : sections
+            if (filtered.length === 0) {
+              return (
+                <div
+                  data-testid="shortcuts-empty-state"
+                  style={{ fontSize: 12, color: 'var(--text-muted)', textAlign: 'center', padding: '16px 0' }}
+                >
+                  {zh ? `未找到匹配「${query.trim()}」的快捷键` : `No shortcuts matching "${query.trim()}"`}
                 </div>
+              )
+            }
+            return (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: 10 }}>
+                {filtered.map((s) => (
+                  <div key={s.title} className="settings-card" style={{ gap: 6 }}>
+                    <span className="settings-row-title">{s.title}</span>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      {s.rows.map((r) => (
+                        <div
+                          key={`${s.title}-${r.keys}`}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 8,
+                            fontSize: 11.5,
+                            color: 'var(--text-secondary)',
+                          }}
+                        >
+                          <span>{r.desc}</span>
+                          <kbd
+                            style={{
+                              padding: '1px 5px',
+                              borderRadius: 4,
+                              background: 'var(--bg-canvas)',
+                              border: '1px solid var(--border-default)',
+                              fontFamily: 'var(--font-mono)',
+                              fontSize: 10,
+                              color: 'var(--text-primary)',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {r.keys}
+                          </kbd>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
+            )
+          })()}
         </div>
       </div>
     </div>

@@ -17,6 +17,8 @@ def _effective_tsfc_kg_n_hr(
     engine_type = (params.get("engine_type") or "").strip().lower()
     bsfc = params.get("bsfc_kg_kw_hr")
     tsfc = params.get("tsfc_kg_n_hr")
+    if engine_type == "jet":
+        return float(tsfc if tsfc is not None else 0.07), False
     if engine_type in {"turboprop", "piston"} or (bsfc is not None and tsfc is None):
         bsfc_val = float(bsfc if bsfc is not None else 0.30)
         return (bsfc_val * speed_m_s) / (1000.0 * max(propulsive_efficiency, 1e-6)), True

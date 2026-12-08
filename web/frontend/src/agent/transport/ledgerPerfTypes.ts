@@ -90,11 +90,14 @@ export interface LedgerLoadsWeight {
     mtow_target_kg: number
     empty_weight_fraction: number
     breakdown_kg: Record<string, number>
+    overridden_components?: string[]
+    component_overrides_kg?: Record<string, number>
     domain_warnings?: string[]
     fidelity?: LedgerFidelity | null
   } | null
   cg_potato?: LedgerCgPotato | null
   vn_envelope?: LedgerVnEnvelope | null
+  inputs_used?: Record<string, unknown> | null
   warnings?: string[]
   fidelity?: LedgerFidelity | null
 }
@@ -319,6 +322,41 @@ export interface LedgerBlocker {
   snapshot_sha256?: string | null
 }
 
+export interface LedgerParameterSweepCell {
+  x: number
+  y: number
+  feasible: boolean
+  stall_ok?: boolean
+  thrust_ok?: boolean
+  closure_ok?: boolean
+  mtow_kg: number | null
+  energy_mass_kg: number | null
+  ld_cruise?: number
+  tw_required?: number
+  cl_cruise?: number
+  sref_m2?: number | null
+  span_m?: number | null
+  sink_rate_m_s?: number | null
+  mach?: number | null
+}
+
+export interface LedgerParameterSweep {
+  status: string
+  method: string
+  propulsion_type: string
+  engine_type?: string | null
+  x_param: string
+  y_param: string
+  x_values: number[]
+  y_values: number[]
+  grid: LedgerParameterSweepCell[][]
+  feasible_count: number
+  total_count: number
+  best_point: LedgerParameterSweepCell | null
+  warnings?: string[]
+  fidelity?: LedgerFidelity | null
+}
+
 export interface ProjectLedger {
   version: number
   baseline: LedgerBaseline | null
@@ -337,6 +375,7 @@ export interface ProjectLedger {
   loads_weight?: LedgerLoadsWeight | null
   dynamics?: LedgerDynamics | null
   performance?: LedgerPerformance | null
+  parameter_sweep?: LedgerParameterSweep | null
   design_tree?: LedgerDesignTreeNode[]
   blocking: LedgerBlocker[]
   stale: Array<{ kind: string; spec_id?: string; reason?: string | null }>

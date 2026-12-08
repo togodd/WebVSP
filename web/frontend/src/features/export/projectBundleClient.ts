@@ -73,26 +73,42 @@ async function collectBrowserWorkspaceEntries(): Promise<{
 }
 
 export interface BundleOperationSummary {
-  mode: 'full' | 'workspace_only'
+  mode: 'full' | 'backend_only' | 'workspace_only'
   filename?: string
+  projectId?: string
   projectName?: string
   workspaceFiles: number
   restoredLiveModel: boolean
 }
 
-export async function exportProjectBundle(signal?: AbortSignal): Promise<BundleOperationSummary> {
-  const { entries, workspaceCount, hasLiveModel, liveModelName } =
-    await collectBrowserWorkspaceEntries()
-  if (signal?.aborted) throw new DOMException('Export cancelled', 'AbortError')
-  const { connected, projectId, project } = useAgent.getState()
+export interface BundleExportTarget {
+  projectId: string
+  projectName?: string
+  requireBackend?: boolean
+}
 
-  if (connected && projectId) {
-    const wsZip = buildZipArchive(entries)
-    const form = new FormData()
-    form.append('workspace_zip', new Blob([wsZip], { type: 'application/zip' }), 'workspace.zip')
+export async function exportProjectBundle(
+  signal?: AbortSignal,
+  target?: BundleExportTarget,
+): Promise<BundleOperationSummary> {
+  const { connected, projectId: activeProjectId, project, projects } = useAgent.getState()
+  const exportProjectId = target?.projectId ?? activeProjectId
+  const isActiveTarget = !target || target.projectId === activeProjectId
+  const matchedProjName = projects.find((p) => p.id === exportProjectId)?.name
+  const resolvedName =
+    target?.projectName ??
+    (isActiveTarget ? project?.project.name : matchedProjName) ??
+    matchedProjName ??
+    'webvsp_project'
+
+  // Non-active project export reads backend project records only without disturbing active /work.
+  if (!isActiveTarget) {
+    if (!connected || !exportProjectId) {
+      throw new Error('Backend agent is offline; cannot export a non-active project.')
+    }
     const res = await fetch(
-      `${agentBase()}/api/projects/${encodeURIComponent(projectId)}/bundle/export`,
-      { method: 'POST', body: form, signal },
+      `${agentBase()}/api/projects/${encodeURIComponent(exportProjectId)}/bundle/export`,
+      { method: 'POST', signal },
     )
     if (!res.ok) {
       throw new Error(`Project bundle export failed (HTTP ${res.status})`)
@@ -100,15 +116,50 @@ export async function exportProjectBundle(signal?: AbortSignal): Promise<BundleO
     const blob = await res.blob()
     const filename =
       res.headers.get('X-WebVSP-Bundle-Filename') ||
-      `${(project?.project.name || 'webvsp_project').replace(/[^A-Za-z0-9._-]+/g, '_')}_bundle.zip`
+      `${resolvedName.replace(/[^A-Za-z0-9._-]+/g, '_')}_bundle.zip`
+    downloadBlob(blob, filename)
+    return {
+      mode: 'backend_only',
+      filename,
+      projectId: exportProjectId,
+      projectName: resolvedName,
+      workspaceFiles: 0,
+      restoredLiveModel: false,
+    }
+  }
+
+  const { entries, workspaceCount, hasLiveModel, liveModelName } =
+    await collectBrowserWorkspaceEntries()
+  if (signal?.aborted) throw new DOMException('Export cancelled', 'AbortError')
+
+  if (connected && exportProjectId) {
+    const wsZip = buildZipArchive(entries)
+    const form = new FormData()
+    form.append('workspace_zip', new Blob([wsZip], { type: 'application/zip' }), 'workspace.zip')
+    const res = await fetch(
+      `${agentBase()}/api/projects/${encodeURIComponent(exportProjectId)}/bundle/export`,
+      { method: 'POST', body: form, signal },
+    )
+    if (!res.ok) {
+      throw new Error(`Project bundle export failed (HTTP ${res.status}) — backend ledger/threads were NOT backed up`)
+    }
+    const blob = await res.blob()
+    const filename =
+      res.headers.get('X-WebVSP-Bundle-Filename') ||
+      `${resolvedName.replace(/[^A-Za-z0-9._-]+/g, '_')}_bundle.zip`
     downloadBlob(blob, filename)
     return {
       mode: 'full',
       filename,
-      projectName: project?.project.name,
+      projectId: exportProjectId,
+      projectName: resolvedName,
       workspaceFiles: workspaceCount,
       restoredLiveModel: hasLiveModel,
     }
+  }
+
+  if (target?.requireBackend) {
+    throw new Error('Backend agent is offline; full project backup (ledger/threads/knowledge) could not be completed.')
   }
 
   // Offline browser-only bundle

@@ -4,7 +4,7 @@ import { useViewer } from '../viewer/store'
 import { WORKSPACE_ROOT, workspacePath } from './workspacePersistence'
 import { checkedWorkspacePath } from './pythonSharedFs'
 import { ProgramOutputGuard } from '../agent/isolated/programOutputGuard'
-import { parseSolverProgress, solverProgressText } from '../agent/workbench/solverProgress'
+import { createVspaeroProgressTracker } from '../agent/workbench/solverProgress'
 import { useTaskStore } from '../shell/taskStore'
 
 export interface ProcRequest {
@@ -93,6 +93,7 @@ export function runProgramWithDeps(vsp: VspModule, r: ProcRequest, deps: Program
     worker = deps.createWorker()
     const spawnedWorker = worker
     const outputGuard = new ProgramOutputGuard()
+    const vspaeroTracker = cmd === 'vspaero' ? createVspaeroProgressTracker() : null
     deps.programs.set(r.id, spawnedWorker)
     programFinishes.set(spawnedWorker, finish)
     if (cmd === 'vspaero') {
@@ -114,10 +115,14 @@ export function runProgramWithDeps(vsp: VspModule, r: ProcRequest, deps: Program
             finish(125, `${cmd}: ${outputGuard.error(cmd).message}\n`)
             return
           }
-          if (cmd === 'vspaero' && typeof data.text === 'string') {
-            const parsed = parseSolverProgress(data.text)
-            const txt = solverProgressText(parsed)
-            if (txt) useTaskStore.getState().updateTask(`vspaero:${r.id}`, { detail: txt })
+          if (vspaeroTracker && typeof data.text === 'string') {
+            const update = vspaeroTracker.push(data.text)
+            if (update && (update.text || update.progress !== undefined)) {
+              useTaskStore.getState().updateTask(`vspaero:${r.id}`, {
+                ...(update.text ? { detail: update.text } : {}),
+                ...(update.progress !== undefined ? { progress: update.progress } : {}),
+              })
+            }
           }
           vsp.processOutput(r.id, data.text)
         }
